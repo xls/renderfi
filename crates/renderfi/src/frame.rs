@@ -780,10 +780,29 @@ pub(crate) struct Canvas {
     own: bool,
     /// The background that `body` gave to the root.
     from_body: Option<u32>,
+    /// The root element's `overflow` is `visible`: the one of `body` goes
+    /// to the viewport (CSS Overflow: the root, then body, sets it).
+    root_visible: bool,
+    /// The `overflow` that `body` gave to the viewport (the root).
+    overflow_from_body: Option<(L::Overflow, u8)>,
 }
 
 /// The color of a page whose root and body have no background.
 const CANVAS_DEFAULT: u32 = 0xFFFF_FFFF;
+
+/// Is the root with the style `cs` the viewport, in a window of the size
+/// `window`? It is when it fills the window (a size of `auto`, `100%` or
+/// the window's own) and its `overflow` is `visible`: then it scrolls what
+/// does not fit, like a page in a browser ([`ComputedStyle::viewport_overflow`]).
+fn is_viewport(cs: &ComputedStyle, window: (f32, f32)) -> bool {
+    let fills = |d: L::Dimension, w: f32| match d {
+        L::Dimension::Auto => true,
+        L::Dimension::Percent(p) => p == 100.0,
+        L::Dimension::Px(px) => (px - w).abs() < 0.5,
+        _ => false,
+    };
+    cs.own_overflow().is_none() && fills(cs.layout.size.width, window.0) && fills(cs.layout.size.height, window.1)
+}
 
 /// The shapes of `clip-path: url()`: (url, box size in bits) to the shape.
 type ClipUrls = FastMap<(String, [u32; 2]), Option<rf_core::effects::ClipShape>>;
@@ -948,6 +967,10 @@ pub(crate) struct FrameState {
     spare_glyphs: RefCell<Vec<Vec<rf_render::GlyphInstance>>>,
     /// Paint this node's subtree instead of the root's (see `subtree_list`).
     paint_root: Option<NodeId>,
+    /// The root when it is the viewport (see [`is_viewport`]): it scrolls
+    /// like a scroll container, but the window is its clip, so it draws
+    /// no clip of its own and takes the pointer outside its box too.
+    viewport: Option<NodeId>,
     /// Build the list in one piece, with nothing kept (see `flat_list`).
     flat: bool,
     pub(crate) stats: FrameStats,
@@ -1913,6 +1936,10 @@ struct PieceStyle {
     edges: [f32; 2],
     /// It draws a box: a background or a border.
     boxed: bool,
+    /// A text node that is a flex row (`display: flex` or `inline-flex`
+    /// set by the page): its boxes and its runs of text are items, with
+    /// this `column-gap` between them (see `item_gaps`).
+    items_gap: Option<f32>,
 }
 
 /// A child of a text node, laid out as a box that flows in the text.
@@ -1939,7 +1966,7 @@ struct InlineChild {
 /// window: its place `at` in the lines of a text whose content box is
 /// `content`, plus its margins (on whole pixels, so text inside a box
 /// stays sharp). `b`: the box as it was laid out.
-fn inline_corner(content: Rect, text: &TextStyle, at: &rf_text::InlinePos, b: Option<&InlineChild>) -> (f32, f32) {
+fn inline_corner(content: Rect, text: &TextStyle, at: &rf_text::InlinePos, b: Option<&InlineChild>, page_pixels: bool) -> (f32, f32) {
     let m = b.map_or((0.0, 0.0), |b| b.margin);
     let (x, y) = match text.vertical() {
         // (the box is not turned: its corner goes where the turned box's would)
@@ -1950,6 +1977,11 @@ fn inline_corner(content: Rect, text: &TextStyle, at: &rf_text::InlinePos, b: Op
         }
         false => (at.x + m.0, at.y + m.1),
     };
+    // (in an anonymous item that is not on whole pixels, `page_pixels`:
+    // on whole pixels of the page, as an item of its own would be)
+    if page_pixels {
+        return ((content.x + x).round(), (content.y + y).round());
+    }
     (content.x + x.round(), content.y + y.round())
 }
 
@@ -1991,6 +2023,47 @@ pub(crate) fn field_line(content: Rect, height: f32) -> Rect {
     let half = (content.height - height) / 2.0;
     let dy = half.signum() * (half.abs() - 0.5).ceil().max(0.0);
     Rect::new(content.x, content.y + dy, content.width, height.max(content.height - 2.0 * dy))
+}
+
+/// The text of a text node with `display: flex` or `grid` (set by the
+/// page, `ComputedStyle::items`) and no children is one anonymous item of
+/// it, as in CSS: `justify-content` and `align-items` (in a grid
+/// `justify-items` and `align-items`) place the block of its lines in the
+/// content box `c`. The lines keep their `text-align` inside the block.
+/// The content box is moved, not its size: the text sits in it as laid
+/// out, and its widest line starts at the item's left edge.
+fn anonymous_item(c: Rect, tl: &rf_text::TextLayout, s: &L::Style) -> Rect {
+    use L::{AlignItems as A, JustifyContent as J};
+    let Some(left) = tl.lines.iter().map(|l| l.x).reduce(f32::min) else { return c };
+    let (w, h) = (tl.width, tl.height);
+    // (the offset of a block of `size` in `room` for a place at start, center or end)
+    let at = |room: f32, size: f32, place: u8| match place {
+        1 => (room - size) / 2.0,
+        2 => room - size,
+        _ => 0.0,
+    };
+    let align = |a: A| match a {
+        A::Center => 1,
+        A::FlexEnd => 2,
+        _ => 0,
+    };
+    let (x, y) = match s.display {
+        L::Display::Grid => (s.grid.as_ref().map_or(0, |g| align(g.justify_items)), align(s.align_items)),
+        _ => {
+            let main = match s.justify_content {
+                J::Center | J::SpaceAround | J::SpaceEvenly => 1,
+                J::FlexEnd => 2,
+                _ => 0,
+            };
+            let main = if matches!(s.flex_direction, L::FlexDirection::RowReverse | L::FlexDirection::ColumnReverse) { 2 - main } else { main };
+            match s.flex_direction {
+                L::FlexDirection::Row | L::FlexDirection::RowReverse => (main, align(s.align_items)),
+                _ => (align(s.align_items), main),
+            }
+        }
+    };
+    // (the item is as wide as its widest line: `text-align` does not move it)
+    Rect::new(c.x + at(c.width, w, x) - left, c.y + at(c.height, h, y), c.width, c.height)
 }
 
 /// The length of the lines of a text in content box `c`: its width, or
@@ -2644,6 +2717,7 @@ impl TextCache {
                 InlineAlign::Baseline(up) => (0u8, up),
                 InlineAlign::Top => (1, 0.0),
                 InlineAlign::Bottom => (2, 0.0),
+                InlineAlign::Middle => (3, 0.0),
             };
             sig.extend_from_slice(&(b.offset as u64).to_le_bytes());
             sig.extend_from_slice(&b.width.to_bits().to_le_bytes());
@@ -2907,6 +2981,9 @@ fn pieces<'a>(
     if rich || boxes {
         let mut at = out.list.first().map_or(0, |p| p.text.len());
         add_pieces(ctx, children, 0, language, types, styles, boxes, &mut at, &mut out);
+        if let Some(gap) = styles(node).and_then(|s| s.items_gap) {
+            item_gaps(&mut out, gap);
+        }
     }
     out
 }
@@ -3017,7 +3094,67 @@ fn piece_style(c: &ComputedStyle) -> Option<PieceStyle> {
     let edges = if c.text.rtl { [r, l] } else { [l, r] };
     let boxed = c.paint.background >> 24 != 0 || s.border.top + s.border.right + s.border.bottom + s.border.left > 0.0;
     let block = s.display == L::Display::Block && !c.inline && !c.inline_box && !s.position.out_of_flow();
-    Some(PieceStyle { text: c.text, inline: c.inline, atomic: atomic(c), block_box: block_box(c), block, edges: edges.map(|e| e.max(0.0)), boxed })
+    Some(PieceStyle { text: c.text, inline: c.inline, atomic: atomic(c), block_box: block_box(c), block, edges: edges.map(|e| e.max(0.0)), boxed, items_gap: items_gap(c) })
+}
+
+/// The `column-gap` of a text node that is a flex row set by the page
+/// (`ComputedStyle::items`): its pieces are items (see `item_gaps`).
+fn items_gap(c: &ComputedStyle) -> Option<f32> {
+    let s = &c.layout;
+    (c.items && s.display == L::Display::Flex && matches!(s.flex_direction, L::FlexDirection::Row | L::FlexDirection::RowReverse)).then_some(s.gap.width)
+}
+
+/// The align of a box in the text of a flex row (`items_gap`): its
+/// `align-items` in the line, as a flex item is placed across the row
+/// (`stretch` and `flex-start` at the top). None: not in such a text.
+fn item_align(parent: &ComputedStyle) -> Option<InlineAlign> {
+    items_gap(parent)?;
+    Some(match parent.layout.align_items {
+        L::AlignItems::Center => InlineAlign::Middle,
+        L::AlignItems::FlexEnd => InlineAlign::Bottom,
+        L::AlignItems::Baseline => return None,
+        _ => InlineAlign::Top,
+    })
+}
+
+/// The text of a flex row is one anonymous item per run of words between
+/// its boxes, and each box is an item (CSS: the anonymous flex items):
+/// `gap` goes between two items, as a room with no height. A run of
+/// white space only is no item. The boxes come out in text order.
+fn item_gaps(out: &mut Pieces, gap: f32) {
+    if gap <= 0.0 || !out.inlines.iter().any(|&(_, c)| c != NodeId::NULL) {
+        return;
+    }
+    let text: String = out.list.iter().map(|p| &*p.text).collect();
+    let mut gaps = out.gaps.iter();
+    let mut all: Vec<(usize, NodeId, f32)> = out.inlines.iter().map(|&(at, c)| (at, c, if c == NodeId::NULL { gaps.next().copied().unwrap_or(0.0) } else { 0.0 })).collect();
+    all.sort_by_key(|e| e.0);
+    let words = |a: usize, b: usize| text.get(a.min(b)..b).is_some_and(|t| !t.trim().is_empty());
+    let mut with = Vec::with_capacity(all.len() * 2);
+    let (mut cursor, mut item) = (0, false);
+    for e in all {
+        if e.1 != NodeId::NULL {
+            if words(cursor, e.0) {
+                if item {
+                    with.push((cursor, NodeId::NULL, gap));
+                }
+                item = true;
+            }
+            cursor = e.0;
+            if item {
+                with.push((e.0, NodeId::NULL, gap));
+            }
+            item = true;
+        }
+        with.push(e);
+    }
+    if item && words(cursor, text.len()) {
+        with.push((cursor, NodeId::NULL, gap));
+    }
+    // (stable: a room after a box at the same place stays after it)
+    with.sort_by_key(|e| e.0);
+    out.inlines = with.iter().map(|e| (e.0, e.1)).collect();
+    out.gaps = with.iter().filter(|e| e.1 == NodeId::NULL).map(|e| e.2).collect();
 }
 
 /// Does `node` flow in a text node it is in (as a piece of its text): a
@@ -3070,7 +3207,7 @@ fn in_text_above(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Optio
         // `display: flex` or `grid` lays its children out as items)
         if let Some(ps) = style_in(layouts, p).filter(|s| atomic(s)) {
             let empty = ctx.node(p).and_then(|n| n.get_set(atoms::TEXT)).and_then(Value::as_str).is_none_or(str::is_empty);
-            return span_words(ctx, p, types) && !(ps.items && empty);
+            return span_words(ctx, p, types, layouts) && !(ps.items && empty);
         }
         at = p;
     }
@@ -3079,10 +3216,12 @@ fn in_text_above(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Optio
 
 /// Has the span `node` words: a text, or pieces (spans, text nodes)
 /// inside? Else it is a box around its boxes (a span with only boxes in
-/// it, or nothing).
-fn span_words(ctx: &Context, node: NodeId, types: TextTypes) -> bool {
+/// it, or nothing). A span or a text in it that CSS takes out of the
+/// line ([`blockified_box`]: a positioned one, say) is such a box too.
+fn span_words(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>]) -> bool {
     let Some(n) = ctx.node(node) else { return false };
-    n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.children.iter().any(|&c| is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text))
+    let in_line = |c: NodeId| (is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text)) && !style_in(layouts, c).is_some_and(blockified_box);
+    n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.children.iter().any(|&c| in_line(c))
 }
 
 /// The style of `node` in `layouts`.
@@ -3127,7 +3266,7 @@ fn text_leaf_styled(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Op
     }
     // (a span with only boxes in it, no words, is a box: its boxes are its
     // children, and a positioned one places against it)
-    let words = span_words(ctx, node, types);
+    let words = span_words(ctx, node, types, layouts);
     // (nor is a span among boxes with `display: flex` or `grid`: its
     // children are its items, as for a text node)
     let items = !n.children.is_empty() && own.is_some_and(|cs| cs.items) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty);
@@ -3321,7 +3460,13 @@ fn selector_change(index: &StyleIndex, el: El, prop: Atom, old: &Value, now: Opt
             index.invalidation(el, Change::State(VALID | INVALID | USER_INVALID | USER_VALID), inv);
         }
         // :placeholder-shown reads the text of a field, :in-range its number
-        atoms::TEXT => index.invalidation(el, Change::State(rf_markup::state::PLACEHOLDER_SHOWN | rf_markup::state::IN_RANGE | rf_markup::state::OUT_OF_RANGE), inv),
+        atoms::TEXT | atoms::TEXT_KEY => {
+            index.invalidation(el, Change::State(rf_markup::state::PLACEHOLDER_SHOWN | rf_markup::state::IN_RANGE | rf_markup::state::OUT_OF_RANGE), inv);
+            // :empty: the text came or went
+            if index.reach().empty && text(Some(old)).is_empty() != text(now).is_empty() {
+                index.invalidation(el, Change::Text, inv);
+            }
+        }
         atoms::REQUIRED => index.invalidation(el, Change::State(rf_markup::state::REQUIRED | rf_markup::state::OPTIONAL), inv),
         atoms::INDETERMINATE => index.invalidation(el, Change::State(rf_markup::state::INDETERMINATE), inv),
         atoms::DEFAULT => index.invalidation(el, Change::State(rf_markup::state::DEFAULT), inv),
@@ -3639,6 +3784,14 @@ impl Element for El<'_> {
             return seen.first().map(|&c| El { id: c, ..*self });
         }
         self.node().children.iter().find(|&&c| !self.is_generated(c)).map(|&c| El { id: c, ..*self })
+    }
+    /// Text of its own (`<span>On now</span>` holds it in `text`) is
+    /// content: such an element is not `:empty`. A field's text is its
+    /// value, not content (an `<input>` is always empty).
+    fn has_text(&self) -> bool {
+        let n = self.node();
+        let own = n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.get_set(atoms::TEXT_KEY).and_then(Value::as_str).is_some_and(|t| !t.is_empty());
+        own && !self.ctx.registry().find(atoms::INPUT).is_some_and(|i| self.ctx.registry().is_a(n.ty, i))
     }
     fn host(&self) -> Option<Self> {
         let h = self.node().host;
@@ -3982,6 +4135,11 @@ impl<'a> Adapter<'a> {
     /// content box (from the top of its border box) and the layout. This
     /// also gives the boxes in the text their final layout.
     fn final_text(&self, node: NodeId) -> Option<(f32, Arc<TextLayout>)> {
+        // (a span noted as a text with boxes when its children had no
+        // style yet may hold only boxes now: then it is a box)
+        if !text_leaf(self.ctx, node, self.types, self.styles) {
+            return None;
+        }
         let (set, cs, r) = (self.font_set?, self.computed(node)?, self.rect(node)?);
         let content = content_box(Rect::new(r.x, r.y, r.width, r.height), &cs.layout);
         let w = final_widths(self.ctx, node, self.types, &cs.text, line_room(content, &cs.text));
@@ -4078,7 +4236,10 @@ impl<'a> Adapter<'a> {
             _ => (L::Edges::all(L::Dimension::Auto), VerticalAlign::Baseline),
         };
         let (w, h) = (r.width + px(m.left) + px(m.right), r.height + px(m.top) + px(m.bottom));
+        // (an item of a flex row: its align-items, not vertical-align)
+        let item = self.ctx.node(child).and_then(|n| n.parent).and_then(|p| self.computed(p)).and_then(item_align);
         let align = match align {
+            _ if item.is_some() => item.unwrap_or(InlineAlign::Top),
             VerticalAlign::Top => InlineAlign::Top,
             VerticalAlign::Bottom => InlineAlign::Bottom,
             // CSS: the middle of the box is half an x-height above the baseline
@@ -4425,6 +4586,9 @@ impl Adapter<'_> {
             return Some(L::Size { width: known.width.unwrap_or((ts.font_size * 10.0).ceil()), height: known.height.unwrap_or(h.ceil()) });
         }
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
+        // `size-text`: lines the node is at least as wide as (a select's
+        // options, see `size_text_width`)
+        let floor = self.size_text_width(node, &set, &p, ts);
         let max_width = match (known.width, available.width) {
             _ if one_line => None,
             // (the wrap width of the drawn text, see `final_widths`: the box
@@ -4446,7 +4610,7 @@ impl Adapter<'_> {
                     let all = crate::first_line::all_styled(&p.list, parts);
                     words = words.max(self.text_cache.borrow_mut().widest_word(self.fonts, &set, &all, ts));
                 }
-                let w = p.inlines.iter().filter(|&&(_, c)| c != NodeId::NULL).map(|&(_, c)| self.inline_min(c, ts.font_size)).fold(words, f32::max);
+                let w = p.inlines.iter().filter(|&&(_, c)| c != NodeId::NULL).map(|&(_, c)| self.inline_min(c, ts.font_size)).fold(words.max(floor), f32::max);
                 let h = self.paragraph(node, &set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
                 return Some(L::Size { width: known.width.unwrap_or(layout_unit(w)), height: known.height.unwrap_or(h.ceil()) });
             }
@@ -4454,8 +4618,29 @@ impl Adapter<'_> {
         let tl = self.paragraph(node, &set, &p, ts, Widths::wrap(max_width));
         // the width keeps its fractions, as in browsers (a tab of 59.47 px
         // is not 60; see `layout_unit`)
-        let (w, h) = (layout_unit(tl.width), tl.height.ceil());
+        let (w, h) = (layout_unit(tl.width.max(floor)), tl.height.ceil());
         Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) })
+    }
+
+    /// The width of the widest line of the node's `size-text` (0 without
+    /// one), each line laid out alone in the node's style (with its
+    /// `text-transform`). A select's text part has its options there: as
+    /// in Chromium, a select's intrinsic width is that of its widest
+    /// option's text (plus the select's padding and border), whichever
+    /// option is chosen (HTML: "the select element's intrinsic size
+    /// depends on the widest option label"). Laid out lines are cached.
+    fn size_text_width(&self, node: NodeId, set: &FontSet, p: &Pieces, ts: &TextStyle) -> f32 {
+        let Some(Value::String(lines)) = self.ctx.get_set(node, atoms::SIZE_TEXT) else { return 0.0 };
+        let style = p.list.first().map_or(*ts, |x| x.style);
+        let transform = style.bits & TextStyle::TRANSFORM;
+        let mut cache = self.text_cache.borrow_mut();
+        let mut widest = 0.0f32;
+        for line in lines.split('\n').filter(|l| !l.trim().is_empty()) {
+            let text = if transform != 0 { transform_text(Cow::Borrowed(line), transform) } else { Cow::Borrowed(line) };
+            let list = [Piece { text, style, node }];
+            widest = widest.max(cache.layout(self.fonts, set, &list, &[], ts, Widths::wrap(None)).width);
+        }
+        widest
     }
 }
 
@@ -6309,13 +6494,38 @@ impl FrameState {
     /// takes the background of `body` (or white) when it has none, and
     /// `body` then has none. When the background of `body` changes, the
     /// root is styled again.
-    fn canvas_style(&mut self, ctx: &Context, root: NodeId, id: NodeId, cs: &mut Arc<ComputedStyle>) {
+    fn canvas_style(&mut self, ctx: &Context, root: NodeId, id: NodeId, cs: &mut Arc<ComputedStyle>, window: (f32, f32)) {
         if id == root {
             self.canvas.own = cs.paint.background >> 24 != 0 || cs.paint.gradient_to != 0;
             if !self.canvas.own {
                 Arc::make_mut(cs).paint.background = self.canvas.from_body.unwrap_or(CANVAS_DEFAULT);
             }
-        } else if !self.canvas.own && is_kind(ctx, id, self.canvas.body) && ctx.node(id).is_some_and(|n| n.parent == Some(root)) {
+            let visible = is_viewport(cs, window);
+            if visible != self.canvas.root_visible {
+                // (body keeps its own overflow again, or gives it away)
+                self.canvas.root_visible = visible;
+                let body = self.canvas.body;
+                for &c in ctx.node(root).map_or(&[][..], |n| &n.children[..]) {
+                    if is_kind(ctx, c, body) {
+                        self.style_dirty.insert(c);
+                    }
+                }
+            }
+            return;
+        }
+        if !is_kind(ctx, id, self.canvas.body) || ctx.node(id).is_none_or(|n| n.parent != Some(root)) {
+            return;
+        }
+        // the overflow of body goes to the viewport when the root has none
+        let overflow = if self.canvas.root_visible { cs.own_overflow() } else { None };
+        if overflow.is_some() {
+            Arc::make_mut(cs).drop_overflow();
+        }
+        if overflow != self.canvas.overflow_from_body {
+            self.canvas.overflow_from_body = overflow;
+            self.style_dirty.insert(root);
+        }
+        if !self.canvas.own {
             // (a gradient or an image stays on the body)
             let bg = (cs.paint.background >> 24 != 0 && cs.paint.gradient_to == 0).then_some(cs.paint.background);
             if bg.is_some() {
@@ -6500,23 +6710,38 @@ impl FrameState {
         }
         if !self.contained.is_empty() && self.contained.contains_key(&id) {
             // the container of a sandboxed document: nothing of it is
-            // drawn or hit outside this box, whatever the styles say
-            Arc::make_mut(&mut cs).paint.clip = true;
+            // drawn or hit outside this box, whatever the styles say, and
+            // what sticks out of it is nothing a scroll container (the
+            // viewport) around it can scroll to
+            // (as `overflow: clip`)
+            let cs = Arc::make_mut(&mut cs);
+            cs.paint.clip = true;
+            if cs.layout.overflow == L::Overflow::Visible {
+                cs.layout.overflow = L::Overflow::Hidden;
+                cs.scroll.axes = style::ScrollStyle::CLIPPED;
+            }
         }
         if let Some(set) = &pass.font_set {
             remember_family(ctx, pass.fonts, set, &cs.text);
         }
         if self.canvas.body.is_some() {
-            self.canvas_style(ctx, pass.root, id, &mut cs);
+            self.canvas_style(ctx, pass.root, id, &mut cs, pass.viewport);
         }
         if id == pass.root {
             // the root fills the viewport unless sized explicitly (like html, body { height: 100% })
+            let viewport = is_viewport(&cs, pass.viewport);
             let cs = Arc::make_mut(&mut cs);
             if cs.layout.size.width == L::Dimension::Auto {
                 cs.layout.size.width = L::Dimension::Px(pass.viewport.0);
             }
             if cs.layout.size.height == L::Dimension::Auto {
                 cs.layout.size.height = L::Dimension::Px(pass.viewport.1);
+            }
+            // the root is the viewport: it scrolls what does not fit, unless
+            // the `overflow` of `body` is hidden or clip
+            self.viewport = viewport.then_some(id);
+            if viewport {
+                cs.viewport_overflow(self.canvas.overflow_from_body.filter(|_| self.canvas.body.is_some()));
             }
             cs.layout.reorient();
         }
@@ -6808,16 +7033,30 @@ impl FrameState {
             _ => None,
         };
         // the page's rules for the elements inside the picture of an svg node (svg_shapes.rs)
-        if let Some(index) = pass.inputs.index.filter(|i| i.has_shape_rules())
-            && is_kind(ctx, id, pass.types.svg)
-        {
-            let shapes = match image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images) {
-                Some(Ok(Graphic::Vector(v))) => {
+        // and the values of its shapes that change: bound attributes and
+        // `var()` in their style (html_elements.rs, `live_shape_values`)
+        let live = if is_kind(ctx, id, pass.types.svg) { ctx.get_set(id, ctx.intern("svg-shape-css")).and_then(Value::as_str) } else { None };
+        let rules = pass.inputs.index.filter(|i| i.has_shape_rules());
+        if (rules.is_some() || live.is_some()) && is_kind(ctx, id, pass.types.svg) {
+            let mut shapes = match (rules, image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images)) {
+                (Some(index), Some(Ok(Graphic::Vector(v)))) => {
                     let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL };
                     crate::svg_shapes::shape_declarations(index, El { ctx, id, env: &env }, v.shapes(), &vars, pass.viewport)
                 }
                 _ => Vec::new(),
             };
+            // (a bound attribute is a presentation attribute: the page's
+            // rules win over it; a declaration of the style attribute wins
+            // over them)
+            for line in live.unwrap_or("").lines() {
+                let mut f = line.splitn(3, '\t');
+                let (Some(Ok(el)), Some(name), Some(value)) = (f.next().map(str::parse::<u32>), f.next(), f.next()) else { continue };
+                let Some(v) = rf_markup::substitute_vars(value, &vars) else { continue };
+                let at = if value.starts_with("var(--rf-shape-") { 0 } else { shapes.len() };
+                shapes.insert(at, (el, name.to_string(), v.into_owned()));
+            }
+            // (the declarations of one element together, in cascade order)
+            shapes.sort_by_key(|d| d.0);
             let decls: Vec<(u32, &str, &str)> = shapes.iter().map(|(i, n, v)| (*i, n.as_str(), v.as_str())).collect();
             if !decls.is_empty() || cs.text.svg_paint() != 0 {
                 Arc::make_mut(&mut cs).text.set_svg_paint(|p| p.set_shapes(&decls));
@@ -8120,6 +8359,12 @@ impl FrameState {
         self.layers = layers;
     }
 
+    /// Is `node` the root as the viewport ([`is_viewport`])? It scrolls,
+    /// but the window is its clip: it cuts nothing of what it holds.
+    pub(crate) fn is_viewport(&self, node: NodeId) -> bool {
+        self.viewport == Some(node)
+    }
+
     /// Is `node` placed against the window (`position: fixed`, not under a transform)?
     pub(crate) fn is_fixed(&self, node: NodeId) -> bool {
         !self.fixed.is_empty() && self.fixed.contains(&node)
@@ -8277,7 +8522,7 @@ impl FrameState {
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
-                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, atomic: false, block_box: false, block: false, edges: [0.0; 2], boxed: false }) } else { self.layout_style(n).and_then(piece_style) };
+                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, atomic: false, block_box: false, block: false, edges: [0.0; 2], boxed: false, items_gap: items_gap(&nl.style) }) } else { self.layout_style(n).and_then(piece_style) };
                     let p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
                     placeholder = p.placeholder;
                     let mut end = 0;
@@ -8397,9 +8642,11 @@ impl FrameState {
         // bottom alike, not only at the bottom
         // (an input has a field and a text; a textarea, also a kind of
         // input, has only the field)
-        let content = match &nl.field {
-            Some(b) if nl.text.is_some() => field_line(content, b.height),
-            _ => content,
+        let (content, item) = match (&nl.field, &nl.text) {
+            (Some(b), Some(_)) => (field_line(content, b.height), false),
+            // the text of a flex or grid text node: an anonymous item
+            (None, Some(tl)) if is_text && nl.style.items && !nl.style.text.vertical() => (anonymous_item(content, tl, &nl.style.layout), true),
+            _ => (content, false),
         };
         nl.content = content;
         if is_text {
@@ -8442,7 +8689,7 @@ impl FrameState {
             }
             if let Some(tl) = &nl.text {
                 for (&c, at) in nl.inlines().iter().zip(&tl.inlines).filter(|(c, _)| **c != NodeId::NULL && !(none && is_kind(ctx, **c, types.span))) {
-                    let (x, y) = inline_corner(content, &nl.style.text, at, self.inline.get(&c));
+                    let (x, y) = inline_corner(content, &nl.style.text, at, self.inline.get(&c), item);
                     // an absolute box: against its containing block
                     if self.layout_style(c).is_some_and(|s| s.layout.position.out_of_flow()) {
                         self.out_of_line.insert(c);
@@ -9907,13 +10154,36 @@ impl FrameState {
                     if let Some(img) = l.image() {
                         let c = l.content;
                         let content = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
+                        // `border-radius` rounds the picture too, with no overflow: the
+                        // curves of the content box (the corners less border and padding)
+                        let corners = crate::deco::radii(ps, &r).clamped(r.width, r.height);
+                        let round = corners.0.iter().any(|c| c[0] > 0.0 && c[1] > 0.0);
+                        let layered = round && {
+                            let lr = l.rect;
+                            let edges = [c.y - lr.y, lr.x + lr.width - c.x - c.width, lr.y + lr.height - c.y - c.height, c.x - lr.x];
+                            dl.push_clip_radii(content, &corners.inset(edges.map(|e| e.max(0.0))))
+                        };
                         match img {
                             Graphic::Vector(v) => {
                                 // `var()` in the SVG reads the node's custom properties
                                 let vars = self.vars_of(id);
                                 let var = |name: &str| vars.and_then(|v| v.get(name)).map(|s| s.to_string());
                                 let env = rf_render::svg::DrawEnv { current_color: l.style.text.color, opacity: op, var: &var };
-                                v.draw_styled(&mut dl, content, &env, l.style.text.svg_paint());
+                                if is_kind(ctx, id, ctx.registry().find(atoms::IMAGE)) {
+                                    // an SVG as a picture (`<img src="x.svg">`): sized and placed
+                                    // like pixels (object-fit, object-position), and nothing of
+                                    // it shows outside its own viewport or the box
+                                    let place = ps.object.as_deref();
+                                    let fit = crate::vectors::object_fit(ctx, id, place);
+                                    let r = fit_rect(content, v.width, v.height, fit, place.unwrap_or(&style::ObjectPlace::DEFAULT));
+                                    let (x0, y0) = (r.x.max(content.x), r.y.max(content.y));
+                                    let (x1, y1) = ((r.x + r.width).min(content.x + content.width), (r.y + r.height).min(content.y + content.height));
+                                    dl.push_clip(Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)), 0.0);
+                                    v.draw_styled(&mut dl, r, &env, l.style.text.svg_paint());
+                                    dl.pop_clip();
+                                } else {
+                                    v.draw_styled(&mut dl, content, &env, l.style.text.svg_paint());
+                                }
                             }
                             Graphic::Pixels(p) => {
                                 // the newest pixels (an image can change without a new layout)
@@ -9936,6 +10206,9 @@ impl FrameState {
                                 }
                             }
                         }
+                        if round {
+                            dl.pop_clip_radii(layered);
+                        }
                     }
                 }
                 let mut child_off = off;
@@ -9945,10 +10218,14 @@ impl FrameState {
                     leave |= POP_CLIP;
                 }
                 if ps.clip {
-                    // (corners that differ: a layer with the shape as its mask)
-                    let (clip, radii) = crate::deco::child_clip(ps, &r);
-                    let _layered = dl.push_clip_radii(clip, &radii);
-                    leave |= POP_CLIP;
+                    // (the viewport's clip is the window: it clips, and
+                    // draws its scroll bar, only when it can scroll)
+                    if self.viewport != Some(id) || l.content_size.0 > l.rect.width || l.content_size.1 > l.rect.height {
+                        // (corners that differ: a layer with the shape as its mask)
+                        let (clip, radii) = crate::deco::child_clip(ps, &r);
+                        let _layered = dl.push_clip_radii(clip, &radii);
+                        leave |= POP_CLIP;
+                    }
                     if let Some(s) = scroll.get(&id) {
                         child_off = (off.0 + s.0, off.1 + s.1);
                     }
@@ -10402,7 +10679,7 @@ impl FrameState {
                     let mut clip = ALL;
                     let mut cur = Some(p);
                     while let Some(c) = cur {
-                        if let Some(cl) = self.layout(c).filter(|cl| cl.style.paint.clip) {
+                        if let Some(cl) = self.layout(c).filter(|cl| cl.style.paint.clip && self.viewport != Some(c)) {
                             clip = clip.intersect(&self.rect_to_screen(ctx, scroll, c, cl.rect));
                         }
                         cur = ctx.node(c).and_then(|n| n.parent);
@@ -10516,7 +10793,7 @@ impl FrameState {
                 x >= x0 && x < x0 + r.width && y >= y0 && y < y1
             });
         }
-        if l.style.paint.clip && !inside {
+        if l.style.paint.clip && !inside && self.viewport != Some(id) {
             return None;
         }
         if let Some(c) = axis_clip(l, &r)
@@ -10673,6 +10950,44 @@ impl FrameState {
         None
     }
 
+    /// The elements of the picture of an inline `<svg>` node, for
+    /// [`Frame::dump`]: one line each, under the node, with the tag, id,
+    /// classes and the box in page coordinates (after the viewBox and
+    /// the transforms). They start with `~`: they are not nodes (the
+    /// picture is one node; page CSS reaches its elements through shape
+    /// rules, svg_shapes.rs). Only elements that are drawn are listed. An
+    /// svg with `src` shows a file, as an `<img>` does: no lines.
+    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize) {
+        let Some(Value::String(src)) = ctx.get_set(id, atoms::SRC) else { return };
+        if !src.starts_with("inline-svg:") && !src.starts_with("document-svg:") {
+            return;
+        }
+        let Some(l) = self.layout(id) else { return };
+        let Some(Graphic::Vector(v)) = l.image() else { return };
+        let shapes = v.shapes();
+        // (the depth of an element in the picture: the root is the node)
+        let level = |mut i: usize| {
+            let mut d = 0usize;
+            while let Some(p) = shapes.get(i).and_then(|s| s.parent) {
+                d += 1;
+                i = p as usize;
+            }
+            d
+        };
+        let round = |v: f32| (v * 100.0).round() / 100.0;
+        for (i, b) in v.element_boxes(l.content, l.style.text.svg_paint()) {
+            let Some(s) = shapes.get(i) else { continue };
+            let _ = write!(out, "{}~ {}", "  ".repeat(depth + level(i).saturating_sub(1)), s.name);
+            if let Some(v) = s.attr("id").map(str::trim).filter(|v| !v.is_empty()) {
+                let _ = write!(out, " #{v}");
+            }
+            for c in s.attr("class").unwrap_or("").split_whitespace() {
+                let _ = write!(out, " .{c}");
+            }
+            let _ = writeln!(out, " [{} {} {}x{}]", round(b[0]), round(b[1]), round(b[2]), round(b[3]));
+        }
+    }
+
     pub fn dump(&self, ctx: &Context, language: Option<crate::lang::ActiveLang<'_>>) -> String {
         let mut out = String::new();
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
@@ -10694,20 +11009,26 @@ impl FrameState {
                 let _ = write!(out, " [{} {} {}x{}]", r.x, r.y, r.width, r.height);
             }
             // sorted by name, so the dump does not change when atom ids do
-            let mut props: Vec<(Arc<str>, &Value)> = n
+            let mut props: Vec<(Arc<str>, Atom, &Value)> = n
                 .props
                 .iter()
-                .filter(|(a, _)| *a != atoms::ID && *a != atoms::CLASS)
-                .map(|(a, v)| (ctx.atom_name(*a).unwrap_or_default(), v))
+                // (`size-text` is a widget's copy of its options: long, and
+                // not what the node shows)
+                .filter(|(a, _)| *a != atoms::ID && *a != atoms::CLASS && *a != atoms::SIZE_TEXT)
+                .map(|(a, v)| (ctx.atom_name(*a).unwrap_or_default(), *a, v))
                 .collect();
             props.sort_by(|x, y| x.0.cmp(&y.0));
-            for (name, v) in props {
+            let password = is_password(ctx, id);
+            for (name, atom, v) in props {
+                // (the text of a password field: dots)
+                let v = if password && atom == atoms::TEXT { &crate::signals::masked(v) } else { v };
                 let _ = write!(out, " {name}={}", fmt_value(ctx, v));
             }
             if n.get_set(atoms::TEXT_KEY).is_some() {
                 let _ = write!(out, " shown={:?}", resolve_text(ctx, id, language));
             }
             out.push('\n');
+            self.dump_svg_elements(&mut out, ctx, id, depth + 1);
             for &c in n.children.iter().rev() {
                 stack.push((c, depth + 1));
             }

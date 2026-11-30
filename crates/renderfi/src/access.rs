@@ -520,6 +520,20 @@ impl Ui {
                 }
                 continue;
             }
+            // an inline element (a span, `b`, `a` ...) asked for itself: its
+            // text and the pieces inside it (its words are in pieces of the
+            // anonymous text it is in, or in its own text)
+            if self.is_type(n, atoms::SPAN) {
+                let t = if written {
+                    self.frame.written_text(&self.ctx, n, self.languages.active_table())
+                } else {
+                    self.frame.laid_text(&self.ctx, n, self.languages.active_table())
+                };
+                if !t.trim().is_empty() {
+                    parts.push(t.trim().to_string());
+                    continue;
+                }
+            }
             if let Some(x) = self.ctx.node(n) {
                 stack.extend(x.children.iter().rev());
             }

@@ -36,6 +36,7 @@ const BEHAVIOUR: &[(&str, &str)] = &[
     ("max-length", "it limits what can be typed"),
     ("readonly", "it stops typing into the field"),
     ("text-args", "it fills {placeholders}, and the text has none"),
+    ("size-text", "it widens a box only when the box takes its width from its text"),
     ("group", "it joins buttons so that one is checked"),
     ("name", "it joins radios so that one is checked"),
     ("delay", "the time before a search is sent"),

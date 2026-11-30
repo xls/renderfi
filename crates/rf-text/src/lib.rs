@@ -993,6 +993,9 @@ pub enum InlineAlign {
     Top,
     /// The bottom of the box is at the bottom of the line.
     Bottom,
+    /// The middle of the box is at the middle of the line (an item of a
+    /// flex row with `align-items: center`).
+    Middle,
 }
 
 /// A box that flows in the text like a word (HTML `inline-block`). The

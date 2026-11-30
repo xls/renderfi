@@ -245,6 +245,53 @@ fn a_select_chooses_its_first_option() {
     assert_eq!(select::value(&t.ui, t.by_id("later")), "b");
 }
 
+/// As in browsers, a select is as wide as its widest option, whichever
+/// option is chosen (Chromium sizes a menu list by its widest option
+/// label, plus its padding and border). In a grid with `fr` columns the
+/// select's min-content is the column's automatic minimum: the birthday
+/// row of a sign-up page (day, month, year in `1fr 1.5fr 1.2fr`) gives
+/// the month column the width of "September", and the other two share
+/// what is left by their `fr`.
+#[test]
+fn a_select_is_as_wide_as_its_widest_option() {
+    let days: String = (1..=31).map(|d| format!("<option>{d}</option>")).collect();
+    let years: String = (1925..=2010).rev().map(|y| format!("<option>{y}</option>")).collect();
+    let months: String = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"].iter().map(|m| format!("<option>{m}</option>")).collect();
+    let page = format!(
+        r#"<link rel="preset" href="html">
+<style>
+  .dmy {{ width: 320px; display: grid; grid-template-columns: 1fr 1.5fr 1.2fr; gap: 6px }}
+  .f {{ display: flex; align-items: center; height: 48px; padding: 0; border: 1.5px solid #888888 }}
+  .f select {{ flex: 1; min-width: 0; height: 100%; padding: 0 32px 0 12px; border: none; font-size: 17px; appearance: none }}
+  .row {{ display: flex; align-items: flex-start; gap: 4px }}
+</style>
+<div>
+  <div class="dmy">
+    <div class="f" id="fd"><select placeholder="Day">{days}</select></div>
+    <div class="f" id="fm"><select placeholder="Month">{months}</select></div>
+    <div class="f" id="fy"><select placeholder="Year">{years}</select></div>
+  </div>
+  <div style="display: flex"><span id="sept" style="font-size: 17px">September</span></div>
+  <div class="row">
+    <select id="short"><option>A</option><option>A much longer option</option></select>
+    <select id="long"><option>A much longer option</option><option>A</option></select>
+  </div>
+</div>"#
+    );
+    let t = Test::open(&page);
+    let w = |id: &str| t.rect_of(t.by_id(id)).width;
+    // the chosen option does not change the width
+    assert_eq!(w("short"), w("long"));
+    // the month: "September" with the select's padding (12 + 32) and the
+    // field's border (2 x 1.5), wider than its share of 1.5fr
+    let month = w("sept") + 44.0 + 3.0;
+    let share = (320.0 - 12.0) / 3.7 * 1.5;
+    assert!(month > share, "{month} {share}");
+    assert!((w("fm") - month).abs() < 0.02, "{} {month}", w("fm"));
+    let fr = (320.0 - 12.0 - month) / 2.2;
+    assert!((w("fd") - fr).abs() < 0.02 && (w("fy") - 1.2 * fr).abs() < 0.02, "{} {} {fr}", w("fd"), w("fy"));
+}
+
 /// A button with `display: contents` (the button widget) has no box of its
 /// own: its children are laid out as children of the box around it, and a
 /// click on them still clicks the button. Chromium: in a grid of two

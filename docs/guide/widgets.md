@@ -177,6 +177,8 @@ In an HTML page (the HTML preset), the `title` attribute of any element is its t
 
 A drop-down list. A click opens the list under it (above if there is no room). Keys: Up/Down choose, Enter or Space open. In the list: Up/Down, Home/End, Enter, Escape.
 
+Without a width, a select is as wide as its widest option, whichever option is chosen, as in browsers: its `select-text` part has the texts of all options in `size-text`, and is measured with them. So a select in a grid or flex row with `fr` columns gets the room of its longest option.
+
 ```html
 <select id="shading" style="width: 140" value="solid" on-change="shading">
   <option value="solid" text-key="shading.solid">Solid</option>

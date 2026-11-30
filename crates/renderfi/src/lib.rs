@@ -606,15 +606,24 @@ impl Ui {
     }
 
     /// Set a property. On a component instance, the nodes bound to the
-    /// prop show the new value at once.
+    /// prop show the new value at once. With the HTML preset, the `type`
+    /// of an `<input>` takes effect (`password` dots, the type's pattern).
     pub fn set(&mut self, node: NodeId, prop: impl IntoAtom, value: impl Into<Value>) -> Result<(), Error> {
         let prop = self.ctx.atom_of(prop);
         self.ctx.set(node, prop, value)?;
-        if prop == atoms::WHEN {
-            self.sync_show(node);
-        }
-        self.sync_component(node); // (one map lookup when there are components)
+        self.signal_set_hooks(node, prop);
         Ok(())
+    }
+
+    /// A property's value as a tool may show it: the `text` of a password
+    /// field is dots (one per character), every other value is as it is.
+    /// The inspector, the tree dump and rf-testkit's reports use it.
+    pub fn shown_value<'a>(&self, node: NodeId, prop: Atom, value: &'a Value) -> std::borrow::Cow<'a, Value> {
+        if prop == atoms::TEXT && self.is_password(node) {
+            std::borrow::Cow::Owned(crate::signals::masked(value))
+        } else {
+            std::borrow::Cow::Borrowed(value)
+        }
     }
 
     /// A property's value. The `text` of a field is its current text even
@@ -1274,8 +1283,12 @@ impl Ui {
         // (a new sheet may be the first that uses :focus-within)
         self.sync_focus_within();
         // :placeholder-shown reads the text of a field
-        if self.style_index.as_ref().is_some_and(|i| i.reach().placeholder) {
+        // (and :empty: an element with text of its own is not empty)
+        if self.style_index.as_ref().is_some_and(|i| i.reach().placeholder || i.reach().empty) {
             props.push(atoms::TEXT);
+        }
+        if self.style_index.as_ref().is_some_and(|i| i.reach().empty) {
+            props.push(atoms::TEXT_KEY);
         }
         // the properties the state pseudo-classes read (`:read-only`,
         // `:required`, `:in-range`, `:modal`, ...)

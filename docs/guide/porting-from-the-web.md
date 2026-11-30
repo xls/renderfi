@@ -112,7 +112,7 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 | `ul`, `ol`, `li` | blocks; `li` has `display: list-item`, so it gets a marker child of type `li-marker` (`list-style-type`, `list-style-position`, `list-style-image`: see [Display and lists](css.md#display-and-lists)) |
 | `dl`, `dt`, `dd`, `hr` | blocks |
 | `button` | a box (`display: inline-block`, as in browsers; it lays out as a flex row that centers its content while its display is its own: `display: flex` or `grid` from the app makes it a plain container, as in browsers) that holds text, icons and other elements; with rf-widgets the `button` widget, built the same way. Enter or Space on a focused one clicks it. In a form it submits (see [Forms](#forms)) |
-| `input` | the text field; `type` can be `text`, `password`, `email`, `search`, `tel`, `url`, `number`; `value` is its text. Without rf-widgets it looks like a browser's field (a white box, a 1px gray border, 1px 2px of padding, a 13.333px font); with rf-widgets the skin draws it. Like `textarea` and `select` it starts its text at the start (`text-align: start`), not centered by a centered column |
+| `input` | the text field; `type` can be `text`, `password`, `email`, `search`, `tel`, `url`, `number`; `value` is its text. A bound type follows its value: `type={shown ? "text" : "password"}` shows dots while the value is `password`. A text field cannot become a checkbox, a radio, a slider, a file button or a hidden input later: that gives a warning and the field stays as it was. Without rf-widgets it looks like a browser's field (a white box, a 1px gray border, 1px 2px of padding, a 13.333px font); with rf-widgets the skin draws it. Like `textarea` and `select` it starts its text at the start (`text-align: start`), not centered by a centered column |
 | `input type="checkbox"`, `"radio"`, `"range"`, `"number"`, `"date"`, `"time"`, `"color"`, `select` with `option` | widgets of rf-widgets (see [Forms](#forms)). A `select` with no `selected` option chooses its first option that is not disabled; `appearance: none` on it removes the arrow and keeps the text |
 | `input type="file"`, `"hidden"` | a button that asks the app for a file dialog; a node that is not shown (see [Forms](#forms)) |
 | `textarea` | the multi-line field |
@@ -196,6 +196,8 @@ It is the lowest sheet, so a rule of yours changes it. For the app's own theme (
 ```
 
 The background of `:root` (or of `body`, when the root has none) fills the whole window, as in a browser. The page is white when neither has a color.
+
+A page that is taller than the window scrolls, as in a browser: the root is the viewport, `position: sticky` and `fixed` hold against the window, and `overflow` on `html` or `body` is the viewport's (`body { overflow: hidden }` stops the page). See [The page scrolls](scrolling.md#the-page-scrolls).
 
 A page of the preset is light. Its root gets the class `light`, so the form controls of rf-widgets (checkbox, radio, select, buttons) have their light colors. For a dark page, put the class `dark` on the root, or call `skin::set_scheme(&mut ui, Scheme::Dark)`. The CSS property `color-scheme` is not supported yet.
 

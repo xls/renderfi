@@ -158,6 +158,8 @@ The clock only moves when the test moves it. `advance(seconds)` and `tick()` (on
     app.expect_golden_of(&css("checkbox"), &golden, "agree"); // agree.hash (the pixels of one element)
 ```
 
+The tree is `Ui::dump_tree`: one line per node with its type, id, classes, box and properties. The elements inside an inline `<svg>` are not nodes, but they have lines too, under the svg node, marked with `~` (`~ circle .pupil [24 27 3x3]`): their tag, id, classes and box in page coordinates. See [drawing](drawing.md#svg).
+
 On a difference the test fails, and the actual picture goes to the out directory (`out`, which is not in git) as `<name>.png`: look at it there. Run the tests with `RF_BLESS=1` to store the new output as the golden, after you looked at the difference. `golden.check(name).text(ext, s).hash(&surface).finish()` combines the outputs; the modeler golden tests in `crates/renderfi/tests/golden.rs` use it.
 
 ## Text contrast

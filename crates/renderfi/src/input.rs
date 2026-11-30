@@ -639,7 +639,7 @@ impl Ui {
                 // handler is nearer (a tree view, a list that moves a selection);
                 // Space on something clickable is not a scroll
                 let nearer = |h: NodeId, s: NodeId| h == s || !self.ctx.tree().is_ancestor(h, s);
-                if let Some(f) = from.or(self.input.hovered.filter(|&h| self.in_scope(h)))
+                if let Some(f) = from.or(self.input.hovered.filter(|&h| self.in_scope(h))).or(self.ctx.root())
                     && let Some(s) = self.nearest_scroller(f)
                     && handler.as_ref().is_none_or(|(h, _)| !nearer(*h, s))
                     && (key != Key::Char(' ') || self.find_handler(f, atoms::ON_CLICK).is_none_or(|(h, _)| !nearer(h, s)))

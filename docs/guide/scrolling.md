@@ -13,6 +13,31 @@ A node with `overflow: scroll` is a **scroll container**: its children can be la
 
 A scroll only changes the scroll offset. It never restyles or lays out anything, so a scroll frame costs only a new display list, and virtual lists ([`repeat` with `item-size` or `virtual`](virtual-lists.md), `tree-view`) build only the rows that come into view. When nothing moves, `ui.is_animating()` is false and the app loop sleeps.
 
+## The page scrolls
+
+The root is the **viewport**, as the window of a browser is. When the root fills the window (its width and height are `auto`, `100%` or the window's size) and its `overflow` is `visible`, it is a scroll container: what does not fit in the window scrolls, with no `overflow` rule. This is the rule for every app, with or without the HTML preset:
+
+- The wheel, a touchpad, a finger, the keys (when nothing that is focused takes them, also when nothing is focused) and the scroll bar at the right edge of the window scroll the page. A scroll container in the page takes the wheel first; at its end the scroll goes on to the page, unless it has `overscroll-behavior: contain` or `none`.
+- `position: sticky` sticks to the edges of the window, and `position: fixed` stays where it is.
+- `ui.scroll_offset(root)`, `ui.scroll_to(root, ..)` and `ui.scroll_into_view(node, ..)` work for the page.
+- The root draws no clip of its own: the window is the clip. A root whose content fits draws as before.
+- `overflow: hidden` or `clip` on the root stops the page from scrolling (`overflow-x: hidden` stops only the sideways scroll). With the HTML preset, the `overflow` of `body` goes to the viewport when the root's is `visible`, as CSS says; `body` itself then does not clip. So `body { overflow: hidden }` stops the page too.
+- A root with another size (`height: 400px` in a larger window) is a plain box. It scrolls only when its `overflow` says so.
+- `100vh` and `100dvh` are the height of the window.
+
+Apps whose root is a column with its own scroll areas (a toolbar, a list that scrolls, a status bar) fill the window and do not overflow it: nothing changes for them.
+
+```html
+<link rel="preset" href="html">
+<style>
+  .bar { position: sticky; top: 0; height: 52px }
+</style>
+<body>
+  <div class="bar">stays at the top</div>
+  <div style="height: 2000px">the page scrolls</div>
+</body>
+```
+
 ## Scroll bars
 
 A scroll container shows a bar on each side it can scroll: a vertical bar at the right edge (the left edge when the container is right to left) and a horizontal bar at the bottom edge. A bar shows only when the content is larger than the view. It is a thin thumb that floats over the content, as overlay scroll bars do on macOS and in browsers.

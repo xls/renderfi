@@ -884,3 +884,240 @@ fn scrollbar_color_is_inherited_and_restyles_the_bars_inside() {
     ui.update(200.0, 200.0);
     assert_eq!(ui.frame.layout(l).unwrap().bar(), crate::scrollbar::ScrollbarStyle::DEFAULT);
 }
+
+// ---- the viewport: the root scrolls like a page ------------------------------
+
+/// A page of the HTML preset: html and body as high as the window, a
+/// sticky bar, 2000 px of page, a card at the end and a fixed node.
+const PAGE: &str = r#"<html><head><style>
+html, body { margin: 0; height: 100%; }
+.bar { position: sticky; top: 0; height: 52px; }
+.tall { height: 2000px; }
+.card { height: 40px; }
+.pin { position: fixed; bottom: 0; left: 0; width: 100px; height: 30px; }
+</style></head>
+<body>
+  <div class="bar">a sticky bar</div>
+  <div class="tall">2000 px of page</div>
+  <div id="card" class="card">a card</div>
+  <div class="pin">fixed</div>
+</body></html>"#;
+
+const PAGE_SIZE: (f32, f32) = (412.0, 839.0);
+
+fn page(markup: &str) -> (Ui, NodeId) {
+    let mut ui = Ui::with_threads(1);
+    ui.use_html_preset();
+    let root = ui.load_markup(markup).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(PAGE_SIZE.0, PAGE_SIZE.1);
+    (ui, root)
+}
+
+fn page_at(ui: &mut Ui, t: f64, node: NodeId) -> (f32, f32) {
+    ui.set_time(t);
+    ui.update(PAGE_SIZE.0, PAGE_SIZE.1);
+    ui.scroll_offset(node)
+}
+
+fn one(ui: &Ui, sel: &str) -> NodeId {
+    ui.select(sel).unwrap()[0]
+}
+
+#[test]
+fn the_root_scrolls_like_a_page() {
+    let (mut ui, root) = page(PAGE);
+    let (bar, card, pin) = (one(&ui, ".bar"), one(&ui, "#card"), one(&ui, ".pin"));
+    assert_eq!(ui.frame.max_scroll(root), (0.0, 2092.0 - 839.0), "the page is taller than the window");
+    // the wheel scrolls the page (there is no scroll container of its own)
+    ui.input(Input::PointerMove { x: 200.0, y: 400.0 });
+    ui.input(Input::Wheel { dx: 0.0, dy: 500.0 });
+    assert_eq!(page_at(&mut ui, 1.0, root), (0.0, 500.0));
+    assert_eq!(ui.screen_rect(bar).unwrap().y, 0.0, "the sticky bar stays at the top");
+    assert_eq!(ui.screen_rect(pin).unwrap().y, 809.0, "the fixed node stays at the bottom");
+    assert_eq!(ui.screen_rect(card).unwrap().y, 2052.0 - 500.0);
+    // wheel notches glide to the end, where the card shows and is hit
+    for _ in 0..30 {
+        ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
+    }
+    assert_eq!(page_at(&mut ui, 3.0, root).1, 1253.0);
+    let r = ui.screen_rect(card).unwrap();
+    assert_eq!(r.y, 2052.0 - 1253.0);
+    assert!(r.y + r.height <= 839.0);
+    let hit = ui.hit_test(10.0, r.y + 5.0).unwrap();
+    assert!(hit == card || ui.context().tree().is_ancestor(card, hit), "the card takes the pointer");
+    assert_eq!(ui.screen_rect(pin).unwrap().y, 809.0);
+    // the scroll APIs work on the root
+    ui.scroll_to(root, ScrollOptions { y: Some(0.0), behavior: ScrollBehavior::Instant, ..Default::default() });
+    assert_eq!(ui.scroll_offset(root), (0.0, 0.0));
+    ui.scroll_into_view(card, ScrollIntoView { block: ScrollAlign::Start, behavior: ScrollBehavior::Instant, ..Default::default() });
+    assert_eq!(ui.scroll_offset(root), (0.0, 1253.0), "as far as the page goes");
+    // the page has a scroll bar, at the right edge of the window
+    let bars = ui.frame.bars(ui.frame.layout(root).unwrap(), ui.scroll_offset(root));
+    assert!(bars[0].is_some() && bars[1].is_none(), "{bars:?}");
+    // (the thumb is a thin rectangle at the right edge)
+    let list = ui.display_list().flatten();
+    let drawn = list.cmds.iter().any(|c| matches!(c, rf_render::Cmd::Rect { rect, .. } if rect.x > 400.0 && rect.width < 12.0));
+    assert!(drawn, "the bar is drawn");
+}
+
+#[test]
+fn the_root_scrolls_with_keys_and_fingers() {
+    let (mut ui, root) = page(PAGE);
+    let key = |ui: &mut Ui, key: Key| ui.input(Input::Key { key, pressed: true, mods: Modifiers::default() });
+    // nothing is focused and the pointer is not in the window: keys page the page
+    key(&mut ui, Key::PageDown);
+    assert_eq!(ui.scroll_target(root).1, 839.0 * 0.875);
+    key(&mut ui, Key::End);
+    assert_eq!(page_at(&mut ui, 1.0, root).1, 1253.0);
+    key(&mut ui, Key::Home);
+    assert_eq!(page_at(&mut ui, 2.0, root).1, 0.0);
+    key(&mut ui, Key::Char(' '));
+    assert_eq!(page_at(&mut ui, 3.0, root).1, 839.0 * 0.875, "Space is a page");
+    key(&mut ui, Key::Up);
+    assert_eq!(page_at(&mut ui, 4.0, root).1, 839.0 * 0.875 - 40.0);
+    // a finger on a touch screen drags the page and flings it on
+    ui.scroll_to(root, ScrollOptions { y: Some(0.0), behavior: ScrollBehavior::Instant, ..Default::default() });
+    ui.input(Input::PointerMove { x: 200.0, y: 400.0 });
+    ui.set_time(10.0);
+    ui.input(Input::ScrollPhase(ScrollPhase::Began));
+    for i in 1..=10 {
+        ui.set_time(10.0 + i as f64 * 0.01);
+        ui.input(Input::Scroll { dx: 0.0, dy: 10.0, source: ScrollSource::Touch });
+    }
+    ui.set_time(10.11);
+    ui.input(Input::ScrollPhase(ScrollPhase::Ended));
+    assert_eq!(ui.scroll_offset(root).1, 100.0);
+    assert!(ui.is_animating(), "it flings on");
+    let rest = page_at(&mut ui, 15.0, root).1;
+    assert!(rest > 400.0 && rest <= 1253.0, "{rest}");
+    assert!(!ui.is_animating());
+    // and a finger's pointer drag (Input::Pointer) scrolls the page too
+    ui.scroll_to(root, ScrollOptions { y: Some(0.0), behavior: ScrollBehavior::Instant, ..Default::default() });
+    let finger = |ui: &mut Ui, t: f64, phase: PointerPhase, y: f32| {
+        ui.set_time(t);
+        ui.input(Input::Pointer(PointerEvent { phase, x: 200.0, y, kind: PointerKind::Touch, id: 1, ..Default::default() }))
+    };
+    finger(&mut ui, 20.0, PointerPhase::Down, 600.0);
+    for i in 1..=10 {
+        finger(&mut ui, 20.0 + i as f64 * 0.05, PointerPhase::Move, 600.0 - i as f32 * 30.0);
+    }
+    finger(&mut ui, 21.0, PointerPhase::Move, 300.0);
+    finger(&mut ui, 21.5, PointerPhase::Up, 300.0);
+    assert_eq!(page_at(&mut ui, 25.0, root).1, 300.0, "it follows the finger");
+}
+
+/// A page with a list of its own: the list takes the wheel first, and the
+/// page goes on when the list is at its end (scroll chaining), unless the
+/// list says `overscroll-behavior: contain`.
+#[test]
+fn a_list_in_the_page_chains_to_the_page() {
+    let markup = |list_css: &str| {
+        format!(
+            r#"<html><head><style>
+html, body {{ margin: 0 }}
+.list {{ height: 200px; overflow-y: auto; {list_css} }}
+.row {{ height: 50px }}
+.tall {{ height: 1500px }}
+</style></head><body>
+  <div class="list"><div class="row">1</div><div class="row">2</div><div class="row">3</div><div class="row">4</div><div class="row">5</div><div class="row">6</div></div>
+  <div class="tall">more page</div>
+</body></html>"#
+        )
+    };
+    let (mut ui, root) = page(&markup(""));
+    rubber(&mut ui, false);
+    let list = one(&ui, ".list");
+    ui.input(Input::PointerMove { x: 100.0, y: 100.0 });
+    ui.input(Input::Wheel { dx: 0.0, dy: 80.0 });
+    assert_eq!((ui.scroll_offset(list).1, ui.scroll_offset(root).1), (80.0, 0.0), "the list first");
+    ui.input(Input::Wheel { dx: 0.0, dy: 80.0 });
+    assert_eq!((ui.scroll_offset(list).1, ui.scroll_offset(root).1), (100.0, 0.0), "the list is at its end");
+    ui.input(Input::Wheel { dx: 0.0, dy: 80.0 });
+    assert_eq!((ui.scroll_offset(list).1, ui.scroll_offset(root).1), (100.0, 80.0), "then the page");
+
+    let (mut ui, root) = page(&markup("overscroll-behavior: contain"));
+    rubber(&mut ui, false);
+    let list = one(&ui, ".list");
+    ui.input(Input::PointerMove { x: 100.0, y: 100.0 });
+    for _ in 0..4 {
+        ui.input(Input::Wheel { dx: 0.0, dy: 80.0 });
+    }
+    assert_eq!((ui.scroll_offset(list).1, ui.scroll_offset(root).1), (100.0, 0.0), "contain keeps the scroll in the list");
+    // outside the list the wheel scrolls the page
+    ui.input(Input::PointerMove { x: 100.0, y: 400.0 });
+    ui.input(Input::Wheel { dx: 0.0, dy: 80.0 });
+    assert_eq!(ui.scroll_offset(root).1, 80.0);
+}
+
+/// CSS Overflow: the `overflow` of the root, or of `body` when the root's
+/// is `visible`, is the viewport's. `hidden` there stops the page from
+/// scrolling by the user; `body` itself then does not clip.
+#[test]
+fn the_overflow_of_html_or_body_is_the_viewports() {
+    for (css, scrolls) in [("", true), ("body { overflow: hidden }", false), ("html { overflow: hidden }", false), ("body { overflow-x: hidden }", true), ("html { overflow: clip }", false)] {
+        let (mut ui, root) = page(&PAGE.replace("</style>", &format!("{css}</style>")));
+        let body = one(&ui, "body");
+        ui.input(Input::PointerMove { x: 200.0, y: 400.0 });
+        ui.input(Input::Wheel { dx: 0.0, dy: 300.0 });
+        assert_eq!(ui.scroll_offset(root).1 > 0.0, scrolls, "{css:?}");
+        if css.starts_with("body") {
+            let l = ui.layout(body).unwrap();
+            assert!(!l.style.paint.clip && l.style.layout.overflow == rf_layout::Overflow::Visible, "{css:?}: body gave its overflow away");
+        }
+    }
+    // a change of body's overflow reaches the root, and back
+    let (mut ui, root) = page(PAGE);
+    let body = one(&ui, "body");
+    let mode = |ui: &Ui| ui.layout(root).unwrap().style.layout.overflow;
+    assert_eq!(mode(&ui), rf_layout::Overflow::Scroll);
+    ui.set_style(body, "overflow: hidden").unwrap();
+    ui.update(PAGE_SIZE.0, PAGE_SIZE.1);
+    assert_eq!(mode(&ui), rf_layout::Overflow::Hidden);
+    assert!(!ui.layout(body).unwrap().style.paint.clip);
+    ui.frame.invalidate();
+    ui.update(PAGE_SIZE.0, PAGE_SIZE.1);
+    assert_eq!(mode(&ui), rf_layout::Overflow::Hidden, "the same after a full update");
+    ui.set_style(body, "overflow: visible").unwrap();
+    ui.update(PAGE_SIZE.0, PAGE_SIZE.1);
+    assert_eq!(mode(&ui), rf_layout::Overflow::Scroll);
+    // the root's own overflow wins: body keeps its own
+    ui.set_style(root, "overflow: hidden").unwrap();
+    ui.set_style(body, "overflow: auto").unwrap();
+    ui.update(PAGE_SIZE.0, PAGE_SIZE.1);
+    assert_eq!((mode(&ui), ui.layout(body).unwrap().style.layout.overflow), (rf_layout::Overflow::Hidden, rf_layout::Overflow::Scroll));
+}
+
+/// An app's root (no preset) is the viewport too when it fills the window:
+/// it scrolls when its content does not fit. It draws no clip of its own
+/// (the window is the clip), so an app whose content fits draws what it
+/// drew before. A root with a size of its own that is not the window's is
+/// a plain box.
+#[test]
+fn an_app_root_that_fills_the_window_is_the_viewport() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.add(None, "box", "flex-direction: column").unwrap();
+    let mut rows: Vec<NodeId> = (0..5).map(|_| ui.add(Some(root), "box", "height: 30; flex-shrink: 0; background-color: #334455").unwrap()).collect();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    let clips = |ui: &mut Ui| ui.display_list().flatten().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::PushClip { .. })).count();
+    assert_eq!((ui.frame.max_scroll(root), clips(&mut ui)), ((0.0, 0.0), 0), "it fits: the window is the clip");
+    rows.extend((0..5).map(|_| ui.add(Some(root), "box", "height: 30; flex-shrink: 0; background-color: #334455").unwrap()));
+    ui.update(200.0, 200.0);
+    assert_eq!((ui.frame.max_scroll(root), clips(&mut ui)), ((0.0, 100.0), 1), "it scrolls: a clip, and the bar on top");
+    ui.input(Input::PointerMove { x: 10.0, y: 10.0 });
+    ui.input(Input::Wheel { dx: 0.0, dy: 60.0 });
+    assert_eq!(ui.scroll_offset(root), (0.0, 60.0));
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.screen_rect(rows[2]).unwrap().y, 0.0);
+    // a root of another size is a plain box
+    ui.set_style(root, "flex-direction: column; height: 400").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.layout(root).unwrap().style.layout.overflow, rf_layout::Overflow::Visible);
+    ui.set_style(root, "flex-direction: column; overflow: hidden").unwrap();
+    ui.update(200.0, 200.0);
+    ui.set_scroll_offset(root, 0.0, 0.0);
+    ui.input(Input::Wheel { dx: 0.0, dy: 60.0 });
+    assert_eq!(ui.scroll_offset(root), (0.0, 0.0), "overflow: hidden on the root: no scrolling");
+}

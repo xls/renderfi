@@ -31,6 +31,17 @@ Supported elements: `svg` (also nested), `g`, `a`, `switch`, `path`, `rect`, `ci
 Filters use the same effect layers as CSS `filter`: blur, offset, flood, colour matrix, linear component transfer, composite, merge, blend and drop shadow work; a part that cannot be drawn (an inner shadow, turbulence) is left out and the content still shows. CSS filter functions work in `style="filter: ..."`.
 A `mask` reads the luminance of its whole picture times its alpha, so a black shape on a white one cuts a hole. With `mask-type: alpha` it reads the alpha only. `maskUnits`, `maskContentUnits` and the mask region (`x`, `y`, `width`, `height`) work, and a mask and a `clip-path` on one element both cut.
 Supported properties (attributes, `style` or `<style>`): `fill`, `stroke`, `fill-opacity`, `stroke-opacity`, `opacity`, `fill-rule`, `clip-rule`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-dasharray`, `stroke-dashoffset`, `color`, `display`, `visibility`, `transform`, `viewBox`, `preserveAspectRatio`, `clip-path`, `mask`, `mask-type`, `filter`, `mix-blend-mode`, `paint-order`, `vector-effect` (`non-scaling-stroke`: the stroke width is in px on screen, at any size of the picture), `marker`, `marker-start`, `marker-mid`, `marker-end`, `overflow`, `font`, `font-family`, `font-size`, `font-weight`, `font-style`, `text-anchor`. Colours: names, `#rgb`, `rgb()`, `hsl()`.
+The elements inside an inline `<svg>` are part of its picture, not nodes: the svg is one node, and the page's CSS reaches the elements through shape rules ([SVG paint](css.md#svg-paint)). Tools can still see them. `ui.dump_tree()` (and so `rf-inspect tree` and the text of a golden) prints each element that is drawn on a line of its own under the svg node, with its tag, id, classes and box in page coordinates. The line starts with `~`, so it is not taken for a node:
+
+```text
+  svg #face .mood [10 10 40x40] src="inline-svg:100000002" ...
+    ~ g .mood-body [19.5 22.5 12x12]
+      ~ circle .mood-white [19.5 22.5 12x12]
+      ~ circle #p .mood-pupil [24 27 3x3]
+```
+
+The box is the one Chromium gives the element in `getBoundingClientRect`: its geometry with half of its stroke, after the `viewBox` and every `transform`, placed where the picture is drawn in the node's content box. A group's box goes around its children. Elements that are not drawn (in `defs`, with `display: none`, a gradient) have no line. The box of a `text` is a rough guess. The lines are made only when the tree is dumped: the picture is built again for them, and frames pay nothing. An `<svg src="...">` shows a file, as an `<img>` does on the web: it has no lines.
+
 Not supported: SMIL animation, `foreignObject`, `textPath`, files or URLs in `image`. The outer `svg` does not cut what reaches outside it: the node does, with its own `overflow`. Style and animate an icon with CSS on the `svg` node or its parents: `color` (for `currentColor`), `fill`, `stroke`, `stroke-width` and the other SVG paint properties ([SVG paint](css.md#svg-paint)), `opacity`, `transform`.
 
 ```rust

@@ -5085,7 +5085,8 @@
     {"kind": "nodeType", "name": "text", "base": "node", "doc": "A run of text (wraps to its width). Children: span, b and code are rich text; any other node (box, svg, image, a widget) flows in the text like a word, as an HTML inline-block does.", "properties": [
       {"name": "text", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "UTF-8 content. Shown when text-key is empty or has no translation."},
       {"name": "text-key", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Key in the active language table (for example 'menu.file'). {name} placeholders are filled from text-args."},
-      {"name": "text-args", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Placeholder values for text-key, as 'name=value; other=value'."}
+      {"name": "text-args", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Placeholder values for text-key, as 'name=value; other=value'."},
+      {"name": "size-text", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Lines of text, not shown, that the node is at least as wide as (its min-content and max-content width): a select's text is as wide as its widest option, as in browsers. Empty: its own text only."}
     ], "events": []},
     {"kind": "nodeType", "name": "svg", "base": "node", "doc": "A vector image (SVG subset). It takes the image's size unless width or height is set; the image keeps its aspect ratio and is centered.", "properties": [
       {"name": "src", "kind": "string", "values": [], "default": "", "flags": ["layout"], "category": "", "doc": "Inline SVG source ('<svg ...>'), a name registered with Ui::add_svg, or an asset file ('icons/save.svg', a URL). currentColor uses the node's color."},

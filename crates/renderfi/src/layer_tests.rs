@@ -304,6 +304,45 @@ fn scrolling_above_kept_layers_moves_them_and_keeps_their_pictures() {
     assert!(now.iter().zip(&first).all(|(a, b)| a != b), "{first:?} -> {now:?}");
 }
 
+/// The page (the root as the viewport) scrolls like a scroll container:
+/// the layers in it move and keep their pictures.
+#[test]
+fn scrolling_the_page_keeps_the_layer_pictures() {
+    let markup = r#"<box id="page" style="width: 400; height: 300">
+         <box style="width: 300; height: 900; flex-shrink: 0">
+           <box style="width: 100; height: 60; filter: blur(3px); background-color: #ff0000"><text text="soft"/></box>
+           <box style="width: 200; height: 120; perspective: 500px">
+             <box style="width: 200; height: 120; transform-style: preserve-3d; transform: rotateY(20deg)">
+               <box style="width: 100; height: 60; filter: blur(2px); transform: translateZ(-50px); background-color: #00ff00"><text text="far"/></box>
+             </box>
+           </box>
+         </box>
+       </box>"#;
+    let mut ui = ui_with("", markup);
+    let page = ui.find("page").unwrap();
+    assert_eq!(ui.frame.max_scroll(page), (0.0, 600.0), "the page is the viewport");
+    let versions = |l: &DisplayList| layers(&l.flatten()).iter().map(|l| l.cache).collect::<Vec<_>>();
+    let before = versions(&frame(&mut ui));
+    assert_eq!(before.len(), 2);
+    ui.input(Input::PointerMove { x: 300.0, y: 250.0 });
+    ui.input(Input::Wheel { dx: 0.0, dy: 40.0 });
+    assert_eq!(ui.scroll_offset(page), (0.0, 40.0));
+    let list = frame(&mut ui);
+    assert_eq!(versions(&list), before, "the layers only move");
+    ui.frame.invalidate();
+    let fresh = frame(&mut ui);
+    let strip = |l: &DisplayList| {
+        let mut flat = l.flatten();
+        flat.cmds.iter_mut().for_each(|c| {
+            if let Cmd::PushLayer(layer) = c {
+                layer.cache = None;
+            }
+        });
+        flat
+    };
+    assert!(strip(&list) == strip(&fresh), "the same picture as a fresh paint");
+}
+
 #[test]
 fn a_filter_animation_keeps_the_picture_and_blends_function_by_function() {
     let mut ui = ui_with(".panel { filter: blur(0px) brightness(1); transition: filter 100ms linear } .panel.soft { filter: blur(10px) brightness(0.5) }", PANEL);

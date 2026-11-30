@@ -70,7 +70,7 @@ fn lines_of_shaped_text_are_the_lines_of_a_layout() {
         let all: String = texts.concat();
         let boxes: Vec<InlineBox> = offsets
             .into_iter()
-            .map(|o| InlineBox { offset: if o >= all.len() { o } else { all.floor_char_boundary(o) }, width: 10.0 + r.below(40) as f32, height: 8.0 + r.below(30) as f32, align: *r.pick(&[InlineAlign::Baseline(12.0), InlineAlign::Top, InlineAlign::Bottom]) })
+            .map(|o| InlineBox { offset: if o >= all.len() { o } else { all.floor_char_boundary(o) }, width: 10.0 + r.below(40) as f32, height: 8.0 + r.below(30) as f32, align: *r.pick(&[InlineAlign::Baseline(12.0), InlineAlign::Top, InlineAlign::Bottom, InlineAlign::Middle]) })
             .collect();
         let base = LayoutOptions {
             direction: *r.pick(&[Direction::Ltr, Direction::Ltr, Direction::Rtl, Direction::Auto]),

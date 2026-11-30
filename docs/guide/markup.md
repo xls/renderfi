@@ -43,7 +43,7 @@ The built-in types:
 | type | what it is | extra attributes |
 |---|---|---|
 | `box` | A rectangle that lays out its children. Like a `div`. | none |
-| `text` | A run of text. Wraps to its width. | `text`, `text-key`, `text-args` |
+| `text` | A run of text. Wraps to its width. | `text`, `text-key`, `text-args`, `size-text` |
 | `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit`, `password`, and the validation rules `required`, `min-length`, `max-length`, `pattern`, `min`, `max`, `validate` |
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
 | `textarea` | A multi-line text field (an `input`). | `tab-inserts`, plus the attributes of `input` |
@@ -102,6 +102,8 @@ Not supported: boxes inside an `input`, and a caret or selection around a box.
 
 Translated text uses `text-key`. See [themes and languages](themes-and-languages.md).
 
+`size-text` holds lines of text that are not shown: the node is at least as wide as each of them, when its width comes from its text. A select's text uses it to be as wide as its widest option, as in browsers.
+
 ### input
 
 A one-line field. It has a caret, selection, typing, Backspace/Delete, word moves with Ctrl, Home/End, Shift to extend, mouse click and drag.
@@ -114,7 +116,7 @@ The typed text is its `text` property. The app owns the clipboard (`ui.selected_
 - `on-change` sends an action after each edit. `on-submit` sends one on Enter.
 - Clicking or tabbing to an input starts editing with all text selected.
 - To read it: `ui.get(node, atoms::TEXT)`. To set it: `ui.set(node, atoms::TEXT, "...")`. This is fine while the user is typing in it: the caret moves back inside the new text.
-- `password` shows every character as a dot (•). The `text` is unchanged. `ui.selected_text()` gives nothing for it, so a password is never copied, and screen readers hear dots. Ctrl+Left/Right go to the ends, and input methods are off. The `password-field` widget adds a show/hide button.
+- `password` shows every character as a dot (•). The `text` is unchanged. `ui.selected_text()` gives nothing for it, so a password is never copied, and screen readers hear dots. Ctrl+Left/Right go to the ends, and input methods are off. The tools show dots too: the tree dump, the inspector, rf-testkit's reports, and the signals that the field's text reads (their value in the signal list and the change log). The `password-field` widget adds a show/hide button.
 - `readonly`: the user can select and copy the text but not change it (typing, pasting, cutting and undo do nothing). Code can still set it.
 - Validation rules, checked inside a `form` by `rf-app-kit` ([App kit](app-kit.md#form-validation)): `required` (not empty), `min-length` and `max-length` (characters; `max-length` does not stop typing), `pattern` (the whole text matches a small regex subset), `min` and `max` (the text is a number in this range, written as text, like `min="0.5"`), `step` (the number is `min`, or 0, plus a whole number of steps), and `validate` (validators the app registered, by name).
 
@@ -199,7 +201,7 @@ Any node with `contenteditable="true"` becomes a rich text editor in place: the 
 </box>
 ```
 
-- `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). SVG markup written inside the element is its picture too: `<svg viewBox="0 0 24 24" style="width: 24"><path d="M4 12h16"/></svg>`. The attributes the node does not know (`viewBox`, `fill`, `stroke` ...) belong to the picture; `id`, `class`, `style`, `width`, `height` and handlers belong to the node. The elements inside are not nodes. `currentColor` is the node's `color`. See [drawing](drawing.md). `icon` is for stylesheets: it shows another picture in place of `src` (a registered name, `url(file.svg)`, or inline SVG in quotes). Skins replace the icons of widgets with it: see [skinning](skinning.md#icons).
+- `svg`: `src` is a name given to `ui.add_svg(name, source)`, or inline SVG text (`src='<svg ...>'`). SVG markup written inside the element is its picture too: `<svg viewBox="0 0 24 24" style="width: 24"><path d="M4 12h16"/></svg>`. The attributes the node does not know (`viewBox`, `fill`, `stroke` ...) belong to the picture; `id`, `class`, `style`, `width`, `height` and handlers belong to the node. The elements inside are not nodes (`ui.dump_tree()` shows them under the node on lines that start with `~`). `currentColor` is the node's `color`. See [drawing](drawing.md). `icon` is for stylesheets: it shows another picture in place of `src` (a registered name, `url(file.svg)`, or inline SVG in quotes). Skins replace the icons of widgets with it: see [skinning](skinning.md#icons).
 - `image`: `src` is a name given to `ui.set_image(name, w, h, pixels)`. Set the pixels **before** the first update, or you get a warning. `fit` is `contain` (default), `cover`, `fill` or `none`. Animated files (GIF, APNG, WebP) play while the node is on screen; `playing="false"` pauses them (see [Animated images](drawing.md#animated-images)).
 - `canvas`: `src` is a name given to `ui.set_drawing(name, &drawing)`. It has no size of its own: size it with CSS.
 - `loading` of an `image` is `eager` (the default: its file is asked for at once) or `lazy`: with `loading="lazy"` the file is asked for only when the node comes near the view, as on the web (see [observers](observers.md#lazy-content-build-a-row-when-it-comes-near)).

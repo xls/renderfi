@@ -351,3 +351,26 @@ fn bad_values_warn() {
     assert!(w.iter().any(|w| w.contains("text-box-edge")), "{w:?}");
     assert!(w.iter().any(|w| w.contains("hyphenate-character")), "{w:?}");
 }
+
+/// `letter-spacing` as in Chromium: it is added after every letter, the
+/// last one too, so a shrink-to-fit box around the text grows by the
+/// spacing times the number of letters. With `text-transform` the
+/// letters measured are the transformed ones, and an `em` of the spacing
+/// is the element's font size (also through a custom property).
+#[test]
+fn letter_spacing_is_after_every_letter_of_the_transformed_text() {
+    let mut ui = Ui::with_threads(1);
+    ui.use_html_preset();
+    ui.set_stylesheet("t", ":root { --tr: -0.01em } .ask { display: flex; flex-direction: column; align-items: center } h1 { margin: 0; font-size: 28px; font-weight: 800 } .tight { letter-spacing: var(--tr) } .up { text-transform: uppercase }").unwrap();
+    let root = ui
+        .load_markup(r#"<div style="width: 600px"><div class="ask"><h1 id="plain">WHEN'S YOUR BIRTHDAY?</h1></div><div class="ask"><h1 id="tight" class="tight">WHEN'S YOUR BIRTHDAY?</h1></div><div class="ask"><h1 id="up" class="tight up">When's your birthday?</h1></div><div class="ask"><h1 id="one" class="tight">W</h1></div><div class="ask"><h1 id="one-plain">W</h1></div></div>"#)
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(800.0, 600.0);
+    let w = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().rect.width;
+    // 21 letters, each 0.28px less (widths are in 1/64 px, as in Chromium)
+    let spaced = w("plain") - 21.0 * 0.28;
+    assert!((w("tight") - spaced).abs() <= 1.0 / 64.0, "{} {}", w("tight"), spaced);
+    assert_eq!(w("up"), w("tight"), "the uppercase letters are measured");
+    assert!((w("one-plain") - 0.28 - w("one")).abs() <= 1.0 / 64.0, "one letter has its spacing too");
+}

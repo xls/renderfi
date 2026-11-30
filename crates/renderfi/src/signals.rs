@@ -99,6 +99,10 @@ pub(crate) struct Sig {
     owner: Sid,
     computed: Option<Box<Computed>>,
     pub list: Option<Box<List>>,
+    /// The text of a password field reads it: tools (the signal list,
+    /// the change log, the bindings of a node) show dots, not the value.
+    /// It stays set for the life of the signal.
+    secret: bool,
 }
 
 /// Where the value of an expression goes.
@@ -359,7 +363,7 @@ impl Signals {
         if let Some(&s) = self.ids.get(path) {
             return s;
         }
-        let sig = Sig { path: path.into(), value: Value::Null, deps: Vec::new(), dead: 0, generation: self.generation_floor, dirty: false, applied: false, feeds: false, mark: 0, done: 0, owner: NO_SIG, computed: None, list: None };
+        let sig = Sig { path: path.into(), value: Value::Null, deps: Vec::new(), dead: 0, generation: self.generation_floor, dirty: false, applied: false, feeds: false, mark: 0, done: 0, owner: NO_SIG, computed: None, list: None, secret: false };
         let s = match self.free.pop() {
             Some(s) => {
                 let generation = self.sigs[s as usize].generation;
@@ -768,6 +772,14 @@ macro_rules! signals {
 
 /// Is `path` a path of signals: dotted names (`a.b.c`; a row key may
 /// start with a digit), or a state of a component instance (`#1f.open`).
+/// A secret value as tools show it: one dot per character of its text.
+pub(crate) fn masked(v: &Value) -> Value {
+    match v {
+        Value::Null => Value::Null,
+        v => Value::from(crate::frame::mask_text(&expr::text(v))),
+    }
+}
+
 pub(crate) fn valid_path(p: &str) -> bool {
     let p = p.strip_prefix('#').unwrap_or(p);
     !p.is_empty()
@@ -1013,6 +1025,9 @@ impl Ui {
         self.signals.bound.entry(node).or_default().props.push((prop, s, two_way));
         self.signals.two_way += two_way as usize;
         let v = self.signals.value(s).clone();
+        if prop == atoms::TEXT {
+            self.secret_text(node);
+        }
         if v != Value::Null {
             self.apply_signal(node, prop, v, s);
         } else if two_way {
@@ -1043,6 +1058,9 @@ impl Ui {
         }
         let i = self.signals.add_binding(Binding { expr, sigs: sigs.into(), target, dirty: false, warned: Cell::new(false), template: false, error: None });
         self.signals.bound.entry(node).or_default().binds.push(i);
+        if target == Target::Prop(node, atoms::TEXT) {
+            self.secret_text(node);
+        }
         self.run_binding(i);
         Ok(())
     }
@@ -1163,12 +1181,37 @@ impl Ui {
 
     /// What follows a property that a signal set: a `<show>` builds or
     /// removes its children, a component instance shows a changed prop.
-    fn signal_set_hooks(&mut self, node: NodeId, prop: Atom) {
+    pub(crate) fn signal_set_hooks(&mut self, node: NodeId, prop: Atom) {
         if prop == atoms::WHEN {
             self.sync_show(node);
+        } else if prop == atoms::PASSWORD {
+            self.secret_text(node);
+        } else if self.html.as_ref().is_some_and(|h| h.type_attr == prop) {
+            self.html_input_type_changed(node);
         }
         self.sync_component(node); // (one map lookup when there are components)
     }
+
+    /// `node` is a password field: the signals its text reads become
+    /// secret (see `Sig::secret`).
+    pub(crate) fn secret_text(&mut self, node: NodeId) {
+        if !crate::frame::is_password(&self.ctx, node) {
+            return;
+        }
+        let Some(b) = self.signals.bound.get(&node) else { return };
+        let mut sids: Vec<Sid> = b.props.iter().filter(|p| p.0 == atoms::TEXT).map(|p| p.1).collect();
+        for &i in &b.binds {
+            if let Some(Some(bind)) = self.signals.bindings.get(i as usize)
+                && bind.target == Target::Prop(node, atoms::TEXT)
+            {
+                sids.extend(bind.sigs.iter());
+            }
+        }
+        for s in sids {
+            self.signals.sigs[s as usize].secret = true;
+        }
+    }
+
 
     /// Run the expression of binding `i` and put its value where it goes.
     fn run_binding(&mut self, i: u32) {
@@ -1875,6 +1918,7 @@ impl Ui {
                 Some(c) => c.cache.get().cloned().unwrap_or_default(),
                 None => sig.value.clone(),
             };
+            let value = if sig.secret { masked(&value) } else { value };
             let readers = sig.deps.iter().filter_map(|d| self.reader_info(*d)).collect();
             let (reads, runs, computed_at) = match &sig.computed {
                 Some(c) => (c.sigs.iter().map(|&r| self.signals.sigs[r as usize].path.to_string()).collect(), c.runs.get(), (c.runs.get() > 0).then(|| c.at.get())),
