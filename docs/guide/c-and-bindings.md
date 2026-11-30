@@ -17,7 +17,7 @@ Nothing is written by hand twice, so a language binding cannot drift from the li
 
 Rebuild everything after a spec change with `cargo run -p rf-gen`. `cargo run -p rf-gen -- --check` fails if a generated file is stale.
 
-Build the library: `cargo build --release -p rf-capi`. The scripts `scripts/build_c_example.sh`, `scripts/build_cpp_example.sh` and `scripts/check_guide.sh` build and run the examples. On Windows they are `scripts\build_c_example.cmd` and so on (`.cmd` for cmd.exe, `.ps1` for PowerShell; see [scripts/README.md](../../scripts/README.md)).
+Build the library: `cargo build --release -p rf-capi --features cpu-renderer`. The examples write pictures with no window (`rfRenderToImage`), which needs the CPU renderer; a library for an app that only draws in windows leaves the feature out (the default) and is about 1 MB smaller. The scripts `scripts/build_c_example.sh`, `scripts/build_cpp_example.sh` and `scripts/check_guide.sh` build and run the examples. On Windows they are `scripts\build_c_example.cmd` and so on (`.cmd` for cmd.exe, `.ps1` for PowerShell; see [scripts/README.md](../../scripts/README.md)).
 
 ## What the C API can do
 
@@ -474,18 +474,18 @@ The keys are `RfKey` values; `RF_KEY_FUNCTION` is a function key (F1 to F24), wi
 Build and run: `scripts/check_guide.sh`, or by hand:
 
 ```sh
-cargo build --release -p rf-capi
+cargo build --release -p rf-capi --features cpu-renderer
 cc -std=c11 -Iinclude my_app.c target/release/librenderfi_c.a -lpthread -ldl -lm -o my_app
 ```
 
 On Windows: `scripts\check_guide.cmd` (or `scripts\check_guide.ps1`), or by hand from a Visual Studio developer prompt:
 
 ```bat
-cargo build --release -p rf-capi
+cargo build --release -p rf-capi --features cpu-renderer
 cl /std:c11 /MD /utf-8 /Iinclude my_app.c /link target\release\renderfi_c.lib kernel32.lib ws2_32.lib userenv.lib ntdll.lib ...
 ```
 
-The list of system libraries is long. rustc prints it (`cargo rustc --release -p rf-capi --lib --crate-type staticlib -- --print native-static-libs`), and the scripts keep it in `target\release\renderfi_c.lib.native-libs.txt`. `clang-cl` takes the same options as `cl`.
+The list of system libraries is long. rustc prints it (`cargo rustc --release -p rf-capi --features cpu-renderer --lib --crate-type staticlib -- --print native-static-libs`), and the scripts keep it in `target\release\renderfi_c.lib.native-libs.txt`. `clang-cl` takes the same options as `cl`.
 
 A larger example, with reflection (listing every type and property) and error handling, is `examples/c/hello.c`.
 
@@ -1155,7 +1155,7 @@ def add_from_thread(ui, parent):
     t.join()
 ```
 
-Run: `cargo build --release -p rf-capi && python3 examples/python/guide.py`.
+Run: `cargo build --release -p rf-capi --features cpu-renderer && python3 examples/python/guide.py`.
 
 ## Swift
 
@@ -1169,10 +1169,10 @@ Run: `cargo build --release -p rf-capi && python3 examples/python/guide.py`.
 How to run it on a Mac (no Xcode project needed):
 
 1. Install the command line tools (`xcode-select --install`) or Xcode, and Rust (`rustup`).
-2. In the renderfi folder: `cargo build --release -p rf-capi`.
+2. In the renderfi folder: `cargo build --release -p rf-capi --features cpu-renderer`.
 3. `cd examples/swift && swift run`. A window opens; close it to end the demo. `RF_AUTOCLOSE_MS=3000 swift run` closes it after three seconds, `RF_RENDERER=cpu swift run` draws with the CPU renderer instead of Metal.
 
-`scripts/build_swift_example.sh` does steps 2 and 3, with the linker flags rustc names. `Package.swift` lists the macOS frameworks the library needs; when a link fails on a missing symbol, compare it with `cargo rustc --release -p rf-capi --lib --crate-type staticlib -- --print native-static-libs`. To work in Xcode, open `examples/swift/Package.swift`.
+`scripts/build_swift_example.sh` does steps 2 and 3, with the linker flags rustc names. `Package.swift` lists the macOS frameworks the library needs; when a link fails on a missing symbol, compare it with `cargo rustc --release -p rf-capi --features cpu-renderer --lib --crate-type staticlib -- --print native-static-libs`. To work in Xcode, open `examples/swift/Package.swift`.
 
 On Linux the same steps work with Swift from swift.org.
 

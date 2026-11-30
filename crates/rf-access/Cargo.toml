@@ -22,8 +22,9 @@ rf-dbus = { path = "../rf-dbus" }
 rf-objc = { path = "../rf-objc" }
 
 [dev-dependencies]
-# The tests use renderfi with its default features (fonts).
-renderfi = { path = "../renderfi" }
+# The tests use renderfi with its default features (fonts) and draw with
+# the CPU renderer.
+renderfi = { path = "../renderfi", features = ["cpu-renderer"] }
 rf-dbus = { path = "../rf-dbus" }
 # what the widgets answer a screen reader: sliders, the data grid, tree tables
 rf-widgets = { path = "../rf-widgets" }

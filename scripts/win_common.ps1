@@ -167,7 +167,7 @@ function Get-Compiler([string]$FromEnv) {
     return $null
 }
 
-# The static C library of a release build (cargo build --release -p rf-capi).
+# The static C library of a release build (cargo build --release -p rf-capi --features cpu-renderer).
 function Get-CLibrary([string]$Root) {
     $target = $env:CARGO_TARGET_DIR
     if (-not $target) { $target = Join-Path $Root "target" }
@@ -193,7 +193,7 @@ function Get-NativeLibs {
     if ($NoCargo) { return @() }
     foreach ($try in 1, 2) {
         # rustc prints the list as a note on the error stream; cmd joins the streams
-        $lines = @(cmd /s /c "cargo rustc -q --release -p rf-capi --lib --crate-type staticlib -- --print native-static-libs 2>&1")
+        $lines = @(cmd /s /c "cargo rustc -q --release -p rf-capi --features cpu-renderer --lib --crate-type staticlib -- --print native-static-libs 2>&1")
         if ($LASTEXITCODE -ne 0) {
             foreach ($line in $lines) { Write-Err ([string]$line) }
             exit 1

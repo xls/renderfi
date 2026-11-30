@@ -188,6 +188,11 @@ impl Viewport {
 
     // ---- the picture ----------------------------------------------------------
 
+    /// The name of the view's image (a render target with a GPU).
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     // region: take-scene
     /// The scene to draw when the picture is out of date: the image name,
     /// its size in device pixels, and the scene. `None`: nothing changed.

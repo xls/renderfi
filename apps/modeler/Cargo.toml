@@ -3,8 +3,14 @@ name = "modeler"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "The renderfi modeler demo in a native window"
+description = "The renderfi modeler demo, in a native window or a browser"
 publish = false
+
+[features]
+# The CPU renderer: the fallback when no GPU works (RF_RENDERER=cpu), with
+# soft3d for the 3D views. Off by default: the modeler draws with the GPU
+# (Vulkan, Direct3D 12, Metal or WebGPU). Never on the web.
+cpu-renderer = ["rf-app/cpu-renderer", "rf-render/cpu-renderer"]
 
 [build-dependencies]
 rf-bundle = { path = "../../crates/rf-bundle" }
@@ -19,12 +25,23 @@ mesh = { package = "modeler-mesh", path = "crates/mesh" }
 timeline = { package = "modeler-timeline", path = "crates/timeline" }
 rf-widgets = { path = "../../crates/rf-widgets" }
 rf-platform = { path = "../../crates/rf-platform" }
-rf-app = { path = "../../crates/rf-app" }
+# the web build has no developer tools and no screen reader bridge (as
+# the showcase): the second table adds them natively
+rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-services = { path = "../../crates/rf-services" }
 rf-app-kit = { path = "../../crates/rf-app-kit" }
-rf-profiler = { path = "../../crates/rf-profiler" }
-# RF_RECORD: write the input as a test script
-rf-testkit = { path = "../../crates/rf-testkit" }
+# RF_RECORD: write the input as a test script (the recorder only: no CPU
+# renderer, so it builds for the web too)
+rf-testkit = { path = "../../crates/rf-testkit", default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rf-app = { path = "../../crates/rf-app" }
 
 [dev-dependencies]
+# the tests compare pictures of the CPU renderer, and draw the 3D views with
+# it (views.rs has the CPU path in tests too: a package with no library
+# cannot turn on its own feature)
+rf-render = { path = "../../crates/rf-render", features = ["cpu-renderer"] }
+rf-testkit = { path = "../../crates/rf-testkit" }
 rf-trace = { path = "../../crates/rf-trace" }
+rf-profiler = { path = "../../crates/rf-profiler" }

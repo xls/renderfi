@@ -9,7 +9,7 @@ Direct3D 12 renderer. Each has its own part.
 API as rf-vulkan and rf-metal (`rf_render::gpu::Renderer` and
 `RenderTargets`), so rf-app, the modeler, vterm and the profiler use it
 without changes. rf-app picks it on Windows: `rf_app::GpuRenderer` is
-`D3d12Renderer` there. `RF_RENDERER=cpu` forces the CPU renderer (fatmap).
+`D3d12Renderer` there. `RF_RENDERER=cpu` forces the CPU renderer (fatmap) in a build with the feature `cpu-renderer`; the default build has no CPU renderer.
 
 **State: written on Linux, run and tested on Windows by the user.** The code
 compiles for `x86_64-pc-windows-msvc` (with the tests, clippy clean) and runs
@@ -32,7 +32,8 @@ things were also tested on Linux:
 - No crates and no import libraries. `d3d12.dll`, `dxgi.dll` and
   `d3dcompiler_47.dll` are opened at run time through `rf-syslib`
   (`src/loader.rs`). A program still starts on a machine without them, and
-  rf-app then uses the CPU renderer.
+  rf-app then uses the CPU renderer when the build has it (the feature
+  `cpu-renderer`); without it rf-app says that no GPU works.
 - 3D render targets need Windows 10 version 1703 (they resolve a part of a
   multisampled image, `ResolveSubresourceRegion`).
 
@@ -40,7 +41,7 @@ things were also tested on Linux:
 
 | variable | effect |
 |---|---|
-| `RF_RENDERER=cpu` | rf-app uses the CPU renderer |
+| `RF_RENDERER=cpu` | rf-app uses the CPU renderer (a build with `cpu-renderer`) |
 | `RF_D3D12_DEBUG=1` | turn on the Direct3D debug layer and print its warnings and errors to stderr |
 | `RF_D3D12_WARP=1` | use the software adapter (to tell a driver bug from ours, and for machines without a GPU) |
 | `RF_D3D12_SHADER_CACHE=0` | do not keep compiled shaders |
@@ -160,8 +161,9 @@ Start with the debug layer on: install the optional Windows feature
    be horizontal: text is gray, or follows the vertical stripe order.
 10. **vterm.** `cargo run --release -p vterm`: text is sharp, scrolling a
     full screen of text stays at the screen's rate.
-11. **The CPU fallback.** `set RF_RENDERER=cpu` and start the modeler: it
-    says "CPU (fatmap)" and looks the same.
+11. **The CPU fallback.** `set RF_RENDERER=cpu` and start the modeler
+    with the CPU renderer (`cargo run --release -p modeler --features
+    cpu-renderer`): it says "CPU (fatmap)" and looks the same.
 12. **Precompiled shaders.** Run `scripts\compile_shaders_hlsl.ps1`, build
     with `--features precompiled-shaders`, run step 3 again.
 13. **Numbers.** `cargo test --release -p rf-d3d12 --test modeler --
@@ -233,7 +235,7 @@ Needs Windows 10 version 1703 or later (per-monitor DPI, version 2).
 3. **Build and run.**
 
    ```bat
-   scripts\bootstrap.cmd
+   scripts\bootstrap.cmd          rem fatmap: only for the tests and the feature cpu-renderer
    cargo run --release -p modeler
    cargo run --release -p multiwindow
    cargo run --release -p rf-platform --example window

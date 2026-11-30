@@ -444,7 +444,7 @@ One JSON message per line. A request has an `id`, a `method` and `params`; the a
 | `Input.dispatchMouseEvent` | type, x, y, button?, modifiers?, deltaX?, deltaY? | `mousePressed`, `mouseReleased`, `mouseMoved` or `mouseWheel`. Modifiers: Alt 1, Ctrl 2, Meta 4, Shift 8. |
 | `Input.dispatchKeyEvent` | type, key?, text?, modifiers? | `keyDown`, `keyUp` or `char`. |
 | `Input.insertText` | text | Type text into the focused field. |
-| `Page.captureScreenshot` | format?, scale?, clip?, nodeId? | A PNG in base64 (`data`), drawn by the CPU renderer. GPU render targets (3D views) are empty in it. |
+| `Page.captureScreenshot` | format?, scale?, clip?, nodeId? | A PNG in base64 (`data`), drawn by the CPU renderer. GPU render targets (3D views) are empty in it. It needs the feature `cpu-renderer` (of rf-app or rf-inspect); without it the method fails and says so. |
 | `Page.getLayoutMetrics` | | The viewport size. |
 | `Accessibility.getFullAXTree` | | The accessibility tree as a flat list. |
 | `Accessibility.getPartialAXTree` | nodeId | The accessibility node of one node, and what is inside it. |

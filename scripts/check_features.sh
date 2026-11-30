@@ -55,13 +55,16 @@ check_crate rf-intl locales
 check_crate rf-widgets basic tree-view data-grid property-grid dock pickers code-editor skins
 check_crate rf-access bridge
 check_crate rf-app cpu-renderer tools accessibility
+check_crate rf-testkit cpu-renderer
+check_crate rf-inspect agent cpu-renderer
+check_crate modeler cpu-renderer
 check_crate rf-capi cpu-renderer widgets code-editor node-graph lsp tools accessibility images font-sans store net router intl
 check_crate rf-store ui widgets charts sqlite
 
 # the presets of the guide
 check -p slim-builds                          # core + basic widgets, no tools, no CPU renderer, PNG and JPEG
 check -p game-hud --no-default-features       # core only, no widgets, no tools, no CPU renderer
-check -p game-hud                             # ... with its screenshots (the CPU renderer)
+check -p game-hud --features shots            # ... with its screenshots (the CPU renderer)
 check -p rf-capi --no-default-features --features font-sans,animations   # the slimmest C library
 check --workspace --all-targets               # everything
 
@@ -83,7 +86,7 @@ case "${1:-}" in size | size-only) ;; *) exit 0 ;; esac
 # no pixels there: its frames fail, which costs nothing.)
 target=${CARGO_TARGET_DIR:-target}
 cargo build -q --profile slim -p slim-builds
-cargo build -q --profile slim -p game-hud --no-default-features
+cargo build -q --profile slim -p game-hud
 cargo build -q --profile dist -p modeler
 row() {
     bin=$target/$2

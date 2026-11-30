@@ -3,7 +3,7 @@
 //!   cargo run --release -p game-hud
 //!   RF_AUTOCLOSE_MS=3000 cargo run --release -p game-hud   # closes itself
 //!   RF_PLATFORM=headless RF_AUTOCLOSE_MS=1000 ...           # no window at all
-//!   cargo run --release -p game-hud -- --shots out/game_hud # PNGs, no window
+//!   cargo run --release -p game-hud --features shots -- --shots out/game_hud # PNGs, no window
 //!   cargo run --release -p game-hud -- --demo               # the game plays itself
 //!
 //! The game is a top-down arena shooter (game.rs). How to play:

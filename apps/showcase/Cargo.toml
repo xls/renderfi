@@ -47,6 +47,9 @@ rf-markdown = { path = "../../crates/rf-markdown" }
 rf-math = { path = "../../crates/rf-math" }
 
 [dev-dependencies]
+# The tests run the real loop on the headless platform: it draws with the
+# CPU renderer (off by default in rf-app).
+rf-app = { path = "../../crates/rf-app", features = ["cpu-renderer"] }
 rf-testkit = { path = "../../crates/rf-testkit" }
 # The 3D demos are drawn by the CPU renderer and by Vulkan, frame by frame.
 rf-render = { path = "../../crates/rf-render" }

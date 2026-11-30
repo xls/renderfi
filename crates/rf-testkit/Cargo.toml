@@ -5,6 +5,15 @@ edition.workspace = true
 license.workspace = true
 description = "A headless UI test driver for renderfi apps: locators, input, waiting, assertions, screenshots and goldens"
 
+[features]
+# Screenshots and golden pictures (`screenshot`, `expect_golden`...) are
+# drawn by the CPU renderer, so this feature turns it on in renderfi. It is
+# on by default: tests want pictures. Without it (`default-features =
+# false`) the driver, locators, goldens of text and the input recorder
+# remain, and the crate builds for the web.
+default = ["cpu-renderer"]
+cpu-renderer = ["renderfi/cpu-renderer", "rf-render/cpu-renderer", "rf-contract/cpu-renderer"]
+
 [dependencies]
 rf-util = { path = "../rf-util" }
 renderfi = { path = "../renderfi" }

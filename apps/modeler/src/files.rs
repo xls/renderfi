@@ -8,20 +8,32 @@
 //! files (its `.bin` buffers and its images): the import is tried with
 //! what is there, asks for what is missing, and is tried again when that
 //! arrived.
+//!
+//! On the web there are no paths: a file the user picks or drops is a
+//! `blob:` URL with its name after the `#` (rf-services, the page's
+//! loader), and `fetch` reads it ([`Loader::install`] makes `HttpAssets`
+//! the URL source). The files a `.gltf` names are found by name among the
+//! files picked or dropped with it. Save and Export are downloads.
 
 use crate::doc::{Doc, Mode};
 use mesh::animation::Target;
 use mesh::{Scene, Texture};
-use renderfi::{AssetEvent, AssetSink, AssetSource, Ui};
-use std::borrow::Cow;
+use renderfi::{AssetEvent, Ui};
+#[cfg(not(target_arch = "wasm32"))]
+use {
+    renderfi::{AssetSink, AssetSource},
+    std::borrow::Cow,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Reads `file://` URLs from the disk on a thread: the asset source for
 /// the files the user opens.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct DiskFiles;
 
+#[cfg(not(target_arch = "wasm32"))]
 impl AssetSource for DiskFiles {
     fn read(&self, _path: &str) -> Option<Cow<'_, [u8]>> {
         None // nothing at once
@@ -39,8 +51,52 @@ impl AssetSource for DiskFiles {
     }
 }
 
+/// The URL a path is loaded from: a `blob:` URL of the web as it is, a
+/// path of the disk as a `file://` URL.
 fn url(path: &Path) -> String {
-    format!("file://{}", path.display())
+    let text = path.to_string_lossy();
+    if text.starts_with("blob:") { text.into_owned() } else { format!("file://{}", path.display()) }
+}
+
+/// The name of a file: for a `blob:` URL the name after the `#`.
+pub fn file_name(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    match text.strip_prefix("blob:").and_then(|t| t.rsplit_once('#')) {
+        Some((_, name)) => percent_decode(name),
+        None => path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+    }
+}
+
+/// `%20` and the like in a file name, decoded.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The extension of a file's name, in lower case.
+fn extension(path: &Path) -> String {
+    let name = file_name(path);
+    Path::new(&name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+/// A file a scene can be opened from.
+fn is_scene(path: &Path) -> bool {
+    matches!(extension(path).as_str(), "obj" | "gltf" | "glb" | "rfscene")
 }
 
 /// A file that is being opened.
@@ -73,12 +129,36 @@ pub struct Loader {
     loads: Vec<Load>,
     /// What arrived, by URL.
     arrived: HashMap<String, Result<Arc<[u8]>, String>>,
+    /// The web: the files picked or dropped together, by name (their
+    /// `blob:` URLs), for the files a `.gltf` names.
+    given: HashMap<String, String>,
 }
 
 impl Loader {
-    /// Call once before the first load: `file://` URLs come from the disk.
+    /// Call once before the first load: `file://` URLs come from the disk
+    /// (on the web: `blob:` URLs come from the page's `fetch`).
     pub fn install(ui: &mut Ui) {
+        #[cfg(not(target_arch = "wasm32"))]
         ui.set_url_source(DiskFiles);
+        #[cfg(target_arch = "wasm32")]
+        ui.set_url_source(renderfi::HttpAssets::new());
+    }
+
+    /// Open the files the user picked or dropped together: each scene file
+    /// (OBJ, glTF, GLB, a saved scene). The others are what a `.gltf`
+    /// among them may name (its buffers and images); a file of the disk
+    /// that is no scene is tried anyway, so its error shows.
+    pub fn open_all(&mut self, ui: &mut Ui, paths: &[PathBuf], add: bool) {
+        for path in paths {
+            if url(path).starts_with("blob:") {
+                self.given.insert(file_name(path), url(path));
+            }
+        }
+        for path in paths {
+            if is_scene(path) || !url(path).starts_with("blob:") {
+                self.open(ui, path, add);
+            }
+        }
     }
 
     /// Begin to open `path` (OBJ, glTF, GLB or a saved scene).
@@ -94,7 +174,7 @@ impl Loader {
     fn start(&mut self, ui: &mut Ui, path: &Path, kind: LoadKind) {
         match ui.load_file(&url(path)) {
             Ok(()) => self.loads.push(Load { path: path.to_path_buf(), kind }),
-            Err(e) => eprintln!("{e}"),
+            Err(e) => crate::warn(&e),
         }
     }
 
@@ -122,7 +202,7 @@ impl Loader {
                             crate::materials::set_map(doc, material, slot, texture);
                             done.push(Loaded::Image(load.path));
                         }
-                        Err(e) => done.push(Loaded::Failed(format!("{}: {e}", load.path.display()))),
+                        Err(e) => done.push(Loaded::Failed(format!("{}: {e}", file_name(&load.path)))),
                     },
                 }
                 continue;
@@ -154,11 +234,12 @@ impl Loader {
                     doc.trim_caches();
                     done.push(Loaded::Opened { path: load.path, textured });
                 }
-                Some(Err(e)) => done.push(Loaded::Failed(format!("{}: {e}", load.path.display()))),
+                Some(Err(e)) => done.push(Loaded::Failed(format!("{}: {e}", file_name(&load.path)))),
             }
         }
         if self.loads.is_empty() {
             self.arrived.clear();
+            self.given.clear();
         }
         done
     }
@@ -170,24 +251,42 @@ impl Loader {
             Ok(b) => b.clone(),
             Err(e) => return Some(Err(e.clone())),
         };
-        let ext = load.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let ext = extension(&load.path);
         let text = || String::from_utf8_lossy(&bytes).into_owned();
         let scene = match ext.as_str() {
             "obj" => mesh::obj::import_obj(&text()),
             "rfscene" => Scene::load(&text()),
             "gltf" | "glb" => {
-                // the files a .gltf names are next to it
+                // the files a .gltf names are next to it (on the web: among
+                // the files given with it)
                 let dir = load.path.parent().map(Path::to_path_buf).unwrap_or_default();
+                let blob = url(&load.path).starts_with("blob:");
                 let (mut missing, mut failed) = (Vec::new(), None);
-                let scene = mesh::gltf::import(&bytes, |uri| match self.arrived.get(&url(&dir.join(uri))) {
-                    Some(Ok(b)) => Some(b.to_vec()),
-                    Some(Err(e)) => {
-                        failed = Some(e.clone());
-                        None
-                    }
-                    None => {
-                        missing.push(url(&dir.join(uri)));
-                        None
+                let given = &self.given;
+                let arrived = &self.arrived;
+                let scene = mesh::gltf::import(&bytes, |uri| {
+                    let wanted = if blob {
+                        let name = percent_decode(uri.rsplit('/').next().unwrap_or(uri));
+                        match given.get(&name) {
+                            Some(u) => u.clone(),
+                            None => {
+                                failed = Some(format!("the file '{name}' is missing: choose or drop it with the .gltf file"));
+                                return None;
+                            }
+                        }
+                    } else {
+                        url(&dir.join(uri))
+                    };
+                    match arrived.get(&wanted) {
+                        Some(Ok(b)) => Some(b.to_vec()),
+                        Some(Err(e)) => {
+                            failed = Some(e.clone());
+                            None
+                        }
+                        None => {
+                            missing.push(wanted);
+                            None
+                        }
                     }
                 });
                 if let Some(e) = failed {
@@ -214,7 +313,7 @@ impl Loader {
 
 /// An image file as a decoded texture, named after the file.
 pub fn image_texture(path: &Path, bytes: &[u8]) -> Result<Texture, String> {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = file_name(path);
     let mut scene = Scene::new();
     scene.add_texture(Texture { name, encoded: bytes.to_vec(), mime: mime_of(bytes).to_string(), ..Texture::default() });
     decode_textures(&mut scene);
@@ -249,7 +348,7 @@ pub fn decode_textures(scene: &mut Scene) {
                 // rf-image gives premultiplied pixels; the scene keeps straight alpha
                 t.pixels = image.pixels().iter().map(|&p| unpremultiply(p)).collect();
             }
-            Err(e) => eprintln!("texture '{}': {e:?}", texture.name),
+            Err(e) => crate::warn(&format!("texture '{}': {e:?}", texture.name)),
         }
     }
 }
@@ -328,13 +427,25 @@ pub struct Dialogs {
     export_gltf: Option<rf_services::RequestId>,
     /// The last "saved" notification and the file it is about.
     saved: Option<(rf_services::RequestId, PathBuf)>,
-    /// The profiler's Save, Load and Export JSON.
+    /// The profiler's Save, Load and Export JSON (not on the web: no tools).
+    #[cfg(not(target_arch = "wasm32"))]
     pub profiler: Option<rf_app::ProfilerFiles>,
 }
 
 impl Dialogs {
     pub fn new(services: rf_services::Services, parent: rf_services::ParentWindow) -> Dialogs {
-        Dialogs { services, parent, open: None, image: None, save: None, export: None, export_gltf: None, saved: None, profiler: None }
+        Dialogs {
+            services,
+            parent,
+            open: None,
+            image: None,
+            save: None,
+            export: None,
+            export_gltf: None,
+            saved: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            profiler: None,
+        }
     }
 
     fn dialog(&self, title: &str) -> rf_services::FileDialog {
@@ -342,7 +453,12 @@ impl Dialogs {
     }
 
     pub fn open(&mut self) {
-        let d = self.dialog("Open a scene or a model").filter("3D files", &["*.rfscene", "*.obj", "*.gltf", "*.glb"]).filter("All files", &["*"]);
+        // (the web: the files a .gltf names are chosen with it)
+        let d = self.dialog("Open a scene or a model").filter("3D files", &["*.rfscene", "*.obj", "*.gltf", "*.glb"]);
+        #[cfg(target_arch = "wasm32")]
+        let d = d.filter("glTF buffers and images", &["*.bin", "*.png", "*.jpg", "*.jpeg", "*.webp"]).multiple();
+        #[cfg(not(target_arch = "wasm32"))]
+        let d = d.filter("All files", &["*"]);
         self.open = Some(self.services.open_files(&d));
     }
 
@@ -369,9 +485,14 @@ impl Dialogs {
         self.export_gltf = Some(self.services.save_file(&d));
     }
 
+    /// Write a saved or exported file (on the web: a download) and say so.
     fn written(&mut self, path: &Path, bytes: impl AsRef<[u8]>, title: &str) {
-        if let Err(e) = std::fs::write(path, bytes) {
-            eprintln!("cannot write {}: {e}", path.display());
+        if let Err(e) = rf_services::write_file(path, bytes.as_ref()) {
+            crate::warn(&e.to_string());
+            return;
+        }
+        // (a page has no notifications: the browser shows the download)
+        if cfg!(target_arch = "wasm32") {
             return;
         }
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -382,21 +503,21 @@ impl Dialogs {
     /// Answers of the dialogs and notifications.
     pub fn events(&mut self, ui: &mut Ui, doc: &mut Doc, loader: &mut Loader) {
         use rf_services::Event;
-        // (the profiler is an add-in of the UI: `rf_app::tools`)
+        // (the profiler is an add-in of the UI: `rf_app::tools`; not on the web)
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(p) = &mut self.profiler {
             rf_app::tools::with_profiler(ui, |tool, _| p.ask(&mut tool.tool, &mut self.services));
         }
         for e in self.services.take_events() {
-            let profilers = self.profiler.as_mut().and_then(|p| rf_app::tools::with_profiler(ui, |tool, ui| p.answer(&mut tool.tool, ui, &e)));
-            if profilers == Some(true) {
-                continue;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let profilers = self.profiler.as_mut().and_then(|p| rf_app::tools::with_profiler(ui, |tool, ui| p.answer(&mut tool.tool, ui, &e)));
+                if profilers == Some(true) {
+                    continue;
+                }
             }
             match e {
-                Event::Files { request, paths } if Some(request) == self.open => {
-                    if let Some(path) = paths.first() {
-                        loader.open(ui, path, false);
-                    }
-                }
+                Event::Files { request, paths } if Some(request) == self.open => loader.open_all(ui, &paths, false),
                 Event::Files { request, paths } if self.image.is_some_and(|i| i.0 == request) => {
                     if let (Some(path), Some((_, material, slot))) = (paths.first(), self.image.take()) {
                         loader.open_image(ui, path, material, slot);
@@ -420,12 +541,31 @@ impl Dialogs {
                 Event::NotificationAction { request, action } if action == "show" && self.saved.as_ref().is_some_and(|s| s.0 == request) => {
                     let folder = self.saved.as_ref().and_then(|s| s.1.parent()).map(Path::to_path_buf).unwrap_or_default();
                     if let Err(e) = self.services.open_path(&folder) {
-                        eprintln!("{e}");
+                        crate::warn(&e.to_string());
                     }
                 }
-                Event::Failed { error, .. } => eprintln!("{error}"),
+                Event::Failed { error, .. } => crate::warn(&error),
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blob_url_of_the_web_is_loaded_as_it_is_and_named_after_its_fragment() {
+        let blob = Path::new("blob:http://localhost:8000/1f2e#my%20scene.GLB");
+        assert_eq!(url(blob), "blob:http://localhost:8000/1f2e#my%20scene.GLB");
+        assert_eq!(file_name(blob), "my scene.GLB");
+        assert_eq!(extension(blob), "glb");
+        assert!(is_scene(blob));
+        assert!(!is_scene(Path::new("blob:http://localhost:8000/9a#scene.bin")));
+        let disk = Path::new("/tmp/a b/cube.obj");
+        assert_eq!(url(disk), "file:///tmp/a b/cube.obj");
+        assert_eq!(file_name(disk), "cube.obj");
+        assert_eq!(extension(disk), "obj");
     }
 }
