@@ -1,0 +1,22 @@
+<box class="demo l-fields">
+  <text class="hint">field-sizing: content makes a field as large as its text. Type in the fields: the words in the sentence grow and shrink, the tags fit their names, and the message box gets a line taller for each new line, up to its max-height. The field at the bottom keeps the fixed size, for comparison.</text>
+  <box class="sentence">
+    <text>I want to fly to</text>
+    <input class="grow-input word try" text="Lisbon"/>
+    <text>with</text>
+    <input class="word" text="two friends"/>
+    <text>in</text>
+    <input class="word month" placeholder="month"/>
+  </box>
+  <box class="tags">
+    <input class="tag" text="design"/>
+    <input class="tag" text="css"/>
+    <input class="tag" text="a long tag name"/>
+    <input class="tag" placeholder="+ add"/>
+  </box>
+  <box class="composer">
+    <textarea class="message" text="Hello! This box is as tall as its text.&#10;Press Enter for a new line and it grows."/>
+    <button class="send" label="Send"><svg src="icons/send.svg"/></button>
+  </box>
+  <box class="fixed-row"><text class="label">field-sizing: fixed</text><input class="fixed" text="The text scrolls inside a fixed box"/></box>
+</box>

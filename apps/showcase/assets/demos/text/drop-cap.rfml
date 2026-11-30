@@ -1,0 +1,10 @@
+<box class="demo x-cap">
+  <text class="hint">::first-letter styles the first letter of a text, and ::first-line its first line as it is broken for the width of the box. Make the article narrower: the first line holds fewer words, and the small capitals follow it.</text>
+  <button class="play switch try" on-click="toggle"><svg/><text>Narrow</text></button>
+  <box class="article">
+    <text class="kicker">Field notes</text>
+    <text class="head">The night the lake froze</text>
+    <text class="lead">Winter came in one night. It was the coldest night of the year. The wind stopped a little after ten, and the lake went still. By midnight the water near the shore had a thin skin of ice that rang when a stone touched it, and the sound ran out across the dark.</text>
+    <text class="p">We walked down with a lamp. The ice took the light and gave it back in long blue lines, as if the lake had veins. Nobody spoke. At two in the morning the sound started: a long, low note across the water, then another, higher.</text>
+  </box>
+</box>

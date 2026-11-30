@@ -1,0 +1,33 @@
+<box class="demo l-sub">
+  <text class="hint">Each card is a grid with grid-template-rows: subgrid. It uses the three rows of the outer grid, so the titles, the lists and the prices line up across the cards, whatever their length. Turn subgrid off to see each card lay out alone.</text>
+  <button class="play switch try" on-click="toggle"><svg/><text>Turn subgrid off</text></button>
+  <box class="cards">
+    <box class="card">
+      <box class="head"><text class="name">Starter</text><text class="tag">For one person</text></box>
+      <box class="list">
+        <text class="item">One project</text>
+        <text class="item">Sync on two devices</text>
+      </box>
+      <box class="foot"><text class="price">$0</text><button>Start</button></box>
+    </box>
+    <box class="card best">
+      <box class="head"><text class="name">Team</text><text class="tag">For a group that shares its work, with roles and reviews</text></box>
+      <box class="list">
+        <text class="item">Every project</text>
+        <text class="item">Shared folders</text>
+        <text class="item">Comments and reviews</text>
+        <text class="item">History of 90 days</text>
+      </box>
+      <box class="foot"><text class="price">$12</text><button>Choose Team</button></box>
+    </box>
+    <box class="card">
+      <box class="head"><text class="name">Studio</text><text class="tag">For large teams</text></box>
+      <box class="list">
+        <text class="item">Everything in Team</text>
+        <text class="item">Single sign-on</text>
+        <text class="item">A person to call</text>
+      </box>
+      <box class="foot"><text class="price">$29</text><button>Talk to us</button></box>
+    </box>
+  </box>
+</box>

@@ -1,0 +1,24 @@
+<box class="demo m-contrast">
+  <text class="hint">contrast-color() gives white or black, the one that reads better on a colour: every button below has one rule for its text, whatever its background. if() picks a value by a variable: one button rule makes the small, medium and large buttons, and the danger tone, from --size and --tone.</text>
+  <box class="swatches">
+    <button class="sw" data-bg="#1a1b26"><text>Night</text></button>
+    <button class="sw" data-bg="#2f5fd0"><text>Blue</text></button>
+    <button class="sw" data-bg="#7dcfff"><text>Cyan</text></button>
+    <button class="sw" data-bg="#9ece6a"><text>Green</text></button>
+    <button class="sw" data-bg="#e0af68"><text>Amber</text></button>
+    <button class="sw" data-bg="#ff9e64"><text>Orange</text></button>
+    <button class="sw" data-bg="#b4233c"><text>Crimson</text></button>
+    <button class="sw" data-bg="#6d3fd1"><text>Violet</text></button>
+    <button class="sw" data-bg="#414868"><text>Slate</text></button>
+    <button class="sw" data-bg="#c0caf5"><text>Mist</text></button>
+    <button class="sw" data-bg="#0f766e"><text>Teal</text></button>
+    <button class="sw" data-bg="#ffffff"><text>White</text></button>
+  </box>
+  <box class="sizes">
+    <button class="btn sm"><text>Small</text></button>
+    <button class="btn"><text>Medium</text></button>
+    <button class="btn lg"><text>Large</text></button>
+    <button class="btn lg danger"><text>Delete all</text></button>
+    <button class="btn sm danger"><text>Remove</text></button>
+  </box>
+</box>

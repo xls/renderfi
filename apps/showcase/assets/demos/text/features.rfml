@@ -1,0 +1,35 @@
+<box class="demo x-feat">
+  <text class="hint">OpenType features of the font, from CSS: font-variant-* names the common ones and font-feature-settings turns any feature on or off by its tag. Click a switch to change its row.</text>
+  <box class="rows">
+    <box class="feat">
+      <button class="chip f1 try" on-click="toggle"><text>proportional-nums</text></button>
+      <box class="sample receipt">
+        <box class="line"><text>Coffee</text><text class="num">111.11</text></box>
+        <box class="line"><text>Bread, whole grain</text><text class="num">88.80</text></box>
+        <box class="line"><text>Apples, 1 kg</text><text class="num">10.01</text></box>
+        <box class="line total"><text>Total</text><text class="num">209.92</text></box>
+      </box>
+      <text class="note">Digits of one width line up in columns (tabular-nums); proportional digits do not.</text>
+    </box>
+    <box class="feat">
+      <button class="chip f2" on-click="toggle"><text>"frac"</text></button>
+      <text class="sample big frac">1/2 cup of flour, 3/4 cup of milk</text>
+      <text class="note">The feature "frac" (diagonal-fractions) draws 1/2 as one fraction.</text>
+    </box>
+    <box class="feat">
+      <button class="chip f3" on-click="toggle"><text>small-caps</text></button>
+      <text class="sample big caps">Chapter One: The Lake</text>
+      <text class="note">font-variant-caps: small-caps draws the lower case letters as small capitals.</text>
+    </box>
+    <box class="feat">
+      <button class="chip f4" on-click="toggle"><text>oldstyle-nums</text></button>
+      <text class="sample big onum">Since 1987, open 24 hours</text>
+      <text class="note">Old style digits rise and fall like lower case letters.</text>
+    </box>
+    <box class="feat">
+      <button class="chip f5" on-click="toggle"><text>slashed-zero</text></button>
+      <text class="sample big zero">Code 0O0-1I1-8B8</text>
+      <text class="note">A slash in the zero tells it apart from the letter O.</text>
+    </box>
+  </box>
+</box>

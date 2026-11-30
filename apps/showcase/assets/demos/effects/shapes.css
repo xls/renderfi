@@ -1,0 +1,52 @@
+/* clip-path shapes that morph on hover. Two shapes of the same kind
+   with the same commands blend point by point. */
+.e-shapes .row { gap: 30px; align-items: flex-start }
+.e-shapes .cell { flex-direction: column; align-items: center; gap: 10px }
+.e-shapes .shape { width: 170px; height: 150px; cursor: pointer;
+  transition: clip-path 600ms cubic-bezier(0.5, 0, 0.2, 1.3) }
+
+.e-shapes .blob {
+  background-image: radial-gradient(circle at 30% 25%, #ffffffa0, #ffffff00 40%), linear-gradient(135deg, #7dcfff, #7aa2f7 50%, #bb9af7);
+  clip-path: shape(from 50% 2%, curve to 98% 45% with 88% 2%, curve to 55% 98% with 100% 90%,
+                   curve to 4% 60% with 15% 100%, curve to 50% 2% with 0% 10%, close);
+}
+.e-shapes .blob:hover {
+  clip-path: shape(from 45% 12%, curve to 92% 30% with 70% -5%, curve to 75% 92% with 110% 70%,
+                   curve to 10% 85% with 40% 110%, curve to 45% 12% with -10% 40%, close);
+}
+
+/* two pieces of four points each: a triangle cut in two, then two bars */
+.e-shapes .play {
+  background-image: linear-gradient(135deg, #9ece6a, #41a6b5);
+  clip-path: path("M 50 25 L 85 45 L 85 105 L 50 125 Z M 85 45 L 125 75 L 125 75 L 85 105 Z");
+}
+.e-shapes .play:hover {
+  clip-path: path("M 48 30 L 76 30 L 76 120 L 48 120 Z M 94 30 L 122 30 L 122 120 L 94 120 Z");
+}
+
+/* a speech bubble: the tail is three of its commands */
+.e-shapes .bubble {
+  align-items: center; justify-content: center; padding-bottom: 24px;
+  background-image: linear-gradient(160deg, #e0af68, #ff9e64);
+  clip-path: shape(from 12% 0%, hline to 88%, curve to 100% 12% with 100% 0%, vline to 66%,
+                   curve to 88% 78% with 100% 78%, hline to 42%, line to 18% 100%, line to 26% 78%,
+                   hline to 12%, curve to 0% 66% with 0% 78%, vline to 12%, curve to 12% 0% with 0% 0%, close);
+}
+.e-shapes .bubble:hover {
+  clip-path: shape(from 12% 0%, hline to 88%, curve to 100% 12% with 100% 0%, vline to 66%,
+                   curve to 88% 78% with 100% 78%, hline to 76%, line to 86% 100%, line to 58% 78%,
+                   hline to 12%, curve to 0% 66% with 0% 78%, vline to 12%, curve to 12% 0% with 0% 0%, close);
+}
+.e-shapes .say { font-size: 22px; font-weight: bold; color: #1a1b26 }
+
+.e-shapes .star {
+  background-image: conic-gradient(from 30deg, #f7768e, #ff9e64, #e0af68, #f7768e);
+  clip-path: polygon(50% 2%, 62% 36%, 98% 38%, 69% 59%, 80% 95%, 50% 73%, 20% 95%, 31% 59%, 2% 38%, 38% 36%);
+}
+.e-shapes .star:hover {
+  clip-path: polygon(50% 2%, 80% 12%, 98% 38%, 92% 72%, 80% 95%, 50% 100%, 20% 95%, 8% 72%, 2% 38%, 20% 12%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .e-shapes .shape { transition-duration: 0ms }
+}

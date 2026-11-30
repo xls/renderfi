@@ -1,0 +1,41 @@
+/* attr(name type, fallback): an attribute of the node, read as a type */
+.m-attr .fill { height: 100%; border-radius: 4px;
+  width: attr(data-value %, 0%);
+  background-color: attr(data-color type(<color>), gray) }
+.m-attr .fill::after { content: attr(data-value) "%"; position: absolute; left: calc(100% + 6px); top: 1px;
+  font-size: 11px; font-weight: bold; color: var(--muted) }
+
+/* sibling-index(): 1, 2, 3 ... among the siblings; sibling-count(): how many */
+@keyframes m-attr-in { from { opacity: 0; translate: -24px 0 } }
+.m-attr .item { animation: m-attr-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(sibling-index() * 90ms) }
+.m-attr .item { border-left-color: hsl(calc(190 + sibling-index() * 28) 75% 68%) }
+
+@keyframes m-attr-pulse { 0%, 100% { scale: 0.6; opacity: 0.35 } 40% { scale: 1; opacity: 1 } }
+.m-attr .dot { position: absolute; left: 70px; top: 70px; width: 16px; height: 16px; border-radius: 8px;
+  background-color: hsl(calc(sibling-index() * 30) 80% 68%);
+  transform: rotate(calc(sibling-index() / sibling-count() * 1turn)) translateY(-58px);
+  animation: m-attr-pulse 1.2s ease-in-out infinite;
+  animation-delay: calc(sibling-index() / sibling-count() * 1.2s) }
+
+.m-attr .row { align-items: stretch; gap: 18px }
+.m-attr .panel { flex-direction: column; gap: 10px; padding: 16px; border-radius: 14px;
+  background-color: var(--panel); border: 1px solid var(--line) }
+.m-attr .title { font-weight: bold }
+.m-attr .bar { align-items: center; gap: 10px; width: 300px }
+.m-attr .name { width: 80px; color: var(--muted); font-size: 12px }
+.m-attr .track { flex-grow: 1; height: 18px; border-radius: 4px; background-color: var(--line) }
+.m-attr .top { justify-content: space-between; align-items: center; width: 280px }
+.m-attr .replay { padding: 2px 10px; font-size: 12px }
+.m-attr .list { flex-direction: column; gap: 6px }
+.m-attr .item { align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; border-left-width: 3px; border-left-style: solid;
+  background-color: color-mix(in oklab, var(--panel), var(--fg) 5%) }
+.m-attr .av { width: 22px; height: 22px; border-radius: 11px; flex-shrink: 0;
+  background-image: linear-gradient(135deg, #7aa2f7, #bb9af7) }
+.m-attr .ring-panel { align-items: center }
+.m-attr .ring { width: 156px; height: 156px }
+
+@media (prefers-reduced-motion: reduce) {
+  .m-attr .item { animation: none }
+  .m-attr .dot { animation-duration: 2.4s }
+}

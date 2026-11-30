@@ -1,0 +1,23 @@
+<box class="demo m-scope">
+  <text class="hint">@scope keeps rules inside a part of the tree. Both cards use the same classes (title, body, action), but each @scope styles its own card. The last rule has a lower limit: @scope (.post) to (.comments) colours the links of the post, and stops at the comments.</text>
+  <box class="row">
+    <box class="news">
+      <text class="title">The lake froze in one night</text>
+      <text class="body">By morning the whole village came down to see it.</text>
+      <button class="action"><text>Read the story</text></button>
+    </box>
+    <box class="shop">
+      <text class="title">Ice skates, size 42</text>
+      <text class="body">Hardly used. Sharp and ready for the lake.</text>
+      <button class="action"><text>Buy for $40</text></button>
+    </box>
+  </box>
+  <box class="post">
+    <text class="title">A post</text>
+    <text class="body">The post has <span class="link">a link</span> and <span class="link">another link</span>, both in the scope.</text>
+    <box class="comments">
+      <text class="title">Comments</text>
+      <text class="body">A comment with <span class="link">a link</span>: below the lower limit, so the rule does not reach it.</text>
+    </box>
+  </box>
+</box>

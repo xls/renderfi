@@ -1,0 +1,31 @@
+<box class="demo m-attr">
+  <text class="hint">attr() with a type reads an attribute of the node as a length, a percentage or a colour: the bars take their width and colour from data-value and data-color. sibling-index() is the place of a node among its siblings: the list comes in one row after the other and the dots of the ring find their angle and colour, with no style per item.</text>
+  <box class="row">
+    <box class="panel">
+      <text class="title">Languages</text>
+      <box class="bar"><text class="name">Rust</text><box class="track"><box class="fill" data-value="68" data-color="#f7768e"/></box></box>
+      <box class="bar"><text class="name">CSS</text><box class="track"><box class="fill" data-value="54" data-color="#7aa2f7"/></box></box>
+      <box class="bar"><text class="name">TypeScript</text><box class="track"><box class="fill" data-value="37" data-color="#bb9af7"/></box></box>
+      <box class="bar"><text class="name">C</text><box class="track"><box class="fill" data-value="21" data-color="#e0af68"/></box></box>
+      <box class="bar"><text class="name">Python</text><box class="track"><box class="fill" data-value="12" data-color="#9ece6a"/></box></box>
+    </box>
+    <box class="panel">
+      <box class="top"><text class="title">Inbox</text><button class="replay try" on-click="replay"><text>Play again</text></button></box>
+      <box class="list">
+        <box class="item"><box class="av"/><text>Ada: the build is green</text></box>
+        <box class="item"><box class="av"/><text>Grace: notes from the meeting</text></box>
+        <box class="item"><box class="av"/><text>Alan: a question about the grid</text></box>
+        <box class="item"><box class="av"/><text>Linus: new release tonight</text></box>
+        <box class="item"><box class="av"/><text>Margaret: the launch plan</text></box>
+        <box class="item"><box class="av"/><text>Ken: lunch?</text></box>
+      </box>
+    </box>
+    <box class="panel ring-panel">
+      <text class="title">A ring of twelve</text>
+      <box class="ring">
+        <box class="dot"/><box class="dot"/><box class="dot"/><box class="dot"/><box class="dot"/><box class="dot"/>
+        <box class="dot"/><box class="dot"/><box class="dot"/><box class="dot"/><box class="dot"/><box class="dot"/>
+      </box>
+    </box>
+  </box>
+</box>

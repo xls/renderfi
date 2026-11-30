@@ -1,0 +1,10 @@
+<box class="demo e-layers">
+  <text class="hint">mask-image takes layers, like background-image. mask-composite says how each layer joins the layers below it: add, subtract, intersect or exclude. mask-mode: luminance reads the brightness of a layer instead of its alpha.</text>
+  <box class="row">
+    <box class="cell"><box class="pic ring"><box class="edge"/><text class="word">Gradient border</text></box><text class="label">exclude: content-box from border-box</text></box>
+    <box class="cell"><box class="pic hole"/><text class="label">subtract: a round hole</text></box>
+    <box class="cell"><box class="pic dots"/><text class="label">intersect: dots in a circle</text></box>
+    <box class="cell"><box class="pic soft"/><text class="label">intersect: soft on all four edges</text></box>
+    <box class="cell"><box class="pic lum"/><text class="label">mask-mode: luminance</text></box>
+  </box>
+</box>

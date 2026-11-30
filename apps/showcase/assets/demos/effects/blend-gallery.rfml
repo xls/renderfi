@@ -1,0 +1,27 @@
+<box class="demo e-gallery">
+  <text class="hint">mix-blend-mode mixes a box with what is behind it. Each tile is a photo with a gradient box on top; the gradient uses the mode under the tile. isolation: isolate on the tile keeps the mix inside it. The second row mixes the layers of one background with background-blend-mode: duotones.</text>
+  <box class="grid">
+    <box class="cell"><box class="tile"><box class="top normal"/></box><text class="label">normal</text></box>
+    <box class="cell"><box class="tile"><box class="top multiply"/></box><text class="label">multiply</text></box>
+    <box class="cell"><box class="tile"><box class="top screen"/></box><text class="label">screen</text></box>
+    <box class="cell"><box class="tile"><box class="top overlay"/></box><text class="label">overlay</text></box>
+    <box class="cell"><box class="tile"><box class="top darken"/></box><text class="label">darken</text></box>
+    <box class="cell"><box class="tile"><box class="top lighten"/></box><text class="label">lighten</text></box>
+    <box class="cell"><box class="tile"><box class="top color-dodge"/></box><text class="label">color-dodge</text></box>
+    <box class="cell"><box class="tile"><box class="top color-burn"/></box><text class="label">color-burn</text></box>
+    <box class="cell"><box class="tile"><box class="top hard-light"/></box><text class="label">hard-light</text></box>
+    <box class="cell"><box class="tile"><box class="top soft-light"/></box><text class="label">soft-light</text></box>
+    <box class="cell"><box class="tile"><box class="top difference"/></box><text class="label">difference</text></box>
+    <box class="cell"><box class="tile"><box class="top exclusion"/></box><text class="label">exclusion</text></box>
+    <box class="cell"><box class="tile"><box class="top hue"/></box><text class="label">hue</text></box>
+    <box class="cell"><box class="tile"><box class="top saturation"/></box><text class="label">saturation</text></box>
+    <box class="cell"><box class="tile"><box class="top color"/></box><text class="label">color</text></box>
+    <box class="cell"><box class="tile"><box class="top luminosity"/></box><text class="label">luminosity</text></box>
+  </box>
+  <box class="duos">
+    <box class="cell"><box class="duo d1"/><text class="label">luminosity, normal</text></box>
+    <box class="cell"><box class="duo d2"/><text class="label">multiply</text></box>
+    <box class="cell"><box class="duo d3"/><text class="label">screen</text></box>
+    <box class="cell"><box class="duo d4"/><text class="label">color</text></box>
+  </box>
+</box>

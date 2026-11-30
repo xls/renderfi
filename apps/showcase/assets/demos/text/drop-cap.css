@@ -1,0 +1,17 @@
+/* ::first-letter: a large raised capital. ::first-line: small capitals
+   on the first line, wherever the width breaks it. */
+.x-cap .article { display: block; width: 620px; padding: 28px 32px; border-radius: 14px;
+  background-color: var(--panel); border: 1px solid var(--line); transition: width 500ms ease-in-out }
+.x-cap:has(.switch.on) .article { width: 360px }
+.x-cap .kicker { display: block; color: #e0af68; font-size: 11px; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase }
+.x-cap .head { display: block; margin: 6px 0 16px; font-size: 26px; font-weight: bold; text-wrap: balance }
+.x-cap .lead, .x-cap .p { display: block; line-height: 1.65; margin: 0 0 12px }
+
+.x-cap .lead::first-letter { font-size: 3.4em; font-weight: bold; color: #f7768e; line-height: 1 }
+.x-cap .lead::first-line { font-variant-caps: small-caps; letter-spacing: 0.06em; color: var(--fg); font-weight: 600 }
+.x-cap .p { color: var(--muted) }
+.x-cap .p::first-line { color: var(--fg) }
+
+@media (prefers-reduced-motion: reduce) {
+  .x-cap .article { transition: none }
+}

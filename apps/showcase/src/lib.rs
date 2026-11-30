@@ -366,7 +366,8 @@ pub fn check_demo(css: &str, markup: &str) -> Check {
 /// innermost `{ ... }` blocks, without custom properties, values with
 /// `var()`, and the properties that only some nodes have (`content`) or
 /// that the styling pass checks (`transition`, `animation`), `icon`
-/// (an `svg` node takes it, a box does not) and `src` (of `@font-face`).
+/// (an `svg` node takes it, a box does not), `src`, and the descriptors of
+/// `@counter-style`, `@property` and `@font-face`.
 fn declarations(css: &str) -> Vec<(String, String)> {
     let mut text = String::new();
     let mut rest = css;
@@ -377,9 +378,24 @@ fn declarations(css: &str) -> Vec<(String, String)> {
     text.push_str(rest);
     let skip = ["content", "transition", "animation", "icon", "src"];
     let mut out = Vec::new();
-    for block in text.split('{').skip(1) {
+    let blocks: Vec<&str> = text.split('{').collect();
+    for (i, block) in blocks.iter().enumerate().skip(1) {
         let Some(end) = block.find('}') else { continue };
-        for decl in block[..end].split(';') {
+        // (the descriptors of @counter-style, @property and @font-face are no properties)
+        let prelude = blocks[i - 1].rsplit(['}', ';']).next().unwrap_or("").trim();
+        if ["@counter-style", "@property", "@font-face"].iter().any(|at| prelude.starts_with(at)) {
+            continue;
+        }
+        // (split where no parenthesis is open: `if(a: 1px; else: 2px)` is one value)
+        let mut depth = 0i32;
+        for decl in block[..end].split(|c| {
+            depth += match c {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            c == ';' && depth == 0
+        }) {
             let Some((name, value)) = decl.split_once(':') else { continue };
             let (name, value) = (name.trim(), value.trim().trim_end_matches("!important").trim());
             if name.is_empty() || name.starts_with("--") || value.contains("var(") || skip.contains(&name) {

@@ -1,0 +1,18 @@
+/* display: contents gives a box no box: its children are laid out as
+   children of its parent. Here they become cells of the form's grid. */
+.l-contents .form {
+  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px 18px; align-items: center;
+  width: 480px; padding: 20px; border-radius: 14px; background-color: var(--panel); border: 1px solid var(--line);
+}
+.l-contents .pair { display: contents }
+.l-contents .lab { justify-self: end; color: var(--muted); transition: color 150ms ease }
+.l-contents .pair:hover .lab { color: var(--accent) }
+.l-contents .chips { gap: 6px; flex-wrap: wrap }
+.l-contents .chip { padding: 3px 10px; border-radius: 999px; font-size: 12px;
+  background-color: color-mix(in oklab, var(--accent) 18%, transparent); color: var(--fg) }
+
+/* off: each row is a box again, one cell of the grid each */
+.l-contents:has(.switch.on) .pair {
+  display: flex; grid-column: 1 / -1; align-items: center; gap: 18px; padding: 6px 8px; border-radius: 8px;
+  border: 1px dashed #f7768e; background-color: #f7768e14;
+}

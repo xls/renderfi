@@ -1,0 +1,27 @@
+/* Better line breaks with one property each */
+.x-wrap .balance { text-wrap: balance }
+.x-wrap .pretty { text-wrap: pretty }
+.x-wrap .hyphen { hyphens: auto }
+
+.x-wrap .pairs { gap: 26px; align-items: flex-start; flex-wrap: wrap }
+.x-wrap .pair { flex-direction: column; gap: 10px }
+.x-wrap .card { flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 12px;
+  background-color: var(--panel); border: 1px solid var(--line); transition: width 500ms ease-in-out }
+.x-wrap .card.on { border-color: color-mix(in oklab, var(--accent) 60%, var(--line)) }
+.x-wrap .tag { font-family: mono; font-size: 11px; color: var(--muted) }
+.x-wrap .card.on .tag { color: var(--accent) }
+.x-wrap .h { font-size: 21px; font-weight: bold; line-height: 1.25 }
+.x-wrap .body { line-height: 1.5 }
+.x-wrap .narrow { text-align: justify }
+
+/* the widths: the button changes them */
+.x-wrap .w1 { width: 300px }
+.x-wrap .w2 { width: 280px }
+.x-wrap .w3 { width: 170px }
+.x-wrap:has(.switch.on) .w1 { width: 380px }
+.x-wrap:has(.switch.on) .w2 { width: 240px }
+.x-wrap:has(.switch.on) .w3 { width: 140px }
+
+@media (prefers-reduced-motion: reduce) {
+  .x-wrap .card { transition: none }
+}

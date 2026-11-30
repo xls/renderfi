@@ -1,0 +1,26 @@
+/* contrast-color(): white or black, whichever has more contrast. The
+   background comes from the button's data-bg attribute. */
+.m-contrast .sw {
+  background-color: attr(data-bg type(<color>), gray);
+  color: contrast-color(attr(data-bg type(<color>), gray));
+  width: 96px; height: 56px; justify-content: center; align-items: center;
+  border-radius: 12px; border: 1px solid #ffffff20; font-weight: bold;
+}
+.m-contrast .swatches { display: grid; grid-template-columns: repeat(6, 96px); gap: 10px }
+
+/* if(): one rule, three sizes and two tones */
+.m-contrast .btn { --size: md; --tone: normal }
+.m-contrast .btn.sm { --size: sm }
+.m-contrast .btn.lg { --size: lg }
+.m-contrast .btn.danger { --tone: danger }
+.m-contrast .btn {
+  justify-content: center; align-items: center; border-width: 0; font-weight: 600;
+  height: if(style(--size: sm): 28px; style(--size: lg): 48px; else: 36px);
+  padding-left: if(style(--size: sm): 10px; style(--size: lg): 24px; else: 16px);
+  padding-right: if(style(--size: sm): 10px; style(--size: lg): 24px; else: 16px);
+  font-size: if(style(--size: sm): 12px; style(--size: lg): 17px; else: 14px);
+  border-radius: if(style(--size: lg): 14px; else: 8px);
+  background-color: if(style(--tone: danger): #f7768e; else: var(--accent));
+  color: if(style(--tone: danger): #1a1b26; else: var(--accent-fg));
+}
+.m-contrast .sizes { align-items: center; gap: 12px }

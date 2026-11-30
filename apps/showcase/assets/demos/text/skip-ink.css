@@ -1,0 +1,19 @@
+/* Underlines that leave room for the letters */
+.x-ink .cards { gap: 16px; flex-wrap: wrap }
+.x-ink .card { flex-direction: column; gap: 10px; padding: 16px 20px; border-radius: 12px;
+  background-color: var(--panel); border: 1px solid var(--line) }
+.x-ink .tag { font-family: mono; font-size: 11px; color: var(--muted) }
+.x-ink .big { font-size: 30px; text-decoration: underline 3px #f7768e; text-underline-offset: 2px }
+.x-ink .auto { text-decoration-skip-ink: auto }
+.x-ink .none { text-decoration-skip-ink: none }
+.x-ink .under { text-underline-position: under; text-decoration-color: #7dcfff }
+
+/* links: a thin line that gets thicker and moves up under the pointer */
+.x-ink .links { gap: 28px; align-items: baseline }
+.x-ink .link { font-size: 20px; cursor: pointer; text-decoration: underline;
+  text-decoration-thickness: 1px; text-underline-offset: 5px;
+  transition: text-decoration-thickness 200ms ease, text-underline-offset 200ms ease, color 200ms ease }
+.x-ink .link:hover { text-decoration-thickness: 3px; text-underline-offset: 2px }
+.x-ink .l1 { color: #7aa2f7 }
+.x-ink .l2 { color: #9ece6a; text-decoration-style: wavy }
+.x-ink .l3 { color: #e0af68; text-decoration-color: #e0af6880 }

@@ -1,0 +1,44 @@
+/* ::-webkit-scrollbar and its parts style the bars of a scroll container:
+   the rules become rules for the container itself. */
+.s-wk .row { align-items: flex-start; gap: 18px }
+.s-wk .col { gap: 8px }
+.s-wk .title { font-weight: bold; font-size: 13px }
+.s-wk .box { flex-direction: column; width: 230px; height: 260px; overflow: auto; padding: 6px;
+  border-radius: 12px; background-color: var(--panel); border: 1px solid var(--line) }
+.s-wk .line { align-items: center; gap: 10px; padding: 7px 10px; border-radius: 6px; flex-shrink: 0 }
+.s-wk .line:hover { background-color: var(--tree-hover) }
+.s-wk .n { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; width: 18px }
+.s-wk .name { flex-grow: 1 }
+.s-wk .time { color: var(--muted); font-size: 12px }
+
+/* a slim pill in the accent colour */
+.s-wk .pill::-webkit-scrollbar { width: 6px }
+.s-wk .pill::-webkit-scrollbar-thumb { background: #bb9af7; border-radius: 3px }
+.s-wk .pill::-webkit-scrollbar-thumb:hover { background: #d4bbff }
+.s-wk .pill::-webkit-scrollbar-thumb:active { background: #ffffff }
+
+/* wide, with a track that shows under the pointer */
+.s-wk .wide::-webkit-scrollbar { width: 12px }
+.s-wk .wide::-webkit-scrollbar-track { background: #7dcfff26 }
+.s-wk .wide::-webkit-scrollbar-thumb { background: #7dcfff; border-radius: 6px }
+.s-wk .wide::-webkit-scrollbar-thumb:hover { background: #a9e1ff }
+.s-wk .dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0 }
+.s-wk .c0 { background-color: #f7768e }
+.s-wk .c1 { background-color: #7aa2f7 }
+.s-wk .c2 { background-color: #e0af68 }
+.s-wk .c3 { background-color: #9ece6a }
+
+/* square, like the bar of a code editor */
+.s-wk .square { background-color: #16161e; border-radius: 4px; font-family: mono; font-size: 12px }
+.s-wk .square .line { padding: 2px 6px; border-radius: 0 }
+.s-wk .square .code { white-space: pre; color: #c0caf5 }
+.s-wk .square::-webkit-scrollbar { width: 10px }
+.s-wk .square::-webkit-scrollbar-thumb { background: #565f89; border-radius: 0 }
+.s-wk .square::-webkit-scrollbar-thumb:hover { background: #737aa2 }
+
+/* no bar at all: the list still scrolls with the wheel and the keys */
+.s-wk .none::-webkit-scrollbar { display: none }
+.s-wk .none { gap: 6px; padding: 10px }
+.s-wk .msg { align-self: flex-start; max-width: 80%; padding: 6px 10px; border-radius: 12px 12px 12px 4px;
+  background-color: color-mix(in oklab, var(--panel), var(--fg) 10%); flex-shrink: 0 }
+.s-wk .msg.me { align-self: flex-end; border-radius: 12px 12px 4px 12px; background-color: var(--accent); color: var(--accent-fg) }

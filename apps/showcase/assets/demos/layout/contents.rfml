@@ -1,0 +1,10 @@
+<box class="demo l-contents">
+  <text class="hint">Each row of this form is a box around a label and a field. With display: contents the row has no box of its own: its children become items of the grid, so all labels share one column and all fields the next. The row still takes the pointer through its children: point at a row and its label lights up. Turn it off to see the rows as boxes.</text>
+  <button class="play switch try" on-click="toggle"><svg/><text>Turn display: contents off</text></button>
+  <box class="form">
+    <box class="pair"><text class="lab">Name</text><input text="Ada Lovelace"/></box>
+    <box class="pair"><text class="lab">Email address</text><input text="ada@example.com"/></box>
+    <box class="pair"><text class="lab">Roles</text><box class="chips"><text class="chip">Admin</text><text class="chip">Writer</text><text class="chip">Reviewer</text></box></box>
+    <box class="pair"><text class="lab">Time zone</text><input text="Europe/London"/></box>
+  </box>
+</box>

@@ -1,0 +1,26 @@
+<box class="demo p-cssicons">
+  <text class="hint">Icon sets like lucide draw with stroke="currentColor". CSS styles such an svg node from the page: color, stroke-width, fill and stroke-dasharray, with transitions. Point at the tool buttons: the stroke gets heavier and takes the accent colour. Click the heart and the star: fill goes from none to currentColor.</text>
+  <box class="bar">
+    <button class="icon-btn try" label="Edit"><svg src="icons/pencil.svg"/></button>
+    <button class="icon-btn" label="Share"><svg src="icons/share.svg"/></button>
+    <button class="icon-btn" label="Download"><svg src="icons/download.svg"/></button>
+    <button class="icon-btn" label="Folder"><svg src="icons/folder.svg"/></button>
+    <button class="icon-btn" label="Notify"><svg src="icons/bell.svg"/></button>
+    <button class="icon-btn danger" label="Delete"><svg src="icons/trash.svg"/></button>
+  </box>
+  <box class="row">
+    <button class="like on" on-click="toggle"><svg src="icons/heart.svg"/><text>Liked</text></button>
+    <button class="like fav" on-click="toggle"><svg src="icons/star.svg"/><text>Star</text></button>
+  </box>
+  <box class="row weights">
+    <box class="cell"><svg class="w1" src="icons/bell.svg"/><text class="label">stroke-width: 1</text></box>
+    <box class="cell"><svg class="w2" src="icons/bell.svg"/><text class="label">1.5</text></box>
+    <box class="cell"><svg class="w3" src="icons/bell.svg"/><text class="label">2</text></box>
+    <box class="cell"><svg class="w4" src="icons/bell.svg"/><text class="label">2.5</text></box>
+    <box class="cell"><svg class="w5" src="icons/bell.svg"/><text class="label">3</text></box>
+    <box class="cell">
+      <svg class="drawn"/>
+      <text class="label">stroke-dashoffset draws it</text>
+    </box>
+  </box>
+</box>

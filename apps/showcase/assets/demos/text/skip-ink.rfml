@@ -1,0 +1,13 @@
+<box class="demo x-ink">
+  <text class="hint">text-decoration-skip-ink: auto (the default) leaves a gap in an underline where a letter goes through it, as in g, j, p, q and y. none draws the line through the letters. text-underline-position: under puts the line below the letters. Point at the links below.</text>
+  <box class="cards">
+    <box class="card"><text class="tag">skip-ink: auto</text><text class="big auto">Jumpy quokkas typing</text></box>
+    <box class="card"><text class="tag">skip-ink: none</text><text class="big none">Jumpy quokkas typing</text></box>
+    <box class="card"><text class="tag">underline-position: under</text><text class="big under">Jumpy quokkas typing</text></box>
+  </box>
+  <box class="links">
+    <text class="link l1">Read the guide</text>
+    <text class="link l2">Get your copy</text>
+    <text class="link l3">Typography, properly</text>
+  </box>
+</box>

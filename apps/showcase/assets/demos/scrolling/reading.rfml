@@ -1,0 +1,20 @@
+<box class="demo s-read">
+  <text class="hint">Scroll the article. The bar under the title follows the scroll position (animation-timeline: scroll()). The pictures and the quote come in as they enter the view (view() with animation-range: entry). No code runs: the scroll position drives the keyframes, and nothing is done while nothing scrolls.</text>
+  <box class="page try">
+    <box class="head">
+      <text class="title">The night the lake froze</text>
+      <box class="track"><box class="progress"/></box>
+    </box>
+    <box class="hero"><box class="sky"/><box class="moon"/><box class="hills"/></box>
+    <text class="p">It was the coldest night of the year. The wind stopped a little after ten, and the lake went still. By midnight the water near the shore had a thin skin of ice that rang when a stone touched it.</text>
+    <text class="p">We walked down with a lamp. The ice took the light and gave it back in long blue lines, as if the lake had veins.</text>
+    <box class="fig"><box class="pic a"/><text class="cap">The first ice, a few metres from the shore.</text></box>
+    <text class="p">Ice on a lake grows from the edge. Cold air takes the heat from the top of the water, and the top layer freezes first because water is heaviest at four degrees: the colder water stays on top.</text>
+    <text class="quote">“The lake was quiet, and then it sang.”</text>
+    <text class="p">At two in the morning the sound started. A long, low note ran across the lake, then another, higher. The ice was cracking as it grew, and the cracks carried the sound for kilometres.</text>
+    <box class="fig"><box class="pic b"/><text class="cap">Cracks in the clear ice, seen from above.</text></box>
+    <text class="p">By sunrise the whole lake was white. People came down from the village in coats and boots, and the children were the first to step on it.</text>
+    <box class="fig"><box class="pic c"/><text class="cap">Morning on the frozen lake.</text></box>
+    <text class="p end">The end. Scroll back up: the bar shrinks again.</text>
+  </box>
+</box>

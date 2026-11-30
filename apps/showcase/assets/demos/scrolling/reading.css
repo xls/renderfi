@@ -1,0 +1,49 @@
+/* Scroll-driven animations: the same keyframes, driven by the scroll
+   position instead of the clock. animation-timeline comes after the
+   animation shorthand (the shorthand sets it back to auto). */
+.s-read .page { flex-direction: column; gap: 14px; width: 560px; height: 430px; overflow: auto;
+  padding: 0 24px 24px; border-radius: 14px; background-color: var(--panel); border: 1px solid var(--line) }
+
+/* the reading progress: a bar that grows from 0 to the full width */
+@keyframes s-read-grow { from { scale: 0 1 } to { scale: 1 1 } }
+.s-read .head { position: sticky; top: 0; z-index: 1; flex-direction: column; gap: 10px; flex-shrink: 0;
+  margin: 0 -24px; padding: 16px 24px 0; background-color: var(--panel) }
+.s-read .title { font-size: 20px; font-weight: bold }
+.s-read .track { height: 4px; margin: 0 -24px; background-color: var(--line) }
+.s-read .progress { flex-grow: 1; transform-origin: left;
+  background-image: linear-gradient(90deg, #7aa2f7, #bb9af7, #f7768e);
+  animation: s-read-grow linear both; animation-timeline: scroll() }
+
+/* the hero: its layers move at their own speed while it scrolls out */
+@keyframes s-read-sink { to { translate: 0 60px } }
+@keyframes s-read-rise { to { translate: 0 -30px } }
+.s-read .hero { height: 170px; flex-shrink: 0; border-radius: 12px; overflow: hidden }
+.s-read .sky { position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  background-image: linear-gradient(#0b1026, #24305e 70%, #3d4f8a) }
+.s-read .moon { position: absolute; left: 70%; top: 30px; width: 46px; height: 46px; border-radius: 50%;
+  background-color: #f4f1de; box-shadow: 0 0 40px #f4f1de90;
+  animation: s-read-sink linear both; animation-timeline: view(); animation-range: exit }
+.s-read .hills { position: absolute; left: -10%; bottom: -40px; width: 120%; height: 110px; border-radius: 50% 50% 0 0;
+  background-image: linear-gradient(#cfe3f5, #8fb3d9);
+  animation: s-read-rise linear both; animation-timeline: view(); animation-range: exit }
+
+.s-read .p { line-height: 1.6; color: var(--fg) }
+.s-read .end { color: var(--muted) }
+
+/* pictures and the quote come in as they enter the view */
+@keyframes s-read-in { from { opacity: 0; translate: 0 40px; scale: 0.94 } to { opacity: 1; translate: 0 0; scale: 1 } }
+.s-read .fig, .s-read .quote { animation: s-read-in ease-out both; animation-timeline: view(); animation-range: entry 0% entry 100% }
+.s-read .fig { flex-direction: column; gap: 6px; flex-shrink: 0 }
+.s-read .pic { height: 150px; border-radius: 12px }
+.s-read .pic.a { background-image: radial-gradient(ellipse at 30% 120%, #e8f4ff, #e8f4ff00 60%), linear-gradient(160deg, #4b79b8, #a7c8ea) }
+.s-read .pic.b { background-image: repeating-linear-gradient(115deg, #ffffff00 0 22px, #ffffffa0 22px 24px, #ffffff00 24px 51px),
+  repeating-linear-gradient(35deg, #ffffff00 0 37px, #ffffff70 37px 38px, #ffffff00 38px 70px), linear-gradient(#1d3557, #457b9d) }
+.s-read .pic.c { background-image: radial-gradient(circle at 80% 20%, #ffe8b0, #ffe8b000 30%), linear-gradient(#f9d9b0, #f3f6fa 45%, #e3edf7) }
+.s-read .cap { color: var(--muted); font-size: 12px }
+.s-read .quote { font-size: 22px; font-style: italic; color: var(--accent); padding: 8px 0 8px 16px;
+  border-left: 3px solid var(--accent) }
+
+@media (prefers-reduced-motion: reduce) {
+  /* keep the bar (it only shows a place), let the rest stand still */
+  .s-read .fig, .s-read .quote, .s-read .moon, .s-read .hills { animation: none }
+}

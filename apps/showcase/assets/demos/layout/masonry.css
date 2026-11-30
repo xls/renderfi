@@ -1,0 +1,23 @@
+/* Cards in columns: a block box with column-width makes as many columns
+   of at least that width as fit; the cards flow through them. */
+.l-masonry .board { display: block; column-width: 190px; column-gap: 16px; max-width: 900px }
+.l-masonry .card {
+  display: block; break-inside: avoid; margin: 0 0 16px;
+  padding: 8px 8px 12px; border-radius: 14px; background-color: var(--panel); border: 1px solid var(--line);
+}
+.l-masonry .pic { display: block; border-radius: 9px; margin: 0 0 10px }
+.l-masonry .t { display: block; font-weight: bold; padding: 0 4px }
+.l-masonry .s { display: block; color: var(--muted); font-size: 12px; padding: 2px 4px 0 }
+/* the pictures are gradients of many heights */
+.l-masonry .p1 { height: 120px; background-image: linear-gradient(#f6d5a8, #e88f6a 55%, #5a6fa3) }
+.l-masonry .p2 { height: 80px; background-image: repeating-radial-gradient(ellipse at 20% 140%, #e8b06b 0 14px, #d18a4b 14px 26px) }
+.l-masonry .p3 { height: 170px; background-image: radial-gradient(ellipse at 40% 10%, #3df5a7aa, transparent 60%), linear-gradient(#071a2e, #13324a 60%, #e6eef5 61%, #b9c9d6) }
+.l-masonry .p4 { height: 100px; background-image: radial-gradient(circle at 30% 70%, #ff7eb3, transparent 35%), radial-gradient(circle at 75% 40%, #ffb86b, transparent 40%), linear-gradient(#1fb5c9, #0b6e8f) }
+.l-masonry .p5 { height: 140px; background-image: repeating-linear-gradient(90deg, #ff4fd820 0 2px, transparent 2px 22px), linear-gradient(#1a1033, #3b1460 60%, #ff4fd8) }
+.l-masonry .p6 { height: 90px; background-image: linear-gradient(160deg, #3c6e47, #1d3b2a 60%, #0f2219) }
+.l-masonry .p7 { height: 130px; background-image: repeating-linear-gradient(100deg, #8e6bd6 0 10px, #6a4fb3 10px 20px), linear-gradient(#ffd7a8, #ffd7a8) }
+.l-masonry .p8 { height: 110px; background-image: linear-gradient(170deg, #e8f6ff, #8fd0f2 45%, #3a7cc2) }
+.l-masonry .p9 { height: 95px; background-image: linear-gradient(#f4a35a, #e0663f 50%, #4a2a3a 51%, #2a1c22) }
+
+/* off: a card may break between its children */
+.l-masonry:has(.switch.on) .card { break-inside: auto; border-color: #f7768e }
