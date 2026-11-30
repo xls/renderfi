@@ -619,7 +619,8 @@ impl Ui {
     /// After the buffer of `node` changed: lay out and paint again, write
     /// the property (see `textfield.rs`), and send `on-change`.
     pub(crate) fn field_changed(&mut self, node: NodeId, change: rf_text::Change, text_changed: bool) -> Vec<Action> {
-        let eager = !self.is_textarea(node);
+        // (a textarea that is as large as its text measures the property)
+        let eager = !self.is_textarea(node) || self.frame.layout(node).is_some_and(|l| l.style.text.bits & rf_core::style::TextStyle::FIELD_CONTENT != 0);
         self.frame.fields.edited(&mut self.ctx, node, change, text_changed, eager);
         self.frame.repaint_node(node);
         self.handler(node, atoms::ON_CHANGE, "change").into_iter().collect()

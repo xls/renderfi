@@ -4092,8 +4092,9 @@ impl L::LayoutTree for &Adapter<'_> {
         }
         let set = self.font_set?;
         let ts = &self.computed(node)?.text;
-        if is_kind(self.ctx, node, self.types.textarea) {
-            // a textarea does not grow with its text (it scrolls): 10 em by 3 lines
+        // a textarea does not grow with its text (it scrolls): 10 em by 3
+        // lines; with `field-sizing: content` it is as tall as its lines
+        if is_kind(self.ctx, node, self.types.textarea) && ts.bits & TextStyle::FIELD_CONTENT == 0 {
             let (w, h) = ((ts.font_size * 10.0).ceil(), (ts.font_size * ts.line_height * 3.0).ceil());
             return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
         }
