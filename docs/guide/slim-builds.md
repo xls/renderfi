@@ -64,10 +64,11 @@ when hello, slim or the game HUD grows over its limit.
 | slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.59 | 14 |
 | full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 16.52 | 28 |
 
-The C library: `librenderfi_c.so` is 20.2 MB with the default features
+The C library: `librenderfi_c.so` is 22.8 MB with the default features
 (`dist`; every feature but the CPU renderer, which adds about 1 MB) and
-10.2 MB with `--no-default-features --features font-sans,animations`
-(`slim`).
+8.4 MB with `--no-default-features --features font-sans,animations`
+(`slim`; 2026-11-30. Before that, rf-app-kit turned on all of renderfi's
+default features in every build of the C library.)
 
 On 2026-11-30 the standard CSS of painting (several mask layers,
 `clip-path` with `path()`, `shape()` and boxes, `border-image`,
