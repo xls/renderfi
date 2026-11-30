@@ -152,6 +152,42 @@ fn whitespace_next_to_inline_elements_is_kept() {
     assert_eq!(texts(&doc, 0), vec![" and "]);
 }
 
+/// In HTML the spaces collapse along the flow of the text, as in CSS: a
+/// space at the start of an inline element stays when the text before
+/// ends with a word (litty's `<span>Here is</span><b> …&nbsp;more</b>`),
+/// goes after another space and at the start or end of a line.
+#[test]
+fn html_spaces_collapse_along_the_flow() {
+    let html = |src: &str| parse(&format!(r#"<link rel="preset" href="html">{src}"#));
+    // the text of the first text in element `i` (by document order)
+    let text = |doc: &Document, tag: &str| -> String {
+        let i = doc.nodes.iter().position(|n| matches!(&n.kind, NodeKind::Element { tag: t, .. } if t == tag)).unwrap();
+        texts(doc, i).concat()
+    };
+    let doc = html("<p><span>Here is</span><b> …&nbsp;more</b></p>");
+    assert_eq!(text(&doc, "b"), " …\u{a0}more", "after a word the space stays");
+    let doc = html("<p><span>Here is </span><b> more</b></p>");
+    assert_eq!((text(&doc, "span"), text(&doc, "b")), ("Here is ".into(), "more".into()), "after a space it goes");
+    let doc = html("<p> <b> more </b> </p>");
+    assert_eq!(text(&doc, "b"), "more", "at the start and the end of a line it goes");
+    let doc = html("<p><b>a</b> <i>b</i></p>");
+    assert_eq!(texts(&doc, doc.nodes.iter().position(|n| matches!(&n.kind, NodeKind::Element { tag, .. } if tag == "p")).unwrap()), vec![" "], "one space between two elements");
+    let doc = html("<p><b>a </b> <i> b</i></p>");
+    assert_eq!((text(&doc, "b"), text(&doc, "i")), ("a ".into(), "b".into()), "one space, in the first");
+    let doc = html("<p>one <br> two</p>");
+    let p = doc.nodes.iter().position(|n| matches!(&n.kind, NodeKind::Element { tag, .. } if tag == "p")).unwrap();
+    assert_eq!(texts(&doc, p), vec!["one", "two"], "a line break ends and starts a line");
+    let doc = html("<div><p>x </p> <span> y</span></div>");
+    assert_eq!(text(&doc, "span"), "y", "after a block a line starts");
+    let doc = html("<p>&nbsp; <b>&nbsp;x</b></p>");
+    assert_eq!(text(&doc, "b"), "\u{a0}x", "a no-break space never collapses");
+    let doc = html("<pre>  a   b\n  c </pre>");
+    assert_eq!(text(&doc, "pre"), "  a   b\n  c ", "a pre keeps its spaces");
+    let doc = html("<pre>\nx  <b> y </b>\n</pre>");
+    assert_eq!(text(&doc, "pre"), "x  \n", "the line break right after <pre> goes");
+    assert_eq!(text(&doc, "b"), " y ");
+}
+
 #[test]
 fn whitespace_only_text_is_dropped_except_between_elements() {
     let doc = parse("<p>\n  <b>x</b>\n  <b> </b>\n</p>\n");

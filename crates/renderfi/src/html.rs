@@ -436,8 +436,10 @@ impl Ui {
             let mut pieces = Vec::new();
             match &doc.nodes[c].kind {
                 NodeKind::Text(t) => {
-                    let t = if n == 0 { t.trim_ascii_start() } else { t };
-                    let t = if n == last { t.trim_ascii_end() } else { t };
+                    // (text read as HTML has its spaces collapsed along the
+                    // flow already, as in CSS: a `<pre>` keeps its own)
+                    let t = if n == 0 && !doc.html { t.trim_ascii_start() } else { t };
+                    let t = if n == last && !doc.html { t.trim_ascii_end() } else { t };
                     let piece = self.ctx.intern(ANONYMOUS_SPAN);
                     pieces.extend(self.html_text(piece, t, doc, c, errors, created));
                 }

@@ -11,9 +11,16 @@
 //!    leading space if it is text; the last child loses its trailing space.
 //!    Space between a text and a sibling element is kept: in
 //!    `<p>Hi <b>you</b> there</p>` the texts are "Hi " and " there".
+//!    In HTML (see [`crate::ParseOptions::html`]) the spaces collapse as in
+//!    CSS instead, along the flow of the text across inline elements: a
+//!    space is dropped at the start and the end of a line (at the edges
+//!    of a block, around a `<br>`) and after another space; the space at
+//!    the start or the end of an inline element (`<b> more</b>`) stays.
 //!
 //! Characters written as entities (`&nbsp;`, `&#32;`) are never collapsed or
 //! trimmed.
+//!    The text in an HTML `<pre>` keeps its spaces and line breaks (but for
+//!    a line break right after `<pre>`).
 //! 4. The content of a `<textarea>` is kept as written, as in HTML: every
 //!    space and line break stays, tags inside are text, entities are
 //!    decoded, and only a line break right after `<textarea>` is dropped.
@@ -68,6 +75,8 @@ struct TextBuf {
     braces: bool,
     /// A brace from a character reference (`&#123;`): it is text.
     escaped: bool,
+    /// Text of a `<pre>` was read (its first line break is dropped).
+    pre_started: bool,
 }
 
 impl TextBuf {
@@ -154,7 +163,11 @@ impl<'a> Parser<'a> {
                 );
             }
         }
-        self.trim_edges();
+        if self.html {
+            self.collapse_flow();
+        } else {
+            self.trim_edges();
+        }
     }
 
     /// One piece of the input at the cursor: a comment, a tag, an entity
@@ -189,7 +202,16 @@ impl<'a> Parser<'a> {
                 }
             }
         } else if let Some(ch) = self.c.bump() {
-            if is_ws(ch) {
+            // (in HTML a `<pre>` keeps its spaces and line breaks as written,
+            // but for a line break right after `<pre>`)
+            let pre = is_ws(ch) && self.html && self.stack.iter().any(|o| o.tag.eq_ignore_ascii_case("pre"));
+            if pre {
+                let first = self.text.s.is_empty() && self.stack.last().is_some_and(|o| o.tag.eq_ignore_ascii_case("pre") && self.doc.nodes[o.node].children.is_empty());
+                if !(first && ch == '\n' && !self.text.pre_started) {
+                    self.text.push(ch, pos);
+                }
+                self.text.pre_started = true;
+            } else if is_ws(ch) {
                 self.text.push_ws();
             } else {
                 self.text.push(ch, pos);
@@ -816,6 +838,101 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Rule 3 of the whitespace rule for HTML: the spaces of the texts
+    /// collapse along the flow of the text, as in CSS (`white-space:
+    /// normal`). A text's collapsed space at its start goes when the flow
+    /// before it ends with one or starts a line; a space at its end goes
+    /// when a line ends after it. Inline elements (`span`, `b`, `a` ...)
+    /// are part of the flow; a box in the line (`img`, `button`, a field)
+    /// is content; every other element is a block, with lines of its own.
+    fn collapse_flow(&mut self) {
+        let collapsible: std::collections::HashMap<usize, (bool, bool)> = self.text_edges.iter().map(|&(i, l, t)| (i, (l, t))).collect();
+        let mut flow = Flow { space: true, trailing: None };
+        let roots = self.doc.roots.clone();
+        for r in roots {
+            self.flow_node(r, &collapsible, &mut flow);
+        }
+        flow.line_end(&mut self.doc);
+        // (a text that lost its only space is no node: the space between two
+        // items or blocks that collapsed)
+        let spaces: Vec<usize> = (0..self.doc.nodes.len()).filter(|&i| matches!(&self.doc.nodes[i].kind, NodeKind::Text(t) if t.is_empty())).collect();
+        for i in spaces {
+            self.drop_if_empty(i);
+        }
+    }
+
+    /// Take text node `i` out of its parent when it is empty.
+    fn drop_if_empty(&mut self, i: usize) {
+        if !matches!(&self.doc.nodes[i].kind, NodeKind::Text(t) if t.is_empty()) {
+            return;
+        }
+        match self.doc.nodes[i].parent {
+            Some(p) => self.doc.nodes[p].children.retain(|&c| c != i),
+            None => self.doc.roots.retain(|&c| c != i),
+        }
+    }
+
+    fn flow_node(&mut self, i: usize, collapsible: &std::collections::HashMap<usize, (bool, bool)>, flow: &mut Flow) {
+        let kind = match &self.doc.nodes[i].kind {
+            NodeKind::Text(t) => {
+                // (one space between two elements: collapsible at both ends)
+                let (lead, trail) = collapsible.get(&i).copied().unwrap_or((t == " ", t == " "));
+                let NodeKind::Text(t) = &mut self.doc.nodes[i].kind else { return };
+                if lead && flow.space && t.starts_with(' ') {
+                    t.remove(0);
+                }
+                if !t.is_empty() {
+                    let ends = trail && t.ends_with(' ');
+                    flow.space = ends;
+                    flow.trailing = ends.then_some(i);
+                }
+                return;
+            }
+            NodeKind::Element { tag, .. } => match tag.to_ascii_lowercase().as_str() {
+                "a" | "abbr" | "b" | "bdi" | "bdo" | "big" | "cite" | "code" | "data" | "del" | "dfn" | "em" | "font" | "i" | "ins" | "kbd" | "label" | "mark" | "q" | "s" | "samp" | "small" | "span" | "strong" | "sub" | "sup" | "time" | "tt" | "u" | "var" | "output" | "show" | "repeat" => 0,
+                "br" => 1,
+                "wbr" | "style" | "script" | "template" | "link" | "meta" | "title" | "head" => 2,
+                "svg" | "select" | "button" => 3,
+                "img" | "input" | "textarea" | "video" | "audio" | "canvas" | "iframe" | "progress" | "meter" | "math" | "object" | "embed" => 5,
+                _ => 4,
+            },
+        };
+        let children = self.doc.nodes[i].children.clone();
+        match kind {
+            // inline: its texts are part of the flow
+            0 => {
+                for c in children {
+                    self.flow_node(c, collapsible, flow);
+                }
+            }
+            // a line break: the line ends there
+            1 => {
+                flow.line_end(&mut self.doc);
+            }
+            2 => {}
+            // a box in the line: content of the line; inside it, lines of
+            // its own (a field, a picture: content written as it is)
+            3 | 5 => {
+                if kind == 3 {
+                    let mut inside = Flow { space: true, trailing: None };
+                    for c in children {
+                        self.flow_node(c, collapsible, &mut inside);
+                    }
+                    inside.line_end(&mut self.doc);
+                }
+                *flow = Flow { space: false, trailing: None };
+            }
+            // a block: lines of its own, and the line before it ends
+            _ => {
+                flow.line_end(&mut self.doc);
+                for c in children {
+                    self.flow_node(c, collapsible, flow);
+                }
+                flow.line_end(&mut self.doc);
+            }
+        }
+    }
+
     /// Rule 3 of the whitespace rule: trim text at the edges of each parent.
     fn trim_edges(&mut self) {
         for &(idx, lead, trail) in &self.text_edges {
@@ -831,6 +948,27 @@ impl<'a> Parser<'a> {
                 t.remove(0);
             }
         }
+    }
+}
+
+/// Where the flow of the text is (see `Parser::collapse_flow`).
+struct Flow {
+    /// The flow ends with a collapsible space, or a line starts here.
+    space: bool,
+    /// The text whose collapsible space ends the flow.
+    trailing: Option<usize>,
+}
+
+impl Flow {
+    /// A line ends: the space at its end goes.
+    fn line_end(&mut self, doc: &mut Document) {
+        if let Some(i) = self.trailing.take()
+            && let NodeKind::Text(t) = &mut doc.nodes[i].kind
+            && t.ends_with(' ')
+        {
+            t.pop();
+        }
+        self.space = true;
     }
 }
 

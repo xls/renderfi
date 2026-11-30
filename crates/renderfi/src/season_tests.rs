@@ -518,3 +518,49 @@ fn an_absolute_child_of_a_grid_updates_like_a_full_build() {
     ];
     steps_like_full_builds(ABS_IN_GRID, 412.0, 900.0, &steps);
 }
+
+/// litty's news deck: a bold "more" that starts with a space, after a
+/// span that ends with a word (13 px sans-serif).
+const LEADING_SPACE: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 13px/1.4 sans-serif">
+  <p style="margin: 0"><span>Here is</span><b id="more"> …&nbsp;more</b></p>
+  <p style="margin: 0"><span>Here is</span><b id="nosp">…&nbsp;more</b></p>
+  <p style="margin: 0"><span>Here is</span><b id="sp"> more</b></p>
+  <p style="margin: 0"><span>Here is</span><b id="word">more</b></p>
+  <p style="margin: 0"><span>Here is </span><b id="after"> more</b></p>
+  <p style="margin: 0"><b id="space">&nbsp;</b></p>
+  <pre id="pre">  a   b</pre>
+  <p id="between" style="margin: 0"><b id="ba">a</b> <i id="ib">b</i></p>
+</body>"#;
+
+/// The space at the start of an inline element stays when the text
+/// before it ends with a word: CSS collapses a space only after another
+/// space and at the ends of a line. Chromium: the b with the space 52.02
+/// wide, 3.6 (a bold space) more than without it (48.41); " more" 35.41.
+/// renderfi dropped it and ran the words together.
+#[test]
+fn a_space_at_the_start_of_a_bold_stays() {
+    let ui = load(LEADING_SPACE, 412.0, 900.0);
+    let w = |id: &str| rect(&ui, id).2;
+    let space = w("sp") - w("word");
+    assert!(space > 2.5 && space < 5.0, "a bold space: {space}");
+    assert!((w("more") - w("nosp") - space).abs() < 0.01, "{} {}", w("more"), w("nosp"));
+    assert!((w("after") - w("word")).abs() < 0.01, "after a space it collapses: {}", w("after"));
+    assert!(w("space") > 2.0, "a no-break space stays");
+    let dump = ui.dump_tree();
+    assert!(dump.contains(r#"text="  a   b""#), "a pre keeps its spaces: {dump}");
+    let (ba, ib) = (rect(&ui, "ba"), rect(&ui, "ib"));
+    let gap = ib.0 - ba.0 - ba.2;
+    assert!(gap > 2.0 && gap < 5.0, "one space between two elements: {gap}");
+}
+
+/// The texts change around the space: an update equals a full build.
+#[test]
+fn a_leading_space_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set(ui.find("sp").unwrap(), "text", "  two").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("more").unwrap(), "white-space: pre").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("more").unwrap(), "display: block").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("more").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(LEADING_SPACE, 412.0, 900.0, &steps);
+}
