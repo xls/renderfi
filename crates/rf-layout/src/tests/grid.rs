@@ -455,6 +455,18 @@ fn grid_scroll_content_size_absolute_and_hidden() {
 }
 
 #[test]
+fn grid_fr_tracks_do_not_floor_at_the_padding_as_a_flex_basis() {
+    // 1fr 1fr in 380: items with 20 and 23 px side padding are 190 each
+    // (the padding is below the track's share), as in Chromium
+    let mut t = Tree::default();
+    let a = t.leaf(Style { padding: Edges::all(Px(20.0)), ..s() });
+    let b = t.leaf(Style { padding: Edges::all(Px(23.0)), ..s() });
+    let root = t.node(Style { size: Size { width: Px(380.0), height: Px(50.0) }, ..grid(vec![Fr(1.0), Fr(1.0)], vec![]) }, &[a, b]);
+    t.run(root, MaxContent, MaxContent);
+    assert_eq!((t.layout(a).rect.width, t.layout(b).rect.x, t.layout(b).rect.width), (190.0, 190.0, 190.0));
+}
+
+#[test]
 fn grid_degenerate_inputs_produce_no_nan() {
     let mut t = Tree::default();
     let a = t.leaf(at(GridPlacement::span(u32::MAX), GridPlacement::lines(i32::MIN, i32::MAX)));

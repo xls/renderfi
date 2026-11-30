@@ -1819,7 +1819,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             }
             match resolve(it.flex_basis, main(row, pct)) {
                 Some(b) => {
-                    it.basis = (b + it.basis_add).max(0.0);
+                    // (a border-box size is never below the padding and
+                    // border: `flex: 1` grows from them, CSS box-sizing)
+                    it.basis = (b + it.basis_add).max(it.pb_m);
                     it.basis_explicit = true;
                 }
                 None => {

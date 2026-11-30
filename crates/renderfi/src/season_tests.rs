@@ -354,3 +354,49 @@ fn a_block_link_updates_like_a_full_build() {
     ];
     steps_like_full_builds(BLOCK_LINK, 412.0, 900.0, &steps);
 }
+
+/// Two `flex: 1` boxes with `box-sizing: border-box` in a 380 px row,
+/// with 20 and 23 px side padding; litty's /goodies window foot (a
+/// button with 16 px padding and a 1 px border, one with 20 px padding,
+/// in 376 px).
+const FLEX1_PADDING: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <style>
+    * { box-sizing: border-box }
+    .row { display: flex; width: 380px }
+    .row > * { flex: 1; height: 20px }
+    .a { padding: 0 20px } .b { padding: 0 23px }
+    .foot { display: flex; width: 376px } .foot > * { flex: 1 }
+  </style>
+  <div id="row" class="row"><div id="a" class="a"></div><div id="b" class="b"></div></div>
+  <div class="foot"><button id="store" style="padding: 8px 16px; border: 1px solid">View store</button><button id="remind" style="padding: 8px 20px; border: 0">Remind me</button></div>
+</body>"#;
+
+/// The flex base size of `flex: 1` (basis 0) is never below the box's
+/// padding and border: the free space goes on top of them. Chromium:
+/// .a 187 and .b 193 wide (they were 190 and 190); View store 185 and
+/// Remind me 191 (188 and 188).
+#[test]
+fn a_flex_1_box_grows_from_its_padding() {
+    let ui = load(FLEX1_PADDING, 412.0, 900.0);
+    assert_eq!(rect(&ui, "a"), (0.0, 0.0, 187.0, 20.0));
+    assert_eq!(rect(&ui, "b"), (187.0, 0.0, 193.0, 20.0));
+    let (s, r) = (rect(&ui, "store"), rect(&ui, "remind"));
+    assert_eq!((s.0, s.2, r.0, r.2), (0.0, 185.0, 185.0, 191.0));
+}
+
+/// The padding, the box sizing and the basis change: an update equals a
+/// full build.
+#[test]
+fn a_flex_1_box_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "padding: 0 60px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "box-sizing: content-box").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "padding: 0 200px; min-width: 0").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("row").unwrap(), "flex-direction: column; height: 380px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("row").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(FLEX1_PADDING, 412.0, 900.0, &steps);
+}
+
