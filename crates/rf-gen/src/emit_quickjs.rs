@@ -1213,7 +1213,9 @@ pub fn generate(spec: &Spec) -> Output {
     o.push_str("const MethodDef kMethods[] = {\n");
     for b in &methods {
         let gi = groups.iter().position(|g| g.path == b.group).expect("a group of the spec");
-        let bit = b.feature.as_deref().map_or("0".to_string(), |f| spec.feature_bit(f).expect("the spec checks feature= tags").to_string());
+        // (cast: MSVC and clang-cl give enum constants the type int, so bit 31
+        // is negative and a brace list may not narrow it to the unsigned flags)
+        let bit = b.feature.as_deref().map_or("0".to_string(), |f| format!("RfFeatureFlags({})", spec.feature_bit(f).expect("the spec checks feature= tags")));
         let _ = writeln!(o, "    {{{gi}, \"{}\", {}, {}, {bit}}},", b.name, b.arity, b.gname);
     }
     o.push_str("};\n\n");
