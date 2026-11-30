@@ -272,7 +272,11 @@ impl FrameState {
                     }
                 }
             }
-            space = inner;
+            // (a node without a box, `display: contents`, passes the space
+            // it is in on to its children, as when it is drawn)
+            if !(l.style.layout.display == rf_layout::Display::Contents && !l.style.contents_box) {
+                space = inner;
+            }
             if id != node
                 && l.style.paint.clip
                 && let Some(s) = scroll.get(&id)

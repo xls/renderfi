@@ -91,3 +91,30 @@ fn positioned_spans_paint_in_tree_order() {
     assert_eq!(spans.pixel(144, 214), 0xFF33_AA33, "the paper of the card in the div");
     assert_eq!(spans.pixel(100, 100), 0xFFCC_3333, "the picture above the paper");
 }
+
+/// The spine of a turned book is hit, and has its box on screen, as it is
+/// drawn: the 3D space passes the anonymous text without a box around a
+/// spine that is a span, as it does when the spine is drawn. (litty's
+/// shelf: a click on the spine of the book right of the middle brings that
+/// book round; with spans it was refused as hidden, 0 wide.)
+#[test]
+fn a_turned_span_is_hit_where_it_is_drawn() {
+    let load = |tag: &str| {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(&SHELF.replace("TAG", tag)).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(412.0, 260.0);
+        ui
+    };
+    let (spans, divs) = (load("span"), load("div"));
+    // the left spine of the fourth book faces out (blue)
+    let spine = |ui: &Ui| ui.select(".spine--l").unwrap()[3];
+    let (a, b) = (spans.screen_rect(spine(&spans)).unwrap(), divs.screen_rect(spine(&divs)).unwrap());
+    assert!(a.width > 10.0 && a.height > 100.0, "{a:?}");
+    for (x, y) in [(a.x, b.x), (a.y, b.y), (a.width, b.width), (a.height, b.height)] {
+        assert!((x - y).abs() < 0.01, "the span's box on screen is the div's: {a:?} {b:?}");
+    }
+    let (cx, cy) = (a.x + a.width / 2.0, a.y + a.height / 2.0);
+    assert_eq!(spans.hit_test(cx, cy), Some(spine(&spans)), "the spine takes the click");
+    assert_eq!(divs.hit_test(cx, cy), Some(spine(&divs)));
+}
