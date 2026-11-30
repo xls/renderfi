@@ -27,7 +27,7 @@ The differences from the web that matter most:
 | `style="..."`, attributes, `ui.set(...)`, `ui.set_style(...)` | set on the node itself, like an inline style | strongest |
 
 Inside the sheets, the normal cascade applies: `!important`, then the [`@layer`](#layer), then specificity (ids, then classes/attributes/states, then types), then source order.
-Values set on the node itself (inline style, attributes, code) beat all sheet rules and cannot use `var()`.
+Values set on the node itself (inline style, attributes, code) beat all sheet rules. A `style` attribute and `ui.set_style` take `var()` like a sheet; other attributes and `ui.set` do not (see [Custom properties and var()](#custom-properties-and-var)).
 
 `ui.set_stylesheet` returns `Err(Vec<Diagnostic>)` for a bad sheet and changes nothing. `ui.remove_stylesheet(name)` removes one.
 
@@ -791,17 +791,13 @@ Variables are the way to make themes: see [themes and languages](themes-and-lang
 .link { color: var(--link, var(--accent)) }
 ```
 
-`var()` works in stylesheets and `<style>`. It does not work in `style="..."`, attributes or `ui.set` (those are not cascaded). A value like `var(--x)` there is an error.
+`var()` works in stylesheets, `<style>`, the `style` attribute and `ui.set_style`, in every property and shorthand, with nested fallbacks and inside `calc()`, `min()`, `max()`, `clamp()` and color functions. In a `style` attribute the declaration is as strong as an inline style on the web, and the attribute can set the custom properties it reads:
 
-```html bad
-<box style="background-color: var(--panel)"/>
+```html
+<box style="--pad: 8px; padding: var(--pad) calc(var(--pad) * 2); background-color: rgb(var(--panel-rgb, 29 31 35))"/>
 ```
 
-```text
-1:6: attribute 'style': expected a color value, got string
-```
-
-(The message names `style` because the whole attribute failed. Look at the declarations inside it.)
+A value with `var()` is worked out when the node is styled, as in a sheet: a missing variable without a fallback drops that declaration. Other attributes (`gap="var(--x)"`) and `ui.set` do not take `var()`: there a value like `var(--x)` is an error. On an `<svg>` of the HTML preset, `color="rgb(var(--ink))"` and the other presentation attributes of the box (`opacity`, `visibility`, `overflow`, `display`) with `var()` are hints that the page's CSS wins over, as on the web.
 
 #### The press point: --press-x and --press-y
 
