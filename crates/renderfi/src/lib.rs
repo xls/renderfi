@@ -63,6 +63,7 @@ mod html_forms;
 pub use html_forms::{RESET as FORM_RESET, SUBMIT as FORM_SUBMIT, encode_form_data};
 mod input;
 pub mod gesture;
+mod touch;
 mod dnd;
 pub use dnd::{AUTO_SCROLL_EDGE, AUTO_SCROLL_SPEED};
 pub mod motion;
@@ -122,7 +123,7 @@ pub use rf_util::promise::Promise;
 pub use rf_markup::{ColorScheme, Contrast, Pointer};
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
-pub use input::{Action, Input, Key, Modifiers, PointerButton};
+pub use input::{Action, Input, Key, Modifiers, PointerButton, PointerEvent, PointerKind, PointerPhase, TOUCH_SLOP};
 pub use gesture::{Axis, Pan, PanStep, PinchPhase};
 pub use motion::{MotionChannel, MotionInfo, MotionKind};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
@@ -1855,6 +1856,8 @@ mod scrollbar_tests;
 mod tests;
 #[cfg(test)]
 mod gesture_tests;
+#[cfg(test)]
+mod touch_tests;
 #[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]

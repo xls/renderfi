@@ -360,3 +360,28 @@ fn loaders_versions_and_struct_types() {
         rfDestroyContext(ctx);
     }
 }
+
+/// A finger (pointerKind touch, with its pointerId) drags a list: the list
+/// scrolls and nothing is clicked.
+#[test]
+fn a_finger_drag_scrolls_through_the_c_api() {
+    unsafe {
+        let ctx = context();
+        let rows: String = (0..20).map(|i| format!(r#"<box id="r{i}" on-click="row" style="height: 30; flex-shrink: 0"/>"#)).collect();
+        load(ctx, &format!(r#"<box><box style="flex-direction: column; width: 100; height: 100; overflow: scroll">{rows}</box></box>"#));
+        let mut e: RfInputEvent = std::mem::zeroed();
+        (e.sType, e.pointerKind, e.pointerId, e.x) = (RF_STRUCTURE_TYPE_INPUT_EVENT, RF_POINTER_KIND_TOUCH, 5, 50.0);
+        for (ty, y) in [(RF_INPUT_POINTER_DOWN, 80.0), (RF_INPUT_POINTER_MOVE, 50.0), (RF_INPUT_POINTER_MOVE, 20.0), (RF_INPUT_POINTER_UP, 20.0)] {
+            (e.r#type, e.y) = (ty, y);
+            assert_eq!(rfInput(ctx, &e), RF_SUCCESS);
+        }
+        assert_eq!(rfUpdate(ctx, 400.0, 300.0), RF_SUCCESS);
+        let mut a: RfAction = std::mem::zeroed();
+        assert_eq!(rfNextAction(ctx, &mut a), RF_EMPTY, "a scroll is not a click");
+        // 60 px up (and a fling on the real clock): the first rows went up out of view
+        let mut n = 0;
+        assert_eq!(rfHitTest(ctx, 50.0, 5.0, &mut n), RF_SUCCESS);
+        assert!(n != 0 && n != by_id(ctx, "r0") && n != by_id(ctx, "r1"), "the list scrolled");
+        rfDestroyContext(ctx);
+    }
+}
