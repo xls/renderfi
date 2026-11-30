@@ -108,7 +108,7 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 | `span`, `b`, `strong`, `i`, `em`, `u`, `s`, `small`, `code`, `mark`, `sub`, `sup`, `kbd`, `samp`, `del`, `ins`, `abbr`, `cite`, `q`, `time` | rich text inside a text node; they nest like the elements |
 | `br` | a line break in the text |
 | `a` | a text node with `display: inline`: in text it flows like a span and breaks across lines; it is one link on every line (hover, click, focus). A click (or Enter) sends the action `link` (or the one in `on-click`) with the `href` as its payload; the action's node has `target` and `rel` |
-| `img` | an `image`, with `src`, `alt`, `width`, `height` |
+| `img` | an `image`, with `src`, `alt`, `width`, `height`. An SVG file (`logo.svg`, a `data:image/svg+xml` URL, or a file whose content starts with `<svg` or `<?xml`) is drawn as vectors. `data:` URLs (percent-encoded or base64) load like files |
 | `ul`, `ol`, `li` | blocks; `li` has `display: list-item`, so it gets a marker child of type `li-marker` (`list-style-type`, `list-style-position`, `list-style-image`: see [Display and lists](css.md#display-and-lists)) |
 | `dl`, `dt`, `dd`, `hr` | blocks |
 | `button` | a box (`display: inline-block`, as in browsers; it lays out as a flex row that centers its content while its display is its own: `display: flex` or `grid` from the app makes it a plain container, as in browsers) that holds text, icons and other elements; with rf-widgets the `button` widget, built the same way. Enter or Space on a focused one clicks it. In a form it submits (see [Forms](#forms)) |
