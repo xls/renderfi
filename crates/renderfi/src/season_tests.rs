@@ -564,3 +564,55 @@ fn a_leading_space_updates_like_a_full_build() {
     ];
     steps_like_full_builds(LEADING_SPACE, 412.0, 900.0, &steps);
 }
+
+/// Boxes under transforms: a turned box with a child, a scaled one, a
+/// card turned in 3D under a perspective (litty's book shelf on /play).
+const TURNED: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div id="still" style="position: absolute; left: 0; top: 300px; width: 30px; height: 30px"></div>
+  <div id="turn" style="position: absolute; left: 10px; top: 10px; width: 100px; height: 50px; transform: rotate(90deg)"><div id="kid" style="width: 20px; height: 10px"></div></div>
+  <div id="big" style="position: absolute; left: 200px; top: 10px; width: 40px; height: 20px; transform: scale(2)"></div>
+  <div id="stage" style="position: absolute; left: 0; top: 400px; width: 400px; height: 200px; perspective: 500px">
+    <div id="card" style="position: absolute; left: 100px; top: 50px; width: 200px; height: 100px; transform: rotateY(60deg)"></div>
+  </div>
+</body>"#;
+
+/// The box `dump_tree` gives node `id`: (x, y, w, h).
+fn dumped(ui: &Ui, id: &str) -> (f32, f32, f32, f32) {
+    let dump = ui.dump_tree();
+    let line = dump.lines().find(|l| l.contains(&format!("#{id} "))).unwrap_or_else(|| panic!("no #{id}"));
+    let inner = &line[line.find('[').unwrap() + 1..line.find(']').unwrap()];
+    let v: Vec<f32> = inner.split([' ', 'x']).map(|v| v.parse().unwrap()).collect();
+    (v[0], v[1], v[2], v[3])
+}
+
+/// In the tree dump of a web page a node under a transform has the
+/// upright box around its border box as it is drawn, as
+/// getBoundingClientRect gives (the layout box was printed). Chromium: the
+/// box turned by 90 degrees [35 -15 50x100], its child [75 -15 10x20]; the
+/// scaled one [180 0 80x40]; the card turned by 60 degrees about y under a
+/// perspective of 500 px [139.53 439.53 103.09x120.95] (the edge that
+/// comes nearer is larger). An untransformed node is as before.
+#[test]
+fn the_dump_gives_turned_boxes_their_box_on_screen() {
+    let ui = load(TURNED, 412.0, 900.0);
+    let near = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32), tol: f32| [a.0 - b.0, a.1 - b.1, a.2 - b.2, a.3 - b.3].iter().all(|d| d.abs() < tol);
+    assert_eq!(dumped(&ui, "still"), (0.0, 300.0, 30.0, 30.0));
+    assert!(near(dumped(&ui, "turn"), (35.0, -15.0, 50.0, 100.0), 0.01), "{:?}", dumped(&ui, "turn"));
+    assert!(near(dumped(&ui, "kid"), (75.0, -15.0, 10.0, 20.0), 0.01), "{:?}", dumped(&ui, "kid"));
+    assert!(near(dumped(&ui, "big"), (180.0, 0.0, 80.0, 40.0), 0.01), "{:?}", dumped(&ui, "big"));
+    assert!(near(dumped(&ui, "card"), (139.53, 439.53, 103.09, 120.95), 0.05), "{:?}", dumped(&ui, "card"));
+    // (the layout keeps the box before the transform)
+    assert_eq!(rect(&ui, "turn"), (10.0, 10.0, 100.0, 50.0));
+}
+
+/// The transforms change and go: an update equals a full build.
+#[test]
+fn turned_boxes_update_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("turn").unwrap(), "transform: rotate(45deg)").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("turn").unwrap(), "transform: none").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("card").unwrap(), "transform: rotateX(30deg)").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("stage").unwrap(), "perspective: none").unwrap()),
+    ];
+    steps_like_full_builds(TURNED, 412.0, 900.0, &steps);
+}

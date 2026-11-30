@@ -2098,7 +2098,9 @@ impl Ui {
     /// preset a node with `display: none`, and every node inside it, has
     /// the rect `[0 0 0x0]`, as `getBoundingClientRect` gives in a browser;
     /// so has a node with `display: contents`, whose children keep theirs.
-    /// So the dump of a web page compares with a browser's boxes.
+    /// A node under a transform has the upright box around its border box
+    /// as drawn (not scrolled). So the dump of a web page compares with a
+    /// browser's boxes.
     pub fn dump_tree(&self) -> String {
         self.frame.dump(&self.ctx, self.languages.active_table(), self.html.is_some())
     }

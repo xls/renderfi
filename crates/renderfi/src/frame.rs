@@ -11440,9 +11440,15 @@ impl FrameState {
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
         // (on a web page a node with `display: none`, and every node
         // inside it, has the box [0 0 0x0], as getBoundingClientRect gives
-        // in a browser; so has a node with `display: contents`)
-        let mut stack = vec![(root, 0usize, false)];
-        while let Some((id, depth, hidden)) = stack.pop() {
+        // in a browser; so has a node with `display: contents`. A node under
+        // a transform (its own or one above it, 3D too) has the upright box
+        // around its border box as drawn, without the scroll offsets, as the
+        // dump has them; the corners of a box partly behind the eye go
+        // through the nearest 2D transform, and a box with a hidden back
+        // keeps its box, as in a browser)
+        let still = HashMap::new();
+        let mut stack = vec![(root, 0usize, false, false)];
+        while let Some((id, depth, hidden, mut moved)) = stack.pop() {
             let Some(n) = ctx.node(id) else { continue };
             let hidden = web && (hidden || self.layout_style(id).is_some_and(|s| s.layout.display == L::Display::None));
             let ty = ctx.registry().get(n.ty).and_then(|t| ctx.atom_name(t.name)).unwrap_or_default();
@@ -11461,7 +11467,8 @@ impl FrameState {
             if hidden || contents {
                 out.push_str(" [0 0 0x0]");
             } else if let Some(l) = self.layout(id) {
-                let r = l.rect;
+                moved = web && (moved || self.placement(ctx, &still, id, l, (0.0, 0.0)).is_some());
+                let r = if moved { self.rect_to_screen(ctx, &still, id, l.rect) } else { l.rect };
                 let _ = write!(out, " [{} {} {}x{}]", r.x, r.y, r.width, r.height);
             }
             // sorted by name, so the dump does not change when atom ids do
@@ -11486,7 +11493,7 @@ impl FrameState {
             out.push('\n');
             self.dump_svg_elements(&mut out, ctx, id, depth + 1);
             for &c in n.children.iter().rev() {
-                stack.push((c, depth + 1, hidden));
+                stack.push((c, depth + 1, hidden, moved));
             }
         }
         out
