@@ -445,3 +445,48 @@ fn aria_attributes_work_without_the_html_preset() {
     assert_eq!(ui.get(save, "aria-label").unwrap(), Value::from("Save"));
     assert!(!ui.dump_accessibility().contains("Hidden words"));
 }
+
+/// `width` and `height` of an svg with `src` and of an `<img>` are hints,
+/// as on the web: a rule of the page wins over them (a React port drew
+/// 64 x 63.8 where Chromium drew the 40 x 40 of a `:focus-within` rule).
+/// With one side only, the picture keeps its aspect.
+#[test]
+fn size_attributes_of_pictures_are_hints() {
+    let mut ui = Ui::with_threads(1);
+    ui.add_svg("mood", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 32"><rect width="64" height="32"/></svg>"#).unwrap();
+    ui.set_image("photo.png", 40, 20, vec![0xFFFF_0000; 800]);
+    let src = r#"<link rel="preset" href="html">
+<div style="display: flex; align-items: flex-start">
+  <style>
+    .small .mood { width: 40px; height: 40px; margin-bottom: 4px }
+    .small .photo { width: 10px; height: 10px }
+  </style>
+  <div id="wrap" style="display: flex; align-items: flex-start">
+    <svg id="mood" class="mood" src="mood" width="64" height="63.8"/>
+    <img id="photo" class="photo" src="photo.png" width="80" height="30"/>
+  </div>
+  <svg id="one" src="mood" width="32"/>
+  <img id="half" src="photo.png" height="10"/>
+</div>"#;
+    let root = ui.load_markup(src).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 900.0);
+    let size = |ui: &Ui, name: &str| {
+        let r = rect(ui, name);
+        (r.width, r.height)
+    };
+    // no rule: the attributes are the size
+    assert_eq!(size(&ui, "mood"), (64.0, 63.8));
+    assert_eq!(size(&ui, "photo"), (80.0, 30.0));
+    // one side: the aspect of the picture
+    assert_eq!(size(&ui, "one"), (32.0, 16.0));
+    assert_eq!(size(&ui, "half"), (20.0, 10.0));
+    // a rule of the page wins, all of it
+    ui.set(id(&ui, "wrap"), "class", "small").unwrap();
+    ui.update(600.0, 900.0);
+    assert_eq!(size(&ui, "mood"), (40.0, 40.0));
+    assert_eq!(rect(&ui, "photo").y, 0.0);
+    assert_eq!(size(&ui, "photo"), (10.0, 10.0));
+    let wrap = rect(&ui, "wrap");
+    assert_eq!(wrap.height, 44.0, "the margin of the rule applies too");
+}

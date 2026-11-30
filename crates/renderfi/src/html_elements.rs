@@ -403,23 +403,25 @@ impl Ui {
         }
     }
 
-    /// The `width` or `height` attribute of an inline `<svg>`: a size
-    /// that the page's CSS wins over, as on the web (a presentation hint).
-    /// It is kept as `svg-width` or `svg-height`, and a sheet of the
-    /// engine, first in the cascade and with no specificity, reads it:
-    /// `:where(svg[svg-width]) { width: attr(svg-width type(<length-percentage>)) }`.
-    pub(crate) fn inline_svg_size(&mut self, node: NodeId, name: &str, value: &str) {
-        const SHEET: &str = "inline-svg-size";
+    /// The `width` or `height` attribute of an `<svg>` (inline or with
+    /// `src`) or an HTML `<img>`: a size that the page's CSS wins over, as
+    /// on the web (a presentation hint). It is kept as `width-hint` or
+    /// `height-hint`, and a sheet of the engine, first in the cascade and
+    /// with no specificity, reads it:
+    /// `:where([width-hint]) { width: attr(width-hint type(<length-percentage>)) }`.
+    /// With one side only, the other is `auto`: the picture keeps its aspect.
+    pub(crate) fn size_hint(&mut self, node: NodeId, name: &str, value: &str) {
+        const SHEET: &str = "size-hints";
         if !self.sheets.iter().any(|(n, _)| n == SHEET) {
-            self.ctx.allow_free_attribute("svg-width");
-            self.ctx.allow_free_attribute("svg-height");
-            let css = ":where(svg[svg-width]) { width: attr(svg-width type(<length-percentage>)) } :where(svg[svg-height]) { height: attr(svg-height type(<length-percentage>)) }";
+            self.ctx.allow_free_attribute("width-hint");
+            self.ctx.allow_free_attribute("height-hint");
+            let css = ":where([width-hint]) { width: attr(width-hint type(<length-percentage>)) } :where([height-hint]) { height: attr(height-hint type(<length-percentage>)) }";
             if let Ok(sheet) = rf_markup::parse_stylesheet(css) {
                 self.put_first_stylesheet(SHEET, std::sync::Arc::new(sheet));
             }
         }
         // (a number is px; `100%` and the units go as they are)
-        let _ = self.ctx.set(node, if name == "width" { "svg-width" } else { "svg-height" }, value.trim());
+        let _ = self.ctx.set(node, if name == "width" { "width-hint" } else { "height-hint" }, value.trim());
     }
 
     /// An attribute of an inline `<svg>` that the node does not take
