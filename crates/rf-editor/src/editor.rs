@@ -1214,6 +1214,10 @@ impl Editor {
                 StyleTarget::Node(n) => Err(format!("the style of {} was changed outside the editor: set it again in editor mode", ui.describe(*n))),
                 StyleTarget::Rule { .. } if rule.sheet == TOOL_SHEET => self.new_rule_file(ui).map(|f| (f, None)).ok_or_else(|| format!("the new rule '{}' has no stylesheet file to go to: the app has none (give one with the 'file' parameter)", rule.selectors)),
                 StyleTarget::Rule { .. } => match (&rule.file, rule.file_rule) {
+                    // (text given in code with the name of its file, `Ui::set_stylesheet_from`: a name only)
+                    (Some(f), Some(_)) if !ui.stylesheet_files().contains(f) && !self.st.files.iter().any(|m| m.key == *f) => {
+                        Err(format!("the rule '{}' is in {f}, which the app gave as text in code (built into the program): it has no file to write", rule.selectors))
+                    }
                     (Some(f), Some(k)) => Ok((f.clone(), Some(k))),
                     _ => Err(format!("the rule '{}' is in the stylesheet '{}', which the app gave as text in code: it has no file", rule.selectors, rule.sheet)),
                 },

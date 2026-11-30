@@ -381,14 +381,23 @@ impl Ui {
         self.lay_edits(&target, &mut declarations);
         declarations.retain(|d| keep(&d.name));
         let (selectors, media) = rule_key(rule);
+        // a file of the sheet's own parts, else the file its text was read
+        // from (`set_stylesheet_from`: one file, so the index is the rule's)
+        let (file, file_rule) = match spans.and_then(|sp| sp.file_of(index)) {
+            Some(f) => (Some(f.to_string()), spans.and_then(|sp| file_rule(sp, index))),
+            None => match self.sheet_file(name) {
+                Some(f) => (Some(f.to_string()), spans.is_none_or(|sp| sp.files.is_empty()).then_some(index as u32)),
+                None => (None, None),
+            },
+        };
         Some(StyleRule {
             target,
             sheet: name.clone(),
             index,
             selectors,
             media,
-            file: spans.and_then(|sp| sp.file_of(index)).map(str::to_string),
-            file_rule: spans.and_then(|sp| file_rule(sp, index)),
+            file,
+            file_rule,
             line: rule.pos.line,
             column: rule.pos.col,
             span: spans.and_then(|sp| sp.rules.get(index)).copied().filter(|r| !r.rule.is_empty()),

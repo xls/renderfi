@@ -155,6 +155,44 @@ fn release_mode_keeps_no_positions() {
     assert_eq!(ui.node_source(again).unwrap().file.as_deref(), Some("main.rfml"));
 }
 
+/// A sheet given as text with the name of its file (`include_str!`): its
+/// rules say that file and the file's own lines, with source positions or
+/// without. The parsed sheet is still shared by the same text. The name
+/// goes when the sheet is given again without one, or removed, and it is
+/// not a file tools could write.
+#[test]
+fn a_sheet_given_as_text_can_name_its_file() {
+    let css = "\n\n.named { color: #123456 }\n\n#n { font-size: 14 }\n";
+    let rules = |ui: &Ui| -> Vec<(String, Option<String>, u32, Option<u32>)> {
+        let rules = ui.matched_styles(ui.find("n").unwrap()).rules;
+        rules.iter().map(|r| (r.sheet.clone(), r.file.clone(), r.line, r.file_rule)).collect()
+    };
+    let named = |file: Option<&str>, k| ("built-in".to_string(), file.map(str::to_string), [3, 5][k], file.map(|_| k as u32));
+    let mut sheets = Vec::new();
+    for mode in [Mode::Debug, Mode::Release] {
+        let mut ui = ui_in(mode);
+        ui.set_stylesheet_from("built-in", Some("theme.css"), css).unwrap();
+        let root = ui.load_markup(r#"<text id="n" class="named">x</text>"#).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(200.0, 100.0);
+        assert_eq!(rules(&ui), [named(Some("theme.css"), 0), named(Some("theme.css"), 1)], "{mode:?}");
+        assert!(ui.stylesheet_files().is_empty(), "a name only");
+        sheets.push(ui.stylesheets().next().unwrap().1.clone());
+        // given again without a file: the sheet's name is all there is
+        ui.set_stylesheet("built-in", css).unwrap();
+        ui.update(200.0, 100.0);
+        assert_eq!(rules(&ui), [named(None, 0), named(None, 1)]);
+        ui.set_stylesheet_from("built-in", Some("theme.css"), css).unwrap();
+        ui.remove_stylesheet("built-in");
+        ui.set_stylesheet("built-in", css).unwrap();
+        ui.update(200.0, 100.0);
+        assert_eq!(rules(&ui)[0].1, None, "removed: the name went with the sheet");
+    }
+    let mut other = ui_in(Mode::Release);
+    other.set_stylesheet_from("x", Some("other.css"), css).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&sheets[1], other.stylesheets().next().unwrap().1), "the same text: one parsed sheet");
+}
+
 fn color(ui: &Ui, id: &str) -> u32 {
     match ui.computed(ui.find(id).unwrap(), "color") {
         Some(Value::Color(c)) => c,

@@ -715,3 +715,38 @@ fn keyboard_focus_shows_a_ring_in_every_skin() {
         }
     }
 }
+
+/// With source positions (debug mode) the rules of the default look and
+/// of a skin say their file, `widgets.css` or `harbor.css`, and the line
+/// there: the inspector shows `harbor.css:139`, not `widgets-skin:139`.
+#[test]
+fn the_rules_of_the_built_in_sheets_name_their_files() {
+    for skin in Skin::ALL {
+        let mut ui = Ui::with_threads(1);
+        ui.set_mode(renderfi::Mode::Debug);
+        rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
+        skin::set(&mut ui, skin).unwrap();
+        let root = ui.load_markup(r#"<box><button id="b">Go</button><input id="i"/><checkbox id="c">On</checkbox><slider id="s"/></box>"#).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(300.0, 100.0);
+        let mut rules = Vec::new();
+        for id in ["b", "i", "c", "s"] {
+            let m = ui.matched_styles(ui.find(id).unwrap());
+            rules.extend(m.rules);
+            rules.extend(m.inherited.into_iter().flat_map(|(_, r)| r));
+        }
+        for (sheet, file, text) in [(skin::STYLE_SHEET, skin::STYLE_FILE, rf_widgets::STYLE), (skin::SKIN_SHEET, skin.file(), skin.css())] {
+            let mine: Vec<_> = rules.iter().filter(|r| r.sheet == sheet).collect();
+            if sheet == skin::STYLE_SHEET || skin != Skin::Default {
+                assert!(!mine.is_empty(), "{}: no rule of {sheet} for the widgets", skin.name());
+            }
+            for r in mine {
+                assert_eq!(r.file.as_deref(), Some(file), "{}: {}", skin.name(), r.selectors);
+                // the line is the one of the file
+                let line = text.lines().nth(r.line as usize - 1).unwrap_or_default();
+                let first = r.selectors.split(',').next().unwrap().trim();
+                assert!(line.contains(first), "{}: {file}:{} is `{line}`, not `{}`", skin.name(), r.line, r.selectors);
+            }
+        }
+    }
+}

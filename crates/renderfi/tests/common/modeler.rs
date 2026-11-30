@@ -91,7 +91,8 @@ pub fn open_with(ui: &mut Ui, theme: &str, lang: &str, panel: Option<&Panel>) ->
         ui.add_svg(&name, &svg).unwrap_or_else(|e| panic!("{p}: {e:?}"));
     }
     // the widgets' default look first, so modeler.css can change it
-    ui.set_stylesheet("widgets", widgets::STYLE).unwrap_or_else(|e| panic!("widgets: {e:?}"));
+    // (the inspector says widgets.css:24 for its rules)
+    ui.set_stylesheet_from(widgets::skin::STYLE_SHEET, Some(widgets::skin::STYLE_FILE), widgets::STYLE).unwrap_or_else(|e| panic!("widgets: {e:?}"));
     if let Some(p) = panel {
         ui.set_stylesheet(p.name, p.style).unwrap_or_else(|e| panic!("{}: {e:?}", p.name));
     }
