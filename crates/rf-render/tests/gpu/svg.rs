@@ -33,6 +33,29 @@ fn svg_suite_matches_fatmap() {
     }
 }
 
+/// Luminance masks whose picture has shapes over shapes (a black hole in
+/// a white rect), on groups with transforms and with a clip path: the
+/// mask's picture is drawn in a layer whose filter turns luminance into
+/// alpha, inside the mask of the group's layer.
+#[test]
+fn svg_masks_with_holes_match_fatmap() {
+    let Some(mut gpu) = renderer() else { return };
+    let fonts = FontCollection::new();
+    let ring = r##"<svg viewBox="0 0 100 100"><defs><mask id="m" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120"><rect x="-10" y="-10" width="120" height="120" fill="#fff"/><circle cx="50" cy="50" r="20" fill="#000"/></mask></defs><rect width="100" height="100" fill="#c33"/><g mask="url(#m)"><circle cx="50" cy="50" r="40" fill="#fff"/></g></svg>"##;
+    let placed = r##"<svg viewBox="0 0 100 100"><defs><mask id="m" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120"><rect x="-10" y="-10" width="120" height="120" fill="#fff"/><g fill="#000" transform="translate(50 50) rotate(30) scale(20)"><circle r="1" transform="translate(.3 0)"/></g></mask></defs><g mask="url(#m)"><circle r="1" fill="#36c" transform="translate(50 50) scale(40)"/></g></svg>"##;
+    let clipped = r##"<svg viewBox="0 0 100 100"><defs><clipPath id="a"><rect x="-0.5" y="-0.5" width="1" height="1" transform="translate(50 50) scale(70 90)"/></clipPath><mask id="m"><rect width="100" height="100" fill="#888"/><circle cx="50" cy="50" r="20" fill="#000"/></mask></defs><rect width="100" height="100" fill="red"/><g clip-path="url(#a)" mask="url(#m)"><circle cx="50" cy="50" r="40" fill="#fff"/></g></svg>"##;
+    let var = |_: &str| None;
+    for (name, src) in [("ring", ring), ("placed", placed), ("clipped", clipped)] {
+        let picture = Picture::parse(src).unwrap();
+        let env = DrawEnv { current_color: 0xff00_0000, opacity: 1.0, var: &var };
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 96.0, 96.0), 0.0, rf_render::Fill::Solid(0xff44_4444));
+        picture.draw(&mut dl, Rect::new(0.0, 0.0, 96.0, 96.0), &env);
+        let limits = Limits { exact: 4, edge_fraction: 0.06, worst: 96 };
+        compare(&mut gpu, &format!("svg-mask-{name}"), &dl, &fonts, 96, 96, 1.0, limits);
+    }
+}
+
 /// The icons of the showcase's "Icons styled by CSS" (lucide-style:
 /// `stroke="currentColor"`, round caps and joins): `stroke-width`,
 /// `fill` and `stroke-dasharray` from CSS, a `stroke-width` transition
