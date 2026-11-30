@@ -6092,7 +6092,7 @@ type i : span "Italic rich text."
   prop font-style enum(normal|italic|oblique) italic flags=layout,inherited "Italic by default."
 end
 
-type repeat : box "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed. With item-size, virtual or estimate-size the list is virtual: only the rows near the view of the nearest scroll container have nodes (docs/guide/virtual-lists.md)."
+type repeat : box "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed. With item-size, virtual or estimate-size the list is virtual: only the rows near the view of the nearest scroll container have nodes (docs/guide/virtual-lists.md). With no class, id or style (and not virtual) it adds no box (display: contents) and selectors do not see it; else it is a real element."
   prop item-size float 0 flags=layout "When > 0 the list is virtual and every row is this long along the axis (its height, or its width with axis x). Rows are not measured: the fastest form."
   prop virtual bool false flags=layout "The list is virtual and its rows may have any length: the rows near the view are built, laid out and measured, and the rows not built count as estimate-size."
   prop estimate-size float 0 flags=layout "The length a row of a virtual list counts as until it was built and measured. More than 0 also makes the list virtual. 0 with virtual: the length of the first row that was measured."
@@ -6112,7 +6112,7 @@ type repeat : box "Builds its children once per row of a data list (each={list.p
   event range handler=on-range payload=string "The rows in view changed: 'first last'."
 end
 
-type show : box "Builds its children while when={expression} is true and removes them while it is false. It adds no box of its own (display: contents). Inside a component template the children are made with the instance and hidden while false."
+type show : box "Builds its children while when={expression} is true and removes them while it is false. It adds no box of its own (display: contents) and selectors do not see it, unless it has a class, an id or a style: then it is a real element. Inside a component template the children are made with the instance and hidden while false."
   prop when bool false flags=layout "The children are there while this is true. Bind it: when={user.loggedIn}."
 end
 

@@ -284,10 +284,16 @@ Only the readers of that signal change. Nothing is diffed or rebuilt. [State: si
 </box>
 ```
 
-`<show when={expression}>` builds its children while the expression is true and removes them while it is false. It adds no box of its own.
+`<show when={expression}>` builds its children while the expression is true and removes them while it is false. It adds no box of its own (unless it has a class, an id or a style: see below).
 Loose text in it becomes a text node, as in a box. With the HTML preset its text and inline elements are built as in the box around it (see [porting from the web](porting-from-the-web.md#text-in-blocks)).
 
-Selectors do not see `<show>` and `<repeat>` nodes, as a condition or a list of React adds no element. Their children count as children of the node above them: for `:first-child`, `:last-child`, `:nth-child()`, `:only-child`, the `:nth-of-type()` family, `:empty`, `:has()` and the combinators `>`, `+` and `~`. A `<show>` that is false adds nothing. With `.col > :last-child { margin-bottom: auto }`, the last box of `<div class="col"><div/><show when={on}><div/></show></div>` is the one inside the show while `on` is true, and the first one while it is false. (An element with `display: contents` is still a child, as on the web.)
+One rule decides what a `<show>` or a `<repeat>` is:
+
+- **With no `class`, `id` or `style`** it is no element, as a condition or a list of React adds no element. It has no box (`display: contents`): its children are laid out by the box above it. Selectors do not see it. A `<repeat>` with `style="display: contents"` is the same.
+- **With a `class`, an `id` or a `style`** it is a real element: a box of its own (its CSS gives it its display), and selectors see it as the parent of its children. `<repeat class="list" each={rows}>` with `.list { display: flex; flex-direction: column }` is the list's box, and `.list b` and `.list > i` match its rows.
+- A virtual list (`item-size`, `virtual` or `estimate-size`) is always a box: it places its rows itself.
+
+Selectors do not see a `<show>` or `<repeat>` with no box. Its children count as children of the node above them: for `:first-child`, `:last-child`, `:nth-child()`, `:only-child`, the `:nth-of-type()` family, `:empty`, `:has()` and the combinators `>`, `+` and `~`. A `<show>` that is false adds nothing. With `.col > :last-child { margin-bottom: auto }`, the last box of `<div class="col"><div/><show when={on}><div/></show></div>` is the one inside the show while `on` is true, and the first one while it is false. (An element with `display: contents` is still a child, as on the web.)
 
 ```rust
 // from: crates/renderfi/examples/guide_api.rs#api-bindings

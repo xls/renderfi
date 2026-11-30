@@ -410,7 +410,11 @@ impl Ui {
         let Some(show) = self.data.shows.get_mut(&node) else {
             // (only <show> nodes have the property)
             if n.ty == self.ctx.registry().find(atoms::SHOW).unwrap_or(rf_core::TypeId(u32::MAX)) || self.is_type(node, atoms::SHOW) {
-                let _ = self.ctx.set(node, atoms::DISPLAY, if when { "contents" } else { "none" });
+                // (a show with a class or an id is a real element: while
+                // true, its display is the one its CSS gives it)
+                let real = n.get_set(atoms::CLASS).is_some() || n.get_set(atoms::ID).is_some();
+                let shown = if real { rf_core::Value::Null } else { rf_core::Value::from("contents") };
+                let _ = self.ctx.set(node, atoms::DISPLAY, if when { shown } else { rf_core::Value::from("none") });
             }
             return;
         };

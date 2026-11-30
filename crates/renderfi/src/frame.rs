@@ -3341,13 +3341,29 @@ impl<'a> El<'a> {
         self.env.generated != 0 && self.ctx.node(id).is_some_and(|n| n.ty.0.wrapping_sub(self.env.generated) < 2)
     }
 
-    /// `id` is a node of the markup's logic: a `<show>` or a `<repeat>`,
-    /// or the anonymous text of the HTML preset. Selectors do not see it,
-    /// as a condition or a list of React adds no element: its children
-    /// count as children of the node above it.
+    /// `id` is a node of the markup's logic: a `<show>` or a `<repeat>`
+    /// with no box, or the anonymous text of the HTML preset. Selectors do
+    /// not see it, as a condition or a list of React adds no element: its
+    /// children count as children of the node above it. A show or a
+    /// repeat has no box when it has no class and no id and its display is
+    /// `contents` (the markup gives it that when it has no class, id or
+    /// style: `markup.rs`) or `none` (a show that is false). Else it is a
+    /// real element, for the layout and for selectors.
     #[inline]
     pub(crate) fn is_structural(&self, id: NodeId) -> bool {
-        self.ctx.node(id).is_some_and(|n| matches!(self.type_name(n.ty), "show" | "repeat" | crate::html::ANONYMOUS))
+        self.ctx.node(id).is_some_and(|n| match self.type_name(n.ty) {
+            crate::html::ANONYMOUS => true,
+            "show" | "repeat" => {
+                n.get_set(atoms::CLASS).is_none()
+                    && n.get_set(atoms::ID).is_none()
+                    && match n.get_set(atoms::DISPLAY) {
+                        Some(Value::Atom(d)) => *d == atoms::CONTENTS || *d == atoms::NONE,
+                        Some(Value::String(d)) => &**d == "contents" || &**d == "none",
+                        _ => false,
+                    }
+            }
+            _ => false,
+        })
     }
 
     /// `id` is a node that selectors do not match: anonymous text of the

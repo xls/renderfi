@@ -285,11 +285,15 @@ impl Ui {
         let first_error = errors.len();
         let is_repeat = self.is_type(node, atoms::REPEAT);
         let is_show = !is_repeat && self.is_type(node, atoms::SHOW);
-        if is_show {
-            let _ = self.ctx.set(node, atoms::DISPLAY, "contents"); // no box of its own
-            if self.components.record.is_none() {
-                self.data.show_in_work = Some(node);
-            }
+        // A `<show>` or a `<repeat>` with no class, id or style (and not a
+        // virtual list) is no element at all: no box, and selectors do not
+        // see it (`El::is_structural`), as a condition or a list of React.
+        // With one of those it is a real element, a box of its own.
+        if (is_show || is_repeat) && !attrs.iter().any(|a| makes_element(&a.name)) {
+            let _ = self.ctx.set(node, atoms::DISPLAY, "contents");
+        }
+        if is_show && self.components.record.is_none() {
+            self.data.show_in_work = Some(node);
         }
         let mut each = None;
         let ty = self.ctx.node(node).map_or(rf_core::TypeId(0), |n| n.ty);
@@ -681,6 +685,13 @@ impl Ui {
 /// Stylesheet slot used for a markup root's `<style>` blocks.
 fn sheet_name(root: NodeId) -> String {
     format!("markup:{:x}", root.0)
+}
+
+/// Does attribute `name` make a `<show>` or a `<repeat>` a real element
+/// (a box that selectors see): a class, an id, a style, or the attributes
+/// of a virtual list, which places its rows itself.
+pub(crate) fn makes_element(name: &str) -> bool {
+    matches!(name, "class" | "id" | "style" | "item-size" | "virtual" | "estimate-size")
 }
 
 fn diag(pos: Pos, message: String) -> Diagnostic {

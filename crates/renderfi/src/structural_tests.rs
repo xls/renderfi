@@ -108,3 +108,86 @@ fn changes_of_show_and_repeat_equal_a_new_build() {
         assert!(styles(&ui) == styles(&fresh), "on = {on}, {n} rows: styles");
     }
 }
+
+/// One rule for `<repeat>` and `<show>`: with no class, id or style they
+/// are no element (no box, selectors do not see them); with a class or an
+/// id they are a real element, for the layout and for selectors.
+/// (probes/repeat-container.rfml of a port)
+const LISTS: &str = r#"<link rel="preset" href="html">
+<body style="margin: 0">
+  <style>
+    .list { display: flex; flex-direction: column; gap: 6px; width: 120px }
+    .list b { background: green }
+    .list > i { background: red }
+    .flag { display: flex; flex-direction: column }
+    .flag > b { color: blue }
+  </style>
+  <repeat class="list" each={rows}><b class="b1">{item.name}</b><i class="i1">{item.name}</i></repeat>
+  <div class="list"><repeat each={rows}><b class="b2">{item.name}</b><i class="i2">{item.name}</i></repeat></div>
+  <div class="list"><repeat each={rows} style="display: contents"><b class="b3">{item.name}</b><i class="i3">{item.name}</i></repeat></div>
+  <div class="list"><repeat each={rows} style="padding: 2px"><b class="b4">{item.name}</b><i class="i4">{item.name}</i></repeat></div>
+  <div><show when={on} class="flag"><b class="b5">x</b><b class="b5">y</b></show></div>
+</body>"#;
+
+fn lists(on: bool, n: usize) -> Ui {
+    let mut ui = Ui::with_threads(1);
+    ui.set_data("on", on);
+    ui.set_list("rows", rows(n));
+    let root = ui.load_markup(LISTS).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 600.0);
+    ui
+}
+
+/// x, y, width, height and background of the nodes `sel` selects.
+fn boxes(ui: &Ui, sel: &str) -> Vec<(f32, f32, f32, f32, u32)> {
+    let nodes = ui.select(sel).unwrap();
+    nodes
+        .iter()
+        .map(|&n| {
+            let l = ui.layout(n).unwrap();
+            (l.rect.x, l.rect.y, l.rect.width, l.rect.height, l.style.paint.background)
+        })
+        .collect()
+}
+
+#[test]
+fn a_repeat_with_a_class_is_an_element_and_a_bare_one_is_none() {
+    let ui = lists(true, 3);
+    let (green, red) = (0xFF00_8000, 0xFFFF_0000);
+    // 1 (the repeat is the list), 2 (a bare repeat in the list) and 3
+    // (display: contents, as 2): six rows in a column, b green, i red
+    for (b, i) in [(".b1", ".i1"), (".b2", ".i2"), (".b3", ".i3")] {
+        let (bs, is) = (boxes(&ui, b), boxes(&ui, i));
+        assert_eq!((bs.len(), is.len()), (3, 3), "{b}");
+        for k in 0..3 {
+            assert_eq!((bs[k].4, is[k].4), (green, red), "{b} {k}: .list b and .list > i match");
+            assert_eq!((bs[k].0, bs[k].2), (is[k].0, 120.0), "{b} {k}: one column, rows across it");
+            assert_eq!(is[k].1, bs[k].1 + bs[k].3 + 6.0, "{b} {k}: the i under the b, with the gap of .list");
+        }
+    }
+    // 4: a repeat with a style is a real element: the rows are its
+    // children (`.list b` matches, `.list > i` does not)
+    let (bs, is) = (boxes(&ui, ".b4"), boxes(&ui, ".i4"));
+    assert_eq!(bs.iter().chain(&is).map(|b| b.4).collect::<Vec<_>>(), [green, green, green, 0, 0, 0]);
+    // 5: a show with a class is an element: `.flag > b` matches, the column is its own
+    let b5 = ui.select(".b5").unwrap();
+    assert_eq!(b5.len(), 2);
+    for &n in &b5 {
+        assert_eq!(ui.layout(n).unwrap().style.text.color, 0xFF00_00FF);
+    }
+    assert!(ui.layout(b5[1]).unwrap().rect.y > ui.layout(b5[0]).unwrap().rect.y, "a column");
+}
+
+/// The rows change and the show flips: an update equals a new build.
+#[test]
+fn changes_of_lists_equal_a_new_build() {
+    let mut ui = lists(true, 2);
+    for (on, n) in [(false, 3), (true, 0), (true, 1), (false, 0), (true, 4)] {
+        ui.set_data("on", on);
+        ui.set_list("rows", rows(n));
+        ui.update(400.0, 600.0);
+        let fresh = lists(on, n);
+        assert_eq!(ui.dump_tree(), fresh.dump_tree(), "on = {on}, {n} rows");
+    }
+}

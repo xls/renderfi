@@ -2156,7 +2156,7 @@ pub static TYPES: &[BuiltinType] = &[
     BuiltinType {
         name: "repeat",
         base: Some("box"),
-        doc: "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed. With item-size, virtual or estimate-size the list is virtual: only the rows near the view of the nearest scroll container have nodes (docs/guide/virtual-lists.md).",
+        doc: "Builds its children once per row of a data list (each={list.path}); {item.field} inside refers to the row. Rows are keyed: changes create, remove or move only what changed. With item-size, virtual or estimate-size the list is virtual: only the rows near the view of the nearest scroll container have nodes (docs/guide/virtual-lists.md). With no class, id or style (and not virtual) it adds no box (display: contents) and selectors do not see it; else it is a real element.",
         props: &[
             BuiltinProp { name: "item-size", kind: PropKind::Float, default: "0", flags: flags::LAYOUT, category: "", doc: "When > 0 the list is virtual and every row is this long along the axis (its height, or its width with axis x). Rows are not measured: the fastest form." },
             BuiltinProp { name: "virtual", kind: PropKind::Bool, default: "false", flags: flags::LAYOUT, category: "", doc: "The list is virtual and its rows may have any length: the rows near the view are built, laid out and measured, and the rows not built count as estimate-size." },
@@ -2182,7 +2182,7 @@ pub static TYPES: &[BuiltinType] = &[
     BuiltinType {
         name: "show",
         base: Some("box"),
-        doc: "Builds its children while when={expression} is true and removes them while it is false. It adds no box of its own (display: contents). Inside a component template the children are made with the instance and hidden while false.",
+        doc: "Builds its children while when={expression} is true and removes them while it is false. It adds no box of its own (display: contents) and selectors do not see it, unless it has a class, an id or a style: then it is a real element. Inside a component template the children are made with the instance and hidden while false.",
         props: &[
             BuiltinProp { name: "when", kind: PropKind::Bool, default: "false", flags: flags::LAYOUT, category: "", doc: "The children are there while this is true. Bind it: when={user.loggedIn}." },
         ],
