@@ -3,7 +3,7 @@
 //! events once per change, markup that reads them, and no work when
 //! nothing changed.
 
-use crate::{ColorScheme, NodeId, Pointer, Ui, Value, Watch};
+use crate::{ColorScheme, NodeId, PointerDevices, Ui, Value, Watch};
 
 fn ui() -> Ui {
     Ui::with_threads(1)
@@ -46,7 +46,7 @@ fn match_media_tests_the_viewport_and_the_settings_of_now() {
     ui.update(500.0, 600.0);
     assert!(phone.matches(&ui));
     assert!(!touch.matches(&ui));
-    ui.set_pointer(Pointer::Coarse, false);
+    ui.set_pointer_devices(PointerDevices::TOUCH);
     assert!(touch.matches(&ui), "a setting counts at once");
 }
 
@@ -74,7 +74,7 @@ fn media_signals_follow_the_viewport_and_the_settings() {
     assert_eq!(media(&ui, "sharp"), Some(true));
     // the settings
     ui.set_preferred_color_scheme(Some(ColorScheme::Dark));
-    ui.set_pointer(Pointer::Coarse, false);
+    ui.set_pointer_devices(PointerDevices::TOUCH);
     ui.set_contrast(crate::Contrast::More);
     ui.update(1000.0, 800.0);
     assert_eq!((media(&ui, "dark"), media(&ui, "touch"), media(&ui, "both")), (Some(true), Some(true), Some(true)));
@@ -144,7 +144,7 @@ fn no_work_when_nothing_changes() {
     ui.update(810.0, 600.0);
     assert_eq!(ui.media.rounds, rounds + 1, "a new size: one round");
     // the same setting again changes nothing
-    ui.set_pointer(Pointer::Fine, true);
+    ui.set_pointer_devices(PointerDevices::MOUSE);
     ui.update(810.0, 600.0);
     assert_eq!(ui.media.rounds, rounds + 1);
 }
