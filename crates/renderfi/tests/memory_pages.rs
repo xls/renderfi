@@ -41,6 +41,9 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOC: Counting = Counting;
 
+/// Bytes per node of the page, with its text layouts.
+const BUDGET: f64 = 2400.0;
+
 const W: f32 = 1280.0;
 const H: f32 = 800.0;
 
@@ -54,8 +57,30 @@ fn usage(ui: &Ui, category: &str) -> (u64, u64) {
     ui.memory_usage().get(category).map_or((0, 0), |e| (e.bytes, e.count))
 }
 
+/// The live heap and the nodes of a page of about `nodes` nodes after its
+/// first frame.
+fn loaded(nodes: usize) -> (isize, usize) {
+    let before = LIVE.load(Ordering::Relaxed);
+    let (src, row_count) = web_page::page(nodes);
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    let root = ui.load_markup(&src).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.set_list("rows", web_page::rows(row_count, 0));
+    drop(src);
+    frame(&mut ui);
+    (LIVE.load(Ordering::Relaxed) - before, ui.context().tree().len())
+}
+
 #[test]
 fn a_page_shares_its_styles_and_does_not_grow() {
+    // ---- bytes per node: what 6,000 more nodes cost ----
+    // (the difference of two pages, so that what a Ui has once does not count)
+    let (small, big) = (loaded(2_000), loaded(8_000));
+    let per_node = (big.0 - small.0) as f64 / (big.1 - small.1) as f64;
+    println!("{} and {} nodes: {per_node:.0} bytes per node", small.1, big.1);
+    assert!(per_node < BUDGET, "a node of the page costs {per_node:.0} bytes (budget {BUDGET})");
+
     let (src, row_count) = web_page::page(2_000);
     let mut ui = Ui::with_threads(1);
     ui.set_time(0.0);
