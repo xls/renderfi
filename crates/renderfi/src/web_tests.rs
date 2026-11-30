@@ -2199,3 +2199,27 @@ fn backdrop_is_styled_from_the_node_inside() {
     ui.update(400.0, 300.0);
     assert_eq!(ui.layout(back).unwrap().style.paint.background, 0xFFFF_0000, "the class of the node inside restyles the backdrop");
 }
+
+/// An absolute box whose insets leave it no room (`left: calc(100% + 6px)`
+/// of its parent) is still as wide as its min-content width, as in CSS:
+/// the label "68%" after a bar stays on one line (it was broken into one
+/// character per line).
+#[test]
+fn an_absolute_label_past_its_parent_keeps_its_min_content_width() {
+    let (mut ui, _, k) = page(
+        ".track { width: 200px; height: 18px } .fill { width: 68%; height: 100% }
+         .fill::after { content: \"68%\"; position: absolute; left: calc(100% + 6px); top: 0; font-size: 12px }
+         .tag { position: absolute; left: 100%; top: 30px; font-size: 12px }",
+        "display: block",
+        &[("box", "class: track")],
+    );
+    let fill = ui.add(Some(k[0]), "box", "class: fill").unwrap();
+    let tag = ui.add_text(k[0], "two words", "class: tag").unwrap();
+    ui.update(400.0, 300.0);
+    let label = ui.context().node(fill).unwrap().children.last().copied().unwrap();
+    assert!(ui.is_generated(label));
+    let lines = |ui: &Ui, n: NodeId| ui.layout(n).unwrap().text.as_ref().map(|t| t.lines.len());
+    assert_eq!(lines(&ui, label), Some(1), "68% on one line: {:?}", rect(&ui, label));
+    // a text of two words breaks between them, never inside a word
+    assert_eq!(lines(&ui, tag), Some(2), "{:?}", rect(&ui, tag));
+}
