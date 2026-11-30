@@ -9650,7 +9650,10 @@ impl FrameState {
                     // the children fade as one picture
                     let group = own_opacity < 1.0 && ctx.node(id).is_some_and(|n| n.children.iter().filter(|c| self.layout(**c).is_some_and(|c| !c.is_span && c.style.layout.display != L::Display::None && c.style.paint.opacity > 0.0)).nth(1).is_some());
                     // (a child its widget moves: the kept picture is moved)
-                    if group || moving || ps.effects.as_deref().is_some_and(|e| crate::layers::effect_layer(e, shape.as_ref()) || (e.clip_path.is_some() && shape.is_none())) {
+                    // (`will-change` asks for a layer as a hint only: not
+                    // where a 3D space is, which a layer would flatten)
+                    let layer = |e: &rf_core::effects::NodeEffects| if self.spaces && e.only_hint() { false } else { crate::layers::effect_layer(e, shape.as_ref()) || (e.clip_path.is_some() && shape.is_none()) };
+                    if group || moving || ps.effects.as_deref().is_some_and(layer) {
                         let at = (r.x, r.y);
                         let grid = snapping.then_some(self.pixel_scale);
                         // where the node's true corner is inside its pixel

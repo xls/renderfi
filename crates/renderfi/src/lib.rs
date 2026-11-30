@@ -2099,6 +2099,8 @@ mod atomic_inline_tests;
 #[cfg(test)]
 mod span_paint_tests;
 #[cfg(test)]
+mod will_change_tests;
+#[cfg(test)]
 mod structural_tests;
 #[cfg(test)]
 mod html_elements_tests;
