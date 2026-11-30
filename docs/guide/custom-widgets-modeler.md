@@ -4,13 +4,13 @@
 
 Read [native-widgets.md](native-widgets.md) first. It is the reference for the widget API (`NativeWidget`, `WidgetCx`, `Painter`, events). This page shows how the parts fit together in a real app.
 
-Run the app with `cargo run --release -p modeler`. The head comment of `apps/modeler/src/main.rs` lists the keys.
+Run the app with `cargo run --release -p modeler` (in a browser: [below](#the-modeler-in-a-browser)). The head comment of `apps/modeler/src/main.rs` lists the keys.
 
 | file in `apps/modeler/src` | what is in it |
 |---|---|
 | `main.rs` | the app loop: window events in, actions out, frames |
 | `viewport.rs` | `<viewport-3d>`, the native widget: camera, picking, tools, overlays |
-| `views.rs` | fills the pictures of the views: a GPU render target, or CPU pixels |
+| `views.rs` | fills the pictures of the views: a GPU render target, or CPU pixels (the feature `cpu-renderer`) |
 | `shading.rs` | the shading modes as draws of a `Scene3d` |
 | `gizmo.rs` | the move, rotate and scale handles: hit test, drag, paint |
 | `layouts.rs` | which of the four views are shown and where: Single, Two side by side, Two stacked, Three, Four |
@@ -89,13 +89,13 @@ The app calls it before it loads the markup:
 
 ```rust
 // from: apps/modeler/src/main.rs#register-viewport
-    // the document, and the app's own widget type that shows it: registered
-    // before the markup that uses it (`<viewport-3d>`) is loaded
-    let doc = doc::Doc::new().shared();
-    viewport::register(&mut ui, doc.clone());
-    // files the user opens are read on a thread by the asset loader
-    files::Loader::install(&mut ui);
-    let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, "dark", "en");
+        // the document, and the app's own widget type that shows it: registered
+        // before the markup that uses it (`<viewport-3d>`) is loaded
+        let doc = doc::Doc::new().shared();
+        viewport::register(&mut ui, doc.clone());
+        // files the user opens are read on a thread by the asset loader
+        files::Loader::install(&mut ui);
+        let modeler::Modeler { mut widgets, mut timeline, mut scene, .. } = modeler::open(&mut ui, "dark", "en");
 ```
 
 ### The picture
@@ -147,6 +147,7 @@ The app fills the picture. `Views::update` runs once per turn of the loop, befor
                     ui.create_target(&name, width, height);
                     gpu.set_target_scene(&name, scene);
                 }
+                #[cfg(any(feature = "cpu-renderer", test))]
                 None => {
                     let soft = self.soft.entry(name.clone()).or_insert_with(|| {
                         let mut soft = Soft3d::new(1, 1);
@@ -156,6 +157,11 @@ The app fills the picture. `Views::update` runs once per turn of the loop, befor
                     soft.resize(width, height);
                     soft.render(&scene);
                     ui.set_image(&name, width, height, soft.pixels());
+                }
+                // no CPU renderer in this build: without a GPU nothing draws
+                #[cfg(not(any(feature = "cpu-renderer", test)))]
+                None => {
+                    let _ = (width, height, scene);
                 }
             }
         }
@@ -680,7 +686,7 @@ The steps:
 2. The id picture goes to a render target of its own. No node shows it. `request_target_pixels(name, [x, y, 1, 1])` asks for the pixel under the pointer, in device pixels. The call does not wait. It returns a **ticket** that names the answer.
 3. `take_target_pixels()` returns the reads that are done. The answer arrives when the GPU has finished the next frame, so the hover is **one frame late**. The view with that ticket maps the pixel to an object or a face.
 
-Vulkan and WebGPU read targets back. On Direct3D 12 and Metal `request_target_pixels` returns `None`. The view then goes back to the ray cast for good (`id_requested` with no ticket). With the CPU renderer the app never calls `Views::pick`, and the views use the ray cast from the start. Vertices and edges always use the CPU: they are found by their distance on screen, which an id picture cannot tell.
+Vulkan and WebGPU read targets back. On Direct3D 12 and Metal `request_target_pixels` returns `None`. The view then goes back to the ray cast for good (`id_requested` with no ticket). With the CPU renderer (a build with the feature `cpu-renderer` on a machine without a GPU) the app never calls `Views::pick`, and the views use the ray cast from the start. Vertices and edges always use the CPU: they are found by their distance on screen, which an id picture cannot tell.
 
 `Soft3d` draws the same id picture on the CPU, so an app without a BVH can render the id scene there and read its pixels at once. The test `the_id_picture_on_the_gpu_picks_what_the_ray_cast_picks` in `tests.rs` compares the GPU's answers with the ray cast for objects and for faces.
 
@@ -910,9 +916,9 @@ A widget cannot reach the window. It asks, and the app does it:
         if let Some(lock) = app.want_lock.take() {
             let locked = window.set_pointer_lock(lock);
             if lock && !locked {
-                app.with_view(&mut ui, app.fly, |v, cx| v.stop_flying(cx));
+                app.with_view(ui, app.fly, |v, cx| v.stop_flying(cx));
                 for a in ui.take_actions() {
-                    app.handle(&mut ui, &mut widgets, &mut timeline, &mut scene, &a);
+                    app.handle(ui, widgets, timeline, scene, &a);
                 }
             }
         }
@@ -922,15 +928,15 @@ A widget cannot reach the window. It asks, and the app does it:
 
 ```rust
 // from: apps/modeler/src/main.rs#fly-events
-                // fly mode: the pointer is locked and sends its motion
-                pf::Event::PointerDelta { dx, dy, .. } => {
-                    app.with_view(&mut ui, app.fly, |v, cx| v.fly_look(cx, dx, dy));
-                    Vec::new()
-                }
-                pf::Event::PointerLockChanged { locked: false, .. } => {
-                    app.with_view(&mut ui, app.fly, |v, cx| v.stop_flying(cx));
-                    ui.take_actions()
-                }
+            // fly mode: the pointer is locked and sends its motion
+            pf::Event::PointerDelta { dx, dy, .. } => {
+                app.with_view(ui, app.fly, |v, cx| v.fly_look(cx, dx, dy));
+                Vec::new()
+            }
+            pf::Event::PointerLockChanged { locked: false, .. } => {
+                app.with_view(ui, app.fly, |v, cx| v.stop_flying(cx));
+                ui.take_actions()
+            }
 ```
 
 **4. The widget moves.** The keys reach the flying view through the key routing above. The widget keeps which keys are held and moves the camera on each `Event::Frame`, by the time since the last frame. It asks for the next frame each time, so the app keeps drawing while fly mode is on.
@@ -1028,6 +1034,35 @@ A test finds where a 3D point is in the window with the view's own camera (`T::a
 ```
 
 The other tests cover picking in all four views, snapping, edit mode and its tools, box select, the shading keys, the camera, the outliner and the Properties panel, keyframes, the glTF sample (texture pixels in the Material view, animation values at given frames, the bent skin, a timeline edit with undo), new animations and playback, and the Materials tab with undo. One more test (`pictures`, run on request) writes pictures of each shading mode to look at. [testing.md](testing.md) describes `rf-testkit`, the driver for tests that find elements by role and text; the modeler's tests use plain `Input` values, because most of what they touch is inside one native widget.
+
+## The modeler in a browser
+
+The same program runs in a web page, drawn by WebGPU. `main.rs` is an `rf_app::App` (the parts of one turn of the loop: `init`, `begin`, `event`, `frame`, `timeout`), so `rf_app::run` is the loop natively and the page drives it on the web ([web.md](../platforms/web.md), "Writing an app that runs in both").
+
+```sh
+scripts/build_web.sh modeler                 # Windows: scripts\build_web.cmd modeler
+python3 scripts/serve_web.py out/web/modeler # then open http://localhost:8000/
+```
+
+`scripts/test_web.sh modeler` builds it and runs it with no browser (Deno): the app starts, draws the default scene in its four views, takes pointer, wheel and key input, and writes no error to the console; with Deno's WebGPU the frames are drawn with no validation error.
+
+What is the same: the four 3D views (render targets of the built-in 3D pipeline, 4x MSAA), every shading mode, the gizmo and the edit tools, GPU picking for the hover (WebGPU reads targets back, one frame late), the dock and its layouts, the timeline and playback, undo, themes and languages.
+
+What is different:
+
+| part | on the web |
+|---|---|
+| File > Open | the browser's file picker (rf-services). A file has no path there: it comes as a `blob:` URL with its name after the `#`, and the loader reads it with `fetch` (`HttpAssets` as the URL source). Choose a `.gltf` together with its `.bin` and image files: they are found by name |
+| dropped files | the same `blob:` URLs, on the outliner and on the maps of the Materials tab |
+| Save, Export | a download with the suggested name (there is no save dialog), and no notification |
+| loading | files arrive through `fetch`; glTF import and image decoding run on the page's thread (a large file holds the page for that time) |
+| developer tools | none: rf-app has no `tools` feature on the web (no profiler, inspector or layout editor; Ctrl+Shift+P does nothing) |
+| screen readers | off (rf-app's `accessibility` feature is native only here) |
+| fly mode | the pointer lock of the browser: it is given only after a click |
+| outliner rows dragged out | do not leave the page (a canvas starts no drag) |
+| `RF_RECORD`, `MODELER_LAYOUT`, `--inspect` | no environment and no arguments: the defaults apply |
+
+The web build has no CPU renderer, and the native build has none by default either: `cargo run -p modeler --features cpu-renderer` adds the fallback for a machine without a GPU (soft3d draws the views then).
 
 ## What to take from this
 

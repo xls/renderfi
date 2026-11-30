@@ -1357,7 +1357,9 @@ fn drop_accepts(accept: &str, offered: &[String]) -> Option<(String, DropKind)> 
 }
 
 /// The payload of a "drop": file paths (one per line) for files, the URIs
-/// as well for `uri`, the text for text types, else null.
+/// as well for `uri`, the text for text types, else null. A browser gives
+/// a dropped file as a `blob:` URL (the name after the `#`): that is the
+/// file's path there, so `files` keeps it too.
 fn drop_payload(mime: &str, data: &[u8], kind: DropKind) -> Value {
     let end = data.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
     let text = String::from_utf8_lossy(&data[..end]);
@@ -1368,7 +1370,7 @@ fn drop_payload(mime: &str, data: &[u8], kind: DropKind) -> Value {
                 .into_iter()
                 .filter_map(|u| match rf_util::uri::file_uri_to_path(u) {
                     Some(p) => Some(p.to_string_lossy().into_owned()),
-                    None => (kind == DropKind::Uris).then(|| u.to_string()),
+                    None => (kind == DropKind::Uris || u.starts_with("blob:")).then(|| u.to_string()),
                 })
                 .collect();
             Value::String(lines.join("\n").into())

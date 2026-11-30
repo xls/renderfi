@@ -35,6 +35,12 @@
 //! | URL schemes | `.desktop` file and `mimeapps.list` | registry under `HKCU\Software\Classes` | `Info.plist` (see [`register`]) |
 //! | open a URL | portal `OpenURI`, else `xdg-open` | `ShellExecuteW` | `NSWorkspace` |
 //!
+//! The web (`wasm32`) has the browser's file picker: open dialogs give
+//! `blob:` URLs with the file's name after the `#` (load them with
+//! `fetch`); a save dialog answers at once with the suggested name, and
+//! [`write_file`] downloads the bytes. Folders and notifications fail
+//! there; URLs open in a new tab.
+//!
 //! ```no_run
 //! use rf_services::{Event, FileDialog, Options, Services};
 //! let mut services = Services::new(Options::new("org.example.Notes", "Notes"));
@@ -62,6 +68,22 @@ pub use uri::{file_url, path_from_file_url, scheme};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock, mpsc};
+
+/// Write `bytes` to `path`, a path from a save dialog. Natively that is
+/// `std::fs::write`; on the web the browser downloads the bytes, named
+/// after the file name of `path`.
+pub fn write_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "download".into());
+        backend::web::download(&name, bytes);
+        Ok(())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::fs::write(path, bytes).map_err(|e| Error(format!("cannot write {}: {e}", path.display())))
+    }
+}
 
 /// Names one request; its answer carries the same id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

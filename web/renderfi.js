@@ -14,10 +14,11 @@
 //   </script>
 //
 // The names: the program imports `env.rf_*` (Rust asks the page) and
-// exports `rf_web_*`, `rf_http_*` and `rf_net_*` (the page tells Rust). The
+// exports `rf_web_*`, `rf_http_*`, `rf_net_*` and others (the page tells Rust). The
 // Rust side is crates/rf-platform/src/backend/web, crates/rf-webgpu/src/js.rs,
 // crates/rf-http/src/web.rs, crates/rf-net/src/web.rs,
-// crates/rf-router/src/web.rs and crates/rf-util/src/time.rs.
+// crates/rf-router/src/web.rs, crates/rf-services/src/backend/web.rs and
+// crates/rf-util/src/time.rs.
 //
 // Two layers, so tests can run a program without a browser:
 // - `instantiate(wasm, host)`: the program with a *host*, an object with
@@ -215,6 +216,21 @@ export async function instantiate(wasm, host) {
       exports.rf_router_location_text(h?.state?.rf ?? 0, p, n);
     },
 
+    // file dialogs (crates/rf-services/src/backend/web.rs): the file picker
+    // gives blob: URLs with the file's name after the `#`; a save is a
+    // download. A host may give its own `openFiles` and `download` (tests).
+    rf_services_open: (id, ptr, len, multiple) => {
+      const answer = (files) => {
+        const list = files.map((f) => `${URL.createObjectURL(f)}#${encodeURIComponent(f.name)}`).join("\r\n");
+        const [p, n] = list ? giveText(list) : [0, 0];
+        exports.rf_services_files(id, p, n);
+        exports.rf_web_wake_up?.();
+      };
+      (host.openFiles ?? pickFiles)(text(ptr, len), multiple !== 0, answer);
+    },
+    rf_services_download: (np, nl, dp, dl) => (host.download ?? downloadFile)(text(np, nl), memory().slice(dp, dp + dl)),
+    rf_services_open_url: (ptr, len) => (host.openUrl ?? ((url) => globalThis.open?.(url, "_blank", "noopener")))(text(ptr, len)),
+
     // time zones (crates/rf-intl/src/tz.rs): the browser's own, through Intl
     rf_tz_offset: (ptr, len, ms) => tzOffset(text(ptr, len), ms),
     rf_tz_local: (ptr, cap) => putText(ptr, cap, Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC"),
@@ -281,7 +297,10 @@ export async function instantiate(wasm, host) {
     // WebGPU (crates/rf-webgpu/src/js.rs)
     rf_gpu_create: (kind, ptr, len) => keep(makers[kind](JSON.parse(text(ptr, len), revive))),
     rf_gpu_destroy: (id) => {
-      objects[id]?.destroy?.();
+      // 0 is no object (a field that was never made), and a slot that is
+      // free already must not be given out twice
+      if (!id || objects[id] == null) return;
+      objects[id].destroy?.();
       objects[id] = null;
       freeSlots.push(id);
     },
@@ -508,6 +527,50 @@ function netImports({ memory, text, give, giveText, exports, host }) {
       return k == null ? 0 : writeOut(out, k);
     },
   };
+}
+
+/**
+ * The page's file picker: an `<input type="file">`. `answer` gets the
+ * chosen files (none when the user cancels). Without a document (a test
+ * host) the answer is no files.
+ */
+function pickFiles(accept, multiple, answer) {
+  const doc = globalThis.document;
+  if (!doc) {
+    queueMicrotask(() => answer([]));
+    return;
+  }
+  const input = doc.createElement("input");
+  input.type = "file";
+  input.accept = accept;
+  input.multiple = multiple;
+  let done = false;
+  const finish = (files) => {
+    if (done) return;
+    done = true;
+    input.remove();
+    answer(files);
+  };
+  input.addEventListener("change", () => finish(Array.from(input.files ?? [])));
+  input.addEventListener("cancel", () => finish([]));
+  input.style.display = "none";
+  doc.body.append(input);
+  input.click();
+}
+
+/** A download of `bytes` named `name` (a save on the web). */
+function downloadFile(name, bytes) {
+  const doc = globalThis.document;
+  if (!doc) return;
+  const url = URL.createObjectURL(new Blob([bytes]));
+  const a = doc.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.style.display = "none";
+  doc.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 /** One timer of the page: a new call replaces the last one. */

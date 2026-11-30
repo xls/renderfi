@@ -9,17 +9,17 @@ There are no crates and no generated bindings: the program is built for
 is the page's side.
 
 **State: it runs with a real WebGPU, and no browser was opened.** The
-hello app, the showcase and the game HUD were built, started and drawn by
+hello app, the showcase, the game HUD and the modeler were built, started and drawn by
 Deno's WebGPU (the wgpu library on Vulkan) in tests. The hello app's
 pictures are the same as rf-vulkan's, pixel for pixel. Chrome, Firefox and
 Safari have not shown a page yet: the DOM part of the loader (events, the
-text field, the clipboard, drops) is written from the specifications and
+text field, the clipboard, drops, the file picker and downloads) is written from the specifications and
 is the first thing to try. See "First run in a browser" at the end.
 
 ## Build and run
 
 ```sh
-scripts/build_web.sh showcase        # or game-hud, web-hello, your package
+scripts/build_web.sh showcase        # or game-hud, modeler, web-hello, your package
 python3 scripts/serve_web.py out/web/showcase
 # open http://localhost:8000/
 ```
@@ -113,7 +113,8 @@ fn main() {
   the first frame: what must happen at the end belongs in `App::exit`.
 
 `examples/web_hello` is the smallest such app. The showcase
-(`apps/showcase`) and the game HUD (`examples/game_hud`) are the same
+(`apps/showcase`), the game HUD (`examples/game_hud`) and the modeler
+(`apps/modeler`, see [its page](../guide/custom-widgets-modeler.md#the-modeler-in-a-browser)) are the same
 programs natively and on the web.
 
 Three more things differ from native code:
@@ -142,7 +143,8 @@ Three more things differ from native code:
 | Text and IME | a hidden `<textarea>` has the focus: `input` and composition events |
 | Cursor | the CSS `cursor` of the canvas |
 | Clipboard | text: `navigator.clipboard`; Ctrl+V uses the `paste` event (no permission question) |
-| Drops | text, and files as `blob:` URLs in a `text/uri-list` (the name after `#`) |
+| Drops | text, and files as `blob:` URLs in a `text/uri-list` (the name after `#`); a `drop-accept="files"` target gets these URLs as its paths |
+| File dialogs | rf-services: an open dialog is the page's file picker (`<input type="file">`), its files come as the same `blob:` URLs; a save dialog answers at once with the suggested name and `rf_services::write_file` downloads the bytes; no folders, no notifications |
 | Appearance | `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast` |
 | Frame clock | `requestAnimationFrame`; an idle page asks for no frames |
 | Assets | a bundle in the program (`rf_bundle`), or `fetch`: `ui.set_assets(HttpAssets::new())` loads paths relative to the page, `ui.set_url_source(HttpAssets::new())` loads URLs |
@@ -257,6 +259,7 @@ profile: LTO, one codegen unit, no symbols, `opt-level = "s"`; no
 | hello (`web-hello`) | the core with the three bundled fonts, PNG | 3.76 MB | 1.68 MB |
 | game HUD (`game-hud`) | the core with the bundled fonts and animations, its own native widget | 3.87 MB | 1.72 MB |
 | showcase (`showcase`) | the core with the bundled fonts, bidi, components, the HTML preset, animations; rf-widgets `basic`, `skins`, `code-editor`, `tree-view` | 4.85 MB | 2.05 MB |
+| modeler (`modeler`, 2026-11-30, after `wasm-opt -Oz`) | renderfi's default features, every widget group, the timeline, rf-app-kit; no developer tools, no screen reader bridge | 8.15 MB | 3.50 MB |
 
 What the numbers say:
 
@@ -447,6 +450,8 @@ in this order and note what fails:
 7. The 3D views: `scripts/build_web.sh web-3d`, serve, open: six views
    show (styles with lines, points and an outline; textures; materials;
    an orthographic view; the same with one sample; flat ids). They must
-   look like `cargo run --release -p web-3d` in a native window. The
-   modeler does not build for the web yet (it uses rf-testkit, which
-   needs the CPU renderer).
+   look like `cargo run --release -p web-3d` in a native window.
+8. The modeler: `scripts/build_web.sh modeler`, serve, open. Orbit the
+   views, select and move the cube with the gizmo, File > Open a `.glb`
+   (and a `.gltf` with its `.bin`), drop a file on the outliner, Save
+   (a download), play the animation.
