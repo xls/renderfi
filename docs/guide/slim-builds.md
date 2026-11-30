@@ -54,6 +54,13 @@ The C library: `librenderfi_c.so` is 19.2 MB with every feature (`dist`)
 and 10.3 MB with `--no-default-features --features font-sans,animations`
 (`slim`).
 
+On 2026-11-30 the standard CSS of painting (several mask layers,
+`clip-path` with `path()`, `shape()` and boxes, `border-image`,
+`mask-border`, `background-attachment`, `background-blend-mode`,
+`image-set()`, `cross-fade()` and gradient color spaces) made the small
+builds about 30 KB larger (hello 4.99 MB). It is part of CSS, so it stays
+in the core; a page that does not use it pays no time for it.
+
 The small builds grew by about 0.4 MB on 2026-11-29 (hello from 4.09 MB).
 Most of it is signals (about 0.18 MB: the state by name and expressions in
 markup), which belong in the smallest build: `<text>Hello {name}</text>`
