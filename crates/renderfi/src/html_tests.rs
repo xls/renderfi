@@ -352,7 +352,7 @@ fn fields_start_their_text_in_a_centered_column() {
 fn a_flex_button_does_not_center_its_content() {
     let (ui, _) = load(r#"<link rel="preset" href="html">
 <body>
-  <button id="switch" style="display:flex; align-items:center; width:44px; height:26px; padding:2px; border:1.5px solid"><span id="knob" style="width:19px;height:19px"></span></button>
+  <button id="switch" style="display:flex; align-items:center; width:44px; height:26px; padding:2px; border:1.5px solid"><div id="knob" style="width:19px;height:19px"></div></button>
   <button id="plain" style="width:44px; height:26px; padding:2px; border:1.5px solid"><div id="dot" style="width:19px;height:19px"></div></button>
   <button id="grid" style="display:grid; width:44px; height:26px; padding:2px; border:1.5px solid"><span id="cell" style="width:19px;height:19px"></span></button>
 </body>"#);
@@ -369,4 +369,26 @@ fn a_flex_button_does_not_center_its_content() {
     assert!((rel("plain", "dot").1 - 3.5).abs() <= 0.5);
     // a grid: at the start
     assert_eq!(rel("grid", "cell").0, 3.5);
+}
+
+/// Without the widgets, the preset gives the text fields a browser's look:
+/// a white field, a 1px gray border, 1px 2px of padding, a 13.333px font.
+/// The app's CSS still wins.
+#[test]
+fn fields_have_a_browser_look_without_the_widgets() {
+    let (ui, _) = load(r#"<link rel="preset" href="html">
+<body>
+  <input id="a" value="x"><textarea id="t">y</textarea>
+  <input id="flat" style="border: none; padding: 0; background: transparent" value="z">
+</body>"#);
+    let l = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().clone();
+    let a = l("a");
+    assert_eq!(a.style.paint.background, 0xFFFF_FFFF);
+    assert_eq!((a.content.x - a.rect.x, a.content.y - a.rect.y), (3.0, 2.0), "border 1 and padding 1px 2px");
+    assert_eq!(a.style.text.font_size, 13.333);
+    let t = l("t");
+    assert_eq!(t.content.x - t.rect.x, 3.0);
+    let flat = l("flat");
+    assert_eq!(flat.content.x - flat.rect.x, 0.0);
+    assert_eq!(flat.style.paint.background >> 24, 0);
 }

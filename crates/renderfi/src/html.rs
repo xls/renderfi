@@ -105,6 +105,18 @@ const DIALOG_STYLES: &str = "
 }
 ";
 
+/// The look of the text fields when no widgets (rf-widgets) are installed,
+/// close to a browser's: a light field with a thin gray border, a little
+/// padding and the controls' smaller font. With the widgets, the skin
+/// gives the fields their look.
+const FIELD_STYLES: &str = "
+@layer preset-html {
+  input, textarea { padding: 1px 2px; border-width: 1px; border-color: #767676; border-radius: 2px; background-color: white; color: black; font-size: 13.333px }
+  textarea { padding: 2px; font-family: mono }
+  button { font-size: 13.333px }
+}
+";
+
 /// Boxes with `display: block` that hold blocks, text and inline elements.
 const BLOCKS: &[&str] = &[
     "div", "section", "header", "footer", "nav", "main", "article", "aside", "form", "blockquote", "figure", "ul", "ol", "li", "dl", "dt", "dd", "body", "html", "head", "table", "thead", "tbody", "tfoot",
@@ -194,6 +206,8 @@ impl Ui {
                 let _ = ui.ctx.add_type(name, base, doc, defaults, props);
             }
         };
+        // (with rf-widgets, `button` is its widget, and the skin draws the fields)
+        let had_widgets = self.ctx.registry().find(self.ctx.intern("button")).is_some();
         // (rf-app-kit's forms have their own `form`)
         let had_form = self.ctx.registry().find(self.ctx.intern("form")).is_some();
         for &name in BLOCKS {
@@ -282,7 +296,10 @@ impl Ui {
             first: Vec::new(),
             scheme_root: NodeId::NULL,
         }));
-        let styles = if had_dialog { STYLES.to_string() } else { format!("{STYLES}{DIALOG_STYLES}") };
+        let mut styles = if had_dialog { STYLES.to_string() } else { format!("{STYLES}{DIALOG_STYLES}") };
+        if !had_widgets {
+            styles.push_str(FIELD_STYLES);
+        }
         let (sheet, _) = rf_markup::parse_stylesheet_partial(&styles);
         self.sheets.insert(0, (SHEET.to_string(), Arc::new(sheet)));
         self.rebuild_style_index();

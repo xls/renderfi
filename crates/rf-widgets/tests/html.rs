@@ -167,7 +167,7 @@ fn a_flex_button_does_not_center_its_content() {
     let mut t = Test::open(
         r#"<link rel="preset" href="html">
 <div>
-  <button id="switch" style="display:flex; align-items:center; width:44px; height:26px; padding:2px; border:1.5px solid"><span id="knob" style="width:19px;height:19px"></span></button>
+  <button id="switch" style="display:flex; align-items:center; width:44px; height:26px; padding:2px; border:1.5px solid"><div id="knob" style="width:19px;height:19px"></div></button>
   <button id="plain" style="width:44px; height:26px; padding:2px; border:1.5px solid"><div id="dot" style="width:19px;height:19px"></div></button>
 </div>"#,
     );
