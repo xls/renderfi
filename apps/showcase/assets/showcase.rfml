@@ -20,6 +20,10 @@
     /* a fixed box: a frame rate that changes length must never move or wrap the header */
     #perf { font-family: mono; font-size: 11; color: var(--muted); font-variant-numeric: tabular-nums;
             width: 240; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+    /* the copy button: an icon and a word, never wraps */
+    #copycss { flex-direction: row; align-items: center; gap: 6; flex-shrink: 0; white-space: nowrap }
+    #copycss > svg { width: 14; height: 14; flex-shrink: 0;
+      icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H3.5A1.5 1.5 0 0 0 2 3V8.5A1.5 1.5 0 0 0 3.5 10H5.5"/></svg>' }
     #body { flex-direction: row; flex-grow: 1; min-height: 0 }
 
     /* the list of demos */
@@ -97,6 +101,7 @@
       <segment value="tokyo"><text>Tokyo</text></segment>
       <segment value="platform" tooltip="The skin made for this system: Harbor on macOS, Slate on Windows, else Default"><text>Platform</text></segment>
     </segmented>
+    <button id="copycss" on-click="app.copycss" tooltip="Copy the CSS of this skin"><svg/><text>Copy CSS</text></button>
     <toggle id="dark" checked on-change="app.scheme">Dark</toggle>
   </box>
 
