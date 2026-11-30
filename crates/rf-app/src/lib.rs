@@ -67,7 +67,7 @@ fn note_line(text: std::fmt::Arguments) {
     eprintln!("{text}");
 }
 
-use renderfi::{Action, Input, Key, Modifiers, PinchPhase, PointerButton, ScrollPhase, ScrollSource, Surface, Ui};
+use renderfi::{Action, Input, Key, Modifiers, PinchPhase, PointerButton, PointerEvent, PointerKind, PointerPhase, ScrollPhase, ScrollSource, Surface, Ui};
 pub use rf_access;
 pub use rf_services;
 use rf_platform as pf;
@@ -82,6 +82,8 @@ mod lifecycle;
 pub mod saved;
 pub mod render_thread;
 mod run;
+#[cfg(any(target_arch = "wasm32", test))]
+mod web_text;
 #[cfg(feature = "tools")]
 pub mod tools;
 // without the `tools` feature: the same names, doing nothing
@@ -415,6 +417,12 @@ impl<U: WindowUi> AppWindow<U> {
         }
         let actions = self.ui_event(event);
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
+        // a tap on a text field: text input goes on at once, not after the
+        // next frame, so the web page can show the on-screen keyboard while
+        // it still handles the tap (browsers allow it only then)
+        if matches!(event, pf::Event::Pointer { phase: pf::PointerPhase::Up, .. }) {
+            self.window.set_ime_allowed(self.ui.ui().takes_text());
+        }
         actions
     }
 
@@ -1507,6 +1515,16 @@ pub fn map_wheel_source(s: pf::WheelSource) -> ScrollSource {
     }
 }
 
+/// The pointing devices of the platform, as `@media` asks.
+pub fn map_pointer_devices(p: pf::PointerDevices) -> renderfi::PointerDevices {
+    let accuracy = |a: pf::PointerAccuracy| match a {
+        pf::PointerAccuracy::None => renderfi::Pointer::None,
+        pf::PointerAccuracy::Coarse => renderfi::Pointer::Coarse,
+        pf::PointerAccuracy::Fine => renderfi::Pointer::Fine,
+    };
+    renderfi::PointerDevices { pointer: accuracy(p.pointer), hover: p.hover, any_fine: p.any_fine, any_coarse: p.any_coarse, any_hover: p.any_hover }
+}
+
 /// A touchpad scroll's phase (`Event::ScrollPhase`). None for `Changed`.
 pub fn map_scroll_phase(phase: pf::GesturePhase, momentum: bool) -> Option<ScrollPhase> {
     Some(match (phase, momentum) {
@@ -1552,6 +1570,24 @@ pub fn map_event(event: &pf::Event) -> Option<Input> {
         pf::Event::PointerLeft { .. } => Input::PointerLeave,
         pf::Event::PointerButton { x, y, button, pressed: true, mods, .. } => Input::PointerDown { x: *x, y: *y, button: map_button(*button), mods: map_mods(*mods) },
         pf::Event::PointerButton { x, y, button, pressed: false, .. } => Input::PointerUp { x: *x, y: *y, button: map_button(*button) },
+        pf::Event::Pointer { x, y, phase, kind, id, button, mods, .. } => Input::Pointer(PointerEvent {
+            phase: match phase {
+                pf::PointerPhase::Moved => PointerPhase::Move,
+                pf::PointerPhase::Down => PointerPhase::Down,
+                pf::PointerPhase::Up => PointerPhase::Up,
+                pf::PointerPhase::Cancelled => PointerPhase::Cancel,
+                pf::PointerPhase::Left => PointerPhase::Leave,
+            },
+            x: *x,
+            y: *y,
+            button: map_button(*button),
+            mods: map_mods(*mods),
+            kind: match kind {
+                pf::PointerKind::Pen => PointerKind::Pen,
+                pf::PointerKind::Touch => PointerKind::Touch,
+            },
+            id: *id,
+        }),
         pf::Event::Wheel { dx, dy, source, .. } => Input::Scroll { dx: *dx, dy: *dy, source: map_wheel_source(*source) },
         pf::Event::ScrollPhase { phase, momentum, .. } => Input::ScrollPhase(map_scroll_phase(*phase, *momentum)?),
         pf::Event::Key { key, pressed, mods, .. } => Input::Key { key: map_key(key)?, pressed: *pressed, mods: map_mods(*mods) },
@@ -1723,8 +1759,9 @@ pub fn apply_locales(ui: &mut Ui) -> u64 {
 /// runs.
 /// Give the UI the system's look: reduced motion, the scroll bar setting,
 /// dark mode (`@media (prefers-color-scheme: dark)`) and high contrast
-/// (`@media (prefers-contrast: more)`), and the accent color for the
-/// platform skins (`Ui::set_system_accent`). `AppWindow`
+/// (`@media (prefers-contrast: more)`), the pointing devices (`@media
+/// (pointer)`, `(hover)`, `(any-pointer)`, `(any-hover)`), and the accent color
+/// for the platform skins (`Ui::set_system_accent`). `AppWindow`
 /// does it when it opens; call it again when `Platform::appearance`
 /// changes.
 pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
@@ -1736,6 +1773,8 @@ pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
     }
     ui.set_system_color_scheme(if look.dark { renderfi::ColorScheme::Dark } else { renderfi::ColorScheme::Light });
     ui.set_contrast(if look.high_contrast { renderfi::Contrast::More } else { renderfi::Contrast::NoPreference });
+    // the pointing devices: `@media (pointer)`, `(hover)`, `(any-pointer)`, `(any-hover)`
+    ui.set_pointer_devices(map_pointer_devices(look.pointer));
     // the platform skins take their accent color from the system
     ui.set_system_accent(look.accent);
 }

@@ -744,6 +744,9 @@ struct Conn {
     /// (its `capabilities` event).
     effect_manager: *mut wl_proxy,
     effect_capabilities: u32,
+    /// The seat's devices (`wl_seat.capabilities`: 1 pointer, 4 touch),
+    /// `None` before the seat said: CSS `@media (pointer)` and the like.
+    seat_caps: Option<u32>,
     /// `org_kde_kwin_blur_manager`, or null.
     kde_blur_manager: *mut wl_proxy,
     /// `zxdg_exporter_v2` (xdg-foreign), or null.
@@ -1634,6 +1637,7 @@ impl Conn {
     fn on_seat(&mut self, raw: Raw) {
         let (p::wl_seat::EV_CAPABILITIES, [Arg::Uint(caps)]) = (raw.opcode, raw.args.as_slice()) else { return };
         let (has_pointer, has_keyboard) = (caps & 1 != 0, caps & 2 != 0);
+        self.seat_caps = Some(*caps);
         if has_pointer && self.pointer.is_null() {
             self.pointer = self.send_new(self.seat, p::wl_seat::REQ_GET_POINTER, self.core.pointer, None, &mut [new_id()]);
             self.listen(self.pointer, Kind::Pointer);
@@ -2796,6 +2800,7 @@ impl WaylandBackend {
             decoration_manager: ptr::null_mut(),
             effect_manager: ptr::null_mut(),
             effect_capabilities: 0,
+            seat_caps: None,
             kde_blur_manager: ptr::null_mut(),
             cursor_manager: ptr::null_mut(),
             exporter: ptr::null_mut(),
@@ -2945,7 +2950,12 @@ impl BackendImpl for WaylandBackend {
     }
 
     fn appearance(&self) -> crate::Appearance {
-        self.appearance.get()
+        let mut a = self.appearance.get();
+        // a touch screen and a mouse, as the seat says (touch itself is not read yet)
+        if let Some(caps) = self.conn.borrow().seat_caps {
+            a.pointer = crate::PointerDevices::from_devices(caps & 1 != 0, caps & 4 != 0);
+        }
+        a
     }
 
     fn online(&self) -> bool {

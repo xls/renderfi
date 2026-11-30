@@ -25,19 +25,20 @@
 //! | the window | the canvas the loader was given; one window per page |
 //! | size and scale | a `ResizeObserver` on the canvas and `devicePixelRatio` |
 //! | safe area | the page's `env(safe-area-inset-*)`, read from a hidden element |
-//! | pointer | pointer events with capture, `contextmenu` turned off |
+//! | pointer | pointer events with capture, `contextmenu` turned off; a pen and a finger (`pointerType`, `pointerId`) become `Event::Pointer` |
 //! | wheel | `wheel` with `deltaMode` (lines and pages become pixels) |
 //! | keys | `keydown`/`keyup` (`key` and `code`, see `keycode::web_key`) |
 //! | text and IME | a hidden `<textarea>` that has the keyboard focus: `input` and `composition*` events |
 //! | cursor | the CSS `cursor` of the canvas |
 //! | clipboard | `navigator.clipboard`, and the `paste` event for Ctrl+V |
 //! | drops | files become `blob:` URLs in a `text/uri-list` |
-//! | appearance | the media queries `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast` |
+//! | appearance | the media queries `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, `pointer`, `hover`, `any-pointer`, `any-hover` |
 //! | frame clock | `requestAnimationFrame` |
 //! | waker | a task of the page that runs the driver |
 //! | lifecycle | `visibilitychange` (shown, hidden), `freeze`, `resume`, `pageshow` from the back-forward cache (resume), `beforeunload` and `pagehide` (quit requested), `online`, `offline` |
 //! | prevent quit | `beforeunload` calls `preventDefault`: the browser asks the user |
 //! | saved state | `localStorage` ([`storage_get`], [`storage_set`]) |
+//! | text no font of the app has | an `OffscreenCanvas` measures and draws it with the browser's fonts ([`measure_text`], [`draw_text`]) |
 //!
 //! Popups and more windows are not supported: `create_window` fails for them.
 
@@ -54,7 +55,7 @@ use super::ime::Preedit;
 use super::{BackendImpl, WHEEL_NOTCH_PX, WakeImpl, WindowImpl};
 use crate::keycode::{web_key, web_key_stays};
 use crate::{
-    Appearance, Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, MimeData, Modifiers, MouseButton, RawHandle,
+    Appearance, Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, MimeData, Modifiers, MouseButton, PointerAccuracy, PointerDevices, PointerKind, PointerPhase, RawHandle,
     Selection, WheelSource, WindowDesc, WindowId, mime,
 };
 
@@ -93,7 +94,76 @@ mod js {
         pub fn rf_web_storage_get(key: *const u8, key_len: usize, out: *mut u32) -> u32;
         /// `localStorage.setItem`: 0 when the storage is full or missing.
         pub fn rf_web_storage_set(key: *const u8, key_len: usize, value: *const u8, value_len: usize) -> u32;
+        /// 1 when the page can draw text for the program (it has an
+        /// `OffscreenCanvas` with a 2D context), else 0.
+        pub fn rf_web_text_ok() -> u32;
+        /// The advance of `text` at 100 px in the browser's fonts, in
+        /// `out`. `flags`: see [`super::TextFlags`]. 0: not measured.
+        pub fn rf_web_text_measure(text: *const u8, len: usize, flags: u32, out: *mut f32) -> u32;
+        /// Draw `text` at `size` px in `color` (0xRRGGBB). `out`: the
+        /// pixels (straight RGBA, from `rf_web_alloc`), their width and
+        /// height, and the x and y of the top-left pixel from the pen
+        /// position on the baseline. 0: nothing drawn.
+        pub fn rf_web_text_draw(text: *const u8, len: usize, flags: u32, size: f32, color: u32, out: *mut i32) -> u32;
     }
+}
+
+/// How the page draws a text of [`measure_text`] and [`draw_text`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TextFlags {
+    /// The CSS `font-weight`.
+    pub weight: u16,
+    pub italic: bool,
+    pub monospace: bool,
+    /// Colour emoji: the emoji fonts come first.
+    pub emoji: bool,
+}
+
+impl TextFlags {
+    fn bits(self) -> u32 {
+        self.weight.min(1000) as u32 | (self.italic as u32) << 10 | (self.monospace as u32) << 11 | (self.emoji as u32) << 12
+    }
+}
+
+/// True when the page can measure and draw text ([`measure_text`],
+/// [`draw_text`]): browsers with `OffscreenCanvas`. Asked once.
+pub fn can_draw_text() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| unsafe { js::rf_web_text_ok() } != 0)
+}
+
+/// The advance of `text` at 100 px in the browser's own fonts.
+pub fn measure_text(text: &str, flags: TextFlags) -> Option<f32> {
+    let mut out = 0f32;
+    let ok = unsafe { js::rf_web_text_measure(text.as_ptr(), text.len(), flags.bits(), &mut out) } != 0;
+    (ok && out.is_finite() && out > 0.0).then_some(out)
+}
+
+/// Pixels of a text the browser drew: straight RGBA bytes, `width` by
+/// `height`, the top-left pixel at `offset` from the pen position on the
+/// baseline (y down).
+pub struct TextPixels {
+    pub width: u32,
+    pub height: u32,
+    pub offset: [i32; 2],
+    pub rgba: Vec<u8>,
+}
+
+/// Draw `text` at `size` pixels in `color` (0xRRGGBB) with the browser's
+/// own fonts.
+pub fn draw_text(text: &str, flags: TextFlags, size: f32, color: u32) -> Option<TextPixels> {
+    let mut out = [0i32; 5];
+    if unsafe { js::rf_web_text_draw(text.as_ptr(), text.len(), flags.bits(), size, color & 0xFF_FFFF, out.as_mut_ptr()) } == 0 {
+        return None;
+    }
+    let [ptr, width, height, x, y] = out;
+    let len = width.max(0) as usize * height.max(0) as usize * 4;
+    if ptr == 0 || len == 0 {
+        return None;
+    }
+    // SAFETY: the page put the pixels in memory of `rf_web_alloc(len)`.
+    let rgba = unsafe { Vec::from_raw_parts(ptr as usize as *mut u8, len, len) };
+    Some(TextPixels { width: width as u32, height: height as u32, offset: [x, y], rgba })
 }
 
 /// The value of `key` in the page's `localStorage`.
@@ -264,6 +334,22 @@ fn button(b: u32) -> MouseButton {
     }
 }
 
+/// The pointing devices from the page's media queries (`rf_web_appearance`).
+fn pointer_devices(bits: u32) -> PointerDevices {
+    if bits & 1 == 0 {
+        return PointerDevices::MOUSE;
+    }
+    let on = |bit: u32| bits & bit != 0;
+    let pointer = if on(2) {
+        PointerAccuracy::Coarse
+    } else if on(4) {
+        PointerAccuracy::Fine
+    } else {
+        PointerAccuracy::None
+    };
+    PointerDevices { pointer, hover: on(8), any_coarse: on(16), any_fine: on(32), any_hover: on(64) }
+}
+
 /// A wheel step in logical pixels, from the DOM's `deltaMode` (0: pixels,
 /// 1: lines, 2: pages).
 fn wheel_px(delta: f32, mode: u32, page: f32) -> f32 {
@@ -371,10 +457,14 @@ pub mod exports {
         }
     }
 
-    /// The media queries: dark mode, less motion, more contrast.
+    /// The media queries: dark mode, less motion, more contrast, and the
+    /// pointing devices as bits of `pointer`: 1 the page tells them (else
+    /// a mouse), 2 `(pointer: coarse)`, 4 `(pointer: fine)`, 8
+    /// `(hover: hover)`, 16 `(any-pointer: coarse)`, 32
+    /// `(any-pointer: fine)`, 64 `(any-hover: hover)`.
     #[unsafe(no_mangle)]
-    pub extern "C" fn rf_web_appearance(dark: u32, reduced_motion: u32, high_contrast: u32) {
-        let appearance = Appearance { dark: dark != 0, reduced_motion: reduced_motion != 0, high_contrast: high_contrast != 0, ..Appearance::default() };
+    pub extern "C" fn rf_web_appearance(dark: u32, reduced_motion: u32, high_contrast: u32, pointer: u32) {
+        let appearance = Appearance { dark: dark != 0, reduced_motion: reduced_motion != 0, high_contrast: high_contrast != 0, pointer: pointer_devices(pointer), ..Appearance::default() };
         let changed = with(|s| {
             let changed = s.appearance != appearance;
             s.appearance = appearance;
@@ -388,10 +478,32 @@ pub mod exports {
         }
     }
 
-    /// A pointer event. `kind`: 0 moved, 1 pressed, 2 released, 3 left.
-    /// `x`, `y`: CSS pixels in the canvas.
+    /// A pointer event. `kind`: 0 moved, 1 pressed, 2 released, 3 left,
+    /// 4 cancelled. `x`, `y`: CSS pixels in the canvas. `device`: the
+    /// `pointerType`, 0 mouse (or not known), 1 pen, 2 touch; `id` its
+    /// `pointerId`. A pen and a finger become [`Event::Pointer`].
     #[unsafe(no_mangle)]
-    pub extern "C" fn rf_web_pointer(kind: u32, x: f32, y: f32, button_index: u32, mod_bits: u32) {
+    pub extern "C" fn rf_web_pointer(kind: u32, x: f32, y: f32, button_index: u32, mod_bits: u32, device: u32, id: u32) {
+        let device = match device {
+            1 => Some(PointerKind::Pen),
+            2 => Some(PointerKind::Touch),
+            _ => None,
+        };
+        if let Some(device) = device {
+            let phase = match kind {
+                0 => PointerPhase::Moved,
+                1 => PointerPhase::Down,
+                2 => PointerPhase::Up,
+                3 => PointerPhase::Left,
+                _ => PointerPhase::Cancelled,
+            };
+            deliver(|s, window, out| {
+                if !s.pointer_locked {
+                    out.push(Event::Pointer { window, x, y, phase, kind: device, id, button: button(button_index), mods: mods(mod_bits) });
+                }
+            });
+            return;
+        }
         deliver(|s, window, out| match kind {
             0 if !s.pointer_locked => out.push(Event::PointerMoved { window, x, y }),
             1 | 2 => {
@@ -401,7 +513,7 @@ pub mod exports {
                 }
                 out.push(Event::PointerButton { window, x, y, button: button(button_index), pressed: kind == 1, mods: mods(mod_bits) });
             }
-            3 => out.push(Event::PointerLeft { window }),
+            3 | 4 => out.push(Event::PointerLeft { window }),
             _ => {}
         });
     }
