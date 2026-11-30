@@ -301,3 +301,56 @@ fn hidden_nodes_update_like_a_full_build() {
     ];
     steps_like_full_builds(HIDDEN, 412.0, 900.0, &steps);
 }
+
+/// The wordmark link of litty's sign-in head: an `a` with `display:
+/// block` that holds only a block svg (width 100%, a 319 x 52 view box)
+/// in a 152 px box; the same in a span and a div; empty block elements
+/// that are inline by default; litty's own link (a flex item of 40%,
+/// with an absolute ::after).
+const BLOCK_LINK: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div style="width: 152px">
+    <a id="mark" style="display: block" href="x"><svg id="wm" viewBox="0 0 319 52" width="100%" style="display: block"><path d="M0 0H319V52H0Z"/></svg></a>
+    <span id="span" style="display: block"><svg viewBox="0 0 319 52" width="100%" style="display: block"><path d="M0 0H319V52H0Z"/></svg></span>
+    <div id="same"><svg viewBox="0 0 319 52" width="100%" style="display: block"><path d="M0 0H319V52H0Z"/></svg></div>
+    <a id="empty" style="display: block" href="x"></a>
+    <b id="b" style="display: block"></b>
+    <p id="p" style="margin: 0"></p>
+    <a id="words" style="display: block" href="x">Sign in</a>
+  </div>
+  <style>.mk { position: relative; display: block; flex: 0 1 40% } .mk::after { content: ""; position: absolute; inset: calc(50% - 22px) 0 } .mk svg { display: block }</style>
+  <header style="display: flex; justify-content: space-between; width: 412px; padding: 4px 16px"><a id="flexmark" class="mk" href="x"><svg viewBox="0 0 319 52" width="100%"><path d="M0 0H319V52H0Z"/></svg></a></header>
+</body>"#;
+
+/// A block in an element that is inline by default (an `a`, a `span`, a
+/// `b`) with `display: block` lays out as in a block: no line of text
+/// around it, no room for the font under it. An empty one has no line.
+/// Chromium: the link, the span and the div 152 x 24.77; the empty link,
+/// b and p 0 high (the link was 152 x 30, the empty one 22).
+#[test]
+fn a_block_link_holds_its_block_as_a_div_does() {
+    let ui = load(BLOCK_LINK, 412.0, 900.0);
+    for id in ["mark", "span", "same", "flexmark"] {
+        let r = rect(&ui, id);
+        assert_eq!(r.2, 152.0, "{id}: {r:?}");
+        assert!((r.3 - 24.77).abs() < 0.02, "{id}: {r:?}");
+    }
+    assert_eq!(rect(&ui, "mark").3, rect(&ui, "same").3);
+    for id in ["empty", "b", "p"] {
+        assert_eq!(rect(&ui, id).3, 0.0, "{id}: {:?}", rect(&ui, id));
+    }
+    assert!(rect(&ui, "words").3 > 10.0, "a link with words has its line");
+}
+
+/// The svg goes between block and inline, the empty link gets words:
+/// an update equals a full build.
+#[test]
+fn a_block_link_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("wm").unwrap(), "display: inline").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("wm").unwrap(), "display: block").unwrap()),
+        Box::new(|ui| ui.set(ui.find("empty").unwrap(), "text", "Go").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("mark").unwrap(), "display: inline").unwrap()),
+        Box::new(|ui| ui.set(ui.find("empty").unwrap(), "text", "").unwrap()),
+    ];
+    steps_like_full_builds(BLOCK_LINK, 412.0, 900.0, &steps);
+}

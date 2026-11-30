@@ -1210,6 +1210,11 @@ pub struct ComputedStyle {
     /// `display` is `inline-block`, `inline-flex` or `inline-grid`: a box
     /// that sits in a line (in `layout` a block, a flex or a grid box).
     pub inline_box: bool,
+    /// `display` is set to `block`, `flow-root` or `list-item` by a sheet
+    /// or the node (a type's default does not count): a block-level box,
+    /// also when its element is inline by default (an `a`, a `span`, an
+    /// `svg`). In a text it stands on a line of its own.
+    pub block: bool,
     /// `position` is set to `relative`, `absolute`, `fixed` or `sticky` by
     /// a sheet or the node (a type's default does not count): a positioned
     /// box, drawn after the in-flow boxes of its stacking context.
@@ -2913,6 +2918,7 @@ impl StyleBase {
         // (every node is `relative` by default: only a declared value positions it)
         style.positioned = false;
         style.items = false;
+        style.block = false;
         let reg = ctx.registry();
         let button = reg.find(a::BUTTON).is_some_and(|b| reg.is_a(ty.id, b));
         StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, border_current, button }
@@ -3083,7 +3089,7 @@ fn anchor_center(late: &mut Late, bit: u8, on: bool) {
 /// A style with nothing declared.
 fn blank(text: TextStyle) -> ComputedStyle {
     let paint = PaintStyle { background: 0, gradient_to: 0, border_width: 0.0, border_color: 0, border_current: false, border_radius: 0.0, opacity: 1.0, clip: false, window_material: rf_util::Material::None, deco: None, transform: None, effects: None, object: None };
-    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, list_item: false, contents_box: false, items: false, inline_box: false, positioned: false, column_rule: None, content_visibility: ContentVisibility::Visible, anchor: None }
+    ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, list_item: false, contents_box: false, items: false, inline_box: false, block: false, positioned: false, column_rule: None, content_visibility: ContentVisibility::Visible, anchor: None }
 }
 
 /// Apply one declared value (already of the property's kind) to a style.
@@ -3118,6 +3124,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             cs.contents_box = x == a::CONTENTS_BOX;
             cs.items = x == a::FLEX || x == a::INLINE_FLEX || x == a::GRID || x == a::INLINE_GRID;
             cs.inline_box = x == a::INLINE_BLOCK || x == a::INLINE_FLEX || x == a::INLINE_GRID;
+            cs.block = x == a::BLOCK || x == a::FLOW_ROOT || x == a::LIST_ITEM;
             let s = &mut cs.layout;
             s.flow_root = x == a::FLOW_ROOT;
             s.display = match x {

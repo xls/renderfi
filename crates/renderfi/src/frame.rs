@@ -3301,11 +3301,12 @@ fn atomic(cs: &ComputedStyle) -> bool {
     (cs.inline_box || cs.items || cs.layout.position.out_of_flow()) && cs.layout.display != L::Display::None
 }
 
-/// Is a node with style `cs` a box with `display: flex` or `grid` that is
-/// in a line of text (see [`atomic`]): it stands on a line of its own and
-/// is as wide as the line.
+/// Is a node with style `cs` a block-level box that is in a line of text:
+/// one with `display: flex` or `grid` (see [`atomic`]), or with `display:
+/// block` set by the page. It stands on a line of its own, as wide as the
+/// line, with no line of text around it (CSS has no line box there).
 fn block_box(cs: &ComputedStyle) -> bool {
-    cs.items && !cs.inline_box && !cs.layout.position.out_of_flow() && cs.layout.display != L::Display::None
+    (cs.items || cs.block) && !cs.inline_box && !cs.inline && !cs.layout.position.out_of_flow() && cs.layout.display != L::Display::None
 }
 
 /// Is `node` inside a text node: is its parent one, or a span inside one?
@@ -4478,6 +4479,8 @@ impl<'a> Adapter<'a> {
         let item = self.ctx.node(child).and_then(|n| n.parent).and_then(|p| self.computed(p)).and_then(item_align);
         let align = match align {
             _ if item.is_some() => item.unwrap_or(InlineAlign::Top),
+            // (a block on a line of its own: no line of text, no strut)
+            _ if self.computed(child).is_some_and(block_box) => InlineAlign::Top,
             VerticalAlign::Top => InlineAlign::Top,
             VerticalAlign::Bottom => InlineAlign::Bottom,
             // CSS: the middle of the box is half an x-height above the baseline
@@ -4812,7 +4815,10 @@ impl Adapter<'_> {
         // an empty span makes no line (CSS: a line with nothing in it and
         // no inline box with padding, a border or a margin is not made):
         // it has no height. (An inline one with room at its sides has one.)
-        if is_kind(self.ctx, node, self.types.span)
+        // (so is an empty element of the HTML preset that is a text node,
+        // like an `a` or a `p` with nothing in it: no line, as in CSS)
+        let web_text = self.types.anonymous.is_some() && !is_kind(self.ctx, node, self.types.input) && self.ctx.node(node).is_some_and(|n| Some(n.ty) != self.types.text);
+        if (is_kind(self.ctx, node, self.types.span) || web_text)
             && self.ctx.node(node).is_some_and(|n| n.children.is_empty())
             && p.inlines.is_empty()
             && p.list.iter().all(|p| p.text.is_empty())
@@ -4843,6 +4849,10 @@ impl Adapter<'_> {
             return Some(L::Size { width: known.width.unwrap_or((ts.font_size * 10.0).ceil()), height: known.height.unwrap_or(h.ceil()) });
         }
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
+        // (a text that holds only boxes, no letters: as high as its boxes,
+        // as a block of them is; lines of letters are whole pixels high)
+        let boxes_only = p.inlines.iter().any(|&(_, c)| c != NodeId::NULL) && p.list.iter().all(|p| p.text.bytes().all(|b| b == b'\n'));
+        let height = |h: f32| if boxes_only { h } else { h.ceil() };
         // `size-text`: lines the node is at least as wide as (a select's
         // options, see `size_text_width`)
         let floor = self.size_text_width(node, &set, &p, ts);
@@ -4869,13 +4879,14 @@ impl Adapter<'_> {
                 }
                 let w = p.inlines.iter().filter(|&&(_, c)| c != NodeId::NULL).map(|&(_, c)| self.inline_min(c, ts.font_size)).fold(words.max(floor), f32::max);
                 let h = self.paragraph(node, &set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
-                return Some(L::Size { width: known.width.unwrap_or(layout_unit(w)), height: known.height.unwrap_or(h.ceil()) });
+                return Some(L::Size { width: known.width.unwrap_or(layout_unit(w)), height: known.height.unwrap_or(height(h)) });
             }
         };
         let tl = self.paragraph(node, &set, &p, ts, Widths::wrap(max_width));
         // the width keeps its fractions, as in browsers (a tab of 59.47 px
         // is not 60; see `layout_unit`)
-        let (w, h) = (layout_unit(tl.width.max(floor)), tl.height.ceil());
+        let h = height(tl.height);
+        let w = layout_unit(tl.width.max(floor));
         Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) })
     }
 
