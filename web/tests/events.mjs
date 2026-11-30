@@ -54,7 +54,7 @@ const key = (name, code, pressed, bits = 0, repeat = 0) => x.rf_web_key(pressed 
 x.rf_web_resize(800.4, 600, 2);
 x.rf_web_appearance(1, 0, 0);
 await expect("the first events of the window", () => runtime.run(), [
-  "backend Web appearance Appearance { dark: true, accent: None, reduced_motion: false, high_contrast: false, scroll_jump: false }",
+  "backend Web appearance Appearance { dark: true, accent: None, reduced_motion: false, high_contrast: false, scroll_jump: false, pointer: PointerDevices { pointer: Fine, hover: true, any_fine: true, any_coarse: false, any_hover: true } }",
   `Resized { ${W}, width: 800, height: 600, scale: 2.0 }`,
   `RedrawRequested { ${W} }`,
   /^appearance Appearance \{ dark: true.* size \(800, 600, 2\.0\)$/,
@@ -72,6 +72,22 @@ await expect("its release", () => x.rf_web_pointer(2, 30, 40, 2, 0), [
 ]);
 await expect("the back button", () => x.rf_web_pointer(1, 1, 1, 3, 0), [`PointerMoved { ${W}, x: 1.0, y: 1.0 }`, `PointerButton { ${W}, x: 1.0, y: 1.0, button: Other(8), pressed: true, ${mods()} }`]);
 await expect("the pointer leaves", () => x.rf_web_pointer(3, 0, 0, 0, 0), [`PointerLeft { ${W} }`]);
+// pointerType "touch" (2) and "pen" (1), with their pointerId
+const finger = (phase, px, py, id) => `Pointer { ${W}, x: ${px.toFixed(1)}, y: ${py.toFixed(1)}, phase: ${phase}, kind: Touch, id: ${id}, button: Left, ${mods()} }`;
+await expect("a finger touches", () => x.rf_web_pointer(1, 5, 6, 0, 0, 2, 7), [finger("Down", 5, 6, 7)]);
+await expect("a second finger touches and moves", () => {
+  x.rf_web_pointer(1, 50, 6, 0, 0, 2, 8);
+  x.rf_web_pointer(0, 52, 9, 0, 0, 2, 8);
+}, [finger("Down", 50, 6, 8), finger("Moved", 52, 9, 8)]);
+await expect("the fingers lift, one is cancelled", () => {
+  x.rf_web_pointer(2, 52, 9, 0, 0, 2, 8);
+  x.rf_web_pointer(4, 5, 6, 0, 0, 2, 7);
+}, [finger("Up", 52, 9, 8), finger("Cancelled", 5, 6, 7)]);
+await expect("a pen hovers and leaves", () => {
+  x.rf_web_pointer(0, 3, 4, 0, 0, 1, 2);
+  x.rf_web_pointer(3, 3, 4, 0, 0, 1, 2);
+}, [`Pointer { ${W}, x: 3.0, y: 4.0, phase: Moved, kind: Pen, id: 2, button: Left, ${mods()} }`, `Pointer { ${W}, x: 3.0, y: 4.0, phase: Left, kind: Pen, id: 2, button: Left, ${mods()} }`]);
+await expect("a cancelled mouse pointer leaves", () => x.rf_web_pointer(4, 0, 0, 0, 0, 0, 1), [`PointerLeft { ${W} }`]);
 
 await expect("a wheel in pixels", () => x.rf_web_wheel(1.5, -20, 0, 4), [`Wheel { ${W}, dx: 1.5, dy: -20.0, ${mods(false, false, true)}, source: Unknown }`]);
 await expect("a wheel notch (3 lines)", () => x.rf_web_wheel(0, 3, 1, 0), [`Wheel { ${W}, dx: 0.0, dy: 48.0, ${mods()}, source: Wheel }`]);
@@ -145,7 +161,17 @@ await expect("a new size and scale", () => x.rf_web_resize(1024, 700, 1.5), [`Re
 await expect("the same size again says nothing", () => x.rf_web_resize(1024, 700, 1.5), []);
 await expect("light mode with reduced motion", () => x.rf_web_appearance(0, 1, 1), [
   `RedrawRequested { ${W} }`,
-  "appearance Appearance { dark: false, accent: None, reduced_motion: true, high_contrast: true, scroll_jump: false } size (1024, 700, 1.5)",
+  "appearance Appearance { dark: false, accent: None, reduced_motion: true, high_contrast: true, scroll_jump: false, pointer: PointerDevices { pointer: Fine, hover: true, any_fine: true, any_coarse: false, any_hover: true } } size (1024, 700, 1.5)",
+]);
+// the pointing devices: bit 1 the page tells them, then (pointer: coarse), (pointer: fine), (hover: hover),
+// (any-pointer: coarse), (any-pointer: fine), (any-hover: hover)
+await expect("a phone: (pointer: coarse), (any-pointer: coarse), no hover", () => x.rf_web_appearance(0, 1, 1, 1 | 2 | 16), [
+  `RedrawRequested { ${W} }`,
+  "appearance Appearance { dark: false, accent: None, reduced_motion: true, high_contrast: true, scroll_jump: false, pointer: PointerDevices { pointer: Coarse, hover: false, any_fine: false, any_coarse: true, any_hover: false } } size (1024, 700, 1.5)",
+]);
+await expect("a laptop with a touch screen: a fine main pointer that hovers, and a finger", () => x.rf_web_appearance(0, 1, 1, 1 | 4 | 8 | 16 | 32 | 64), [
+  `RedrawRequested { ${W} }`,
+  "appearance Appearance { dark: false, accent: None, reduced_motion: true, high_contrast: true, scroll_jump: false, pointer: PointerDevices { pointer: Fine, hover: true, any_fine: true, any_coarse: true, any_hover: true } } size (1024, 700, 1.5)",
 ]);
 
 await expect("Escape ends the app", () => key("Escape", "Escape", true), [/^Key /, "exit"]);

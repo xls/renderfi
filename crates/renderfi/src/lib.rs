@@ -60,6 +60,7 @@ mod generated;
 mod first_line;
 mod skip_ink;
 mod counters;
+mod markers;
 mod html;
 mod hook;
 mod html_elements;
@@ -67,6 +68,7 @@ mod html_forms;
 pub use html_forms::{RESET as FORM_RESET, SUBMIT as FORM_SUBMIT, encode_form_data};
 mod input;
 pub mod gesture;
+mod touch;
 mod dnd;
 pub use dnd::{AUTO_SCROLL_EDGE, AUTO_SCROLL_SPEED};
 pub mod motion;
@@ -125,10 +127,10 @@ pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedSt
 pub use rf_core::Mode;
 pub use rf_util::cancel::{CancelReason, CancelToken};
 pub use rf_util::promise::Promise;
-pub use rf_markup::{ColorScheme, Contrast, Pointer};
+pub use rf_markup::{ColorScheme, Contrast, Pointer, PointerDevices};
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
-pub use input::{Action, Input, Key, Modifiers, PointerButton};
+pub use input::{Action, Input, Key, Modifiers, PointerButton, PointerEvent, PointerKind, PointerPhase, TOUCH_SLOP};
 pub use gesture::{Axis, Pan, PanStep, PinchPhase};
 pub use motion::{MotionChannel, MotionInfo, MotionKind};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
@@ -209,13 +211,12 @@ struct Look {
     system_scheme: ColorScheme,
     forced_scheme: Option<ColorScheme>,
     contrast: Contrast,
-    pointer: Pointer,
-    hover: bool,
+    pointer: PointerDevices,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { system_scheme: ColorScheme::Light, forced_scheme: None, contrast: Contrast::NoPreference, pointer: Pointer::Fine, hover: true }
+        Look { system_scheme: ColorScheme::Light, forced_scheme: None, contrast: Contrast::NoPreference, pointer: PointerDevices::MOUSE }
     }
 }
 
@@ -282,6 +283,8 @@ pub struct Ui {
     clear_color: u32,
     /// `@keyframes` of all stylesheets by name (a later sheet wins).
     keyframes: HashMap<String, rf_markup::Keyframes>,
+    /// `@position-try` rules of all stylesheets by name (a later one wins).
+    position_tries: HashMap<String, Arc<rf_markup::PositionTry>>,
     /// Nodes removed with `Ui::remove` that show their exit motion (exit.rs).
     exits: exit::Exits,
     /// View transitions (view_transition.rs).
@@ -352,6 +355,8 @@ pub struct Ui {
     generated: generated::GeneratedNodes,
     /// CSS counters (counters.rs).
     counters: counters::Counters,
+    /// List items and their markers (markers.rs).
+    markers: markers::Markers,
     /// Why some element types are not there, by tag (markup.rs).
     missing_elements: HashMap<Box<str>, Box<str>>,
     /// Code that runs for new nodes of some types (`set_type_hook`).
@@ -400,6 +405,7 @@ impl Ui {
             material_wish: rf_util::Material::None,
             clear_color: 0xFF00_0000,
             keyframes: HashMap::new(),
+            position_tries: HashMap::new(),
             exits: exit::Exits::default(),
             vt: view_transition::ViewTransitions::default(),
             registered: frame::Registered::default(),
@@ -436,6 +442,7 @@ impl Ui {
             rich: Default::default(),
             generated: Default::default(),
             counters: Default::default(),
+            markers: Default::default(),
             missing_elements: HashMap::new(),
             type_hooks: HashMap::new(),
             memory_log: memory::MemoryLog::from_env(),
@@ -923,7 +930,6 @@ impl Ui {
             material: self.window_material,
             color_scheme: self.preferred_color_scheme(),
             contrast: self.look.contrast,
-            hover: self.look.hover,
             pointer: self.look.pointer,
             // (1 until a renderer or the window sets the scale)
             resolution: if self.frame.pixel_scale > 0.0 { self.frame.pixel_scale } else { 1.0 },
@@ -1003,11 +1009,18 @@ impl Ui {
         self.set_look(Look { contrast, ..self.look });
     }
 
-    /// The main pointing device, for `@media (pointer)` and `(hover)` (and
-    /// `any-pointer`, `any-hover`): a mouse is `Fine` and can hover (the
-    /// default); a touch screen is `Coarse` and cannot.
-    pub fn set_pointer(&mut self, pointer: Pointer, hover: bool) {
-        self.set_look(Look { pointer, hover, ..self.look });
+    /// The pointing devices, for `@media (pointer)`, `(hover)` (the main
+    /// one) and `(any-pointer)`, `(any-hover)` (all of them). The default
+    /// is a mouse ([`PointerDevices::MOUSE`]); a phone is
+    /// [`PointerDevices::TOUCH`]. rf-app sets what the platform says
+    /// (`rf_platform::Appearance::pointer`).
+    pub fn set_pointer_devices(&mut self, devices: PointerDevices) {
+        self.set_look(Look { pointer: devices, ..self.look });
+    }
+
+    /// The pointing devices `@media` sees ([`Ui::set_pointer_devices`]).
+    pub fn pointer_devices(&self) -> PointerDevices {
+        self.look.pointer
     }
 
     /// Make the style index from the sheets (with the live style edits of
@@ -1028,7 +1041,8 @@ impl Ui {
         // (keyframes of sandboxed documents first: a name the app uses stays the app's)
         let is_doc = |s: &&&rf_markup::Stylesheet| s.scope >= sandbox::DOC_SCOPE_BASE;
         let by_trust = sheets.iter().filter(is_doc).chain(sheets.iter().filter(|s| !is_doc(s)));
-        self.keyframes = by_trust.flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
+        self.keyframes = by_trust.clone().flat_map(|s| s.keyframes.iter()).map(|k| (k.name.clone(), k.clone())).collect();
+        self.position_tries = by_trust.flat_map(|s| s.position_tries.iter()).map(|t| (t.name.clone(), Arc::new(t.clone()))).collect();
         self.registered = frame::Registered::new(&sheets.iter().flat_map(|s| &s.properties).collect::<Vec<_>>());
         if sheets.iter().any(|s| !s.font_faces.is_empty()) {
             self.load_font_faces(&sheets);
@@ -1354,7 +1368,11 @@ impl Ui {
             reduced_motion: self.reduced_motion(),
             exiting: self.exits_pending(),
             dark: self.preferred_color_scheme() == ColorScheme::Dark,
+            scroll: &self.input.scroll,
+            position_tries: &self.position_tries,
         };
+        // (anchored nodes that try other places: did their anchors scroll? anchor_pos.rs)
+        self.frame.anchors_scrolled(&self.ctx, &self.input.scroll);
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
         if self.exits_pending() {
             self.exits_after_update();
@@ -1419,10 +1437,14 @@ impl Ui {
         }
         self.signal_reruns = 0;
         self.observers_frame_done(); // the loop rule starts again next frame
-        // CSS counters follow the tree (counters.rs)
+        // list items (markers.rs) and CSS counters follow the tree (counters.rs)
+        self.markers_items();
         self.counters_pass();
+        if self.markers_sync(stats.styled > 0) {
+            return self.update(width, height);
+        }
         // the HTML preset: list items have their markers (html.rs)
-        if self.html_preset() && self.html_sync(&stats) {
+        if self.html_preset() && self.html_sync() {
             return self.update(width, height);
         }
         // ::before and ::after: the styled nodes have their generated children (generated.rs)
@@ -1824,6 +1846,8 @@ impl Default for Ui {
 
 #[cfg(test)]
 mod incremental_tests;
+#[cfg(test)]
+mod anchor_pos_tests;
 // bug hunt 2026-11-28: more random differential tests (tests only)
 #[cfg(test)]
 mod bughunt_tests;
@@ -1835,6 +1859,12 @@ mod skip_tests;
 mod observe_tests;
 #[cfg(test)]
 mod columns_tests;
+#[cfg(test)]
+mod display_tests;
+#[cfg(test)]
+mod overflow_tests;
+#[cfg(test)]
+mod inline_box_tests;
 #[cfg(test)]
 mod deco_tests;
 #[cfg(test)]
@@ -1872,6 +1902,8 @@ mod fontvariant_tests;
 #[cfg(test)]
 mod web_tests;
 #[cfg(test)]
+mod subgrid_tests;
+#[cfg(test)]
 mod first_line_tests;
 #[cfg(test)]
 mod skip_ink_tests;
@@ -1894,9 +1926,13 @@ mod tests;
 #[cfg(test)]
 mod gesture_tests;
 #[cfg(test)]
+mod touch_tests;
+#[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]
 mod rtl_tests;
+#[cfg(test)]
+mod writing_tests;
 #[cfg(test)]
 mod component_tests;
 #[cfg(test)]

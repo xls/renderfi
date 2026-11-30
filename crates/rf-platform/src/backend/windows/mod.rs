@@ -53,7 +53,9 @@
 //!   current input methods (Windows maps TSF ones to it), but only TSF
 //!   gives the text around the caret to the input method (reconversion,
 //!   better predictions) and the touch keyboard its hints.
-//! - Pen and touch input (`WM_POINTER`).
+//! - Pen and touch input with `WM_POINTER` (more fingers, pressure). Now
+//!   touch and pen come as the mouse messages Windows makes of them
+//!   (`Event::Pointer`, one finger).
 
 mod clipboard;
 mod com;

@@ -52,15 +52,12 @@ impl DecoderProvider for TiffDecoder {
         options.cancel.check()?;
         let d = source.bytes();
         let ifd = Ifd::parse(d)?;
-        let t0 = std::time::Instant::now();
         let raster = ifd.read_raster(d, &options.cancel)?;
-        let t1 = t0.elapsed();
         let mut img = if ifd.float {
             crate::deep::linear_to_image(ifd.width, ifd.height, &ifd.to_linear(&raster)?, options.tone_map)?
         } else {
             ifd.to_rgba8(&raster)?
         };
-        eprintln!("TMP raster {t1:?} convert {:?}", t0.elapsed() - t1);
         if let Some(t) = ifd.transform(options) {
             t.apply(&mut img);
         }

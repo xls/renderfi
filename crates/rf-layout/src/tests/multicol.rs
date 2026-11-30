@@ -393,3 +393,43 @@ fn a_new_width_gives_the_columns_of_a_fresh_layout() {
         assert_eq!(t.layout(root).rect, f.layout(fr).rect, "width {w}");
     }
 }
+
+#[test]
+fn break_before_and_after_column_start_a_new_column() {
+    // six boxes of 10 in three columns: balanced 2 + 2 + 2. A forced break
+    // before the second and after the fourth gives 1 | 3 | 2.
+    let mut t = Tree::default();
+    let kids: Vec<_> = (0..6).map(|_| t.leaf(height(10.0))).collect();
+    t.nodes[kids[1]].style.break_before = Break::Column;
+    t.nodes[kids[3]].style.break_after = Break::Column;
+    let root = t.node(columns(3, 0.0), &kids);
+    t.run(root, Definite(300.0), W);
+    let place = |k: usize| (t.layout(kids[k]).rect.x, t.layout(kids[k]).rect.y);
+    assert_eq!([place(0), place(1), place(2), place(3), place(4), place(5)], [(0.0, 0.0), (100.0, 0.0), (100.0, 10.0), (100.0, 20.0), (200.0, 0.0), (200.0, 10.0)]);
+    assert_eq!(t.layout(root).rect.height, 30.0);
+}
+
+#[test]
+fn break_avoid_keeps_two_children_in_one_column() {
+    // three boxes of 10 and a fixed height of 20 in two columns
+    // (column-fill: auto): a, b | c. With `break-before: avoid` on c, b
+    // goes to the next column with it: a | b, c.
+    let mut t = Tree::default();
+    let kids: Vec<_> = (0..3).map(|_| t.leaf(height(10.0))).collect();
+    let mut style = columns(2, 0.0);
+    style.columns.fill_auto = true;
+    style.size.height = Px(20.0);
+    let root = t.node(style, &kids);
+    t.run(root, Definite(200.0), W);
+    assert_eq!(t.layout(kids[2]).rect.x, 100.0);
+    assert_eq!(t.layout(kids[1]).rect.x, 0.0);
+    t.nodes[kids[2]].style.break_before = Break::Avoid;
+    t.run(root, Definite(200.0), W);
+    assert_rect(&t, kids[1], 100.0, 0.0, 100.0, 10.0);
+    assert_rect(&t, kids[2], 100.0, 10.0, 100.0, 10.0);
+    // the same from `break-after: avoid` on b
+    t.nodes[kids[2]].style.break_before = Break::Auto;
+    t.nodes[kids[1]].style.break_after = Break::Avoid;
+    t.run(root, Definite(200.0), W);
+    assert_rect(&t, kids[1], 100.0, 0.0, 100.0, 10.0);
+}

@@ -8,7 +8,7 @@ The differences from the web that matter most:
 - Sizes are border-box unless `box-sizing: content-box` says otherwise ([sizes](#sizes)).
 - The default `display` is `flex` (a row). The [HTML preset](porting-from-the-web.md) gives `div`, `p` and the other HTML names their HTML defaults.
 - No tables and no floats: Grid and Flex ([what is not supported](#what-is-not-supported)).
-- `z-index` works on every node; a positioned node without one stays in tree order ([position and stacking](#position-and-stacking)).
+- `z-index` works on every node ([position and stacking](#position-and-stacking)).
 - A column break comes between children and between the lines of a `text` node, not inside other boxes ([columns](#columns)).
 - A box has one overflow mode for both directions ([shorthands](#shorthands)).
 - `inherit` copies the computed value for the text properties and re-applies the parent's declared value for the rest ([keywords](#inherit-initial-unset-revert)).
@@ -288,7 +288,7 @@ Not supported: `@counter-style`, `symbols()`, `::marker { content: ... }` (the m
 
 ```text
 1:3: the pseudo-element '::grammar-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
-3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; there is no printing: leave it out
+3:1: unsupported at-rule '@page' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try; there is no printing: leave it out
 ```
 
 ## Properties
@@ -300,9 +300,10 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 
 | property | values | default |
 |---|---|---|
-| `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `contents` (see [Grid](#grid)) | `flex` |
+| `display` | `flex`, `block`, `grid`, `none`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `flow-root`, `list-item`, `contents`, and the two-word forms like `block flow-root` (see [Display and lists](#display-and-lists)) | `flex` |
+| `list-style-type`, `list-style-position`, `list-style-image`, `list-style` | the marker of a list item (see [Display and lists](#display-and-lists)); inherited | `disc`, `outside`, `none` |
 | `position` | `relative`, `absolute`, `fixed`, `sticky`, `static` (see [Position and stacking](#position-and-stacking)) | `relative` |
-| `left`, `top`, `right`, `bottom` | length | `auto` |
+| `left`, `top`, `right`, `bottom` | length, also with `anchor()` and `anchor-size()` (see [Anchor positioning](#anchor-positioning)) | `auto` |
 | `container-type` | `normal`, `inline-size`, `size`: a container for [`@container`](#container) rules | `normal` |
 | `container-name` | names for `@container name (...)`, space separated | empty |
 | `contain` | `none`, or some of `size`, `inline-size`, `layout`, `paint`, `style`, or `strict`, `content` (see [Containment](#containment)) | `none` |
@@ -317,7 +318,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `flex-wrap` | `nowrap`, `wrap`, `wrap-reverse` | `nowrap` |
 | `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `flex-start` |
 | `align-items` | `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `stretch` |
-| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `auto` |
+| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `baseline`, `anchor-center` (see [Anchor positioning](#anchor-positioning)) | `auto` |
 | `order` | whole number | `0` |
 | `align-content` | `stretch`, `flex-start`, `flex-end`, `center`, `space-between`, `space-around` | `stretch` |
 | `flex-grow`, `flex-shrink` | number | `0`, `1` |
@@ -330,8 +331,12 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `grid-column`, `grid-row` | placement text | `auto` |
 | `grid-row-start`, `grid-row-end`, `grid-column-start`, `grid-column-end` | one line: `2`, `-1`, `span 2`, `auto` | not set |
 | `justify-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
-| `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center` | `auto` |
+| `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `anchor-center` | `auto` |
 | `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `scroll`, `auto`, `clip` | `visible` |
+| `overflow-clip-margin` | a length, after `padding-box`, `border-box` or `content-box`: how far `clip` still draws outside the box (see [Position and stacking](#position-and-stacking)) | `0px` |
+| `box-decoration-break` | `slice`, `clone`: the box of a span broken across lines (see [Inline boxes](#inline-boxes)) | `slice` |
+| `field-sizing` | `fixed`, `content`: an `input` or `textarea` as large as its text (see [Sizes](#sizes)) | `fixed` |
+| `interpolate-size` | `numeric-only`, `allow-keywords`: read; sizes animate to and from `auto` in any case | `numeric-only` |
 | `vertical-align` | `baseline`, `middle`, `top`, `bottom`, `sub`, `super`, `text-top`, `text-bottom`, a length or a percentage of the line height (for a box or a span inside a `text`; see [Text extras](#text-extras)) | `baseline` |
 
 ### Paint
@@ -791,8 +796,8 @@ The other features:
 |---|---|---|
 | `prefers-color-scheme` | `light`, `dark` | the system (rf-app's `AppWindow` sets it, also when the user changes it); `ui.set_preferred_color_scheme(Some(ColorScheme::Dark))` (C: `rfSetPreferredColorScheme`) makes the app choose; light when nothing says (headless, tests) |
 | `prefers-contrast` | `no-preference`, `more`, `less`, `custom` | `ui.set_contrast`; rf-app sets `more` when the system's high contrast is on |
-| `hover`, `any-hover` | `hover`, `none` | `ui.set_pointer`: a mouse (the default) hovers, a touch screen does not |
-| `pointer`, `any-pointer` | `fine`, `coarse`, `none` | `ui.set_pointer` |
+| `pointer`, `hover` | `fine`, `coarse`, `none`; `hover`, `none` | the main pointing device: a mouse (the default) is `fine` and hovers, a finger is `coarse` and does not |
+| `any-pointer`, `any-hover` | `fine`, `coarse`, `none`; `hover`, `none` | all pointing devices: a laptop with a touch screen is `(pointer: fine)` and also `(any-pointer: coarse)`. `(any-pointer: fine) and (any-pointer: coarse)` holds when both are there |
 | `orientation` | `portrait`, `landscape` | the window: landscape when it is wider than high |
 | `aspect-ratio` (and `min-`, `max-`, the range form) | `16/9`, `1.5` | the window |
 | `forced-colors`, `inverted-colors`, `prefers-reduced-transparency`, `prefers-reduced-data`, `scripting`, `update`, `color-gamut`, `display-mode` | as in CSS | fixed answers of a native app: `none`, `no-preference`, `none` (no scripts), `fast`, `srgb`, `standalone` |
@@ -806,6 +811,8 @@ The other features:
   .button { min-height: 44px }
 }
 ```
+
+The pointing devices come from the platform: `ui.set_pointer_devices(PointerDevices { pointer, hover, any_fine, any_coarse, any_hover })` (`PointerDevices::MOUSE` is the default, `PointerDevices::TOUCH` a phone), and rf-app sets what `rf_platform::Appearance::pointer` says. On the web that is the browser's own `(pointer)`, `(hover)`, `(any-pointer)` and `(any-hover)`, followed when they change: a phone gets `(pointer: coarse)` and `(hover: none)`, so a layout switches by itself. Windows asks the system for a mouse and a touch screen (`SM_MOUSEPRESENT`, `SM_DIGITIZER`: a tablet without a mouse is coarse), Wayland takes the seat's devices (a pointer, touch); macOS, X11 and headless say a mouse.
 
 Features about the user and the device are decided when the stylesheet is indexed: rules that do not hold cost nothing, and a change of a setting makes a new index (only when a sheet asks about it).
 
@@ -1052,6 +1059,39 @@ A property with a type moves in a transition (`transition: --angle 1s`, or `all`
 .glow { animation: hue 2s infinite alternate; background-color: var(--tint) }
 ```
 
+### Display and lists
+
+`display` takes the web's values. `inline`, `inline-block`, `inline-flex` and `inline-grid` lay out like `block`, `flex` and `grid`: inline flow exists inside a `text` node only (see [Text extras](#text-extras)). The two-word forms are read too: `block flow` is `block`, `inline flex` is `inline-flex`, `block flow-root` is `flow-root`, `list-item block` is `list-item`.
+
+**`display: contents`** gives the node no box, as on the web. Its children are laid out as children of its parent (flex items, grid items, blocks), and the node draws nothing of its own: no background, border, shadow, outline, and its `opacity`, `transform`, filters and `overflow` do nothing. Its padding, border, margin and size do nothing either. The node is never hit itself: the pointer hits its children, and their events go up through it, so an `on-click` on it works for clicks on its children. It is `:hover` while a child is. Inherited properties (the color, the font) reach the children through it. A node with `display: contents` and nothing in it takes no space; a `text` with it still shows its text. `ui.layout(node)` gives the box around its children (the web gives no box).
+
+**`display: contents-box`** is renderfi's: like `contents`, but the node keeps the box around its children. Its background is drawn there, and it takes hover and clicks there. The [HTML preset](porting-from-the-web.md#tables) gives it to `tr`, `thead`, `tbody` and `tfoot`, so a table row with a background or a `:hover` works as in a browser.
+
+**`display: flow-root`** is a block that is a formatting context of its own: the margins of its children stay inside it (they do not collapse through its top or bottom edge). Use it where the web uses it, for example to hold the margin of a first child.
+
+**`display: list-item`** is a block with a marker, on any node (the `li` of the HTML preset has it). The marker is a node of the type `li-marker` that renderfi makes and keeps: `::marker` rules style it (`color`, `font-*`, `content` is not read). Its text comes from these inherited properties:
+
+| property | values | default |
+|---|---|---|
+| `list-style-type` | `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `lower-alpha`, `upper-alpha`, `lower-latin`, `upper-latin`, `lower-roman`, `upper-roman`, `lower-greek`, `disclosure-open`, `disclosure-closed`, `none`, or a string | `disc` |
+| `list-style-position` | `outside`: the marker ends at the start of the item's padding box, out of the flow. `inside`: the marker is the first word of the item's first text (or a line of its own when the item starts with a box) | `outside` |
+| `list-style-image` | `url(...)`: a picture is the marker; `none` | `none` |
+| `list-style` | the shorthand: the three in any order | |
+
+A `text` node with `display: list-item` shows its marker as its first word, also `outside`: a text holds no boxes outside its lines.
+
+The number is the `list-item` counter (see [Counters](#counters)): every list item adds one to it, and `counter-reset: list-item 4` or `counter-set` changes it. A marker made from a counter style ends with a space, as in browsers (`1. `, `• `); a string is shown as it is.
+
+```css
+.steps { display: block; padding-left: 2em; list-style-type: decimal }
+.steps > .step { display: list-item }
+.steps > .step::marker { color: #3d6fd9; font-weight: bold }
+.todo { list-style: square inside }
+.row-group { display: contents }
+.card-body { display: flow-root }
+.toolbar { display: inline flex }
+```
+
 ### Grid
 
 `display: grid` with `fr`, `px`, `%`, `auto`, `min-content`, `max-content`, `minmax()`, `fit-content()` and `repeat()`. Items are placed with `grid-column` and `grid-row` (`1 / 3`, `span 2`, `2`, `-1`, line names) or auto-placed (dense too).
@@ -1060,10 +1100,10 @@ A property with a type moves in a transition (`transition: --angle 1s`, or `all`
 - `fit-content(300px)` is a track that is as wide as its content, but no wider than the limit (a percentage of the grid's width works too).
 - Line names go in brackets: `[side] 200px [main] 1fr [end]`. An item names a line: `grid-column: main / end`, `grid-column: col 2` (the second line called `col`).
 - `grid-template-areas` names areas, one quoted row each; a dot is a cell of no area. An item takes an area with `grid-area: name`. An area's edges are the lines `name-start` and `name-end`. The `grid-template` shorthand takes the areas with the row sizes after each row and the columns after a `/`.
-- Not supported: `subgrid` (a warning; give the tracks again) and `span name` (counts as `span 1`). Names inside a `repeat()` are left out.
+- `grid-template-columns: subgrid` (or `grid-template-rows: subgrid`, or both) on a grid item that is a grid itself: it uses the tracks of its parent that it spans. Its items size those tracks together with the parent's items, so the parts of cards side by side line up. Its margin, border and padding count at its edges. It has the parent's gap unless it sets its own `column-gap` / `row-gap`, and it sees the parent's line names and areas. Names of its own lines go after the keyword: `subgrid [a] [b]`. It makes no implicit tracks in that axis: an item past its last line goes on the last tracks. A subgrid whose parent is no grid is a plain grid (the axis is `none`).
+- Not supported: `span name` (counts as `span 1`) and `masonry` (a warning). Names inside a `repeat()` are left out.
 
-`display: contents` on a child lends its children to its parent: in a grid they are grid items, so the rows of a table can be one grid with cells that span rows (the [HTML preset](porting-from-the-web.md#tables) does this for `tr`). It works in flex and block layout too.
-Unlike the web, the node keeps a box: the box around its children. Its background is drawn there and it takes hover and clicks there (a table row with a background works). Its own padding, border, margin and size do nothing.
+`display: contents` on a child lends its children to its parent: in a grid they are grid items, so the rows of a table can be one grid with cells that span rows (the [HTML preset](porting-from-the-web.md#tables) does this for `tr`, with `contents-box`). It works in flex and block layout too. See [Display and lists](#display-and-lists).
 
 ```css
 .grid { display: grid; grid-template-columns: 120px 1fr minmax(80px, 200px); grid-auto-rows: auto; gap: 8 }
@@ -1079,7 +1119,27 @@ Unlike the web, the node keeps a box: the box around its children. Its backgroun
 .split > .bleed { grid-column: full-start / full-end }
 ```
 
+Cards whose title, text and buttons line up across a row, with subgrid rows:
+
+```css
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px }
+.card { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 4px; padding: 8px }
+.form { display: grid; grid-template-columns: [labels] max-content [fields] 1fr; gap: 8px }
+.form > .row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid }
+.form > .row > .hint { grid-column: fields }
+```
+
 ### Sizes
+
+`field-sizing: content` makes an `input` or a `textarea` as large as its text (or its placeholder, when it is empty), within its `min-` and `max-` sizes: an input is one line as wide as its text, a textarea gets as many lines as its text needs. It grows while the user types. The default, `fixed`, keeps an input 10em wide.
+
+`calc-size(basis, size)` is read: the basis (`auto`, `min-content`, `max-content`, `fit-content` or a length), with `size` in the expression standing for it: `calc-size(80px, size + 20px)` is 100px. With a keyword basis the expression counts as `size` (`calc-size(auto, size + 20px)` is `auto`). `interpolate-size: allow-keywords` is read too; renderfi animates to and from `auto` and the content sizes without it (see [Transitions](#transitions)).
+
+```css
+.search { field-sizing: content; min-width: 8em; max-width: 30em }
+.note { field-sizing: content; min-height: 3lh }
+.panel { interpolate-size: allow-keywords; height: calc-size(auto, size); transition: height 0.2s }
+```
 
 `box-sizing: content-box` makes `width`, `height`, their `min-` and `max-` forms and `flex-basis` the size of the content box: padding and border come on top. The default is `border-box` (see [Value forms](#value-forms)).
 
@@ -1134,6 +1194,7 @@ A block box (`display: block`) with `column-count` or `column-width` lays its ch
 | `column-fill` | `balance`, `auto` | `balance` |
 | `column-span` | `none`, `all` (on a child) | `none` |
 | `break-inside` | `auto`, `avoid` (also `avoid-column`, `avoid-page`; on a child) | `auto` |
+| `break-before`, `break-after` | `auto`, `column` (also `always`, `all`), `avoid` (also `avoid-column`, `avoid-page`); `page`, `left`, `right`, `recto`, `verso` do nothing (on a child) | `auto` |
 | `column-rule-width` | a length, `thin`, `medium`, `thick` | `medium` (3 px) |
 | `column-rule-style` | `none`, `solid` and the other border styles | `none` |
 | `column-rule-color` | a color | `currentColor` |
@@ -1142,7 +1203,9 @@ A block box (`display: block`) with `column-count` or `column-width` lays its ch
 With a `column-width`, the box has as many columns of at least that width as fit, and at most `column-count` of them. The columns share the width of the box evenly.
 The columns are balanced: they get the same height, as small as the content allows (the least height at which everything fits in the columns). The same content always gets the same columns, and a small change of the width gives a small change of the columns. With a set `height` (or `max-height`) no column is taller than the box, and the columns that do not fit go on to the right and overflow (`overflow: auto` scrolls to them). `column-fill: auto` with a set height fills each column to the bottom before the next one starts.
 A child with `column-span: all` takes the whole width; the columns end above it and start again below it.
-`column-rule` draws a line in the middle of each gap between two columns that have content. It takes no space. Every style but `none` and `hidden` is a solid line.
+`column-rule` draws a line in the middle of each gap between two columns that have content. It takes no space. `solid`, `dashed`, `dotted` and `double` are drawn as such; `groove`, `ridge`, `inset` and `outset` are solid lines.
+
+`break-before: column` on a child starts a new column before it, `break-after: column` after it. `break-before: avoid` (or `break-after: avoid` on the child before) keeps a child in the column of the child before it: when it moves to the next column, the child before goes with it (when that child is whole and not at the top of its column).
 
 **Text flows from column to column.** A column break comes between two children of the box, or between two lines of a `text` node that is a child of the box: one long paragraph fills the first column and goes on at the top of the next. A break keeps at least two lines on each side (the web's default `orphans: 2` and `widows: 2`), so a paragraph of three lines stays whole; a paragraph at the top of a column that is still too tall breaks anyway.
 `break-inside: avoid` on a child keeps it whole: it moves to the next column when it does not fit.
@@ -1150,7 +1213,6 @@ Other boxes (a `box` with children, an image, a widget) always stay whole: only 
 
 A broken text node has one box, its first piece: `ui.layout(node).rect` is the part in the first column. Its other pieces are in its text layout (`text.pieces`: the lines from that line on, moved to their column). Painting, hit tests, carets, selection and text decorations follow the pieces. Its background and border are drawn around the first piece only; a piece after the first has no top padding, the last one keeps the bottom padding.
 
-`break-before` and `break-after` are not supported.
 
 Inside a column the margins between two children collapse. The margin above the first child of a column and below the last one is left out, so the column tops line up.
 A change in one child balances the columns of the whole box again; the cost is a few passes over its children (a search for the height, about 15 tries for a box of some thousand pixels).
@@ -1179,7 +1241,9 @@ The move is made when the picture is drawn: scrolling lays out nothing. A sticky
 
 1. nodes with a negative `z-index`, lowest first;
 2. everything without a `z-index`, in tree order (a later node is on top);
-3. nodes with `z-index: 0` and sticky nodes, then positive numbers, lowest first. Equal numbers keep the tree order.
+3. positioned nodes without a `z-index` (`position: absolute`, or `relative` set by a rule), nodes with `z-index: 0` and sticky nodes, in tree order; then positive numbers, lowest first. Equal numbers keep the tree order.
+
+This is the paint order of CSS (CSS 2.1, appendix E): an absolute overlay inside a card is drawn above the card's content that comes after it in the tree, without a `z-index`. A positioned node without a `z-index` makes no stacking context: a node with a `z-index` inside it belongs to the stacking context above it. renderfi lifts such a node out of tree order only when an in-flow sibling follows it (else tree order is already the right order), so a list of absolute rows costs nothing.
 
 A node is a stacking context when it has a `z-index`, is `fixed` or `sticky`, has an `opacity` below 1 or a `transform`; the root is one. A node with a `z-index` belongs to the nearest stacking context above it, so a menu deep in a header shows above the content after the header. The nodes between still clip it and scroll it.
 Hit tests use the same order, backwards.
@@ -1187,7 +1251,7 @@ Hit tests use the same order, backwards.
 Where this is not the web's rule:
 
 - `z-index` works on every node, not only on positioned nodes and flex or grid items.
-- A positioned node without a `z-index` stays in tree order: an absolute node is not lifted above later nodes in the flow. Give it `z-index: 0` (or more) for that. (The widgets place their parts with absolute nodes in tree order; the web's order would change their look and make every virtual row of a tree view a lifted node.)
+- A positioned node without a `z-index` is drawn after the in-flow nodes that follow it among its siblings; in-flow nodes that come later further up the tree (the next sibling of its parent, say) still draw over it. Give it `z-index: 0` when that matters.
 - A `filter` or `contain: paint` above a fixed node does not hold it; only a `transform` does.
 - Without any `z-index`, `fixed` or `sticky` node, painting and hit tests are a plain walk of the tree, as before; the sorting is paid only for the nodes that ask for it.
 
@@ -1195,7 +1259,10 @@ Where this is not the web's rule:
 
 `visibility: hidden` (and `collapse`) keeps the node's box but draws nothing of it and gives it no pointer input, no place in the Tab order and no accessible node. It is inherited; a child with `visibility: visible` shows again.
 
-`overflow: auto` is `scroll`: the scroll bar lies over the content and shows only when there is more than fits, so the two look the same. `overflow: clip` is `hidden`: both cut the content, and the wheel does not scroll them.
+`overflow: auto` is `scroll`: the scroll bar lies over the content and shows only when there is more than fits, so the two look the same. `overflow: clip` and `hidden` both cut the content, and the wheel does not scroll them.
+
+Each axis has its own value, as on the web. `overflow-x: hidden; overflow-y: auto` scrolls up and down only. `visible` next to `hidden`, `scroll` or `auto` is `auto`, and `clip` next to them is `hidden`. `overflow-x: clip; overflow-y: visible` cuts only along x: the content shows above and below the box. `overflow-clip-margin: 8px` (or `border-box 4px`, `content-box 2px`) lets `overflow: clip` draw that far outside the box. `scrollbar-gutter: stable` keeps room for the bar with `hidden`, `scroll` and `auto`, not with `clip`.
+For the layout a box has one mode, the stronger of the two axes, so a box with `clip` in both axes counts as `hidden` there (its margins do not collapse with its children's, its automatic minimum size is 0).
 A scroll container scrolls to all of its content, also to what sticks out of a child below it (a box stretched to the height of a row, with taller content in it, say), as on the web. What a box with `overflow: hidden` (or `clip`, or `scroll`) cuts off does not count for the containers above it.
 
 ```css
@@ -1205,6 +1272,92 @@ A scroll container scrolls to all of its content, also to what sticks out of a c
 .placeholder { visibility: hidden }
 .panel { overflow: auto; max-height: 50vh }
 ```
+
+### Anchor positioning
+
+CSS anchor positioning puts an absolutely or fixed positioned node next to another node, its anchor, as on the web. Use it for a menu under its button, a tooltip above a word, or a popover next to its invoker:
+
+```css
+.trigger { anchor-name: --menu }
+.menu {
+  position: absolute;
+  position-anchor: --menu;
+  top: anchor(bottom);
+  left: anchor(left);
+  min-width: anchor-size(width);
+  margin-top: 4px;
+  position-try-fallbacks: flip-block, --side;
+  position-visibility: anchors-visible;
+}
+@position-try --side { top: anchor(top); left: anchor(right); margin: 0 0 0 4px }
+.tip { position: fixed; position-anchor: --menu; position-area: top; margin-bottom: 6px }
+.badge { position: absolute; position-anchor: --menu; justify-self: anchor-center; bottom: calc(anchor(top) + 2px) }
+```
+
+The properties:
+
+| property | what it does | default |
+|---|---|---|
+| `anchor-name` | Names that make the node an anchor: `--a`, or a comma list. | `none` |
+| `anchor-scope` | Keeps anchor names inside this subtree: `all`, or a list of names. | `none` |
+| `position-anchor` | The default anchor: a name. `auto` is the implicit anchor (see below). `none` is no default anchor. | `auto` |
+| `position-area` | A cell of a 3 by 3 grid around the default anchor (see below). | `none` |
+| `position-try-fallbacks` | Other places to try, comma separated (see below). | `none` |
+| `position-try-order` | `normal`, `most-width`, `most-height`, `most-inline-size`, `most-block-size`. | `normal` |
+| `position-try` | The shorthand of `position-try-order` and `position-try-fallbacks`. | |
+| `position-visibility` | `always`, `anchors-visible`, `no-overflow`, or both of the last two. | `always` |
+
+Which anchor a name gives: the last node in tree order with that name that the positioned node can use. That node must be inside the containing block of the positioned node. For a fixed node, any node counts. It must not be inside the positioned node. When it is positioned in the same containing block, or when an anchor places it too, it must come first in tree order. `anchor-scope` hides a name from positioned nodes outside the scope.
+
+The implicit anchor is the node whose `id` the `anchor` attribute gives, as the invoker of a popover is on the web: `<box top-layer="true" anchor="button-id">`.
+
+`anchor()` gives the place of a side of the anchor:
+
+- It works in `top`, `right`, `bottom`, `left`, `inset`, `inset-inline-start` and `inset-inline-end`. It also works inside `calc()`, `min()`, `max()` and `clamp()`.
+- The value is a distance from the side of the containing block that the inset measures from.
+- The physical sides are `top`, `right`, `bottom` and `left`.
+- The logical sides are `start`, `end`, `self-start` and `self-end`.
+- The other sides are `center`, `inside`, `outside` and a percentage.
+- A name can come first: `anchor(--b bottom)`. A fallback can come after a comma: `anchor(top, 8px)`.
+- Without the anchor, or with a side of the other axis, the fallback is used. Without a fallback, the inset is `auto`.
+
+`anchor-size()` gives a size of the anchor. Write `width`, `height`, `block`, `inline`, `self-block` or `self-inline`. Write nothing for the axis of the property. It works in the sizes, in their `min-` and `max-` forms, in the insets and in the margins.
+
+`position-area` puts the node in one cell of a grid. The lines of the grid are the edges of the containing block and the edges of the default anchor:
+
+- Write one or two keywords: `top`, `center`, `bottom`, `left`, `right`, `span-top`, `span-left` and the other `span-` forms, `span-all`.
+- The logical keywords work too: `start`, `end`, `self-start`, `self-end`, `block-start`, `inline-end`, `x-start`, `y-end` and the like.
+- One keyword of one axis spans all of the other axis.
+- The cell is the containing block. An `auto` inset is 0.
+- With `normal` alignment the box touches the anchor. When the cell spans all three tracks of an axis, the box is centered on the anchor.
+
+`justify-self: anchor-center` and `align-self: anchor-center` center the box on its default anchor.
+
+`position-try-fallbacks` gives other places for a box that does not fit in its containing block (less the insets):
+
+- `flip-block`, `flip-inline` and `flip-start` swap the sides. You can write more than one of them in one entry.
+- The name of an `@position-try` rule uses the values of that rule.
+- A `position-area` value tries that cell.
+- The first place where the box fits wins. When no place fits, the first place is used.
+- `position-try-order: most-width` (and the other values) tries the place with the most room first.
+
+`@position-try --name { ... }` holds the values of one place. It takes the insets, the margins, the sizes, `align-self`, `justify-self`, `position-anchor` and `position-area`. Other properties are an error, and so is `!important`.
+
+`position-visibility: anchors-visible` hides the node while its anchor is scrolled or clipped out of view. When no place fits, `no-overflow` hides the node. A hidden node is not drawn and gets no pointer input.
+
+A node in the top layer (`top-layer: true`, like the popups of rf-widgets) is placed against the window, like a fixed node. You can anchor it in the same way. The anchored node follows its anchor:
+
+- When the anchor moves in a layout, the node gets its new place in the same update.
+- When a scroll container scrolls the anchor, the node is drawn moved as far. Nothing is laid out, as a browser does.
+- When a scroll offset moves the anchor of a node with fallbacks or `no-overflow`, the node is placed again. So it can flip.
+
+What is not as on the web:
+
+- An `@position-try` rule does not read `var()`.
+- An anchored node does not count for the scroll size of its containing block, as a fixed node does not.
+- A span or a box inside a text node cannot be an anchor. The text node itself can.
+- A box inside a text node, or a child of a native widget that places its children, is not placed by an anchor. The text or the widget places it.
+- The widgets of rf-widgets place their popups in code (see [Widgets](widgets.md)).
 
 ### Box shadow
 
@@ -1358,6 +1511,18 @@ The `border-image` shorthand (also `-webkit-border-image`) takes the source, the
 ```
 
 `border-image-slice`, `-width` and `-outset` animate side by side while both values have the same kinds (numbers with numbers, lengths with lengths). The border image does not follow `border-radius`, as in CSS.
+
+### Inline boxes
+
+A `span` (or a `text` with `display: inline` inside a `text`) can have a background, a border, a radius, padding and margins, as on the web. Its margin, border and padding on the left and right make room in the line at its two ends; on the top and bottom they are drawn around its letters (the font's ascent and descent) and do not move the lines. The box is drawn behind the text, on every line the span is on.
+
+`box-decoration-break` says what happens where the span breaks across lines: `slice` (the default) cuts the box at the line ends, so only the first piece has the start side and only the last the end side, and a cut piece has square corners. `clone` gives every piece both sides. With `clone` the room at a cut is not made: the side is drawn over the line's end.
+
+```css
+.tag { background-color: #fde68a; padding: 1px 6px; border-radius: 4px; margin: 0 2px }
+code { background-color: #f1f5f9; border: 1px solid #cbd5e1; padding: 0 3px }
+.quote { background-color: #e0f2fe; padding: 2px 4px; box-decoration-break: clone }
+```
 
 ### Text extras
 
@@ -1644,7 +1809,22 @@ Arabic and Hebrew are written from right to left. Text with such letters is put 
 
 - **Text**: a paragraph starts at the right. `text-align: start` is the right side and `end` the left; `left` and `right` are always those sides. A bracket shows its mirror image, so `(` still opens.
 - **Layout**: a flex `row` runs from right to left (`row-reverse` from left to right), and so do grid columns. In a `column`, `align-items: flex-start` is the right edge. A `block` child that is narrower than its parent sits at the right. An `absolute` box without `left` and `right` starts at the right edge.
-- **Not mirrored**: `left` and `right`, the four numbers of `margin` and `padding`, and `transform`. Use `margin-inline-start`, `margin-inline-end`, `padding-inline-start` and `padding-inline-end` for a side that should follow the direction.
+- **Not mirrored**: `left` and `right`, the four numbers of `margin` and `padding`, the border sides and corners, and `transform`. Use the logical properties for a side that should follow the direction (see the table below).
+
+The logical properties name a side by the text, not by the screen. Inline is the direction of the text in a line; block is the direction in which lines stack. renderfi puts each value on its physical side when the node's `direction` and `writing-mode` are known, so they follow both:
+
+| logical | physical in `horizontal-tb` with `ltr` |
+|---|---|
+| `margin-inline-start`, `margin-inline-end`, `margin-inline` | `margin-left`, `margin-right` |
+| `margin-block-start`, `margin-block-end`, `margin-block` | `margin-top`, `margin-bottom` |
+| `padding-inline-start`, `padding-inline-end`, `padding-block-start`, `padding-block-end`, `padding-inline`, `padding-block` | the same sides of `padding` |
+| `inset-inline-start`, `inset-inline-end`, `inset-block-start`, `inset-block-end`, `inset-inline`, `inset-block` | `left`, `right`, `top`, `bottom` |
+| `inline-size`, `block-size`, `min-inline-size`, `min-block-size`, `max-inline-size`, `max-block-size` | `width`, `height` and their `min-` and `max-` forms |
+| `border-inline-start`, `border-inline-end`, `border-block-start`, `border-block-end`, `border-inline`, `border-block`, `border-inline-width`, `border-inline-style`, `border-inline-color`, `border-block-width`, `border-block-style`, `border-block-color` | the border of one side, or of two |
+| `border-inline-start-width`, `border-inline-start-style`, `border-inline-start-color`, `border-inline-end-width`, `border-inline-end-style`, `border-inline-end-color`, `border-block-start-width`, `border-block-start-style`, `border-block-start-color`, `border-block-end-width`, `border-block-end-style`, `border-block-end-color` | `border-left-width` and the other longhands of one side |
+| `border-start-start-radius`, `border-start-end-radius`, `border-end-start-radius`, `border-end-end-radius` | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-left-radius`, `border-bottom-right-radius` |
+
+A logical value wins over the physical value of its side, wherever the two are declared (CSS lets the later one win). `margin-inline: auto` centers a block.
 
 ```css
 .row { flex-direction: row; gap: 8 }                  /* right to left under direction: rtl */
@@ -1672,6 +1852,37 @@ Arabic and Hebrew are written from right to left. Text with such letters is put 
 ```
 
 The built-in fonts have no Arabic or Hebrew letters: add a font or turn on system fonts ([Themes and languages](themes-and-languages.md#right-to-left-languages) shows how, with a whole mirrored form).
+
+### Writing modes
+
+`writing-mode` (inherited) turns the lines of text and the layout:
+
+| value | lines run | lines stack | text |
+|---|---|---|---|
+| `horizontal-tb` (the default) | left to right (`rtl`: right to left) | from the top | upright |
+| `vertical-rl` | top to bottom (`rtl`: bottom to top) | from the right | turned clockwise |
+| `vertical-lr` | top to bottom | from the left | turned clockwise |
+| `sideways-rl` | top to bottom | from the right | turned clockwise |
+| `sideways-lr` | bottom to top | from the left | turned counter-clockwise |
+
+In a vertical mode the whole box turns: the `width` is its block size and the `height` its inline size. A flex `row` and grid columns run down the box, blocks stack across it, and the logical properties above follow (`inline-size` is the height, `margin-block-start` is the right margin in `vertical-rl`). The physical properties stay on their sides.
+
+```css
+.side-title { writing-mode: vertical-rl; block-size: 2em; padding-block-start: 4px }
+.side-title .icon { margin-inline-end: 6px }          /* below the icon */
+.axis-label { writing-mode: sideways-lr; font-size: 12px }  /* reads from the bottom up */
+.tategaki { writing-mode: vertical-rl; inline-size: 20em; border-block-start: 2px solid #c03030 }
+```
+
+```html
+<box style="display: block; width: 300px">
+  <text style="display: block; writing-mode: vertical-rl; height: 120px">Lines run down and stack from the right.</text>
+</box>
+```
+
+A vertical box in a horizontal parent (or a horizontal one in a vertical parent) starts a layout of its own. Its lines wrap at the height of its parent when that height is known, else at the height of the window, as CSS says. Hit tests and text selection work on the turned text.
+
+`text-orientation` (`mixed`, `upright`, `sideways`) is read, but renderfi draws every glyph turned with its line: Chinese, Japanese and Korean letters are not set upright yet. A text field (`input`, `textarea`) in a vertical mode is drawn turned, but its caret and its editing are not; vertical text is not broken across columns; a box inside vertical text (an inline box) is placed at its turned spot but is not turned itself; a scroll container in `vertical-rl` scrolls toward the right only, so what goes past its left edge cannot be scrolled to; and a `position: fixed` box inside a vertical box is not placed right (give it a horizontal parent).
 
 ### Transform
 
@@ -2288,12 +2499,11 @@ Each row says what you write, what happens, and what to use.
 |---|---|---|
 | `float`, `clear` | unknown property | flex or grid or an inline box in a `text` node for a picture in text |
 | `display: table`, `table-row`, `table-cell`, `border-collapse`, `border-spacing` | error / unknown property | `display: grid` or the [HTML preset](porting-from-the-web.md) puts `<table>` on a grid or the data-grid widget for big tables |
-| `display: flow-root`, `list-item`, `-webkit-box` | error | `display: block` with `overflow: hidden` or the `li` of the HTML preset or `line-clamp` needs no `-webkit-box` |
-| `subgrid`, `span name`, `masonry` | warning (the track list is not used) / `span 1` | give the tracks again or `span` with a number |
-| `break-before`, `break-after` or a box with children that flows across columns | unknown property or only `text` nodes break across columns | one node per paragraph (see [columns](#columns)) |
-| `writing-mode` | unknown property | `direction` or the logical properties (`margin-inline`, `padding-inline`, `inset-inline`) follow it |
+| `span name`, `grid-template-rows: masonry` | `span 1` / warning (the track list is not used) | `span` with a number, or flex columns |
+| a box with children that flows across columns | only `text` nodes break across columns; the box stays whole | one node per paragraph (see [columns](#columns)) |
+| `text-orientation: upright`, `mixed` with Chinese, Japanese or Korean | the glyphs are turned with the line, not upright | not supported (see [writing modes](#writing-modes)) |
+| a scroll container in `writing-mode: vertical-rl` | scrolls toward the right only | `vertical-lr`, or a horizontal scroll container around the vertical box |
 | `position: fixed` under a `filter` | placed against the window (a `transform`, `contain: layout` and `contain: paint` do hold it) | see [position and stacking](#position-and-stacking) |
-| `z-index` on a positioned node with `auto` | stays in tree order | `z-index: 0` lifts it |
 
 **Selectors and at-rules**
 
@@ -2323,14 +2533,14 @@ Each row says what you write, what happens, and what to use.
 Properties and values that are not supported give warnings:
 
 ```css bad
-.card { shape-outside: circle(50%); float: left; display: table; grid-template-columns: subgrid }
+.card { shape-outside: circle(50%); float: left; display: table; grid-template-rows: masonry }
 ```
 
 ```text
 CSS: unknown property 'shape-outside'
 CSS: unknown property 'float'
 CSS: display: table: expected a enum value, got string
-grid-template-columns: subgrid is not supported; give the tracks again (the same sizes as the parent's)
+grid-template-rows: masonry is not supported; place the items in rows or columns, or use flex columns
 ```
 
 Selectors and at-rules that are not supported are errors when the sheet is parsed:
@@ -2343,6 +2553,6 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 
 ```text
 1:6: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::part(name), ::view-transition-old(name) and the other view transition parts; the rule was skipped
-2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style; renderfi has no XML namespaces: leave it out
+2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try; renderfi has no XML namespaces: leave it out
 3:8: unsupported media feature '(dynamic-range)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, renderfi-mode, window-material; joined with and, or, not and commas; the @media block was skipped
 ```

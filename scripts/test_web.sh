@@ -38,7 +38,11 @@
 #    `accessibility` feature): the loader's own DOM host runs on a small
 #    fake DOM; the test turns the copy of the tree on, as a screen reader
 #    user does, and checks roles, names, clicks, the focus, typing, a
-#    slider and the live region (web/tests/access.mjs).
+#    slider and the live region (web/tests/access.mjs). The same build
+#    takes a phone's touch events (pointerType "touch") on the canvas: a
+#    finger drag scrolls the demo list, a tap opens a demo, a tap on the
+#    filter field focuses the hidden text field for the on-screen keyboard
+#    (web/tests/touch.mjs).
 #
 # Nothing here opens a window. Without a toolchain for the target, or
 # without node and deno, the script says what it skips and ends with success.
@@ -140,6 +144,7 @@ for app in $apps; do
         ;;
     showcase-access)
         run web/tests/access.mjs "$wasm" || status=1
+        run web/tests/touch.mjs "$wasm" || status=1
         ;;
     *)
         run web/tests/smoke.mjs "$wasm" 1280 720 --pixels "$shots" || status=1

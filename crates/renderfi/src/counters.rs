@@ -51,7 +51,7 @@ pub(crate) struct Counters {
 
 /// Why a node shows counters (bits of `Counters::users`).
 pub(crate) mod user {
-    /// A list item of the HTML preset: its marker.
+    /// A list item (markers.rs): its marker.
     pub const LIST_ITEM: u8 = 1;
     /// A node with `counter()` in its `::before` or `::after`, or such a
     /// generated node.
@@ -64,7 +64,7 @@ pub(crate) struct Ops {
     pub reset: Vec<CounterOp>,
     pub increment: Vec<CounterOp>,
     pub set: Vec<CounterOp>,
-    /// The node is a list item of the HTML preset: it adds 1 to
+    /// The node is a list item (`display: list-item`): it adds 1 to
     /// `list-item` (-1 in a reversed list) unless `increment` names it.
     pub list_item: bool,
 }
@@ -131,7 +131,7 @@ impl Ui {
             let v = self.frame.declared(&self.ctx, node, a)?;
             rf_markup::parse_counter_ops(v.as_str()?)
         };
-        let mut ops = Ops { reset: read(atoms::COUNTER_RESET).unwrap_or_default(), increment: read(atoms::COUNTER_INCREMENT).unwrap_or_default(), set: read(atoms::COUNTER_SET).unwrap_or_default(), list_item: false };
+        let mut ops = Ops { reset: read(atoms::COUNTER_RESET).unwrap_or_default(), increment: read(atoms::COUNTER_INCREMENT).unwrap_or_default(), set: read(atoms::COUNTER_SET).unwrap_or_default(), list_item: self.markers.items.contains(&node) };
         if self.html_preset() {
             self.html_counter_ops(node, &mut ops);
         }

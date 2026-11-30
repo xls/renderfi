@@ -24,7 +24,7 @@
 //! to the system (`rf_app::start_drag_out`), so the other windows of the
 //! app, and other apps, can take it the way they take any drop.
 
-use crate::input::{DRAG_THRESHOLD, DropState, TEXT_MIME};
+use crate::input::{DropState, TEXT_MIME};
 use crate::{Action, NodeId, Rect, Ui, atoms};
 use rf_core::Value;
 use rf_markup::state;
@@ -107,7 +107,7 @@ impl Ui {
             return true;
         }
         let Some((sx, sy)) = self.input.press_pos else { return false };
-        if (x - sx).hypot(y - sy) < DRAG_THRESHOLD || self.input.drag.is_some() || self.gesture_has_pointer() || self.drag_scrolling() {
+        if (x - sx).hypot(y - sy) < self.drag_slop() || self.input.drag.is_some() || self.gesture_has_pointer() || self.drag_scrolling() {
             return false;
         }
         let Some(source) = self.input.pressed.and_then(|p| self.drag_source_above(p)) else { return false };

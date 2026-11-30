@@ -582,7 +582,9 @@ pub fn generate(spec: &Spec) -> Output {
         }
         match bind_fn(spec, f, &mut used_callbacks) {
             Ok(variants) => {
-                let bit = f.feature.as_deref().map(|feature| spec.feature_bit(feature).expect("the spec checks feature= tags").to_string());
+                // (cast: MSVC and clang-cl give enum constants the type int, so bit 31
+                // is negative and a brace list may not narrow it to the unsigned flags)
+                let bit = f.feature.as_deref().map(|feature| format!("RfFeatureFlags({})", spec.feature_bit(feature).expect("the spec checks feature= tags")));
                 for v in variants {
                     func_glue.push_str(&v.glue);
                     if let Some(bit) = &bit {
@@ -2669,9 +2671,9 @@ mod tests {
         let spec = crate::load_spec(&root).unwrap();
         let out = generate(&spec);
         let line = |decl: &str| out.source.lines().find(|l| l.contains(decl) && l.contains("{\"")).unwrap_or_else(|| panic!("no registration of {decl}")).to_string();
-        assert!(line("enableWidgets(").trim_end().ends_with("RF_FEATURE_WIDGETS_BIT},"), "{}", line("enableWidgets("));
+        assert!(line("enableWidgets(").trim_end().ends_with("RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},"), "{}", line("enableWidgets("));
         let documents = out.source.lines().find(|l| l.contains("{\"UiDocuments\"") && l.contains(" load(")).expect("the registration of ui.documents.load");
-        assert!(documents.trim_end().ends_with("RF_FEATURE_SANDBOX_BIT},"), "{documents}");
+        assert!(documents.trim_end().ends_with("RfFeatureFlags(RF_FEATURE_SANDBOX_BIT)},"), "{documents}");
         assert!(line("setRoot(").trim_end().ends_with(", 0},"), "{}", line("setRoot("));
         assert!(out.source.contains("if (m.feature && !(features & m.feature)) continue;"));
         assert!(out.source.contains("if (which == Features::Present && rfGetFeatures(&features) != RF_SUCCESS)"));
@@ -2685,7 +2687,7 @@ mod tests {
             let lines: Vec<&str> = out.source.lines().filter(|l| l.trim_start().starts_with('{') && of_f(l)).collect();
             assert!(!lines.is_empty(), "{} is bound but not registered", f.name);
             for l in lines {
-                assert!(l.trim_end().ends_with(&format!("{bit}}},")), "{}: {l}", f.name);
+                assert!(l.trim_end().ends_with(&format!("RfFeatureFlags({bit})}},")), "{}: {l}", f.name);
             }
         }
     }

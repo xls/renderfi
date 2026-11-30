@@ -41,7 +41,7 @@ impl Ui {
     /// `content` reads: a change of one restyles the node.
     pub(crate) fn generated_setup(&mut self, props: &mut Vec<Atom>) {
         // counters (counters.rs) need the styled nodes too
-        self.counters.on = self.html_preset() || self.style_index.as_ref().is_some_and(|i| i.uses_counters());
+        self.counters.on = self.html_preset() || !self.markers.items.is_empty() || self.style_index.as_ref().is_some_and(|i| i.uses_counters());
         let Some(index) = self.style_index.as_ref().filter(|i| i.has_generated()) else {
             // (the nodes that are left go at the next update: every node is styled then)
             self.frame.keep_styled = !self.generated.of.is_empty() || self.counters.on;
