@@ -156,3 +156,43 @@ fn a_pointer_move_shows_in_the_next_frame() {
     assert_eq!(t.turn(DISPLAY), 1, "the next display frame draws");
     assert!(t.app.window().ui.ui.matches(rows[3], ":hover").unwrap(), "and shows the new hover");
 }
+
+/// Every demo at rest: the frames the loop draws in one second (120
+/// display frames) after the demo was open for three seconds, with the
+/// pointer away. A demo that shows no motion must draw none. Prints a
+/// line per demo that draws, with the nodes its updates styled and laid
+/// out in that second. Run with:
+/// `cargo test --release -p showcase --test idle_loop idle_audit -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn idle_audit() {
+    let mut t = T::new();
+    t.run(120);
+    let (mut at_rest, mut drawing) = (0, Vec::new());
+    for (i, demo) in showcase::demos::DEMOS.iter().enumerate() {
+        {
+            let stage = &mut t.app.window().ui;
+            stage.show.open(&mut stage.ui, i);
+        }
+        t.run(360);
+        let (mut frames, mut styled, mut laid) = (0, 0, 0);
+        for _ in 0..120 {
+            let drawn = t.turn(DISPLAY);
+            frames += drawn;
+            if drawn > 0 {
+                let stats = t.app.window().ui.ui.stats();
+                styled += stats.styled;
+                laid += stats.laid_out;
+            }
+        }
+        if frames == 0 {
+            at_rest += 1;
+        } else {
+            drawing.push(format!("  {:<28} {frames:>4} frames, {styled:>6} nodes styled, {laid:>6} laid out{}", demo.id, if demo.still { "  (a still demo)" } else { "" }));
+        }
+    }
+    println!("{at_rest} demos draw no frame at rest; {} draw:", drawing.len());
+    for line in drawing {
+        println!("{line}");
+    }
+}

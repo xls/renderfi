@@ -50,6 +50,10 @@ pub struct FrameStats {
     /// Nodes laid out in the update. The others kept their layout: a
     /// change ends at the first node above it that keeps its size.
     pub laid_out: usize,
+    /// Sizes the layout worked out in the update (a node can be measured
+    /// more than once: for its smallest, its widest and its final size).
+    /// Sizes that the layout cache had are not counted.
+    pub measured: usize,
     /// Texts shaped in the update: text that was not shaped before, or not
     /// for a long time. Text that is in the text cache is not shaped again.
     pub shaped: usize,
@@ -7011,6 +7015,11 @@ impl FrameState {
                     text_micros: stats.text_micros + more.text_micros,
                     relayout: stats.relayout || more.relayout,
                     styled: stats.styled + more.styled,
+                    matched: stats.matched + more.matched,
+                    memo_hits: stats.memo_hits + more.memo_hits,
+                    laid_out: stats.laid_out + more.laid_out,
+                    measured: stats.measured + more.measured,
+                    shaped: stats.shaped + more.shaped,
                     ..more
                 };
             }
@@ -7026,7 +7035,7 @@ impl FrameState {
         if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() && !self.anchor_again {
             // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
-            (self.stats.styled, self.stats.matched, self.stats.laid_out, self.stats.shaped) = (0, 0, 0, 0);
+            (self.stats.styled, self.stats.matched, self.stats.laid_out, self.stats.shaped, self.stats.measured) = (0, 0, 0, 0, 0);
             return self.stats;
         }
         let t0 = Instant::now();
@@ -7389,6 +7398,7 @@ impl FrameState {
         // text nodes whose boxes were laid out again, parents first
         let mut redo: Vec<NodeId> = Vec::new();
         let laid_before = self.cache.counters().laid_out;
+        let measured_before = self.cache.counters().measured;
         let laid_out;
         let shaped_before = self.text_cache.borrow().stats.shaped;
         {
@@ -7559,7 +7569,7 @@ impl FrameState {
             rf_trace::startup::add("text and places", us(total - t_flex), us(total - t_flex));
         }
         let shaped = (self.text_cache.borrow().stats.shaped - shaped_before) as usize;
-        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, shaped, ..Default::default() };
+        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, measured: (self.cache.counters().measured - measured_before) as usize, shaped, ..Default::default() };
         self.stats
     }
 
