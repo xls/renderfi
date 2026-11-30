@@ -727,3 +727,65 @@ fn round_shapes_in_layers_have_soft_edges() {
         }
     }
 }
+
+/// A rounded clip (a parent with `border-radius` and `overflow: hidden`)
+/// cuts what a layer inside it draws, as it cuts other shapes: a faded
+/// group, a filter, a blend mode, a mask (`clip-path`), a kept layer, a
+/// backdrop and a rounded clip of its own. The child is a square larger than the clip: its corners
+/// must not stick out past the round corners. The clip's edge is soft,
+/// and the GPU matches fatmap, at 1, 1.25 and 2 pixels per point.
+#[test]
+fn a_rounded_clip_cuts_the_layers_inside_it() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, _) = fonts();
+    let page = 0xFF20_2428;
+    let kinds: [(&str, fn(&mut Layer)); 8] = [
+        ("opacity", |l| l.opacity = 0.7),
+        ("filter", |l| l.filter = Some(filter([FilterOp::Color(ColorMatrix::invert(1.0))]))),
+        ("blur", |l| l.filter = Some(filter([FilterOp::Blur(2.0)]))),
+        ("blend", |l| l.blend = BlendMode::Screen),
+        ("mask", |l| {
+            let mut m = DisplayList::new();
+            m.rect(l.bounds, 0.0, Fill::Solid(0xFFFF_FFFF));
+            l.mask = Some(Arc::new(m));
+        }),
+        ("kept", |l| l.cache = Some((7, 1))),
+        ("backdrop", |_| {}),
+        // a rounded clip of its own (a round clip-path): a clip has one
+        // rounded box, so this one must not drop the outer one's corners
+        ("round clip", |_| {}),
+    ];
+    for (name, set) in kinds {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 160.0, 120.0), 0.0, Fill::Solid(page));
+        let clip = Rect::new(20.0, 20.0, 120.0, 80.0);
+        dl.push_clip(clip, 24.0);
+        let child = Rect::new(10.0, 10.0, 140.0, 100.0);
+        if name == "round clip" {
+            dl.push_clip(child, 4.0);
+            dl.rect(child, 0.0, Fill::Solid(0xFFF0_C040));
+            dl.pop_clip();
+        } else if name == "backdrop" {
+            dl.backdrop(child, Radii::uniform(0.0), filter([FilterOp::Color(ColorMatrix::invert(1.0))]), None);
+            dl.rect(child, 0.0, Fill::Solid(0x80F0_C040));
+        } else {
+            layer(&mut dl, child, set, |dl| dl.rect(child, 0.0, Fill::Solid(0xFFF0_C040)));
+        }
+        dl.pop_clip();
+        for scale in [1.0f32, 1.25, 2.0] {
+            let (w, h) = ((160.0 * scale) as u32, (120.0 * scale) as u32);
+            // the same list twice: a kept layer is used again the second time
+            for round in 0..2 {
+                let (_, got) = compare_on(&mut gpu, &format!("fx-clip-{name}-{scale}"), &dl, &fonts, w, h, scale, page, SHAPES);
+                // just inside the box of the clip, out of its round corners
+                for (x, y) in [(22.0f32, 22.0f32), (137.0, 22.0), (137.0, 97.0), (22.0, 97.0)] {
+                    let p = got.pixel((x * scale) as u32, (y * scale) as u32);
+                    assert_eq!(p, page, "{name} at {scale} (round {round}): the layer shows past the round corner at {x}, {y}: {p:08x}");
+                }
+                // outside the clip nothing shows
+                let p = got.pixel((15.0 * scale) as u32, (60.0 * scale) as u32);
+                assert_eq!(p, page, "{name} at {scale}: the layer shows outside the clip: {p:08x}");
+            }
+        }
+    }
+}

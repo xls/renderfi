@@ -12,6 +12,8 @@ rf-text = { path = "../rf-text", default-features = false }
 rf-trace = { path = "../rf-trace" }
 
 [dev-dependencies]
+# The tests compare with the CPU renderer's pictures.
+rf-render = { path = "../rf-render", features = ["cpu-renderer"] }
 rf-widgets = { path = "../rf-widgets" }
 rf-nodegraph = { path = "../rf-nodegraph" }
 renderfi = { path = "../renderfi" }
