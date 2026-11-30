@@ -54,16 +54,18 @@ pub struct ImageView {
     images: HashMap<u64, (String, Option<(u32, u32)>)>,
     /// Device pixels per logical pixel.
     pub scale: f32,
+    /// Makes the image names of this view unique in the UI (several terminals).
+    id: u64,
 }
 
 /// The name of an image in the UI.
-fn image_name(uid: u64) -> String {
-    format!("vterm-image-{uid}")
+fn image_name(view: u64, uid: u64) -> String {
+    format!("rf-terminal-{view}-image-{uid}")
 }
 
 impl ImageView {
     pub fn new(layers: [NodeId; 3]) -> ImageView {
-        ImageView { layers, shown: Default::default(), images: HashMap::new(), scale: 1.0 }
+        ImageView { layers, shown: Default::default(), images: HashMap::new(), scale: 1.0, id: crate::view::next_id() }
     }
 
     /// Start decoding new images and free removed ones.
@@ -71,7 +73,7 @@ impl ImageView {
         for e in events {
             match e {
                 Event::New(uid, payload) => {
-                    let name = image_name(uid);
+                    let name = image_name(self.id, uid);
                     match payload {
                         Payload::Encoded(bytes) => ui.load_image_async(&name, bytes),
                         Payload::Pixels(img) => {
@@ -88,6 +90,11 @@ impl ImageView {
                 }
             }
         }
+    }
+
+    /// The names of the images in the UI (to free them when the view goes).
+    pub fn image_names(&self) -> Vec<String> {
+        self.images.values().map(|(n, _)| n.clone()).collect()
     }
 
     /// Placements shown now (nodes in the tree).
@@ -162,7 +169,7 @@ impl ImageView {
         for (i, &(uid, g, _)) in want.iter().enumerate() {
             if i == shown.len() {
                 let clip = ui.add(Some(self.layers[layer]), "box", "").expect("box");
-                let _ = ui.set(clip, atoms::CLASS, "imgclip");
+                let _ = ui.set(clip, atoms::CLASS, "term-imgclip");
                 let image = ui.add(Some(clip), "image", "").expect("image");
                 let _ = ui.set(image, atoms::FIT, Value::from("fill"));
                 shown.push(Shown { clip, image, uid: 0, geometry: Geometry { clip: [f32::NAN; 4], image: [f32::NAN; 4] } });

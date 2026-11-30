@@ -64,16 +64,16 @@ fn parse_ghostty(text: &str, dir: &Path, depth: u32, vars: &mut Vec<(String, Str
             }
             "background" => set(vars, "--term-bg", value),
             "foreground" => set(vars, "--term-fg", value),
-            "cursor-color" => set(vars, "--cursor", value),
-            "cursor-text" => set(vars, "--cursor-text", value),
-            "selection-background" => set(vars, "--selection-bg", value),
-            "selection-foreground" => set(vars, "--selection-fg", value),
+            "cursor-color" => set(vars, "--term-cursor", value),
+            "cursor-text" => set(vars, "--term-cursor-text", value),
+            "selection-background" => set(vars, "--term-selection-bg", value),
+            "selection-foreground" => set(vars, "--term-selection-fg", value),
             "palette" => {
                 if let Some((n, color)) = value.split_once('=')
                     && let Ok(n) = n.trim().parse::<u8>()
                     && n < 16
                 {
-                    set(vars, &format!("--ansi-{n}"), color.trim());
+                    set(vars, &format!("--term-ansi-{n}"), color.trim());
                 }
             }
             _ => {}
@@ -133,8 +133,8 @@ mod tests {
         assert!(css.contains("--term-bg: #1a1b26;"), "{css}");
         // the later line wins
         assert!(css.contains("--term-fg: #c0caf5;"), "{css}");
-        assert!(css.contains("--ansi-1: #f7768e;"), "{css}");
-        assert!(css.contains("--ansi-15: #ffffff;"), "{css}");
+        assert!(css.contains("--term-ansi-1: #f7768e;"), "{css}");
+        assert!(css.contains("--term-ansi-15: #ffffff;"), "{css}");
         // the CSS parses
         let mut ui = renderfi::Ui::with_threads(1);
         ui.set_stylesheet("t", &css).unwrap();

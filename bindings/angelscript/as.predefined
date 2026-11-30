@@ -123,6 +123,8 @@ enum StructureType {
     RF_STRUCTURE_TYPE_MATH_EDIT_INFO = 94,
     RF_STRUCTURE_TYPE_MATH_EDIT_STATE = 95,
     RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO = 96,
+    RF_STRUCTURE_TYPE_TERMINAL_INFO = 97,
+    RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98,
 }
 
 // Kind of an RfInputEvent.
@@ -532,6 +534,12 @@ enum NodeGraphViewMode {
 enum NodeGraphPointSpace {
     RF_NODE_GRAPH_POINT_SPACE_GRAPH_TO_WINDOW = 0,
     RF_NODE_GRAPH_POINT_SPACE_WINDOW_TO_GRAPH = 1,
+}
+
+// How a terminal gets its bytes (RfTerminalInfo.mode).
+enum TerminalMode {
+    RF_TERMINAL_MODE_APP = 0,
+    RF_TERMINAL_MODE_PROCESS = 1,
 }
 
 // What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
@@ -1052,6 +1060,7 @@ typedef uint PropertyFieldFlags;
 typedef uint DocumentFlags;
 typedef uint FeatureFlags;
 typedef uint AppFlags;
+typedef uint TerminalFindFlags;
 typedef uint ToolFlags;
 typedef uint GridColumnFlags;
 typedef uint PluginLoadFlags;
@@ -1122,6 +1131,8 @@ const FeatureFlags RF_FEATURE_ROUTER_BIT = 536870912;
 const FeatureFlags RF_FEATURE_INTL_BIT = 1073741824;
 const FeatureFlags RF_FEATURE_CONTENTEDITABLE_BIT = 2147483648;
 const AppFlags RF_APP_HEADLESS_BIT = 4;
+const TerminalFindFlags RF_TERMINAL_FIND_BACKWARD_BIT = 1;
+const TerminalFindFlags RF_TERMINAL_FIND_CASE_SENSITIVE_BIT = 2;
 const ToolFlags RF_TOOL_PROFILER_BIT = 1;
 const ToolFlags RF_TOOL_INSPECTOR_BIT = 2;
 const ToolFlags RF_TOOL_EDITOR_BIT = 4;
@@ -1763,6 +1774,8 @@ class UiEngineTypes {
     PropertyInfo getPropertyInfo(TypeId type, uint index);
     // Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first.
     EventInfo getEventInfo(TypeId type, uint index);
+    // Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing.
+    void enableTerminal();
     // Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. The popups (the completion list, signature help, hover) and the find bar need the widgets too: call rfEnableWidgets.
     void registerCodeEditor();
     // Register the math node type of rf-math with its bundled font (Latin Modern Math): <math tex="..."/>, or MathML as the content of the element. Set the bool property editable (<math editable="true">) and the formula is an equation editor: a caret that moves into numerators, scripts, roots, matrix cells and out, Shift+arrows that select whole parts, typing with templates, undo and the clipboard. Each edit writes the formula back to its text property as MathML (to tex when that is set), so a two-way binding {bind path} follows, and sends the actions of on-beforeinput, on-input and on-selectionchange. A second call does nothing.
@@ -1869,6 +1882,8 @@ class Node {
     NodePropertyGrid get_propertyGrid() const property;
     // The view of a node-graph node.
     NodeNodeGraph get_nodeGraph() const property;
+    // A terminal node: the bytes of the app's transport, its size, its screen.
+    NodeTerminal get_terminal() const property;
     // Context menus, toasts and drawers.
     NodeControls get_controls() const property;
     // Destroy a node and its subtree.
@@ -2905,6 +2920,36 @@ class NodeGraphPointInfo {
     float x;
     float y;
     NodeGraphPointInfo();
+}
+
+// The state of a terminal node, from rfTerminalGetInfo.
+class TerminalInfo {
+    TerminalMode mode;
+    // The size in cells: what the program is told (SSH: window-change).
+    uint columns;
+    uint rows;
+    // The size of the cells in device pixels.
+    uint widthPx;
+    uint heightPx;
+    // The program runs (process mode).
+    bool running;
+    // The program ended; exitCode holds its status.
+    bool exited;
+    // The exit status as the OS gives it (on Unix the wait status: the code is exitCode >> 8).
+    int exitCode;
+    // The program's process id while it runs, else 0.
+    int processId;
+    TerminalInfo();
+}
+
+// What rfTerminalFind looks for.
+class TerminalFindInfo {
+    // The text to find (UTF-8). A match does not go across lines.
+    string pText;
+    TerminalFindFlags flags;
+    TerminalFindInfo();
+    TerminalFindInfo(const TerminalFindInfo &in other);
+    TerminalFindInfo &opAssign(const TerminalFindInfo &in other);
 }
 
 // The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none.
@@ -4050,6 +4095,22 @@ class NodeNodeGraph {
     NodeGraphView getView();
     // Convert a point between a node-graph and the window (pInfo->space). Scrolling and CSS transforms around the graph are taken into account. Use it to add a node where the pointer is, or to put something of the app over a node. RF_EMPTY when the node-graph has no layout yet (call rfUpdate first); RF_ERROR_INVALID_HANDLE when the node is not a node-graph.
     bool convertPoint(const NodeGraphPointInfo &in info, float &out x, float &out y);
+}
+
+// A terminal node: the bytes of the app's transport, its size, its screen.
+class NodeTerminal {
+    // Give a terminal bytes its transport received: the output of the program on the other side. They are parsed at the next update, at most about 12 ms of them per frame, so a flood of output still shows frames. RF_ERROR_INVALID_HANDLE when the node is not a terminal. The same as rf_terminal::write in Rust.
+    void write(const array<uint8>@+ data);
+    // Send bytes to the program as if the user typed them: to the pty in process mode, as a term.input action in app mode (a Run button, a macro). RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    void sendInput(const array<uint8>@+ data);
+    // Answer a term.clipboard-read action (a program asked for the clipboard with OSC 52; only with the property clipboard-read): allow 1 gives the program pText, allow 0 refuses (the program gets an empty answer). Until the answer the program waits. RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    void answerClipboard(const string &in text, bool allow);
+    // The state of a terminal: its mode, its size in cells and pixels, its program. RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    TerminalInfo getInfo();
+    // The rows in view as text, one line per row, trailing spaces cut: what tests and screen readers read. Valid until the next call of this function. RF_EMPTY before the terminal's first update (it has no screen yet); RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    string getText();
+    // Find text in the history and the screen, select it and scroll the view to it. The search starts after the selection (before it, backward), else at the bottom, and goes round once. RF_EMPTY when the text is not found or the terminal has no screen yet; RF_ERROR_INVALID_HANDLE when the node is not a terminal.
+    bool find(const TerminalFindInfo &in info);
 }
 
 // Context menus, toasts and drawers.

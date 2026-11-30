@@ -16,7 +16,7 @@ declare namespace rf {
     type Result = "success" | "incomplete" | "queued" | "empty" | "errorInvalidArgument" | "errorInvalidHandle" | "errorWrongThread" | "errorUnknownType" | "errorUnknownProperty" | "errorTypeMismatch" | "errorIncompatibleVersion" | "errorIo" | "errorCycle" | "errorReadOnly" | "errorInternal" | "errorParse" | "errorBusy" | "errorFeatureNotPresent";
 
     /** Identifies extensible structs (sType). */
-    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo";
+    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo" | "terminalInfo" | "terminalFindInfo";
 
     /** Kind of an RfInputEvent. */
     type InputType = "pointerMove" | "pointerDown" | "pointerUp" | "pointerLeave" | "wheel" | "keyDown" | "keyUp" | "text" | "imePreedit" | "dropEnter" | "dropMove" | "dropLeave" | "drop" | "pointerCancel" | "scrollWheel" | "scrollTouch" | "scrollBegin" | "scrollEnd" | "momentumBegin" | "momentumEnd" | "pinchBegin" | "pinch" | "pinchEnd";
@@ -148,6 +148,13 @@ declare namespace rf {
 
     /** Which way rfNodeGraphConvertPoint goes. */
     type NodeGraphPointSpace = "graphToWindow" | "windowToGraph";
+
+    /** How a terminal gets its bytes (RfTerminalInfo.mode). */
+    type TerminalMode = "app" | "process";
+
+    /** How rfTerminalFind looks. */
+    type TerminalFindFlagsBit = "backward" | "caseSensitive";
+    type TerminalFindFlags = number | TerminalFindFlagsBit[];
 
     /** What happened in a tree-view, for the action it just sent (rfTreeGetEvent). */
     type TreeEventType = "none" | "select" | "expand" | "activate" | "toggle" | "rename" | "move" | "load" | "contextMenu" | "edit" | "sort";
@@ -1106,6 +1113,32 @@ declare namespace rf {
         space: NodeGraphPointSpace;
         x: number;
         y: number;
+    }
+
+    /** The state of a terminal node, from rfTerminalGetInfo. */
+    interface TerminalInfo {
+        mode: TerminalMode;
+        /** The size in cells: what the program is told (SSH: window-change). */
+        columns: number;
+        rows: number;
+        /** The size of the cells in device pixels. */
+        widthPx: number;
+        heightPx: number;
+        /** The program runs (process mode). */
+        running: boolean;
+        /** The program ended; exitCode holds its status. */
+        exited: boolean;
+        /** The exit status as the OS gives it (on Unix the wait status: the code is exitCode >> 8). */
+        exitCode: number;
+        /** The program's process id while it runs, else 0. */
+        processId: number;
+    }
+
+    /** What rfTerminalFind looks for. */
+    interface TerminalFindInfo {
+        /** The text to find (UTF-8). A match does not go across lines. */
+        text: string;
+        flags: TerminalFindFlags;
     }
 
     /** The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none. */
@@ -2387,6 +2420,8 @@ declare namespace rf {
         getPropertyInfo(type: number, index: number): PropertyInfo;
         /** Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first. */
         getEventInfo(type: number, index: number): EventInfo;
+        /** Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing. (Only in a library with the feature widgets.) */
+        enableTerminal(): void;
         /** Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. The popups (the completion list, signature help, hover) and the find bar need the widgets too: call rfEnableWidgets. (Only in a library with the feature code-editor.) */
         registerCodeEditor(): void;
         /** Register the math node type of rf-math with its bundled font (Latin Modern Math): <math tex="..."/>, or MathML as the content of the element. Set the bool property editable (<math editable="true">) and the formula is an equation editor: a caret that moves into numerators, scripts, roots, matrix cells and out, Shift+arrows that select whole parts, typing with templates, undo and the clipboard. Each edit writes the formula back to its text property as MathML (to tex when that is set), so a two-way binding {bind path} follows, and sends the actions of on-beforeinput, on-input and on-selectionchange. A second call does nothing. (Only in a library with the feature widgets.) */
@@ -2485,6 +2520,8 @@ declare namespace rf {
         readonly propertyGrid: NodePropertyGrid;
         /** The view of a node-graph node. */
         readonly nodeGraph: NodeNodeGraph;
+        /** A terminal node: the bytes of the app's transport, its size, its screen. */
+        readonly terminal: NodeTerminal;
         /** Context menus, toasts and drawers. */
         readonly controls: NodeControls;
         /** The node handle as a number (a BigInt above 2^53). */
@@ -2679,6 +2716,22 @@ declare namespace rf {
         getView(): NodeGraphView;
         /** Convert a point between a node-graph and the window (pInfo->space). Scrolling and CSS transforms around the graph are taken into account. Use it to add a node where the pointer is, or to put something of the app over a node. RF_EMPTY when the node-graph has no layout yet (call rfUpdate first); RF_ERROR_INVALID_HANDLE when the node is not a node-graph. (Only in a library with the feature node-graph.) */
         convertPoint(info: Init<NodeGraphPointInfo>): { x: number; y: number } | undefined;
+    }
+
+    /** A terminal node: the bytes of the app's transport, its size, its screen. */
+    interface NodeTerminal {
+        /** Give a terminal bytes its transport received: the output of the program on the other side. They are parsed at the next update, at most about 12 ms of them per frame, so a flood of output still shows frames. RF_ERROR_INVALID_HANDLE when the node is not a terminal. The same as rf_terminal::write in Rust. (Only in a library with the feature widgets.) */
+        write(data: number[]): void;
+        /** Send bytes to the program as if the user typed them: to the pty in process mode, as a term.input action in app mode (a Run button, a macro). RF_ERROR_INVALID_HANDLE when the node is not a terminal. (Only in a library with the feature widgets.) */
+        sendInput(data: number[]): void;
+        /** Answer a term.clipboard-read action (a program asked for the clipboard with OSC 52; only with the property clipboard-read): allow 1 gives the program pText, allow 0 refuses (the program gets an empty answer). Until the answer the program waits. RF_ERROR_INVALID_HANDLE when the node is not a terminal. (Only in a library with the feature widgets.) */
+        answerClipboard(text: string | undefined, allow: boolean): void;
+        /** The state of a terminal: its mode, its size in cells and pixels, its program. RF_ERROR_INVALID_HANDLE when the node is not a terminal. (Only in a library with the feature widgets.) */
+        getInfo(): TerminalInfo;
+        /** The rows in view as text, one line per row, trailing spaces cut: what tests and screen readers read. Valid until the next call of this function. RF_EMPTY before the terminal's first update (it has no screen yet); RF_ERROR_INVALID_HANDLE when the node is not a terminal. (Only in a library with the feature widgets.) */
+        getText(): string | undefined;
+        /** Find text in the history and the screen, select it and scroll the view to it. The search starts after the selection (before it, backward), else at the bottom, and goes round once. RF_EMPTY when the text is not found or the terminal has no screen yet; RF_ERROR_INVALID_HANDLE when the node is not a terminal. (Only in a library with the feature widgets.) */
+        find(info: Init<TerminalFindInfo>): boolean;
     }
 
     /** Context menus, toasts and drawers. */

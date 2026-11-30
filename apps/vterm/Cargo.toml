@@ -3,15 +3,15 @@ name = "vterm"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "A terminal emulator on renderfi"
+description = "A terminal emulator on renderfi: a window around rf-terminal's terminal widget"
 publish = false
 
 [dependencies]
 rf-util = { path = "../../crates/rf-util" }
 renderfi = { path = "../../crates/renderfi" }
 rf-term = { path = "../../crates/rf-term" }
-rf-trace = { path = "../../crates/rf-trace" }
-rf-profiler = { path = "../../crates/rf-profiler" }
+rf-terminal = { path = "../../crates/rf-terminal" }
+rf-access = { path = "../../crates/rf-access" }
 rf-app = { path = "../../crates/rf-app" }
 rf-platform = { path = "../../crates/rf-platform" }
 

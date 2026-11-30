@@ -1,0 +1,29 @@
+# A sample SSH client on renderfi's terminal widget. It is NOT part of the
+# renderfi workspace: it is the only sample with dependencies from crates.io
+# (an SSH library and its async runtime), and the library and its CI build
+# offline with none. It has its own workspace table and its own Cargo.lock.
+#
+#   cargo run --manifest-path examples/ssh-client/Cargo.toml -- user@host
+
+[package]
+name = "ssh-client"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "A sample SSH client: renderfi's terminal widget in app mode, on russh"
+publish = false
+
+[workspace]
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-app = { path = "../../crates/rf-app" }
+rf-platform = { path = "../../crates/rf-platform" }
+rf-terminal = { path = "../../crates/rf-terminal" }
+# SSH in pure Rust (Apache-2.0), and the runtime it runs on (MIT)
+russh = { version = "=0.64.1", default-features = false, features = ["ring", "rsa", "flate2"] }
+tokio = { version = "=1.53.2", features = ["rt-multi-thread", "sync", "net", "time", "macros"] }
+
+[dev-dependencies]
+# The tests draw with the CPU renderer.
+renderfi = { path = "../../crates/renderfi", features = ["cpu-renderer"] }

@@ -25,6 +25,11 @@
 //! CSS `filter`) or as the nearest pixel inside ([`Edge::Clamp`],
 //! `backdrop-filter`).
 //!
+//! The GPU reads two neighbour taps of the Gaussian at once, with the
+//! bilinear filtering of the sampler at the place between them that gives
+//! each its weight. That is the same sum, up to the precision of the
+//! filtering (8 bits for that place).
+//!
 //! **Drop shadow** ([`drop_shadow`]): the alpha of the picture times the
 //! shadow colour, blurred, moved by whole pixels, with the picture over it.
 //!
@@ -263,22 +268,65 @@ pub fn gaussian_weights(sigma: f32) -> Vec<f32> {
     w.into_iter().map(|v| v / sum).collect()
 }
 
-/// One pass of the Gaussian: across (`down` false) or down.
-fn gaussian_pass(p: &Pixels, weights: &[f32], down: bool, edge: Edge) -> Pixels {
-    let mut out = Pixels::new(p.width, p.height);
-    let r = weights.len() as i32 - 1;
-    for y in 0..p.height as i32 {
-        for x in 0..p.width as i32 {
-            let mut sum = [0.0; 4];
-            for i in -r..=r {
-                let v = if down { p.at(x, y + i, edge) } else { p.at(x + i, y, edge) };
-                let w = weights[i.unsigned_abs() as usize];
-                sum = std::array::from_fn(|c| sum[c] + v[c] * w);
-            }
-            out.data[(y * p.width as i32 + x) as usize] = pack(sum);
+/// The texel a tap at `i` reads in a row (or column) of `n` texels: `None`
+/// is a transparent one.
+fn tap(i: i64, n: usize, edge: Edge) -> Option<usize> {
+    if (0..n as i64).contains(&i) {
+        Some(i as usize)
+    } else if edge == Edge::Clamp && n > 0 {
+        Some(i.clamp(0, n as i64 - 1) as usize)
+    } else {
+        None
+    }
+}
+
+/// The taps (texel, weight) of the Gaussian for each of `n` texels in a
+/// row (or column), from `-r` to `r`. A transparent tap reads texel 0 with
+/// the weight 0, which adds nothing.
+fn gaussian_taps(n: usize, weights: &[f32], edge: Edge) -> Vec<(usize, f32)> {
+    let r = weights.len() as i64 - 1;
+    let mut out = Vec::with_capacity(n * (2 * r as usize + 1));
+    for o in 0..n as i64 {
+        for i in -r..=r {
+            out.push(tap(o + i, n, edge).map_or((0, 0.0), |t| (t, weights[i.unsigned_abs() as usize])));
         }
     }
     out
+}
+
+/// One pass of the Gaussian: across (`down` false) or down. Each sum is
+/// made tap after tap from `-r` to `r` and rounded.
+fn gaussian_pass(p: &Pixels, weights: &[f32], down: bool, edge: Edge) -> Pixels {
+    let (w, h) = (p.width as usize, p.height as usize);
+    let k = 2 * weights.len() - 1;
+    let src: Vec<Px> = p.data.iter().map(|&v| unpack(v)).collect();
+    let mut out = Vec::with_capacity(src.len());
+    if down {
+        let taps = gaussian_taps(h, weights, edge);
+        let mut row = vec![[0.0f32; 4]; w];
+        for t in taps.chunks_exact(k) {
+            row.fill([0.0; 4]);
+            for &(i, weight) in t {
+                for (d, v) in row.iter_mut().zip(&src[i * w..(i + 1) * w]) {
+                    *d = std::array::from_fn(|c| d[c] + v[c] * weight);
+                }
+            }
+            out.extend(row.iter().map(|&v| pack(v)));
+        }
+    } else {
+        let taps = gaussian_taps(w, weights, edge);
+        for line in src.chunks_exact(w) {
+            for t in taps.chunks_exact(k) {
+                let mut sum = [0.0; 4];
+                for &(i, weight) in t {
+                    let v = line[i];
+                    sum = std::array::from_fn(|c| sum[c] + v[c] * weight);
+                }
+                out.push(pack(sum));
+            }
+        }
+    }
+    Pixels { width: p.width, height: p.height, data: out }
 }
 
 /// A Gaussian blur at the picture's own size: across, then down.

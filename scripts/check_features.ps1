@@ -80,6 +80,7 @@ try {
         Invoke-CheckCrate "rf-inspect" "agent cpu-renderer"
         Invoke-CheckCrate "modeler" "cpu-renderer"
         Invoke-CheckCrate "rf-capi" "cpu-renderer widgets code-editor node-graph lsp tools accessibility images font-sans store net router intl"
+        Invoke-CheckCrate "rf-terminal" ""
 
         # the presets of the guide
         Invoke-Check @("-p", "slim-builds")                          # core + basic widgets, no tools, no CPU renderer, PNG and JPEG

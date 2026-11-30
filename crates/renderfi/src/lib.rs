@@ -1345,6 +1345,9 @@ impl Ui {
         if self.memory_log.is_some() {
             self.memory_log_tick();
         }
+        if self.has_hooks() {
+            self.hook_before_update(); // data that arrived since the last frame (a terminal's output)
+        }
         self.sync_styles(); // the style index, when a sheet changed
         rf_trace::zone!(apply = "ui.apply");
         {
@@ -1679,6 +1682,15 @@ impl Ui {
     /// terminal palettes); `Ui::context().convert` turns it into a typed value.
     pub fn css_var(&self, node: NodeId, name: &str) -> Option<&str> {
         self.frame.css_var(node, name)
+    }
+
+    /// The font the engine draws the text of `node` with (its computed
+    /// `font-family`, weight and slant), after the last update. For code
+    /// that measures glyphs itself, like the cell size of a terminal.
+    /// `None` when the node is not laid out or the UI has no fonts.
+    pub fn text_font(&self, node: NodeId) -> Option<FontId> {
+        let style = &self.layout(node)?.style.text;
+        Some(frame::font_for(&self.fonts, &self.font_set?, style))
     }
 
     /// A property of `node` after the cascade: the value set on the node

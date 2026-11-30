@@ -1,0 +1,17 @@
+[package]
+name = "rf-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A terminal widget for renderfi: <terminal command=\"bash\"> runs a program on a local pty; without a command the app carries the bytes (SSH, a serial port, a container). Built on rf-term"
+
+[dependencies]
+renderfi = { path = "../renderfi", default-features = false }
+rf-term = { path = "../rf-term" }
+rf-trace = { path = "../rf-trace" }
+
+[dev-dependencies]
+# The tests draw with the CPU renderer and use the bundled fonts.
+renderfi = { path = "../renderfi", features = ["cpu-renderer"] }
+# The checklist of native widgets.
+rf-testkit = { path = "../rf-testkit" }

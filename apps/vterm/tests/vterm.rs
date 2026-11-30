@@ -190,10 +190,10 @@ fn drag_selects_and_ctrl_shift_c_copies() {
     let m = vt.view.metrics().unwrap();
     let at = |col: f32, row: f32| (8.0 + col * m.cell_w, 6.0 + (row + 0.5) * m.cell_h);
     let (x, y) = at(6.0, 0.0);
-    assert!(vt.pointer_down(&ui, MouseButton::Left, x, y, Mods::default()).is_empty());
+    assert!(vt.pointer_down(MouseButton::Left, x, y, Mods::default()).is_empty());
     let (x, y) = at(6.0, 1.0);
-    vt.pointer_move(&ui, x, y, Mods::default());
-    vt.pointer_up(&ui, MouseButton::Left, x, y, Mods::default());
+    vt.pointer_move(x, y, Mods::default());
+    vt.pointer_up(MouseButton::Left, x, y, Mods::default());
     let ctrl_shift = Mods { ctrl: true, shift: true, ..Mods::default() };
     assert_eq!(vt.key(Key::Char('c'), ctrl_shift), KeyResult::Copy("world\nsecond".into()));
     assert_eq!(vt.key(Key::Char('v'), ctrl_shift), KeyResult::Paste);
@@ -203,8 +203,8 @@ fn drag_selects_and_ctrl_shift_c_copies() {
     let (sx, sy) = at(7.5, 0.0);
     assert_eq!(s.pixel(sx as u32, (sy - m.cell_h * 0.4) as u32), vt.view.palette().unwrap().selection_bg);
     // a click without a drag clears the selection
-    vt.pointer_down(&ui, MouseButton::Left, x, y, Mods::default());
-    vt.pointer_up(&ui, MouseButton::Left, x, y, Mods::default());
+    vt.pointer_down(MouseButton::Left, x, y, Mods::default());
+    vt.pointer_up(MouseButton::Left, x, y, Mods::default());
     assert_eq!(vt.key(Key::Char('c'), ctrl_shift), KeyResult::Nothing);
 }
 
@@ -227,22 +227,22 @@ fn mouse_reporting_and_wheel() {
     for i in 0..100 {
         vt.feed(format!("line {i}\r\n").as_bytes());
     }
-    assert!(vt.wheel(&ui, -3.0 * m.cell_h, x, y, Mods::default()).is_empty());
+    assert!(vt.wheel(-3.0 * m.cell_h, x, y, Mods::default()).is_empty());
     assert_eq!(vt.term.screen.view_offset(), 3);
     // typing goes back to the live screen
     vt.text("a");
     assert_eq!(vt.term.screen.view_offset(), 0);
     // on the alternate screen the wheel sends arrow keys
     vt.feed(b"\x1b[?1049h");
-    assert_eq!(vt.wheel(&ui, 2.0 * m.cell_h, x, y, Mods::default()), b"\x1b[B\x1b[B");
+    assert_eq!(vt.wheel(2.0 * m.cell_h, x, y, Mods::default()), b"\x1b[B\x1b[B");
     // a program that asks for the mouse gets SGR reports
     vt.feed(b"\x1b[?1000h\x1b[?1006h");
-    assert_eq!(vt.pointer_down(&ui, MouseButton::Left, x, y, Mods::default()), b"\x1b[<0;3;4M");
-    assert_eq!(vt.pointer_up(&ui, MouseButton::Left, x, y, Mods::default()), b"\x1b[<0;3;4m");
-    assert_eq!(vt.wheel(&ui, -m.cell_h, x, y, Mods::default()), b"\x1b[<64;3;4M");
+    assert_eq!(vt.pointer_down(MouseButton::Left, x, y, Mods::default()), b"\x1b[<0;3;4M");
+    assert_eq!(vt.pointer_up(MouseButton::Left, x, y, Mods::default()), b"\x1b[<0;3;4m");
+    assert_eq!(vt.wheel(-m.cell_h, x, y, Mods::default()), b"\x1b[<64;3;4M");
     // Shift still selects
     let shift = Mods { shift: true, ..Mods::default() };
-    assert!(vt.pointer_down(&ui, MouseButton::Left, x, y, shift).is_empty());
+    assert!(vt.pointer_down(MouseButton::Left, x, y, shift).is_empty());
 }
 
 #[test]

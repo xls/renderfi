@@ -383,7 +383,8 @@ fn cut_keeps(p: vec2f) -> f32 {
 // #ifdef EFFECTS
 // ---- effect instances ---------------------------------------------------------
 // The steps of rf-render/src/effect_cpu.rs, one pass each. A pool texture is
-// read texel by texel (texelFetch), so the sampler does not matter.
+// read texel by texel (texelFetch), and by the blur also with the bilinear
+// filtering of its sampler (textureLod) where that gives the same sum.
 
 const FLAG_BLEND_MASK: u32 = 0xFu; // the blend mode (with FLAG_BACKDROP)
 const FLAG_MATRIX: u32 = 0x10u; // the next clip table entry is a colour matrix
@@ -418,16 +419,35 @@ fn pool_color(page: texture_2d<f32>, at: vec2f, texels: vec4f, clamp_edge: bool)
 }
 
 // One pass of the Gaussian: taps at whole texels, weights that sum to 1.
-fn blur_pass(texel: vec2i, flags: u32) -> vec4f {
+// Where all taps are inside the texels that count, two neighbour taps are
+// one read with the bilinear filtering of the sampler, at the place
+// between them that gives each its weight: about half the reads. Near the
+// edge each tap is read alone. `texel_size` is one over the texture's size.
+fn blur_pass(texel: vec2i, flags: u32, texel_size: vec2f) -> vec4f {
     let sigma: f32 = v_shape.x;
     let reach: i32 = i32(ceil(3.0 * sigma));
     let dir: vec2i = select(vec2i(1, 0), vec2i(0, 1), (flags & FLAG_DOWN) != 0u);
-    let texels: vec4i = vec4i(v_rect);
-    let clamp_edge: bool = (flags & FLAG_CLAMP) != 0u;
+    let k: f32 = -1.0 / (2.0 * sigma * sigma);
     var sum: vec4f = vec4f(0.0);
     var total: f32 = 0.0;
+    let far: vec2f = vec2f(dir) * f32(reach + 1);
+    if (all(vec2f(texel) - far >= v_rect.xy) && all(vec2f(texel) + far < v_rect.zw)) {
+        let center: vec2f = vec2f(texel) + 0.5;
+        sum = textureLoad(u_color, texel, 0);
+        total = 1.0;
+        for (var i: i32 = 1; i <= reach; i += 2) {
+            let a: f32 = exp(f32(i * i) * k);
+            let b: f32 = select(0.0, exp(f32((i + 1) * (i + 1)) * k), i < reach);
+            let shift: vec2f = vec2f(dir) * (f32(i) + b / (a + b));
+            sum += (textureSampleLevel(u_color, u_linear, (center + shift) * texel_size, 0.0) + textureSampleLevel(u_color, u_linear, (center - shift) * texel_size, 0.0)) * (a + b);
+            total += 2.0 * (a + b);
+        }
+        return sum / total;
+    }
+    let texels: vec4i = vec4i(v_rect);
+    let clamp_edge: bool = (flags & FLAG_CLAMP) != 0u;
     for (var i: i32 = -reach; i <= reach; i++) {
-        let weight: f32 = exp(-f32(i * i) / (2.0 * sigma * sigma));
+        let weight: f32 = exp(f32(i * i) * k);
         sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge) * weight;
         total += weight;
     }
@@ -1027,7 +1047,7 @@ fn effect(p: vec2f) -> vec4f {
         return v_color0 * (line_coverage(p, flags) * min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius)));
     }
     if (what == KIND_BLUR) {
-        return blur_pass(vec2i(p), flags);
+        return blur_pass(vec2i(p), flags, clips[u32(v_texel.x)].round_rest.zw);
     }
     if (what == KIND_BOX) {
         return styled_box(p, flags);

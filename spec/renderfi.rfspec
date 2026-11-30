@@ -126,6 +126,7 @@ group node.codeEditor words=CodeEditor "The text, language and language server o
 group node.math words=Math "An editable formula (math with editable): its commands and the state for a toolbar."
 group node.propertyGrid words=PropertyGrid "The values of a property-grid node."
 group node.nodeGraph words=NodeGraph "The view of a node-graph node."
+group node.terminal words=Terminal "A terminal node: the bytes of the app's transport, its size, its screen."
 group node.controls "Context menus, toasts and drawers."
 group app handle=RfApp words=App "The running app: the run loop, windows, file dialogs, URLs."
 group window handle=RfWindow words=Window "A native window: size, place, title, fullscreen, the clipboard."
@@ -273,6 +274,8 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_MATH_EDIT_INFO 94 ""
   RF_STRUCTURE_TYPE_MATH_EDIT_STATE 95 ""
   RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO 96 ""
+  RF_STRUCTURE_TYPE_TERMINAL_INFO 97 ""
+  RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO 98 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -2413,7 +2416,7 @@ struct RfExtensionProperties stype=RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES "An ex
 end
 
 flags RfFeatureFlags uint32_t "The parts this build of the library has (its Cargo features, see docs/guide/slim-builds.md). A function of a part that is not in returns RF_ERROR_FEATURE_NOT_PRESENT."
-  RF_FEATURE_WIDGETS_BIT 1 "rf-widgets: rfEnableWidgets, the data grid, and math with rfEnableMath (feature widgets)."
+  RF_FEATURE_WIDGETS_BIT 1 "rf-widgets: rfEnableWidgets, the data grid, math with rfEnableMath and the terminal with rfEnableTerminal (feature widgets)."
   RF_FEATURE_CODE_EDITOR_BIT 2 "The code editor: the rfCodeEditor functions (feature code-editor)."
   RF_FEATURE_LANGUAGE_SERVER_BIT 4 "Language servers for the code editor (feature lsp)."
   RF_FEATURE_TOOLS_BIT 8 "The developer tools of rfInstallTools: the profiler, the inspector, the layout editor and the inspection protocol (feature tools)."
@@ -2717,6 +2720,92 @@ fn rfNodeGraphConvertPoint -> RfResult thread=owner feature=node-graph read empt
   in const RfNodeGraphPointInfo* pInfo ""
   out float* pX ""
   out float* pY ""
+end
+
+# ---- the terminal (rf-terminal) ------------------------------------------------
+#
+# <terminal command="bash"/> runs a program on a pseudo terminal; <terminal/>
+# without a command takes the bytes of the app's transport (SSH, a serial
+# port). What the terminal sends comes from rfNextAction as RF_ACTION_EMIT
+# actions with the names term.input, term.resize, term.title, term.bell,
+# term.link, term.clipboard-write, term.primary-write, term.clipboard-read,
+# term.exit and term.error (docs/guide/terminal.md).
+
+enum RfTerminalMode int32_t "How a terminal gets its bytes (RfTerminalInfo.mode)."
+  RF_TERMINAL_MODE_APP 0 "No command: the app writes what its transport received with rfTerminalWrite, and sends the bytes of each term.input action."
+  RF_TERMINAL_MODE_PROCESS 1 "The command runs on a pseudo terminal; the terminal carries its bytes itself."
+end
+
+struct RfTerminalInfo stype=RF_STRUCTURE_TYPE_TERMINAL_INFO feature=widgets "The state of a terminal node, from rfTerminalGetInfo."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfTerminalMode mode ""
+  uint32_t columns "The size in cells: what the program is told (SSH: window-change)."
+  uint32_t rows ""
+  uint32_t widthPx "The size of the cells in device pixels."
+  uint32_t heightPx ""
+  RfBool32 running "The program runs (process mode)."
+  RfBool32 exited "The program ended; exitCode holds its status."
+  int32_t exitCode "The exit status as the OS gives it (on Unix the wait status: the code is exitCode >> 8)."
+  int32_t processId "The program's process id while it runs, else 0."
+end
+
+flags RfTerminalFindFlags uint32_t "How rfTerminalFind looks."
+  RF_TERMINAL_FIND_BACKWARD_BIT 1 "Towards older lines (up). Without it: down."
+  RF_TERMINAL_FIND_CASE_SENSITIVE_BIT 2 "Upper and lower case differ."
+end
+
+struct RfTerminalFindInfo stype=RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO feature=widgets "What rfTerminalFind looks for."
+  RfStructureType sType ""
+  const void* pNext ""
+  const char* pText len=pTextLength "The text to find (UTF-8). A match does not go across lines."
+  size_t pTextLength ""
+  RfTerminalFindFlags flags ""
+end
+
+fn rfEnableTerminal -> RfResult thread=owner feature=widgets group=ui.engine.types as=enableTerminal "Register the terminal node type of rf-terminal: <terminal command=\"bash\" args=\"-l\"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing."
+  in RfContext context ""
+end
+
+fn rfTerminalWrite -> RfResult thread=owner feature=widgets group=node.terminal as=write "Give a terminal bytes its transport received: the output of the program on the other side. They are parsed at the next update, at most about 12 ms of them per frame, so a flood of output still shows frames. RF_ERROR_INVALID_HANDLE when the node is not a terminal. The same as rf_terminal::write in Rust."
+  in RfContext context ""
+  in RfNode node "A terminal."
+  in const uint8_t* pData len=dataLength ""
+  in size_t dataLength ""
+end
+
+fn rfTerminalSendInput -> RfResult thread=owner feature=widgets group=node.terminal as=sendInput "Send bytes to the program as if the user typed them: to the pty in process mode, as a term.input action in app mode (a Run button, a macro). RF_ERROR_INVALID_HANDLE when the node is not a terminal."
+  in RfContext context ""
+  in RfNode node "A terminal."
+  in const uint8_t* pData len=dataLength ""
+  in size_t dataLength ""
+end
+
+fn rfTerminalAnswerClipboard -> RfResult thread=owner feature=widgets group=node.terminal as=answerClipboard "Answer a term.clipboard-read action (a program asked for the clipboard with OSC 52; only with the property clipboard-read): allow 1 gives the program pText, allow 0 refuses (the program gets an empty answer). Until the answer the program waits. RF_ERROR_INVALID_HANDLE when the node is not a terminal."
+  in RfContext context ""
+  in RfNode node "A terminal."
+  in const char* pText len=textLength optional "The clipboard's text; NULL when refused."
+  in size_t textLength ""
+  in RfBool32 allow ""
+end
+
+fn rfTerminalGetInfo -> RfResult thread=owner read feature=widgets group=node.terminal as=getInfo "The state of a terminal: its mode, its size in cells and pixels, its program. RF_ERROR_INVALID_HANDLE when the node is not a terminal."
+  in RfContext context ""
+  in RfNode node "A terminal."
+  out RfTerminalInfo* pInfo "Comes back with sType set and pNext NULL."
+end
+
+fn rfTerminalGetText -> RfResult thread=owner read empty feature=widgets group=node.terminal as=getText "The rows in view as text, one line per row, trailing spaces cut: what tests and screen readers read. Valid until the next call of this function. RF_EMPTY before the terminal's first update (it has no screen yet); RF_ERROR_INVALID_HANDLE when the node is not a terminal."
+  in RfContext context ""
+  in RfNode node "A terminal."
+  out const char** pText len=pLength life=next ""
+  out size_t* pLength ""
+end
+
+fn rfTerminalFind -> RfResult thread=owner empty feature=widgets group=node.terminal as=find "Find text in the history and the screen, select it and scroll the view to it. The search starts after the selection (before it, backward), else at the bottom, and goes round once. RF_EMPTY when the text is not found or the terminal has no screen yet; RF_ERROR_INVALID_HANDLE when the node is not a terminal."
+  in RfContext context ""
+  in RfNode node "A terminal."
+  in const RfTerminalFindInfo* pInfo ""
 end
 
 fn rfSetSkinScheme -> RfResult thread=owner feature=widgets empty group=ui.styles "Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet."

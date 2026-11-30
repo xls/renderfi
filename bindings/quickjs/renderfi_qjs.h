@@ -127,6 +127,8 @@ JSValue toJS(JSContext* js, const RfFileDialogInfo& value);
 JSValue toJS(JSContext* js, const RfNodeGraphViewInfo& value);
 JSValue toJS(JSContext* js, const RfNodeGraphView& value);
 JSValue toJS(JSContext* js, const RfNodeGraphPointInfo& value);
+JSValue toJS(JSContext* js, const RfTerminalInfo& value);
+JSValue toJS(JSContext* js, const RfTerminalFindInfo& value);
 JSValue toJS(JSContext* js, const RfTreeEvent& value);
 JSValue toJS(JSContext* js, const RfPropertyEvent& value);
 JSValue toJS(JSContext* js, const RfToolsInfo& value);

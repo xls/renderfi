@@ -32,6 +32,11 @@ pub trait UiHook: Any + Send {
         None
     }
 
+    /// An update ([`Ui::update`]) starts: what the hook changes in the tree
+    /// now is styled and laid out in this update. For data that arrived
+    /// since the last frame (a terminal's output): one layout shows it.
+    fn before_update(&mut self, _ui: &mut Ui) {}
+
     /// The UI was updated ([`Ui::update`]): the layout is new. A hook
     /// that changes the tree here can call `ui.update` again.
     fn updated(&mut self, _ui: &mut Ui) {}
@@ -151,6 +156,14 @@ impl Ui {
     /// Give pasted text to the hooks. `Some`: a hook took it.
     pub(crate) fn hook_paste(&mut self, text: Option<&str>, html: Option<&str>) -> Option<Vec<Action>> {
         self.ask_hooks(|hook, ui| hook.paste(ui, text, html))
+    }
+
+    /// Tell the hooks that an update starts.
+    pub(crate) fn hook_before_update(&mut self) {
+        self.ask_hooks(|hook, ui| -> Option<()> {
+            hook.before_update(ui);
+            None
+        });
     }
 
     /// Tell the hooks that the UI was updated.

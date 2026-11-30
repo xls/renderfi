@@ -191,7 +191,8 @@ pub const KIND_LCD: u32 = 5;
 /// The picture of a layer (a pool texture, `LAYER_PAGE`), read with
 /// bilinear filtering: see `layers.rs` for what its fields mean.
 pub const KIND_LAYER: u32 = 6;
-/// One pass of a Gaussian blur over a pool texture: see `layers.rs`.
+/// One pass of a Gaussian blur over a pool texture, two taps in one
+/// bilinear read: see `layers.rs`.
 pub const KIND_BLUR: u32 = 7;
 
 /// A flag added to a kind: `rect` (and `radius`, `border_width`) are in the

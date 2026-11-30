@@ -9,8 +9,7 @@
 //!   held) is underlined; Ctrl+click opens it.
 
 use crate::links::{self, Hover};
-use crate::{Request, Vterm};
-use renderfi::Ui;
+use crate::{Request, Session};
 use rf_term::keys::{self, Key, Mods, MouseButton, MouseEvent};
 use rf_term::selection::{Mode, Point, Selection};
 use std::time::{Duration, Instant};
@@ -18,29 +17,29 @@ use std::time::{Duration, Instant};
 /// Clicks closer than this in time make double and triple clicks.
 const MULTI_CLICK: Duration = Duration::from_millis(400);
 
-impl Vterm {
+impl Session {
     /// The program wants the mouse (and Shift is not held to select anyway).
     pub fn reporting(&self, mods: Mods) -> bool {
         self.term.screen.modes.mouse != rf_term::MouseMode::Off && !mods.shift
     }
 
     /// The point between cells nearest to (x, y), for drags.
-    fn point(&self, ui: &Ui, x: f32, y: f32) -> Point {
+    fn point(&self, x: f32, y: f32) -> Point {
         let (cols, rows) = self.size;
-        let (col, row) = self.view.cell_at(ui, x, y, cols, rows, true);
+        let (col, row) = self.view.cell_at(x, y, cols, rows, true);
         Point { line: self.term.screen.line_number(row), col }
     }
 
     /// The cell under (x, y).
-    fn cell(&self, ui: &Ui, x: f32, y: f32) -> (Point, usize) {
+    fn cell(&self, x: f32, y: f32) -> (Point, usize) {
         let (cols, rows) = self.size;
-        let (col, row) = self.view.cell_at(ui, x, y, cols, rows, false);
+        let (col, row) = self.view.cell_at(x, y, cols, rows, false);
         (Point { line: self.term.screen.line_number(row), col }, row)
     }
 
-    fn mouse(&self, ui: &Ui, button: MouseButton, event: MouseEvent, x: f32, y: f32, mods: Mods) -> Vec<u8> {
+    fn mouse(&self, button: MouseButton, event: MouseEvent, x: f32, y: f32, mods: Mods) -> Vec<u8> {
         let (cols, rows) = self.size;
-        let (col, row) = self.view.cell_at(ui, x, y, cols, rows, false);
+        let (col, row) = self.view.cell_at(x, y, cols, rows, false);
         keys::encode_mouse(button, event, col, row, mods, &self.term.screen.modes)
     }
 
@@ -51,12 +50,12 @@ impl Vterm {
 
     /// Find the link under the mouse again (call when the modifiers change:
     /// URLs in the text are links only while Ctrl is held).
-    pub fn update_hover(&mut self, ui: &Ui, mods: Mods) {
+    pub fn update_hover(&mut self, mods: Mods) {
         let Some((x, y)) = self.pointer else {
             self.hover = None;
             return;
         };
-        let (at, row) = self.cell(ui, x, y);
+        let (at, row) = self.cell(x, y);
         let screen = &self.term.screen;
         let cell = screen.view_line(row).cells.get(at.col).copied().unwrap_or_default();
         self.hover = if let Some((link, url)) = screen.cell_link(&cell) {
@@ -75,10 +74,10 @@ impl Vterm {
     }
 
     /// A mouse button went down (logical pixels). Returns bytes to send.
-    pub fn pointer_down(&mut self, ui: &Ui, button: MouseButton, x: f32, y: f32, mods: Mods) -> Vec<u8> {
+    pub fn pointer_down(&mut self, button: MouseButton, x: f32, y: f32, mods: Mods) -> Vec<u8> {
         self.pointer = Some((x, y));
         if button == MouseButton::Left && mods.ctrl {
-            self.update_hover(ui, mods);
+            self.update_hover(mods);
             if let Some(h) = &self.hover {
                 if self.settings.open_links && links::allowed(&h.url) {
                     self.requests.push(Request::OpenUrl(h.url.clone()));
@@ -88,19 +87,19 @@ impl Vterm {
         }
         if self.reporting(mods) {
             self.held = Some(button);
-            return self.mouse(ui, button, MouseEvent::Press, x, y, mods);
+            return self.mouse(button, MouseEvent::Press, x, y, mods);
         }
         if button != MouseButton::Left {
             return Vec::new();
         }
-        let (cell, _) = self.cell(ui, x, y);
+        let (cell, _) = self.cell(x, y);
         let now = Instant::now();
         let count = match self.clicks {
             Some((t, p, n)) if p == cell && now - t < MULTI_CLICK => n % 3 + 1,
             _ => 1,
         };
         self.clicks = Some((now, cell, count));
-        let point = self.point(ui, x, y);
+        let point = self.point(x, y);
         let (screen, chars) = (&self.term.screen, &self.settings.word_chars);
         match &mut self.selection {
             // Shift+click: the selection's free end moves here
@@ -120,26 +119,26 @@ impl Vterm {
         Vec::new()
     }
 
-    pub fn pointer_move(&mut self, ui: &Ui, x: f32, y: f32, mods: Mods) -> Vec<u8> {
+    pub fn pointer_move(&mut self, x: f32, y: f32, mods: Mods) -> Vec<u8> {
         self.pointer = Some((x, y));
         if self.selecting {
             let to = match self.selection.map(|s| s.mode) {
-                Some(Mode::Words | Mode::Lines) => self.cell(ui, x, y).0,
-                _ => self.point(ui, x, y),
+                Some(Mode::Words | Mode::Lines) => self.cell(x, y).0,
+                _ => self.point(x, y),
             };
             if let Some(s) = &mut self.selection {
                 s.extend(&self.term.screen, to, &self.settings.word_chars);
             }
             return Vec::new();
         }
-        self.update_hover(ui, mods);
+        self.update_hover(mods);
         if self.reporting(mods) {
-            return self.mouse(ui, self.held.unwrap_or(MouseButton::None), MouseEvent::Motion, x, y, mods);
+            return self.mouse(self.held.unwrap_or(MouseButton::None), MouseEvent::Motion, x, y, mods);
         }
         Vec::new()
     }
 
-    pub fn pointer_up(&mut self, ui: &Ui, button: MouseButton, x: f32, y: f32, mods: Mods) -> Vec<u8> {
+    pub fn pointer_up(&mut self, button: MouseButton, x: f32, y: f32, mods: Mods) -> Vec<u8> {
         if self.selecting && button == MouseButton::Left {
             self.selecting = false;
             if self.selection.is_some_and(|s| s.is_empty()) {
@@ -149,7 +148,7 @@ impl Vterm {
         }
         if self.reporting(mods) && self.held.is_some() {
             self.held = None;
-            return self.mouse(ui, button, MouseEvent::Release, x, y, mods);
+            return self.mouse(button, MouseEvent::Release, x, y, mods);
         }
         Vec::new()
     }
@@ -157,7 +156,7 @@ impl Vterm {
     /// Wheel movement in logical pixels (positive `dy`: towards later lines).
     /// Scrolls the history, or goes to the program as mouse wheel events
     /// (when it asked for the mouse) or arrow keys (on the alternate screen).
-    pub fn wheel(&mut self, ui: &Ui, dy: f32, x: f32, y: f32, mods: Mods) -> Vec<u8> {
+    pub fn wheel(&mut self, dy: f32, x: f32, y: f32, mods: Mods) -> Vec<u8> {
         let cell_h = self.view.metrics().map_or(16.0, |m| m.cell_h);
         self.wheel_rest += dy / cell_h;
         let lines = self.wheel_rest.trunc() as isize;
@@ -169,7 +168,7 @@ impl Vterm {
         if self.reporting(mods) {
             let b = if lines < 0 { MouseButton::WheelUp } else { MouseButton::WheelDown };
             for _ in 0..lines.unsigned_abs() {
-                out.extend(self.mouse(ui, b, MouseEvent::Press, x, y, mods));
+                out.extend(self.mouse(b, MouseEvent::Press, x, y, mods));
             }
         } else if self.term.screen.is_alt_screen() {
             let k = if lines < 0 { Key::Up } else { Key::Down };

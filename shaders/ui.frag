@@ -387,7 +387,8 @@ float cut_keeps(vec2 p) {
 #ifdef EFFECTS
 // ---- effect instances ---------------------------------------------------------
 // The steps of rf-render/src/effect_cpu.rs, one pass each. A pool texture is
-// read texel by texel (texelFetch), so the sampler does not matter.
+// read texel by texel (texelFetch), and by the blur also with the bilinear
+// filtering of its sampler (textureLod) where that gives the same sum.
 
 const uint FLAG_BLEND_MASK = 0xFu; // the blend mode (with FLAG_BACKDROP)
 const uint FLAG_MATRIX = 0x10u;    // the next clip table entry is a colour matrix
@@ -422,16 +423,35 @@ vec4 pool_color(sampler2D page, vec2 at, vec4 texels, bool clamp_edge) {
 }
 
 // One pass of the Gaussian: taps at whole texels, weights that sum to 1.
-vec4 blur_pass(ivec2 texel, uint flags) {
+// Where all taps are inside the texels that count, two neighbour taps are
+// one read with the bilinear filtering of the sampler, at the place
+// between them that gives each its weight: about half the reads. Near the
+// edge each tap is read alone. `texel_size` is one over the texture's size.
+vec4 blur_pass(ivec2 texel, uint flags, vec2 texel_size) {
     float sigma = v_shape.x;
     int reach = int(ceil(3.0 * sigma));
     ivec2 dir = (flags & FLAG_DOWN) != 0u ? ivec2(0, 1) : ivec2(1, 0);
-    ivec4 texels = ivec4(v_rect);
-    bool clamp_edge = (flags & FLAG_CLAMP) != 0u;
+    float k = -1.0 / (2.0 * sigma * sigma);
     vec4 sum = vec4(0.0);
     float total = 0.0;
+    vec2 far = vec2(dir) * float(reach + 1);
+    if (all(greaterThanEqual(vec2(texel) - far, v_rect.xy)) && all(lessThan(vec2(texel) + far, v_rect.zw))) {
+        vec2 center = vec2(texel) + 0.5;
+        sum = texelFetch(u_color, texel, 0);
+        total = 1.0;
+        for (int i = 1; i <= reach; i += 2) {
+            float a = exp(float(i * i) * k);
+            float b = i < reach ? exp(float((i + 1) * (i + 1)) * k) : 0.0;
+            vec2 shift = vec2(dir) * (float(i) + b / (a + b));
+            sum += (textureLod(u_color, (center + shift) * texel_size, 0.0) + textureLod(u_color, (center - shift) * texel_size, 0.0)) * (a + b);
+            total += 2.0 * (a + b);
+        }
+        return sum / total;
+    }
+    ivec4 texels = ivec4(v_rect);
+    bool clamp_edge = (flags & FLAG_CLAMP) != 0u;
     for (int i = -reach; i <= reach; i++) {
-        float weight = exp(-float(i * i) / (2.0 * sigma * sigma));
+        float weight = exp(float(i * i) * k);
         sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge) * weight;
         total += weight;
     }
@@ -1030,7 +1050,7 @@ vec4 effect(vec2 p) {
         return v_color0 * (line_coverage(p, flags) * min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius)));
     }
     if (what == KIND_BLUR) {
-        return blur_pass(ivec2(p), flags);
+        return blur_pass(ivec2(p), flags, clips[uint(v_texel.x)].round_rest.zw);
     }
     if (what == KIND_BOX) {
         return styled_box(p, flags);
