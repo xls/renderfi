@@ -14,7 +14,9 @@ Deno's WebGPU (the wgpu library on Vulkan) in tests. The hello app's
 pictures are the same as rf-vulkan's, pixel for pixel. Chrome, Firefox and
 Safari have not shown a page yet: the DOM part of the loader (events, the
 text field, the clipboard, drops, the file picker and downloads) is written from the specifications and
-is the first thing to try. See "First run in a browser" at the end.
+is the first thing to try. See "First run in a browser" at the end. The
+file picker, drops of files and downloads are tested in a headless
+Chromium with the modeler (`scripts/test_web_browser.sh`).
 
 ## Build and run
 
@@ -445,9 +447,25 @@ host of the test in the place of the page:
   copy, typing in a text field of the copy, a new slider value, and that
   the status line is said in the polite live region (`web/tests/access.mjs`).
 
+- files: the modeler runs with the loader's own file picker on a small
+  fake DOM. File > Open (with the mouse) and Ctrl+O must open the picker
+  while the page's input event runs: a browser shows a picker only then
+  ("user activation"), not from a later frame or a timer. The picker's
+  `change` event with a GLB must load the model and draw a new frame with
+  no more input; a GLB dropped onto the outliner loads too; File > Save
+  gives a download with the scene (`web/tests/files.mjs`).
+
+`scripts/test_web_browser.sh` (`.ps1`, `.cmd`) does the same in a real
+browser: headless Chromium (no window), driven through the DevTools
+protocol by Deno (`web/tests/browser.mjs`). It clicks File > Open, answers
+the browser's own file picker with a GLB, drops a GLB onto the outliner,
+saves (a real download), presses Ctrl+O, and fails on an error in the
+console. Pictures of each step are in `out/web/test/browser/`. Without
+Deno or Chromium it is skipped.
+
 What no test covers: the rest of the DOM side of `renderfi.js` in a real
-browser (the browser's own events, `navigator.clipboard`, the canvas's
-WebGPU context), and a real screen reader on the copy. It needs a browser.
+browser (the browser's own pointer and key events beyond the clicks
+above, `navigator.clipboard`), and a real screen reader on the copy.
 
 The WGSL shaders are made from the GLSL ones by rf-shadergen
 (`cargo run -p rf-shadergen`; `cargo test -p rf-shadergen` fails when they

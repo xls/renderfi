@@ -31,7 +31,11 @@
 #    (web\tests\scene3d.mjs). The 3D demo of the site (web-3d, a product
 #    viewer) runs the smoke test; its first picture must show the shape.
 #    The modeler (apps\modeler) runs the smoke test; its first picture
-#    must show the default scene in its four 3D views.
+#    must show the default scene in its four 3D views. Then File > Open,
+#    Ctrl+O, a drop of a file and File > Save run on a fake DOM: the file
+#    picker opens inside the input event, and the picked GLB loads
+#    (web\tests\files.mjs). scripts\test_web_browser.ps1 does the same in a
+#    real Chromium.
 #    Pictures to look at are in out\web\test\.
 # 4. Screen reader support (showcase-access: the showcase with rf-app's
 #    `accessibility` feature): the loader's own DOM host runs on a small
@@ -171,6 +175,9 @@ try {
                 # the default scene in four 3D views (render targets, GPU picking):
                 # the first picture shows them (their colors)
                 Invoke-Js @("web/tests/smoke.mjs", $wasm, "1600", "1000", "--pixels", $shots, "--colors", "2700")
+                if ($LASTEXITCODE -ne 0) { $status = 1 }
+                # the file picker, drops of files and downloads
+                Invoke-Js @("web/tests/files.mjs", $wasm)
             }
             default {
                 Invoke-Js @("web/tests/smoke.mjs", $wasm, "1280", "720", "--pixels", $shots)
