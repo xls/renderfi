@@ -386,3 +386,30 @@ fn flex_spans_in_text_update_like_a_full_build() {
         same(&mut inc, &mut full, &format!("step {k}"));
     }
 }
+
+/// A flex span in a button (litty's store card: the price row with a
+/// note in a `<small>`): a row as wide as the button's content, as high as
+/// its line, its two children at its ends. Chromium: the row 189 x 15 at
+/// 18, 34, the note at its right end (157.5 + 49.5 = 207).
+#[test]
+fn a_flex_span_in_a_button_lays_out_its_items() {
+    let ui = load(
+        r#"<link rel="preset" href="html"><body style="margin: 0; padding: 10px; font: 14px sans-serif">
+          <style>
+            .mcard { display: flex; flex-direction: column; width: 205px; padding: 8px; border: 0; text-align: left; font: inherit }
+            .mcard-price { display: flex; align-items: center; justify-content: space-between; font-size: 13px }
+            .mcard-note--low { font-size: 11px }
+          </style>
+          <button id="b" class="mcard" type="button"><span id="name">Goodie</span><span id="price" class="mcard-price"><span id="cost">120</span><small id="note" class="mcard-note--low">Only 3 left</small></span></button>
+        </body>"#,
+        400.0,
+        300.0,
+    );
+    let (name, price, cost, note) = (rect(&ui, "name"), rect(&ui, "price"), rect(&ui, "cost"), rect(&ui, "note"));
+    assert_eq!((price.0, price.2), (18.0, 189.0), "{price:?}");
+    assert_eq!(price.1, name.1 + name.3, "under the name: {name:?} {price:?}");
+    assert!(price.3 > 10.0, "as high as its line: {price:?}");
+    assert_eq!(cost.0, 18.0);
+    assert!((note.0 + note.2 - 207.0).abs() < 0.01, "at the right end: {note:?}");
+    assert!(note.2 > 30.0 && note.2 < 80.0, "as wide as its words: {note:?}");
+}
