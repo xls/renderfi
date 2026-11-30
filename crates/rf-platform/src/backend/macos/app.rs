@@ -114,6 +114,8 @@ pub unsafe fn read_appearance() -> Appearance {
             reduced_motion: msg![Bool; workspace, "accessibilityDisplayShouldReduceMotion"].get(),
             high_contrast: msg![Bool; workspace, "accessibilityDisplayShouldIncreaseContrast"].get(),
             scroll_jump: msg![Bool; defaults, "boolForKey:", key.id()].get(),
+            // (Macs have no touch screens)
+            pointer: crate::PointerDevices::MOUSE,
         }
     }
 }

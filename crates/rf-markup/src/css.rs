@@ -1068,6 +1068,8 @@ impl MediaQuery {
             contrast: same(self.contrast, other.contrast).ok()?,
             hover: same(self.hover, other.hover).ok()?,
             pointer: same(self.pointer, other.pointer).ok()?,
+            any_hover: same(self.any_hover, other.any_hover).ok()?,
+            any_pointer: self.any_pointer | other.any_pointer,
             min_resolution: tight(self.min_resolution, other.min_resolution, f32::max),
             max_resolution: tight(self.max_resolution, other.max_resolution, f32::min),
         })
