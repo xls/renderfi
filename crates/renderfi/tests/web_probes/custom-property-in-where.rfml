@@ -1,0 +1,24 @@
+<link rel="preset" href="html">
+<!-- Custom properties set by a rule in :where(), and colors from
+     :where() rules. :where() has no specificity, but its rules still
+     apply. Chromium: every box is white (rgb 255 255 255), none is blue
+     (the fallback) or red (the color of the plain div rule). #white and
+     #red are the two colors to compare with. -->
+<html>
+<body style="padding: 10px; display: flex; gap: 10px">
+  <style>
+    :root { --white: 255 255 255; }
+    div { width: 40px; height: 40px; border: 3px solid currentColor; color: red; }
+    :where(html:not(.theme-light)) .a { --line: rgb(var(--white)); }
+    .a { color: var(--line, blue); }
+    html:not(.theme-light) .b { --line: rgb(var(--white)); }
+    .b { color: var(--line, blue); }
+    :where(html) .c { color: white; }
+    :where(html:not(.theme-light)) .d { color: white; }
+    html .e { --line: white; }
+    .e { color: var(--line, blue); }
+  </style>
+  <div id="a" class="a"></div><div id="b" class="b"></div><div id="c" class="c"></div><div id="d" class="d"></div><div id="e" class="e"></div>
+  <div id="white" style="color: white"></div><div id="red"></div>
+</body>
+</html>

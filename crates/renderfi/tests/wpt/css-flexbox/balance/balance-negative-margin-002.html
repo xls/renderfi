@@ -1,0 +1,28 @@
+<!-- wpt: css-flexbox/balance/balance-negative-margin-002.html; check: #flex > div -->
+<html><style>
+#flex {
+  display: flex;
+  flex-wrap: wrap;
+  flex-wrap: balance;
+  margin: 100px;
+  width: 100px;
+  height: 100px;
+  background: purple;
+  padding: 10px;
+  gap: 10px;
+}
+#flex > div {
+  background: green;
+  flex-grow: 1;
+  outline: dashed 2px hotpink;
+  outline-offset: 2px;
+}
+</style>
+<body><div id="flex">
+  <div style="width: 150px;"></div>
+  
+  
+  <div data-expected-width="10" style="width: 0px; max-width: 10px; margin-left: -50px; margin-right: -50px;"></div>
+  <div data-expected-width="120" style="width: 0px;"></div>
+  <div data-expected-width="50" style="max-width: 50px;"></div>
+</div></body></html>

@@ -1,0 +1,36 @@
+<!-- wpt: css-flexbox/flex-aspect-ratio-img-row-005.html; check: img -->
+<html><style>
+img {
+  border-top: 50px solid blue;
+  border-left: 10px solid orange;
+}
+
+.flexbox {
+  display: flex;
+  margin-bottom: 20px;
+}
+</style>
+<body><p>
+The green boxes should all be 100x100.
+</p>
+
+Section B of flex base size + transferred size suggestion:
+<div class="flexbox">
+  <img style="height: 100px;" src="images/200x200.svg" data-expected-client-width="100" data-expected-client-height="100"/>
+</div>
+
+Section B of flex base size + transferred size suggestion, with box-sizing: border-box:
+
+<div class="flexbox">
+  <img style="height: 150px; box-sizing: border-box;" src="images/200x200.svg" data-expected-client-width="100" data-expected-client-height="100"/>
+</div>
+
+content size suggestion
+<div class="flexbox">
+  <img style="max-height: 100px;" src="images/200x200.svg" data-expected-client-width="100" data-expected-client-height="100"/>
+</div>
+
+content size suggestion
+<div class="flexbox">
+  <img style="min-height: 100px;" src="images/60x60.svg" data-expected-client-width="100" data-expected-client-height="100"/>
+</div></body></html>

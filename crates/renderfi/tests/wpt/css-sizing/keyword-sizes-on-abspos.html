@@ -1,0 +1,290 @@
+<!-- wpt: css-sizing/keyword-sizes-on-abspos.html; check: .test -->
+<html><style>
+.cb {
+  position: relative;
+  width: 100px;
+  height: 100px
+}
+
+.test {
+  position: absolute;
+  inset: 0;
+  margin: 5px;
+  border: 3px solid;
+  padding: 2px;
+  font: 20px/1 Ahem;
+}
+
+/* Set the preferred size to small amount, to test that the min size works */
+.test.min-width  { width:  0px }
+.test.min-height { height: 0px }
+
+/* Set the preferred size to big amount, to test that the max size works */
+.test.max-width  { width:  500px }
+.test.max-height { height: 500px }
+
+/* stretch isn't widely supported, fall back to vendor-prefixed alternatives */
+.width.stretch      {      width: -moz-available;      width: -webkit-fill-available;      width: stretch }
+.min-width.stretch  {  min-width: -moz-available;  min-width: -webkit-fill-available;  min-width: stretch }
+.max-width.stretch  {  max-width: -moz-available;  max-width: -webkit-fill-available;  max-width: stretch }
+.height.stretch     {     height: -moz-available;     height: -webkit-fill-available;     height: stretch }
+.min-height.stretch { min-height: -moz-available; min-height: -webkit-fill-available; min-height: stretch }
+.max-height.stretch { max-height: -moz-available; max-height: -webkit-fill-available; max-height: stretch }
+
+img { display: block; background: currentcolor }
+.test.width img,  .test.min-width img,  .test.max-width img  { width:  100% }
+.test.height img, .test.min-height img, .test.max-height img { height: 100% }
+</style>
+<body><div id="log"></div>
+
+<div class="cb">
+  <div class="test width" style="width: initial" data-expected-width="90">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test width" style="width: min-content" data-expected-width="50">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test width" style="width: fit-content" data-expected-width="90">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test width" style="width: max-content" data-expected-width="110">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test width stretch" data-expected-width="90">XX XX</div>
+</div>
+
+<div class="cb">
+  <div class="test min-width" style="min-width: initial" data-expected-width="10">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test min-width" style="min-width: min-content" data-expected-width="50">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test min-width" style="min-width: fit-content" data-expected-width="90">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test min-width" style="min-width: max-content" data-expected-width="110">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test min-width stretch" data-expected-width="90">XX XX</div>
+</div>
+
+<div class="cb">
+  <div class="test max-width" style="max-width: initial" data-expected-width="510">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test max-width" style="max-width: min-content" data-expected-width="50">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test max-width" style="max-width: fit-content" data-expected-width="90">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test max-width" style="max-width: max-content" data-expected-width="110">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test max-width stretch" data-expected-width="90">XX XX</div>
+</div>
+
+<div class="cb">
+  <div class="test width" style="width: initial" data-expected-width="90">
+    <img data-expected-width="80" data-expected-height="40" src="images/20x10.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test width" style="width: min-content" data-expected-width="10">
+    <img data-expected-width="0" data-expected-height="0" src="images/20x10.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test width" style="width: fit-content" data-expected-width="30">
+    <img data-expected-width="20" data-expected-height="10" src="images/20x10.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test width" style="width: max-content" data-expected-width="30">
+    <img data-expected-width="20" data-expected-height="10" src="images/20x10.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test width stretch" data-expected-width="90">
+    <img data-expected-width="80" data-expected-height="40" src="images/20x10.svg"/>
+  </div>
+</div>
+
+<div class="cb">
+  <div class="test min-width" style="min-width: initial" data-expected-width="10">
+    <img data-expected-width="0" data-expected-height="0" src="images/20x10.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test min-width" style="min-width: min-content" data-expected-width="10">
+    <img data-expected-width="0" data-expected-height="0" src="images/20x10.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test min-width" style="min-width: fit-content" data-expected-width="30">
+    <img data-expected-width="20" data-expected-height="10" src="images/20x10.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test min-width" style="min-width: max-content" data-expected-width="30">
+    <img data-expected-width="20" data-expected-height="10" src="images/20x10.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test min-width stretch" data-expected-width="90">
+    <img data-expected-width="80" data-expected-height="40" src="images/20x10.svg"/>
+  </div>
+</div>
+
+<div class="cb">
+  <div class="test max-width" style="max-width: initial" data-expected-width="510">
+    <img data-expected-width="500" data-expected-height="250" src="images/20x10.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test max-width" style="max-width: min-content" data-expected-width="10">
+    <img data-expected-width="0" data-expected-height="0" src="images/20x10.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test max-width" style="max-width: fit-content" data-expected-width="30">
+    <img data-expected-width="20" data-expected-height="10" src="images/20x10.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test max-width" style="max-width: max-content" data-expected-width="30">
+    <img data-expected-width="20" data-expected-height="10" src="images/20x10.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test max-width stretch" data-expected-width="90">
+    <img data-expected-width="80" data-expected-height="40" src="images/20x10.svg"/>
+  </div>
+</div>
+
+<div class="cb">
+  <div class="test height" style="height: initial" data-expected-height="90">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test height" style="height: min-content" data-expected-height="50">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test height" style="height: fit-content" data-expected-height="50">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test height" style="height: max-content" data-expected-height="50">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test height stretch" data-expected-height="90">XX XX</div>
+</div>
+
+<div class="cb">
+  <div class="test min-height" style="min-height: initial" data-expected-height="10">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test min-height" style="min-height: min-content" data-expected-height="50">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test min-height" style="min-height: fit-content" data-expected-height="50">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test min-height" style="min-height: max-content" data-expected-height="50">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test min-height stretch" data-expected-height="90">XX XX</div>
+</div>
+
+<div class="cb">
+  <div class="test max-height" style="max-height: initial" data-expected-height="510">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test max-height" style="max-height: min-content" data-expected-height="50">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test max-height" style="max-height: fit-content" data-expected-height="50">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test max-height" style="max-height: max-content" data-expected-height="50">XX XX</div>
+</div>
+<div class="cb">
+  <div class="test max-height stretch" data-expected-height="90">XX XX</div>
+</div>
+
+<div class="cb">
+  <div class="test height" style="height: initial" data-expected-height="90">
+    <img data-expected-width="40" data-expected-height="80" src="images/10x20.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test height" style="height: min-content" data-expected-height="30">
+    <img data-expected-width="10" data-expected-height="20" src="images/10x20.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test height" style="height: fit-content" data-expected-height="30">
+    <img data-expected-width="10" data-expected-height="20" src="images/10x20.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test height" style="height: max-content" data-expected-height="30">
+    <img data-expected-width="10" data-expected-height="20" src="images/10x20.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test height stretch" data-expected-height="90">
+    <img data-expected-width="40" data-expected-height="80" src="images/10x20.svg"/>
+  </div>
+</div>
+
+<div class="cb">
+  <div class="test min-height" style="min-height: initial" data-expected-height="10">
+    <img data-expected-width="0" data-expected-height="0" src="images/10x20.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test min-height" style="min-height: min-content" data-expected-height="10">
+    <img data-expected-width="0" data-expected-height="0" src="images/10x20.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test min-height" style="min-height: fit-content" data-expected-height="10">
+    <img data-expected-width="0" data-expected-height="0" src="images/10x20.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test min-height" style="min-height: max-content" data-expected-height="10">
+    <img data-expected-width="0" data-expected-height="0" src="images/10x20.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test min-height stretch" data-expected-height="90">
+    <img data-expected-width="40" data-expected-height="80" src="images/10x20.svg"/>
+  </div>
+</div>
+
+<div class="cb">
+  <div class="test max-height" style="max-height: initial" data-expected-height="510">
+    <img data-expected-width="250" data-expected-height="500" src="images/10x20.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test max-height" style="max-height: min-content" data-expected-height="510">
+    <img data-expected-width="250" data-expected-height="500" src="images/10x20.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test max-height" style="max-height: fit-content" data-expected-height="510">
+    <img data-expected-width="250" data-expected-height="500" src="images/10x20.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test max-height" style="max-height: max-content" data-expected-height="510">
+    <img data-expected-width="250" data-expected-height="500" src="images/10x20.svg"/>
+  </div>
+</div>
+<div class="cb">
+  <div class="test max-height stretch" data-expected-height="90">
+    <img data-expected-width="40" data-expected-height="80" src="images/10x20.svg"/>
+  </div>
+</div></body></html>

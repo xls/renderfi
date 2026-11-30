@@ -1,0 +1,32 @@
+<!-- wpt: css-sizing/stretch/flex-line-002.html; check: .stretch -->
+<html><style>
+  .container {
+    /* inline just so they don't overflow on each other */
+    display: inline-flex;
+    width: 100px;
+    border: solid;
+    flex-wrap: wrap;
+    /* Prevent the lines from stretching. */
+    align-content: start;
+    font: 20px/1 Ahem;
+  }
+
+  .container>div {
+    border: 3px solid;
+  }
+
+  .stretch {
+    height: -moz-available;
+    height: -webkit-fill-available;
+    height: stretch;
+  }
+</style>
+<body><div class="container">
+  <div class="stretch" style="width: 75px; border-color: cyan" data-expected-height="26">a</div>
+  <div class="stretch" style="width: 75px; border-color: magenta" data-expected-height="26">b</div>
+</div>
+<div class="container">
+  <div class="stretch" style="width: 75px; border-color: cyan" data-expected-height="156">a</div>
+  <div style="border-color: orange; height: 150px"></div>
+  <div class="stretch" style="width: 75px; border-color: magenta" data-expected-height="26">b</div>
+</div></body></html>

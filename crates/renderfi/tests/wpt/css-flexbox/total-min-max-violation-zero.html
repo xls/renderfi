@@ -1,0 +1,17 @@
+<!-- wpt: css-flexbox/total-min-max-violation-zero.html; check: .item -->
+<html><style>
+#flex {
+  display: flex;
+  width: 300px;
+  height: 300px;
+  border: solid;
+}
+.item {
+  flex: 0 1 300px;
+  min-width: 0px;
+}
+</style>
+<body><div id="flex">
+  <div class="item" style="min-width: 250px; background: cyan" data-expected-width="250"></div>
+  <div class="item" style="max-width: 50px; background: orange" data-expected-width="50"></div>
+</div></body></html>

@@ -1,0 +1,37 @@
+<!-- wpt: css-sizing/intrinsic-percent-replaced-028.html; check: .wrapper -->
+<html><style>
+.wrapper {
+  display: inline-block;
+  border: solid;
+  margin: 5px;
+}
+</style>
+<body><div style="width: 0px">
+  
+  <div class="wrapper" data-expected-client-width="0">
+    <img style="width: 0%; max-width: 100px" src="images/300x150.svg"/>
+  </div>
+  <div class="wrapper" data-expected-client-width="0">
+    <img style="width: 50%; max-width: 100px" src="images/300x150.svg"/>
+  </div>
+  <div class="wrapper" data-expected-client-width="0">
+    <img style="width: 100%; max-width: 100px" src="images/300x150.svg"/>
+  </div>
+  <div class="wrapper" data-expected-client-width="0">
+    <img style="width: 200%; max-width: 100px" src="images/300x150.svg"/>
+  </div>
+
+  
+  <div class="wrapper" data-expected-client-width="0">
+    <img style="width: 100px; max-width: 0%" src="images/300x150.svg"/>
+  </div>
+  <div class="wrapper" data-expected-client-width="0">
+    <img style="width: 100px; max-width: 50%" src="images/300x150.svg"/>
+  </div>
+  <div class="wrapper" data-expected-client-width="0">
+    <img style="width: 100px; max-width: 100%" src="images/300x150.svg"/>
+  </div>
+  <div class="wrapper" data-expected-client-width="0">
+    <img style="width: 100px; max-width: 200%" src="images/300x150.svg"/>
+  </div>
+</div></body></html>

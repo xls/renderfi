@@ -1,0 +1,29 @@
+<!-- wpt: css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-nested-once.html; check: container > item -->
+<html><style>
+.outer {
+    margin-trim: block;
+}
+container {
+    display: block;
+}
+item {
+    display: block;
+    margin-block-end: 40px;
+    inline-size: 50px;
+    block-size: 50px;
+    background-color: green;
+}
+.collapsed {
+    margin-block-start: 50px;
+    block-size: 0px;
+}
+</style>
+<body>    <div id="target">
+        <container class="outer">
+            <container>
+                <item data-offset-y="8"></item>
+                <item data-offset-y="58" class="collapsed"></item>
+                <item data-offset-y="58" class="collapsed"></item>
+            </container>
+        </container>
+    </div></body></html>

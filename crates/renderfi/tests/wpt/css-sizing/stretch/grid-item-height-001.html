@@ -1,0 +1,20 @@
+<!-- wpt: css-sizing/stretch/grid-item-height-001.html; check: [data-expected-height] -->
+<html><style>
+.content {
+  width: 20px;
+  height: 20px;
+  background: lime;
+}
+</style>
+<body><div style="display: grid; grid-template-rows: 80px;">
+  <div data-expected-height="80" style="height: stretch;">
+    <div class="content"></div>
+  </div>
+</div>
+
+
+<div style="display: grid;">
+  <div data-expected-height="20" style="height: stretch;">
+    <div class="content"></div>
+  </div>
+</div></body></html>

@@ -1,0 +1,298 @@
+<!-- wpt: css-flexbox/inline-flexbox-wrap-vertically-width-calculation.html; check: .inline-flexbox -->
+<html><style>.flexbox {
+    display: -webkit-flex;
+    display: flex;
+}
+.inline-flexbox {
+    display: -webkit-inline-flex;
+    display: inline-flex;
+}
+
+.flex-none {
+    -webkit-flex: none;
+    flex: none;
+}
+.flex-auto {
+    -webkit-flex: auto;
+    flex: auto;
+}
+.flex-one {
+    -webkit-flex: 1;
+    flex: 1;
+}
+.flex-one-one-auto {
+    -webkit-flex: 1 1 auto;
+    flex: 1 1 auto;
+}
+
+.row {
+    -webkit-flex-direction: row;
+    flex-direction: row;
+}
+.row-reverse {
+    -webkit-flex-direction: row-reverse;
+    flex-direction: row-reverse;
+}
+.column {
+    -webkit-flex-direction: column;
+    flex-direction: column;
+}
+.column-reverse {
+    -webkit-flex-direction: column-reverse;
+    flex-direction: column-reverse;
+}
+
+.wrap {
+    -webkit-flex-wrap: wrap;
+    flex-wrap: wrap;
+}
+.wrap-reverse {
+    -webkit-flex-wrap: wrap-reverse;
+    flex-wrap: wrap-reverse;
+}
+
+.align-content-flex-start {
+    -webkit-align-content: flex-start;
+    align-content: flex-start;
+}
+.align-content-flex-end {
+    -webkit-align-content: flex-end;
+    align-content: flex-end;
+}
+.align-content-center {
+    -webkit-align-content: center;
+    align-content: center;
+}
+.align-content-space-between {
+    -webkit-align-content: space-between;
+    align-content: space-between;
+}
+.align-content-space-around {
+    -webkit-align-content: space-around;
+    align-content: space-around;
+}
+.align-content-stretch {
+    -webkit-align-content: stretch;
+    align-content: stretch;
+}
+
+.align-items-flex-start {
+    -webkit-align-items: flex-start;
+    align-items: flex-start;
+}
+.align-items-flex-end {
+    -webkit-align-items: flex-end;
+    align-items: flex-end;
+}
+.align-items-center {
+    -webkit-align-items: center;
+    align-items: center;
+}
+.align-items-baseline {
+    -webkit-align-items: baseline;
+    align-items: baseline;
+}
+.align-items-stretch {
+    -webkit-align-items: stretch;
+    align-items: stretch;
+}
+
+.align-self-auto {
+    -webkit-align-self: auto;
+    align-self: auto;
+}
+.align-self-flex-start {
+    -webkit-align-self: flex-start;
+    align-self: flex-start;
+}
+.align-self-flex-end {
+    -webkit-align-self: flex-end;
+    align-self: flex-end;
+}
+.align-self-center {
+    -webkit-align-self: center;
+    align-self: center;
+}
+.align-self-baseline {
+    -webkit-align-self: baseline;
+    align-self: baseline;
+}
+.align-self-stretch {
+    -webkit-align-self: stretch;
+    align-self: stretch;
+}
+
+.justify-content-flex-start {
+    -webkit-justify-content: flex-start;
+    justify-content: flex-start;
+}
+.justify-content-flex-end {
+    -webkit-justify-content: flex-end;
+    justify-content: flex-end;
+}
+.justify-content-center {
+    -webkit-justify-content: center;
+    justify-content: center;
+}
+.justify-content-space-between {
+    -webkit-justify-content: space-between;
+    justify-content: space-between;
+}
+.justify-content-space-around {
+    -webkit-justify-content: space-around;
+    justify-content: space-around;
+}
+
+
+.inline-flexbox {
+    background-color: #aaa;
+    position: relative;
+}
+
+.writing-mode-vertical {
+  writing-mode: vertical-rl;
+}
+.inline-flexbox > * {
+    flex: none;
+}
+.inline-flexbox :nth-child(1) {
+    background-color: lightblue;
+}
+.inline-flexbox :nth-child(2) {
+    background-color: lightgreen;
+}
+.inline-flexbox :nth-child(3) {
+    background-color: pink;
+}
+.inline-flexbox :nth-child(4) {
+    background-color: yellow;
+}
+</style>
+<body><div id="log"></div>
+<div class="inline-flexbox column align-content-flex-start wrap" data-expected-width="110" data-expected-height="60">
+  <div style="width: 100px; height: 20px" data-offset-x="0" data-offset-y="0"></div>
+  <div style="width: 50px; height: 10px" data-offset-x="0" data-offset-y="20"></div>
+  <div style="width: 70px; height: 10px" data-offset-x="0" data-offset-y="30"></div>
+  <div style="width: 110px; height: 20px" data-offset-x="0" data-offset-y="40"></div>
+</div>
+
+<div class="inline-flexbox column align-content-flex-start wrap" style="height: 35px" data-expected-width="130" data-expected-height="35">
+  <div style="width: 10px; height: 20px" data-offset-x="0" data-offset-y="0"></div>
+  <div style="width: 50px; height: 10px" data-offset-x="0" data-offset-y="20"></div>
+  <div style="width: 80px; height: 10px" data-offset-x="50" data-offset-y="0"></div>
+  <div style="width: 40px; height: 20px" data-offset-x="50" data-offset-y="10"></div>
+</div>
+
+<div class="inline-flexbox column align-content-flex-start wrap writing-mode-vertical" data-expected-width="280" data-expected-height="70">
+  <div style="width: 50px; height: 20px" data-offset-x="230" data-offset-y="0"></div>
+  <div style="width: 100px; height: 70px" data-offset-x="130" data-offset-y="0"></div>
+  <div style="width: 30px; height: 50px" data-offset-x="100" data-offset-y="0"></div>
+  <div style="width: 100px; height: 30px" data-offset-x="0" data-offset-y="0"></div>
+</div>
+
+<div class="inline-flexbox column align-content-flex-start wrap writing-mode-vertical" style="width: 200px" data-expected-width="200" data-expected-height="100">
+  <div style="width: 50px; height: 20px" data-offset-x="150" data-offset-y="0"></div>
+  <div style="width: 100px; height: 70px" data-offset-x="50" data-offset-y="0"></div>
+  <div style="width: 30px; height: 50px" data-offset-x="20" data-offset-y="0"></div>
+  <div style="width: 100px; height: 30px" data-offset-x="100" data-offset-y="70"></div>
+</div>
+
+<div class="inline-flexbox column align-content-flex-start wrap-reverse" data-expected-width="110" data-expected-height="60">
+  <div style="width: 100px; height: 20px" data-offset-x="10" data-offset-y="0"></div>
+  <div style="width: 50px; height: 10px" data-offset-x="60" data-offset-y="20"></div>
+  <div style="width: 70px; height: 10px" data-offset-x="40" data-offset-y="30"></div>
+  <div style="width: 110px; height: 20px" data-offset-x="0" data-offset-y="40"></div>
+</div>
+
+<div class="inline-flexbox column align-content-flex-start wrap-reverse" style="height: 35px" data-expected-width="130" data-expected-height="35">
+  <div style="width: 10px; height: 20px" data-offset-x="120" data-offset-y="0">
+  </div>
+  <div style="width: 50px; height: 10px" data-offset-x="80" data-offset-y="20">
+  </div>
+  <div style="width: 80px; height: 10px" data-offset-x="0" data-offset-y="0">
+  </div>
+  <div style="width: 40px; height: 20px" data-offset-x="40" data-offset-y="10">
+  </div>
+</div>
+
+<div class="inline-flexbox column align-content-flex-start wrap-reverse writing-mode-vertical" data-expected-width="280" data-expected-height="70">
+  <div style="width: 50px; height: 20px" data-offset-x="230" data-offset-y="50"></div>
+  <div style="width: 100px; height: 50px" data-offset-x="130" data-offset-y="20"></div>
+  <div style="width: 30px; height: 30px" data-offset-x="100" data-offset-y="40"></div>
+  <div style="width: 100px; height: 70px" data-offset-x="0" data-offset-y="0"></div>
+</div>
+
+<div class="inline-flexbox column align-content-flex-start wrap-reverse writing-mode-vertical" style="width: 200px" data-expected-width="200" data-expected-height="100">
+  <div style="width: 50px; height: 20px" data-offset-x="150" data-offset-y="80">
+  </div>
+  <div style="width: 100px; height: 50px" data-offset-x="50" data-offset-y="50">
+  </div>
+  <div style="width: 30px; height: 70px" data-offset-x="20" data-offset-y="30">
+  </div>
+  <div style="width: 100px; height: 30px" data-offset-x="100" data-offset-y="0">
+  </div>
+</div>
+
+<div class="inline-flexbox column-reverse align-content-flex-start wrap" data-expected-width="110" data-expected-height="60">
+  <div style="width: 100px; height: 20px" data-offset-x="0" data-offset-y="40"></div>
+  <div style="width: 50px; height: 10px" data-offset-x="0" data-offset-y="30"></div>
+  <div style="width: 70px; height: 10px" data-offset-x="0" data-offset-y="20"></div>
+  <div style="width: 110px; height: 20px" data-offset-x="0" data-offset-y="0"></div>
+</div>
+
+<div class="inline-flexbox column-reverse align-content-flex-start wrap" style="height: 35px" data-expected-width="130" data-expected-height="35">
+  <div style="width: 10px; height: 20px" data-offset-x="0" data-offset-y="15"></div>
+  <div style="width: 50px; height: 10px" data-offset-x="0" data-offset-y="5"></div>
+  <div style="width: 80px; height: 10px" data-offset-x="50" data-offset-y="25"></div>
+  <div style="width: 40px; height: 20px" data-offset-x="50" data-offset-y="5"></div>
+</div>
+
+<div class="inline-flexbox column-reverse align-content-flex-start wrap writing-mode-vertical" data-expected-width="280" data-expected-height="70">
+  <div style="width: 50px; height: 20px" data-offset-x="0" data-offset-y="0"></div>
+  <div style="width: 100px; height: 50px" data-offset-x="50" data-offset-y="0"></div>
+  <div style="width: 30px; height: 70px" data-offset-x="150" data-offset-y="0"></div>
+  <div style="width: 100px; height: 30px" data-offset-x="180" data-offset-y="0"></div>
+</div>
+
+<div class="inline-flexbox column-reverse align-content-flex-start wrap writing-mode-vertical" style="width: 200px" data-expected-width="200" data-expected-height="100">
+  <div style="width: 50px; height: 20px" data-offset-x="0" data-offset-y="0"></div>
+  <div style="width: 100px; height: 70px" data-offset-x="50" data-offset-y="0"></div>
+  <div style="width: 30px; height: 50px" data-offset-x="150" data-offset-y="0"></div>
+  <div style="width: 100px; height: 30px" data-offset-x="0" data-offset-y="70"></div>
+</div>
+
+<div class="inline-flexbox column-reverse align-content-flex-start wrap-reverse" data-expected-width="110" data-expected-height="60">
+  <div style="width: 100px; height: 20px" data-offset-x="10" data-offset-y="40"></div>
+  <div style="width: 50px; height: 10px" data-offset-x="60" data-offset-y="30"></div>
+  <div style="width: 70px; height: 10px" data-offset-x="40" data-offset-y="20"></div>
+  <div style="width: 110px; height: 20px" data-offset-x="0" data-offset-y="0"></div>
+</div>
+
+<div class="inline-flexbox column-reverse align-content-flex-start wrap-reverse" style="height: 35px" data-expected-width="130" data-expected-height="35">
+  <div style="width: 10px; height: 20px" data-offset-x="120" data-offset-y="15">
+  </div>
+  <div style="width: 50px; height: 10px" data-offset-x="80" data-offset-y="5">
+  </div>
+  <div style="width: 80px; height: 10px" data-offset-x="0" data-offset-y="25">
+  </div>
+  <div style="width: 40px; height: 20px" data-offset-x="40" data-offset-y="5">
+  </div>
+</div>
+
+<div class="inline-flexbox column-reverse align-content-flex-start wrap-reverse writing-mode-vertical" data-expected-width="280" data-expected-height="70">
+  <div style="width: 50px; height: 70px" data-offset-x="0" data-offset-y="0"></div>
+  <div style="width: 100px; height: 20px" data-offset-x="50" data-offset-y="50"></div>
+  <div style="width: 30px; height: 50px" data-offset-x="150" data-offset-y="20"></div>
+  <div style="width: 100px; height: 30px" data-offset-x="180" data-offset-y="40"></div>
+</div>
+
+<div class="inline-flexbox column-reverse align-content-flex-start wrap-reverse writing-mode-vertical" style="width: 200px" data-expected-width="200" data-expected-height="120">
+  <div style="width: 50px; height: 20px" data-offset-x="0" data-offset-y="100">
+  </div>
+  <div style="width: 100px; height: 50px" data-offset-x="50" data-offset-y="70">
+  </div>
+  <div style="width: 30px; height: 30px" data-offset-x="150" data-offset-y="90">
+  </div>
+  <div style="width: 100px; height: 70px" data-offset-x="0" data-offset-y="0">
+  </div>
+</div></body></html>

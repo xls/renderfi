@@ -1,0 +1,94 @@
+<!-- wpt: css-sizing/stretch/aspect-ratio-2.html; check: img -->
+<html><style>
+.container {
+    width: 20px;
+    height: 20px;
+    margin: 5px;
+    border: 1px solid black;
+}
+img {
+    height: -webkit-fill-available;
+    height: stretch;
+    background: purple;
+}
+
+.withBorder {
+    border: 2px solid cyan;
+    border-width: 2px 3px 4px 5px;
+}
+.withPadding {
+    padding: 2px 3px 4px 5px;
+}
+.withPxMargin {
+    margin: 1px 2px 3px 4px;
+}
+.withPctMargin {
+    /* This works out to 1px 2px 3px 4px */
+    margin: 5% 10% 15% 20%;
+}
+</style>
+<body>  
+  <div class="container">
+    <img data-expected-width="10" data-expected-height="20" src="images/30x60.svg"/>
+  </div>
+  <div class="container">
+    <img style="width: 1px; min-width: fit-content" data-expected-width="10" data-expected-height="20" src="images/30x60.svg"/>
+  </div>
+  <div class="container">
+    <img style="width: 100px; max-width: fit-content" data-expected-width="10" data-expected-height="20" src="images/30x60.svg"/>
+  </div>
+
+  
+  <div class="container" style="height: auto">
+    <img data-expected-width="30" data-expected-height="60" src="images/30x60.svg"/>
+  </div>
+  <div class="container" style="height: auto">
+    <img style="width: 1px; min-width: fit-content" data-expected-width="30" data-expected-height="60" src="images/30x60.svg"/>
+  </div>
+  <div class="container" style="height: auto">
+    <img style="width: 100px; max-width: fit-content" data-expected-width="30" data-expected-height="60" src="images/30x60.svg"/>
+  </div>
+
+  
+  <div class="container">
+    <img class="withBorder" data-expected-width="15" data-expected-height="20" src="images/30x60.svg"/>
+  </div>
+  <div class="container">
+    <img class="withBorder" style="width: 1px; min-width: fit-content" data-expected-width="15" data-expected-height="20" src="images/30x60.svg"/>
+  </div>
+  <div class="container">
+    <img class="withBorder" style="width: 100px; max-width: fit-content" data-expected-width="15" data-expected-height="20" src="images/30x60.svg"/>
+  </div>
+
+  
+  <div class="container">
+    <img class="withPadding" data-expected-width="15" data-expected-height="20" src="images/30x60.svg"/>
+  </div>
+  <div class="container">
+    <img class="withPadding" style="width: 1px; min-width: fit-content" data-expected-width="15" data-expected-height="20" src="images/30x60.svg"/>
+  </div>
+  <div class="container">
+    <img class="withPadding" style="width: 100px; max-width: fit-content" data-expected-width="15" data-expected-height="20" src="images/30x60.svg"/>
+  </div>
+
+  
+  <div class="container">
+    <img class="withPxMargin" data-expected-width="8" data-expected-height="16" src="images/30x60.svg"/>
+  </div>
+  <div class="container">
+    <img class="withPxMargin" style="width: 1px; min-width: fit-content" data-expected-width="8" data-expected-height="16" src="images/30x60.svg"/>
+  </div>
+  <div class="container">
+    <img class="withPxMargin" style="width: 100px; max-width: fit-content" data-expected-width="8" data-expected-height="16" src="images/30x60.svg"/>
+  </div>
+
+  
+  <div class="container">
+    <img class="withPctMargin" data-expected-width="8" data-expected-height="16" src="images/30x60.svg"/>
+  </div>
+  <div class="container">
+    <img class="withPctMargin" style="width: 1px; min-width: fit-content" data-expected-width="8" data-expected-height="16" src="images/30x60.svg"/>
+  </div>
+  <div class="container">
+    <img class="withPctMargin" style="width: 100px; max-width: fit-content" data-expected-width="8" data-expected-height="16" src="images/30x60.svg"/>
+  </div></body></html>

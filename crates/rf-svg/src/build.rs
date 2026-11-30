@@ -410,8 +410,8 @@ pub(crate) fn nodes_bounds(nodes: &[Node]) -> Option<[f64; 4]> {
     acc
 }
 
-/// The box of drawn nodes in viewport coordinates: their geometry and
-/// half of their stroke (no blur, no miter tips). For `Builder::record_box`.
+/// The box of drawn nodes in viewport coordinates: their geometry, no
+/// stroke (as `getBoundingClientRect`). For `Builder::record_box`.
 fn drawn_box(nodes: &[Node]) -> Option<[f64; 4]> {
     let mut acc = None;
     for n in nodes {
@@ -420,8 +420,7 @@ fn drawn_box(nodes: &[Node]) -> Option<[f64; 4]> {
                 let t = m64(&it.transform);
                 let pts: Vec<PathCmd> = it.path.iter().map(|c| map_cmd(&t, *c)).collect();
                 let Some(b) = bbox(&pts) else { continue };
-                let pad = it.stroke.as_ref().map_or(0.0, |s| s.width as f64 * 0.5 * if s.non_scaling { 1.0 } else { scale_of(&t) });
-                union(&mut acc, [b[0] - pad, b[1] - pad, b[2] + 2.0 * pad, b[3] + 2.0 * pad]);
+                union(&mut acc, b);
             }
             Node::Group(g) => {
                 if let Some(b) = drawn_box(&g.children) {
@@ -689,28 +688,24 @@ impl<'a> Builder<'a> {
             m = self.around_origin(&p, origin, ctm, t, m, &mut inner);
         }
         if self.boxes.is_some() {
-            self.record_box(el, &p, &st, m, &inner);
+            self.record_box(el, m, &inner);
         }
         self.effects(&p, m, inner, out, depth);
     }
 
     /// Keep the box of `el` for `crate::element_boxes`: the box of its
-    /// geometry with its stroke, mapped to the viewport (the box Chromium
-    /// gives an SVG element in `getBoundingClientRect`). A shape has it
+    /// geometry (its fill, no stroke), mapped to the viewport (the box
+    /// Chromium gives an SVG element in `getBoundingClientRect`). A shape has it
     /// even with no paint; another element has the boxes of its children
     /// and of what it drew. The first time an element is drawn counts (a
     /// `use` draws it again).
-    fn record_box(&mut self, el: &Element, p: &[(String, String)], st: &Style, m: M, inner: &[Node]) {
+    fn record_box(&mut self, el: &Element, m: M, inner: &[Node]) {
         let key = el as *const Element;
         let Some(boxes) = self.boxes.as_ref() else { return };
         let found = match el.name.as_str() {
             "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" => self.geometry(el).and_then(|(path, _)| {
                 let pts: Vec<PathCmd> = path.iter().map(|c| map_cmd(&m, *c)).collect();
-                let b = bbox(&pts)?;
-                let stroked = !matches!(st.stroke, crate::style::PaintSpec::None) && st.stroke_width > 0.0;
-                let non_scaling = get(p, "vector-effect").map(str::trim) == Some("non-scaling-stroke");
-                let pad = if !stroked { 0.0 } else if non_scaling { st.stroke_width * 0.5 } else { st.stroke_width * 0.5 * scale_of(&m) };
-                Some([b[0] - pad, b[1] - pad, b[2] + 2.0 * pad, b[3] + 2.0 * pad])
+                bbox(&pts)
             }),
             _ => {
                 let mut acc = drawn_box(inner);

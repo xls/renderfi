@@ -1,0 +1,35 @@
+<!-- wpt: css-flexbox/intrinsic-size/col-wrap-baseline-001.html; check: .flex -->
+<html><style>
+.flex {
+  display: flex;
+  flex-flow: column wrap;
+  height: 100px;
+  width: max-content;
+  position: relative;
+}
+.flex > div {
+  width: 10px;
+  min-height: 0;
+}
+</style>
+<body><div class="flex" style="align-items: baseline" data-expected-width="60">
+  <div style="flex: 0 0 40px; margin-left: 20px" data-offset-x="20"></div>
+  <div style="flex: 0 0 40px; margin-right: 20px" data-offset-x="20"></div>
+  <div style="flex: 0 0 100px" data-offset-x="50"></div>
+</div>
+<div class="flex" style="align-items: last baseline" data-expected-width="60">
+  <div style="flex: 0 0 40px; margin-left: 20px" data-offset-x="20"></div>
+  <div style="flex: 0 0 40px; margin-right: 20px" data-offset-x="20"></div>
+  <div style="flex: 0 0 100px" data-offset-x="50"></div>
+</div>
+
+<div class="flex" data-expected-width="40">
+  <div style="flex: 0 0 40px; margin-left: 20px" data-offset-x="20"></div>
+  <div style="flex: 0 0 40px; margin-right: 20px" data-offset-x="0"></div>
+  <div style="flex: 0 0 100px" data-offset-x="30"></div>
+</div>
+
+<div class="flex" style="height: auto; align-items: baseline" data-expected-width="50">
+  <div style="flex: 0 0 40px; margin-left: 20px" data-offset-x="20"></div>
+  <div style="flex: 0 0 40px; margin-right: 20px" data-offset-x="20"></div>
+</div></body></html>

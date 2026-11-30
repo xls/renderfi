@@ -1,0 +1,218 @@
+# WPT tests with check-layout-th.js that are not converted, and why.
+# Made by scripts/wpt_import.py: do not edit.
+css-flexbox/align-content-horiz-001a.html	float
+css-flexbox/align-content-horiz-001b.html	float
+css-flexbox/align-content-horiz-002.html	float
+css-flexbox/align-content-wrap-005.html	float
+css-flexbox/align-items-baseline-column-vert-lr-table-item.html	table layout (<table>); table layout (<tr>); table layout (<td>)
+css-flexbox/align-items-baseline-column-vert-rl-table-item.html	table layout (<table>); table layout (<tr>); table layout (<td>)
+css-flexbox/align-items-baseline-vert-lr-column-horz-table-item.html	table layout (<table>); table layout (<tr>); table layout (<td>)
+css-flexbox/align-items-baseline-vert-rl-column-horz-table-item.html	table layout (<table>); table layout (<tr>); table layout (<td>)
+css-flexbox/align-self-baseline-with-flex-wrap.html	table layout (<table>); table layout (<thead>); table layout (<tr>); table layout (<th>); table layout (<tbody>); table layout (<td>)
+css-flexbox/box-sizing-001.html	needs JS beyond checkLayout
+css-flexbox/canvas-dynamic-change-001.html	needs JS beyond checkLayout
+css-flexbox/change-column-flex-width.html	needs JS beyond checkLayout; needs JS: body onload; float
+css-flexbox/dynamic-grid-flex-abspos.html	needs JS beyond checkLayout
+css-flexbox/flex-aspect-ratio-img-column-017.html	an image renderfi does not get: data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" />
+css-flexbox/flex-base-size-ignores-min-max-width-001.html	float; float (clear)
+css-flexbox/flex-base-size-ignores-min-max-width-002.html	float; float (clear)
+css-flexbox/flex-basis-013.html	needs JS beyond checkLayout; no data-expected attributes in the markup
+css-flexbox/flex-basis-intrinsics-001.html	float
+css-flexbox/flex-basis-min-content-dynamic-001.html	needs JS beyond checkLayout
+css-flexbox/flex-column-relayout-assert.html	needs JS beyond checkLayout
+css-flexbox/flex-direction-column-overlap-001.html	needs JS beyond checkLayout
+css-flexbox/flex-item-compressible-001.html	an <input type=range> (a widget of rf-widgets)
+css-flexbox/flex-item-compressible-002.html	an <input type=range> (a widget of rf-widgets)
+css-flexbox/flex-item-min-max-width-intrinsic-contribution-001.html	needs JS beyond checkLayout
+css-flexbox/flex-minimum-height-flex-items-009.html	needs JS beyond checkLayout; needs JS: body onload
+css-flexbox/flex-minimum-height-flex-items-010.html	needs JS beyond checkLayout; needs JS: body onload
+css-flexbox/flex-minimum-height-flex-items-025.html	table layout (<table>); table layout (<td>)
+css-flexbox/flex-minimum-height-flex-items-031.html	needs JS beyond checkLayout; no data-expected attributes in the markup
+css-flexbox/flex-minimum-size-003.html	an image renderfi does not get: data:image/svg+xml,%3Csvg viewBox='0 0 1 1' width='8000' height='8000' xmlns='http://www.w3.org/2000/svg' %3E%3C/svg%3E
+css-flexbox/flex-outer-flexbox-column-recalculate-height-on-resize-001.html	needs JS: body onload; needs JS beyond checkLayout
+css-flexbox/flexbox_justifycontent-rtl-001.html	float; float (clear)
+css-flexbox/flexbox_justifycontent-rtl-002.html	float; float (clear)
+css-flexbox/flexbox_width-change-and-relayout-children.html	needs JS beyond checkLayout; needs JS: body onload
+css-flexbox/flexbox_width-wrapping-column.html	needs JS beyond checkLayout; needs JS: body onload
+css-flexbox/height-percentage-with-dynamic-container-size.html	needs JS beyond checkLayout
+css-flexbox/image-as-flexitem-size-001.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-001v.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-002.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-002v.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-003.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-003v.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-004.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-004v.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-005.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-005v.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-006.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-006v.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-007.html	float; float (clear)
+css-flexbox/image-as-flexitem-size-007v.html	float; float (clear)
+css-flexbox/negative-overflow-002.html	needs JS beyond checkLayout; no data-expected attributes in the markup
+css-flexbox/negative-overflow-003.html	needs JS beyond checkLayout; no data-expected attributes in the markup
+css-flexbox/negative-overflow-004-no-padding.html	needs JS beyond checkLayout; no data-expected attributes in the markup
+css-flexbox/negative-overflow.html	needs JS beyond checkLayout
+css-flexbox/overflow-auto-003.html	needs JS beyond checkLayout
+css-flexbox/overflow-auto-006.html	needs JS beyond checkLayout; no data-expected attributes in the markup
+css-flexbox/percentage-heights-011.html	needs JS beyond checkLayout
+css-flexbox/percentage-heights-012.html	needs JS beyond checkLayout; needs JS: body onload
+css-flexbox/percentage-heights-013.html	the element <object>; the element <embed>
+css-flexbox/percentage-size-quirks-002.html	quirks mode (no <!DOCTYPE html>)
+css-flexbox/percentage-size-quirks.html	quirks mode (no <!DOCTYPE html>)
+css-flexbox/quirks-auto-block-size-with-percentage-item.html	quirks mode (no <!DOCTYPE html>)
+css-flexbox/relayout-align-items.html	needs JS beyond checkLayout
+css-flexbox/relayout-image-load.html	needs JS beyond checkLayout
+css-flexbox/relayout-input.html	needs JS beyond checkLayout
+css-flexbox/shrinking-column-flexbox.html	needs JS beyond checkLayout
+css-flexbox/stretch-after-sibling-size-change.html	needs JS beyond checkLayout
+css-flexbox/stretched-child-shrink-on-relayout.html	needs JS beyond checkLayout
+css-flexbox/svg-root-as-flex-item-006.html	the element <svg> in HTML
+css-flexbox/svg-root-as-flex-item-007.html	the element <svg> in HTML
+css-flexbox/table-as-item-cross-size.html	table layout (<table>); table layout (<tr>); table layout (<td>)
+css-flexbox/table-with-percent-intrinsic-width.html	table layout (<table>); table layout (<td>)
+css-flexbox/text-as-flexitem-size-001.html	float; float (clear)
+css-flexbox/abspos/abspos-descendent-001.html	needs JS beyond checkLayout
+css-flexbox/abspos/flex-abspos-staticpos-align-content-001.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-001.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-002.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-003.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-004.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-005.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-006.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-007.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-008.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-001.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-002.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-003.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-rtl-004.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-001.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-002.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-003.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-align-self-vertWM-004.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-justify-content-001.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-justify-content-002.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-justify-content-003.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-justify-content-004.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-justify-content-005.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-justify-content-006.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-justify-content-007.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-justify-content-008.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-justify-content-rtl-001.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-justify-content-rtl-002.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-justify-content-vertWM-001.html	float; float (clear)
+css-flexbox/abspos/flex-abspos-staticpos-justify-content-vertWM-002.html	float; float (clear)
+css-flexbox/abspos/position-absolute-001.html	needs JS beyond checkLayout; no data-expected attributes in the markup
+css-flexbox/abspos/position-absolute-002.html	needs JS beyond checkLayout
+css-flexbox/abspos/position-absolute-004.html	needs JS beyond checkLayout; needs JS: body onload
+css-flexbox/abspos/position-absolute-012.html	needs JS beyond checkLayout; no data-expected attributes in the markup
+css-flexbox/abspos/position-absolute-013.html	needs JS beyond checkLayout; no data-expected attributes in the markup
+css-flexbox/alignment/flex-align-baseline-line-clamp-001.tentative.html	quirks (-webkit-box)
+css-flexbox/alignment/flex-align-baseline-line-clamp-002.tentative.html	quirks (-webkit-box)
+css-flexbox/alignment/flex-align-baseline-line-clamp-003.tentative.html	quirks (-webkit-box)
+css-flexbox/alignment/flex-align-baseline-multicol-001.html	multi-column
+css-flexbox/alignment/flex-align-baseline-multicol-002.html	multi-column
+css-flexbox/alignment/flex-align-baseline-multicol-003.html	multi-column
+css-flexbox/alignment/flex-align-baseline-table-001.html	table layout (<table>); table layout (<caption>); table layout (<tr>); table layout (<td>)
+css-flexbox/alignment/flex-align-baseline-table-002.html	table layout (<table>); table layout (<caption>); table layout (<tr>); table layout (<td>)
+css-flexbox/alignment/flex-align-baseline-table-003.html	table layout (<table>); table layout (<caption>); table layout (<tr>); table layout (<td>)
+css-flexbox/alignment/flex-content-alignment-with-abspos-001.html	needs JS beyond checkLayout; needs JS: body onload
+css-flexbox/alignment/multiline-align-self.html	quirks mode (no <!DOCTYPE html>)
+css-flexbox/intrinsic-size/col-wrap-005.html	float
+css-flexbox/intrinsic-size/col-wrap-010.html	float
+css-flexbox/intrinsic-size/col-wrap-018.html	float
+css-flexbox/intrinsic-size/col-wrap-019.html	float
+css-flexbox/intrinsic-size/col-wrap-calc-size-001.html	float; float (clear)
+css-flexbox/intrinsic-size/col-wrap-dynamic-002.html	needs JS beyond checkLayout
+css-flexbox/intrinsic-size/col-wrap-percentage-001.html	needs JS beyond checkLayout
+css-flexbox/intrinsic-size/percentage-gap-001.html	needs JS beyond checkLayout
+css-flexbox/intrinsic-size/row-005.html	float
+css-flexbox/intrinsic-size/row-008.html	needs JS beyond checkLayout; no data-expected attributes in the markup
+css-flexbox/intrinsic-size/row-compat-001.html	table layout (<table>); float; table layout (display: table); multi-column
+css-flexbox/intrinsic-size/row-wrap-001.html	float
+css-logical/logicalprops-block-size-vlr.html	table layout (display: table)
+css-logical/logicalprops-block-size.html	table layout (display: table)
+css-logical/logicalprops-inline-size-vlr.html	table layout (display: table)
+css-logical/logicalprops-inline-size.html	table layout (display: table)
+css-sizing/aspect-ratio-affects-container-width-when-height-changes.html	needs JS beyond checkLayout; float
+css-sizing/intrinsic-size-fallback-replaced.html	the element <iframe>; the element <video>; the element <svg> in HTML; an image renderfi does not get: data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'></svg>
+css-sizing/intrinsic-size-fallback-video.html	the element <video>; float; float (clear)
+css-sizing/keyword-min-max-width-with-fixed-width-contribution.html	float; float (clear)
+css-sizing/keyword-sizes-for-intrinsic-contributions.html	float; float (clear)
+css-sizing/keyword-sizes-on-floated-element.html	float
+css-sizing/min-max-width-contribution-box-sizing.html	float; float (clear)
+css-sizing/percentage-height-replaced-content-in-auto-cb.html	needs JS beyond checkLayout
+css-sizing/replaced-fractional-height-from-aspect-ratio.html	float; zoom
+css-sizing/replaced-keyword-max-width-contribution.html	float; float (clear)
+css-sizing/svg-intrinsic-size-001.html	the element <svg> in HTML
+css-sizing/svg-intrinsic-size-002.html	the element <svg> in HTML
+css-sizing/svg-intrinsic-size-003.html	the element <svg> in HTML
+css-sizing/svg-intrinsic-size-004.html	the element <svg> in HTML
+css-sizing/svg-intrinsic-size-008.html	the element <svg> in HTML
+css-sizing/svg-intrinsic-size-009.html	the element <svg> in HTML
+css-sizing/svg-intrinsic-size-010.html	the element <svg> in HTML
+css-sizing/svg-intrinsic-size-011.html	the element <svg> in HTML
+css-sizing/table-percentage-max-width-beside-float.html	float; table layout (display: table)
+css-sizing/table-percentage-min-width-below-float.html	float; table layout (display: table)
+css-sizing/table-percentage-min-width-beside-float.html	float; table layout (display: table)
+css-sizing/aspect-ratio/intrinsic-contribution-transferred-min-width-001.html	float; float (clear)
+css-sizing/aspect-ratio/replaced-element-043.html	table layout (<table>); table layout (<tr>); table layout (<td>)
+css-sizing/aspect-ratio/replaced-element-intrinsic-contribution-transferred-min-width-001.html	float; float (clear)
+css-sizing/aspect-ratio/table-element-002.html	table layout (<table>); table layout (<tr>); table layout (<td>)
+css-sizing/aspect-ratio/table-element-intrinsic-contribution-001.html	table layout (<table>); table layout (<tr>); table layout (<td>); float; float (clear)
+css-sizing/contain-intrinsic-size/auto-007.html	the element <svg> in HTML; the element <iframe>; the element <video>; needs JS beyond checkLayout; no data-expected attributes in the markup; multi-column
+css-sizing/contain-intrinsic-size/contain-intrinsic-size-009.html	needs JS beyond checkLayout
+css-sizing/contain-intrinsic-size/contain-intrinsic-size-028.html	an image renderfi does not get: /css/support/60x60-green.png; the element <svg> in HTML; the element <iframe>; the element <video>
+css-sizing/contain-intrinsic-size/contain-intrinsic-size-031.html	multi-column
+css-sizing/contain-intrinsic-size/contain-intrinsic-size-032.html	needs JS beyond checkLayout
+css-sizing/contain-intrinsic-size/contain-intrinsic-size-033.html	the element <svg> in HTML; the element <iframe>; the element <video>; needs JS beyond checkLayout; no data-expected attributes in the markup
+css-sizing/contain-intrinsic-size/contain-intrinsic-size-logical-003.html	an image renderfi does not get: /css/support/60x60-green.png; the element <svg> in HTML; the element <iframe>; the element <video>
+css-sizing/stretch/block-height-002.html	float; float (clear)
+css-sizing/stretch/block-height-005.html	float; float (clear)
+css-sizing/stretch/block-height-008.html	needs JS beyond checkLayout
+css-sizing/stretch/block-height-011.html	needs JS beyond checkLayout; no data-expected attributes in the markup
+css-sizing/stretch/content-contribution-001.html	float
+css-sizing/stretch/flex-item-height-002.html	float
+css-sizing/stretch/stretch-alias-block-size-001.tentative.html	needs JS beyond checkLayout; needs JS: body onload; float
+css-sizing/stretch/stretch-alias-inline-size-001.tentative.html	needs JS beyond checkLayout; needs JS: body onload; float; multi-column
+css-sizing/stretch/stretch-alias-max-block-size-001.tentative.html	needs JS beyond checkLayout; needs JS: body onload; float
+css-sizing/stretch/stretch-alias-max-inline-size-001.tentative.html	needs JS beyond checkLayout; needs JS: body onload; float; multi-column
+css-sizing/stretch/stretch-alias-min-block-size-001.tentative.html	needs JS beyond checkLayout; needs JS: body onload; float
+css-sizing/stretch/stretch-alias-min-inline-size-001.tentative.html	needs JS beyond checkLayout; needs JS: body onload; float; multi-column
+css-sizing/stretch/stretch-block-size-001.html	needs JS beyond checkLayout; needs JS: body onload; float
+css-sizing/stretch/stretch-block-size-002.html	needs JS beyond checkLayout; needs JS: body onload
+css-sizing/stretch/stretch-block-size-003.html	needs JS beyond checkLayout; needs JS: body onload
+css-sizing/stretch/stretch-inline-size-001.html	needs JS beyond checkLayout; needs JS: body onload; float; multi-column
+css-sizing/stretch/stretch-inline-size-002.html	needs JS beyond checkLayout; needs JS: body onload
+css-sizing/stretch/stretch-inline-size-003.html	needs JS beyond checkLayout; needs JS: body onload
+css-sizing/stretch/stretch-max-block-size-001.html	needs JS beyond checkLayout; needs JS: body onload; float
+css-sizing/stretch/stretch-max-inline-size-001.html	needs JS beyond checkLayout; needs JS: body onload; float; multi-column
+css-sizing/stretch/stretch-min-block-size-001.html	needs JS beyond checkLayout; needs JS: body onload; float
+css-sizing/stretch/stretch-min-inline-size-001.html	needs JS beyond checkLayout; needs JS: body onload; float; multi-column
+css-sizing/stretch/stretch-table-001.html	table layout (<table>); table layout (<tbody>); table layout (<tr>); table layout (<td>); table layout (<caption>)
+css-text/white-space/white-space-intrinsic-size-021.html	float; float (clear)
+css-position/position-absolute-fit-content-auto-margin.html	needs JS beyond checkLayout; table layout (display: table)
+css-position/position-absolute-with-negative-sized-imcb.html	table layout (display: table)
+css-align/abspos/table-align-self-stretch.html	table layout (display: table)
+css-align/abspos/table-justify-self-stretch.html	table layout (display: table)
+css-align/blocks/align-content-block-002.html	needs JS: an onclick handler; multi-column
+css-align/blocks/align-content-block-003.html	needs JS: an onclick handler; multi-column
+css-align/blocks/align-content-block-004.html	needs JS: an onclick handler; float; multi-column
+css-align/blocks/align-content-block-005.html	needs JS: an onclick handler; float; multi-column
+css-align/blocks/align-content-block-006.html	needs JS beyond checkLayout; needs JS: an onclick handler; float; multi-column
+css-align/blocks/align-content-block-007.html	needs JS beyond checkLayout; needs JS: an onclick handler; float; multi-column
+css-align/blocks/align-content-block-008.html	needs JS beyond checkLayout; needs JS: an onclick handler; float; multi-column
+css-align/blocks/align-content-block-009.html	needs JS beyond checkLayout; needs JS: an onclick handler; float; multi-column
+css-align/blocks/align-content-block-010.html	needs JS beyond checkLayout; needs JS: an onclick handler; float; multi-column
+css-align/blocks/align-content-block-011.html	needs JS beyond checkLayout; needs JS: an onclick handler; float; multi-column
+css-align/blocks/align-content-block-float-001.html	float
+css-align/content-distribution/default-overflow-alignment-single-axis-scroll-container.html	multi-column
+CSS2/normal-flow/auto-margins-used-values-with-floats.tentative.html	float
+CSS2/normal-flow/containing-block-percent-margin-bottom.html	needs JS beyond checkLayout
+CSS2/normal-flow/containing-block-percent-margin-left.html	needs JS beyond checkLayout
+CSS2/normal-flow/containing-block-percent-margin-right.html	needs JS beyond checkLayout
+CSS2/normal-flow/containing-block-percent-margin-top.html	needs JS beyond checkLayout
+CSS2/normal-flow/containing-block-percent-padding-bottom.html	needs JS beyond checkLayout
+CSS2/normal-flow/containing-block-percent-padding-left.html	needs JS beyond checkLayout
+CSS2/normal-flow/containing-block-percent-padding-right.html	needs JS beyond checkLayout
+CSS2/normal-flow/containing-block-percent-padding-top.html	needs JS beyond checkLayout

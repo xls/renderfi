@@ -1,0 +1,27 @@
+<!-- wpt: css-flexbox/align-self-014.html; check: .content -->
+<html><style>
+html, body {
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+.content {
+  align-self: center;
+}
+
+.content > div {
+  width: 400px;
+  display: inline-block;
+}
+</style>
+<body><div class="content" data-offset-x="0">
+  <div data-offset-x="0">X</div>
+  <div>X</div>
+  <div>X</div>
+  <div>X</div>
+  <div>X</div>
+</div></body></html>

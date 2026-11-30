@@ -414,7 +414,7 @@ pub type ElementBoxes = Vec<Option<[f32; 4]>>;
 
 /// The box `[x, y, w, h]` of each element of the SVG document `src`, by
 /// its number in [`shapes`], for tools (a dump of the tree): the box of
-/// its geometry with half of its stroke, in the coordinates of the
+/// its geometry (no stroke, as `getBoundingClientRect`), in the coordinates of the
 /// picture ([`Svg::width`] x [`Svg::height`], with the viewBox and the
 /// transforms worked out). `None`: the element is not drawn (the root, an
 /// element in `defs`, `display: none`, an element that is not a shape).

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Words as items of a flex box that is a span. Chromium draws every
+     line. (a) the words after an icon in an inline-flex span: the span is
+     as wide as the icon, the gap and the words. (b) a span with
+     writing-mode: vertical-rl in a flex column of spans: the same boxes as
+     with divs. (c) a flex span of two spans with words, 280 px wide: one
+     at the left, one at the right. (d) a flex column span of two spans:
+     one under the other. -->
+<html><head><style>
+body { margin: 16px; font: 700 20px sans-serif; }
+.title { display: inline-flex; align-items: center; gap: 12px; }
+.mark { width: 24px; height: 24px; }
+.spine { position: relative; display: inline-block; width: 40px; height: 220px; margin: 16px 16px 0 0; vertical-align: top; }
+.in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 12px 0; }
+.name { min-height: 0; overflow: hidden; writing-mode: vertical-rl; white-space: nowrap; }
+.foot { flex: none; display: flex; flex-direction: column; align-items: center; }
+.tag { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; font-size: 12px; }
+</style></head>
+<body>
+  <h2><span id="a" class="title"><svg id="mark" class="mark" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>Call the episode</span></h2>
+  <h2><span id="a0">Call the episode</span></h2>
+  <p><span id="c" style="display: flex; justify-content: space-between; width: 280px"><span id="c1">On now</span><span id="c2">8d left to play</span></span></p>
+  <p><span id="d" style="display: flex; flex-direction: column"><span id="d1">Show name</span><span id="d2">Play along</span></span></p>
+  <span class="spine" id="bs"><span class="in"><span id="bs-name" class="name">Shore Show</span> <span class="foot"><span id="bs-tag" class="tag">S3 · Ep 8</span></span></span></span>
+  <div class="spine" id="bd"><div class="in"><div id="bd-name" class="name">Shore Show</div> <div class="foot"><div id="bd-tag" class="tag">S3 · Ep 8</div></div></div></div>
+</body></html>

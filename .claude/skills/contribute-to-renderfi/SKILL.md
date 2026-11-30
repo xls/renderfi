@@ -31,7 +31,7 @@ The purpose of renderfi: AI agents port HTML/CSS (React) web apps to native apps
 |---|---|---|
 | a C function, a struct, an enum | `spec/renderfi.rfspec`, then `crates/rf-capi` | run rf-gen; [c-and-bindings.md](../../../docs/guide/c-and-bindings.md) |
 | a node type or a property | the `type` part of the spec, then the core | [markup.md](../../../docs/guide/markup.md) or [css.md](../../../docs/guide/css.md); a row in `docs/parity.md` for a CSS property |
-| a CSS feature | `crates/rf-markup` (parsing), `crates/rf-core` (style), `crates/rf-layout` | a case in `crates/renderfi/tests/css_parity.rs`; the row in `docs/parity.md` |
+| a CSS feature | `crates/rf-markup` (parsing), `crates/rf-core` (style), `crates/rf-layout` | a case in `crates/renderfi/tests/css_parity.rs`; the row in `docs/parity.md`; the WPT pages that pass now come out of `crates/renderfi/tests/wpt/expected-failures.txt` |
 | a widget | `crates/rf-widgets` behind a feature, or a crate of its own | [widgets.md](../../../docs/guide/widgets.md), the skins in `crates/rf-widgets/skins` |
 | a shader | `shaders`, then `scripts/compile_shaders.sh` and `cargo run -p rf-shadergen` | the HLSL, MSL and WGSL shaders are generated |
 | a platform backend | `crates/rf-platform/src/backend` | the page in `docs/platforms` |

@@ -1,0 +1,27 @@
+<!-- wpt: css-flexbox/flex-item-percentage-height-img-001.html; check: .flex-item -->
+<html><style>
+.flex-container {
+    display: flex;
+    height: 100%;
+}
+.flex-item {
+    border: 5px solid yellow;
+}
+img {
+    height: 100%;
+}
+</style>
+<body><div style="height: 200px">
+    <div class="flex-container">
+        <div class="flex-item" style="flex-basis: 0" data-expected-width="200" data-expected-height="200">
+            <img data-expected-width="190" data-expected-height="190" src="images/400x400.svg"/>
+        </div>
+    </div>
+</div>
+<div style="height: 200px">
+    <div class="flex-container">
+        <div class="flex-item" style="flex-basis: auto" data-expected-width="200" data-expected-height="200">
+            <img data-expected-width="190" data-expected-height="190" src="images/400x400.svg"/>
+        </div>
+    </div>
+</div></body></html>

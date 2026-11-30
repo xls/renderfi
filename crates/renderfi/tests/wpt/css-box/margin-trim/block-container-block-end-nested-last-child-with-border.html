@@ -1,0 +1,44 @@
+<!-- wpt: css-box/margin-trim/block-container-block-end-nested-last-child-with-border.html; check: .collapsed -->
+<html><style>
+.trim {
+    margin-trim: block;
+    outline: 1px solid blue;
+}
+container {
+    display: block;
+    width: min-content;
+}
+item {
+    display: block;
+    inline-size: 50px;
+    block-size: 10px;
+    background-color: green;
+}
+.collapsed {
+    block-size: 0px;
+    margin-block: 10px;
+}
+.border {
+    block-size: auto;
+    border: 10px solid black;
+    margin-block-end: 25px;
+}
+</style>
+<body>    <div id="target">
+        <container class="trim">
+            <container>
+                <item></item>
+
+                
+                <container style="margin-block-end: 300px;">
+                    
+                    <container class="border">
+                        <item style="margin-block-end: 20px;"></item>
+                        <item data-offset-y="58" class="collapsed"></item>
+                    </container>
+                    <item data-offset-y="68" class="collapsed"></item>
+                </container>
+            </container>
+            <item data-offset-y="68" class="collapsed"></item>
+        </container>
+    </div></body></html>

@@ -1,0 +1,153 @@
+<!-- wpt: css-sizing/keyword-sizes-on-replaced-element.html; check: .test -->
+<html><style>
+.wrapper {
+  display: inline-block;
+  vertical-align: top;
+  margin-right: 150px;
+}
+
+.test {
+  margin: 5px;
+  border: 3px solid;
+  padding: 2px;
+  width: auto;
+  height: auto;
+}
+
+/* Set the preferred size to small amount, to test that the min size works */
+.test.min-width  { width:  0px }
+.test.min-height { height: 0px }
+
+/* Set the preferred size to big amount, to test that the max size works */
+.test.max-width  { width:  500px }
+.test.max-height { height: 500px }
+
+/* stretch isn't widely supported, fall back to vendor-prefixed alternatives */
+.width.stretch      {      width: -moz-available;      width: -webkit-fill-available;      width: stretch }
+.min-width.stretch  {  min-width: -moz-available;  min-width: -webkit-fill-available;  min-width: stretch }
+.max-width.stretch  {  max-width: -moz-available;  max-width: -webkit-fill-available;  max-width: stretch }
+.height.stretch     {     height: -moz-available;     height: -webkit-fill-available;     height: stretch }
+.min-height.stretch { min-height: -moz-available; min-height: -webkit-fill-available; min-height: stretch }
+.max-height.stretch { max-height: -moz-available; max-height: -webkit-fill-available; max-height: stretch }
+</style>
+<body><div id="log"></div>
+
+
+<div class="wrapper" style="width: 200px; height: 100px">
+  <img class="test width height" style="width: 50px; height: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test width height" style="width: 50px; height: min-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test width height" style="width: 50px; height: fit-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test width height" style="width: 50px; height: max-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test width height" style="width: min-content; height: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test width height" style="width: min-content; height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test width height" style="width: min-content; height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test width height" style="width: min-content; height: max-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test width height" style="width: fit-content; height: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test width height" style="width: fit-content; height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test width height" style="width: fit-content; height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test width height" style="width: fit-content; height: max-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test width height" style="width: max-content; height: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test width height" style="width: max-content; height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test width height" style="width: max-content; height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test width height" style="width: max-content; height: max-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+
+  <br/>
+
+  <img class="test min-width height" style="min-width: 50px; height: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: 50px; height: min-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: 50px; height: fit-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: 50px; height: max-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: min-content; height: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: min-content; height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: min-content; height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: min-content; height: max-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: fit-content; height: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: fit-content; height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: fit-content; height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: fit-content; height: max-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: max-content; height: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: max-content; height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: max-content; height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test min-width height" style="min-width: max-content; height: max-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+
+  <br/>
+
+  <img class="test max-width height" style="max-width: 50px; height: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: 50px; height: min-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: 50px; height: fit-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: 50px; height: max-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: min-content; height: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: min-content; height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: min-content; height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: min-content; height: max-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: fit-content; height: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: fit-content; height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: fit-content; height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: fit-content; height: max-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: max-content; height: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: max-content; height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: max-content; height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test max-width height" style="max-width: max-content; height: max-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+</div>
+
+
+<div class="wrapper" style="width: 200px; height: 100px">
+  <img class="test width stretch" data-expected-width="190" data-expected-height="190" src="images/100x100.svg"/>
+  <img class="test min-width stretch" data-expected-width="190" data-expected-height="190" src="images/100x100.svg"/>
+  <img class="test max-width stretch" data-expected-width="190" data-expected-height="190" src="images/100x100.svg"/>
+  <img class="test height stretch" data-expected-width="90" data-expected-height="90" src="images/100x100.svg"/>
+  <img class="test min-height stretch" data-expected-width="90" data-expected-height="90" src="images/100x100.svg"/>
+  <img class="test max-height stretch" data-expected-width="90" data-expected-height="90" src="images/100x100.svg"/>
+</div>
+
+
+<div class="wrapper" style="width: 0px; height: 0px">
+  <img class="test width min-width max-width stretch" data-expected-width="10" data-expected-height="10" src="images/100x100.svg"/>
+  <img class="test height min-height max-height stretch" data-expected-width="10" data-expected-height="10" src="images/100x100.svg"/>
+  <img class="test width min-width max-width height min-height max-height stretch" data-expected-width="10" data-expected-height="10" src="images/100x100.svg"/>
+</div>
+
+
+<div class="wrapper" style="width: 200px; max-height: 100px">
+  <img class="test height stretch" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test min-height stretch" data-expected-width="10" data-expected-height="10" src="images/100x100.svg"/>
+  <img class="test max-height stretch" data-expected-width="510" data-expected-height="510" src="images/100x100.svg"/>
+
+  <img class="test height stretch" style="max-width: 50px" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test min-height stretch" style="min-width: 50px" data-expected-width="60" data-expected-height="10" src="images/100x100.svg"/>
+  <img class="test max-height stretch" style="max-width: 50px" data-expected-width="60" data-expected-height="510" src="images/100x100.svg"/>
+
+  <img class="test height stretch" style="min-width: 150px" data-expected-width="160" data-expected-height="160" src="images/100x100.svg"/>
+  <img class="test min-height stretch" style="min-width: 150px" data-expected-width="160" data-expected-height="10" src="images/100x100.svg"/>
+  <img class="test max-height stretch" style="max-width: 150px" data-expected-width="160" data-expected-height="510" src="images/100x100.svg"/>
+</div>
+
+
+<div class="wrapper" style="width: 200px; max-height: 100px">
+  <img class="test height" style="height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test min-height" style="min-height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test max-height" style="max-height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+
+  <img class="test height" style="max-width: 50px; height: fit-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test min-height" style="min-width: 50px; min-height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test max-height" style="max-width: 50px; max-height: fit-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+
+  <img class="test height" style="min-width: 150px; height: fit-content" data-expected-width="160" data-expected-height="160" src="images/100x100.svg"/>
+  <img class="test min-height" style="min-width: 150px; min-height: fit-content" data-expected-width="160" data-expected-height="160" src="images/100x100.svg"/>
+  <img class="test max-height" style="max-width: 150px; max-height: fit-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+</div>
+
+
+<div class="wrapper" style="width: 200px; max-height: 100px">
+  <img class="test height" style="height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test min-height" style="min-height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test max-height" style="max-height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+
+  <img class="test height" style="max-width: 50px; height: min-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+  <img class="test min-height" style="min-width: 50px; min-height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+  <img class="test max-height" style="max-width: 50px; max-height: min-content" data-expected-width="60" data-expected-height="60" src="images/100x100.svg"/>
+
+  <img class="test height" style="min-width: 150px; height: min-content" data-expected-width="160" data-expected-height="160" src="images/100x100.svg"/>
+  <img class="test min-height" style="min-width: 150px; min-height: min-content" data-expected-width="160" data-expected-height="160" src="images/100x100.svg"/>
+  <img class="test max-height" style="max-width: 150px; max-height: min-content" data-expected-width="110" data-expected-height="110" src="images/100x100.svg"/>
+</div></body></html>

@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Two flex: 1 buttons in a 380 px row with a gap of 4. The content of
+     the second (150 + 2 x 20 padding = 190) is wider than half the row, so
+     its automatic minimum size (min-width: auto, its min-content width)
+     keeps it wider. Chromium: .a 186 wide, .b at 190 and 190 wide. -->
+<html><head><style>
+.row { display: flex; gap: 4px; width: 380px; }
+.row > * { flex: 1; }
+.btn { display: inline-flex; align-items: center; justify-content: center; padding: 12px 20px; border: none; width: 100%; }
+.w { display: block; width: 150px; height: 10px; flex: none; }
+</style></head><body style="margin: 0">
+<div class="row"><button id="a" class="btn">View</button><button id="b" class="btn"><span class="w"></span></button></div>
+</body></html>

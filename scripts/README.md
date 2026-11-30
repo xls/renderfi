@@ -72,9 +72,11 @@ Not for Windows (no twins):
 | `check-apple.sh`, `check_windows.sh` | They check the code of another system from Linux or macOS. On Windows, `cargo check` checks the Windows code. |
 | `check_hlsl_on_vulkan.sh` | Runs the HLSL shaders on Vulkan, on Linux. |
 
-The Python scripts (`serve_web.py`, `bloat.py`, `api_inventory.py`, the
-`gen_*.py` and `make_test_*.py` files) are the same on every system:
-`python scripts\serve_web.py out\web\showcase`.
+The Python scripts (`serve_web.py`, `bloat.py`, `api_inventory.py`,
+`wpt_import.py`, the `gen_*.py` and `make_test_*.py` files) are the same on
+every system: `python scripts\serve_web.py out\web\showcase`.
+`wpt_import.py` turns a part of the Web Platform Tests into the box checks
+of `crates/renderfi/tests/wpt` (see the README there).
 
 ## What is different on Windows
 

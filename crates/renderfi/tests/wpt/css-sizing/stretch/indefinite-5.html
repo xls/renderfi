@@ -1,0 +1,15 @@
+<!-- wpt: css-sizing/stretch/indefinite-5.html; check: [data-expected-client-height] -->
+<html><style></style>
+<body>  <div style="display: flex;">
+    <div>
+      <div style="display: flex; height: stretch;" data-expected-client-height="0"></div>
+    </div>
+  </div>
+
+  <div style="display: flex;">
+    <div>
+      <div style="height: stretch;" data-expected-client-height="20">
+        <div style="height: 20px;"></div>
+      </div>
+    </div>
+  </div></body></html>

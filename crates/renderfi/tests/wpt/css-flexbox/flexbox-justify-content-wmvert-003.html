@@ -1,0 +1,32 @@
+<!-- wpt: css-flexbox/flexbox-justify-content-wmvert-003.html; check: .flexitem -->
+<html><style>
+.flexbox {
+  display: flex;
+  height: 100px;
+  background: orange;
+  border: 1px solid;
+  margin-bottom: 20px;
+  position: relative;
+}
+
+.flexitem {
+  width: 50px;
+  height: 50px;
+  background: blue;
+}
+</style>
+<body>Both should be Blue on top of Orange.
+<div class="flexbox" style="justify-content: left; writing-mode: vertical-rl;">
+  <div class="flexitem" data-offset-y="0"></div>
+</div>
+<div class="flexbox" style="justify-content: left; writing-mode: vertical-lr;">
+  <div class="flexitem" data-offset-y="0"></div>
+</div>
+
+Both should be Orange on top of Blue.
+<div class="flexbox" style="justify-content: right; writing-mode: vertical-rl;">
+  <div class="flexitem" data-offset-y="50"></div>
+</div>
+<div class="flexbox" style="justify-content: right; writing-mode: vertical-lr;">
+  <div class="flexitem" data-offset-y="50"></div>
+</div></body></html>

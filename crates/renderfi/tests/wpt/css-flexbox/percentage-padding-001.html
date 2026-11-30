@@ -1,0 +1,27 @@
+<!-- wpt: css-flexbox/percentage-padding-001.html; check: x-flexbox -->
+<html><style>
+x-flexbox {
+  display: flex;
+  height: 50px;
+  width: 500px;
+}
+
+x-item {
+  padding-left: 10%;
+  background: blue;
+  position: relative; /* Just so offsetLeft returns distance between x-item and div */
+}
+
+div {
+  height: 50px;
+  width: 50px;
+  background: orange;
+}
+</style>
+<body>If the item's % padding is calculated correctly, there is a blue square on the left and an orange square on the right, both 50x50.
+
+<x-flexbox>
+  <x-item>
+    <div data-offset-x="50"></div>
+  </x-item>
+</x-flexbox></body></html>
