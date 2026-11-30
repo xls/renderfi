@@ -30,15 +30,21 @@ static TABLE: Mutex<Option<FastMap<u64, Vec<Entry>>>> = Mutex::new(None);
 /// are returned and nothing is kept. The value check of `options` is
 /// always the engine's (`Ui::parse_options`), so it is not part of the key.
 pub(crate) fn parse(css: &str, options: ParseOptions) -> Result<Arc<Stylesheet>, Vec<Diagnostic>> {
+    parse_keeping(css, options, false).map(|(sheet, _)| sheet)
+}
+
+/// [`parse`]; with `keep`, a text with errors gives the sheet of its good
+/// rules and the errors (that sheet is not shared).
+pub(crate) fn parse_keeping(css: &str, options: ParseOptions, keep: bool) -> Result<(Arc<Stylesheet>, Vec<Diagnostic>), Vec<Diagnostic>> {
     let hash = BuildHasherDefault::<rf_util::FastHasher>::default().hash_one(css);
     let same = |e: &Entry| e.spans == options.spans && e.html == options.html && *e.css == *css;
     if let Some(sheet) = lock().as_ref().and_then(|t| t.get(&hash)).and_then(|list| list.iter().find(|e| same(e))).and_then(|e| e.sheet.upgrade()) {
-        return Ok(sheet);
+        return Ok((sheet, Vec::new()));
     }
     // (parsed without the lock: other threads may parse their own sheets)
     let (sheet, diags) = rf_markup::parse_stylesheet_with(css, options);
     if !diags.is_empty() {
-        return Err(diags);
+        return if keep { Ok((Arc::new(sheet), diags)) } else { Err(diags) };
     }
     let sheet = Arc::new(sheet);
     let mut table = lock();
@@ -49,7 +55,7 @@ pub(crate) fn parse(css: &str, options: ParseOptions) -> Result<Arc<Stylesheet>,
         !list.is_empty()
     });
     table.entry(hash).or_default().push(Entry { css: css.into(), spans: options.spans, html: options.html, sheet: Arc::downgrade(&sheet) });
-    Ok(sheet)
+    Ok((sheet, Vec::new()))
 }
 
 fn lock() -> std::sync::MutexGuard<'static, Option<FastMap<u64, Vec<Entry>>>> {

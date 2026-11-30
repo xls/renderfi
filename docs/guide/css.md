@@ -23,7 +23,7 @@ The differences from the web that matter most:
 | inherited value | `color`, `font-*`, `line-height`, `text-align`, `direction`, `white-space`, `text-rendering`, `cursor` come from the parent | |
 | `<style>` in markup | rules for the whole UI. The sheet belongs to the root it was loaded with | |
 | `<link rel="stylesheet" href="app.css"/>` in markup | a file from the [assets](assets.md), in order with the `<style>` blocks | |
-| `ui.set_stylesheet(name, css)`, `ui.set_stylesheet_file(name, path)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place | |
+| `ui.set_stylesheet(name, css)`, `ui.set_stylesheet_file(name, path)` | a named sheet. Sheets apply in the order they were first added. Setting a name again replaces the sheet and keeps its place. A sheet with a parse error changes nothing; `ui.set_stylesheet_with(&StylesheetInfo { name, css, errors: SheetErrors::KeepGoodRules, .. })` keeps the good rules instead, as a browser does, and gives the errors | |
 | `style="..."`, attributes, `ui.set(...)`, `ui.set_style(...)` | set on the node itself, like an inline style | strongest |
 
 Inside the sheets, the normal cascade applies: `!important`, then the [`@layer`](#layer), then specificity (ids, then classes/attributes/states, then types), then source order.

@@ -899,9 +899,29 @@ impl Ui {
 
     /// Add or replace the stylesheet called `name`. Replacing keeps its place
     /// in the cascade, so swapping a theme is `set_stylesheet("theme", css)`.
-    /// On parse errors nothing changes.
+    /// On parse errors nothing changes ([`Ui::set_stylesheet_with`] can keep
+    /// the good rules instead).
     pub fn set_stylesheet(&mut self, name: &str, css: &str) -> Result<(), Vec<Diagnostic>> {
         self.set_stylesheet_from(name, None, css)
+    }
+
+    /// Add or replace a stylesheet as `info` says: its name, its text, the
+    /// file the text was read from, and what parse errors do
+    /// ([`SheetErrors`]). Gives the parse errors: `Err` when the sheet was
+    /// refused (nothing changed), `Ok` with the errors of the rules that
+    /// were left out when the good rules were kept (as a browser and a
+    /// `<link>` do).
+    pub fn set_stylesheet_with(&mut self, info: &StylesheetInfo) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
+        let parse = rf_trace::startup::span("stylesheet: parse");
+        // (parsed once per process: a second `Ui` with the same text shares the sheet)
+        let (sheet, errors) = sheet_cache::parse_keeping(info.css, self.parse_options(), info.errors == SheetErrors::KeepGoodRules)?;
+        drop(parse);
+        self.forget_sheet_file(info.name);
+        if let Some(file) = info.file {
+            self.sheet_files.push((info.name.to_string(), file.into()));
+        }
+        self.set_sheet(info.name, sheet); // with @import: put together from files (assets/refs.rs)
+        Ok(errors)
     }
 
     /// Like [`Ui::set_stylesheet`], for CSS text that was read from the file
@@ -912,16 +932,7 @@ impl Ui {
     /// is not in [`Ui::stylesheet_files`] ([`Ui::set_stylesheet_file`]
     /// reads an asset file). `None` is [`Ui::set_stylesheet`].
     pub fn set_stylesheet_from(&mut self, name: &str, file: Option<&str>, css: &str) -> Result<(), Vec<Diagnostic>> {
-        let parse = rf_trace::startup::span("stylesheet: parse");
-        // (parsed once per process: a second `Ui` with the same text shares the sheet)
-        let sheet = sheet_cache::parse(css, self.parse_options())?;
-        drop(parse);
-        self.forget_sheet_file(name);
-        if let Some(file) = file {
-            self.sheet_files.push((name.to_string(), file.into()));
-        }
-        self.set_sheet(name, sheet); // with @import: put together from files (assets/refs.rs)
-        Ok(())
+        self.set_stylesheet_with(&StylesheetInfo { name, css, file, errors: SheetErrors::Reject }).map(|_| ())
     }
 
     /// Sheet `name` is not text read from a file (any more).
@@ -2121,6 +2132,31 @@ fn has_node_function(decls: &str) -> bool {
 fn has_cascade_keyword(decls: &str) -> bool {
     let b = decls.as_bytes();
     b.windows(7).any(|w| w.eq_ignore_ascii_case(b"inherit")) || b.windows(12).any(|w| w.eq_ignore_ascii_case(b"revert-layer"))
+}
+
+/// What [`Ui::set_stylesheet_with`] does with a sheet that has parse errors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SheetErrors {
+    /// Nothing changes: the errors come back as `Err` (an app's own CSS,
+    /// where an error is a bug to fix).
+    #[default]
+    Reject,
+    /// The good rules are used and the bad ones left out, as a browser
+    /// does (CSS text of a web page); the errors come back as `Ok`.
+    KeepGoodRules,
+}
+
+/// A stylesheet for [`Ui::set_stylesheet_with`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StylesheetInfo<'a> {
+    /// The sheet's name: a sheet of the same name is replaced in its place.
+    pub name: &'a str,
+    /// The CSS text.
+    pub css: &'a str,
+    /// The file the text was read from, to show in tools (see
+    /// [`Ui::set_stylesheet_from`]). It is not read.
+    pub file: Option<&'a str>,
+    pub errors: SheetErrors,
 }
 
 /// A box whose size does not depend on what it shows (the natural size of
