@@ -3713,7 +3713,7 @@ impl<'a> Adapter<'a> {
             VerticalAlign::TextBottom => InlineAlign::Baseline(h - em * 0.25),
             // the first text line in the box, else the bottom of the box;
             // sub, super and lengths move it from there
-            raised => InlineAlign::Baseline(self.first_baseline(child).map_or(h, |b| px(m.top) + b) + raised.raise(em, 1.25)),
+            raised => InlineAlign::Baseline(self.first_baseline(child).map_or(h, |b| px(m.top) + b) + raised.raise(em, em * 1.25)),
         };
         let bx = InlineBox { offset: 0, width: w, height: h, align };
         let c = InlineChild { bx, margin: (px(m.left), px(m.top)), across: px(m.left) + px(m.right), natural: natural.unwrap_or(r.width), limit };
@@ -4095,7 +4095,7 @@ impl L::LayoutTree for &Adapter<'_> {
         // a textarea does not grow with its text (it scrolls): 10 em by 3
         // lines; with `field-sizing: content` it is as tall as its lines
         if is_kind(self.ctx, node, self.types.textarea) && ts.bits & TextStyle::FIELD_CONTENT == 0 {
-            let (w, h) = ((ts.font_size * 10.0).ceil(), (ts.font_size * ts.line_height * 3.0).ceil());
+            let (w, h) = ((ts.font_size * 10.0).ceil(), (ts.line_px() * 3.0).ceil());
             return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
         }
         // a plain text (no spans, no boxes inside): asked before in this layout?
@@ -5981,7 +5981,7 @@ impl FrameState {
             // A new `rem` or `rlh`: a node that uses it may sit below a node
             // whose children inherit the same as before, where this walk
             // stops. Style every node again in one more round (rare).
-            let lh = cs.text.font_size * cs.text.line_height;
+            let lh = cs.text.line_px();
             if (self.root_font.to_bits() != cs.text.font_size.to_bits() && self.units_used & rf_core::LenEnv::REM != 0) || (self.root_lh.to_bits() != lh.to_bits() && self.units_used & rf_core::LenEnv::RLH != 0) {
                 self.style_dirty.insert(id);
             }
@@ -6044,10 +6044,10 @@ impl FrameState {
             Some(a) => {
                 // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
                 let mut node_env = self.len_env(cs.text.font_size, self.root_font, pass.viewport);
-                node_env.lh = cs.text.font_size * cs.text.line_height;
+                node_env.lh = cs.text.line_px();
                 node_env.dark = if cs.text.rare != 0 { cs.text.rare().dark(pass.inputs.dark) } else { pass.inputs.dark };
                 let mut font_env = self.len_env(parent.text.font_size, self.root_font, pass.viewport);
-                font_env.lh = parent.text.font_size * parent.text.line_height;
+                font_env.lh = parent.text.line_px();
                 let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env, vars: &vars };
                 let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);
                 self.units_used |= node_env.used.get() | font_env.used.get();

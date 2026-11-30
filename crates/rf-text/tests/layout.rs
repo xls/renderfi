@@ -71,6 +71,66 @@ fn baseline_half_leading() {
     assert!((l.lines[0].baseline - (hl + a)).abs() < EPS);
 }
 
+/// Noto Sans with other vertical metrics: hhea and OS/2 typo ascender,
+/// descender and line gap, and the USE_TYPO_METRICS bit.
+fn with_metrics(hhea: (i16, i16, i16), typo: (i16, i16, i16), use_typo: bool) -> Font {
+    let mut b = font_bytes("NotoSans-Regular.ttf");
+    let tables = u16::from_be_bytes([b[4], b[5]]) as usize;
+    let offset = |b: &[u8], tag: &[u8; 4]| {
+        (0..tables).map(|i| 12 + 16 * i).find(|&r| &b[r..r + 4] == tag).map(|r| u32::from_be_bytes([b[r + 8], b[r + 9], b[r + 10], b[r + 11]]) as usize).unwrap()
+    };
+    let put = |b: &mut [u8], at: usize, v: i16| b[at..at + 2].copy_from_slice(&v.to_be_bytes());
+    let (h, o) = (offset(&b, b"hhea"), offset(&b, b"OS/2"));
+    for (i, v) in [hhea.0, hhea.1, hhea.2].into_iter().enumerate() {
+        put(&mut b, h + 4 + 2 * i, v);
+    }
+    for (i, v) in [typo.0, typo.1, typo.2].into_iter().enumerate() {
+        put(&mut b, o + 68 + 2 * i, v);
+    }
+    let sel = u16::from_be_bytes([b[o + 62], b[o + 63]]);
+    let sel = if use_typo { sel | 1 << 7 } else { sel & !(1 << 7) };
+    b[o + 62..o + 64].copy_from_slice(&sel.to_be_bytes());
+    Font::from_bytes(b).unwrap()
+}
+
+/// The lines of `text` at `size` px with `line-height: normal`.
+fn normal_lines(font: Font, text: &str, size: f32) -> Vec<LineInfo> {
+    let mut fc = FontCollection::new();
+    fc.add(font);
+    let st = TextStyle { size, line_height: 0.0, ..TextStyle::default() };
+    layout(&fc, &[Span { text, style: st }], &LayoutOptions::default()).lines
+}
+
+#[test]
+fn line_height_normal_rounds_like_browsers() {
+    // ascender 945, descender -255, no line gap, USE_TYPO_METRICS (a font
+    // of a real port). At 13 px: 12.285 + 3.315; Chromium rounds each one:
+    // 12 + 3 = 15 px a line, the baseline 12 px below the top.
+    let f = || with_metrics((945, -255, 0), (945, -255, 0), true);
+    let lines = normal_lines(f(), "ab\ncd", 13.0);
+    assert_eq!(lines.len(), 2);
+    for (i, l) in lines.iter().enumerate() {
+        assert_eq!((l.top, l.height, l.baseline - l.top), (15.0 * i as f32, 15.0, 12.0), "line {i}");
+    }
+    // at 14 px: 13.23 + 3.57 is 13 + 4
+    let l = normal_lines(f(), "ab", 14.0)[0];
+    assert_eq!((l.height, l.baseline), (17.0, 13.0));
+    // without USE_TYPO_METRICS the hhea values count: 1100 and -300 at 13
+    // px are 14.3 + 3.9, 14 + 4
+    let l = normal_lines(with_metrics((1100, -300, 0), (945, -255, 0), false), "ab", 13.0)[0];
+    assert_eq!((l.height, l.baseline), (18.0, 14.0));
+    // a line gap is rounded too and goes half above, half below: 945,
+    // -255 and 200 at 13 px are 12 + 3 + 3 (2.6)
+    let l = normal_lines(with_metrics((945, -255, 200), (945, -255, 200), true), "ab", 13.0)[0];
+    assert_eq!((l.height, l.baseline), (18.0, 13.5));
+    // a number keeps its exact height
+    let mut fc = FontCollection::new();
+    fc.add(f());
+    let st = TextStyle { size: 13.0, line_height: 1.25, ..TextStyle::default() };
+    let l = layout(&fc, &[Span { text: "ab", style: st }], &LayoutOptions::default()).lines[0];
+    assert!((l.height - 16.25).abs() < EPS);
+}
+
 #[test]
 fn kerning_applies_between_same_font_and_size() {
     let fc = coll();

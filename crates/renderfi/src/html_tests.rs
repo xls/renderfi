@@ -324,3 +324,19 @@ fn details_content_open_and_the_file_button() {
     assert_ne!(color(&ui, "s"), 0xFF00_00FF);
     assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
 }
+
+/// `line-height: normal` (the preset's, as in browsers): the font's ascent,
+/// descent and line gap, each rounded to whole pixels. The built-in sans
+/// font (Noto Sans) has 1.069 and 0.293 em and no gap: at 16 px 17.1 + 4.69
+/// is 17 + 5, at 13 px 13.9 + 3.81 is 14 + 4.
+#[test]
+fn line_height_normal_comes_from_the_font() {
+    let (ui, _) = load(r#"<link rel="preset" href="html">
+<div><p id="a" style="margin: 0">one<br>two</p><p id="b" style="margin: 0; font-size: 13px">one<br>two</p><p id="c" style="margin: 0; font: 13px sans-serif">x</p></div>"#);
+    let lines = |id: &str| ui.layout(ui.find(id).unwrap()).unwrap().text.as_ref().unwrap().lines.iter().map(|l| (l.top, l.height, l.baseline)).collect::<Vec<_>>();
+    assert_eq!(lines("a"), [(0.0, 22.0, 17.0), (22.0, 22.0, 39.0)]);
+    assert_eq!(lines("b"), [(0.0, 18.0, 14.0), (18.0, 18.0, 32.0)]);
+    assert_eq!(rect(&ui, "a").3, 44.0);
+    // the `font` shorthand sets `line-height: normal` too
+    assert_eq!(rect(&ui, "c").3, 18.0);
+}

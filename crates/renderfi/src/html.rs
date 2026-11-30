@@ -35,12 +35,13 @@ use std::sync::Arc;
 pub(crate) const SHEET: &str = "preset:html";
 
 /// What browsers have built in, as far as it matters here: black text on
-/// white at 16 px, blue links. In a layer, so any rule of the app wins,
+/// white at 16 px, `line-height: normal` (the height from the font), blue
+/// links. In a layer, so any rule of the app wins,
 /// whatever its selector (`:root { font-size: 13px }` brings back the
 /// app's size).
 const STYLES: &str = "
 @layer preset-html {
-  :root { font-size: 16px; color: black; user-select: text }
+  :root { font-size: 16px; line-height: normal; color: black; user-select: text }
   head, title, meta { display: none }
   body { margin: 8px }
   p, ul, ol, dl, pre, figure, blockquote { margin: 1em 0 }

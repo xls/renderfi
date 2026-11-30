@@ -58,7 +58,8 @@ fn font_size_and_line_height_with_a_slash() {
     assert_eq!(font("font: 12/1.5 sans-serif"), (12.0, 1.5));
     assert_eq!(font("font: 12 / 30px sans-serif"), (12.0, 2.5));
     assert_eq!(font("font: 12px/30px sans-serif"), (12.0, 2.5));
-    assert_eq!(font("font: 14 sans-serif"), (14.0, 1.25));
+    // (`normal`: the height from the font)
+    assert_eq!(font("font: 14 sans-serif"), (14.0, 0.0));
     let l = styled("font: 700 14/2 sans-serif");
     assert_eq!((l.style.text.font_size, l.style.text.line_height, l.style.text.weight), (14.0, 2.0, 700));
 }
