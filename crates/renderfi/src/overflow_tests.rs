@@ -105,6 +105,69 @@ fn field_sizing_content_sizes_fields_by_their_text() {
     assert!(rect(&ui, "short").2 > short * 2.0);
 }
 
+/// `field-sizing: content` on a textarea: each typed Enter makes it a
+/// line taller, a deleted line a line shorter, within min- and
+/// max-height (then the text scrolls). The layout after each key is the
+/// layout a full update makes.
+#[test]
+fn a_content_sized_textarea_follows_its_lines() {
+    let css = "textarea { font-size: 16; line-height: 20px; field-sizing: content; width: 200; min-height: 40px; max-height: 100px }";
+    let mut ui = page(css, r#"<box style="flex-direction: column; align-items: flex-start"><textarea id="ta" text="one"/></box>"#);
+    let ta = ui.find("ta").unwrap();
+    assert_eq!(rect(&ui, "ta").3, 40.0, "min-height");
+    ui.focus(Some(ta));
+    ui.input(Input::Key { key: Key::End, pressed: true, mods: Modifiers::default() });
+    let mut heights = vec![];
+    for _ in 0..6 {
+        ui.input(Input::Key { key: Key::Enter, pressed: true, mods: Modifiers::default() });
+        ui.input(Input::Text("x".into()));
+        ui.update(400.0, 300.0);
+        heights.push(rect(&ui, "ta").3);
+        // incremental equals full
+        let mut full = page(css, &format!(r#"<box style="flex-direction: column; align-items: flex-start"><textarea id="ta" text="{}"/></box>"#, ui.get(ta, "text").unwrap().as_str().unwrap().replace('\n', "&#10;")));
+        full.update(400.0, 300.0);
+        assert_eq!(rect(&full, "ta"), rect(&ui, "ta"), "incremental = full");
+    }
+    assert_eq!(heights, [40.0, 60.0, 80.0, 100.0, 100.0, 100.0], "a line per Enter, up to max-height");
+    // then the text scrolls inside
+    ui.display_list();
+    assert_eq!(ui.scroll_offset(ta).1, 40.0, "the text scrolls to the caret");
+    // deleting lines: a line shorter each
+    let mut shrink = vec![];
+    for _ in 0..5 {
+        ui.input(Input::Key { key: Key::Backspace, pressed: true, mods: Modifiers::default() });
+        ui.input(Input::Key { key: Key::Backspace, pressed: true, mods: Modifiers::default() });
+        ui.update(400.0, 300.0);
+        shrink.push(rect(&ui, "ta").3);
+    }
+    assert_eq!(shrink, [100.0, 100.0, 80.0, 60.0, 40.0], "a line shorter per deleted line");
+    assert_eq!(ui.get(ta, "text").unwrap().as_str(), Some("one\nx"));
+}
+
+/// `field-sizing: content` on an input: it gets wider with each typed
+/// letter and narrower with each deleted one, within min- and max-width.
+#[test]
+fn a_content_sized_input_grows_as_one_types() {
+    let css = "input { font-size: 16; field-sizing: content; min-width: 30px; max-width: 120px }";
+    let mut ui = page(css, r#"<box style="flex-direction: column; align-items: flex-start"><input id="i"/></box>"#);
+    let i = ui.find("i").unwrap();
+    assert_eq!(rect(&ui, "i").2, 30.0, "min-width when empty");
+    ui.focus(Some(i));
+    let mut widths = vec![];
+    for _ in 0..20 {
+        ui.input(Input::Text("w".into()));
+        ui.update(400.0, 300.0);
+        widths.push(rect(&ui, "i").2);
+    }
+    assert!(widths[4] > 30.0 && widths[5] > widths[4], "grows: {widths:?}");
+    assert_eq!(widths[19], 120.0, "max-width: {widths:?}");
+    for _ in 0..17 {
+        ui.input(Input::Key { key: Key::Backspace, pressed: true, mods: Modifiers::default() });
+    }
+    ui.update(400.0, 300.0);
+    assert_eq!(rect(&ui, "i").2, widths[2], "shrinks: {widths:?}");
+}
+
 /// `calc-size()` is read: the basis, with `size` in the expression;
 /// `interpolate-size` is read with no problem.
 #[test]
