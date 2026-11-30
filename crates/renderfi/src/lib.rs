@@ -769,6 +769,48 @@ impl Ui {
         self.apply_plan(node, plan)
     }
 
+    /// A bound `style` (`style={off ? "display: none" : ""}`) got the new
+    /// text `new`; `old` is the text it set before. As in React, the new
+    /// text replaces the old one: a declaration of `old` that `new` does
+    /// not have goes (an empty text clears them all), then `new` is set.
+    pub(crate) fn replace_bound_style(&mut self, node: NodeId, old: Option<&str>, new: &str) -> Result<(), Error> {
+        if let Some(old) = old.filter(|o| *o != new) {
+            // the properties set as values on the node, by their atoms
+            let atoms = |ui: &Ui, css: &str| -> Vec<Atom> { rf_core::effects::split_top(css, ';').into_iter().filter_map(|d| plan_style(&NodeDecls { ctx: &ui.ctx, node }, d).ok()).flatten().map(|(a, _)| a).collect() };
+            // the declarations of the node's own style (custom properties,
+            // `!important`, `var()`), by their names, longhands for shorthands
+            let names = |css: &str| -> Vec<String> {
+                let mut out = Vec::new();
+                for decl in rf_core::effects::split_top(css, ';') {
+                    let Some((k, v)) = decl.split_once(':') else { continue };
+                    let k = k.trim();
+                    let k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
+                    if rf_markup::expand_shorthand(&k, v.trim(), &mut |name, _| out.push(name.to_string())) != rf_markup::Expanded::Yes {
+                        out.push(k);
+                    }
+                }
+                out
+            };
+            let (keep_atoms, keep_names) = (atoms(self, new), names(new));
+            for a in atoms(self, old) {
+                if !keep_atoms.contains(&a) && self.ctx.get_set(node, a).is_some() {
+                    self.ctx.set(node, a, Value::Null)?;
+                }
+            }
+            for name in names(old) {
+                if keep_names.contains(&name) {
+                    continue;
+                }
+                if name.starts_with("--") {
+                    self.set_css_var(node, &name, None)?;
+                } else if self.frame.has_own_decls(node) {
+                    self.frame.set_own_decl(node, &name, None, false);
+                }
+            }
+        }
+        self.set_style(node, new)
+    }
+
     /// Set a CSS custom property on the node's own style (`--level`,
     /// `"40%"`), or take it away (None). It is what `style="--level: 40%"`
     /// does in markup and `el.style.setProperty` on the web: the node and

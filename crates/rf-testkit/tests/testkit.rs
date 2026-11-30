@@ -75,6 +75,24 @@ fn text_finds_the_written_and_the_shown_text() {
     assert_eq!(app.count(&text("sign up free")), 0);
 }
 
+/// A bound `style` that turns to "" clears the style it set (React sets
+/// the whole style again).
+#[test]
+fn a_style_binding_that_turns_empty_clears_the_style() {
+    let page = r#"<link rel="preset" href="html"><html><body>
+      <div id="a" style={off ? "display: none" : ""}>empty after</div>
+      <div id="b" style={off ? "display: none" : "display: block"}>a value after</div>
+    </body></html>"#;
+    let mut app = TestApp::markup(page, (300.0, 200.0));
+    app.ui.set_data("off", true);
+    app.frame();
+    app.expect(css("#a")).hidden();
+    app.ui.set_data("off", false);
+    app.frame();
+    app.expect(css("#b")).visible();
+    app.expect(css("#a")).visible();
+}
+
 /// An inline element (`b`, `span`, `a`) has the text it holds, also when
 /// its words are pieces of an anonymous text: in a button (a flex row),
 /// alone in a block, among other text, bound to data and with a
