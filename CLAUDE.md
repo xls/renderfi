@@ -64,6 +64,7 @@ scripts/check_windows.sh clippy
 scripts/check_web.sh clippy -- -D warnings
 scripts/check_guide.sh
 scripts/build_angelscript_example.sh
+scripts/build_quickjs_example.sh
 scripts/build_plugin_example.sh
 scripts/check_features.sh size
 ```
