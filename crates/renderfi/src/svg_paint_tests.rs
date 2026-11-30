@@ -340,3 +340,36 @@ fn shape_rules_follow_a_change_of_a_variable() {
     ui.set_style(svg, "--c: #000000").unwrap();
     assert_eq!(px(&mut ui, 12, 18), 0xff00_0000, "set_style");
 }
+
+/// dump_tree lists the elements of an inline svg's picture under the
+/// node, marked with `~` (they are not nodes), with their boxes in page
+/// coordinates: after the viewBox, the transforms and the page's CSS.
+#[test]
+fn dump_tree_shows_the_elements_of_an_inline_svg() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".mood .mood-white { stroke-width: 2 }").unwrap();
+    let root = ui
+        .load_markup(
+            r#"<box style="align-items: flex-start; padding: 10px">
+              <svg id="m" class="mood" style="width: 40px; height: 40px; padding: 5px" viewBox="0 0 20 20">
+                <defs><circle id="dot" r="1"/></defs>
+                <g class="mood-body" transform="translate(2 4)">
+                  <circle class="mood-white" cx="5" cy="5" r="3" fill="white" stroke="black"/>
+                  <circle id="p" class="mood-pupil look" cx="5" cy="5" r="1"/>
+                </g>
+              </svg>
+            </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 200.0);
+    let dump = ui.dump_tree();
+    let lines: Vec<&str> = dump.lines().filter(|l| l.trim_start().starts_with('~')).collect();
+    // the content box is at 15,15 and 30 x 30 (border-box): one unit is
+    // 1.5 px; the white has a stroke of 2 from the page's CSS (1 unit out
+    // each side)
+    assert_eq!(lines, ["    ~ g .mood-body [19.5 22.5 12x12]", "      ~ circle .mood-white [19.5 22.5 12x12]", "      ~ circle #p .mood-pupil .look [24 27 3x3]"], "{dump}");
+    // right under the svg node, one level deeper
+    let at = dump.lines().position(|l| l.trim_start().starts_with("svg #m")).unwrap();
+    assert_eq!(dump.lines().nth(at + 1), Some(lines[0]));
+}

@@ -10345,6 +10345,44 @@ impl FrameState {
         None
     }
 
+    /// The elements of the picture of an inline `<svg>` node, for
+    /// [`Frame::dump`]: one line each, under the node, with the tag, id,
+    /// classes and the box in page coordinates (after the viewBox and
+    /// the transforms). They start with `~`: they are not nodes (the
+    /// picture is one node; page CSS reaches its elements through shape
+    /// rules, svg_shapes.rs). Only elements that are drawn are listed. An
+    /// svg with `src` shows a file, as an `<img>` does: no lines.
+    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize) {
+        let Some(Value::String(src)) = ctx.get_set(id, atoms::SRC) else { return };
+        if !src.starts_with("inline-svg:") && !src.starts_with("document-svg:") {
+            return;
+        }
+        let Some(l) = self.layout(id) else { return };
+        let Some(Graphic::Vector(v)) = l.image() else { return };
+        let shapes = v.shapes();
+        // (the depth of an element in the picture: the root is the node)
+        let level = |mut i: usize| {
+            let mut d = 0usize;
+            while let Some(p) = shapes.get(i).and_then(|s| s.parent) {
+                d += 1;
+                i = p as usize;
+            }
+            d
+        };
+        let round = |v: f32| (v * 100.0).round() / 100.0;
+        for (i, b) in v.element_boxes(l.content, l.style.text.svg_paint()) {
+            let Some(s) = shapes.get(i) else { continue };
+            let _ = write!(out, "{}~ {}", "  ".repeat(depth + level(i).saturating_sub(1)), s.name);
+            if let Some(v) = s.attr("id").map(str::trim).filter(|v| !v.is_empty()) {
+                let _ = write!(out, " #{v}");
+            }
+            for c in s.attr("class").unwrap_or("").split_whitespace() {
+                let _ = write!(out, " .{c}");
+            }
+            let _ = writeln!(out, " [{} {} {}x{}]", round(b[0]), round(b[1]), round(b[2]), round(b[3]));
+        }
+    }
+
     pub fn dump(&self, ctx: &Context, language: Option<crate::lang::ActiveLang<'_>>) -> String {
         let mut out = String::new();
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
@@ -10380,6 +10418,7 @@ impl FrameState {
                 let _ = write!(out, " shown={:?}", resolve_text(ctx, id, language));
             }
             out.push('\n');
+            self.dump_svg_elements(&mut out, ctx, id, depth + 1);
             for &c in n.children.iter().rev() {
                 stack.push((c, depth + 1));
             }

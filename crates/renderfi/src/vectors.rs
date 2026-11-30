@@ -61,9 +61,7 @@ impl VectorImage {
         if self.picture.has_text() && fonts.is_none() {
             return None;
         }
-        let p = rf_core::svg_paint::SvgPaint::of(svg);
-        let host = rf_svg::Host { inherited: p.declarations(p.set & !p.own), own: p.declarations(p.own), shapes: p.shape_declarations() };
-        let picture = Picture::with_pixel_limit(&rf_svg::parse_hosted(&self.source, &host).ok()?, self.max_pixels);
+        let picture = Picture::with_pixel_limit(&rf_svg::parse_hosted(&self.source, &host_of(svg)).ok()?, self.max_pixels);
         if let Some((fonts, set)) = fonts {
             picture.prepare_text(&rf_render::svg::TextFonts { fonts, sans: set.sans, mono: set.mono });
         }
@@ -73,6 +71,21 @@ impl VectorImage {
         }
         styled.push((svg, picture.clone()));
         Some(picture)
+    }
+
+    /// The elements of the SVG that are drawn, with their boxes, for a
+    /// dump of the tree: (number in [`VectorImage::shapes`], `[x, y, w,
+    /// h]`) in the coordinates of `rect`, the box the picture is drawn in
+    /// (fitted and centered, as `Picture::place` does), with the CSS paint
+    /// values of handle `svg`. It builds the picture again: only for tools.
+    pub(crate) fn element_boxes(&self, rect: Rect, svg: u32) -> Vec<(usize, [f32; 4])> {
+        let Ok((pic, boxes)) = rf_svg::element_boxes(&self.source, &host_of(svg)) else { return Vec::new() };
+        if pic.width <= 0.0 || pic.height <= 0.0 {
+            return Vec::new();
+        }
+        let s = (rect.width / pic.width).min(rect.height / pic.height);
+        let (x, y) = (rect.x + (rect.width - pic.width * s) / 2.0, rect.y + (rect.height - pic.height * s) / 2.0);
+        boxes.into_iter().enumerate().filter_map(|(i, b)| b.map(|b| (i, [x + b[0] * s, y + b[1] * s, b[2] * s, b[3] * s]))).collect()
     }
 
     /// The elements of the SVG in document order (svg_shapes.rs).
@@ -120,6 +133,16 @@ impl VectorImage {
     pub(crate) fn styled_count(&self) -> usize {
         self.styled.lock().map_or(0, |s| s.len())
     }
+}
+
+/// The CSS of the page for a picture: the paint values of handle `svg`
+/// (rf_core::svg_paint; 0: none).
+fn host_of(svg: u32) -> rf_svg::Host {
+    if svg == 0 {
+        return rf_svg::Host::default();
+    }
+    let p = rf_core::svg_paint::SvgPaint::of(svg);
+    rf_svg::Host { inherited: p.declarations(p.set & !p.own), own: p.declarations(p.own), shapes: p.shape_declarations() }
 }
 
 /// Something with a natural size drawn into a box: an SVG or app pixels.
