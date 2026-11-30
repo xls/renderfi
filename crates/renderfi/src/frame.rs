@@ -21,6 +21,9 @@ use std::sync::Arc;
 use rf_util::{FastMap, FastSet};
 use rf_util::time::Instant;
 
+#[path = "anchor_pos.rs"]
+mod anchor_pos;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
     pub nodes: usize,
@@ -356,6 +359,59 @@ fn decorations(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, pieces: &
         }
     }
     out
+}
+
+/// A [`Decoration`] that is the box of a span (its background and border),
+/// with the bits [`SPAN_START`] and [`SPAN_END`] for the ends it has.
+pub(crate) const SPAN_BOX: u8 = 0x80;
+/// The piece of a span's box has its start (left) side.
+pub(crate) const SPAN_START: u8 = 1;
+/// The piece of a span's box has its end (right) side.
+pub(crate) const SPAN_END: u8 = 2;
+
+/// The pieces of the box of span `node` (style `s`), whose text is the
+/// bytes `a..z` of `tl`: one per line it is on, around its letters (the
+/// font's ascent and descent) and its padding and border. With
+/// `box-decoration-break: slice` only the first piece has the start side
+/// and only the last the end side; with `clone` every piece has both.
+#[allow(clippy::too_many_arguments)]
+fn span_boxes(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, node: NodeId, s: &ComputedStyle, a: usize, z: usize, out: &mut Vec<Decoration>) {
+    let st = &s.text;
+    let m = fonts.get(font_for(fonts, set, st)).map(|f| f.metrics()).unwrap_or_default();
+    let k = st.font_size / m.units_per_em.max(1) as f32;
+    let (asc, desc) = if m.units_per_em > 0 { (m.ascender * k, -m.descender * k) } else { (st.font_size * 0.9, st.font_size * 0.25) };
+    let (b, p) = (s.layout.border, s.layout.padding);
+    let (top, bottom) = (b.top + px(p.top), b.bottom + px(p.bottom));
+    let (left, right) = (b.left + px(p.left), b.right + px(p.right));
+    let clone = st.bits & TextStyle::DECORATION_CLONE != 0;
+    let mut pieces: Vec<(f32, f32, f32, f32)> = Vec::new();
+    for (li, line) in tl.lines.iter().enumerate() {
+        // (an empty span still has a place: its ends' room is on this line)
+        let (from, to) = (a.max(line.start), z.min(line.end));
+        if from > to || (from == to && !(a == z && (line.start..=line.end).contains(&a))) {
+            continue;
+        }
+        let (mut x0, mut x1) = (f32::INFINITY, f32::NEG_INFINITY);
+        tl.line_range(li, from, to, &mut |l, r| {
+            (x0, x1) = (x0.min(l), x1.max(r));
+        });
+        if x0 > x1 {
+            continue;
+        }
+        let y = line.baseline - st.rise;
+        pieces.push((x0, x1, y - asc - top, y + desc + bottom));
+    }
+    let n = pieces.len();
+    let rtl = st.rtl;
+    for (i, (x0, x1, y0, y1)) in pieces.into_iter().enumerate() {
+        let (first, last) = (clone || i == 0, clone || i + 1 == n);
+        // (the start is the right side in right-to-left text)
+        let (has_left, has_right) = if rtl { (last, first) } else { (first, last) };
+        let x0 = if has_left { x0 - left } else { x0 };
+        let x1 = if has_right { x1 + right } else { x1 };
+        let bits = SPAN_BOX | if has_left { SPAN_START } else { 0 } | if has_right { SPAN_END } else { 0 };
+        out.push(Decoration { rect: Rect::new(x0, y0, x1 - x0, y1 - y0), style: bits, node, wave: None, color: 0 });
+    }
 }
 
 /// The letters `text-transform` shows for `text` (`how`: the transform
@@ -703,6 +759,11 @@ pub(crate) struct StyleInputs<'a> {
     /// The app's color scheme is dark (`Ui::preferred_color_scheme`): the
     /// side of `light-dark()` where `color-scheme` does not choose one.
     pub dark: bool,
+    /// The scroll offsets of now: anchored nodes are placed with them
+    /// (anchor_pos.rs).
+    pub scroll: &'a HashMap<NodeId, (f32, f32)>,
+    /// The `@position-try` rules of the sheets by name (a later one wins).
+    pub position_tries: &'a HashMap<String, Arc<rf_markup::PositionTry>>,
 }
 
 /// The HTML preset paints the page like a browser: the background of the
@@ -760,11 +821,32 @@ pub(crate) struct FrameState {
     lifted: FastSet<NodeId>,
     /// The `position: fixed` nodes (also in `lifted`).
     fixed: FastSet<NodeId>,
+    /// Positioned nodes without a `z-index` (`position: absolute`, or a
+    /// declared `relative`), not fixed or sticky. One that has an in-flow
+    /// sibling after it is drawn after the in-flow boxes of its stacking
+    /// context (CSS 2.1 Appendix E): it is in `auto_lifted` and `lifted`.
+    positioned: FastSet<NodeId>,
+    /// The positioned nodes that are lifted for that (z 0, no stacking context).
+    pub(crate) auto_lifted: FastSet<NodeId>,
+    /// `positioned` or the display of a node changed: `auto_lifted` is made again.
+    positioned_dirty: bool,
+    /// `Context::structure_version` when `auto_lifted` was made.
+    positioned_version: u64,
     /// Nodes with `position: fixed`, also the ones under a transform
     /// (which are placed as absolute nodes, so not in `fixed`).
     declared_fixed: FastSet<NodeId>,
-    /// The `position: sticky` nodes.
+    /// The `position: sticky` nodes, and the anchored ones (both are drawn
+    /// moved by scrolling).
     sticky: FastSet<NodeId>,
+    /// Absolutely and fixed positioned nodes that anchors place, with what
+    /// their last placing found (anchor_pos.rs). They are in `lifted` and
+    /// `sticky` too. Empty in most apps.
+    anchors: FastMap<NodeId, anchor_pos::Anchored>,
+    /// The nodes with an `anchor-name`.
+    anchor_named: FastSet<NodeId>,
+    /// A scroll offset moved the anchor of a node that tries other places
+    /// or hides when it does not fit: the next update places it again.
+    anchor_again: bool,
     /// Nodes with a background that does not move with the box
     /// (`background-attachment: fixed` or `local`): they are drawn again
     /// in every list, as sticky nodes are. Empty in nearly every app.
@@ -805,6 +887,8 @@ pub(crate) struct FrameState {
     /// Keep the nodes each update styles in `styled_nodes` (generated.rs).
     pub(crate) keep_styled: bool,
     pub(crate) styled_nodes: Vec<NodeId>,
+    /// The styled nodes whose style has `display: list-item` (markers.rs).
+    pub(crate) list_items_seen: Vec<NodeId>,
     /// The name lists of the last use, see [`Names`].
     name_tables: RefCell<Option<Arc<Names>>>,
     /// Per node type: the type's defaults of [`OWN_PROPS`].
@@ -1518,6 +1602,7 @@ fn same_layout(old: &ComputedStyle, new: &ComputedStyle, whole_text: bool) -> bo
         // (the indent and the decoration's thickness; its color comes along)
         && a.rare == b.rare
         && new.vertical_align == old.vertical_align
+        && new.anchor == old.anchor
         && (!whole_text || a == b)
 }
 
@@ -1751,8 +1836,27 @@ struct Pieces<'a> {
     list: Vec<Piece<'a>>,
     /// An empty `input` showing its placeholder text.
     placeholder: bool,
-    /// Children that flow in the text as boxes: (byte offset in the text, node).
+    /// Children that flow in the text as boxes: (byte offset in the text,
+    /// node). `NodeId::NULL` is the room at one end of a span with a
+    /// margin, a border or padding: its width is the next of `gaps`.
     inlines: Vec<(usize, NodeId)>,
+    gaps: Vec<f32>,
+    /// The spans that draw a box (a background or a border): (node, first
+    /// byte, end byte of their text and the text of what is inside them).
+    boxed: Vec<(NodeId, usize, usize)>,
+}
+
+/// What [`pieces`] reads of the style of a node in a text.
+#[derive(Clone, Copy)]
+struct PieceStyle {
+    text: TextStyle,
+    /// `display: inline`.
+    inline: bool,
+    /// The room at the start and at the end of the span: margin, border
+    /// and padding (left and right, swapped for right to left).
+    edges: [f32; 2],
+    /// It draws a box: a background or a border.
+    boxed: bool,
 }
 
 /// A child of a text node, laid out as a box that flows in the text.
@@ -1773,8 +1877,16 @@ struct InlineChild {
 }
 
 /// The boxes of a text node for rf-text: each child's box at its offset.
-fn boxes_at(inlines: &[(usize, NodeId)], get: impl Fn(NodeId) -> Option<InlineBox>) -> Vec<InlineBox> {
-    inlines.iter().filter_map(|&(offset, c)| Some(InlineBox { offset, ..get(c)? })).collect()
+fn boxes_at(inlines: &[(usize, NodeId)], gaps: &[f32], get: impl Fn(NodeId) -> Option<InlineBox>) -> Vec<InlineBox> {
+    let mut gaps = gaps.iter();
+    inlines
+        .iter()
+        .filter_map(|&(offset, c)| match c {
+            // (the room at an end of a span: a box with no height)
+            NodeId::NULL => Some(InlineBox { offset, width: *gaps.next()?, height: 0.0, align: InlineAlign::Baseline(0.0) }),
+            c => Some(InlineBox { offset, ..get(c)? }),
+        })
+        .collect()
 }
 
 /// A length in pixels (auto and percentages count as 0).
@@ -1791,6 +1903,42 @@ fn content_box(rect: Rect, s: &L::Style) -> Rect {
         (rect.width - b.left - b.right - px(p.left) - px(p.right)).max(0.0),
         (rect.height - b.top - b.bottom - px(p.top) - px(p.bottom)).max(0.0),
     )
+}
+
+/// The length of the lines of a text in content box `c`: its width, or
+/// its height in a vertical writing mode (the lines run down the box).
+fn line_room(c: Rect, t: &TextStyle) -> f32 {
+    if t.vertical() { c.height } else { c.width }
+}
+
+/// The transform that turns the text of a vertical text node from the
+/// horizontal lines it is laid out in to its content box `c` (on the
+/// screen): clockwise (the first line at the right), or counter-clockwise
+/// for `sideways-lr` (the text runs up, the first line at the left).
+pub(crate) fn text_turn(c: Rect, t: &TextStyle) -> rf_render::Transform {
+    if t.writing_mode() == 4 { [0.0, -1.0, 1.0, 0.0, c.x, c.y + c.height] } else { [0.0, 1.0, -1.0, 0.0, c.x + c.width, c.y] }
+}
+
+/// A point from the top left of the content box of a vertical text node
+/// (`c`, its size) to the horizontal lines its text is laid out in.
+pub(crate) fn text_point(c: (f32, f32), t: &TextStyle, x: f32, y: f32) -> (f32, f32) {
+    if !t.vertical() {
+        (x, y)
+    } else if t.writing_mode() == 4 {
+        (c.1 - y, x)
+    } else {
+        (y, c.0 - x)
+    }
+}
+
+/// The lines of `tl` in the other order inside a box `height` high (the
+/// lines of `vertical-lr` text, drawn turned clockwise, start at the left).
+fn lines_reversed(tl: &TextLayout, height: f32) -> TextLayout {
+    let pieces: Vec<rf_text::TextPiece> = tl.lines.iter().enumerate().map(|(line, ln)| rf_text::TextPiece { line, dx: 0.0, dy: height - 2.0 * ln.top - ln.height }).collect();
+    let mut out = tl.fragmented(&pieces);
+    // (not pieces of columns: hit tests and the ink read those)
+    out.pieces.clear();
+    out
 }
 
 /// The widths a paragraph is laid out for: `wrap` (None: one line) and
@@ -2548,15 +2696,15 @@ fn pieces<'a>(
     ime: Ime<'_>,
     language: Option<crate::lang::ActiveLang<'a>>,
     types: TextTypes,
-    styles: &dyn Fn(NodeId) -> Option<(TextStyle, bool)>,
+    styles: &dyn Fn(NodeId) -> Option<PieceStyle>,
 ) -> Pieces<'a> {
     let children = ctx.node(node).map(|n| n.children.as_slice()).unwrap_or(&[]);
-    let flowing = |c: NodeId| flows(ctx, c, types, styles(c).is_some_and(|s| s.1));
+    let flowing = |c: NodeId| flows(ctx, c, types, styles(c).is_some_and(|s| s.inline));
     let rich = children.iter().any(|&c| flowing(c));
     let boxes = !children.is_empty() && !is_kind(ctx, node, types.input);
-    let mut out = Pieces { list: Vec::new(), placeholder: false, inlines: Vec::new() };
+    let mut out = Pieces { list: Vec::new(), placeholder: false, inlines: Vec::new(), gaps: Vec::new(), boxed: Vec::new() };
     if !rich {
-        let own = styles(node).map_or(TextStyle::ROOT, |s| s.0);
+        let own = styles(node).map_or(TextStyle::ROOT, |s| s.text);
         let (mut text, mut placeholder) = shown_text(ctx, node, language, types.input);
         let hidden = !placeholder && is_password(ctx, node);
         if hidden {
@@ -2599,14 +2747,14 @@ fn add_pieces<'a>(
     start: usize,
     language: Option<crate::lang::ActiveLang<'a>>,
     types: TextTypes,
-    styles: &dyn Fn(NodeId) -> Option<(TextStyle, bool)>,
+    styles: &dyn Fn(NodeId) -> Option<PieceStyle>,
     boxes: bool,
     at: &mut usize,
     out: &mut Pieces<'a>,
 ) {
     for &c in children {
         let style = styles(c);
-        if !flows(ctx, c, types, style.is_some_and(|s| s.1)) {
+        if !flows(ctx, c, types, style.is_some_and(|s| s.inline)) {
             if boxes {
                 // (a ::before node stands before the text of the node it is in)
                 let first = types.before.is_some() && ctx.node(c).map(|n| n.ty) == types.before;
@@ -2614,20 +2762,32 @@ fn add_pieces<'a>(
             }
             continue;
         }
-        let Some((style, _)) = style else { continue };
+        let Some(PieceStyle { text: style, edges, boxed, .. }) = style else { continue };
         let kids = ctx.node(c).map_or(&[][..], |n| n.children.as_slice());
         // a text node with pieces inside shows them, not its own text (as a
         // text node at the top does); a span shows its text, then its pieces
-        let own = is_kind(ctx, c, types.span) || !kids.iter().any(|&k| flows(ctx, k, types, styles(k).is_some_and(|s| s.1)));
+        let own = is_kind(ctx, c, types.span) || !kids.iter().any(|&k| flows(ctx, k, types, styles(k).is_some_and(|s| s.inline)));
         let mut text = if own { resolve_text(ctx, c, language) } else { Cow::Borrowed("") };
         if style.bits & TextStyle::TRANSFORM != 0 {
             text = transform_text(text, style.bits & TextStyle::TRANSFORM);
         }
         let begin = *at;
+        // the room at the start of a span with a margin, a border or padding
+        if edges[0] > 0.0 {
+            out.inlines.push((begin, NodeId::NULL));
+            out.gaps.push(edges[0]);
+        }
         *at += text.len();
         out.list.push(Piece { text, style, node: c });
         if !kids.is_empty() {
             add_pieces(ctx, kids, begin, language, types, styles, boxes, at, out);
+        }
+        if edges[1] > 0.0 {
+            out.inlines.push((*at, NodeId::NULL));
+            out.gaps.push(edges[1]);
+        }
+        if boxed {
+            out.boxed.push((c, begin, *at));
         }
     }
 }
@@ -2635,8 +2795,15 @@ fn add_pieces<'a>(
 /// What [`pieces`] reads of a node's style: its text style and whether it
 /// has `display: inline`. `None` for `display: none`: a span that is not
 /// shown adds no text.
-fn piece_style(c: &ComputedStyle) -> Option<(TextStyle, bool)> {
-    (c.layout.display != L::Display::None).then_some((c.text, c.inline))
+fn piece_style(c: &ComputedStyle) -> Option<PieceStyle> {
+    if c.layout.display == L::Display::None {
+        return None;
+    }
+    let s = &c.layout;
+    let (l, r) = (px(s.margin.left) + s.border.left + px(s.padding.left), px(s.margin.right) + s.border.right + px(s.padding.right));
+    let edges = if c.text.rtl { [r, l] } else { [l, r] };
+    let boxed = c.paint.background >> 24 != 0 || s.border.top + s.border.right + s.border.bottom + s.border.left > 0.0;
+    Some(PieceStyle { text: c.text, inline: c.inline, edges: edges.map(|e| e.max(0.0)), boxed })
 }
 
 /// Does `node` flow in a text node it is in (as a piece of its text): a
@@ -2978,6 +3145,9 @@ fn outside_all(name: &str) -> bool {
             | "described-by"
             | "scroll-drag"
     ) || name.starts_with("on-")
+        // (the logical sides and sizes: `all` resets the physical ones they
+        // would replace, and a reset logical value must not win over them)
+        || name.contains("inline-") || name.contains("block-") || name.starts_with("border-start-") || name.starts_with("border-end-")
         || name.starts_with("drag-")
         || name.starts_with("gesture-")
         || name.starts_with("intersect-")
@@ -3348,6 +3518,8 @@ impl<'a> Adapter<'a> {
     fn side<R>(&self, f: impl FnOnce(&mut L::LayoutCache<NodeId>) -> R) -> R {
         // taken out while it is used: layouts on the side nest
         let mut cache = self.scratch.borrow_mut().pop().unwrap_or_default();
+        // (what a vertical box wraps at when nothing else says)
+        cache.set_window(self.window);
         self.nested.set(self.nested.get() + 1);
         let r = f(&mut cache);
         self.nested.set(self.nested.get() - 1);
@@ -3376,7 +3548,7 @@ impl<'a> Adapter<'a> {
     /// The text of `node` laid out for a wrap width, with its boxes (and
     /// its `::first-line` and `::first-letter`).
     fn paragraph(&self, node: NodeId, set: &FontSet, p: &Pieces, text: &TextStyle, w: Widths) -> Arc<TextLayout> {
-        let boxes = boxes_at(&p.inlines, |c| Some(self.inline_child(c, w.wrap, text.font_size).bx));
+        let boxes = boxes_at(&p.inlines, &p.gaps, |c| Some(self.inline_child(c, w.wrap, text.font_size).bx));
         match self.first.of(node) {
             Some(parts) => crate::first_line::lay_parts(&mut self.text_cache.borrow_mut(), self.fonts, set, &p.list, &boxes, text, w, parts).layout,
             None => self.text_cache.borrow_mut().layout(self.fonts, set, &p.list, &boxes, text, w),
@@ -3389,7 +3561,7 @@ impl<'a> Adapter<'a> {
     fn final_text(&self, node: NodeId) -> Option<(f32, Arc<TextLayout>)> {
         let (set, cs, r) = (self.font_set?, self.computed(node)?, self.rect(node)?);
         let content = content_box(Rect::new(r.x, r.y, r.width, r.height), &cs.layout);
-        let w = final_widths(self.ctx, node, self.types, &cs.text, content.width);
+        let w = final_widths(self.ctx, node, self.types, &cs.text, line_room(content, &cs.text));
         Some((content.y - r.y, self.paragraph(node, &set, &self.pieces(node), &cs.text, w)))
     }
 
@@ -3681,6 +3853,18 @@ impl Adapter<'_> {
     /// `measure` for a text node.
     fn measure_text(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>, set: FontSet, ts: &TextStyle) -> Option<L::Size<f32>> {
         let p = self.pieces(node);
+        // `field-sizing: content`: the field is as large as its text (or its
+        // placeholder), with room for the caret; an input keeps one line
+        if ts.bits & TextStyle::FIELD_CONTENT != 0 && is_kind(self.ctx, node, self.types.input) {
+            let one_line = !is_kind(self.ctx, node, self.types.textarea);
+            let max = if one_line { None } else { known.width.or(match available.width {
+                L::AvailableSpace::Definite(w) => Some(w),
+                _ => None,
+            }) };
+            let tl = self.paragraph(node, &set, &p, ts, Widths::wrap(max.map(|w| (w - 1.0).max(1.0))));
+            let (w, h) = ((tl.width + 1.0).ceil(), tl.height.ceil());
+            return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
+        }
         if is_kind(self.ctx, node, self.types.input) {
             // an input does not grow with its text either (it scrolls), as
             // in CSS: 10 em wide whatever is typed, one line high. Else a
@@ -3704,7 +3888,7 @@ impl Adapter<'_> {
                     let all = crate::first_line::all_styled(&p.list, parts);
                     words = words.max(self.text_cache.borrow_mut().widest_word(self.fonts, &set, &all, ts));
                 }
-                let w = p.inlines.iter().map(|&(_, c)| self.inline_child(c, None, ts.font_size).bx.width).fold(words, f32::max);
+                let w = p.inlines.iter().filter(|&&(_, c)| c != NodeId::NULL).map(|&(_, c)| self.inline_child(c, None, ts.font_size).bx.width).fold(words, f32::max);
                 let h = self.paragraph(node, &set, &p, ts, Widths::wrap(Some(w.max(1.0)))).height;
                 return Some(L::Size { width: known.width.unwrap_or(w.ceil()), height: known.height.unwrap_or(h.ceil()) });
             }
@@ -3841,6 +4025,10 @@ impl L::LayoutTree for &Adapter<'_> {
             return None;
         }
         let (set, ts) = (self.font_set?, &self.computed(node)?.text);
+        // (vertical text is not broken across columns)
+        if ts.vertical() {
+            return None;
+        }
         let w = final_widths(self.ctx, node, self.types, ts, width);
         w.wrap?;
         let tl = self.paragraph(node, &set, &self.pieces(node), ts, w);
@@ -4271,9 +4459,13 @@ impl FrameState {
         self.boxed.clear();
         self.placing.clear();
         self.lifted.clear();
+        self.positioned.clear();
+        self.auto_lifted.clear();
         self.fixed.clear();
         self.declared_fixed.clear();
         self.sticky.clear();
+        self.anchors.clear();
+        self.anchor_named.clear();
         self.attached.clear();
         self.layers.clear();
         self.modal_set.clear();
@@ -4387,8 +4579,16 @@ impl FrameState {
                     self.fixed.remove(&n);
                     self.sticky.remove(&n);
                 }
+                if !self.positioned.is_empty() {
+                    self.positioned.remove(&n);
+                    self.auto_lifted.remove(&n);
+                }
                 if !self.declared_fixed.is_empty() {
                     self.declared_fixed.remove(&n);
+                }
+                if !self.anchors.is_empty() || !self.anchor_named.is_empty() {
+                    self.anchors.remove(&n);
+                    self.anchor_named.remove(&n);
                 }
             }
             if let Some(node) = ctx.node(n) {
@@ -5652,6 +5852,7 @@ impl FrameState {
             if cs.layout.size.height == L::Dimension::Auto {
                 cs.layout.size.height = L::Dimension::Px(pass.viewport.1);
             }
+            cs.layout.reorient();
         }
         // set on the node, else CSS, else the node type's own default
         let important_value = |a: Atom| values[important..].iter().rev().find(|(x, _)| *x == a).map(|(_, v)| v.clone());
@@ -5858,7 +6059,9 @@ impl FrameState {
         }
         if top {
             if cs.layout.position != L::Position::Fixed {
-                Arc::make_mut(&mut cs).layout.position = L::Position::Fixed;
+                let cs = Arc::make_mut(&mut cs);
+                cs.layout.position = L::Position::Fixed;
+                cs.layout.reorient();
             }
             if !self.top.contains_key(&id) {
                 self.top_next += 1;
@@ -5876,13 +6079,37 @@ impl FrameState {
         // drawn from the window's corner, above the page and past every
         // clip, so it would leave the document's container.
         if declared_fixed && !top && (self.under_transform(ctx, id) || self.in_contained(ctx, id)) {
-            Arc::make_mut(&mut cs).layout.position = L::Position::Absolute;
+            let cs = Arc::make_mut(&mut cs);
+            cs.layout.position = L::Position::Absolute;
+            cs.layout.reorient();
         }
         let fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
         let has_transform = holds_fixed(&cs);
-        // (a sticky node is drawn above what scrolls under it: it is lifted too)
-        let sticky = cs.sticky && id != pass.root;
-        let lifted = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
+        // (a sticky node is drawn above what scrolls under it: it is lifted
+        // too; so is a node that an anchor places, which moves with it)
+        let anchored = id != pass.root && cs.layout.position.out_of_flow() && cs.anchor.as_ref().is_some_and(|a| a.places());
+        if anchored || !self.anchors.is_empty() || cs.anchor.is_some() || !self.anchor_named.is_empty() {
+            self.note_anchor(id, &cs, anchored);
+        }
+        let sticky = (cs.sticky || anchored) && id != pass.root;
+        let stacked = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
+        // a positioned node without a z-index: drawn after the in-flow
+        // boxes when an in-flow sibling follows it (`lift_positioned`)
+        let positioned = !stacked && id != pass.root && (cs.positioned || cs.layout.position.out_of_flow()) && cs.layout.display != L::Display::None;
+        // (what makes a node in-flow content for its positioned siblings)
+        let flow_of = |s: &ComputedStyle| (s.layout.display == L::Display::None, s.layout.position.out_of_flow());
+        let old_flow = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| flow_of(&l.style));
+        let old_stacked = self.lifted.contains(&id) && !self.auto_lifted.contains(&id);
+        if positioned != self.positioned.contains(&id) || (!self.positioned.is_empty() && (old_flow != Some(flow_of(&cs)) || old_stacked != stacked)) {
+            self.positioned_dirty = true;
+            if positioned {
+                self.positioned.insert(id);
+            } else {
+                self.positioned.remove(&id);
+                self.auto_lifted.remove(&id);
+            }
+        }
+        let lifted = stacked || (positioned && self.auto_lifted.contains(&id));
         let attached = cs.paint.deco.as_ref().is_some_and(|d| !d.attach.is_empty());
         for (set, on) in [(&mut self.lifted, lifted), (&mut self.fixed, fixed), (&mut self.sticky, sticky), (&mut self.declared_fixed, declared_fixed), (&mut self.attached, attached)] {
             if on {
@@ -5916,7 +6143,9 @@ impl FrameState {
             }
         }
         // `scrollbar-gutter`: the room of the bar is padding, so content never lies under it
-        if cs.scroll.gutter != style::Gutter::Auto && cs.layout.overflow == L::Overflow::Scroll {
+        // (also with `overflow: hidden`, not with `clip`)
+        let bars = cs.layout.overflow == L::Overflow::Scroll || (cs.layout.overflow == L::Overflow::Hidden && cs.scroll.axes & style::ScrollStyle::CLIPPED == 0);
+        if cs.scroll.gutter != style::Gutter::Auto && bars {
             let t = bar.strip();
             if t > 0.0 {
                 let more = |d: L::Dimension| match d {
@@ -6040,7 +6269,8 @@ impl FrameState {
                         self.sleep_moved = true;
                     }
                 }
-                let same = equal || same_layout(&l.style, &cs, whole_text);
+                // (a span with a background has a box made with its text's layout)
+                let same = equal || (same_layout(&l.style, &cs, whole_text) && !(span && (l.style.paint.background >> 24 == 0) != (cs.paint.background >> 24 == 0)));
                 if !equal {
                     repin(l.style.text.handles(), cs.text.handles());
                     match self.style_cache.get(&key).filter(|c| Arc::ptr_eq(c, &cs) || ***c == *cs) {
@@ -6092,6 +6322,9 @@ impl FrameState {
         if !self.declared_fixed.is_empty() && had_transform.is_some_and(|h| h != has_transform) {
             let below: Vec<NodeId> = self.declared_fixed.iter().copied().filter(|&f| f != id && is_under(ctx, f, id)).collect();
             self.style_dirty.extend(below);
+        }
+        if self.layouts[i].as_ref().is_some_and(|l| l.style.list_item) {
+            self.list_items_seen.push(id);
         }
         pass.restyled.push((id, old));
         self.vars[i] = Some(vars.clone());
@@ -6186,7 +6419,7 @@ impl FrameState {
         let key = (ctx.layout_version(), width.to_bits(), height.to_bits());
         let same_tree = key == self.layout_key && !self.force;
         let paint_same = ctx.paint_version() == self.styled_paint;
-        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() {
+        if same_tree && paint_same && !self.restyle && !self.animating && self.style_dirty.is_empty() && self.state_changes.is_empty() && self.press_dirty.is_empty() && self.layout_dirty.is_empty() && !self.anchor_again {
             // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
             (self.stats.styled, self.stats.matched, self.stats.laid_out, self.stats.shaped) = (0, 0, 0, 0);
@@ -6520,8 +6753,14 @@ impl FrameState {
         }
         let t_style = t0.elapsed().as_micros();
         if relaid.is_empty() && same_size {
-            // only paint changed: every box stays where it is
+            // only paint changed: every box stays where it is (but for
+            // anchored nodes whose anchors scrolled)
+            if self.anchor_again {
+                self.place_anchored(ctx, fonts, font_set, inputs, types, root);
+                self.take_clips(ctx);
+            }
             self.resolve_offsets(ctx);
+            self.lift_positioned(ctx);
             if !self.lifted.is_empty() || !self.layers.is_empty() {
                 self.build_layers(ctx, root);
             }
@@ -6681,14 +6920,52 @@ impl FrameState {
             }
         }
         let env = PlaceEnv { ctx, fonts, font_set, inputs, types, svg_type: ctx.registry().find(atoms::SVG) };
+        self.place_nodes(&env, root, &todo, &mut rebuild);
+        // anchored nodes: placed next to their anchors, now that every
+        // other box has its place (anchor_pos.rs)
+        if !self.anchors.is_empty() {
+            self.place_anchored(ctx, fonts, font_set, inputs, types, root);
+        }
+        self.take_clips(ctx);
+        // a changed node that has no place (it is inside a span, say) gives
+        // none to its children: one may have come here from a place it had
+        for &id in &todo {
+            if self.layout(id).is_none() {
+                let children = ctx.node(id).map_or(&[][..], |n| &n.children);
+                children.iter().for_each(|&c| self.unplace(ctx, c));
+            }
+        }
+        self.resolve_offsets(ctx);
+        self.lift_positioned(ctx);
+        if !self.lifted.is_empty() || !self.layers.is_empty() {
+            self.build_layers(ctx, root);
+        }
+        self.step_glides(inputs.now);
+        ctx.clear_dirty();
+        let total = t0.elapsed().as_micros();
+        if rf_trace::startup::on() {
+            let us = |a: u128| a as u64 * 1000;
+            rf_trace::startup::add("styles", us(total), us(t_style));
+            rf_trace::startup::add("layout", us(total - t_style), us(t_flex - t_style));
+            rf_trace::startup::add("text and places", us(total - t_flex), us(total - t_flex));
+        }
+        let shaped = (self.text_cache.borrow().stats.shaped - shaped_before) as usize;
+        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, shaped, ..Default::default() };
+        self.stats
+    }
+
+    /// Give each node of `todo` its place in the window (and what moves
+    /// with it: its children). `rebuild`: the nodes to build again.
+    fn place_nodes(&mut self, env: &PlaceEnv, root: NodeId, todo: &[NodeId], rebuild: &mut FastSet<NodeId>) {
+        let ctx = env.ctx;
         // (node, the point its local box is measured from)
         let mut stack: Vec<(NodeId, f32, f32)> = Vec::new();
-        for &id in &todo {
+        for &id in todo {
             let origin = match ctx.node(id).and_then(|n| n.parent) {
                 None if id == root => Some((0.0, 0.0)),
                 None => None,
                 // a text node places what is inside it
-                Some(p) if is_text(p) => None,
+                Some(p) if is_kind(ctx, p, env.types.text) => None,
                 // a fixed node: its box is measured from the window's corner
                 // (when its parent has a place: else it has none either), on
                 // an axis without insets from the parent's (its static
@@ -6706,9 +6983,14 @@ impl FrameState {
                 stack.push((id, x, y));
             }
             while let Some((id, x, y)) = stack.pop() {
-                self.place(&env, id, x, y, &mut rebuild, &mut stack);
+                self.place(env, id, x, y, rebuild, &mut stack);
             }
         }
+    }
+
+    /// The clips and spaces native widgets gave the children they placed
+    /// in this layout.
+    fn take_clips(&mut self, ctx: &Context) {
         // the clips of children placed by native widgets in this layout
         for (id, clip, placing) in std::mem::take(&mut self.local.get_mut().clips) {
             if let Some(Some(l)) = self.layouts.get_mut(id.index().unwrap()).filter(|l| l.as_ref().is_some_and(|l| l.id == id)) {
@@ -6730,30 +7012,6 @@ impl FrameState {
                 self.touch(ctx, id, true);
             }
         }
-        // a changed node that has no place (it is inside a span, say) gives
-        // none to its children: one may have come here from a place it had
-        for &id in &todo {
-            if self.layout(id).is_none() {
-                let children = ctx.node(id).map_or(&[][..], |n| &n.children);
-                children.iter().for_each(|&c| self.unplace(ctx, c));
-            }
-        }
-        self.resolve_offsets(ctx);
-        if !self.lifted.is_empty() || !self.layers.is_empty() {
-            self.build_layers(ctx, root);
-        }
-        self.step_glides(inputs.now);
-        ctx.clear_dirty();
-        let total = t0.elapsed().as_micros();
-        if rf_trace::startup::on() {
-            let us = |a: u128| a as u64 * 1000;
-            rf_trace::startup::add("styles", us(total), us(t_style));
-            rf_trace::startup::add("layout", us(total - t_style), us(t_flex - t_style));
-            rf_trace::startup::add("text and places", us(total - t_flex), us(total - t_flex));
-        }
-        let shaped = (self.text_cache.borrow().stats.shaped - shaped_before) as usize;
-        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, shaped, ..Default::default() };
-        self.stats
     }
 
     /// Work out the matrix of each node on a motion path (`offset-path`)
@@ -6829,6 +7087,73 @@ impl FrameState {
     /// A node with a z-index belongs to the nearest context above it; a
     /// fixed node to the root; a sticky node without a z-index to its
     /// scroll container, if that comes first.
+    /// The paint order of CSS for positioned nodes without a `z-index`: a
+    /// positioned node is drawn after the in-flow boxes of its stacking
+    /// context, in tree order with `z-index: 0`. Only a node that an in-flow
+    /// sibling follows is lifted for that (the others are drawn in that
+    /// order already), and it makes no stacking context. Worked out again
+    /// when the tree's structure or the set of positioned nodes changed:
+    /// one pass over the children of their parents.
+    fn lift_positioned(&mut self, ctx: &Context) {
+        let version = ctx.structure_version();
+        if !self.positioned_dirty && version == self.positioned_version {
+            return;
+        }
+        (self.positioned_dirty, self.positioned_version) = (false, version);
+        if self.positioned.is_empty() && self.auto_lifted.is_empty() {
+            return;
+        }
+        let text = ctx.registry().find(atoms::TEXT);
+        let mut parents: Vec<NodeId> = self.positioned.iter().filter_map(|&n| ctx.node(n).and_then(|x| x.parent)).collect();
+        parents.sort_unstable();
+        parents.dedup();
+        let mut want: FastSet<NodeId> = FastSet::default();
+        for p in parents {
+            // (the boxes in a text flow with it)
+            if let (Some(t), Some(pn)) = (text, ctx.node(p))
+                && ctx.registry().is_a(pn.ty, t)
+            {
+                continue;
+            }
+            let kids = ctx.node(p).map_or(&[][..], |n| &n.children);
+            let mut flow_after = false;
+            for &c in kids.iter().rev() {
+                if self.positioned.contains(&c) {
+                    if flow_after {
+                        want.insert(c);
+                    }
+                } else if !self.lifted.contains(&c) {
+                    flow_after |= self.layout_style(c).is_some_and(|s| s.layout.display != L::Display::None && !s.layout.position.out_of_flow());
+                }
+            }
+            // (the positioned siblings after a lifted one are drawn after it)
+            let mut lifting = false;
+            for &c in kids {
+                if self.positioned.contains(&c) {
+                    if lifting {
+                        want.insert(c);
+                    }
+                    lifting |= want.contains(&c);
+                }
+            }
+        }
+        if want == self.auto_lifted {
+            return;
+        }
+        for &n in &self.auto_lifted {
+            if !want.contains(&n) {
+                self.lifted.remove(&n);
+            }
+        }
+        for &n in &want {
+            self.lifted.insert(n);
+        }
+        self.auto_lifted = want;
+        // (another paint order: no kept piece holds)
+        self.kept.drop_all();
+        self.style_moved = true;
+    }
+
     fn build_layers(&mut self, ctx: &Context, root: NodeId) {
         let mut layers = std::mem::take(&mut self.layers);
         layers.clear();
@@ -6873,7 +7198,7 @@ impl FrameState {
                         opacity *= pl.paint.opacity;
                     }
                     shown &= pl.layout.display != L::Display::None;
-                } else if p == root || self.lifted.contains(&p) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) || pl.layout.contain & CONTAINS_ORDER != 0 {
+                } else if p == root || (self.lifted.contains(&p) && !self.auto_lifted.contains(&p)) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) || pl.layout.contain & CONTAINS_ORDER != 0 {
                     context = p;
                     break;
                 }
@@ -6940,6 +7265,12 @@ impl FrameState {
     /// scroll container's view while that scrolls, but never leaves its
     /// parent's content box.
     fn sticky_off(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> (f32, f32) {
+        // (an anchored node moves with its anchor: anchor_pos.rs)
+        if !self.anchors.is_empty()
+            && let Some(a) = self.anchors.get(&id)
+        {
+            return self.anchor_off(ctx, scroll, id, a, off);
+        }
         let Some(parent) = ctx.node(id).and_then(|n| n.parent) else { return off };
         let Some(pl) = self.layout(parent) else { return off };
         // the nearest node above that clips: the scroll container
@@ -7041,7 +7372,7 @@ impl FrameState {
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
-                    let style_of = |n: NodeId| if n == id { Some((own, false)) } else { self.layout_style(n).and_then(piece_style) };
+                    let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, edges: [0.0; 2], boxed: false }) } else { self.layout_style(n).and_then(piece_style) };
                     let p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
                     placeholder = p.placeholder;
                     let mut end = 0;
@@ -7049,11 +7380,12 @@ impl FrameState {
                         end += p.text.len();
                         spans.push((end, p.node));
                     }
-                    let w = final_widths(ctx, id, types, &own, content.width);
+                    // (vertical text: horizontal lines along the height of the box, drawn turned)
+                    let w = final_widths(ctx, id, types, &own, line_room(content, &own));
                     // ::first-line and ::first-letter (first_line.rs): the
                     // text laid out with their styles
                     let parts = if is_kind(ctx, id, types.input) { None } else { self.first.of(id) };
-                    let boxes = boxes_at(&p.inlines, |c| self.inline.get(&c).map(|b| b.bx));
+                    let boxes = boxes_at(&p.inlines, &p.gaps, |c| self.inline.get(&c).map(|b| b.bx));
                     let laid = parts.map(|parts| crate::first_line::lay_parts(&mut self.text_cache.borrow_mut(), fonts, &set, &p.list, &boxes, &own, w, parts));
                     if let (Some(l), Some(parts)) = (&laid, parts) {
                         first = Some(Arc::new(crate::first_line::paint_of(l, parts)));
@@ -7087,7 +7419,7 @@ impl FrameState {
                         } else {
                             // text-overflow: ellipsis, for one line that is cut at the box
                             if own.bits & TextStyle::ELLIPSIS != 0 && w.wrap.is_none() && nl.style.paint.clip
-                                && let Some(cut) = self.text_cache.borrow_mut().ellipsized(fonts, &set, list, &boxes, &own, w, &tl, content.width)
+                                && let Some(cut) = self.text_cache.borrow_mut().ellipsized(fonts, &set, list, &boxes, &own, w, &tl, line_room(content, &own))
                             {
                                 tl = cut;
                             }
@@ -7095,8 +7427,18 @@ impl FrameState {
                             if let Some(pieces) = self.pieces_of(ctx, &types, id) {
                                 tl = Arc::new(tl.fragmented(&pieces));
                             }
-                            if !decorated.is_empty() {
-                                decorations = Some(self::decorations(fonts, &set, &tl, &decorated, first.as_ref().map_or(0, |f| f.end), &mut self.skip_ink.borrow_mut()).into_boxed_slice()).filter(|d| !d.is_empty());
+                            if own.writing_mode() == 2 && tl.lines.len() > 1 {
+                                tl = Arc::new(lines_reversed(&tl, content.width));
+                            }
+                            if !decorated.is_empty() || !p.boxed.is_empty() {
+                                let mut all = self::decorations(fonts, &set, &tl, &decorated, first.as_ref().map_or(0, |f| f.end), &mut self.skip_ink.borrow_mut());
+                                // the boxes of spans, behind the text (box-decoration-break)
+                                for &(node, a, z) in &p.boxed {
+                                    if let Some(s) = self.layout_style(node) {
+                                        span_boxes(fonts, &set, &tl, node, s, a, z, &mut all);
+                                    }
+                                }
+                                decorations = Some(all.into_boxed_slice()).filter(|d| !d.is_empty());
                             }
                         }
                         inlines = p.inlines.iter().map(|&(_, c)| c).collect();
@@ -7169,9 +7511,19 @@ impl FrameState {
             // the boxes in the text go where the text layout put them
             // (on whole pixels, so text inside a box stays sharp)
             if let Some(tl) = &nl.text {
-                for (&c, at) in nl.inlines().iter().zip(&tl.inlines) {
+                let turn = nl.style.text.vertical().then(|| text_turn(content, &nl.style.text));
+                for (&c, at) in nl.inlines().iter().zip(&tl.inlines).filter(|(c, _)| **c != NodeId::NULL) {
                     let m = self.inline.get(&c).map_or((0.0, 0.0), |b| b.margin);
-                    stack.push((c, content.x + (at.x + m.0).round(), content.y + (at.y + m.1).round()));
+                    let (x, y) = match turn {
+                        // (the box is not turned: its corner goes where the turned box's would)
+                        Some(t) => {
+                            let b = self.inline.get(&c).map_or(rf_render::Rect::new(0.0, 0.0, 0.0, 0.0), |b| rf_render::Rect::new(at.x, at.y, b.bx.width, b.bx.height));
+                            let r = rf_render::map_rect(&t, &b);
+                            (r.x - content.x + m.0, r.y - content.y + m.1)
+                        }
+                        None => (at.x + m.0, at.y + m.1),
+                    };
+                    stack.push((c, content.x + x.round(), content.y + y.round()));
                 }
             }
             if full && let Some(n) = ctx.node(id) {
@@ -7434,7 +7786,13 @@ impl FrameState {
     /// Largest scroll offset of a scroll container (0 when content fits).
     pub fn max_scroll(&self, node: NodeId) -> (f32, f32) {
         match self.layout(node) {
-            Some(l) => ((l.content_size.0 - l.rect.width).max(0.0), (l.content_size.1 - l.rect.height).max(0.0)),
+            Some(l) => {
+                // (an axis with `overflow: hidden` in a box that scrolls: not along it)
+                let fixed = |bit: u8| l.style.scroll.axes & bit != 0;
+                let x = if fixed(style::ScrollStyle::FIXED_X) { 0.0 } else { (l.content_size.0 - l.rect.width).max(0.0) };
+                let y = if fixed(style::ScrollStyle::FIXED_Y) { 0.0 } else { (l.content_size.1 - l.rect.height).max(0.0) };
+                (x, y)
+            }
             None => (0.0, 0.0),
         }
     }
@@ -8108,7 +8466,9 @@ impl FrameState {
             // and a glyph out of its line
             let c = l.content;
             let m = l.style.text.font_size * 0.5;
-            let (ex, ey) = ((t.width - c.width).max(0.0) + m, (t.height - c.height).max(0.0) + m);
+            // (vertical text: its lines run down the box)
+            let (tw, th) = if l.style.text.vertical() { (t.height, t.width) } else { (t.width, t.height) };
+            let (ex, ey) = ((tw - c.width).max(0.0) + m, (th - c.height).max(0.0) + m);
             b = union(b, [c.x - ex, c.y - ey, c.x + c.width + ex, c.y + c.height + ey]);
             // a text broken across columns: its other pieces are moved
             for p in &t.pieces {
@@ -8406,6 +8766,10 @@ impl FrameState {
                 if op <= 0.0 {
                     continue;
                 }
+                // (`position-visibility`: an anchored node that is hidden now)
+                if !pass && !self.anchors.is_empty() && self.anchor_hidden(ctx, scroll, id) {
+                    continue;
+                }
                 // a hidden node with nothing inside draws nothing, not even
                 // a clip (whatever its opacity: a moving node that sleeps
                 // out of sight keeps an old one)
@@ -8553,10 +8917,18 @@ impl FrameState {
                         None => plain_box(&mut dl, ps, r, op),
                     }
                     if let Some(rule) = &l.style.column_rule {
-                        self.column_rules(&mut dl, ctx, id, l, off, with_opacity(rule.color, op), rule.width);
+                        self.column_rules(&mut dl, ctx, id, l, off, with_opacity(rule.color, op), rule.width, rule.line);
                     }
                     // text, and the selection, composition and caret of the edited field
-                    crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, crate::textfield::TextAt { at: (l.content.x, l.content.y), off }, op, !snapping);
+                    if l.text.is_some() && l.style.text.vertical() {
+                        // vertical text: its horizontal lines, turned into the box
+                        let c = l.content;
+                        dl.push_transform(text_turn(Rect::new(c.x - off.0, c.y - off.1, c.width, c.height), &l.style.text), false);
+                        crate::textfield::paint_text(self, &mut dl, l, None, scroll, crate::textfield::TextAt { at: (0.0, 0.0), off: (0.0, 0.0) }, op, true);
+                        dl.pop_transform();
+                    } else {
+                        crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, crate::textfield::TextAt { at: (l.content.x, l.content.y), off }, op, !snapping);
+                    }
                     // a canvas: the app's drawing, in its content box
                     if !drawings.is_empty()
                         && let Some(Value::String(name)) = ctx.get_set(id, atoms::SRC)
@@ -8619,6 +8991,11 @@ impl FrameState {
                     }
                 }
                 let mut child_off = off;
+                // a clip along one axis, or one with a margin (`overflow-clip-margin`)
+                if !ps.clip && let Some(c) = axis_clip(l, &r) {
+                    dl.push_clip(c, 0.0);
+                    leave |= POP_CLIP;
+                }
                 if ps.clip {
                     // (corners that differ: a layer with the shape as its mask)
                     let (clip, radii) = crate::deco::child_clip(ps, &r);
@@ -8819,7 +9196,8 @@ impl FrameState {
     /// both sides, as tall as the row of columns. Where the columns are is
     /// read from the places of the children.
     #[allow(clippy::too_many_arguments)]
-    fn column_rules(&self, dl: &mut DisplayList, ctx: &Context, id: NodeId, l: &NodeLayout, off: (f32, f32), color: u32, width: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn column_rules(&self, dl: &mut DisplayList, ctx: &Context, id: NodeId, l: &NodeLayout, off: (f32, f32), color: u32, width: f32, line: rf_core::deco::Line) {
         let s = &l.style.layout;
         let gap = s.gap.width;
         let (_, col_w) = s.columns.resolve(l.content.width, gap);
@@ -8840,7 +9218,7 @@ impl FrameState {
                 // the middle of the gap before column k (from the right with rtl)
                 let middle = k as f32 * step - gap * 0.5;
                 let x = if s.rtl { l.content.x + l.content.width - middle } else { l.content.x + middle };
-                dl.rect(Rect::new(x - width * 0.5 - off.0, top - off.1, width, bottom - top), 0.0, Fill::Solid(color));
+                column_rule(dl, x - width * 0.5 - off.0, top - off.1, width, bottom - top, color, line);
             }
         };
         for &c in ctx.node(id).map_or(&[][..], |n| &n.children) {
@@ -9141,6 +9519,10 @@ impl FrameState {
         // the 3D space this node gives its children
         let mut inner = None;
         if !self.sticky.is_empty() && self.sticky.contains(&id) {
+            // (`position-visibility`: an anchored node that is hidden now)
+            if !self.anchors.is_empty() && self.anchor_hidden(ctx, scroll, id) {
+                return None;
+            }
             off = self.sticky_off(ctx, scroll, id, l, off);
         }
         match self.placement(ctx, scroll, id, l, off) {
@@ -9178,6 +9560,11 @@ impl FrameState {
             });
         }
         if l.style.paint.clip && !inside {
+            return None;
+        }
+        if let Some(c) = axis_clip(l, &r)
+            && !(x >= c.x && y >= c.y && x < c.x + c.width && y < c.y + c.height)
+        {
             return None;
         }
         // outside the node's `clip-path` nothing of it is drawn or hit
@@ -9282,8 +9669,10 @@ impl FrameState {
         if let Some(h) = layer.and_then(|layer| layer.iter().rev().filter(|e| e.z < 0).find_map(lifted)) {
             return Some(h);
         }
-        // (a hidden node, `visibility`, has a box but nothing to hit)
-        if !inside || l.style.text.hidden {
+        // (a hidden node, `visibility`, has a box but nothing to hit; a
+        // node with `display: contents` has no box: only its children are
+        // hit; a text with it shows its text, which is hit)
+        if !inside || l.style.text.hidden || (l.style.layout.display == L::Display::Contents && !l.style.contents_box && l.text.is_none()) {
             return None;
         }
         // a piece of the text that takes the pointer (a link)
@@ -9307,6 +9696,7 @@ impl FrameState {
         }
         let t = l.text.as_ref()?;
         let (x, y) = (x - (l.content.x - l.rect.x), y - (l.content.y - l.rect.y));
+        let (x, y) = text_point((l.content.width, l.content.height), &l.style.text, x, y);
         let line = t.lines.iter().find(|ln| y >= ln.top && y < ln.top + ln.height)?;
         if x < line.x || x > line.x + line.width {
             return None;
@@ -9400,4 +9790,57 @@ impl Badge {
         let glyphs = self.glyphs.iter().map(|g| GlyphInstance { x: bg.x + 5.0 + g.x, y: bg.y + 2.0 + g.y, ..*g }).collect();
         dl.glyphs(0xFFFF_FFFF, glyphs);
     }
+}
+
+/// One line between two columns: a rect `w` wide at `x`, from `y` down
+/// `h`, in the style `line`. Dashes are 3 widths long with gaps of 2
+/// widths, dots are round with a gap of one width, a double line is two
+/// lines of a third of the width. A line of more than 4000 pieces is solid.
+fn column_rule(dl: &mut DisplayList, x: f32, y: f32, w: f32, h: f32, color: u32, line: rf_core::deco::Line) {
+    use rf_core::deco::Line;
+    let pieces = |len: f32, gap: f32| {
+        let step = len + gap;
+        // as many as fit, spread so the line starts and ends with a piece
+        let n = ((h + gap) / step).floor().max(1.0);
+        let gap = if n > 1.0 { (h - n * len) / (n - 1.0) } else { 0.0 };
+        (n as usize, len.min(h), gap.max(0.0))
+    };
+    match line {
+        Line::Double if w >= 3.0 => {
+            let third = w / 3.0;
+            dl.rect(Rect::new(x, y, third, h), 0.0, Fill::Solid(color));
+            dl.rect(Rect::new(x + w - third, y, third, h), 0.0, Fill::Solid(color));
+        }
+        Line::Dashed | Line::Dotted => {
+            let dotted = line == Line::Dotted;
+            let (n, len, gap) = if dotted { pieces(w, w) } else { pieces(w * 3.0, w * 2.0) };
+            if n > 4000 {
+                dl.rect(Rect::new(x, y, w, h), 0.0, Fill::Solid(color));
+                return;
+            }
+            for k in 0..n {
+                let at = y + k as f32 * (len + gap);
+                dl.rect(Rect::new(x, at, w, len), if dotted { w * 0.5 } else { 0.0 }, Fill::Solid(color));
+            }
+        }
+        _ => dl.rect(Rect::new(x, y, w, h), 0.0, Fill::Solid(color)),
+    }
+}
+
+/// The clip of a node that clips along one axis only (`overflow-x: clip`
+/// with `overflow-y: visible`), or with a margin (`overflow-clip-margin`):
+/// its padding box grown by the margin, and endless along an axis that
+/// does not clip. `None` for every other node.
+fn axis_clip(l: &NodeLayout, r: &Rect) -> Option<Rect> {
+    let sc = &l.style.scroll;
+    let (cx, cy) = (sc.axes & style::ScrollStyle::CLIP_X != 0, sc.axes & style::ScrollStyle::CLIP_Y != 0);
+    if !cx && !cy {
+        return None;
+    }
+    let (pb, _) = crate::deco::child_clip(&l.style.paint, r);
+    let m = sc.clip_margin;
+    const FAR: f32 = 1.0e7;
+    let (x, w) = if cx { (pb.x - m, pb.width + 2.0 * m) } else { (-FAR, 2.0 * FAR) };
+    let (y, h) = if cy { (pb.y - m, pb.height + 2.0 * m) } else { (-FAR, 2.0 * FAR) };
+    Some(Rect::new(x, y, w, h))
 }

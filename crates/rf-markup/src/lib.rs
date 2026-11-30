@@ -1104,6 +1104,21 @@ pub struct Stylesheet {
     pub properties: Vec<PropertyRule>,
     /// The `@font-face` rules, in order.
     pub font_faces: Vec<FontFace>,
+    /// The `@position-try` rules, in order (a later one of a name wins).
+    pub position_tries: Vec<PositionTry>,
+}
+
+/// `@position-try --name { top: anchor(bottom); ... }`: a place that an
+/// anchored node can try (`position-try-fallbacks: --name`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PositionTry {
+    /// With its `--`.
+    pub name: String,
+    /// Longhands only, and only the properties a place may set: the
+    /// insets, the margins, the sizes, `align-self`, `justify-self`,
+    /// `position-anchor` and `position-area`.
+    pub declarations: Vec<Declaration>,
+    pub pos: Pos,
 }
 
 impl Stylesheet {
@@ -1144,6 +1159,7 @@ impl Stylesheet {
         }
         self.properties.extend(part.properties.iter().cloned());
         self.font_faces.extend(part.font_faces.iter().map(|f| FontFace { base: f.base.clone().or_else(|| file.map(str::to_string)), ..f.clone() }));
+        self.position_tries.extend(part.position_tries.iter().cloned());
     }
 }
 

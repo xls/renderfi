@@ -97,6 +97,18 @@ impl Length {
         if let Ok(v) = n.parse::<f32>() {
             return v.is_finite().then(|| Length::px(v));
         }
+        // `calc-size(basis, size ...)`: the basis, with `size` in the
+        // expression standing for it. A keyword basis (`auto`,
+        // `fit-content` ...) with more than `size` counts as the basis.
+        if let Some(inner) = s.strip_prefix("calc-size(").and_then(|r| r.strip_suffix(')')) {
+            let (basis, expr) = inner.split_once(',')?;
+            let (basis, expr) = (basis.trim(), expr.trim());
+            let b = Length::parse(basis)?;
+            if expr == "size" || matches!(b.unit, LengthUnit::Auto | LengthUnit::MinContent | LengthUnit::MaxContent | LengthUnit::FitContent) {
+                return Some(b);
+            }
+            return Length::parse(&format!("calc({})", expr.replace("size", &format!("({basis})"))));
+        }
         let keyword = |unit| Some(Length { value: 0.0, unit, offset: 0.0 });
         match s.to_ascii_lowercase().as_str() {
             "min-content" => keyword(LengthUnit::MinContent),

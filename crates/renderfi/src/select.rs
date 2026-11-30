@@ -197,6 +197,11 @@ impl Ui {
     fn text_point(&self, node: NodeId, x: f32, y: f32) -> usize {
         let Some(t) = self.plain_text(node) else { return self.native_select_at(node, x, y) };
         let (px, py) = self.frame.point_in(&self.ctx, &self.input.scroll, node, x, y);
+        // (vertical text: the point on its horizontal lines)
+        let (px, py) = match self.frame.layout(node) {
+            Some(l) => crate::frame::text_point((l.content.width, l.content.height), &l.style.text, px, py),
+            None => (px, py),
+        };
         t.hit(px, py).0
     }
 

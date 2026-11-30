@@ -3,7 +3,8 @@
 //! - [`Display::Flex`] (the default): a subset of CSS Flexible Box Layout Level 1.
 //! - [`Display::Block`]: CSS 2.1 normal flow for block-level boxes, with
 //!   vertical margin collapsing.
-//! - [`Display::Grid`]: a subset of CSS Grid Layout Level 1.
+//! - [`Display::Grid`]: a subset of CSS Grid Layout Level 1, with subgrids
+//!   from Level 2.
 //!
 //! Zero dependencies. The tree is supplied by the caller through [`LayoutTree`];
 //! this crate never owns nodes. Results are written back with
@@ -106,8 +107,11 @@ pub enum Display {
     /// Its children take part in its parent's layout as if they were the
     /// parent's children (CSS `display: contents`). It gets the rect around
     /// its in-flow children (empty at its parent's corner when it has
-    /// none), and their rects count from its corner as usual. A leaf with
-    /// it is laid out as a block.
+    /// none), and their rects count from its corner as usual; its own
+    /// size, padding, border and margin do nothing then. A leaf with it takes
+    /// no space when it has no content of its own
+    /// ([`LayoutTree::has_content`]); one with content (a text) is laid
+    /// out as a block.
     Contents,
 }
 
@@ -278,6 +282,10 @@ pub struct TrackList {
     /// are left out.
     pub names: Vec<(u32, usize)>,
     pub auto: Option<AutoRepeat>,
+    /// `subgrid` (`subgrid [a] [b c]`): the tracks are the parent's (see
+    /// [`GridExtra::subgrid`]). `tracks` is empty, `names` are the names
+    /// of the subgrid's own lines.
+    pub subgrid: bool,
 }
 
 /// One named area: hashes of `name`, `name-start`, `name-end`; column
@@ -301,6 +309,19 @@ pub struct GridExtra {
     pub areas: GridAreas,
     /// `repeat(auto-fill | auto-fit, ...)` per axis.
     pub auto: [Option<AutoRepeat>; 2],
+    /// `grid-template-columns: subgrid` (bit 1) and `grid-template-rows:
+    /// subgrid` (bit 2), as in CSS Grid Level 2. A grid item with this
+    /// uses the tracks of its parent grid that it spans in that axis: its
+    /// items size the parent's tracks (with the subgrid's margin, border
+    /// and padding at the edges), it is stretched over its area, it has no
+    /// implicit tracks there (items past its lines are put on the last
+    /// ones), and it sees the parent's line names and areas. The own
+    /// tracks of that axis are not used. A grid whose parent is no grid
+    /// is no subgrid: the axis acts as `none`.
+    pub subgrid: u8,
+    /// The subgrid has its own gap in this axis (bit 1: column gap, bit
+    /// 2: row gap). Else it uses the parent's gap there (CSS `normal`).
+    pub own_gap: u8,
 }
 
 /// `grid-column` / `grid-row`: start and end line of a grid item.
@@ -387,6 +408,14 @@ pub struct Style {
     /// broken across two columns (only text leaves break; see
     /// [`LayoutTree::line_bottoms`]).
     pub break_avoid: bool,
+    /// CSS `display: flow-root` (with `display` [`Display::Block`]): the
+    /// box is a block formatting context of its own. No margin of a child
+    /// collapses through its top or bottom edge, and its own margins do
+    /// not collapse through it when it is empty.
+    pub flow_root: bool,
+    /// `break-before` and `break-after` of a child of a multi-column box.
+    pub break_before: Break,
+    pub break_after: Break,
     /// Containment (CSS `contain`, `container-type`), as bits:
     /// [`Style::CONTAIN_WIDTH`], [`Style::CONTAIN_HEIGHT`] and
     /// [`Style::CONTAIN_LAYOUT`]. The other bits are the caller's.
@@ -395,6 +424,11 @@ pub struct Style {
     /// `contain-intrinsic-size`), for the axes that are contained. Default: 0, 0
     /// (the box is sized as if it were empty).
     pub contain_size: Size<f32>,
+    /// The caller places this absolutely positioned node after the layout
+    /// (CSS anchor positioning): like a fixed node, it adds nothing to its
+    /// parent's content size, so that size does not depend on where the
+    /// caller puts it.
+    pub placed_later: bool,
 
     // --- Grid ----------------------------------------------------------------
     /// The grid container's properties (used when `display` is `Grid`).
@@ -407,6 +441,68 @@ pub struct Style {
     pub grid_row: GridPlacement,
     /// Grid item: overrides the parent's `justify_items`.
     pub justify_self: AlignSelf,
+    /// CSS `writing-mode`. Set it with the physical values in the other
+    /// fields, then call [`Style::orient`].
+    pub writing: Writing,
+    /// The style the layout works with when this box or its parent is in a
+    /// vertical writing mode (made by [`Style::orient`]; `None` for
+    /// horizontal boxes in horizontal parents, nearly all of them).
+    pub oriented: Option<Box<Oriented>>,
+}
+
+/// CSS `writing-mode` as the layout sees it (`sideways-rl` lays out as
+/// `vertical-rl`, `sideways-lr` as `vertical-lr`).
+///
+/// A box in a vertical mode is laid out with its axes turned: the layout
+/// works in a frame where x runs along the lines of text (down the
+/// screen) and y across them, so flex rows, grid columns and the inline
+/// sides follow the text. The rects that come out are turned back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Writing {
+    #[default]
+    HorizontalTb,
+    /// Lines run from top to bottom; the next line is to the left.
+    VerticalRl,
+    /// Lines run from top to bottom; the next line is to the right.
+    VerticalLr,
+}
+
+impl Writing {
+    /// Lines run from top to bottom.
+    pub fn vertical(self) -> bool {
+        self != Writing::HorizontalTb
+    }
+
+    /// The physical edges as the edges of the turned frame: top is the
+    /// side where lines start, left the side where text starts (before
+    /// `direction: rtl`).
+    pub fn edges<T: Copy>(self, e: Edges<T>) -> Edges<T> {
+        match self {
+            Writing::HorizontalTb => e,
+            Writing::VerticalRl => Edges { top: e.right, right: e.bottom, bottom: e.left, left: e.top },
+            Writing::VerticalLr => Edges { top: e.left, right: e.bottom, bottom: e.right, left: e.top },
+        }
+    }
+}
+
+/// The styles of a box in or next to a vertical writing mode, in the
+/// frames the layout uses (see [`Writing`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Oriented {
+    /// The style in the frame of the parent: what the parent reads (size,
+    /// margins, insets) and what sizes the box.
+    pub outer: Style,
+    /// For a box whose writing mode turns the axes against its parent's
+    /// (CSS: an orthogonal flow root): its style in its own frame, which
+    /// lays out its children. The box starts a formatting context of its
+    /// own.
+    pub inner: Option<Style>,
+    /// The parent is vertical: the rect and the content size the layout
+    /// works out are in the turned frame and are turned back before
+    /// [`LayoutTree::set_layout`].
+    pub placed: bool,
+    /// The writing mode of the parent it was made for.
+    pub parent: Writing,
 }
 
 /// The properties of a grid container ([`Style::grid`]).
@@ -489,6 +585,17 @@ impl Style {
     }
 }
 
+/// `break-before` or `break-after` in a multi-column box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Break {
+    #[default]
+    Auto,
+    /// No column break here when the child before can move with the one after.
+    Avoid,
+    /// A new column starts here.
+    Column,
+}
+
 /// The multi-column properties of a block container.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Columns {
@@ -551,13 +658,73 @@ impl Default for Style {
             columns: Columns::default(),
             column_span: false,
             break_avoid: false,
+            flow_root: false,
+            break_before: Break::Auto,
+            break_after: Break::Auto,
             contain: 0,
             contain_size: Size { width: 0.0, height: 0.0 },
+            placed_later: false,
             grid: None,
             grid_column: GridPlacement::AUTO,
             grid_row: GridPlacement::AUTO,
             justify_self: AlignSelf::Auto,
+            writing: Writing::HorizontalTb,
+            oriented: None,
         }
+    }
+}
+
+impl Style {
+    /// Make [`Style::oriented`] from the physical values, for a box whose
+    /// parent has writing mode `parent`. Call it after every change of the
+    /// style. Horizontal boxes in horizontal parents get none: nothing
+    /// changes for them.
+    pub fn orient(&mut self, parent: Writing) {
+        self.oriented = None;
+        let own = self.writing;
+        if !own.vertical() && !parent.vertical() {
+            return;
+        }
+        let o = if own.vertical() == parent.vertical() {
+            // the same axes: one frame; the margins and insets are the
+            // parent's to place (vertical-lr in vertical-rl)
+            let mut outer = self.turned(own);
+            if parent != own {
+                outer.margin = parent.edges(self.margin);
+                outer.inset = parent.edges(self.inset);
+            }
+            Oriented { outer, inner: None, placed: true, parent }
+        } else {
+            Oriented { outer: self.turned(parent), inner: Some(self.turned(own)), placed: parent.vertical(), parent }
+        };
+        self.oriented = Some(Box::new(o));
+    }
+
+    /// Make [`Style::oriented`] again after a change of the physical
+    /// values (an animation, say), for the parent it was made for. Does
+    /// nothing for a box that has none.
+    pub fn reorient(&mut self) {
+        if let Some(o) = &self.oriented {
+            let parent = o.parent;
+            self.orient(parent);
+        }
+    }
+
+    /// A copy in the frame of writing mode `w` (no [`Style::oriented`]).
+    fn turned(&self, w: Writing) -> Style {
+        let mut s = Style { oriented: None, grid: self.grid.clone(), ..*self };
+        if !w.vertical() {
+            return s;
+        }
+        let swap = |z: Size<Dimension>| Size { width: z.height, height: z.width };
+        (s.size, s.min_size, s.max_size) = (swap(self.size), swap(self.min_size), swap(self.max_size));
+        s.aspect_ratio = self.aspect_ratio.map(|r| 1.0 / r);
+        (s.margin, s.padding, s.inset, s.border) = (w.edges(self.margin), w.edges(self.padding), w.edges(self.inset), w.edges(self.border));
+        s.contain_size = Size { width: self.contain_size.height, height: self.contain_size.width };
+        // (the bits of the width and the height trade places)
+        let c = self.contain;
+        s.contain = c & !(Style::CONTAIN_WIDTH | Style::CONTAIN_HEIGHT) | (c & Style::CONTAIN_WIDTH) << 1 | (c & Style::CONTAIN_HEIGHT) >> 1;
+        s
     }
 }
 
@@ -731,9 +898,10 @@ pub trait LayoutTree {
 /// - Grid (`Display::Grid`): see [`TrackSize`], [`GridPlacement`] and
 ///   [`GridAutoFlow`]. `justify_content: FlexStart` (the default) acts as CSS
 ///   `normal` and stretches `auto` columns, like `align_content: Stretch`
-///   does for rows. No named lines/areas, `auto-fill`/`auto-fit`,
-///   `fit-content()`, subgrid or baseline alignment. Absolute children are
-///   placed against the grid's padding box, ignoring grid placement.
+///   does for rows. Named lines and areas, `auto-fill`/`auto-fit`,
+///   `fit-content()` and subgrids ([`GridExtra::subgrid`]) are in; no
+///   baseline alignment, no masonry. Absolute children are placed against
+///   the grid's padding box, ignoring grid placement.
 pub fn compute_layout<T: LayoutTree>(tree: &mut T, root: T::NodeId, available: Size<AvailableSpace>) {
     compute_layout_cached(tree, root, available, &mut LayoutCache::new())
 }
@@ -774,6 +942,22 @@ pub fn measure_node<T: LayoutTree>(
     cache: &mut LayoutCache<T::NodeId>,
 ) -> Size<f32> {
     algo::measure_node(tree, node, available, cache)
+}
+
+/// [`measure_node`] with border-box sizes that are fixed already (`known`)
+/// and the percentage base `parent`: the size of an absolutely positioned
+/// box that is placed by its caller (CSS anchor positioning), with its
+/// `auto` sizes from the content and no larger than `available` allows
+/// (when the content can wrap).
+pub fn measure_node_known<T: LayoutTree>(
+    tree: &T,
+    node: T::NodeId,
+    known: Size<Option<f32>>,
+    parent: Size<Option<f32>>,
+    available: Size<AvailableSpace>,
+    cache: &mut LayoutCache<T::NodeId>,
+) -> Size<f32> {
+    algo::measure_known(tree, node, known, parent, available, cache)
 }
 
 /// Lay out the subtree under `root` with the root's border box exactly

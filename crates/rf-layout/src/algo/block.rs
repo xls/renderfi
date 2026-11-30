@@ -73,7 +73,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let mut baseline = None;
         for (i, &c) in kids.iter().enumerate() {
             let first = inp.baseline && i == 0;
-            let cs = self.tree.style(c);
+            let cs = self.tree.st(c);
             let (m, w, extra_l, extra_r) = self.block_slot(c, cs, cb, style.rtl);
             let out = self.compute(
                 c,
@@ -170,7 +170,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     pub(super) fn block_intrinsic(&mut self, kids: &[T::NodeId], mode: AvailableSpace) -> f32 {
         let mut w: f32 = 0.0;
         for &c in kids {
-            let m = margins(self.tree.style(c), None).v;
+            let m = margins(self.tree.st(c), None).v;
             let out = self.compute(c, Inputs::measure(NONE, NONE, Size { width: mode, height: MaxContent }));
             w = w.max(out.size.width + m.left + m.right);
         }
