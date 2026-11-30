@@ -10,3 +10,8 @@ publish = false
 renderfi = { path = "../../crates/renderfi" }
 rf-app = { path = "../../crates/rf-app" }
 rf-platform = { path = "../../crates/rf-platform" }
+
+[dev-dependencies]
+# The tests run the real loop on the headless platform: it draws with the
+# CPU renderer (off by default in rf-app).
+rf-app = { path = "../../crates/rf-app", features = ["cpu-renderer"] }
