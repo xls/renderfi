@@ -490,6 +490,13 @@ impl Ui {
             {
                 continue;
             }
+            // a generated node with an alternative text (`content: url(x) / "alt"`) says that
+            if let Some(alt) = self.generated.alt.get(&n) {
+                if !alt.trim().is_empty() {
+                    parts.push(alt.trim().to_string());
+                }
+                continue;
+            }
             if self.is_type(n, atoms::TEXT) && !self.is_type(n, atoms::INPUT) {
                 // (its pieces too, also the ones inside pieces)
                 let t = self.frame.laid_text(&self.ctx, n, self.languages.active_table());

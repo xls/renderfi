@@ -7,6 +7,11 @@
 //! long paragraph flows from column to column. Other boxes stay whole, as
 //! does a leaf with `break-inside: avoid`.
 //!
+//! - A block box with children breaks between its children (one level:
+//!   the children of its children stay whole), unless it has
+//!   `break-inside: avoid`, a set height, or clips. Its rect is its first
+//!   piece; its children after the break are moved to the next column.
+//!   Its background and border are drawn around the first piece only.
 //! - A leaf breaks with at least two lines on each side (the CSS default
 //!   of `orphans` and `widows`), unless it starts at the top of a column
 //!   and does not fit: then at least one line stays. Its rect is its first
@@ -51,8 +56,16 @@ struct Piece<N> {
     /// (`break-before: avoid`, or `break-after: avoid` on the piece before).
     keep: bool,
     /// A leaf that may break between lines: the bottom of each line, from
-    /// the top of its border box. Empty: it stays whole.
+    /// the top of its border box. Empty: it stays whole. For a box that
+    /// breaks between its children: the bottom of each child (the last
+    /// one: the bottom of the box).
     lines: Vec<f32>,
+    /// The fewest lines on each side of a break: 2 for a leaf (`orphans`
+    /// and `widows`), 1 for a box (a break between its children).
+    keep_n: usize,
+    /// A box that breaks between its children: its in-flow children, one
+    /// per entry of `lines`.
+    kids: Vec<N>,
     /// Where it goes: the column, and the top from the top of its row.
     column: usize,
     y: f32,
@@ -80,8 +93,8 @@ impl<N> Piece<N> {
         let base = self.line_top(from);
         // the lines that fit
         let fit = self.lines[from..].partition_point(|&b| b - base <= room + EPS) + from;
-        let k = fit.min(n.saturating_sub(KEEP));
-        if k >= from + KEEP && k < n {
+        let k = fit.min(n.saturating_sub(self.keep_n));
+        if k >= from + self.keep_n && k < n {
             Some(k)
         } else if top && fit > from && fit < n {
             Some(fit)
@@ -138,7 +151,7 @@ fn fill<N>(run: &mut [Piece<N>], limit: f32) -> (usize, f32, f32) {
                 break; // it sticks out of this column
             }
             // (it would stay with room for its first lines, or else for all of it)
-            let first = if p.lines.is_empty() { h } else { p.lines[(from + KEEP).min(p.lines.len()) - 1] - p.line_top(from) };
+            let first = if p.lines.is_empty() { h } else { p.lines[(from + p.keep_n).min(p.lines.len()) - 1] - p.line_top(from) };
             next = next.min(top + if top + first > limit + EPS { first } else { h });
             (column, top, at_top) = (column + 1, 0.0, true);
             // `break-before: avoid`: the whole piece before goes with it
@@ -192,7 +205,7 @@ fn balance<N>(run: &mut [Piece<N>], n: usize, cap: f32) -> f32 {
     }
     // no column is shorter than an even share of the pieces, nor than a
     // piece that stays whole (or the first lines of one that breaks)
-    let least = |p: &Piece<N>| if p.lines.is_empty() { p.height } else { p.lines[KEEP.min(p.lines.len()) - 1] };
+    let least = |p: &Piece<N>| if p.lines.is_empty() { p.height } else { p.lines[p.keep_n.min(p.lines.len()) - 1] };
     let share = run.iter().map(|p| p.height).sum::<f32>() / n as f32;
     let mut lo = run.iter().map(least).fold(share, f32::max);
     // (about 12 halvings for a box of some thousand px, then a few steps
@@ -258,11 +271,18 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let avail = Size { width: Definite(width), height: MaxContent };
             let child = Inputs { baseline: inp.baseline && i == 0, ..Inputs::measure(known, cb, avail) };
             let out = self.compute(c, child);
-            let lines = if span || cs.break_avoid || self.tree.child_count(c) != 0 { Vec::new() } else { self.lines(c, cs, cb.width, width, out.size.height) };
+            let (lines, kids, keep_n) = match () {
+                _ if span || cs.break_avoid => (Vec::new(), Vec::new(), KEEP),
+                _ if self.tree.child_count(c) == 0 => (self.lines(c, cs, cb.width, width, out.size.height), Vec::new(), KEEP),
+                _ => {
+                    let (lines, kids) = self.box_lines(c, cs, child, out.size.height, inp.mode);
+                    (lines, kids, 1)
+                }
+            };
             let after = pieces.last().map_or(Break::Auto, |p: &Piece<T::NodeId>| self.tree.style(p.node).break_after);
             let force = cs.break_before == Break::Column || after == Break::Column;
             let keep = !force && (cs.break_before == Break::Avoid || after == Break::Avoid);
-            pieces.push(Piece { node: c, inp: child, height: out.size.height, margin_top: m.v.top, margin_bottom: m.v.bottom, left, right, span, force, keep, lines, column: 0, y: 0.0, rest: Vec::new() });
+            pieces.push(Piece { node: c, inp: child, height: out.size.height, margin_top: m.v.top, margin_bottom: m.v.bottom, left, right, span, force, keep, lines, keep_n, kids, column: 0, y: 0.0, rest: Vec::new() });
         }
 
         // --- Rows: a run of children in columns, or one spanning child ----------
@@ -313,7 +333,13 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 let cut = p.rest.first().map(|r| p.line_top(r.2));
                 self.put(p, x0, y0, inp.mode, i + k == 0, &mut baseline, &mut ext, cut);
                 if inp.mode == Mode::Layout {
-                    self.frags.push((p.node, frags));
+                    if p.kids.is_empty() {
+                        self.frags.push((p.node, frags));
+                    } else {
+                        // a box: its children after each break move to their column
+                        self.move_kids(p, &frags);
+                        self.frags.push((p.node, Vec::new()));
+                    }
                 }
             }
             y += row_h;
@@ -347,6 +373,77 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
         lines.iter_mut().for_each(|v| *v += b.top());
         lines
+    }
+
+    /// The breaks of a box child between its own children: the bottom of
+    /// each in-flow child from the top of the box's border box (the last
+    /// one is the bottom of the box), and the children. Nothing (it stays
+    /// whole) for a box that is not a plain block, has a set height,
+    /// clips, has columns, or has fewer than two in-flow children.
+    ///
+    /// The box is laid out here, fresh, to know where its children are. In
+    /// a layout pass their layouts stay (`put` finds the box in the cache,
+    /// and `move_kids` moves them); in a measure pass they are dropped,
+    /// and so is the box's layout in the cache.
+    fn box_lines(&mut self, c: T::NodeId, cs: &Style, inp: Inputs, height: f32, mode: Mode) -> (Vec<f32>, Vec<T::NodeId>) {
+        let plain = cs.display == Display::Block && cs.overflow == Overflow::Visible && matches!(cs.size.height, Dimension::Auto) && !cs.columns.any() && cs.contain & Style::CONTAIN_LAYOUT == 0;
+        if !plain {
+            return (Vec::new(), Vec::new());
+        }
+        let idx = self.tree.index(c);
+        self.cache.forget(idx);
+        let start = self.out.len();
+        self.compute(c, Inputs { mode: Mode::Layout, ..inp });
+        let mut kids = Vec::new();
+        let mut lines = Vec::new();
+        for i in 0..self.tree.child_count(c) {
+            let g = self.tree.child(c, i);
+            let gs = self.tree.st(g);
+            if gs.display == Display::None || gs.position == Position::Absolute || self.tree.left_out(g) {
+                continue;
+            }
+            match self.out[start..].iter().rev().find(|(n, _)| *n == g) {
+                Some((_, l)) => {
+                    kids.push(g);
+                    lines.push(l.rect.y + l.rect.height);
+                }
+                None => {
+                    kids.clear();
+                    break;
+                }
+            }
+        }
+        if mode != Mode::Layout {
+            // (the nodes laid out here keep no layout in the cache: the
+            // layout pass must write them, and what is below them, again)
+            let laid: Vec<T::NodeId> = self.out.drain(start..).map(|(n, _)| n).collect();
+            for n in laid {
+                let i = self.tree.index(n);
+                self.cache.forget(i);
+            }
+            self.cache.forget(idx);
+        }
+        if kids.len() < 2 || lines.windows(2).any(|w| w[1] < w[0]) {
+            return (Vec::new(), Vec::new());
+        }
+        if let Some(last) = lines.last_mut() {
+            *last = height;
+        }
+        (lines, kids)
+    }
+
+    /// Move the children of a broken box to the pieces after its first:
+    /// the children from each fragment's line on, by its offset.
+    fn move_kids(&mut self, p: &Piece<T::NodeId>, frags: &[Fragment]) {
+        for (j, f) in frags.iter().enumerate() {
+            let end = frags.get(j + 1).map_or(p.kids.len(), |n| n.line as usize);
+            for &g in &p.kids[(f.line as usize).min(end)..end] {
+                if let Some((_, l)) = self.out.iter_mut().rev().find(|(n, _)| *n == g) {
+                    l.rect.x += f.dx;
+                    l.rect.y += f.dy;
+                }
+            }
+        }
     }
 
     /// Give a measured piece its place (in layout mode), and note the

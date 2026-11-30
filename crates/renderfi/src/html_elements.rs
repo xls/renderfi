@@ -406,6 +406,11 @@ impl Ui {
     /// An attribute of an inline `<svg>` that the node does not take
     /// (`viewBox`, `fill`, `xmlns` ...): it is part of the picture.
     pub(crate) fn is_svg_own_attr(&self, node: NodeId, a: &Attr) -> bool {
+        // (the SVG paint attributes, `fill`, `stroke` ..., are the
+        // picture's: as properties of the node they would be CSS that wins)
+        if rf_core::svg_paint::SvgPaint::bit(&a.name) != 0 {
+            return true;
+        }
         let name = self.ctx.intern(&a.name);
         self.ctx.type_info(node).is_some_and(|t| t.property(name).is_none()) && !self.ctx.is_free_attribute(name)
     }

@@ -58,7 +58,8 @@ pub fn parse_counter_ops(value: &str) -> Option<Vec<CounterOp>> {
 /// `n` in a counter style: `decimal`, `decimal-leading-zero`,
 /// `lower-alpha` (`lower-latin`), `upper-alpha` (`upper-latin`),
 /// `lower-roman`, `upper-roman`, `lower-greek`, `disc`, `circle`,
-/// `square` or `none`. An unknown style is `decimal`. Alphabetic and
+/// `square`, `disclosure-open`, `disclosure-closed` or `none`. An unknown
+/// style is `decimal`. Alphabetic and
 /// roman styles fall back to decimal outside their range (0 and below,
 /// and 4000 and above for roman), as CSS says.
 pub fn counter_text(n: i64, style: &str) -> String {
@@ -72,6 +73,10 @@ pub fn counter_text(n: i64, style: &str) -> String {
         "\u{25E6}".into()
     } else if is("square") {
         "\u{25AA}".into()
+    } else if is("disclosure-open") {
+        "\u{25BE}".into()
+    } else if is("disclosure-closed") {
+        "\u{25B8}".into()
     } else if is("decimal-leading-zero") {
         if (0..10).contains(&n) { format!("0{n}") } else if (-9..0).contains(&n) { format!("-0{}", -n) } else { n.to_string() }
     } else if is("lower-alpha") || is("lower-latin") {
@@ -89,27 +94,13 @@ pub fn counter_text(n: i64, style: &str) -> String {
     }
 }
 
-/// The marker of a list item numbered `n` with `list-style-type: style`:
-/// a bullet for `disc`, `circle` and `square`, the number and a dot for
-/// the number styles, nothing for `none` (None), and a string (in quotes)
-/// as it is.
+/// The marker of a list item numbered `n` with `list-style-type: style`
+/// and the built-in counter styles: a bullet and a space for `disc`,
+/// `circle` and `square`, the number with `. ` after it for the number
+/// styles, nothing for `none` (None), and a string (in quotes) as it is.
+/// See [`CounterStyles::marker`] for `@counter-style` rules.
 pub fn marker_text(n: i64, style: &str) -> Option<String> {
-    let s = style.trim();
-    if s.eq_ignore_ascii_case("none") {
-        return None;
-    }
-    if s.starts_with(['"', '\'']) {
-        return Some(s.trim_matches(['"', '\'']).to_string());
-    }
-    if ["disc", "circle", "square"].iter().any(|b| s.eq_ignore_ascii_case(b)) {
-        return Some(counter_text(n, s));
-    }
-    let known = ["decimal", "decimal-leading-zero", "lower-alpha", "lower-latin", "upper-alpha", "upper-latin", "lower-roman", "upper-roman", "lower-greek"];
-    if known.iter().any(|k| s.eq_ignore_ascii_case(k)) {
-        return Some(format!("{}.", counter_text(n, s)));
-    }
-    // any other text is the marker itself
-    Some(s.to_string())
+    crate::CounterStyles::default().marker(n, style)
 }
 
 const LATIN: [char; 26] = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z'];
@@ -197,9 +188,9 @@ mod tests {
 
     #[test]
     fn markers() {
-        assert_eq!(marker_text(3, "decimal").as_deref(), Some("3."));
-        assert_eq!(marker_text(3, "lower-roman").as_deref(), Some("iii."));
-        assert_eq!(marker_text(3, "square").as_deref(), Some("\u{25AA}"));
+        assert_eq!(marker_text(3, "decimal").as_deref(), Some("3. "));
+        assert_eq!(marker_text(3, "lower-roman").as_deref(), Some("iii. "));
+        assert_eq!(marker_text(3, "square").as_deref(), Some("\u{25AA} "));
         assert_eq!(marker_text(3, "none"), None);
         assert_eq!(marker_text(3, "'> '").as_deref(), Some("> "));
     }

@@ -938,6 +938,18 @@ fn parse(s: &str) -> Option<Col> {
             let fallback = operand(inner)?;
             Some(context(READ_ACCENT).accent.map_or(fallback, Col::srgb))
         }
+        // `contrast-color(c)` (CSS Color 5): white or black, the one with
+        // more contrast to `c` (WCAG 2), white when they are even
+        "contrast-color" => {
+            let c = operand(inner)?.pack();
+            let lin = |s: u32| {
+                let v = ((c >> s) & 0xff) as f64 / 255.0;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            let l = 0.2126 * lin(16) + 0.7152 * lin(8) + 0.0722 * lin(0);
+            let (white, black) = (1.05 / (l + 0.05), (l + 0.05) / 0.05);
+            Some(Col::srgb(if white >= black { 0xffff_ffff } else { 0xff00_0000 }))
+        }
         "light-dark" => {
             let parts = split_commas(inner);
             let [light, dark] = parts[..] else { return None };

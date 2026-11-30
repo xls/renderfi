@@ -757,6 +757,15 @@ impl Parser<'_> {
             b"sqrt" if n == 1 && ty == Ty::Num => (call(MathFn::Sqrt, list), Ty::Num),
             b"exp" if n == 1 && ty == Ty::Num => (call(MathFn::Exp, list), Ty::Num),
             b"log" if (n == 1 || n == 2) && same && ty == Ty::Num => (call(MathFn::Log, list), Ty::Num),
+            // `progress(value, start, end)`: where the value is from the
+            // start to the end, a number from 0 to 1
+            b"progress" if n == 3 && same => {
+                let end = list.pop()?;
+                let start = list.pop()?;
+                let value = list.pop()?;
+                let part = Math::Div(Box::new(Math::Sub(Box::new(value), Box::new(start.clone()))), Box::new(Math::Sub(Box::new(end), Box::new(start))));
+                (Math::Clamp(Box::new([Math::Num(0.0), part, Math::Num(1.0)])), Ty::Num)
+            }
             _ => return None,
         })
     }

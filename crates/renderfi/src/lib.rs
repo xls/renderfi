@@ -212,11 +212,13 @@ struct Look {
     forced_scheme: Option<ColorScheme>,
     contrast: Contrast,
     pointer: PointerDevices,
+    /// The screen and the app show a high dynamic range.
+    high_range: bool,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { system_scheme: ColorScheme::Light, forced_scheme: None, contrast: Contrast::NoPreference, pointer: PointerDevices::MOUSE }
+        Look { system_scheme: ColorScheme::Light, forced_scheme: None, contrast: Contrast::NoPreference, pointer: PointerDevices::MOUSE, high_range: false }
     }
 }
 
@@ -452,6 +454,8 @@ impl Ui {
             scopes: Default::default(),
             observers: Default::default(),
         };
+        // `:state(name)` reads the words of `states` (see `set_custom_state`)
+        ui.ctx.allow_free_attribute("states");
         ui.load_default_fonts();
         ui
     }
@@ -713,6 +717,16 @@ impl Ui {
     /// a property, or one of the web's shorthands (`flex: 1`, `margin: 0
     /// auto`, `inset: 0`), which sets its longhands.
     pub fn set_declaration(&mut self, node: NodeId, k: &str, v: &str) -> Result<(), Error> {
+        // `attr()`, `sibling-index()`, `if()`: worked out for the node when
+        // it is styled, so the declaration goes through the cascade (tree_values.rs)
+        if crate::tree_values::needs_cascade(v) && !k.starts_with("--") {
+            let prop = self.ctx.lookup_atom(k).filter(|a| self.ctx.type_info(node).is_some_and(|t| t.property(*a).is_some()));
+            if prop.is_none() {
+                return Err(Error::unknown_property("", k, []));
+            }
+            self.frame.set_own_decl(node, k, Some(v), false);
+            return Ok(());
+        }
         let mut plan = Vec::new();
         plan_declaration(&NodeDecls { ctx: &self.ctx, node }, k, v, &mut plan)?;
         self.apply_plan(node, plan)
@@ -775,6 +789,30 @@ impl Ui {
 
     pub fn remove_class(&mut self, node: NodeId, class: &str) -> Result<(), Error> {
         self.edit_classes(node, |cs| cs.retain(|c| c != class))
+    }
+
+    /// Set or clear the custom state `name` of `node`, for CSS
+    /// `:state(name)` (on the web: `ElementInternals.states` of a custom
+    /// element). The states are the words of the node's `states`
+    /// attribute, so markup can set them too: `<box states="checked">`.
+    pub fn set_custom_state(&mut self, node: NodeId, name: &str, on: bool) -> Result<(), Error> {
+        let atom = self.ctx.intern("states");
+        let have = self.ctx.get_set(node, atom).and_then(Value::as_str).unwrap_or("").to_string();
+        let mut words: Vec<&str> = have.split_ascii_whitespace().filter(|w| *w != name).collect();
+        if on {
+            words.push(name);
+        }
+        let now = words.join(" ");
+        if now == have {
+            return Ok(());
+        }
+        self.ctx.set(node, atom, if now.is_empty() { Value::Null } else { Value::from(now) })
+    }
+
+    /// True when `node` has the custom state `name` ([`Ui::set_custom_state`]).
+    pub fn custom_state(&self, node: NodeId, name: &str) -> bool {
+        let Some(atom) = self.ctx.lookup_atom("states") else { return false };
+        self.ctx.get_set(node, atom).and_then(Value::as_str).is_some_and(|s| s.split_ascii_whitespace().any(|w| w == name))
     }
 
     /// Add `class` when `on` is true, else remove it.
@@ -933,6 +971,7 @@ impl Ui {
             pointer: self.look.pointer,
             // (1 until a renderer or the window sets the scale)
             resolution: if self.frame.pixel_scale > 0.0 { self.frame.pixel_scale } else { 1.0 },
+            high_dynamic_range: self.look.high_range,
         }
     }
 
@@ -1018,6 +1057,14 @@ impl Ui {
         self.set_look(Look { pointer: devices, ..self.look });
     }
 
+    /// The screen shows a high dynamic range (HDR) and the app draws
+    /// colors past sRGB white on it: `@media (dynamic-range: high)` and
+    /// `(video-dynamic-range: high)` hold. False by default; the renderers
+    /// of renderfi draw in sRGB, and no platform layer sets it yet.
+    pub fn set_high_dynamic_range(&mut self, on: bool) {
+        self.set_look(Look { high_range: on, ..self.look });
+    }
+
     /// The pointing devices `@media` sees ([`Ui::set_pointer_devices`]).
     pub fn pointer_devices(&self) -> PointerDevices {
         self.look.pointer
@@ -1059,6 +1106,7 @@ impl Ui {
                         rf_markup::PseudoClass::Dir(_) => "dir",
                         rf_markup::PseudoClass::Lang(_) => "lang",
                         rf_markup::PseudoClass::AnyLink => "href",
+                        rf_markup::PseudoClass::State(_) => "states",
                         _ => continue,
                     };
                     props.push(self.ctx.intern(name));
@@ -1115,6 +1163,9 @@ impl Ui {
             }
             if bits & (st::MODAL | st::POPOVER_OPEN) != 0 {
                 props.extend([atoms::MODAL, atoms::TOP_LAYER]);
+            }
+            if bits & st::OPEN != 0 {
+                props.extend([self.ctx.intern("open"), atoms::EXPANDED]);
             }
             if bits & (st::IN_RANGE | st::OUT_OF_RANGE) != 0 {
                 props.extend([atoms::MIN, atoms::MAX, atoms::TEXT, self.ctx.intern("value")]);
@@ -1920,7 +1971,14 @@ mod first_line_tests;
 #[cfg(test)]
 mod skip_ink_tests;
 #[cfg(test)]
+mod svg_paint_tests;
+mod tree_values;
+#[cfg(test)]
+mod tree_values_tests;
+#[cfg(test)]
 mod textfield_tests;
+#[cfg(test)]
+mod text4_tests;
 #[cfg(test)]
 mod cascade_tests;
 #[cfg(test)]

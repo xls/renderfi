@@ -19,8 +19,13 @@
 //! counters changed get their text again (generated.rs, html.rs): only
 //! their text and what lays out around it is done again.
 //!
-//! Without a sheet that names a counter and without the HTML preset none
-//! of this runs.
+//! The quote depth of `open-quote` and `close-quote` (CSS Generated
+//! Content 3) follows the order of the tree too: the same walk carries it
+//! through the generated nodes with quote keywords, and gives each its
+//! depth before it (`QUOTE_DEPTH` in its counters).
+//!
+//! Without a sheet that names a counter or a quote and without the HTML
+//! preset none of this runs.
 
 use crate::*;
 use rf_markup::CounterOp;
@@ -29,6 +34,10 @@ use std::sync::Arc;
 
 /// The counters in scope at a node: (name, values, outer first).
 pub(crate) type Snapshot = Vec<(Arc<str>, Vec<i64>)>;
+
+/// The name under which a node with quote keywords finds its quote depth
+/// in its counters (a space is in no counter name).
+pub(crate) const QUOTE_DEPTH: &str = " quote depth";
 
 /// The counter state of one `Ui`.
 #[derive(Default)]
@@ -47,6 +56,9 @@ pub(crate) struct Counters {
     dirty: bool,
     /// The users whose counters changed in the last walk.
     pub changed: Vec<NodeId>,
+    /// The generated nodes with quote keywords: what each does to the
+    /// quote depth (see `rf_markup::Content::quote_steps`).
+    quotes: FastMap<NodeId, Vec<i8>>,
 }
 
 /// Why a node shows counters (bits of `Counters::users`).
@@ -113,6 +125,27 @@ impl Counters {
         }
     }
 
+    /// The quote steps of generated node `node` (empty: it has none). A
+    /// change makes a walk due.
+    pub(crate) fn set_quotes(&mut self, node: NodeId, steps: Vec<i8>) {
+        let have = self.quotes.get(&node).map_or(&[][..], |s| &s[..]);
+        if have == &steps[..] {
+            return;
+        }
+        self.dirty = true;
+        if steps.is_empty() {
+            self.quotes.remove(&node);
+        } else {
+            self.nodes.insert(node);
+            self.quotes.insert(node, steps);
+        }
+    }
+
+    /// The quote depth before generated node `node`, from the last walk.
+    pub(crate) fn quote_depth(&self, node: NodeId) -> u32 {
+        self.at(node).and_then(|s| s.iter().find(|(n, _)| &**n == QUOTE_DEPTH)).and_then(|(_, v)| v.first().copied()).map_or(0, |d| d.clamp(0, u32::MAX as i64) as u32)
+    }
+
     /// `node` shows counters because of `why`.
     pub(crate) fn is_user(&self, node: NodeId, why: u8) -> bool {
         self.users.get(&node).is_some_and(|b| b & why != 0)
@@ -166,6 +199,7 @@ impl Ui {
             let ctx = &self.ctx;
             self.counters.nodes.retain(|n| ctx.node(*n).is_some());
             self.counters.users.retain(|n, _| ctx.node(*n).is_some());
+            self.counters.quotes.retain(|n, _| ctx.node(*n).is_some());
             self.counters.at.retain(|n, _| ctx.node(*n).is_some());
             self.counters.dirty = true;
         }
@@ -212,6 +246,9 @@ impl Ui {
         let mut reversed_unknown = false;
         let mut above: Vec<NodeId> = Vec::new();
         let list_item: Arc<str> = Arc::from("list-item");
+        let quote_depth: Arc<str> = Arc::from(QUOTE_DEPTH);
+        // (one depth for the whole tree: quotes do not nest by element)
+        let mut depth: u32 = 0;
         let none = Ops::default();
         for (&n, ops) in order.iter().zip(ops) {
             above.clear();
@@ -231,7 +268,8 @@ impl Ui {
             // `NodeLayout::hidden`: a subtree that shows again keeps it
             // until it is styled.)
             let none_display = |x: NodeId| self.frame.layout(x).is_some_and(|l| l.style.layout.display == rf_layout::Display::None);
-            let ops = if none_display(n) || above.iter().any(|&a| none_display(a)) { &none } else { ops };
+            let hidden = none_display(n) || above.iter().any(|&a| none_display(a));
+            let ops = if hidden { &none } else { ops };
             let parent = above.first().copied().unwrap_or(NodeId::NULL);
             let stack_of = |stacks: &mut Vec<(Arc<str>, Vec<Instance>)>, name: &str| -> usize {
                 match stacks.iter().position(|(k, _)| &**k == name) {
@@ -294,9 +332,16 @@ impl Ui {
                 }
                 stacks[k].1.last_mut().expect("a counter").value = op.value.unwrap_or(0);
             }
+            let quotes = self.counters.quotes.get(&n);
             if self.counters.users.contains_key(&n) {
-                let snap: Snapshot = stacks.iter().filter(|(_, s)| !s.is_empty()).map(|(name, s)| (name.clone(), s.iter().map(|i| i.value).collect())).collect();
+                let mut snap: Snapshot = stacks.iter().filter(|(_, s)| !s.is_empty()).map(|(name, s)| (name.clone(), s.iter().map(|i| i.value).collect())).collect();
+                if quotes.is_some() {
+                    snap.push((quote_depth.clone(), vec![depth as i64]));
+                }
                 out.insert(n, snap);
+            }
+            if let Some(steps) = quotes.filter(|_| !hidden) {
+                depth = steps.iter().fold(depth, |d, &s| rf_markup::quote_step(d, s));
             }
         }
         (out, reversed_unknown && given.is_none())

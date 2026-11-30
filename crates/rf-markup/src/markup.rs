@@ -568,7 +568,7 @@ impl<'a> Parser<'a> {
         }
         match get("href").filter(|h| !h.trim().is_empty()) {
             Some(href) => {
-                let import = crate::Import { href: href.trim().to_string(), pos, on_load: get("on-load"), on_error: get("on-error") };
+                let import = crate::Import { href: href.trim().to_string(), pos, on_load: get("on-load"), on_error: get("on-error"), ..Default::default() };
                 self.doc.stylesheets.push(Stylesheet { imports: vec![import], ..Default::default() });
             }
             None => self.error(pos, "<link> needs href=\"file.css\""),

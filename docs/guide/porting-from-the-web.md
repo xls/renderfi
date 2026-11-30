@@ -267,7 +267,7 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 
 - **No JavaScript.** Elements send actions (`on-click="save"`); the app handles them in Rust, C or another language. `onclick` and other handler attributes are errors. A `<script>` is a section for a script host of the app, not JavaScript for a browser: see [script sections and JavaScript](#script-sections-and-javascript).
 - **`box-sizing` is `border-box`** for every element, as in most modern stylesheets. `box-sizing: content-box` is there when a rule needs it.
-- **Text is in text nodes** (see above). Inline elements nest and links break across lines, but the border, padding and margin of an inline element are not drawn (its color, font, decoration and background are). Give it `display: inline-block` for a box. A focused link shows `:focus-visible` styles of its text (color, decoration); `outline` is not drawn around its pieces.
+- **Text is in text nodes** (see above). Inline elements nest and links break across lines, and the background, border, padding and margin of an inline element are drawn on each of its lines ([inline boxes](css.md#inline-boxes)). Give it `display: inline-block` for a box that does not break. A focused link shows `:focus-visible` styles of its text (color, decoration); `outline` is not drawn around its pieces.
 - **No floats and no table layout.** Use Flex and Grid.
 - **`z-index`** works on every node. A positioned node without one is drawn above the in-flow siblings after it, as on the web, but not above later in-flow nodes further up the tree: write `z-index: 0` for that.
 - **`inherit`** takes the parent's computed value for the text properties; for others it uses what the parent declares.

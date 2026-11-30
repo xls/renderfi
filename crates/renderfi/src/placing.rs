@@ -73,7 +73,7 @@ impl FrameState {
         }
         let own = l.style.paint.transform.as_deref();
         if let Some(t) = own {
-            m = m3::mul(&m, &t.matrix3d([x, y, w, h]));
+            m = m3::mul(&m, &t.matrix3d(crate::space3d::transform_box(l, t, off)));
         }
         let (animating, shared) = space.map_or((false, false), |(_, _, s)| (s.animating, s.shared));
         let backface_hidden = space.is_some_and(|(_, _, s)| s.backface_hidden) || own.is_some_and(|t| t.backface_hidden);

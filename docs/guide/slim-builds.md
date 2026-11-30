@@ -59,10 +59,10 @@ when hello, slim or the game HUD grows over its limit.
 
 | build | what is in | binary (MiB) | resident (MiB) |
 |---|---|---|---|
-| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.08 | 7 |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 5.18 | 8 |
-| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.49 | 12 |
-| full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 15.55 | 26 |
+| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.18 | 8 |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 5.21 | 8 |
+| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.59 | 14 |
+| full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 16.52 | 28 |
 
 The C library: `librenderfi_c.so` is 20.2 MB with the default features
 (`dist`; every feature but the CPU renderer, which adds about 1 MB) and
@@ -102,6 +102,24 @@ breaks, overflow per axis, `field-sizing`, inline boxes of spans, the
 paint order of positioned nodes, writing modes and the logical
 properties, and anchor positioning. They are standard CSS that any page
 may use, so they stay in the core; the limits went up with them.
+
+About 0.15 MB more (155 KB: hello from 5,273,752 to 5,429,032 bytes, slim
+from 5,704,464 to 5,859,472, the game HUD from 5,307,256 to 5,462,280) came
+on 2026-11-30 with the fourth CSS wave: the SVG paint properties (`fill`,
+`stroke` and the others, with pictures made again for their values),
+`transform-box`, the `::-webkit-scrollbar` parts, the text longhands of CSS
+Text 4 (`text-wrap-*`, `white-space-collapse`, `text-align-last`,
+`line-break`, `text-box`), the GSUB lookups for every OpenType feature and
+the `font-variant-*`, `font-synthesis` and `font-optical-sizing`
+properties, generated content (`quotes`, pictures in `content`,
+`@counter-style`), the at-rules and selectors (`@import` with conditions,
+`@custom-media`, `@scope` limits, `:open`, `:state()`,
+`::details-content`, `dynamic-range`), the value functions (`attr()` with
+types, `if()`, `sibling-index()`, `progress()`, `contrast-color()`) and
+cards that break across columns. They are standard CSS that any page may
+use, so they stay in the core; the limits of hello and slim went up with
+them. The English hyphenation patterns of `hyphens: auto` (32 KB) are the
+Cargo feature `hyphenation` (on by default; the small builds leave it out).
 
 The headless platform has no GPU, so the builds without the CPU renderer
 draw no pixels there: their resident memory is without a frame buffer.

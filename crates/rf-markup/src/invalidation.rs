@@ -626,6 +626,14 @@ impl Sets {
                         }
                     }
                     PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().for_each(|s| self.add_with(s, true, &inner)),
+                    // a word of the `states` attribute: like an attribute
+                    PseudoClass::State(_) => self.attrs.entry("states".to_string()).or_default().merge(&inv),
+                    // the root and the limit of `@scope` are the element or
+                    // above it: a change there restyles the subtree below
+                    PseudoClass::InScope(s) => {
+                        let below = |_: Invalidation| if inv.is_own() { Invalidation { subtree: true, ..Invalidation::default() } } else { Invalidation::unknown() };
+                        s.root.iter().chain(&s.limit).for_each(|x| self.add_with(x, false, &below));
+                    }
                     PseudoClass::Has(list) => {
                         // what a subject that starts or stops matching restyles
                         // (a `:has()` inside another one: not followed)

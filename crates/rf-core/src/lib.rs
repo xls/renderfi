@@ -16,6 +16,7 @@ pub mod intern;
 pub mod math;
 pub mod offset;
 pub mod style;
+pub mod svg_paint;
 pub mod transform3d;
 pub mod tree;
 pub mod types;

@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["bidi", "color-emoji", "system-fonts"]
+default = ["bidi", "color-emoji", "system-fonts", "hyphenation"]
 # Right-to-left and mixed text (the UAX #9 tables) and Arabic joining
 # forms. Without it all text is laid out left to right.
 bidi = []
@@ -15,6 +15,9 @@ color-emoji = []
 # The fonts installed on the system, for fallback and for families asked
 # for by name. Without it only the fonts the app adds are used.
 system-fonts = []
+# The English hyphenation patterns (about 32 KB) for CSS `hyphens: auto`.
+# Without it `hyphens: auto` breaks words only at soft hyphens.
+hyphenation = []
 
 [dependencies]
 

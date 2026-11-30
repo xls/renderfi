@@ -46,7 +46,9 @@ impl InkCache {
         if let Some(&v) = self.map.get(&key) {
             return v;
         }
-        let v = band_ink(fonts, font, glyph, size, top, bottom);
+        // (the band of the key, so the answer does not depend on which
+        // band of the key came first)
+        let v = band_ink(fonts, font, glyph, size, key.3 as f32 / 16.0, key.4 as f32 / 16.0);
         if self.map.len() >= MAX_ENTRIES {
             self.map.clear();
         }

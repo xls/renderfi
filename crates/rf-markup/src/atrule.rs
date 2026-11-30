@@ -46,7 +46,7 @@ pub(crate) fn position_try(prelude: &str, decls: Vec<Declaration>, pos: Pos, war
 }
 
 /// The byte offset of the `)` that closes the `(` at `open`.
-fn closing(s: &str, open: usize) -> Option<usize> {
+pub(crate) fn closing(s: &str, open: usize) -> Option<usize> {
     let (mut depth, mut quote) = (0u32, 0u8);
     for (i, &c) in s.as_bytes().iter().enumerate().skip(open) {
         if quote != 0 {
@@ -185,6 +185,9 @@ pub(crate) fn parse_container(src: &str, pos: Pos) -> Result<ContainerQuery, Dia
         return Err(diag(pos, format!("'{name}' is not a container name; write @container [name] (min-width: 400px)")));
     }
     let size = crate::media::parse_condition(rest, pos)?;
+    if size.has_custom() {
+        return Err(diag(pos, "a (--name) of @custom-media goes in @media, not in @container"));
+    }
     if size.reads_env() {
         return Err(diag(pos, "only sizes, orientation, aspect-ratio and style() go in @container; (prefers-...), (hover), (pointer), (resolution), (renderfi-mode) and the like belong in @media"));
     }

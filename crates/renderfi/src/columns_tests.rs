@@ -83,3 +83,58 @@ fn the_columns_demo_flows_step_by_step_as_its_width_animates() {
         last = Some((columns, h));
     }
 }
+
+/// Cards in columns: a box with children breaks between its children, as
+/// on the web; with `break-inside: avoid` it moves whole.
+#[test]
+fn boxes_with_children_flow_across_columns() {
+    let markup = |avoid: &str| {
+        format!(
+            r#"<box style="flex-direction: column; align-items: flex-start">
+              <box id="cols" style="display: block; width: 210; columns: 2; column-gap: 10">
+                <box id="card" style="display: block; {avoid}">
+                  <box id="a" style="height: 40"/><box id="b" style="height: 40"/><box id="c" style="height: 40; background-color: #ff0000"/><box id="d" style="height: 40"/>
+                </box>
+              </box>
+            </box>"#
+        )
+    };
+    let lay = |avoid: &str| {
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(&markup(avoid)).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(400.0, 400.0);
+        ui
+    };
+    let ui = lay("");
+    let at = |ui: &Ui, id: &str| {
+        let r = ui.screen_rect(ui.find(id).unwrap()).unwrap();
+        (r.x, r.y)
+    };
+    // the card breaks after its second child: c and d are in the second column
+    assert_eq!(at(&ui, "a"), (0.0, 0.0));
+    assert_eq!(at(&ui, "b"), (0.0, 40.0));
+    assert_eq!(at(&ui, "c"), (110.0, 0.0));
+    assert_eq!(at(&ui, "d"), (110.0, 40.0));
+    assert_eq!(ui.layout(ui.find("cols").unwrap()).unwrap().rect.height, 80.0, "balanced");
+    assert_eq!(ui.layout(ui.find("card").unwrap()).unwrap().rect.height, 80.0, "the card's box is its first piece");
+    // the moved child is drawn and hit in its column
+    let mut ui = ui;
+    assert_eq!(ui.render(400, 400, 1.0).pixel(120, 10), 0xffff_0000);
+    assert_eq!(ui.hit_test(120.0, 10.0), ui.find("c"));
+    // break-inside: avoid keeps it whole, in one column
+    let ui = lay("break-inside: avoid");
+    assert_eq!(at(&ui, "c"), (0.0, 80.0));
+    assert_eq!(ui.layout(ui.find("cols").unwrap()).unwrap().rect.height, 160.0);
+    // a second layout (nothing changed) and a change of the width keep the flow right
+    let mut ui = lay("");
+    ui.update(400.0, 400.0);
+    assert_eq!(at(&ui, "c"), (110.0, 0.0));
+    let cols = ui.find("cols").unwrap();
+    ui.set_style(cols, "width: 320").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(at(&ui, "c"), (165.0, 0.0));
+    ui.set_style(cols, "width: 210").unwrap();
+    ui.update(400.0, 400.0);
+    assert_eq!(at(&ui, "d"), (110.0, 40.0));
+}
