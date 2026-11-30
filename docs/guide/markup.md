@@ -43,7 +43,7 @@ The built-in types:
 | type | what it is | extra attributes |
 |---|---|---|
 | `box` | A rectangle that lays out its children. Like a `div`. | none |
-| `text` | A run of text. Wraps to its width. | `text`, `text-key`, `text-args` |
+| `text` | A run of text. Wraps to its width. | `text`, `text-key`, `text-args`, `size-text` |
 | `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit`, `password`, and the validation rules `required`, `min-length`, `max-length`, `pattern`, `min`, `max`, `validate` |
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
 | `textarea` | A multi-line text field (an `input`). | `tab-inserts`, plus the attributes of `input` |
@@ -101,6 +101,8 @@ A formula is such a child too: `<text>The area is <math tex="A = \pi r^2"/>.</te
 Not supported: boxes inside an `input`, and a caret or selection around a box.
 
 Translated text uses `text-key`. See [themes and languages](themes-and-languages.md).
+
+`size-text` holds lines of text that are not shown: the node is at least as wide as each of them, when its width comes from its text. A select's text uses it to be as wide as its widest option, as in browsers.
 
 ### input
 

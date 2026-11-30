@@ -10431,7 +10431,9 @@ impl FrameState {
             let mut props: Vec<(Arc<str>, &Value)> = n
                 .props
                 .iter()
-                .filter(|(a, _)| *a != atoms::ID && *a != atoms::CLASS)
+                // (`size-text` is a widget's copy of its options: long, and
+                // not what the node shows)
+                .filter(|(a, _)| *a != atoms::ID && *a != atoms::CLASS && *a != atoms::SIZE_TEXT)
                 .map(|(a, v)| (ctx.atom_name(*a).unwrap_or_default(), v))
                 .collect();
             props.sort_by(|x, y| x.0.cmp(&y.0));
