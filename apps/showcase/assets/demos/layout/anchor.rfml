@@ -1,5 +1,5 @@
 <box class="demo l-anchor">
-  <text class="hint">Anchor positioning ties a box to another box. Point at the tool buttons: each tooltip sits above its button (position-area: top). The menu is as wide as its button (anchor-size). In the frame, the four buttons have the same popover rule; position-try-fallbacks flips it when it does not fit, so the popovers at the edges turn inward.</text>
+  <text class="hint">Anchor positioning ties a box to another box. Point at the tool buttons: each tooltip sits above its button (position-area: top). The menu is as wide as its button (anchor-size). In the frame, the four boxes have the same popover rule; position-try-fallbacks flips it when it does not fit, so the popovers at the edges turn inward. Only the "Move me" button moves: click it. Its popover keeps the place that worked while that place still fits, so it does not jump during the move. A popover that is hidden and shown again searches from the first place.</text>
   <box class="row">
     <box class="side">
       <box class="toolbar">
@@ -20,14 +20,14 @@
       </box>
     </box>
     <box class="frame">
-      <button class="pin a1"><text>Top left</text></button>
-      <button class="pin a2"><text>Top right</text></button>
-      <button class="pin a3"><text>Bottom left</text></button>
-      <button class="pin a4 edge-btn try" on-click="toggle"><text>Bottom right</text></button>
+      <box class="pin a1"><text>Top left (fixed)</text></box>
+      <box class="pin a2"><text>Top right (fixed)</text></box>
+      <box class="pin a3"><text>Bottom left (fixed)</text></box>
+      <button class="pin a4 mover primary try" on-click="toggle"><svg src="icons/move.svg"/><text>Move me</text></button>
       <box class="pop b1"><text class="t">Below, to the right</text><text class="s">the first place fits</text></box>
       <box class="pop b2"><text class="t">Flipped inline</text><text class="s">no room at the right</text></box>
       <box class="pop b3"><text class="t">Flipped block</text><text class="s">no room below</text></box>
-      <box class="pop b4"><text class="t">Flipped both ways</text><text class="s">click its button: it moves</text></box>
+      <box class="pop b4"><text class="t">Flipped both ways</text><text class="s">keeps this place on the move</text></box>
     </box>
   </box>
 </box>

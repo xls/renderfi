@@ -273,3 +273,88 @@ fn a_node_without_anchor_values_is_left_to_the_layout() {
     assert_eq!(rect(&ui, "m"), (5.0, 6.0, 30.0, 10.0));
     assert!(ui.frame.anchor_state(id(&ui, "m")).is_none());
 }
+
+/// Move the anchor `#a` to `top` and lay out again; the option and the top
+/// of `#m`.
+fn move_to(ui: &mut Ui, top: f32) -> (u32, f32) {
+    let a = id(ui, "a");
+    ui.set_declaration(a, "top", &format!("{top}px")).unwrap();
+    ui.update(W, H);
+    (option(ui, "m"), rect(ui, "m").1)
+}
+
+/// Hide `#m` for one update, then show it again.
+fn hide_and_show(ui: &mut Ui) {
+    let m = id(ui, "m");
+    ui.set_declaration(m, "display", "none").unwrap();
+    ui.update(W, H);
+    assert_eq!(ui.frame.anchor_last(m), None, "a node that is not laid out forgets its option");
+    ui.set_declaration(m, "display", "flex").unwrap();
+    ui.update(W, H);
+}
+
+const MOVES: &str = "#m { height: 60px; top: anchor(bottom); left: anchor(left); position-try-fallbacks: flip-block }";
+
+#[test]
+fn a_node_keeps_the_last_option_that_fit_while_it_fits() {
+    let mut ui = simple(MOVES);
+    let m = id(&ui, "m");
+    assert_eq!(option(&ui, "m"), 0);
+    // the anchor moves down step by step: below while it fits (top + 20 + 60 <= 300)
+    for top in [100.0, 180.0, 220.0] {
+        assert_eq!(move_to(&mut ui, top), (0, top + 20.0), "at {top}");
+    }
+    // below does not fit any more: above
+    assert_eq!(move_to(&mut ui, 230.0), (1, 170.0));
+    // back up: below fits again, but above still fits too: it stays above
+    for top in [200.0, 150.0, 80.0, 60.0] {
+        assert_eq!(move_to(&mut ui, top), (1, top - 60.0), "at {top}");
+    }
+    assert_eq!(ui.frame.anchor_last(m), Some(1));
+    // above does not fit: the options are tried again in order
+    assert_eq!(move_to(&mut ui, 50.0), (0, 70.0));
+    assert_eq!(move_to(&mut ui, 240.0), (1, 180.0));
+    assert_eq!(move_to(&mut ui, 150.0), (1, 90.0));
+    // a full update places it as the incremental one does
+    ui.frame.invalidate();
+    ui.update(W, H);
+    assert_eq!(option(&ui, "m"), 1);
+    // hidden and shown again: it starts from the first option
+    hide_and_show(&mut ui);
+    assert_eq!((option(&ui, "m"), rect(&ui, "m").1), (0, 170.0));
+    // other fallbacks: forgotten too
+    assert_eq!(move_to(&mut ui, 240.0), (1, 180.0));
+    ui.set_declaration(m, "position-try-fallbacks", "flip-block, flip-inline").unwrap();
+    assert_eq!(move_to(&mut ui, 150.0), (0, 170.0));
+}
+
+#[test]
+fn nothing_fits_keeps_the_last_option_that_fit() {
+    let mut ui = simple(MOVES);
+    assert_eq!(move_to(&mut ui, 230.0), (1, 170.0));
+    // a tall box fits nowhere: it stays above
+    let m = id(&ui, "m");
+    ui.set_declaration(m, "height", "250px").unwrap();
+    ui.update(W, H);
+    assert_eq!(option(&ui, "m"), 1);
+}
+
+#[test]
+fn try_order_applies_when_the_node_searches_again() {
+    let mut ui = simple(&format!("{MOVES} #m {{ position-try-order: most-height }}"));
+    // more room below (240 against 40): below
+    assert_eq!(option(&ui, "m"), 0);
+    // more room above now, but below still fits: it stays below
+    assert_eq!(move_to(&mut ui, 200.0), (0, 220.0));
+    // below does not fit: the search takes the most room, above
+    assert_eq!(move_to(&mut ui, 250.0), (1, 190.0));
+    assert_eq!(move_to(&mut ui, 100.0), (1, 40.0));
+    // shown again where above has more room: above, from a new search
+    assert_eq!(move_to(&mut ui, 200.0), (1, 140.0));
+    hide_and_show(&mut ui);
+    assert_eq!(option(&ui, "m"), 1);
+    // and where below has more room: below
+    assert_eq!(move_to(&mut ui, 100.0), (1, 40.0));
+    hide_and_show(&mut ui);
+    assert_eq!(option(&ui, "m"), 0);
+}

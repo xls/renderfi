@@ -537,6 +537,40 @@ fn mask_layers_match() {
     }
 }
 
+/// The gradient border of many web pages (`border-radius: 18px; padding:
+/// 4px; mask: linear-gradient(#000 0 0) content-box exclude,
+/// linear-gradient(#000 0 0)`): the content box that is taken away has the
+/// curves of the box made smaller (14 px), so a ring of 4 px stays in the
+/// corners too, with smooth edges inside and out. The GPU and fatmap agree.
+#[test]
+fn a_gradient_border_ring_is_round_on_both_sides() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut ui = renderfi::Ui::with_threads(0);
+    let css = "
+        .root { width: 100; height: 100; padding: 10; background-color: #000 }
+        .ring { width: 80; height: 80; padding: 4px; border-radius: 18px; background-color: #fff;
+            mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0) }";
+    ui.set_stylesheet("ring", css).unwrap();
+    let root = ui.load_markup(r#"<box class="root"><box class="ring"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let (list, fonts) = ui.prepare_frame(100.0, 100.0);
+    // (the curves of the box and of the hole: the GPU's coverage of a round
+    // edge and fatmap's differ a little, as for every shape)
+    let limits = Limits { exact: 3, edge_fraction: 0.03, worst: 48 };
+    let (_, got) = compare_on(&mut gpu, "fx-mask-ring", list, fonts, 100, 100, 1.0, CLEAR, limits);
+    let mut want = rf_render::Surface::new(100, 100);
+    rf_render::FatmapRenderer::new(0).render(list, fonts, &mut want, 1.0, CLEAR);
+    for (who, s) in [("fatmap", &want), ("gpu", &got)] {
+        let v = |x: u32, y: u32| s.pixel(x, y) & 0xFF;
+        // the corner, on the diagonal: the ring from 5.3 to 8.1 px in
+        assert!(v(16, 16) > 0xF0, "{who}: the ring is 4 px wide in the corner ({:x})", v(16, 16));
+        assert!(v(19, 19) < 0x08 && v(14, 14) < 0x08, "{who}: the hole and the outside");
+        // both curves of the corner are smooth: pixels in between
+        let part = (10..30).flat_map(|y| (10..30).map(move |x| (x, y))).filter(|&(x, y)| (0x10..0xF0).contains(&v(x, y))).count();
+        assert!(part > 16, "{who}: {part} pixels of part coverage in the corner");
+    }
+}
+
 /// `clip-path` of every kind from CSS (a path with a hole, `shape()`, a
 /// box, an SVG `clipPath`, corners that differ): the GPU and fatmap agree.
 #[test]
