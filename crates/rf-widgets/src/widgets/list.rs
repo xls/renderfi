@@ -288,20 +288,25 @@ impl Widgets {
         }
     }
 
-    /// The pointer came over a row of the open menu. A row with a submenu
-    /// opens it; any other row closes the submenus after its level. In a
-    /// plain list nothing happens (the style of `:hover` shows the row).
+    /// The pointer came over a row of the open menu. The highlight moves to
+    /// it, so one row is lit at a time (as in macOS, Windows and browsers:
+    /// the chosen row keeps only its check mark), and the arrow keys go on
+    /// from there. A row with a submenu opens it; any other row closes the
+    /// submenus after its level.
     pub(crate) fn item_hover(&mut self, ui: &mut Ui, row: NodeId) -> Result<(), Error> {
         let Some((level, i)) = self.find_row(row) else { return Ok(()) };
-        let src = self.list_at(level).map(|l| l.rows[i].1).ok_or(Error::NO_NODE)?;
-        let has_sub = !submenu_kids(ui, self.n.menu_item, self.n.menu_separator, src).is_empty();
-        if (!has_sub && self.subs.is_empty()) || ui.get(row, atoms::DISABLED) == Ok(Value::Bool(true)) {
+        if ui.get(row, atoms::DISABLED) == Ok(Value::Bool(true)) {
             return Ok(());
         }
+        let src = self.list_at(level).map(|l| l.rows[i].1).ok_or(Error::NO_NODE)?;
+        let has_sub = !submenu_kids(ui, self.n.menu_item, self.n.menu_separator, src).is_empty();
         if let Some(list) = self.list_at(level)
             && list.highlight != Some(i)
         {
             list.set_highlight(ui, Some(i))?;
+        }
+        if !has_sub && self.subs.is_empty() {
+            return Ok(());
         }
         if has_sub {
             self.open_sub(ui, level, i, false)
