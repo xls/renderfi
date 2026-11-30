@@ -2,7 +2,7 @@
 # scripts/test_web.sh.
 #
 #   scripts\test_web.ps1           # build and test hello, the effects gallery, the 3D views, the showcase,
-#                                  # the game HUD and the showcase's screen reader copy (showcase-access)
+#                                  # the game HUD, the modeler and the showcase's screen reader copy (showcase-access)
 #   scripts\test_web.ps1 web-hello # one app
 #
 # When scripts are not allowed to run:
@@ -28,6 +28,8 @@
 #    modes, masks, group opacity, 3D (web\tests\effects.mjs). And the 3D
 #    views of examples\web_3d (web-3d): the built-in 3D pipeline with
 #    every draw style, textures and materials (web\tests\scene3d.mjs).
+#    The modeler (apps\modeler) runs the smoke test; its first picture
+#    must show the default scene in its four 3D views.
 #    Pictures to look at are in out\web\test\.
 # 4. Screen reader support (showcase-access: the showcase with rf-app's
 #    `accessibility` feature): the loader's own DOM host runs on a small
@@ -47,7 +49,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $apps = @(Get-ArgList $args)
 if ($apps.Count -eq 0) {
-    $apps = @("web-events", "web-hello", "web-hello-slim", "web-effects", "web-3d", "showcase", "showcase-access", "game-hud")
+    $apps = @("web-events", "web-hello", "web-hello-slim", "web-effects", "web-3d", "showcase", "showcase-access", "game-hud", "modeler")
 }
 
 # (the native build must not see the web toolchain's RUSTC and PATH)
@@ -155,6 +157,11 @@ try {
             }
             "showcase-access" {
                 Invoke-Js @("web/tests/access.mjs", $wasm)
+            }
+            "modeler" {
+                # the default scene in four 3D views (render targets, GPU picking):
+                # the first picture shows them (their colors)
+                Invoke-Js @("web/tests/smoke.mjs", $wasm, "1600", "1000", "--pixels", $shots, "--colors", "2700")
             }
             default {
                 Invoke-Js @("web/tests/smoke.mjs", $wasm, "1280", "720", "--pixels", $shots)

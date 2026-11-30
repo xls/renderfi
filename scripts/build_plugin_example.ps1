@@ -38,7 +38,8 @@ try {
         exit 77
     }
     if ($cargo) {
-        Invoke-Tool cargo @("build", "-q", "--release", "-p", "rf-capi", "-p", "rf-plugin-meter")
+        Invoke-Tool cargo @("build", "-q", "--release", "-p", "rf-capi", "--features", "cpu-renderer")
+        Invoke-Tool cargo @("build", "-q", "--release", "-p", "rf-plugin-meter")
         Invoke-Tool cargo @("run", "-q", "--release", "-p", "rf-gen", "--", "--static-plugins", "examples\plugins\gauge\gauge.rfplugin", "--out", "out\plugins\rf_static_plugins.c")
     }
     $lib = Get-CLibrary $root

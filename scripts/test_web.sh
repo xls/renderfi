@@ -2,7 +2,7 @@
 # Test the web build without a browser.
 #
 #   scripts/test_web.sh           # build and test hello, the effects gallery, the 3D views, the showcase,
-#                                 # the game HUD and the showcase's screen reader copy (showcase-access)
+#                                 # the game HUD, the modeler and the showcase's screen reader copy (showcase-access)
 #   scripts/test_web.sh web-hello # one app
 #
 # What runs (see web/tests/):
@@ -25,7 +25,9 @@
 #    blend modes, masks, group opacity, 3D (web/tests/effects.mjs).
 #    And the 3D views of examples/web_3d (web-3d): the built-in 3D
 #    pipeline with every draw style, textures and materials, with 4x MSAA
-#    and with one sample (web/tests/scene3d.mjs).
+#    and with one sample (web/tests/scene3d.mjs). The modeler
+#    (apps/modeler) runs the smoke test; its first picture must show the
+#    default scene in its four 3D views.
 #    Pictures to look at are in out/web/test/.
 # 4. Screen reader support (showcase-access: the showcase with rf-app's
 #    `accessibility` feature): the loader's own DOM host runs on a small
@@ -57,7 +59,7 @@ run() {
     fi
 }
 
-apps=${*:-web-events web-hello web-hello-slim web-effects web-3d showcase showcase-access game-hud}
+apps=${*:-web-events web-hello web-hello-slim web-effects web-3d showcase showcase-access game-hud modeler}
 shots=out/web/test
 mkdir -p "$shots"
 # The native reference needs a native build; the system's cargo does it.
@@ -116,6 +118,11 @@ for app in $apps; do
         ;;
     showcase)
         run web/tests/smoke.mjs "$wasm" 1280 820 --pixels "$shots" || status=1
+        ;;
+    modeler)
+        # the default scene in four 3D views (render targets, GPU picking):
+        # the first picture shows them (their colors)
+        run web/tests/smoke.mjs "$wasm" 1600 1000 --pixels "$shots" --colors 2700 || status=1
         ;;
     showcase-access)
         run web/tests/access.mjs "$wasm" || status=1

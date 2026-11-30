@@ -4796,6 +4796,14 @@ others do no style or layout work.
 
 ## 10. Build notes
 
+- **The CPU renderer is opt-in** (decided 2026-11-30, by the user): the
+  feature `cpu-renderer` of renderfi, rf-render, rf-app, rf-capi and the
+  apps is off by default on every target. A default build has the GPU
+  renderers only and builds no C code. Tests turn the feature on through
+  their dev-dependencies (rf-testkit's default feature, or a crate's own
+  dev-dependency on itself with the feature), so `cargo test --workspace`
+  draws CPU pictures as before. A machine with no usable GPU gets a clear
+  error from rf-app unless the app was built with the feature.
 - `sh scripts/bootstrap.sh` (on Windows `scripts\bootstrap.cmd` in cmd, or `scripts\bootstrap.ps1` in PowerShell) clones fatmap into `third_party/fatmap` at the commit pinned in `third_party/fatmap.lock`. To update fatmap, change the lock file and run it again.
 - `fatmap-sys` compiles fatmap with `$CC` (default `cc`) and archives it with
   `$AR`. For the Rust MSVC targets it drives `clang-cl` with `llvm-lib`

@@ -1,6 +1,6 @@
 """A native widget in Python: a bar chart that paints text and handles clicks.
 
-    cargo build --release -p rf-capi
+    cargo build --release -p rf-capi --features cpu-renderer
     python3 examples/python/widget.py        (writes out/widget_python.png)
 """
 import ctypes

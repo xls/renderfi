@@ -9,7 +9,7 @@ renderfi shows a tree of nodes that you write as markup (RFML) and CSS. The UI h
 
 ## Steps
 
-1. **Get the CPU renderer once.** `sh scripts/bootstrap.sh` (Windows: `scripts\bootstrap.cmd` or `scripts\bootstrap.ps1`).
+1. **Get the CPU renderer once, for tests and pictures.** `sh scripts/bootstrap.sh` (Windows: `scripts\bootstrap.cmd` or `scripts\bootstrap.ps1`). A default build draws with the GPU only; `Ui::render`, `render_to_image` and the fallback without a GPU need the feature `cpu-renderer` (rf-testkit turns it on in tests).
 2. **Pick the language.** Rust uses the crates by path. C, C++, Python and Swift use the C library (`rf-capi`): see [bindings.md](bindings.md).
 3. **Write the markup and the CSS first, with no window.** Load it, render a PNG, print the tree and the warnings. This is the fastest loop, and it is how you check your own work.
 4. **Add state and actions.** Keep the state in your own struct. Show it with data bindings (`ui.set_data`, `ui.set_list`). Handle the actions that `ui.input` returns.
