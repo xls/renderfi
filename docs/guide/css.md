@@ -2140,7 +2140,7 @@ A smaller distance is a stronger perspective. `transform-origin` can have a thir
 - `flat` (default): the children are drawn into the node's plane. A child that is turned in 3D looks turned, but it is a picture on the parent's plane.
 - `preserve-3d`: the children stay in the node's 3D space. A face moved by `translateZ(50px)` inside a cube that turns is in front of the cube's plane and turns with it. The children are painted from back to front. Two children that go through each other are each in front where they are nearer to the eye, as in a browser: they are drawn in parts, cut along the line where they meet.
 
-These make a `preserve-3d` node flat, as in a browser: `overflow` other than `visible`, `opacity` below 1, `filter`, `mix-blend-mode`, `mask-image`, `clip-path` and `will-change`.
+These make a `preserve-3d` node flat, as in a browser: `overflow` other than `visible`, `opacity` below 1, `filter`, `mix-blend-mode`, `mask-image` and `clip-path`. `will-change` does not: it is a hint and changes nothing that is drawn.
 
 ```css
 .scene { perspective: 600px }
@@ -2363,7 +2363,7 @@ A mask is drawn once while the node keeps its size and its mask properties: a no
 
 `inset()` with one round radius, `circle()` and a box with the same radius at every corner cost nothing extra. Other corners, an ellipse, a polygon, a path, a mask, a filter and a blend mode draw the node into a picture of its own first (a layer).
 
-**`will-change`** keeps a node's picture as a layer without an effect. Write `will-change: transform`, `opacity` or `filter`. While nothing inside the node changes, a fade or a move of the node does not draw its content again. Use it for a large panel that slides or fades. Do not put it on everything: each layer uses a texture.
+**`will-change`** keeps a node's picture as a layer without an effect. Write `will-change: transform`, `opacity` or `filter`. While nothing inside the node changes, a fade or a move of the node does not draw its content again. Use it for a large panel that slides or fades. It is a hint: what is drawn is the same with it and without it (in a page with a 3D space it makes no layer, since a layer would flatten the space). Do not put it on everything: each layer uses a texture.
 
 ```css
 .drawer { will-change: transform; transition: transform 250ms ease-out }

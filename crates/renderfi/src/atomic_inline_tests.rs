@@ -116,7 +116,8 @@ fn form_controls_alone_in_a_block_shrink_to_fit() {
     assert!(inp.2 > 100.0 && inp.2 < 200.0, "{inp:?}");
     let (b1, b2) = (rect(&ui, "b1"), rect(&ui, "b2"));
     assert_eq!(b1.1, b2.1, "one line: {b1:?} {b2:?}");
-    assert_eq!(b2.0, b1.0 + b1.2, "{b1:?} {b2:?}");
+    // (boxes in text are placed on whole pixels)
+    assert!((b2.0 - b1.0 - b1.2).abs() < 1.0, "{b1:?} {b2:?}");
     // the block is as high as the line with the button
     assert_eq!(rect(&ui, "d6").3, b1.3.max(rect(&ui, "d3").3));
 }
