@@ -913,6 +913,10 @@ pub(crate) struct FrameState {
     /// The nodes whose styles read `env()`: a new [`rf_core::CssEnv`]
     /// styles only these again.
     env_nodes: FastSet<NodeId>,
+    /// The nodes whose styles read the window's size: `vw`, `vh`, `vmin`,
+    /// `vmax`, and the container units (the window's size while there is
+    /// no container). A new window size styles only these again.
+    viewport_nodes: FastSet<NodeId>,
     /// Which `@media` rules held in the last update (`StyleIndex::media_state`).
     media: u64,
     /// How many nodes are under the root (the ones with a style).
@@ -3326,6 +3330,10 @@ pub(crate) struct Container {
 
 pub(crate) type Containers = FastMap<NodeId, Container>;
 
+/// The units of a style that are measured against the window's size
+/// (`LenEnv::used`): a container unit is, while the node has no container.
+const VIEWPORT_UNITS: u8 = rf_core::LenEnv::VIEWPORT | rf_core::LenEnv::CONTAINER;
+
 /// For matching where container sizes do not matter (state parts).
 pub(crate) static NO_CONTAINERS: std::sync::LazyLock<Containers> = std::sync::LazyLock::new(Containers::default);
 
@@ -5088,6 +5096,9 @@ impl FrameState {
                 if !self.env_nodes.is_empty() {
                     self.env_nodes.remove(&n);
                 }
+                if !self.viewport_nodes.is_empty() {
+                    self.viewport_nodes.remove(&n);
+                }
                 if !self.containers.is_empty() {
                     self.containers.remove(&n);
                 }
@@ -6425,6 +6436,12 @@ impl FrameState {
         } else if !self.env_nodes.is_empty() {
             self.env_nodes.remove(&id);
         }
+        // (the nodes that read the window's size: a new size styles them again)
+        if env.used.get() & VIEWPORT_UNITS != 0 {
+            self.viewport_nodes.insert(id);
+        } else if !self.viewport_nodes.is_empty() {
+            self.viewport_nodes.remove(&id);
+        }
         if id == pass.root {
             // A new `rem` or `rlh`: a node that uses it may sit below a node
             // whose children inherit the same as before, where this walk
@@ -6500,6 +6517,10 @@ impl FrameState {
                 let env = crate::animate::KeyframeEnv { node: &node_env, font_size: &font_env, vars: &vars };
                 let r = self.animator.animate(id, Arc::make_mut(&mut cs), a, pass.inputs.keyframes, now, env, &mut pass.warnings);
                 self.units_used |= node_env.used.get() | font_env.used.get();
+                // (keyframes with `vh`: the node follows the window's size)
+                if (node_env.used.get() | font_env.used.get()) & VIEWPORT_UNITS != 0 {
+                    self.viewport_nodes.insert(id);
+                }
                 pass.any_running |= r.any;
                 if r.any {
                     pass.running.push(id);
@@ -7194,9 +7215,15 @@ impl FrameState {
         // changed through the API, nodes whose state changed, running
         // animations; after a plain resize the root, which fills the window.
         let media = inputs.index.map_or(0, |i| i.media_state((width, height)));
-        // (also a new size when some style uses vw, vh, vmin or vmax)
-        let viewport_units = !same_size && self.units_used & rf_core::LenEnv::VIEWPORT != 0;
-        let all = fresh || self.restyle || media != self.media || viewport_units;
+        let all = fresh || self.restyle || media != self.media;
+        // A new size and styles that use vw, vh, vmin or vmax: only the
+        // nodes with such a style are styled again (what their children
+        // inherit follows as after any change). `height: 100vh` on the
+        // root of a page does not make a resize style every node.
+        // (They keep the rules they matched: see `own_dirty`.)
+        if !same_size && !all && !self.viewport_nodes.is_empty() {
+            self.own_dirty.extend(self.viewport_nodes.iter().copied());
+        }
         if all {
             // every node is styled again: no piece of the display list holds
             self.kept.drop_all();

@@ -230,3 +230,55 @@ fn container_inside_container() {
     ui.update(W, H);
     assert_eq!(size(&ui, "a"), (10.0, 10.0));
 }
+
+/// A new window size styles only the nodes whose styles read it (`vh`,
+/// `vw`, and what inherits from them), not every node: `height: 100vh` on
+/// the root of a page is in nearly every web app. The result is the one
+/// of a UI made new at that size.
+#[test]
+fn a_resize_styles_only_the_nodes_with_viewport_units() {
+    let css = "
+        #app { width: 100vw; height: 100vh; flex-direction: column }
+        .row { height: 4; width: 100% }
+        #half { width: 50vw; height: 10 }
+        #big { font-size: 5vw }
+        #var { --w: 25vw }
+        #uses { width: var(--w); height: 10 }
+        #cq { width: 10cqw; height: 10 }
+        #mix { width: calc(10vw + 20px); height: 1vmin }
+        @keyframes grow { from { width: 10vw } to { width: 10vw } }
+        #moving { height: 10; animation: grow 1s infinite }
+    ";
+    let rows: String = (0..40).map(|i| format!(r#"<box class="row"><text>row {i}</text></box>"#)).collect();
+    let markup = format!(
+        r#"<box id="app">{rows}<box id="half"/><box id="big"><text id="inherits">A</text></box><box id="var"><box id="uses"/></box><box id="cq"/><box id="mix"/><box id="moving"/></box>"#
+    );
+    let mut ui = page(css, &markup);
+    ui.set_time(0.0);
+    ui.update(W, H);
+    let nodes = ui.context().tree().iter().count();
+    assert!(nodes > 80);
+    for (w, h) in [(W + 1.0, H), (W + 1.0, H + 7.0), (W - 60.0, H - 20.0), (W, H)] {
+        let stats = ui.update(w, h);
+        // the app, the six nodes with such units and the text that inherits a size
+        assert!(stats.styled <= 10, "{w} x {h}: {} of {nodes} nodes were styled", stats.styled);
+        let mut fresh = page(css, &markup);
+        fresh.set_time(0.0);
+        fresh.update(w, h);
+        assert_eq!(ui.dump_tree(), fresh.dump_tree(), "{w} x {h}");
+        let near = |a: f32, b: f32, what: &str| assert!((a - b).abs() < 0.01, "{what} at {w} x {h}: {a}, not {b}");
+        near(size(&ui, "half").0, w / 2.0, "50vw");
+        near(size(&ui, "uses").0, w / 4.0, "var(--w)");
+        near(size(&ui, "cq").0, w / 10.0, "10cqw");
+        near(size(&ui, "mix").0, w / 10.0 + 20.0, "calc(10vw + 20px)");
+        near(size(&ui, "mix").1, w.min(h) / 100.0, "1vmin");
+        near(ui.layout(ui.find("inherits").unwrap()).unwrap().style.text.font_size, w / 20.0, "the inherited font size");
+    }
+    // a node that stops using the unit is not styled by the next resize
+    let half = ui.find("half").unwrap();
+    ui.set(half, "width", "30px").unwrap();
+    ui.update(W, H);
+    let before = ui.update(W + 3.0, H).styled;
+    assert_eq!(size(&ui, "half").0, 30.0);
+    assert!(before <= 9, "{before} nodes styled");
+}
