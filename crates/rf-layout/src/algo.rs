@@ -487,8 +487,19 @@ impl Frame {
             height: avail_axis(inner_known.height, inp.avail.height, s.min.height, s.max.height, pb.height),
         };
         // A specified size stays definite even if the parent flagged the axis.
-        let styled_w = resolve(style.size.width, inp.parent.width).is_some();
-        let styled_h = resolve(style.size.height, inp.parent.height).is_some();
+        let mut styled_w = resolve(style.size.width, inp.parent.width).is_some();
+        let mut styled_h = resolve(style.size.height, inp.parent.height).is_some();
+        // A size worked out from a definite size through `aspect-ratio` is
+        // definite too (CSS Sizing 4, 5.1: a flex item in a column, whose
+        // height comes from its width, is a percentage base for its children)
+        if ratio(style).is_some() && inp.ignore_size & 3 == 0 {
+            let (w_def, h_def) = (styled_w || inp.indefinite & 1 == 0, styled_h || inp.indefinite & 2 == 0);
+            if style.size.height == Dimension::Auto && w_def && s.size.width.is_some() {
+                styled_h = true;
+            } else if style.size.width == Dimension::Auto && h_def && s.size.height.is_some() {
+                styled_w = true;
+            }
+        }
         let definite = |v: Option<f32>, bit: u8, styled: bool| v.filter(|_| styled || inp.indefinite & bit == 0);
         let pct =
             Size { width: definite(inner_known.width, 1, styled_w), height: definite(inner_known.height, 2, styled_h) };

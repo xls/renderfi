@@ -138,8 +138,10 @@ const LABELS: &str = r#"<link rel="preset" href="html">
 fn a_label_works_and_names_its_control() {
     let (mut ui, _) = load(LABELS);
     let (name, mail, go) = (id(&ui, "name"), id(&ui, "mail"), id(&ui, "go"));
-    // a click on the label focuses the field it is for
-    click(&mut ui, "l-name");
+    // a click on the label focuses the field it is for (the label is a
+    // piece of the line it shares with the field)
+    let p = piece_point(&ui, id(&ui, "l-name"), 1);
+    click_at(&mut ui, p.0, p.1);
     assert_eq!(ui.focused(), Some(name));
     // a label around a field: a click on its text focuses the field
     let text = ui.context().node(id(&ui, "l-mail")).unwrap().children[0];
@@ -147,7 +149,8 @@ fn a_label_works_and_names_its_control() {
     click_at(&mut ui, p.0, p.1);
     assert_eq!(ui.focused(), Some(mail));
     // a label for a button clicks it
-    let a = click(&mut ui, "l-go");
+    let p = piece_point(&ui, id(&ui, "l-go"), 1);
+    let a = click_at(&mut ui, p.0, p.1);
     assert!(a.iter().any(|a| &*a.name == "go" && a.node == go), "{a:?}");
     // a label for nothing does nothing
     let a = click(&mut ui, "l-none");
@@ -529,4 +532,103 @@ fn size_hints_stay_under_flex_none() {
         let r = rect(&ui, name);
         assert_eq!((r.width, r.height), (26.0, 26.0), "{name}");
     }
+}
+
+/// The text a field shows (dots for a password).
+fn shown_text(ui: &Ui, name: &str) -> String {
+    ui.frame.laid_text(&ui.ctx, id(ui, name), ui.languages.active_table())
+}
+
+fn load_with_signals(src: &str) -> Ui {
+    let mut ui = Ui::with_threads(1);
+    ui.set_data("pw", "Secret12");
+    ui.set_data("shown", false);
+    ui.set_data("kind", "password");
+    let root = ui.load_markup(src).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 300.0);
+    ui
+}
+
+/// `type` from a binding (React: `type={shown ? "text" : "password"}`)
+/// works like a written type, and follows the value in both directions.
+#[test]
+fn a_bound_input_type_follows_its_value() {
+    let mut ui = load_with_signals(
+        r#"<link rel="preset" href="html">
+<body>
+  <input id="a" type="password" value="Secret12">
+  <input id="b" type={shown ? "text" : "password"} text={bind pw}>
+  <input id="c" type={kind} text={bind pw}>
+  <input id="d" type="text" text={bind pw}>
+  <input id="e" password={!shown} text={bind pw}>
+</body>"#,
+    );
+    let dots = "\u{2022}".repeat(8);
+    let shown = |ui: &Ui| ["a", "b", "c", "d", "e"].map(|n| shown_text(ui, n) == dots);
+    assert_eq!(shown(&ui), [true, true, true, false, true]);
+    assert_eq!(shown_text(&ui, "d"), "Secret12");
+    // shown: the text in clear; hidden again: dots
+    ui.set_data("shown", true);
+    ui.update(300.0, 300.0);
+    assert_eq!(shown(&ui), [true, false, true, false, false]);
+    ui.set_data("shown", false);
+    ui.update(300.0, 300.0);
+    assert_eq!(shown(&ui), [true, true, true, false, true]);
+    // another text type: no dots, and the type's pattern
+    ui.set_data("kind", "email");
+    ui.update(300.0, 300.0);
+    assert!(!ui.is_password(id(&ui, "c")));
+    assert_eq!(ui.get(id(&ui, "c"), "pattern").unwrap(), Value::from("[^@ ]+@[^@ ]+"));
+    ui.set_data("kind", "password");
+    ui.update(300.0, 300.0);
+    assert!(ui.is_password(id(&ui, "c")));
+    assert_eq!(ui.get(id(&ui, "c"), "pattern").unwrap(), Value::from(""));
+    assert!(ui.take_warnings().is_empty());
+    // a type a text field cannot become: a warning, and the field stays a password field
+    ui.set_data("kind", "checkbox");
+    ui.update(300.0, 300.0);
+    assert!(ui.is_password(id(&ui, "c")));
+    assert!(ui.take_warnings().iter().any(|w| w.contains("type=\"checkbox\"") && w.contains("stays a text field")));
+    // Ui::set does the same
+    let d = id(&ui, "d");
+    ui.set(d, "type", "password").unwrap();
+    ui.update(300.0, 300.0);
+    assert_eq!(shown_text(&ui, "d"), dots);
+    ui.set(d, "type", "text").unwrap();
+    ui.update(300.0, 300.0);
+    assert_eq!(shown_text(&ui, "d"), "Secret12");
+}
+
+/// The text of a password field never shows in the tools: the
+/// accessibility tree, the tree dump, the signals, the bindings of a
+/// node, the change log.
+#[test]
+fn a_password_shows_in_no_tool() {
+    let mut ui = load_with_signals(
+        r#"<link rel="preset" href="html">
+<body>
+  <input id="a" type="password" value="Secret12">
+  <input id="b" type={shown ? "text" : "password"} text={bind pw}>
+  <input id="c" type={kind} text={bind pw}>
+  <input id="e" text={bind pw} password={!shown}>
+</body>"#,
+    );
+    ui.set_signal_log(Some(0));
+    ui.set_data("pw", "Hunter22");
+    ui.update(300.0, 300.0);
+    for name in ["a", "b", "c", "e"] {
+        assert!(ui.is_password(id(&ui, name)), "{name}");
+        let text = ui.context().get_set(id(&ui, name), atoms::TEXT).unwrap().clone();
+        assert!(ui.shown_value(id(&ui, name), atoms::TEXT, &text).as_str().unwrap().chars().all(|c| c == '\u{2022}'));
+        for b in ui.node_bindings(id(&ui, name)) {
+            assert!(!format!("{:?}", b.value).contains("Hunter"), "{name}: {b:?}");
+        }
+    }
+    let secret = |s: &str| s.contains("Secret12") || s.contains("Hunter22");
+    assert!(!secret(&ui.dump_tree()), "{}", ui.dump_tree());
+    assert!(!secret(&ui.dump_accessibility()), "{}", ui.dump_accessibility());
+    assert!(!secret(&ui.dump_signals()), "{}", ui.dump_signals());
+    let log: Vec<String> = ui.signal_log(0).map(|w| format!("{:?} {:?}", w.old, w.new)).collect();
+    assert!(!log.is_empty() && !log.iter().any(|l| secret(l)), "{log:?}");
 }

@@ -86,6 +86,9 @@ fn text_type(t: &str) -> Option<&'static str> {
     })
 }
 
+/// The text types whose pattern comes from the type (see `text_type`).
+const TYPED: [&str; 8] = ["email", "url", "month", "week", "datetime-local", "date", "time", "color"];
+
 /// The `role` HTML allows, as the closest role of the engine (None: the
 /// role is not known).
 fn map_role(role: &str) -> Option<&'static str> {
@@ -270,25 +273,8 @@ impl Ui {
         // an input that is a widget (see `html_type`), not a text field
         let widget = tag == "input" && !self.is_type(node, atoms::INPUT);
         match (tag, name) {
-            ("input", "type") => Some(match v.to_ascii_lowercase().as_str() {
-                "password" if !widget => self.ctx.set(node, "password", true).map_err(|e| e.to_string()),
-                // (made as its widget by `html_type`)
-                _ if widget => Ok(()),
-                t if !widget && text_type(t).is_some() => {
-                    if matches!(t, "date" | "time" | "color" | "month" | "week" | "datetime-local") {
-                        let with = match t {
-                            "date" => "the date-picker widget of rf-widgets (its feature 'pickers')",
-                            "time" => "the time-picker widget of rf-widgets (its feature 'pickers')",
-                            "color" => "the color-picker widget of rf-widgets (its feature 'pickers')",
-                            _ => "a date-picker and a time-picker of rf-widgets side by side",
-                        };
-                        self.frame.warn(format!("<input type=\"{t}\"> is a text field here (the value in ISO form is checked by rf-app-kit's form validation); for a picker use {with}"));
-                    }
-                    Ok(())
-                }
-                "submit" | "reset" | "button" | "image" => Err(format!("<input type=\"{v}\"> is not in the HTML preset; write <button type=\"{v}\">...</button> instead")),
-                other => Err(format!("<input type=\"{other}\"> is not an input type; use text, password, email, url, tel, search, number, date, time, color, file, hidden, checkbox, radio or range")),
-            }),
+            ("input", "type") if widget => Some(Ok(())), // (made as its widget by `html_type`)
+            ("input", "type") => Some(self.html_text_type(node, &v, true)),
             // a text field's value is its text (a widget's `value` is its
             // own; a checkbox keeps it as text, for the form's data)
             ("input" | "textarea", "value") if !widget => set(self, "text", Value::from(v)),
@@ -368,6 +354,62 @@ impl Ui {
         }
     }
 
+    /// The `type` of an `<input>` that is a text field: `password` shows
+    /// dots, the other text types do not. At load (`first`) the type's
+    /// pattern is set by `html_built`; a later change sets it here.
+    fn html_text_type(&mut self, node: NodeId, v: &str, first: bool) -> Result<(), String> {
+        let t = v.trim().to_ascii_lowercase();
+        let t = if t.is_empty() { "text" } else { t.as_str() };
+        if let Some(pattern) = text_type(t) {
+            if !first || t == "password" {
+                self.ctx.set(node, atoms::PASSWORD, t == "password").map_err(|e| e.to_string())?;
+            }
+            if !first {
+                // the pattern of the type, unless the page wrote its own
+                let now = self.ctx.get_set(node, atoms::PATTERN).and_then(Value::as_str).unwrap_or("");
+                let ours = now.is_empty() || TYPED.iter().any(|t| text_type(t) == Some(now));
+                if ours {
+                    let _ = self.ctx.set(node, atoms::PATTERN, pattern);
+                }
+            }
+            if first && matches!(t, "date" | "time" | "color" | "month" | "week" | "datetime-local") {
+                let with = match t {
+                    "date" => "the date-picker widget of rf-widgets (its feature 'pickers')",
+                    "time" => "the time-picker widget of rf-widgets (its feature 'pickers')",
+                    "color" => "the color-picker widget of rf-widgets (its feature 'pickers')",
+                    _ => "a date-picker and a time-picker of rf-widgets side by side",
+                };
+                self.frame.warn(format!("<input type=\"{t}\"> is a text field here (the value in ISO form is checked by rf-app-kit's form validation); for a picker use {with}"));
+            }
+            return Ok(());
+        }
+        match t {
+            "submit" | "reset" | "button" | "image" => Err(format!("<input type=\"{t}\"> is not in the HTML preset; write <button type=\"{t}\">...</button> instead")),
+            "checkbox" | "radio" | "range" | "file" | "hidden" if !first => Err(format!("<input type=\"{t}\">: the type changed after the page was built, and a text field cannot become a {t} widget; it stays a text field as it was (write the type as text, or switch between two inputs with <show>)")),
+            other => Err(format!("<input type=\"{other}\"> is not an input type; use text, password, email, url, tel, search, number, date, time, color, file, hidden, checkbox, radio or range")),
+        }
+    }
+
+    /// The `type` of a node changed after load (a binding such as
+    /// `type={shown ? "text" : "password"}`, or `Ui::set`): an `<input>`
+    /// that is a text field follows it. A type it cannot take (a text
+    /// field that should become a checkbox) is a warning, and the field
+    /// stays as it was (a password field keeps its dots).
+    pub(crate) fn html_input_type_changed(&mut self, node: NodeId) {
+        if !self.is_type(node, atoms::INPUT) {
+            return;
+        }
+        let Some(h) = self.html.as_deref() else { return };
+        let v = match self.ctx.get_set(node, h.type_attr) {
+            Some(Value::String(s)) => s.to_string(),
+            Some(Value::Null) | None => String::new(),
+            Some(v) => crate::expr::text(v),
+        };
+        if let Err(why) = self.html_text_type(node, &v, false) {
+            self.frame.warn(why);
+        }
+    }
+
     /// After an HTML element and its children were made: what needs both
     /// (a select's chosen option, a picture's source, a meter's range, an
     /// inline svg's picture, a video's poster).
@@ -421,7 +463,10 @@ impl Ui {
     /// is its picture, registered as a vector image. The children are not
     /// made as nodes.
     pub(crate) fn inline_svg(&mut self, doc: &Arc<Document>, i: usize, node: NodeId, errors: &mut Vec<Diagnostic>) {
-        let source = svg_source(doc, i);
+        let (source, live) = svg_source(doc, i);
+        if !live.is_empty() {
+            self.live_shape_values(node, live, errors);
+        }
         if self.document_being_built().is_some() {
             // a sandboxed document: the picture counts for its limits
             match self.document_svg(&source) {
@@ -439,6 +484,39 @@ impl Ui {
             }
             Err(e) => errors.push(Diagnostic { pos: doc.nodes[i].pos, message: format!("<svg>: the SVG inside does not parse: {e:?}") }),
         }
+    }
+
+    /// The values of the shapes of an inline svg that change: a bound
+    /// attribute (`stroke-dashoffset={ring.off}`) and a declaration with
+    /// `var()` in a `style` attribute (`style="stroke-dasharray:
+    /// var(--dash)"`). They are not in the picture's source: the node
+    /// keeps them in its free attribute `svg-shape-css` (one line each:
+    /// element number, property, value), and styling puts them in the
+    /// node's SVG paint values with the node's variables filled in
+    /// (frame.rs), as the page's shape rules are (svg_shapes.rs). So a
+    /// new value of the data or of a variable makes the picture again. A
+    /// bound attribute goes through a custom property of the node,
+    /// `--rf-shape-<element>-<property>`, bound like any other.
+    fn live_shape_values(&mut self, node: NodeId, live: Vec<LiveValue>, errors: &mut Vec<Diagnostic>) {
+        const ATTR: &str = "svg-shape-css";
+        self.ctx.allow_free_attribute(ATTR);
+        let mut lines = String::new();
+        for v in live {
+            let value = match v.value {
+                Live::Css(css) => css,
+                Live::Bound(expr, pos) => {
+                    let var = format!("--rf-shape-{}-{}", v.element, v.name);
+                    let a = Attr { name: var.clone(), value: AttrValue::Binding(expr), pos };
+                    if let Err(e) = self.apply_attr(node, &a) {
+                        errors.push(Diagnostic { pos, message: format!("<svg>: {}={{..}}: {e}", v.name) });
+                        continue;
+                    }
+                    format!("var({var})")
+                }
+            };
+            lines.push_str(&format!("{}\t{}\t{}\n", v.element, v.name, value));
+        }
+        let _ = self.ctx.set(node, ATTR, lines.as_str());
     }
 
     /// The `width` or `height` attribute of an `<svg>` (inline or with
@@ -493,8 +571,9 @@ impl Ui {
         if rf_core::svg_paint::SvgPaint::bit(&a.name) != 0 {
             return true;
         }
-        // (the `style` attribute is the node's own CSS)
-        if a.name == "style" {
+        // (the `style` attribute is the node's own CSS, and custom
+        // properties are the node's: the shapes read them with var())
+        if a.name == "style" || a.name.starts_with("--") {
             return false;
         }
         let name = self.ctx.intern(&a.name);
@@ -592,7 +671,26 @@ fn svg_case<'a>(name: &'a str, list: &'static [&'static str]) -> &'a str {
     list.iter().find(|n| n.eq_ignore_ascii_case(name)).copied().unwrap_or(name)
 }
 
-fn svg_source(doc: &Document, i: usize) -> String {
+/// A value of a shape of an inline svg that changes (see `live_shape_values`).
+pub(crate) struct LiveValue {
+    /// The element's number in the picture (`rf_svg::shapes`).
+    element: u32,
+    /// The SVG property (`stroke-dashoffset`).
+    name: String,
+    value: Live,
+}
+
+enum Live {
+    /// A bound attribute: the expression between the braces.
+    Bound(String, rf_markup::Pos),
+    /// A declaration with `var()`.
+    Css(String),
+}
+
+/// The SVG text of the inline svg element `i`, and the values of its
+/// shapes that change (bound attributes, `var()` in `style`): those are
+/// left out of the text.
+fn svg_source(doc: &Document, i: usize) -> (String, Vec<LiveValue>) {
     fn esc(s: &str, out: &mut String) {
         for c in s.chars() {
             match c {
@@ -603,10 +701,13 @@ fn svg_source(doc: &Document, i: usize) -> String {
             }
         }
     }
-    fn write(doc: &Document, i: usize, top: bool, out: &mut String) {
+    fn write(doc: &Document, i: usize, top: bool, out: &mut String, live: &mut Vec<LiveValue>, count: &mut u32) {
         match &doc.nodes[i].kind {
             NodeKind::Text(t) => esc(t, out),
             NodeKind::Element { tag, attrs } => {
+                // (the number of the element, as `rf_svg::shapes` counts)
+                let element = *count;
+                *count += 1;
                 out.push('<');
                 out.push_str(svg_case(tag, SVG_TAGS));
                 if top && !attrs.iter().any(|a| a.name == "xmlns") {
@@ -620,7 +721,29 @@ fn svg_source(doc: &Document, i: usize) -> String {
                     let v = match &a.value {
                         AttrValue::String(s) => s.as_str(),
                         AttrValue::Flag => "",
-                        AttrValue::Binding(_) => continue,
+                        AttrValue::Binding(expr) => {
+                            if !top {
+                                live.push(LiveValue { element, name: a.name.clone(), value: Live::Bound(expr.clone(), a.pos) });
+                            }
+                            continue;
+                        }
+                    };
+                    // (a declaration with var() in a shape's style: a value that changes)
+                    let kept;
+                    let v = if !top && a.name == "style" && rf_markup::has_var(v) {
+                        let mut rest = Vec::new();
+                        for d in v.split(';') {
+                            match d.split_once(':') {
+                                Some((name, value)) if rf_markup::has_var(value) => {
+                                    live.push(LiveValue { element, name: name.trim().to_ascii_lowercase(), value: Live::Css(value.trim().to_string()) });
+                                }
+                                _ => rest.push(d),
+                            }
+                        }
+                        kept = rest.join(";");
+                        kept.as_str()
+                    } else {
+                        v
                     };
                     out.push(' ');
                     out.push_str(svg_case(&a.name, SVG_ATTRS));
@@ -630,7 +753,7 @@ fn svg_source(doc: &Document, i: usize) -> String {
                 }
                 out.push('>');
                 for &c in &doc.nodes[i].children {
-                    write(doc, c, false, out);
+                    write(doc, c, false, out, live, count);
                 }
                 out.push_str("</");
                 out.push_str(svg_case(tag, SVG_TAGS));
@@ -638,7 +761,7 @@ fn svg_source(doc: &Document, i: usize) -> String {
             }
         }
     }
-    let mut out = String::new();
-    write(doc, i, true, &mut out);
-    out
+    let (mut out, mut live, mut count) = (String::new(), Vec::new(), 0);
+    write(doc, i, true, &mut out, &mut live, &mut count);
+    (out, live)
 }

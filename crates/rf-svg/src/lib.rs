@@ -409,6 +409,40 @@ pub fn shapes(src: &str) -> Result<Vec<Shape>, Error> {
     Ok(out)
 }
 
+/// The boxes of [`element_boxes`]: one per element, by its number in [`shapes`].
+pub type ElementBoxes = Vec<Option<[f32; 4]>>;
+
+/// The box `[x, y, w, h]` of each element of the SVG document `src`, by
+/// its number in [`shapes`], for tools (a dump of the tree): the box of
+/// its geometry with half of its stroke, in the coordinates of the
+/// picture ([`Svg::width`] x [`Svg::height`], with the viewBox and the
+/// transforms worked out). `None`: the element is not drawn (the root, an
+/// element in `defs`, `display: none`, an element that is not a shape).
+/// The box of a `text` is a rough guess (the font size high, 0.6 of it
+/// wide per letter). It builds the picture again: do not call it per frame.
+pub fn element_boxes(src: &str, host: &Host) -> Result<(Svg, ElementBoxes), Error> {
+    fn walk(el: &xml::Element, boxes: &build::Boxes, out: &mut Vec<Option<[f32; 4]>>) {
+        if el.name == "#text" {
+            return;
+        }
+        // (the root is the picture itself)
+        let b = if out.is_empty() { None } else { boxes.get(&(el as *const xml::Element)) };
+        out.push(b.map(|b| b.map(|v| v as f32)));
+        for c in &el.children {
+            walk(c, boxes, out);
+        }
+    }
+    let mut root = xml::parse(src)?;
+    css::apply_style_sheets(&mut root);
+    if !host.shapes.is_empty() {
+        css::apply_host_shapes(&mut root, &host.shapes);
+    }
+    let (svg, boxes) = build::build_boxes(&root, src, host)?;
+    let mut out = Vec::new();
+    walk(&root, &boxes, &mut out);
+    Ok((svg, out))
+}
+
 /// [`parse`] with the CSS of the page that shows the picture.
 pub fn parse_hosted(src: &str, host: &Host) -> Result<Svg, Error> {
     let mut root = xml::parse(src)?;

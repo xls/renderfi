@@ -978,6 +978,12 @@ impl NodeEffects {
         *self == NodeEffects::default()
     }
 
+    /// Is `will-change` all there is (or nothing)? It is a hint: it
+    /// changes nothing that is drawn (not a group, not a flat 3D space).
+    pub fn only_hint(&self) -> bool {
+        *self == NodeEffects { will_change: self.will_change, ..Default::default() }
+    }
+
     /// `will-change`: `auto`, or a comma list. True when it names
     /// `transform`, `opacity` or `filter`.
     pub fn parse_will_change(s: &str) -> bool {

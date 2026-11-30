@@ -1549,6 +1549,8 @@ struct LineBox {
     /// Tallest boxes that hang from the line top / stand on the line bottom.
     top_h: f32,
     bottom_h: f32,
+    /// The tallest box in the middle of the line.
+    middle_h: f32,
     /// The style of the item measured last.
     last_metrics: u32,
     /// The line is only a paragraph terminator.
@@ -1564,6 +1566,7 @@ impl LineBox {
             max_bottom: f32::NEG_INFINITY,
             top_h: 0.0,
             bottom_h: 0.0,
+            middle_h: 0.0,
             last_metrics: u32::MAX,
             only_term,
             glyph_start: out.glyphs.len(),
@@ -1581,6 +1584,7 @@ impl LineBox {
             }
             InlineAlign::Top => self.top_h = self.top_h.max(h),
             InlineAlign::Bottom => self.bottom_h = self.bottom_h.max(h),
+            InlineAlign::Middle => self.middle_h = self.middle_h.max(h),
         }
     }
 
@@ -1615,6 +1619,9 @@ impl LineBox {
         // a box taller than the line makes the line grow away from its edge
         self.max_bottom += (self.top_h - (self.max_top + self.max_bottom)).max(0.0);
         self.max_top += (self.bottom_h - (self.max_top + self.max_bottom)).max(0.0);
+        // (and one in the middle grows it on both sides alike)
+        let half = ((self.middle_h - (self.max_top + self.max_bottom)) / 2.0).max(0.0);
+        (self.max_top, self.max_bottom) = (self.max_top + half, self.max_bottom + half);
         let top = out.height;
         let baseline = top + self.max_top;
         let height = (self.max_top + self.max_bottom).max(0.0);
@@ -1626,6 +1633,7 @@ impl LineBox {
                 InlineAlign::Baseline(up) => baseline - up,
                 InlineAlign::Top => top,
                 InlineAlign::Bottom => top + height - b.height.max(0.0),
+                InlineAlign::Middle => top + (height - b.height.max(0.0)) / 2.0,
             };
         }
         let start = items[ls].cluster;

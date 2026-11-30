@@ -469,6 +469,9 @@ pub enum Change<'a> {
     /// `StyleIndex::has_rules` whether an added or removed child can
     /// match its argument ([`HasRule::could_match`]).
     Children,
+    /// The element's own text came or went ([`crate::Element::has_text`]):
+    /// what `:empty` sees.
+    Text,
 }
 
 /// What a change of a feature in compound `k` of `sel` restyles, seen
@@ -724,6 +727,10 @@ impl Sets {
                         out.merge(inv);
                     }
                 }
+                None
+            }
+            Change::Text => {
+                out.merge(&self.structure.parent);
                 None
             }
             Change::Children => {
