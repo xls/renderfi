@@ -375,7 +375,7 @@ fn emoji_clusters() {
 #[ignore = "speed check, prints ns per character"]
 fn bench() {
     use std::hint::black_box;
-    use std::time::Instant;
+    use rf_util::time::Instant;
 
     let ascii =
         "The quick brown fox jumps over the lazy dog. 0123456789 (a + b) * c;\n".repeat(2000);

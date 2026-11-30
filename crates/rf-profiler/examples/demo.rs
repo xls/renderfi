@@ -18,7 +18,8 @@ use rf_trace::{counter, event, zone};
 use rf_vulkan::{VulkanOptions, VulkanRenderer};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const W: f32 = 1480.0;
 const H: f32 = 940.0;

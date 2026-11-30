@@ -539,9 +539,9 @@ fn a_random_ui_with_hard_values_never_panics() {
     }));
     let mut failures: Vec<String> = Vec::new();
     let mut places = std::collections::BTreeMap::<String, (u64, usize)>::new();
-    let start = std::time::Instant::now();
+    let start = rf_util::time::Instant::now();
     for case in 0..cases {
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         let failed = std::panic::catch_unwind(|| run_case(seed, case)).is_err();
         if failed {
             let msg = messages.lock().unwrap().drain(..).next().unwrap_or_default();

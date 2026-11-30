@@ -23,7 +23,7 @@ fn main() {
     let mut r3d = Soft3d::new(1, 1);
     let mesh = Mesh::cube(1.0);
     std::fs::create_dir_all("out").ok();
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     let frames = 60;
     for i in 0..frames {
         // render the cube at the view's size, then show it

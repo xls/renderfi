@@ -17,7 +17,7 @@
 use renderfi::{Row, Ui};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 static LIVE: AtomicU64 = AtomicU64::new(0);
 

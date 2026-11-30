@@ -24,7 +24,7 @@ fn main() {
         eprintln!("cannot open the window: {e}");
         std::process::exit(1)
     });
-    let close_at = rf_app::auto_close().map(|d| std::time::Instant::now() + d);
+    let close_at = rf_app::auto_close().map(|d| renderfi::time::Instant::now() + d);
     loop {
         // with an auto close, wake up now and then to look at the clock
         let wait = app.timeout().or(close_at.map(|_| std::time::Duration::from_millis(100)));
@@ -34,7 +34,7 @@ fn main() {
             }
         }
         app.frame();
-        if close_at.is_some_and(|t| std::time::Instant::now() >= t) {
+        if close_at.is_some_and(|t| renderfi::time::Instant::now() >= t) {
             return;
         }
     }

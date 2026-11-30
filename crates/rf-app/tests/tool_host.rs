@@ -10,7 +10,8 @@ use rf_app::tools::{Protocol, Tools, with_inspector};
 use rf_app::{FrameClock, Renderer};
 use rf_platform as pf;
 use rf_trace::LaneKind;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const W: u32 = 640;
 const H: u32 = 400;

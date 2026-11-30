@@ -7,7 +7,7 @@ use renderfi::{Ui, atoms};
 use rf_app_kit::history::SetValue;
 use rf_app_kit::{Forms, Owned, Pattern, UndoStack};
 use std::collections::HashMap;
-use std::time::Instant;
+use renderfi::time::Instant;
 
 fn time(what: &str, n: usize, mut f: impl FnMut(usize)) {
     let t = Instant::now();

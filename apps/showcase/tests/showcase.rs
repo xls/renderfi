@@ -713,7 +713,7 @@ fn a_skin_switch_restyles_without_building_again() {
     seen.insert(fg(&t));
     let mut times = Vec::new();
     for (name, scheme) in [("harbor", Scheme::Dark), ("mono", Scheme::Dark), ("slate", Scheme::Light), ("platform", Scheme::Light), ("default", Scheme::Dark)] {
-        let start = std::time::Instant::now();
+        let start = renderfi::time::Instant::now();
         assert!(t.app.0.set_skin(&mut t.ui, name, scheme));
         t.frame();
         times.push(format!("{name} {scheme:?}: {:.1} ms", start.elapsed().as_secs_f64() * 1e3));
@@ -925,7 +925,7 @@ fn the_mask_demo_fades_the_list_and_sweeps_the_shine() {
 #[test]
 #[ignore]
 fn frame_costs() {
-    use std::time::Instant;
+    use renderfi::time::Instant;
     let mut t = open_app();
     for id in ["keyframes/spinner", "scrolling/parallax", "widgets/tree-view", "widgets/time-ruler", "widgets/tabs", "widgets/code-editor"] {
         open_demo(&mut t, id);

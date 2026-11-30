@@ -6,7 +6,7 @@
 //! ```
 
 use rf_render::effect_cpu::{Edge, Pixels, blur};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 #[test]
 #[ignore]

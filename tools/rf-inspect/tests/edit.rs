@@ -5,7 +5,8 @@ use renderfi::{DirAssets, Mode, Ui};
 use rf_inspect::{Agent, Server, ServerOptions};
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const PAGE: &str = "<box id=\"page\" style=\"flex-direction: column; width: 300\">
   <box id=\"bar\" class=\"bar\" style=\"gap: 4\">

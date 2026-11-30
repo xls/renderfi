@@ -15,7 +15,8 @@ use rf_term::keys::{self, Key, KeyAction, Mods, MouseButton};
 use rf_term::selection::{Point, Selection};
 use rf_term::{ClipboardPolicy, ClipboardRequest, Terminal};
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// Lines of history kept.
 pub const SCROLLBACK: usize = 10_000;

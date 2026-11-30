@@ -4,7 +4,8 @@ use crate::endpoint::{Endpoint, Stream};
 use rf_util::Json;
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Write};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// A connection to an app's inspection server. Calls block until the
 /// answer comes; events that arrive meanwhile are kept ([`Client::events`]).

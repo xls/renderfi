@@ -27,7 +27,7 @@ use rf_render::Cmd;
 use rf_render::{FatmapRenderer, Surface};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 /// Counts the allocations of the Rust side.
 struct Counting;

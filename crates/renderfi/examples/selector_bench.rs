@@ -125,10 +125,10 @@ fn measure(ui: &mut Ui, name: &str, n: usize, mut step: impl FnMut(&mut Ui, usiz
 fn main() {
     let mut ui = Ui::with_threads(1);
     let mut r = Rng::new(0x5EED_1234_ABCD_0001);
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     let tree = build(&mut ui, &mut r);
     let built = t.elapsed();
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     let first = ui.update(W, H);
     println!("{} nodes, {RULES} rules: built in {:.1} ms, first update {:.1} ms (style {:.1} ms)", first.nodes, built.as_secs_f64() * 1e3, t.elapsed().as_secs_f64() * 1e3, first.style_micros as f64 / 1e3);
 

@@ -9,6 +9,9 @@
 //! because the kernel drops the lock of a dead process.
 //!
 //! This works in sandboxes too (a Flatpak gets its own runtime folder).
+//!
+//! This code is native only (unix), so it may use the standard clock.
+#![allow(clippy::disallowed_methods)]
 
 use crate::instance::{self, Launch, Listener, TIMEOUT};
 use crate::{Error, Handle, Options};

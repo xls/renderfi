@@ -3887,9 +3887,12 @@ native builds are not changed by it.
   the parts of one turn (`rf_app::App`), and `rf_app::run` is the loop
   natively and the page's callback on the web. The frame clock is
   `requestAnimationFrame`; an idle page asks for no frames.
-- **The clock**: `rf_util::time::Instant` everywhere (the standard type
-  natively, `performance.now()` on the web), because `std::time::Instant`
-  panics in WebAssembly.
+- **The clock**: `rf_util::time::Instant` everywhere (one type on all
+  targets: the standard clock natively, `performance.now()` on the web),
+  because `std::time::Instant` panics in WebAssembly. The workspace
+  `clippy.toml` forbids `std::time::Instant::now` and
+  `std::time::SystemTime::now`; only `rf_util::time` and native-only code
+  (with an `allow` and a comment) call them.
 - **No threads** for now: worker pools run their jobs on the calling
   thread, and network loads go through `fetch` (`rf_http::web`).
 - **Tests without a browser**: the program runs in Node or Deno with a

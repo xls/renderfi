@@ -10,7 +10,8 @@ use renderfi::{Action, AssetSink, AssetSource, BundleAssets, HttpAssets, Ui};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use rf_util::time::Instant;
 
 pub fn main() {
     from_bundle();

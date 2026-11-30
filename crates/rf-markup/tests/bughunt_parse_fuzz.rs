@@ -7,7 +7,7 @@ mod common;
 
 use common::Tree;
 use rf_markup::{content_text, matches, parse_declarations, parse_document, parse_media_query, parse_selectors, parse_stylesheet_partial};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 struct Rng(u64);
 

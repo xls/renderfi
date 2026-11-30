@@ -1,5 +1,8 @@
 //! Connections: bus addresses, the unix socket, SASL EXTERNAL
 //! authentication, `Hello`, and blocking calls.
+//!
+//! D-Bus is native only (a unix socket), so this may use the standard clock.
+#![allow(clippy::disallowed_methods)]
 
 use crate::Error;
 use crate::message::{Kind, Message};

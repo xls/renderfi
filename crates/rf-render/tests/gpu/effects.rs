@@ -293,7 +293,7 @@ fn a_kept_backdrop_costs_less() {
             let list = scene(key);
             let (mut build, mut gpu_time, mut whole, mut steps) = (Vec::new(), Vec::new(), Vec::new(), 0);
             for i in 0..60 {
-                let t0 = std::time::Instant::now();
+                let t0 = rf_util::time::Instant::now();
                 gpu.draw_offscreen(&list, &fonts, width, height, scale, CLEAR, false).unwrap();
                 let s = gpu.stats();
                 // the first frames make textures and pipelines

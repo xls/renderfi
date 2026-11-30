@@ -13,7 +13,7 @@
 
 use renderfi::{SignalOp, Ui, Value};
 use std::hint::black_box;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 fn median(mut v: Vec<f64>) -> f64 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());

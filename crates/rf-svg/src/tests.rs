@@ -968,7 +968,7 @@ fn use_cannot_multiply_a_long_path_without_end() {
     let d: String = (0..20_000).map(|i| format!("L{} {} ", i % 50, i % 37)).collect();
     let tens = |id: &str, of: &str| format!(r##"<g id="{id}">{}</g>"##, format!(r##"<use href="#{of}"/>"##).repeat(10));
     let src = format!(r##"<svg width="50" height="50"><defs><path id="p" d="M0 0 {d}" stroke="red"/>{}{}{}</defs>{}</svg>"##, tens("a", "p"), tens("b", "a"), tens("c", "b"), tens("e", "c"));
-    let started = std::time::Instant::now();
+    let started = rf_util::time::Instant::now();
     let svg = crate::parse(&src).unwrap();
     let commands: usize = svg.flat_items().iter().map(|i| i.path.len()).sum();
     assert!(commands <= 2_100_000, "{commands} path commands");

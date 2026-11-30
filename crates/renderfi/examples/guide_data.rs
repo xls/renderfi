@@ -331,7 +331,7 @@ fn hot_reload() {
 
 /// File times can have a coarse step: make sure the edit has a new time.
 fn bump_mtime(path: &Path) {
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    let later = std::time::UNIX_EPOCH + renderfi::time::unix_time() + std::time::Duration::from_secs(5);
     let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
     file.set_modified(later).unwrap();
 }

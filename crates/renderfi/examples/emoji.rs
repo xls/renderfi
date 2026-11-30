@@ -12,7 +12,7 @@ const FAMILY: &str = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F46
 
 fn main() {
     let mut ui = Ui::new();
-    let t0 = std::time::Instant::now();
+    let t0 = rf_util::time::Instant::now();
     ui.enable_system_fonts();
     let root = ui
         .load_markup(
@@ -52,7 +52,7 @@ fn main() {
         .expect("markup");
     ui.set_root(root).unwrap();
     // the first layout reads the list of installed fonts and opens the fonts it needs
-    let t1 = std::time::Instant::now();
+    let t1 = rf_util::time::Instant::now();
     ui.update(760.0, 470.0);
     println!("first layout: {:.1} ms (reads the font list, opens the fallback fonts)", t1.elapsed().as_secs_f64() * 1000.0);
 
@@ -73,7 +73,7 @@ fn main() {
     std::fs::create_dir_all("out").ok();
     let stats = ui.render_to_image("out/emoji.png", &renderfi::ImageOptions::new(760, 470)).unwrap();
     println!("first frame with system fonts: {:.1} ms in all (the first render draws every glyph once: {} us)", t0.elapsed().as_secs_f64() * 1000.0, stats.render_micros);
-    let t2 = std::time::Instant::now();
+    let t2 = rf_util::time::Instant::now();
     ui.set(area, "width", 421.0f32).unwrap();
     let again = ui.render(760, 470, 1.0);
     println!("a later frame: {:.1} ms ({}x{})", t2.elapsed().as_secs_f64() * 1000.0, again.width(), again.height());

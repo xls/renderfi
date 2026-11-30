@@ -19,7 +19,8 @@
 //!
 //! Run: `cargo run -p rf-platform --example window`
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use rf_util::time::Instant;
 
 use rf_platform::{CursorIcon, Event, Key, MouseButton, Platform, WindowDesc, physical_size};
 

@@ -372,7 +372,7 @@ fn null_host_devices_and_events() {
     // the threaded null device runs by itself
     let cfg = StreamConfig { device: Some(DeviceId(rf_audio::device::null::THREAD.into())), buffer_frames: Some(48), ..Default::default() };
     let s = host.open_output(&cfg, |_| Box::new(|o: &mut [f32], _: usize, _: &CallbackInfo| o.fill(0.0))).unwrap();
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     while s.status().callbacks() < 3 && t.elapsed().as_secs() < 5 {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }

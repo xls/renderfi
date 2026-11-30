@@ -16,7 +16,8 @@
 use renderfi::Ui;
 use rf_app::{AppOptions, AppWindow, PresentMode, Renderer};
 use rf_platform as pf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const SHEET: &str = "
 @keyframes pulse { from { opacity: 0.2 } to { opacity: 1 } }

@@ -19,7 +19,8 @@ use rf_app::AppWindow;
 use rf_audio::{Ballistics, Clip, Interp, Mixer, MixerConfig, ChannelId, Processor, SendPoint, Source, Wave, from_db, to_db};
 use rf_platform as pf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// Tracks on the desk.
 pub const TRACKS: usize = 16;

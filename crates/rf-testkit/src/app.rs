@@ -221,7 +221,7 @@ impl<D: Driver> TestApp<D> {
     #[track_caller]
     pub fn settle(&mut self) -> f64 {
         let start = self.now();
-        let real = std::time::Instant::now();
+        let real = renderfi::time::Instant::now();
         loop {
             let changed = self.frame();
             let loading = self.ui.images_loading() > 0;
@@ -269,7 +269,7 @@ impl<D: Driver> TestApp<D> {
     #[track_caller]
     fn wait_until(&mut self, what: &str, mut cond: impl FnMut(&Self) -> bool) -> f64 {
         let start = self.now();
-        let real = std::time::Instant::now();
+        let real = renderfi::time::Instant::now();
         loop {
             if cond(self) {
                 return self.now() - start;

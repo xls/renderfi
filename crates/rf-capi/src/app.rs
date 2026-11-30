@@ -58,7 +58,8 @@ use std::collections::VecDeque;
 use std::ffi::c_char;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::ThreadId;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const APP_MAGIC: u64 = 0x7266_6170_7030_3031; // "rfapp001"
 const WINDOW_MAGIC: u64 = 0x7266_7769_6e30_3031; // "rfwin001"

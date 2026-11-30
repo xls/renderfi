@@ -23,7 +23,7 @@ fn names(c: &Capture, t: &Thread, depth: usize) -> Vec<String> {
 }
 
 fn spin(micros: u64) {
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     while t.elapsed().as_micros() < micros as u128 {
         std::hint::spin_loop();
     }
@@ -438,7 +438,7 @@ fn zones_cost_next_to_nothing_while_tracing_is_off() {
         std::hint::black_box(i)
     }
     let run = |n: u64| {
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         let mut sum = 0u64;
         for i in 0..n {
             sum = sum.wrapping_add(body(i));
@@ -467,7 +467,7 @@ fn zones_stay_cheap_while_tracing_is_on() {
     }
     let mut best = f64::MAX;
     for _ in 0..5 {
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         for i in 0..200_000 {
             std::hint::black_box(body(i));
         }

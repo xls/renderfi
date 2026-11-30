@@ -8,7 +8,7 @@
 //! one changed line (typing), and a colorful full screen.
 
 use renderfi::{Surface, Ui};
-use std::time::Instant;
+use renderfi::time::Instant;
 use vterm::Vterm;
 
 const COLS: usize = 200;

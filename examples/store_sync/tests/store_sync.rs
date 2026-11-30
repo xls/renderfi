@@ -44,7 +44,7 @@ impl Rig {
 
     /// Frames until the outbox is empty and nothing is on the way.
     fn settle(&mut self) {
-        let start = std::time::Instant::now();
+        let start = renderfi::time::Instant::now();
         loop {
             self.frame();
             if self.app.sync.idle() {

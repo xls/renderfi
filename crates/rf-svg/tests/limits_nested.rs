@@ -2,7 +2,7 @@
 //! lookups, SVG text inside `<image>` elements, and the bytes of an image
 //! file that `<use>` shows many times.
 
-use std::time::Instant;
+use rf_util::time::Instant;
 
 /// The count of lookups has a limit too. Values that are empty make no
 /// text, so a length limit alone does not see them: 8 references on 15

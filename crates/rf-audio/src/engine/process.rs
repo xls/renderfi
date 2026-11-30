@@ -17,7 +17,7 @@ use crate::dsp::tone::phase_inc;
 use crate::rt::{Consumer, Producer};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 /// The most commands read in one callback, so a flood of changes cannot
 /// make one callback late. The rest wait for the next one.

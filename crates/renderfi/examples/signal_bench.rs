@@ -17,7 +17,7 @@
 //! The numbers of 2026-11-29 are in docs/perf-log.md.
 
 use renderfi::{Row, SignalStats, Ui};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 /// The median time of `f` over `n` runs, in nanoseconds.
 fn median(n: usize, mut f: impl FnMut(usize)) -> f64 {

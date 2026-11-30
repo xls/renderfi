@@ -16,7 +16,7 @@ use common::{Limits, compare, renderer};
 use rf_render::{Cmd, DisplayList, FatmapRenderer, Surface};
 use rf_text::FontCollection;
 use crate::backend::{Gpu, Options};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 /// The modeler's display list for a 1600 x 1000 logical pixel window.
 fn modeler_list(theme: &str) -> (renderfi::Ui, DisplayList) {

@@ -122,8 +122,10 @@ programs natively and on the web.
 Three more things differ from native code:
 
 - **The clock.** `std::time::Instant::now()` panics in WebAssembly. Use
-  `renderfi::time::Instant` (`rf_util::time`): it is the standard type
-  natively and `performance.now()` on the web.
+  `renderfi::time::Instant` (`rf_util::time`): it is the standard clock
+  natively and `performance.now()` on the web. `renderfi::time::unix_time`
+  is the wall clock. In renderfi itself, clippy forbids the standard
+  clock (the workspace `clippy.toml`).
 - **No threads.** `std::thread::spawn` panics. renderfi's own workers
   (image decoding, local asset reads) run on the calling thread on the
   web; network loads are asynchronous through `fetch`.

@@ -613,7 +613,7 @@ fn the_id_picture_on_the_gpu_picks_what_the_ray_cast_picks() {
 #[test]
 #[ignore]
 fn numbers() {
-    use std::time::Instant;
+    use renderfi::time::Instant;
     let Ok(mut gpu) = rf_app::GpuRenderer::new(&rf_app::GpuOptions::default()) else {
         eprintln!("SKIPPED: no GPU");
         return;
@@ -961,7 +961,7 @@ fn a_tool_moves_an_object_and_undo_puts_it_back() {
 #[test]
 #[ignore]
 fn frame_costs() {
-    use std::time::Instant;
+    use renderfi::time::Instant;
     let median = |mut v: Vec<f64>| {
         v.sort_by(f64::total_cmp);
         v[v.len() / 2]
@@ -1305,14 +1305,14 @@ fn new_animations_keys_and_playback() {
     assert_eq!(t.scene.tracks.len(), 1);
     assert_eq!(t.scene.tracks[0].properties[0].keys().len(), 2);
     // play in real time: half a second in, at 24 fps
-    t.app.playing = Some((std::time::Instant::now() - std::time::Duration::from_millis(500), 0.0));
+    t.app.playing = Some((renderfi::time::Instant::now() - std::time::Duration::from_millis(500), 0.0));
     t.app.play(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene);
     let frame = t.scene.playhead;
     assert!((12.0..14.0).contains(&frame), "{frame}");
     assert!(t.cube_position().y > 1.5 && t.cube_position().y < 2.5);
     // double speed; past the end of the range it loops
     t.app.speed = 2.0;
-    t.app.playing = Some((std::time::Instant::now() - std::time::Duration::from_millis(700), 0.0));
+    t.app.playing = Some((renderfi::time::Instant::now() - std::time::Duration::from_millis(700), 0.0));
     t.app.play(&mut t.ui, &t.widgets, &mut t.timeline, &mut t.scene);
     let range = t.scene.work_area;
     assert!(t.scene.playhead >= range.0 && t.scene.playhead <= range.1);
@@ -2369,17 +2369,17 @@ fn gpu_turn(t: &mut T, gpu: &mut rf_app::GpuRenderer) -> (bool, [f64; 6]) {
 
 /// [`gpu_turn`], or without a GPU only up to the display list.
 fn turn(t: &mut T, mut gpu: Option<&mut rf_app::GpuRenderer>) -> (bool, [f64; 6]) {
-    let t0 = std::time::Instant::now();
-    let us = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1e6;
+    let t0 = renderfi::time::Instant::now();
+    let us = |t: renderfi::time::Instant| t.elapsed().as_secs_f64() * 1e6;
     t.app.frame(&mut t.ui, &mut t.widgets, &mut t.timeline, &mut t.scene);
     let views = t.app.views.update(&mut t.ui, 1.0, gpu.as_deref_mut());
     let app = us(t0);
-    let t1 = std::time::Instant::now();
+    let t1 = renderfi::time::Instant::now();
     let changed = t.ui.needs_render(W, H);
     let update = us(t1);
     let widgets = t.widgets.frame(&mut t.ui);
     t.app.history.frame(&mut t.ui);
-    let t2 = std::time::Instant::now();
+    let t2 = renderfi::time::Instant::now();
     let timeline = t.timeline.frame(&mut t.ui, &t.widgets, &mut t.scene);
     for e in t.timeline.take_events() {
         t.app.timeline_event(&mut t.ui, &t.scene, e);
@@ -2388,11 +2388,11 @@ fn turn(t: &mut T, mut gpu: Option<&mut rf_app::GpuRenderer>) -> (bool, [f64; 6]
     let dirty = changed || widgets || timeline || views;
     let (mut prepare, mut draw, mut wait) = (0.0, 0.0, 0.0);
     if dirty {
-        let t3 = std::time::Instant::now();
+        let t3 = renderfi::time::Instant::now();
         let (list, fonts) = t.ui.prepare_frame(W, H);
         prepare = us(t3);
         if let Some(gpu) = gpu {
-            let t4 = std::time::Instant::now();
+            let t4 = renderfi::time::Instant::now();
             gpu.draw_offscreen(list, fonts, W as u32, H as u32, 1.0, 0xFF00_0000, false).unwrap();
             let s = gpu.stats();
             // the wait for the GPU is not CPU work of the frame
@@ -2467,7 +2467,7 @@ fn graph_editor_costs() {
         let mut parts: [Vec<f64>; 7] = Default::default();
         let mut drawn = 0;
         for i in 0..40 {
-            let t0 = std::time::Instant::now();
+            let t0 = renderfi::time::Instant::now();
             step(t, i);
             let input = t0.elapsed().as_secs_f64() * 1e6;
             let (drew, us) = gpu_turn(t, gpu);

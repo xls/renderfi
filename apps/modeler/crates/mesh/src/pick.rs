@@ -432,6 +432,8 @@ pub fn pick_object(objects: &[(Mat4, &Bvh)], ray: &Ray) -> Option<(usize, Hit)> 
 }
 
 #[cfg(test)]
+// Tests run natively, so they may time with the standard clock.
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use crate::primitives;

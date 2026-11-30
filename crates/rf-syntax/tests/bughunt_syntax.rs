@@ -316,7 +316,7 @@ fn fuzz_literal_search_ignores_case() {
 /// automata: they must end fast or be refused.
 #[test]
 fn regex_hard_patterns_end() {
-    let start = std::time::Instant::now();
+    let start = rf_util::time::Instant::now();
     let a50 = "a".repeat(50);
     for (pat, text) in [
         ("(a*)*b", a50.as_str()),

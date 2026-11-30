@@ -248,6 +248,8 @@ pub fn join(mesh: &mut PolyMesh, other: &PolyMesh, m: &Mat4) -> Selection {
 }
 
 #[cfg(test)]
+// Tests run natively, so they may time with the standard clock.
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use crate::primitives;

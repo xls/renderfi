@@ -10,7 +10,7 @@ use rf_store::view::GridView;
 use rf_store::{FieldKind, Filter, Query, Schema, Store, Transaction};
 use rf_testkit::TestApp;
 use rf_widgets::datagrid::Column;
-use std::time::Instant;
+use renderfi::time::Instant;
 
 const N: usize = 100_000;
 const FRAMES: usize = 60;

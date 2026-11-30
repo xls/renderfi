@@ -655,7 +655,7 @@ mod tests {
         static C: Counter = Counter::new("test/cost");
         let mut gauge = Gauge::new(&C);
         let n = 2_000_000u64;
-        let t = std::time::Instant::now();
+        let t = crate::time::Instant::now();
         let mut seen = 0u64;
         for i in 0..n {
             seen += std::hint::black_box(WATCHED.load(Ordering::Relaxed)) as u64;

@@ -193,7 +193,7 @@ impl CWidget {
     /// become diagnostics.
     fn with_handle_all<R>(&self, cx: &WidgetCx, writable: bool, what: &str, f: impl FnOnce(RfWidget) -> R) -> (R, Option<String>, Option<Clip>) {
         let budget = self.cell.budget_us.load(Ordering::Relaxed);
-        let start = (budget != 0).then(std::time::Instant::now);
+        let start = (budget != 0).then(renderfi::time::Instant::now);
         let mut h = WidgetHandle { magic: WIDGET_MAGIC, cx: cx as *const WidgetCx as *mut WidgetCx<'static>, writable, context: self.context, kept: Vec::new(), layouts: Vec::new(), error: None, failed: None, clip: None };
         let r = {
             let _busy = Busy::enter(&self.busy);

@@ -31,7 +31,8 @@ include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 use renderfi::Ui;
 use rf_app::{Renderer, cursor_icon, map_event};
 use rf_platform as pf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 fn main() {
     let mut platform = match pf::Platform::new() {

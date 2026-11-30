@@ -262,7 +262,7 @@ fn cache_round_trip() {
 
     // A new modification time: only that file is parsed again.
     let touched = fonts[0].join(FONTS[1]);
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(100);
+    let later = std::time::UNIX_EPOCH + rf_util::time::unix_time() + std::time::Duration::from_secs(100);
     std::fs::File::options().write(true).open(&touched).unwrap().set_modified(later).unwrap();
     let third = FontIndex::scan(&fonts, Some(&cache));
     assert_eq!(third.parsed_files(), 1);

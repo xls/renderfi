@@ -392,6 +392,8 @@ fn hit_triangle(ray: &Ray, tri: &[Vec3; 3], cull_backfaces: bool) -> Option<f32>
 }
 
 #[cfg(test)]
+// Tests run natively, so they may time with the standard clock.
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use crate::primitives;

@@ -268,7 +268,7 @@ fn an_operation_takes_well_under_a_frame() {
     let mut app = editing(App::new());
     let button = app.ui.select(".toolbar button").unwrap()[0];
     let rounds = 200u32;
-    let t = std::time::Instant::now();
+    let t = renderfi::time::Instant::now();
     for i in 0..rounds {
         call(&mut app, "Editor.setStyle", &[("nodeId", button.0.into()), ("name", "flex-basis".into()), ("value", format!("{}", 60 + i % 7).into())]);
     }
@@ -276,7 +276,7 @@ fn an_operation_takes_well_under_a_frame() {
     // the handles and the box model of one selected element, every turn
     call(&mut app, "Editor.select", &[("nodeIds", Json::arr([Json::from(button.0)]))]);
     assert!(!app.ui.marks().is_empty());
-    let t = std::time::Instant::now();
+    let t = renderfi::time::Instant::now();
     for _ in 0..rounds {
         app.inspector.agent.edit_frame(&mut app.ui);
     }
@@ -322,7 +322,7 @@ fn translations_are_saved_to_the_language_files() {
     assert!(std::fs::read_to_string(dir.join("modeler.rfml")).unwrap() == std::fs::read_to_string(modeler::dir().join("modeler.rfml")).unwrap(), "the markup is not touched");
     // what a translation costs: every node with the key laid out again
     let rounds = 100u32;
-    let t = std::time::Instant::now();
+    let t = renderfi::time::Instant::now();
     for i in 0..rounds {
         call(&mut app, "Language.setTranslation", &[("key", "tool.select".into()), ("text", format!("Pick {}", i % 7).into())]);
         app.ui.update(W, H);

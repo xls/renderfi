@@ -23,7 +23,8 @@
 
 use rf_app::{App as _, Flow};
 use rf_platform as pf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const DISPLAY: Duration = Duration::from_micros(4167); // 240 Hz
 const MOUSE: Duration = Duration::from_millis(1); // 1000 Hz

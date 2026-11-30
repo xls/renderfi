@@ -9,7 +9,7 @@ fn main() {
         std::process::exit(2);
     };
     let mut ui = Ui::new();
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     if let Err(e) = ui.load_image_file("photo", &path) {
         eprintln!("{path}: {e}");
         std::process::exit(1);

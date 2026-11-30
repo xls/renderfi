@@ -15,7 +15,8 @@
 
 use renderfi::{AssetSource, DocumentLimits, DocumentPolicy, DocumentSource, Input, Modifiers, NodeId, OriginPolicy, PayloadKind, PointerButton, Ui};
 use std::borrow::Cow;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use rf_util::time::Instant;
 
 /// A small random number source (xorshift): the same numbers on every run.
 /// `clean`: make only text that parses and builds (hostile in what it

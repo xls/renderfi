@@ -180,7 +180,7 @@ fn real_thread() {
     exercise(&mut m, |m| {
         // let the audio thread run a few callbacks with the changes
         let start = m.stats().callbacks;
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         while m.stats().callbacks < start + 2 && t.elapsed().as_secs() < 5 {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }

@@ -7,7 +7,8 @@ use renderfi::native::{InspectBuilder, NativeWidget, Painter, RegionPath, Widget
 use renderfi::{Input, Kind, Modifiers, NodeId, PointerButton, Rect, Ui, Value};
 use rf_inspect::{Agent, Client, Json, Server, ServerOptions};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// Two pads; each is a part with an editable level. A click on a pad sends "pad.hit".
 struct Pads {

@@ -469,7 +469,7 @@ fn a_request_in_a_big_text_is_fast() {
     }
     text.push_str(".last { align-items: ");
     p.complete(&ui, Language::Css, &text, text.len()).unwrap();
-    let start = std::time::Instant::now();
+    let start = renderfi::time::Instant::now();
     const N: u32 = 50;
     for _ in 0..N {
         let list = p.complete(&ui, Language::Css, &text, text.len()).unwrap();

@@ -26,7 +26,8 @@ use crate::view::View;
 use renderfi::{Error as UiError, Input, NodeId, PointerButton, Ui};
 use rf_inspect::{Client, Endpoint, Error, FrameBuffer, Json, Versions};
 use rf_tool::{Mode, Placement};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// The look of the window around the panel.
 const STYLE: &str = r#"

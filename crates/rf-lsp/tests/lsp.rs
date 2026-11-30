@@ -9,7 +9,8 @@ use rf_testkit::{Driver, TestApp, css};
 use rf_util::Json;
 use rf_widgets::code::{self, Severity};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// The app part of the tests: editor events go to the client, and the
 /// client runs after each frame.

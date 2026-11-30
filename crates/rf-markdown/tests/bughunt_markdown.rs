@@ -130,7 +130,7 @@ fn hard_inputs_are_fast() {
         ("nested quotes 50", (0..50).map(|k| format!("{}a\n", "> ".repeat(k))).collect()),
     ];
     for (name, src) in cases {
-        let t = std::time::Instant::now();
+        let t = renderfi::time::Instant::now();
         let _ = to_html(&parse(&src));
         let _ = inline::parse(&src);
         let took = t.elapsed();
@@ -255,7 +255,7 @@ fn ideographic_spaces_in_indented_code() {
 fn many_closers_time() {
     for n in [10_000usize, 20_000, 40_000] {
         let src = "a* ".repeat(n);
-        let t = std::time::Instant::now();
+        let t = renderfi::time::Instant::now();
         let _ = inline::parse(&src);
         eprintln!("{n} closers: {:?}", t.elapsed());
     }

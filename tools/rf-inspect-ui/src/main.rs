@@ -12,7 +12,8 @@ use rf_inspect::{Address, Endpoint};
 use rf_inspector::RemoteInspector;
 use rf_platform as pf;
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use rf_util::time::Instant;
 
 const HELP: &str = "usage: rf-inspect-ui [--connect PID | PORT | NAME] [--list]
 

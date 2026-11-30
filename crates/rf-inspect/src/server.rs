@@ -126,7 +126,7 @@ fn token() -> String {
         h.write_u64(salt ^ std::process::id() as u64);
         h.finish()
     };
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    let nanos = rf_util::time::unix_time().as_nanos() as u64;
     format!("{:016x}{:016x}", word(nanos), word(nanos.rotate_left(32)))
 }
 
@@ -422,7 +422,7 @@ fn accept_loop(listener: Listener, shared: Arc<Shared>) {
 /// too long ends it, and so does a client that does not show the token in
 /// time.
 fn read_lines(stream: Stream, conn: u64, attached: &AtomicBool, shared: &Shared) {
-    let started = std::time::Instant::now();
+    let started = renderfi::time::Instant::now();
     let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
     let closer = stream.try_clone();
     let mut reader = BufReader::new(stream);

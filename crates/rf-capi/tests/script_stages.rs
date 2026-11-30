@@ -13,7 +13,8 @@ use renderfi::NodeId;
 use renderfi_c::*;
 use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 fn s(text: &str) -> (*const c_char, usize) {
     (text.as_ptr() as *const c_char, text.len())

@@ -25,7 +25,8 @@ use renderfi::{Action, Clip, EditCommand, EditKeys, Error, Input, Kind, Modifier
 use rf_term::keys::{Key, KeyAction, Mods, MouseButton};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// Most time spent parsing output before a frame is shown: a flood of
 /// output still shows frames and takes input.

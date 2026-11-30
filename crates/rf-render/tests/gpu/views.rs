@@ -27,7 +27,7 @@ use rf_render::scene3d::Scene3d;
 use rf_render::soft3d::{Mat4, Mesh, Soft3d, look_at, orthographic, perspective, rotate_yx};
 use shading::{Floor, GridPlane, Mark, Parts, Shading, Surface, ViewLook};
 use std::sync::Arc;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 /// One view: the node in the modeler's markup, its mode, the direction
 /// it looks from (None: the perspective view) and the grid's plane.

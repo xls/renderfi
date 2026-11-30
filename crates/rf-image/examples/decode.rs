@@ -23,7 +23,7 @@ fn main() {
         let mut best = f64::MAX;
         let mut result = None;
         for _ in 0..5 {
-            let t = std::time::Instant::now();
+            let t = rf_util::time::Instant::now();
             let r = reg.decode(&src, &DecodeOptions::default());
             best = best.min(t.elapsed().as_secs_f64() * 1000.0);
             result = Some(r);

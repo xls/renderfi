@@ -9,7 +9,8 @@ use renderfi::{EditKeys, NodeId, Ui};
 use rf_app::AppWindow;
 use rf_platform as pf;
 use rf_widgets::code;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 const MARKUP: &str = r#"<box style="flex-direction: column; gap: 8; padding: 8">
   <input id="in" style="width: 300; height: 24; font-size: 12"/>

@@ -13,7 +13,8 @@
 use renderfi::{AccessNode, DeclState, EditChange, Highlight, Input, Key, Modifiers, NodeId, PointerButton, Rect, StyleDecl, StyleRule, StyleTarget, Ui, Value, flags};
 use rf_testkit::{Found, Locator, Need};
 use rf_util::Json;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 /// The protocol's version. It grows when a method changes its meaning.
 pub const PROTOCOL_VERSION: &str = "0.1";

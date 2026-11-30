@@ -8,7 +8,7 @@
 
 use renderfi::{Input, Modifiers, NodeId, PointerButton, Ui};
 use rf_nodegraph::{ViewInfo, ViewMode};
-use std::time::Instant;
+use renderfi::time::Instant;
 
 const W: f32 = 1600.0;
 const H: f32 = 1000.0;

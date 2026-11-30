@@ -12,7 +12,7 @@ use renderfi::{Input, Key, Modifiers, NodeId, PointerButton, Ui};
 use rf_widgets::Widgets;
 use rf_widgets::datagrid::{self, Aggregate, CellValue, Column, GridSource};
 use std::collections::HashMap;
-use std::time::Instant;
+use renderfi::time::Instant;
 
 const W: f32 = 1600.0;
 const H: f32 = 1000.0;

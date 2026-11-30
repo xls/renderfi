@@ -297,6 +297,8 @@ pub fn merge_by_distance(mesh: &mut PolyMesh, sel: &Selection, eps: f32) -> Tool
 }
 
 #[cfg(test)]
+// Tests run natively, so they may time with the standard clock.
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
     use crate::math::Mat4;

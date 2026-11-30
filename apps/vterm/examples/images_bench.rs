@@ -11,7 +11,7 @@
 //! the picture shows 1:1 on the device.
 
 use renderfi::Ui;
-use std::time::Instant;
+use renderfi::time::Instant;
 use vterm::{Vterm, demo};
 
 const W: f32 = 1920.0;

@@ -80,7 +80,7 @@ fn column(count: u32, w: u32, h: u32, threads: usize) -> (Ui, Log, NodeId) {
 
 /// Update until `done` or 10 seconds pass.
 fn until(ui: &mut Ui, done: impl Fn(&Ui) -> bool) {
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     loop {
         ui.update(200.0, 100.0);
         if done(ui) {
@@ -324,7 +324,7 @@ fn a_wheel_scroll_of_a_gallery_lays_nothing_out() {
             ui.input(Input::Scroll { dx: 0.0, dy: 48.0, source: ScrollSource::Wheel });
         }
         let before = ui.image_stats().decodes;
-        let t = std::time::Instant::now();
+        let t = rf_util::time::Instant::now();
         let s = ui.update(w, h);
         let _ = ui.display_list();
         times.push(t.elapsed().as_secs_f64() * 1000.0);
@@ -341,7 +341,7 @@ fn a_wheel_scroll_of_a_gallery_lays_nothing_out() {
     assert_eq!(relayouts, 0, "no frame lays the list out again");
     // and the pictures show: the first one in view is picture 300 (rows of
     // 10 pictures, 49 px apart: row 30 is 30 px down)
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     while ui.images_loading() > 0 {
         assert!(t.elapsed().as_secs() < 10, "pictures did not load");
         std::thread::sleep(std::time::Duration::from_millis(1));

@@ -4,7 +4,8 @@
 use renderfi::{Mode, Ui};
 use rf_inspect::{Agent, Server, ServerOptions};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use renderfi::time::Instant;
 
 #[test]
 fn animations_log_and_console_lines_from_the_command_line() {

@@ -16,7 +16,7 @@
 mod common;
 
 use common::renderer;
-use std::time::Instant;
+use rf_util::time::Instant;
 
 const SIZE: (f32, f32) = (1600.0, 1000.0);
 const CHILDREN: usize = 1000;

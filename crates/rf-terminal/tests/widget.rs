@@ -245,7 +245,7 @@ fn a_flood_of_output_is_shown_in_steps() {
     }
     let mut frames = 0;
     while !rf_terminal::text(&mut ui, t).unwrap().contains("the end") {
-        let start = std::time::Instant::now();
+        let start = renderfi::time::Instant::now();
         frame(&mut ui);
         frames += 1;
         // one frame parses about 12 ms of output, then shows it
@@ -299,7 +299,7 @@ mod process {
 
     /// Frames until `done` says so (a pty answers on its own thread).
     fn until(ui: &mut Ui, mut done: impl FnMut(&mut Ui, &[Action]) -> bool) -> Vec<Action> {
-        let start = std::time::Instant::now();
+        let start = renderfi::time::Instant::now();
         let mut all = Vec::new();
         loop {
             all.extend(frame(ui));
@@ -359,7 +359,7 @@ mod process {
         ui.destroy(t).unwrap();
         frame(&mut ui);
         // the shell gets SIGHUP and is reaped: its process is gone
-        let start = std::time::Instant::now();
+        let start = renderfi::time::Instant::now();
         while std::path::Path::new(&format!("/proc/{pid}")).exists() && cfg!(target_os = "linux") {
             assert!(start.elapsed().as_secs() < 10, "the shell {pid} still runs");
             std::thread::sleep(std::time::Duration::from_millis(10));

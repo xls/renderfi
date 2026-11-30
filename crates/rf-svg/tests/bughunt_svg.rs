@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
+use rf_util::time::Instant;
 
 struct Track;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
