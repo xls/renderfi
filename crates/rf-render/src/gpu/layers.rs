@@ -51,8 +51,13 @@
 //! r g b a factors, then the four constants.
 //!
 //! `KIND_BLUR` is one pass of a Gaussian: `radius` is the standard
-//! deviation in texels, `rect` the texels that count, `uv[1]` the flags
-//! `FLAG_DOWN` and `FLAG_CLAMP`. Source and target have the same size.
+//! deviation in texels, `rect` the texels that count, `uv[0]` the index of
+//! its parameters (only one over the texture's size, in z w of the seventh
+//! `vec4`), `uv[1]` the flags `FLAG_DOWN` and `FLAG_CLAMP`. Source and
+//! target have the same size. Where all its taps count, two neighbour taps
+//! are one read with the sampler's bilinear filtering: the same sum, with
+//! the precision of the filtering (8 bits for the place between the two
+//! texels).
 //!
 //! # The pool
 //!
@@ -619,6 +624,14 @@ impl Builder {
         Some(index as u16)
     }
 
+    /// Put one over the size of the pool texture `slot` into the parameters
+    /// `param` (a blur pass reads it with the linear sampler too).
+    fn sized(&mut self, param: u16, slot: u32) -> u16 {
+        let [w, h] = self.fx.pool.size(slot);
+        self.clips[param as usize].perspective = [1.0 / w as f32, 1.0 / h as f32];
+        param
+    }
+
     /// One pass of a filter: `parts` (instance, color page, mask page)
     /// drawn into the cleared pool texture `target`.
     fn effect_step(&mut self, target: u32, parts: &[(Instance, u32, u32)]) {
@@ -691,7 +704,9 @@ impl Builder {
         }
         for down in [0, FLAG_DOWN] {
             let out = self.fx.pool.acquire(pic.width, pic.height)?;
-            let instance = Instance { rect: pic.texels(), radius: sigma * pic.factor(), color0: UNTINTED, kind: KIND_BLUR, uv: [0, edge | down], ..Instance::default() };
+            let param = self.params([0.0; 4], pic.texels(), [0.0; 4], [0.0; 4], None)?;
+            let param = self.sized(param, pic.slot);
+            let instance = Instance { rect: pic.texels(), radius: sigma * pic.factor(), color0: UNTINTED, kind: KIND_BLUR, uv: [param, edge | down], ..Instance::default() };
             self.effect_step(out, &[(instance, page(pic.slot), NO_PAGE)]);
             self.done_with(pic.slot, keep);
             pic.slot = out;

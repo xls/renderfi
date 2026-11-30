@@ -155,6 +155,49 @@ fn blur_keeps_the_energy_and_is_symmetric() {
     assert!(effect_cpu::blur(&full, 12.0, Edge::Transparent).pixel(0, 0) >> 24 < 0x90);
 }
 
+/// The Gaussian made the plain way: each pixel, each tap.
+fn plain_gaussian_pass(p: &Pixels, weights: &[f32], down: bool, edge: Edge) -> Pixels {
+    let mut out = Pixels::new(p.width, p.height);
+    let r = weights.len() as i32 - 1;
+    let (w, h) = (p.width as i32, p.height as i32);
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0.0f32; 4];
+            for i in -r..=r {
+                let (tx, ty) = if down { (x, y + i) } else { (x + i, y) };
+                let inside = tx >= 0 && ty >= 0 && tx < w && ty < h;
+                let v = if edge == Edge::Transparent && !inside { [0.0; 4] } else { effect_cpu::unpack(p.pixel(tx.clamp(0, w - 1) as u32, ty.clamp(0, h - 1) as u32)) };
+                let weight = weights[i.unsigned_abs() as usize];
+                sum = std::array::from_fn(|c| sum[c] + v[c] * weight);
+            }
+            out.data[(y * w + x) as usize] = effect_cpu::pack(sum);
+        }
+    }
+    out
+}
+
+#[test]
+fn the_gaussian_gives_the_very_same_pixels_as_the_plain_sum() {
+    let (w, h) = (37, 23);
+    let mut seed = 7u32;
+    let data = (0..w * h)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let a = seed >> 24;
+            let c = |shift: u32| ((seed >> shift) & 0xFF) * a / 255;
+            a << 24 | c(16) << 16 | c(8) << 8 | c(0)
+        })
+        .collect();
+    let p = Pixels { width: w, height: h, data };
+    for edge in [Edge::Transparent, Edge::Clamp] {
+        for sigma in [0.6, 1.7, 4.0, 9.5] {
+            let weights = effect_cpu::gaussian_weights(sigma);
+            let want = plain_gaussian_pass(&plain_gaussian_pass(&p, &weights, false, edge), &weights, true, edge);
+            assert_eq!(effect_cpu::gaussian(&p, sigma, edge), want, "{edge:?}, sigma {sigma}");
+        }
+    }
+}
+
 #[test]
 fn drop_shadow_is_drawn_under_the_picture_and_outside_the_bounds() {
     let bounds = Rect::new(40.0, 40.0, 20.0, 20.0);
