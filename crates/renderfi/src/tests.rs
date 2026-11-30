@@ -4416,3 +4416,58 @@ fn a_new_drawing_keeps_the_layers_without_a_canvas() {
         last = version(&now, chart);
     }
 }
+
+/// A box with decorations (a border on one side, corners that differ, a
+/// gradient, shadows, an outline) has ink bounds: they hold all it draws
+/// and are not much larger. So such a box is left out of the display list
+/// when it is out of view, like a plain box.
+#[test]
+fn decorated_boxes_have_ink_bounds_that_hold_what_they_draw() {
+    let styles = [
+        "border-top: 1px solid #ffffff",
+        "border: 2px dashed #ff0000; border-radius: 4px 8px",
+        "box-shadow: 4px 6px 10px 3px #000000",
+        "box-shadow: -20px -3px 0 0 #000000, 5px 30px 16px -4px #ff0000",
+        "box-shadow: 0 0 1px 40px #00ff00",
+        "outline: 3px solid #ff0000; outline-offset: 5px",
+        "outline: 2px solid #ff0000; outline-offset: -6px; box-shadow: inset 0 0 8px #000000",
+        "background-image: linear-gradient(#ff0000, #0000ff); border-bottom: 3px solid #ffffff",
+        "box-shadow: 0 0 40px 10px #ff0000; outline: 1px solid #0000ff; border-left: 4px solid #ffffff",
+    ];
+    for style in styles {
+        let mut ui = Ui::with_threads(1);
+        ui.set_time(0.0);
+        let root = ui.load_markup(&format!(r#"<box style="width: 600; height: 600"><box id="n" style="margin: 200; width: 100; height: 60; background-color: #123456; {style}"/></box>"#)).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(600.0, 600.0);
+        assert!(ui.take_warnings().is_empty(), "{style}");
+        let drawn = rf_render::bounds_of(&ui.display_list().flatten().cmds).unwrap_or_else(|| panic!("{style}: the box draws something"));
+        let n = ui.find("n").unwrap();
+        let ink = ui.frame.own_ink_for_tests(&ui.ctx, n).unwrap_or_else(|| panic!("{style}: the ink bounds are known"));
+        assert!(ink[0] <= drawn[0] && ink[1] <= drawn[1] && ink[2] >= drawn[2] && ink[3] >= drawn[3], "{style}: the ink {ink:?} holds what is drawn {drawn:?}");
+        let rect = ui.layout(n).unwrap().rect;
+        let (x0, y0, x1, y1) = (drawn[0].min(rect.x), drawn[1].min(rect.y), drawn[2].max(rect.x + rect.width), drawn[3].max(rect.y + rect.height));
+        assert!(ink[0] >= x0 - 2.0 && ink[1] >= y0 - 2.0 && ink[2] <= x1 + 2.0 && ink[3] <= y1 + 2.0, "{style}: the ink {ink:?} is close to what is drawn {drawn:?}");
+    }
+}
+
+/// A table as web pages make it: rows with a line between them (a border
+/// on one side), in a scroll container. The display list records the rows
+/// in view, not all rows.
+#[test]
+fn rows_with_a_border_on_one_side_are_left_out_when_out_of_view() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    let rows: String = (0..500).map(|i| format!(r#"<box style="height: 20; flex-shrink: 0; border-top: 1px solid #333333; box-shadow: 0 1px 2px #000000"><text>row {i}</text></box>"#)).collect();
+    let root = ui.load_markup(&format!(r#"<box style="width: 300; height: 200; flex-direction: column; overflow: scroll">{rows}</box>"#)).unwrap();
+    ui.set_root(root).unwrap();
+    ui.prepare_frame(300.0, 200.0);
+    let painted = ui.stats().painted;
+    assert!((10..=40).contains(&painted), "the rows in view are recorded (2 nodes each), not the 500 rows: {painted} nodes");
+    // scrolled to the middle: the rows there
+    ui.set_scroll_offset(root, 0.0, 5000.0);
+    ui.prepare_frame(300.0, 200.0);
+    let painted = ui.stats().painted;
+    assert!((10..=40).contains(&painted), "after a scroll: {painted} nodes");
+}
+

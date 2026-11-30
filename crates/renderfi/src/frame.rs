@@ -9074,6 +9074,14 @@ impl FrameState {
         self.spare_glyphs.borrow_mut().pop().unwrap_or_default()
     }
 
+    /// For tests: the box that holds what `node` itself draws (x0, y0,
+    /// x1, y1 in px), `None` when it is not known.
+    #[cfg(test)]
+    pub(crate) fn own_ink_for_tests(&self, ctx: &Context, node: NodeId) -> Option<[f32; 4]> {
+        let l = self.layout(node)?;
+        Some(self.own_ink(ctx, node, l, ctx.registry().find(atoms::CANVAS))).filter(|b| *b != ALL)
+    }
+
     /// What node `id` itself can draw (see `ink_of`).
     fn own_ink(&self, ctx: &Context, id: NodeId, l: &NodeLayout, canvas: Option<TypeId>) -> Bounds {
         let ps = &l.style.paint;
@@ -9081,7 +9089,6 @@ impl FrameState {
         if l.placing().is_some()
             || ps.transform.is_some()
             || ps.effects.is_some()
-            || ps.deco.is_some()
             || l.clip().is_some()
             || l.child_space().is_some()
             || l.layout_animating
@@ -9094,6 +9101,12 @@ impl FrameState {
             return ALL;
         }
         let mut b = bounds_of(l.rect);
+        // decorations (deco.rs): outer shadows and the outline draw past
+        // the border box, by a known length; all else stays inside it
+        if let Some(d) = ps.deco.as_deref() {
+            let Some([left, top, right, bottom]) = deco_reach(d) else { return ALL };
+            b = [b[0] - left, b[1] - top, b[2] + right, b[3] + bottom];
+        }
         if let Some(t) = &l.text {
             // text may stick out of its box, on either side (centered),
             // and a glyph out of its line
@@ -10500,4 +10513,27 @@ fn stamp_above(content_at: &mut [u64], ctx: &Context, first: Option<NodeId>, sta
         *at = stamp;
         next = ctx.node(id).and_then(|n| n.parent);
     }
+}
+
+/// How far the decorations of a box can draw outside its border box, in
+/// px: left, top, right, bottom. These are the lengths `deco::paint` uses:
+/// an outer shadow is the box moved by its offset and grown by its spread
+/// and by the reach of its blur, and the outline is a ring that ends
+/// `offset + width` outside. Backgrounds, borders and inset shadows stay
+/// inside the box. One px more is added on each side. `None`: not known
+/// (a border image can be set out from the box).
+pub(crate) fn deco_reach(d: &rf_core::deco::BoxDeco) -> Option<[f32; 4]> {
+    if d.border_image.is_some() {
+        return None;
+    }
+    let ring = (d.outline.offset + d.outline.width).max(0.0);
+    let mut reach = [ring; 4];
+    for s in d.shadows.iter().filter(|s| !s.inset) {
+        let grow = s.spread + rf_render::shadow::reach(rf_render::shadow::sigma(s.blur));
+        for (side, far) in reach.iter_mut().zip([grow - s.dx, grow - s.dy, grow + s.dx, grow + s.dy]) {
+            *side = side.max(far);
+        }
+    }
+    // (a number that is not one: nothing is known)
+    reach.iter().all(|v| v.is_finite()).then(|| reach.map(|v| v + 1.0))
 }
