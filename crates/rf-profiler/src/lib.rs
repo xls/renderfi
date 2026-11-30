@@ -186,7 +186,7 @@ const MARKUP: &str = r##"
       <button class="pf-btn" on-click="rf-profiler:export"><text>Export JSON</text></button>
       <text class="pf-status"></text>
       <box class="pf-grow"/>
-      <box class="pf-hint"><text>Ctrl+wheel zooms · drag pans · click a bar or a zone</text></box>
+      <text class="pf-hint">Ctrl+wheel zooms · drag pans · click a bar or a zone</text>
       <button class="pf-btn pf-detach" on-click="rf-profiler:detach"><text class="pf-detach-text">Detach</text></button>
       <button class="pf-btn pf-close" on-click="rf-profiler:close"><text>×</text></button>
     </box>
@@ -1178,6 +1178,7 @@ impl View {
         self.checked = now;
         let mut m = self.shared.model();
         let new = m.collector.collect() > 0;
+        m.note_frames();
         // every frame goes into the history, also between two refreshes
         let model = &mut *m;
         let slow = model.history.record(model.collector.capture());
