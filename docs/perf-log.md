@@ -919,6 +919,129 @@ Not done, and why:
   box in a scroll then moves by up to half a pixel. The hit tests and
   the tests see the old place. The 3D case did not need it.
 
+### 11. A ported web page: what the web parity work cost, and what was taken back (2026-12-01)
+
+Commits: "web_page_bench", "Selectors: the children a parent shows to
+selectors are listed once", "A box does not look at all its children to
+say that it is no text", "List markers follow the change", "A new
+background of body styles the root once more", "A resize styles only the
+nodes that use vw or vh", "set_list moves only the rows that are not in
+their place", "nth-child rules restyle the children they can match",
+"Styles changed after the shared copy was taken are shared again",
+"Layout: the boxes of display: contents children need no map for a few
+items".
+
+Two days of CSS work for web parity went in without a look at the cost.
+The review compared master with the commit before that work (`2ee168ae`,
+2026-11-30 07:52) on a page as an agent ports it from a React app. The
+other benches use renderfi's own elements and did not show the costs:
+they are in the HTML preset, in `<repeat>`, in `vh`, in lists and in
+long lists of rows.
+
+The bench is `web_page_bench`:
+`cargo run --release -p renderfi --example web_page_bench`. A dashboard
+with the HTML preset: links with svg icons in a list, a search field, a
+grid of 40 cards (heading, paragraph with spans and a link, buttons), a
+table of 150 flex rows of `div` and `span`, a `<repeat>` of 40 rows. The
+sheet has custom properties, `ch`, `calc()`, `:hover`, `:nth-child`,
+`+` and `>`; the root has `height: 100vh`; inline styles use `var()`.
+3,342 nodes, window 1440 x 900. It prints counted work per frame:
+nodes styled, matched, laid out, sizes measured, texts shaped, nodes
+painted, kept pieces reused, allocations. `RF_WEB_ALLOCS=1` names the
+callers of the allocations of each case, `RF_WEB_ZONES=1` the trace
+zones, `RF_WEB_ROWS` and `RF_WEB_FEED` make the table and the repeat
+longer, `RF_WEB_PLAIN=1` takes `var()` out of the inline styles (the
+build before could not read it there).
+
+Update time in microseconds: the least of five runs, old and new in
+turns. "Before" is `2ee168ae`, "master" is master of 2026-12-01 01:00
+before the fixes, "now" is with them. The counts are of "now"; a count
+in brackets is the one before the fixes.
+
+| Case | Before | Master | Now | Styled now | Laid out now |
+|---|---|---|---|---|---|
+| first update | 10,600 | 13,400 | 8,600 | all | all |
+| idle frame | 0.1 | 0.2 | 0.2 | 0 | 0 |
+| hover from row to row | 6.3 | 16.8 | 5.0 | 2 | 0 |
+| one typed character | 20.1 | 17.2 | 7.4 | 1 | 1 |
+| window 1 pixel wider | 4,077 | 6,142 | 872 | 2 (3,258) | 707 |
+| class on the root that changes the padding of rows and cards | 970 | 1,864 | 1,115 | 199 | 380 |
+| class on one row | 28.2 | 28.5 | 15.2 | 4 | 4 |
+| one field of a row of the repeat | 21.7 | 17.9 | 8.5 | 1 | 1 |
+| the list of the repeat set again with one more row | 262 | 333 | 76 | 6 (354) | 7 |
+| theme: a class on `html` gives every variable a new value | 4,465 | 5,320 | 2,573 | 3,643 (7,284) | 1 |
+| inline style of one node (no `var()`) | 2.4 | 10.9 | 1.7 | 1 | 0 |
+| inline style of one node with `var()` | - | 13.3 | 4.5 | 1 | 0 |
+| a font is added | 7,630 | 9,239 | 6,566 | all | 2,306 |
+
+Longer lists (`RF_WEB_ROWS`, `RF_WEB_FEED`), update in milliseconds:
+
+| Case | Before | Master | Now |
+|---|---|---|---|
+| first update, repeat of 1,000 rows | 17.0 | 48.2 | 17.4 |
+| first update, repeat of 4,000 rows | 67.7 | 308 | 55.4 |
+| one more row for a repeat of 4,000 rows (`set_list`) | 18.8 (20,154 styled) | 23.5 | 2.3 (6 styled) |
+| theme switch, repeat of 4,000 rows | 24.0 (42,964 styled) | 30.2 | 17.0 (21,483 styled) |
+| first update, table of 2,000 rows (26,000 nodes) | 133 | 174 | 81 |
+| class that lays out the 2,000 rows again | 21 | 82 | 13 |
+| window 1 pixel wider, 2,000 rows | 54 (27,780 styled) | 80 | 14 (2 styled) |
+
+What was found, and what was done:
+
+- **Two walks over all children per child** (new, quadratic). Since
+  `<show>` and `<repeat>` are no elements for selectors, every node asked
+  for its place among the children selectors see with a walk over its
+  parent's children (`El::sibling_position`, the match memo), and
+  `text_leaf` looked for words among the children of a box before it
+  asked whether the box is a span. A parent with n children cost n * n.
+  Now the lists are kept per parent while its children are styled
+  (`El::with_seen`), and a box says no at once.
+- **List markers** (new). Every update that styled a node looked at
+  every list item. Now only at the items that can have changed.
+- **`vh` and `vw`** (old). One use made each resize style every node.
+  Now only the nodes that use them (`viewport_nodes`).
+- **The page background** (old, HTML preset). A new background of `body`
+  styled the whole page a second time: at the first update and at every
+  theme switch. Now the root alone (`own_dirty`).
+- **`set_list`** (old). A list set again as a whole moved every row,
+  which styles every row. Now only rows that are out of place move.
+- **`:nth-child()`** (old). One such rule in the sheets made every
+  change of a child list style all children. Now the children the rule
+  can match, from the first change on.
+- **Shared styles** (new). The anonymous text of every flex container
+  had a style copy of its own.
+- **`display: contents` children** (new). Every layout of a flex
+  container with loose text made a hash map.
+
+Still slower than before the parity work, and not fixed:
+
+- The class change that lays out 380 nodes: 1,115 us against 970, and
+  3,243 allocations against 1,780. The places and final text of the
+  nodes (`ui.text.place`) take 420 us where the whole text phase took
+  174 us. About 50 us of it is `text-decoration-skip-ink` for the 40
+  underlined links (made again for text whose layout did not change).
+  `Ctx::finish` and `split_into` in rf-layout make 4 allocations per
+  flex container that has loose text.
+- A new font: 2,306 nodes laid out against 1,934.
+- A node with `var()` in its `style` attribute has a sheet of its own:
+  4.5 us against 1.7 us for a new inline style, and a theme switch makes
+  4,988 allocations against 2,794 for the 198 such nodes of the page.
+- `border: 1px solid var(--line)` is split into its longhands again for
+  each of its 12 longhands in every cascade (`shorthand::find_longhand`):
+  about 1,000 allocations of a theme switch.
+
+The random tests (`random_changes_match_a_full_update` and the others
+with `random_` in their name) give the same result before and after the
+fixes for the seeds 1 to 7 and the default seeds. With the seeds 1, 4, 5
+and 7 they fail on master before these fixes too: boxes and spans inside
+text differ between an update and a full layout.
+
+The showcase: `idle_audit` (`cargo test --release -p showcase --test
+idle_loop idle_audit -- --ignored --nocapture`) opens each of the 155
+demos and counts the frames of one second at rest. 105 demos draw none.
+50 draw: the demos that show motion, and three that are marked as still
+(`widgets/progress`, `widgets/property-grid`, `skinning/icons`).
+
 ## Tried, and what came of it
 
 | What | Result |
