@@ -414,7 +414,13 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             }
         }
         if mode != Mode::Layout {
-            self.out.truncate(start);
+            // (the nodes laid out here keep no layout in the cache: the
+            // layout pass must write them, and what is below them, again)
+            let laid: Vec<T::NodeId> = self.out.drain(start..).map(|(n, _)| n).collect();
+            for n in laid {
+                let i = self.tree.index(n);
+                self.cache.forget(i);
+            }
             self.cache.forget(idx);
         }
         if kids.len() < 2 || lines.windows(2).any(|w| w[1] < w[0]) {
