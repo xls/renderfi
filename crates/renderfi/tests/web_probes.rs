@@ -368,6 +368,8 @@ const PROBES: &[Probe] = &[
     // the words' baseline (gap 172; Chromium #dots [62.4 31 155x2], the
     // words at y 16; the exact baseline: tests/show_items.rs)
     probe("flex-baseline-empty.rfml", 300.0, 80.0, &["#dots h = 2", "#dots y > #a y + 10", "#dots bottom < #a bottom", "#a y = 16", "#b y = 16"]),
+    // grid tracks that are calc() with a var(), also minmax() and repeat() with math (gap 191): columns 24, 32, 116, 96, 48
+    probe("grid-track-calc.rfml", 316.0, 60.0, &["no warnings", "#bar x = 172", "#bar w = 96", "#bar right = 268"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at

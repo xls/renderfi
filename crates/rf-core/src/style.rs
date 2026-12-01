@@ -1659,6 +1659,19 @@ pub fn dimension(l: Length) -> L::Dimension {
     l.resolve(&LenEnv::default())
 }
 
+/// A track size that is math or has a unit (`calc(var(--w) * 2)`,
+/// `min(20%, 200px)`, `10em`): `Len` with percentages of the grid's content
+/// box. `None`: not a length.
+fn track_len(t: &str, env: &LenEnv) -> Option<L::TrackSize> {
+    let l = Length::parse(t).filter(|l| l.is_number())?;
+    Some(match l.resolve(env) {
+        L::Dimension::Px(v) => L::TrackSize::Px(v),
+        L::Dimension::Percent(p) => L::TrackSize::Percent(p),
+        d @ (L::Dimension::Calc(..) | L::Dimension::Expr(_)) => L::TrackSize::Len(d),
+        _ => return None,
+    })
+}
+
 /// A number property: a plain number, or a length without a percentage
 /// (`2em`, `calc(1rem + 2px)`) in px.
 fn num(v: &Value, env: &LenEnv) -> Option<f32> {
@@ -3576,10 +3589,12 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         // declaration). `finish` drops them from boxes that are no grid.
         a::GRID_TEMPLATE_COLUMNS | a::GRID_TEMPLATE_ROWS => {
             let k = (name == a::GRID_TEMPLATE_ROWS) as usize;
-            let list = L::parse_track_list(text()).unwrap_or_else(|e| {
-                late.space_warnings.push(format!("{}: {e}", if k == 0 { "grid-template-columns" } else { "grid-template-rows" }));
+            let prop = if k == 0 { "grid-template-columns" } else { "grid-template-rows" };
+            let list = L::parse_track_list_with(text(), &|t| track_len(t, env)).unwrap_or_else(|e| {
+                late.space_warnings.push(format!("{prop}: {e}"));
                 L::TrackList::default()
             });
+            late.space_warnings.extend(list.problems.iter().map(|e| format!("{prop}: {e}")));
             let g = s.grid_mut();
             if k == 0 { g.columns = list.tracks } else { g.rows = list.tracks }
             if !list.names.is_empty() || list.auto.is_some() || list.subgrid || g.extra.is_some() {
@@ -3599,8 +3614,13 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             }
             Err(e) => late.space_warnings.push(e),
         },
-        a::GRID_AUTO_COLUMNS => s.grid_mut().auto_columns = L::parse_track(text()).unwrap_or_default(),
-        a::GRID_AUTO_ROWS => s.grid_mut().auto_rows = L::parse_track(text()).unwrap_or_default(),
+        a::GRID_AUTO_COLUMNS | a::GRID_AUTO_ROWS => {
+            let size = L::parse_track_with(text(), &|t| track_len(t, env)).unwrap_or_else(|e| {
+                late.space_warnings.push(format!("{}: {e}", if name == a::GRID_AUTO_COLUMNS { "grid-auto-columns" } else { "grid-auto-rows" }));
+                L::TrackSize::Auto
+            });
+            if name == a::GRID_AUTO_COLUMNS { s.grid_mut().auto_columns = size } else { s.grid_mut().auto_rows = size }
+        }
         a::GRID_AUTO_FLOW => {
             s.grid_mut().auto_flow = match atom(v()) {
                 x if x == a::COLUMN => L::GridAutoFlow::Column,

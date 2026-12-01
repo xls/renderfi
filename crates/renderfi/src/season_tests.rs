@@ -1238,3 +1238,50 @@ fn number_properties_take_calc() {
     assert_eq!(style("r3").layout.grid_row.start, rf_layout::GridLine::Line(2));
     assert_eq!(style("r2").layout.grid_column.start, rf_layout::GridLine::Span(2));
 }
+
+/// Math and units in grid tracks: `calc()` with a var(), `min()`, `clamp()`,
+/// `em`, percentages of the content box, in minmax(), fit-content(),
+/// repeat() counts and the auto tracks. One value that cannot be read warns
+/// and is `auto`; the other tracks stay.
+#[test]
+fn grid_tracks_take_math() {
+    let page = r#"<link rel="preset" href="html"><body style="margin: 0; --w: 10px; --n: 1; font: 10px sans-serif">
+      <style>
+        .g { display: grid; width: 200px }
+        .g > i { height: 5px }
+        #a { grid-template-columns: calc(var(--w) * 2) min(30%, 100px) minmax(calc(var(--w) + 5px), 1fr) clamp(10px, 50%, 40px) }
+        #b { grid-template-columns: repeat(calc(var(--n) + 2), calc(100% / 4)) }
+        #c { grid-template-columns: fit-content(calc(50% - 10px)) 2em }
+        #d { grid-template-columns: 10px bogus(3) 20px }
+        #e { grid-auto-columns: calc(var(--w) * 3); grid-auto-flow: column }
+        #f { grid-template: 5px 6px / calc(var(--w) * 2) 1fr }
+        #g { grid-template-rows: calc(var(--w) * 2) minmax(0, calc(var(--w) * 3)) }
+      </style>
+      <div class="g" id="a"><i id="a1"></i><i id="a2"></i><i id="a3"></i><i id="a4"></i></div>
+      <div class="g" id="b"><i id="b1"></i><i id="b2"></i><i id="b3"></i><i id="b4"></i></div>
+      <div class="g" id="c"><i id="c1"></i><i id="c2"></i></div>
+      <div class="g" id="d"><i id="d1"></i><i id="d2"></i><i id="d3"></i></div>
+      <div class="g" id="e"><i id="e1"></i><i id="e2"></i></div>
+      <div class="g" id="f"><i id="f1"></i><i id="f2"></i></div>
+      <div class="g" id="h" style="grid-template-rows: calc(var(--w) * 2) minmax(0, calc(var(--w) * 3))"><i id="h1"></i><i id="h2"></i></div>
+    </body>"#;
+    let mut ui = load(page, 300.0, 600.0);
+    let warnings = ui.take_warnings();
+    // (only the track that is not a length warns)
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("bogus"), "{warnings:?}");
+    let w = |id: &str| rect(&ui, id).2;
+    let x = |id: &str| rect(&ui, id).0;
+    let h = |id: &str| rect(&ui, id).3;
+    assert_eq!((w("a1"), w("a2"), w("a4")), (20.0, 60.0, 40.0), "calc, min() with %, clamp()");
+    assert_eq!(w("a3"), 200.0 - 20.0 - 60.0 - 40.0, "minmax(calc(), 1fr) takes the rest");
+    assert_eq!((w("b1"), w("b2"), w("b3")), (50.0, 50.0, 50.0), "three tracks of a quarter");
+    assert_eq!(x("b4"), 0.0, "the fourth item is in the next row");
+    assert!(w("c1") <= 90.0, "fit-content(calc(50% - 10px)): {}", w("c1"));
+    assert_eq!(w("c2"), 20.0, "2em of 10px");
+    assert_eq!((w("d1"), w("d2"), w("d3")), (10.0, 170.0, 20.0), "the unreadable track is auto (it takes the free room); the others stay");
+    assert_eq!(w("e1"), 30.0);
+    assert_eq!(x("e2"), 30.0);
+    assert_eq!((w("f1"), w("f2"), h("f1")), (20.0, 180.0, 5.0), "the grid-template shorthand");
+    assert_eq!(rect(&ui, "h2").1 - rect(&ui, "h1").1, 20.0, "the first row is calc(var(--w) * 2) high");
+}

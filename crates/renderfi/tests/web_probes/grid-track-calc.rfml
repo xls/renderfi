@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 191: a grid track sized by calc() (`calc(var(--w) * 2)`). The Wrapped's sign rows (wrapped.css `.swr-sign`,
+     grid-template-columns: var(--space-7) var(--space-8) minmax(0, 1fr) calc(var(--space-10) * 2) var(--space-10)).
+     Chromium: the columns are 24, 32, 116, 96 and 48 px (the bar at x 172, 96 wide). renderfi warns "invalid track
+     size `calc(48px * 2)`" and drops the whole template: the five cells stack in one column, 316 wide. -->
+<html><head><style>
+:root { --w: 48px; }
+.r { display: grid; grid-template-columns: 24px 32px minmax(0, 1fr) calc(var(--w) * 2) var(--w); width: 316px; background: #222; color: #fff; font: 14px sans-serif; }
+.r > * { height: 20px; }
+.bar { background: #c1c403; }
+</style></head><body style="margin:0;background:#333">
+<div class="r"><em>1</em><i>♑</i><b>Capricorn</b><span class="bar" id="bar"></span><span>60%</span></div>
+</body></html>
