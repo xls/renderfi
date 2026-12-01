@@ -859,3 +859,15 @@ fn values_collapse_their_spaces() {
     same("<span class=\"e ib\"><show when={s0}> h i </show></span>", &state(&[], &[true], &[]), "<span class=\"e ib\"> h i </span>");
     same("<repeat each={l0}> jk</repeat>", &state(&[], &[], &[&["", ""]]), " jk jk");
 }
+
+/// A `<show>` or a `<repeat>` that shows nothing is nothing: an element
+/// with it is empty, no line is made for it, the margins around it
+/// collapse, and in a grid it takes no cell.
+#[test]
+fn templates_that_show_nothing_are_nothing() {
+    let empty = state(&[], &[false], &[&[]]);
+    same("<b class=\"e\"><repeat each={l0}></repeat></b>", &empty, "<b class=\"e\"></b>");
+    same("<ul class=\"e\"></ul><show when={s0}>ab</show><p class=\"e\"></p>", &empty, "<ul class=\"e\"></ul><p class=\"e\"></p>");
+    same("<div class=\"gr\"><repeat each={l0}><b class=\"e\">x</b></repeat><i class=\"e\">y</i></div>", &empty, "<div class=\"gr\"><i class=\"e\">y</i></div>");
+}
+

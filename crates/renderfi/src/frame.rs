@@ -3475,6 +3475,18 @@ fn text_piece(ctx: &Context, node: NodeId) -> bool {
     }
 }
 
+/// Is `node` a node without a box that holds nothing now: a `<show>` that
+/// is false, or a `<show>` or a `<repeat>` with only such nodes in it (by
+/// the display the markup sets on them, so before they are styled)?
+fn holds_nothing(ctx: &Context, node: NodeId) -> bool {
+    let Some(n) = ctx.node(node) else { return true };
+    match set_display(n) {
+        Some(d) if d == atoms::NONE => true,
+        Some(d) if d == atoms::CONTENTS => n.get_set(atoms::CLASS).is_none() && n.children.iter().all(|&c| holds_nothing(ctx, c)),
+        _ => false,
+    }
+}
+
 /// Does `node` flow in a text node it is in (as a piece of its text): a
 /// span, a text node (not a field) with `display: inline`, or a node with
 /// no box on a web page (`display: contents`, a `<repeat>`: its children
@@ -3555,8 +3567,27 @@ fn in_text_above(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Optio
 /// line ([`blockified_box`]: a positioned one, say) is such a box too.
 fn span_words(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>]) -> bool {
     let Some(n) = ctx.node(node) else { return false };
-    let in_line = |c: NodeId| (is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text)) && !style_in(layouts, c).is_some_and(blockified_box);
-    n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.children.iter().any(|&c| in_line(c))
+    if n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) {
+        return true;
+    }
+    // (through the nodes without a box of a web page: an empty `<repeat>`
+    // is no child, the rows of one are)
+    fn kids(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>], any: &mut bool) -> bool {
+        let Some(n) = ctx.node(node) else { return false };
+        n.children.iter().any(|&c| {
+            if types.anonymous.is_some() && style_in(layouts, c).is_some_and(no_box) {
+                return kids(ctx, c, types, layouts, any);
+            }
+            // (a node not shown, a false `<show>`: not there)
+            if types.anonymous.is_some() && style_in(layouts, c).is_some_and(|cs| cs.layout.display == L::Display::None) {
+                return false;
+            }
+            *any = true;
+            (is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text)) && !style_in(layouts, c).is_some_and(blockified_box)
+        })
+    }
+    let mut any = false;
+    kids(ctx, node, types, layouts, &mut any) || !any
 }
 
 /// The style of `node` in `layouts`.
@@ -5080,6 +5111,15 @@ fn layout_unit_floor(h: f32) -> f32 {
 }
 
 impl Adapter<'_> {
+    /// Has `node` no children, or only nodes without a box that hold
+    /// none, nodes not shown and empty pieces of text (an empty
+    /// `<repeat>`, a false `<show>` of a web page, an empty value)?
+    fn no_children(&self, node: NodeId) -> bool {
+        let empty_piece = |c: NodeId| (is_kind(self.ctx, c, self.types.span) || is_kind(self.ctx, c, self.types.text)) && self.ctx.node(c).is_some_and(|k| k.children.is_empty() && k.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty));
+        let gone = |c: NodeId| empty_piece(c) || self.computed(c).is_none_or(|cs| cs.layout.display == L::Display::None || (no_box(cs) && self.no_children(c)));
+        self.ctx.node(node).is_some_and(|n| n.children.iter().all(|&c| self.types.anonymous.is_some() && gone(c)))
+    }
+
     /// `measure` for a text node.
     fn measure_text(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>, set: FontSet, ts: &TextStyle) -> Option<L::Size<f32>> {
         let p = self.pieces(node);
@@ -5090,7 +5130,7 @@ impl Adapter<'_> {
         // like an `a` or a `p` with nothing in it: no line, as in CSS)
         let web_text = self.types.anonymous.is_some() && !is_kind(self.ctx, node, self.types.input) && self.ctx.node(node).is_some_and(|n| Some(n.ty) != self.types.text);
         if (is_kind(self.ctx, node, self.types.span) || web_text)
-            && self.ctx.node(node).is_some_and(|n| n.children.is_empty())
+            && self.no_children(node)
             && p.inlines.is_empty()
             && p.list.iter().all(|p| p.text.is_empty())
             && self.computed(node).is_some_and(|cs| {
@@ -6095,6 +6135,22 @@ impl FrameState {
                 *pass.marks.entry(id).or_insert(0) |= MATCH_ALL;
             } else {
                 pass.todo.push(id);
+            }
+            // A `<show>` or a `<repeat>` in an anonymous text that got or
+            // lost children: the text has something in it now, or nothing
+            // (`anonymous_without_box`)
+            if n.dirty & CHILDREN != 0
+                && pass.types.anonymous.is_some()
+                && el(id).is_structural(id)
+            {
+                let mut at = n.parent;
+                while let Some(p) = at {
+                    if is_kind(ctx, p, pass.types.anonymous) {
+                        pass.todo.push(p);
+                        break;
+                    }
+                    at = if el(p).is_structural(p) { ctx.node(p).and_then(|k| k.parent) } else { None };
+                }
             }
             // A span that got or lost children: its text node has boxes
             // inside now, or has none any more (`boxed` in `style_node`).
@@ -8066,6 +8122,12 @@ impl FrameState {
             }
             Some(matches!(s.layout.display, L::Display::Flex | L::Display::Grid) && !text_leaf(ctx, at, types, &self.layouts))
         };
+        // (nothing in it: only `<show>` and `<repeat>` nodes that show
+        // nothing now. It is no line, no item, and the margins around it
+        // collapse)
+        if !n.children.is_empty() && n.children.iter().all(|&c| holds_nothing(ctx, c)) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty) {
+            return true;
+        }
         // (texts side by side are one item, as CSS makes one anonymous
         // item of a run of text: only a box among them splits them)
         if items().unwrap_or(false) {
