@@ -1176,3 +1176,65 @@ fn a_block_child_has_its_own_line_clamp() {
     let ui = load(page, 300.0, 300.0);
     assert_eq!(rect(&ui, "p").3, rect(&ui, "one").3 * 2.0);
 }
+
+/// A number property written as `calc()` (also with a `var()` in it) is the
+/// number it gives, rounded to the nearest whole number where the property
+/// takes whole numbers (CSS Values 4).
+#[test]
+fn number_properties_take_calc() {
+    let page = r#"<link rel="preset" href="html"><body style="margin: 0; --n: 2; font: 14px/1.4 sans-serif; --u: 3">
+      <style>
+        .c { width: 200px; display: block; overflow: hidden }
+        #z1 { position: absolute; z-index: calc(5 + 1) } #z2 { position: absolute; z-index: calc(var(--n) + 4.4) } #z3 { position: absolute; z-index: calc(var(--n) * -2) }
+        #o1 { order: calc(1 + 1) } #o2 { order: calc(var(--n) + 1) }
+        #g1 { flex-grow: calc(1 + 1) } #g2 { flex-grow: calc(var(--n) / 4) } #s1 { flex-shrink: calc(var(--n) * 2) }
+        #p1 { opacity: calc(1 / 4) } #p2 { opacity: calc(var(--n) / 8) }
+        #k1 { column-count: calc(var(--n) + 1); width: 90px }
+        #w1 { font-weight: calc(300 + 100) } #w2 { font-weight: calc(var(--n) * 200) }
+        #a1 { aspect-ratio: calc(1 + 1) } #a2 { aspect-ratio: calc(var(--n) * 2) / calc(var(--n)) } #a3 { aspect-ratio: calc(var(--n) + 2) / 1 }
+        #l1 { line-clamp: calc(1 + 1) } #l2 { -webkit-line-clamp: calc(var(--n) - 1) }
+        #t1 { tab-size: calc(2 + 2) } #t2 { tab-size: calc(var(--n) * 2) }
+        #r1 { grid-row: calc(1 + 1) } #r2 { grid-column: span calc(var(--n)) } #r3 { grid-row-start: calc(var(--u) - 1) }
+        #i1 { animation-iteration-count: calc(1 + 1) } #i2 { animation-iteration-count: calc(var(--n) + 1) }
+        #q1 { counter-reset: n calc(1 + 1) } #q2 { counter-increment: n calc(var(--n) + 1) }
+      </style>
+      <div id="z1"></div><div id="z2"></div><div id="z3"></div>
+      <div id="o1"></div><div id="o2"></div><div id="g1"></div><div id="g2"></div><div id="s1"></div>
+      <div id="p1"></div><div id="p2"></div><div id="k1"></div><div id="w1"></div><div id="w2"></div>
+      <div id="a1"></div><div id="a2"></div><div id="a3"></div>
+      <div id="l1" class="c">one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four</div>
+      <div id="l2" class="c">one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four</div>
+      <div id="t1">a</div><div id="t2">a</div>
+      <div style="display: grid"><div id="r1"></div><div id="r2"></div><div id="r3"></div></div>
+      <div id="i1"></div><div id="i2"></div><div id="q1"></div><div id="q2"></div>
+    </body>"#;
+    let mut ui = load(page, 300.0, 900.0);
+    let warnings = ui.take_warnings();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let style = |id: &str| ui.layout(ui.find(id).unwrap_or_else(|| panic!("no #{id}"))).unwrap().style.clone();
+    assert_eq!(style("z1").z_index, Some(6));
+    assert_eq!(style("z2").z_index, Some(6), "6.4 rounds to 6");
+    assert_eq!(style("z3").z_index, Some(-4));
+    assert_eq!(style("o1").layout.order, 2);
+    assert_eq!(style("o2").layout.order, 3);
+    assert_eq!(style("g1").layout.flex_grow, 2.0);
+    assert_eq!(style("g2").layout.flex_grow, 0.5);
+    assert_eq!(style("s1").layout.flex_shrink, 4.0);
+    assert_eq!(style("p1").paint.opacity, 0.25);
+    assert_eq!(style("p2").paint.opacity, 0.25);
+    assert_eq!(style("k1").layout.columns.count, 3);
+    assert_eq!(style("w1").text.weight, 400);
+    assert_eq!(style("w2").text.weight, 400);
+    assert_eq!(style("a1").layout.aspect_ratio, Some(2.0));
+    assert_eq!(style("a2").layout.aspect_ratio, Some(2.0));
+    assert_eq!(style("a3").layout.aspect_ratio, Some(4.0));
+    for (id, n) in [("l1", 2), ("l2", 1)] {
+        let t = clamp_text(&ui, id);
+        assert_eq!(t.lines.len(), n, "#{id}");
+    }
+    let tab = |id: &str| style(id).text.rare().tab_size;
+    assert_eq!((tab("t1"), tab("t2")), (4.0, 4.0));
+    assert_eq!(style("r1").layout.grid_row.start, rf_layout::GridLine::Line(2));
+    assert_eq!(style("r3").layout.grid_row.start, rf_layout::GridLine::Line(2));
+    assert_eq!(style("r2").layout.grid_column.start, rf_layout::GridLine::Span(2));
+}

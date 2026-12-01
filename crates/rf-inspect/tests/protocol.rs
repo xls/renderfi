@@ -362,7 +362,10 @@ fn memory_over_the_socket() {
         let id = first.get("snapshotId").as_u64().unwrap();
         let snapshot = renderfi::mem::Snapshot::from_json(first.get("snapshot"));
         assert!(snapshot.details.iter().any(|d| d.category == "nodes/tree" && d.key == "button" && d.count >= 3), "{:?}", snapshot.details);
-        // the panel shows: its text gets a box and a layout
+        // the panel shows: its box and its text get a style that shows. (Its
+        // text had its layout before, as every node with a box has, and the
+        // text cache keeps one layout for a short text that fits: so the
+        // count of `text/layouts` does not change.)
         c.call("Renderfi.click", obj(&[("selector", "#reveal".into())])).unwrap();
         c.call("Renderfi.waitFor", obj(&[("text", "Now you see me".into())])).unwrap();
         let second = c.call("Memory.snapshot", Json::Null).unwrap();
@@ -370,7 +373,7 @@ fn memory_over_the_socket() {
         assert_eq!(c.call("Memory.getSnapshots", Json::Null).unwrap().get("snapshots").items().len(), 2);
         let diff = c.call("Memory.diff", obj(&[("from", id.into()), ("to", (id + 1).into())])).unwrap();
         let changes = diff.get("changes").items();
-        assert!(changes.iter().any(|ch| ch.get("category").as_str() == Some("text/layouts") && ch.get("count").as_f64() > Some(0.0)), "{diff}");
+        assert!(changes.iter().any(|ch| ch.get("category").as_str() == Some("styles/computed") && ch.get("count").as_f64() > Some(0.0)), "{diff}");
         assert!(c.call("Memory.diff", obj(&[("from", 999u64.into())])).unwrap_err().contains("no snapshot 999"));
     });
     let _ = std::fs::remove_dir_all(&dir);

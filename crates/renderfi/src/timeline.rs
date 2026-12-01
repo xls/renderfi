@@ -140,7 +140,7 @@ impl RangeEdge {
         Some(match words[..] {
             ["normal"] => RangeEdge::NORMAL,
             [w] => match part(w) {
-                Some(p) => RangeEdge { normal: false, part: Some(p), offset: Len { px: 0.0, percent: if end { 100.0 } else { 0.0 } } },
+                Some(p) => RangeEdge { normal: false, part: Some(p), offset: Len { px: 0.0, percent: if end { 100.0 } else { 0.0 }, expr: 0 } },
                 None => RangeEdge { normal: false, part: None, offset: Len::parse(w)? },
             },
             [p, w] => RangeEdge { normal: false, part: Some(part(p)?), offset: Len::parse(w)? },
@@ -500,7 +500,7 @@ mod tests {
         assert_eq!(Timeline::parse("scroll(inline self)"), Some(Timeline::Scroll { scroller: Scroller::Own, axis: Axis::Inline }));
         assert_eq!(Timeline::parse("scroll(root root)"), None);
         assert_eq!(Timeline::parse("view()"), Some(Timeline::View { axis: Axis::Block, inset: [Inset::Auto; 2] }));
-        assert_eq!(Timeline::parse("view(x 10px 20%)"), Some(Timeline::View { axis: Axis::X, inset: [Inset::Len(Len::px(10.0)), Inset::Len(Len { px: 0.0, percent: 20.0 })] }));
+        assert_eq!(Timeline::parse("view(x 10px 20%)"), Some(Timeline::View { axis: Axis::X, inset: [Inset::Len(Len::px(10.0)), Inset::Len(Len { px: 0.0, percent: 20.0, expr: 0 })] }));
         assert_eq!(Timeline::parse("view(10px inline)"), Some(Timeline::View { axis: Axis::Inline, inset: [Inset::Len(Len::px(10.0)); 2] }));
         assert_eq!(Timeline::parse("--list"), Some(Timeline::Named(Arc::from("--list"))));
         assert_eq!(Timeline::parse("auto"), Some(Timeline::Auto));
@@ -512,9 +512,9 @@ mod tests {
     fn ranges_parse() {
         assert_eq!(RangeEdge::parse("normal", false), Some(RangeEdge::NORMAL));
         assert_eq!(RangeEdge::parse("entry", false), Some(RangeEdge { normal: false, part: Some(Part::Entry), offset: Len::ZERO }));
-        assert_eq!(RangeEdge::parse("entry", true), Some(RangeEdge { normal: false, part: Some(Part::Entry), offset: Len { px: 0.0, percent: 100.0 } }));
+        assert_eq!(RangeEdge::parse("entry", true), Some(RangeEdge { normal: false, part: Some(Part::Entry), offset: Len { px: 0.0, percent: 100.0, expr: 0 } }));
         assert_eq!(RangeEdge::parse("exit-crossing 20px", true), Some(RangeEdge { normal: false, part: Some(Part::ExitCrossing), offset: Len::px(20.0) }));
-        assert_eq!(RangeEdge::parse("25%", false), Some(RangeEdge { normal: false, part: None, offset: Len { px: 0.0, percent: 25.0 } }));
+        assert_eq!(RangeEdge::parse("25%", false), Some(RangeEdge { normal: false, part: None, offset: Len { px: 0.0, percent: 25.0, expr: 0 } }));
         assert_eq!(RangeEdge::parse("sideways 2%", false), None);
     }
 

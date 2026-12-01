@@ -7,34 +7,53 @@
 
 use crate::value::parse_color;
 
-/// A length as px plus a percentage (of what the property says).
+/// A length as px plus a percentage (of what the property says), or a math
+/// expression (`min()`, `max()`, `clamp()` with a percentage inside) from
+/// the table of rf-layout, resolved when it is used.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Len {
     pub px: f32,
     pub percent: f32,
+    /// 0: none, else the number of the expression plus 1 (then `px` and
+    /// `percent` are 0).
+    pub expr: u32,
 }
 
 impl Len {
-    pub const ZERO: Len = Len { px: 0.0, percent: 0.0 };
-    pub const HALF: Len = Len { px: 0.0, percent: 50.0 };
+    pub const ZERO: Len = Len { px: 0.0, percent: 0.0, expr: 0 };
+    pub const HALF: Len = Len { px: 0.0, percent: 50.0, expr: 0 };
 
-    pub fn px(px: f32) -> Len {
-        Len { px, percent: 0.0 }
+    pub const fn px(px: f32) -> Len {
+        Len { px, percent: 0.0, expr: 0 }
     }
 
-    /// `12px`, `12`, `50%` or a calc() of the two.
+    pub const fn percent(percent: f32) -> Len {
+        Len { px: 0.0, percent, expr: 0 }
+    }
+
+    /// `12px`, `12`, `50%`, a calc() or a min(), max() or clamp().
     pub fn parse(s: &str) -> Option<Len> {
-        let (px, percent) = crate::style::px_percent(s.trim())?;
-        Some(Len { px, percent })
+        match crate::style::dimension(crate::value::Length::parse(s.trim())?) {
+            rf_layout::Dimension::Expr(id) => Some(Len { px: 0.0, percent: 0.0, expr: id + 1 }),
+            d => {
+                let (percent, px) = d.linear()?;
+                Some(Len { px, percent, expr: 0 })
+            }
+        }
     }
 
     /// The length in px, with percentages of `base`.
     pub fn resolve(self, base: f32) -> f32 {
-        self.px + self.percent * base / 100.0
+        if self.expr == 0 { self.px + self.percent * base / 100.0 } else { rf_layout::eval_expr(self.expr - 1, base).unwrap_or(0.0) }
     }
 
+    /// The value between two. An expression does not blend: the value
+    /// switches at the middle.
     pub fn mix(self, to: Len, t: f32) -> Len {
-        Len { px: lerp(self.px, to.px, t), percent: lerp(self.percent, to.percent, t) }
+        if self.expr != 0 || to.expr != 0 {
+            return if t < 0.5 { self } else { to };
+        }
+        Len { px: lerp(self.px, to.px, t), percent: lerp(self.percent, to.percent, t), expr: 0 }
     }
 }
 
@@ -809,7 +828,7 @@ fn position(s: &str) -> Option<Len> {
     match s {
         "left" | "top" => Some(Len::ZERO),
         "center" => Some(Len::HALF),
-        "right" | "bottom" => Some(Len { px: 0.0, percent: 100.0 }),
+        "right" | "bottom" => Some(Len::percent(100.0)),
         _ => Len::parse(s),
     }
 }

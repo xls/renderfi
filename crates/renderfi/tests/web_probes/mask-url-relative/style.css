@@ -1,0 +1,8 @@
+.chip { position: relative; width: 80px; height: 80px; background: #000; }
+.chip::after { content: ""; position: absolute; inset: 0; background: #fff; }
+.a::after { mask: url("pat.svg") top left / calc(4 * var(--s)) auto repeat; }
+.b::after { mask: url("pat.svg") top left / 40px auto repeat; }
+.c::after { mask: url("pat.svg") calc(2 * var(--s)) top / 40px auto repeat; }
+.d::after { mask: url("pat.svg") top left / clamp(10px, calc(4 * var(--s)), 100px) auto repeat; }
+.e::after { mask: url("pat.svg") top left / min(40px, 50%) max(40px, 10%) repeat; }
+.f::after { mask: url("../mask-url-relative/pat.svg") 0 0 / calc(40px) 40px repeat; }

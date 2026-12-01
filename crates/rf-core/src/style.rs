@@ -3311,7 +3311,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             cs.sticky = x == a::STICKY;
             cs.positioned = x != a::STATIC;
         }
-        a::Z_INDEX => cs.z_index = text().trim().parse().ok(),
+        a::Z_INDEX => cs.z_index = text().trim().parse().ok().or_else(|| crate::types::math_number(text()).map(|n| n.round() as i32)),
         a::VISIBILITY => cs.text.hidden = atom(v()) != a::VISIBLE,
         a::TOP => {
             s.inset.top = len(value, env);
@@ -3612,7 +3612,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::JUSTIFY_ITEMS => s.grid_mut().justify_items = items(atom(v())),
         // placement is kept on every node: its parent may be a grid
         a::GRID_COLUMN | a::GRID_ROW => {
-            let p = L::parse_placement(text()).unwrap_or_else(|e| {
+            let p = L::parse_placement(&crate::types::whole_numbers(text())).unwrap_or_else(|e| {
                 late.space_warnings.push(format!("{}: {e}", if name == a::GRID_COLUMN { "grid-column" } else { "grid-row" }));
                 L::GridPlacement::AUTO
             });
@@ -3621,7 +3621,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         a::GRID_ROW_START | a::GRID_ROW_END | a::GRID_COLUMN_START | a::GRID_COLUMN_END if !text().trim().is_empty() => {
             let k = [a::GRID_ROW_START, a::GRID_ROW_END, a::GRID_COLUMN_START, a::GRID_COLUMN_END].iter().position(|x| *x == name).unwrap_or(0);
             // (one line: a placement without a `/`)
-            let line = L::parse_placement(text()).ok().filter(|_| !text().contains('/')).map(|p| p.start);
+            let line = L::parse_placement(&crate::types::whole_numbers(text())).ok().filter(|_| !text().contains('/')).map(|p| p.start);
             late.lines[k] = Some(line.unwrap_or(L::GridLine::Auto));
         }
         a::JUSTIFY_SELF => {
@@ -3716,7 +3716,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             Value::Length(l) if matches!(l.unit, LengthUnit::Percent | LengthUnit::Calc) => {
                 cs.paint.border_radius = 0.0;
                 let (percent, px) = dimension(*l).linear().unwrap_or((0.0, 0.0));
-                late.radius = Some(crate::effects::Len { px, percent });
+                late.radius = Some(crate::effects::Len { px, percent, expr: 0 });
             }
             _ => {
                 cs.paint.border_radius = num(value, env).unwrap_or(0.0).max(0.0);
@@ -4112,7 +4112,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             let t = text().trim();
             let n = match t {
                 "" | "none" => Some(0),
-                _ => t.parse::<u16>().ok().filter(|n| *n > 0),
+                _ => t.parse::<u16>().ok().or_else(|| crate::types::math_number(t).map(|n| n.round().clamp(0.0, u16::MAX as f64) as u16)).filter(|n| *n > 0),
             };
             match n {
                 Some(n) => {
