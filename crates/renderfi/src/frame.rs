@@ -9517,7 +9517,12 @@ impl FrameState {
                         opacity *= pl.paint.opacity;
                     }
                     shown &= pl.layout.display != L::Display::None;
-                } else if p == root || (self.lifted.contains(&p) && !self.auto_lifted.contains(&p)) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) || pl.layout.contain & CONTAINS_ORDER != 0 {
+                } else if p == root
+                    // (a span, or a node with no box in a text, is drawn by
+                    // its text: it holds no layer, the walk goes past it)
+                    || (!self.layout(p).is_some_and(|l| l.is_span)
+                        && ((self.lifted.contains(&p) && !self.auto_lifted.contains(&p)) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) || pl.layout.contain & CONTAINS_ORDER != 0))
+                {
                     context = p;
                     break;
                 }
@@ -11153,10 +11158,21 @@ impl FrameState {
                     continue;
                 }
                 if l.is_span {
+                    // on the way to a lifted node (a span, or a node with no
+                    // box, between a text and a positioned box with a
+                    // z-index): on toward it, as the hit test goes
+                    // (the span holds no layer: it fades what it holds here)
+                    if leave & PASS != 0 {
+                        let (next, op) = (child_toward(ctx, id, target), parent_opacity * l.style.paint.opacity);
+                        stack.push(if next == target { (target, op, off, LIFTED, snapping, NodeId::NULL, quiet, ALL) } else { (next, op, off, PASS, snapping, target, quiet, ALL) });
+                        continue;
+                    }
                     // a piece of text is drawn by its text node; a box in it
-                    // (an icon in a link) is drawn here, in tree order
+                    // (an icon in a link) is drawn here, in tree order, faded
+                    // with the span
                     if let Some(n) = ctx.node(id).filter(|n| !n.children.is_empty()) {
-                        stack.extend(n.children.iter().rev().map(|&c| (c, parent_opacity, off, 0, snapping, NodeId::NULL, quiet, clip)));
+                        let op = parent_opacity * l.style.paint.opacity;
+                        stack.extend(n.children.iter().rev().map(|&c| (c, op, off, 0, snapping, NodeId::NULL, quiet, clip)));
                     }
                     continue;
                 }

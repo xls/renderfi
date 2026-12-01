@@ -132,6 +132,8 @@ const PROBES: &[Probe] = &[
     probe("img-size-attributes-ratio.rfml", 412.0, 400.0, &["#a rect = 0 0 145.6 145.6", "#b rect = 0 145.6 145.6 145.6"]),
     // a z-index: -1 child of an isolated box paints over its background, also in a button
     probe("negative-z-in-button.rfml", 300.0, 300.0, &["top 80 60 = #pic1", "top 80 160 = #pic2"]),
+    // an absolute img with z-index: 1 in a bare <show> is drawn (Chromium: the img at 9 9 34x34, red in its middle)
+    probe("abs-z-in-show.rfml", 100.0, 60.0, &["#pic screen = 9 9 34 34", "pixel 26 26 = 0xff0000", "pixel 26 10 = 0xff0000", "pixel 12 26 = 0x000000", "top 26 26 = #pic"]).with(probe_files),
     // pre-line text sized to fit is as wide as its widest line
     probe("pre-line-fit-content.rfml", 412.0, 300.0, &["#h w = #h twide", "#h w < 390", "#h lines = 2", "#h mid = 206"]),
     // spans in a display: contents box flow in the paragraph's lines
