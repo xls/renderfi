@@ -112,6 +112,7 @@ JSValue toJS(JSContext* js, const RfDocumentInfo& value);
 JSValue toJS(JSContext* js, const RfSignalWrite& value);
 JSValue toJS(JSContext* js, const RfWatchInfo& value);
 JSValue toJS(JSContext* js, const RfSignalChange& value);
+JSValue toJS(JSContext* js, const RfMeasureTextInfo& value);
 JSValue toJS(JSContext* js, const RfMediaSignalInfo& value);
 JSValue toJS(JSContext* js, const RfNodeBox& value);
 JSValue toJS(JSContext* js, const RfEventInfo& value);

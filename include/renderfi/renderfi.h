@@ -202,6 +202,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO = 96,
     RF_STRUCTURE_TYPE_TERMINAL_INFO = 97,
     RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98,
+    RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -784,6 +785,7 @@ typedef struct RfTextMetrics {
     float height; /* Sum of the line heights. */
     uint32_t lineCount;
     size_t textLength; /* Byte length of the text. */
+    float baseline; /* The baseline of the first line, from the top of the text. */
 } RfTextMetrics;
 
 /* One line of a text layout. Positions are relative to the top left of the text. */
@@ -1187,6 +1189,31 @@ typedef struct RfSignalChange {
 
 /* A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited] */
 typedef void (RF_CALL *RfWatchFn)(void* userData, const RfSignalChange* pChange);
+
+/* The white-space of a text that rfMeasureText measures. */
+typedef enum RfWhiteSpace {
+    RF_WHITE_SPACE_INHERIT = 0, /* What the style says, else what the text inherits (normal). */
+    RF_WHITE_SPACE_NORMAL = 1, /* Lines wrap at the width. */
+    RF_WHITE_SPACE_NOWRAP = 2, /* One line, whatever the width. */
+    RF_WHITE_SPACE_PRE = 3, /* Lines break only at line breaks in the text. */
+    RF_WHITE_SPACE_PRE_WRAP = 4,
+    RF_WHITE_SPACE_PRE_LINE = 5,
+    RF_WHITE_SPACE_BREAK_SPACES = 6, /* Like NORMAL, and spaces at the end of a line take room. */
+    RF_WHITE_SPACE_MAX_ENUM = 0x7FFFFFFF
+} RfWhiteSpace;
+
+/* What rfMeasureText measures. */
+typedef struct RfMeasureTextInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* pText; /* The text (UTF-8), as it is: spaces are not collapsed. */
+    size_t pTextLength;
+    const char* pStyle; /* A CSS font shorthand ('bold 16px Inter, sans-serif') or CSS declarations ('font-size: 20px; letter-spacing: 1px; text-transform: uppercase'). NULL or empty: the style the text inherits. var() is not read here. [nullable] */
+    size_t pStyleLength;
+    float maxWidth; /* Wrap the lines at this width. 0: one line per line break in the text. */
+    RfWhiteSpace whiteSpace;
+    RfNode parent; /* The node the text inherits its font, size and line height from. 0: the root. */
+} RfMeasureTextInfo;
 
 /* What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds. */
 typedef struct RfMediaSignalInfo {
@@ -3370,6 +3397,7 @@ typedef RfResult (RF_CALL *PFN_rfSetDebugOverlay)(RfContext context, RfBool32 en
 typedef RfResult (RF_CALL *PFN_rfGetMode)(RfContext context, RfMode* pMode);
 typedef RfResult (RF_CALL *PFN_rfSetMode)(RfContext context, RfMode mode);
 typedef RfResult (RF_CALL *PFN_rfSetPreferredColorScheme)(RfContext context, RfPreferredColorScheme scheme);
+typedef RfResult (RF_CALL *PFN_rfMeasureText)(RfContext context, const RfMeasureTextInfo* pInfo, RfTextMetrics* pMetrics);
 typedef RfResult (RF_CALL *PFN_rfMatchMedia)(RfContext context, const char* query, size_t queryLength, RfBool32* pMatches);
 typedef RfResult (RF_CALL *PFN_rfSetMediaSignal)(RfContext context, const RfMediaSignalInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfSetCssEnv)(RfContext context, const RfCssEnvInfo* pInfo);
@@ -4272,6 +4300,11 @@ RF_API RfResult RF_CALL rfSetMode(RfContext context, RfMode mode);
 
 /* Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.) [thread: owner] */
 RF_API RfResult RF_CALL rfSetPreferredColorScheme(RfContext context, RfPreferredColorScheme scheme);
+
+/* Measure a text without a layout pass, like measureText of a canvas or a hidden span on the web (fitted titles, labels drawn on a canvas). The numbers are the size a span with pInfo->pStyle gets alone in a box below pInfo->parent: the same fonts, fallbacks, family lists, letter-spacing, wrapping and rounding as layout (widths in 1/64 px; heights in 1/64 px on a page of the HTML preset, else whole pixels). The same style and text again cost a lookup. The same as Ui::measure_text in Rust. Before the first rfUpdate the text inherits the defaults. RF_ERROR_UNKNOWN_PROPERTY for an unknown property and RF_ERROR_TYPE_MISMATCH for a value that cannot be read (rfGetLastError says which), RF_ERROR_INVALID_HANDLE for a parent that is not a node. [thread: owner, read]
+ * pMetrics (out): width: the widest line; height: all lines; lineCount; textLength: the byte length of the text; baseline: of the first line.
+ */
+RF_API RfResult RF_CALL rfMeasureText(RfContext context, const RfMeasureTextInfo* pInfo, RfTextMetrics* pMetrics);
 
 /* Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are. [thread: owner, read]
  * query (in, len=queryLength)

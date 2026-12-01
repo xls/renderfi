@@ -950,7 +950,7 @@ unsafe fn text_query<T>(l: RfTextLayout, out: *mut T, f: impl FnOnce(&TextLayout
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfTextLayoutGetMetrics(layout: RfTextLayout, pMetrics: *mut RfTextMetrics) -> RfResult {
     guard(|| {
-        unsafe { text_query(layout, pMetrics, |t| Some(RfTextMetrics { sType: RF_STRUCTURE_TYPE_TEXT_METRICS, pNext: std::ptr::null(), width: t.width(), height: t.height(), lineCount: t.line_count() as u32, textLength: t.text_len() })) }
+        unsafe { text_query(layout, pMetrics, |t| Some(RfTextMetrics { sType: RF_STRUCTURE_TYPE_TEXT_METRICS, pNext: std::ptr::null(), width: t.width(), height: t.height(), lineCount: t.line_count() as u32, textLength: t.text_len(), baseline: t.line(0).map_or(0.0, |l| l.baseline) })) }
     })
 }
 

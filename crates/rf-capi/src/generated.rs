@@ -980,6 +980,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfGetMode = rfGetMode;
         const _: $crate::generated::PFN_rfSetMode = rfSetMode;
         const _: $crate::generated::PFN_rfSetPreferredColorScheme = rfSetPreferredColorScheme;
+        const _: $crate::generated::PFN_rfMeasureText = rfMeasureText;
         const _: $crate::generated::PFN_rfMatchMedia = rfMatchMedia;
         const _: $crate::generated::PFN_rfSetMediaSignal = rfSetMediaSignal;
         const _: $crate::generated::PFN_rfSetCssEnv = rfSetCssEnv;
@@ -1412,6 +1413,7 @@ macro_rules! rf_proc_table {
             ("rfMatchMedia", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMatchMedia, unsafe extern "C" fn()>(rfMatchMedia) })),
             ("rfMathEdit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMathEdit, unsafe extern "C" fn()>(rfMathEdit) })),
             ("rfMathGetEditState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMathGetEditState, unsafe extern "C" fn()>(rfMathGetEditState) })),
+            ("rfMeasureText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfMeasureText, unsafe extern "C" fn()>(rfMeasureText) })),
             ("rfNavigate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNavigate, unsafe extern "C" fn()>(rfNavigate) })),
             ("rfNextAction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAction, unsafe extern "C" fn()>(rfNextAction) })),
             ("rfNextAppEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfNextAppEvent, unsafe extern "C" fn()>(rfNextAppEvent) })),
@@ -1748,6 +1750,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfGetMode", "owner"),
     ("rfSetMode", "owner"),
     ("rfSetPreferredColorScheme", "owner"),
+    ("rfMeasureText", "owner"),
     ("rfMatchMedia", "owner"),
     ("rfSetMediaSignal", "owner"),
     ("rfSetCssEnv", "owner"),
@@ -2195,13 +2198,14 @@ const _: () = {
     assert!(offset_of!(RfTextStyle, fontSize) == 20);
     assert!(offset_of!(RfTextStyle, bold) == 24);
     assert!(offset_of!(RfTextStyle, monospace) == 28);
-    assert!(size_of::<RfTextMetrics>() == 40 && align_of::<RfTextMetrics>() == 8);
+    assert!(size_of::<RfTextMetrics>() == 48 && align_of::<RfTextMetrics>() == 8);
     assert!(offset_of!(RfTextMetrics, sType) == 0);
     assert!(offset_of!(RfTextMetrics, pNext) == 8);
     assert!(offset_of!(RfTextMetrics, width) == 16);
     assert!(offset_of!(RfTextMetrics, height) == 20);
     assert!(offset_of!(RfTextMetrics, lineCount) == 24);
     assert!(offset_of!(RfTextMetrics, textLength) == 32);
+    assert!(offset_of!(RfTextMetrics, baseline) == 40);
     assert!(size_of::<RfTextLine>() == 48 && align_of::<RfTextLine>() == 8);
     assert!(offset_of!(RfTextLine, sType) == 0);
     assert!(offset_of!(RfTextLine, pNext) == 8);
@@ -2412,6 +2416,16 @@ const _: () = {
     assert!(offset_of!(RfSignalChange, pathLength) == 32);
     assert!(offset_of!(RfSignalChange, value) == 40);
     assert!(offset_of!(RfSignalChange, list) == 104);
+    assert!(size_of::<RfMeasureTextInfo>() == 64 && align_of::<RfMeasureTextInfo>() == 8);
+    assert!(offset_of!(RfMeasureTextInfo, sType) == 0);
+    assert!(offset_of!(RfMeasureTextInfo, pNext) == 8);
+    assert!(offset_of!(RfMeasureTextInfo, pText) == 16);
+    assert!(offset_of!(RfMeasureTextInfo, pTextLength) == 24);
+    assert!(offset_of!(RfMeasureTextInfo, pStyle) == 32);
+    assert!(offset_of!(RfMeasureTextInfo, pStyleLength) == 40);
+    assert!(offset_of!(RfMeasureTextInfo, maxWidth) == 48);
+    assert!(offset_of!(RfMeasureTextInfo, whiteSpace) == 52);
+    assert!(offset_of!(RfMeasureTextInfo, parent) == 56);
     assert!(size_of::<RfMediaSignalInfo>() == 48 && align_of::<RfMediaSignalInfo>() == 8);
     assert!(offset_of!(RfMediaSignalInfo, sType) == 0);
     assert!(offset_of!(RfMediaSignalInfo, pNext) == 8);

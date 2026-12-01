@@ -125,6 +125,7 @@ enum StructureType {
     RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO = 96,
     RF_STRUCTURE_TYPE_TERMINAL_INFO = 97,
     RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98,
+    RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99,
 }
 
 // Kind of an RfInputEvent.
@@ -440,6 +441,17 @@ enum WatchKind {
     RF_WATCH_KIND_PATH = 0,
     RF_WATCH_KIND_PREFIX = 1,
     RF_WATCH_KIND_EXPRESSION = 2,
+}
+
+// The white-space of a text that rfMeasureText measures.
+enum WhiteSpace {
+    RF_WHITE_SPACE_INHERIT = 0,
+    RF_WHITE_SPACE_NORMAL = 1,
+    RF_WHITE_SPACE_NOWRAP = 2,
+    RF_WHITE_SPACE_PRE = 3,
+    RF_WHITE_SPACE_PRE_WRAP = 4,
+    RF_WHITE_SPACE_PRE_LINE = 5,
+    RF_WHITE_SPACE_BREAK_SPACES = 6,
 }
 
 // What one RfCommand does.
@@ -1192,7 +1204,7 @@ class Context {
     UiEditing@ get_editing() property;
     // Motion values, transitions and view transitions (like the Web Animations API).
     UiMotion@ get_motion() property;
-    // Resize, intersection and mutation observers.
+    // Resize and intersection observers.
     UiObservers@ get_observers() property;
     // The router: the URL and the route of the app (like `location` and `history`).
     UiRouter@ get_router() property;
@@ -1535,6 +1547,8 @@ class UiStyles {
     void setFile(const string &in name, const string &in path);
     // Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)
     void setPreferredColorScheme(PreferredColorScheme scheme);
+    // Measure a text without a layout pass, like measureText of a canvas or a hidden span on the web (fitted titles, labels drawn on a canvas). The numbers are the size a span with pInfo->pStyle gets alone in a box below pInfo->parent: the same fonts, fallbacks, family lists, letter-spacing, wrapping and rounding as layout (widths in 1/64 px; heights in 1/64 px on a page of the HTML preset, else whole pixels). The same style and text again cost a lookup. The same as Ui::measure_text in Rust. Before the first rfUpdate the text inherits the defaults. RF_ERROR_UNKNOWN_PROPERTY for an unknown property and RF_ERROR_TYPE_MISMATCH for a value that cannot be read (rfGetLastError says which), RF_ERROR_INVALID_HANDLE for a parent that is not a node.
+    TextMetrics measureText(const MeasureTextInfo &in info);
     // Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are.
     bool matchMedia(const string &in query);
     // Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why.
@@ -1645,7 +1659,7 @@ class UiMotion {
     void getValue(Node node, MotionChannel channel, float &out value, bool &out moving);
 }
 
-// Resize, intersection and mutation observers.
+// Resize and intersection observers.
 class UiObservers {
     // Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist.
     Observer create(const ObserverInfo &in info);
@@ -2376,6 +2390,8 @@ class TextMetrics {
     uint lineCount;
     // Byte length of the text.
     uint64 textLength;
+    // The baseline of the first line, from the top of the text.
+    float baseline;
     TextMetrics();
 }
 
@@ -2666,6 +2682,22 @@ class SignalChange {
     SignalChange();
     SignalChange(const SignalChange &in other);
     SignalChange &opAssign(const SignalChange &in other);
+}
+
+// What rfMeasureText measures.
+class MeasureTextInfo {
+    // The text (UTF-8), as it is: spaces are not collapsed.
+    string pText;
+    // A CSS font shorthand ('bold 16px Inter, sans-serif') or CSS declarations ('font-size: 20px; letter-spacing: 1px; text-transform: uppercase'). NULL or empty: the style the text inherits. var() is not read here.
+    string pStyle;
+    // Wrap the lines at this width. 0: one line per line break in the text.
+    float maxWidth;
+    WhiteSpace whiteSpace;
+    // The node the text inherits its font, size and line height from. 0: the root.
+    Node parent;
+    MeasureTextInfo();
+    MeasureTextInfo(const MeasureTextInfo &in other);
+    MeasureTextInfo &opAssign(const MeasureTextInfo &in other);
 }
 
 // What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds.

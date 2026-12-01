@@ -2589,7 +2589,19 @@ pub fn compute_layered_own(ctx: &Context, node: NodeId, parent_text: &TextStyle,
 /// itself (CSS: an `!important` rule beats the `style` attribute).
 #[allow(clippy::too_many_arguments)]
 pub fn compute_layered_split(ctx: &Context, node: NodeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], important: usize, env: &LenEnv, warnings: &mut Vec<String>, own: &mut dyn FnMut(Atom, bool)) -> ComputedStyle {
-    let base = ctx.type_info(node).map(|t| t.style_base.get_or_init(|| StyleBase::new(ctx, t)));
+    compute_typed(ctx, node, ctx.type_info(node), parent_text, sheet, important, env, warnings, own)
+}
+
+/// The style a node of type `ty` with nothing set on it would get from
+/// `sheet` below a parent with `parent_text`, without a node in the tree.
+/// A text measured on its own (`Ui::measure_text`) is styled with it.
+pub fn compute_for_type(ctx: &Context, ty: crate::TypeId, parent_text: &TextStyle, sheet: &[(Atom, Value)], env: &LenEnv, warnings: &mut Vec<String>) -> ComputedStyle {
+    compute_typed(ctx, NodeId::NULL, ctx.registry().get(ty), parent_text, sheet, sheet.len(), env, warnings, &mut |_, _| {})
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeInfo>>, parent_text: &TextStyle, sheet: &[(Atom, Value)], important: usize, env: &LenEnv, warnings: &mut Vec<String>, own: &mut dyn FnMut(Atom, bool)) -> ComputedStyle {
+    let base = info.map(|t| t.style_base.get_or_init(|| StyleBase::new(ctx, t)));
     let mut late = Late::default();
     let mut cs = match base {
         Some(base) => {
@@ -2801,6 +2813,10 @@ pub struct StyleBase {
 /// `align-items` are not set. Any other display drops the type's own
 /// `align-items`.
 fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom, Value)>) {
+    // (whatever its display, a button with an auto width is as wide as
+    // its content in a block, as HTML says: `display: flex` or `block`
+    // makes it a block-level box, not one as wide as the block)
+    cs.layout.fit_in_block = true;
     let (mut display, mut justify, mut align) = (None, false, false);
     for (name, value) in values {
         match *name {
@@ -3211,6 +3227,20 @@ fn blank(text: TextStyle) -> ComputedStyle {
     ComputedStyle { layout: L::Style::default(), paint, text, vertical_align: VerticalAlign::Baseline, scroll: ScrollStyle::default(), z_index: None, sticky: false, inline: false, list_item: false, contents_box: false, items: false, inline_box: false, block: false, positioned: false, column_rule: None, content_visibility: ContentVisibility::Visible, anchor: None }
 }
 
+/// The alignment of a `safe-*` or `unsafe-*` value of `align-self` or
+/// `justify-self`, and its bits (`rf_layout::Style::SAFE`, `UNSAFE`).
+fn safety_of(x: Atom) -> (Atom, u8) {
+    match x {
+        x if x == a::SAFE_FLEX_START => (a::FLEX_START, L::Style::SAFE),
+        x if x == a::SAFE_FLEX_END => (a::FLEX_END, L::Style::SAFE),
+        x if x == a::SAFE_CENTER => (a::CENTER, L::Style::SAFE),
+        x if x == a::UNSAFE_FLEX_START => (a::FLEX_START, L::Style::UNSAFE),
+        x if x == a::UNSAFE_FLEX_END => (a::FLEX_END, L::Style::UNSAFE),
+        x if x == a::UNSAFE_CENTER => (a::CENTER, L::Style::UNSAFE),
+        x => (x, 0),
+    }
+}
+
 /// Apply one declared value (already of the property's kind) to a style.
 /// Properties that are not style properties do nothing.
 /// Apply one value. False when `name` is no style property (it changes nothing).
@@ -3237,6 +3267,11 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         x if x == a::CENTER => L::AlignSelf::Center,
         x if x == a::STRETCH => L::AlignSelf::Stretch,
         x if x == a::BASELINE => L::AlignSelf::Baseline,
+        x if x == a::SELF_START => L::AlignSelf::SelfStart,
+        x if x == a::SELF_END => L::AlignSelf::SelfEnd,
+        x if x == a::LEFT => L::AlignSelf::Left,
+        x if x == a::RIGHT => L::AlignSelf::Right,
+        x if x == a::LAST_BASELINE => L::AlignSelf::LastBaseline,
         _ => L::AlignSelf::Auto,
     };
     match name {
@@ -3516,8 +3551,9 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
         }
         a::ALIGN_ITEMS => s.align_items = items(atom(v())),
         a::ALIGN_SELF => {
-            let x = atom(v());
+            let (x, safety) = safety_of(atom(v()));
             s.align_self = own(x);
+            s.self_safety = (s.self_safety & 3) | safety << 2;
             anchor_center(late, 2, x == a::ANCHOR_CENTER);
         }
         a::ALIGN_CONTENT => {
@@ -3584,8 +3620,9 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             late.lines[k] = Some(line.unwrap_or(L::GridLine::Auto));
         }
         a::JUSTIFY_SELF => {
-            let x = atom(v());
+            let (x, safety) = safety_of(atom(v()));
             s.justify_self = own(x);
+            s.self_safety = (s.self_safety & !3) | safety;
             anchor_center(late, 1, x == a::ANCHOR_CENTER);
         }
         a::OVERFLOW => {

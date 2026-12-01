@@ -1237,6 +1237,9 @@ pub(crate) struct FrameState {
     /// CSS property name -> atom (None: unknown property).
     names: FastMap<String, Option<Atom>>,
     text_cache: RefCell<TextCache>,
+    /// The text styles of `Ui::measure_text`, by the style text (and the
+    /// `white-space` given): see `measure_style`.
+    measure_styles: RefCell<FastMap<Box<str>, MeasureStyle>>,
     /// Containers of sandboxed documents (sandbox.rs): they always clip,
     /// and may show a badge. Empty in apps without such documents.
     contained: HashMap<NodeId, Option<Badge>>,
@@ -2013,6 +2016,16 @@ fn remember_family(ctx: &Context, fonts: &FontCollection, set: &FontSet, t: &Tex
     if t.family != FontFamily::SANS && t.family != FontFamily::MONO {
         fonts.family(list.0, t.weight, t.italic, || Some((ctx.atom_name(list)?.to_string(), set.sans, set.mono)));
     }
+}
+
+/// A text style that `FrameState::measure_style` made, and what it was
+/// made from.
+struct MeasureStyle {
+    parent: TextStyle,
+    rem: f32,
+    rlh: f32,
+    viewport: (f32, f32),
+    text: TextStyle,
 }
 
 /// One piece of a text node's content: plain text, or one rich-text span.
@@ -4692,7 +4705,7 @@ impl<'a> Adapter<'a> {
         let cs = self.computed(node)?;
         if cs.items && matches!(s.display, L::Display::Flex | L::Display::Grid) {
             let item = |c: &&NodeId| self.computed(**c).is_some_and(|c| c.layout.display != L::Display::None && !c.layout.position.out_of_flow());
-            let on_baseline = |c: &&NodeId| item(c) && self.computed(**c).is_some_and(|c| c.layout.align_self == L::AlignSelf::Baseline || (c.layout.align_self == L::AlignSelf::Auto && s.align_items == L::AlignItems::Baseline));
+            let on_baseline = |c: &&NodeId| item(c) && self.computed(**c).is_some_and(|c| c.layout.align_self == L::AlignSelf::Baseline || (matches!(c.layout.align_self, L::AlignSelf::Auto | L::AlignSelf::LastBaseline) && s.align_items == L::AlignItems::Baseline));
             let first = if last { kids.iter().rev().find(on_baseline).or_else(|| kids.iter().rev().find(item)) } else { kids.iter().find(on_baseline).or_else(|| kids.iter().find(item)) };
             if let Some(&c) = first {
                 let r = self.rect(c)?;
@@ -5425,6 +5438,63 @@ impl FrameState {
 
     pub(crate) fn text_cache(&self) -> &RefCell<TextCache> {
         &self.text_cache
+    }
+
+    /// The text style of a span with the declarations `values` (made when
+    /// asked for) alone below a node whose text style is `parent`: the
+    /// style `Ui::measure_text` lays its text out in. Kept by `key` (the
+    /// style text) while what it was made from stays.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn measure_style(&self, ctx: &Context, fonts: &FontCollection, set: Option<&FontSet>, key: &str, parent: &TextStyle, viewport: (f32, f32), values: impl FnOnce() -> Result<Vec<(Atom, Value)>, rf_core::Error>) -> Result<TextStyle, rf_core::Error> {
+        let made_for = |m: &MeasureStyle| m.parent == *parent && m.rem.to_bits() == self.root_font.to_bits() && m.rlh.to_bits() == self.root_lh.to_bits() && m.viewport == viewport;
+        if let Some(m) = self.measure_styles.borrow().get(key).filter(|m| made_for(m)) {
+            return Ok(m.text);
+        }
+        let values = values()?;
+        let ty = ctx.registry().find(atoms::SPAN).ok_or(rf_core::Error::InvalidArgument("measure text: there is no span type"))?;
+        let mut env = self.len_env(0.0, self.root_font, viewport);
+        let mut warnings = Vec::new();
+        let mut cs = style::compute_for_type(ctx, ty, parent, &values, &env, &mut warnings);
+        // `ch`, `ex`, `cap` or `ic`: measured in the span's font, then the
+        // style again with them (as `style_node` does)
+        if env.used.get() & rf_core::LenEnv::FONT != 0
+            && let Some(set) = set
+        {
+            let units = font_units(fonts, set, &cs.text);
+            if units != env.font {
+                env.font = units;
+                cs = style::compute_for_type(ctx, ty, parent, &values, &env, &mut warnings);
+            }
+        }
+        if let Some(set) = set {
+            remember_family(ctx, fonts, set, &cs.text);
+        }
+        let mut styles = self.measure_styles.borrow_mut();
+        // (a few styles are measured again and again: titles, labels)
+        if styles.len() >= 256 {
+            styles.clear();
+        }
+        styles.insert(key.into(), MeasureStyle { parent: *parent, rem: self.root_font, rlh: self.root_lh, viewport, text: cs.text });
+        Ok(cs.text)
+    }
+
+    /// `text` laid out alone in the text style `ts` as layout lays out a
+    /// span with that style (`Ui::measure_text`): the same fonts, the same
+    /// cache, and widths and heights in the same units (`layout_unit`).
+    pub(crate) fn measure_laid(&self, ctx: &Context, fonts: &FontCollection, set: &FontSet, ts: &TextStyle, text: &str, max_width: Option<f32>) -> crate::TextMeasure {
+        let text = match ts.bits & TextStyle::TRANSFORM {
+            0 => Cow::Borrowed(text),
+            how => transform_text(Cow::Borrowed(text), how),
+        };
+        let pieces = [Piece { text, style: TextStyle { rise: 0.0, ..*ts }, node: NodeId::NULL }];
+        let wrap = max_width.filter(|w| *w > 0.0 && !ts.nowrap);
+        let tl = self.text_cache.borrow_mut().layout(fonts, set, &pieces, &[], ts, Widths::wrap(wrap));
+        // (on a web page, the HTML preset, lines keep the fractions of
+        // their height in 1/64 px, as in Chromium; elsewhere a text is
+        // whole pixels high: see `Adapter::measure_text`)
+        let web = TextTypes::of(ctx, self.generated).anonymous.is_some();
+        let height = if web { layout_unit_floor(tl.height) } else { tl.height.ceil() };
+        crate::TextMeasure { width: layout_unit(tl.width), height, line_count: tl.lines.len() as u32, baseline: tl.lines.first().map_or(0.0, |l| l.baseline) }
     }
 
     /// What the stylesheets gave `node` at the last update.
@@ -9403,6 +9473,11 @@ impl FrameState {
     /// The style of a node, placed or not.
     fn layout_style(&self, node: NodeId) -> Option<&ComputedStyle> {
         self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node).map(|l| &*l.style)
+    }
+
+    /// The computed style of `node` after the last update.
+    pub(crate) fn computed_style(&self, node: NodeId) -> Option<&ComputedStyle> {
+        self.layout_style(node)
     }
 
     /// The margin, border, padding and content boxes of `node` on screen.
