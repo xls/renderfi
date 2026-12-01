@@ -117,7 +117,9 @@ fn step<'a>(core: &mut Core, lock: &'a Mutex<State>, mut st: MutexGuard<'a, Stat
         }
         return (Step::Did, st);
     }
-    if st.eos && !st.looping || st.queue.len() >= QUEUE {
+    // (at the end, a loop goes on only when the last round had frames:
+    // a decoder that gives none after a seek must not spin)
+    if st.eos && !(st.looping && core.since_start > 0) || st.queue.len() >= QUEUE {
         return (Step::Idle, st);
     }
     let again = std::mem::take(&mut st.eos);
@@ -364,6 +366,47 @@ mod tests {
             }
             assert_eq!(take(&mut p, 2), [(1, 0), (1, 1)], "threaded: {threaded}");
         }
+    }
+
+    /// A decoder that has two frames, and none after a seek.
+    struct Dry(u32);
+
+    impl Decoder for Dry {
+        fn info(&self) -> StreamInfo {
+            StreamInfo { width: 1, height: 1, duration: 0.2, frame_rate: 10.0 }
+        }
+        fn seek(&mut self, _time: f64) -> Result<(), String> {
+            self.0 = 2;
+            Ok(())
+        }
+        fn next_frame(&mut self, frame: &mut Frame) -> Result<bool, String> {
+            if self.0 >= 2 {
+                return Ok(false);
+            }
+            *frame = Frame { pixels: vec![self.0], width: 1, height: 1, time: self.0 as f64 / 10.0, duration: 0.1 };
+            self.0 += 1;
+            Ok(true)
+        }
+    }
+
+    struct DryProvider;
+
+    impl Provider for DryProvider {
+        fn id(&self) -> &'static str {
+            "dry"
+        }
+        fn open(&self, _source: &Source) -> Result<Option<Box<dyn Decoder>>, String> {
+            Ok(Some(Box::new(Dry(0))))
+        }
+    }
+
+    #[test]
+    fn a_loop_whose_next_round_has_no_frames_ends_and_does_not_spin() {
+        let mut p = Pump::open(vec![Arc::new(DryProvider)], Source::Url("dry://".into()), false);
+        p.set_looping(true);
+        assert_eq!(take(&mut p, 99), [(0, 0), (0, 1)]);
+        assert!(p.ended());
+        assert_eq!(p.head(), None);
     }
 
     #[test]

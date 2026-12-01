@@ -2520,8 +2520,8 @@ placeholder that shows the poster. Phase 1 plays pictures only (no sound).
     `AVPlayerItemVideoOutput` for streams). Stub in phase 1.
   - web: the browser plays (`HTMLVideoElement`); its picture is copied
     to a texture (`copyExternalImageToTexture`). It is not a `Decoder`:
-    the browser owns the clock. Phase 2; the built-in format works on
-    the web now.
+    the browser owns the clock. Phase 2; the built-in decoder is built
+    for the web now (inside the update: the web has no threads).
 - **The UI clock is the media clock.** The player keeps an anchor (media
   time at a UI time) and the rate; the media time is worked out from
   `Ui::now`, never counted per frame. So `set_time` in a test moves a
@@ -2554,7 +2554,8 @@ placeholder that shows the poster. Phase 1 plays pictures only (no sound).
 - **When it cannot play** (no decoder, a broken file, no GStreamer) the
   widget draws nothing, so the poster or the colour behind shows, and
   sends `error`. The poster is an `img` child: the preset makes it from
-  the `poster` attribute; the player hides it when the first frame shows.
+  the `poster` attribute; the player hides it when the video plays or
+  was moved and has a picture, as a browser does.
 - **Sound** is left out in phase 1: every video plays as if `muted`.
   Phase 2 gives the decoder's sound to an rf-audio mixer channel and
   takes the media clock from the sound device while sound plays.
@@ -4964,7 +4965,8 @@ Flutter was not installed):
    scroll-driven animations, masks, `border-image` and more; the counts
    are in docs/parity.md); the CPU renderer as an opt-in feature (§10).
 
-**Next:** iOS and Android are on hold. Video, printing and the hard, rare
+**Next:** iOS and Android are on hold. Video has its first phase (§2.13).
+Printing and the hard, rare
 CSS (masonry, Indic shaping, upright CJK in vertical text) are open; the
 list is in ROADMAP.md. The items below are the older plan, kept for its
 reasons; most of it is done.

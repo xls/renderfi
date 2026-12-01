@@ -18,6 +18,7 @@ Its main purpose: AI agents port HTML/CSS (React) web apps to native renderfi ap
 | templates for users' own repositories | `templates/app` (an app with a component and a CSS-aware native widget), `templates/plugin` (a widget as a plugin); outside the workspace, checked by `scripts/check_templates.sh` |
 | how-to guides | `docs/guide/howto-*.md`, listed in [docs/guide/README.md](docs/guide/README.md#how-to-guides) |
 | the terminal widget | `crates/rf-terminal` (the `<terminal>` element), `examples/terminal`, `examples/ssh-client` (a Cargo project of its own, outside the workspace: the only sample with crates.io dependencies), [docs/guide/terminal.md](docs/guide/terminal.md) |
+| video | `crates/rf-video` (the `<video>` element as a player; GStreamer on Linux, a built-in format everywhere), [docs/guide/video.md](docs/guide/video.md) |
 | script hosts | `examples/angelscript`, `examples/quickjs` (JavaScript and TypeScript, [docs/guide/typescript.md](docs/guide/typescript.md)), `examples/scripting/live_editor.h` (the live editor that both hosts share, `--live`) |
 | the website (www.renderfi.com) | `site/` (the landing page and the demos page; `site/apps.txt` lists the demos), built by `scripts/build_pages.sh` |
 | plugins | `crates/rf-plugin` (plugins in Rust), `include/renderfi/renderfi_plugin.h` (plugins in C), `examples/plugins`, [docs/guide/plugins.md](docs/guide/plugins.md) |
