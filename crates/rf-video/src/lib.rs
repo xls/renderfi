@@ -27,6 +27,8 @@
 
 pub mod avi;
 mod decoder;
+#[cfg(all(target_os = "linux", feature = "gstreamer"))]
+pub mod gstreamer;
 mod platform;
 mod player;
 mod pump;

@@ -1,5 +1,5 @@
 //! The built-in decoder: AVI files with uncompressed RGB frames or Motion
-//! JPEG frames, and a writer for the first kind.
+//! JPEG frames, and a writer for both.
 //!
 //! It is small and the same on every platform and on the web, so tests
 //! and samples can play video anywhere. Every frame stands alone (no
@@ -228,9 +228,10 @@ impl Decoder for AviDecoder {
     }
 }
 
-/// Writes an AVI file with uncompressed frames: for tests, samples and
-/// short clips an app makes itself. The built-in decoder and GStreamer
-/// play it.
+/// Writes an AVI file: for tests, samples and short clips an app makes
+/// itself. The frames are uncompressed ([`Writer::new`]; exact, large) or
+/// Motion JPEG ([`Writer::motion_jpeg`]; much smaller). The built-in
+/// decoder and GStreamer play both.
 ///
 /// ```
 /// let mut avi = rf_video::avi::Writer::new(2, 2, 10.0);
@@ -243,74 +244,104 @@ pub struct Writer {
     height: u32,
     /// Frames per 1000 seconds.
     rate: u32,
+    /// The quality of Motion JPEG frames; `None`: uncompressed frames.
+    quality: Option<u8>,
     /// The `movi` list: its frames, one chunk each.
     movi: Vec<u8>,
-    frames: u32,
+    /// Each chunk: where it starts in `movi`, and the size of its data.
+    chunks: Vec<(u32, u32)>,
 }
 
 impl Writer {
-    /// A file of `width` x `height` pictures at `frame_rate` frames per second.
+    /// A file of `width` x `height` pictures at `frame_rate` frames per
+    /// second, with uncompressed frames.
     pub fn new(width: u32, height: u32, frame_rate: f64) -> Writer {
-        Writer { width: width.max(1), height: height.max(1), rate: (frame_rate * 1000.0).round().max(1.0) as u32, movi: Vec::new(), frames: 0 }
+        Writer { width: width.max(1), height: height.max(1), rate: (frame_rate * 1000.0).round().max(1.0) as u32, quality: None, movi: Vec::new(), chunks: Vec::new() }
     }
 
-    /// The size of one stored frame in bytes.
-    fn frame_bytes(&self) -> usize {
-        (self.width as usize * 3).div_ceil(4) * 4 * self.height as usize
+    /// Like [`Writer::new`], with Motion JPEG frames of `quality` 1
+    /// (smallest) to 100 (best).
+    pub fn motion_jpeg(width: u32, height: u32, frame_rate: f64, quality: u8) -> Writer {
+        Writer { quality: Some(quality.clamp(1, 100)), ..Writer::new(width, height, frame_rate) }
     }
 
     /// Add a frame: `width * height` pixels, 0xAARRGGBB, rows top to
     /// bottom. Video has no alpha: it is left out. Missing pixels are black.
     pub fn frame(&mut self, pixels: &[u32]) {
         let (w, h) = (self.width as usize, self.height as usize);
-        let stride = (w * 3).div_ceil(4) * 4;
-        self.movi.extend_from_slice(b"00db");
-        self.movi.extend_from_slice(&(self.frame_bytes() as u32).to_le_bytes());
-        for y in (0..h).rev() {
-            let start = self.movi.len();
-            for x in 0..w {
-                let p = pixels.get(y * w + x).copied().unwrap_or(0);
-                self.movi.extend_from_slice(&[p as u8, (p >> 8) as u8, (p >> 16) as u8]);
+        let start = self.movi.len();
+        self.movi.extend_from_slice(if self.quality.is_some() { b"00dc" } else { b"00db" });
+        self.movi.extend_from_slice(&[0; 4]);
+        match self.quality {
+            None => {
+                let stride = (w * 3).div_ceil(4) * 4;
+                for y in (0..h).rev() {
+                    let row = self.movi.len();
+                    for x in 0..w {
+                        let p = pixels.get(y * w + x).copied().unwrap_or(0);
+                        self.movi.extend_from_slice(&[p as u8, (p >> 8) as u8, (p >> 16) as u8]);
+                    }
+                    self.movi.resize(row + stride, 0);
+                }
             }
-            self.movi.resize(start + stride, 0);
+            Some(quality) => {
+                use rf_image::EncoderProvider;
+                let opaque: Vec<u32> = (0..w * h).map(|i| pixels.get(i).copied().unwrap_or(0) | 0xFF00_0000).collect();
+                // (the size is at least 1 x 1 and the pixels fit it: the
+                // encoder has no reason to fail; a frame with no bytes
+                // repeats the one before)
+                if let Ok(image) = rf_image::ImageBuf::new(self.width, self.height, opaque) {
+                    let options = rf_image::EncodeOptions { quality, lossless: false };
+                    let _ = rf_image::encoders::JpegEncoder.encode(&image, &options, &mut self.movi);
+                }
+            }
         }
-        self.frames += 1;
+        let size = (self.movi.len() - start - 8) as u32;
+        self.movi[start + 4..start + 8].copy_from_slice(&size.to_le_bytes());
+        if size % 2 == 1 {
+            self.movi.push(0);
+        }
+        self.chunks.push((start as u32, size));
     }
 
     /// The file.
     pub fn finish(self) -> Vec<u8> {
-        let size = self.frame_bytes() as u32;
+        let frames = self.chunks.len() as u32;
+        let largest = self.chunks.iter().map(|c| c.1).max().unwrap_or(0);
+        let (handler, id, compression): (&[u8; 4], &[u8; 4], u32) = if self.quality.is_some() { (b"MJPG", b"00dc", u32::from_le_bytes(*b"MJPG")) } else { (b"DIB ", b"00db", 0) };
         let le = |v: u32| v.to_le_bytes();
         let mut strl = Vec::new();
         strl.extend_from_slice(b"strlstrh");
         strl.extend_from_slice(&le(56));
-        strl.extend_from_slice(b"vidsDIB ");
-        for v in [0, 0, 0, 1000, self.rate, 0, self.frames, size, u32::MAX, 0] {
+        strl.extend_from_slice(b"vids");
+        strl.extend_from_slice(handler);
+        for v in [0, 0, 0, 1000, self.rate, 0, frames, largest, u32::MAX, 0] {
             strl.extend_from_slice(&le(v));
         }
         for v in [0, 0, self.width as u16, self.height as u16] {
             strl.extend_from_slice(&v.to_le_bytes());
         }
         strl.extend_from_slice(b"strf");
-        for v in [40, 40, self.width, self.height, 1 | 24 << 16, 0, size, 0, 0, 0, 0] {
+        let picture = (self.width * 3).div_ceil(4) * 4 * self.height;
+        for v in [40, 40, self.width, self.height, 1 | 24 << 16, compression, picture, 0, 0, 0, 0] {
             strl.extend_from_slice(&le(v));
         }
         let mut hdrl = Vec::new();
         hdrl.extend_from_slice(b"hdrlavih");
         let micros = (1e9 / self.rate as f64).round() as u32;
-        let per_second = (size as u64 * self.rate as u64 / 1000).min(u32::MAX as u64) as u32;
+        let per_second = (largest as u64 * self.rate as u64 / 1000).min(u32::MAX as u64) as u32;
         // (0x10: the file has an index)
-        for v in [56, micros, per_second, 0, 0x10, self.frames, 0, 1, size, self.width, self.height, 0, 0, 0, 0] {
+        for v in [56, micros, per_second, 0, 0x10, frames, 0, 1, largest, self.width, self.height, 0, 0, 0, 0] {
             hdrl.extend_from_slice(&le(v));
         }
         hdrl.extend_from_slice(b"LIST");
         hdrl.extend_from_slice(&le(strl.len() as u32));
         hdrl.extend_from_slice(&strl);
         // the index: each frame, from the start of the word `movi`
-        let mut idx = Vec::with_capacity(self.frames as usize * 16);
-        for n in 0..self.frames {
-            idx.extend_from_slice(b"00db");
-            for v in [0x10, 4 + n * (size + 8), size] {
+        let mut idx = Vec::with_capacity(self.chunks.len() * 16);
+        for (start, size) in &self.chunks {
+            idx.extend_from_slice(id);
+            for v in [0x10, 4 + start, *size] {
                 idx.extend_from_slice(&le(v));
             }
         }
@@ -389,6 +420,33 @@ mod tests {
         bytes[strf + 24..strf + 28].copy_from_slice(b"H264");
         assert!(AviProvider.open(&Source::Bytes(bytes.into())).unwrap().is_none());
         assert!(AviProvider.open(&Source::File("/no/such/file.avi".into())).is_err());
+    }
+
+    #[test]
+    fn motion_jpeg_frames_are_small_and_close_to_the_picture() {
+        let (w, h) = (32u32, 16u32);
+        let picture = |n: u32| vec![0xFF00_0000 | (n * 40) << 16 | 0x80 << 8 | (200 - n * 40); (w * h) as usize];
+        let mut avi = Writer::motion_jpeg(w, h, 25.0, 90);
+        for n in 0..4 {
+            avi.frame(&picture(n));
+        }
+        let bytes = avi.finish();
+        assert!(bytes.len() < 4 * (w * h * 3) as usize / 2, "{} bytes", bytes.len());
+        let mut d = open(bytes);
+        assert_eq!(d.info(), StreamInfo { width: w, height: h, duration: 0.16, frame_rate: 25.0 });
+        d.seek(0.08).unwrap();
+        let mut f = Frame::default();
+        for n in 2..4 {
+            assert!(d.next_frame(&mut f).unwrap());
+            let (got, want) = (f.pixels[(w * h / 2) as usize], picture(n)[0]);
+            for shift in [0, 8, 16] {
+                let (a, b) = ((got >> shift & 0xFF) as i32, (want >> shift & 0xFF) as i32);
+                assert!((a - b).abs() <= 6, "frame {n}: {got:08x} is not close to {want:08x}");
+            }
+            assert_eq!(got >> 24, 0xFF);
+            assert!((f.time - n as f64 / 25.0).abs() < 1e-9);
+        }
+        assert!(!d.next_frame(&mut f).unwrap());
     }
 
     #[test]

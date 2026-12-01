@@ -2505,13 +2505,15 @@ placeholder that shows the poster. Phase 1 plays pictures only (no sound).
   a UI are asked in order; an app or a plugin can add its own.
   - built in: AVI with uncompressed RGB frames or Motion JPEG (rf-image's
     decoder). Small, the same on every platform and the web, so tests
-    and samples run anywhere. `rf_video::avi::write` writes such a file.
+    and samples run anywhere. `rf_video::avi::Writer` writes such a file.
   - Linux: GStreamer, opened at run time (`rf-syslib`, like PipeWire in
     rf-audio). No link-time dependency: a build needs no GStreamer, and
     an app on a machine without it shows the poster and sends `error`.
-    The pipeline is `uridecodebin` (video only) `! videoconvert !
-    appsink` with `sync=false`: the decoder runs ahead as far as the
-    small queue allows, the UI clock decides what shows.
+    The pipeline is a `playbin` that plays only the pictures (`flags=1`,
+    so the sound is not decoded) into `videoconvert ! appsink` with
+    `sync=false`: the decoder runs ahead as far as the small queue
+    allows, the UI clock decides what shows. (`uridecodebin` with video
+    caps fails on a file that also has sound.)
   - Windows: Media Foundation's source reader (`IMFSourceReader`,
     `ReadSample`), the same pull model. Stub in phase 1.
   - macOS: AVFoundation (`AVAssetReader` for files,

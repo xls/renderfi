@@ -7,5 +7,9 @@ use crate::decoder::Provider;
 use std::sync::Arc;
 
 pub(crate) fn providers() -> Vec<Arc<dyn Provider>> {
-    vec![Arc::new(crate::avi::AviProvider)]
+    #[allow(unused_mut)]
+    let mut list: Vec<Arc<dyn Provider>> = vec![Arc::new(crate::avi::AviProvider)];
+    #[cfg(all(target_os = "linux", feature = "gstreamer"))]
+    list.push(Arc::new(crate::gstreamer::GstProvider));
+    list
 }
