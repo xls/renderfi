@@ -109,7 +109,7 @@ The attributes are HTML's.
 | attribute | what it does |
 |---|---|
 | `src` | a file path, a `file://`, `http://` or `https://` URL, or the name of bytes the app gave with `Video::add_source`. Without it, the `src` of the first `<source>` child. A path starts at the folder the app runs in, or at `Video::set_root` |
-| `poster` | a picture that shows until the video plays or is moved, and when the video cannot play. The HTML preset makes it from the attribute; in RFML write an `img` child. It is placed like the pictures of the video (`object-fit`) |
+| `poster` | a picture that shows until the video plays or is moved, and when the video cannot play. With the HTML preset the video has an `img` child for it, which shows what `poster` names: a literal, a binding (`poster={item.poster}`), or a value the app sets or changes later. In RFML write an `img` child. It is placed like the pictures of the video (`object-fit`) |
 | `autoplay` | play as soon as the first frame is there |
 | `loop` | start again at the end, without a gap and without `ended` |
 | `muted` | kept; phase 1 has no sound either way |
