@@ -516,7 +516,7 @@ impl Ui {
             // (a text node whose children are boxes, not pieces of its text,
             // is read as those boxes: the anonymous text of the HTML preset
             // in a flex or grid container has no box, its pieces are items)
-            let boxes = self.ctx.node(n).is_some_and(|x| !x.children.is_empty()) && crate::frame::holds_boxes(self.layout(n).map(|l| &*l.style));
+            let boxes = self.ctx.node(n).is_some_and(|x| !x.children.is_empty()) && crate::frame::holds_boxes(&self.ctx, n, self.layout(n).map(|l| &*l.style));
             if !boxes && ((self.is_type(n, atoms::TEXT) && !self.is_type(n, atoms::INPUT)) || self.is_type(n, atoms::SPAN)) {
                 let t = if written {
                     self.frame.written_text(&self.ctx, n, self.languages.active_table())

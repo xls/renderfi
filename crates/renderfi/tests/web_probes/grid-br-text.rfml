@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 131: text, a <br> and text in a grid box (display: grid; place-items: center) that is taller
+     than its words. Browsers make a <br> a piece of text, so the text and the <br> are one run of text,
+     one anonymous grid item: "Locked" and "in" on two lines, one under the other, in the middle
+     (Chromium: lines at y 42 and 60, 17 high, for #a). renderfi made the three pieces three grid items
+     in three rows ("Locked" at y 19, "in" at y 79). Wrapped in a <span> (#b, one grid item), the <br>
+     was dropped: "Lockedin" on one line. #c is the same in a flex box, #d a div, #e a span in a flex
+     div, #f a p. -->
+<html><head><style>
+.a { display: grid; place-items: center; width: 160px; height: 120px; margin: 0; background: #000; color: #fff; font: 900 16px sans-serif; text-align: center; }
+.f { display: flex; align-items: center; justify-content: center; }
+</style></head><body style="margin:0;background:#333">
+<b class="a" id="a">Locked<br>in</b>
+<b class="a" id="b"><span id="bs">Locked<br>in</span></b>
+<b class="a f" id="c">Locked<br>in</b>
+<div class="a" id="d">Locked<br>in</div>
+<div id="e" style="display:flex"><span id="es">Locked<br>in</span></div>
+<p class="a" id="f">Locked<br>in</p>
+</body></html>
