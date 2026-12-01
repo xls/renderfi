@@ -1,6 +1,6 @@
 # Components with no node of their own (unscoped components)
 
-Status: **approved** (2026-12-01), phase 1 in work. The decisions are in part 14. The code in it is a sketch: names can change in the build.
+Status: **approved** (2026-12-01). **Phase 1 is built**: part 15 says what works and what was built differently from parts 3 to 5. The decisions are in part 14. The code of the phases that are not built is a sketch: names can change in the build.
 
 ## Summary
 
@@ -837,3 +837,68 @@ The user approved the design on 2026-12-01, with these answers to the open quest
 3. **The caller's `item` inside a component.** Not visible. A row goes in as a prop (`<call-tile call={item}/>`).
 4. **JSX.** None. A React component becomes a `.rfml` file, or an `rf.rfml` tagged template in a `.ts` file.
 5. **Names.** They stay: `Instance` / `RfInstance`, `instantiate` / `rfCreateInstance`, `Arg` / `RfComponentArg`.
+
+## 15. Phase 1 as built
+
+Phase 1 is built (2026-12-01). The guide page is [../guide/components.md](../guide/components.md). The code is `crates/renderfi/src/open_component.rs` and `crates/renderfi/src/assets/refs.rs`.
+
+### What works
+
+- `<component>` with no node of its own is the default kind, and `scoped` is the word for the other kind. Each kind points to the other in its errors.
+- Props: constants, paths, expressions, and the kinds `record`, `list` and `bind`.
+- `class`, `style` and other attributes go to the root. The mark `root` names the root of a template with more than one top element.
+- Slots: default, named, fallback, `{slots.name}`, in a `<show>` and in a `<repeat>` of the template.
+- Actions: `@name`, with a name, an expression or a handler of the caller, also passed on through components.
+- `<show>`, `<repeat>`, `<include>` and components in a template. A component can use itself in a `<show>` or a `<repeat>`.
+- The folder rule `<link rel="components" href="parts/"/>`.
+- Errors of the load for a definition and for a use. A problem in a component names each use around it. `ui.component_uses(node)` gives the same chain.
+
+### What was built differently
+
+**The document gets the content of a use. The build of the nodes does not.**
+
+Part 4.1 planned a build with an environment. Part 11 gave a reason against a copy of text: names clash. The build showed a stronger reason for the document. The HTML preset reads the document to make lines, text pieces and spaces. With the uses in place, the document is the written-out document. Thus each code path gives what written-out markup gives, with no rule for components in it. The step is the one that puts `<include>` files in place.
+
+The names do not clash, for these reasons:
+
+- The step knows the grammar of expressions. It replaces a prop only at the position of a name. It does not touch a text in quotes, and it does not touch the key of an option.
+- An expression of the caller goes in brackets. A constant goes in as a literal. A path goes in as a path.
+- A row of the caller has the number of its `<repeat>`. In a `<repeat>` of the template, `item$1` is the row of the repeat one step out. The scope of a row keeps the rows around it for such names.
+
+**The record of a use is small.** It is one entry for each top node of a use: the component, the file and the position of the use, and the use around it. There is no `Env` at run time and no instance id. State needs an id: that is phase 2.
+
+**The load makes plain attributes of constants.** It computes each expression that has only constants. A `<show>` with a constant condition is not a node. The computed signal for an expression that more than one binding reads is not built: each reader contains the expression.
+
+**Spaces in HTML.** `<icon/>` can be inline or a block, and the parser cannot know which. Thus it leaves the spaces at the edges of each element that is not an HTML element (`ParseOptions::defer_flow`). With the uses in place, `rf_markup::finish_flow` collapses them. Then texts side by side become one text, as the parser makes them.
+
+**A component that uses itself** stays in the document as a use. The template of the `<show>` or `<repeat>` around it puts it in place at its build, one step each time, and keeps the result.
+
+**Hot reload.** A change of a components file builds the pages from files again. The reload in place of one use is phase 2.
+
+### Not in phase 1
+
+- `state=` and a `<script>` section
+- a `bind` prop that the use does not give
+- the handle and the function component for code (phase 3)
+- the rows of the inspector and the locator of rf-testkit (phase 2)
+- a warning for a CSS rule that names a component with no node as a type
+
+### Measured
+
+The kept test is `crates/renderfi/tests/component_cost.rs`: the avatar 5 000 times, written out and as a component, in the markup and in the rows of a list.
+
+| written as | nodes | bindings | load | first update (two runs) | idle frame | bytes for each row |
+|---|---|---|---|---|---|---|
+| written out | 30 001 | 0 | 23.1 ms | 48.5 and 54.5 ms | 0.0002 ms | 5 729 |
+| component | 30 001 | 0 | 35.6 ms | 51.6 and 57.4 ms | 0.0002 ms | 5 834 |
+| written out, in the rows of a list | 30 002 | 5 000 | 1.8 ms | 64.2 and 63.9 ms | 0.0002 ms | 5 715 |
+| component, in the rows of a list | 30 002 | 5 000 | 1.9 ms | 79.0 and 59.6 ms | 0.0003 ms | 5 730 |
+
+- The node counts and the binding counts are equal. The test checks them.
+- A use in the rows of a list costs 15 bytes more than written-out markup, and no time: the template of the list gets the content of the use one time.
+- A use that the markup has 5 000 times costs 105 bytes more: the note of the use. The budget of the test is 128 bytes.
+- Such a use also costs 2.5 microseconds more at the load.
+- The times of the first update change from run to run more than the two ways differ.
+- An idle frame does no work for a use.
+
+The random test `component_equivalence_tests.rs` takes parts of random HTML pages out into components. It compares the boxes, the styles and the node counts with the written-out page after each change of the lists, conditions and values. The avatar and the shelf spine of the port are cases of it.

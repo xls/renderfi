@@ -254,4 +254,7 @@ same as for written-out markup. The document covers markup, the Rust and C
 API, the script hosts, the tools, the move of the port, and a build plan in
 phases.
 
-Status: approved (2026-12-01); phase 1 (markup) is in work. The decisions are in its part 14.
+Status: approved (2026-12-01). Phase 1 (markup) is built: the guide page is
+[guide/components.md](guide/components.md), and part 15 of the design says what
+works. Next: state and tools (phase 2), the API for code (phase 3), scripts
+(phase 4).
