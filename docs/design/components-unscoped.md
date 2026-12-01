@@ -1,6 +1,6 @@
 # Components with no node of their own (unscoped components)
 
-Status: **proposed** (2026-12-01). This is a decision document. Nothing of it is built. The code in it is a sketch: names can change in the build.
+Status: **approved** (2026-12-01), phase 1 in work. The decisions are in part 14. The code in it is a sketch: names can change in the build.
 
 ## Summary
 
@@ -28,7 +28,7 @@ Status: **proposed** (2026-12-01). This is a decision document. Nothing of it is
 
 **Build plan** (part 12): phase 1 is markup only and gives the port its biggest win (the avatar, the mood face, the call tile, the shelf spine, the sheet frame). Then state and tools, then the Rust and C API, then scripts.
 
-**Open questions** (part 14): the default kind, how a screen finds its components, whether the caller's `item` is visible inside, JSX, and the name of the handle.
+**Decisions** (part 14): the user approved all five recommendations: the default kind, the folder rule, the hidden `item`, no JSX, and the names.
 
 ---
 
@@ -148,7 +148,7 @@ A prop at the use site is one of:
 
 - The kinds of today stay: `string`, `int`, `float`, `bool`, `color`, `length`, `edges`, `enum(a|b)`, `bind`. New: `record` and `list`. A constant is checked against its kind when the markup loads. The value of an expression is converted when it is read, as for a bound property today.
 - Inside the template a prop name hides a signal with the same first name, as in today's components.
-- **The caller's names are not visible inside.** The template sees its props, its state, its own `item` (inside its own `<repeat>`) and the global signals. It does not see the `item` of the caller: pass the row (`<call-tile call={item}/>`). This is the rule of every language with functions, and it keeps a component correct wherever it is used. An `item` outside a `<repeat>` of the template is a load error that says so. (Open question 3.)
+- **The caller's names are not visible inside.** The template sees its props, its state, its own `item` (inside its own `<repeat>`) and the global signals. It does not see the `item` of the caller: pass the row (`<call-tile call={item}/>`). This is the rule of every language with functions, and it keeps a component correct wherever it is used. An `item` outside a `<repeat>` of the template is a load error that says so. (Decision 3.)
 - The caller's expression keeps its own scope. A component with a `<repeat>` inside does not capture the `item` of a prop: `<avatar src={item.avatar}/>` reads the caller's row also inside a `<repeat>` of the avatar.
 
 ### 3.4 `class`, `style` and other attributes
@@ -241,7 +241,7 @@ All of them work inside the template, with no special rule: the template is buil
 
 Everything of today works for both kinds: `ui.load_components(src)`, `ui.load_components_file(path)`, a `<component>` at the top of a page, `<link rel="component" href="parts/avatar.rfml"/>`, bundles, URLs, and reload when a file in a folder changes.
 
-For a port with 20 components, one line per file in each screen is noise. Proposed (phase 2, open question 2): a **folder rule**.
+For a port with 20 components, one line per file in each screen is noise. Decided (decision 2; phase 2, or phase 1 if it is cheap): a **folder rule**.
 
 ```html
 <link rel="components" href="parts/"/>   <!-- once, in the shell -->
@@ -621,7 +621,7 @@ Not in this plan. Reasons:
 - JSX expressions are JavaScript. To keep them, script would run for every instance and every change, against the rule of 7.1. To make them native, a compiler would have to turn JavaScript into the expression language, which works only for a subset; a port would hit the edge of that subset all the time.
 - The work of a port is the same without it: the JSX of a React component becomes a `.rfml` template once (the port-web-app skill does this today), and the expressions stay as they are.
 
-If it is wanted later: the stripper can turn JSX into calls that build nodes once, inside a function component (the SolidJS way). (Open question 4.)
+If it is wanted later: the stripper can turn JSX into calls that build nodes once, inside a function component (the SolidJS way). (Decision 4: not planned.)
 
 ### 7.6 AngelScript
 
@@ -828,10 +828,12 @@ Then the port can replace the avatar, the mood face, the call tile, the spines a
 | **Function components in script** run script for each instance. | The guide says: markup bodies for rows, function bodies for single things. The bench of the hosts gets a case. |
 | **Core size.** | The new kind is in the `components` feature. Most of it replaces special cases of today's kind (slots that move nodes, no `<repeat>` inside) with the normal builder. The helpers for TypeScript are in the host, not in the core. |
 
-## 14. Open questions for the user
+## 14. Decisions
 
-1. **The default kind.** Recommended: `<component>` is the new kind and today's kind gets `scoped`. The other choice: today's `<component>` stays as it is and the new kind gets a word (`<component name="avatar" open>`). Which one?
-2. **How a screen finds its components.** Today: one `<link rel="component" href="parts/avatar.rfml"/>` per component, in the shell or in each screen. Recommended in addition: the folder rule `<link rel="components" href="parts/"/>` (a tag that is not known is looked up as `parts/<tag>.rfml`). Add it in phase 2?
-3. **The caller's `item` inside a component.** Recommended: not visible; pass the row as a prop (`<call-tile call={item}/>`). The other choice: visible, so an include becomes a component with no change to its text, at the price of components that work only in the right `<repeat>`. Keep it strict?
-4. **JSX.** Recommended: none; a React component becomes a `.rfml` file (or an `rf.rfml` tagged template in a `.ts` file). Is that enough, or should JSX in the stripper be planned for phase 5?
-5. **Names.** `Instance` / `RfInstance` and `instantiate` / `rfCreateInstance` for the handle and the call, and `Arg` / `RfComponentArg` for a prop, action or slot given from code. Fine, or other words?
+The user approved the design on 2026-12-01, with these answers to the open questions:
+
+1. **The default kind.** `<component>` is the new kind (no node, no style scope). Today's kind is `<component scoped>`.
+2. **How a screen finds its components.** `<link rel="component" href="parts/avatar.rfml"/>` stays, and the folder rule `<link rel="components" href="parts/"/>` is added (a tag that is not known is looked up as `parts/<tag>.rfml`). It is in phase 2, or in phase 1 if it is cheap.
+3. **The caller's `item` inside a component.** Not visible. A row goes in as a prop (`<call-tile call={item}/>`).
+4. **JSX.** None. A React component becomes a `.rfml` file, or an `rf.rfml` tagged template in a `.ts` file.
+5. **Names.** They stay: `Instance` / `RfInstance`, `instantiate` / `rfCreateInstance`, `Arg` / `RfComponentArg`.
