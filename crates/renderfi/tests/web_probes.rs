@@ -187,6 +187,9 @@ const PROBES: &[Probe] = &[
     // custom properties and colors from :where() rules
     // clip-path: polygon() with calc() in a point (the slant of the cast sheet tab)
     probe("clip-polygon-calc.rfml", 140.0, 140.0, &["no warnings", "pixel 40 20 = 0x000000", "pixel 120 9 = 0xffffff", "pixel 120 30 = 0x000000", "pixel 110 9 = 0x000000", "pixel 40 52 = 0x000000", "pixel 120 41 = 0xffffff", "pixel 120 62 = 0x000000", "pixel 110 41 = 0x000000", "pixel 40 84 = 0x000000", "pixel 120 73 = 0xffffff", "pixel 120 94 = 0x000000", "pixel 110 73 = 0x000000", "pixel 40 116 = 0x000000", "pixel 120 105 = 0xffffff", "pixel 120 126 = 0x000000", "pixel 110 105 = 0x000000"]),
+    // an inline element's box is its border box: margins outside, the height of its own font's
+    // content area (Chromium: 12.41 x 15 for the b)
+    probe("inline-margin-box.rfml", 300.0, 300.0, &["#a h = #plain h", "#b h = #plain h", "#c h = #plain h", "#a w = #b w", "#b w = #c w + 1.56", "#c w < #c w + 6", "#b x = 0", "#c x = 0", "#d w = #plain w + 8", "#d h = #plain h + 6", "#e h = #plain h", "#e w = #plain w", "#f h = #plain h", "#g h > #plain h", "#g x = 0", "#g2 right = 100", "#k right = #kref right", "#g2 x = #gpre right + 11", "#g2 h > #plain h"]),
     probe("custom-property-in-where.rfml", 412.0, 200.0, &["#a color = #white color", "#b color = #white color", "#c color = #white color", "#d color = #white color", "#e color = #white color", "#red color < #white color"]),
 ];
 
