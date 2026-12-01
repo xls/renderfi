@@ -641,6 +641,16 @@ name = "rf-util"
 version = "0.1.0"
 
 [[package]]
+name = "rf-video"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-image",
+ "rf-syslib",
+ "rf-testkit",
+]
+
+[[package]]
 name = "rf-vulkan"
 version = "0.1.0"
 dependencies = [

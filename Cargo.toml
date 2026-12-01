@@ -51,6 +51,7 @@ members = [
     "crates/rf-net",
     "crates/rf-router",
     "crates/rf-audio",
+    "crates/rf-video",
     "crates/rf-store",
     "tools/rf-inspect",
     "tools/rf-inspect-ui",

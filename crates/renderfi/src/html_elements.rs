@@ -529,13 +529,20 @@ impl Ui {
             "object" => self.frame.warn("<object> is not loaded: its fallback content shows. Use an img or an svg for a picture".into()),
             "map" => self.frame.warn("<map> does nothing: image maps are not supported; put links (a) over the image".into()),
             "video" | "audio" => {
-                let what = if tag == "video" { "<video> is a placeholder: video is not played yet; it shows the poster. Play video in the app (a native widget or a render target) and show it in a canvas" } else { "<audio> is not played yet: play sound from the app with rf-audio" };
-                self.frame.warn(what.into());
+                // (a player, rf-video's `video`: it plays, and it hides
+                // the poster when its first picture shows)
+                let player = self.is_native_type(node);
+                if !player {
+                    let what = if tag == "video" { "<video> is a placeholder: it shows the poster. To play video, install rf-video before the HTML preset is turned on (rf_video::install; guide page 'Video')" } else { "<audio> is not played yet: play sound from the app with rf-audio" };
+                    self.frame.warn(what.into());
+                }
                 if let Some(poster) = attr("poster").filter(|p| !p.is_empty())
                     && let Ok(img) = self.ctx.create("img")
                 {
                     let _ = self.ctx.set(img, atoms::SRC, poster);
-                    let _ = self.set_style(img, "width: 100%; height: 100%; object-fit: contain");
+                    // (the poster of a player is placed like its pictures)
+                    let style = if player { "width: 100%; height: 100%; object-fit: inherit; object-position: inherit" } else { "width: 100%; height: 100%; object-fit: contain" };
+                    let _ = self.set_style(img, style);
                     let _ = self.ctx.append_child(node, img);
                 }
             }
