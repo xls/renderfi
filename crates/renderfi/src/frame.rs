@@ -3290,12 +3290,14 @@ struct TextTypes {
     /// `anonymous-text`: the text node the HTML preset makes for loose
     /// text and inline elements in a box (html.rs).
     anonymous: Option<TypeId>,
+    /// `select` (the widget of rf-widgets), a form control like `input`.
+    select: Option<TypeId>,
 }
 
 impl TextTypes {
     fn of(ctx: &Context, generated: u32) -> TextTypes {
         let r = ctx.registry();
-        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), image: r.find(atoms::IMAGE), before: (generated != 0).then_some(TypeId(generated)), anonymous: ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| r.find(a)) }
+        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), image: r.find(atoms::IMAGE), before: (generated != 0).then_some(TypeId(generated)), anonymous: ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| r.find(a)), select: ctx.lookup_atom("select").and_then(|a| r.find(a)) }
     }
 
     /// A one-line text field (an `input` that is not a textarea).
@@ -5626,9 +5628,13 @@ impl L::LayoutTree for &Adapter<'_> {
         self.skips.skipped(node)
     }
 
-    /// Images, svg pictures and canvases (CSS replaced elements).
+    /// Images, svg pictures and canvases (CSS replaced elements), and the
+    /// form controls that are compressible as they are (CSS Sizing 3,
+    /// 5.2.2): text fields, textareas and selects. With a percentage
+    /// width they add nothing to the min-content width of their box, as
+    /// in Chromium (a `width: 100%` select in a `1fr` grid cell).
     fn is_replaced(&self, node: NodeId) -> bool {
-        is_kind(self.ctx, node, self.svg_type) || is_kind(self.ctx, node, self.image_type) || is_kind(self.ctx, node, self.ctx.registry().find(atoms::CANVAS))
+        is_kind(self.ctx, node, self.svg_type) || is_kind(self.ctx, node, self.image_type) || is_kind(self.ctx, node, self.ctx.registry().find(atoms::CANVAS)) || is_kind(self.ctx, node, self.types.input) || is_kind(self.ctx, node, self.types.select)
     }
 
     /// Start-aligned plain text with nothing rare in it: wrapped at the

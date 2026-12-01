@@ -456,6 +456,9 @@ const PROBES: &[Probe] = &[
     // gap 363: a select with padding is as tall as an input with the same rule: its line,
     // the padding and the border (Chromium: 43 for both with Arial)
     probe("363-select-padding-height.rfml", 300.0, 200.0, &["#a h = #b h", "#c h = #b h", "#a w = 200", "#a h > 40"]),
+    // gap 364: a select with width: 100% adds nothing to the min-content width of its
+    // 1fr grid cell (a compressible form control): both cells are 184 wide, as in Chromium
+    probe("364-grid-fr-input-pct-width.rfml", 420.0, 100.0, &["#a w = 184", "#b w = 184", "#c w = 184", "#d w = 184", "#d x = 204"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at
