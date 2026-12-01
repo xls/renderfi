@@ -6,7 +6,7 @@
 mod common;
 
 use common::base_ui;
-use renderfi::{Action, Error, NodeId, Ui, Value};
+use renderfi::{Action, ComponentKind, Error, NodeId, Row, Ui, Value};
 use rf_widgets::{Composite, CompositeCx, Widgets};
 
 pub fn main() {
@@ -23,9 +23,48 @@ pub fn main() {
     let fake = Action { name: "planet.visit".into(), event: "click", node: mars, target: mars, ..Default::default() };
     assert_eq!(on_action(&ui, &fake).as_deref(), Some("visit Mars, fourth planet"));
     stepper();
+    assert_eq!(avatars(), (2, vec!["avatar".to_string()], Some(ComponentKind::Open)));
     std::fs::create_dir_all("out/guide").ok();
     ui.render_to_image("out/guide/components.png", &renderfi::ImageOptions::new(520, 240)).unwrap();
 }
+
+// region: open
+/// A component without `scoped` has no node of its own: a use is the
+/// markup of its template, in the place of the use. Props are the
+/// caller's expressions, and the page's CSS styles the inside.
+const AVATAR: &str = r##"
+<component name="avatar" props="initial size:int=40" actions="pick">
+  <box class="avatar" style={"width: " + size + "; height: " + size} on-click="@pick">
+    <text class="avatar-initial">{initial}</text>
+    <slot/>
+  </box>
+</component>"##;
+
+pub fn avatars() -> (usize, Vec<String>, Option<ComponentKind>) {
+    let mut ui = base_ui();
+    ui.load_components(AVATAR).unwrap();
+    ui.set_list("people", vec![Row::new("ada").with("initial", "A"), Row::new("grace").with("initial", "G")]);
+    let root = ui
+        .load_markup(
+            r##"<box class="people" style="flex-direction: row; gap: 6">
+                  <repeat each={people}>
+                    <avatar class="round" initial={item.initial} size={32} on-pick={"people.open:" + item.initial}/>
+                  </repeat>
+                </box>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 100.0);
+    assert!(ui.take_warnings().is_empty());
+    // the tree is the markup written out: each row is the box of the template,
+    // with the class of the use and the action the use named
+    let rows = ui.select(".people > .avatar.round").unwrap();
+    assert_eq!(ui.get(rows[1], "on-click").unwrap().as_str(), Some("people.open:G"));
+    // which component made a node, and where the use is written
+    let uses = ui.component_uses(rows[0]);
+    (rows.len(), uses.iter().map(|u| u.component.clone()).collect(), ui.component_kind("avatar"))
+}
+// endregion
 
 // region: define
 /// A component is designed once, in markup, and then used by its name.

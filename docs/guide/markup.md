@@ -214,6 +214,7 @@ With [asset files](assets.md), markup can use other files:
 - `<link rel="stylesheet" href="app.css"/>` adds a stylesheet file, in document order with the `<style>` blocks (a later one wins). `on-load` and `on-error` work here too.
 - `<include src="panels/outliner.rfml"/>` puts the markup of that file in place of the `include`. A file that includes itself (or a cycle) is reported and skipped. A URL that must be waited for keeps an `include` node that gets the content when it arrives.
 - `<link rel="component" href="card.rfml"/>` defines the [components](components.md) of that file, so the markup can use `<card>`. The file reloads when it changes; from a URL, nodes made before it arrives become instances when it does.
+- `<link rel="components" href="parts/"/>` names a folder of components. A tag that is not an element is looked up there as `parts/<tag>.rfml`. See [Files and folders](components.md#files-and-folders).
 
 Problems with these files are warnings with the file and line, never load errors.
 

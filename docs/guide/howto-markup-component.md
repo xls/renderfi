@@ -1,10 +1,56 @@
 # How to make a reusable component in markup
 
-**Goal**: a piece of UI that you design once in markup and use by name many times, with props, slots, a scoped style, states that CSS can see, actions for the app, and a look that themes reach. No code.
+**Goal**: a piece of UI that you design one time in markup and use by name many times. No code.
 
-The example is `<setting-card>` of the app template (`templates/app/assets/components.rfml`), used in `templates/app/assets/ui.rfml`. The reference is [components.md](components.md); state inside a component is in [state.md](state.md#state-of-a-component).
+There are two kinds of component. Choose first:
 
-## Steps
+| the question | the kind |
+|---|---|
+| Does the CSS of the page style the inside? Is it a part of a ported web or React app? | a component with no node of its own: [the short way](#the-short-way-a-component-with-no-node-of-its-own) |
+| Does it bring its own look, which the page must not break? Does it need state, a script, or a native widget below it? | a scoped component: [the steps](#steps-for-a-scoped-component) |
+
+The reference is [components.md](components.md).
+
+## The short way: a component with no node of its own
+
+A use of this kind makes no node. The nodes of the template take the place of the use, and the CSS of the page styles them.
+
+```html
+<box class="team" style="flex-direction: column; gap: 6; padding: 8">
+  <style>
+    .team .member { flex-direction: row; gap: 8; align-items: center; padding: 4 8; border-radius: 6 }
+    .team .member.lead { background-color: #2f333b }
+    .team .member > .role { color: #8a909a }
+  </style>
+  <component name="member" props="who:record lead:bool" actions="open">
+    <box class={["member", lead && "lead"]} on-click="@open">
+      <text class="name">{who.name}</text>
+      <text class="role">{who.role}</text>
+      <slot/>
+    </box>
+  </component>
+  <repeat each={team}>
+    <member who={item} lead={item.lead} on-open={"team.open:" + item.id}>
+      <show when={item.away}><text class="away">away</text></show>
+    </member>
+  </repeat>
+</box>
+```
+
+1. **Write the template as the markup that you want in the page.** Give its root a class. The page's CSS styles it: `.team .member`.
+2. **Name what changes as props**: `props="who:record lead:bool"`. A `record` prop takes a row or a path, and the template reads its fields: `{who.name}`.
+3. **Give the row to the use**: `who={item}`. The template does not see the `item` of the place that uses it.
+4. **Name the actions**: `actions="open"`, sent in the template with `on-click="@open"`. The use names the action for the app: `on-open={"team.open:" + item.id}`.
+5. **Put `<slot/>`** at the position of the children of a use. Their expressions are the caller's: `{item.away}` above is the row of `team`.
+6. **Load it before the markup that uses it**: at the top of the page, with `ui.load_components`, or from a folder with `<link rel="components" href="parts/"/>`.
+
+Check it: load the page headless, and make sure that `ui.take_warnings()` is empty. A mistake in a definition or in a use is an error of the load that says what to do.
+
+## Steps for a scoped component
+
+**Goal**: a component with props, slots, a scoped style, states that CSS can see, actions for the app, and a look that themes reach.
+
+The example is `<setting-card>` of the app template (`templates/app/assets/components.rfml`), used in `templates/app/assets/ui.rfml`. State inside a component is in [state.md](state.md#state-of-a-component).
 
 ### 1. Write the component
 
@@ -150,8 +196,9 @@ setting-card:state(changed) { border-color: var(--accent) }
 ## Common mistakes
 
 - **Using a type before it is defined.** Register native types and load components before the markup that uses them.
-- **Page CSS for the inside.** Page rules do not reach scoped nodes. Use `::part(name)`, variables, or inherited properties (`color`, `font-*`).
+- **Page CSS for the inside.** Page rules do not reach the nodes of a scoped component. Use `::part(name)`, variables, or inherited properties (`color`, `font-*`). If the page's CSS must style the inside, leave out `scoped`.
 - **Fixed colors in the scoped style.** Use `var(--name, fallback)`, so a theme and the light side reach the component.
 - **Code that sets styles for a state.** Set a class or a custom state; let CSS do the look.
 - **A component for heavy content.** Thousands of items or free drawing want a [native widget](howto-css-aware-native-widget.md). See [Choose](howto-choose-widget-kind.md).
-- **`<repeat>` in a template.** It is not supported there yet: put it in a slot.
+- **`<repeat>` in the template of a scoped component.** It is not supported there yet: put it in a slot. (A component with no node can hold a `<repeat>`.)
+- **`item` in the template of a component with no node.** The template does not see the row of the place that uses it. Give the row as a prop: `props="who:record"` and `who={item}`.

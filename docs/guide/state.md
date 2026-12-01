@@ -311,6 +311,8 @@ An `on-*` attribute with one assignment in braces writes a signal. No action goe
 
 A component has three kinds of names that its template reads: props, state and bind props. See [components.md](components.md) for the rest of components.
 
+`state=` needs a scoped component (`<component name="..." scoped>`): the state belongs to the node of the instance. A component with no node of its own has props and bind props. For state, it reads and writes a signal of the page through a bind prop.
+
 | in `<component>` | what it is | who writes it |
 |---|---|---|
 | `props="title count:int=0"` | a value from outside | the page: `title="..."`, `count={path}` |

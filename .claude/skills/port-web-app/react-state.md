@@ -6,7 +6,7 @@ The model is in [state.md](../../../docs/guide/state.md). This page maps React t
 
 | React | renderfi | note |
 |---|---|---|
-| `useState` in one component | `state="open:bool=false"` on the `<component>` | written by `on-click={open = !open}` or `{bind open}` |
+| `useState` in one component | a signal of the page (`panel.open`), given to the component as a `bind` prop; or `state="open:bool=false"` on a `scoped` component | written by `on-click={open = !open}` or `{bind open}` |
 | `useState` that several components read, a store (Redux, Zustand, MobX) | a signal path: `cart.items`, `user.name` | code writes it with `ui.set_data` and `ui.set_list`; markup reads it in braces |
 | `useMemo`, `useCallback` | **delete it** | write the expression in markup, or name it with `ui.set_computed("cart.total", "...")`. It is kept and tracked by the core |
 | a dependency array (`[a, b]`) | **nothing** | expressions and computed signals find what they read |

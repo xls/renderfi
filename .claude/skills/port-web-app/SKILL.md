@@ -16,7 +16,7 @@ Read first: [start-here.md](../../../docs/guide/start-here.md) (each part of a w
 3. **Decide** with the user what to do about each `missing` item: a workaround, a smaller feature, or a gap that renderfi must close first. Write each one to `PORTING_GAPS.md` now (step 9).
 4. **Make the project.** Path dependencies on the crates, `sh scripts/bootstrap.sh` once. See the skill `build-renderfi-app`.
 5. **Port the markup, one screen at a time.** Start with the HTML preset: `<link rel="preset" href="html">` as the first line. Keep the web's CSS file as it is and load it. Remove scripts. JSX expressions stay expressions: `{a ? b : c}`, `{list.length}`, `className={...}`.
-6. **Port the components.** A React component is a markup `<component>`. Its props are props, its callbacks are actions, its children are slots, its `useState` is `state=`: follow [Make a reusable component in markup](../../../docs/guide/howto-markup-component.md). A component that draws on a canvas or an SVG it computes (a gauge, a chart, a knob) becomes a native widget that follows CSS: [Make a CSS-aware native widget](../../../docs/guide/howto-css-aware-native-widget.md). Not sure which: [Choose](../../../docs/guide/howto-choose-widget-kind.md).
+6. **Port the components.** A React component is a markup `<component>` with no node of its own: this is the default kind. A use is replaced by the nodes of the template, and the web's CSS styles the inside as in the browser. The props are props (an object is a `record`, an array is a `list`). The callbacks are actions. The children are slots. `className` and `style` of a use go to the root element. Follow [Make a reusable component in markup](../../../docs/guide/howto-markup-component.md) and the table in [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md#components). Use one file for each component in a folder, and one `<link rel="components" href="parts/"/>`. Add `scoped` only in two cases. One is a web component with a shadow root. The other is a component that needs state of its own (`state=`) or a script. A component that draws on a canvas or an SVG it computes (a gauge, a chart, a knob) becomes a native widget that follows CSS: [Make a CSS-aware native widget](../../../docs/guide/howto-css-aware-native-widget.md). Not sure which: [Choose](../../../docs/guide/howto-choose-widget-kind.md).
 7. **Port the state** with [react-state.md](react-state.md): every hook and what it becomes. State is in signals; derived values are expressions; only what happens to the state on an event is code (one `match` over the actions).
 8. **Port the platform calls** with [mapping.md](mapping.md): `fetch` and axios to rf-net, `localStorage` to rf-net's `Storage`, WebSocket and EventSource to rf-net. Logic that stays TypeScript keeps `fetch` and `AbortController` (see below).
 9. **Compare each screen with the browser** at the same size, fix the differences, and record every gap in `PORTING_GAPS.md` with the template [PORTING_GAPS.template.md](PORTING_GAPS.template.md).
@@ -89,34 +89,33 @@ The markup of the port is `examples/port/tasks.rfml`. `TaskItem` became a compon
 ```html
 <link rel="preset" href="html">
 <body>
-  <component name="task-item" scoped props="title done:bind" actions="remove" role="listitem">
-    <style scoped>
-      label { flex: 1; display: flex; align-items: center; gap: 0.5rem }
-      :host(.done) .title { text-decoration: line-through; color: var(--muted, #6b7385) }
-    </style>
-    <label>
-      <input type="checkbox" checked={bind done}>
-      <span class="title">{title}</span>
-    </label>
-    <button class="remove" aria-label="Remove" on-click="@remove">×</button>
+  <component name="task-item" props="task:record" actions="remove">
+    <li class={task.done ? "task done" : "task"}>
+      <label>
+        <input type="checkbox" checked={bind task.done}>
+        <span class="title">{task.title}</span>
+      </label>
+      <button class="remove" aria-label="Remove" on-click="@remove">×</button>
+    </li>
   </component>
   <form class="add" on-submit="task.add">
     <input type="text" placeholder="A new task" text={bind draft}>
     <button>Add</button>
   </form>
-  <repeat class="tasks" role="list" each={tasks}>
-    <task-item class={item.done ? "task done" : "task"} title={item.title} done={bind item.done} on-remove={item.remove}/>
-  </repeat>
+  <ul class="tasks">
+    <repeat each={tasks}><task-item task={item} on-remove={item.remove}/></repeat>
+  </ul>
   <p class="count">{count(tasks, "done")} of {len(tasks)} done</p>
 </body>
 ```
 
-- `done` is a prop of kind `bind`: the row's signal, read and written through. The checkbox needs no handler, and `onToggle` is gone.
-- `onRemove` is an action of the component: the button sends `@remove`, and it comes out as the instance's `on-remove`.
+- `task` is a prop of kind `record`: the use gives the row (`task={item}`), and the template reads its fields. This is the object prop of the React component.
+- `{bind task.done}` is a two-way binding to the field of the row. The checkbox needs no handler, and `onToggle` is gone.
+- `onRemove` is an action of the component: the button sends `@remove`, and the use names it with `on-remove`.
 - `className={task.done ? "task done" : "task"}` is the same expression. `tasks.filter((t) => t.done).length` is `count(tasks, "done")`.
-- The field writes the signal `draft` (`setDraft` is gone); the app reads it in `task.add`.
+- The field writes the signal `draft` (`setDraft` is gone). The app reads it in `task.add`.
 
-A rule from outside stops at a component, as at a shadow root on the web. So the rules of `app.css` that style the inside of a task (`.task label`, `.task.done .title`) are the component's scoped style, with `:host(.done)` for the state. The gaps that this port found are in `examples/port/PORTING_GAPS.md`.
+The component has no node of its own: each row of the list is the `<li class="task">` of the template. Some rules of `app.css` style the inside of a task: `.task label`, `.task.done .title`, `.remove`. They work with no change, as in the browser. The gaps that this port found are in `examples/port/PORTING_GAPS.md`.
 
 What is left for code, in Rust: the two things that happen to the list. The stylesheet is the web's file, not changed:
 
@@ -195,5 +194,5 @@ Common causes of a difference are listed in "What is different from a browser" o
 - **No legacy.** Replace floats and table tricks with Flex and Grid. Do not ask for legacy features.
 - **The input is the built HTML and CSS**, or JSX that you read as HTML: `className` is `class`, `htmlFor` is `for`, `style={{...}}` is CSS text.
 - **Animation ends are events, not timers.** `onAnimationEnd` is `on-animationend`, `onTransitionEnd` is `on-transitionend` (with the start, iteration, run and cancel events too). A sheet that unmounts after its exit animation writes its state in `on-animationend={...}`: see [animation and transition events](../../../docs/guide/css.md#animation-and-transition-events).
-- **Keep the CSS file.** Load the web's stylesheet as it is and fix only what the warnings name. Then a later change of the web app is easy to port again. Rules that reach inside a component move into its `<style scoped>`.
+- **Keep the CSS file.** Load the web's stylesheet as it is and fix only what the warnings name. Then a later change of the web app is easy to port again. A component with no node of its own (the default) needs no change of the CSS: the page's rules style its inside. Only a `scoped` component needs its rules in its `<style scoped>`.
 - **Test each screen headless** (the skill `test-and-debug`). Do not open windows to check your work.
