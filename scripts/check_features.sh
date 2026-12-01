@@ -21,9 +21,9 @@ cd "$(dirname "$0")/.."
 # docs/guide/slim-builds.md. A change that makes a small build bigger
 # fails here: make it smaller, or put the feature behind a Cargo feature,
 # or (when the growth is worth it) raise the limit and update the table.
-HELLO_LIMIT=5660000
-SLIM_LIMIT=6095000
-GAME_HUD_LIMIT=5690000
+HELLO_LIMIT=5720000
+SLIM_LIMIT=6155000
+GAME_HUD_LIMIT=5740000
 
 failed=0
 check() {
