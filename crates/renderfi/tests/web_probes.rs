@@ -112,6 +112,11 @@ fn pull_panel(ui: &mut Ui, (w, h): (f32, f32)) {
     ui.update(w, h);
 }
 
+/// The styles of the component style probe: one with a value, one with none.
+fn chip_styles(ui: &mut Ui) {
+    ui.set_data("chip.red", "color: rgb(255, 0, 0)");
+}
+
 fn runs(ui: &mut Ui) {
     let texts = ["Jack ended things. If you missed it, ", "we covered the plan for Jack", " after episode 15."];
     ui.set_list("runs", texts.iter().enumerate().map(|(i, t)| Row::new(i.to_string()).with("text", *t)).collect());
@@ -438,6 +443,13 @@ const PROBES: &[Probe] = &[
     // the picture fills both boxes of 140 x 78.75, `cover`: the red band
     // of can.png is 70 px wide, from 35 px into the box)
     probe("video-bound-poster.rfml", 400.0, 120.0, &["pixel 48 47 = 0xff0000", "pixel 196 47 = 0xff0000", "pixel 110 47 = 0xff0000", "pixel 258 47 = 0xff0000"]).with(poster_pic),
+    // a "more" tail on a line past a line clamp has its real size, below the box (gap 231; Chromium .t 52.13 x 16 at x 0, y 79.38)
+    probe("clamp-tail-width.rfml", 300.0, 200.0, &["no warnings", "#d w = 200", "#t w > 40", "#t w < 70", "#t y > #d bottom"]),
+    // the style of a use of a component with no node joins the style of
+    // the root only when both are there: a style with no value adds no
+    // `; ` and no warning (the port's ui/parts/pic.rfml with
+    // style={item.art}; as the same spans written out in Chromium)
+    probe("component-style-merge.rfml", 300.0, 200.0, &[".a color = 16711680", ".b color = 255", ".c color = 16711680", ".d color = 255", ".c h > .a h + 3", ".d h = .c h", ".b h = .a h"]).with(chip_styles),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at
