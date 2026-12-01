@@ -276,6 +276,20 @@ fn has_arguments_that_count_or_look_beside_fit_any_element() {
 }
 
 #[test]
+fn an_attribute_in_a_has_argument_counts() {
+    let ix = index(".a:has([data-box]) { color: red } .b:has(> .x[open]) { color: red }");
+    let (data, open) = (&ix.has_rules()[0], &ix.has_rules()[1]);
+    // what the attributes of the element are not known: it may fit
+    assert!(data.could_match("box", None, None));
+    // known: only an element with the attribute fits
+    assert!(data.could_match_with("box", None, None, &|a| a == "data-box"));
+    assert!(!data.could_match_with("box", None, Some("x"), &|_| false));
+    assert!(open.could_match_with("box", None, Some("x"), &|a| a == "open"));
+    assert!(!open.could_match_with("box", None, Some("x"), &|a| a == "data-box"));
+    assert!(!open.could_match_with("box", None, Some("y"), &|a| a == "open"));
+}
+
+#[test]
 fn a_child_list_change_reaches_the_siblings_after() {
     let (t, [_, main, ..]) = tree();
     let children = |css: &str| inv(&index(css), &t, main, Change::Children);

@@ -334,9 +334,9 @@ pub struct HasRule {
     /// subject of its rule, else the elements the rest of the rule reaches
     /// (`#hud:has(> .overlay) .crosshair`: the crosshairs below it).
     pub at_subject: Invalidation,
-    /// The tag, id and classes of each compound of the argument: an
-    /// element that is added or removed can change the `:has()` only when
-    /// it fits one of them. None: any element can (the argument counts
+    /// The tag, id, classes and attributes of each compound of the
+    /// argument: an element that is added or removed can change the
+    /// `:has()` only when it fits one of them. None: any element can (the argument counts
     /// siblings or children, or looks at the next sibling).
     arg: Option<Vec<Compound>>,
 }
@@ -355,7 +355,7 @@ impl HasRule {
                 matches!(p, Nth(_) | FirstChild | LastChild | OnlyChild | FirstOfType | LastOfType | OnlyOfType | Empty | Has(_))
             });
         });
-        let feature = |c: &Compound| Compound { tag: c.tag.clone(), id: c.id.clone(), classes: c.classes.clone(), ..Compound::default() };
+        let feature = |c: &Compound| Compound { tag: c.tag.clone(), id: c.id.clone(), classes: c.classes.clone(), attrs: c.attrs.clone(), ..Compound::default() };
         HasRule {
             subject: crate::cascade::cut_down(subject),
             siblings: all().any(sibling),
@@ -383,11 +383,20 @@ impl HasRule {
     /// says. False for `:has(> .overlay)` and an element without the
     /// class `overlay`.
     pub fn could_match(&self, tag: &str, id: Option<&str>, classes: Option<&str>) -> bool {
+        self.could_match_with(tag, id, classes, &|_| true)
+    }
+
+    /// [`HasRule::could_match`] for an element whose attributes are known
+    /// too: `has_attr(name)` says whether it has the attribute `name` (it
+    /// may say yes for one it does not have). `:has([data-x])` then
+    /// passes over an element without `data-x`.
+    pub fn could_match_with(&self, tag: &str, id: Option<&str>, classes: Option<&str>, has_attr: &dyn Fn(&str) -> bool) -> bool {
         let Some(arg) = &self.arg else { return true };
         arg.iter().any(|c| {
             c.tag.as_ref().is_none_or(|t| t.eq_ignore_ascii_case(tag))
                 && c.id.as_ref().is_none_or(|i| id == Some(i.as_str()))
                 && c.classes.iter().all(|class| classes.is_some_and(|list| list.split_ascii_whitespace().any(|x| x == class)))
+                && c.attrs.iter().all(|a| has_attr(a.name()))
         })
     }
 }

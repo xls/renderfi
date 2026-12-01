@@ -1377,6 +1377,95 @@ item. For 2,000 boxes in one parent it is 17.6 µs now. It was 1.3 µs at
 the baseline. A text: 5.8 µs now, 10.9 µs then. That is not a matter of
 memory. It is noted here for the work on layout speed.
 
+### 14. Custom properties that change on many boxes: a carousel (2026-12-01)
+
+A port of a React app (the Play screen of the Litty app) has a shelf of
+books that a finger drags left and right. Each step writes every row of
+the list again (`set_list`): each book gets new numbers in `--bk-*`
+custom properties, and the sheet turns them into a `transform` with
+`calc(var(--bk-*))`. The card of the book in front and its neighbours is
+in a `<show>`, so two cards come and go in each step. The user measured
+about 100 ms of `ui.update` per step, 71 ms of it in `ui.style`. Chrome
+is much faster.
+
+The bench is the port's own code, headless: the Play screen with the mock
+backend, the step action and one `ui.update` (a test in a copy of the
+port, `tests/shelf_bench.rs`, not in this repository). The machine was
+loaded (load average 20), so the counts tell more than the times.
+"Before" is 17b01a78.
+
+| Case | Before | Now |
+|---|---|---|
+| 5 books: update per step (median) | 14.9 ms | 1.5 ms |
+| 5 books: nodes styled, of them matched | 783, 766 (the whole page has 922) | 194, 58 (72 kept their style) |
+| 5 books: allocations per step | 61,128 | 9,963 |
+| 15 books: update per step | 19.1 ms | 2.2 ms |
+| 15 books, reduced motion (no transitions) | 22.3 ms | 2.4 ms |
+| 30 books: update per step | 25.5 ms | 3.5 ms |
+| 30 books: nodes styled, matched, allocations | 1,519, 1,449, 162,041 | 686 (446 kept), 122, 38,253 |
+| 30 books: a frame of the transitions after a step | 1.90 ms | 0.30 ms |
+
+`crates/renderfi/tests/var_budget.rs` keeps it, with counts: a shelf of
+20 books in the HTML preset. Before: 584 nodes styled and matched per
+step (the whole page). Now: 48 styled in full, 130 kept their style, 46
+matched. At the end the page is compared with the same page made from
+nothing.
+
+`web_page_bench`, before and now (µs, median; the machine was loaded):
+the theme switch (a class on `html` gives every variable a new value)
+3,064 and 2,269, with 3,117 and 1 nodes matched. The other cases have
+the same counts; their times are the same or lower.
+
+What was found, and what was done:
+
+- **A card that comes or goes restyled the whole page** (new). A child
+  that was taken out with children of its own (`deep`) could have had
+  anything below it, so every `:has()` rule whose argument looks below
+  the children fitted it. The port's sheets have
+  `html:has(.sheet-backdrop:not(...)) .chrome--global::before`, and a
+  pseudo-element there restyles all of the subtree of `html`. Now a
+  removed child keeps what selectors can see of the nodes below it (tag,
+  id, class and which properties are set, 256 nodes at most:
+  `RemovedChild::below`). The new nodes are all looked at too (there was
+  a limit of 64). An attribute in a `:has()` argument counts as well
+  (`:has([data-preview-box])` fitted every node).
+- **`:has()` was matched before the rest of its selector** (new).
+  `html[data-preview] body *:not(..., :has([data-preview-box]))` walked
+  below every node that was matched, on a page that has no
+  `data-preview`. Now a compound with a `:has()` checks it last, when
+  the compounds to its left fit (`selector::Part`).
+- **New custom properties on a node matched every node below it again**
+  (old). A sheet was kept only for the same map of parent variables.
+  Now a sheet knows which variables its values read
+  (`StyleIndex::var_reads`: nothing, some by name, or any). A node whose
+  sheet reads none of the variables that changed keeps its style; its
+  children get the new variables (`FrameState::pass_vars_on`). A node
+  whose values read them gets new values from the rules it matched
+  before, without matching (`Sheet::rules` keeps them). A `style()`
+  container query matches with the variables: with one in the sheets,
+  nodes are matched again as before.
+- **`font: inherit` restyled the node whenever its parent was styled**
+  (old). Now only when what the parent declares for those properties
+  changed (`FrameState::inheriting` keeps the properties). A transition
+  that runs on the parent does not change what it declares.
+- **Two maps of 350 variables were compared for each node** (old):
+  "are the variables the same as before" and "did what the children
+  inherit change". Now the answer for a pair of maps is kept for the
+  style pass (`StylePass::same_vars`): the nodes of one book compare the
+  same pair.
+- **`::before` and `::after` content looked at every such rule for each
+  styled node** (old). Now the rules are in buckets by the id, class
+  and tag of their compound, as the other rules are.
+
+Not done:
+
+- A node with custom properties of its own copies the map of its
+  parent's variables (`resolve_vars`): about 700 allocations for each
+  book in each step with the port's 350 variables. A map that keeps only
+  the node's own variables and points to its parent's would take this
+  away. `Vars` is a public type with about 100 users, so it waits.
+- The books with a running transition are styled in each frame of it.
+
 ## Tried, and what came of it
 
 | What | Result |

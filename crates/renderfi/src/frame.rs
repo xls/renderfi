@@ -47,6 +47,11 @@ pub struct FrameStats {
     /// Of the matched nodes, those whose stable rules came from the match
     /// memo: alike nodes matched before (see match_memo.rs).
     pub memo_hits: usize,
+    /// Of the styled nodes, those below a change of custom properties
+    /// that kept their style: their values read none of the properties
+    /// that changed, so only the new properties were passed on to their
+    /// children.
+    pub passed: usize,
     /// Nodes laid out in the update. The others kept their layout: a
     /// change ends at the first node above it that keeps its size.
     pub laid_out: usize,
@@ -1218,8 +1223,10 @@ pub(crate) struct FrameState {
     /// The nodes with `content-visibility: auto` or `hidden` (skip.rs).
     pub(crate) skips: crate::skip::Skips,
     /// Nodes with an `inherit` that reads a declared value of a node
-    /// above: they are styled again whenever their parent is.
-    inheriting: FastSet<NodeId>,
+    /// above, with the properties it is for (None: any, or a value that
+    /// reads the tree): they are styled again when what their parent
+    /// declares for those changes.
+    inheriting: FastMap<NodeId, Option<Box<[Atom]>>>,
     /// Nodes whose values use `attr()`, `sibling-index()` or
     /// `sibling-count()` (tree_values.rs): they are styled again when one
     /// of their attributes or their parent's child list changes.
@@ -1483,8 +1490,12 @@ type Moved = (Arc<[(Atom, Value)]>, usize, Arc<Vars>);
 /// variables share one (`FrameState::sheet_cache`): rows and cells of a
 /// list are matched once, and their values are kept once.
 pub(crate) struct Sheet {
-    /// The rules that matched, in cascade order.
-    rules: Box<[u32]>,
+    /// The rules that matched, in cascade order: (cascade key, rule).
+    rules: Box<[(u64, u32)]>,
+    /// What the values read of the parent's variables. A sheet is kept
+    /// when the variables above the node change but none it reads
+    /// (`Sheet::holds_for`).
+    reads: rf_markup::VarReads,
     ty: TypeId,
     values: Box<[(Atom, Value)]>,
     /// `values[important..]` come from `!important` declarations: they
@@ -1506,6 +1517,19 @@ fn same_decls(a: &[Declaration], b: &[Declaration]) -> bool {
 }
 
 impl Sheet {
+    /// The values are those the cascade gives under the parent's
+    /// variables `vars`: they are the variables the sheet was made with,
+    /// or the variables it reads have the same values in both.
+    fn holds_for(&self, vars: &Arc<Vars>) -> bool {
+        use rf_markup::VarReads;
+        Arc::ptr_eq(&self.parent_vars, vars)
+            || match &self.reads {
+                VarReads::Nothing => true,
+                VarReads::Names(names) => names.iter().all(|n| self.parent_vars.get(&**n) == vars.get(&**n)),
+                VarReads::All => false,
+            }
+    }
+
     /// The sheet's values and the node's own (`set`) in the order in which
     /// they apply: the later ones win.
     fn in_order<'a>(&'a self, set: &'a [(Atom, Value)]) -> impl Iterator<Item = &'a (Atom, Value)> {
@@ -1615,6 +1639,32 @@ impl NodeLayout {
     }
 }
 
+/// What a node's values read besides its sheets: declared values of the
+/// nodes above (`inherit`), or the tree (`attr()`, `sibling-index()`).
+#[derive(Default)]
+struct Reads {
+    /// The tree, or what can not be said.
+    any: bool,
+    /// The properties whose value an `inherit` reads from above.
+    props: Vec<Atom>,
+}
+
+impl Reads {
+    fn reads(&self) -> bool {
+        self.any || !self.props.is_empty()
+    }
+}
+
+/// What changed of what a node's children inherit (`style_node`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Inherit {
+    Same,
+    /// Only the variables.
+    Vars,
+    /// The text style, the cursor, or another inherited value.
+    All,
+}
+
 /// What a node hands down to its children when styles are computed.
 #[derive(Clone)]
 struct Inherited {
@@ -1681,6 +1731,30 @@ struct StylePass<'a, 'i> {
     matched: usize,
     /// Of those, how many took their stable rules from the memo.
     memo_hits: usize,
+    /// Nodes that kept their style below a change of variables (`pass_vars_on`).
+    passed: usize,
+    /// Pairs of variable maps compared in this pass, and whether they are
+    /// equal (`same_vars`): the nodes of a subtree compare the same pair.
+    vars_same: Vec<(Arc<Vars>, Arc<Vars>, bool)>,
+}
+
+impl StylePass<'_, '_> {
+    /// `a` and `b` hold the same variables. A map has hundreds of them
+    /// in a web app's sheets: the answer for a pair is kept for the pass.
+    fn same_vars(&mut self, a: &Arc<Vars>, b: &Arc<Vars>) -> bool {
+        if Arc::ptr_eq(a, b) {
+            return true;
+        }
+        if let Some(k) = self.vars_same.iter().position(|(x, y, _)| (Arc::ptr_eq(x, a) && Arc::ptr_eq(y, b)) || (Arc::ptr_eq(x, b) && Arc::ptr_eq(y, a))) {
+            return self.vars_same[k].2;
+        }
+        let same = **a == **b;
+        if self.vars_same.len() >= 16 {
+            self.vars_same.remove(0);
+        }
+        self.vars_same.push((a.clone(), b.clone(), same));
+        same
+    }
 }
 
 /// What placing a node needs besides the frame's own state.
@@ -5470,7 +5544,7 @@ impl FrameState {
         let mut sheet_bytes = vec_bytes(&self.sheets) + map_bytes(&self.sheet_cache);
         for s in self.sheets.iter().flatten().chain(self.sheet_cache.values().flatten()) {
             if sheets.insert(Arc::as_ptr(s) as usize) {
-                sheet_bytes += size_of::<Sheet>() + s.rules.len() * 4 + s.values.len() * size_of::<(Atom, Value)>();
+                sheet_bytes += size_of::<Sheet>() + s.rules.len() * size_of::<(u64, u32)>() + s.values.len() * size_of::<(Atom, Value)>();
                 add_vars(&s.parent_vars, &mut var_bytes);
                 add_vars(&s.vars, &mut var_bytes);
             }
@@ -5487,7 +5561,7 @@ impl FrameState {
         // boxes and the layout cache
         let local = self.local.borrow();
         let boxes = vec_bytes(&self.layouts) + vec_bytes(&local.rects) + vec_bytes(&local.changed) + vec_bytes(&self.styled_at) + vec_bytes(&self.content_at) + vec_bytes(&self.type_defaults);
-        let sets = [&self.boxed, &self.placing, &self.lifted, &self.fixed, &self.declared_fixed, &self.sticky, &self.inheriting, &self.modal_set].map(set_bytes).iter().sum::<usize>();
+        let sets = [&self.boxed, &self.placing, &self.lifted, &self.fixed, &self.declared_fixed, &self.sticky, &self.modal_set].map(set_bytes).iter().sum::<usize>() + map_bytes(&self.inheriting);
         out.usage.add("layout/boxes", boxes + sets + map_bytes(&self.inline) + map_bytes(&self.layers), self.count);
         let scratch: usize = self.scratch.borrow().iter().map(|c| c.heap_bytes()).sum();
         out.usage.add("layout/cache", self.cache.heap_bytes() + scratch, 1);
@@ -6089,6 +6163,49 @@ impl FrameState {
         }
     }
 
+    /// A node below a node whose variables changed, and nothing else that
+    /// its children inherit (`Inherit::Vars`): when the node itself did not
+    /// change and its sheet reads none of the variables that changed, its
+    /// style stays as it is. Only its variables are the new ones, for its
+    /// children. None when it must be styled (`style_node`).
+    ///
+    /// A theme or a component that sets custom properties on a box (a
+    /// carousel that moves its slides with `--x`) then restyles only the
+    /// nodes that read them, not every node below.
+    fn pass_vars_on(&mut self, ctx: &Context, pass: &mut StylePass, id: NodeId, parent: &Inherited) -> Option<Inherited> {
+        let i = id.index()?;
+        let index = pass.inputs.index?;
+        let registered = pass.inputs.registered;
+        // (a change on the node; a value read from the node above; typed
+        // custom properties, which move; `style()` queries, which match
+        // with the variables)
+        // (a node with `inherit` comes here only when what it reads stayed: `style_walk`)
+        if ctx.node(id)?.dirty != 0 || !registered.typed.is_empty() || !registered.no_inherit.is_empty() || index.has_style_queries() {
+            return None;
+        }
+        let l = self.layouts[i].as_ref().filter(|l| l.id == id)?;
+        let sheet = self.sheets[i].as_ref()?;
+        if sheet.reads == rf_markup::VarReads::All || !sheet.holds_for(&parent.vars) {
+            return None;
+        }
+        // What reads the variables besides the sheet: the pictures of svg
+        // nodes, images and icons (`var()` in the SVG), native widgets, a
+        // scroll bar (the skin's variables), keyframes and transitions.
+        let picture = l.icon().is_some() || is_kind(ctx, id, pass.types.svg) || is_kind(ctx, id, ctx.registry().find(atoms::IMAGE));
+        if picture || l.style.layout.overflow == L::Overflow::Scroll || pass.inputs.native.is_some_and(|n| n.borrow().has(id)) || self.animator.is_active(id) || self.animator.has_shape_motion(id) {
+            return None;
+        }
+        let below = Inherited { text: l.style.text, vars: parent.vars.clone(), cursor: l.cursor, pointer: l.pointer, inert: l.inert, hidden: l.hidden };
+        // (styled to the same values: `::before` content and first lines
+        // look at it again; its layout stays. It is not marked as styled
+        // in this pass: a change of its own that waits in the list of
+        // `update_once` styles it again.)
+        pass.restyled.push((id, Some(true)));
+        pass.passed += 1;
+        self.vars[i] = Some(parent.vars.clone());
+        Some(below)
+    }
+
     /// What the children of a styled node inherit from it.
     fn inherited(&self, node: NodeId) -> Option<Inherited> {
         let i = node.index()?;
@@ -6107,8 +6224,8 @@ impl FrameState {
     fn style_walk(&mut self, ctx: &Context, pass: &mut StylePass, node: NodeId, inherited: Inherited) {
         pass.synced = false;
         pass.path.clear();
-        let mut stack = vec![(node, inherited, false, 0usize)];
-        while let Some((id, inherited, all, depth)) = stack.pop() {
+        let mut stack = vec![(node, inherited, false, 0usize, false)];
+        while let Some((id, inherited, all, depth, vars_only)) = stack.pop() {
             let Some(n) = ctx.node(id) else { continue };
             while pass.path.len() > depth {
                 pass.path.pop();
@@ -6124,11 +6241,38 @@ impl FrameState {
             if matching && !pass.synced && pass.inputs.index.is_some() {
                 self.sync_filter(ctx, pass, node);
             }
-            let (below, changed) = self.style_node(ctx, pass, id, &inherited, !matching);
+            let sheet_of = |s: &Self| s.sheets.get(id.index().unwrap()).cloned().flatten();
+            let old_sheet = sheet_of(self);
+            // (only the variables above changed, and none this node reads:
+            // its style stays, its children get the new variables)
+            let fast = match vars_only && !matching {
+                true => self.pass_vars_on(ctx, pass, id, &inherited),
+                false => None,
+            };
+            let (below, change) = match fast {
+                Some(below) => (below, Inherit::Vars),
+                None => self.style_node(ctx, pass, id, &inherited, !matching),
+            };
+            let changed = change != Inherit::Same;
             // the children, or (when what they inherit is the same) the
             // ones that read a value this node declares (`inherit`)
             let all_children = all || changed;
-            if all_children || (!self.inheriting.is_empty() && n.children.iter().any(|c| self.inheriting.contains(c))) {
+            // (a child with `inherit` reads what this node declares for
+            // some properties: from its sheet and its own properties, which
+            // a transition or an animation that runs on it does not change)
+            let new_sheet = sheet_of(self);
+            let dirty = n.dirty != 0;
+            let declared_same = |s: &Self, c: NodeId| match s.inheriting.get(&c) {
+                None => true,
+                Some(_) if dirty => false,
+                Some(props) => match (&old_sheet, &new_sheet) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) if Arc::ptr_eq(a, b) => true,
+                    (Some(a), Some(b)) => props.as_deref().is_some_and(|props| props.iter().all(|&p| a.value(p) == b.value(p) && a.important_value(p) == b.important_value(p))),
+                    _ => false,
+                },
+            };
+            if all_children || (!self.inheriting.is_empty() && n.children.iter().any(|&c| !declared_same(self, c))) {
                 pass.path.push(id);
                 if pass.synced {
                     let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL } };
@@ -6140,8 +6284,12 @@ impl FrameState {
                     pass.chain_ids.push(chain_id);
                     pass.filter.push(el);
                 }
-                for &c in n.children.iter().rev().filter(|c| all_children || self.inheriting.contains(c)) {
-                    stack.push((c, below.clone(), all, depth + 1));
+                let vars_only = !all && change == Inherit::Vars;
+                for &c in n.children.iter().rev() {
+                    let same = declared_same(self, c);
+                    if all_children || !same {
+                        stack.push((c, below.clone(), all, depth + 1, vars_only && same));
+                    }
                 }
             }
         }
@@ -6554,11 +6702,28 @@ impl FrameState {
         match ctx.tree().removed_children() {
             None => fits.fill(true),
             Some(list) => {
+                let tag = |ty: TypeId| env.type_names.get(ty.0 as usize).map_or("", |s| &**s);
+                // (what the bits of the properties say: see `rf_core::tree::attr_bits`)
+                let has = |bits: u64| {
+                    move |name: &str| {
+                        let a = match name {
+                            "class" => Some(atoms::CLASS),
+                            "id" => Some(atoms::ID),
+                            _ => ctx.lookup_atom(name),
+                        };
+                        a.is_some_and(|a| bits & 1 << (a.0 % 64) != 0)
+                    }
+                };
                 for c in list.iter().filter(|c| c.parent == parent && (self.generated == 0 || c.ty.0.wrapping_sub(self.generated) >= 2)) {
-                    let tag = env.type_names.get(c.ty.0 as usize).map_or("", |s| &**s);
                     for (rule, fit) in rules.iter().zip(fits.iter_mut()) {
-                        // (below a child that had children could be anything)
-                        *fit = *fit || c.changed || (c.deep && !rule.shallow) || rule.could_match(tag, c.id.as_str(), c.class.as_str());
+                        // (below a child that had children: what it had
+                        // there, or anything when that is not known)
+                        *fit = *fit
+                            || c.changed
+                            || rule.could_match_with(tag(c.ty), c.id.as_str(), c.class.as_str(), &has(c.attrs))
+                            || (c.deep
+                                && !rule.shallow
+                                && c.below.as_ref().is_none_or(|below| below.iter().any(|b| rule.could_match_with(tag(b.ty), b.id.as_str(), b.class.as_str(), &has(b.attrs)))));
                     }
                 }
             }
@@ -6570,7 +6735,7 @@ impl FrameState {
         let test = |id: NodeId, top: bool, fits: &mut Vec<bool>| {
             let e = El { ctx, id, env };
             for (rule, fit) in rules.iter().zip(fits.iter_mut()) {
-                *fit = *fit || ((top || !rule.shallow) && rule.could_match(e.tag(), e.id(), e.attr("class")));
+                *fit = *fit || ((top || !rule.shallow) && rule.could_match_with(e.tag(), e.id(), e.attr("class"), &|name| e.attr(name).is_some()));
             }
         };
         let mut stack: Vec<NodeId> = Vec::new();
@@ -6580,18 +6745,12 @@ impl FrameState {
                 stack.extend(n.children.iter().copied());
             }
         }
-        // what is below them: some nodes of it (when there are more, any
-        // of them may match)
-        let mut budget = 64;
+        // what is below them (the new nodes are styled anyway: a look at
+        // each costs less than restyling what a rule that fits reaches)
         while let Some(id) = stack.pop() {
             if rules.iter().zip(fits.iter()).all(|(rule, fit)| *fit || rule.shallow) {
                 return;
             }
-            if budget == 0 {
-                rules.iter().zip(fits.iter_mut()).for_each(|(rule, fit)| *fit |= !rule.shallow);
-                return;
-            }
-            budget -= 1;
             test(id, false, fits);
             stack.extend(ctx.node(id).iter().flat_map(|n| n.children.iter()));
         }
@@ -6602,12 +6761,25 @@ impl FrameState {
     /// of the same type that match the same rules under the same parent
     /// variables get the same sheet (a toolbar of buttons, the rows of a
     /// list): it is made once and shared.
-    fn cascade<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, parent_vars: &Arc<Vars>) -> Arc<Sheet> {
+    fn cascade<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, parent_vars: &Arc<Vars>, same_rules: Option<&[(u64, u32)]>) -> Arc<Sheet> {
+        let ty = ctx.node(node).map_or(TypeId(0), |n| n.ty);
+        let mut matched = std::mem::take(&mut pass.rules);
+        match same_rules {
+            // (only the variables above changed: the same rules match)
+            Some(rules) => {
+                matched.clear();
+                matched.extend_from_slice(rules);
+            }
+            None => self.match_rules(ctx, pass, index, node, &mut matched),
+        }
+        self.make_sheet(ctx, pass, index, node, ty, parent_vars, matched)
+    }
+
+    /// The rules of the sheets that match `node`, in cascade order, into `matched`.
+    fn match_rules<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, matched: &mut Vec<(u64, u32)>) {
         pass.matched += 1;
         let el = El { ctx, id: node, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL } };
-        let ty = ctx.node(node).map_or(TypeId(0), |n| n.ty);
         let filter = pass.synced.then_some(&pass.filter);
-        let mut matched = std::mem::take(&mut pass.rules);
         {
             // (the stable rules once per chain of alike ancestors, see match_memo.rs)
             let chain = match pass.synced {
@@ -6624,26 +6796,33 @@ impl FrameState {
                     {
                         let mut fresh = Vec::new();
                         index.matching_stable_into(el, pass.viewport, filter, &mut fresh);
-                        if fresh != matched {
+                        if fresh != *matched {
                             panic!("match memo: another result for node {node:?} chain {chain}: fresh {fresh:?} kept {matched:?}\n now: {}\n kept: {}", describe_chain(el), pass.memo.origin(chain));
                         }
                     }
                 }
                 None => {
-                    index.matching_stable_into(el, pass.viewport, filter, &mut matched);
+                    index.matching_stable_into(el, pass.viewport, filter, matched);
                     if chain != NO_CHAIN {
-                        pass.memo.put(chain, &matched);
+                        pass.memo.put(chain, matched);
                         #[cfg(test)]
                         pass.memo.note_origin(chain, describe_chain(el));
                     }
                 }
             }
-            index.add_volatile(el, pass.viewport, filter, &mut matched);
+            index.add_volatile(el, pass.viewport, filter, matched);
         }
         // (selectors match no anonymous text)
         if el.is_anonymous(node) {
             matched.clear();
         }
+    }
+
+    /// The sheet of `node` for the rules that match it (`matched`): one
+    /// made before for the same rules under the same parent variables, or
+    /// a new one.
+    #[allow(clippy::too_many_arguments)]
+    fn make_sheet<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, ty: TypeId, parent_vars: &Arc<Vars>, matched: Vec<(u64, u32)>) -> Arc<Sheet> {
         // (the declarations of the node's own style are part of the key:
         // the cards of a list that set the same `--accent` share one sheet,
         // and so their subtrees share theirs)
@@ -6670,7 +6849,7 @@ impl FrameState {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || same_decls(a, b),
             _ => false,
         };
-        let same = |s: &&Arc<Sheet>| s.ty == ty && Arc::ptr_eq(&s.parent_vars, parent_vars) && s.rules.len() == matched.len() && s.rules.iter().zip(&matched).all(|(a, b)| *a == b.1) && same_own(s);
+        let same = |s: &&Arc<Sheet>| s.ty == ty && Arc::ptr_eq(&s.parent_vars, parent_vars) && *s.rules == *matched && same_own(s);
         if let Some(sheet) = self.sheet_cache.get(&key).and_then(|list| list.iter().find(same)) {
             let sheet = sheet.clone();
             pass.rules = matched;
@@ -6688,17 +6867,19 @@ impl FrameState {
             }
             Some(own) => self.cascade_values(ctx, index, &matched, own, parent_vars, node, ty, &mut pass.warnings, &mut Vec::new()),
         };
-        if inherits {
-            self.inheriting.insert(node);
+        let reads_above = inherits.reads();
+        if reads_above {
+            self.inheriting.insert(node, (!inherits.any).then(|| inherits.props.into_boxed_slice()));
         } else if !self.inheriting.is_empty() {
             self.inheriting.remove(&node);
         }
         // a node without its own variables shares its parent's map
         let vars = own_vars.map_or_else(|| parent_vars.clone(), Arc::new);
-        let sheet = Arc::new(Sheet { rules: matched.iter().map(|m| m.1).collect(), ty, values: vals.into(), important, parent_vars: parent_vars.clone(), vars, own: press });
+        let reads = index.var_reads(&matched, press.as_deref().unwrap_or(&[]));
+        let sheet = Arc::new(Sheet { rules: matched.as_slice().into(), reads, ty, values: vals.into(), important, parent_vars: parent_vars.clone(), vars, own: press });
         pass.rules = matched;
         // (a value read from a node above is this node's alone)
-        if !inherits {
+        if !reads_above {
             if self.sheet_cache_len >= SHEET_CACHE_MAX {
                 self.sheet_cache.clear();
                 self.sheet_cache_len = 0;
@@ -6721,7 +6902,7 @@ impl FrameState {
         let mut matched = Vec::new();
         index.matching_into(el, pass.viewport, None, &mut matched);
         // (the same rules as the node's own style: no starting rule matched)
-        if sheet.is_some_and(|s| s.rules.len() == matched.len() && s.rules.iter().zip(&matched).all(|(a, b)| *a == b.1)) {
+        if sheet.is_some_and(|s| *s.rules == *matched) {
             return None;
         }
         let ty = ctx.node(node).map_or(TypeId(0), |n| n.ty);
@@ -6909,7 +7090,7 @@ impl FrameState {
     /// its property's kind and pushed to `vals`. `inherits` is set when the
     /// value is read from a node above.
     #[allow(clippy::too_many_arguments)]
-    fn convert_decl(&mut self, ctx: &Context, node: NodeId, ty: TypeId, name: &str, value: Cow<str>, warnings: &mut Vec<String>, inherits: &mut bool, vals: &mut Vec<(Atom, Value)>) {
+    fn convert_decl(&mut self, ctx: &Context, node: NodeId, ty: TypeId, name: &str, value: Cow<str>, warnings: &mut Vec<String>, inherits: &mut Reads, vals: &mut Vec<(Atom, Value)>) {
         if name == "all" {
             self.all_values(ctx, node, &value, warnings, inherits, vals);
             return;
@@ -6917,7 +7098,7 @@ impl FrameState {
         // `attr()`, `sibling-index()`, `sibling-count()`: the value is this
         // node's alone (`content` reads attr() of its own, generated.rs)
         let value = if name != "content" && crate::tree_values::uses_tree(&value) {
-            *inherits = true;
+            inherits.any = true;
             self.tree_nodes.insert(node);
             let generated = self.generated;
             let counted = |c: NodeId| generated == 0 || ctx.node(c).is_none_or(|n| n.ty.0.wrapping_sub(generated) >= 2);
@@ -6990,7 +7171,7 @@ impl FrameState {
     /// `all: <keyword>`: the keyword for every CSS property of the base
     /// `node` type (see `outside_all`). The declarations after it in the
     /// cascade's list win over these values.
-    fn all_values(&mut self, ctx: &Context, node: NodeId, value: &str, warnings: &mut Vec<String>, inherits: &mut bool, vals: &mut Vec<(Atom, Value)>) {
+    fn all_values(&mut self, ctx: &Context, node: NodeId, value: &str, warnings: &mut Vec<String>, inherits: &mut Reads, vals: &mut Vec<(Atom, Value)>) {
         let Some(keyword) = css_wide(value) else {
             warnings.push(format!("CSS: all: {value}: only inherit, initial, unset, revert and revert-layer"));
             return;
@@ -7070,10 +7251,10 @@ impl FrameState {
         ty: TypeId,
         warnings: &mut Vec<String>,
         decls: &mut Vec<rf_markup::Won<'d>>,
-    ) -> (Option<Vars>, usize, Vec<(Atom, Value)>, bool) {
+    ) -> (Option<Vars>, usize, Vec<(Atom, Value)>, Reads) {
         let own = index.cascade_matched(matched, inline, parent_vars, decls);
         let mut vals = Vec::with_capacity(decls.len());
-        let mut inherits = false;
+        let mut inherits = Reads::default();
         // (the important ones come last: see `cascade_matched`)
         let mut important = usize::MAX;
         for (name, value, imp) in decls.drain(..) {
@@ -7169,7 +7350,7 @@ impl FrameState {
     /// `None`: as if nothing were declared (`revert`: the type's default
     /// and what is inherited). `inherits` is set when the value was read
     /// from a node above.
-    fn wide_value(&self, ctx: &Context, node: NodeId, prop: Atom, keyword: u8, inherits: &mut bool) -> Option<Value> {
+    fn wide_value(&self, ctx: &Context, node: NodeId, prop: Atom, keyword: u8, inherits: &mut Reads) -> Option<Value> {
         // (a rule may match node types without the property)
         let info = ctx.type_info(node)?.property(prop)?;
         let inherited = info.flags & rf_core::flags::INHERITED != 0;
@@ -7186,7 +7367,7 @@ impl FrameState {
             _ if style::inherits_computed(prop) => Some(Value::Null),
             // what the nearest node above declares, read again here
             _ => {
-                *inherits = true;
+                inherits.props.push(prop);
                 let Some(parent) = ctx.node(node)?.parent else { return initial() };
                 self.declared_above(ctx, parent, prop, inherited).or_else(initial)
             }
@@ -7374,22 +7555,31 @@ impl FrameState {
     /// and the cascade's result is reused. Returns what its children
     /// inherit, and whether that changed (false: the children's styles
     /// stay what they are, unless something of their own changed).
-    fn style_node(&mut self, ctx: &Context, pass: &mut StylePass, id: NodeId, parent: &Inherited, unseen: bool) -> (Inherited, bool) {
+    fn style_node(&mut self, ctx: &Context, pass: &mut StylePass, id: NodeId, parent: &Inherited, unseen: bool) -> (Inherited, Inherit) {
         let i = id.index().unwrap();
         let (sheet, mut vars) = match pass.inputs.index {
             Some(index) => {
                 // (a node that inherits a declared value reads it again)
-                let unseen = unseen && (self.inheriting.is_empty() || !self.inheriting.contains(&id));
-                let kept = self.sheets[i].as_ref().filter(|s| unseen && Arc::ptr_eq(&s.parent_vars, &parent.vars)).cloned();
+                let unseen = unseen && (self.inheriting.is_empty() || !self.inheriting.contains_key(&id));
+                // Not matched again: the same rules match. A sheet whose
+                // values read no variable is kept when the variables above
+                // changed; one that reads them is made again from its rules
+                // (unless a `style()` query reads the variables to match).
+                let old = self.sheets[i].clone().filter(|_| unseen);
+                let style_queries = index.has_style_queries();
+                let kept = old.clone().filter(|s| Arc::ptr_eq(&s.parent_vars, &parent.vars) || (!style_queries && s.holds_for(&parent.vars)));
                 let sheet = match kept {
                     Some(s) => s,
                     None => {
-                        let s = self.cascade(ctx, pass, index, id, &parent.vars);
+                        let same_rules = old.as_ref().filter(|_| !style_queries).map(|s| &s.rules[..]);
+                        let s = self.cascade(ctx, pass, index, id, &parent.vars, same_rules);
                         self.sheets[i] = Some(s.clone());
                         s
                     }
                 };
-                let vars = sheet.vars.clone();
+                // (a sheet that reads no variable has none of its own: the
+                // node has its parent's)
+                let vars = if sheet.reads == rf_markup::VarReads::All { sheet.vars.clone() } else { parent.vars.clone() };
                 (Some(sheet), vars)
             }
             None => (None, parent.vars.clone()),
@@ -7397,8 +7587,7 @@ impl FrameState {
         // the same variables as before: keep the old map, so that the
         // sheets made with it below stay valid
         if let Some(Some(old)) = self.vars.get(i)
-            && !Arc::ptr_eq(old, &vars)
-            && **old == *vars
+            && pass.same_vars(old, &vars)
         {
             vars = old.clone();
         }
@@ -8178,8 +8367,12 @@ impl FrameState {
         } else if !self.child_vars.is_empty() {
             self.child_vars.remove(&id);
         }
-        let changed = kept.is_none_or(|v| !(Arc::ptr_eq(&v, &below) || *v == *below));
-        (Inherited { text, vars: below, cursor, pointer, inert, hidden }, changed)
+        let change = match kept {
+            None => Inherit::All,
+            Some(v) if !pass.same_vars(&v, &below) => Inherit::Vars,
+            Some(_) => Inherit::Same,
+        };
+        (Inherited { text, vars: below, cursor, pointer, inert, hidden }, change)
     }
 
     /// The display that CSS blockification gives `id` (see `style_node`),
@@ -8302,6 +8495,7 @@ impl FrameState {
                     styled: stats.styled + more.styled,
                     matched: stats.matched + more.matched,
                     memo_hits: stats.memo_hits + more.memo_hits,
+                    passed: stats.passed + more.passed,
                     laid_out: stats.laid_out + more.laid_out,
                     measured: stats.measured + more.measured,
                     shaped: stats.shaped + more.shaped,
@@ -8471,6 +8665,8 @@ impl FrameState {
             },
             matched: 0,
             memo_hits: 0,
+            passed: 0,
+            vars_same: Vec::new(),
         };
         if let Some(index) = inputs.index {
             pass.memo.prepare(ctx, index, pass.viewport);
@@ -8506,7 +8702,7 @@ impl FrameState {
         pass.filter.clear();
         self.filter = std::mem::take(&mut pass.filter);
         self.memo = std::mem::take(&mut pass.memo);
-        let StylePass { warnings, restyled, any_running, types, matched, memo_hits, running, .. } = pass;
+        let StylePass { warnings, restyled, any_running, types, matched, memo_hits, passed, running, .. } = pass;
         self.ran = running;
         for w in warnings {
             self.warn(w);
@@ -8677,7 +8873,7 @@ impl FrameState {
             }
             self.step_glides(inputs.now);
             ctx.clear_dirty();
-            self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, memo_hits, ..Default::default() };
+            self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, memo_hits, passed, ..Default::default() };
             return self.stats;
         }
 
@@ -8901,7 +9097,7 @@ impl FrameState {
             rf_trace::startup::add("text and places", us(total - t_flex), us(total - t_flex));
         }
         let shaped = (self.text_cache.borrow().stats.shaped - shaped_before) as usize;
-        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, laid_out, measured: (self.cache.counters().measured - measured_before) as usize, shaped, ..Default::default() };
+        self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, passed, laid_out, measured: (self.cache.counters().measured - measured_before) as usize, shaped, ..Default::default() };
         self.stats
     }
 

@@ -18,6 +18,8 @@ pub(crate) struct IndexedRule {
     /// The rule sets a logical property of the box (`padding-block`,
     /// `inline-size`, ...): see [`box_order`].
     has_logical: bool,
+    /// What the rule's values read of the parent's variables.
+    reads: VarReads,
     /// Where the rule is: (sheet index, rule index in that sheet).
     origin: (u32, u32),
     /// `Stylesheet::scope` of the rule's sheet.
@@ -50,6 +52,11 @@ struct Buckets {
 }
 
 impl Buckets {
+    /// Every entry in the buckets.
+    fn all(&self) -> impl Iterator<Item = &u32> {
+        self.by_id.values().chain(self.by_class.values()).chain(self.by_tag.values()).flatten().chain(&self.universal).chain(&self.parts)
+    }
+
     fn is_empty(&self) -> bool {
         self.by_id.is_empty() && self.by_class.is_empty() && self.by_tag.is_empty() && self.universal.is_empty() && self.parts.is_empty()
     }
@@ -80,10 +87,12 @@ pub(crate) struct Index {
     sibling_sources: Vec<Compound>,
     /// The `@container` queries of the rules.
     pub(crate) containers: Vec<crate::ContainerQuery>,
+    /// A query of `containers` asks `style()` (see `has_style_queries`).
+    style_queries: bool,
     /// Some rule is in an `@layer`.
     has_layers: bool,
     /// The `::before` rules, then the `::after` rules (entry numbers).
-    generated: [Vec<u32>; 2],
+    generated: [Buckets; 2],
     /// The `::first-line` rules, then the `::first-letter` rules (entry
     /// numbers). They are in no bucket: no node is made for them.
     text_pseudo: [Vec<u32>; 2],
@@ -521,15 +530,34 @@ impl Index {
     /// The winning `content` of the `which` rules that fit `host`.
     pub(crate) fn generated_content<E: Element>(&self, host: E, which: crate::Generated, viewport: (f32, f32), vars: &Vars) -> Option<String> {
         let mut matched: Vec<(u64, u32)> = Vec::new();
-        for &e in &self.generated[which as usize] {
-            let entry = &self.entries[e as usize];
-            let rule = &self.rules[entry.rule as usize];
-            let fits = |scope| crate::selector::matches_host(&entry.selector, host, scope);
-            if rule.media.as_ref().is_none_or(|m| m.matches(viewport)) && rule.container.is_none_or(|c| self.container_fits(c, host)) && (fits(Some(rule.scope)) || (rule.scope == 0 && host.outer_rules() && fits(None))) {
-                matched.push((entry.key, entry.rule));
+        let b = &self.generated[which as usize];
+        let mut test = |list: &[u32]| {
+            for &e in list {
+                let entry = &self.entries[e as usize];
+                let rule = &self.rules[entry.rule as usize];
+                let fits = |scope| crate::selector::matches_host(&entry.selector, host, scope);
+                if rule.media.as_ref().is_none_or(|m| m.matches(viewport)) && rule.container.is_none_or(|c| self.container_fits(c, host)) && (fits(Some(rule.scope)) || (rule.scope == 0 && host.outer_rules() && fits(None))) {
+                    matched.push((entry.key, entry.rule));
+                }
+            }
+        };
+        // the rules whose compound can fit the host: by its id, its
+        // classes and its tag, and those with none of them
+        if let Some(list) = host.id().and_then(|id| b.by_id.get(id)) {
+            test(list);
+        }
+        if !b.by_class.is_empty() {
+            match host.attr("class").filter(|_| host.lists_classes()) {
+                Some(classes) => classes.split_ascii_whitespace().filter_map(|c| b.by_class.get(c)).for_each(|list| test(list)),
+                None => b.by_class.iter().filter(|(c, _)| host.has_class(c)).for_each(|(_, list)| test(list)),
             }
         }
+        if let Some(list) = b.by_tag.get(host.tag()) {
+            test(list);
+        }
+        test(&b.universal);
         matched.sort_unstable();
+        matched.dedup();
         // the last normal declaration, unless an important one is there
         let content = |important: bool| matched.iter().flat_map(|&(_, r)| &self.rules[r as usize].declarations).rfind(|d| d.name == "content" && d.important == important);
         let value = &content(true).or_else(|| content(false))?.value;
@@ -560,7 +588,7 @@ impl Index {
     /// The names inside `attr()` in the `content` of the generated rules.
     pub(crate) fn generated_attrs(&self) -> Vec<String> {
         let mut out = Vec::new();
-        for &e in self.generated.iter().flatten() {
+        for &e in self.generated.iter().flat_map(Buckets::all) {
             for d in self.rules[self.entries[e as usize].rule as usize].declarations.iter().filter(|d| d.name == "content") {
                 let lower = d.value.to_ascii_lowercase();
                 let mut rest = lower.as_str();
@@ -669,11 +697,13 @@ impl Index {
             ix.cq_units |= declarations.iter().any(|d| has_cq_unit(&d.value));
             ix.counters |= declarations.iter().any(|d| d.name.starts_with("counter-") || (d.name == "content" && (crate::content_uses_counters(&d.value) || crate::content_uses_quotes(&d.value))));
             let has_logical = declarations.iter().any(|d| is_logical_box(&d.name));
+            let reads = var_reads(&declarations);
             ix.rules.push(IndexedRule {
                 declarations,
                 media,
                 has_important: rule.declarations.iter().any(|d| d.important),
                 has_logical,
+                reads,
                 origin,
                 scope,
                 container,
@@ -711,7 +741,17 @@ impl Index {
                 let bucket = if let Some(g) = last.generated {
                     // found by the tag of the generated node
                     if g.makes_node() {
-                        ix.generated[g as usize].push(e);
+                        // (by the compound of the node it is made for)
+                        let gb = &mut ix.generated[g as usize];
+                        if let Some(id) = &last.id {
+                            gb.by_id.entry(id.clone()).or_default().push(e);
+                        } else if let Some(class) = last.classes.first() {
+                            gb.by_class.entry(class.clone()).or_default().push(e);
+                        } else if let Some(tag) = &last.tag {
+                            gb.by_tag.entry(tag.clone()).or_default().push(e);
+                        } else {
+                            gb.universal.push(e);
+                        }
                     }
                     b.by_tag.entry(g.tag().to_string()).or_default()
                 } else if last.part.is_some() {
@@ -731,6 +771,7 @@ impl Index {
                 ix.sets.add(sel);
             }
         }
+        ix.style_queries = ix.containers.iter().any(|q| std::iter::successors(Some(q), |q| q.outer.as_deref()).any(|q| q.size.reads_style()));
         // (the first answers of the `media()` conditions)
         conds.update(viewport, &mut rf_util::FastHasher::default());
         ix.conds = std::sync::Arc::new(conds);
@@ -946,6 +987,22 @@ impl Index {
             }
         }
         own_vars
+    }
+
+    /// What [`Index::cascade_matched`] reads of the parent's variables
+    /// for these rules and inline declarations.
+    pub(crate) fn var_reads(&self, matched: &[(u64, u32)], inline: &[Declaration]) -> VarReads {
+        let mut out = var_reads(inline);
+        for &(_, r) in matched {
+            out.add(&self.rules[r as usize].reads);
+        }
+        out
+    }
+
+    /// Does an `@container` query of the rules ask `style()`? Then what
+    /// matches an element depends on the variables of its containers.
+    pub(crate) fn has_style_queries(&self) -> bool {
+        self.style_queries
     }
 
     /// Are there rules for the elements inside SVG pictures?
@@ -1240,6 +1297,70 @@ fn has_cq_unit(v: &str) -> bool {
         i = at + 2;
     }
     false
+}
+
+/// What values read of the variables of the element's parent (see
+/// [`crate::StyleIndex::var_reads`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum VarReads {
+    /// Nothing: no `var()`, no `if()`, no custom property.
+    #[default]
+    Nothing,
+    /// These variables (by `var()`), nothing else.
+    Names(Vec<std::sync::Arc<str>>),
+    /// Any of them: a custom property is set (the element's variables are
+    /// its parent's with its own), or an `if()` asks about them.
+    All,
+}
+
+impl VarReads {
+    /// Add what `o` reads.
+    pub fn add(&mut self, o: &VarReads) {
+        match (&mut *self, o) {
+            (_, VarReads::Nothing) | (VarReads::All, _) => {}
+            (_, VarReads::All) => *self = VarReads::All,
+            (VarReads::Nothing, VarReads::Names(n)) => *self = VarReads::Names(n.clone()),
+            (VarReads::Names(a), VarReads::Names(n)) => {
+                for name in n {
+                    if !a.contains(name) {
+                        a.push(name.clone());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What the declarations read of the parent's variables.
+fn var_reads(decls: &[Declaration]) -> VarReads {
+    let mut out = VarReads::Nothing;
+    for d in decls {
+        if d.name.starts_with("--") {
+            return VarReads::All;
+        }
+        if !has_var(&d.value) {
+            continue;
+        }
+        let v = d.value.as_str();
+        if find_fn(v, 0, b"if(").is_some() {
+            return VarReads::All;
+        }
+        // every `var(--name`, also those in fallbacks
+        let mut names = Vec::new();
+        let mut i = 0;
+        while let Some(p) = find_var(v, i) {
+            let args = p + 4;
+            let Some((close, comma)) = find_close(v, args) else { return VarReads::All };
+            let name = v[args..comma.unwrap_or(close)].trim();
+            if !name.starts_with("--") {
+                return VarReads::All;
+            }
+            names.push(std::sync::Arc::from(name));
+            i = args;
+        }
+        out.add(&VarReads::Names(names));
+    }
+    out
 }
 
 /// The value has a `var()` or an `if()`: it is worked out with the

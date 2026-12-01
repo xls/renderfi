@@ -77,6 +77,13 @@ fn has() {
     assert_eq!(hits(&t, &n, ":has(.leaf)"), "list c");
     assert_eq!(hits(&t, &n, ":has(> .leaf)"), "c");
     assert_eq!(hits(&t, &n, "list:has(item .leaf)"), "list");
+    // a `:has()` in a compound with combinators to its left (it is looked
+    // at last): the same answers
+    assert_eq!(hits(&t, &n, "list :has(.leaf)"), "c");
+    assert_eq!(hits(&t, &n, "side :has(.leaf)"), "");
+    assert_eq!(hits(&t, &n, "list > item:not(:has(.leaf))"), "a b d");
+    assert_eq!(hits(&t, &n, "list > :is(item:has(> .leaf), note)"), "note c");
+    assert_eq!(hits(&t, &n, ".a ~ item:has(.leaf)"), "c");
 }
 
 #[test]

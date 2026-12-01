@@ -170,15 +170,43 @@ pub struct RemovedChild {
     /// Its `id` and `class` values (null: not set).
     pub id: Value,
     pub class: Value,
+    /// The properties set on it, as bits: `1 << (atom % 64)` for each
+    /// (see [`attr_bits`]).
+    pub attrs: u64,
     /// It had children.
     pub deep: bool,
+    /// The nodes below it (when `deep`): what a selector could see of
+    /// each, `BELOW_MAX` of them at most. None when it had more, or when
+    /// one of them had a changed id or class (the last frame may have seen
+    /// another one): anything may have been below it then.
+    pub below: Option<Box<[RemovedNode]>>,
     /// A property that selectors look at had changed since the last
     /// `clear_dirty`: the last frame may have seen another id or class.
     pub changed: bool,
 }
 
+/// A node below a removed child (see [`RemovedChild::below`]).
+#[derive(Clone, Debug)]
+pub struct RemovedNode {
+    pub ty: TypeId,
+    /// Its `id` and `class` values (null: not set).
+    pub id: Value,
+    pub class: Value,
+    /// The properties set on it (see [`attr_bits`]).
+    pub attrs: u64,
+}
+
+/// The properties set on a node as bits, `1 << (atom % 64)` for each (a
+/// `false` does not count): a bit that is not set says the node has none
+/// of the properties with that bit.
+pub fn attr_bits(node: &Node) -> u64 {
+    node.props.iter().filter(|(_, v)| *v != Value::Bool(false)).fold(0, |bits, (a, _)| bits | 1 << (a.0 % 64))
+}
+
 /// `Tree::removed_children` lists this many children at most.
 const REMOVED_MAX: usize = 64;
+/// `RemovedChild::below` lists this many nodes at most.
+const BELOW_MAX: usize = 256;
 
 #[derive(Debug, Default)]
 pub struct Tree {
@@ -289,15 +317,37 @@ impl Tree {
         }
     }
 
+    /// What selectors could see of the nodes below `id` (see
+    /// [`RemovedChild::below`]).
+    fn removed_below(&self, id: NodeId) -> Option<Box<[RemovedNode]>> {
+        use crate::builtin::atoms;
+        let mut out = Vec::new();
+        let mut stack: Vec<NodeId> = self.get(id)?.children.clone();
+        while let Some(c) = stack.pop() {
+            let n = self.get(c)?;
+            if out.len() >= BELOW_MAX || n.dirty & dirty::ATTRS != 0 {
+                return None;
+            }
+            let value = |a| n.get_set(a).cloned().unwrap_or_default();
+            out.push(RemovedNode { ty: n.ty, id: value(atoms::ID), class: value(atoms::CLASS), attrs: attr_bits(n) });
+            stack.extend(n.children.iter().copied());
+        }
+        Some(out.into_boxed_slice())
+    }
+
     pub fn detach(&mut self, id: NodeId) -> Result<(), Error> {
         let parent = self.get(id).ok_or(Error::InvalidHandle { node: id })?.parent;
         if let Some(p) = parent {
             if self.removed_children.len() < REMOVED_MAX {
                 use crate::builtin::atoms;
                 let n = self.get(id).unwrap();
-                let value = |a| n.get_set(a).cloned().unwrap_or_default();
                 let index = self.get(p).and_then(|pn| pn.children.iter().position(|&c| c == id)).unwrap_or(0) as u32;
-                let child = RemovedChild { parent: p, index, ty: n.ty, id: value(atoms::ID), class: value(atoms::CLASS), deep: !n.children.is_empty(), changed: n.dirty & dirty::ATTRS != 0 };
+                let below = match n.children.is_empty() {
+                    true => Some(Box::default()),
+                    false => self.removed_below(id),
+                };
+                let value = |a| n.get_set(a).cloned().unwrap_or_default();
+                let child = RemovedChild { parent: p, index, ty: n.ty, id: value(atoms::ID), class: value(atoms::CLASS), attrs: attr_bits(n), deep: !n.children.is_empty(), below, changed: n.dirty & dirty::ATTRS != 0 };
                 self.removed_children.push(child);
             } else {
                 self.removed_more = true;

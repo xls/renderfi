@@ -962,9 +962,24 @@ fn match_from<E: Element>(sel: &Selector, idx: usize, el: E, scope: Option<u32>)
         // for its scoped rules, nothing is outside a component node
         return if ok && idx == 0 && compound_matches_in(c, el, scope) { Match::Yes } else { Match::Higher };
     }
-    if scope.is_some_and(|s| el.scope() != s) || !compound_matches_in(c, el, scope) {
+    // A `:has()` in the compound looks at the elements below `el`: it is
+    // looked at last, when the rest of the selector fits (`html[data-x]
+    // body *:not(:has(.a))` walks below no element outside such a page).
+    let costly = c.pseudo.iter().any(costly);
+    let part = if costly { Part::Cheap } else { Part::All };
+    if scope.is_some_and(|s| el.scope() != s) || !compound_part(c, el, scope, part) {
         return Match::Higher;
     }
+    let left = match_left(sel, idx, el, scope);
+    if costly && left == Match::Yes && !compound_part(c, el, scope, Part::Costly) {
+        return Match::Higher;
+    }
+    left
+}
+
+/// Match `parts[..idx]`, left of the combinator before `parts[idx]`,
+/// which fits `el`.
+fn match_left<E: Element>(sel: &Selector, idx: usize, el: E, scope: Option<u32>) -> Match {
     if idx == 0 {
         return Match::Yes;
     }
@@ -1106,6 +1121,33 @@ pub(crate) fn compound_matches<E: Element>(c: &Compound, el: E) -> bool {
 }
 
 fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> bool {
+    compound_part(c, el, scope, Part::All)
+}
+
+/// Which part of a compound [`compound_part`] matches.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    All,
+    /// All but the pseudo-classes that look below the element (`costly`).
+    Cheap,
+    /// Only those.
+    Costly,
+}
+
+/// The pseudo-class looks at the elements below the element: a `:has()`,
+/// also inside `:not()`, `:is()` or `:where()`.
+fn costly(p: &PseudoClass) -> bool {
+    match p {
+        PseudoClass::Has(_) => true,
+        PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().any(|s| s.parts.iter().any(|c| c.pseudo.iter().any(costly))),
+        _ => false,
+    }
+}
+
+fn compound_part<E: Element>(c: &Compound, el: E, scope: Option<u32>, part: Part) -> bool {
+    if part == Part::Costly {
+        return c.pseudo.iter().filter(|p| costly(p)).all(|p| pseudo_matches(p, el, scope, el.state()));
+    }
     if let Some(id) = &c.id
         && el.id() != Some(id.as_str())
     {
@@ -1135,55 +1177,62 @@ fn compound_matches_in<E: Element>(c: &Compound, el: E, scope: Option<u32>) -> b
     if !c.pseudo.is_empty() {
         let st = el.state();
         for p in &c.pseudo {
-            let ok = match p {
-                PseudoClass::Hover => st & state::HOVER != 0,
-                PseudoClass::Active => st & state::ACTIVE != 0,
-                PseudoClass::Focus => st & state::FOCUS != 0,
-                PseudoClass::FocusVisible => st & state::FOCUS_VISIBLE != 0,
-                PseudoClass::Disabled => st & state::DISABLED != 0,
-                PseudoClass::Checked => st & state::CHECKED != 0,
-                PseudoClass::DropTarget => st & state::DROP_TARGET != 0,
-                PseudoClass::Dragging => st & state::DRAGGING != 0,
-                PseudoClass::Valid => st & state::VALID != 0,
-                PseudoClass::Invalid => st & state::INVALID != 0,
-                PseudoClass::UserInvalid => st & state::USER_INVALID != 0,
-                PseudoClass::FirstChild => el.sibling_position().0 == 0,
-                PseudoClass::LastChild => {
-                    let (i, n) = el.sibling_position();
-                    i + 1 == n
-                }
-                PseudoClass::Root => el.parent().is_none(),
-                PseudoClass::Loading => st & state::LOADING != 0,
-                PseudoClass::Broken => st & state::BROKEN != 0,
-                PseudoClass::FocusWithin => st & state::FOCUS_WITHIN != 0,
-                PseudoClass::PlaceholderShown => el.placeholder_shown(),
-                PseudoClass::Enabled => st & state::DISABLED == 0,
-                PseudoClass::ReadWrite => st & state::READ_WRITE != 0,
-                PseudoClass::ReadOnly => st & state::READ_WRITE == 0,
-                PseudoClass::OnlyChild => el.sibling_position().1 == 1,
-                PseudoClass::FirstOfType => !has_type_sibling(el, true),
-                PseudoClass::LastOfType => !has_type_sibling(el, false),
-                PseudoClass::OnlyOfType => !has_type_sibling(el, true) && !has_type_sibling(el, false),
-                PseudoClass::Empty => el.first_child().is_none() && !el.has_text(),
-                PseudoClass::Dir(rtl) => inherited_attr(el, "dir").is_some_and(|d| d.eq_ignore_ascii_case("rtl")) == *rtl,
-                PseudoClass::Lang(list) => inherited_attr(el, "lang").is_some_and(|l| list.iter().any(|w| l.as_bytes().get(..w.len()).is_some_and(|b| b.eq_ignore_ascii_case(w.as_bytes())) && (l.len() == w.len() || l.as_bytes()[w.len()] == b'-'))),
-                PseudoClass::AnyLink => el.attr("href").is_some_and(|h| !h.is_empty()),
-                PseudoClass::Visited => false,
-                PseudoClass::Target => st & state::TARGET != 0,
-                PseudoClass::Exiting => st & state::EXITING != 0,
-                PseudoClass::Starting => st & state::STARTING != 0,
-                PseudoClass::Form(bit) => el.form_state() & bit != 0,
-                PseudoClass::Nth(n) => nth_matches(n, el, scope),
-                PseudoClass::Not(list) => !any_matches(list, el, scope),
-                PseudoClass::Is(list) | PseudoClass::Where(list) => any_matches(list, el, scope),
-                PseudoClass::Has(list) => list.iter().any(|r| !r.selector.parts.is_empty() && find_forward(&r.selector, 0, el, r.first, scope)),
-                PseudoClass::State(name) => el.attr("states").is_some_and(|s| s.split_ascii_whitespace().any(|w| w == name)),
-                PseudoClass::InScope(s) => in_scope(s, el, scope),
-            };
-            if !ok {
+            if part == Part::Cheap && costly(p) {
+                continue;
+            }
+            if !pseudo_matches(p, el, scope, st) {
                 return false;
             }
         }
     }
     true
+}
+
+/// Does `el` (with the state bits `st`) have the pseudo-class `p`?
+fn pseudo_matches<E: Element>(p: &PseudoClass, el: E, scope: Option<u32>, st: u32) -> bool {
+    match p {
+        PseudoClass::Hover => st & state::HOVER != 0,
+        PseudoClass::Active => st & state::ACTIVE != 0,
+        PseudoClass::Focus => st & state::FOCUS != 0,
+        PseudoClass::FocusVisible => st & state::FOCUS_VISIBLE != 0,
+        PseudoClass::Disabled => st & state::DISABLED != 0,
+        PseudoClass::Checked => st & state::CHECKED != 0,
+        PseudoClass::DropTarget => st & state::DROP_TARGET != 0,
+        PseudoClass::Dragging => st & state::DRAGGING != 0,
+        PseudoClass::Valid => st & state::VALID != 0,
+        PseudoClass::Invalid => st & state::INVALID != 0,
+        PseudoClass::UserInvalid => st & state::USER_INVALID != 0,
+        PseudoClass::FirstChild => el.sibling_position().0 == 0,
+        PseudoClass::LastChild => {
+            let (i, n) = el.sibling_position();
+            i + 1 == n
+        }
+        PseudoClass::Root => el.parent().is_none(),
+        PseudoClass::Loading => st & state::LOADING != 0,
+        PseudoClass::Broken => st & state::BROKEN != 0,
+        PseudoClass::FocusWithin => st & state::FOCUS_WITHIN != 0,
+        PseudoClass::PlaceholderShown => el.placeholder_shown(),
+        PseudoClass::Enabled => st & state::DISABLED == 0,
+        PseudoClass::ReadWrite => st & state::READ_WRITE != 0,
+        PseudoClass::ReadOnly => st & state::READ_WRITE == 0,
+        PseudoClass::OnlyChild => el.sibling_position().1 == 1,
+        PseudoClass::FirstOfType => !has_type_sibling(el, true),
+        PseudoClass::LastOfType => !has_type_sibling(el, false),
+        PseudoClass::OnlyOfType => !has_type_sibling(el, true) && !has_type_sibling(el, false),
+        PseudoClass::Empty => el.first_child().is_none() && !el.has_text(),
+        PseudoClass::Dir(rtl) => inherited_attr(el, "dir").is_some_and(|d| d.eq_ignore_ascii_case("rtl")) == *rtl,
+        PseudoClass::Lang(list) => inherited_attr(el, "lang").is_some_and(|l| list.iter().any(|w| l.as_bytes().get(..w.len()).is_some_and(|b| b.eq_ignore_ascii_case(w.as_bytes())) && (l.len() == w.len() || l.as_bytes()[w.len()] == b'-'))),
+        PseudoClass::AnyLink => el.attr("href").is_some_and(|h| !h.is_empty()),
+        PseudoClass::Visited => false,
+        PseudoClass::Target => st & state::TARGET != 0,
+        PseudoClass::Exiting => st & state::EXITING != 0,
+        PseudoClass::Starting => st & state::STARTING != 0,
+        PseudoClass::Form(bit) => el.form_state() & bit != 0,
+        PseudoClass::Nth(n) => nth_matches(n, el, scope),
+        PseudoClass::Not(list) => !any_matches(list, el, scope),
+        PseudoClass::Is(list) | PseudoClass::Where(list) => any_matches(list, el, scope),
+        PseudoClass::Has(list) => list.iter().any(|r| !r.selector.parts.is_empty() && find_forward(&r.selector, 0, el, r.first, scope)),
+        PseudoClass::State(name) => el.attr("states").is_some_and(|s| s.split_ascii_whitespace().any(|w| w == name)),
+        PseudoClass::InScope(s) => in_scope(s, el, scope),
+    }
 }

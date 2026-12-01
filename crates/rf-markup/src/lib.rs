@@ -33,7 +33,7 @@ mod selector;
 mod shorthand;
 
 pub use shorthand::{ANIMATION_ALL, ANIMATION_EXTRAS, ANIMATION_LONGHANDS, ANIMATION_RESET_DEFAULTS, ANIMATION_RESET_LONGHANDS, Expanded, TRANSITION_LONGHANDS, all_longhands, expand as expand_shorthand, family_longhands, is_range_name, join_lists, reads_node, resolve_pending};
-pub use cascade::{SHAPE_PROPERTIES, Won, has_var, is_box, is_logical_box};
+pub use cascade::{SHAPE_PROPERTIES, VarReads, Won, has_var, is_box, is_logical_box};
 pub use content::{Content, ContentEnv, ContentItem, ContentPart, CounterValues, content_text, content_text_with, content_uses_counters, content_uses_quotes, language_quotes, parse_content, parse_quotes, quote_step};
 pub use counter_style::{CounterStyle, CounterStyles, CounterSystem};
 pub use counters::{CounterOp, counter_text, marker_text, parse_counter_ops};
@@ -2040,6 +2040,21 @@ impl StyleIndex {
 
     pub fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<Won<'a>>) -> Option<Vars> {
         self.inner.cascade_matched(matched, inline, parent_vars, out)
+    }
+
+    /// What [`StyleIndex::cascade_matched`] reads of the parent's
+    /// variables for these rules and inline declarations: nothing, some
+    /// variables by name, or any. When the variables above an element
+    /// change but none of those it reads, an engine can keep its result.
+    pub fn var_reads(&self, matched: &[(u64, u32)], inline: &[Declaration]) -> VarReads {
+        self.inner.var_reads(matched, inline)
+    }
+
+    /// Does an `@container` query of the rules ask `style()`? Then the
+    /// rules that match an element depend on the variables of the
+    /// containers above it, and a change of variables must match again.
+    pub fn has_style_queries(&self) -> bool {
+        self.inner.has_style_queries()
     }
 }
 
