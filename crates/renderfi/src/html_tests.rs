@@ -312,7 +312,7 @@ fn form_widgets_need_rf_widgets() {
 fn details_content_open_and_the_file_button() {
     let mut ui = Ui::with_threads(1);
     ui.use_html_preset();
-    ui.set_stylesheet("app", "details::details-content { color: #ff0000 } details:open > summary { color: #0000ff } input::file-selector-button { color: #00ff00 } dialog:open { width: 77px }").unwrap();
+    ui.set_stylesheet("app", "*, *::before, *::after { box-sizing: border-box } details::details-content { color: #ff0000 } details:open > summary { color: #0000ff } input::file-selector-button { color: #00ff00 } dialog:open { width: 77px }").unwrap();
     let root = ui.load_markup(r#"<div><details id="d" open><summary id="s">Title</summary><p id="p">Body</p></details><input id="f" type="file"><dialog id="g" open><p>x</p></dialog></div>"#).unwrap();
     ui.set_root(root).unwrap();
     ui.update(400.0, 300.0);
@@ -660,4 +660,131 @@ fn a_new_body_background_styles_each_node_once() {
         let want = if dark { 0xFF10_1010 } else { 0xFFFF_FFFF };
         assert_eq!(ui.layout(root).unwrap().style.paint.background, want, "the root has the background of body");
     }
+}
+
+/// The boxes of the box-sizing tests: a div, a button, a text input, a
+/// search input, a textarea, a table, an element HTML does not know (made
+/// inline-block) and an RFML box, each with width 200, padding 20 and a
+/// border of 1; and a `::before` with width 50 and padding 5.
+fn box_sizing_page(reset: &str) -> String {
+    format!(
+        r#"<link rel="preset" href="html">
+<body>
+  <style>
+    {reset}
+    .s {{ width: 200px; padding: 20px; border: 1px solid black }}
+    x-card {{ display: inline-block }}
+    #d::before {{ content: 'a'; display: block; width: 50px; padding: 5px }}
+  </style>
+  <div id="d" class="s"></div>
+  <button id="b" class="s">Go</button>
+  <input id="t" class="s">
+  <input id="q" class="s" type="search">
+  <textarea id="a" class="s"></textarea>
+  <table id="tb" class="s"><tr><td>x</td></tr></table>
+  <x-card id="x" class="s"></x-card>
+  <box id="r" class="s"/>
+</body>"#
+    )
+}
+
+fn width_of(ui: &Ui, id: &str) -> f32 {
+    rect(ui, id).2
+}
+
+/// The width of the `::before` node of `#d`.
+fn before_width(ui: &Ui) -> f32 {
+    let d = ui.find("d").unwrap();
+    let g = ui.context().node(d).unwrap().children.iter().copied().find(|&c| type_name(ui, c) == "pseudo-before").expect("a ::before");
+    ui.layout(g).unwrap().rect.width
+}
+
+/// A page of the HTML preset has the browser's box-sizing: a div, a text
+/// input, a textarea, an unknown element and `::before` are content boxes
+/// (200 + 2 x 20 + 2 x 1 = 242); a button, a search input and a table are
+/// border boxes (200), as in Chromium's built-in sheet. RFML's own `box`
+/// stays a border box.
+#[test]
+fn box_sizing_of_a_page_is_the_browsers() {
+    let (ui, _) = load(&box_sizing_page(""));
+    for (id, want) in [("d", 242.0), ("b", 200.0), ("t", 242.0), ("q", 200.0), ("a", 242.0), ("tb", 200.0), ("x", 242.0), ("r", 200.0)] {
+        assert_eq!(width_of(&ui, id), want, "#{id}");
+    }
+    assert_eq!(before_width(&ui), 60.0, "::before is a content box");
+}
+
+/// The usual reset of a web app (`*, *::before, *::after { box-sizing:
+/// border-box }`) wins over the preset's sheet: every box is 200 wide.
+#[test]
+fn a_box_sizing_reset_wins_over_the_preset() {
+    let (ui, _) = load(&box_sizing_page("*, *::before, *::after { box-sizing: border-box }"));
+    for id in ["d", "b", "t", "q", "a", "tb", "x", "r"] {
+        assert_eq!(width_of(&ui, id), 200.0, "#{id}");
+    }
+    assert_eq!(before_width(&ui), 50.0, "::before follows the reset");
+}
+
+/// Without the preset every type is a border box, as before.
+#[test]
+fn box_sizing_without_the_preset_stays_border_box() {
+    let (ui, _) = load(r#"<box><box id="r" style="width: 200; padding: 20; border-width: 1"/><input id="t" style="width: 200; padding: 20; border-width: 1"/><text id="x" style="width: 200; padding: 20; border-width: 1">a</text></box>"#);
+    for id in ["r", "t", "x"] {
+        assert_eq!(width_of(&ui, id), 200.0, "#{id}");
+    }
+}
+
+/// A native widget (`register_native`) on a page of the preset keeps its
+/// border box.
+#[test]
+fn a_native_widget_on_a_page_keeps_its_border_box() {
+    struct Plain;
+    impl crate::NativeWidget for Plain {
+        fn paint(&mut self, _cx: &mut crate::WidgetCx, _p: &mut crate::native::Painter) {}
+    }
+    let mut ui = Ui::with_threads(1);
+    ui.register_native("gauge", "box", Vec::new(), &[], |_| Box::new(Plain)).unwrap();
+    let root = ui
+        .load_markup(r#"<link rel="preset" href="html"><body><div><gauge id="g" style="width: 200px; padding: 20px; border: 1px solid black"/></div></body>"#)
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 400.0);
+    assert_eq!(width_of(&ui, "g"), 200.0);
+}
+
+/// Changes of box-sizing on a page of the preset (a class that sets it,
+/// a type that changes, a new div) lay out as a full update does.
+#[test]
+fn box_sizing_changes_on_a_page_match_full_updates() {
+    let page = box_sizing_page(".bb { box-sizing: border-box } .cb { box-sizing: content-box }");
+    let (mut inc, _) = load(&page);
+    let (mut full, _) = load(&page);
+    let steps: Vec<Step> = vec![
+        Box::new(|ui, _| drop(ui.toggle_class(ui.find("d").unwrap(), "bb"))),
+        Box::new(|ui, _| drop(ui.toggle_class(ui.find("b").unwrap(), "cb"))),
+        Box::new(|ui, _| drop(ui.toggle_class(ui.find("d").unwrap(), "bb"))),
+        Box::new(|ui, _| ui.set(ui.find("q").unwrap(), "type", "text").unwrap()),
+        Box::new(|ui, _| {
+            let div = ui.add(None, "div", "width: 100px; padding: 10px").unwrap();
+            let body = ui.context().node(ui.find("d").unwrap()).unwrap().parent.unwrap();
+            ui.insert_child(body, 0, div).unwrap();
+        }),
+    ];
+    let mut size = (600.0, 900.0);
+    for (k, step) in steps.iter().enumerate() {
+        step(&mut inc, &mut size);
+        step(&mut full, &mut size);
+        inc.update(size.0, size.1);
+        full.frame.invalidate();
+        full.update(size.0, size.1);
+        for n in inc.context().tree().iter().map(|n| n.id).collect::<Vec<_>>() {
+            let (a, b) = (inc.layout(n), full.layout(n));
+            assert_eq!(a.is_some(), b.is_some(), "step {k}: {n:?} has a layout");
+            if let (Some(a), Some(b)) = (a, b) {
+                assert_eq!(a.rect, b.rect, "step {k}: rect of {n:?} ({})", type_name(&inc, n));
+            }
+        }
+        assert_eq!(inc.dump_tree(), full.dump_tree(), "step {k}: dump");
+    }
+    assert_eq!(width_of(&inc, "q"), 242.0, "a search input that became a text input is a content box");
+    assert_eq!(width_of(&inc, "b"), 242.0, "the button with content-box");
 }

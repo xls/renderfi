@@ -1070,12 +1070,14 @@ impl Ui {
     /// node is in a document whose policy does not list a path it reads
     /// or the path it writes. Checked when it runs, because a document
     /// can also write the action name of a handler as a plain attribute.
-    pub(crate) fn document_handler(&self, node: NodeId, e: &crate::expr::Expr) -> Option<String> {
+    /// `event`: the handler gets an event object, whose paths (`event.*`)
+    /// are not signals.
+    pub(crate) fn document_handler(&self, node: NodeId, e: &crate::expr::Expr, event: bool) -> Option<String> {
         if !self.sandbox.active() {
             return None;
         }
         let doc = self.sandbox.docs.get(&self.document_of(node)?)?;
-        if let Some(bad) = e.names.iter().find(|p| !path_allowed(&doc.policy.data, p)) {
+        if let Some(bad) = e.names.iter().find(|p| !(event && p.starts_with("event.")) && !path_allowed(&doc.policy.data, p)) {
             return Some(format!("this document may not read the signal '{bad}'"));
         }
         let target = e.assign.as_deref().unwrap_or("");

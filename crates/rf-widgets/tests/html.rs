@@ -392,3 +392,66 @@ fn html_elements_with_the_widgets() {
     assert_eq!(ui.layout(ui.find("item").unwrap()).unwrap().rect.x, ui.layout(menu).unwrap().rect.x + 40.0);
     assert_eq!(ui.get(ui.find("sel").unwrap(), "value").unwrap(), Value::from("two"));
 }
+
+/// The boxes of every node under `id`, in tree order, as (type, x, y,
+/// width, height).
+fn boxes_under(t: &Test, id: &str) -> Vec<(String, f32, f32, f32, f32)> {
+    let ctx = t.ui.context();
+    let mut out = Vec::new();
+    let mut stack = vec![t.by_id(id)];
+    while let Some(n) = stack.pop() {
+        let node = ctx.node(n).unwrap();
+        let name = ctx.atom_name(ctx.registry().get(node.ty).unwrap().name).unwrap().to_string();
+        if let Some(l) = t.ui.layout(n) {
+            out.push((name, l.rect.x, l.rect.y, l.rect.width, l.rect.height));
+        }
+        stack.extend(node.children.iter().rev());
+    }
+    out
+}
+
+/// On a page of the HTML preset with no reset, HTML elements are content
+/// boxes as in a browser, but the widgets keep their own boxes: a select
+/// and a checkbox are border boxes (as in Chromium), and the parts of a
+/// select, a combo-box and a date picker are as before.
+#[test]
+fn widgets_on_a_page_keep_their_boxes() {
+    let t = Test::open(
+        r#"<link rel="preset" href="html">
+<body>
+  <style>.s { width: 200px; padding: 20px; border: 1px solid black }</style>
+  <div id="d" class="s"></div>
+  <select id="sel" class="s"><option>March</option><option>April</option></select>
+  <select id="plain"><option>March</option><option>April</option></select>
+  <input id="cb" class="s" type="checkbox">
+  <input id="combo" list="l"><datalist id="l"><option>a</option></datalist>
+  <input id="date" type="date">
+</body>"#,
+    );
+    assert_eq!(format!("{:?}", boxes_under(&t, "d")), r#"[("div", 0.0, 0.0, 242.0, 42.0)]"#, "a div is a content box");
+    // (the boxes before the preset had browser box-sizing)
+    let before = [
+        ("sel", r#"[("select", 0.0, 57.0, 200.0, 42.0), ("select-text", 21.0, 67.0, 138.0, 22.0), ("svg", 163.0, 70.0, 16.0, 16.0), ("option", 0.0, 57.0, 0.0, 0.0), ("option", 0.0, 57.0, 0.0, 0.0)]"#),
+        ("plain", r#"[("select", 204.0, 67.0, 81.359375, 22.0), ("select-text", 213.0, 67.0, 47.359375, 22.0), ("svg", 264.35938, 70.0, 16.0, 16.0), ("option", 204.0, 67.0, 0.0, 0.0), ("option", 204.0, 67.0, 0.0, 0.0)]"#),
+        ("cb", r#"[("checkbox", 290.0, 42.0, 200.0, 42.0), ("check-box", 311.0, 56.0, 14.0, 14.0), ("svg", 310.0, 55.0, 16.0, 16.0), ("check-label", 290.0, 42.0, 0.0, 0.0)]"#),
+        ("combo", r#"[("combo-box", 494.0, 62.0, 194.0, 22.0), ("combo-input", 495.0, 62.0, 172.0, 22.0), ("combo-arrow", 667.0, 64.0, 18.0, 18.0), ("option", 494.0, 62.0, 0.0, 0.0)]"#),
+        ("date", r#"[("date-picker", 0.0, 99.0, 154.0, 22.0), ("date-input", 1.0, 101.5, 132.0, 17.0), ("date-button", 133.0, 101.0, 18.0, 18.0)]"#),
+    ];
+    for (id, want) in before {
+        assert_eq!(format!("{:?}", boxes_under(&t, id)), want, "#{id}");
+    }
+}
+
+/// The text field of a prompt dialog is an `input` the widgets make: it
+/// stays a border box on a page of the HTML preset, whose `input` is a
+/// content box.
+#[test]
+fn a_prompt_field_on_a_page_is_a_border_box() {
+    let mut t = Test::open(r#"<link rel="preset" href="html"><body><input id="page"></body>"#);
+    t.app.prompt(&mut t.ui, "Rename", "Name:", "Cube", "rename").unwrap();
+    t.update();
+    let field = t.ui.editing().expect("the field has the focus");
+    let content_box = |n| t.ui.layout(n).unwrap().style.layout.content_box;
+    assert!(!content_box(field), "the prompt's field");
+    assert!(content_box(t.by_id("page")), "the page's input");
+}

@@ -317,7 +317,7 @@ const BLOCK_LINK: &str = r#"<link rel="preset" href="html"><body style="margin: 
     <p id="p" style="margin: 0"></p>
     <a id="words" style="display: block" href="x">Sign in</a>
   </div>
-  <style>.mk { position: relative; display: block; flex: 0 1 40% } .mk::after { content: ""; position: absolute; inset: calc(50% - 22px) 0 } .mk svg { display: block }</style>
+  <style>*, *::before, *::after { box-sizing: border-box } .mk { position: relative; display: block; flex: 0 1 40% } .mk::after { content: ""; position: absolute; inset: calc(50% - 22px) 0 } .mk svg { display: block }</style>
   <header style="display: flex; justify-content: space-between; width: 412px; padding: 4px 16px"><a id="flexmark" class="mk" href="x"><svg viewBox="0 0 319 52" width="100%"><path d="M0 0H319V52H0Z"/></svg></a></header>
 </body>"#;
 

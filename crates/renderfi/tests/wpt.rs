@@ -68,10 +68,6 @@ fn run_page(root: &Path, rel: &str, ahem: &[u8]) -> Outcome {
     let mut ui = Ui::with_threads(1);
     ui.set_assets(DirAssets::new(root));
     ui.fonts_mut().add(Font::from_bytes(ahem.to_vec()).expect("Ahem parses"));
-    // A browser's default is `box-sizing: content-box`; renderfi's is
-    // `border-box`, also with the HTML preset (porting-from-the-web.md). The
-    // rule comes first, so the page's own rules win over it.
-    let body = body.replacen("<style>", "<style>* { box-sizing: content-box }\n", 1);
     let markup = format!("<link rel=\"preset\" href=\"html\">\n{body}");
     let fail = |why: String| Outcome { failed: 1, total: 1, first: why.clone(), all: vec![why] };
     // (an element HTML does not know, a custom element or `<container>`,

@@ -76,7 +76,9 @@ impl Widgets {
             ColumnKind::Color => ("color-picker", Kind::Color),
             _ => ("input", Kind::Text),
         };
-        let node = ui.add(Some(grid), ty, "")?;
+        // (a text editor is border-box also on a page of the HTML preset,
+        // whose `input` is a content box)
+        let node = ui.add(Some(grid), ty, if kind == Kind::Text { "box-sizing: border-box" } else { "" })?;
         ui.set(node, atoms::CLASS, if start.column.alignment() == super::Align::End { "grid-editor end" } else { "grid-editor" })?;
         match (&start.column.kind, kind) {
             (ColumnKind::Choice(options), _) => {

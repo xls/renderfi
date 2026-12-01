@@ -62,6 +62,9 @@ mod guide_code;
 #[path = "../examples/guide_rich.rs"]
 mod guide_rich;
 #[allow(dead_code, unused)]
+#[path = "../examples/guide_motion_events.rs"]
+mod guide_motion_events;
+#[allow(dead_code, unused)]
 #[path = "../examples/guide_datagrid.rs"]
 mod guide_datagrid;
 #[allow(dead_code, unused)]
@@ -180,6 +183,10 @@ fn example_code() {
 #[test]
 fn example_rich() {
     guide_rich::main();
+}
+#[test]
+fn example_motion_events() {
+    guide_motion_events::main();
 }
 #[test]
 fn example_dialogs() {
@@ -985,6 +992,7 @@ const MARKUP_ATTRIBUTES: &[&str] = &[
     "disabled", "draggable", "drag-data", "drag-preview", "checked", "indeterminate", "focusable", "role", "label", "label-key", "value-text", "level", "expanded", "selected", "inert", "modal", "top-layer", "anchor",
     "active-descendant", "labelled-by", "controls", "row-count", "col-count", "row-index", "col-index", "set-size", "pos-in-set",
     "contenteditable", "markup", "spellcheck", "on-beforeinput", "on-input", "on-selectionchange",
+    "on-animationstart", "on-animationiteration", "on-animationend", "on-animationcancel", "on-transitionrun", "on-transitionstart", "on-transitionend", "on-transitioncancel",
 ];
 
 /// The CSS properties of the spec: the properties of `type node` in the CSS

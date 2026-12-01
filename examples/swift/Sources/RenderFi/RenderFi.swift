@@ -371,6 +371,22 @@ public enum ActionEvent: Int32 {
     case input = 44
     /// on-selectionchange: the selection or the caret of editable content moved
     case selectionChange = 45
+    /// on-animationstart: a CSS keyframe animation of the node (or of a node inside it) left its delay; payload the animation name, dx the elapsed time in seconds (rfUpdate queues it)
+    case animationStart = 46
+    /// on-animationiteration: a keyframe animation began its next iteration; payload the animation name, dx the elapsed time (rfUpdate queues it)
+    case animationIteration = 47
+    /// on-animationend: a keyframe animation ended; payload the animation name, dx the elapsed time (rfUpdate queues it)
+    case animationEnd = 48
+    /// on-animationcancel: a keyframe animation stopped before its end (its name left animation, or the node or one above it got display: none); payload the animation name, dx the elapsed time (rfUpdate queues it)
+    case animationCancel = 49
+    /// on-transitionrun: a CSS transition was made (its delay may still run); payload the property name, dx the elapsed time (rfUpdate queues it)
+    case transitionRun = 50
+    /// on-transitionstart: a transition left its delay; payload the property name, dx the elapsed time (rfUpdate queues it)
+    case transitionStart = 51
+    /// on-transitionend: a transition ended; payload the property name, dx the elapsed time (rfUpdate queues it)
+    case transitionEnd = 52
+    /// on-transitioncancel: a transition stopped before its end (a new value, display: none, the property left transition); payload the property name, dx the elapsed time (rfUpdate queues it)
+    case transitionCancel = 53
     /// The C value, for the C functions.
     public var c: RfActionEvent { RfActionEvent(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.

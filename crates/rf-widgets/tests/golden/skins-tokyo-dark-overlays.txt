@@ -363,7 +363,7 @@ box #root .dark [0 0 1360x860]
               prop-row [225 461 202x22]
                 prop-label [225 463.5 72.72x17] part="label" text="Name"
                 prop-cells [301.72 462 125.28x20] part="cells"
-                  input .prop-input [301.72 462 125.28x20] on-change="widget:prop" on-submit="widget:prop" placeholder="" text="Lamp"
+                  input .prop-input [301.72 462 125.28x20] box-sizing=border-box on-change="widget:prop" on-submit="widget:prop" placeholder="" text="Lamp"
               prop-row [225 487 202x22]
                 prop-label [225 489.5 72.72x17] part="label" text="Type"
                 prop-cells [301.72 484 125.28x28] part="cells"

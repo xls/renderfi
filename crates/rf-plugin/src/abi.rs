@@ -416,6 +416,22 @@ pub const RF_ACTION_BEFORE_INPUT: RfActionEvent = 43;
 pub const RF_ACTION_INPUT: RfActionEvent = 44;
 /// on-selectionchange: the selection or the caret of editable content moved
 pub const RF_ACTION_SELECTION_CHANGE: RfActionEvent = 45;
+/// on-animationstart: a CSS keyframe animation of the node (or of a node inside it) left its delay; payload the animation name, dx the elapsed time in seconds (rfUpdate queues it)
+pub const RF_ACTION_ANIMATION_START: RfActionEvent = 46;
+/// on-animationiteration: a keyframe animation began its next iteration; payload the animation name, dx the elapsed time (rfUpdate queues it)
+pub const RF_ACTION_ANIMATION_ITERATION: RfActionEvent = 47;
+/// on-animationend: a keyframe animation ended; payload the animation name, dx the elapsed time (rfUpdate queues it)
+pub const RF_ACTION_ANIMATION_END: RfActionEvent = 48;
+/// on-animationcancel: a keyframe animation stopped before its end (its name left animation, or the node or one above it got display: none); payload the animation name, dx the elapsed time (rfUpdate queues it)
+pub const RF_ACTION_ANIMATION_CANCEL: RfActionEvent = 49;
+/// on-transitionrun: a CSS transition was made (its delay may still run); payload the property name, dx the elapsed time (rfUpdate queues it)
+pub const RF_ACTION_TRANSITION_RUN: RfActionEvent = 50;
+/// on-transitionstart: a transition left its delay; payload the property name, dx the elapsed time (rfUpdate queues it)
+pub const RF_ACTION_TRANSITION_START: RfActionEvent = 51;
+/// on-transitionend: a transition ended; payload the property name, dx the elapsed time (rfUpdate queues it)
+pub const RF_ACTION_TRANSITION_END: RfActionEvent = 52;
+/// on-transitioncancel: a transition stopped before its end (a new value, display: none, the property left transition); payload the property name, dx the elapsed time (rfUpdate queues it)
+pub const RF_ACTION_TRANSITION_CANCEL: RfActionEvent = 53;
 
 /// How rfSetMotion moves a value.
 pub type RfMotionKind = i32;

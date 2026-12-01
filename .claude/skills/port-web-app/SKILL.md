@@ -186,7 +186,7 @@ cargo run --release -p renderfi --example guide_port
 4. Look at both pictures. Then compare the numbers: `ui.dump_tree()` gives every box, and `getBoundingClientRect()` gives the same on the web.
 5. Fix the port's CSS for each difference. When the cause is a feature that renderfi does not have, write a gap.
 
-Common causes of a difference are listed in "What is different from a browser" of [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md#what-is-different-from-a-browser): the font (`sans`, not a browser's serif), `box-sizing: border-box`, text in text nodes, `z-index` on positioned nodes.
+Common causes of a difference are listed in "What is different from a browser" of [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md#what-is-different-from-a-browser): the font (`sans`, not a browser's serif), text in text nodes, `z-index` on positioned nodes.
 
 ## Rules
 
@@ -194,5 +194,6 @@ Common causes of a difference are listed in "What is different from a browser" o
 - **Do not hide a gap.** When a feature is missing, do not fake it without a note. Write it to `PORTING_GAPS.md`: what, the workaround you used, a minimal example. These files are how renderfi learns what to build next.
 - **No legacy.** Replace floats and table tricks with Flex and Grid. Do not ask for legacy features.
 - **The input is the built HTML and CSS**, or JSX that you read as HTML: `className` is `class`, `htmlFor` is `for`, `style={{...}}` is CSS text.
+- **Animation ends are events, not timers.** `onAnimationEnd` is `on-animationend`, `onTransitionEnd` is `on-transitionend` (with the start, iteration, run and cancel events too). A sheet that unmounts after its exit animation writes its state in `on-animationend={...}`: see [animation and transition events](../../../docs/guide/css.md#animation-and-transition-events).
 - **Keep the CSS file.** Load the web's stylesheet as it is and fix only what the warnings name. Then a later change of the web app is easy to port again. Rules that reach inside a component move into its `<style scoped>`.
 - **Test each screen headless** (the skill `test-and-debug`). Do not open windows to check your work.

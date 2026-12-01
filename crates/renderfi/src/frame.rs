@@ -7624,11 +7624,14 @@ impl FrameState {
             // the root fills the viewport unless sized explicitly (like html, body { height: 100% })
             let viewport = is_viewport(&cs, pass.viewport);
             let cs = Arc::make_mut(&mut cs);
+            // (the window is the border box, also of a content box: `body`
+            // of a page of the HTML preset)
+            let pb = if cs.layout.content_box { cs.layout.padding_border(Some(pass.viewport.0)) } else { L::Size { width: 0.0, height: 0.0 } };
             if cs.layout.size.width == L::Dimension::Auto {
-                cs.layout.size.width = L::Dimension::Px(pass.viewport.0);
+                cs.layout.size.width = L::Dimension::Px((pass.viewport.0 - pb.width).max(0.0));
             }
             if cs.layout.size.height == L::Dimension::Auto {
-                cs.layout.size.height = L::Dimension::Px(pass.viewport.1);
+                cs.layout.size.height = L::Dimension::Px((pass.viewport.1 - pb.height).max(0.0));
             }
             // the root is the viewport: it scrolls what does not fit, unless
             // the `overflow` of `body` is hidden or clip
@@ -7668,7 +7671,15 @@ impl FrameState {
         // `cascaded`: the style without the animations, the transitions' target.
         let cascaded = (transition.is_some() && animation.is_some()).then(|| cs.clone());
         let mut animated = 0;
+        // As on the web, a node that is not shown (`display: none`, or a
+        // node above it is) runs no keyframe animation: they are
+        // cancelled, and start anew when it shows again. (A transition of
+        // `display` with `allow-discrete` may keep it shown: then it is
+        // known below, after the transitions.)
+        let not_shown = parent.hidden
+            || (cs.layout.display == L::Display::None && !self.animator.is_held(id) && !transition.as_ref().is_some_and(|t| self.animator.holds_display(t, &mut pass.warnings)));
         match &animation {
+            Some(_) if not_shown => self.animator.hide(id, now),
             Some(a) => {
                 // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
                 let mut node_env = self.len_env(cs.text.font_size, self.root_font, pass.viewport);
@@ -7693,7 +7704,7 @@ impl FrameState {
                 origin_animated = r.origin;
                 animated = r.fields;
             }
-            _ => self.animator.stop_animations(id),
+            _ => self.animator.stop_animations(id, now),
         }
         match &transition {
             Some(t) => {
@@ -7737,7 +7748,7 @@ impl FrameState {
                 }
             }
             _ => {
-                self.animator.clear(id);
+                self.animator.clear(id, now);
                 if self.glides.set(id, None, || None) {
                     self.kept.touch(id);
                 }
@@ -7758,6 +7769,9 @@ impl FrameState {
         }
         // (after the transitions: one with `allow-discrete` may keep the node shown)
         let hidden = parent.hidden || cs.layout.display == L::Display::None;
+        if hidden && animation.is_some() {
+            self.animator.hide(id, now);
+        }
         if cs.paint.transform.as_ref().is_some_and(|t| t.preserve_3d) {
             self.spaces = true;
         }
@@ -8615,6 +8629,13 @@ impl FrameState {
                 }
                 l.hidden = hidden;
                 stack.extend(ctx.node(c).map_or(&[][..], |n| &n.children).iter().map(|&k| (k, hidden)));
+                // (as on the web: its animations stop, and start anew when it shows)
+                if hidden {
+                    self.animator.hide(c, inputs.now);
+                } else if self.animator.shown(c) {
+                    self.style_dirty.insert(c);
+                    self.animating = true;
+                }
             }
         }
         // nodes that joined the top layer together: the later in tree order
