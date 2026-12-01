@@ -427,12 +427,14 @@ fn span_boxes(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, node: Node
 /// area of CSS: the ascent and descent of the piece's font, not the
 /// line's height). A piece with `display: block` is a block of lines: as
 /// wide as the text, from the top of its first line to the bottom of its
-/// last. `style` gives a piece's text style and whether it is such a
-/// block. A piece's line break after its letters adds nothing (`None`:
+/// last. `style` gives a piece's text style and its room ([`PieceRoom`]).
+/// The box is the border box of CSS: it has the piece's border and
+/// padding (also above and below the font's area), and not its margin,
+/// nor the room of the margins of the pieces around it. A piece's line break after its letters adds nothing (`None`:
 /// the box of its first entry holds). `None` where it is not known
 /// (vertical text, no lines): the piece then has the text's box.
 #[allow(clippy::too_many_arguments)]
-fn piece_boxes(ctx: &Context, fonts: &FontCollection, set: &FontSet, style: &dyn Fn(NodeId) -> Option<(TextStyle, bool)>, spans: &[(usize, NodeId)], tl: Option<&TextLayout>, ts: &TextStyle, content: Rect) -> Vec<Option<Rect>> {
+fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSet, style: &dyn Fn(NodeId) -> Option<PieceRoom>, spans: &[(usize, NodeId)], tl: Option<&TextLayout>, ts: &TextStyle, content: Rect) -> Vec<Option<Rect>> {
     let Some(tl) = tl.filter(|_| !ts.vertical() && ts.writing_mode() == 0) else { return vec![None; spans.len()] };
     let mut out = Vec::with_capacity(spans.len());
     for (k, &(end, node)) in spans.iter().enumerate() {
@@ -440,8 +442,39 @@ fn piece_boxes(ctx: &Context, fonts: &FontCollection, set: &FontSet, style: &dyn
         // (the pieces inside it come right after it)
         let last = spans[k + 1..].iter().take_while(|&&(_, n)| ctx.tree().is_ancestor(node, n)).last().map_or(end, |e| e.0);
         let own = style(node);
-        let block = own.is_some_and(|s| s.1);
-        let area = own.map(|(st, _)| content_area(fonts, set, &st));
+        let block = own.is_some_and(|s| s.block);
+        let area = own.map(|s| content_area(fonts, set, &s.text));
+        let room = own.unwrap_or(PieceRoom { text: *ts, block: false, edges: [0.0; 2], margin: [0.0; 2], above: 0.0, below: 0.0 });
+        // (the room that the pieces around it take on its lines: what is
+        // inside it stays in its box, what is outside is taken out)
+        let edges_of = |j: usize| style(spans[j].1).map_or(0.0, |r| r.edges[0]);
+        let start_of = |j: usize| if j == 0 { 0 } else { spans[j - 1].0 };
+        let sub_end = k + 1 + spans[k + 1..].iter().take_while(|&&(_, n)| ctx.tree().is_ancestor(node, n)).count();
+        let mut inner_in = 0.0;
+        for (j, &(_, n)) in spans.iter().enumerate().take(sub_end).skip(k + 1) {
+            if start_of(j) > start {
+                break;
+            }
+            if n != node {
+                inner_in += edges_of(j);
+            }
+        }
+        let mut outer_out = 0.0;
+        // (the pieces that start where it ends, and those around it that end there)
+        let mut j = sub_end;
+        while j < spans.len() && start_of(j) == last {
+            outer_out += edges_of(j);
+            j += 1;
+        }
+        let mut up = ctx.node(node).and_then(|n| n.parent);
+        while let Some(a) = up.filter(|&a| a != text) {
+            if spans.get(sub_end).is_some_and(|&(_, n)| ctx.tree().is_ancestor(a, n)) {
+                break;
+            }
+            outer_out += style(a).map_or(0.0, |r| r.edges[1]);
+            up = ctx.node(a).and_then(|n| n.parent);
+        }
+        let mut fragments = Vec::new();
         let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
         // (a line break after a piece that came before: nothing more)
         if spans[..k].iter().any(|&(_, n)| n == node) {
@@ -471,10 +504,32 @@ fn piece_boxes(ctx: &Context, fonts: &FontCollection, set: &FontSet, style: &dyn
                 }
                 None => (line.top, line.top + line.height),
             };
+            let (mut l0, mut l1) = (f32::INFINITY, f32::NEG_INFINITY);
             tl.line_range(li, from, to, &mut |l, r| {
-                (x0, x1) = (x0.min(l), x1.max(r));
-                (y0, y1) = (y0.min(top), y1.max(bottom));
+                (l0, l1) = (l0.min(l), l1.max(r));
             });
+            if l0 <= l1 {
+                // (a line with a run right to left: the gaps are not in the
+                // order of the text there, the room is not taken out)
+                let a = tl.runs.partition_point(|r| r.line < li);
+                let rtl = tl.runs[a..].iter().take_while(|r| r.line == li).any(|r| r.is_rtl());
+                fragments.push((l0, l1, top - room.above, bottom + room.below, !rtl));
+            }
+        }
+        // (the first fragment has the start side, the last the end side:
+        // the room of the margins is taken out, that of the border and
+        // padding stays)
+        let n = fragments.len();
+        let bp_start = room.edges[0] - room.margin[0];
+        for (i, &(mut l0, mut l1, top, bottom, ltr)) in fragments.iter().enumerate() {
+            if ltr && i == 0 {
+                l0 -= inner_in + bp_start;
+            }
+            if ltr && i + 1 == n {
+                l1 -= outer_out + room.margin[1];
+            }
+            (x0, x1) = (x0.min(l0), x1.max(l1));
+            (y0, y1) = (y0.min(top), y1.max(bottom));
         }
         if x0 > x1 {
             // (no letters: where it stands, no wide)
@@ -484,6 +539,34 @@ fn piece_boxes(ctx: &Context, fonts: &FontCollection, set: &FontSet, style: &dyn
         out.push(Some(Rect::new(content.x + x0, content.y + y0, x1 - x0, y1 - y0)));
     }
     out
+}
+
+/// What a piece of text takes around its letters, for [`piece_boxes`].
+#[derive(Clone, Copy)]
+struct PieceRoom {
+    text: TextStyle,
+    /// `display: block`.
+    block: bool,
+    /// The room of the gaps at its start and end in the text layout: margin,
+    /// border and padding (see `PieceStyle::edges`).
+    edges: [f32; 2],
+    /// How much of each is margin (it may be negative).
+    margin: [f32; 2],
+    /// Border and padding above and below.
+    above: f32,
+    below: f32,
+}
+
+/// The [`PieceRoom`] of a piece in style `c`.
+fn piece_room(c: &ComputedStyle) -> PieceRoom {
+    let s = &c.layout;
+    let edges = piece_style(c).map_or([0.0; 2], |p| p.edges);
+    let (ml, mr) = (px(s.margin.left), px(s.margin.right));
+    let (bl, br) = (s.border.left + px(s.padding.left), s.border.right + px(s.padding.right));
+    let (start, end) = if c.text.rtl { ((mr, br), (ml, bl)) } else { ((ml, bl), (mr, br)) };
+    // (what a gap that was cut to 0 holds: no margin out of it)
+    let margin = [if edges[0] > 0.0 { edges[0] - start.1 } else { 0.0 }, if edges[1] > 0.0 { edges[1] - end.1 } else { 0.0 }];
+    PieceRoom { text: c.text, block: piece_style(c).is_some_and(|p| p.block), edges, margin, above: s.border.top + px(s.padding.top), below: s.border.bottom + px(s.padding.bottom) }
 }
 
 /// The vertical measures of text in style `st` (see [`content_area`]).
@@ -9574,8 +9657,8 @@ impl FrameState {
             // getBoundingClientRect gives)
             let runs = match font_set {
                 Some(set) if nl.style.layout.display != L::Display::None => {
-                    let style = |n: NodeId| self.layout_style(n).map(|s| (s.text, piece_style(s).is_some_and(|p| p.block)));
-                    piece_boxes(ctx, fonts, &set, &style, nl.spans(), nl.text.as_deref(), &nl.style.text, content)
+                    let style = |n: NodeId| self.layout_style(n).map(piece_room);
+                    piece_boxes(ctx, id, fonts, &set, &style, nl.spans(), nl.text.as_deref(), &nl.style.text, content)
                 }
                 _ => Vec::new(),
             };
@@ -11878,6 +11961,9 @@ impl FrameState {
             return None;
         }
         let t = l.text.as_ref()?;
+        // (the margin of a piece is outside its box: a point there is not on it)
+        let (px0, py0) = (x, y);
+        let on = |n: NodeId| self.layout(n).is_none_or(|b| !b.is_span || (px0 >= b.rect.x - l.rect.x && px0 <= b.rect.x - l.rect.x + b.rect.width && py0 >= b.rect.y - l.rect.y && py0 <= b.rect.y - l.rect.y + b.rect.height));
         let (x, y) = (x - (l.content.x - l.rect.x), y - (l.content.y - l.rect.y));
         let (x, y) = text_point((l.content.width, l.content.height), &l.style.text, x, y);
         let line = t.lines.iter().find(|ln| y >= ln.top && y < ln.top + ln.height)?;
@@ -11892,7 +11978,7 @@ impl FrameState {
         let mut n = piece;
         while n != id {
             if takes(n) {
-                return Some(piece);
+                return on(n).then_some(piece);
             }
             n = ctx.node(n)?.parent?;
         }
