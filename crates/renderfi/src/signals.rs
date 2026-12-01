@@ -1304,8 +1304,10 @@ impl Ui {
                 let mut css = if matches!(v, Value::Null | Value::Bool(_)) { String::new() } else { expr::text(&v) };
                 // (`"mask: " + sign` before `sign` has a value: as in React,
                 // where it is `mask: undefined`, the declaration is left out)
+                // (and a whole style with no value, joined to another:
+                // `a + "; " + b` with no `b` ends in `; null`)
                 if css.contains("null") {
-                    css = rf_core::effects::split_top(&css, ';').into_iter().filter(|d| d.split_once(':').is_none_or(|(_, v)| v.trim() != "null")).collect::<Vec<_>>().join(";");
+                    css = rf_core::effects::split_top(&css, ';').into_iter().filter(|d| d.trim() != "null" && d.split_once(':').is_none_or(|(_, v)| v.trim() != "null")).collect::<Vec<_>>().join(";");
                 }
                 let old = self.signals.bindings.get_mut(i as usize).and_then(Option::as_mut).and_then(|b| b.style.replace(css.as_str().into()));
                 if let Err(e) = self.replace_bound_style(node, old.as_deref(), &css) {

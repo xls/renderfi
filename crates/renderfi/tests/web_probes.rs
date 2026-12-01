@@ -112,6 +112,11 @@ fn pull_panel(ui: &mut Ui, (w, h): (f32, f32)) {
     ui.update(w, h);
 }
 
+/// The styles of the component style probe: one with a value, one with none.
+fn chip_styles(ui: &mut Ui) {
+    ui.set_data("chip.red", "color: rgb(255, 0, 0)");
+}
+
 fn runs(ui: &mut Ui) {
     let texts = ["Jack ended things. If you missed it, ", "we covered the plan for Jack", " after episode 15."];
     ui.set_list("runs", texts.iter().enumerate().map(|(i, t)| Row::new(i.to_string()).with("text", *t)).collect());
@@ -427,6 +432,11 @@ const PROBES: &[Probe] = &[
     // not wrap (nowrap): as wide as that span (gap 183; Chromium: .name
     // 104.3, .ep 104.3 x 19.59)
     probe("block-in-flex-item-span.rfml", 300.0, 80.0, &[".ep w = .name w", ".ep x = .name x", ".ep y > .name y + 10"]),
+    // the style of a use of a component with no node joins the style of
+    // the root only when both are there: a style with no value adds no
+    // `; ` and no warning (the port's ui/parts/pic.rfml with
+    // style={item.art}; as the same spans written out in Chromium)
+    probe("component-style-merge.rfml", 300.0, 200.0, &[".a color = 16711680", ".b color = 255", ".c color = 16711680", ".d color = 255", ".c h > .a h + 3", ".d h = .c h", ".b h = .a h"]).with(chip_styles),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at
