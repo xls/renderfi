@@ -427,81 +427,184 @@ impl Ui {
     /// (links, images, fields) are items of their own too (a button).
     pub(crate) fn html_nodes(&mut self, doc: &Arc<Document>, kids: &[usize], flex: bool, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Vec<NodeId> {
         let mut out = Vec::new();
-        // (an element no type has becomes a span: `html_unknown_element`)
-        let inline = |ui: &Ui, c: usize| match &doc.nodes[c].kind {
-            NodeKind::Text(_) => true,
-            NodeKind::Element { tag, .. } => match ui.type_of(tag) {
-                Some(t) => ui.is_span_type(t) || (!flex && ui.html.as_ref().is_some_and(|h| h.inline.contains(&t))),
-                None => ui.sandbox.building.is_none(),
-            },
-        };
         let blank = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Text(t) if t.trim_ascii().is_empty());
         let mut k = 0;
         while k < kids.len() {
-            if !inline(self, kids[k]) {
+            if !self.html_inline(doc, kids[k], flex) {
                 out.extend(self.build_element(doc, kids[k], errors, created));
                 k += 1;
                 continue;
             }
-            let end = (k..kids.len()).find(|&e| !inline(self, kids[e])).unwrap_or(kids.len());
-            let mut run = &kids[k..end];
+            let (run, end) = self.html_run(doc, kids, k, flex);
             k = end;
-            // space at the ends of a line of text shows nothing
-            while run.first().is_some_and(|&c| blank(c)) {
-                run = &run[1..];
-            }
-            while run.last().is_some_and(|&c| blank(c)) {
-                run = &run[..run.len() - 1];
-            }
-            let has_text = run.iter().any(|&c| matches!(doc.nodes[c].kind, NodeKind::Text(_)) && !blank(c));
-            // (a picture, a field or a button is an atomic inline box: it
-            // sits in a line also without words, as wide as it wants, at
-            // the start; boxes like it share the line)
-            let atomic = |c: usize| match &doc.nodes[c].kind {
-                NodeKind::Element { tag, .. } => tag != "a" && tag != "label" && tag != "text" && self.type_of(tag).is_some_and(|t| !self.is_span_type(t) && self.html.as_ref().is_some_and(|h| h.inline.contains(&t))),
-                NodeKind::Text(_) => false,
-            };
-            if has_text || run.iter().any(|&c| atomic(c)) {
-                out.extend(self.html_line(doc, run, errors, created));
+            if self.html_line_run(doc, run) {
+                out.extend(self.html_line(doc, run, flex, errors, created));
             } else {
-                // spans with words next to each other (and the links,
-                // labels and `<text>` among them) share one line, with the
-                // white space between them (a link, a label or a `<text>`
-                // alone is a box of its own); a span with no text in it,
-                // only boxes, is a box: a `position: absolute` one then
-                // places against its parent, as on the web, and adds
-                // nothing to a line
-                let alone = |ui: &Self, c: usize| matches!(&doc.nodes[c].kind, NodeKind::Element { tag, .. } if !ui.type_of(tag).is_some_and(|t| ui.is_span_type(t)));
-                let mut group: Option<(usize, usize)> = None;
-                for (i, &c) in run.iter().enumerate() {
+                for &c in run.iter().filter(|&&c| !blank(c)) {
                     let NodeKind::Element { tag, .. } = &doc.nodes[c].kind else { continue };
-                    let words = has_words(doc, c) && (matches!(tag.as_str(), "a" | "label" | "text") || self.type_of(tag).is_some_and(|t| self.is_span_type(t)));
-                    if words {
-                        group = Some((group.map_or(i, |g| g.0), i));
-                        continue;
+                    // (a span with no text in it, only boxes, is a box: a
+                    // `position: absolute` one then places against its
+                    // parent, as on the web, and adds nothing to a line)
+                    if self.html_span(tag) && has_words(doc, c) {
+                        out.extend(self.html_line(doc, &[c], flex, errors, created));
+                    } else if let Some((c, text)) = self.html_bare_text(doc, c) {
+                        // (a bare `<text>` alone is the text node loose
+                        // text alone is)
+                        let ty = if flex { atoms::TEXT } else { self.ctx.intern(ANONYMOUS) };
+                        out.extend(self.html_text(ty, text, doc, c, errors, created));
+                    } else {
+                        out.extend(self.build_element(doc, c, errors, created));
                     }
-                    if let Some((a, z)) = group.take() {
-                        out.extend(if a == z && alone(self, run[a]) { self.build_element(doc, run[a], errors, created) } else { self.html_line(doc, &run[a..=z], errors, created) });
-                    }
-                    out.extend(self.build_element(doc, c, errors, created));
-                }
-                if let Some((a, z)) = group {
-                    out.extend(if a == z && alone(self, run[a]) { self.build_element(doc, run[a], errors, created) } else { self.html_line(doc, &run[a..=z], errors, created) });
                 }
             }
         }
         out
     }
 
+    /// A bare `<text>` of the HTML preset (no attributes, only text in
+    /// it): it is text, as loose text is. The markup node of its text (or
+    /// of the element when it is empty) and the text.
+    pub(crate) fn html_bare_text<'d>(&self, doc: &'d Document, i: usize) -> Option<(usize, &'d str)> {
+        if !self.html_preset() {
+            return None;
+        }
+        let NodeKind::Element { tag, attrs } = &doc.nodes[i].kind else { return None };
+        if tag != "text" || !attrs.is_empty() {
+            return None;
+        }
+        match doc.nodes[i].children.as_slice() {
+            [] => Some((i, "")),
+            &[c] => match &doc.nodes[c].kind {
+                NodeKind::Text(t) => Some((c, t.as_str())),
+                NodeKind::Element { .. } => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Is markup node `c` a part of a run of text and inline elements in
+    /// a block (`flex`: a button, where only text and spans are)? A bare
+    /// `<repeat>` or `<show>` is when all it holds is: its rows stand in
+    /// its place.
+    fn html_inline(&self, doc: &Document, c: usize, flex: bool) -> bool {
+        match &doc.nodes[c].kind {
+            NodeKind::Text(_) => true,
+            NodeKind::Element { .. } if bare_template(doc, c) => doc.nodes[c].children.iter().all(|&k| self.html_inline(doc, k, flex)),
+            NodeKind::Element { tag, .. } => self.html_span(tag) || (!flex && self.type_of(tag).is_some_and(|t| self.html.as_ref().is_some_and(|h| h.inline.contains(&t)))),
+        }
+    }
+
+    /// Is an element with tag `tag` a span: a span type, or an element no
+    /// type has (it becomes a span: `html_unknown_element`)?
+    fn html_span(&self, tag: &str) -> bool {
+        match self.type_of(tag) {
+            Some(t) => self.is_span_type(t),
+            None => self.sandbox.building.is_none(),
+        }
+    }
+
+    /// The run of inline nodes in `kids` that starts at `k`, without the
+    /// space at its ends (it shows nothing at the ends of a line), and
+    /// the index after it.
+    fn html_run<'k>(&self, doc: &Document, kids: &'k [usize], k: usize, flex: bool) -> (&'k [usize], usize) {
+        let blank = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Text(t) if t.trim_ascii().is_empty());
+        let end = (k..kids.len()).find(|&e| !self.html_inline(doc, kids[e], flex)).unwrap_or(kids.len());
+        let mut run = &kids[k..end];
+        while run.first().is_some_and(|&c| blank(c)) {
+            run = &run[1..];
+        }
+        while run.last().is_some_and(|&c| blank(c)) {
+            run = &run[..run.len() - 1];
+        }
+        (run, end)
+    }
+
+    /// Is the run `run` of inline nodes one line of text? It is when it
+    /// has loose text or a `<text>` in it, words beside other nodes (a
+    /// span or a link with words: on the web they all share the line), a
+    /// picture, a field or a button (an atomic inline box: it sits in a
+    /// line also without words, as wide as it wants, at the start; boxes
+    /// like it share the line), or a bare template with words or such a
+    /// box in it (its rows share the line too, however many there are).
+    fn html_line_run(&self, doc: &Document, run: &[usize]) -> bool {
+        let members = run.iter().filter(|&&c| !matches!(&doc.nodes[c].kind, NodeKind::Text(t) if t.trim_ascii().is_empty())).count();
+        let text = |c: usize| match &doc.nodes[c].kind {
+            NodeKind::Text(t) => !t.trim_ascii().is_empty(),
+            NodeKind::Element { tag, .. } => tag == "text" || (bare_template(doc, c) && self.html_words(doc, c)),
+        };
+        run.iter().any(|&c| text(c) || self.html_atomic(doc, c)) || (members >= 2 && run.iter().any(|&c| self.html_words(doc, c)))
+    }
+
+    /// Is markup node `c` an atomic inline box (a picture, a field, a
+    /// button), or a bare template with one in it?
+    fn html_atomic(&self, doc: &Document, c: usize) -> bool {
+        match &doc.nodes[c].kind {
+            NodeKind::Element { .. } if bare_template(doc, c) => doc.nodes[c].children.iter().any(|&k| self.html_atomic(doc, k)),
+            NodeKind::Element { tag, .. } => tag != "a" && tag != "label" && tag != "text" && self.type_of(tag).is_some_and(|t| !self.is_span_type(t) && self.html.as_ref().is_some_and(|h| h.inline.contains(&t))),
+            NodeKind::Text(_) => false,
+        }
+    }
+
+    /// Does markup node `c` bring words to a line: text, a `<text>`, a
+    /// span or a link with words, or a bare template with one of these?
+    fn html_words(&self, doc: &Document, c: usize) -> bool {
+        match &doc.nodes[c].kind {
+            NodeKind::Text(t) => !t.trim_ascii().is_empty(),
+            NodeKind::Element { .. } if bare_template(doc, c) => doc.nodes[c].children.iter().any(|&k| self.html_words(doc, k)),
+            NodeKind::Element { tag, .. } if tag == "text" => true,
+            NodeKind::Element { tag, .. } => (tag == "a" || tag == "label" || self.html_span(tag)) && has_words(doc, c),
+        }
+    }
+
+    /// Where the rows of the bare `<repeat>` or `<show>` `i` of `doc` are
+    /// built (see [`crate::data::Template::host`]): the tag of the text
+    /// they are pieces of (a `p`, a `span`, or `anonymous-text` when the
+    /// template is in a line of text of a block), else the tag of the
+    /// element it is in. Through other bare templates; at the top of a
+    /// template's own document, the host of the row being built.
+    pub(crate) fn template_host(&self, doc: &Document, i: usize) -> Option<String> {
+        let Some(p) = doc.nodes[i].parent else { return self.data.row_host.clone() };
+        let NodeKind::Element { tag, .. } = &doc.nodes[p].kind else { return None };
+        if !self.html_preset() {
+            return Some(tag.clone());
+        }
+        let in_line = |kids: &[usize], flex: bool| {
+            let Some(k) = kids.iter().position(|&c| c == i) else { return false };
+            if !self.html_inline(doc, i, flex) {
+                return false;
+            }
+            let start = (0..k).rev().find(|&s| !self.html_inline(doc, kids[s], flex)).map_or(0, |s| s + 1);
+            self.html_line_run(doc, self.html_run(doc, kids, start, flex).0)
+        };
+        if bare_template(doc, p) {
+            let host = self.template_host(doc, p);
+            if host.as_deref().is_some_and(|t| self.html_text_host(t)) {
+                return host;
+            }
+            // (the rows of `p` are built as the content of a block)
+            return if in_line(&doc.nodes[p].children, false) { Some(ANONYMOUS.into()) } else { host };
+        }
+        let Some(h) = self.html.as_deref() else { return Some(tag.clone()) };
+        if let Some(t) = self.type_of(tag)
+            && h.blocks.contains(&t)
+            && in_line(&doc.nodes[p].children, h.button == Some(t))
+        {
+            return Some(ANONYMOUS.into());
+        }
+        Some(tag.clone())
+    }
+
     /// One text node for the markup nodes `run` (text and inline
-    /// elements): a plain text node for text alone, else an anonymous
-    /// text with the run as its pieces.
-    fn html_line(&mut self, doc: &Arc<Document>, run: &[usize], errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
-        // only text: a plain text node, as without the preset
+    /// elements): an anonymous text with the run as its pieces, or with
+    /// the text when it is text alone (in a button (`flex`) a plain text
+    /// node, its label). Selectors do not see an anonymous text: loose
+    /// text is no element on the web.
+    fn html_line(&mut self, doc: &Arc<Document>, run: &[usize], flex: bool, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
         if let [c] = run
             && let NodeKind::Text(t) = &doc.nodes[*c].kind
         {
-            return self.html_text(atoms::TEXT, t, doc, *c, errors, created);
+            let ty = if flex { atoms::TEXT } else { self.ctx.intern(ANONYMOUS) };
+            return self.html_text(ty, t, doc, *c, errors, created);
         }
         let anonymous = self.ctx.intern(ANONYMOUS);
         let line = self.html_text(anonymous, "", doc, run[0], errors, created)?;
@@ -718,6 +821,15 @@ impl Ui {
 }
 
 /// Is there text that shows (not only spaces) in markup node `i`?
+/// Is markup element `i` a `<repeat>` or a `<show>` with no box (no
+/// class, id or style): its rows stand in its place.
+fn bare_template(doc: &Document, i: usize) -> bool {
+    match &doc.nodes[i].kind {
+        NodeKind::Element { tag, attrs } => (tag == "repeat" || tag == "show") && !attrs.iter().any(|a| matches!(a.name.as_str(), "class" | "id" | "style")),
+        NodeKind::Text(_) => false,
+    }
+}
+
 fn has_words(doc: &Document, i: usize) -> bool {
     match &doc.nodes[i].kind {
         NodeKind::Text(t) => !t.trim_ascii().is_empty(),

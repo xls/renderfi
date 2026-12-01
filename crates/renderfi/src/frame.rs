@@ -3256,18 +3256,107 @@ fn pieces<'a>(
             item_gaps(&mut out, gap, |c| styles(c).is_some_and(|s| s.out_of_flow));
         }
     }
+    // on a web page a collapsible space at the start of the text starts
+    // its first line and shows nothing (CSS), in pieces too (the text of
+    // a row that is a whole inline-block, say), unless a box comes before
+    // it: the values of `<text>` and of rows change while the page runs
+    // (the parser took the space off text written in the page)
+    if rich && types.anonymous.is_some() && !out.items {
+        let start: usize = out.list.iter().take_while(|p| p.text.is_empty()).count();
+        // (a block before it, a `display: block` ::before, ends a line)
+        let boxed_before = out.inlines.iter().any(|&(o, b)| o == 0 && b != NodeId::NULL && !styles(b).is_some_and(|s| s.block || s.block_box));
+        if !boxed_before
+            && let Some(first) = out.list.get_mut(start)
+            && first.text.starts_with(' ')
+            && first.style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0
+        {
+            let n = first.text.len() - first.text.trim_start_matches(' ').len();
+            first.text = match std::mem::take(&mut first.text) {
+                Cow::Borrowed(t) => Cow::Borrowed(&t[n..]),
+                Cow::Owned(t) => Cow::Owned(t[n..].to_string()),
+            };
+            let shift = |o: usize| o - o.min(n);
+            out.inlines.iter_mut().for_each(|e| e.0 = shift(e.0));
+            out.boxed.iter_mut().for_each(|e| (e.1, e.2) = (shift(e.1), shift(e.2)));
+        }
+    }
+    // (and so does one at the end of its last line, unless a box comes
+    // after it)
+    if types.anonymous.is_some() && !out.placeholder && !is_kind(ctx, node, types.input) {
+        let len: usize = out.list.iter().map(|p| p.text.len()).sum();
+        let spaces = out.list.iter().rev().find(|p| !p.text.is_empty()).map_or(0, |p| p.text.len() - p.text.trim_end_matches(' ').len());
+        // (no box stands in the line after the space; the room of an
+        // empty span after it does not keep it, nor a block, a `display:
+        // block` ::after, which starts a line)
+        let after = out.inlines.iter().any(|&(o, b)| o > len - spaces && b != NodeId::NULL && !styles(b).is_some_and(|s| s.block || s.block_box));
+        if !after
+            && let Some(last) = out.list.iter_mut().rev().find(|p| !p.text.is_empty())
+            && last.text.ends_with(' ')
+            && last.style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0
+        {
+            last.text = match std::mem::take(&mut last.text) {
+                Cow::Borrowed(t) => Cow::Borrowed(t.trim_end_matches(' ')),
+                Cow::Owned(t) => Cow::Owned(t.trim_end_matches(' ').to_string()),
+            };
+            let end = len - spaces;
+            out.inlines.iter_mut().for_each(|e| e.0 = e.0.min(end));
+            out.boxed.iter_mut().for_each(|e| (e.1, e.2) = (e.1.min(end), e.2.min(end)));
+        }
+    }
     out
 }
 
-/// The text of a web page with its line breaks as `white-space` shows
-/// them: a line break that a page read as HTML has in its text (a run of
+/// The text of a web page with its white space as `white-space` shows
+/// it: a line break that a page read as HTML has in its text (a run of
 /// white space with a line break, see rf-markup) is a space unless
-/// `white-space` keeps line breaks (`pre-line`, `pre-wrap` ...).
+/// `white-space` keeps line breaks (`pre-line`, `pre-wrap` ...). Unless it
+/// keeps spaces (`pre`, `pre-wrap`, `break-spaces`), a run of spaces is
+/// one space: the parser collapsed the text written in the page, but not
+/// a value that comes in while the page runs (`pre {x} post`).
 fn shown_breaks<'a>(text: Cow<'a, str>, st: &TextStyle, types: TextTypes) -> Cow<'a, str> {
-    if types.anonymous.is_none() || !text.contains('\n') || (st.rare != 0 && st.rare().text4 & rf_core::style::TextRare::KEEP_BREAKS != 0) {
+    if types.anonymous.is_none() {
         return text;
     }
-    Cow::Owned(text.replace('\n', " "))
+    let keep_breaks = st.rare != 0 && st.rare().text4 & rf_core::style::TextRare::KEEP_BREAKS != 0;
+    if st.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) != 0 {
+        if !text.contains('\n') || keep_breaks {
+            return text;
+        }
+        return Cow::Owned(text.replace('\n', " "));
+    }
+    let b = text.as_bytes();
+    let collapses = b.iter().enumerate().any(|(i, &c)| match c {
+        b'\t' => true,
+        b'\n' => !keep_breaks || b.get(i + 1) == Some(&b' '),
+        b' ' => b.get(i + 1).is_some_and(|&d| d == b' ' || d == b'\t' || (keep_breaks && d == b'\n')),
+        _ => false,
+    });
+    if !collapses {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut space = false;
+    for ch in text.chars() {
+        match ch {
+            // (spaces around a kept line break go)
+            '\n' if keep_breaks => {
+                space = false;
+                out.push('\n');
+            }
+            ' ' | '\t' | '\n' => space = !out.ends_with('\n'),
+            _ => {
+                if space {
+                    out.push(' ');
+                    space = false;
+                }
+                out.push(ch);
+            }
+        }
+    }
+    if space {
+        out.push(' ');
+    }
+    Cow::Owned(out)
 }
 
 /// The pieces and boxes of `children` for [`pieces`]: `start` is where the
@@ -3460,6 +3549,45 @@ fn item_gaps(out: &mut Pieces, gap: f32, out_of_flow: impl Fn(NodeId) -> bool) {
     out.gaps = with.iter().filter(|e| e.1 == NodeId::NULL).map(|e| e.2).collect();
 }
 
+/// The display set on node `n` itself when it is `none` or `contents`
+/// (the markup sets it on a `<show>` and a `<repeat>`): what it is before
+/// it is styled.
+fn set_display(n: &rf_core::Node) -> Option<Atom> {
+    match n.get_set(atoms::DISPLAY) {
+        Some(Value::Atom(d)) => Some(*d),
+        Some(Value::String(d)) if &**d == "none" => Some(atoms::NONE),
+        Some(Value::String(d)) if &**d == "contents" => Some(atoms::CONTENTS),
+        _ => None,
+    }
+}
+
+/// Is `node` loose text of a web page (an anonymous piece), or a node
+/// without a box (a `<show>`, a `<repeat>`) with only such text in it?
+fn text_piece(ctx: &Context, node: NodeId) -> bool {
+    let Some(n) = ctx.node(node) else { return true };
+    let name = ctx.registry().get(n.ty).and_then(|t| ctx.atom_name(t.name));
+    if name.as_deref() == Some(crate::html::ANONYMOUS_SPAN) {
+        return true;
+    }
+    match set_display(n) {
+        Some(d) if d == atoms::NONE => true,
+        Some(d) if d == atoms::CONTENTS => n.get_set(atoms::CLASS).is_none() && n.children.iter().all(|&c| text_piece(ctx, c)),
+        _ => false,
+    }
+}
+
+/// Is `node` a node without a box that holds nothing now: a `<show>` that
+/// is false, or a `<show>` or a `<repeat>` with only such nodes in it (by
+/// the display the markup sets on them, so before they are styled)?
+fn holds_nothing(ctx: &Context, node: NodeId) -> bool {
+    let Some(n) = ctx.node(node) else { return true };
+    match set_display(n) {
+        Some(d) if d == atoms::NONE => true,
+        Some(d) if d == atoms::CONTENTS => n.get_set(atoms::CLASS).is_none() && n.children.iter().all(|&c| holds_nothing(ctx, c)),
+        _ => false,
+    }
+}
+
 /// Does `node` flow in a text node it is in (as a piece of its text): a
 /// span, a text node (not a field) with `display: inline`, or a node with
 /// no box on a web page (`display: contents`, a `<repeat>`: its children
@@ -3540,11 +3668,31 @@ fn in_text_above(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Optio
 /// line ([`blockified_box`]: a positioned one, say) is such a box too.
 fn span_words(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>]) -> bool {
     let Some(n) = ctx.node(node) else { return false };
+    if n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) {
+        return true;
+    }
     // (on a web page an inline svg, picture or inline-block is a box in a
     // line too: the span is a line with its strut, not a box around it)
     let atomic_inline = |c: NodeId| types.anonymous.is_some() && (is_kind(ctx, c, types.svg) || is_kind(ctx, c, types.image) || style_in(layouts, c).is_some_and(|s| s.inline_box));
     let in_line = |c: NodeId| (is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text) || atomic_inline(c)) && !style_in(layouts, c).is_some_and(blockified_box);
-    n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.children.iter().any(|&c| in_line(c))
+    // (through the nodes without a box of a web page: an empty `<repeat>`
+    // is no child, the rows of one are)
+    fn kids(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>], in_line: &dyn Fn(NodeId) -> bool, any: &mut bool) -> bool {
+        let Some(n) = ctx.node(node) else { return false };
+        n.children.iter().any(|&c| {
+            if types.anonymous.is_some() && style_in(layouts, c).is_some_and(no_box) {
+                return kids(ctx, c, types, layouts, in_line, any);
+            }
+            // (a node not shown, a false `<show>`: not there)
+            if types.anonymous.is_some() && style_in(layouts, c).is_some_and(|cs| cs.layout.display == L::Display::None) {
+                return false;
+            }
+            *any = true;
+            in_line(c)
+        })
+    }
+    let mut any = false;
+    kids(ctx, node, types, layouts, &in_line, &mut any) || !any
 }
 
 /// The style of `node` in `layouts`.
@@ -3625,7 +3773,10 @@ fn takes_pointer(ctx: &Context, node: NodeId) -> bool {
         let set = ctx.get_set(node, h).cloned().or_else(|| ctx.type_default(node, h));
         set.is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
     });
-    handler || ctx.lookup_atom("for").and_then(|f| ctx.get_set(node, f)).is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+    // (a label acts on a click: it focuses or clicks its control, the one
+    // it is for or the one inside it)
+    let label = || ctx.node(node).and_then(|n| ctx.registry().get(n.ty)).and_then(|t| ctx.atom_name(t.name)).is_some_and(|t| &*t == "label");
+    handler || ctx.lookup_atom("for").and_then(|f| ctx.get_set(node, f)).is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty())) || label()
 }
 
 /// The text a text node shows: the translation of `text-key` if there is one,
@@ -3979,13 +4130,7 @@ impl<'a> El<'a> {
         self.ctx.node(id).is_some_and(|n| match self.type_name(n.ty) {
             crate::html::ANONYMOUS => true,
             "show" | "repeat" => {
-                n.get_set(atoms::CLASS).is_none()
-                    && n.get_set(atoms::ID).is_none()
-                    && match n.get_set(atoms::DISPLAY) {
-                        Some(Value::Atom(d)) => *d == atoms::CONTENTS || *d == atoms::NONE,
-                        Some(Value::String(d)) => &**d == "contents" || &**d == "none",
-                        _ => false,
-                    }
+                n.get_set(atoms::CLASS).is_none() && n.get_set(atoms::ID).is_none() && set_display(n).is_some_and(|d| d == atoms::CONTENTS || d == atoms::NONE)
             }
             _ => false,
         })
@@ -3997,6 +4142,14 @@ impl<'a> El<'a> {
     #[inline]
     pub(crate) fn is_anonymous(&self, id: NodeId) -> bool {
         self.ctx.node(id).is_some_and(|n| matches!(self.type_name(n.ty), crate::html::ANONYMOUS | crate::html::ANONYMOUS_SPAN))
+    }
+
+    /// `id` is no child for selectors that count children (`:first-child`,
+    /// `+`): anonymous text, or the marker of a list item (`::marker`
+    /// rules match it, see markers.rs).
+    #[inline]
+    fn is_unseen(&self, id: NodeId) -> bool {
+        self.ctx.node(id).is_some_and(|n| matches!(self.type_name(n.ty), crate::html::ANONYMOUS | crate::html::ANONYMOUS_SPAN | crate::markers::MARKER))
     }
 
     fn type_name(&self, ty: TypeId) -> &str {
@@ -4019,11 +4172,13 @@ impl<'a> El<'a> {
     }
 
     /// The children selectors see under `id`: the children of `<show>` and
-    /// `<repeat>` nodes in their place, without `::before` and `::after`.
+    /// `<repeat>` nodes in their place, without `::before` and `::after`,
+    /// anonymous text (loose text in a `p` is no element) and the marker
+    /// of a list item.
     /// None when it is the plain list of children (nearly always).
     pub(crate) fn seen_children(&self, id: NodeId) -> Option<Vec<NodeId>> {
         let kids = &self.ctx.node(id)?.children;
-        if !kids.iter().any(|&c| self.is_structural(c)) {
+        if !kids.iter().any(|&c| self.is_structural(c) || self.is_unseen(c)) {
             return None;
         }
         let mut out = Vec::with_capacity(kids.len());
@@ -4031,11 +4186,23 @@ impl<'a> El<'a> {
         while let Some(c) = todo.pop() {
             if self.is_structural(c) {
                 todo.extend(self.ctx.node(c).map_or(&[][..], |n| &n.children).iter().rev());
-            } else if !self.is_generated(c) && !self.is_anonymous(c) {
+            } else if !self.is_generated(c) && !self.is_unseen(c) {
                 out.push(c);
             }
         }
         Some(out)
+    }
+
+    /// Has `id` loose text with words among its children (an anonymous
+    /// piece, also in a `<show>` or a `<repeat>`)? Selectors do not see
+    /// such a child, but it is content: its parent is not `:empty`.
+    fn has_anonymous_text(&self, id: NodeId) -> bool {
+        self.ctx.node(id).is_some_and(|n| {
+            n.children.iter().any(|&c| {
+                (self.is_anonymous(c) && self.ctx.node(c).and_then(|k| k.get_set(atoms::TEXT)).and_then(Value::as_str).is_some_and(|t| !t.is_empty()))
+                    || (self.is_structural(c) && self.has_anonymous_text(c))
+            })
+        })
     }
 
     /// The place of this node among the children of `p`, its parent, and
@@ -4228,7 +4395,7 @@ impl Element for El<'_> {
     fn has_text(&self) -> bool {
         let n = self.node();
         let own = n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.get_set(atoms::TEXT_KEY).and_then(Value::as_str).is_some_and(|t| !t.is_empty());
-        own && !self.ctx.registry().find(atoms::INPUT).is_some_and(|i| self.ctx.registry().is_a(n.ty, i))
+        (own && !self.ctx.registry().find(atoms::INPUT).is_some_and(|i| self.ctx.registry().is_a(n.ty, i))) || self.has_anonymous_text(self.id)
     }
     fn host(&self) -> Option<Self> {
         let h = self.node().host;
@@ -5049,6 +5216,15 @@ fn layout_unit_floor(h: f32) -> f32 {
 }
 
 impl Adapter<'_> {
+    /// Has `node` no children, or only nodes without a box that hold
+    /// none, nodes not shown and empty pieces of text (an empty
+    /// `<repeat>`, a false `<show>` of a web page, an empty value)?
+    fn no_children(&self, node: NodeId) -> bool {
+        let empty_piece = |c: NodeId| (is_kind(self.ctx, c, self.types.span) || is_kind(self.ctx, c, self.types.text)) && self.ctx.node(c).is_some_and(|k| k.children.is_empty() && k.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty));
+        let gone = |c: NodeId| empty_piece(c) || self.computed(c).is_none_or(|cs| cs.layout.display == L::Display::None || (no_box(cs) && self.no_children(c)));
+        self.ctx.node(node).is_some_and(|n| n.children.iter().all(|&c| self.types.anonymous.is_some() && gone(c)))
+    }
+
     /// `measure` for a text node.
     fn measure_text(&self, node: NodeId, known: L::Size<Option<f32>>, available: L::Size<L::AvailableSpace>, set: FontSet, ts: &TextStyle) -> Option<L::Size<f32>> {
         let p = self.pieces(node);
@@ -5059,7 +5235,7 @@ impl Adapter<'_> {
         // like an `a` or a `p` with nothing in it: no line, as in CSS)
         let web_text = self.types.anonymous.is_some() && !is_kind(self.ctx, node, self.types.input) && self.ctx.node(node).is_some_and(|n| Some(n.ty) != self.types.text);
         if (is_kind(self.ctx, node, self.types.span) || web_text)
-            && self.ctx.node(node).is_some_and(|n| n.children.is_empty())
+            && self.no_children(node)
             && p.inlines.is_empty()
             && p.list.iter().all(|p| p.text.is_empty())
             && self.computed(node).is_some_and(|cs| {
@@ -6122,6 +6298,22 @@ impl FrameState {
             } else {
                 pass.todo.push(id);
             }
+            // A `<show>` or a `<repeat>` in an anonymous text that got or
+            // lost children: the text has something in it now, or nothing
+            // (`anonymous_without_box`)
+            if n.dirty & CHILDREN != 0
+                && pass.types.anonymous.is_some()
+                && el(id).is_structural(id)
+            {
+                let mut at = n.parent;
+                while let Some(p) = at {
+                    if is_kind(ctx, p, pass.types.anonymous) {
+                        pass.todo.push(p);
+                        break;
+                    }
+                    at = if el(p).is_structural(p) { ctx.node(p).and_then(|k| k.parent) } else { None };
+                }
+            }
             // A span that got or lost children: its text node has boxes
             // inside now, or has none any more (`boxed` in `style_node`).
             if n.dirty & CHILDREN != 0
@@ -6200,6 +6392,17 @@ impl FrameState {
                     continue;
                 }
                 selector_change(index, el(*node), *prop, old, n.get_set(*prop), invs.entry(*node).or_default());
+                // the words of an anonymous piece came or went: what
+                // `:empty` sees of the element it is in (`El::has_text`)
+                let words = |v: Option<&Value>| v.and_then(Value::as_str).is_some_and(|t| !t.is_empty());
+                if *prop == atoms::TEXT
+                    && index.reach().empty
+                    && words(Some(old)) != words(n.get_set(*prop))
+                    && el(*node).is_anonymous(*node)
+                    && let Some(p) = el(*node).seen_parent(*node)
+                {
+                    index.invalidation(el(p), Change::Text, invs.entry(p).or_default());
+                }
                 // (an svg node's own class, attribute or state may change
                 // what the rules for the shapes inside give: svg_shapes.rs)
                 if shapes && is_kind(ctx, *node, pass.types.svg) {
@@ -8107,8 +8310,16 @@ impl FrameState {
             let own_button = s.layout.fit_in_block && !s.items;
             Some(matches!(s.layout.display, L::Display::Flex | L::Display::Grid) && !own_button && !text_leaf(ctx, at, types, &self.layouts))
         };
-        if items().unwrap_or(false) {
+        // (nothing in it: only `<show>` and `<repeat>` nodes that show
+        // nothing now. It is no line, no item, and the margins around it
+        // collapse)
+        if !n.children.is_empty() && n.children.iter().all(|&c| holds_nothing(ctx, c)) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty) {
             return true;
+        }
+        // (texts side by side are one item, as CSS makes one anonymous
+        // item of a run of text: only a box among them splits them)
+        if items().unwrap_or(false) {
+            return n.children.iter().any(|&c| !text_piece(ctx, c));
         }
         let mut boxes = false;
         for &c in &n.children {

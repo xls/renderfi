@@ -100,7 +100,7 @@ fn a_button_holds_elements() {
     assert_eq!(ui.accessible_name(save), "Save");
     // a button in a line of text is a box in that line
     let line = id(&ui, "line");
-    assert_eq!(kids(&ui, line), ["span", "button", "span"]);
+    assert_eq!(kids(&ui, line), ["anonymous-span", "button", "anonymous-span"]);
     assert_eq!(ui.layout(line).unwrap().text.as_ref().unwrap().lines.len(), 1);
     assert!(ui.take_warnings().iter().all(|w| w.contains("no image named")));
 }
@@ -179,9 +179,9 @@ const INLINE: &str = r#"<link rel="preset" href="html">
 fn inline_elements_nest_and_inherit() {
     let (ui, _) = load(INLINE);
     // the tree is the markup's
-    assert_eq!(kids(&ui, id(&ui, "deep")), ["span", "b", "span"]);
-    assert_eq!(kids(&ui, id(&ui, "b1")), ["span", "i"]);
-    assert_eq!(kids(&ui, id(&ui, "i1")), ["span", "u"]);
+    assert_eq!(kids(&ui, id(&ui, "deep")), ["anonymous-span", "b", "anonymous-span"]);
+    assert_eq!(kids(&ui, id(&ui, "b1")), ["anonymous-span", "i"]);
+    assert_eq!(kids(&ui, id(&ui, "i1")), ["anonymous-span", "u"]);
     // the innermost piece has the look of every element around it, rules too
     let s = ui.layout(id(&ui, "u1")).unwrap().style.text;
     assert!(s.bold() && s.italic, "bold from <b>, italic from <i>");
@@ -236,7 +236,7 @@ fn a_link_that_breaks_across_lines_is_one_link() {
 fn elements_inside_a_link_are_the_link() {
     let (mut ui, _) = load(INLINE);
     let (a2, b2) = (id(&ui, "a2"), id(&ui, "b2"));
-    assert_eq!(kids(&ui, a2), ["span", "span", "b"]);
+    assert_eq!(kids(&ui, a2), ["span", "anonymous-span", "b"]);
     // the pointer is on the bold word; the action is the link's
     let p = piece_point(&ui, b2, 1);
     assert_eq!(ui.hit_test(p.0, p.1), Some(b2));

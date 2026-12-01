@@ -1,0 +1,873 @@
+//! RFML's template elements (`<text>`, `<show>`, `<repeat>` and a bound
+//! value `{x}`) on a page of the HTML preset are no boxes of their own:
+//! a page written with them lays out as the same HTML written out. A
+//! random test makes small pages and for each a twin with template
+//! elements, changes the lists, conditions and values of the twin, and
+//! compares its boxes and styles with a new build of the written-out page.
+//!
+//! `RF_CASES` (cases), `RF_STEPS` (changes per case), `RF_SEED` (one
+//! case: the seed a failure printed).
+//! `RF_ALL=1` goes on after a failure and prints each reduced case,
+//! `RF_FULL=1` prints the case as it failed too.
+//!
+//! Seams the pages leave out, still open:
+//! - A template that holds blocks, among text: whether it splits the line
+//!   depends on what it shows now, which the markup cannot know when it
+//!   builds the lines (`cd <show when={s}><p/></show><i/>`).
+//! - A link or a label alone among blocks is a block of its own (as wide
+//!   as the block); beside a template it is in a line, also when the
+//!   template shows nothing.
+//! - Pieces of text beside an element in a flex or grid box are items
+//!   each (the run of text should be one item: web probe
+//!   flex-text-run-beside-box.rfml).
+//! - The parser takes off a space next to an empty inline element, or
+//!   before an inline `::after`, as at the end of a line; a browser keeps
+//!   it when CSS makes the element a box (an inline-block, padding, a
+//!   `::before`). So inline elements here are never empty and the
+//!   pseudo-elements are blocks, on boxes that hold no text of their own
+//!   (a block in a line: the space before it is counted in the box of
+//!   the inline element before it).
+//! - An empty value alone in a flex or grid box is an empty item, and
+//!   one alone between blocks keeps their margins apart.
+//! - A span alone among blocks whose words all come from templates is a
+//!   line while they show words and a box (with the boxes of a span with
+//!   no words) while they show none, as written out; the markup decides
+//!   once, by the words the templates can show.
+//! - Two pieces of text with no space between them make one word on the
+//!   web (`{a}{b}`), but a line can break between them (a twin's lines
+//!   differ from the written-out page's). So each text here ends with a
+//!   space.
+
+use crate::*;
+use rf_core::atoms;
+use std::fmt::Write as _;
+
+const W: f32 = 300.0;
+const H: f32 = 3000.0;
+
+const CSS: &str = "
+.fx { display: flex; gap: 4px; flex-wrap: wrap }
+.col { display: flex; flex-direction: column; gap: 2px }
+.gr { display: grid; grid-template-columns: 1fr 1fr; gap: 3px }
+.ib { display: inline-block; padding: 1px }
+.w { width: 90px }
+.pb::before { content: '>'; display: block }
+.pa::after { content: '<'; display: block }
+.e:first-child { padding-top: 1px }
+.e:last-child { padding-bottom: 2px }
+.e:nth-child(2n) { margin-left: 3px }
+.e:nth-child(3) { color: rgb(200, 0, 0) }
+.e:nth-last-child(2) { font-weight: bold }
+.e:only-child { border-left: 1px solid }
+.e:empty { padding-right: 5px }
+.e + .e { margin-top: 1px }
+.k ~ .e { letter-spacing: 1px }
+.e:has(> .k) { background-color: #eee }
+.e:first-of-type { text-decoration: underline }
+.e:last-of-type { word-spacing: 2px }
+";
+
+struct Rng(u64);
+impl Rng {
+    fn new(seed: u64) -> Rng {
+        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+    /// True with `p` percent.
+    fn chance(&mut self, p: usize) -> bool {
+        self.below(100) < p
+    }
+}
+
+/// A node of a page. The twin writes the template ones as template
+/// elements; the written-out page writes what they show.
+#[derive(Clone, Debug)]
+enum N {
+    El(&'static str, String, Vec<N>),
+    Txt(String),
+    /// `<text>s</text>`, or `<text>{"s"}</text>` when true
+    TextEl(String, bool),
+    /// `pre{vK}post`: a text with a bound value
+    Mix(String, usize, String),
+    Show(usize, Vec<N>),
+    Repeat(usize, Vec<N>),
+    /// `{item.t}` in a repeat
+    Item,
+    /// `<show when={item.on}>` in a repeat
+    ItemShow(Vec<N>),
+}
+
+#[derive(Clone, Debug)]
+struct RowData {
+    key: String,
+    t: String,
+    on: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct State {
+    vals: Vec<String>,
+    /// Which values can be empty: those in a text (an empty value alone in
+    /// a flex box is an item, see the module docs).
+    blank: Vec<bool>,
+    shows: Vec<bool>,
+    lists: Vec<Vec<RowData>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ctx {
+    Block,
+    /// blocks only (and templates of blocks)
+    Blocks,
+    Inline,
+    /// text among blocks, in a template: no link (a link alone among
+    /// blocks is a block, see the module docs)
+    Run,
+    /// texts only (the items of a flex or grid box)
+    Texts,
+    List,
+}
+
+struct Gen<'a> {
+    r: &'a mut Rng,
+    st: State,
+    budget: usize,
+    repeat_depth: usize,
+}
+
+const WORDS: &[&str] = &["ab", "cd", "efg", "h i", "jk lm", "nopq", "r"];
+
+impl Gen<'_> {
+    fn words(&mut self) -> String {
+        let mut s = String::new();
+        if self.r.chance(25) {
+            s.push(' ');
+        }
+        s.push_str(WORDS[self.r.below(WORDS.len())]);
+        if self.r.chance(15) {
+            s.push(' ');
+            s.push_str(WORDS[self.r.below(WORDS.len())]);
+        }
+        // (a text ends with a space: two pieces never make one word, see
+        // the module docs)
+        s.push(' ');
+        s
+    }
+
+    fn value(&mut self, blank: bool) -> String {
+        if blank && self.r.chance(10) { String::new() } else { self.words() }
+    }
+
+    fn row(&mut self, key: usize) -> RowData {
+        RowData { key: format!("k{key}"), t: self.words(), on: self.r.chance(60) }
+    }
+
+    fn class(&mut self, extra: &[&str]) -> String {
+        let mut c = String::from("e");
+        for x in extra {
+            if self.r.chance(20) {
+                c.push(' ');
+                c.push_str(x);
+            }
+        }
+        c
+    }
+
+    fn kids(&mut self, ctx: Ctx, depth: usize) -> Vec<N> {
+        let n = self.r.below(if depth == 0 { 6 } else { 4 });
+        // (blocks only, with templates of blocks, or blocks and text)
+        let ctx = if ctx == Ctx::Block && self.r.chance(30) { Ctx::Blocks } else { ctx };
+        let mut out = Vec::new();
+        for _ in 0..n {
+            if self.budget == 0 {
+                break;
+            }
+            out.push(self.node(ctx, depth));
+        }
+        out
+    }
+
+    fn node(&mut self, ctx: Ctx, depth: usize) -> N {
+        self.budget = self.budget.saturating_sub(1);
+        let deep = depth >= 4;
+        if ctx == Ctx::List {
+            return match self.r.below(if deep { 1 } else { 4 }) {
+                1 => self.show(ctx, depth),
+                2 => self.repeat(ctx, depth),
+                _ => {
+                    let c = self.class(&["k", "pb", "pa", "fx"]);
+                    let kids = self.box_kids(&c, depth);
+                    N::El("li", c, kids)
+                }
+            };
+        }
+        let roll = match ctx {
+            Ctx::Blocks if deep => 87,
+            Ctx::Blocks => [38, 51, 77, 87, 94][self.r.below(5)],
+            Ctx::Texts if self.repeat_depth > 0 => [0, 15, 23, 29, 34, 38, 51][self.r.below(7)],
+            Ctx::Texts => [0, 15, 23, 38, 51][self.r.below(5)],
+            _ => self.r.below(if deep { 5 } else { 100 }),
+        };
+        match roll {
+            0..=1 => N::Txt(self.words()),
+            2 => N::TextEl(self.words(), self.r.chance(50)),
+            3 => {
+                let k = self.st.vals.len();
+                let blank = ctx == Ctx::Inline;
+                let v = self.value(blank);
+                self.st.vals.push(v);
+                self.st.blank.push(blank);
+                N::Mix(if self.r.chance(50) { self.words() } else { String::new() }, k, if self.r.chance(50) { self.words() } else { String::new() })
+            }
+            4 if self.repeat_depth > 0 => N::Item,
+            4 => N::Txt(self.words()),
+            5..=14 => N::Txt(self.words()),
+            15..=22 => N::TextEl(self.words(), self.r.chance(50)),
+            23..=28 => {
+                let k = self.st.vals.len();
+                let blank = ctx == Ctx::Inline;
+                let v = self.value(blank);
+                self.st.vals.push(v);
+                self.st.blank.push(blank);
+                N::Mix(if self.r.chance(50) { self.words() } else { String::new() }, k, if self.r.chance(50) { self.words() } else { String::new() })
+            }
+            29..=33 if self.repeat_depth > 0 => N::Item,
+            34..=37 if self.repeat_depth > 0 => N::ItemShow(self.kids_in_template(ctx, depth)),
+            38..=50 => self.show(ctx, depth),
+            51..=62 => self.repeat(ctx, depth),
+            63..=70 => {
+                let tag = ["span", "b", "i", "em"][self.r.below(4)];
+                let c = self.class(&["k"]);
+                let kids = self.inline_kids(depth);
+                N::El(tag, c, kids)
+            }
+            // (a link alone among blocks is a block: in text only, see the
+            // module docs)
+            71..=73 if ctx == Ctx::Inline => {
+                let c = self.class(&["k"]);
+                N::El("a", c, vec![N::Txt(self.words())])
+            }
+            74..=76 => {
+                let c = format!("{} ib", self.class(&["k"]));
+                let kids = self.inline_kids(depth);
+                N::El("span", c, kids)
+            }
+            _ if matches!(ctx, Ctx::Inline | Ctx::Run) => N::Txt(self.words()),
+            77..=86 => {
+                let c = self.class(&["k", "pb", "pa", "fx", "col", "gr", "w"]);
+                let tag = if self.r.chance(80) { "div" } else { "section" };
+                let kids = self.box_kids(&c, depth);
+                N::El(tag, c, kids)
+            }
+            87..=93 => {
+                let c = self.class(&["k", "w"]);
+                N::El("p", c, self.kids(Ctx::Inline, depth + 1))
+            }
+            _ => {
+                let c = self.class(&["k", "w"]);
+                let tag = if self.r.chance(50) { "ul" } else { "ol" };
+                N::El(tag, c, self.kids(Ctx::List, depth + 1))
+            }
+        }
+    }
+
+    /// The children of an inline element: text first, so never none (the
+    /// parser takes the space next to an empty inline element off as at
+    /// the end of a line, where a browser keeps it when CSS makes the
+    /// element a box: an inline-block, padding, a ::before), and words
+    /// that are there whatever its templates show (see the module docs).
+    fn inline_kids(&mut self, depth: usize) -> Vec<N> {
+        let mut k = self.kids(Ctx::Inline, depth + 1);
+        if !matches!(k.first(), Some(N::Txt(_))) {
+            k.insert(0, N::Txt(self.words()));
+        }
+        k
+    }
+
+    /// The children of a box with the classes `c`: in a flex or grid box
+    /// blocks only or text only (texts beside an element there are items
+    /// each, see the module docs).
+    fn box_kids(&mut self, c: &str, depth: usize) -> Vec<N> {
+        let items = c.split(' ').any(|c| matches!(c, "fx" | "col" | "gr"));
+        let ctx = match items {
+            true if self.r.chance(30) => Ctx::Texts,
+            true => Ctx::Blocks,
+            false => Ctx::Block,
+        };
+        self.kids(ctx, depth + 1)
+    }
+
+    fn kids_in_template(&mut self, ctx: Ctx, depth: usize) -> Vec<N> {
+        // (among blocks and text a template holds text: one that holds
+        // blocks there splits a line or not as it shows them, which the
+        // markup cannot know; see the module docs)
+        let ctx = if ctx == Ctx::Block { Ctx::Run } else { ctx };
+        let mut k = self.kids(ctx, depth + 1);
+        if k.is_empty() {
+            match ctx {
+                Ctx::List => {}
+                Ctx::Texts => k.push(N::Txt(self.words())),
+                _ => k.push(N::El(if ctx == Ctx::Blocks { "div" } else { "b" }, "e".into(), vec![N::Txt(self.words())])),
+            }
+        }
+        k
+    }
+
+    fn show(&mut self, ctx: Ctx, depth: usize) -> N {
+        let k = self.st.shows.len();
+        let on = self.r.chance(70);
+        self.st.shows.push(on);
+        N::Show(k, self.kids_in_template(ctx, depth))
+    }
+
+    fn repeat(&mut self, ctx: Ctx, depth: usize) -> N {
+        let k = self.st.lists.len();
+        let n = self.r.below(4);
+        let rows = (0..n).map(|i| self.row(i)).collect();
+        self.st.lists.push(rows);
+        self.repeat_depth += 1;
+        let kids = self.kids_in_template(ctx, depth);
+        self.repeat_depth -= 1;
+        N::Repeat(k, kids)
+    }
+}
+
+fn twin(kids: &[N], out: &mut String) {
+    for n in kids {
+        match n {
+            N::El(tag, c, k) => {
+                let _ = write!(out, "<{tag} class=\"{c}\">");
+                twin(k, out);
+                let _ = write!(out, "</{tag}>");
+            }
+            N::Txt(s) => out.push_str(s),
+            N::TextEl(s, false) => {
+                let _ = write!(out, "<text>{s}</text>");
+            }
+            N::TextEl(s, true) => {
+                let _ = write!(out, "<text>{{\"{s}\"}}</text>");
+            }
+            N::Mix(a, k, b) => {
+                let _ = write!(out, "{a}{{v{k}}}{b}");
+            }
+            N::Show(k, c) => {
+                let _ = write!(out, "<show when={{s{k}}}>");
+                twin(c, out);
+                out.push_str("</show>");
+            }
+            N::Repeat(k, c) => {
+                let _ = write!(out, "<repeat each={{l{k}}}>");
+                twin(c, out);
+                out.push_str("</repeat>");
+            }
+            N::Item => out.push_str("{item.t}"),
+            N::ItemShow(c) => {
+                out.push_str("<show when={item.on}>");
+                twin(c, out);
+                out.push_str("</show>");
+            }
+        }
+    }
+}
+
+fn plain(kids: &[N], st: &State, row: Option<&RowData>, out: &mut String) {
+    for n in kids {
+        match n {
+            N::El(tag, c, k) => {
+                let _ = write!(out, "<{tag} class=\"{c}\">");
+                plain(k, st, row, out);
+                let _ = write!(out, "</{tag}>");
+            }
+            N::Txt(s) | N::TextEl(s, _) => out.push_str(s),
+            N::Mix(a, k, b) => {
+                let _ = write!(out, "{a}{}{b}", st.vals[*k]);
+            }
+            N::Show(k, c) => {
+                if st.shows[*k] {
+                    plain(c, st, row, out);
+                }
+            }
+            N::Repeat(k, c) => {
+                for r in &st.lists[*k] {
+                    plain(c, st, Some(r), out);
+                }
+            }
+            N::Item => out.push_str(row.map_or("", |r| &r.t)),
+            N::ItemShow(c) => {
+                if row.is_some_and(|r| r.on) {
+                    plain(c, st, row, out);
+                }
+            }
+        }
+    }
+}
+
+const BODY: &str = "<body style=\"margin: 0; font: 16px sans-serif\">";
+
+fn page(body: &str) -> String {
+    format!("<link rel=\"preset\" href=\"html\"><style>{CSS}</style>{BODY}{body}</body>")
+}
+
+/// The body of a page, for a report.
+fn body(page: &str) -> &str {
+    page.split_once(BODY).map_or(page, |(_, b)| b.trim_end_matches("</body>"))
+}
+
+fn twin_page(kids: &[N]) -> String {
+    let mut s = String::new();
+    twin(kids, &mut s);
+    page(&s)
+}
+
+fn plain_page(kids: &[N], st: &State) -> String {
+    let mut s = String::new();
+    plain(kids, st, None, &mut s);
+    page(&s)
+}
+
+fn apply(ui: &mut Ui, st: &State) {
+    for (k, v) in st.vals.iter().enumerate() {
+        ui.set_data(&format!("v{k}"), v.clone());
+    }
+    for (k, v) in st.shows.iter().enumerate() {
+        ui.set_data(&format!("s{k}"), *v);
+    }
+    for (k, rows) in st.lists.iter().enumerate() {
+        ui.set_list(&format!("l{k}"), rows.iter().map(|r| Row::new(r.key.clone()).with("t", r.t.clone()).with("on", r.on)).collect());
+    }
+}
+
+fn build(src: &str, st: Option<&State>) -> Result<Ui, String> {
+    let mut ui = Ui::with_threads(1);
+    if let Some(st) = st {
+        apply(&mut ui, st);
+    }
+    let root = ui.load_markup(src).map_err(|e| format!("load: {e:#?}"))?;
+    ui.set_root(root).map_err(|e| format!("load: {e:?}"))?;
+    ui.update(W, H);
+    Ok(ui)
+}
+
+/// Runs of white space as one space.
+fn collapse(t: &str) -> String {
+    let mut s = String::new();
+    for (i, w) in t.split(|c: char| c.is_ascii_whitespace()).enumerate() {
+        if i > 0 && !s.ends_with(' ') {
+            s.push(' ');
+        }
+        s.push_str(w);
+    }
+    s
+}
+
+/// The boxes of a page as lines, without the template nodes and the
+/// anonymous texts (their children one level up), and the styles of its
+/// elements. A loose text, a `<text>` and an anonymous piece are all
+/// "#t" (their own styles are not compared: a text is no element on the
+/// web). Texts side by side are one (`a{x}` is one text written out and
+/// two pieces in the twin), with their words; an empty text is none; the text of an
+/// element is a text in it. The box of a text is not compared: a text
+/// alone in a block is a text node as wide as the block, the same text in
+/// a line a piece as wide as its words. Its words and the boxes around it
+/// show where it is.
+fn boxes(ui: &Ui) -> (Vec<String>, Vec<(usize, ComputedStyleBox)>) {
+    struct Text {
+        depth: usize,
+        words: String,
+    }
+    fn flush(text: &mut Option<Text>, lines: &mut Vec<String>) {
+        let Some(t) = text.take() else { return };
+        // (space at the ends of a text can be space at the ends of a
+        // line, which shows nothing: the boxes around show the rest)
+        let words = collapse(&t.words);
+        let words = words.trim();
+        lines.push(format!("{}#t {words:?}", "  ".repeat(t.depth)));
+    }
+    let ctx = ui.context();
+    let mut lines = Vec::new();
+    let mut styles = Vec::new();
+    let mut text: Option<Text> = None;
+    let Some(root) = ctx.root() else { return (lines, styles) };
+    // (a node, or the own text of an element, with its depth)
+    let mut todo: Vec<(NodeId, usize, Option<String>)> = vec![(root, 0, None)];
+    let round = |v: f32| (v * 100.0).round() / 100.0;
+    while let Some((id, depth, words)) = todo.pop() {
+        if let Some(own) = words {
+            match &mut text {
+                Some(t) if t.depth == depth => t.words.push_str(&own),
+                _ => {
+                    flush(&mut text, &mut lines);
+                    text = Some(Text { depth, words: own });
+                }
+            }
+            continue;
+        }
+        let Some(n) = ctx.node(id) else { continue };
+        let ty = ctx.registry().get(n.ty).and_then(|t| ctx.atom_name(t.name)).unwrap_or_default();
+        // (an anonymous box is no element either: what is in it counts)
+        if &*ty == "repeat" || &*ty == "show" || (&*ty == "anonymous-text" && !n.children.is_empty()) {
+            todo.extend(n.children.iter().rev().map(|&c| (c, depth, None)));
+            continue;
+        }
+        let class = match n.get_set(atoms::CLASS) {
+            Some(Value::String(s)) => s.to_string(),
+            _ => String::new(),
+        };
+        let own = match n.get_set(atoms::TEXT) {
+            Some(Value::String(t)) => t.to_string(),
+            _ => String::new(),
+        };
+        if matches!(&*ty, "text" | "anonymous-span" | "anonymous-text" | "span") && class.is_empty() && n.children.is_empty() {
+            if own.is_empty() {
+                continue;
+            }
+            match &mut text {
+                Some(t) if t.depth == depth => t.words.push_str(&own),
+                _ => {
+                    flush(&mut text, &mut lines);
+                    text = Some(Text { depth, words: own });
+                }
+            }
+            continue;
+        }
+        flush(&mut text, &mut lines);
+        let mut line = format!("{}{}", "  ".repeat(depth), ty);
+        for c in class.split_whitespace() {
+            let _ = write!(line, " .{c}");
+        }
+        if let Some(l) = ui.layout(id) {
+            let r = l.rect;
+            let _ = write!(line, " [{} {} {}x{}]", round(r.x), round(r.y), round(r.width), round(r.height));
+            styles.push((lines.len(), ComputedStyleBox((*l.style).clone())));
+        }
+        lines.push(line);
+        // (the text of an element is a text in it, after its ::before)
+        let mut kids: Vec<(NodeId, usize, Option<String>)> = n.children.iter().map(|&c| (c, depth + 1, None)).collect();
+        if !own.is_empty() {
+            let before = n.children.first().and_then(|&c| ctx.node(c)).and_then(|c| ctx.registry().get(c.ty)).and_then(|t| ctx.atom_name(t.name)).is_some_and(|t| &*t == "pseudo-before");
+            kids.insert(before as usize, (NodeId::NULL, depth + 1, Some(own)));
+        }
+        todo.extend(kids.into_iter().rev());
+    }
+    flush(&mut text, &mut lines);
+    (lines, styles)
+}
+
+#[derive(Clone, PartialEq)]
+struct ComputedStyleBox(rf_core::style::ComputedStyle);
+
+/// The first difference of the two pages, if any.
+fn differ(a: &Ui, b: &Ui) -> Option<String> {
+    let ((la, sa), (lb, sb)) = (boxes(a), boxes(b));
+    if la != lb {
+        let at = la.iter().zip(&lb).position(|(x, y)| x != y).unwrap_or(la.len().min(lb.len()));
+        return Some(format!("boxes differ at line {at}\n--- twin\n{}\n--- written out\n{}", la.join("\n"), lb.join("\n")));
+    }
+    if sa != sb {
+        let (i, (x, y)) = sa.iter().zip(&sb).enumerate().find(|(_, (x, y))| x != y)?;
+        let (dx, dy) = (format!("{:#?}", x.1.0), format!("{:#?}", y.1.0));
+        let fields: Vec<String> = dx.lines().zip(dy.lines()).filter(|(p, q)| p != q).map(|(p, q)| format!("  twin {} / written out {}", p.trim(), q.trim())).take(8).collect();
+        return Some(format!("style {i} of node at line {} ({}) differs:\n{}\n{}", x.0, la[x.0], fields.join("\n"), la.join("\n")));
+    }
+    None
+}
+
+/// Builds the twin with the first state, changes it to each next state,
+/// and compares it each time with a new build of the written-out page.
+fn check(kids: &[N], states: &[State]) -> Result<(), String> {
+    let src = twin_page(kids);
+    let mut ui = build(&src, Some(&states[0]))?;
+    for (k, st) in states.iter().enumerate() {
+        if k > 0 {
+            apply(&mut ui, st);
+            ui.update(W, H);
+        }
+        let flat = plain_page(kids, st);
+        let fresh = build(&flat, None)?;
+        if let Some(d) = differ(&ui, &fresh) {
+            return Err(format!("step {k}: {d}\n--- twin body\n{}\n--- written-out body\n{}\n--- state\n{st:?}", body(&src), body(&flat)));
+        }
+    }
+    Ok(())
+}
+
+/// A random change of the state: rows come, go, move or change their
+/// text; a condition flips; a value changes.
+fn change(r: &mut Rng, st: &State, next_key: &mut usize) -> State {
+    let mut s = st.clone();
+    let mut g = Gen { r, st: State::default(), budget: 0, repeat_depth: 0 };
+    for _ in 0..1 + g.r.below(3) {
+        match g.r.below(3) {
+            0 if !s.lists.is_empty() => {
+                let l = g.r.below(s.lists.len());
+                let rows = &mut s.lists[l];
+                match g.r.below(6) {
+                    0 | 1 => {
+                        *next_key += 1;
+                        let row = g.row(*next_key);
+                        let at = g.r.below(rows.len() + 1);
+                        rows.insert(at, row);
+                    }
+                    2 if !rows.is_empty() => {
+                        let at = g.r.below(rows.len());
+                        rows.remove(at);
+                    }
+                    3 if rows.len() > 1 => {
+                        let (a, b) = (g.r.below(rows.len()), g.r.below(rows.len()));
+                        rows.swap(a, b);
+                    }
+                    4 if !rows.is_empty() => {
+                        let at = g.r.below(rows.len());
+                        rows[at].t = g.words();
+                    }
+                    _ if !rows.is_empty() => {
+                        let at = g.r.below(rows.len());
+                        rows[at].on = !rows[at].on;
+                    }
+                    _ => {}
+                }
+            }
+            1 if !s.shows.is_empty() => {
+                let k = g.r.below(s.shows.len());
+                s.shows[k] = !s.shows[k];
+            }
+            _ if !s.vals.is_empty() => {
+                let k = g.r.below(s.vals.len());
+                s.vals[k] = g.value(s.blank[k]);
+            }
+            _ => {}
+        }
+    }
+    s
+}
+
+/// Every node of the tree by its path of child indices.
+fn paths(kids: &[N], at: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+    for (i, n) in kids.iter().enumerate() {
+        at.push(i);
+        out.push(at.clone());
+        if let N::El(_, _, c) | N::Show(_, c) | N::Repeat(_, c) | N::ItemShow(c) = n {
+            paths(c, at, out);
+        }
+        at.pop();
+    }
+}
+
+fn kids_at<'a>(kids: &'a mut Vec<N>, path: &[usize]) -> &'a mut Vec<N> {
+    let mut at = kids;
+    for &i in path {
+        at = match &mut at[i] {
+            N::El(_, _, c) | N::Show(_, c) | N::Repeat(_, c) | N::ItemShow(c) => c,
+            _ => unreachable!(),
+        };
+    }
+    at
+}
+
+/// A smaller case that still fails: nodes go, shows give their place to
+/// their children, states go.
+fn reduce(mut kids: Vec<N>, mut states: Vec<State>) -> (Vec<N>, Vec<State>, String) {
+    let mut err = check(&kids, &states).err().unwrap_or_default();
+    loop {
+        let mut less = false;
+        let mut all = Vec::new();
+        paths(&kids, &mut Vec::new(), &mut all);
+        for p in all.iter().rev() {
+            for unwrap in [false, true] {
+                let mut k = kids.clone();
+                let (last, parent) = p.split_last().unwrap();
+                let list = kids_at(&mut k, parent);
+                if *last >= list.len() {
+                    continue;
+                }
+                let node = list.remove(*last);
+                if unwrap {
+                    // (only templates: an element that gives its place to its
+                    // children moves them to another context, a block's
+                    // text to the page, which can fail in another way)
+                    match node {
+                        N::Show(_, c) | N::ItemShow(c) => {
+                            for (j, n) in c.into_iter().enumerate() {
+                                list.insert(*last + j, n);
+                            }
+                        }
+                        _ => continue,
+                    }
+                }
+                if let Err(e) = check(&k, &states)
+                    && !e.starts_with("load")
+                {
+                    kids = k;
+                    err = e;
+                    less = true;
+                    break;
+                }
+            }
+        }
+        for i in (0..states.len()).rev() {
+            if states.len() > 1 {
+                let mut s = states.clone();
+                s.remove(i);
+                if let Err(e) = check(&kids, &s)
+                    && !e.starts_with("load")
+                {
+                    states = s;
+                    err = e;
+                    less = true;
+                }
+            }
+        }
+        if !less {
+            return (kids, states, err);
+        }
+    }
+}
+
+fn case(seed: u64, steps: usize) -> (Vec<N>, Vec<State>) {
+    let mut r = Rng::new(seed);
+    let (kids, first) = {
+        let mut g = Gen { r: &mut r, st: State::default(), budget: 24, repeat_depth: 0 };
+        let kids = g.kids(Ctx::Block, 0);
+        (kids, g.st)
+    };
+    let mut states = vec![first];
+    let mut key = 100;
+    for _ in 0..steps {
+        let s = change(&mut r, states.last().unwrap(), &mut key);
+        states.push(s);
+    }
+    (kids, states)
+}
+
+#[test]
+fn template_elements_lay_out_as_the_html_written_out() {
+    let steps = rf_util::env::number("RF_STEPS").unwrap_or(12) as usize;
+    let seeds: Vec<u64> = match rf_util::env::number("RF_SEED") {
+        Some(s) => vec![s],
+        None => {
+            let mut r = Rng::new(0x7E3A_11CE_5EED_0001);
+            (0..rf_util::env::number("RF_CASES").unwrap_or(60)).map(|_| r.next()).collect()
+        }
+    };
+    // (`RF_ALL=1`: go on after a failure, print each reduced case)
+    let all = std::env::var_os("RF_ALL").is_some();
+    let mut failed = 0;
+    for seed in seeds {
+        let (kids, states) = case(seed, steps);
+        if let Err(first) = check(&kids, &states) {
+            // (`RF_FULL=1`: the case as it failed, before the reduction)
+            let full = if std::env::var_os("RF_FULL").is_some() { format!("\n--- before the reduction\n{first}") } else { String::new() };
+            let (_, states, err) = reduce(kids, states);
+            let msg = format!("RF_SEED={seed} RF_STEPS={steps} fails ({} states after reduction):\n{err}{full}", states.len());
+            if !all {
+                panic!("{msg}");
+            }
+            eprintln!("{msg}\n");
+            failed += 1;
+        }
+    }
+    assert_eq!(failed, 0, "cases failed");
+}
+
+/// A state with these values, conditions and lists (rows `0`, `1` ... of
+/// these texts, `item.on` true).
+fn state(vals: &[&str], shows: &[bool], lists: &[&[&str]]) -> State {
+    State {
+        vals: vals.iter().map(|v| v.to_string()).collect(),
+        blank: vals.iter().map(|v| v.is_empty()).collect(),
+        shows: shows.to_vec(),
+        lists: lists.iter().map(|l| l.iter().enumerate().map(|(i, t)| RowData { key: i.to_string(), t: t.to_string(), on: true }).collect()).collect(),
+    }
+}
+
+/// The twin body `twin` with the state `st` gives the boxes and styles of
+/// the written-out body `written`.
+fn same(twin: &str, st: &State, written: &str) {
+    let a = build(&page(twin), Some(st)).unwrap();
+    let b = build(&page(written), None).unwrap();
+    if let Some(d) = differ(&a, &b) {
+        panic!("{twin}\n{d}");
+    }
+}
+
+/// The layout box of the node `sel` selects (exactly one).
+fn rect_of(ui: &Ui, sel: &str) -> rf_render::Rect {
+    let nodes = ui.select(sel).unwrap();
+    assert_eq!(nodes.len(), 1, "{sel}");
+    ui.layout(nodes[0]).unwrap().rect
+}
+
+/// A `<text>`, a link, a span and the rows of a bare template share the
+/// line of the block they are in with the text around them, as on the
+/// web; each had a line of its own when no loose text was beside them.
+#[test]
+fn texts_and_rows_share_the_line_of_a_block() {
+    let none = state(&[], &[], &[]);
+    same("<div><text>Hello </text><b class=\"e\">big</b><text>{\" world\"}</text></div>", &none, "<div>Hello <b class=\"e\">big</b> world</div>");
+    same("<div>A<repeat each={l0}><i class=\"e\">{item.t}</i></repeat>B</div>", &state(&[], &[], &[&["x", "y"]]), "<div>A<i class=\"e\">x</i><i class=\"e\">y</i>B</div>");
+    same("<div><repeat each={l0}><span class=\"e\">{item.t}</span></repeat></div>", &state(&[], &[], &[&["x", "y"]]), "<div><span class=\"e\">x</span><span class=\"e\">y</span></div>");
+    // written out: two spans, two links in a block share a line
+    let ui = build(&page("<div><span id=\"s1\">a</span><span id=\"s2\">b</span></div><div><a id=\"a1\">x</a> <a id=\"a2\">y</a></div>"), None).unwrap();
+    assert_eq!(rect_of(&ui, "#s1").y, rect_of(&ui, "#s2").y);
+    assert_eq!(rect_of(&ui, "#a1").y, rect_of(&ui, "#a2").y);
+    assert!(rect_of(&ui, "#a1").width < 50.0, "a link in a line is as wide as its words");
+    // texts side by side in a flex or grid box are one item (gap 81)
+    same("<div class=\"fx\"><text>+</text><text>120</text></div>", &none, "<div class=\"fx\">+120</div>");
+    same("<div class=\"gr\">+{v0}</div>", &state(&["120"], &[], &[]), "<div class=\"gr\">+120</div>");
+}
+
+/// A bare `<text>`, loose text in a `p` and the marker of a list item are
+/// no elements for selectors: `:first-child`, `:only-child`, `+` and
+/// `:empty` see past them, as a browser does past text.
+#[test]
+fn text_is_no_element_for_selectors() {
+    let none = state(&[], &[], &[]);
+    same("<i class=\"e\"></i><text>{\"efg\"}</text>", &none, "<i class=\"e\"></i>efg");
+    same("<p><text>a</text><b class=\"e\">x</b></p>", &none, "<p>a<b class=\"e\">x</b></p>");
+    same("<ul><li class=\"e\"><repeat each={l0}><p class=\"e\">{item.t}</p></repeat></li></ul>", &state(&[], &[], &[&["x"]]), "<ul><li class=\"e\"><p class=\"e\">x</p></li></ul>");
+    same("<p><span class=\"e\"><text>{v0}</text></span></p>", &state(&[""], &[], &[]), "<p><span class=\"e\"></span></p>");
+    same("<p><span class=\"e\"><text>{v0}</text></span></p>", &state(&["x"], &[], &[]), "<p><span class=\"e\">x</span></p>");
+    // the browser's view: loose text before it, `b` is the first child
+    let ui = build(&page("<p>a<b id=\"b\" class=\"e\">x</b></p><ul><li><p id=\"p\" class=\"e\">y</p></li></ul>"), None).unwrap();
+    for sel in ["#b", "#p"] {
+        let n = ui.select(sel).unwrap()[0];
+        assert_eq!(ui.layout(n).unwrap().style.layout.padding.top, rf_layout::Dimension::Px(1.0), "{sel} is :first-child");
+    }
+}
+
+/// The rows of a `<repeat>` keep the loose text of its template.
+#[test]
+fn rows_keep_their_loose_text() {
+    same("<repeat each={l0}><i class=\"e\">a</i>, {item.t}<i class=\"e\">b</i></repeat>", &state(&[], &[], &[&["x", "y"]]), "<i class=\"e\">a</i>, x<i class=\"e\">b</i><i class=\"e\">a</i>, y<i class=\"e\">b</i>");
+}
+
+/// A value that comes in while the page runs has its spaces collapsed as
+/// text written in the page has: runs of spaces are one, and a space at
+/// the start or the end of a line shows nothing.
+#[test]
+fn values_collapse_their_spaces() {
+    same("<div>pre {v0} post</div>", &state(&[" a  b "], &[], &[]), "<div>pre a b post</div>");
+    same("<b class=\"e\"><repeat each={l0}>{item.t}</repeat></b>", &state(&[], &[], &[&["cd ", "ef "]]), "<b class=\"e\">cd ef </b>");
+    same("<span class=\"e ib\"><show when={s0}> h i </show></span>", &state(&[], &[true], &[]), "<span class=\"e ib\"> h i </span>");
+    same("<repeat each={l0}> jk</repeat>", &state(&[], &[], &[&["", ""]]), " jk jk");
+}
+
+/// A `<show>` or a `<repeat>` that shows nothing is nothing: an element
+/// with it is empty, no line is made for it, the margins around it
+/// collapse, and in a grid it takes no cell.
+#[test]
+fn templates_that_show_nothing_are_nothing() {
+    let empty = state(&[], &[false], &[&[]]);
+    same("<b class=\"e\"><repeat each={l0}></repeat></b>", &empty, "<b class=\"e\"></b>");
+    same("<ul class=\"e\"></ul><show when={s0}>ab</show><p class=\"e\"></p>", &empty, "<ul class=\"e\"></ul><p class=\"e\"></p>");
+    same("<div class=\"gr\"><repeat each={l0}><b class=\"e\">x</b></repeat><i class=\"e\">y</i></div>", &empty, "<div class=\"gr\"><i class=\"e\">y</i></div>");
+}
+
