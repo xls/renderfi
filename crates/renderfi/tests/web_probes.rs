@@ -471,6 +471,9 @@ const PROBES: &[Probe] = &[
     // an empty text (a bound value that is "") in an inline-flex box is no item: no gap after it (gap 321;
     // Chromium: #a 40 x 20, as #b with no text)
     probe("321-empty-text-flex-item.rfml", 300.0, 80.0, &["#a w = 40", "#a h = 20", "#b w = 40"]),
+    // an absolute span that holds only an inline-flex chip is as high as the chip, the chip at its top
+    // (gap 360; Chromium: #a and #c [14 14 31.39x26])
+    probe("360-abs-span-inline-flex-line.rfml", 300.0, 200.0, &["#c h = 26", "#a h = 26", "#c y = #a y", "#a y = 14"]),
     // an absolute chip after a block is drawn also when a <show> (off or on) follows it (gap 361; Chromium:
     // the three chips are white over the grey blocks)
     probe("361-show-after-block-hides-line.rfml", 300.0, 330.0, &["pixel 20 20 = 0xffffff", "pixel 20 128 = 0xffffff", "pixel 20 236 = 0xffffff", "pixel 150 60 = 0x333333"]),

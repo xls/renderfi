@@ -25,6 +25,10 @@
 //! - The parser takes away spaces alone in a box, so `<div> </div>` is
 //!   `:empty` here and not in a browser; the boxes of the hardening cases
 //!   with spaces between templates have no `.e`.
+//! - A box with no height whose only content is an absolute box in a
+//!   template does not let the margins around it collapse through it, as
+//!   the written-out box does (seed 12527631575903205630 at `RF_CASES=300`
+//!   before the chip box of the hardening cases got padding).
 //! - An absolute box in a template in a line: a space after it at the
 //!   start of the line stays, and a `::after` paints over it (seeds
 //!   306054952513236096, 12949839806637237410 of the hardening cases
@@ -88,7 +92,9 @@ const CSS: &str = "
 .e > svg, .e > img { margin-right: 3px }
 img { width: 12px; height: 12px }
 .fr { position: relative }
+.frp { position: relative; padding: 1px }
 .sh { position: relative; height: 30px; background-color: #333 }
+.ifx { display: inline-flex; align-items: center; height: 24px; padding: 0 3px }
 ";
 
 pub(super) struct Rng(u64);
@@ -978,7 +984,7 @@ impl Gen<'_> {
         self.budget = self.budget.saturating_sub(1);
         // (a flex row only among blocks and text, not in a template: a
         // template of only it is a block, see the module docs)
-        Some(match self.r.below(if ctx == Ctx::Block { 7 } else { 3 }) {
+        Some(match self.r.below(if ctx == Ctx::Block { 8 } else { 3 }) {
             0 => {
                 // (with inline content beside the blocks: a template of
                 // only blocks among text is a block, see the module docs)
@@ -996,8 +1002,21 @@ impl Gen<'_> {
             3 => self.baseline_row(depth),
             4 => self.blank_between_row(),
             5 => self.empty_value_row(),
-            _ => self.chip_after_block(),
+            6 => self.chip_after_block(),
+            _ => self.lone_chip(),
         })
+    }
+
+    /// A positioned box with an absolute span in a template that holds only
+    /// an inline-flex chip centring its words: as high as the chip (gap 360).
+    fn lone_chip(&mut self) -> N {
+        let chip = N::El("span", "ifx".into(), vec![N::Txt(self.words().trim().to_string())]);
+        let span = N::El("span", "e ab".into(), vec![chip]);
+        let template = self.hard_template(vec![span]);
+        // (padding: an empty box whose only content is an absolute box in a
+        // template does not let margins through as the written-out one does,
+        // see the module docs)
+        N::El("div", "frp".into(), vec![template])
     }
 
     /// A positioned box with a positioned block, then an absolute span and

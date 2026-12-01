@@ -5248,7 +5248,16 @@ impl<'a> Adapter<'a> {
             return None;
         }
         if text_leaf(self.ctx, node, self.types, self.styles) {
-            let (top, text) = self.final_text(node)?;
+            let (mut top, text) = self.final_text(node)?;
+            // (the text of a flex or grid box is an anonymous item: placed
+            // by `align-items` in the box, as `place` draws it; an
+            // inline-flex chip that centres its words, gap 360)
+            if let Some(cs) = self.computed(node).filter(|cs| cs.items && !cs.text.vertical())
+                && let Some(r) = self.rect(node)
+            {
+                let content = content_box(Rect::new(r.x, r.y, r.width, r.height), &cs.layout);
+                top += anonymous_item(content, &text, &cs.layout).y - content.y;
+            }
             // (an empty text has no line: CSS gives it no baseline)
             if text.text_len == 0 && text.inlines.is_empty() {
                 return None;
