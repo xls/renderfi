@@ -374,6 +374,9 @@ impl Ui {
         if let Some(s) = doc.scripts.first() {
             self.assets_warn(at(Some(path), s.tag_pos, SCRIPT_IN_INCLUDE));
         }
+        for w in std::mem::take(&mut doc.warnings) {
+            self.frame.warn(format!("{path}: {w}"));
+        }
         self.build_parsed_into(parent, doc, Some(path))
     }
 

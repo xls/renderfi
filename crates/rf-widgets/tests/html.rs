@@ -362,3 +362,33 @@ fn a_contents_button_draws_nothing_of_its_own() {
     assert_eq!(differ, 0, "the button draws nothing of its own");
     t.click(id("f")).expect("face");
 }
+
+/// With the widgets, every form control of HTML is its widget and gives
+/// no warning; HTML's `menu` is a list (a `ul`), not the widgets' popup
+/// menu; the options in an `optgroup` are the select's options.
+#[test]
+fn html_elements_with_the_widgets() {
+    let mut ui = renderfi::Ui::with_threads(1);
+    rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
+    let root = ui
+        .load_markup(
+            r#"<link rel="preset" href="html">
+<form>
+  <input type="checkbox"><input type="radio" name="r"><input type="range">
+  <select id="sel"><optgroup label="g"><option>one</option><option selected>two</option></optgroup></select>
+  <input list="l"><datalist id="l"><option value="x"></option></datalist>
+  <progress value="1" max="2"></progress><meter value="0.5"></meter>
+  <menu id="menu"><li id="item">a</li></menu>
+</form>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 400.0);
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+    let ctx = ui.context();
+    let menu = ui.find("menu").unwrap();
+    assert_eq!(ctx.atom_name(ctx.registry().get(ctx.node(menu).unwrap().ty).unwrap().name).unwrap().to_string(), "ul");
+    assert_eq!(ui.layout(ui.find("item").unwrap()).unwrap().rect.x, ui.layout(menu).unwrap().rect.x + 40.0);
+    assert_eq!(ui.get(ui.find("sel").unwrap(), "value").unwrap(), Value::from("two"));
+}

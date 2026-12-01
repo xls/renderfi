@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- The HTML element <address> (a port prints a delivery address in one,
+     with white-space: pre-line). Chromium (16 px sans-serif, body padding
+     10 px): a block box 392 x 54 px, three lines. renderfi gave "unknown
+     element <address>" and the markup did not load. -->
+<body style="background: #222; color: white; margin: 0; padding: 10px">
+  <address id="a" style="white-space: pre-line; font-style: normal">Ana Smith
+12 High Street
+Leeds LS1 4AB</address>
+</body>

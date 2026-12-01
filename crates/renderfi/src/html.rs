@@ -44,10 +44,11 @@ pub(crate) const SHEET: &str = "preset:html";
 const STYLES: &str = "
 @layer preset-html {
   :root { font-size: 16px; line-height: normal; color: black; user-select: text }
-  head, title, meta { display: none }
-  html, body, div, section, header, footer, nav, main, article, aside, blockquote, figure, figcaption, ul, ol, dl, dt, dd, p, h1, h2, h3, h4, h5, h6, pre, hr, fieldset, details, summary { display: block }
+  head, title, meta, base, template, noscript, area, track, colgroup, col, optgroup { display: none }
+  html, body, div, section, header, footer, nav, main, article, aside, address, hgroup, search, blockquote, figure, figcaption, ul, ol, menu, dl, dt, dd, p, h1, h2, h3, h4, h5, h6, pre, hr, fieldset, details, summary { display: block }
   body { margin: 8px }
-  p, ul, ol, dl, pre, figure, blockquote { margin: 1em 0 }
+  p, ul, ol, menu, dl, pre, figure, blockquote { margin: 1em 0 }
+  :is(ul, ol, menu, dl) :is(ul, ol, menu, dl) { margin-top: 0; margin-bottom: 0 }
   blockquote, figure { margin-left: 40px; margin-right: 40px }
   h1, h2, h3, h4, h5, h6 { font-weight: bold }
   h1 { font-size: 2em; margin: 0.67em 0 }
@@ -56,26 +57,32 @@ const STYLES: &str = "
   h4 { margin: 1.33em 0 }
   h5 { font-size: 0.83em; margin: 1.67em 0 }
   h6 { font-size: 0.67em; margin: 2.33em 0 }
-  ul, ol { padding-left: 40px }
+  ul, ol, menu { padding-left: 40px }
   ol { list-style-type: decimal }
-  ul { list-style-type: disc }
-  :is(ul, ol) ul { list-style-type: circle }
-  :is(ul, ol) :is(ul, ol) ul { list-style-type: square }
+  ul, menu { list-style-type: disc }
+  :is(ul, ol, menu) :is(ul, menu) { list-style-type: circle }
+  :is(ul, ol, menu) :is(ul, ol, menu) :is(ul, menu) { list-style-type: square }
   li { display: list-item }
   dd { margin-left: 40px }
-  hr { height: 1px; margin: 0.5em 0; background-color: currentColor; opacity: 0.4 }
+  hr { height: 0; margin: 0.5em auto; border-width: 1px; border-style: inset; border-color: gray; color: gray; overflow: hidden }
   pre { font-family: mono; white-space: pre }
   a, label, text { display: inline }
   br { white-space: pre-line }
   a { color: #0000ee; text-decoration: underline; cursor: pointer }
   strong, th { font-weight: bold }
-  em, cite, dfn, var { font-style: italic }
+  em, i, cite, dfn, var, address { font-style: italic }
+  abbr[title] { text-decoration: underline dotted }
+  q::before { content: open-quote }
+  q::after { content: close-quote }
+  bdi, output { unicode-bidi: isolate }
+  bdo { unicode-bidi: bidi-override }
+  slot { display: contents }
   u, ins { text-decoration: underline }
   s, del { text-decoration: line-through }
-  kbd, samp { font-family: mono }
+  code, kbd, samp { font-family: mono }
   small { font-size: 0.83em }
-  sub { font-size: 0.83em; vertical-align: sub }
-  sup { font-size: 0.83em; vertical-align: super }
+  sub { font-size: 0.83em; vertical-align: sub; line-height: normal }
+  sup { font-size: 0.83em; vertical-align: super; line-height: normal }
   mark { color: black; background-color: yellow }
   button { display: inline-block; padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; text-align: center; cursor: default; user-select: none }
   input, textarea, select { text-align: start }
@@ -95,6 +102,9 @@ const STYLES: &str = "
   video:not([width-hint]) { width: 300px }
   video:not([height-hint]) { height: 150px }
   audio { width: 300px; height: 54px; background-color: #f1f3f4 }
+  iframe { border-width: 2px; border-style: inset }
+  iframe:not([width-hint]) { width: 300px }
+  iframe:not([height-hint]) { height: 150px }
   file-input { padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; white-space: nowrap }
   progress, meter { width: 10em; height: 1em }
 }
@@ -124,8 +134,8 @@ const FIELD_STYLES: &str = "
 
 /// Boxes with `display: block` that hold blocks, text and inline elements.
 const BLOCKS: &[&str] = &[
-    "div", "section", "header", "footer", "nav", "main", "article", "aside", "form", "blockquote", "figure", "ul", "ol", "li", "dl", "dt", "dd", "body", "html", "head", "table", "thead", "tbody", "tfoot",
-    "tr", "td", "th", "hr", "meta",
+    "div", "section", "header", "footer", "nav", "main", "article", "aside", "address", "hgroup", "search", "form", "blockquote", "figure", "ul", "ol", "menu", "li", "dl", "dt", "dd", "body", "html", "head", "table",
+    "thead", "tbody", "tfoot", "tr", "td", "th", "hr", "meta",
 ];
 /// Text nodes: they hold text, spans and inline boxes.
 const TEXTS: &[&str] = &["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "caption", "figcaption", "title", "a", "label"];
@@ -137,7 +147,9 @@ pub(crate) const ANONYMOUS: &str = "anonymous-text";
 /// The type of a piece of loose text in an anonymous text.
 pub(crate) const ANONYMOUS_SPAN: &str = "anonymous-span";
 /// Rich text spans (`span`, `b`, `i` and `code` are built in).
-const SPANS: &[&str] = &["strong", "em", "u", "s", "small", "mark", "sub", "sup", "br", "abbr", "cite", "dfn", "var", "kbd", "samp", "del", "ins", "q", "time", "wbr"];
+/// `ruby` has no ruby layout: its `rt` follows the base text in the line,
+/// and its `rp` (the parentheses for a browser without ruby) show.
+const SPANS: &[&str] = &["strong", "em", "u", "s", "small", "mark", "sub", "sup", "br", "abbr", "cite", "dfn", "var", "kbd", "samp", "del", "ins", "q", "time", "wbr", "bdi", "bdo", "data", "ruby", "rt", "rp", "map"];
 
 /// The state of the preset in one `Ui`.
 pub(crate) struct Html {
@@ -151,6 +163,14 @@ pub(crate) struct Html {
     li: TypeId,
     /// The types of `ol` and `ul`: they start the `list-item` counter.
     lists_types: [TypeId; 2],
+    /// The type of `menu` when the preset made it (a list, like `ul`).
+    /// With rf-widgets `menu` is its popup menu, and `<menu>` of a page
+    /// is made as a `ul` (`Ui::html_type`).
+    pub(crate) menu: Option<TypeId>,
+    /// The types made for form controls of a page without rf-widgets
+    /// (`select`, `progress` ...): they are not the widgets, so the next
+    /// control is a placeholder too, with its own warning.
+    pub(crate) placeholders: FastSet<TypeId>,
     /// `Context::structure_version` when `labels` was made.
     structure: u64,
     /// The table types: table, caption, thead, tbody, tfoot, tr, td, th.
@@ -223,6 +243,7 @@ impl Ui {
         let had_widgets = self.ctx.registry().find(self.ctx.intern("button")).is_some();
         // (rf-app-kit's forms have their own `form`)
         let had_form = self.ctx.registry().find(self.ctx.intern("form")).is_some();
+        let had_menu = self.ctx.registry().find(self.ctx.intern("menu")).is_some();
         for &name in BLOCKS {
             let props = match name {
                 "td" | "th" => vec![text("colspan").with_doc("How many columns the cell takes."), text("rowspan").with_doc("How many rows the cell takes (0: to the end of its row group)."), text("scope")],
@@ -280,8 +301,14 @@ impl Ui {
         let (Some(li), Some(ol), Some(ul)) = (find(self, "li"), find(self, "ol"), find(self, "ul")) else { return };
         let Ok(table) = ["table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th"].map(|n| find(self, n).ok_or(())).into_iter().collect::<Result<Vec<_>, ()>>() else { return };
         let mut inline = set(self, INLINE_TEXTS);
-        inline.extend(set(self, &["img", "image", "svg", "input", "select", "output", "file-input", "progress", "meter"]));
+        inline.extend(set(self, &["img", "image", "svg", "input", "select", "output", "file-input", "progress", "meter", "iframe", "embed"]));
+        let menu = if had_menu { None } else { find(self, "menu") };
         let mut blocks = set(self, BLOCKS);
+        if had_menu
+            && let Some(m) = find(self, "menu")
+        {
+            blocks.remove(&m); // (the widget builds its content itself)
+        }
         // (the preset's own; a widget of the name builds its content itself)
         blocks.extend(set(self, &["fieldset", "details", "video", "audio"]));
         if !had_dialog {
@@ -296,6 +323,8 @@ impl Ui {
             inline,
             li,
             lists_types: [ol, ul],
+            menu,
+            placeholders: FastSet::default(),
             structure: u64::MAX,
             table: [table[0], table[1], table[2], table[3], table[4], table[5], table[6], table[7]],
             placed: u64::MAX,
@@ -327,6 +356,30 @@ impl Ui {
     /// True when [`Ui::use_html_preset`] was called (or markup asked for it).
     pub fn html_preset(&self) -> bool {
         cfg!(feature = "html-preset") && self.html.is_some()
+    }
+
+    /// A node for an element of an HTML page that no type has (`x-foo`,
+    /// a typo): the first one makes a type of its name, inline like a span
+    /// (HTML's HTMLUnknownElement), so `x-foo { display: block }` styles
+    /// it. None without the preset, in a sandboxed document, or for a name
+    /// that cannot be a type. `control`: a form control that needs a widget
+    /// of rf-widgets that is not there; its type takes the control's
+    /// attributes.
+    pub(crate) fn html_unknown_element(&mut self, tag: &str, control: bool) -> Option<NodeId> {
+        if !self.html_preset() || self.sandbox.building.is_some() {
+            return None;
+        }
+        if self.type_of(tag).is_none() {
+            let props = if control { ["max", "min", "low", "high", "optimum", "size"].iter().map(|n| PropDesc::new(n, Kind::String, "")).collect() } else { Vec::new() };
+            let doc = if control { "HTML preset: a form control whose widget (rf-widgets) is not registered: inline, like a span, and shows nothing of the control." } else { "HTML preset: an element that HTML and the app do not define (HTMLUnknownElement): inline, like a span." };
+            let ty = self.ctx.add_type(tag, "span", doc, &[], props).ok()?;
+            if control
+                && let Some(h) = self.html.as_mut()
+            {
+                h.placeholders.insert(ty);
+            }
+        }
+        self.ctx.create(tag).ok()
     }
 
     fn type_of(&self, tag: &str) -> Option<TypeId> {
@@ -374,9 +427,13 @@ impl Ui {
     /// (links, images, fields) are items of their own too (a button).
     pub(crate) fn html_nodes(&mut self, doc: &Arc<Document>, kids: &[usize], flex: bool, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Vec<NodeId> {
         let mut out = Vec::new();
+        // (an element no type has becomes a span: `html_unknown_element`)
         let inline = |ui: &Ui, c: usize| match &doc.nodes[c].kind {
             NodeKind::Text(_) => true,
-            NodeKind::Element { tag, .. } => ui.type_of(tag).is_some_and(|t| ui.is_span_type(t) || (!flex && ui.html.as_ref().is_some_and(|h| h.inline.contains(&t)))),
+            NodeKind::Element { tag, .. } => match ui.type_of(tag) {
+                Some(t) => ui.is_span_type(t) || (!flex && ui.html.as_ref().is_some_and(|h| h.inline.contains(&t))),
+                None => ui.sandbox.building.is_none(),
+            },
         };
         let blank = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Text(t) if t.trim_ascii().is_empty());
         let mut k = 0;
@@ -501,7 +558,7 @@ impl Ui {
             _ => None,
         };
         let number = |name: &str| attr(name).and_then(|v| v.parse::<i64>().ok());
-        if h.lists_types.contains(&ty) {
+        if h.lists_types.contains(&ty) || h.menu == Some(ty) {
             if ops.reset.iter().any(|o| o.name == "list-item") {
                 return;
             }

@@ -546,3 +546,18 @@ fn names_with_a_package() {
     // a colon at the end is no part of the name
     assert!(parse_document("<mylib:/>").is_err());
 }
+
+/// An HTML page: a link that is not a stylesheet and an attribute a link
+/// does not take are left out with a warning; the end tag of a void
+/// element (`<img></img>`, `</br>`) is skipped, as in a browser.
+#[test]
+fn html_pages_are_kind_to_links_and_void_end_tags() {
+    let d = parse(r#"<link rel="preset" href="html"><div><link rel="icon" href="a.ico"><link rel="stylesheet" href="b.css" crossorigin><img src="x"></img>a<br></br>b</div>"#);
+    let w: Vec<String> = d.warnings.iter().map(|d| d.to_string()).collect();
+    assert_eq!(w.len(), 2, "{w:?}");
+    assert!(w[0].contains("<link rel=\"icon\"> is left out"), "{w:?}");
+    assert!(w[1].contains("unknown attribute 'crossorigin' in <link>") && w[1].ends_with("it is left out"), "{w:?}");
+    assert_eq!(d.stylesheets.len(), 1);
+    // without the preset the same end tag is an error
+    assert!(rf_markup::parse_document("<box><image src=\"x\"/></image></box>").is_err());
+}

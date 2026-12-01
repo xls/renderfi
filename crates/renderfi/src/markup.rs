@@ -68,6 +68,10 @@ impl Ui {
         if doc.html {
             self.use_html_preset(); // <link rel="preset" href="html"> (html.rs)
         }
+        for w in std::mem::take(&mut doc.warnings) {
+            let f = file.map(|f| format!("{f}: ")).unwrap_or_default();
+            self.frame.warn(format!("{f}{w}"));
+        }
         // <component> elements and <link rel="component"> (component.rs)
         rf_trace::zone!(step => "load.components");
         let replacing = self.scripts.replacing.take();
@@ -246,24 +250,49 @@ impl Ui {
             return None;
         }
         // (the HTML preset makes some inputs widgets of rf-widgets, html.rs)
+        let mut placeholder = None;
         let made = match self.html.is_some().then(|| self.html_type(tag, attrs)).transpose() {
             Ok(t) => t.flatten().unwrap_or(tag.as_str()),
+            // an HTML page without the widgets loads: the control is a
+            // text field (an input) or an inline element, with a warning
+            Err(why) if self.html_preset() && self.sandbox.building.is_none() => {
+                let what = if tag == "input" {
+                    "a text field"
+                } else {
+                    placeholder = self.html_unknown_element(tag, true);
+                    "an inline element, like a span"
+                };
+                self.frame.warn(format!("{}: {why}; it is {what} now", mnode.pos));
+                tag.as_str()
+            }
             Err(why) => {
                 errors.push(diag(mnode.pos, why));
                 return None;
             }
         };
-        let node = match self.ctx.create(made) {
+        let node = match placeholder.map_or_else(|| self.ctx.create(made), Ok) {
             Ok(n) => n,
             Err(e) => {
                 let file = doc.file_of(i).map(|f| format!("{f}: ")).unwrap_or_default();
+                let unknown = matches!(e, Error::UnknownType { .. });
                 let why = match (self.missing_elements.get(tag.as_str()), e) {
                     (Some(note), _) => format!(": {note}"),
                     (None, Error::UnknownType { nearest: Some(n), .. }) => format!("; did you mean '{n}'?"),
                     (None, _) => String::new(),
                 };
-                errors.push(diag(mnode.pos, format!("{file}unknown element <{tag}>{why}")));
-                return None;
+                // an HTML page: an element that neither HTML nor the app
+                // knows is inline, like a span, as in a browser
+                // (HTMLUnknownElement); the page loads, with a warning
+                match unknown.then(|| self.html_unknown_element(tag, false)).flatten() {
+                    Some(n) => {
+                        self.frame.warn(format!("{}: {file}unknown element <{tag}>{why}; it is an inline element, like a span", mnode.pos));
+                        n
+                    }
+                    None => {
+                        errors.push(diag(mnode.pos, format!("{file}unknown element <{tag}>{why}")));
+                        return None;
+                    }
+                }
             }
         };
         created.push(node);
@@ -271,6 +300,9 @@ impl Ui {
         if self.html_preset() && tag == "br" {
             // the HTML preset: a line break is a span whose text is a new line
             let _ = self.ctx.set(node, atoms::TEXT, "\n");
+        } else if self.html_preset() && tag == "wbr" {
+            // and a place where the line may break: a zero width space
+            let _ = self.ctx.set(node, atoms::TEXT, "\u{200B}");
         }
         if let Some(r) = self.components.record.as_mut() {
             r.push((i, node)); // a component's prototype is being built (component.rs)
@@ -304,7 +336,7 @@ impl Ui {
         // `width` and `height` of an svg (inline or with `src`) and of an
         // HTML `<img>`, `<video>` or `<canvas>` are hints that CSS wins
         // over (html_elements.rs)
-        let size_hints = self.is_type(node, atoms::SVG) || (matches!(tag.as_str(), "img" | "video" | "canvas") && self.html_preset());
+        let size_hints = self.is_type(node, atoms::SVG) || (matches!(tag.as_str(), "img" | "video" | "canvas" | "iframe" | "embed") && self.html_preset());
 
         let html = self.html_preset();
         let is_svg = html && self.is_type(node, atoms::SVG);

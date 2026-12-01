@@ -11,6 +11,10 @@
 //!   `dialog` (rf-widgets' dialog, or a plain box that shows while `open`),
 //!   `picture` and `source`, `video` and `audio` (a placeholder that shows
 //!   the poster), and inline `<svg>` written as markup.
+//! - Elements a browser does not show (`noscript`, `template`, `base`,
+//!   `colgroup`, `col`, `track`, `area`, `optgroup`), `slot` (no box),
+//!   and `iframe`, `embed` and `object`, which show no other document: an
+//!   empty box, or the fallback content, with a warning.
 //! - Global attributes: `data-*`, `aria-*` (also mapped onto the
 //!   accessibility properties), `role`, `title`, `hidden`, `tabindex`,
 //!   `autofocus`, `name`; `maxlength` and `minlength`.
@@ -21,7 +25,7 @@ use std::sync::Arc;
 
 /// Attributes every node of an HTML page keeps as text (see
 /// `Context::allow_free_attribute`), besides `data-*` and `aria-*`.
-const FREE: &[&str] = &["title", "hidden", "name", "value", "type", "autocomplete", "inputmode", "enterkeyhint", "spellcheck", "translate", "form", "list", "accept", "multiple", "loading", "decoding", "crossorigin", "referrerpolicy", "rel", "download"];
+const FREE: &[&str] = &["title", "hidden", "name", "value", "type", "autocomplete", "inputmode", "enterkeyhint", "spellcheck", "translate", "form", "list", "accept", "multiple", "loading", "decoding", "crossorigin", "referrerpolicy", "rel", "download", "datetime", "cite"];
 
 /// The image formats the image decoders read (`<source type>`).
 const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp", "image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon"];
@@ -157,11 +161,29 @@ impl Ui {
             text("on-change").with_doc("Action name sent (event 'change') when files were chosen; the payload is the paths, one per line."),
         ]);
         add(self, "hidden-input", "box", "HTML preset: <input type=\"hidden\">. Not shown; its name and value are part of the form's data.", &[("display", Value::from("none"))], vec![]);
+        // what a browser does not show, or shows only with scripts off
+        let none = || ("display", Value::from("none"));
+        add(self, "noscript", "box", "HTML preset: content for a browser with scripts turned off. Not shown, as in a browser that runs scripts.", &[none()], vec![]);
+        add(self, "template", "box", "HTML preset: markup that is not part of the page. Not shown.", &[none()], vec![]);
+        add(self, "base", "box", "HTML preset: the base URL of a page. Not shown and left out: paths are from the asset root.", &[none()], vec![text("href"), text("target")]);
+        add(self, "colgroup", "box", "HTML preset: a group of table columns. Not shown (a table is a grid).", &[none()], vec![text("span")]);
+        add(self, "col", "box", "HTML preset: a table column. Not shown (a table is a grid).", &[none()], vec![text("span")]);
+        add(self, "track", "box", "HTML preset: subtitles of a video. Not shown.", &[none()], vec![text("kind"), text("src"), text("srclang"), flag("default")]);
+        add(self, "area", "box", "HTML preset: a region of an image map. Not shown: image maps are not supported.", &[none()], vec![text("alt"), text("coords"), text("shape"), text("href"), text("target")]);
+        add(self, "optgroup", "box", "HTML preset: a group of options in a select. Its options are the select's options.", &[none()], vec![flag("disabled")]);
+        add(self, "slot", "box", "HTML preset: a slot of a web component. No box (display: contents): its children show in its place.", &[("display", Value::from("contents"))], vec![]);
+        // other documents and plug-ins: an empty box, with a warning (html_built)
+        let inline_block = || ("display", Value::from("inline-block"));
+        add(self, "iframe", "box", "HTML preset: another document in the page. Not supported: an empty box (300 x 150, a 2px inset border), with a warning.", &[inline_block()], vec![
+            text("src"), text("srcdoc"), text("allow"), flag("allowfullscreen"), text("sandbox"),
+        ]);
+        add(self, "embed", "box", "HTML preset: content for a plug-in. Not supported: an empty box, with a warning.", &[inline_block()], vec![text("src")]);
+        add(self, "object", "span", "HTML preset: an external resource. Not loaded: its fallback content shows (as in a browser that cannot show the resource), with a warning.", &[], vec![text("data")]);
         for name in FREE {
             self.ctx.allow_free_attribute(name);
         }
         // what is left out, and what to write instead
-        for tag in ["iframe", "frame", "frameset", "object", "embed"] {
+        for tag in ["frame", "frameset"] {
             self.explain_missing_element(tag, "embedded documents are not supported; load the other document as a sandboxed document into a box (Ui::load_document; guide page 'Assets', 'Loading remote UI safely')");
         }
         for (tag, use_) in [("font", "a span with color, font-family and font-size"), ("center", "text-align: center, or a flex box with justify-content: center"), ("big", "a span with font-size: larger"), ("tt", "<code>"), ("strike", "<s>"), ("marquee", "a CSS animation"), ("blink", "a CSS animation")] {
@@ -173,7 +195,9 @@ impl Ui {
     /// rf-widgets where they fit; without them the controls that need one
     /// are errors that say so, and date and time fields are text fields.
     pub(crate) fn html_type(&self, tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, String> {
-        let have = |ty: &str| self.ctx.registry().find(self.ctx.intern(ty)).is_some();
+        // (a placeholder of a page without the widgets is not the widget)
+        let placeholders = self.html.as_ref().map(|h| &h.placeholders);
+        let have = |ty: &str| self.ctx.registry().find(self.ctx.intern(ty)).is_some_and(|t| !placeholders.is_some_and(|p| p.contains(&t)));
         let widget = |what: &str, ty: &'static str| match have(ty) {
             true => Ok(Some(ty)),
             false => Err(format!("{what} is the '{ty}' widget of rf-widgets: install the widgets before the markup is loaded (Widgets::install(&mut ui, &WidgetsInfo::default()) in Rust, rfEnableWidgets in C)")),
@@ -204,7 +228,9 @@ impl Ui {
                 widget("<select>", "select")?;
                 Ok(None)
             }
-            "datalist" | "option" if !have("option") => Err(format!("<{tag}> needs the widgets of rf-widgets (its options are 'option' nodes): register them before the markup is loaded")),
+            // (rf-widgets has a popup menu called `menu`: HTML's is a list)
+            "menu" if self.html.as_ref().is_some_and(|h| h.menu.is_none()) => Ok(Some("ul")),
+            "option" if !have("option") => Err(format!("<{tag}> needs the widgets of rf-widgets (its options are 'option' nodes): register them before the markup is loaded")),
             "progress" => widget("<progress>", "progress"),
             "meter" => widget("<meter>", "progress"),
             _ => Ok(None),
@@ -386,6 +412,8 @@ impl Ui {
         match t {
             "submit" | "reset" | "button" | "image" => Err(format!("<input type=\"{t}\"> is not in the HTML preset; write <button type=\"{t}\">...</button> instead")),
             "checkbox" | "radio" | "range" | "file" | "hidden" if !first => Err(format!("<input type=\"{t}\">: the type changed after the page was built, and a text field cannot become a {t} widget; it stays a text field as it was (write the type as text, or switch between two inputs with <show>)")),
+            // (a page without the widgets: a text field, and the load said so)
+            "checkbox" | "radio" | "range" => Ok(()),
             other => Err(format!("<input type=\"{other}\"> is not an input type; use text, password, email, url, tel, search, number, date, time, color, file, hidden, checkbox, radio or range")),
         }
     }
@@ -443,6 +471,9 @@ impl Ui {
                     let _ = self.ctx.set(node, "pattern", p);
                 }
             }
+            "iframe" | "embed" => self.frame.warn(format!("<{tag}> is an empty box: renderfi shows no other documents or plug-ins. Load another document as a sandboxed document into a box (Ui::load_document; guide page 'Assets', 'Loading remote UI safely')")),
+            "object" => self.frame.warn("<object> is not loaded: its fallback content shows. Use an img or an svg for a picture".into()),
+            "map" => self.frame.warn("<map> does nothing: image maps are not supported; put links (a) over the image".into()),
             "video" | "audio" => {
                 let what = if tag == "video" { "<video> is a placeholder: video is not played yet; it shows the poster. Play video in the app (a native widget or a render target) and show it in a canvas" } else { "<audio> is not played yet: play sound from the app with rf-audio" };
                 self.frame.warn(what.into());
@@ -608,7 +639,9 @@ impl Ui {
         };
         let is_option = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Element { tag, .. } if tag == "option");
         let has_value = matches!(&doc.nodes[i].kind, NodeKind::Element { attrs, .. } if attrs.iter().any(|a| a.name == "value" || a.name == "placeholder"));
-        let kids = &doc.nodes[i].children;
+        // (the options of an optgroup are the select's options too)
+        let group = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Element { tag, .. } if tag == "optgroup");
+        let kids: Vec<usize> = doc.nodes[i].children.iter().flat_map(|&c| if group(c) { doc.nodes[c].children.clone() } else { vec![c] }).collect();
         let chosen = kids.iter().copied().find(|&c| attr(c, "selected").is_some());
         let chosen = chosen.or_else(|| kids.iter().copied().find(|&c| !has_value && is_option(c) && attr(c, "disabled").is_none()));
         let Some(c) = chosen else { return };

@@ -109,6 +109,8 @@ const PROBES: &[Probe] = &[
             "#bs-tag h > 40",
         ],
     ),
+    // <address> is a block (Chromium 392 px wide at x 10, three lines)
+    probe("address-element.rfml", 412.0, 300.0, &["#a x = 10", "#a y = 10", "#a w = 392", "#a>text lines = 3", "#a h = #a>text h"]),
     // custom properties and colors from :where() rules
     probe("custom-property-in-where.rfml", 412.0, 200.0, &["#a color = #white color", "#b color = #white color", "#c color = #white color", "#d color = #white color", "#e color = #white color", "#red color < #white color"]),
 ];
