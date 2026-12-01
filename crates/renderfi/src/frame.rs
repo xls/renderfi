@@ -98,8 +98,14 @@ pub struct NodeLayout {
     /// `inert` here or above: no pointer, no keys, no focus, not in the
     /// accessibility tree.
     pub inert: bool,
-    /// `modal`: the node is a focus scope (see `Ui::modal_scope`).
+    /// `modal` (or the attribute `aria-modal="true"`): the node is a focus
+    /// scope (see `Ui::modal_scope`).
     pub modal: bool,
+    /// The focus scope comes from `aria-modal="true"` alone, not from
+    /// `modal`: it holds the keyboard focus and hides the rest from the
+    /// accessibility tree, but the nodes outside it still take the
+    /// pointer (as in a browser).
+    pub aria_modal: bool,
     /// An empty `input` showing its placeholder.
     pub placeholder: bool,
     /// Text fields (`input`, `textarea`): the text by paragraph, for
@@ -1774,6 +1780,8 @@ struct StylePass<'a, 'i> {
     inputs: &'a StyleInputs<'i>,
     /// Type and atom names by number.
     names: Arc<Names>,
+    /// The atom of the attribute `aria-modal` (None: no node has it).
+    aria_modal: Option<Atom>,
     types: TextTypes,
     viewport: (f32, f32),
     root: NodeId,
@@ -7859,6 +7867,8 @@ impl FrameState {
                 own[k] = Some(v);
             }
         }
+        // `aria-modal="true"` (an attribute: only on the node)
+        let aria_modal = pass.aria_modal.is_some_and(|am| node_props.iter().any(|(a, v)| *a == am && matches!(v, Value::String(s) if &**s == "true")));
         let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
         let defaults = match self.type_defaults.get(ty.0 as usize).and_then(Option::as_ref) {
             Some(d) => d.clone(),
@@ -8303,7 +8313,9 @@ impl FrameState {
         let ignores = ignores || (span && !takes_pointer(ctx, id));
         // (a node of a sandboxed document cannot make the app around it inert)
         let sandboxed = ctx.node(id).is_some_and(|n| !n.host.is_null() && ctx.document_scope(n.host).is_some());
-        let modal = !span && !sandboxed && matches!(prop(OWN_MODAL), Some(Value::Bool(true)));
+        let own_modal = matches!(prop(OWN_MODAL), Some(Value::Bool(true)));
+        let modal = !span && !sandboxed && (own_modal || aria_modal);
+        let aria_modal = modal && !own_modal;
         // `icon` (svg nodes): from the sheet, else the type's default
         let icon = match lookup(atoms::ICON).or_else(|| if is_kind(ctx, id, pass.types.svg) { ctx.type_default(id, atoms::ICON) } else { None }) {
             Some(Value::String(s)) => icon_source(&s),
@@ -8479,7 +8491,7 @@ impl FrameState {
                 l.ignores_pointer = ignores;
                 l.pointer = pointer;
                 l.edges = edges;
-                (l.inert, l.modal) = (inert, modal);
+                (l.inert, l.modal, l.aria_modal) = (inert, modal, aria_modal);
                 l.transform_animating = transform_animating;
                 l.layout_animating = layout_animating;
                 if l.hidden != hidden && !starting {
@@ -8532,6 +8544,7 @@ impl FrameState {
                     edges,
                     inert,
                     modal,
+                    aria_modal,
                     placeholder: false,
                     field: None,
                     decorations: None,
@@ -8953,6 +8966,7 @@ impl FrameState {
         let mut pass = StylePass {
             inputs,
             names: self.names(ctx),
+            aria_modal: ctx.lookup_atom("aria-modal"),
             types: TextTypes::of(ctx, self.generated),
             viewport: (width, height),
             root,

@@ -680,6 +680,7 @@ Lists and grids that the user reorders, with the keys too, are the [sortable](wi
 - Only the last showing `modal` node in tree order is active (a scope in a newer top layer counts as later), so scopes stack: a dialog opened from a dialog traps the focus; closing it makes the first one active again. `ui.modal_scope()` returns the active one.
 - Outside the active scope, presses hit nothing (and keep the focus), Escape dismisses only `on-dismiss` nodes inside it, and keys go to the scope's `on-key` when nothing inside has the focus.
 - `ui.is_inert(node)` and `ui.in_scope(node)` tell if a node takes input. Popups opened from inside a scope must be added inside it ([rf-widgets](widgets.md) does this).
+- The HTML attribute `aria-modal="true"` (the HTML preset) makes a focus scope too, but a weaker one, as in a browser: Tab stays inside, the scope takes the focus when it opens, and screen readers see only the scope. The pointer is not held: a press outside it still hits what is there (the scrim beside a drawer's panel). `:modal` does not match it. To make the outside inert, use `modal` (a `<dialog>` opened with `showModal()`), `inert`, or an element of your own that covers the page.
 
 ### The top layer
 

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 181. A panel with role="dialog" aria-modal="true" makes everything outside it inert to the
+     pointer: the html preset reads aria-modal as `modal` (a focus scope). In a browser aria-modal
+     changes nothing for the pointer: a tap on the drawer's scrim (a sibling of the panel, outside it)
+     reaches the scrim and closes the drawer (ui/Sheet.tsx: the scrim's onClick). litty: every drawer
+     (src/sheet.rs, ui/ui.css `.sheet-backdrop` > `.sheet-scrim` + `.sheet-panel[aria-modal]`): a tap
+     beside the drawer does nothing; the last frames of a closing drawer block every press under it.
+     Chromium (measured, document.elementFromPoint): (150, 50) is the .scrim, (150, 250) the .ok button.
+     renderfi: ui.hit_test(150, 50) is None (the scrim takes no pointer), (150, 250) the .ok button. -->
+<html><body style="margin: 0; font: 14px/1.4 sans-serif">
+<div class="backdrop" style="position: absolute; inset: 0; width: 300px; height: 300px; display: flex; flex-direction: column; justify-content: flex-end">
+  <div class="scrim" style="position: absolute; inset: 0; background: rgba(0, 0, 0, 0.45)" on-click="scrim"></div>
+  <div class="panel" role="dialog" tabindex="-1" aria-modal="true" style="position: relative; height: 100px; background: #fff"><button class="ok" on-click="ok" style="width: 300px; height: 100px">OK</button></div>
+</div>
+</body></html>
