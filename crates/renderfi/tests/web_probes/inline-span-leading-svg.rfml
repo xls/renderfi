@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 151: an inline span that starts with an inline svg, after text in its parent span. Chromium: the
+     span .c is x 23.25, 45.4 wide (the svg at x 23.25, its 4 px margin and the words), and its red background
+     is behind the svg too. renderfi: .c is x 37.2, 29.3 wide (the words only); the text before it (" · ")
+     takes the svg's room (24.8 px wide, from x 12.4), and the svg is at x 21. So the red is behind the words
+     only. litty: the doubles list's season rows (Crowd: `<span class="crowd">` with the Users icon, in
+     BoldRow's eyebrow `<span> · <span class="crowd">`): Chromium .crowd 48.9 wide, renderfi 32.7. -->
+<html><head><style>
+body { margin: 0; background: #333; color: #fff; font: 700 11px sans-serif; }
+.c { background: #c00; }
+.c > svg { vertical-align: -.14em; margin-right: 4px; }
+</style></head><body>
+<div><span>S7</span><span id="d"> · <span id="c" class="c"><svg id="s" width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" fill="#fff"/></svg>12.8K</span></span></div>
+<div><span id="ref">12.8K</span></div>
+</body></html>

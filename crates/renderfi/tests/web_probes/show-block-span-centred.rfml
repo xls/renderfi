@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 150: a span made a block (display: block; width: fit-content; margin: 0 auto) inside a bare <show>,
+     between a heading and a list. Chromium (the show is display: contents, so the same page without it):
+     the span is centred, x 109.6, 80.7 wide. renderfi puts the show's span in an anonymous line box as
+     wide as the parent (38 high, the span's margin-bottom inside it) and the span sits at the left, x 0.
+     Without the <show>, or with a div in place of the span, renderfi centres it too. litty: the charm's rarity (CharmSheet .chs-rarity). -->
+<html><head><style>
+.box { width: 300px; background: #222; }
+h2 { margin: 0; font: 900 20px sans-serif; color: #fff; }
+.r { display: block; width: fit-content; margin: 0 auto 24px; padding: 2px 8px; background: #fff; color: #000; font: 700 12px sans-serif; }
+ol { margin: 0; padding: 0; height: 40px; background: #555; }
+</style></head><body style="margin:0;background:#333">
+<div class="box">
+  <h2 id="h">Name</h2>
+  <show when={true}><span id="r" class="r">Epic charm</span></show>
+  <ol id="l"></ol>
+</div>
+</body></html>

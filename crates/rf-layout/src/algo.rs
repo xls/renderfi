@@ -1106,14 +1106,23 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// layout mode handles the same way (see [`Ctx::finish`]).
     /// The children of a `display: contents` child are visited in its place
     /// (it goes with the hidden ones, and gets an empty layout).
-    fn split(&self, node: T::NodeId, mut f: impl FnMut(T::NodeId, &'t Style)) -> (Vec<T::NodeId>, Vec<T::NodeId>) {
-        let (mut abs, mut hidden) = (Vec::new(), Vec::new());
-        self.split_into(node, &mut f, &mut abs, &mut hidden);
+    fn split(&self, node: T::NodeId, f: impl FnMut(T::NodeId, &'t Style)) -> (Vec<T::NodeId>, Vec<T::NodeId>) {
+        let (abs, _, hidden) = self.split_placed(node, f);
         (abs, hidden)
     }
 
-    fn split_into<F: FnMut(T::NodeId, &'t Style)>(&self, node: T::NodeId, f: &mut F, abs: &mut Vec<T::NodeId>, hidden: &mut Vec<T::NodeId>) {
+    /// [`Ctx::split`], and for each absolutely positioned child how many
+    /// in-flow children come before it (where its static position is in
+    /// a block).
+    fn split_placed(&self, node: T::NodeId, mut f: impl FnMut(T::NodeId, &'t Style)) -> (Vec<T::NodeId>, Vec<usize>, Vec<T::NodeId>) {
+        let (mut abs, mut at, mut hidden, mut flow) = (Vec::new(), Vec::new(), Vec::new(), 0);
+        self.split_into(node, &mut f, (&mut abs, &mut at), &mut hidden, &mut flow);
+        (abs, at, hidden)
+    }
+
+    fn split_into<F: FnMut(T::NodeId, &'t Style)>(&self, node: T::NodeId, f: &mut F, abs: (&mut Vec<T::NodeId>, &mut Vec<usize>), hidden: &mut Vec<T::NodeId>, flow: &mut usize) {
         let tree: &'t T = self.tree;
+        let (abs, at) = abs;
         for i in 0..tree.child_count(node) {
             let c = tree.child(node, i);
             let cs = tree.st(c);
@@ -1121,10 +1130,12 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 hidden.push(c);
             } else if cs.display == Display::Contents && lends(tree, c) {
                 hidden.push(c);
-                self.split_into(c, f, abs, hidden);
+                self.split_into(c, f, (&mut *abs, &mut *at), hidden, flow);
             } else if cs.position.out_of_flow() {
                 abs.push(c);
+                at.push(*flow);
             } else {
+                *flow += 1;
                 f(c, cs);
             }
         }
@@ -1141,14 +1152,18 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         bx: &Bx,
         parent: StaticIn<'_>,
     ) -> Size<f32> {
-        for c in abs {
+        for (k, c) in abs.into_iter().enumerate() {
             let cs = self.tree.st(c);
             let (align, area, ps) = match parent {
-                StaticIn::Content(p) => ((0.0, 0.0), StaticArea::Content, p),
+                StaticIn::Content(p) | StaticIn::Flow(p, _) => ((0.0, 0.0), StaticArea::Content, p),
                 StaticIn::Flex(f) => (static_align(f, cs), StaticArea::Content, f),
                 StaticIn::Grid(g) => (grid_static_align(g, cs), StaticArea::Padding, g),
             };
-            self.absolute(c, size, bx, align, area, ps.rtl, &mut ext);
+            let at_y = match parent {
+                StaticIn::Flow(_, ys) => ys.get(k).copied(),
+                _ => None,
+            };
+            self.absolute(c, size, bx, (align, at_y), area, ps.rtl, &mut ext);
         }
         let mut contents = Vec::new();
         for c in hidden {
@@ -2133,8 +2148,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     /// content box, or its padding box in a grid) on each axis, 0 (start)
     /// to 1 (end) (see [`static_align`] and [`grid_static_align`]).
     /// `prtl`: the parent's direction (the start of `justify-self: start`).
+    /// `at_y`: the static position on the block axis, from the parent's
+    /// corner, where a block puts it (after the boxes before it).
     #[allow(clippy::too_many_arguments)]
-    fn absolute(&mut self, c: T::NodeId, psize: Size<f32>, pbx: &Bx, align: (f32, f32), area: StaticArea, prtl: bool, ext: &mut Extent) {
+    fn absolute(&mut self, c: T::NodeId, psize: Size<f32>, pbx: &Bx, (align, at_y): ((f32, f32), Option<f32>), area: StaticArea, prtl: bool, ext: &mut Extent) {
         let cs = self.tree.st(c);
         // a fixed child: against the root's space, as a box with no edges
         let fixed = cs.position == Position::Fixed;
@@ -2259,6 +2276,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             }
             (Some(t), _) => pbor.top + t + mt,
             (None, Some(b)) => psize.height - pbor.bottom - b - mb - h,
+            (None, None) if !fixed && let Some(y) = at_y => y + mt,
             (None, None) => area_t + mt + align.1 * free(area_b - area_t, h + mt + mb),
         };
         let known = Size { width: Some(w), height: Some(h) };
@@ -2301,8 +2319,11 @@ fn inline_side(a: AlignSelf, prtl: bool, rtl: bool) -> f32 {
 /// The parent of an absolutely positioned child, for its static position.
 #[derive(Clone, Copy)]
 enum StaticIn<'a> {
-    /// At the start of the content box (a block, a multi-column box).
+    /// At the start of the content box (a multi-column box).
     Content(&'a Style),
+    /// In a block: on the block axis after the in-flow boxes before it
+    /// (the position of each absolute child, in order).
+    Flow(&'a Style, &'a [f32]),
     /// A flex container (see [`static_align`]).
     Flex(&'a Style),
     /// A grid container (see [`grid_static_align`]).

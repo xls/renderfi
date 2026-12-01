@@ -39,7 +39,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
         let bx = &f.bx;
         let mut kids = Vec::with_capacity(self.tree.child_count(node));
-        let (abs, hidden) = self.split(node, |c, _| kids.push(c));
+        let (abs, abs_at, hidden) = self.split_placed(node, |c, _| kids.push(c));
+        // (where the next box would start, after each in-flow child: the
+        // static position of the absolute children after it)
+        let mut flow_at: Vec<f32> = Vec::new();
 
         // --- Content width (CSS 2.1 10.3.3; fit-content when not filled) ------
         let inner_w = match f.inner.width {
@@ -73,6 +76,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let mut baseline = None;
         let mut i = 0;
         while i < kids.len() {
+            if !abs.is_empty() {
+                let at = if open { y } else { y + pending.value() };
+                flow_at.resize(i + 1, at);
+            }
             let c = kids[i];
             let first = inp.baseline && i == 0;
             let cs = self.tree.st(c);
@@ -154,7 +161,9 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             out.baseline = baseline.unwrap_or(out.size.height);
         }
         if inp.mode == Mode::Layout {
-            out.content = self.finish(ext, abs, hidden, out.size, bx, StaticIn::Content(style));
+            let end = if open { y } else { y + pending.value() };
+            let ys: Vec<f32> = abs_at.iter().map(|&k| flow_at.get(k).copied().unwrap_or(end)).collect();
+            out.content = self.finish(ext, abs, hidden, out.size, bx, StaticIn::Flow(style, &ys));
         }
         out
     }
