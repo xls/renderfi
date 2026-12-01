@@ -680,3 +680,51 @@ fn repeating_mask_gradients_repeat_their_stops() {
     assert_eq!(shown, [true, false, true, false, true]);
     assert!(ui.take_warnings().is_empty());
 }
+
+#[test]
+fn clip_path_with_calc_follows_the_box_and_animates() {
+    // the slanted tab of a web app: calc() in a point, and a box that is resized
+    let markup = r#"<box style="width: 400; height: 300; background-color: #ffffff; flex-direction: column; align-items: flex-start">
+         <box id="tab" class="tab"/>
+       </box>"#;
+    let css = ".tab { width: 120; height: 24; background-color: #000000; clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 100%, 0 100%); transition: clip-path 100ms linear }
+               .wide { width: 200 } .deep { clip-path: polygon(0 0, calc(100% - 34px) 0, 100% 100%, 0 100%) }";
+    let black = |ui: &mut Ui, x: u32, y: u32| ui.render(400, 300, 1.0).pixel(x, y) == 0xFF00_0000;
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(400.0, 300.0);
+    let tab = ui.find("tab").unwrap();
+    // 120 wide: the top right corner is at 106; at the top row the cut is outside
+    assert!(black(&mut ui, 100, 1) && !black(&mut ui, 112, 1) && black(&mut ui, 112, 22) && !black(&mut ui, 125, 12));
+    assert!(ui.take_warnings().is_empty());
+    // a hit test follows the cut
+    assert_ne!(ui.hit_test(112.0, 1.0), Some(tab));
+    assert_eq!(ui.hit_test(100.0, 12.0), Some(tab));
+    // resize: the cut is made again for the new width (incremental)
+    ui.toggle_class(tab, "wide").unwrap();
+    ui.update(400.0, 300.0);
+    assert!(black(&mut ui, 112, 1) && black(&mut ui, 185, 1) && !black(&mut ui, 192, 1) && !black(&mut ui, 199, 1) && black(&mut ui, 195, 23));
+    // ... and the same as a page that starts with this width (full)
+    let mut full = Ui::with_threads(1);
+    full.set_stylesheet("t", css).unwrap();
+    let root = full.load_markup(markup).unwrap();
+    full.set_root(root).unwrap();
+    let t = full.find("tab").unwrap();
+    full.toggle_class(t, "wide").unwrap();
+    full.set_time(0.0);
+    full.update(400.0, 300.0);
+    assert_eq!(ui.render(400, 300, 1.0).pixels(), full.render(400, 300, 1.0).pixels());
+    // a transition between two such shapes: half way, the corner is at 186 - 10
+    ui.toggle_class(tab, "deep").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.05);
+    ui.update(400.0, 300.0);
+    // (at 50 ms the point is 24 px in from the right: x 176 at the top row)
+    assert!(black(&mut ui, 170, 1) && !black(&mut ui, 182, 1));
+    ui.set_time(0.5);
+    ui.update(400.0, 300.0);
+    assert!(black(&mut ui, 160, 1) && !black(&mut ui, 170, 1));
+}

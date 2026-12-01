@@ -16,6 +16,10 @@
 //! - `#a rect = 0 0 187 20`: the layout box (x y w h).
 //! - `#a screen = 8 8 184 184`: the box of the tree dump, where it is on
 //!   screen (scrolled, transformed, stuck).
+//! - `pixel 118 3 = 0xffffff`: the color (0xRRGGBB) of the picture of the
+//!   window at that pixel (the CPU renderer), for what only shows in paint.
+//! - `no warnings`: the page gave no warning (an unknown value, a refused
+//!   argument).
 //! - `top 20 30 = #pic`: the topmost node at that point of the window is
 //!   the node or a node inside it (the paint order).
 //!
@@ -110,6 +114,8 @@ const PROBES: &[Probe] = &[
         ],
     ),
     // custom properties and colors from :where() rules
+    // clip-path: polygon() with calc() in a point (the slant of the cast sheet tab)
+    probe("clip-polygon-calc.rfml", 140.0, 140.0, &["no warnings", "pixel 40 20 = 0x000000", "pixel 120 9 = 0xffffff", "pixel 120 30 = 0x000000", "pixel 110 9 = 0x000000", "pixel 40 52 = 0x000000", "pixel 120 41 = 0xffffff", "pixel 120 62 = 0x000000", "pixel 110 41 = 0x000000", "pixel 40 84 = 0x000000", "pixel 120 73 = 0xffffff", "pixel 120 94 = 0x000000", "pixel 110 73 = 0x000000", "pixel 40 116 = 0x000000", "pixel 120 105 = 0xffffff", "pixel 120 126 = 0x000000", "pixel 110 105 = 0x000000"]),
     probe("custom-property-in-where.rfml", 412.0, 200.0, &["#a color = #white color", "#b color = #white color", "#c color = #white color", "#d color = #white color", "#e color = #white color", "#red color < #white color"]),
 ];
 
@@ -209,10 +215,20 @@ fn rhs(ui: &Ui, words: &[&str]) -> Result<f32, String> {
 const TOLERANCE: f32 = 0.05;
 
 /// Runs one check: `Err` says what Chromium gives and what renderfi gives.
-fn check(ui: &Ui, line: &str) -> Result<(), String> {
+fn check(ui: &mut Ui, line: &str, size: (f32, f32)) -> Result<(), String> {
     let words: Vec<&str> = line.split_whitespace().collect();
     let near = |a: f32, b: f32| (a - b).abs() <= TOLERANCE;
     match words[..] {
+        ["no", "warnings"] => {
+            let w = ui.take_warnings();
+            if w.is_empty() { Ok(()) } else { Err(format!("warnings: {w:?}")) }
+        }
+        ["pixel", x, y, "=", rgb] => {
+            let (x, y) = (x.parse::<u32>().unwrap(), y.parse::<u32>().unwrap());
+            let want = u32::from_str_radix(rgb.trim_start_matches("0x"), 16).unwrap();
+            let got = ui.render(size.0 as u32, size.1 as u32, 1.0).pixel(x, y) & 0xFF_FFFF;
+            if got == want { Ok(()) } else { Err(format!("got 0x{got:06x}, want 0x{want:06x}")) }
+        }
         ["top", x, y, "=", sel] => {
             let (x, y) = (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap());
             let want = node(ui, sel)?;
@@ -263,11 +279,11 @@ fn web_probes_match_chromium() {
     let only = std::env::var("RF_PROBE").ok();
     let mut failed = Vec::new();
     for p in PROBES.iter().filter(|p| only.as_deref().is_none_or(|o| p.file.contains(o))) {
-        let ui = load(p);
+        let mut ui = load(p);
         if only.is_some() {
             println!("{}:\n{}", p.file, ui.dump_tree());
         }
-        let errors: Vec<String> = p.checks.iter().filter_map(|c| check(&ui, c).err().map(|e| format!("  {c}: {e}"))).collect();
+        let errors: Vec<String> = p.checks.iter().filter_map(|c| check(&mut ui, c, p.size).err().map(|e| format!("  {c}: {e}"))).collect();
         match (p.open, errors.is_empty()) {
             (None, false) => failed.push(format!("{}:\n{}", p.file, errors.join("\n"))),
             (Some(gap), false) => println!("open ({gap}): {}:\n{}", p.file, errors.join("\n")),

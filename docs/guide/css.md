@@ -2370,7 +2370,7 @@ The `mask` shorthand sets all of them for each layer: an image, a place, `/` a s
 
 A mask is drawn once while the node keeps its size and its mask properties: a node that only moves or fades uses the same mask again.
 
-**`clip-path`** cuts a node to a shape. Nothing outside the shape is drawn, and the pointer does not hit the node there. Lengths are `px` or `%` of the reference box, the border box by default.
+**`clip-path`** cuts a node to a shape. Nothing outside the shape is drawn, and the pointer does not hit the node there. Lengths are `px` or `%` of the reference box, the border box by default. Every point, offset, radius and position can be math: `polygon(0 0, calc(100% - 14px) 0, 100% 100%, 0 100%)`, `circle(min(40%, 60px) at calc(100% - 20px) 50%)`. The math is read again when the box changes its size. Shapes with math blend in a transition only when the math is `calc()` of px and `%`; `min()`, `max()` and `clamp()` change at once.
 
 - `inset(top right bottom left round radii)`. One to four lengths, like `margin`. `round` is optional and takes what `border-radius` takes: `round 8px`, `round 10px 0`, `round 50% / 20%`.
 - `rect(top right bottom left)`: the edges, measured from the top and the left (`auto` is the edge of the box). `xywh(x y width height)`. Both take `round` too, and both are an `inset()`.

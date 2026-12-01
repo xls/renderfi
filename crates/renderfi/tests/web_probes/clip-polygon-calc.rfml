@@ -1,0 +1,13 @@
+<link rel="preset" href="html">
+<!-- clip-path with calc(), var() and min() in the points. The tab of a web app slants its right end by
+     polygon(0 0, calc(100% - 14px) 0, 100% 100%, 0 100%). Chromium cuts the same triangle in all four boxes
+     (each 120 x 24 at x 8): the top right corner is at x 114, the bottom right corner at x 128. a: calc(), b: percents
+     only, c: calc() with var(), d: min(). renderfi warned "wrong arguments" and drew no clip. -->
+<body style="background: #fff; padding: 0">
+<div style="display: flex; flex-direction: column; gap: 8px; padding: 8px">
+  <div id="a" style="width: 120px; height: 24px; background: #000; clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 100%, 0 100%)"></div>
+  <div id="b" style="width: 120px; height: 24px; background: #000; clip-path: polygon(0 0, 88.3333% 0, 100% 100%, 0 100%)"></div>
+  <div id="c" style="--cut: 14px; width: 120px; height: 24px; background: #000; clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% 100%, 0 100%)"></div>
+  <div id="d" style="width: 120px; height: 24px; background: #000; clip-path: polygon(0 0, min(100%, 106px) 0, 100% 100%, 0 100%)"></div>
+</div>
+</body>
