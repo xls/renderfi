@@ -88,7 +88,7 @@ When a locator must find one element (all actions and most checks), finding none
     assert_eq!(actions.names(), ["form.send/click"]);
 ```
 
-- Pointer: `click`, `double_click`, `right_click`, `click_with(target, button, mods)`, `hover`, `mouse_down`, `mouse_up`, `move_to`, `drag(from, to)`, `drag_steps(from, to, steps)`, `drag_by(target, dx, dy)`, `wheel(target, dx, dy)`, `leave`, and `drop_data(target, mime, bytes)` for a drop from another app.
+- Pointer: `click`, `double_click`, `right_click`, `click_with(target, button, mods)`, `hover`, `mouse_down`, `mouse_up`, `move_to`, `drag(from, to)`, `drag_steps(from, to, steps)`, `drag_by(target, dx, dy)`, the same with a finger: `touch_drag_steps(from, to, steps)` and `touch_drag_by(target, dx, dy)`, `wheel(target, dx, dy)`, `leave`, and `drop_data(target, mime, bytes)` for a drop from another app.
 - Keyboard: `press("Ctrl+Shift+Z")`, `key(Key::F(2))`, `key_with`, `key_down`, `key_up`, `type_text`, `fill(target, text)` (click, select all, replace), `focus`, `tab`, `shift_tab`, and `hold(mods)` for modifier keys held during pointer actions.
 - Raw events: `send(Input::...)`.
 

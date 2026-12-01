@@ -439,6 +439,15 @@ impl Physics {
 }
 
 /// What a scroll found walking up from the node under the pointer.
+/// Who takes a drag ([`Ui::drag_owner`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DragOwner {
+    /// This scroll container scrolls.
+    Scroll(NodeId),
+    /// A pan recognizer of the press's arena (gesture.rs).
+    Pan,
+}
+
 enum Pick {
     /// A container that can move this way.
     Move(NodeId),
@@ -856,14 +865,21 @@ impl Ui {
                     self.input.physics.mouse = None;
                     return false;
                 }
-                // the innermost container that may take this pan and can
-                // scroll along it, else the innermost one that may take it
-                let Some(n) = self.drag_scroll_taker(d.start, dx, dy) else {
-                    self.input.physics.mouse = None;
-                    return false;
-                };
-                self.drag_scroll_begin(n);
-                n
+                // the drag goes up the tree to the first one that takes it
+                // (scroll chaining): a container that can scroll this way,
+                // or a pan recognizer around the containers that cannot
+                match self.drag_owner(d.start, dx, dy, self.pan_candidate(dx, dy)) {
+                    Some(DragOwner::Scroll(n)) => {
+                        self.drag_scroll_begin(n);
+                        n
+                    }
+                    // the recognizer takes it once its threshold is passed
+                    Some(DragOwner::Pan) => return false,
+                    None => {
+                        self.input.physics.mouse = None;
+                        return false;
+                    }
+                }
             }
         };
         let Some(style) = self.scroller(n).map(|l| l.style.scroll) else {
@@ -938,28 +954,58 @@ impl Ui {
         out
     }
 
-    /// The container that a mouse drag from `start` by (dx, dy) scrolls:
-    /// the innermost one that may take this pan and can scroll along it,
-    /// else the innermost one that may take it (for its rubber band).
-    fn drag_scroll_taker(&self, start: NodeId, dx: f32, dy: f32) -> Option<NodeId> {
-        let list = self.drag_scrollers(start);
-        let mut takers = list.iter().filter(|(_, may)| may.allows(dx, dy)).map(|&(n, _)| n);
-        let first = takers.clone().next();
-        takers.find(|&n| self.can_scroll_along(n, dx, dy)).or(first)
+    /// Who takes a drag from `start` by (dx, dy) (pointer moves), as
+    /// browsers chain a scroll: the walk goes up from `start`. A container
+    /// that may take this pan (`touch-action`) and can scroll in the drag's
+    /// direction takes it. One at its edge that way passes it on, unless its
+    /// `overscroll-behavior` on that axis is `contain` or `none`: then it
+    /// keeps it for its rubber band. `pan` is the innermost pan recognizer
+    /// that may take the drag: it takes it when the walk reaches it first.
+    /// When nothing takes it, the innermost container that may take this
+    /// pan does (its rubber band).
+    pub(crate) fn drag_owner(&self, start: NodeId, dx: f32, dy: f32, pan: Option<NodeId>) -> Option<DragOwner> {
+        let tree = self.ctx.tree();
+        let vertical = dy.abs() > dx.abs();
+        let mut edge = None;
+        for (s, may) in self.drag_scrollers(start) {
+            if pan.is_some_and(|m| tree.is_ancestor(s, m)) {
+                return Some(DragOwner::Pan);
+            }
+            if !may.allows(dx, dy) {
+                continue;
+            }
+            // (the content follows the pointer: the view moves the other way)
+            if self.can_scroll_toward(s, -dx, -dy) {
+                return Some(DragOwner::Scroll(s));
+            }
+            let first = *edge.get_or_insert(s);
+            let (mx, my) = self.frame.max_scroll(s);
+            let ranged = if vertical { my > 0.0 } else { mx > 0.0 };
+            let o = self.scroller(s).map_or(Overscroll::Auto, |l| l.style.scroll.overscroll[usize::from(vertical)]);
+            if ranged && o != Overscroll::Auto {
+                return Some(DragOwner::Scroll(first)); // no chaining past this container
+            }
+        }
+        match pan {
+            Some(_) => Some(DragOwner::Pan),
+            None => edge.map(DragOwner::Scroll),
+        }
     }
 
-    /// `node` can scroll along the axis of a move by (dx, dy).
-    fn can_scroll_along(&self, node: NodeId, dx: f32, dy: f32) -> bool {
+    /// `node` can scroll by (dx, dy) (a scroll delta) along the main axis
+    /// of the move: it is not at its edge that way.
+    fn can_scroll_toward(&self, node: NodeId, dx: f32, dy: f32) -> bool {
         let (mx, my) = self.frame.max_scroll(node);
-        if dy.abs() > dx.abs() { my > 0.0 } else { mx > 0.0 }
+        let (x, y) = self.scroll_offset(node);
+        let (d, at, max) = if dy.abs() > dx.abs() { (dy, y, my) } else { (dx, x, mx) };
+        (d > 0.0 && at < max - 0.01) || (d < 0.0 && at > 0.01)
     }
 
-    /// True when the press may become a drag scroll of a container inside
-    /// `node` (not `node` itself) that takes a move by (dx, dy): that
-    /// container wins over a recognizer of `node` (gesture.rs).
-    pub(crate) fn drag_scroller_inside(&self, node: NodeId, dx: f32, dy: f32) -> bool {
-        let Some(d) = self.input.physics.mouse else { return false };
-        self.drag_scroll_taker(d.start, dx, dy).is_some_and(|s| s != node && self.ctx.tree().is_ancestor(node, s) && self.can_scroll_along(s, dx, dy))
+    /// Who takes the drag of the running press by (dx, dy) when the
+    /// recognizer `pan` wants it. `None`: no container under the press.
+    pub(crate) fn press_drag_owner(&self, dx: f32, dy: f32, pan: NodeId) -> Option<DragOwner> {
+        let d = self.input.physics.mouse?;
+        self.drag_owner(d.start, dx, dy, Some(pan))
     }
 
     // ---- frames -----------------------------------------------------------
