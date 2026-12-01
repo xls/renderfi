@@ -514,24 +514,31 @@ pub fn parse_size(s: &str) -> Option<BgSize> {
 /// a length or a percentage. One value: the other axis is centered.
 /// `background-position` or `mask-position` of one layer (lowercase).
 pub fn parse_position(s: &str) -> Option<(Len, Len)> {
-    let full = Len { px: 0.0, percent: 100.0 };
+    parse_position_with(s, Len::parse, [Len::ZERO, Len::HALF, Len { px: 0.0, percent: 100.0 }])
+}
+
+/// [`parse_position`] for another length type: `len` reads a length,
+/// `at` are the places 0%, 50% and 100% (`left`/`top`, `center`,
+/// `right`/`bottom`).
+pub fn parse_position_with<T: Copy>(s: &str, len: impl Fn(&str) -> Option<T>, at: [T; 3]) -> Option<(T, T)> {
+    let [start, middle, full] = at;
     let across = |t: &str| match t {
-        "left" => Some(Len::ZERO),
+        "left" => Some(start),
         "right" => Some(full),
-        "center" => Some(Len::HALF),
+        "center" => Some(middle),
         "top" | "bottom" => None,
-        _ => Len::parse(t),
+        _ => len(t),
     };
     let down = |t: &str| match t {
-        "top" => Some(Len::ZERO),
+        "top" => Some(start),
         "bottom" => Some(full),
-        "center" => Some(Len::HALF),
+        "center" => Some(middle),
         "left" | "right" => None,
-        _ => Len::parse(t),
+        _ => len(t),
     };
     match split_spaces(s)[..] {
-        [] => Some((Len::ZERO, Len::ZERO)),
-        [a] => across(a).map(|x| (x, Len::HALF)).or_else(|| down(a).map(|y| (Len::HALF, y))),
+        [] => Some((start, start)),
+        [a] => across(a).map(|x| (x, middle)).or_else(|| down(a).map(|y| (middle, y))),
         [a, b] => across(a).zip(down(b)).or_else(|| across(b).zip(down(a))),
         _ => None,
     }

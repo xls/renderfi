@@ -397,7 +397,7 @@ impl<'a> Parser<'a> {
             }
             if self.c.eat(">") {
                 // HTML: these elements never have content
-                self_closing = self.html && matches!(tag.as_str(), "br" | "img" | "input" | "hr" | "meta" | "wbr" | "source" | "track" | "col" | "area" | "embed");
+                self_closing = self.html && is_void(&tag);
                 break;
             }
             match self.c.peek() {
@@ -592,12 +592,24 @@ impl<'a> Parser<'a> {
             return;
         }
         if get("rel").as_deref() != Some("stylesheet") {
-            self.error(pos, "<link> needs rel=\"stylesheet\", rel=\"component\" or rel=\"preset\" (other links are not supported)");
+            // (an HTML page has icons, preloads, manifests: left out)
+            if self.html {
+                let rel = get("rel").unwrap_or_default();
+                self.doc.warnings.push(Diagnostic { pos, message: format!("<link rel=\"{rel}\"> is left out: only rel=\"stylesheet\", rel=\"component\" and rel=\"preset\" do something") });
+            } else {
+                self.error(pos, "<link> needs rel=\"stylesheet\", rel=\"component\" or rel=\"preset\" (other links are not supported)");
+            }
             return;
         }
         for a in &attrs {
             if !matches!(a.name.as_str(), "rel" | "href" | "on-load" | "on-error") {
-                self.error(a.pos, format!("unknown attribute '{}' in <link>; it takes rel, href, on-load and on-error", a.name));
+                let message = format!("unknown attribute '{}' in <link>; it takes rel, href, on-load and on-error", a.name);
+                // (an HTML page's `media`, `crossorigin`, `integrity`: left out)
+                if self.html {
+                    self.doc.warnings.push(Diagnostic { pos: a.pos, message: format!("{message}; it is left out") });
+                } else {
+                    self.error(a.pos, message);
+                }
             }
         }
         match get("href").filter(|h| !h.trim().is_empty()) {
@@ -821,6 +833,11 @@ impl<'a> Parser<'a> {
             self.skip_past('>');
         }
         self.flush_text(false);
+        // HTML: an end tag of a void element (`<img></img>`, `</br>`) has
+        // nothing to close, and a browser skips it
+        if self.html && is_void(&tag) && self.stack.last().is_none_or(|o| o.tag != tag) {
+            return;
+        }
         let Some(top) = self.stack.last() else {
             self.error(pos, format!("unexpected </{tag}>: no element is open; remove it"));
             return;
@@ -898,10 +915,10 @@ impl<'a> Parser<'a> {
                 return;
             }
             NodeKind::Element { tag, .. } => match tag.to_ascii_lowercase().as_str() {
-                "a" | "abbr" | "b" | "bdi" | "bdo" | "big" | "cite" | "code" | "data" | "del" | "dfn" | "em" | "font" | "i" | "ins" | "kbd" | "label" | "mark" | "q" | "s" | "samp" | "small" | "span" | "strong" | "sub" | "sup" | "time" | "tt" | "u" | "var" | "output" | "text" => 0,
+                "a" | "abbr" | "b" | "bdi" | "bdo" | "big" | "cite" | "code" | "data" | "del" | "dfn" | "em" | "font" | "i" | "ins" | "kbd" | "label" | "mark" | "q" | "s" | "samp" | "small" | "span" | "strong" | "sub" | "sup" | "time" | "tt" | "u" | "var" | "output" | "text" | "ruby" | "rt" | "rp" | "map" | "slot" => 0,
                 "show" | "repeat" => 6,
                 "br" => 1,
-                "wbr" | "style" | "script" | "template" | "link" | "meta" | "title" | "head" => 2,
+                "wbr" | "style" | "script" | "template" | "link" | "meta" | "title" | "head" | "base" | "noscript" | "area" | "track" | "source" | "datalist" => 2,
                 "svg" | "select" | "button" => 3,
                 "img" | "input" | "textarea" | "video" | "audio" | "canvas" | "iframe" | "progress" | "meter" | "math" | "object" | "embed" => 5,
                 _ => 4,
@@ -969,6 +986,12 @@ impl<'a> Parser<'a> {
             }
         }
     }
+}
+
+/// The void elements of HTML: they never have content, so they need no
+/// `/>`, and an end tag of one is skipped.
+fn is_void(tag: &str) -> bool {
+    matches!(tag, "br" | "img" | "input" | "hr" | "meta" | "wbr" | "source" | "track" | "col" | "area" | "embed" | "base" | "link")
 }
 
 /// Where the flow of the text is (see `Parser::collapse_flow`).

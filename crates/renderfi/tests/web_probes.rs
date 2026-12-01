@@ -16,12 +16,17 @@
 //! - `#a rect = 0 0 187 20`: the layout box (x y w h).
 //! - `#a screen = 8 8 184 184`: the box of the tree dump, where it is on
 //!   screen (scrolled, transformed, stuck).
+//! - `pixel 118 3 = 0xffffff`: the color (0xRRGGBB) of the picture of the
+//!   window at that pixel (the CPU renderer), for what only shows in paint.
+//! - `no warnings`: the page gave no warning (an unknown value, a refused
+//!   argument).
 //! - `top 20 30 = #pic`: the topmost node at that point of the window is
 //!   the node or a node inside it (the paint order).
 //!
 //! Values: `x y w h right bottom mid` (the layout box; `mid` is the
-//! middle in x), `sx sy sw sh` (the box of the dump), `lines` (lines of
-//! text), `twide` (the width of its widest line), `color` (the text color, 0xRRGGBB).
+//! middle in x), `sx sy sw sh smid` (the box of the dump; `smid` is its middle in x), `lines` (lines of
+//! text; of a box with no text of its own: of the texts in it), `twide`
+//! (the width of its widest line), `color` (the text color, 0xRRGGBB).
 //!
 //! A probe whose gap is still open in renderfi is marked `.open("...")`:
 //! its failures are printed, not fatal. When it passes, the test says so:
@@ -75,6 +80,10 @@ const PROBES: &[Probe] = &[
     probe("flex1-min-content-floor.rfml", 412.0, 300.0, &["#a x = 0", "#a w = 186", "#b x = 190", "#b w = 190"]),
     // a leading space of a text that is its own flex item collapses
     probe("flex-text-item-leading-space.rfml", 412.0, 300.0, &["#a w = #b w"]),
+    // a span that holds only an inline svg keeps its line's strut (Chromium .e 40x48, .f 48 high)
+    probe("inline-svg-strut.rfml", 1280.0, 400.0, &[".e w = 40", ".e h = 48", ".f h = 48"]),
+    // spans next to each other in a block share a line; a leading space stays
+    probe("spans-in-a-block-share-a-line.rfml", 412.0, 300.0, &[".b2 x = .a2 right", ".b2 y = .a2 y", ".b2 w = .b1 w", ".d h = .p h", ".b3 x = .a3 right", ".b3 w = .b1 w", ".t h = .p h"]),
     // width and height attributes give an img its ratio before it loads
     probe("img-size-attributes-ratio.rfml", 412.0, 400.0, &["#a rect = 0 0 145.6 145.6", "#b rect = 0 145.6 145.6 145.6"]),
     // a z-index: -1 child of an isolated box paints over its background, also in a button
@@ -92,6 +101,27 @@ const PROBES: &[Probe] = &[
     probe("flex-text-run-beside-box.rfml", 412.0, 400.0, &["#g x = #a right + 20"]).with(count).open("gap 81: pieces of text beside an element in a flex box are items each"),
     // the box of an svg shape is its fill geometry (Chromium [8 8 184x184], [8 208 184x184])
     probe("svg-shape-box.rfml", 412.0, 500.0, &[".c1 screen = 8 8 184 184", ".c2 screen = 8 208 184 184"]),
+    // page rules on the shapes inside an inline svg: display: none, a CSS
+    // transform with transform-box: view-box (Chromium .hid [0 0 0x0], .mv
+    // [20 40 20x20], .painted [60 60 20x20])
+    probe("svg-css-rules.rfml", 412.0, 300.0, &[".hid screen = 0 0 0 0", ".mv screen = 20 40 20 20", ".painted screen = 60 60 20 20"]),
+    // shapes in defs, clipPath and mask have zero boxes; a text's box is
+    // its glyphs (the advance, the font's ascent and descent), anchored by
+    // text-anchor, and its group goes around it and a rect (Chromium:
+    // .bt [127.2 6 45.6x20], .beta [120 4 60x24]; the text's width and
+    // height depend on the font: with renderfi's sans-serif (Noto Sans,
+    // taller than Arial) the text reaches 1 px over the rect)
+    probe(
+        "svg-defs-text-box.rfml",
+        412.0,
+        300.0,
+        &[".in-defs screen = 0 0 0 0", ".in-clip screen = 0 0 0 0", ".in-mask screen = 0 0 0 0", ".br screen = 120 4 60 24", ".bt smid = 150", ".bt sx > 120", ".bt sx < 135", ".bt sy > 2", ".bt sy < 8", ".bt sh > 16", ".bt sh < 26", ".beta sx = 120", ".beta sw = 60", ".beta sy = .bt sy"],
+    ),
+    // vector-effect: non-scaling-stroke from a page rule, as from an
+    // attribute: a 3 px line on screen in a picture scaled by 0.1
+    // (Chromium: rows 9 to 11 of both top edges are white; renderfi
+    // covers 8.5 to 11.5, so rows 9 and 10 are white and 8 and 11 half)
+    probe("svg-rule-vector-effect.rfml", 300.0, 140.0, &["pixel 60 9 = 0xffffff", "pixel 60 10 = 0xffffff", "pixel 60 14 = 0x444444", "pixel 180 9 = 0xffffff", "pixel 180 10 = 0xffffff", "pixel 180 14 = 0x444444"]),
     // transforms with calc() and var() move each box 100 px
     probe("transform-calc-var.rfml", 412.0, 500.0, &["#a sx = 110", "#b sx = 110", "#c sx = 110", "#d sx = 110", "#e sx = 110", "#f sx = 110", "#g sx = 110", "#h sx = 110", "#i sx = 110", "#j sx = 110"]),
     // words in a flex box that is a span lay out (gap 55)
@@ -118,7 +148,11 @@ const PROBES: &[Probe] = &[
             "#bs-tag h > 40",
         ],
     ),
+    // <address> is a block (Chromium 392 px wide at x 10, three lines)
+    probe("address-element.rfml", 412.0, 300.0, &["#a x = 10", "#a y = 10", "#a w = 392", "#a lines = 3"]),
     // custom properties and colors from :where() rules
+    // clip-path: polygon() with calc() in a point (the slant of the cast sheet tab)
+    probe("clip-polygon-calc.rfml", 140.0, 140.0, &["no warnings", "pixel 40 20 = 0x000000", "pixel 120 9 = 0xffffff", "pixel 120 30 = 0x000000", "pixel 110 9 = 0x000000", "pixel 40 52 = 0x000000", "pixel 120 41 = 0xffffff", "pixel 120 62 = 0x000000", "pixel 110 41 = 0x000000", "pixel 40 84 = 0x000000", "pixel 120 73 = 0xffffff", "pixel 120 94 = 0x000000", "pixel 110 73 = 0x000000", "pixel 40 116 = 0x000000", "pixel 120 105 = 0xffffff", "pixel 120 126 = 0x000000", "pixel 110 105 = 0x000000"]),
     probe("custom-property-in-where.rfml", 412.0, 200.0, &["#a color = #white color", "#b color = #white color", "#c color = #white color", "#d color = #white color", "#e color = #white color", "#red color < #white color"]),
 ];
 
@@ -177,10 +211,24 @@ fn value(ui: &Ui, sel: &str, prop: &str) -> Result<f32, String> {
     if let Some(i) = ["sx", "sy", "sw", "sh"].iter().position(|p| *p == prop) {
         return Ok(dumped(ui, sel)?[i]);
     }
+    if prop == "smid" {
+        let b = dumped(ui, sel)?;
+        return Ok(b[0] + b[2] / 2.0);
+    }
     let n = node(ui, sel)?;
     let l = ui.layout(n).ok_or_else(|| format!("{sel} has no layout"))?;
     let r = l.rect;
-    let lines = l.text.as_ref().map(|t| &t.lines);
+    // (a box with no text of its own: the lines of the texts in it, loose
+    // text in a block is an anonymous text, which no selector finds)
+    let lines: Option<Vec<(f32, ())>> = match &l.text {
+        Some(t) => Some(t.lines.iter().map(|l| (l.width, ())).collect()),
+        None => {
+            let kids = ui.context().node(n).map(|k| k.children.clone()).unwrap_or_default();
+            let texts: Vec<(f32, ())> = kids.iter().filter_map(|&c| ui.layout(c)?.text.as_ref().map(|t| t.lines.iter().map(|l| (l.width, ())).collect::<Vec<_>>())).flatten().collect();
+            (!texts.is_empty()).then_some(texts)
+        }
+    };
+    let lines = lines.as_ref();
     Ok(match prop {
         "x" => r.x,
         "y" => r.y,
@@ -190,7 +238,7 @@ fn value(ui: &Ui, sel: &str, prop: &str) -> Result<f32, String> {
         "bottom" => r.y + r.height,
         "mid" => r.x + r.width / 2.0,
         "lines" => lines.map_or(0, |l| l.len()) as f32,
-        "twide" => lines.ok_or_else(|| format!("{sel} has no text"))?.iter().map(|l| l.width).fold(0.0, f32::max),
+        "twide" => lines.ok_or_else(|| format!("{sel} has no text"))?.iter().map(|l| l.0).fold(0.0, f32::max),
         // 0xRRGGBB, exact in an f32 (the alpha is left out)
         "color" => (l.style.text.color & 0xff_ffff) as f32,
         _ => return Err(format!("unknown value {prop:?}")),
@@ -218,10 +266,20 @@ fn rhs(ui: &Ui, words: &[&str]) -> Result<f32, String> {
 const TOLERANCE: f32 = 0.05;
 
 /// Runs one check: `Err` says what Chromium gives and what renderfi gives.
-fn check(ui: &Ui, line: &str) -> Result<(), String> {
+fn check(ui: &mut Ui, line: &str, size: (f32, f32)) -> Result<(), String> {
     let words: Vec<&str> = line.split_whitespace().collect();
     let near = |a: f32, b: f32| (a - b).abs() <= TOLERANCE;
     match words[..] {
+        ["no", "warnings"] => {
+            let w = ui.take_warnings();
+            if w.is_empty() { Ok(()) } else { Err(format!("warnings: {w:?}")) }
+        }
+        ["pixel", x, y, "=", rgb] => {
+            let (x, y) = (x.parse::<u32>().unwrap(), y.parse::<u32>().unwrap());
+            let want = u32::from_str_radix(rgb.trim_start_matches("0x"), 16).unwrap();
+            let got = ui.render(size.0 as u32, size.1 as u32, 1.0).pixel(x, y) & 0xFF_FFFF;
+            if got == want { Ok(()) } else { Err(format!("got 0x{got:06x}, want 0x{want:06x}")) }
+        }
         ["top", x, y, "=", sel] => {
             let (x, y) = (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap());
             let want = node(ui, sel)?;
@@ -272,11 +330,11 @@ fn web_probes_match_chromium() {
     let only = std::env::var("RF_PROBE").ok();
     let mut failed = Vec::new();
     for p in PROBES.iter().filter(|p| only.as_deref().is_none_or(|o| p.file.contains(o))) {
-        let ui = load(p);
+        let mut ui = load(p);
         if only.is_some() {
             println!("{}:\n{}", p.file, ui.dump_tree());
         }
-        let errors: Vec<String> = p.checks.iter().filter_map(|c| check(&ui, c).err().map(|e| format!("  {c}: {e}"))).collect();
+        let errors: Vec<String> = p.checks.iter().filter_map(|c| check(&mut ui, c, p.size).err().map(|e| format!("  {c}: {e}"))).collect();
         match (p.open, errors.is_empty()) {
             (None, false) => failed.push(format!("{}:\n{}", p.file, errors.join("\n"))),
             (Some(gap), false) => println!("open ({gap}): {}:\n{}", p.file, errors.join("\n")),

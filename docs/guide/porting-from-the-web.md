@@ -103,13 +103,15 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 
 | HTML | in renderfi |
 |---|---|
-| `div`, `section`, `header`, `footer`, `nav`, `main`, `article`, `aside`, `form`, `blockquote`, `figure`, `body`, `html` | a box with `display: block` |
+| `div`, `section`, `header`, `footer`, `nav`, `main`, `article`, `aside`, `address`, `hgroup`, `search`, `form`, `blockquote`, `figure`, `body`, `html` | a box with `display: block` (`address` is italic) |
 | `p`, `h1` to `h6`, `pre`, `caption`, `figcaption` | a text node (a block of text) |
-| `span`, `b`, `strong`, `i`, `em`, `u`, `s`, `small`, `code`, `mark`, `sub`, `sup`, `kbd`, `samp`, `del`, `ins`, `abbr`, `cite`, `q`, `time` | rich text inside a text node; they nest like the elements |
+| `span`, `b`, `strong`, `i`, `em`, `u`, `s`, `small`, `code`, `mark`, `sub`, `sup`, `kbd`, `samp`, `del`, `ins`, `abbr`, `cite`, `dfn`, `var`, `q`, `time`, `data`, `bdi`, `bdo` | rich text inside a text node; they nest like the elements. A `q` gets quotation marks (`content: open-quote` and `close-quote`) |
+| `ruby`, `rt`, `rp` | rich text, with no ruby layout: the `rt` follows its base text in the line, and the `rp` parentheses show, as in a browser without ruby: `漢(kan)` |
 | `br` | a line break in the text |
+| `wbr` | a place where a long word may break (a zero width space) |
 | `a` | a text node with `display: inline`: in text it flows like a span and breaks across lines; it is one link on every line (hover, click, focus). A click (or Enter) sends the action `link` (or the one in `on-click`) with the `href` as its payload; the action's node has `target` and `rel` |
 | `img` | an `image`, with `src`, `alt`, `width`, `height`. An SVG file (`logo.svg`, a `data:image/svg+xml` URL, or a file whose content starts with `<svg` or `<?xml`) is drawn as vectors. `data:` URLs (percent-encoded or base64) load like files |
-| `ul`, `ol`, `li` | blocks; `li` has `display: list-item`, so it gets a marker child of type `li-marker` (`list-style-type`, `list-style-position`, `list-style-image`: see [Display and lists](css.md#display-and-lists)) |
+| `ul`, `ol`, `menu`, `li` | blocks (`menu` is a list like `ul`; with rf-widgets, whose `menu` is a popup menu, a `<menu>` of a page is made as a `ul`); `li` has `display: list-item`, so it gets a marker child of type `li-marker` (`list-style-type`, `list-style-position`, `list-style-image`: see [Display and lists](css.md#display-and-lists)) |
 | `dl`, `dt`, `dd`, `hr` | blocks |
 | `button` | a box (`display: inline-block`, as in browsers; it lays out as a flex row that centers its content while its display is its own: `display: flex` or `grid` from the app makes it a plain container, as in browsers) that holds text, icons and other elements; with rf-widgets the `button` widget, built the same way. Enter or Space on a focused one clicks it. In a form it submits (see [Forms](#forms)) |
 | `input` | the text field; `type` can be `text`, `password`, `email`, `search`, `tel`, `url`, `number`; `value` is its text. A bound type follows its value: `type={shown ? "text" : "password"}` shows dots while the value is `password`. A text field cannot become a checkbox, a radio, a slider, a file button or a hidden input later: that gives a warning and the field stays as it was. Without rf-widgets it looks like a browser's field (a white box, a 1px gray border, 1px 2px of padding, a 13.333px font); with rf-widgets the skin draws it. Like `textarea` and `select` it starts its text at the start (`text-align: start`), not centered by a centered column |
@@ -127,24 +129,38 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 | `svg` with SVG markup inside | the `svg` node; the markup is its picture (`<svg viewBox=".."><path d=".."/></svg>`) |
 | `video`, `audio` | a placeholder that shows the `poster`; media does not play yet (a warning says so) |
 | `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th`, `caption` | the table is a grid, the cells are its items: see below |
-| `head`, `title`, `meta` | read and not shown |
+| `head`, `title`, `meta`, `base` | read and not shown (`base` changes no paths: they are from the asset root) |
+| `noscript`, `template`, `colgroup`, `col`, `track`, `area`, `optgroup` | not shown (`display: none`), as in a browser that runs scripts. The options of an `optgroup` are its select's options |
+| `slot` | no box (`display: contents`): its children show in its place |
+| `link` other than `rel="stylesheet"`, `"component"` and `"preset"` (icons, preloads, a manifest) | left out, with a warning |
 | `<!DOCTYPE html>` | skipped |
-| `<script>` | JavaScript does not run: an error that says what to do. See [script sections and JavaScript](#script-sections-and-javascript). |
-| `iframe`, `canvas` drawing from script, `object`, `embed`, `template`, `slot` (web components) | not supported: for other documents load them as a sandboxed document ([assets](assets.md#loading-remote-ui-safely)); for components use renderfi's `<component>` ([components](components.md)) |
+| `<script>` | JavaScript does not run: the script is left out with a warning that says what to do. See [script sections and JavaScript](#script-sections-and-javascript). |
+| `iframe`, `embed` | an empty box (an iframe is 300 x 150 with a 2px inset border, or its `width` and `height`), with a warning. For other documents load them as a sandboxed document ([assets](assets.md#loading-remote-ui-safely)) |
+| `object` | its fallback content (the elements inside it) shows, with a warning: the resource is not loaded |
+| `map` | rich text that does nothing, with a warning: image maps are not supported; put links over the image |
+| `math` | MathML is the `math` widget of the crate rf-math; without it an unknown element (see below) |
+| `canvas` drawing from script | the `canvas` node draws a `Drawing` from the app ([canvas](drawing.md#canvas)) |
+| web components (`x-foo`, `template`, `slot`) | a custom element is an unknown element (see below); for components use renderfi's `<component>` ([components](components.md)) |
 
-`<br>`, `<img>`, `<input>`, `<hr>`, `<meta>`, `<wbr>` and `<source>` need no `/>` once the preset line was read.
+`<br>`, `<img>`, `<input>`, `<hr>`, `<meta>`, `<link>`, `<base>`, `<wbr>`, `<source>`, `<track>`, `<col>`, `<area>` and `<embed>` need no `/>` once the preset line was read; an end tag of one of them (`<img></img>`) is skipped, as in a browser.
 Every other element needs its end tag (`<li>one</li>`, not `<li>one`).
+
+### Elements that HTML does not know
+
+An element that neither HTML nor the app defines (a custom element such as `<x-card>`, an old one such as `<center>`, a typo) does not stop the page, as in a browser (`HTMLUnknownElement`): it is an inline element, like a `span`, and the load gives a warning (`unknown element <x-card>; it is an inline element, like a span`). The first one makes a type of its name, so a rule can style it: `x-card { display: block }`. Two things differ from a browser: the white space right before and after it collapses as around a block (write `&nbsp;` for a space that must stay), and its attributes other than `data-*`, `aria-*` and the global ones are left out with a warning.
+
+Without the preset, renderfi's own markup keeps the error for an unknown element: there a typo should stop the load.
 
 ### Text in blocks
 
 In HTML text can stand anywhere. In renderfi text is in text nodes. The preset closes the gap when it loads markup:
 
 - Text and inline elements written straight in a block (`<div>Total: <b>12</b></div>`) become one text node (an `anonymous-text`, the anonymous box of CSS), so they flow in lines. A block between them splits the text in two text nodes.
-- Inline elements with no loose text between them (`<div><span>A</span> <span>B</span></div>`) are one line too, as on the web. A span with no words is a box of its own, and so is a link or a label alone in a block (it is as wide as the block).
+- Inline elements with no loose text between them (`<div><span>A</span> <span>B</span></div>`) share one line too, with the white space between them, as in CSS: `A B`. A span with no words is a box of its own, and so is a link or a label alone in a block (it is as wide as the block).
 - Loose text is no element: selectors do not match it, and `:first-child`, `:nth-child()`, `+` and `~` do not count it (`<p>Total: <b>12</b></p>`: the `b` is the first child). Nor do they count the marker of a list item. RFML's `<text>` with no attributes is loose text the same way: `<text>{count}</text>` is the text node `{count}` makes. A `<text>` with a class or an id is an element, like a `span`.
 - A value that comes in while the page runs (`Hello {user.name}`, `<text>{x}</text>`, the text of a row) has its spaces collapsed as text written in the page: a run of spaces is one space, and a space at the start or the end of a line shows nothing.
 - A bare `<show>` or `<repeat>` (no class, id or style) stands for what it shows: its rows are part of the line around it (`<div>Total: <repeat each={parts}><b>{item.n}</b> </repeat></div>` is one line), and when it shows nothing it is nothing (no line, the margins around it collapse, no grid cell). Loose text in a `<repeat>` is part of each row.
-- In a flex or grid container the anonymous text has no box (CSS blockification): each inline element is an item with its own box, and loose text is an item of its own. Texts side by side (loose text, `<text>`, values) are one item when no element is among them: `<div style="display: flex; gap: 20px"><text>+</text><text>{n}</text></div>` has one item, with no gap inside. So `width`, `height`, `margin`, `padding`, `flex`, `align-self` and grid placement work on a `span` there: `<div style="display: flex"><span style="flex: 1">a@b.c</span><button>Change</button></div>`. A text node with `display: flex` or `grid` set (a `label` or a link, say) does the same with its children: `<label style="display: grid; grid-template-columns: repeat(6, 1fr)">` with six spans has six grid items. A span among boxes (in a box, or in a `<show>` in one) is a text node of its own. A span that holds only white space there is left out, as CSS leaves out white space between items. When the container changes its `display`, its children follow.
+- In a flex or grid container the anonymous text has no box (CSS blockification): each inline element is an item with its own box, and loose text is an item of its own. Texts side by side (loose text, `<text>`, values) are one item when no element is among them: `<div style="display: flex; gap: 20px"><text>+</text><text>{n}</text></div>` has one item, with no gap inside. A button is not such a container for its text while its display is its own: its text and spans flow in one line, as in a browser (`<button><b>#41</b> <span>Ada</span></button>` shows `#41 Ada`). So `width`, `height`, `margin`, `padding`, `flex`, `align-self` and grid placement work on a `span` there: `<div style="display: flex"><span style="flex: 1">a@b.c</span><button>Change</button></div>`. A text node with `display: flex` or `grid` set (a `label` or a link, say) does the same with its children: `<label style="display: grid; grid-template-columns: repeat(6, 1fr)">` with six spans has six grid items. A span among boxes (in a box, or in a `<show>` in one) is a text node of its own. A span that holds only white space there is left out, as CSS leaves out white space between items. When the container changes its `display`, its children follow.
 - In a block, a span with `position: absolute` or `fixed`, or with `display: flex`, `grid` or `block`, is blockified too when it is not in a line with words (`<div class="card"><span class="corner">Season 7</span><div>...</div></div>`): it is a box of the block. A positioned one is out of the flow, as wide as its text, and placed against the block with `top`, `left`, `right` and `bottom`; a flex span lays out its children as items; a span made a block (`<span class="pic" style="position: relative; display: block"><span class="time" style="position: absolute; top: 0">9:30pm</span></span>`) is a block container: an absolute span in it is placed against it. In a line with words a positioned span takes no room in the line: its place there is its static position, and its insets place it against the box of the line (the block for loose text).
 - A span with `display: flex` or `grid` in a text (`<p><span style="display: flex; justify-content: space-between">...`) is a box on a line of its own, as wide as the line (or its `width`), and its children are its items. An absolute span with `inset: 0` in a text fills the box it is placed against.
 - A span with `display: inline-block`, `inline-flex` or `inline-grid` in a line is one box in that line, like a picture: it is laid out on its own (as wide as its content, or its `width`), sits on the baseline (its last line's baseline) and does not break (`in <span style="display: inline-block; width: .68em">4</span> days`).
@@ -224,7 +240,7 @@ With rf-widgets, HTML's form controls are its widgets:
 | `<progress value="30" max="100">`, `<progress>` | `progress`; without a value it is `indeterminate` |
 | `<meter min="10" max="20" value="15">` | `progress`, from `min` to `max` (`low`, `high`, `optimum` are left out) |
 
-Install the widgets before the markup is loaded (`Widgets::install(&mut ui, &WidgetsInfo::default())` in Rust). Without them checkbox, radio, range, select, datalist, progress and meter are errors that say so; `number` is a text field, and `date`, `time` and `color` are text fields in the ISO form with a warning that names the widget.
+Install the widgets before the markup is loaded (`Widgets::install(&mut ui, &WidgetsInfo::default())` in Rust). Without them the page still loads, with a warning that names the widget: checkbox, radio and range are text fields, and select, option, progress and meter are inline elements that show nothing of the control; `number` is a text field, and `date`, `time` and `color` are text fields in the ISO form with a warning that names the widget.
 `datetime-local`, `month` and `week` are text fields in the ISO form (`2026-11-28T09:30`, `2026-11`, `2026-W48`) with a warning: use a date-picker and a time-picker side by side.
 The widgets send their actions (`on-change`) as everywhere else.
 
@@ -252,6 +268,8 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 `<dialog>` is the dialog widget of rf-widgets when the widgets are registered (`open`, `modal`, `title`, buttons: see [Widgets](widgets.md)). Without them it is a box in the middle of the window that shows while `open` is set.
 `showModal()` is the attribute `modal` with `open`: the dialog is a focus scope (Tab stays inside, the rest of the page is inert), the page behind is dimmed, and Escape closes it and sends its `on-close` (default `close`). `close()` is `ui.set(dialog, "open", false)`.
 
+A modal scope (`modal`, or `role="dialog" aria-modal="true"`) moves the focus into itself when it opens, for keyboard and screen reader users. Browsers do that only for `<dialog>`; an app with a `div` dialog focuses its panel from script. renderfi picks the node like this: the first node with `autofocus`, else the scope or one of its children with `tabindex="-1"` (the panel), else the first focusable node. As in browsers, `:focus-visible` matches this focus only when the last input was a key: after a click or a tap no focus ring shows. Text fields always match.
+
 ### details and summary
 
 `<details>` shows only its `<summary>` until it is `open`. A click on the summary (or Enter on it) toggles `open` and sends the details' `on-toggle` (default `toggle`), event `"toggle"`, with the new state as payload. The summary shows a triangle (`summary::before`).
@@ -262,6 +280,7 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 |---|---|
 | `id`, `class`, `style` | the same. `style` takes `var()`, custom properties and the math functions; a declaration that cannot be read is left out with a warning |
 | `disabled=""`, `inert="inert"` ... | the boolean attributes of HTML are true when they are there, with any of the values React writes (empty or the name) |
+| a bound boolean: `disabled={busy}`, `aria-selected={on}` | what React renders. On `aria-*` and `data-*` the text `"true"` or `"false"`, so `[aria-selected="true"]` matches and `[aria-selected="false"]` matches the other side. On the boolean attributes (`disabled`, `hidden`, `open`, `required`, `readonly`, `checked` ...) the attribute is there when true and gone when false, so `[disabled]` matches only when true. A change of the value styles the node again |
 | `data-*` | kept as text on any node: `ui.get(node, "data-id")`, CSS `[data-state="open"]`, `content: attr(data-label)` |
 | `aria-*` | kept as written (CSS `[aria-expanded="true"]` works), and mapped: `aria-label` is `label`, `aria-labelledby` `labelled-by`, `aria-describedby` `described-by`, `aria-controls` `controls`, `aria-activedescendant` `active-descendant`, `aria-expanded` `expanded`, `aria-selected` `selected`, `aria-checked` `checked`, `aria-level` `level`, `aria-modal` `modal`. `aria-hidden="true"` leaves the node and what is inside it out of the accessibility tree; `aria-disabled="true"` makes it disabled for screen readers only; `aria-live="polite"` and `"assertive"` give the role `status` and `alert` |
 | `role` | the role of the same name; `presentation` is `none`, `img` `image`, `main`, `banner`, `article` and the other landmarks `region`. An unknown role gives a warning |
@@ -290,7 +309,7 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 - **`::before` and `::after`** make real child nodes (of the types `pseudo-before` and `pseudo-after`), so code that lists a node's children sees them; selectors do not count them. `content` takes strings and `attr()`; `counter()` is not supported. See [CSS](css.md#before-and-after).
 - **Forms** do not go to a server. A submit is an action with the form's data; the app sends it where it wants. Validation is rf-app-kit's. Many input types are widgets of rf-widgets (see [Forms](#forms)).
 - **Media**: `<video>` and `<audio>` do not play; they are placeholders (a warning says so). Play sound with rf-audio.
-- **Old HTML** is left out: `<font>`, `<center>`, `<big>`, `<tt>`, `<strike>`, `<marquee>`, `bgcolor`, `align`, quirks mode. Their errors name what to write instead. So are `<iframe>`, `<object>` and `<embed>`: load another document as a sandboxed document.
+- **Old HTML** is left out: `<font>`, `<center>`, `<big>`, `<tt>`, `<strike>`, `<marquee>`, `bgcolor`, `align`, quirks mode. Such an element is an unknown element (an inline element), and its warning names what to write instead. `<iframe>`, `<object>` and `<embed>` show no other document: load it as a sandboxed document.
 - **Modern CSS carries over**: nesting (`&`), `@font-face` (TTF, OTF and WOFF; not WOFF2), variable fonts, `@media (prefers-color-scheme: dark)` (the app can choose with `ui.set_preferred_color_scheme`), `@container`, `@layer`, `@scope`, grid areas and `repeat(auto-fill, ...)`, `conic-gradient`, `line-clamp`, `text-align: justify`, `::placeholder`, `::selection`, `:lang()`, `:dir()`. The warnings say what is left out.
 
 The full list of CSS that is and is not supported is in [css.md](css.md).
@@ -300,7 +319,7 @@ The parity matrix [../parity.md](../parity.md) lists CSS, browser APIs and commo
 
 renderfi has no JavaScript engine and no DOM API. A `<script>` in markup is a **script section**: text for a script host that the app registered for the section's `type` ([scripting](scripting.md#script-sections-in-markup)).
 
-With the HTML preset, a `<script>` without a `type` is JavaScript, as on the web. So are `type="text/javascript"`, `application/javascript` and `module`. No host is registered for these types by default. The page then does not load, and the error names the line and says what to do:
+With the HTML preset, a `<script>` without a `type` is JavaScript, as on the web. So are `type="text/javascript"`, `application/javascript` and `module`. No host is registered for these types by default. The page then loads without the script, as a browser with scripts turned off, and a warning names the line and says what to do:
 
 ```html bad
 <link rel="preset" href="html">
@@ -311,7 +330,7 @@ With the HTML preset, a `<script>` without a `type` is JavaScript, as on the web
 ```
 
 ```text
-3:3: <script> holds JavaScript ('text/javascript') and no script host is registered for it; renderfi runs no JavaScript itself. To port a web page: move the logic to app code and send it actions with on-* attributes, or write it for a script host that is registered (<script type="text/angelscript">), or register a JavaScript host for 'text/javascript' (Ui::register_script_host, rfRegisterScriptHost in C). Now hosts are registered for: text/angelscript, text/typescript
+3:3: <script> holds JavaScript ('text/javascript') and no script host is registered for it; renderfi runs no JavaScript itself. To port a web page: move the logic to app code and send it actions with on-* attributes, or write it for a script host that is registered (<script type="text/angelscript">), or register a JavaScript host for 'text/javascript' (Ui::register_script_host, rfRegisterScriptHost in C). Now hosts are registered for: text/angelscript, text/typescript; the script is left out
 ```
 
 (The last sentence lists the hosts of the app that loaded the page. This guide is checked with hosts for `text/angelscript` and `text/typescript`.)

@@ -282,6 +282,11 @@ pub fn eval(id: u32, base: f32) -> Option<f32> {
     TABLE.read().unwrap_or_else(|p| p.into_inner()).as_ref()?.eval(id, base)
 }
 
+/// A copy of expression `id` of the table (`None`: no such entry).
+pub fn expr_of(id: u32) -> Option<DimExpr> {
+    TABLE.read().unwrap_or_else(|p| p.into_inner()).as_ref()?.list.get(id as usize).cloned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

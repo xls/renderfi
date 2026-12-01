@@ -1043,6 +1043,19 @@ fn transform_origin_and_transform_box() {
     // a length
     let (x, y) = corner(r#"transform-origin="10 10""#);
     assert!(near(x, 10.0) && near(y, 10.0), "{x} {y}");
+    // the fill box without an origin: around its corner (the SVG default
+    // origin is 0 0 of the reference box)
+    let (x, y) = corner(r#"style="transform-box: fill-box""#);
+    assert!(near(x, 10.0) && near(y, 10.0), "{x} {y}");
+    // the view box without an origin: around 0,0
+    let (x, y) = corner(r#"style="transform-box: view-box""#);
+    assert!(near(x, -10.0) && near(y, 10.0), "{x} {y}");
+}
+
+#[test]
+fn css_skew_with_two_angles() {
+    let t = one(r#"<svg viewBox="0 0 100 100"><rect width="10" height="10" transform="skew(45deg, 0deg)"/></svg>"#).transform;
+    assert!(near(t[2], 1.0) && near(t[1], 0.0) && near(t[0], 1.0), "{t:?}");
 }
 
 #[test]
@@ -1059,7 +1072,7 @@ fn element_boxes_are_in_picture_coordinates() {
     </svg>"#;
     let names: Vec<String> = shapes(src).unwrap().into_iter().map(|s| s.name).collect();
     assert_eq!(names, ["svg", "defs", "circle", "g", "circle", "rect", "path", "circle"]);
-    let (svg, boxes) = element_boxes(src, &Host::default()).unwrap();
+    let (svg, boxes, hidden) = element_boxes(src, &Host::default(), None).unwrap();
     assert_eq!((svg.width, svg.height), (100.0, 100.0));
     let b = |i: usize| boxes[i].map(|b| b.map(|v| (v * 1000.0).round() / 1000.0));
     // the root, the defs and what is inside them, display: none
@@ -1073,6 +1086,8 @@ fn element_boxes_are_in_picture_coordinates() {
     // the group: around its children
     assert_eq!(b(3), Some([20.0, 10.0, 14.0, 14.0]));
     assert_eq!(boxes.len(), 8);
+    // only the last circle is hidden by display: none
+    assert_eq!(hidden, [false, false, false, false, false, false, false, true]);
 }
 
 // The features after the first subset: tests/features.rs.

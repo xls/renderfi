@@ -48,7 +48,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:hover` | `.btn:hover` | the pointer is over the node or a child |
 | `:active` | `.btn:active` | the primary button is down on the node or a child |
 | `:focus` | `input:focus` | the node has the keyboard focus (not its children) |
-| `:focus-visible` | `button:focus-visible` | the node has the focus and the user should see it: the focus came from the keyboard (Tab) or from code, or the node takes text. A press on a button gives `:focus` but not `:focus-visible`. Use it for focus rings |
+| `:focus-visible` | `button:focus-visible` | the node has the focus and the user should see it: the focus came from the keyboard (Tab), or from code while the last input was a key, or the node takes text. A press on a button gives `:focus` but not `:focus-visible`, and focus that code gives after a press (`ui.focus`, a modal that opens) does not either, as in browsers. Use it for focus rings |
 | `:disabled` | `.btn:disabled` | `disabled` is true |
 | `:checked` | `checkbox:checked` | `checked` is true |
 | `:drop-target` | `.zone:drop-target` | a drag (inside the app, or from another app or window) is over the node and its `on-drop` takes it |
@@ -56,7 +56,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:valid`, `:invalid` | `input:invalid` | `validity` is `valid`, or `invalid` or `user-invalid` (form validation, see [App kit](app-kit.md#form-validation)) |
 | `:user-invalid` | `input:user-invalid` | `validity` is `user-invalid`: wrong after the user changed it, or after a submit |
 | `:focus-within` | `.field:focus-within` | the node or a node inside it has the focus |
-| `:focus-visible` | `.btn:focus-visible` | the node has the focus and should show a ring: the focus came from the keyboard or from code, or the node is a text field |
+| `:focus-visible` | `.btn:focus-visible` | the node has the focus and should show a ring: the focus came from the keyboard, or from code after a key press, or the node is a text field |
 | `:enabled` | `input:enabled` | not `:disabled` |
 | `:read-write` | `input:read-write` | a text field (`input`, `textarea`) the user can change: not `readonly`, not `disabled`; also the node with `contenteditable` (not the nodes inside it) |
 | `:read-only` | `input:read-only` | not `:read-write` (every other node, too) |
@@ -374,7 +374,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `flex-wrap` | `nowrap`, `wrap`, `wrap-reverse` | `nowrap` |
 | `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `flex-start` |
 | `align-items` | `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `stretch` |
-| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `baseline`, `anchor-center` (see [Anchor positioning](#anchor-positioning)) | `auto` |
+| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `baseline`, `anchor-center` (see [Anchor positioning](#anchor-positioning)); the web's `start`, `end`, `self-start`, `self-end`, `last baseline`, `safe end`, `unsafe end` too. An absolutely positioned box with `top` and `bottom` and an `auto` height is as high as its content and aligned between them (not with `auto` or `stretch`); a box larger than that room stays in its containing block when it can (`safe`: at the start, `unsafe`: where it is aligned) | `auto` |
 | `order` | whole number | `0` |
 | `align-content` | `stretch`, `flex-start`, `flex-end`, `center`, `space-between`, `space-around` | `stretch` |
 | `flex-grow`, `flex-shrink` | number | `0`, `1` |
@@ -387,7 +387,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `grid-column`, `grid-row` | placement text | `auto` |
 | `grid-row-start`, `grid-row-end`, `grid-column-start`, `grid-column-end` | one line: `2`, `-1`, `span 2`, `auto` | not set |
 | `justify-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
-| `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `anchor-center` | `auto` |
+| `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `anchor-center`; the web's `start`, `end`, `self-start`, `self-end`, `left`, `right`, `baseline`, `last baseline`, `safe end`, `unsafe end` too. On an absolutely positioned box with `left` and `right`, as `align-self` with `top` and `bottom`. On a block in a block with an `auto` width, the block is as wide as its content and placed across its parent (auto margins win; a block wider than its parent starts at the start unless `unsafe`) | `auto` |
 | `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `scroll`, `auto`, `clip` | `visible` |
 | `overflow-clip-margin` | a length, after `padding-box`, `border-box` or `content-box`: how far `clip` still draws outside the box (see [Position and stacking](#position-and-stacking)) | `0px` |
 | `box-decoration-break` | `slice`, `clone`: the box of a span broken across lines (see [Inline boxes](#inline-boxes)) | `slice` |
@@ -1959,6 +1959,37 @@ pub fn fonts_and_emoji() {
 
 Not supported yet: right-to-left layout and Arabic joining (the letters show, unjoined, left to right), the positioning of marks that a font does with `GPOS` (a decomposed "e" + accent can sit beside its letter). On Windows and macOS only the font folders are scanned.
 
+#### Measuring text in code
+
+A web app measures text with `canvas.measureText` or a hidden span: a title that fits its box, a label drawn on a canvas, a column as wide as its longest cell. In renderfi `ui.measure_text` does it without a layout pass. It takes a `MeasureTextInfo`:
+
+- `text`: the text, as it is (spaces are not collapsed).
+- `style`: a CSS `font` shorthand (`"600 32px sans-serif"`) or declarations (`"font-size: 20px; letter-spacing: 1px; text-transform: uppercase"`). `var()` is not read here.
+- `max_width`: wrap the lines at this width (`None`: one line per line break).
+- `white_space`: `WhiteSpace::Nowrap` and the others; `Inherit` takes what the style says.
+- `parent`: the node the text inherits its font, size and line height from (`None`: the root).
+
+It gives a `TextMeasure`: `width` (the widest line), `height` (all lines), `line_count` and `baseline` (of the first line, from the top). The numbers are the size a span with that style gets alone in a box below `parent`: the same fonts, fallbacks, family lists, `letter-spacing` and wrapping as layout, and the same units (widths in 1/64 px, as browsers do; heights in 1/64 px on a page of the HTML preset, else whole pixels). The style of one style text is kept, and the layout comes from the text cache that layout uses, so the same text again costs a lookup.
+
+```rust
+// from: crates/renderfi/examples/guide_port.rs#measure-text
+/// A title that fits its box, as a React app does with a hidden span or
+/// `canvas.measureText`: measure the text at one size, then pick the size
+/// that fits. No layout pass runs; the numbers are the ones layout gives a
+/// span with that style, and the same text again costs a lookup.
+pub fn fitted_title(ui: &Ui, title: &str, room: f32) -> f32 {
+    let at_32 = ui.measure_text(&MeasureTextInfo { text: title, style: "600 32px sans-serif", ..Default::default() }).unwrap();
+    let size = (32.0 * room / at_32.width).clamp(12.0, 32.0).floor();
+    // the size chosen fits: one line, no wider than the room
+    let style = format!("font: 600 {size}px sans-serif");
+    let m = ui.measure_text(&MeasureTextInfo { text: title, style: &style, max_width: Some(room), white_space: WhiteSpace::Nowrap, ..Default::default() }).unwrap();
+    assert!(m.width <= room && m.line_count == 1);
+    size
+}
+```
+
+In C it is `rfMeasureText(ctx, &info, &metrics)` with an `RfMeasureTextInfo` and an `RfTextMetrics`; the bindings have `ui.styles.measureText(...)` (Python: `ui.styles.measure_text(...)`).
+
 ### Right to left
 
 Arabic and Hebrew are written from right to left. Text with such letters is put in the right order by itself (the Unicode bidirectional algorithm, UAX #9): an Arabic word inside an English sentence, or a number inside Hebrew, needs no CSS. Arabic letters join, and marks sit on their letters. Text without such letters is not touched and costs nothing.
@@ -2238,17 +2269,27 @@ The page's rules reach the shapes inside the picture too, as for an inline `<svg
 .icon .accent { stroke: var(--accent); stroke-width: 3 }
 svg path[data-off] { opacity: 0.3 }
 .card:hover .icon .ring { stroke: #4f8cff }
+.sleepy .mood .eye-open { display: none }
+.look-left .mood .pupil { transform: translate(-8px, 0); transition: transform 200ms }
+.ring { --p: 30 }
+.ring .fill { stroke-dashoffset: calc(100 - var(--p)); transition: stroke-dashoffset 300ms }
+.beta { transform-box: fill-box; transform-origin: 50% 50%; animation: stamp 400ms both }
+@keyframes stamp { from { transform: scale(2); opacity: 0 } }
 ```
 
-- A rule is for the shapes when its last compound names an SVG element (`path`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `rect`, `g`, `use`, `tspan`, `stop` ...), or a compound before it names `svg`, or it has no type and sets a property only SVG has (`fill`, `stroke`, `stroke-*`, `fill-*`, `paint-order`, `stop-color`). `text` and `image` are node types of their own: write `svg text` for the text of a picture.
-- The selectors see the elements of the picture with their type, `id`, `class` and attributes, and above them the svg node (the root `<svg>` element is the node) and the nodes above it: combinators, `:nth-child()`, `:not()` and `:is()` work.
-- The properties: the SVG paint properties above, `opacity`, `color`, `visibility`, `display`, `stop-color` and `stop-opacity`. `var()` takes the svg node's variables, `currentColor` its color.
-- The order is the one of the web: the shape's attributes (`fill="red"`), then the `<style>` rules of the picture, then the page's rules, then the shape's `style` attribute.
+- A rule is for the shapes when it sets one of the properties below (or a custom property) and its last compound names an SVG element (`path`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `rect`, `g`, `use`, `tspan`, `stop` ...) or no type at all (`.m .hid`, `[data-on] .eye`). A rule whose last compound names a type of HTML (`div`, `p`, `svg` itself) is not. `text` and `image` are node types of their own: a rule for them reaches the text of a picture after another compound (`svg text`, `.logo text`), not alone (`text { .. }` is for the text nodes).
+- The selectors see the elements of the picture with their type, `id`, `class` and attributes, and above them the svg node (the root `<svg>` element is the node) and the nodes above it: combinators, `:nth-child()`, `:not()` and `:is()` work. A `class` bound to data (`class={part.cls}`) counts.
+- The properties: the SVG paint properties above, `opacity`, `color`, `visibility`, `display`, `stop-color`, `stop-opacity`, `transform`, `transform-box`, `transform-origin`, `filter`, `clip-path`, `mask`, `mix-blend-mode`, the markers, `vector-effect` (`non-scaling-stroke`), `shape-rendering`, the font of a `text` (`font`, `font-family`, `font-size`, `font-weight`, `font-style`, `letter-spacing`, `text-anchor`), and `transition` and `animation` with their longhands.
+- `display: none` hides a shape and what is in it; `inline`, `block` and the other values do nothing, as on the web. `visibility: hidden` hides it but keeps its box.
+- `transform` is the CSS one, with units (`translate(10px, 0)`, `rotate(45deg)`, `scale(2)`), and it replaces the shape's `transform` attribute. Its origin is `0 0` unless `transform-origin` says otherwise (px, %, `center` and the other keywords), as for SVG elements on the web, not the middle as for a box. `transform-box: view-box` (the default) measures the origin in the `viewBox`; `fill-box` in the shape's own box; `border-box`, `content-box` and `stroke-box` count as `fill-box`, as on the web for an element without a CSS box. A `translate()` with a percentage and 3D functions are not supported on shapes.
+- Custom properties: `var()` reads the variables of the svg node and the nodes above it, and those set on the shape or on a group around it (by a rule or the shape's `style` attribute). `calc()`, `min()`, `max()` and `clamp()` are worked out, and a color of CSS (`rgb(0 128 0 / 50%)`, `color-mix()`) is read as a color. `currentColor` is the svg node's color.
+- The order is the one of the web: the shape's attributes (`fill="red"`), then the `<style>` rules of the picture, then the page's rules, then the shape's `style` attribute, then the page's `!important` rules.
 - States: `:hover` and the other states work on the svg node and the nodes above it (`.icon:hover path`). A shape has no states of its own: `.icon path:hover` never matches (the one limit of these rules). Put the hover on the svg node, or make the shape a node of its own (an svg node per part, placed with CSS).
-- The rules are matched when the svg node is styled (a new class, a hover, a new sheet), not in each frame, and each result is a picture that is kept, as above. A UI without such rules pays nothing.
-- The shapes of an inline `<svg>` can take values that change, as in React: a bound attribute (`<circle stroke-dashoffset={ring.off}/>`) and `var()` in a shape's `style` attribute (`style="stroke-dasharray: var(--dash)"`), which reads the custom properties of the svg node and the nodes above it (`<svg --dash={ring.len}>`). A new value of the data or of a variable makes the picture again. A bound attribute counts as an attribute of the shape: the page's rules win over it.
+- The rules are matched when the svg node is styled (a new class on it or a node above it, a hover, a new variable, a new sheet), not in each frame, and each result is a picture that is kept, as above. One limit: a change of a sibling before the svg node (`.on + svg.face .eye`, `.on ~ .face .eye` with `.face` on the svg) makes the picture again only for a rule with a property only SVG has (`fill`, `stroke` ...) or a selector that names `svg` or an SVG element. The rules are kept by the id, class and type of their last compound, so a shape is tested only against the rules that can match it.
+- `transition` and `animation` on a shape move `opacity`, `fill-opacity`, `stroke-opacity`, `stop-opacity`, `stroke-width`, `stroke-dashoffset`, `stroke-miterlimit`, `stroke-dasharray` (lists of one length), the colors (`fill`, `stroke`, `color`, `stop-color`) and `transform` (function by function, as on a box). A new value starts a transition from the value shown now; `@keyframes` give the values of an animation, and a value that does not blend (`visibility`) changes half way. While a shape moves, the svg node is styled again in each frame and its picture is made again (only that picture); when nothing moves, nothing runs. For a picture of a few dozen paths that costs a few microseconds per frame.
+- The shapes of an inline `<svg>` can take values that change, as in React: a bound attribute (`<circle stroke-dashoffset={ring.off}/>`, `style={part.style}`) and `var()` in a shape's `style` attribute (`style="stroke-dasharray: var(--dash)"`), which reads the custom properties of the svg node and the nodes above it (`<svg --dash={ring.len}>`). A new value of the data or of a variable makes the picture again, and a transition of the shape moves it. A bound attribute counts as an attribute of the shape: the page's rules win over it.
 
-A `<style>` element inside the SVG and the `transform-origin` and `transform-box` of its shapes work; they do not animate. The values of the page's rules for shapes do not animate either.
+A `<style>` element inside the SVG and the `transform-origin` and `transform-box` of its shapes work; the values of the picture's own `<style>` rules do not animate.
 
 ### Effects
 
@@ -2339,7 +2380,7 @@ The `mask` shorthand sets all of them for each layer: an image, a place, `/` a s
 
 A mask is drawn once while the node keeps its size and its mask properties: a node that only moves or fades uses the same mask again.
 
-**`clip-path`** cuts a node to a shape. Nothing outside the shape is drawn, and the pointer does not hit the node there. Lengths are `px` or `%` of the reference box, the border box by default.
+**`clip-path`** cuts a node to a shape. Nothing outside the shape is drawn, and the pointer does not hit the node there. Lengths are `px` or `%` of the reference box, the border box by default. Every point, offset, radius and position can be math: `polygon(0 0, calc(100% - 14px) 0, 100% 100%, 0 100%)`, `circle(min(40%, 60px) at calc(100% - 20px) 50%)`. The math is read again when the box changes its size. Shapes with math blend in a transition only when the math is `calc()` of px and `%`; `min()`, `max()` and `clamp()` change at once.
 
 - `inset(top right bottom left round radii)`. One to four lengths, like `margin`. `round` is optional and takes what `border-radius` takes: `round 8px`, `round 10px 0`, `round 50% / 20%`.
 - `rect(top right bottom left)`: the edges, measured from the top and the left (`auto` is the edge of the box). `xywh(x y width height)`. Both take `round` too, and both are an `inset()`.

@@ -150,6 +150,7 @@ public enum StructureType: Int32 {
     case mediaSignalInfo = 96
     case terminalInfo = 97
     case terminalFindInfo = 98
+    case measureTextInfo = 99
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -822,6 +823,26 @@ public enum WatchKind: Int32 {
     public var c: RfWatchKind { RfWatchKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfWatchKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// The white-space of a text that rfMeasureText measures.
+public enum WhiteSpace: Int32 {
+    /// What the style says, else what the text inherits (normal).
+    case inherit = 0
+    /// Lines wrap at the width.
+    case normal = 1
+    /// One line, whatever the width.
+    case nowrap = 2
+    /// Lines break only at line breaks in the text.
+    case pre = 3
+    case preWrap = 4
+    case preLine = 5
+    /// Like NORMAL, and spaces at the end of a line take room.
+    case breakSpaces = 6
+    /// The C value, for the C functions.
+    public var c: RfWhiteSpace { RfWhiteSpace(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfWhiteSpace) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// What one RfCommand does.
@@ -2473,6 +2494,29 @@ public struct WatchInfo {
     }
 }
 
+/// What rfMeasureText measures. (the Swift form of RfMeasureTextInfo: sType is set by the functions that take it)
+public struct MeasureTextInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The text (UTF-8), as it is: spaces are not collapsed.
+    public var pText: String
+    /// A CSS font shorthand ('bold 16px Inter, sans-serif') or CSS declarations ('font-size: 20px; letter-spacing: 1px; text-transform: uppercase'). NULL or empty: the style the text inherits. var() is not read here.
+    public var pStyle: String?
+    /// Wrap the lines at this width. 0: one line per line break in the text.
+    public var maxWidth: Float
+    public var whiteSpace: WhiteSpace
+    /// The node the text inherits its font, size and line height from. 0: the root.
+    public var parent: Node
+
+    public init(pNext: UnsafeRawPointer? = nil, pText: String = "", pStyle: String? = nil, maxWidth: Float = 0, whiteSpace: WhiteSpace = .inherit, parent: Node = Node.null) {
+        self.pNext = pNext
+        self.pText = pText
+        self.pStyle = pStyle
+        self.maxWidth = maxWidth
+        self.whiteSpace = whiteSpace
+        self.parent = parent
+    }
+}
+
 /// What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds. (the Swift form of RfMediaSignalInfo: sType is set by the functions that take it)
 public struct MediaSignalInfo {
     public var pNext: UnsafeRawPointer?
@@ -3188,7 +3232,7 @@ public final class Context {
     /// Motion values, transitions and view transitions (like the Web Animations API).
     public var motion: UiMotion { UiMotion(ui: self) }
 
-    /// Resize, intersection and mutation observers.
+    /// Resize and intersection observers.
     public var observers: UiObservers { UiObservers(ui: self) }
 
     /// The router: the URL and the route of the app (like `location` and `history`).
@@ -3384,6 +3428,29 @@ public struct UiStyles {
     @discardableResult public func setPreferredColorScheme(_ scheme: PreferredColorScheme) throws -> Int32 {
         let res__ = try ui.check(rfSetPreferredColorScheme(ui.handle, scheme.c), "rfSetPreferredColorScheme")
         return res__
+    }
+
+    /// Measure a text without a layout pass, like measureText of a canvas or a hidden span on the web (fitted titles, labels drawn on a canvas). The numbers are the size a span with pInfo->pStyle gets alone in a box below pInfo->parent: the same fonts, fallbacks, family lists, letter-spacing, wrapping and rounding as layout (widths in 1/64 px; heights in 1/64 px on a page of the HTML preset, else whole pixels). The same style and text again cost a lookup. The same as Ui::measure_text in Rust. Before the first rfUpdate the text inherits the defaults. RF_ERROR_UNKNOWN_PROPERTY for an unknown property and RF_ERROR_TYPE_MISMATCH for a value that cannot be read (rfGetLastError says which), RF_ERROR_INVALID_HANDLE for a parent that is not a node.
+    public func measureText(_ pInfo: MeasureTextInfo) throws -> RfTextMetrics {
+        var pInfo_ = RfMeasureTextInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_pText_ = copyString(pInfo.pText)
+        defer { pInfo_pText_.0.deallocate() }
+        pInfo_.pText = UnsafePointer(pInfo_pText_.0)
+        pInfo_.pTextLength = pInfo_pText_.1
+        let pInfo_pStyle_ = pInfo.pStyle.map { copyString($0) }
+        defer { pInfo_pStyle_?.0.deallocate() }
+        pInfo_.pStyle = pInfo_pStyle_.map { UnsafePointer($0.0) }
+        pInfo_.pStyleLength = pInfo_pStyle_?.1 ?? 0
+        pInfo_.maxWidth = pInfo.maxWidth
+        pInfo_.whiteSpace = pInfo.whiteSpace.c
+        pInfo_.parent = pInfo.parent.handle
+        pInfo_.sType = RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO
+        var pMetrics_ = RfTextMetrics()
+        pMetrics_.sType = RF_STRUCTURE_TYPE_TEXT_METRICS
+        let res__ = try ui.check(rfMeasureText(ui.handle, &pInfo_, &pMetrics_), "rfMeasureText")
+        _ = res__
+        return pMetrics_
     }
 
     /// Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are.
@@ -3768,7 +3835,7 @@ public struct UiMotion {
     // rfGetMotionValue: not wrapped by the rules, call the C function.
 }
 
-/// Resize, intersection and mutation observers. (`ui.observers`)
+/// Resize and intersection observers. (`ui.observers`)
 public struct UiObservers {
     let ui: Context
 

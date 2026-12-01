@@ -706,11 +706,18 @@ impl Ui {
             if self.scripts.host(&mime).is_none() {
                 let known: Vec<&str> = self.scripts.hosts.iter().map(|(m, _)| m.as_str()).collect();
                 let known = if known.is_empty() { "no script host is registered".to_string() } else { format!("hosts are registered for: {}", known.join(", ")) };
-                fail(if is_javascript(&mime) {
+                let why = if is_javascript(&mime) {
                     format!("<script> holds JavaScript ('{mime}') and no script host is registered for it; renderfi runs no JavaScript itself. To port a web page: move the logic to app code and send it actions with on-* attributes, or write it for a script host that is registered (<script type=\"text/angelscript\">), or register a JavaScript host for '{mime}' (Ui::register_script_host, rfRegisterScriptHost in C). Now {known}")
                 } else {
                     format!("<script type=\"{mime}\">: no script host is registered for '{mime}'. Register one before the markup is loaded (Ui::register_script_host in Rust, rfRegisterScriptHost in C; docs/guide/scripting.md), or remove the <script>. Now {known}")
-                });
+                };
+                // an HTML page loads without it, as a browser leaves out a
+                // script it cannot run (a data block, JavaScript turned off)
+                if html && document.is_none() {
+                    self.frame.warn(format!("{}: {why}; the script is left out", b.tag_pos));
+                } else {
+                    fail(why);
+                }
                 continue;
             }
             let Some(src) = &b.src else {

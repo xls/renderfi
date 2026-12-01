@@ -816,7 +816,7 @@ fn position(s: &str) -> Option<Len> {
 
 // ---- clip-path ----------------------------------------------------------------
 
-pub use crate::clip_path::{BasicShape, ClipBoxes, ClipPart, ClipPath, ClipShape, RefBox, ShapeRadius};
+pub use crate::clip_path::{BasicShape, ClipBoxes, ClipPart, ClipPath, ClipShape, RefBox, ShapeLen, ShapeRadius};
 
 // ---- the effects of one node ---------------------------------------------------
 

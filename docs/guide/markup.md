@@ -250,7 +250,7 @@ Every CSS property is also an attribute, and the other way round. These are the 
 - With the HTML preset, the boolean attributes of HTML are true when they are there: `disabled=""` and `disabled="disabled"` are `disabled`, as are `inert`, `hidden`, `checked`, `open`, `selected`, `required`, `readonly`, `multiple`, `autofocus` and the others. `"true"` and `"false"` work as before.
 - `class` is a list of names for CSS rules. `id` finds nodes with `ui.find("id")`.
 - `dir="rtl"` makes the node and everything below it right to left (`dir="ltr"` turns a part back). On the root it mirrors the whole UI: see [right-to-left languages](themes-and-languages.md#right-to-left-languages).
-- `data-*` and `aria-*` attributes are free: every node keeps them as text, though no type declares them. Read them with `ui.get(node, "data-id")`, match them in CSS (`[data-state="open"]`, `[aria-expanded="true"]`) and show them with `content: attr(data-label)`. They change no layout and no paint. The `aria-*` attributes that the engine knows also set the accessibility properties below, in every markup: `aria-label="Save"` sets `label`, `aria-hidden="true"` leaves the node out for screen readers (the full list is in [porting from the web](porting-from-the-web.md)). So `aria-label` and `label` name a node in the same way.
+- `data-*` and `aria-*` attributes are free: every node keeps them as text, though no type declares them. Read them with `ui.get(node, "data-id")`, match them in CSS (`[data-state="open"]`, `[aria-expanded="true"]`) and show them with `content: attr(data-label)`. They change no layout and no paint. A bound boolean is the text `"true"` or `"false"` (`aria-selected={on}`, as React renders it), so `[aria-selected="true"]` matches; a bare `data-open` is `""`, as in HTML. The `aria-*` attributes that the engine knows also set the accessibility properties below, in every markup: `aria-label="Save"` sets `label`, `aria-hidden="true"` leaves the node out for screen readers (the full list is in [porting from the web](porting-from-the-web.md)). So `aria-label` and `label` name a node in the same way.
 
 The list of properties is in [CSS](css.md#properties). `docs/api.json` has the same list as data (also from C: `rfGetSchemaJson`).
 
@@ -662,7 +662,7 @@ Lists and grids that the user reorders, with the keys too, are the [sortable](wi
 | attribute | meaning |
 |---|---|
 | `inert` | The node and everything inside it get no pointer or keyboard input, cannot take the focus and are not in the accessibility tree. It still shows. Like the HTML `inert` attribute. |
-| `modal` | The node is a focus scope, like a modal dialog. While it shows, Tab and Shift+Tab go round inside it, and everything outside it is inert. |
+| `modal` | The node is a focus scope, like a modal dialog. While it shows, Tab and Shift+Tab go round inside it, and everything outside it is inert. When it opens, it takes the focus: the first node with `autofocus`, else the scope itself or a child of it with `tabindex="-1"` (the panel of a dialog), else the first focusable node. The focus shows `:focus-visible` only when the last input was a key. |
 
 ```html
 <box style="flex-direction: column; gap: 8; padding: 8">

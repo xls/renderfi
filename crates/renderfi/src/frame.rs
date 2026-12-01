@@ -1237,6 +1237,9 @@ pub(crate) struct FrameState {
     /// CSS property name -> atom (None: unknown property).
     names: FastMap<String, Option<Atom>>,
     text_cache: RefCell<TextCache>,
+    /// The text styles of `Ui::measure_text`, by the style text (and the
+    /// `white-space` given): see `measure_style`.
+    measure_styles: RefCell<FastMap<Box<str>, MeasureStyle>>,
     /// Containers of sandboxed documents (sandbox.rs): they always clip,
     /// and may show a badge. Empty in apps without such documents.
     contained: HashMap<NodeId, Option<Badge>>,
@@ -2013,6 +2016,16 @@ fn remember_family(ctx: &Context, fonts: &FontCollection, set: &FontSet, t: &Tex
     if t.family != FontFamily::SANS && t.family != FontFamily::MONO {
         fonts.family(list.0, t.weight, t.italic, || Some((ctx.atom_name(list)?.to_string(), set.sans, set.mono)));
     }
+}
+
+/// A text style that `FrameState::measure_style` made, and what it was
+/// made from.
+struct MeasureStyle {
+    parent: TextStyle,
+    rem: f32,
+    rlh: f32,
+    viewport: (f32, f32),
+    text: TextStyle,
 }
 
 /// One piece of a text node's content: plain text, or one rich-text span.
@@ -3061,6 +3074,7 @@ struct TextTypes {
     textarea: Option<TypeId>,
     span: Option<TypeId>,
     svg: Option<TypeId>,
+    image: Option<TypeId>,
     /// `pseudo-before`, when a sheet has `::before` rules.
     before: Option<TypeId>,
     /// `anonymous-text`: the text node the HTML preset makes for loose
@@ -3071,7 +3085,7 @@ struct TextTypes {
 impl TextTypes {
     fn of(ctx: &Context, generated: u32) -> TextTypes {
         let r = ctx.registry();
-        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), before: (generated != 0).then_some(TypeId(generated)), anonymous: ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| r.find(a)) }
+        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), image: r.find(atoms::IMAGE), before: (generated != 0).then_some(TypeId(generated)), anonymous: ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| r.find(a)) }
     }
 
     /// A one-line text field (an `input` that is not a textarea).
@@ -3570,24 +3584,28 @@ fn span_words(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<N
     if n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) {
         return true;
     }
+    // (on a web page an inline svg, picture or inline-block is a box in a
+    // line too: the span is a line with its strut, not a box around it)
+    let atomic_inline = |c: NodeId| types.anonymous.is_some() && (is_kind(ctx, c, types.svg) || is_kind(ctx, c, types.image) || style_in(layouts, c).is_some_and(|s| s.inline_box));
+    let in_line = |c: NodeId| (is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text) || atomic_inline(c)) && !style_in(layouts, c).is_some_and(blockified_box);
     // (through the nodes without a box of a web page: an empty `<repeat>`
     // is no child, the rows of one are)
-    fn kids(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>], any: &mut bool) -> bool {
+    fn kids(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>], in_line: &dyn Fn(NodeId) -> bool, any: &mut bool) -> bool {
         let Some(n) = ctx.node(node) else { return false };
         n.children.iter().any(|&c| {
             if types.anonymous.is_some() && style_in(layouts, c).is_some_and(no_box) {
-                return kids(ctx, c, types, layouts, any);
+                return kids(ctx, c, types, layouts, in_line, any);
             }
             // (a node not shown, a false `<show>`: not there)
             if types.anonymous.is_some() && style_in(layouts, c).is_some_and(|cs| cs.layout.display == L::Display::None) {
                 return false;
             }
             *any = true;
-            (is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text)) && !style_in(layouts, c).is_some_and(blockified_box)
+            in_line(c)
         })
     }
     let mut any = false;
-    kids(ctx, node, types, layouts, &mut any) || !any
+    kids(ctx, node, types, layouts, &in_line, &mut any) || !any
 }
 
 /// The style of `node` in `layouts`.
@@ -3600,7 +3618,7 @@ fn style_in(layouts: &[Option<NodeLayout>], node: NodeId) -> Option<&ComputedSty
 /// blockification), or `contents` (the anonymous text of the HTML preset
 /// in a flex or grid container has it: see `FrameState::style_node`).
 /// Only when it has children: else it shows its own text.
-fn holds_boxes(cs: Option<&ComputedStyle>) -> bool {
+pub(crate) fn holds_boxes(cs: Option<&ComputedStyle>) -> bool {
     cs.is_some_and(|cs| (cs.items || cs.layout.display == L::Display::Contents) && !cs.contents_box && !cs.inline)
 }
 
@@ -4854,7 +4872,7 @@ impl<'a> Adapter<'a> {
         let cs = self.computed(node)?;
         if cs.items && matches!(s.display, L::Display::Flex | L::Display::Grid) {
             let item = |c: &&NodeId| self.computed(**c).is_some_and(|c| c.layout.display != L::Display::None && !c.layout.position.out_of_flow());
-            let on_baseline = |c: &&NodeId| item(c) && self.computed(**c).is_some_and(|c| c.layout.align_self == L::AlignSelf::Baseline || (c.layout.align_self == L::AlignSelf::Auto && s.align_items == L::AlignItems::Baseline));
+            let on_baseline = |c: &&NodeId| item(c) && self.computed(**c).is_some_and(|c| c.layout.align_self == L::AlignSelf::Baseline || (matches!(c.layout.align_self, L::AlignSelf::Auto | L::AlignSelf::LastBaseline) && s.align_items == L::AlignItems::Baseline));
             let first = if last { kids.iter().rev().find(on_baseline).or_else(|| kids.iter().rev().find(item)) } else { kids.iter().find(on_baseline).or_else(|| kids.iter().find(item)) };
             if let Some(&c) = first {
                 let r = self.rect(c)?;
@@ -5598,6 +5616,63 @@ impl FrameState {
         &self.text_cache
     }
 
+    /// The text style of a span with the declarations `values` (made when
+    /// asked for) alone below a node whose text style is `parent`: the
+    /// style `Ui::measure_text` lays its text out in. Kept by `key` (the
+    /// style text) while what it was made from stays.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn measure_style(&self, ctx: &Context, fonts: &FontCollection, set: Option<&FontSet>, key: &str, parent: &TextStyle, viewport: (f32, f32), values: impl FnOnce() -> Result<Vec<(Atom, Value)>, rf_core::Error>) -> Result<TextStyle, rf_core::Error> {
+        let made_for = |m: &MeasureStyle| m.parent == *parent && m.rem.to_bits() == self.root_font.to_bits() && m.rlh.to_bits() == self.root_lh.to_bits() && m.viewport == viewport;
+        if let Some(m) = self.measure_styles.borrow().get(key).filter(|m| made_for(m)) {
+            return Ok(m.text);
+        }
+        let values = values()?;
+        let ty = ctx.registry().find(atoms::SPAN).ok_or(rf_core::Error::InvalidArgument("measure text: there is no span type"))?;
+        let mut env = self.len_env(0.0, self.root_font, viewport);
+        let mut warnings = Vec::new();
+        let mut cs = style::compute_for_type(ctx, ty, parent, &values, &env, &mut warnings);
+        // `ch`, `ex`, `cap` or `ic`: measured in the span's font, then the
+        // style again with them (as `style_node` does)
+        if env.used.get() & rf_core::LenEnv::FONT != 0
+            && let Some(set) = set
+        {
+            let units = font_units(fonts, set, &cs.text);
+            if units != env.font {
+                env.font = units;
+                cs = style::compute_for_type(ctx, ty, parent, &values, &env, &mut warnings);
+            }
+        }
+        if let Some(set) = set {
+            remember_family(ctx, fonts, set, &cs.text);
+        }
+        let mut styles = self.measure_styles.borrow_mut();
+        // (a few styles are measured again and again: titles, labels)
+        if styles.len() >= 256 {
+            styles.clear();
+        }
+        styles.insert(key.into(), MeasureStyle { parent: *parent, rem: self.root_font, rlh: self.root_lh, viewport, text: cs.text });
+        Ok(cs.text)
+    }
+
+    /// `text` laid out alone in the text style `ts` as layout lays out a
+    /// span with that style (`Ui::measure_text`): the same fonts, the same
+    /// cache, and widths and heights in the same units (`layout_unit`).
+    pub(crate) fn measure_laid(&self, ctx: &Context, fonts: &FontCollection, set: &FontSet, ts: &TextStyle, text: &str, max_width: Option<f32>) -> crate::TextMeasure {
+        let text = match ts.bits & TextStyle::TRANSFORM {
+            0 => Cow::Borrowed(text),
+            how => transform_text(Cow::Borrowed(text), how),
+        };
+        let pieces = [Piece { text, style: TextStyle { rise: 0.0, ..*ts }, node: NodeId::NULL }];
+        let wrap = max_width.filter(|w| *w > 0.0 && !ts.nowrap);
+        let tl = self.text_cache.borrow_mut().layout(fonts, set, &pieces, &[], ts, Widths::wrap(wrap));
+        // (on a web page, the HTML preset, lines keep the fractions of
+        // their height in 1/64 px, as in Chromium; elsewhere a text is
+        // whole pixels high: see `Adapter::measure_text`)
+        let web = TextTypes::of(ctx, self.generated).anonymous.is_some();
+        let height = if web { layout_unit_floor(tl.height) } else { tl.height.ceil() };
+        crate::TextMeasure { width: layout_unit(tl.width), height, line_count: tl.lines.len() as u32, baseline: tl.lines.first().map_or(0.0, |l| l.baseline) }
+    }
+
     /// What the stylesheets gave `node` at the last update.
     pub(crate) fn sheet_of(&self, node: NodeId) -> Option<&Sheet> {
         self.sheets.get(node.index()?)?.as_deref()
@@ -6223,6 +6298,7 @@ impl FrameState {
         if let Some(index) = index {
             // the first change of each property has the value the last update saw
             let mut seen: FastSet<(NodeId, Atom)> = FastSet::default();
+            let shapes = index.has_shape_rules();
             for (node, prop, old) in ctx.tree().selector_changes() {
                 let Some(n) = ctx.node(*node) else { continue };
                 if !seen.insert((*node, *prop)) || n.dirty & SELECTORS != 0 {
@@ -6240,10 +6316,18 @@ impl FrameState {
                 {
                     index.invalidation(el(p), Change::Text, invs.entry(p).or_default());
                 }
+                // (an svg node's own class, attribute or state may change
+                // what the rules for the shapes inside give: svg_shapes.rs)
+                if shapes && is_kind(ctx, *node, pass.types.svg) {
+                    *pass.marks.entry(*node).or_insert(0) |= MATCH;
+                }
             }
             for (&node, &bits) in states {
                 if ctx.node(node).is_some() {
                     index.invalidation(el(node), Change::State(bits), invs.entry(node).or_default());
+                    if shapes && is_kind(ctx, node, pass.types.svg) {
+                        *pass.marks.entry(node).or_insert(0) |= MATCH;
+                    }
                 }
             }
             for (node, inv) in &invs {
@@ -7763,31 +7847,31 @@ impl FrameState {
             Some(Value::String(s)) => icon_source(&s),
             _ => None,
         };
-        // the page's rules for the elements inside the picture of an svg node (svg_shapes.rs)
-        // and the values of its shapes that change: bound attributes and
-        // `var()` in their style (html_elements.rs, `live_shape_values`)
-        let live = if is_kind(ctx, id, pass.types.svg) { ctx.get_set(id, ctx.intern("svg-shape-css")).and_then(Value::as_str) } else { None };
+        // the page's rules for the elements inside the picture of an svg node (svg_shapes.rs),
+        // the values of its shapes that change: bound attributes and
+        // `var()` in their style (html_elements.rs, `live_shape_values`),
+        // and what moves them (animate/shapes.rs)
+        let svg = is_kind(ctx, id, pass.types.svg);
+        let live = if svg { ctx.get_set(id, ctx.intern("svg-shape-css")).and_then(Value::as_str) } else { None };
         let rules = pass.inputs.index.filter(|i| i.has_shape_rules());
-        if (rules.is_some() || live.is_some()) && is_kind(ctx, id, pass.types.svg) {
-            let mut shapes = match (rules, image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images)) {
-                (Some(index), Some(Ok(Graphic::Vector(v)))) => {
-                    let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL };
-                    crate::svg_shapes::shape_declarations(index, El { ctx, id, env: &env }, v.shapes(), &vars, pass.viewport)
-                }
-                _ => Vec::new(),
+        if svg && (rules.is_some() || live.is_some() || self.animator.has_shape_motion(id)) {
+            let picture = match image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images) {
+                Some(Ok(Graphic::Vector(v))) => Some(v),
+                _ => None,
             };
-            // (a bound attribute is a presentation attribute: the page's
-            // rules win over it; a declaration of the style attribute wins
-            // over them)
-            for line in live.unwrap_or("").lines() {
-                let mut f = line.splitn(3, '\t');
-                let (Some(Ok(el)), Some(name), Some(value)) = (f.next().map(str::parse::<u32>), f.next(), f.next()) else { continue };
-                let Some(v) = rf_markup::substitute_vars(value, &vars) else { continue };
-                let at = if value.starts_with("var(--rf-shape-") { 0 } else { shapes.len() };
-                shapes.insert(at, (el, name.to_string(), v.into_owned()));
+            let mut shapes = Vec::new();
+            if let Some(v) = &picture {
+                let mut len = self.len_env(cs.text.font_size, self.root_font, pass.viewport);
+                len.dark = if cs.text.rare != 0 { cs.text.rare().dark(pass.inputs.dark) } else { pass.inputs.dark };
+                let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL };
+                shapes = crate::svg_shapes::shape_declarations(rules, El { ctx, id, env: &env }, v.shapes(), live.unwrap_or(""), &vars, &len, pass.viewport);
+                if self.animator.move_shapes(id, &mut shapes, v.shapes(), pass.inputs.keyframes, &vars, &len, pass.inputs.now, &mut pass.warnings) {
+                    pass.any_running = true;
+                    if pass.running.last() != Some(&id) {
+                        pass.running.push(id);
+                    }
+                }
             }
-            // (the declarations of one element together, in cascade order)
-            shapes.sort_by_key(|d| d.0);
             let decls: Vec<(u32, &str, &str)> = shapes.iter().map(|(i, n, v)| (*i, n.as_str(), v.as_str())).collect();
             if !decls.is_empty() || cs.text.svg_paint() != 0 {
                 Arc::make_mut(&mut cs).text.set_svg_paint(|p| p.set_shapes(&decls));
@@ -8120,7 +8204,13 @@ impl FrameState {
                 at = ctx.node(at)?.parent?;
                 s = self.layout_style(at)?;
             }
-            Some(matches!(s.layout.display, L::Display::Flex | L::Display::Grid) && !text_leaf(ctx, at, types, &self.layouts))
+            // (a button whose flex row is its own, not set by the page, is
+            // not such a container for its text: as in a browser, its
+            // text and spans flow in one line, with the spaces between
+            // them; `fit_in_block` marks a button, see rf-core's
+            // button_box)
+            let own_button = s.layout.fit_in_block && !s.items;
+            Some(matches!(s.layout.display, L::Display::Flex | L::Display::Grid) && !own_button && !text_leaf(ctx, at, types, &self.layouts))
         };
         // (nothing in it: only `<show>` and `<repeat>` nodes that show
         // nothing now. It is no line, no item, and the margins around it
@@ -9609,6 +9699,11 @@ impl FrameState {
     /// The style of a node, placed or not.
     fn layout_style(&self, node: NodeId) -> Option<&ComputedStyle> {
         self.layouts.get(node.index()?)?.as_ref().filter(|l| l.id == node).map(|l| &*l.style)
+    }
+
+    /// The computed style of `node` after the last update.
+    pub(crate) fn computed_style(&self, node: NodeId) -> Option<&ComputedStyle> {
+        self.layout_style(node)
     }
 
     /// The margin, border, padding and content boxes of `node` on screen.
@@ -11780,8 +11875,14 @@ impl FrameState {
     /// svg with `src` shows a file, as an `<img>` does: no lines. `moved`:
     /// the node is under a transform, so the boxes go through it (the
     /// upright box around each, as the node's own); else `stuck` moves
-    /// them (see [`Frame::dump`]).
-    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize, moved: bool, stuck: (f32, f32)) {
+    /// them (see [`Frame::dump`]). `web`: a page of the HTML preset; an
+    /// element that is not drawn (`display: none` on it or around it,
+    /// inside `defs`, a `clipPath`, a `mask`, a gradient's `stop`) has the
+    /// box [0 0 0x0] there, as getBoundingClientRect gives in a browser
+    /// (else it has no line). `fonts`: the `text` elements are measured as
+    /// they are drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize, moved: bool, stuck: (f32, f32), web: bool, fonts: Option<(&rf_text::FontCollection, &crate::FontSet)>) {
         let Some(Value::String(src)) = ctx.get_set(id, atoms::SRC) else { return };
         if !src.starts_with("inline-svg:") && !src.starts_with("document-svg:") {
             return;
@@ -11799,8 +11900,12 @@ impl FrameState {
             d
         };
         let round = |v: f32| (v * 100.0).round() / 100.0;
-        for (i, b) in v.element_boxes(l.content, l.style.text.svg_paint()) {
+        for (i, b) in v.element_boxes(l.content, l.style.text.svg_paint(), fonts) {
             let Some(s) = shapes.get(i) else { continue };
+            // (the runs of a text have no boxes of their own here: no line)
+            if b.is_none() && (!web || s.name == "tspan") {
+                continue;
+            }
             let _ = write!(out, "{}~ {}", "  ".repeat(depth + level(i).saturating_sub(1)), s.name);
             if let Some(v) = s.attr("id").map(str::trim).filter(|v| !v.is_empty()) {
                 let _ = write!(out, " #{v}");
@@ -11808,15 +11913,19 @@ impl FrameState {
             for c in s.attr("class").unwrap_or("").split_whitespace() {
                 let _ = write!(out, " .{c}");
             }
-            let r = Rect::new(b[0], b[1], b[2], b[3]);
-            let r = if moved { self.rect_to_screen(ctx, &HashMap::new(), id, r) } else { Rect::new(r.x + stuck.0, r.y + stuck.1, r.width, r.height) };
+            let r = match b {
+                Some(b) if moved => self.rect_to_screen(ctx, &HashMap::new(), id, Rect::new(b[0], b[1], b[2], b[3])),
+                Some(b) => Rect::new(b[0] + stuck.0, b[1] + stuck.1, b[2], b[3]),
+                None => Rect::new(0.0, 0.0, 0.0, 0.0),
+            };
             let _ = writeln!(out, " [{} {} {}x{}]", round(r.x), round(r.y), round(r.width), round(r.height));
         }
     }
 
     /// The tree dump of [`crate::Ui::dump_tree`]. `web`: a page of the
     /// HTML preset.
-    pub fn dump(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, language: Option<crate::lang::ActiveLang<'_>>, web: bool) -> String {
+    #[allow(clippy::too_many_arguments)]
+    pub fn dump(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, language: Option<crate::lang::ActiveLang<'_>>, web: bool, fonts: Option<(&rf_text::FontCollection, &crate::FontSet)>) -> String {
         let mut out = String::new();
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
         // (on a web page a node with `display: none`, and every node
@@ -11882,7 +11991,7 @@ impl FrameState {
                 let _ = write!(out, " shown={:?}", resolve_text(ctx, id, language));
             }
             out.push('\n');
-            self.dump_svg_elements(&mut out, ctx, id, depth + 1, moved, stuck);
+            self.dump_svg_elements(&mut out, ctx, id, depth + 1, moved, stuck, web, fonts);
             for &c in n.children.iter().rev() {
                 stack.push((c, depth + 1, hidden, moved, stuck));
             }
