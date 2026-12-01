@@ -5165,9 +5165,22 @@ impl<'a> Adapter<'a> {
                 return None;
             }
         }
+        // the top of `c` in `node`: through the nodes without a box between
+        // them (a box with `display: contents` has the rect around its
+        // children, and theirs count from its corner: the anonymous text
+        // of a flex container, gap 272)
+        let top = |c: NodeId| {
+            let mut y = self.rect(c)?.y;
+            let mut up = self.ctx.node(c)?.parent;
+            while let Some(p) = up.filter(|&p| p != node) {
+                y += self.rect(p).map_or(0.0, |r| r.y);
+                up = self.ctx.node(p)?.parent;
+            }
+            Some(y)
+        };
         let at = |&c: &NodeId| {
             let b = self.baseline_of(c, last)?;
-            Some(self.rect(c)?.y + b)
+            Some(top(c)? + b)
         };
         // (through the nodes without a box, a `<show>`, a `<repeat>`,
         // `display: contents`: their children are the items; one that
@@ -5193,7 +5206,7 @@ impl<'a> Adapter<'a> {
             let first = if last { kids.iter().rev().find(on_baseline).or_else(|| kids.iter().rev().find(item)) } else { kids.iter().find(on_baseline).or_else(|| kids.iter().find(item)) };
             if let Some(&c) = first {
                 let r = self.rect(c)?;
-                return Some(r.y + self.baseline_of(c, last).unwrap_or(r.height));
+                return Some(top(c)? + self.baseline_of(c, last).unwrap_or(r.height));
             }
         }
         if last { kids.iter().rev().find_map(at) } else { kids.iter().find_map(at) }

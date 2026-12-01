@@ -431,6 +431,11 @@ const PROBES: &[Probe] = &[
     // var(): placed by it, as by a plain percent (gap 271; Chromium: x
     // 137.7 in the 372 px box, right at 360)
     probe("abs-left-calc-pct-var.rfml", 400.0, 320.0, &[".a x = 137.703", ".b x = 137.703", ".c x = 137.703", ".a right = 360", ".c right = 360", "no warnings"]),
+    // an inline-flex button with negative block margins and its label in
+    // spans: the line is as high as the strut, the button's margin box on
+    // its baseline (gap 272; Chromium: #wrap 24 high, #b's top at 11.5; boxes in
+    // text stand on whole pixels)
+    probe("inline-flex-negative-margin.rfml", 300.0, 120.0, &["#wrap h = 24", "#b y > 11", "#b y < 12.5", "#b h = 44"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at
