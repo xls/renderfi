@@ -1,0 +1,8 @@
+<!-- Gap 290: a <video> whose poster is a binding draws no poster. The first video's poster is a literal
+     name, the second the same picture through a binding ({pic}). Chromium draws the picture in both, cut
+     by the video's object-fit (cover). The picture is can.png (40 x 40, red in x 10..30). -->
+<link rel="preset" href="html">
+<div style="display: flex; gap: 8px; padding: 8px; background: #222">
+  <span id="lit" style="position: relative; display: block; width: 140px; aspect-ratio: 16 / 9; background: #400"><video src="none.mp4" poster="can.png" muted playsinline style="width: 100%; height: 100%; object-fit: cover"/></span>
+  <span id="bound" style="position: relative; display: block; width: 140px; aspect-ratio: 16 / 9; background: #400"><video src="none.mp4" poster={pic} muted playsinline style="width: 100%; height: 100%; object-fit: cover"/></span>
+</div>

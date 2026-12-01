@@ -707,6 +707,86 @@ fn photos_scrolled_through_reuse_the_least_recently_drawn_pages() {
     assert_eq!(b.stats().sprites_drawn, 0);
 }
 
+/// The first texel of each picture tile the last frame draws, and the
+/// instance's box (as the GPU reads it from the atlas).
+fn pictures_shown(b: &Builder) -> Vec<(u32, [f32; 4])> {
+    let frame = b.frame();
+    let mut out = Vec::new();
+    for batch in frame.batches {
+        for i in &frame.instances[batch.first as usize..(batch.first + batch.count) as usize] {
+            if i.kind & 0xFF != KIND_COLOR {
+                continue;
+            }
+            let page = &b.atlas().pages()[batch.color_page as usize];
+            let px = page.row(i.uv[1] as u32, i.uv[0] as u32, i.uv[0] as u32 + 1);
+            out.push((u32::from_le_bytes([px[0], px[1], px[2], px[3]]), i.rect));
+        }
+    }
+    out
+}
+
+/// Pictures that replace others under the upload budget: no frame shows
+/// an empty place between the old picture and the new one.
+#[test]
+fn a_picture_that_replaces_another_never_leaves_its_place_empty() {
+    let mut b = Builder::new(BuilderOptions { upload_budget: Some(std::time::Duration::ZERO), ..Default::default() });
+    let picture = |c: u32, w: u32| Arc::new(crate::Image::new(w, w, vec![0xFF00_0000 | c; (w * w) as usize]));
+    // (picture, place, size), drawn in this order
+    let frame = |b: &mut Builder, pictures: &[(Arc<crate::Image>, usize, f32)]| {
+        let mut dl = DisplayList::new();
+        for (p, place, size) in pictures {
+            dl.image(Rect::new(*place as f32 * 50.0, 0.0, *size, *size), p.clone());
+        }
+        b.build(&dl, &FontCollection::new(), 200, 50, 1.0);
+        pictures_shown(b).iter().map(|s| s.0 & 0xFF_FFFF).collect::<Vec<_>>()
+    };
+    let (a, other) = (picture(0xA, 30), picture(0x0E, 30));
+    assert_eq!(frame(&mut b, &[(a.clone(), 0, 30.0)]), [0xA]);
+    // a new `src` at place 0: the new picture comes at once, also after
+    // another new one took the frame's time (at place 1); a third new one
+    // at a new place waits
+    let (n, n2) = (picture(0xB, 30), picture(0xC, 30));
+    assert_eq!(frame(&mut b, &[(other.clone(), 1, 30.0), (n.clone(), 0, 30.0), (n2.clone(), 2, 30.0)]), [0x0E, 0xB]);
+    assert_eq!(b.stats().images_waiting, 1);
+    // the box grows: the same picture at a new size waits, its copy at the
+    // old size stands in, scaled to the box
+    let big = picture(0xD, 30);
+    assert_eq!(frame(&mut b, &[(big.clone(), 3, 30.0)]), [0xD]);
+    assert_eq!(frame(&mut b, &[(other.clone(), 1, 40.0), (big.clone(), 3, 40.0)]), [0x0E, 0xD]);
+    assert_eq!(pictures_shown(&b)[1].1, [0.0, 0.0, 30.0, 30.0], "the stand-in, in local pixels of a transform that scales it to 40 x 40");
+    assert_eq!(b.stats().images_waiting, 1);
+    // the next frame has time for it
+    assert_eq!(frame(&mut b, &[(other.clone(), 1, 40.0), (big.clone(), 3, 40.0)]), [0x0E, 0xD]);
+    assert_eq!(b.stats().images_waiting, 0);
+    assert_eq!(pictures_shown(&b)[1].1, [150.0, 0.0, 190.0, 40.0]);
+}
+
+/// The atlas grows past its budget and starts over: every picture that
+/// was on screen is drawn again in that same frame, none waits.
+#[test]
+fn pictures_drawn_again_after_an_atlas_reset_do_not_wait() {
+    let mut b = Builder::new(BuilderOptions { page_size: 64, upload_budget: Some(std::time::Duration::ZERO), ..Default::default() });
+    let pictures: Vec<Arc<crate::Image>> = (0..3).map(|i| Arc::new(crate::Image::new(30, 30, vec![0xFF00_0000 | i; 900]))).collect();
+    let mut dl = DisplayList::new();
+    for (i, p) in pictures.iter().enumerate() {
+        dl.image(Rect::new(i as f32 * 32.0, 0.0, 30.0, 30.0), p.clone());
+    }
+    // new places: one picture more per frame
+    let shown: Vec<usize> = (0..3).map(|_| {
+        b.build(&dl, &FontCollection::new(), 200, 40, 1.0);
+        pictures_shown(&b).len()
+    }).collect();
+    assert_eq!(shown, [1, 2, 3]);
+    // now a budget below one page: each frame starts over
+    b.options.atlas_budget = 64 * 64 * 4 - 1;
+    for _ in 0..3 {
+        let resets = b.stats().atlas_resets;
+        b.build(&dl, &FontCollection::new(), 200, 40, 1.0);
+        assert_eq!(b.stats().atlas_resets, resets + 1, "the atlas was made new");
+        assert_eq!(pictures_shown(&b).len(), 3, "all three in every frame");
+    }
+}
+
 #[test]
 fn new_pictures_over_the_upload_budget_wait_for_later_frames() {
     // no time for new pictures: one comes per frame, the others wait

@@ -303,3 +303,75 @@ fn a_document_that_is_not_trusted_does_not_use_them() {
     assert!(e.contains("secret"), "{e}");
     assert!(kids(&ui, frame).is_empty());
 }
+
+/// The style of a use and the style of the root: the two joined with
+/// `; ` only when both are there. A side with no value adds nothing and
+/// warns of nothing, also while the page runs: a style that comes and
+/// goes gives what a new build with that value gives.
+#[test]
+fn the_style_of_a_use_joins_the_style_of_the_root_when_both_are_there() {
+    let page = |use_: &str| {
+        format!(
+            r#"<box><component name="x"><text class="x">t</text></component>
+<component name="y"><text class="y" style="font-size: 20; color: blue">t</text></component>
+<component name="z" props="own=''"><text class="z" style={{own}}>t</text></component>{use_}</box>"#
+        )
+    };
+    let build = |use_: &str, s: Option<&str>| {
+        let mut ui = Ui::with_threads(1);
+        if let Some(s) = s {
+            ui.set_data("s", s);
+        }
+        let root = ui.load_markup(&page(use_)).unwrap_or_else(|e| panic!("{e:#?}"));
+        ui.set_root(root).unwrap();
+        ui.update(400.0, 300.0);
+        ui
+    };
+    // what a node shows: its color and font size, and the page's warnings
+    let look = |ui: &mut Ui, sel: &str| {
+        let n = ui.select(sel).unwrap()[0];
+        let l = ui.layout(n).unwrap();
+        (l.style.text.color & 0xff_ffff, l.style.text.font_size, ui.take_warnings())
+    };
+    let none: Vec<String> = Vec::new();
+    let size = look(&mut build("<x/>", None), ".x").1;
+    // a root with no style: the style is the caller's, and with no value there is none
+    assert_eq!(look(&mut build("<x style={s}/>", Some("color: red")), ".x"), (0xff0000, size, none.clone()));
+    let plain = look(&mut build("<x/>", None), ".x");
+    assert_eq!(look(&mut build("<x style={s}/>", Some("")), ".x"), plain);
+    assert_eq!(look(&mut build("<x style={s}/>", None), ".x"), plain);
+    // a root whose style is an empty constant, or a binding with no value
+    assert_eq!(look(&mut build("<z style={s}/>", Some("color: red")), ".z"), (0xff0000, size, none.clone()));
+    assert_eq!(look(&mut build("<z own={o} style={s}/>", Some("color: red")), ".z"), (0xff0000, size, none.clone()));
+    assert_eq!(look(&mut build("<z own={o} style={s}/>", None), ".z"), plain);
+    // a root with a style of its own: both, the caller's last
+    assert_eq!(look(&mut build("<y style={s}/>", Some("color: red")), ".y"), (0xff0000, 20.0, none.clone()));
+    assert_eq!(look(&mut build("<y style={s}/>", Some("")), ".y"), (0x0000ff, 20.0, none.clone()));
+    assert_eq!(look(&mut build("<y style={s}/>", None), ".y"), (0x0000ff, 20.0, none.clone()));
+    assert_eq!(look(&mut build(r#"<y style="color: red;"/>"#, None), ".y"), (0xff0000, 20.0, none.clone()));
+    // the value comes, changes and goes while the page runs
+    for (use_, sel) in [("<x style={s}/>", ".x"), ("<y style={s}/>", ".y"), ("<z own={o} style={s}/>", ".z")] {
+        let mut ui = build(use_, Some(""));
+        for s in ["color: red", "", "color: lime; font-size: 30", "color: red;", ""] {
+            ui.set_data("s", s);
+            ui.update(400.0, 300.0);
+            assert_eq!(look(&mut ui, sel), look(&mut build(use_, Some(s)), sel), "{use_} with s = '{s}'");
+        }
+    }
+}
+
+/// An empty declaration in a style is nothing, as in CSS.
+#[test]
+fn empty_declarations_of_a_style_are_nothing() {
+    let (mut ui, root) = load(r#"<box><text id="a" style="; color: red">a</text><text id="b" style="color: red;;">b</text><text id="c" style=";">c</text><text id="d" style="  ;  ; --gap: 2 ;; color: red; ">d</text></box>"#);
+    let n = ui.add(Some(root), "text", "").unwrap();
+    for css in ["; color: red", "color: red;;", ";", " ", "; ; --gap: 2;; color: red !important;"] {
+        ui.set_style(n, css).unwrap_or_else(|e| panic!("'{css}': {e}"));
+    }
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.take_warnings(), Vec::<String>::new());
+    for id in ["a", "b", "d"] {
+        let node = ui.find(id).unwrap();
+        assert_eq!(ui.layout(node).unwrap().style.text.color & 0xff_ffff, 0xff0000, "#{id}");
+    }
+}

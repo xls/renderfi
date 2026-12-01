@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 231. In a -webkit-box with -webkit-line-clamp: 2, an inline element on a line past the clamp
+     is laid out at the end of the last line shown with no width; Chromium lays it on its own line,
+     below the box, at its full width. litty: a reel's standfirst (`.np-cv-deck`, DeckMore): the port
+     measures " … more" to cut the words, and a tail that sits inside the box reads as "it fits".
+     Chromium (measured): .d 200 x 39.19, .t 52.13 x 16 at x 0, y 79.38 (on the fifth line, past the box).
+     renderfi: .t 0 x 19.6 at x 167, y 19.6 (inside the box). -->
+<html><body style="margin: 0; font: 14px/1.4 sans-serif">
+<div class="d" id="d" style="width: 200px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden"><span class="w">Nat promised to kiss Jack in a challenge no matter what. Episode 16 is where Sammi finds out what that means</span><b class="t" id="t"> …&nbsp;more</b></div>
+</body></html>

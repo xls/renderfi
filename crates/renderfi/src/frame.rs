@@ -476,6 +476,12 @@ fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSe
     let mut out = Vec::with_capacity(spans.len());
     for (k, &(end, node)) in spans.iter().enumerate() {
         let start = if k == 0 { 0 } else { spans[k - 1].0 };
+        // (a piece on the lines past a line clamp: as laid out with no
+        // clamp, below the box, which clips it)
+        let tl = match (&tl.unclamped, tl.lines.last()) {
+            (Some(full), Some(last)) if start >= last.end => &**full,
+            _ => tl,
+        };
         // (the pieces inside it come right after it)
         let last = spans[k + 1..].iter().take_while(|&&(_, n)| ctx.tree().is_ancestor(node, n)).last().map_or(end, |e| e.0);
         let own = style(node);
@@ -1072,6 +1078,20 @@ fn is_viewport(cs: &ComputedStyle, window: (f32, f32)) -> bool {
         _ => false,
     };
     cs.own_overflow().is_none() && fills(cs.layout.size.width, window.0) && fills(cs.layout.size.height, window.1)
+}
+
+/// A length of an inset, a size or a margin in px, with percentages of
+/// `of`: px, percent, `calc()` with both and `min()`, `max()`, `clamp()`
+/// with a percentage (None: `auto` and the content sizes). A `calc()`
+/// with a percentage is a length too (gap 271).
+pub(crate) fn inset_len(d: L::Dimension, of: f32) -> Option<f32> {
+    match d {
+        L::Dimension::Px(v) => Some(v),
+        L::Dimension::Percent(p) => Some(p * of / 100.0),
+        L::Dimension::Calc(p, v) => Some(p * of / 100.0 + v),
+        L::Dimension::Expr(id) => L::eval_expr(id, of),
+        _ => None,
+    }
 }
 
 /// The shapes of `clip-path: url()`: (url, box size in bits) to the shape.
@@ -4897,6 +4917,8 @@ struct Adapter<'a> {
     ime: Ime<'a>,
     vectors: &'a VectorStore,
     images: &'a HashMap<String, Arc<rf_render::Image>>,
+    /// Interaction state bits per node (`:broken`).
+    states: &'a HashMap<NodeId, u32>,
     /// Results. In a `RefCell` because measuring a text node lays out the
     /// boxes inside it, each as a small layout of its own.
     out: &'a RefCell<Local>,
@@ -4963,6 +4985,7 @@ impl<'a> Adapter<'a> {
             ime: inputs.ime,
             vectors: inputs.vectors,
             images: inputs.images,
+            states: inputs.states,
             out,
             inline: RefCell::default(),
             holder: std::cell::Cell::new(None),
@@ -5078,11 +5101,7 @@ impl<'a> Adapter<'a> {
         if !l.position.out_of_flow() || l.position == L::Position::Fixed {
             return (None, None);
         }
-        let len = |d: L::Dimension, of: f32| match d {
-            L::Dimension::Px(v) => Some(v),
-            L::Dimension::Percent(p) => Some(p * of / 100.0),
-            _ => None,
-        };
+        let len = inset_len;
         let axis = |a: L::Dimension, b: L::Dimension, size: L::Dimension, m: (L::Dimension, L::Dimension), of: f32| match (len(a, of), len(b, of)) {
             (Some(a), Some(b)) if size == L::Dimension::Auto => Some((of - a - b - px(m.0) - px(m.1)).max(0.0)),
             _ => None,
@@ -5261,9 +5280,22 @@ impl<'a> Adapter<'a> {
                 return None;
             }
         }
+        // the top of `c` in `node`: through the nodes without a box between
+        // them (a box with `display: contents` has the rect around its
+        // children, and theirs count from its corner: the anonymous text
+        // of a flex container, gap 272)
+        let top = |c: NodeId| {
+            let mut y = self.rect(c)?.y;
+            let mut up = self.ctx.node(c)?.parent;
+            while let Some(p) = up.filter(|&p| p != node) {
+                y += self.rect(p).map_or(0.0, |r| r.y);
+                up = self.ctx.node(p)?.parent;
+            }
+            Some(y)
+        };
         let at = |&c: &NodeId| {
             let b = self.baseline_of(c, last)?;
-            Some(self.rect(c)?.y + b)
+            Some(top(c)? + b)
         };
         // (through the nodes without a box, a `<show>`, a `<repeat>`,
         // `display: contents`: their children are the items; one that
@@ -5289,7 +5321,7 @@ impl<'a> Adapter<'a> {
             let first = if last { kids.iter().rev().find(on_baseline).or_else(|| kids.iter().rev().find(item)) } else { kids.iter().find(on_baseline).or_else(|| kids.iter().find(item)) };
             if let Some(&c) = first {
                 let r = self.rect(c)?;
-                return Some(r.y + self.baseline_of(c, last).unwrap_or(r.height));
+                return Some(top(c)? + self.baseline_of(c, last).unwrap_or(r.height));
             }
         }
         if last { kids.iter().rev().find_map(at) } else { kids.iter().find_map(at) }
@@ -5494,7 +5526,11 @@ fn icon_source(value: &str) -> Option<Arc<str>> {
 }
 
 /// `icon`: the CSS `icon` of an svg node, which wins over its `src`.
-fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, NoImage>> {
+/// `before`: the graphic the node showed in its last layout (see
+/// [`shown_before`]). An `image` node whose new `src` is still on its way
+/// keeps it (as browsers do): no frame shows the box without a picture
+/// between the old picture and the new one.
+fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>, before: Option<&Graphic>) -> Option<Result<Graphic, NoImage>> {
     let get = |prop| ctx.node(node)?.get_set(prop).and_then(Value::as_str);
     let svg = is_kind(ctx, node, svg_type);
     let found = if svg {
@@ -5518,12 +5554,26 @@ fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<Ty
     } else {
         return None;
     };
-    let placeholder = get(atoms::PLACEHOLDER).and_then(|name| match svg {
-        true => vectors.get(name).ok().map(Graphic::Vector),
-        false => images.get(name).cloned().map(Graphic::Pixels),
+    // (an empty `src` has no picture: nothing to wait for)
+    let held = if svg || found.is_empty() { None } else { before.cloned() };
+    let placeholder = held.or_else(|| {
+        get(atoms::PLACEHOLDER).and_then(|name| match svg {
+            true => vectors.get(name).ok().map(Graphic::Vector),
+            false => images.get(name).cloned().map(Graphic::Pixels),
+        })
     });
     let svg = svg || crate::assets::is_svg_src(found);
     Some(Err(NoImage::Missing { src: found.to_string(), svg, placeholder }))
+}
+
+/// The graphic `layout` (the node's last layout) showed, unless the node
+/// is `:broken`: a new `src` that failed shows no picture (as in Chromium).
+fn shown_before<'l>(layout: Option<&'l NodeLayout>, states: &HashMap<NodeId, u32>) -> Option<&'l Graphic> {
+    let l = layout?;
+    if states.get(&l.id).is_some_and(|s| s & rf_markup::state::BROKEN != 0) {
+        return None;
+    }
+    l.image()
 }
 
 /// A text width in the unit of browsers' layout, 1/64 px, rounded up
@@ -5726,7 +5776,8 @@ impl L::LayoutTree for &Adapter<'_> {
         if let Some((w, h)) = self.skips.content_size(node, self.style(node)) {
             return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
         }
-        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images) {
+        let before = shown_before(node.index().and_then(|i| self.styles.get(i)).and_then(Option::as_ref).filter(|l| l.id == node), self.states);
+        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images, before) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
@@ -8493,7 +8544,7 @@ impl FrameState {
         let live = if svg { ctx.get_set(id, ctx.intern("svg-shape-css")).and_then(Value::as_str) } else { None };
         let rules = pass.inputs.index.filter(|i| i.has_shape_rules());
         if svg && (rules.is_some() || live.is_some() || self.animator.has_shape_motion(id)) {
-            let picture = match image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images) {
+            let picture = match image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images, None) {
                 Some(Ok(Graphic::Vector(v))) => Some(v),
                 _ => None,
             };
@@ -8730,8 +8781,9 @@ impl FrameState {
         // a piece of an anonymous text that is a box now, or no longer:
         // the text may have a box, or none (`anonymous_without_box`). It is
         // styled before its pieces, so it is styled again in this update.
+        // (through nodes without a box: a `<show>` in the text)
         if pass.types.anonymous.is_some()
-            && let Some(p) = ctx.node(id).and_then(|n| n.parent)
+            && let Some(p) = std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).take(16).find(|&p| is_kind(ctx, p, pass.types.anonymous) || !self.layout_style(p).is_some_and(no_box))
             && is_kind(ctx, p, pass.types.anonymous)
             && let Some(ps) = self.layout_style(p)
             && ps.layout.display != L::Display::None
@@ -8923,18 +8975,30 @@ impl FrameState {
         if items().unwrap_or(false) {
             return pieces_are_items(ctx, id);
         }
-        let mut boxes = false;
-        for &c in &n.children {
-            if self.layout_style(c).is_some_and(blockified_box) {
-                boxes = true;
-                continue;
+        // (through the nodes without a box, a `<show>` that holds a
+        // positioned button: its rows are pieces of the text too; one that
+        // shows nothing now is no piece)
+        fn only_boxes(s: &FrameState, ctx: &Context, kids: &[NodeId], boxes: &mut bool, depth: usize) -> bool {
+            for &c in kids {
+                if s.layout_style(c).is_some_and(blockified_box) {
+                    *boxes = true;
+                    continue;
+                }
+                if depth < 16 && s.layout_style(c).is_some_and(no_box) {
+                    if !only_boxes(s, ctx, ctx.node(c).map_or(&[][..], |k| &k.children), boxes, depth + 1) {
+                        return false;
+                    }
+                    continue;
+                }
+                let blank = ctx.node(c).is_some_and(|k| k.children.is_empty() && k.get_set(atoms::TEXT_KEY).is_none() && k.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim_ascii().is_empty()));
+                if !blank && !holds_nothing(ctx, c) {
+                    return false;
+                }
             }
-            let blank = ctx.node(c).is_some_and(|k| k.children.is_empty() && k.get_set(atoms::TEXT_KEY).is_none() && k.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim_ascii().is_empty()));
-            if !blank {
-                return false;
-            }
+            true
         }
-        boxes
+        let mut boxes = false;
+        only_boxes(self, ctx, &n.children, &mut boxes, 0) && boxes
     }
 
     /// Style the children of `id` again, and the children of those without
@@ -9661,11 +9725,7 @@ impl FrameState {
             Some(b) => padding_box(b.rect, &b.style),
             None => padding_box(text.0, text.1),
         };
-        let len = |d: L::Dimension, of: f32| match d {
-            L::Dimension::Px(v) => Some(v),
-            L::Dimension::Percent(p) => Some(p * of / 100.0),
-            _ => None,
-        };
+        let len = inset_len;
         let x = match (len(l.inset.left, cb.width), len(l.inset.right, cb.width)) {
             (Some(left), _) => cb.x + left + px(l.margin.left),
             (None, Some(right)) => cb.x + cb.width - right - px(l.margin.right) - w,
@@ -9791,6 +9851,24 @@ impl FrameState {
     pub(crate) fn box_parent(&self, ctx: &Context, node: NodeId) -> Option<NodeId> {
         let mut p = ctx.node(node)?.parent?;
         while self.layout_style(p).is_some_and(|s| s.layout.display == L::Display::Contents && !s.contents_box) {
+            p = ctx.node(p)?.parent?;
+        }
+        Some(p)
+    }
+
+    /// Does `id` pass the 3D space it is in on to its children, as CSS
+    /// gives `preserve-3d` to the children of the element: a node without
+    /// a box (`display: contents`, a `<show>`, a `<repeat>`), a span drawn
+    /// by its text, or the anonymous text of the HTML preset (no element).
+    pub(crate) fn passes_space(&self, ctx: &Context, id: NodeId, l: &NodeLayout) -> bool {
+        no_box(&l.style) || l.is_span || (l.style.paint.transform.is_none() && ctx.node(id).is_some_and(|n| ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| ctx.registry().find(a)).is_some_and(|t| ctx.registry().is_a(n.ty, t))))
+    }
+
+    /// The node whose 3D space `node` is in: its parent, past the nodes
+    /// that pass their space on ([`Self::passes_space`]).
+    pub(crate) fn space_parent(&self, ctx: &Context, node: NodeId) -> Option<NodeId> {
+        let mut p = ctx.node(node)?.parent?;
+        while self.layout(p).is_some_and(|l| self.passes_space(ctx, p, l)) {
             p = ctx.node(p)?.parent?;
         }
         Some(p)
@@ -10199,7 +10277,7 @@ impl FrameState {
             };
             let icon = nl.icon().cloned();
             let mut pixels = false;
-            let image = match image_of(ctx, id, icon.as_deref(), svg_type, inputs.vectors, inputs.images) {
+            let image = match image_of(ctx, id, icon.as_deref(), svg_type, inputs.vectors, inputs.images, shown_before(Some(&nl), inputs.states)) {
                 Some(Ok(img)) => {
                     pixels = matches!(img, Graphic::Pixels(_));
                     Some(img)
@@ -11671,7 +11749,7 @@ impl FrameState {
                         snapping = false;
                         // a `preserve-3d` node: its children are sorted by depth
                         if crate::space3d::shares(l) {
-                            let outer = spaces.last().filter(|(parent, _)| !flatten && self.box_parent(ctx, id) == Some(*parent)).map(|(_, m)| crate::space3d::Space { matrix: *m, point: (0.0, 0.0) });
+                            let outer = spaces.last().filter(|(parent, _)| !flatten && self.space_parent(ctx, id) == Some(*parent)).map(|(_, m)| crate::space3d::Space { matrix: *m, point: (0.0, 0.0) });
                             spaces.push((id, crate::space3d::total(outer.as_ref(), &matrix, flatten)));
                         }
                     }
@@ -12384,8 +12462,21 @@ impl FrameState {
         {
             return Some(order);
         }
-        let children = &ctx.node(id).filter(|n| n.children.len() > 1)?.children;
-        let found = self.depth_order(ctx, scroll, id, children, space?, off);
+        let space = space?;
+        // (the children of a child without a box, a `<show>`, are in the
+        // space as children of their own: sorted with the others)
+        let n = ctx.node(id)?;
+        let flat;
+        let children: &[NodeId] = if n.children.iter().any(|&c| self.layout_style(c).is_some_and(no_box)) {
+            flat = self.box_children(ctx, id);
+            &flat
+        } else {
+            &n.children
+        };
+        if children.len() < 2 {
+            return None;
+        }
+        let found = self.depth_order(ctx, scroll, id, children, space, off);
         Some(crate::space3d::ChildOrder { order: found.order.iter().map(|&i| children[i as usize]).collect(), sorted: children.len(), space: Some(found), placed: false })
     }
 
@@ -12421,7 +12512,7 @@ impl FrameState {
         let (mut x, mut y, mut off) = (x, y, off);
         // the 3D space this node gives its children (one without a box,
         // `display: contents`, passes on the space it is in)
-        let mut inner = space.copied().filter(|_| l.style.layout.display == L::Display::Contents && !l.style.contents_box);
+        let mut inner = space.copied().filter(|_| self.passes_space(ctx, id, l));
         if !self.sticky.is_empty() && self.sticky.contains(&id) {
             // (`position-visibility`: an anchored node that is hidden now)
             if !self.anchors.is_empty() && self.anchor_hidden(ctx, scroll, id) {

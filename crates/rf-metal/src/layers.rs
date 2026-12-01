@@ -44,6 +44,28 @@ pub(crate) unsafe fn copy(command_buffer: Id, from: Id, to: Id, rect: [u32; 4], 
     }
 }
 
+/// Atlas uploads: for each (offset, bytes per row, texels x0 y0 x1 y1,
+/// texture), the rows in `buffer` from `offset` into the texture, all in
+/// one blit encoder.
+///
+/// # Safety
+/// `command_buffer` is an `MTLCommandBuffer` with no encoder open;
+/// `buffer` is an `MTLBuffer` that holds the rows; each texture is an
+/// `MTLTexture` the rectangle fits in.
+pub(crate) unsafe fn copy_from_buffer(command_buffer: Id, buffer: Id, uploads: impl Iterator<Item = (usize, usize, [u32; 4], Id)>) {
+    unsafe {
+        let blit = msg![Id: command_buffer, "blitCommandEncoder"];
+        for (offset, pitch, [x0, y0, x1, y1], texture) in uploads {
+            let size = Size { width: (x1 - x0) as usize, height: (y1 - y0) as usize, depth: 1 };
+            let origin = Origin { x: x0 as usize, y: y0 as usize, z: 0 };
+            msg![(): blit, "copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:",
+                buffer => Id, offset => usize, pitch => usize, pitch * size.height => usize, size => Size,
+                texture => Id, 0 => usize, 0 => usize, origin => Origin];
+        }
+        msg![(): blit, "endEncoding"];
+    }
+}
+
 /// Copy the texels `rect` (x, y, width, height) of the first mip level of
 /// `texture` into `buffer`, rows `pitch` bytes apart.
 ///

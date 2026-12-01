@@ -87,7 +87,7 @@ A prop is what the place of the use wrote for it. The template reads it by name,
 Some attributes of a use are not a prop, not an `on-<action>` and not `slot`. They go to the **root element** of the template. A React component passes `className` and the other attributes to its root in the same way:
 
 - `class` is added to the classes of the root.
-- `style` comes after the style of the root, thus the caller wins.
+- `style` comes after the style of the root, thus the caller wins. A style with no value adds nothing: the two are joined only if each of them has a value.
 - Each other attribute (`id`, `aria-label`, `on-click`) is set on the root.
 
 ```html
