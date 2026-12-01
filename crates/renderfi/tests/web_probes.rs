@@ -107,6 +107,11 @@ const PROBES: &[Probe] = &[
         300.0,
         &[".in-defs screen = 0 0 0 0", ".in-clip screen = 0 0 0 0", ".in-mask screen = 0 0 0 0", ".br screen = 120 4 60 24", ".bt smid = 150", ".bt sx > 120", ".bt sx < 135", ".bt sy > 2", ".bt sy < 8", ".bt sh > 16", ".bt sh < 26", ".beta sx = 120", ".beta sw = 60", ".beta sy = .bt sy"],
     ),
+    // vector-effect: non-scaling-stroke from a page rule, as from an
+    // attribute: a 3 px line on screen in a picture scaled by 0.1
+    // (Chromium: rows 9 to 11 of both top edges are white; renderfi
+    // covers 8.5 to 11.5, so rows 9 and 10 are white and 8 and 11 half)
+    probe("svg-rule-vector-effect.rfml", 300.0, 140.0, &["pixel 60 9 = 0xffffff", "pixel 60 10 = 0xffffff", "pixel 60 14 = 0x444444", "pixel 180 9 = 0xffffff", "pixel 180 10 = 0xffffff", "pixel 180 14 = 0x444444"]),
     // transforms with calc() and var() move each box 100 px
     probe("transform-calc-var.rfml", 412.0, 500.0, &["#a sx = 110", "#b sx = 110", "#c sx = 110", "#d sx = 110", "#e sx = 110", "#f sx = 110", "#g sx = 110", "#h sx = 110", "#i sx = 110", "#j sx = 110"]),
     // words in a flex box that is a span lay out (gap 55)

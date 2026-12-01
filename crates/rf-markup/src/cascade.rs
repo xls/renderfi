@@ -115,7 +115,7 @@ pub(crate) struct Index {
 /// transform with its box and origin, and what moves them (`transition`,
 /// `animation` and their longhands). Custom properties (`--name`) reach the
 /// elements too.
-pub const SHAPE_PROPERTIES: [&str; 54] = [
+pub const SHAPE_PROPERTIES: [&str; 58] = [
     "fill",
     "stroke",
     "stroke-width",
@@ -163,6 +163,10 @@ pub const SHAPE_PROPERTIES: [&str; 54] = [
     "mask",
     "marker-start",
     "marker-end",
+    "marker-mid",
+    "marker",
+    "vector-effect",
+    "shape-rendering",
     "font",
     "font-family",
     "font-size",

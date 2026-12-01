@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- vector-effect: non-scaling-stroke from a page rule on a shape of an inline svg (gap 3, the
+     character's hairline: mood.css `.mood-bubble { stroke-width: 3px; vector-effect: non-scaling-stroke }`).
+     Each svg is 100 px wide with a viewBox 1000 wide (a scale of 0.1). Left: the stroke and
+     vector-effect are attributes. Right: they come from a page rule. Chromium: both rects have a white
+     line 3 px wide on screen (the top edge: rows 9 to 11 are white). -->
+<html><head><style>
+body { margin: 0; padding: 10px; background: #000; display: flex; gap: 20px; }
+svg { display: block; overflow: visible; }
+.r .b { fill: #444; stroke: #fff; stroke-width: 3px; vector-effect: non-scaling-stroke; }
+</style></head><body>
+<svg class="a" viewBox="0 0 1000 1000" width="100" height="100"><rect class="b" x="0" y="0" width="1000" height="1000" fill="#444" stroke="#fff" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>
+<svg class="r" viewBox="0 0 1000 1000" width="100" height="100"><rect class="b" x="0" y="0" width="1000" height="1000"/></svg>
+</body></html>
