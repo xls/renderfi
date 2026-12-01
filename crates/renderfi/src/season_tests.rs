@@ -1305,3 +1305,32 @@ fn webkit_names_of_standard_properties_are_read() {
     assert_eq!(s.layout.order, 2);
     assert!(s.layout.content_box || !s.layout.content_box);
 }
+
+/// A tail (an inline element) on a line past a line clamp has its real
+/// width and a place below the box; a tail on a line that is kept stays on
+/// it. An update gives the boxes of a full build.
+#[test]
+fn a_tail_past_a_line_clamp_has_its_real_size() {
+    let page = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px/1.4 sans-serif">
+      <style>.c { width: 200px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }</style>
+      <div id="one" style="width: 200px">x</div>
+      <div id="cut" class="c"><span id="w">Nat promised to kiss Jack in a challenge no matter what. Episode 16 is where Sammi finds out what that means</span><b id="t"> &#8230;&nbsp;more</b></div>
+      <div id="kept" class="c"><span>Nat promised to kiss Jack in a</span><b id="k"> more</b></div>
+    </body>"#;
+    let ui = load(page, 300.0, 400.0);
+    let one = rect(&ui, "one");
+    let (cut, t, k) = (rect(&ui, "cut"), rect(&ui, "t"), rect(&ui, "k"));
+    assert_eq!(cut.3, one.3 * 2.0);
+    assert!(t.2 > 30.0, "the tail has its width: {t:?}");
+    assert!(t.1 >= cut.1 + cut.3 - 0.01, "it is below the box: {t:?} {cut:?}");
+    assert!(k.2 > 20.0 && k.1 < rect(&ui, "kept").1 + rect(&ui, "kept").3, "a tail on a kept line stays: {k:?}");
+    // nothing there is hit
+    assert_ne!(ui.hit_test(t.0 + 1.0, t.1 + 1.0), ui.find("t"));
+    let long = "Nat promised to kiss Jack in a challenge no matter what. Episode 16 is where Sammi finds out what that means";
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set(ui.find("w").unwrap(), "text", "Short").unwrap()),
+        Box::new(move |ui| ui.set(ui.find("w").unwrap(), "text", long).unwrap()),
+        Box::new(|ui| ui.set(ui.find("t").unwrap(), "text", " a much longer tail than before").unwrap()),
+    ];
+    steps_like_full_builds(page, 300.0, 400.0, &steps);
+}

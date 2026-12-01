@@ -686,6 +686,11 @@ impl Ui {
         let (mut own, mut rest) = (Vec::new(), String::new());
         // (split where no parenthesis is open: `if(a: 1px; else: 2px)` is one value)
         for decl in rf_core::effects::split_top(decls, ';') {
+            // (an empty declaration is nothing, as in CSS: `; color: red`,
+            // `color: red;;`, a `;` alone)
+            if decl.trim().is_empty() {
+                continue;
+            }
             let Some((k, v)) = decl.split_once(':') else {
                 if let Some(tag) = html_tag {
                     if !decl.trim().is_empty() {
@@ -698,6 +703,10 @@ impl Ui {
                 continue;
             };
             let (k, v) = (k.trim(), v.trim());
+            // (the old `-webkit-box` has no property of its own here: `display: -webkit-box` is a block)
+            if k.eq_ignore_ascii_case("-webkit-box-orient") {
+                continue;
+            }
             let (v, important) = match v.rsplit_once('!') {
                 Some((v, imp)) if imp.trim().eq_ignore_ascii_case("important") => (v.trim(), true),
                 _ => (v, false),

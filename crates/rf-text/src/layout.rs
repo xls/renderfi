@@ -739,6 +739,7 @@ fn lines(ctx: &Ctx, parts: &Parts, options: &LayoutOptions) -> TextLayout {
         height: 0.0,
         text_len,
         pieces: Vec::new(),
+        unclamped: None,
     };
     let max_w = options.max_width;
     let mut ps = 0usize;

@@ -1137,6 +1137,10 @@ pub struct TextLayout {
     /// The pieces of a text broken across columns, after the first (see
     /// [`TextLayout::fragmented`]). Empty for most text.
     pub pieces: Vec<TextPiece>,
+    /// The layout before a line clamp cut it ([`TextLayout::clamped`]): the
+    /// lines past the clamp are in it at their places, so the boxes of the
+    /// pieces on them have their real size. `None` for most text.
+    pub unclamped: Option<std::sync::Arc<TextLayout>>,
 }
 
 /// The lines from `line` on (up to the next piece) of a text broken
@@ -1154,7 +1158,7 @@ impl TextLayout {
         fn bytes<T>(v: &Vec<T>) -> usize {
             v.capacity() * size_of::<T>()
         }
-        bytes(&self.glyphs) + bytes(&self.lines) + bytes(&self.runs) + bytes(&self.inlines) + bytes(&self.pieces)
+        bytes(&self.glyphs) + bytes(&self.lines) + bytes(&self.runs) + bytes(&self.inlines) + bytes(&self.pieces) + self.unclamped.as_ref().map_or(0, |u| size_of::<TextLayout>() + u.heap_bytes())
     }
 
     /// This layout with its lines from each piece's `line` on moved by the
@@ -1281,6 +1285,7 @@ impl TextLayout {
             out.runs = self.runs.iter().filter(|r| r.line < lines).copied().collect();
             out.width = out.lines.iter().fold(0.0f32, |w, l| w.max(l.width));
             out.height = last.top + last.height - self.lines[0].top;
+            out.unclamped = Some(std::sync::Arc::new(self.clone()));
             return Some(out);
         }
         // the last line alone, with a terminator, then cut with "…"
@@ -1301,6 +1306,7 @@ impl TextLayout {
         l.width = cut.lines[0].width;
         out.width = out.lines.iter().fold(0.0f32, |w, l| w.max(l.width));
         out.height = last.top + last.height - self.lines[0].top;
+        out.unclamped = Some(std::sync::Arc::new(self.clone()));
         Some(out)
     }
 

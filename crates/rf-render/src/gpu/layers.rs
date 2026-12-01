@@ -773,8 +773,12 @@ impl Builder {
     /// Walk `cmds` into the open pass, a new picture `size` pixels large:
     /// no clip and no transform from outside apply. `offset` moves the
     /// commands (logical pixels), `s` is pixels per logical pixel.
-    fn walk_inside(&mut self, cmds: &[Cmd], offset: (f32, f32), size: [u32; 2], fonts: &FontCollection, s: f32) {
+    /// `origin`: where the picture's corner is in the pass around it.
+    #[allow(clippy::too_many_arguments)]
+    fn walk_inside(&mut self, cmds: &[Cmd], offset: (f32, f32), origin: (f32, f32), size: [u32; 2], fonts: &FontCollection, s: f32) {
         let saved = (self.clip_stack.len(), self.open_transforms.len(), self.transform_depth, self.offset, self.lcd);
+        let outer = self.picture_origin;
+        self.picture_origin = [outer[0] + origin.0.round() as i32, outer[1] + origin.1.round() as i32];
         self.clip_stack.push((self.clips.len() as u32, Space::Device));
         self.clips.push(plain_clip([0.0, 0.0, size[0] as f32, size[1] as f32]));
         // text in a picture that is not opaque is gray
@@ -783,6 +787,7 @@ impl Builder {
         self.clip_stack.truncate(saved.0);
         self.open_transforms.truncate(saved.1);
         (self.transform_depth, self.offset, self.lcd) = (saved.2, saved.3, saved.4);
+        self.picture_origin = outer;
     }
 
     /// Make sure the open pass draws into a pool texture, so what it drew
@@ -926,9 +931,10 @@ impl Builder {
             } else {
                 let Some(slot) = self.fx.pool.acquire(size[0], size[1]) else { return false };
                 self.fx.layers_drawn += 1;
+                let passing = self.sprites.passing();
                 let offset = (off.0 - origin.0 / s, off.1 - origin.1 / s);
                 self.open_pass(slot);
-                self.walk_inside(content, offset, size, fonts, s);
+                self.walk_inside(content, offset, origin, size, fonts, s);
                 self.close_pass();
                 content_slot = slot;
                 mask = match &layer.mask {
@@ -936,11 +942,17 @@ impl Builder {
                     Some(list) => {
                         let Some(slot) = self.fx.pool.acquire(size[0], size[1]) else { return false };
                         self.open_pass(slot);
-                        self.walk_inside(&list.cmds, offset, size, fonts, s);
+                        self.walk_inside(&list.cmds, offset, origin, size, fonts, s);
                         self.close_pass();
                         Some(slot)
                     }
                 };
+                // a picture inside waited for its upload (or is drawn for
+                // this frame only): the content is not kept, so a later
+                // frame draws it again with the picture
+                if self.sprites.passing() != passing {
+                    cache = None;
+                }
             }
             let start = Pic { slot: content_slot, width: size[0], height: size[1], levels: 0, full: size };
             let Some(filtered) = self.filter(start, ops, s, false, cache.map(|_| content_slot)) else {
