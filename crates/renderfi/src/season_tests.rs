@@ -936,3 +936,136 @@ fn the_dump_gives_an_svg_shape_its_fill_box_through_the_transforms() {
         assert!(dump.contains(line), "{line} in\n{dump}");
     }
 }
+
+/// inline-block and inline-flex divs with no text between them (WPT
+/// css-flexbox/inline-flex.html).
+const INLINE_RUN: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <style>#t > div { width: 50px; height: 50px }</style>
+  <div id="t" style="width: 120px"><div id="a" style="display: inline-block"></div><div id="b" style="display: inline-flex"><div style="flex: 1"></div></div><div id="c" style="display: inline-block"></div><div id="d"></div></div>
+</body>"#;
+
+/// They share lines, as in a browser: a and b side by side, c on the
+/// next line (120 px wide), the block d under the lines. Chromium (the
+/// WPT page, 800 px): 0, 50 and 100 on one line.
+#[test]
+fn inline_level_siblings_share_a_line() {
+    let ui = load(INLINE_RUN, 412.0, 900.0);
+    assert_eq!(rect(&ui, "a"), (0.0, 0.0, 50.0, 50.0));
+    assert_eq!(rect(&ui, "b"), (50.0, 0.0, 50.0, 50.0));
+    assert_eq!(rect(&ui, "c"), (0.0, 50.0, 50.0, 50.0));
+    assert_eq!(rect(&ui, "d").1, 100.0);
+}
+
+/// The displays and the width change: an update equals a full build.
+#[test]
+fn inline_level_siblings_update_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("t").unwrap(), "width: 300px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "display: block").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("d").unwrap(), "display: inline-block").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "display: inline-flex").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("t").unwrap(), "width: 60px").unwrap()),
+    ];
+    steps_like_full_builds(INLINE_RUN, 412.0, 900.0, &steps);
+}
+
+/// Buttons with `display: flex` and `display: block` in a div, and one in
+/// a flex column (WPT css-flexbox/gap-018.html).
+const BUTTON_FIT: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div style="width: 400px">
+    <button id="f" style="display: flex; border: 0; padding: 0 0 0 100px; height: 100px"></button>
+    <button id="b" style="display: block; border: 0; padding: 0; width: auto">Go</button>
+  </div>
+  <div style="display: flex; flex-direction: column; width: 300px"><button id="s" style="border: 0; padding: 0">Go</button></div>
+</body>"#;
+
+/// A button with an auto width is as wide as its content in a block,
+/// whatever its display (HTML): the flex one 100 (its padding; Chromium
+/// 100, it was 784 on the WPT page), the block one as wide as its word
+/// and on a line of its own. In a flex column it stretches as any item.
+#[test]
+fn a_button_with_a_display_is_as_wide_as_its_content() {
+    let ui = load(BUTTON_FIT, 412.0, 900.0);
+    assert_eq!(rect(&ui, "f"), (0.0, 0.0, 100.0, 100.0));
+    let b = rect(&ui, "b");
+    assert!(b.0 == 0.0 && b.1 == 100.0 && b.2 > 10.0 && b.2 < 40.0, "{b:?}");
+    assert_eq!(rect(&ui, "s").2, 300.0);
+}
+
+/// The display and the padding change: an update equals a full build.
+#[test]
+fn a_button_with_a_display_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("f").unwrap(), "display: grid; padding: 0 0 0 50px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "display: inline-block").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("f").unwrap(), "display: flex; width: 50%").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(BUTTON_FIT, 412.0, 900.0, &steps);
+}
+
+/// An absolutely positioned box with top 20 and bottom 10 in a 100 px
+/// box, and one with left and right in an rtl box (WPT css-align/abspos).
+const ABS_ALIGN: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div id="cb" style="position: relative; width: 100px; height: 100px">
+    <div id="a" style="position: absolute; top: 20px; bottom: 10px; align-self: center"><div id="in" style="width: 20px; height: 20px"></div></div>
+  </div>
+  <div id="cb2" style="position: relative; width: 100px; height: 100px; direction: rtl">
+    <div id="b" style="position: absolute; left: 10px; right: 10px; top: 0; justify-self: start; width: 20px; height: 10px"></div>
+  </div>
+</body>"#;
+
+/// align-self and justify-self place an absolutely positioned box between
+/// its insets, as in Chromium: center gives 45 (20 + (70 - 20) / 2) and
+/// the box is as high as its content; start in an rtl box is the right
+/// (70). They were 20 high 70 at 20, and at 10.
+#[test]
+fn an_absolute_box_is_aligned_between_its_insets() {
+    let ui = load(ABS_ALIGN, 412.0, 900.0);
+    assert_eq!(rect(&ui, "a"), (0.0, 45.0, 20.0, 20.0));
+    assert_eq!(rect(&ui, "b").0, 70.0);
+}
+
+/// The alignment, the child and the insets change: an update equals a
+/// full build.
+#[test]
+fn an_absolute_box_aligned_between_its_insets_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "position: absolute; top: 20px; bottom: 10px; align-self: end").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("in").unwrap(), "width: 20px; height: 95px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "position: absolute; top: 20px; bottom: 10px; align-self: safe center").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "position: absolute; left: 10px; right: 10px; top: 0; justify-self: right; width: 20px; height: 10px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("cb").unwrap(), "position: relative; width: 100px; height: 200px").unwrap()),
+    ];
+    steps_like_full_builds(ABS_ALIGN, 412.0, 900.0, &steps);
+}
+
+/// A block with justify-self in a 100 px block (WPT css-align/blocks).
+const BLOCK_JUSTIFY: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div id="p" style="width: 100px">
+    <div id="b" style="justify-self: center"><div style="width: 20px; height: 10px"></div></div>
+  </div>
+</body>"#;
+
+/// justify-self shrinks a block with an auto width to its content and
+/// places it across its parent, as in Chromium: center at 40, 20 wide (it
+/// was 100 wide at 0).
+#[test]
+fn justify_self_places_a_block_in_its_parent() {
+    let ui = load(BLOCK_JUSTIFY, 412.0, 900.0);
+    assert_eq!(rect(&ui, "b"), (40.0, 0.0, 20.0, 10.0));
+}
+
+/// The alignment, the direction and the width change: an update equals a
+/// full build.
+#[test]
+fn justify_self_on_a_block_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "justify-self: end").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("p").unwrap(), "width: 200px; direction: rtl").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "justify-self: stretch").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("b").unwrap(), "justify-self: left").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("p").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(BLOCK_JUSTIFY, 412.0, 900.0, &steps);
+}

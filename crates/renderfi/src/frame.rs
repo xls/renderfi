@@ -3074,6 +3074,7 @@ struct TextTypes {
     textarea: Option<TypeId>,
     span: Option<TypeId>,
     svg: Option<TypeId>,
+    image: Option<TypeId>,
     /// `pseudo-before`, when a sheet has `::before` rules.
     before: Option<TypeId>,
     /// `anonymous-text`: the text node the HTML preset makes for loose
@@ -3084,7 +3085,7 @@ struct TextTypes {
 impl TextTypes {
     fn of(ctx: &Context, generated: u32) -> TextTypes {
         let r = ctx.registry();
-        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), before: (generated != 0).then_some(TypeId(generated)), anonymous: ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| r.find(a)) }
+        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), image: r.find(atoms::IMAGE), before: (generated != 0).then_some(TypeId(generated)), anonymous: ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| r.find(a)) }
     }
 
     /// A one-line text field (an `input` that is not a textarea).
@@ -3452,7 +3453,10 @@ fn in_text_above(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Optio
 /// line ([`blockified_box`]: a positioned one, say) is such a box too.
 fn span_words(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>]) -> bool {
     let Some(n) = ctx.node(node) else { return false };
-    let in_line = |c: NodeId| (is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text)) && !style_in(layouts, c).is_some_and(blockified_box);
+    // (on a web page an inline svg, picture or inline-block is a box in a
+    // line too: the span is a line with its strut, not a box around it)
+    let atomic_inline = |c: NodeId| types.anonymous.is_some() && (is_kind(ctx, c, types.svg) || is_kind(ctx, c, types.image) || style_in(layouts, c).is_some_and(|s| s.inline_box));
+    let in_line = |c: NodeId| (is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text) || atomic_inline(c)) && !style_in(layouts, c).is_some_and(blockified_box);
     n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.children.iter().any(|&c| in_line(c))
 }
 
@@ -4701,7 +4705,7 @@ impl<'a> Adapter<'a> {
         let cs = self.computed(node)?;
         if cs.items && matches!(s.display, L::Display::Flex | L::Display::Grid) {
             let item = |c: &&NodeId| self.computed(**c).is_some_and(|c| c.layout.display != L::Display::None && !c.layout.position.out_of_flow());
-            let on_baseline = |c: &&NodeId| item(c) && self.computed(**c).is_some_and(|c| c.layout.align_self == L::AlignSelf::Baseline || (c.layout.align_self == L::AlignSelf::Auto && s.align_items == L::AlignItems::Baseline));
+            let on_baseline = |c: &&NodeId| item(c) && self.computed(**c).is_some_and(|c| c.layout.align_self == L::AlignSelf::Baseline || (matches!(c.layout.align_self, L::AlignSelf::Auto | L::AlignSelf::LastBaseline) && s.align_items == L::AlignItems::Baseline));
             let first = if last { kids.iter().rev().find(on_baseline).or_else(|| kids.iter().rev().find(item)) } else { kids.iter().find(on_baseline).or_else(|| kids.iter().find(item)) };
             if let Some(&c) = first {
                 let r = self.rect(c)?;
