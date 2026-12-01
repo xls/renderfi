@@ -215,8 +215,8 @@ fn toggling_the_show_draws_as_a_fresh_page() {
 /// picture is the one without the wrappers. `RF_SEED`, `RF_CASES`.
 #[test]
 fn wrappers_without_a_box_keep_the_paint_order() {
-    let cases: u64 = std::env::var("RF_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
-    let first: u64 = std::env::var("RF_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let cases: u64 = rf_util::env::number("RF_CASES").unwrap_or(40);
+    let first: u64 = rf_util::env::number("RF_SEED").unwrap_or(1);
     let colors = ["#f00", "#0f0", "#00f", "#ff0", "#0ff", "#f0f"];
     let zs = ["", ";z-index:-1", ";z-index:0", ";z-index:1", ";z-index:2"];
     let positions = ["position:absolute", "position:relative", "position:sticky", ""];

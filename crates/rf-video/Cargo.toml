@@ -23,3 +23,4 @@ rf-syslib = { path = "../rf-syslib", optional = true }
 [dev-dependencies]
 renderfi = { path = "../renderfi", features = ["html-preset"] }
 rf-testkit = { path = "../rf-testkit" }
+rf-util = { path = "../rf-util" }

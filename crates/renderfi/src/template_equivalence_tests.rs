@@ -827,13 +827,13 @@ fn run_cases(first: u64, hard: bool) {
         }
     };
     // (`RF_ALL=1`: go on after a failure, print each reduced case)
-    let all = std::env::var_os("RF_ALL").is_some();
+    let all = rf_util::env::on("RF_ALL");
     let mut failed = 0;
     for seed in seeds {
         let (kids, states) = case_of(seed, steps, hard);
         if let Err(first) = check(&kids, &states) {
             // (`RF_FULL=1`: the case as it failed, before the reduction)
-            let full = if std::env::var_os("RF_FULL").is_some() { format!("\n--- before the reduction\n{first}") } else { String::new() };
+            let full = if rf_util::env::on("RF_FULL") { format!("\n--- before the reduction\n{first}") } else { String::new() };
             let (_, states, err) = reduce(kids, states);
             let msg = format!("RF_SEED={seed} RF_STEPS={steps} fails ({} states after reduction):\n{err}{full}", states.len());
             if !all {
