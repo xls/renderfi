@@ -45,7 +45,7 @@ const CSS_TOKENS: &[&str] = &[
 const MARKUP_TOKENS: &[&str] = &[
     "<", ">", "</", "/>", "<!--", "-->", "<!", "<?", "?>", "<![CDATA[", "]]>", "=", "\"", "'", " ", "\n", "&", "&amp;", "&lt;", "&#x0;", "&#xD800;", "&#99999999999;", "&#;", "&bogus;", "{", "}", "{{", "}}", "{a.b}", "box", "text", "span", "style",
     "script", "include", "component", "slot", "repeat", "template", "svg", "path", "image", "input", "x-y", "id", "class", "src", "name", "each", "in", "if", "style", "on-click", "d", "width", "a", "b", "0", "1", ":", "-", ".", "#", "/", "\\",
-    "\u{0}", "\u{feff}", "é", "\u{1F600}", "<style>", "</style>", "<box>", "</box>", "<text>", "</text>", "<component name=\"c\">", "</component>", "<c/>", "<slot/>", "<include src=\"a\"/>", "a { width: 1 }", "@media (x) {",
+    "\u{0}", "\u{feff}", "é", "\u{1F600}", "<style>", "</style>", "<box>", "</box>", "<text>", "</text>", "<component name=\"c\" scoped>", "</component>", "<c/>", "<slot/>", "<include src=\"a\"/>", "a { width: 1 }", "@media (x) {",
 ];
 
 /// Single characters: the parsers slice text by byte offsets, so a
@@ -58,7 +58,7 @@ const CHARS: &[&str] = &[
 const STARTS: &[&str] = &[
     ":nth-child(", ":nth-last-child(2 ", ":nth-of-type(", ":lang(", ":dir(", ":not(", ":is(", ":has(", "[", "[a=", "[a i", "::part(", ".", "#", "@media (", "@media ", "@container ", "@supports (", "@layer ", "@import ", "@font-face { src: ", "@property --",
     "@keyframes ", "a { content: ", "a { --v: ", "a { width: var(", "a { color: rgb(", "a { background: url(", "a { font: ", "a { transition: ", "a { grid-template-areas: '", "a { animation: ", "a { border: ", "a { flex: ", "a { ", "@scope (", "&",
-    "<a b=", "<a b='", "<a {", "<a b={", "<!--", "<![CDATA[", "&#", "&", "<style>", "<a><", "</", "<a ", "<include src=", "<component name=", "<repeat each=", "<text>{",
+    "<a b=", "<a b='", "<a {", "<a b={", "<!--", "<![CDATA[", "&#", "&", "<style>", "<a><", "</", "<a ", "<include src=", "<component name=", " scoped<repeat each=", "<text>{",
 ];
 
 fn char_soup(r: &mut Rng, max: usize) -> String {
@@ -131,7 +131,7 @@ const GOOD_CSS: &[&str] = &[
 
 const GOOD_MARKUP: &[&str] = &[
     "<box id=\"a\" class=\"b c\" style=\"width: 10; color: red\"><text>Hi &amp; bye {user.name}</text><image src=\"a.png\"/></box>",
-    "<component name=\"card\"><box class=\"card\"><slot name=\"title\"/><slot/></box></component><box><card><text slot=\"title\">T</text><text>body</text></card></box>",
+    "<component name=\"card\" scoped><box class=\"card\"><slot name=\"title\"/><slot/></box></component><box><card><text slot=\"title\">T</text><text>body</text></card></box>",
     "<box><style>.a { width: 1 } @media (min-width: 1px) { .a { height: 2 } }</style><repeat each=\"item in feed.items\"><text>{item.name}</text></repeat></box>",
     "<!-- c --><box><text>a<span class=\"em\">b<b>c</b></span>d</text><include src=\"x.rfml\"/><svg viewBox=\"0 0 10 10\"><path d=\"M0 0L10 10z\"/></svg></box>",
 ];

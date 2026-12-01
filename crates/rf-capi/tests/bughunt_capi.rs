@@ -2334,7 +2334,7 @@ unsafe fn fuzz_step() -> (&'static str, RfResult) {
                 if chance(3) { go!("rfRegisterType", rfRegisterType(ctx, &tci, &mut ty)) } else { ("skip", RF_SUCCESS) }
             }
             98 => {
-                let (p, n) = s(pick(&["<component name=\"fz-card\"><box><slot/></box></component>", "<component name=\"box\"><box/></component>", "<component name=\"fz-loop\"><fz-loop/></component>", "<component", ""]));
+                let (p, n) = s(pick(&["<component name=\"fz-card\" scoped><box><slot/></box></component>", "<component name=\"box\" scoped><box/></component>", "<component name=\"fz-loop\" scoped><fz-loop/></component>", "<component", ""]));
                 if chance(3) { go!("rfLoadComponents", rfLoadComponents(ctx, p, n)) } else { ("skip", RF_SUCCESS) }
             }
             99 => {

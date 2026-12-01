@@ -54,8 +54,8 @@ use crate::*;
 use rf_core::atoms;
 use std::fmt::Write as _;
 
-const W: f32 = 300.0;
-const H: f32 = 3000.0;
+pub(super) const W: f32 = 300.0;
+pub(super) const H: f32 = 3000.0;
 
 const CSS: &str = "
 .fx { display: flex; gap: 4px; flex-wrap: wrap }
@@ -85,22 +85,22 @@ const CSS: &str = "
 img { width: 12px; height: 12px }
 ";
 
-struct Rng(u64);
+pub(super) struct Rng(u64);
 impl Rng {
-    fn new(seed: u64) -> Rng {
+    pub(super) fn new(seed: u64) -> Rng {
         Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
     }
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub(super) fn below(&mut self, n: usize) -> usize {
         (self.next() % n.max(1) as u64) as usize
     }
     /// True with `p` percent.
-    fn chance(&mut self, p: usize) -> bool {
+    pub(super) fn chance(&mut self, p: usize) -> bool {
         self.below(100) < p
     }
 }
@@ -108,7 +108,7 @@ impl Rng {
 /// A node of a page. The twin writes the template ones as template
 /// elements; the written-out page writes what they show.
 #[derive(Clone, Debug)]
-enum N {
+pub(super) enum N {
     El(&'static str, String, Vec<N>),
     Txt(String),
     /// `<text>s</text>`, or `<text>{"s"}</text>` when true
@@ -126,20 +126,20 @@ enum N {
 }
 
 #[derive(Clone, Debug)]
-struct RowData {
-    key: String,
-    t: String,
-    on: bool,
+pub(super) struct RowData {
+    pub(super) key: String,
+    pub(super) t: String,
+    pub(super) on: bool,
 }
 
 #[derive(Clone, Debug, Default)]
-struct State {
-    vals: Vec<String>,
+pub(super) struct State {
+    pub(super) vals: Vec<String>,
     /// Which values can be empty: those in a text (an empty value alone in
     /// a flex box is an item, see the module docs).
-    blank: Vec<bool>,
-    shows: Vec<bool>,
-    lists: Vec<Vec<RowData>>,
+    pub(super) blank: Vec<bool>,
+    pub(super) shows: Vec<bool>,
+    pub(super) lists: Vec<Vec<RowData>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -370,7 +370,7 @@ impl Gen<'_> {
     }
 }
 
-fn twin(kids: &[N], out: &mut String) {
+pub(super) fn twin(kids: &[N], out: &mut String) {
     for n in kids {
         match n {
             N::El(tag, c, k) => {
@@ -409,7 +409,7 @@ fn twin(kids: &[N], out: &mut String) {
     }
 }
 
-fn plain(kids: &[N], st: &State, row: Option<&RowData>, out: &mut String) {
+pub(super) fn plain(kids: &[N], st: &State, row: Option<&RowData>, out: &mut String) {
     for n in kids {
         match n {
             N::El(tag, c, k) => {
@@ -444,28 +444,28 @@ fn plain(kids: &[N], st: &State, row: Option<&RowData>, out: &mut String) {
 
 const BODY: &str = "<body style=\"margin: 0; font: 16px sans-serif\">";
 
-fn page(body: &str) -> String {
+pub(super) fn page(body: &str) -> String {
     format!("<link rel=\"preset\" href=\"html\"><style>{CSS}</style>{BODY}{body}</body>")
 }
 
 /// The body of a page, for a report.
-fn body(page: &str) -> &str {
+pub(super) fn body(page: &str) -> &str {
     page.split_once(BODY).map_or(page, |(_, b)| b.trim_end_matches("</body>"))
 }
 
-fn twin_page(kids: &[N]) -> String {
+pub(super) fn twin_page(kids: &[N]) -> String {
     let mut s = String::new();
     twin(kids, &mut s);
     page(&s)
 }
 
-fn plain_page(kids: &[N], st: &State) -> String {
+pub(super) fn plain_page(kids: &[N], st: &State) -> String {
     let mut s = String::new();
     plain(kids, st, None, &mut s);
     page(&s)
 }
 
-fn apply(ui: &mut Ui, st: &State) {
+pub(super) fn apply(ui: &mut Ui, st: &State) {
     for (k, v) in st.vals.iter().enumerate() {
         ui.set_data(&format!("v{k}"), v.clone());
     }
@@ -477,8 +477,19 @@ fn apply(ui: &mut Ui, st: &State) {
     }
 }
 
-fn build(src: &str, st: Option<&State>) -> Result<Ui, String> {
-    let mut ui = Ui::with_threads(1);
+/// A UI for a page of these tests. (The names the page's own style
+/// uses are atoms before anything else: a page that names other things
+/// first, a component, has the same atoms in its styles.)
+pub(super) fn new_ui() -> Ui {
+    let ui = Ui::with_threads(1);
+    for name in ["sans-serif", "light", "dark"] {
+        ui.context().intern(name);
+    }
+    ui
+}
+
+pub(super) fn build(src: &str, st: Option<&State>) -> Result<Ui, String> {
+    let mut ui = new_ui();
     if let Some(st) = st {
         apply(&mut ui, st);
     }
@@ -600,19 +611,18 @@ fn boxes(ui: &Ui) -> (Vec<String>, Vec<(usize, ComputedStyleBox)>) {
 struct ComputedStyleBox(rf_core::style::ComputedStyle);
 
 /// The first difference of the two pages, if any.
-fn differ(a: &Ui, b: &Ui) -> Option<String> {
+pub(super) fn differ(a: &Ui, b: &Ui) -> Option<String> {
     let ((la, sa), (lb, sb)) = (boxes(a), boxes(b));
     if la != lb {
         let at = la.iter().zip(&lb).position(|(x, y)| x != y).unwrap_or(la.len().min(lb.len()));
         return Some(format!("boxes differ at line {at}\n--- twin\n{}\n--- written out\n{}", la.join("\n"), lb.join("\n")));
     }
-    if let Some(d) = differ_hits_and_text(a, b) {
-        return Some(format!("{d}\n--- twin\n{}", la.join("\n")));
-    }
     if sa != sb {
         let (i, (x, y)) = sa.iter().zip(&sb).enumerate().find(|(_, (x, y))| x != y)?;
         let (dx, dy) = (format!("{:#?}", x.1.0), format!("{:#?}", y.1.0));
-        let fields: Vec<String> = dx.lines().zip(dy.lines()).filter(|(p, q)| p != q).map(|(p, q)| format!("  twin {} / written out {}", p.trim(), q.trim())).take(8).collect();
+        // (with the line before: the name of the field a value is in)
+        let (lx, ly): (Vec<&str>, Vec<&str>) = (dx.lines().collect(), dy.lines().collect());
+        let fields: Vec<String> = (0..lx.len().min(ly.len())).filter(|&i| lx[i] != ly[i]).map(|i| format!("  twin {} / written out {} (after: {})", lx[i].trim(), ly[i].trim(), lx[i.saturating_sub(1)].trim())).take(8).collect();
         return Some(format!("style {i} of node at line {} ({}) differs:\n{}\n{}", x.0, la[x.0], fields.join("\n"), la.join("\n")));
     }
     None
@@ -630,7 +640,9 @@ fn check(kids: &[N], states: &[State]) -> Result<(), String> {
         }
         let flat = plain_page(kids, st);
         let fresh = build(&flat, None)?;
-        if let Some(d) = differ(&ui, &fresh) {
+        // (and the hit tests and the text: the pages of this test have the
+        // same handlers, a component's twin may not)
+        if let Some(d) = differ(&ui, &fresh).or_else(|| differ_hits_and_text(&ui, &fresh).map(|d| format!("{d}\n--- twin\n{}", boxes(&ui).0.join("\n")))) {
             return Err(format!("step {k}: {d}\n--- twin body\n{}\n--- written-out body\n{}\n--- state\n{st:?}", body(&src), body(&flat)));
         }
     }
@@ -639,7 +651,7 @@ fn check(kids: &[N], states: &[State]) -> Result<(), String> {
 
 /// A random change of the state: rows come, go, move or change their
 /// text; a condition flips; a value changes.
-fn change(r: &mut Rng, st: &State, next_key: &mut usize) -> State {
+pub(super) fn change(r: &mut Rng, st: &State, next_key: &mut usize) -> State {
     let mut s = st.clone();
     let mut g = Gen { r, st: State::default(), budget: 0, repeat_depth: 0, hard: false };
     for _ in 0..1 + g.r.below(3) {
@@ -774,7 +786,12 @@ fn reduce(mut kids: Vec<N>, mut states: Vec<State>) -> (Vec<N>, Vec<State>, Stri
     }
 }
 
-fn case(seed: u64, steps: usize, hard: bool) -> (Vec<N>, Vec<State>) {
+pub(super) fn case(seed: u64, steps: usize) -> (Vec<N>, Vec<State>) {
+    case_of(seed, steps, false)
+}
+
+/// [`case`]; `hard`: with the nodes of [`Gen::hard_node`].
+fn case_of(seed: u64, steps: usize, hard: bool) -> (Vec<N>, Vec<State>) {
     let mut r = Rng::new(seed);
     let (kids, first) = {
         let mut g = Gen { r: &mut r, st: State::default(), budget: 24, repeat_depth: 0, hard };
@@ -813,7 +830,7 @@ fn run_cases(first: u64, hard: bool) {
     let all = std::env::var_os("RF_ALL").is_some();
     let mut failed = 0;
     for seed in seeds {
-        let (kids, states) = case(seed, steps, hard);
+        let (kids, states) = case_of(seed, steps, hard);
         if let Err(first) = check(&kids, &states) {
             // (`RF_FULL=1`: the case as it failed, before the reduction)
             let full = if std::env::var_os("RF_FULL").is_some() { format!("\n--- before the reduction\n{first}") } else { String::new() };
@@ -831,7 +848,7 @@ fn run_cases(first: u64, hard: bool) {
 
 /// A state with these values, conditions and lists (rows `0`, `1` ... of
 /// these texts, `item.on` true).
-fn state(vals: &[&str], shows: &[bool], lists: &[&[&str]]) -> State {
+pub(super) fn state(vals: &[&str], shows: &[bool], lists: &[&[&str]]) -> State {
     State {
         vals: vals.iter().map(|v| v.to_string()).collect(),
         blank: vals.iter().map(|v| v.is_empty()).collect(),
@@ -842,7 +859,7 @@ fn state(vals: &[&str], shows: &[bool], lists: &[&[&str]]) -> State {
 
 /// The twin body `twin` with the state `st` gives the boxes and styles of
 /// the written-out body `written`.
-fn same(twin: &str, st: &State, written: &str) {
+pub(super) fn same(twin: &str, st: &State, written: &str) {
     let a = build(&page(twin), Some(st)).unwrap();
     let b = build(&page(written), None).unwrap();
     if let Some(d) = differ(&a, &b) {
@@ -851,7 +868,7 @@ fn same(twin: &str, st: &State, written: &str) {
 }
 
 /// The layout box of the node `sel` selects (exactly one).
-fn rect_of(ui: &Ui, sel: &str) -> rf_render::Rect {
+pub(super) fn rect_of(ui: &Ui, sel: &str) -> rf_render::Rect {
     let nodes = ui.select(sel).unwrap();
     assert_eq!(nodes.len(), 1, "{sel}");
     ui.layout(nodes[0]).unwrap().rect

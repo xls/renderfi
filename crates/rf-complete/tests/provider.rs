@@ -164,7 +164,7 @@ fn components_and_user_widgets_appear_after_they_are_registered() {
     assert!(h.text.contains("A round gauge with a needle."));
 
     // a markup component
-    ui.load_components("<component name=\"card\" props=\"title tone:enum(calm|loud)=calm\"><text part=\"heading\" text={title}/></component>").unwrap();
+    ui.load_components("<component name=\"card\" scoped props=\"title tone:enum(calm|loud)=calm\"><text part=\"heading\" text={title}/></component>").unwrap();
     let list = markup(&mut p, &ui, "<|");
     assert_eq!(p.catalog_builds(), 3);
     let card = list.item("card").unwrap();

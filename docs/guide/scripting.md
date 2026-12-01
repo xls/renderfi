@@ -179,7 +179,7 @@ Markup can hold script code, in a document and in a component:
 
 ```html
 <box>
-  <component name="counter" props="count:int=0">
+  <component name="counter" scoped props="count:int=0">
     <script type="text/angelscript">
       void inc(Node self) {
           int n = int(self.get("count").integer);
@@ -496,7 +496,7 @@ scripts before the app handles them:
 // from: crates/renderfi/examples/guide_scripts.rs#use
 const PAGE: &str = r#"
 <box style="flex-direction: column; gap: 8; padding: 16">
-  <component name="step-counter" props="count:int=0" style="flex-direction: row; gap: 8; align-items: center">
+  <component name="step-counter" scoped props="count:int=0" style="flex-direction: row; gap: 8; align-items: center">
     <script type="text/x-steps">
       inc: add count 1
       big: add count 10

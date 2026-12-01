@@ -98,7 +98,7 @@ fn first_error(r: Result<NodeId, Vec<renderfi::Diagnostic>>) -> String {
 }
 
 const COUNTER: &str = r#"
-<component name="counter" props="count:int=0">
+<component name="counter" scoped props="count:int=0">
   <script type="text/test">
     fn inc
   </script>
@@ -142,7 +142,7 @@ fn a_type_without_a_host_is_a_clear_error() {
     let e = first_error(ui.load_markup("<box><script>x = 1</script></box>"));
     assert!(e.contains("<script> needs type=") && e.contains("text/angelscript"), "{e}");
     // in a components file too
-    let e = ui.load_components("<component name=\"c\"><script type=\"text/lua\"/><text>x</text></component>").unwrap_err()[0].to_string();
+    let e = ui.load_components("<component name=\"c\" scoped><script type=\"text/lua\"/><text>x</text></component>").unwrap_err()[0].to_string();
     assert!(e.contains("no script host is registered for 'text/lua'"), "{e}");
     assert!(ui.component_type("c").is_none(), "the component is not defined");
     assert!(host.take().is_empty());
@@ -414,7 +414,7 @@ fn script_files_and_markup_files_reload_when_they_change() {
 #[test]
 fn scripts_outside_components_and_in_included_files() {
     let (mut ui, host) = ui_with_host(&["text/test"]);
-    let e = ui.load_components("<script type=\"text/test\">fn a</script><component name=\"c\"><text>x</text></component>").unwrap_err()[0].to_string();
+    let e = ui.load_components("<script type=\"text/test\">fn a</script><component name=\"c\" scoped><text>x</text></component>").unwrap_err()[0].to_string();
     assert!(e.contains("a <script> in a components file must be inside a <component>"), "{e}");
     assert!(host.take().is_empty());
 }

@@ -5,7 +5,7 @@
      you type is applied when you stop typing. An error in the text shows
      in the editor and the old code keeps running.
      The TypeScript twin of examples/angelscript/live/counter.rfml. -->
-<component name="live-counter" props="count:int=0 step:int=1" style="flex-direction: column; gap: 8; padding: 12">
+<component name="live-counter" scoped props="count:int=0 step:int=1" style="flex-direction: column; gap: 8; padding: 12">
   <script type="text/typescript">
 // The script of the live-counter component. There is one script for all
 // its instances. The state of one instance is in its props (count, step).

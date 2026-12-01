@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 180. An absolute box with top: 0 whose parent is not positioned and is not at the top of the
+     containing block (the positioned ancestor) is placed at the top of its parent. litty: the reel's call
+     slide, news.css `.np-reel .np-post-call .scl-bar-end { position: absolute; top: 0; right: var(--space-5) }`
+     inside the call card's bar (`.scl-bar`, display: flex, at the foot of the slide): the time left belongs at
+     the top right of the slide, beside Story.
+     Chromium (measured): .e1, .e2, .e3 each at the top of its .cb (y 0, 200, 400). renderfi: .e1 y 160.8
+     (the top of .bar1, a flex row), .e2 y 300 (the top of .blk2, a block); .e3 (in an inline span) y 400, right.
+     x is right in all three. -->
+<html><body style="margin: 0; font: 14px/1.4 sans-serif">
+<div class="cb" style="position: relative; width: 300px; height: 200px; background: #ddd">
+  <div style="display: flex; flex-direction: column; justify-content: flex-end; height: 200px">
+    <span class="bar1" style="display: flex; justify-content: space-between; padding: 0 20px"><span>Name</span><span class="e1" style="position: absolute; top: 0; right: 12px; height: 32px">41m left</span></span>
+    <b>Question</b>
+  </div>
+</div>
+<div class="cb" style="position: relative; width: 300px; height: 200px; background: #ddd">
+  <div style="height: 100px"></div>
+  <div class="blk2"><span>Name</span><span class="e2" style="position: absolute; top: 0; right: 12px; height: 32px">41m left</span></div>
+</div>
+<div class="cb" style="position: relative; width: 300px; height: 200px; background: #ddd">
+  <div style="height: 100px"></div>
+  <span class="in3">Name <span class="e3" style="position: absolute; top: 0; right: 12px; height: 32px">41m left</span></span>
+</div>
+</body></html>

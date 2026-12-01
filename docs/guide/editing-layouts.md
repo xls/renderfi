@@ -152,7 +152,7 @@ let root = ui.load_markup_as(&text, "page.rfml")?;    // like load_markup, and t
 
 ## Save as component
 
-Select an element, open Props, and type a name into "save as a component" (then, if you want, the attributes that stay settable per instance), and press Enter. The editor writes a new file `components/<name>.rfml` with `<component name="...">` ([components.md](components.md)), adds a `<link rel="component">` to the page, and puts an instance in the element's place.
+Select an element, open Props, and type a name into "save as a component" (then, if you want, the attributes that stay settable per instance), and press Enter. The editor writes a new file `components/<name>.rfml` with `<component name="..." scoped>` ([components.md](components.md)), adds a `<link rel="component">` to the page, and puts an instance in the element's place.
 
 - A container becomes the component itself (its type is the component's `base`), and what is inside it is the template. The attributes you named, and `id`, stay on the instance; the others become the component's defaults.
 - An element that holds text becomes the template of a `box` component. The attributes you named become props: the template shows them (`class="{class}"`), the instance sets them.

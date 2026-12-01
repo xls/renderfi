@@ -306,7 +306,7 @@ fn a_controlled_graph_only_reports() {
 fn a_custom_node_type_is_a_component_and_a_wire_holds_a_widget() {
     let src = r##"
 <box style="width: 600; height: 400">
-  <component name="demo:gain-node" base="graph-node" props="title gain:float=0.5">
+  <component name="demo:gain-node" scoped base="graph-node" props="title gain:float=0.5">
     <text class="node-title">{title}</text>
     <box class="node-row"><node-port name="in" side="left"/><text class="grow">In</text><node-port name="out" side="right"/></box>
     <slider part="gain" value="{gain}"/>

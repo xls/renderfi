@@ -414,6 +414,19 @@ const PROBES: &[Probe] = &[
     // on the scrim beside the panel reaches the scrim (gap 181; Chromium,
     // document.elementFromPoint)
     probe("aria-modal-scrim.rfml", 300.0, 300.0, &["hit 150 50 = .scrim", "hit 150 250 = .ok"]),
+    // an absolute box with `top: 0` in a parent that is not positioned (a
+    // flex row, a block, an inline span): at the top of its containing
+    // block, the nearest positioned ancestor (gap 180; Chromium: y 0, 200,
+    // 400, right: 12)
+    probe("abs-in-flex.rfml", 400.0, 600.0, &[".e1 y = 0", ".e2 y = 200", ".e3 y = 400", ".e1 right = 288", ".e2 right = 288", ".e3 right = 288", ".e1 h = 32"]),
+    // an inline element followed by an inline-flex box: its box (and its
+    // background) ends at its own letters (gap 182; Chromium: .b1 as wide
+    // as .b2, .f1 right after .b1)
+    probe("inline-b-before-inline-flex.rfml", 400.0, 120.0, &[".b1 w = .b2 w", ".b1 x = 0", ".f1 x < .b1 right + 1", ".f1 x > .b1 right - 1", ".who right < .f1 right + 1", ".who right > .f1 right - 1", "pixel 140 15 = 0xffffff", "pixel 50 15 = 0xffcc00"]),
+    // a span with display: block in a span that is a flex item and does
+    // not wrap (nowrap): as wide as that span (gap 183; Chromium: .name
+    // 104.3, .ep 104.3 x 19.59)
+    probe("block-in-flex-item-span.rfml", 300.0, 80.0, &[".ep w = .name w", ".ep x = .name x", ".ep y > .name y + 10"]),
     // a span made a centred fit-content block (display: block; width: fit-content; margin: 0 auto) in a
     // bare <show> between blocks is a block of its own, in the middle (Chromium: x 109.6, 80.7 wide in the
     // 300 px box, right under the heading, the list 24 px under it; gap 150)
