@@ -433,6 +433,12 @@ fn focus_and_placeholder_states() {
     ui.update(400.0, 300.0);
     assert_ne!(width(&ui, form), 300.0, "the focus left the form");
     assert_eq!((ui.layout(btn).unwrap().rect.height, width(&ui, btn)), (22.0, 50.0));
+    // focus from code after a press does not show it either; after a key it does
+    ui.focus(None);
+    ui.focus(Some(btn));
+    ui.update(400.0, 300.0);
+    assert_eq!(width(&ui, btn), 50.0);
+    ui.input(Input::Key { key: Key::Char('x'), pressed: true, mods: Modifiers::default() });
     ui.focus(None);
     ui.focus(Some(btn));
     ui.update(400.0, 300.0);

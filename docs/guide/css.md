@@ -48,7 +48,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:hover` | `.btn:hover` | the pointer is over the node or a child |
 | `:active` | `.btn:active` | the primary button is down on the node or a child |
 | `:focus` | `input:focus` | the node has the keyboard focus (not its children) |
-| `:focus-visible` | `button:focus-visible` | the node has the focus and the user should see it: the focus came from the keyboard (Tab) or from code, or the node takes text. A press on a button gives `:focus` but not `:focus-visible`. Use it for focus rings |
+| `:focus-visible` | `button:focus-visible` | the node has the focus and the user should see it: the focus came from the keyboard (Tab), or from code while the last input was a key, or the node takes text. A press on a button gives `:focus` but not `:focus-visible`, and focus that code gives after a press (`ui.focus`, a modal that opens) does not either, as in browsers. Use it for focus rings |
 | `:disabled` | `.btn:disabled` | `disabled` is true |
 | `:checked` | `checkbox:checked` | `checked` is true |
 | `:drop-target` | `.zone:drop-target` | a drag (inside the app, or from another app or window) is over the node and its `on-drop` takes it |
@@ -56,7 +56,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:valid`, `:invalid` | `input:invalid` | `validity` is `valid`, or `invalid` or `user-invalid` (form validation, see [App kit](app-kit.md#form-validation)) |
 | `:user-invalid` | `input:user-invalid` | `validity` is `user-invalid`: wrong after the user changed it, or after a submit |
 | `:focus-within` | `.field:focus-within` | the node or a node inside it has the focus |
-| `:focus-visible` | `.btn:focus-visible` | the node has the focus and should show a ring: the focus came from the keyboard or from code, or the node is a text field |
+| `:focus-visible` | `.btn:focus-visible` | the node has the focus and should show a ring: the focus came from the keyboard, or from code after a key press, or the node is a text field |
 | `:enabled` | `input:enabled` | not `:disabled` |
 | `:read-write` | `input:read-write` | a text field (`input`, `textarea`) the user can change: not `readonly`, not `disabled`; also the node with `contenteditable` (not the nodes inside it) |
 | `:read-only` | `input:read-only` | not `:read-write` (every other node, too) |
