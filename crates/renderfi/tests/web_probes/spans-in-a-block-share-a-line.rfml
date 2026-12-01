@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Spans next to each other in a block (no loose text between them) share
+     one line, and a span that starts with a space keeps it: " · Sold out"
+     after "Free". Chromium: in the div as in the p, the second span starts
+     where the first ends, on the same line, as wide as in the p (the space
+     is in it). renderfi gave each span a line of its own. litty: a price
+     with " · Sold out". -->
+<html><body style="margin: 0; font: 13px sans-serif">
+<p class="p"><span class="a1">Free</span><span class="b1"> · Sold out</span></p>
+<div class="d"><span class="a2">Free</span><span class="b2"> · Sold out</span></div>
+<div class="t"><span class="a3">Free</span><text class="b3">{" · Sold out"}</text></div>
+</body></html>

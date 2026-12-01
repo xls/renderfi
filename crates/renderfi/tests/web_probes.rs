@@ -70,6 +70,10 @@ const PROBES: &[Probe] = &[
     probe("flex1-min-content-floor.rfml", 412.0, 300.0, &["#a x = 0", "#a w = 186", "#b x = 190", "#b w = 190"]),
     // a leading space of a text that is its own flex item collapses
     probe("flex-text-item-leading-space.rfml", 412.0, 300.0, &["#a w = #b w"]),
+    // a span that holds only an inline svg keeps its line's strut (Chromium .e 40x48, .f 48 high)
+    probe("inline-svg-strut.rfml", 1280.0, 400.0, &[".e w = 40", ".e h = 48", ".f h = 48"]),
+    // spans next to each other in a block share a line; a leading space stays
+    probe("spans-in-a-block-share-a-line.rfml", 412.0, 300.0, &[".b2 x = .a2 right", ".b2 y = .a2 y", ".b2 w = .b1 w", ".d h = .p h", ".b3 x = .a3 right", ".b3 w = .b1 w", ".t h = .p h"]),
     // width and height attributes give an img its ratio before it loads
     probe("img-size-attributes-ratio.rfml", 412.0, 400.0, &["#a rect = 0 0 145.6 145.6", "#b rect = 0 145.6 145.6 145.6"]),
     // a z-index: -1 child of an isolated box paints over its background, also in a button
@@ -83,6 +87,10 @@ const PROBES: &[Probe] = &[
         .with(runs),
     // the box of an svg shape is its fill geometry (Chromium [8 8 184x184], [8 208 184x184])
     probe("svg-shape-box.rfml", 412.0, 500.0, &[".c1 screen = 8 8 184 184", ".c2 screen = 8 208 184 184"]),
+    // page rules on the shapes inside an inline svg: display: none, a CSS
+    // transform with transform-box: view-box (Chromium .hid [0 0 0x0], .mv
+    // [20 40 20x20], .painted [60 60 20x20])
+    probe("svg-css-rules.rfml", 412.0, 300.0, &[".hid screen = 0 0 0 0", ".mv screen = 20 40 20 20", ".painted screen = 60 60 20 20"]),
     // transforms with calc() and var() move each box 100 px
     probe("transform-calc-var.rfml", 412.0, 500.0, &["#a sx = 110", "#b sx = 110", "#c sx = 110", "#d sx = 110", "#e sx = 110", "#f sx = 110", "#g sx = 110", "#h sx = 110", "#i sx = 110", "#j sx = 110"]),
     // words in a flex box that is a span lay out (gap 55)
