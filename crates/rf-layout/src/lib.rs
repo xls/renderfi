@@ -188,6 +188,18 @@ pub enum AlignSelf {
     Stretch,
     /// See [`AlignItems::Baseline`].
     Baseline,
+    /// The start and the end of the node's own direction (`rtl`): for an
+    /// absolutely positioned node between its insets. A flex or grid item
+    /// takes them as `FlexStart` and `FlexEnd`.
+    SelfStart,
+    SelfEnd,
+    /// The left and the right side (`justify-self` of an absolutely
+    /// positioned node; a grid item takes them as `FlexStart` and `FlexEnd`).
+    Left,
+    Right,
+    /// CSS `last baseline`: the end for an absolutely positioned node
+    /// between its insets. A flex or grid item takes it as `Auto`.
+    LastBaseline,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -435,6 +447,16 @@ pub struct Style {
     /// the block, and auto margins are 0. A flex or grid parent makes it
     /// an item like any other (CSS blockification).
     pub inline_level: bool,
+    /// A block-level box whose `auto` width in a block is fit-content,
+    /// not the width of the block (an HTML button, whatever its display).
+    /// A flex or grid parent sizes it as any item.
+    pub fit_in_block: bool,
+    /// CSS `safe` and `unsafe` of `justify-self` (bits 0 and 1:
+    /// [`Style::SAFE`], [`Style::UNSAFE`]) and of `align-self` (the same
+    /// bits shifted by 2): what an absolutely positioned box larger than
+    /// the room between its insets does. 0: the default (it stays in its
+    /// containing block when it can).
+    pub self_safety: u8,
 
     // --- Grid ----------------------------------------------------------------
     /// The grid container's properties (used when `display` is `Grid`).
@@ -560,6 +582,10 @@ impl Style {
     /// its content were [`Style::contain_size`] wide (empty by default).
     /// Two bits, so that two CSS properties can each set one; either counts.
     pub const CONTAIN_WIDTH: u8 = 0x11;
+    /// `safe` in [`Style::self_safety`].
+    pub const SAFE: u8 = 1;
+    /// `unsafe` in [`Style::self_safety`].
+    pub const UNSAFE: u8 = 2;
     /// Size containment of the height, like [`Style::CONTAIN_WIDTH`]. With
     /// both, the size of the box does not depend on anything inside it.
     pub const CONTAIN_HEIGHT: u8 = 0x22;
@@ -671,6 +697,8 @@ impl Default for Style {
             contain_size: Size { width: 0.0, height: 0.0 },
             placed_later: false,
             inline_level: false,
+            fit_in_block: false,
+            self_safety: 0,
             grid: None,
             grid_column: GridPlacement::AUTO,
             grid_row: GridPlacement::AUTO,

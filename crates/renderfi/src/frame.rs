@@ -4701,7 +4701,7 @@ impl<'a> Adapter<'a> {
         let cs = self.computed(node)?;
         if cs.items && matches!(s.display, L::Display::Flex | L::Display::Grid) {
             let item = |c: &&NodeId| self.computed(**c).is_some_and(|c| c.layout.display != L::Display::None && !c.layout.position.out_of_flow());
-            let on_baseline = |c: &&NodeId| item(c) && self.computed(**c).is_some_and(|c| c.layout.align_self == L::AlignSelf::Baseline || (c.layout.align_self == L::AlignSelf::Auto && s.align_items == L::AlignItems::Baseline));
+            let on_baseline = |c: &&NodeId| item(c) && self.computed(**c).is_some_and(|c| c.layout.align_self == L::AlignSelf::Baseline || (matches!(c.layout.align_self, L::AlignSelf::Auto | L::AlignSelf::LastBaseline) && s.align_items == L::AlignItems::Baseline));
             let first = if last { kids.iter().rev().find(on_baseline).or_else(|| kids.iter().rev().find(item)) } else { kids.iter().find(on_baseline).or_else(|| kids.iter().find(item)) };
             if let Some(&c) = first {
                 let r = self.rect(c)?;
