@@ -319,7 +319,7 @@ impl Sprites {
         std::mem::swap(&mut self.volatile_now, &mut self.volatile_before);
         self.volatile_now.clear();
         // places not drawn for a minute go, when there are many
-        if self.places.len() > PLACES && self.frame % 64 == 0 {
+        if self.places.len() > PLACES && self.frame.is_multiple_of(64) {
             let frame = self.frame;
             self.places.retain(|_, f| *f + PLACE_FRAMES > frame);
         }
