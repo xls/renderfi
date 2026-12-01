@@ -265,6 +265,8 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 `<dialog>` is the dialog widget of rf-widgets when the widgets are registered (`open`, `modal`, `title`, buttons: see [Widgets](widgets.md)). Without them it is a box in the middle of the window that shows while `open` is set.
 `showModal()` is the attribute `modal` with `open`: the dialog is a focus scope (Tab stays inside, the rest of the page is inert), the page behind is dimmed, and Escape closes it and sends its `on-close` (default `close`). `close()` is `ui.set(dialog, "open", false)`.
 
+A modal scope (`modal`, or `role="dialog" aria-modal="true"`) moves the focus into itself when it opens, for keyboard and screen reader users. Browsers do that only for `<dialog>`; an app with a `div` dialog focuses its panel from script. renderfi picks the node like this: the first node with `autofocus`, else the scope or one of its children with `tabindex="-1"` (the panel), else the first focusable node. As in browsers, `:focus-visible` matches this focus only when the last input was a key: after a click or a tap no focus ring shows. Text fields always match.
+
 ### details and summary
 
 `<details>` shows only its `<summary>` until it is `open`. A click on the summary (or Enter on it) toggles `open` and sends the details' `on-toggle` (default `toggle`), event `"toggle"`, with the new state as payload. The summary shows a triangle (`summary::before`).

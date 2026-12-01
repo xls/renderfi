@@ -19,6 +19,8 @@ use rf_util::FastMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod shapes;
+
 /// One entry of a `transition` value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transition {
@@ -1759,6 +1761,9 @@ pub(crate) struct Animator {
     /// their lists changes.
     driven: rf_util::FastSet<NodeId>,
     driven_version: u64,
+    /// The transitions and keyframe animations of the elements inside SVG
+    /// pictures (animate/shapes.rs), by svg node.
+    shapes: shapes::ShapeMotion,
 }
 
 /// What a node that was hidden keeps until its transition ends: the
@@ -2406,13 +2411,32 @@ impl Animator {
         (out, running)
     }
 
+    /// The SVG picture of `node` has transitions or keyframe animations
+    /// of its elements (see [`Animator::move_shapes`]).
+    pub fn has_shape_motion(&self, node: NodeId) -> bool {
+        self.shapes.has(node)
+    }
+
+    /// Move the values the page gives the elements of the picture of the
+    /// svg node `node` (svg_shapes.rs): see `shapes::ShapeMotion::apply`.
+    /// True: something moves, the node is styled again in the next frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn move_shapes(&mut self, node: NodeId, decls: &mut Vec<(u32, String, String)>, elements: &[rf_svg::Shape], keyframes: &HashMap<String, rf_markup::Keyframes>, vars: &rf_markup::Vars, env: &rf_core::LenEnv, now: f64, errors: &mut Vec<String>) -> bool {
+        let was = self.shapes.is_moving(node);
+        let moves = self.shapes.apply(node, decls, elements, keyframes, vars, env, now, errors);
+        if moves && !was {
+            self.started += 1;
+        }
+        moves
+    }
+
     /// The nodes with a running transition or keyframe animation. (The
     /// style pass goes on to their children only when what those inherit
     /// changed: an opacity, transform or filter transition restyles one
     /// node per frame.)
     pub fn active(&self) -> impl Iterator<Item = NodeId> + '_ {
         // (a node with only scroll-driven animations is not: see `Playing::timed`)
-        self.tracks.keys().chain(self.playing.iter().filter(|(_, p)| p.timed).map(|(n, _)| n)).chain(self.var_tracks.keys()).chain(self.holds.keys()).copied()
+        self.tracks.keys().chain(self.playing.iter().filter(|(_, p)| p.timed).map(|(n, _)| n)).chain(self.var_tracks.keys()).chain(self.holds.keys()).copied().chain(self.shapes.active())
     }
 
     /// Something of `node` still moves at `now`: a transition, keyframes
@@ -2422,6 +2446,9 @@ impl Animator {
     /// that was not styled in the last update (it sleeps) gives the same
     /// answer.
     pub fn moves(&self, node: NodeId, now: f64) -> bool {
+        if self.shapes.is_moving(node) {
+            return true;
+        }
         if self.tracks.get(&node).is_some_and(|ts| ts.iter().any(|t| !t.value(now).1)) || self.var_tracks.get(&node).is_some_and(|ts| ts.iter().any(|t| !t.value(now).1)) {
             return true;
         }
@@ -2443,7 +2470,7 @@ impl Animator {
 
     /// `node` is one of [`Animator::active`].
     pub fn is_active(&self, node: NodeId) -> bool {
-        self.tracks.contains_key(&node) || self.playing.get(&node).is_some_and(|p| p.timed) || self.var_tracks.contains_key(&node) || self.holds.contains_key(&node)
+        self.tracks.contains_key(&node) || self.playing.get(&node).is_some_and(|p| p.timed) || self.var_tracks.contains_key(&node) || self.holds.contains_key(&node) || self.shapes.is_moving(node)
     }
 
     /// Some node has transitions: whether a node was shown before decides
@@ -2460,7 +2487,7 @@ impl Animator {
 
     /// No node moves.
     pub fn is_idle(&self) -> bool {
-        self.tracks.is_empty() && self.var_tracks.is_empty() && self.holds.is_empty() && (self.playing.len() == self.driven.len() && self.playing.values().all(|p| !p.timed))
+        self.tracks.is_empty() && self.var_tracks.is_empty() && self.holds.is_empty() && (self.playing.len() == self.driven.len() && self.playing.values().all(|p| !p.timed)) && self.shapes.is_idle()
     }
 
     /// A number that changes when a node that did not move begins to (a
@@ -2473,7 +2500,7 @@ impl Animator {
     /// Changes when the set of [`Animator::active`] changes.
     pub fn signature(&self) -> (u64, u64) {
         // (u64: usize has 32 bits on wasm32)
-        (self.started, self.tracks.len() as u64 + ((self.playing.len() as u64) << 20) + ((self.var_tracks.len() as u64) << 40) + ((self.holds.len() as u64) << 60))
+        (self.started, self.tracks.len() as u64 + ((self.playing.len() as u64) << 20) + ((self.var_tracks.len() as u64) << 40) + ((self.holds.len() as u64) << 60) + ((self.shapes.count() as u64) << 50))
     }
 
     pub fn stop_animations(&mut self, node: NodeId) {
@@ -2503,6 +2530,7 @@ impl Animator {
     /// Returns true if a transition ran.
     pub fn finish(&mut self, node: NodeId) -> bool {
         let ran = self.tracks.contains_key(&node) || self.var_tracks.contains_key(&node) || self.holds.contains_key(&node);
+        let ran = self.shapes.finish(node) || ran;
         self.clear(node);
         self.clear_vars(node);
         ran
@@ -2523,6 +2551,7 @@ impl Animator {
         self.clear(node);
         self.clear_vars(node);
         self.stop_animations(node);
+        self.shapes.forget(node);
         if !self.pending.is_empty() {
             self.pending.retain(|&n| n != node);
         }
@@ -2543,6 +2572,7 @@ impl Animator {
         self.driven.retain(|n| alive(*n));
         self.var_targets.retain(|n, _| alive(*n));
         self.var_tracks.retain(|n, _| alive(*n));
+        self.shapes.prune(alive);
     }
 
     pub fn len(&self) -> usize {

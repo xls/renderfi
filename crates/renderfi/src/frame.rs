@@ -3074,6 +3074,7 @@ struct TextTypes {
     textarea: Option<TypeId>,
     span: Option<TypeId>,
     svg: Option<TypeId>,
+    image: Option<TypeId>,
     /// `pseudo-before`, when a sheet has `::before` rules.
     before: Option<TypeId>,
     /// `anonymous-text`: the text node the HTML preset makes for loose
@@ -3084,7 +3085,7 @@ struct TextTypes {
 impl TextTypes {
     fn of(ctx: &Context, generated: u32) -> TextTypes {
         let r = ctx.registry();
-        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), before: (generated != 0).then_some(TypeId(generated)), anonymous: ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| r.find(a)) }
+        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), image: r.find(atoms::IMAGE), before: (generated != 0).then_some(TypeId(generated)), anonymous: ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| r.find(a)) }
     }
 
     /// A one-line text field (an `input` that is not a textarea).
@@ -3452,7 +3453,10 @@ fn in_text_above(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Optio
 /// line ([`blockified_box`]: a positioned one, say) is such a box too.
 fn span_words(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>]) -> bool {
     let Some(n) = ctx.node(node) else { return false };
-    let in_line = |c: NodeId| (is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text)) && !style_in(layouts, c).is_some_and(blockified_box);
+    // (on a web page an inline svg, picture or inline-block is a box in a
+    // line too: the span is a line with its strut, not a box around it)
+    let atomic_inline = |c: NodeId| types.anonymous.is_some() && (is_kind(ctx, c, types.svg) || is_kind(ctx, c, types.image) || style_in(layouts, c).is_some_and(|s| s.inline_box));
+    let in_line = |c: NodeId| (is_kind(ctx, c, types.span) || is_kind(ctx, c, types.text) || atomic_inline(c)) && !style_in(layouts, c).is_some_and(blockified_box);
     n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.children.iter().any(|&c| in_line(c))
 }
 
@@ -6102,16 +6106,25 @@ impl FrameState {
         if let Some(index) = index {
             // the first change of each property has the value the last update saw
             let mut seen: FastSet<(NodeId, Atom)> = FastSet::default();
+            let shapes = index.has_shape_rules();
             for (node, prop, old) in ctx.tree().selector_changes() {
                 let Some(n) = ctx.node(*node) else { continue };
                 if !seen.insert((*node, *prop)) || n.dirty & SELECTORS != 0 {
                     continue;
                 }
                 selector_change(index, el(*node), *prop, old, n.get_set(*prop), invs.entry(*node).or_default());
+                // (an svg node's own class, attribute or state may change
+                // what the rules for the shapes inside give: svg_shapes.rs)
+                if shapes && is_kind(ctx, *node, pass.types.svg) {
+                    *pass.marks.entry(*node).or_insert(0) |= MATCH;
+                }
             }
             for (&node, &bits) in states {
                 if ctx.node(node).is_some() {
                     index.invalidation(el(node), Change::State(bits), invs.entry(node).or_default());
+                    if shapes && is_kind(ctx, node, pass.types.svg) {
+                        *pass.marks.entry(node).or_insert(0) |= MATCH;
+                    }
                 }
             }
             for (node, inv) in &invs {
@@ -7631,31 +7644,31 @@ impl FrameState {
             Some(Value::String(s)) => icon_source(&s),
             _ => None,
         };
-        // the page's rules for the elements inside the picture of an svg node (svg_shapes.rs)
-        // and the values of its shapes that change: bound attributes and
-        // `var()` in their style (html_elements.rs, `live_shape_values`)
-        let live = if is_kind(ctx, id, pass.types.svg) { ctx.get_set(id, ctx.intern("svg-shape-css")).and_then(Value::as_str) } else { None };
+        // the page's rules for the elements inside the picture of an svg node (svg_shapes.rs),
+        // the values of its shapes that change: bound attributes and
+        // `var()` in their style (html_elements.rs, `live_shape_values`),
+        // and what moves them (animate/shapes.rs)
+        let svg = is_kind(ctx, id, pass.types.svg);
+        let live = if svg { ctx.get_set(id, ctx.intern("svg-shape-css")).and_then(Value::as_str) } else { None };
         let rules = pass.inputs.index.filter(|i| i.has_shape_rules());
-        if (rules.is_some() || live.is_some()) && is_kind(ctx, id, pass.types.svg) {
-            let mut shapes = match (rules, image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images)) {
-                (Some(index), Some(Ok(Graphic::Vector(v)))) => {
-                    let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL };
-                    crate::svg_shapes::shape_declarations(index, El { ctx, id, env: &env }, v.shapes(), &vars, pass.viewport)
-                }
-                _ => Vec::new(),
+        if svg && (rules.is_some() || live.is_some() || self.animator.has_shape_motion(id)) {
+            let picture = match image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images) {
+                Some(Ok(Graphic::Vector(v))) => Some(v),
+                _ => None,
             };
-            // (a bound attribute is a presentation attribute: the page's
-            // rules win over it; a declaration of the style attribute wins
-            // over them)
-            for line in live.unwrap_or("").lines() {
-                let mut f = line.splitn(3, '\t');
-                let (Some(Ok(el)), Some(name), Some(value)) = (f.next().map(str::parse::<u32>), f.next(), f.next()) else { continue };
-                let Some(v) = rf_markup::substitute_vars(value, &vars) else { continue };
-                let at = if value.starts_with("var(--rf-shape-") { 0 } else { shapes.len() };
-                shapes.insert(at, (el, name.to_string(), v.into_owned()));
+            let mut shapes = Vec::new();
+            if let Some(v) = &picture {
+                let mut len = self.len_env(cs.text.font_size, self.root_font, pass.viewport);
+                len.dark = if cs.text.rare != 0 { cs.text.rare().dark(pass.inputs.dark) } else { pass.inputs.dark };
+                let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL };
+                shapes = crate::svg_shapes::shape_declarations(rules, El { ctx, id, env: &env }, v.shapes(), live.unwrap_or(""), &vars, &len, pass.viewport);
+                if self.animator.move_shapes(id, &mut shapes, v.shapes(), pass.inputs.keyframes, &vars, &len, pass.inputs.now, &mut pass.warnings) {
+                    pass.any_running = true;
+                    if pass.running.last() != Some(&id) {
+                        pass.running.push(id);
+                    }
+                }
             }
-            // (the declarations of one element together, in cascade order)
-            shapes.sort_by_key(|d| d.0);
             let decls: Vec<(u32, &str, &str)> = shapes.iter().map(|(i, n, v)| (*i, n.as_str(), v.as_str())).collect();
             if !decls.is_empty() || cs.text.svg_paint() != 0 {
                 Arc::make_mut(&mut cs).text.set_svg_paint(|p| p.set_shapes(&decls));
@@ -11645,8 +11658,11 @@ impl FrameState {
     /// svg with `src` shows a file, as an `<img>` does: no lines. `moved`:
     /// the node is under a transform, so the boxes go through it (the
     /// upright box around each, as the node's own); else `stuck` moves
-    /// them (see [`Frame::dump`]).
-    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize, moved: bool, stuck: (f32, f32)) {
+    /// them (see [`Frame::dump`]). `web`: a page of the HTML preset; an
+    /// element that `display: none` hides has the box [0 0 0x0] there, as
+    /// getBoundingClientRect gives in a browser (else it has no line).
+    #[allow(clippy::too_many_arguments)]
+    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize, moved: bool, stuck: (f32, f32), web: bool) {
         let Some(Value::String(src)) = ctx.get_set(id, atoms::SRC) else { return };
         if !src.starts_with("inline-svg:") && !src.starts_with("document-svg:") {
             return;
@@ -11666,6 +11682,9 @@ impl FrameState {
         let round = |v: f32| (v * 100.0).round() / 100.0;
         for (i, b) in v.element_boxes(l.content, l.style.text.svg_paint()) {
             let Some(s) = shapes.get(i) else { continue };
+            if b.is_none() && !web {
+                continue;
+            }
             let _ = write!(out, "{}~ {}", "  ".repeat(depth + level(i).saturating_sub(1)), s.name);
             if let Some(v) = s.attr("id").map(str::trim).filter(|v| !v.is_empty()) {
                 let _ = write!(out, " #{v}");
@@ -11673,8 +11692,11 @@ impl FrameState {
             for c in s.attr("class").unwrap_or("").split_whitespace() {
                 let _ = write!(out, " .{c}");
             }
-            let r = Rect::new(b[0], b[1], b[2], b[3]);
-            let r = if moved { self.rect_to_screen(ctx, &HashMap::new(), id, r) } else { Rect::new(r.x + stuck.0, r.y + stuck.1, r.width, r.height) };
+            let r = match b {
+                Some(b) if moved => self.rect_to_screen(ctx, &HashMap::new(), id, Rect::new(b[0], b[1], b[2], b[3])),
+                Some(b) => Rect::new(b[0] + stuck.0, b[1] + stuck.1, b[2], b[3]),
+                None => Rect::new(0.0, 0.0, 0.0, 0.0),
+            };
             let _ = writeln!(out, " [{} {} {}x{}]", round(r.x), round(r.y), round(r.width), round(r.height));
         }
     }
@@ -11747,7 +11769,7 @@ impl FrameState {
                 let _ = write!(out, " shown={:?}", resolve_text(ctx, id, language));
             }
             out.push('\n');
-            self.dump_svg_elements(&mut out, ctx, id, depth + 1, moved, stuck);
+            self.dump_svg_elements(&mut out, ctx, id, depth + 1, moved, stuck, web);
             for &c in n.children.iter().rev() {
                 stack.push((c, depth + 1, hidden, moved, stuck));
             }

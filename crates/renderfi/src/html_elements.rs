@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 /// Attributes every node of an HTML page keeps as text (see
 /// `Context::allow_free_attribute`), besides `data-*` and `aria-*`.
-const FREE: &[&str] = &["title", "hidden", "name", "value", "type", "autocomplete", "inputmode", "enterkeyhint", "spellcheck", "translate", "form", "list", "accept", "multiple", "loading", "decoding", "crossorigin", "referrerpolicy", "rel", "download", "datetime", "cite"];
+const FREE: &[&str] = &["title", "hidden", "name", "value", "type", "autocomplete", "inputmode", "enterkeyhint", "spellcheck", "translate", "form", "list", "accept", "multiple", "loading", "decoding", "crossorigin", "referrerpolicy", "rel", "download", "datetime", "cite", "tabindex", "autofocus"];
 
 /// The image formats the image decoders read (`<source type>`).
 const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp", "image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon"];
@@ -346,6 +346,8 @@ impl Ui {
                 if n > 0 {
                     self.frame.warn(format!("tabindex=\"{n}\": a positive tabindex is taken as 0; Tab goes in the order of the tree (move the element instead)"));
                 }
+                // (kept as written: a scope opens on the panel with -1, see `scope_focus`)
+                let _ = self.ctx.set(node, "tabindex", v);
                 set(self, "focusable", Value::Bool(n >= 0))
             }
             (_, "autofocus") => {
@@ -355,6 +357,7 @@ impl Ui {
                     self.frame.warn("autofocus: left out in a document that is not trusted (the user gives it the focus)".to_string());
                     return Some(Ok(()));
                 }
+                let _ = self.ctx.set(node, "autofocus", "true");
                 if let Some(h) = self.html.as_mut() {
                     h.autofocus = Some(node);
                 }

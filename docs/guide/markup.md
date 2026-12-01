@@ -662,7 +662,7 @@ Lists and grids that the user reorders, with the keys too, are the [sortable](wi
 | attribute | meaning |
 |---|---|
 | `inert` | The node and everything inside it get no pointer or keyboard input, cannot take the focus and are not in the accessibility tree. It still shows. Like the HTML `inert` attribute. |
-| `modal` | The node is a focus scope, like a modal dialog. While it shows, Tab and Shift+Tab go round inside it, and everything outside it is inert. |
+| `modal` | The node is a focus scope, like a modal dialog. While it shows, Tab and Shift+Tab go round inside it, and everything outside it is inert. When it opens, it takes the focus: the first node with `autofocus`, else the scope itself or a child of it with `tabindex="-1"` (the panel of a dialog), else the first focusable node. The focus shows `:focus-visible` only when the last input was a key. |
 
 ```html
 <box style="flex-direction: column; gap: 8; padding: 8">

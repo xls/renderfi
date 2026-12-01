@@ -296,6 +296,10 @@ pub(crate) struct InputState {
     pub focus_visible: Option<NodeId>,
     /// The focus is being moved by a pointer press (no :focus-visible).
     pub focus_by_pointer: bool,
+    /// The last input the user made was a pointer press (mouse, finger,
+    /// pen), not a key: focus that code gives then shows no
+    /// :focus-visible, as in browsers.
+    pub pointer_modality: bool,
     /// `rf_markup::state` bits per node (for :hover, :active, :focus).
     pub states: HashMap<NodeId, u32>,
     /// Scroll offset per scroll container. Past the edge (below 0 or above
@@ -434,6 +438,12 @@ impl Ui {
         rf_trace::zone!("ui.input");
         if matches!(event, Input::Key { .. } | Input::Text(_) | Input::PointerDown { .. } | Input::PointerUp { .. } | Input::Wheel { .. } | Input::Drop { .. } | Input::Pinch { .. }) {
             self.input.serial += 1;
+        }
+        // the modality of the last input, for :focus-visible of focus from code
+        match event {
+            Input::Key { .. } | Input::Text(_) => self.input.pointer_modality = false,
+            Input::PointerDown { .. } => self.input.pointer_modality = true,
+            _ => {}
         }
         // (asked for by this event or not at all; a long press asks in `update`)
         self.input.context_menu = None;
@@ -778,14 +788,30 @@ impl Ui {
         if self.input.focused.is_some_and(|f| self.takes_input(f) && !in_closed(f)) {
             return false;
         }
-        // give the focus back, else to the first focusable node of the scope
+        // give the focus back, else to the scope's own choice
         let saved = back.and_then(|b| b.1).filter(|&n| self.ctx.node(n).is_some() && self.is_focusable(n));
-        let target = saved.or_else(|| top.and_then(|_| self.focus_order(None).first().copied()));
+        let target = saved.or_else(|| top.and_then(|t| self.scope_focus(t)));
         if target != self.input.focused {
             self.focus(target);
             return true;
         }
         false
+    }
+
+    /// The node a scope that opens gives the focus: the first node with
+    /// `autofocus`, else the scope or a child of it with `tabindex="-1"`
+    /// (the panel of a dialog: it can have the focus from code, Tab does
+    /// not stop at it), else the first focusable node.
+    fn scope_focus(&self, scope: NodeId) -> Option<NodeId> {
+        let order = self.focus_order(None);
+        let auto = self.ctx.intern("autofocus");
+        if let Some(&n) = order.iter().find(|&&n| self.ctx.get_set(n, auto).is_some()) {
+            return Some(n);
+        }
+        let tab = self.ctx.intern("tabindex");
+        let minus = |n: NodeId| matches!(self.ctx.get_set(n, tab), Some(Value::String(s)) if s.trim() == "-1");
+        let kids = self.ctx.node(scope).map(|n| n.children.clone()).unwrap_or_default();
+        std::iter::once(scope).chain(kids).find(|&n| minus(n) && self.shows(n) && !self.is_inert(n)).or_else(|| order.first().copied())
     }
 
     pub fn hovered(&self) -> Option<NodeId> {
@@ -987,8 +1013,10 @@ impl Ui {
     fn set_focus(&mut self, node: Option<NodeId>) {
         let old = self.input.focused;
         let mut changed = self.update_bits(old.into_iter().collect(), node.into_iter().collect(), state::FOCUS);
-        // :focus-visible: the focus came from the keyboard or from code,
-        // or the node takes text (as browsers do)
+        // :focus-visible (as browsers do): the node takes text; or the focus
+        // came from the keyboard; or it came from code and the last input
+        // was a key (or the old focus showed its ring). A press never shows it
+        // (but on a text field).
         let input = self.ctx.registry().find(atoms::INPUT);
         let takes_text = |n: NodeId| matches!((self.ctx.node(n), input), (Some(x), Some(t)) if self.ctx.registry().is_a(x.ty, t)) || self.is_contenteditable(n);
         // (focus given again to the focused node, as a widget does after a
@@ -996,7 +1024,8 @@ impl Ui {
         let visible = if node.is_some() && node == old {
             self.input.focus_visible
         } else {
-            node.filter(|&n| !self.input.focus_by_pointer || takes_text(n))
+            let by_code = !self.input.pointer_modality || self.input.focus_visible.is_some();
+            node.filter(|&n| takes_text(n) || (!self.input.focus_by_pointer && by_code))
         };
         if visible != self.input.focus_visible {
             let before = std::mem::replace(&mut self.input.focus_visible, visible);

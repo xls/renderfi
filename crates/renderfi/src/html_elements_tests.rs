@@ -710,3 +710,100 @@ fn a_bound_boolean_matches_attribute_selectors_as_on_the_web() {
         assert_eq!(w(&ui, name), want, "#{name} when true again");
     }
 }
+
+// :focus-visible follows the last input, and a modal scope picks its focus.
+const MODAL_PAGE: &str = r#"<link rel="preset" href="html">
+<style>
+  button, input, .panel { border-width: 0 }
+  button:focus-visible, input:focus-visible, .panel:focus-visible { border-width: 3 }
+  .closed { display: none }
+</style>
+<div>
+  <button id="open">Open</button>
+  <button id="other">Other</button>
+  <input id="field">
+  <div id="dlg" class="closed" role="dialog" aria-modal="true">
+    <div id="panel" class="panel" tabindex="-1" style="padding: 4px">
+      <button id="close">Close</button>
+      <button id="ok">OK</button>
+    </div>
+  </div>
+</div>"#;
+
+fn ring(ui: &mut Ui, name: &str) -> bool {
+    ui.update(600.0, 900.0);
+    ui.layout(id(ui, name)).unwrap().style.paint.border_width == 3.0
+}
+
+fn open_dialog(ui: &mut Ui) {
+    let d = id(ui, "dlg");
+    ui.remove_class(d, "closed").unwrap();
+    ui.update(600.0, 900.0);
+}
+
+fn press(ui: &mut Ui, name: &str) {
+    let r = ui.layout(id(ui, name)).unwrap().rect;
+    ui.input(Input::PointerDown { x: r.x + 2.0, y: r.y + 2.0, button: PointerButton::Primary, mods: Modifiers::default() });
+    ui.input(Input::PointerUp { x: r.x + 2.0, y: r.y + 2.0, button: PointerButton::Primary });
+}
+
+fn tap_key(ui: &mut Ui, key: Key) {
+    ui.input(Input::Key { key, pressed: true, mods: Modifiers::default() });
+}
+
+#[test]
+fn a_modal_after_a_click_shows_no_ring_and_prefers_the_panel() {
+    let (mut ui, _) = load(MODAL_PAGE);
+    press(&mut ui, "open");
+    open_dialog(&mut ui);
+    // the panel (tabindex -1) has the focus, not the first button, and no ring
+    assert_eq!(ui.focused(), Some(id(&ui, "panel")));
+    assert!(!ring(&mut ui, "panel") && !ring(&mut ui, "close"));
+    // Tab goes on to the first button, with a ring
+    tap_key(&mut ui, Key::Tab);
+    assert_eq!(ui.focused(), Some(id(&ui, "close")));
+    assert!(ring(&mut ui, "close"));
+}
+
+#[test]
+fn a_modal_after_a_key_shows_the_ring() {
+    let (mut ui, _) = load(MODAL_PAGE);
+    tap_key(&mut ui, Key::Tab);
+    open_dialog(&mut ui);
+    assert_eq!(ui.focused(), Some(id(&ui, "panel")));
+    assert!(ring(&mut ui, "panel"));
+}
+
+#[test]
+fn a_modal_without_a_panel_focuses_the_first_button_and_autofocus_wins() {
+    let plain = MODAL_PAGE.replace(" tabindex=\"-1\"", "");
+    let (mut ui, _) = load(&plain);
+    press(&mut ui, "open");
+    open_dialog(&mut ui);
+    assert_eq!(ui.focused(), Some(id(&ui, "close")));
+    assert!(!ring(&mut ui, "close"));
+    let auto = MODAL_PAGE.replace("<button id=\"ok\">", "<button id=\"ok\" autofocus>");
+    let (mut ui, _) = load(&auto);
+    press(&mut ui, "open");
+    open_dialog(&mut ui);
+    assert_eq!(ui.focused(), Some(id(&ui, "ok")));
+}
+
+#[test]
+fn focus_from_code_follows_the_last_input() {
+    let (mut ui, _) = load(MODAL_PAGE);
+    // a click on a text field shows the ring
+    press(&mut ui, "field");
+    assert!(ring(&mut ui, "field"));
+    // a click on a button does not; focus from code after it does not either
+    press(&mut ui, "other");
+    assert!(!ring(&mut ui, "other"));
+    let o = id(&ui, "open");
+    ui.focus(Some(o));
+    assert!(!ring(&mut ui, "open"));
+    // after a key it does
+    tap_key(&mut ui, Key::Char('x'));
+    let o = id(&ui, "other");
+    ui.focus(Some(o));
+    assert!(ring(&mut ui, "other"));
+}
