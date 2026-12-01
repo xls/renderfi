@@ -385,6 +385,10 @@ const PROBES: &[Probe] = &[
     // background) ends at its own letters (gap 182; Chromium: .b1 as wide
     // as .b2, .f1 right after .b1)
     probe("inline-b-before-inline-flex.rfml", 400.0, 120.0, &[".b1 w = .b2 w", ".b1 x = 0", ".f1 x < .b1 right + 1", ".f1 x > .b1 right - 1", ".who right < .f1 right + 1", ".who right > .f1 right - 1", "pixel 140 15 = 0xffffff", "pixel 50 15 = 0xffcc00"]),
+    // a span with display: block in a span that is a flex item and does
+    // not wrap (nowrap): as wide as that span (gap 183; Chromium: .name
+    // 104.3, .ep 104.3 x 19.59)
+    probe("block-in-flex-item-span.rfml", 300.0, 80.0, &[".ep w = .name w", ".ep x = .name x", ".ep y > .name y + 10"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at

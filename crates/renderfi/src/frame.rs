@@ -4911,7 +4911,10 @@ impl<'a> Adapter<'a> {
     /// The text of `node` laid out for a wrap width, with its boxes (and
     /// its `::first-line` and `::first-letter`).
     fn paragraph(&self, node: NodeId, set: &FontSet, p: &Pieces, text: &TextStyle, w: Widths) -> Arc<TextLayout> {
-        let boxes = boxes_at(&p.inlines, &p.gaps, |c| Some(self.inline_child(c, w.wrap, text.font_size).bx));
+        // (a block in a line that does not wrap, `white-space: nowrap`: as
+        // wide as the line all the same)
+        let room = |c: NodeId| if w.wrap.is_none() && self.computed(c).is_some_and(block_box) { w.align } else { w.wrap };
+        let boxes = boxes_at(&p.inlines, &p.gaps, |c| Some(self.inline_child(c, room(c), text.font_size).bx));
         match self.first.of(node) {
             Some(parts) => crate::first_line::lay_parts(&mut self.text_cache.borrow_mut(), self.fonts, set, &p.list, &boxes, text, w, parts).layout,
             None => self.text_cache.borrow_mut().layout(self.fonts, set, &p.list, &boxes, text, w),
