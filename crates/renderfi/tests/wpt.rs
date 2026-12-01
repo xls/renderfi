@@ -74,21 +74,9 @@ fn run_page(root: &Path, rel: &str, ahem: &[u8]) -> Outcome {
     let body = body.replacen("<style>", "<style>* { box-sizing: content-box }\n", 1);
     let markup = format!("<link rel=\"preset\" href=\"html\">\n{body}");
     let fail = |why: String| Outcome { failed: 1, total: 1, first: why.clone(), all: vec![why] };
-    // An element HTML does not know (a custom element, `<container>`) is an
-    // inline element of no meaning, as in a browser: a span.
-    let mut doc = ui.load_markup(&markup);
-    for _ in 0..8 {
-        let unknown = match &doc {
-            Err(e) => e.iter().find_map(|d| d.message.strip_prefix("unknown element <").and_then(|m| m.split_once('>')).map(|(t, _)| t.to_string())),
-            Ok(_) => None,
-        };
-        let Some(tag) = unknown else { break };
-        if ui.context_mut().add_type(&tag, "span", "an unknown HTML element", &[], Vec::new()).is_err() {
-            break;
-        }
-        doc = ui.load_markup(&markup);
-    }
-    let doc = match doc {
+    // (an element HTML does not know, a custom element or `<container>`,
+    // is an inline element of no meaning, as in a browser: the preset makes it a span)
+    let doc = match ui.load_markup(&markup) {
         Ok(d) => d,
         Err(e) => {
             let msg = e.first().map(|d| d.message.clone()).unwrap_or_default();

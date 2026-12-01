@@ -7,7 +7,9 @@
 //! the boxes of one node. A rounded box is a plain clip for the
 //! renderers; the other shapes are masks.
 
-use crate::effects::{Len, lerp, split_top};
+use crate::effects::{lerp, split_top};
+use crate::style::split_spaces;
+use rf_layout::{DimExpr, Dimension};
 use rf_svg::PathCmd;
 use std::sync::Arc;
 
@@ -82,10 +84,88 @@ impl ClipBoxes {
     }
 }
 
+/// A length of a shape: px plus a percentage, or a math expression
+/// (`min()`, `max()`, `clamp()`, ... with a percentage inside) from the
+/// table of rf-layout. A percentage is of the reference box (the width
+/// for x, the height for y), as `calc()` and the rest of CSS.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct ShapeLen {
+    pub px: f32,
+    pub percent: f32,
+    /// 0: none, else the number of the expression plus 1 (then `px` and
+    /// `percent` are 0).
+    pub expr: u32,
+}
+
+impl ShapeLen {
+    pub const ZERO: ShapeLen = ShapeLen { px: 0.0, percent: 0.0, expr: 0 };
+    pub const HALF: ShapeLen = ShapeLen::percent(50.0);
+
+    pub const fn px(px: f32) -> ShapeLen {
+        ShapeLen { px, percent: 0.0, expr: 0 }
+    }
+
+    pub const fn percent(percent: f32) -> ShapeLen {
+        ShapeLen { px: 0.0, percent, expr: 0 }
+    }
+
+    fn from_dimension(d: Dimension) -> Option<ShapeLen> {
+        Some(match d {
+            Dimension::Expr(id) => ShapeLen { px: 0.0, percent: 0.0, expr: id + 1 },
+            d => {
+                let (percent, px) = d.linear()?;
+                ShapeLen { px, percent, expr: 0 }
+            }
+        })
+    }
+
+    /// `12px`, `50%`, `calc(100% - 14px)`, `min(100%, 40px)`, ...
+    pub fn parse(s: &str) -> Option<ShapeLen> {
+        ShapeLen::from_dimension(crate::style::dimension(crate::value::Length::parse(s.trim())?))
+    }
+
+    /// False for a length that is below 0 for every box (`-5px`, `-10%`).
+    /// A mixed one (`calc(50% - 10px)`) and an expression are cut at 0
+    /// when they are used.
+    pub fn not_negative(&self) -> bool {
+        self.px >= 0.0 || self.percent > 0.0
+    }
+
+    /// The length in px, with percentages of `base`.
+    pub fn resolve(self, base: f32) -> f32 {
+        if self.expr == 0 { self.px + self.percent * base / 100.0 } else { rf_layout::eval_expr(self.expr - 1, base).unwrap_or(0.0) }
+    }
+
+    /// `percent` % + `px` + the sum of `k * term`.
+    pub fn affine(percent: f32, px: f32, terms: &[(f32, ShapeLen)]) -> ShapeLen {
+        if terms.iter().all(|t| t.1.expr == 0) {
+            return terms.iter().fold(ShapeLen { px, percent, expr: 0 }, |a, (k, t)| ShapeLen { px: a.px + k * t.px, percent: a.percent + k * t.percent, expr: 0 });
+        }
+        let mut sum = vec![DimExpr::Linear(percent, px)];
+        for (k, t) in terms {
+            let e = if t.expr == 0 { DimExpr::Linear(t.percent, t.px) } else { rf_layout::expr_of(t.expr - 1).unwrap_or(DimExpr::Linear(0.0, 0.0)) };
+            sum.push(DimExpr::Scale(*k, Box::new(e)));
+        }
+        ShapeLen::from_dimension(DimExpr::Sum(sum).dimension()).unwrap_or(ShapeLen::ZERO)
+    }
+
+    /// The value between two. `None` when an expression is not the same
+    /// in both: it does not blend.
+    pub fn mix(self, to: ShapeLen, t: f32) -> Option<ShapeLen> {
+        if self.expr == 0 && to.expr == 0 {
+            Some(ShapeLen { px: lerp(self.px, to.px, t), percent: lerp(self.percent, to.percent, t), expr: 0 })
+        } else if self == to {
+            Some(self)
+        } else {
+            None
+        }
+    }
+}
+
 /// The size of a `circle()` or `ellipse()`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ShapeRadius {
-    Len(Len),
+    Len(ShapeLen),
     ClosestSide,
     FarthestSide,
 }
@@ -95,13 +175,13 @@ impl ShapeRadius {
         match s {
             "closest-side" => Some(ShapeRadius::ClosestSide),
             "farthest-side" => Some(ShapeRadius::FarthestSide),
-            _ => Len::parse(s).filter(|l| l.px >= 0.0 && l.percent >= 0.0).map(ShapeRadius::Len),
+            _ => ShapeLen::parse(s).filter(ShapeLen::not_negative).map(ShapeRadius::Len),
         }
     }
 
     fn mix(self, to: ShapeRadius, t: f32) -> Option<ShapeRadius> {
         match (self, to) {
-            (ShapeRadius::Len(a), ShapeRadius::Len(b)) => Some(ShapeRadius::Len(a.mix(b, t))),
+            (ShapeRadius::Len(a), ShapeRadius::Len(b)) => a.mix(b, t).map(ShapeRadius::Len),
             (a, b) if a == b => Some(a),
             _ => None,
         }
@@ -126,7 +206,7 @@ pub struct ShapeCmd {
     pub by: bool,
     /// The end point first, then the control points. `hline` and `vline`
     /// use x and y of the first point only.
-    pub points: Vec<(Len, Len)>,
+    pub points: Vec<(ShapeLen, ShapeLen)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -150,14 +230,14 @@ pub enum BasicShape {
     /// `inset(top right bottom left round radii)`; also `rect()` and
     /// `xywh()`. The corners: top left first, then clockwise, each
     /// (across, down).
-    Inset { top: Len, right: Len, bottom: Len, left: Len, radii: [[Len; 2]; 4] },
-    Circle { radius: ShapeRadius, x: Len, y: Len },
-    Ellipse { rx: ShapeRadius, ry: ShapeRadius, x: Len, y: Len },
-    Polygon { even_odd: bool, points: Vec<(Len, Len)> },
+    Inset { top: ShapeLen, right: ShapeLen, bottom: ShapeLen, left: ShapeLen, radii: [[ShapeLen; 2]; 4] },
+    Circle { radius: ShapeRadius, x: ShapeLen, y: ShapeLen },
+    Ellipse { rx: ShapeRadius, ry: ShapeRadius, x: ShapeLen, y: ShapeLen },
+    Polygon { even_odd: bool, points: Vec<(ShapeLen, ShapeLen)> },
     /// `path()`: SVG path data in px of the reference box.
     Path { even_odd: bool, cmds: Arc<[PathCmd]> },
     /// `shape()`: commands with lengths and percentages.
-    Shape { even_odd: bool, from: (Len, Len), cmds: Vec<ShapeCmd> },
+    Shape { even_odd: bool, from: (ShapeLen, ShapeLen), cmds: Vec<ShapeCmd> },
 }
 
 /// A `clip-path` value.
@@ -192,28 +272,23 @@ pub enum ClipShape {
     Path(Vec<ClipPart>),
 }
 
-/// A place on one axis: `left`, `top`, `center`, `right`, `bottom` or a length.
-fn position(s: &str) -> Option<Len> {
-    match s {
-        "left" | "top" => Some(Len::ZERO),
-        "center" => Some(Len::HALF),
-        "right" | "bottom" => Some(Len { px: 0.0, percent: 100.0 }),
-        _ => Len::parse(s),
-    }
+/// A place (`x y`, as `background-position`): keywords or lengths with math.
+fn place(s: &str) -> Option<(ShapeLen, ShapeLen)> {
+    crate::deco::parse_position_with(s, ShapeLen::parse, [ShapeLen::ZERO, ShapeLen::HALF, ShapeLen::percent(100.0)])
 }
 
 /// The words before `at`, and the place after it (the middle without one).
-fn shape_and_place(args: &str) -> Option<(Vec<&str>, Len, Len)> {
-    let words: Vec<&str> = args.split_whitespace().collect();
+fn shape_and_place(args: &str) -> Option<(Vec<&str>, ShapeLen, ShapeLen)> {
+    let words: Vec<&str> = split_spaces(args);
     let at = words.iter().position(|w| *w == "at").unwrap_or(words.len());
-    let (x, y) = if at == words.len() { (Len::HALF, Len::HALF) } else { crate::deco::parse_position(&words[at + 1..].join(" ")).filter(|_| at + 1 < words.len())? };
+    let (x, y) = if at == words.len() { (ShapeLen::HALF, ShapeLen::HALF) } else { place(&words[at + 1..].join(" ")).filter(|_| at + 1 < words.len())? };
     Some((words[..at].to_vec(), x, y))
 }
 
 /// The corners of `round ...` (the syntax of `border-radius`).
-fn parse_radii(words: &[&str]) -> Option<[[Len; 2]; 4]> {
-    let four = |v: &[&str]| -> Option<[Len; 4]> {
-        let l: Vec<Len> = v.iter().map(|w| Len::parse(w).filter(|l| l.px >= 0.0 && l.percent >= 0.0)).collect::<Option<_>>()?;
+fn parse_radii(words: &[&str]) -> Option<[[ShapeLen; 2]; 4]> {
+    let four = |v: &[&str]| -> Option<[ShapeLen; 4]> {
+        let l: Vec<ShapeLen> = v.iter().map(|w| ShapeLen::parse(w).filter(ShapeLen::not_negative)).collect::<Option<_>>()?;
         Some(match l[..] {
             [a] => [a; 4],
             [a, b] => [a, b, a, b],
@@ -245,16 +320,16 @@ fn fill_rule(args: &str) -> (bool, &str) {
 }
 
 /// A pair of lengths: `x y`.
-fn pair(words: &[&str]) -> Option<(Len, Len)> {
+fn pair(words: &[&str]) -> Option<(ShapeLen, ShapeLen)> {
     match words {
-        [x, y] => Some((Len::parse(x)?, Len::parse(y)?)),
+        [x, y] => Some((ShapeLen::parse(x)?, ShapeLen::parse(y)?)),
         _ => None,
     }
 }
 
 /// One command of `shape()`.
 fn shape_cmd(text: &str) -> Option<ShapeCmd> {
-    let w: Vec<&str> = text.split_whitespace().collect();
+    let w: Vec<&str> = split_spaces(text);
     let (first, rest) = w.split_first()?;
     if *first == "close" {
         return rest.is_empty().then_some(ShapeCmd { verb: ShapeVerb::Close, by: false, points: Vec::new() });
@@ -266,7 +341,7 @@ fn shape_cmd(text: &str) -> Option<ShapeCmd> {
         _ => return None,
     };
     // `to` takes a position (keywords too), `by` lengths
-    let end = |w: &[&str]| -> Option<(Len, Len)> { if by { pair(w) } else { crate::deco::parse_position(&w.join(" ")) } };
+    let end = |w: &[&str]| -> Option<(ShapeLen, ShapeLen)> { if by { pair(w) } else { place(&w.join(" ")) } };
     let with = rest.iter().position(|x| *x == "with" || *x == "of").unwrap_or(rest.len());
     let (head, tail) = rest.split_at(with);
     let (verb, points) = match *first {
@@ -274,10 +349,13 @@ fn shape_cmd(text: &str) -> Option<ShapeCmd> {
         "line" if tail.is_empty() => (ShapeVerb::Line, vec![end(head)?]),
         "hline" | "vline" if tail.is_empty() => {
             let one = match head {
-                [v] => position(v)?,
+                ["left" | "top"] => ShapeLen::ZERO,
+                ["center"] => ShapeLen::HALF,
+                ["right" | "bottom"] => ShapeLen::percent(100.0),
+                [v] => ShapeLen::parse(v)?,
                 _ => return None,
             };
-            if *first == "hline" { (ShapeVerb::HLine, vec![(one, Len::ZERO)]) } else { (ShapeVerb::VLine, vec![(Len::ZERO, one)]) }
+            if *first == "hline" { (ShapeVerb::HLine, vec![(one, ShapeLen::ZERO)]) } else { (ShapeVerb::VLine, vec![(ShapeLen::ZERO, one)]) }
         }
         "curve" | "smooth" => {
             let mut points = vec![end(head)?];
@@ -297,10 +375,10 @@ fn shape_cmd(text: &str) -> Option<ShapeCmd> {
             if *of != "of" {
                 return None;
             }
-            let lens: Vec<&str> = opts.iter().take_while(|x| Len::parse(x).is_some()).copied().collect();
+            let lens: Vec<&str> = opts.iter().take_while(|x| ShapeLen::parse(x).is_some()).copied().collect();
             let (rx, ry) = match lens[..] {
-                [r] => (Len::parse(r)?, Len::parse(r)?),
-                [rx, ry] => (Len::parse(rx)?, Len::parse(ry)?),
+                [r] => (ShapeLen::parse(r)?, ShapeLen::parse(r)?),
+                [rx, ry] => (ShapeLen::parse(rx)?, ShapeLen::parse(ry)?),
                 _ => return None,
             };
             let (mut large, mut clockwise, mut rotate) = (false, false, 0.0);
@@ -330,17 +408,17 @@ impl BasicShape {
     /// A basic shape function, or `None` when `name` is not one.
     fn parse(name: &str, args: &str) -> Option<Result<BasicShape, ()>> {
         let args = args.trim();
-        let words: Vec<&str> = args.split_whitespace().collect();
+        let words: Vec<&str> = split_spaces(args);
         let round = words.iter().position(|w| *w == "round").unwrap_or(words.len());
-        let corners = |at: usize| -> Result<[[Len; 2]; 4], ()> { if at == words.len() { Ok([[Len::ZERO; 2]; 4]) } else { parse_radii(&words[at + 1..]).ok_or(()) } };
-        let full = Len { px: 0.0, percent: 100.0 };
+        let corners = |at: usize| -> Result<[[ShapeLen; 2]; 4], ()> { if at == words.len() { Ok([[ShapeLen::ZERO; 2]; 4]) } else { parse_radii(&words[at + 1..]).ok_or(()) } };
+        let full = ShapeLen::percent(100.0);
         if !matches!(name, "inset" | "rect" | "xywh" | "circle" | "ellipse" | "polygon" | "path" | "shape") {
             return None;
         }
         Some((|| -> Result<BasicShape, ()> {
             Ok(match name {
                 "inset" => {
-                    let sides: Vec<Len> = words[..round].iter().map(|w| Len::parse(w)).collect::<Option<_>>().ok_or(())?;
+                    let sides: Vec<ShapeLen> = words[..round].iter().map(|w| ShapeLen::parse(w)).collect::<Option<_>>().ok_or(())?;
                     let (top, right, bottom, left) = match sides[..] {
                         [a] => (a, a, a, a),
                         [a, b] => (a, b, a, b),
@@ -352,23 +430,23 @@ impl BasicShape {
                 }
                 // `rect(top right bottom left)`: the edges from the top left corner (`auto` is the box's edge)
                 "rect" => {
-                    let edge = |w: &str, auto: Len| if w == "auto" { Some(auto) } else { Len::parse(w) };
+                    let edge = |w: &str, auto: ShapeLen| if w == "auto" { Some(auto) } else { ShapeLen::parse(w) };
                     let [t, r, b, l] = match words[..round] {
-                        [t, r, b, l] => [edge(t, Len::ZERO), edge(r, full), edge(b, full), edge(l, Len::ZERO)],
+                        [t, r, b, l] => [edge(t, ShapeLen::ZERO), edge(r, full), edge(b, full), edge(l, ShapeLen::ZERO)],
                         _ => return Err(()),
                     };
                     let (t, r, b, l) = (t.ok_or(())?, r.ok_or(())?, b.ok_or(())?, l.ok_or(())?);
-                    let from_end = |e: Len| Len { px: -e.px, percent: 100.0 - e.percent };
+                    let from_end = |e: ShapeLen| ShapeLen::affine(100.0, 0.0, &[(-1.0, e)]);
                     BasicShape::Inset { top: t, right: from_end(r), bottom: from_end(b), left: l, radii: corners(round)? }
                 }
                 // `xywh(x y width height)`
                 "xywh" => {
-                    let v: Vec<Len> = words[..round].iter().map(|w| Len::parse(w)).collect::<Option<_>>().ok_or(())?;
+                    let v: Vec<ShapeLen> = words[..round].iter().map(|w| ShapeLen::parse(w)).collect::<Option<_>>().ok_or(())?;
                     let [x, y, w, h] = v[..] else { return Err(()) };
-                    if w.px < 0.0 || h.px < 0.0 || w.percent < 0.0 || h.percent < 0.0 {
+                    if !w.not_negative() || !h.not_negative() {
                         return Err(());
                     }
-                    let rest = |a: Len, b: Len| Len { px: -a.px - b.px, percent: 100.0 - a.percent - b.percent };
+                    let rest = |a: ShapeLen, b: ShapeLen| ShapeLen::affine(100.0, 0.0, &[(-1.0, a), (-1.0, b)]);
                     BasicShape::Inset { top: y, right: rest(x, w), bottom: rest(y, h), left: x, radii: corners(round)? }
                 }
                 "circle" => {
@@ -391,7 +469,7 @@ impl BasicShape {
                 }
                 "polygon" => {
                     let (even_odd, args) = fill_rule(args);
-                    let points: Vec<(Len, Len)> = split_top(args, ',').into_iter().map(|p| pair(&p.split_whitespace().collect::<Vec<_>>())).collect::<Option<_>>().ok_or(())?;
+                    let points: Vec<(ShapeLen, ShapeLen)> = split_top(args, ',').into_iter().map(|p| pair(&split_spaces(p))).collect::<Option<_>>().ok_or(())?;
                     if points.len() < 3 {
                         return Err(());
                     }
@@ -410,7 +488,7 @@ impl BasicShape {
                 "shape" => {
                     let (even_odd, args) = fill_rule(args);
                     let mut parts = split_top(args, ',').into_iter();
-                    let from = parts.next().and_then(|f| f.trim().strip_prefix("from ")).and_then(|f| crate::deco::parse_position(f.trim())).ok_or(())?;
+                    let from = parts.next().and_then(|f| f.trim().strip_prefix("from ")).and_then(|f| place(f.trim())).ok_or(())?;
                     let cmds: Vec<ShapeCmd> = parts.map(shape_cmd).collect::<Option<_>>().ok_or(())?;
                     if cmds.is_empty() {
                         return Err(());
@@ -424,17 +502,21 @@ impl BasicShape {
 
     fn mix(&self, to: &BasicShape, t: f32) -> Option<BasicShape> {
         use BasicShape::*;
-        let pairs = |a: &[(Len, Len)], b: &[(Len, Len)]| -> Option<Vec<(Len, Len)>> { (a.len() == b.len()).then(|| a.iter().zip(b).map(|(p, q)| (p.0.mix(q.0, t), p.1.mix(q.1, t))).collect()) };
+        let pairs = |a: &[(ShapeLen, ShapeLen)], b: &[(ShapeLen, ShapeLen)]| -> Option<Vec<(ShapeLen, ShapeLen)>> { (a.len() == b.len()).then(|| a.iter().zip(b).map(|(p, q)| Some((p.0.mix(q.0, t)?, p.1.mix(q.1, t)?))).collect::<Option<Vec<_>>>()).flatten() };
         Some(match (self, to) {
             (Inset { top, right, bottom, left, radii }, Inset { top: t2, right: r2, bottom: b2, left: l2, radii: radii2 }) => Inset {
-                top: top.mix(*t2, t),
-                right: right.mix(*r2, t),
-                bottom: bottom.mix(*b2, t),
-                left: left.mix(*l2, t),
-                radii: std::array::from_fn(|i| [radii[i][0].mix(radii2[i][0], t), radii[i][1].mix(radii2[i][1], t)]),
+                top: top.mix(*t2, t)?,
+                right: right.mix(*r2, t)?,
+                bottom: bottom.mix(*b2, t)?,
+                left: left.mix(*l2, t)?,
+                radii: {
+                    let one = |i: usize, k: usize| radii[i][k].mix(radii2[i][k], t);
+                    let c = |i: usize| Some([one(i, 0)?, one(i, 1)?]);
+                    [c(0)?, c(1)?, c(2)?, c(3)?]
+                },
             },
-            (Circle { radius, x, y }, Circle { radius: r2, x: x2, y: y2 }) => Circle { radius: radius.mix(*r2, t)?, x: x.mix(*x2, t), y: y.mix(*y2, t) },
-            (Ellipse { rx, ry, x, y }, Ellipse { rx: rx2, ry: ry2, x: x2, y: y2 }) => Ellipse { rx: rx.mix(*rx2, t)?, ry: ry.mix(*ry2, t)?, x: x.mix(*x2, t), y: y.mix(*y2, t) },
+            (Circle { radius, x, y }, Circle { radius: r2, x: x2, y: y2 }) => Circle { radius: radius.mix(*r2, t)?, x: x.mix(*x2, t)?, y: y.mix(*y2, t)? },
+            (Ellipse { rx, ry, x, y }, Ellipse { rx: rx2, ry: ry2, x: x2, y: y2 }) => Ellipse { rx: rx.mix(*rx2, t)?, ry: ry.mix(*ry2, t)?, x: x.mix(*x2, t)?, y: y.mix(*y2, t)? },
             (Polygon { even_odd, points }, Polygon { even_odd: e2, points: p2 }) if even_odd == e2 => Polygon { even_odd: *even_odd, points: pairs(points, p2)? },
             (Path { even_odd, cmds }, Path { even_odd: e2, cmds: c2 }) if even_odd == e2 && cmds.len() == c2.len() => {
                 let l = |a: f32, b: f32| lerp(a, b, t);
@@ -482,7 +564,7 @@ impl BasicShape {
     /// The shape in px, in the box `r` (x0 y0 x1 y1) with corners `radii`.
     fn geometry(&self, r: [f32; 4]) -> ClipShape {
         let (w, h) = (r[2] - r[0], r[3] - r[1]);
-        let at = |x: Len, y: Len| (r[0] + x.resolve(w), r[1] + y.resolve(h));
+        let at = |x: ShapeLen, y: ShapeLen| (r[0] + x.resolve(w), r[1] + y.resolve(h));
         match self {
             BasicShape::Inset { top, right, bottom, left, radii } => {
                 let (x0, y0) = (r[0] + left.resolve(w), r[1] + top.resolve(h));
@@ -542,7 +624,7 @@ impl BasicShape {
                 let (mut px, mut py, mut start) = (fx, fy, (fx, fy));
                 for c in cmds {
                     // a point: from the current point (`by`) or from the box's corner
-                    let point = |p: (Len, Len), px: f32, py: f32| if c.by { (px + p.0.resolve(w), py + p.1.resolve(h)) } else { at(p.0, p.1) };
+                    let point = |p: (ShapeLen, ShapeLen), px: f32, py: f32| if c.by { (px + p.0.resolve(w), py + p.1.resolve(h)) } else { at(p.0, p.1) };
                     let (ex, ey) = c.points.first().map_or((px, py), |p| point(*p, px, py));
                     // (control points of `by` commands are from the start point)
                     let control = |i: usize| c.points.get(i).map(|p| point(*p, px, py));
@@ -574,7 +656,7 @@ impl BasicShape {
                             None => d += &format!(" T {ex} {ey}"),
                         },
                         ShapeVerb::Arc { large, clockwise, rotate } => {
-                            let radii = c.points.get(1).copied().unwrap_or((Len::ZERO, Len::ZERO));
+                            let radii = c.points.get(1).copied().unwrap_or((ShapeLen::ZERO, ShapeLen::ZERO));
                             d += &format!(" A {} {} {rotate} {} {} {ex} {ey}", radii.0.resolve(w), radii.1.resolve(h), large as u8, clockwise as u8);
                         }
                         ShapeVerb::Close => {
