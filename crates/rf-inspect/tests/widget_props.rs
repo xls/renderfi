@@ -34,6 +34,7 @@ const BEHAVIOUR: &[(&str, &str)] = &[
     ("pattern", "validity shows after the user changed the value"),
     ("min-length", "validity shows after the user changed the value"),
     ("max-length", "it limits what can be typed"),
+    ("cols", "it widens a textarea only when nothing else gives its width (here its column stretches it)"),
     ("readonly", "it stops typing into the field"),
     ("text-args", "it fills {placeholders}, and the text has none"),
     ("size-text", "it widens a box only when the box takes its width from its text"),

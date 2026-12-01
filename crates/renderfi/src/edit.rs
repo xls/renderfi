@@ -592,13 +592,39 @@ impl Ui {
             s.chars().filter(|c| !c.is_control()).collect()
         };
         let (a, b) = e.selection();
+        let clean = self.fit_max_length(e.node, (a, b), &clean);
         if clean.is_empty() && a == b {
             return Vec::new();
         }
         // one typed character joins the typing run; a paste is a step of its own
         let typed = clean.chars().count() == 1 && clean != "\n";
-        let t = self.styled(&e, a, &clean);
+        let t = self.styled(&e, a, clean);
         self.replace(e, (a, b), &t, if typed { Kind::Typing } else { Kind::Other })
+    }
+
+    /// What of `s` fits into field `node` in place of `a..b`: as in a
+    /// browser, `max-length` (HTML's maxlength) stops typing and pasting
+    /// at the limit, counted in UTF-16 units. Text set by code is not cut,
+    /// and a field already over the limit takes nothing new.
+    pub(crate) fn fit_max_length<'s>(&self, node: NodeId, (a, b): (usize, usize), s: &'s str) -> &'s str {
+        let max = match self.ctx.get_set(node, atoms::MAX_LENGTH) {
+            Some(&Value::Int(m)) if m > 0 => m as usize,
+            _ => return s,
+        };
+        let doc = self.doc_view(node);
+        let units = |t: &str| t.encode_utf16().count();
+        let kept = units(&doc.text()).saturating_sub(units(&doc.slice(a, b)));
+        let mut room = max.saturating_sub(kept);
+        let mut end = 0;
+        for (i, c) in s.char_indices() {
+            if c.len_utf16() > room {
+                break;
+            }
+            room -= c.len_utf16();
+            end = i + c.len_utf8();
+        }
+        // (whole characters only: a mark is not split from its letter)
+        &s[..snap(s, end)]
     }
 
     /// The one way text changes: replace `from..to` with `insert`, record it
@@ -723,15 +749,16 @@ impl Ui {
                 self.stop_edit();
                 return Vec::new();
             }
-            Key::Enter if multi && !mods.ctrl => {
-                let t = self.styled(&e, a, "\n");
-                return self.replace(e, (a, b), &t, Kind::Other);
+            Key::Enter | Key::Tab if multi && !(*key == Key::Enter && mods.ctrl) => {
+                let (s, kind) = if *key == Key::Enter { ("\n", Kind::Other) } else { ("\t", Kind::Typing) };
+                let s = self.fit_max_length(e.node, (a, b), s);
+                if s.is_empty() && a == b {
+                    return Vec::new();
+                }
+                let t = self.styled(&e, a, s);
+                return self.replace(e, (a, b), &t, kind);
             }
             Key::Enter => return self.handler(e.node, atoms::ON_SUBMIT, "submit").into_iter().collect(),
-            Key::Tab if multi => {
-                let t = self.styled(&e, a, "\t");
-                return self.replace(e, (a, b), &t, Kind::Typing);
-            }
             Key::Backspace | Key::Delete => {
                 let doc = self.doc_view(e.node);
                 let (from, to) = if a != b {

@@ -481,9 +481,10 @@ fn typed_dates_are_checked() {
     let due = t.by_id("due");
     let input = tree::children(&t.ui, due)[0];
     t.ui.focus(Some(input));
-    t.input(Input::Text("2024-03-01".into()));
-    let a = t.key(Key::Enter);
+    // (a whole date in range is the value as it is typed, as in a browser)
+    let a = t.input(Input::Text("2024-03-01".into()));
     assert_eq!(Test::names(&a), ["due/change"]);
+    assert!(Test::names(&t.key(Key::Enter)).is_empty());
     assert_eq!(date_picker::value(&t.ui, due), Some(d("2024-03-01")));
     // out of range, or not a date: the text goes back
     for bad in ["2024-04-01", "2024-02-30", "soon"] {

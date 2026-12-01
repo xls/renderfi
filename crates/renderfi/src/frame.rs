@@ -5551,10 +5551,37 @@ impl L::LayoutTree for &Adapter<'_> {
         }
         let set = self.font_set?;
         let ts = &self.computed(node)?.text;
-        // a textarea does not grow with its text (it scrolls): 10 em by 3
-        // lines; with `field-sizing: content` it is as tall as its lines
+        // a textarea does not grow with its text (it scrolls): `cols`
+        // characters by `rows` lines (HTML's attributes; 10 em by 3 lines
+        // without them); with `field-sizing: content` it is as tall as its lines
         if is_kind(self.ctx, node, self.types.textarea) && ts.bits & TextStyle::FIELD_CONTENT == 0 {
-            let (w, h) = ((ts.font_size * 10.0).ceil(), (ts.line_px() * 3.0).ceil());
+            let int = |p| match self.ctx.get_set(node, p) {
+                Some(&Value::Int(n)) if n > 0 => Some(n.min(10_000) as f32),
+                _ => None,
+            };
+            let w = match int(atoms::COLS) {
+                // as Chromium: the font's character width in whole pixels,
+                // and the room of a classic scroll bar (15 px, thin 10 px)
+                Some(cols) => {
+                    let ch = (font_units(self.fonts, &set, ts).ch * ts.font_size).round();
+                    let bar = match (self.style(node).overflow, self.computed(node).map(|c| c.scroll.bar_width)) {
+                        (L::Overflow::Scroll, Some(style::BarWidth::Thin)) => 10.0,
+                        (L::Overflow::Scroll, Some(style::BarWidth::Auto)) => 15.0,
+                        _ => 0.0,
+                    };
+                    cols * ch + bar
+                }
+                None => (ts.font_size * 10.0).ceil(),
+            };
+            let h = match int(atoms::ROWS) {
+                // (the height of a line as rf-text lays it out: with
+                // `line-height: normal` the font's)
+                Some(rows) => {
+                    let a = content_area(self.fonts, &set, ts);
+                    rows * (a.asc + a.desc + 2.0 * a.lead)
+                }
+                None => (ts.line_px() * 3.0).ceil(),
+            };
             return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
         }
         // a plain text (no spans, no boxes inside): asked before in this layout?
