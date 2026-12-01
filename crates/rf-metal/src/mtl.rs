@@ -138,6 +138,16 @@ impl Buffer {
         unsafe { std::slice::from_raw_parts(self.contents, self.size) }
     }
 
+    /// The bytes of the buffer, to write.
+    pub fn bytes_mut(&mut self) -> &mut [u8] {
+        if self.contents.is_null() {
+            return &mut [];
+        }
+        // SAFETY: the contents are `size` bytes and live as long as the
+        // buffer; `&mut self` makes this the only view.
+        unsafe { std::slice::from_raw_parts_mut(self.contents, self.size) }
+    }
+
     pub fn write(&mut self, offset: usize, data: &[u8]) {
         assert!(offset + data.len() <= self.size, "write past the end of a Metal buffer");
         // SAFETY: the range is inside the buffer, checked above.
