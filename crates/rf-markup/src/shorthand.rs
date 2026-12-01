@@ -125,6 +125,21 @@ pub(crate) fn family_of(name: &str) -> Option<usize> {
     FAMILIES.iter().position(|(n, _)| *n == name)
 }
 
+/// Is `name` a longhand, physical or logical, of the shorthand `short`
+/// of the [`FAMILIES`]? (`border-inline-start-color` of `border-color`.)
+pub fn is_longhand_of(short: &str, name: &str) -> bool {
+    if family_longhands(short).contains(&name) {
+        return true;
+    }
+    let side = |prefix: &str, suffix: &str| name.strip_prefix(prefix).and_then(|r| r.strip_suffix(suffix)).is_some_and(|s| matches!(s, "inline" | "block" | "inline-start" | "inline-end" | "block-start" | "block-end" | "start-start" | "start-end" | "end-start" | "end-end"));
+    match short {
+        "margin" | "padding" | "scroll-padding" | "scroll-margin" => side(&format!("{short}-"), ""),
+        "border-width" | "border-style" | "border-color" | "border-radius" => side("border-", &short[6..]),
+        "overflow" | "overscroll-behavior" => side(&format!("{short}-"), ""),
+        _ => false,
+    }
+}
+
 /// The longhands of a shorthand that is also a property of its own
 /// (`margin`, `border-radius`, ...). Empty for other names.
 pub fn family_longhands(name: &str) -> &'static [&'static str] {

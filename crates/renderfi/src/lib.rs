@@ -674,6 +674,8 @@ impl Ui {
         // (the common case: plain values, set on the node)
         let wide = html_tag.is_some() && has_wide_keyword(decls);
         let ordered = physical_after_logical(decls);
+        let kept = drop_reset_longhands(decls);
+        let decls: &str = &kept;
         if !decls.contains("--") && !decls.contains('!') && !has_cascade_keyword(decls) && !has_node_function(decls) && !wide && !ordered {
             match plan_style(&NodeDecls { ctx: &self.ctx, node }, decls) {
                 Ok(plan) => return self.drop_own_decls(node, plan),
@@ -2333,6 +2335,35 @@ fn physical_after_logical(decls: &str) -> bool {
         }
     }
     false
+}
+
+/// A style attribute without the longhands that a later shorthand of
+/// theirs in it sets again (`border-top-color: red; border-color: blue`
+/// is `border-color: blue`): the values set on the node have no order of
+/// their own. An `!important` longhand stays before a normal shorthand.
+/// Nearly every style is given back as it is.
+fn drop_reset_longhands(decls: &str) -> std::borrow::Cow<'_, str> {
+    // (a quick look first: one declaration, or none of the families)
+    if decls.bytes().filter(|&b| b == b':').count() < 2 || !["margin", "padding", "border", "overflow", "gap", "scroll-", "overscroll"].iter().any(|n| decls.contains(n)) {
+        return decls.into();
+    }
+    let important = |v: &str| v.rsplit_once('!').is_some_and(|(_, i)| i.trim().eq_ignore_ascii_case("important"));
+    let list: Vec<(String, bool, &str)> = rf_core::effects::split_top(decls, ';')
+        .into_iter()
+        .map(|d| match d.split_once(':') {
+            Some((k, v)) => (k.trim().to_ascii_lowercase(), important(v), d),
+            None => (String::new(), false, d),
+        })
+        .collect();
+    let reset = |i: usize| {
+        let (k, imp, _) = &list[i];
+        !k.is_empty() && list[i + 1..].iter().any(|(s, simp, _)| rf_markup::is_longhand_of(s, k) && (*simp || !imp))
+    };
+    if !(0..list.len()).any(reset) {
+        return decls.into();
+    }
+    let kept: Vec<&str> = (0..list.len()).filter(|&i| !reset(i)).map(|i| list[i].2).collect();
+    kept.join(";").into()
 }
 
 fn has_cascade_keyword(decls: &str) -> bool {

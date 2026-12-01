@@ -450,6 +450,9 @@ const PROBES: &[Probe] = &[
     // `; ` and no warning (the port's ui/parts/pic.rfml with
     // style={item.art}; as the same spans written out in Chromium)
     probe("component-style-merge.rfml", 300.0, 200.0, &[".a color = 16711680", ".b color = 255", ".c color = 16711680", ".d color = 255", ".c h > .a h + 3", ".d h = .c h", ".b h = .a h"]).with(chip_styles),
+    // gap 320: the style attribute's border-color over a sheet's `border: 2px solid`, which a
+    // `border-top` rule elsewhere made the engine split into sides (Chromium: #a draws nothing)
+    probe("320-inline-border-color-lost.rfml", 140.0, 80.0, &["pixel 32 9 = 0x000000", "pixel 96 9 = 0xff0000"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at

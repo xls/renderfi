@@ -1262,6 +1262,13 @@ impl<'a> PropMap<'a> {
             self.all = Some(w);
             return;
         }
+        // a shorthand of the style attribute (`border-color`) sets its
+        // longhands too: the sheets' ones before it (`border-top-color`
+        // from a split `border`) lose. (A sheet's shorthand is split when
+        // any sheet declares a longhand of it: see `shorthand::families`.)
+        if matches!(step, step::INLINE | step::INLINE_IMPORTANT) && crate::shorthand::family_of(&d.name).is_some() {
+            self.normal.retain(|p| !crate::shorthand::is_longhand_of(&d.name, p.name));
+        }
         let list = if d.name.starts_with("--") { &mut self.custom } else { &mut self.normal };
         match list.binary_search_by(|p| p.name.cmp(d.name.as_str())) {
             Ok(i) => list[i] = w,

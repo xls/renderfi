@@ -1,0 +1,20 @@
+<!-- Gap 320: an inline `border-color` is lost when any rule of the page (even one that matches nothing)
+     sets a `border-top` shorthand. The box keeps the colour of its `border: 2px solid` (currentColor).
+     The web's Avatar draws `div.avatar-ring` with `border-color: transparent` inline over ui.css's
+     `.avatar-ring { border: 2px solid }`; ui.css also has `.sheet-panel { border-top: 0.5px solid ... }`.
+     So every face on the leaderboard, the inbox and the follow lists has a white ring in renderfi.
+     #a: inline border-color: transparent, with the `.q` rule below (it matches nothing).
+     #b: the same, with a red border-color inline: drawn red in both.
+     Chromium: #a draws nothing (the pixel at 32,9 is the black ground).
+     renderfi (examples/probe --size 140x80): #a draws a white 2 px ring (the pixel at 32,9 is 255,255,255),
+     though its tree says border-color=#00000000. Without the `.q` rule, #a draws nothing, as Chromium. -->
+<link rel="preset" href="html">
+<style>
+  .q { border-top: 1px solid red; }
+  .ring { position: absolute; inset: 0; border-radius: 9999px; border: 2px solid; box-sizing: border-box; }
+  .box { position: relative; width: 48px; height: 48px; }
+</style>
+<body style="margin: 0; padding: 8px; background: #000; color: #fff; display: flex; gap: 16px">
+  <div class="box"><div id="a" class="ring" style="border-color: transparent; z-index: 2;"></div></div>
+  <div class="box"><div id="b" class="ring" style="border-color: red; z-index: 2;"></div></div>
+</body>
