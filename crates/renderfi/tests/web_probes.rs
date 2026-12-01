@@ -42,6 +42,9 @@
 
 use renderfi::{NodeId, Row, Ui};
 
+/// Input after the first layout, and what the app does with it: the UI and the window size.
+type Step = fn(&mut Ui, (f32, f32));
+
 /// One probe: a file of `tests/web_probes`, the window and the checks.
 struct Probe {
     file: &'static str,
@@ -49,7 +52,7 @@ struct Probe {
     checks: &'static [&'static str],
     setup: Option<fn(&mut Ui)>,
     /// A step after the first layout: input and the app's answer.
-    step: Option<fn(&mut Ui, (f32, f32))>,
+    step: Option<Step>,
     open: Option<&'static str>,
 }
 
@@ -65,7 +68,7 @@ impl Probe {
     }
 
     /// Input after the first layout (and what the app does with it).
-    const fn then(mut self, step: fn(&mut Ui, (f32, f32))) -> Self {
+    const fn then(mut self, step: Step) -> Self {
         self.step = Some(step);
         self
     }
