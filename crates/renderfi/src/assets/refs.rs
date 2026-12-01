@@ -11,6 +11,7 @@
 //!   rules of the sheet that imports them, and later sheets win.
 
 use super::{AssetEvent, Got, Use, Waiter, at, is_url, resolve};
+use crate::open_component::{Act, Arg, Bound, Env, Names, OpenDef, const_arg, constant, is_path, join_attr, literal, map_name, place, rewrite as open_rewrite, rewrite_binding, rewrite_text, value_attr};
 use crate::{NodeId, Ui, Value, atoms};
 use rf_markup::{Attr, AttrValue, Document, MarkupNode, NodeKind, Stylesheet};
 use std::collections::{HashMap, HashSet};
@@ -67,6 +68,31 @@ struct Expander<'a> {
     doc: Option<NodeId>,
     /// How deep the node being copied is (included files add up).
     depth: usize,
+    /// The file of the document itself.
+    top: Option<String>,
+    /// The components whose templates are being copied (their names).
+    stack: Vec<String>,
+    /// `<repeat>`s of the output around the node being copied.
+    repeats: usize,
+    /// `<show>`s and `<repeat>`s of the output around it: what is in one
+    /// is built later.
+    templates: usize,
+    /// The use of a component the node being copied belongs to
+    /// (`MarkupNode::site`); 0: none.
+    site: u32,
+    /// Uses of documents that were put together before, in the output.
+    site_map: HashMap<(usize, u32), u32>,
+    /// The node copied next is the child of a use: its `slot` attribute
+    /// is not copied.
+    strip_slot: bool,
+    /// Problems of components and their uses: errors of the load.
+    errors: Vec<crate::Diagnostic>,
+    /// A component was put in place.
+    expanded: bool,
+    /// A name `item$1` was written: a row further out than the nearest.
+    outer: std::cell::Cell<bool>,
+    /// The names of components and files in the notes of the uses.
+    texts: HashMap<String, Arc<str>>,
 }
 
 fn attr_str<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
@@ -80,39 +106,6 @@ fn attr_str<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
 const SCRIPT_IN_INCLUDE: &str = "a <script> in an included file is not loaded: put it in the document that includes the file, or inside a <component>";
 
 impl Expander<'_> {
-    fn copy(&mut self, doc: &Document, file: Option<&str>, idx: usize, parent: Option<usize>) {
-        let node = &doc.nodes[idx];
-        let kind = match &node.kind {
-            NodeKind::Element { tag, attrs } if tag == "include" => {
-                self.include(file, node, attrs, parent);
-                return;
-            }
-            NodeKind::Element { tag, attrs } if (file.is_some_and(is_url) || self.doc.is_some()) && matches!(tag.as_str(), "image" | "svg") => {
-                // a remote file's images come from its own origin; a
-                // sandboxed document's from where its policy allows
-                NodeKind::Element { tag: tag.clone(), attrs: self.rewrite(file, attrs, &["src", "placeholder"]) }
-            }
-            k => k.clone(),
-        };
-        if self.depth >= rf_markup::MAX_DEPTH {
-            // (each file is checked by the parser; includes add up)
-            self.ui.assets_warn(at(file, node.pos, format!("elements are nested more than {} deep with the includes; the rest is left out", rf_markup::MAX_DEPTH)));
-            return;
-        }
-        let new = self.push(kind, node.pos, parent);
-        self.out.nodes[new].dynamic = node.dynamic;
-        self.depth += 1;
-        // the byte spans follow the node (they are spans of its own file)
-        if let (Some(from), Some(to)) = (&doc.spans, &mut self.out.spans) {
-            to.nodes[new] = rf_markup::NodeSpan { first_attr: to.attrs.len() as u32, ..from.nodes[idx] };
-            to.attrs.extend_from_slice(from.attrs_of(idx));
-        }
-        for &c in &node.children {
-            self.copy(doc, file, c, Some(new));
-        }
-        self.depth -= 1;
-    }
-
     /// The path a reference in `file` means, checked by the rules of the
     /// markup being built (a sandboxed document has its own).
     fn resolve(&self, file: Option<&str>, href: &str, kind: crate::sandbox::RefKind) -> Result<String, String> {
@@ -124,7 +117,7 @@ impl Expander<'_> {
 
     fn push(&mut self, kind: NodeKind, pos: rf_markup::Pos, parent: Option<usize>) -> usize {
         let i = self.out.nodes.len();
-        self.out.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos, dynamic: false });
+        self.out.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos, dynamic: false, edge: 0, site: 0 });
         if let Some(spans) = &mut self.out.spans {
             spans.nodes.push(rf_markup::NodeSpan { first_attr: spans.attrs.len() as u32, ..Default::default() });
         }
@@ -171,7 +164,7 @@ impl Expander<'_> {
         out
     }
 
-    fn include(&mut self, file: Option<&str>, node: &MarkupNode, attrs: &[Attr], parent: Option<usize>) {
+    fn include(&mut self, file: Option<&str>, node: &MarkupNode, attrs: &[Attr], parent: Option<usize>, cx: &mut Cx) {
         let pos = node.pos;
         let note = |name: &str, path: &str, error: Option<String>| {
             attr_str(attrs, name).filter(|n| !n.is_empty()).map(|n| IncludeNote { name: n.to_string(), path: path.to_string(), error })
@@ -243,8 +236,9 @@ impl Expander<'_> {
         }
         self.chain.push(path.clone());
         self.out.files.push((self.out.nodes.len(), path.clone()));
+        self.out.deferred |= sub.deferred;
         for &r in &sub.roots {
-            self.copy(&sub, Some(&path), r, parent);
+            self.copy(&sub, Some(&path), r, parent, cx);
         }
         self.out.files.push((self.out.nodes.len(), file.unwrap_or_default().to_string()));
         self.chain.pop();
@@ -258,18 +252,498 @@ impl Expander<'_> {
     }
 }
 
+/// Components nest at most this deep (a use inside a template inside a
+/// use ...): a guard, as for includes.
+const MAX_USE_DEPTH: usize = 32;
+
+/// The names of the place that is being copied (open_component.rs).
+struct Cx<'a> {
+    /// The use of a component whose template is being copied, if any.
+    env: Option<&'a Env<'a>>,
+    /// See [`Names::binders`].
+    binders: Vec<usize>,
+}
+
+impl Expander<'_> {
+    fn copy(&mut self, doc: &Document, file: Option<&str>, idx: usize, parent: Option<usize>, cx: &mut Cx) {
+        let node = &doc.nodes[idx];
+        let strip = std::mem::take(&mut self.strip_slot);
+        if let NodeKind::Element { tag, attrs } = &node.kind {
+            if tag == "include" {
+                self.include(file, node, attrs, parent, cx);
+                return;
+            }
+            if cfg!(feature = "components") && tag == "slot" && cx.env.is_some() {
+                self.slot(doc, file, idx, parent, cx);
+                return;
+            }
+            // (a document that is not trusted does not use the app's
+            // components with no node: every element of it is checked
+            // against its policy by its own name)
+            if self.doc.is_none()
+                && let Some(def) = self.ui.open_component(tag)
+            {
+                self.use_component(doc, file, idx, parent, cx, def);
+                return;
+            }
+        }
+        self.copy_node(doc, file, idx, parent, cx, strip);
+    }
+
+    /// Copy a node that stays a node, with the names of the place `cx`.
+    fn copy_node(&mut self, doc: &Document, file: Option<&str>, idx: usize, parent: Option<usize>, cx: &mut Cx, strip: bool) {
+        let node = &doc.nodes[idx];
+        let mut kind = match &node.kind {
+            NodeKind::Element { tag, attrs } if (file.is_some_and(is_url) || self.doc.is_some()) && matches!(tag.as_str(), "image" | "svg") => {
+                // a remote file's images come from its own origin; a
+                // sandboxed document's from where its policy allows
+                NodeKind::Element { tag: tag.clone(), attrs: self.rewrite(file, attrs, &["src", "placeholder"]) }
+            }
+            k => k.clone(),
+        };
+        // (a page reads all the rows around a place as written: nothing to do)
+        let plain = cx.env.is_none() && cx.binders.len() == self.repeats;
+        let mut dynamic = node.dynamic;
+        let mut when = None;
+        let mut same_attrs = true;
+        match &mut kind {
+            NodeKind::Text(t) if dynamic && !plain => {
+                let names = Names { env: cx.env, binders: &cx.binders, depth: self.repeats, abs: false, outer: &self.outer };
+                match rewrite_text(t, &names) {
+                    Ok(Some((new, is_plain))) => {
+                        *t = new;
+                        dynamic = !is_plain;
+                    }
+                    Ok(None) => {}
+                    Err(e) => self.error(file, node.pos, format!("{}: {e}", rf_markup::plain_text(t))),
+                }
+            }
+            NodeKind::Element { tag, attrs } => {
+                let n = attrs.len();
+                if strip {
+                    attrs.retain(|a| a.name != "slot");
+                }
+                if !plain {
+                    let root = cx.env.is_some_and(|e| e.def.root == Some(idx) && std::ptr::eq(doc, &*e.def.doc));
+                    when = self.attrs(tag, attrs, root, file, cx);
+                }
+                same_attrs = attrs.len() == n;
+            }
+            _ => {}
+        }
+        // a bare <show> whose condition is a constant now is no node: its
+        // content is there, or nothing is
+        if let (Some(on), NodeKind::Element { attrs, .. }) = (when, &kind)
+            && attrs.len() == 1
+        {
+            if on {
+                for &c in &node.children {
+                    self.copy(doc, file, c, parent, cx);
+                }
+            }
+            return;
+        }
+        if self.depth >= rf_markup::MAX_DEPTH {
+            // (each file is checked by the parser; includes add up)
+            self.ui.assets_warn(at(file, node.pos, format!("elements are nested more than {} deep with the includes; the rest is left out", rf_markup::MAX_DEPTH)));
+            return;
+        }
+        let new = self.push(kind, node.pos, parent);
+        self.out.nodes[new].dynamic = dynamic;
+        self.out.nodes[new].edge = node.edge;
+        self.out.nodes[new].site = if self.site != 0 || node.site == 0 { self.site } else { self.site_from(doc, node.site) };
+        self.depth += 1;
+        // the byte spans follow the node (they are spans of its own file)
+        if let (Some(from), Some(to)) = (&doc.spans, &mut self.out.spans) {
+            to.nodes[new] = rf_markup::NodeSpan { first_attr: to.attrs.len() as u32, ..from.nodes[idx] };
+            if same_attrs {
+                to.attrs.extend_from_slice(from.attrs_of(idx));
+            } else if let NodeKind::Element { attrs, .. } = &self.out.nodes[new].kind {
+                // (attributes came or went: their places are not known)
+                to.attrs.extend(std::iter::repeat_n(rf_markup::AttrSpan::default(), attrs.len()));
+            }
+        }
+        // the rows of a <repeat> (and of a widget's template) are a new `item`
+        let tag = node.tag().unwrap_or("");
+        let rows = tag == "repeat" || self.ui.is_template_tag(tag);
+        let later = rows || tag == "show";
+        if rows {
+            cx.binders.push(self.repeats);
+            self.repeats += 1;
+        }
+        self.templates += later as usize;
+        for &c in &node.children {
+            self.copy(doc, file, c, Some(new), cx);
+        }
+        self.templates -= later as usize;
+        if rows {
+            self.repeats -= 1;
+            cx.binders.pop();
+        }
+        self.depth -= 1;
+    }
+
+    /// `text` as a text that the notes of all uses share.
+    fn shared(&mut self, text: &str) -> Arc<str> {
+        if let Some(t) = self.texts.get(text) {
+            return t.clone();
+        }
+        let t: Arc<str> = Arc::from(text);
+        self.texts.insert(text.to_string(), t.clone());
+        t
+    }
+
+    /// A problem of a component or of a use of one: an error of the load.
+    fn error(&mut self, file: Option<&str>, pos: rf_markup::Pos, message: String) {
+        let message = match file.filter(|f| Some(*f) != self.top.as_deref()) {
+            Some(f) => format!("{f}: {message}"),
+            None => message,
+        };
+        // (a problem inside a component names the use)
+        let message = match self.out.sites.get((self.site as usize).wrapping_sub(1)) {
+            Some(site) => format!("{message} ({})", crate::open_component::site_chain(site)),
+            None => message,
+        };
+        self.errors.push(crate::Diagnostic { pos, message });
+    }
+
+    /// The number in the output of use `site` of `doc` (a document that
+    /// was put together before: the template of a `<show>` built later).
+    fn site_from(&mut self, doc: &Document, site: u32) -> u32 {
+        let key = (doc as *const Document as usize, site);
+        if let Some(&s) = self.site_map.get(&key) {
+            return s;
+        }
+        let Some(s) = doc.sites.get(site as usize - 1) else { return 0 };
+        self.out.sites.push(s.clone());
+        let new = self.out.sites.len() as u32;
+        self.site_map.insert(key, new);
+        new
+    }
+
+    /// Rewrite the attributes of a copied element for the place `cx`.
+    /// `root`: it is the root of the template: it takes the attributes
+    /// of the use. Returns the value of a `<show>`'s condition when it is
+    /// a constant now.
+    fn attrs(&mut self, tag: &str, attrs: &mut Vec<Attr>, root: bool, file: Option<&str>, cx: &Cx) -> Option<bool> {
+        let names = Names { env: cx.env, binders: &cx.binders, depth: self.repeats, abs: false, outer: &self.outer };
+        let mut out: Vec<Attr> = Vec::with_capacity(attrs.len());
+        let mut when = None;
+        let mut errors = Vec::new();
+        for a in attrs.drain(..) {
+            match &a.value {
+                // the action of the component: what the use site gave for it
+                AttrValue::String(s) if a.name.starts_with("on-") && s.starts_with('@') && cx.env.is_some() => {
+                    let Some(env) = cx.env else { continue };
+                    let act = s[1..].trim();
+                    if !env.def.actions.iter().any(|x| x == act) {
+                        errors.push((a.pos, format!("{}=\"{s}\": <{}> has no action '{act}'; its actions are: {}", a.name, env.def.name, env.def.actions.join(", "))));
+                        continue;
+                    }
+                    match env.actions.get(act) {
+                        Some(Act::Name(n)) => out.push(Attr { value: AttrValue::String(n.clone()), ..a.clone() }),
+                        Some(Act::Bound(b)) => match place(b, &names) {
+                            Ok(t) => out.push(Attr { value: AttrValue::Binding(t), ..a.clone() }),
+                            Err(e) => errors.push((a.pos, e)),
+                        },
+                        None => {} // the use site gave none: nothing is sent
+                    }
+                }
+                AttrValue::Binding(b) => match rewrite_binding(&a.name, b, tag == "repeat" && a.name == "each", &names) {
+                    Ok(Bound::Same) => out.push(a),
+                    Ok(Bound::Text(t)) => out.push(Attr { value: AttrValue::Binding(t), ..a.clone() }),
+                    Ok(Bound::Value(v)) if tag == "show" && a.name == "when" => {
+                        let on = crate::expr::truthy(&v);
+                        when = Some(on);
+                        out.push(Attr { value: AttrValue::Binding(on.to_string()), ..a.clone() });
+                    }
+                    Ok(Bound::Value(v)) => match (value_attr(&v), literal(&v)) {
+                        (Some(value), _) => out.push(Attr { value, ..a.clone() }),
+                        (None, _) if v == Value::Null => {}
+                        (None, Some(l)) => out.push(Attr { value: AttrValue::Binding(l), ..a.clone() }),
+                        (None, None) => out.push(a),
+                    },
+                    Err(e) => errors.push((a.pos, format!("{}={{{}}}: {e}", a.name, b.trim()))),
+                },
+                _ => out.push(a),
+            }
+        }
+        if let (true, Some(env)) = (root, cx.env) {
+            for e in &env.extra {
+                let value = match &e.value {
+                    AttrValue::Binding(b) => match place(b, &names) {
+                        Ok(t) => AttrValue::Binding(t),
+                        Err(why) => {
+                            errors.push((e.pos, why));
+                            continue;
+                        }
+                    },
+                    v => v.clone(),
+                };
+                let joined = matches!(e.name.as_str(), "class" | "style");
+                let value = match out.iter().position(|a| a.name == e.name) {
+                    Some(i) if joined => {
+                        let v = join_attr(&e.name, &out[i].value, &value);
+                        out.remove(i);
+                        v
+                    }
+                    Some(i) => {
+                        out.remove(i);
+                        value
+                    }
+                    None => value,
+                };
+                // (a class list or a style of constants is plain text)
+                let value = match &value {
+                    AttrValue::Binding(b) if !(e.name.starts_with("on-") && crate::expr::is_assignment(b)) => constant(b).and_then(|v| value_attr(&v)).unwrap_or(value),
+                    _ => value,
+                };
+                out.push(Attr { name: e.name.clone(), value, pos: e.pos });
+            }
+        }
+        for (pos, e) in errors {
+            self.error(file, pos, e);
+        }
+        *attrs = out;
+        when
+    }
+
+    /// `<slot/>` in a template: the children the use site gave for it, with
+    /// the names of the use site; with none, what is inside the slot.
+    fn slot(&mut self, doc: &Document, file: Option<&str>, idx: usize, parent: Option<usize>, cx: &mut Cx) {
+        let Some(env) = cx.env else { return };
+        let node = &doc.nodes[idx];
+        let NodeKind::Element { attrs, .. } = &node.kind else { return };
+        let name = attr_str(attrs, "name").unwrap_or("").trim();
+        let Some(kids) = env.slots.get(name).filter(|k| !k.is_empty()) else {
+            for &c in &node.children {
+                self.copy(doc, file, c, parent, cx);
+            }
+            return;
+        };
+        // the place of the use: its names, its file, its use and the
+        // components that were being copied there
+        let inner = self.stack.split_off(env.stack_len.min(self.stack.len()));
+        let site = std::mem::replace(&mut self.site, env.caller_site);
+        let mut at_use = Cx { env: env.caller, binders: env.caller_binders.clone() };
+        self.out.files.push((self.out.nodes.len(), env.caller_file.unwrap_or_default().to_string()));
+        for &k in kids {
+            self.strip_slot = true;
+            self.copy(env.caller_doc, env.caller_file, k, parent, &mut at_use);
+        }
+        self.strip_slot = false;
+        self.out.files.push((self.out.nodes.len(), file.unwrap_or_default().to_string()));
+        self.site = site;
+        self.stack.extend(inner);
+    }
+
+    /// A use of a component with no node of its own: its template is
+    /// copied here, with the names the use gives.
+    fn use_component(&mut self, doc: &Document, file: Option<&str>, idx: usize, parent: Option<usize>, cx: &mut Cx, def: Arc<OpenDef>) {
+        let node = &doc.nodes[idx];
+        let NodeKind::Element { tag, attrs } = &node.kind else { return };
+        if self.stack.iter().any(|n| *n == def.name) {
+            // it uses itself: the use stays, and is put in place when the
+            // <show> or <repeat> around it is built (`Ui::lazy_template`)
+            if self.templates == 0 {
+                self.error(file, node.pos, format!("<{tag}> uses itself here with nothing that ends it; a component can use itself only inside a <show> or a <repeat>"));
+                return;
+            }
+            self.ui.components.lazy = true;
+            self.copy_node(doc, file, idx, parent, cx, false);
+            return;
+        }
+        if self.stack.len() >= MAX_USE_DEPTH {
+            self.error(file, node.pos, format!("components are used inside components more than {MAX_USE_DEPTH} deep: {} -> {tag}", self.stack.join(" -> ")));
+            return;
+        }
+        self.expanded = true;
+        let abs = Names { env: cx.env, binders: &cx.binders, depth: self.repeats, abs: true, outer: &self.outer };
+        let mut args: HashMap<String, Arg> = HashMap::new();
+        let mut actions: HashMap<String, Act> = HashMap::new();
+        let mut extra: Vec<Attr> = Vec::new();
+        let mut errors: Vec<(rf_markup::Pos, String)> = Vec::new();
+        for a in attrs {
+            if let Some(p) = def.props.iter().find(|p| p.name == a.name) {
+                let arg = match &a.value {
+                    AttrValue::String(v) => const_arg(p, Some(v)),
+                    AttrValue::Flag => const_arg(p, Some("")),
+                    AttrValue::Binding(b) => bound_arg(p, b, &abs),
+                };
+                match arg {
+                    Ok(arg) => {
+                        args.insert(p.name.clone(), arg);
+                    }
+                    Err(e) => {
+                        errors.push((a.pos, format!("<{tag}> {e}")));
+                        args.insert(p.name.clone(), Arg::Const("null".into())); // (said once)
+                    }
+                }
+                continue;
+            }
+            if let Some(act) = a.name.strip_prefix("on-").filter(|n| def.actions.iter().any(|x| x == n)) {
+                let given = match &a.value {
+                    // (an action of the component around this one, passed on)
+                    AttrValue::String(s) if s.starts_with('@') && cx.env.is_some() => {
+                        let name = s[1..].trim();
+                        let outer = cx.env.filter(|e| e.def.actions.iter().any(|x| x == name));
+                        if outer.is_none() {
+                            errors.push((a.pos, format!("{}=\"{s}\": the component here has no action '{name}'", a.name)));
+                        }
+                        outer.and_then(|e| e.actions.get(name).cloned())
+                    }
+                    AttrValue::String(s) => Some(Act::Name(s.clone())),
+                    AttrValue::Binding(b) => {
+                        let t = b.trim();
+                        match open_rewrite(t, crate::expr::is_assignment(t), &mut |p, only| map_name(&abs, p, only)) {
+                            Ok(new) => Some(Act::Bound(new.unwrap_or_else(|| t.to_string()))),
+                            Err(e) => {
+                                errors.push((a.pos, format!("{}={{{t}}}: {e}", a.name)));
+                                None
+                            }
+                        }
+                    }
+                    AttrValue::Flag => None,
+                };
+                if let Some(g) = given {
+                    actions.insert(act.to_string(), g);
+                }
+                continue;
+            }
+            if a.name == "slot" {
+                continue; // (where this use goes in the component around it)
+            }
+            // not a prop: for the root element of the template
+            let value = match &a.value {
+                AttrValue::Binding(b) => {
+                    let t = b.trim();
+                    let handler = a.name.starts_with("on-") && crate::expr::is_assignment(t);
+                    let bind = t.strip_prefix("bind").filter(|r| r.starts_with(char::is_whitespace)).map(str::trim);
+                    let new = match bind {
+                        Some(path) => map_name(&abs, path, true).map(|n| n.map(|n| format!("bind {n}"))),
+                        None => open_rewrite(t, handler, &mut |p, only| map_name(&abs, p, only)),
+                    };
+                    match new {
+                        Ok(new) => AttrValue::Binding(new.unwrap_or_else(|| t.to_string())),
+                        Err(e) => {
+                            errors.push((a.pos, format!("{}={{{t}}}: {e}", a.name)));
+                            continue;
+                        }
+                    }
+                }
+                v => v.clone(),
+            };
+            extra.push(Attr { name: a.name.clone(), value, pos: a.pos });
+        }
+        for p in &def.props {
+            if !args.contains_key(&p.name) {
+                match const_arg(p, p.default.as_deref()) {
+                    Ok(arg) => {
+                        args.insert(p.name.clone(), arg);
+                    }
+                    Err(e) => errors.push((node.pos, format!("<{tag}>: {e}"))),
+                }
+            }
+        }
+        if !extra.is_empty() && def.root.is_none() {
+            let names: Vec<&str> = extra.iter().map(|a| a.name.as_str()).collect();
+            errors.push((node.pos, format!("<{tag}> {}: not a prop of the component, and its template has no one root element to take it; mark the element with the attribute root", names.join(", "))));
+        }
+        // the children: each to the slot it names
+        let mut slots: HashMap<String, Vec<usize>> = HashMap::new();
+        for &c in &node.children {
+            let name = match &doc.nodes[c].kind {
+                NodeKind::Element { attrs, .. } => attr_str(attrs, "slot").unwrap_or("").trim().to_string(),
+                NodeKind::Text(_) => String::new(),
+            };
+            slots.entry(name).or_default().push(c);
+        }
+        if slots.get("").is_some_and(|k| k.iter().all(|&c| matches!(&doc.nodes[c].kind, NodeKind::Text(t) if t.trim().is_empty()))) {
+            slots.remove("");
+        }
+        for name in slots.keys() {
+            if !def.slots.iter().any(|s| s == name) {
+                let what = if name.is_empty() { "no <slot/>: the children of the use are not shown".to_string() } else { format!("no slot '{name}': that child is not shown") };
+                let has: Vec<String> = def.slots.iter().map(|s| if s.is_empty() { "the default slot".to_string() } else { s.clone() }).collect();
+                errors.push((node.pos, format!("<{tag}> has {what} (it has: {})", if has.is_empty() { "no slots".to_string() } else { has.join(", ") })));
+            }
+        }
+        let failed = !errors.is_empty();
+        for (pos, e) in errors {
+            self.error(file, pos, e);
+        }
+        if failed {
+            return;
+        }
+        let outer = if self.site != 0 || node.site == 0 { self.site } else { self.site_from(doc, node.site) };
+        let outer = (outer != 0).then(|| self.out.sites[outer as usize - 1].clone());
+        let (name, file_name) = (self.shared(&def.name), self.shared(file.unwrap_or_default()));
+        self.out.sites.push(Arc::new(rf_markup::Site { name, file: file_name, pos: node.pos, outer }));
+        let env = Env { def: def.clone(), args, actions, extra, slots, caller: cx.env, caller_binders: cx.binders.clone(), caller_doc: doc, caller_file: file, caller_site: self.site, stack_len: self.stack.len() };
+        let site = std::mem::replace(&mut self.site, self.out.sites.len() as u32);
+        self.stack.push(def.name.clone());
+        self.out.files.push((self.out.nodes.len(), def.file.clone().unwrap_or_default()));
+        let mut inside = Cx { env: Some(&env), binders: Vec::new() };
+        for &r in &def.doc.roots {
+            self.copy(&def.doc, def.file.as_deref(), r, parent, &mut inside);
+        }
+        self.out.files.push((self.out.nodes.len(), file.unwrap_or_default().to_string()));
+        self.stack.pop();
+        self.site = site;
+    }
+}
+
+/// What a prop gets from `name={text}` at a use site.
+fn bound_arg(p: &crate::component::PropSpec, text: &str, abs: &Names) -> Result<Arg, String> {
+    let t = text.trim();
+    let needs_path = p.bind || p.shape != crate::component::Shape::Value;
+    let what = || {
+        let kind = if p.bind { "a signal to write: {bind path}" } else { "a path, like {item} or {user}" };
+        format!("{}={{{t}}}: the prop takes {kind}", p.name)
+    };
+    if let Some(path) = t.strip_prefix("bind").filter(|r| r.starts_with(char::is_whitespace)) {
+        let path = path.trim();
+        let new = map_name(abs, path, true).map_err(|e| format!("{}={{{t}}}: {e}", p.name))?;
+        return Ok(Arg::Path(new.unwrap_or_else(|| path.to_string())));
+    }
+    if p.bind {
+        return Err(what());
+    }
+    let new = open_rewrite(t, false, &mut |n, only| map_name(abs, n, only)).map_err(|e| format!("{}={{{t}}}: {e}", p.name))?;
+    let new = new.unwrap_or_else(|| t.to_string());
+    if is_path(&new) {
+        return Ok(Arg::Path(new));
+    }
+    if needs_path {
+        return Err(what());
+    }
+    Ok(match constant(&new).as_ref().and_then(literal) {
+        Some(l) => Arg::Const(l),
+        None => Arg::Expr(new),
+    })
+}
+
 impl Ui {
     /// Put local includes in place (see the module docs). `file` is where
     /// `doc` came from. Cheap when there is nothing to do.
-    pub(crate) fn expand_includes(&mut self, mut doc: Document, file: Option<&str>) -> (Document, Vec<String>, Vec<IncludeNote>) {
+    ///
+    /// The uses of components with no node of their own are put in place
+    /// too (open_component.rs): a problem of one is an error of the load
+    /// (the last value). And the spaces of an HTML document that waited
+    /// for that collapse now (`rf_markup::finish_flow`).
+    pub(crate) fn expand_includes(&mut self, mut doc: Document, file: Option<&str>) -> (Document, Vec<String>, Vec<IncludeNote>, Vec<crate::Diagnostic>) {
         let has_include = doc.nodes.iter().any(|n| n.tag() == Some("include"));
         let remote = file.is_some_and(is_url) || self.sandbox.building.is_some();
-        if !has_include && !remote {
+        let has_use = self.has_open_components() && doc.nodes.iter().any(|n| n.tag().is_some_and(|t| self.may_be_open(t)));
+        if !has_include && !remote && !has_use {
+            if doc.deferred {
+                rf_markup::finish_flow(&mut doc, &|_| false);
+            }
             // with source positions the nodes know their file
             if let (Some(f), true) = (file, doc.spans.is_some()) {
                 doc.files.push((0, f.to_string()));
             }
-            return (doc, Vec::new(), Vec::new());
+            return (doc, Vec::new(), Vec::new(), Vec::new());
         }
         let mut chain = self.assets.chain.clone();
         if let Some(f) = file
@@ -278,11 +752,42 @@ impl Ui {
             chain.push(f.to_string());
         }
         let sandboxed = self.sandbox.building.map(|b| b.doc);
-        let out = Document { spans: doc.spans.as_ref().map(|_| Default::default()), ..Document::default() };
-        let mut x = Expander { ui: self, out, included_sheets: Vec::new(), files: Vec::new(), chain, notes: Vec::new(), doc: sandboxed, depth: 0 };
+        let out = Document { spans: doc.spans.as_ref().map(|_| Default::default()), html: doc.html, deferred: doc.deferred, ..Document::default() };
+        let mut x = Expander {
+            ui: self,
+            out,
+            included_sheets: Vec::new(),
+            files: Vec::new(),
+            chain,
+            notes: Vec::new(),
+            doc: sandboxed,
+            depth: 0,
+            top: file.map(str::to_string),
+            stack: Vec::new(),
+            repeats: 0,
+            templates: 0,
+            site: 0,
+            site_map: HashMap::new(),
+            strip_slot: false,
+            errors: Vec::new(),
+            expanded: false,
+            outer: std::cell::Cell::new(false),
+            texts: HashMap::new(),
+        };
         x.out.files.push((0, file.unwrap_or_default().to_string()));
+        let mut page = Cx { env: None, binders: Vec::new() };
         for &r in &doc.roots {
-            x.copy(&doc, file, r, None);
+            x.copy(&doc, file, r, None, &mut page);
+        }
+        if x.outer.get() {
+            x.ui.data.outer_items = true;
+        }
+        if x.out.deferred {
+            rf_markup::finish_flow(&mut x.out, &|_| false);
+        }
+        if x.expanded {
+            // (the text of a template beside the text a use gave: one text)
+            rf_markup::merge_texts(&mut x.out);
         }
         let mut sheets = std::mem::take(&mut x.included_sheets);
         sheets.extend(doc.stylesheets);
@@ -295,7 +800,7 @@ impl Ui {
         {
             x.out.files.push((0, f.to_string()));
         }
-        (x.out, x.files, x.notes)
+        (x.out, x.files, x.notes, x.errors)
     }
 
     /// After building markup: send the actions of local includes, and
@@ -369,7 +874,7 @@ impl Ui {
             // an include of a sandboxed document: built under its policy
             return self.build_document_file(parent, text, Some(path));
         }
-        let mut doc = rf_markup::parse_document_with(text, self.parse_options()).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
+        let mut doc = rf_markup::parse_document_with(text, self.markup_options()).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
         self.take_components(&mut doc, Some(path)).map_err(|d| d.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "))?;
         if let Some(s) = doc.scripts.first() {
             self.assets_warn(at(Some(path), s.tag_pos, SCRIPT_IN_INCLUDE));
@@ -402,7 +907,10 @@ impl Ui {
     }
 
     fn build_parsed_at(&mut self, parent: NodeId, doc: Document, file: Option<&str>, path: &str) -> Result<(), String> {
-        let (doc, _files, notes) = self.expand_includes(doc, file);
+        let (doc, _files, notes, problems) = self.expand_includes(doc, file);
+        if !problems.is_empty() {
+            return Err(problems.iter().map(|d| format!("{path}:{d}")).collect::<Vec<_>>().join("; "));
+        }
         let doc = Arc::new(doc);
         let (mut errors, mut created, mut roots) = (Vec::new(), Vec::new(), Vec::new());
         self.fresh(|ui| {

@@ -32,6 +32,10 @@ pub(crate) struct Template {
     /// of text of a block: with the HTML preset, rows built in a text (a
     /// `p`, a `span`, a line) are pieces of that text.
     pub host: Option<String>,
+    /// The rows around the `<repeat>` (what `item$1`, `item$2` stand for
+    /// in its rows), when a component put such names into a document
+    /// ([`DataStore::outer_items`]): the scope of the place it was made in.
+    pub outer: Option<String>,
 }
 
 /// A template keeps a small document of its own when that lets go of this
@@ -49,10 +53,10 @@ impl Template {
         if doc.spans.is_none() && doc.nodes.len() >= TEMPLATE_SAVES {
             let (small, tops) = doc.subtrees(&children);
             if small.nodes.len() + TEMPLATE_SAVES <= doc.nodes.len() && small.nodes.len() * 2 <= doc.nodes.len() {
-                return Template { doc: Arc::new(small), children: tops, sandbox, host };
+                return Template { doc: Arc::new(small), children: tops, sandbox, host, outer: None };
             }
         }
-        Template { doc: doc.clone(), children, sandbox, host }
+        Template { doc: doc.clone(), children, sandbox, host, outer: None }
     }
 }
 
@@ -97,8 +101,14 @@ impl Row {
 pub(crate) struct DataStore {
     /// list path -> repeats showing it
     pub(crate) repeats: HashMap<String, Vec<Repeat>>,
-    /// While building a row: what `item` stands for.
+    /// While building a row: what `item` stands for. With rows around it
+    /// that a component's names read (`outer_items`), they follow after a
+    /// `|` each, the nearest first: `item$1` is the second.
     scope: Option<String>,
+    /// A document has `item$1` names (a component with no node put the
+    /// expression of a caller inside a `<repeat>` of its template): the
+    /// templates of repeats keep the rows around them from now on.
+    pub(crate) outer_items: bool,
     /// While building a row: the host of its template (see
     /// [`Template::host`]), for the templates inside it.
     pub(crate) row_host: Option<String>,
@@ -130,14 +140,29 @@ struct Show {
 }
 
 impl DataStore {
-    /// Resolve `item.x` against the row being built. None: `item` used outside a repeat.
+    /// Resolve `item.x` against the row being built, and `item$1.x`
+    /// against the row of the repeat around that one. None: `item` used
+    /// outside a repeat.
     pub fn scoped(&self, path: &str) -> Option<String> {
-        let rest = match path.strip_prefix("item") {
-            Some("") => "",
-            Some(r) if r.starts_with('.') => r,
+        let Some(rest) = path.strip_prefix("item") else { return Some(path.to_string()) };
+        let (level, rest) = match rest.as_bytes().first() {
+            None | Some(b'.') => (0, rest),
+            Some(b'$') => {
+                let end = rest.find('.').unwrap_or(rest.len());
+                match rest[1..end].parse::<usize>() {
+                    Ok(l) => (l, &rest[end..]),
+                    Err(_) => return Some(path.to_string()),
+                }
+            }
             _ => return Some(path.to_string()),
         };
-        self.scope.as_ref().map(|s| format!("{s}{rest}"))
+        let row = self.scope.as_ref()?.split('|').nth(level)?;
+        Some(format!("{row}{rest}"))
+    }
+
+    /// The rows a new template keeps (see [`Template::outer`]).
+    pub(crate) fn outer_scope(&self) -> Option<String> {
+        if self.outer_items { self.scope.clone() } else { None }
     }
 
     /// The row that is being built: what `item` stands for.
@@ -493,7 +518,11 @@ impl Ui {
 
     /// Build the template once for the row whose data lives under `scope`.
     pub(crate) fn instantiate(&mut self, template: &Template, scope: &str, errors: &mut Vec<Diagnostic>) -> Vec<NodeId> {
-        self.instantiate_in(template, Some(scope.to_string()), errors)
+        let scope = match &template.outer {
+            Some(outer) => format!("{scope}|{outer}"),
+            None => scope.to_string(),
+        };
+        self.instantiate_in(template, Some(scope), errors)
     }
 
     /// Build the template once. `scope`: what `item` stands for in it.

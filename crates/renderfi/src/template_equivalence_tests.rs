@@ -445,8 +445,19 @@ pub(super) fn apply(ui: &mut Ui, st: &State) {
     }
 }
 
+/// A UI for a page of these tests. (The names the page's own style
+/// uses are atoms before anything else: a page that names other things
+/// first, a component, has the same atoms in its styles.)
+pub(super) fn new_ui() -> Ui {
+    let ui = Ui::with_threads(1);
+    for name in ["sans-serif", "light", "dark"] {
+        ui.context().intern(name);
+    }
+    ui
+}
+
 pub(super) fn build(src: &str, st: Option<&State>) -> Result<Ui, String> {
-    let mut ui = Ui::with_threads(1);
+    let mut ui = new_ui();
     if let Some(st) = st {
         apply(&mut ui, st);
     }
@@ -574,7 +585,9 @@ pub(super) fn differ(a: &Ui, b: &Ui) -> Option<String> {
     if sa != sb {
         let (i, (x, y)) = sa.iter().zip(&sb).enumerate().find(|(_, (x, y))| x != y)?;
         let (dx, dy) = (format!("{:#?}", x.1.0), format!("{:#?}", y.1.0));
-        let fields: Vec<String> = dx.lines().zip(dy.lines()).filter(|(p, q)| p != q).map(|(p, q)| format!("  twin {} / written out {}", p.trim(), q.trim())).take(8).collect();
+        // (with the line before: the name of the field a value is in)
+        let (lx, ly): (Vec<&str>, Vec<&str>) = (dx.lines().collect(), dy.lines().collect());
+        let fields: Vec<String> = (0..lx.len().min(ly.len())).filter(|&i| lx[i] != ly[i]).map(|i| format!("  twin {} / written out {} (after: {})", lx[i].trim(), ly[i].trim(), lx[i.saturating_sub(1)].trim())).take(8).collect();
         return Some(format!("style {i} of node at line {} ({}) differs:\n{}\n{}", x.0, la[x.0], fields.join("\n"), la.join("\n")));
     }
     None

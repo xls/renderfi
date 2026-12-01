@@ -19,9 +19,10 @@
 //! values, and its node count with the page written with `<show>` and
 //! `<repeat>` only.
 //!
-//! `RF_CASES`, `RF_STEPS`, `RF_SEED`, `RF_ALL` as in the other file.
+//! `RF_CASES` (cases) and `RF_SEED` (one case: the seed a failure
+//! printed), as in the other file. Every failing case is printed.
 
-use super::template_equivalence_tests::{N, Rng, State, apply, body, build, case, change, differ, page, plain_page, same, state, twin_page};
+use super::template_equivalence_tests::{N, Rng, State, apply, body, build, case, change, differ, new_ui, page, plain_page, same, state, twin_page};
 use crate::*;
 use std::fmt::Write as _;
 
@@ -56,6 +57,11 @@ struct Writer<'a> {
     next: usize,
     /// Extract components at all (false: the writer is the plain twin).
     on: bool,
+    /// The content of a named slot is being written: each node at its
+    /// top gets this `slot="..."` attribute.
+    slot: Option<String>,
+    /// The attribute for the tag that is written next.
+    tag_slot: String,
 }
 
 /// Does the subtree read the row of a `<repeat>` that is not inside it?
@@ -118,9 +124,12 @@ impl Writer<'_> {
 
     fn kids(&mut self, kids: &[N], out: &mut String) {
         let mut i = 0;
+        let slot = self.slot.take();
         while i < kids.len() {
-            // a run of elements as a component with several roots
-            let run = kids[i..].iter().take_while(|n| matches!(n, N::El(..))).count();
+            self.tag_slot = slot.as_ref().map(|s| format!(" slot=\"{s}\"")).unwrap_or_default();
+            // a run of nodes (elements, text, templates) as a component
+            // with several roots
+            let run = (kids.len() - i).min(4);
             if self.on && run >= 2 && self.r.chance(8) {
                 let n = 2 + self.r.below(run - 1);
                 self.component(&kids[i..i + n], out);
@@ -137,9 +146,10 @@ impl Writer<'_> {
 
     fn node(&mut self, n: &N, out: &mut String) {
         let f = self.frames.len() - 1;
+        let slot = std::mem::take(&mut self.tag_slot);
         match n {
             N::El(tag, c, k) => {
-                let _ = write!(out, "<{tag} class=\"{c}\">");
+                let _ = write!(out, "<{tag} class=\"{c}\"{slot}>");
                 self.kids(k, out);
                 let _ = write!(out, "</{tag}>");
             }
@@ -156,13 +166,13 @@ impl Writer<'_> {
             }
             N::Show(k, c) => {
                 let s = self.global(&format!("s{k}"), "bool");
-                let _ = write!(out, "<show when={{{s}}}>");
+                let _ = write!(out, "<show when={{{s}}}{slot}>");
                 self.kids(c, out);
                 out.push_str("</show>");
             }
             N::Repeat(k, c) => {
                 let l = self.global(&format!("l{k}"), "list");
-                let _ = write!(out, "<repeat each={{{l}}}>");
+                let _ = write!(out, "<repeat each={{{l}}}{slot}>");
                 self.top().repeats += 1;
                 self.kids(c, out);
                 self.top().repeats -= 1;
@@ -174,7 +184,7 @@ impl Writer<'_> {
             }
             N::ItemShow(c) => {
                 let row = self.item(f);
-                let _ = write!(out, "<show when={{{row}.on}}>");
+                let _ = write!(out, "<show when={{{row}.on}}{slot}>");
                 self.kids(c, out);
                 out.push_str("</show>");
             }
@@ -183,6 +193,7 @@ impl Writer<'_> {
 
     /// Write the elements `roots` as a use of a new component.
     fn component(&mut self, roots: &[N], out: &mut String) {
+        let slot = std::mem::take(&mut self.tag_slot);
         let name = format!("c{}", self.next);
         self.next += 1;
         let site = self.frames.len() - 1;
@@ -193,14 +204,19 @@ impl Writer<'_> {
         let mut slots: Vec<(String, String)> = Vec::new();
         let mut use_class = String::new();
         for (ri, root) in roots.iter().enumerate() {
-            let N::El(tag, c, k) = root else { unreachable!() };
+            let N::El(tag, c, k) = root else {
+                // (text, a value, a <show> or a <repeat> at the top of the template)
+                self.node(root, &mut template);
+                continue;
+            };
             // with one root some classes come from the use site
             let mut own = c.as_str();
-            if roots.len() == 1 && self.r.chance(50) {
-                if let Some((first, rest)) = c.split_once(' ') {
-                    own = first;
-                    use_class = rest.to_string();
-                }
+            if roots.len() == 1
+                && self.r.chance(50)
+                && let Some((first, rest)) = c.split_once(' ')
+            {
+                own = first;
+                use_class = rest.to_string();
             }
             let _ = write!(template, "<{tag} class=\"{own}\">");
             self.template_kids(k, me, ri, &mut slots, &mut template);
@@ -209,7 +225,7 @@ impl Writer<'_> {
         let frame = self.frames.pop().unwrap();
         let props = if frame.props.is_empty() { String::new() } else { format!(" props=\"{}\"", frame.props.join(" ")) };
         let _ = writeln!(self.defs, "<component name=\"{name}\"{props}>{template}</component>");
-        let _ = write!(out, "<{name}");
+        let _ = write!(out, "<{name}{slot}");
         if !use_class.is_empty() {
             let _ = write!(out, " class=\"{use_class}\"");
         }
@@ -217,14 +233,8 @@ impl Writer<'_> {
             let _ = write!(out, " {a}");
         }
         out.push('>');
-        for (slot, content) in slots {
-            // (the content of a named slot is one element with slot="..":
-            // a <show> with no box holds it, so nothing is added)
-            if slot.is_empty() {
-                out.push_str(&content);
-            } else {
-                let _ = write!(out, "<show when={{true}} slot=\"{slot}\">{content}</show>");
-            }
+        for (_, content) in slots {
+            out.push_str(&content);
         }
         let _ = write!(out, "</{name}>");
     }
@@ -235,14 +245,17 @@ impl Writer<'_> {
         let mut i = 0;
         while i < kids.len() {
             let default_free = !slots.iter().any(|s| s.0.is_empty());
-            // (a slot takes elements and templates; loose text at the
-            // edge of a slot is a seam of the parser)
-            let slottable = |n: &N| matches!(n, N::El(..) | N::Show(..) | N::Repeat(..));
+            // (any node can go through the default slot: elements,
+            // templates, text; a named slot takes nodes with a tag, which
+            // carry slot="name")
+            let tagged = |n: &N| matches!(n, N::El(..) | N::Show(..) | N::Repeat(..) | N::ItemShow(..));
+            let slottable = |n: &N| default_free || tagged(n);
             if slottable(&kids[i]) && self.r.chance(25) {
-                let run = kids[i..].iter().take_while(|n| slottable(n)).count();
+                let named = !default_free || (tagged(&kids[i]) && self.r.chance(40));
+                let run = kids[i..].iter().take_while(|n| if named { tagged(n) } else { true }).count();
                 let n = 1 + self.r.below(run);
-                let name = if default_free && self.r.chance(60) { String::new() } else { format!("s{root}x{}", slots.len()) };
-                let content = self.slot_content(&kids[i..i + n], me);
+                let name = if named { format!("s{root}x{}", slots.len()) } else { String::new() };
+                let content = self.slot_content(&kids[i..i + n], me, &name);
                 let _ = if name.is_empty() { write!(out, "<slot/>") } else { write!(out, "<slot name=\"{name}\"/>") };
                 slots.push((name, content));
                 i += n;
@@ -250,19 +263,19 @@ impl Writer<'_> {
             }
             match &kids[i] {
                 // a slot inside a <show> of the component
-                N::Show(k, c) if self.r.chance(30) && c.iter().all(slottable) => {
+                N::Show(k, c) if self.r.chance(30) && c.iter().all(tagged) => {
                     let s = self.global(&format!("s{k}"), "bool");
                     let name = format!("s{root}x{}", slots.len());
-                    let content = self.slot_content(c, me);
+                    let content = self.slot_content(c, me, &name);
                     let _ = write!(out, "<show when={{{s}}}><slot name=\"{name}\"/></show>");
                     slots.push((name, content));
                 }
                 // a slot inside a <repeat> of the component: its content
                 // is built once per row, and cannot read that row
-                N::Repeat(k, c) if self.r.chance(30) && c.iter().all(slottable) && !free_item(c, 0) => {
+                N::Repeat(k, c) if self.r.chance(30) && c.iter().all(tagged) && !free_item(c, 0) => {
                     let l = self.global(&format!("l{k}"), "list");
                     let name = format!("s{root}x{}", slots.len());
-                    let content = self.slot_content(c, me);
+                    let content = self.slot_content(c, me, &name);
                     let _ = write!(out, "<repeat each={{{l}}}><slot name=\"{name}\"/></repeat>");
                     slots.push((name, content));
                 }
@@ -277,10 +290,11 @@ impl Writer<'_> {
 
     /// Write `kids` as the content of a slot of the component of frame
     /// `me`: with the names of the place of its use site.
-    fn slot_content(&mut self, kids: &[N], me: usize) -> String {
+    fn slot_content(&mut self, kids: &[N], me: usize, name: &str) -> String {
         let site = self.frames[me].site;
         self.frames.push(Frame { kind: Kind::Slot, site, repeats: 0, props: Vec::new(), args: Vec::new(), row: None });
         let mut s = String::new();
+        self.slot = (!name.is_empty()).then(|| name.to_string());
         self.kids(kids, &mut s);
         self.frames.pop();
         s
@@ -290,7 +304,7 @@ impl Writer<'_> {
 /// The page with parts of it taken out into components.
 fn component_page(kids: &[N], seed: u64) -> String {
     let mut r = Rng::new(seed ^ 0xC0FF_EE00);
-    let mut w = Writer { r: &mut r, frames: vec![Frame { kind: Kind::Page, site: 0, repeats: 0, props: Vec::new(), args: Vec::new(), row: None }], defs: String::new(), next: 0, on: true };
+    let mut w = Writer { r: &mut r, frames: vec![Frame { kind: Kind::Page, site: 0, repeats: 0, props: Vec::new(), args: Vec::new(), row: None }], defs: String::new(), next: 0, on: true, slot: None, tag_slot: String::new() };
     let mut s = String::new();
     w.kids(kids, &mut s);
     let defs = w.defs;
@@ -311,7 +325,16 @@ fn check(kids: &[N], states: &[State], seed: u64) -> Result<(), String> {
         let flat = plain_page(kids, st);
         let fresh = build(&flat, None)?;
         let report = |d: String| format!("step {k}: {d}\n--- page with components\n{src}\n--- written-out body\n{}\n--- state\n{st:?}", body(&flat));
-        if let Some(d) = differ(&ui, &fresh) {
+        // (the page with <show> and <repeat> written by hand is the
+        // measure: where that one differs from the written-out page, a
+        // seam of the templates that the other file lists, the page
+        // with components differs in the same way)
+        if let Some(d) = differ(&ui, &twin) {
+            return Err(report(format!("against the page with templates only: {d}")));
+        }
+        if differ(&twin, &fresh).is_none()
+            && let Some(d) = differ(&ui, &fresh)
+        {
             return Err(report(d));
         }
         let (a, b) = (count_nodes(&ui), count_nodes(&twin));
@@ -344,9 +367,8 @@ fn count_nodes(ui: &Ui) -> usize {
 }
 
 #[test]
-#[ignore = "components with no node are not built yet"]
 fn components_lay_out_as_their_markup_written_out() {
-    let steps = rf_util::env::number("RF_STEPS").unwrap_or(10) as usize;
+    let steps = 10;
     let seeds: Vec<u64> = match rf_util::env::number("RF_SEED") {
         Some(s) => vec![s],
         None => {
@@ -354,9 +376,10 @@ fn components_lay_out_as_their_markup_written_out() {
             (0..rf_util::env::number("RF_CASES").unwrap_or(120)).map(|_| r.next()).collect()
         }
     };
-    let all = std::env::var_os("RF_ALL").is_some();
     let mut failed = 0;
     let mut used = 0;
+    // (slots, rows as props, lists, conditions, classes, named slots)
+    let mut kinds = [0usize; 6];
     for seed in seeds {
         let (kids, mut states) = case(seed, steps);
         // (a few more changes: the rows and conditions the components read)
@@ -366,18 +389,20 @@ fn components_lay_out_as_their_markup_written_out() {
             let s = change(&mut r, states.last().unwrap(), &mut key);
             states.push(s);
         }
-        used += component_page(&kids, seed).matches("<component ").count();
+        let src = component_page(&kids, seed);
+        used += src.matches("<component ").count();
+        for (k, what) in ["<slot", ":record", ":list", ":bool", " class=\"", "<slot name"].iter().enumerate() {
+            kinds[k] += src.matches(what).count();
+        }
+
         if let Err(e) = check(&kids, &states, seed) {
-            let msg = format!("RF_SEED={seed} RF_STEPS={steps} fails:\n{e}");
-            if !all {
-                panic!("{msg}");
-            }
-            eprintln!("{msg}\n");
+            eprintln!("RF_SEED={seed} fails:\n{e}\n");
             failed += 1;
         }
     }
     assert_eq!(failed, 0, "cases failed");
-    assert!(used > 0 || rf_util::env::number::<u64>("RF_SEED").is_some(), "the cases use no component");
+    eprintln!("{used} components; slots, rows as props, lists, conditions, classes, named slots: {kinds:?}");
+    assert!((used > 0 && kinds.iter().all(|&k| k > 0)) || rf_util::env::number::<u64>("RF_SEED").is_some() || rf_util::env::number::<u64>("RF_CASES").is_some(), "the cases do not use every part: {used} components, {kinds:?}");
 }
 
 /// The page `src` (components and a body that uses them) with the state
@@ -398,7 +423,6 @@ fn same_page(defs: &str, body: &str, st: &State, written: &str) -> Ui {
 /// writes out 44 times. The page's CSS reaches inside (`.lb-face
 /// .avatar`), and the avatar is the first child of its holder.
 #[test]
-#[ignore = "components with no node are not built yet"]
 fn the_avatar_of_the_port_is_the_markup_written_out() {
     let css = "<style>.lb-face .avatar { position: relative; border-radius: 50% } .lb-face > :first-child { margin-left: 3px }
         .avatar-inner { position: absolute; inset: 2.5px; display: flex; align-items: center; justify-content: center }
@@ -444,7 +468,6 @@ fn the_avatar_of_the_port_is_the_markup_written_out() {
 /// and 66): two lines that differ in one letter are one component, used
 /// twice in each row with the row as a prop and the row's action.
 #[test]
-#[ignore = "components with no node are not built yet"]
 fn the_shelf_spine_of_the_port_is_the_markup_written_out() {
     let def = r#"<component name="shelf-spine" props="book:record side:enum(l|r)" actions="go">
       <span class={"eshelf-spine eshelf-spine--" + side} on-click="@go"><span class="eshelf-spine-in"><span class="eshelf-spine-name" style={"font-size: " + book.size}>{book.t}</span><show when={book.on}><span class="eshelf-spine-tag">{book.t}</span></show></span></span>
@@ -459,7 +482,7 @@ fn the_shelf_spine_of_the_port_is_the_markup_written_out() {
     let flat: String = ["x", "y"].iter().map(|t| format!(r#"<div class="eshelf-book">{}{}</div>"#, spine("l", t), spine("r", t))).collect();
     let mut st = state(&[], &[], &[&["x", "y"]]);
     let src = page(&body).replacen("<body", &format!("{def}<body"), 1);
-    let mut ui = Ui::with_threads(1);
+    let mut ui = new_ui();
     apply(&mut ui, &st);
     for k in ["0", "1"] {
         ui.set_data(&format!("l0.{k}.size"), "12px");
@@ -482,7 +505,6 @@ fn the_shelf_spine_of_the_port_is_the_markup_written_out() {
 
 /// Small pages, one rule each.
 #[test]
-#[ignore = "components with no node are not built yet"]
 fn rules_of_components_with_no_node() {
     let none = state(&[], &[], &[]);
     // no node of its own: its roots are children of the place of the use
@@ -533,11 +555,10 @@ fn rules_of_components_with_no_node() {
 
 /// A component uses itself inside a `<repeat>`: a tree of rows.
 #[test]
-#[ignore = "components with no node are not built yet"]
 fn a_component_uses_itself() {
     let def = r#"<component name="branch" props="node:record"><div class="e"><b class="e">{node.t} </b><repeat each={node.kids}><branch node={item}/></repeat></div></component>"#;
     let src = page(r#"<repeat each={tree}><branch node={item}/></repeat>"#).replacen("<body", &format!("{def}<body"), 1);
-    let mut ui = Ui::with_threads(1);
+    let mut ui = new_ui();
     ui.set_list("tree", vec![Row::new("a").with("t", "a"), Row::new("b").with("t", "b")]);
     ui.set_list("tree.a.kids", vec![Row::new("a1").with("t", "a1"), Row::new("a2").with("t", "a2")]);
     ui.set_list("tree.a.kids.a2.kids", vec![Row::new("x").with("t", "deep")]);
@@ -554,7 +575,6 @@ fn a_component_uses_itself() {
 /// `same` of the other file still holds for a page with no component
 /// (the writer with components off is the plain twin).
 #[test]
-#[ignore = "components with no node are not built yet"]
 fn a_page_with_no_component_is_not_changed() {
     same("<div class=\"e\"><repeat each={l0}><i class=\"e\">{item.t}</i></repeat></div>", &state(&[], &[], &[&["x ", "y "]]), "<div class=\"e\"><i class=\"e\">x </i><i class=\"e\">y </i></div>");
 }

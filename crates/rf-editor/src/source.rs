@@ -101,7 +101,7 @@ fn dedent(text: &str, base: &str) -> String {
 impl Src {
     /// Parse `text`. The error is the parser's first problem.
     pub fn parse(text: String) -> Result<Src, String> {
-        match rf_markup::parse_document_with(&text, ParseOptions { spans: true, html: false, values: None }) {
+        match rf_markup::parse_document_with(&text, ParseOptions { spans: true, html: false, values: None, defer_flow: false }) {
             Ok(doc) => Ok(Src { text, doc }),
             Err(d) => Err(d.first().map(|d| d.to_string()).unwrap_or_else(|| "the markup does not parse".into())),
         }

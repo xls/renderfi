@@ -2361,6 +2361,10 @@ fn sized_by_style(style: &rf_layout::Style) -> bool {
         && matches!(style.flex_basis, Auto | Px(_))
         && (style.flex_shrink == 0.0 || (style.min_size.width != Auto && style.min_size.height != Auto))
 }
+mod open_component;
+pub use open_component::{ComponentKind, ComponentUse};
+#[cfg(test)]
+mod open_component_tests;
 #[cfg(test)]
 mod component_equivalence_tests;
 #[cfg(test)]

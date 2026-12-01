@@ -1218,7 +1218,8 @@ impl Ui {
                 Some(s) => format!("the signal '{}'", s.path),
                 None => "a binding".to_string(),
             };
-            self.frame.warn(format!("{what} could not set '{name}' of <{tag}>: {e}"));
+            let site = self.site_note(node);
+            self.frame.warn(format!("{what} could not set '{name}' of <{tag}>: {e}{site}"));
             return;
         }
         self.signal_set_hooks(node, prop);
@@ -1292,7 +1293,8 @@ impl Ui {
                         let tag = self.ctx.type_info(node).and_then(|t| self.ctx.atom_name(t.name)).unwrap_or_default();
                         let src = self.signals.bindings[i as usize].as_ref().map(|b| b.expr.source.to_string()).unwrap_or_default();
                         error = Some(format!("could not set '{name}' of <{tag}>: {e}").into());
-                        self.frame.warn(format!("{{{src}}} could not set '{name}' of <{tag}>: {e}"));
+                        let site = self.site_note(node);
+                        self.frame.warn(format!("{{{src}}} could not set '{name}' of <{tag}>: {e}{site}"));
                     }
                 }
             }

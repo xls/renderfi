@@ -1024,7 +1024,7 @@ impl Ui {
     /// document's limits when a sandboxed document is built. `depth`: how
     /// deep in the including file the include is.
     pub(crate) fn parse_included(&mut self, text: &str, depth: usize) -> Result<rf_markup::Document, Vec<crate::Diagnostic>> {
-        let Some(b) = self.sandbox.building else { return rf_markup::parse_document_with(text, self.parse_options()) };
+        let Some(b) = self.sandbox.building else { return rf_markup::parse_document_with(text, self.markup_options()) };
         let start = rf_markup::Pos { line: 1, col: 1 };
         let fail = |message: String| Err(vec![crate::Diagnostic { pos: start, message }]);
         let Some(doc) = self.sandbox.docs.get(&b.doc) else { return fail("the document is gone".into()) };
