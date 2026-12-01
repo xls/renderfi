@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- The avatar of litty's leaderboard (gap 94): every child of the 40 x 40
+     div is out of the flow (through shows or not), so the div has no line
+     box, no strut. Chromium: the picture at 0 0 40 x 40, the initial box at
+     2.5 2.5 35 x 35, the ring at 0 0 40 x 40, the name beside the face on
+     the same top. Four rows: the two shows true and false in turn. -->
+<html><body style="margin:0; font: 16px sans-serif">
+  <style>
+    .row { display: flex; align-items: flex-start; gap: 8px; height: 48px }
+    .avatar { position: relative; width: 40px; height: 40px; flex: none }
+    .pic { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50% }
+    .init { position: absolute; inset: 2.5px; display: flex; align-items: center; justify-content: center }
+    .ring { position: absolute; inset: 0 }
+    .stat { position: absolute; width: 10px; height: 10px }
+  </style>
+  <div class="row"><div class="avatar" id="v1"> <show when={true}><img class="pic" id="p1" alt="" src="can.png"></show> <show when={true}><div class="init" id="n1">A</div></show> <div class="ring" id="r1"></div> <span class="stat" id="s1"></span> </div><span id="t1">Ada</span></div>
+  <div class="row"><div class="avatar" id="v2"> <show when={true}><img class="pic" id="p2" alt="" src="can.png"></show> <show when={false}><div class="init">A</div></show> <div class="ring" id="r2"></div> <span class="stat" id="s2"></span> </div><span id="t2">Ada</span></div>
+  <div class="row"><div class="avatar" id="v3"> <show when={false}><img class="pic" alt="" src="can.png"></show> <show when={true}><div class="init" id="n3">A</div></show> <div class="ring" id="r3"></div> <span class="stat" id="s3"></span> </div><span id="t3">Ada</span></div>
+  <div class="row"><div class="avatar" id="v4"> <show when={false}><img class="pic" alt="" src="can.png"></show> <show when={false}><div class="init">A</div></show> <div class="ring" id="r4"></div> <span class="stat" id="s4"></span> </div><span id="t4">Ada</span></div>
+</body></html>

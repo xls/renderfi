@@ -1,0 +1,18 @@
+<link rel="preset" href="html">
+<body style="background: #222; margin: 0; padding: 10px; display: flex; gap: 10px; flex-wrap: wrap">
+  <style>
+    .host { position: relative; display: block; width: 64px; height: 64px; overflow: hidden; background: #000; }
+    .host img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  </style>
+  <!-- A picture that is position: absolute, inset 0, 100% by 100%, from a rule, in a 64 x 64 box.
+       Chromium: the picture is 64 x 64 at the box's corner in every box (gap 92 of the litty port).
+       a: the picture alone. b: then a <b> with words. c: then plain words. d: words before it.
+       e: inside a span with words. f: inside a show. g: a div, then an element. -->
+  <span class="host" id="ha"><img id="a" alt="" src="can.png"></span>
+  <span class="host" id="hb"><img id="b" alt="" src="can.png"><b>AB</b></span>
+  <span class="host" id="hc"><img id="c" alt="" src="can.png">AB</span>
+  <span class="host" id="hd">AB<img id="d" alt="" src="can.png"></span>
+  <span class="host" id="he"><span>AB<img id="e" alt="" src="can.png">CD</span></span>
+  <span class="host" id="hf"><show when="true"><img id="f" alt="" src="can.png"></show>AB</span>
+  <div class="host" id="hg"><img id="g" alt="" src="can.png"><i>AB</i></div>
+</body>

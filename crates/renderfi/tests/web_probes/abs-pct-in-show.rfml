@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- An absolute img sized in percent (calc(100% - 4px)) inside a boxless <show>,
+     inside a positioned 48 x 48 div. Its containing block is the div, so
+     Chromium makes it 44 x 44 (React has no element for the condition).
+     litty: every avatar on the leaderboard (gap 94). -->
+<html><body style="margin:0">
+<div class="a1" id="a1" style="position:relative;display:inline-block;width:48px;height:48px">
+  <show when={true}><img class="i1" id="i1" alt="" src="can.png" style="position:absolute;left:2px;top:2px;width:calc(100% - 4px);height:calc(100% - 4px)"></show>
+</div>
+<div class="a2" id="a2" style="position:relative;display:inline-block;width:48px;height:48px">
+  <img class="i2" id="i2" alt="" src="can.png" style="position:absolute;left:2px;top:2px;width:calc(100% - 4px);height:calc(100% - 4px)">
+</div>
+</body></html>
