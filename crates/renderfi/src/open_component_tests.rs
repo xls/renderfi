@@ -277,3 +277,29 @@ fn spaces_around_a_use_follow_its_content() {
     let (a, b) = (rect("<div>Save <blk/> <b id=\"n\">now</b></div>", "#n"), rect("<div>Save <div class=\"blk\">b</div> <b id=\"n\">now</b></div>", "#n"));
     assert_eq!(a, b);
 }
+
+/// From code, a use is markup: `load_markup` of a use alone gives the
+/// root element of the template (in any language the API reaches).
+#[test]
+fn a_use_alone_is_markup_for_code() {
+    let mut ui = Ui::with_threads(1);
+    ui.load_components(r#"<component name="solo" props="t n:int=1"><box class="solo"><text>{t} {n}</text></box></component>"#).unwrap();
+    ui.set_data("user.name", "Ada");
+    let node = ui.load_markup(r#"<solo class="mine" t={user.name} n={2}/>"#).unwrap();
+    assert_eq!(type_of(&ui, node), "box");
+    assert_eq!(ui.get(node, "class").unwrap().as_str(), Some("solo mine"));
+    assert_eq!(text_of(&ui, kids(&ui, node)[0]), "Ada 2");
+    assert_eq!(ui.component_uses(node).len(), 1);
+    assert_eq!(ui.open_component_info("solo"), Some(("", None)));
+}
+
+/// A document that is not trusted does not use the app's components
+/// with no node: its tags are checked by their own names.
+#[test]
+fn a_document_that_is_not_trusted_does_not_use_them() {
+    let (mut ui, _) = load(r#"<box><component name="secret"><text>{app.token}</text></component><box id="frame"/></box>"#);
+    let frame = ui.find("frame").unwrap();
+    let e = ui.load_document(frame, DocumentSource::Markup { text: "<box><secret/></box>", base: None }, &DocumentPolicy::untrusted()).unwrap_err();
+    assert!(e.contains("secret"), "{e}");
+    assert!(kids(&ui, frame).is_empty());
+}
