@@ -34,7 +34,7 @@ fn page(net: &Later, src: &str) -> (Ui, NodeId) {
 
 /// Update until `done`, at most 5 seconds; `each` checks every frame.
 fn frames(ui: &mut Ui, mut each: impl FnMut(&mut Ui, usize), mut done: impl FnMut(&mut Ui) -> bool) -> usize {
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     for n in 0.. {
         ui.update(60.0, 40.0);
         each(ui, n);

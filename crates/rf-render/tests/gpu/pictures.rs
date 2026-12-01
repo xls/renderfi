@@ -109,7 +109,7 @@ fn frame(ui: &mut Ui, gpu: &mut Gpu) -> rf_render::Surface {
 /// Frames until every card shows `want`; each frame every card shows
 /// one of `may` (its colors, by card).
 fn frames_until(ui: &mut Ui, gpu: &mut Gpu, want: &[u32], may: &[&[u32]]) -> usize {
-    let t = std::time::Instant::now();
+    let t = rf_util::time::Instant::now();
     for n in 0.. {
         let s = frame(ui, gpu);
         let shown: Vec<u32> = (0..want.len()).map(|i| card_pixel(&s, i)).collect();
