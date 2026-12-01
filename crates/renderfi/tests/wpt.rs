@@ -86,7 +86,7 @@ fn run_page(root: &Path, rel: &str, ahem: &[u8]) -> Outcome {
     for _ in 0..3 {
         ui.update(WIDTH, HEIGHT);
     }
-    if std::env::var_os("RF_WPT_DUMP").is_some() {
+    if rf_util::env::on("RF_WPT_DUMP") {
         println!("{rel}:\n{}", ui.dump_tree());
     }
     let nodes = match ui.select(&selector) {
@@ -343,9 +343,9 @@ fn read_expected(path: &Path) -> BTreeMap<String, Expected> {
 fn wpt_boxes() {
     let root = dir();
     let ahem = std::fs::read(root.join("Ahem.ttf")).expect("tests/wpt/Ahem.ttf");
-    let only = std::env::var("RF_WPT_ONLY").ok();
-    let verbose = std::env::var_os("RF_WPT_VERBOSE").is_some();
-    let write = std::env::var_os("RF_WPT_WRITE").is_some();
+    let only = rf_util::env::text("RF_WPT_ONLY");
+    let verbose = rf_util::env::on("RF_WPT_VERBOSE");
+    let write = rf_util::env::on("RF_WPT_WRITE");
     let expected_path = root.join("expected-failures.txt");
     let expected = read_expected(&expected_path);
     let mut results = BTreeMap::new();
