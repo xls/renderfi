@@ -20,7 +20,7 @@
 //!   the node or a node inside it (the paint order).
 //!
 //! Values: `x y w h right bottom mid` (the layout box; `mid` is the
-//! middle in x), `sx sy sw sh` (the box of the dump), `lines` (lines of
+//! middle in x), `sx sy sw sh smid` (the box of the dump; `smid` is its middle in x), `lines` (lines of
 //! text), `twide` (the width of its widest line), `color` (the text color, 0xRRGGBB).
 //!
 //! A probe whose gap is still open in renderfi is marked `.open("...")`:
@@ -91,6 +91,18 @@ const PROBES: &[Probe] = &[
     // transform with transform-box: view-box (Chromium .hid [0 0 0x0], .mv
     // [20 40 20x20], .painted [60 60 20x20])
     probe("svg-css-rules.rfml", 412.0, 300.0, &[".hid screen = 0 0 0 0", ".mv screen = 20 40 20 20", ".painted screen = 60 60 20 20"]),
+    // shapes in defs, clipPath and mask have zero boxes; a text's box is
+    // its glyphs (the advance, the font's ascent and descent), anchored by
+    // text-anchor, and its group goes around it and a rect (Chromium:
+    // .bt [127.2 6 45.6x20], .beta [120 4 60x24]; the text's width and
+    // height depend on the font: with renderfi's sans-serif (Noto Sans,
+    // taller than Arial) the text reaches 1 px over the rect)
+    probe(
+        "svg-defs-text-box.rfml",
+        412.0,
+        300.0,
+        &[".in-defs screen = 0 0 0 0", ".in-clip screen = 0 0 0 0", ".in-mask screen = 0 0 0 0", ".br screen = 120 4 60 24", ".bt smid = 150", ".bt sx > 120", ".bt sx < 135", ".bt sy > 2", ".bt sy < 8", ".bt sh > 16", ".bt sh < 26", ".beta sx = 120", ".beta sw = 60", ".beta sy = .bt sy"],
+    ),
     // transforms with calc() and var() move each box 100 px
     probe("transform-calc-var.rfml", 412.0, 500.0, &["#a sx = 110", "#b sx = 110", "#c sx = 110", "#d sx = 110", "#e sx = 110", "#f sx = 110", "#g sx = 110", "#h sx = 110", "#i sx = 110", "#j sx = 110"]),
     // words in a flex box that is a span lay out (gap 55)
@@ -175,6 +187,10 @@ fn dumped(ui: &Ui, sel: &str) -> Result<[f32; 4], String> {
 fn value(ui: &Ui, sel: &str, prop: &str) -> Result<f32, String> {
     if let Some(i) = ["sx", "sy", "sw", "sh"].iter().position(|p| *p == prop) {
         return Ok(dumped(ui, sel)?[i]);
+    }
+    if prop == "smid" {
+        let b = dumped(ui, sel)?;
+        return Ok(b[0] + b[2] / 2.0);
     }
     let n = node(ui, sel)?;
     let l = ui.layout(n).ok_or_else(|| format!("{sel} has no layout"))?;

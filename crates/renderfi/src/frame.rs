@@ -11685,7 +11685,8 @@ impl FrameState {
         let round = |v: f32| (v * 100.0).round() / 100.0;
         for (i, b) in v.element_boxes(l.content, l.style.text.svg_paint(), fonts) {
             let Some(s) = shapes.get(i) else { continue };
-            if b.is_none() && !web {
+            // (the runs of a text have no boxes of their own here: no line)
+            if b.is_none() && (!web || s.name == "tspan") {
                 continue;
             }
             let _ = write!(out, "{}~ {}", "  ".repeat(depth + level(i).saturating_sub(1)), s.name);
