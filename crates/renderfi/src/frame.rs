@@ -3750,6 +3750,27 @@ fn block_box(cs: &ComputedStyle) -> bool {
     (cs.items || cs.block) && !cs.inline_box && !cs.inline && !cs.layout.position.out_of_flow() && cs.layout.display != L::Display::None
 }
 
+/// The left side of the border box of a block on a line of its own in a
+/// text ([`block_box`], laid out as `b`) whose content box is `content`:
+/// as for a block in a block, by its margins, not by `text-align` (`x`:
+/// where the line put it). An `auto` margin takes the free room (both: half
+/// each, the box in the middle); with none the box is at the start side.
+fn block_in_line_x(content: Rect, s: &ComputedStyle, b: &InlineChild, x: f32) -> f32 {
+    let m = s.layout.margin;
+    let free = content.width - b.bx.width;
+    let (la, ra) = (m.left == L::Dimension::Auto, m.right == L::Dimension::Auto);
+    let left = match (la, ra) {
+        _ if free <= 0.0 => return x,
+        (true, true) => free * 0.5,
+        (true, false) => free,
+        (false, true) => 0.0,
+        (false, false) if s.text.rtl => free,
+        (false, false) => 0.0,
+    };
+    // (not on whole pixels: a block in a block is not either)
+    content.x + left + b.margin.0
+}
+
 /// Is `node` inside a text node: is its parent one, or a span inside one?
 /// A span among boxes is a text node of its own (see [`text_leaf`]); so
 /// is a span in a text node that lays its children out as boxes, and an
@@ -10105,6 +10126,10 @@ impl FrameState {
                     if !self.out_of_line.is_empty() {
                         self.out_of_line.remove(&c);
                     }
+                    let x = match (self.layout_style(c), self.inline.get(&c)) {
+                        (Some(s), Some(b)) if block_box(s) && !nl.style.text.vertical() => block_in_line_x(content, s, b, x),
+                        _ => x,
+                    };
                     stack.push((c, x, y));
                 }
             }

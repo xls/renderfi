@@ -518,12 +518,23 @@ impl Ui {
 
     /// Is markup node `c` a part of a run of text and inline elements in
     /// a block (`flex`: a button, where only text and spans are)? A bare
-    /// `<repeat>` or `<show>` is when all it holds is: its rows stand in
-    /// its place.
+    /// `<repeat>` or `<show>` is when it holds inline content: its rows
+    /// stand in its place, and a block among them (a span made a block, or
+    /// a div beside a span) stands on a line of its own in the line, by
+    /// the display it has when it is shown (frame.rs: a block in an
+    /// inline), so the line does not depend on what the template shows. A
+    /// template of only blocks is a block (in a button: one with any
+    /// block in it).
     fn html_inline(&self, doc: &Document, c: usize, flex: bool) -> bool {
         match &doc.nodes[c].kind {
             NodeKind::Text(_) => true,
-            NodeKind::Element { .. } if bare_template(doc, c) => doc.nodes[c].children.iter().all(|&k| self.html_inline(doc, k, flex)),
+            NodeKind::Element { .. } if bare_template(doc, c) => {
+                let kids = &doc.nodes[c].children;
+                let inline = |&k: &usize| self.html_inline(doc, k, flex);
+                // (white space between blocks is no inline content)
+                let blank = |k: &&usize| matches!(&doc.nodes[**k].kind, NodeKind::Text(t) if t.trim_ascii().is_empty());
+                if flex { kids.iter().all(inline) } else { kids.iter().all(|k| blank(&k)) || kids.iter().filter(|k| !blank(k)).any(inline) }
+            }
             NodeKind::Element { tag, .. } => self.html_span(tag) || (!flex && self.type_of(tag).is_some_and(|t| self.html.as_ref().is_some_and(|h| h.inline.contains(&t)))),
         }
     }

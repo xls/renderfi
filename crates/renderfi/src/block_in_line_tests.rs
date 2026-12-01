@@ -30,6 +30,103 @@ fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.05
 }
 
+const HEAD: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 16px sans-serif"><style>
+.box { width: 300px }
+.r { display: block; width: fit-content; margin: 0 auto 24px; padding: 2px 8px }
+.end { display: block; width: 100px; margin-left: auto }
+.start { display: block; width: 100px; margin-right: auto }
+.wide { display: block; margin: 0 auto }
+.blk { display: block }
+.inl { display: inline }
+</style>"#;
+
+/// The centred fit-content span of the probe, in a bare show among blocks,
+/// among text and as the rows of a repeat: in the middle of the 300 px box
+/// on a line of its own, as the same span written out and as a div.
+#[test]
+fn a_block_span_in_a_show_is_a_block_of_its_own() {
+    let src = format!(
+        "{HEAD}<div class=\"box\" id=\"a\"><h2 id=\"h\" style=\"margin: 0\">Name</h2><show when={{true}}><span id=\"r1\" class=\"r\">Epic charm</span></show><ol id=\"l\" style=\"margin: 0; height: 40px\"></ol></div>\
+         <div class=\"box\" id=\"b\">before <show when={{true}}><span id=\"r2\" class=\"r\">Epic charm</span></show> after</div>\
+         <div class=\"box\" id=\"c\">before <span id=\"r3\" class=\"r\">Epic charm</span> after</div>\
+         <div class=\"box\" id=\"d\">before <repeat each={{rows}}><span class=\"r row\">{{item.t}}</span></repeat> after</div>\
+         <div class=\"box\" id=\"e\">before <show when={{true}}><div id=\"r5\" class=\"r\">Epic charm</div></show> after</div>\
+         <div class=\"box\"><show when={{true}}><span id=\"s1\" class=\"end\">x</span><span id=\"s2\" class=\"start\">y</span><span id=\"s3\" class=\"wide\">z</span></show></div></body>"
+    );
+    let mut ui = Ui::with_threads(1);
+    ui.set_list("rows", vec![Row::new("a").with("t", "Epic charm"), Row::new("b").with("t", "Epic charm")]);
+    let root = ui.load_markup(&src).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 800.0);
+    eprintln!("{}", ui.dump_tree());
+    let (h, r1, l) = (rect(&ui, "h"), rect(&ui, "r1"), rect(&ui, "l"));
+    assert!(near(r1.0 + r1.2 / 2.0, 150.0), "{r1:?}");
+    assert!(r1.2 < 120.0, "fit-content: {r1:?}");
+    assert!(near(r1.1, h.1 + h.3), "right under the heading: {r1:?} {h:?}");
+    assert!(near(l.1, r1.1 + r1.3 + 24.0), "the list 24 px under it: {l:?} {r1:?}");
+    for id in ["r2", "r3", "r5"] {
+        let r = rect(&ui, id);
+        assert!(near(r.0 + r.2 / 2.0, 150.0), "#{id} {r:?}");
+        assert!(near(r.2, r1.2), "#{id} {r:?} {r1:?}");
+    }
+    let (r2, r3, r5) = (rect(&ui, "r2"), rect(&ui, "r3"), rect(&ui, "r5"));
+    assert!(near(r2.1 - rect(&ui, "b").1, r3.1 - rect(&ui, "c").1), "{r2:?} {r3:?}");
+    assert!(near(r5.1 - rect(&ui, "e").1, r3.1 - rect(&ui, "c").1), "{r5:?} {r3:?}");
+    let rows = ui.select(".row").unwrap();
+    assert_eq!(rows.len(), 2);
+    for n in rows {
+        let r = ui.layout(n).unwrap().rect;
+        assert!(near(r.x + r.width / 2.0, 150.0), "row {r:?}");
+    }
+    // margin-left: auto at the end, margin-right: auto at the start, width auto as wide as the box
+    let (s1, s2, s3) = (rect(&ui, "s1"), rect(&ui, "s2"), rect(&ui, "s3"));
+    assert!(near(s1.0, 200.0) && near(s1.2, 100.0), "{s1:?}");
+    assert!(near(s2.0, 0.0) && near(s2.2, 100.0), "{s2:?}");
+    assert!(near(s3.0, 0.0) && near(s3.2, 300.0), "{s3:?}");
+}
+
+const TOGGLE: &str = r#"<div class="box" id="t">before <show when={on}><span id="k" class={cls}>Epic charm</span></show> after <repeat each={rows}><span class={item.c}>{item.t}</span></repeat> end</div></body>"#;
+
+fn toggle_data(ui: &mut Ui, on: bool, cls: &str, rows: &[&str]) {
+    ui.set_data("on", on);
+    ui.set_data("cls", cls);
+    ui.set_list("rows", rows.iter().enumerate().map(|(i, c)| Row::new(i.to_string()).with("c", *c).with("t", "row")).collect());
+}
+
+/// The display of a show's child changes while the page runs (its class:
+/// a block, inline, a centred block), and the rows of a repeat turn into
+/// blocks and back: the line follows each time, as a new build of the
+/// page does.
+#[test]
+fn the_line_follows_the_display_of_a_show_child() {
+    let src = format!("{HEAD}{TOGGLE}");
+    let steps: &[(bool, &str, &[&str])] = &[(true, "inl", &["inl"]), (true, "r", &["blk", "inl"]), (true, "blk", &["r", "r"]), (false, "r", &[]), (true, "r", &["inl", "blk", "r"]), (true, "inl", &["inl"])];
+    let mut ui = Ui::with_threads(1);
+    toggle_data(&mut ui, steps[0].0, steps[0].1, steps[0].2);
+    let root = ui.load_markup(&src).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 600.0);
+    for (k, &(on, cls, rows)) in steps.iter().enumerate() {
+        toggle_data(&mut ui, on, cls, rows);
+        ui.update(400.0, 600.0);
+        let mut fresh = Ui::with_threads(1);
+        toggle_data(&mut fresh, on, cls, rows);
+        let root = fresh.load_markup(&src).unwrap();
+        fresh.set_root(root).unwrap();
+        fresh.update(400.0, 600.0);
+        assert_eq!(ui.dump_tree(), fresh.dump_tree(), "step {k}");
+        let t = rect(&ui, "t");
+        if on {
+            let r = rect(&ui, "k");
+            match cls {
+                "r" => assert!(near(r.0 + r.2 / 2.0, 150.0) && r.1 > t.1 + 10.0, "step {k}: a centred block {r:?}"),
+                "blk" => assert!(near(r.0, 0.0) && near(r.2, 300.0) && r.1 > t.1 + 10.0, "step {k}: a block {r:?}"),
+                _ => assert!(near(r.1, t.1) && r.0 > 20.0, "step {k}: in the line {r:?}"),
+            }
+        }
+    }
+}
+
 const SVG: &str = r##"<svg width="12" height="12" viewBox="0 0 12 12"><rect width="12" height="12" fill="#fff"/></svg>"##;
 
 /// litty's crowd count (gap 151): an svg, an img and an inline-block at
