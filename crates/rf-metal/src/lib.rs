@@ -30,9 +30,11 @@
 //! # What differs from rf-vulkan
 //!
 //! - Memory is shared with the CPU on Apple GPUs: the instance and clip
-//!   tables are written straight into the buffers the GPU reads, and atlas
-//!   texels go from the CPU page into the texture with one call
-//!   (`replaceRegion`, no staging buffer).
+//!   tables are written straight into the buffers the GPU reads. Atlas
+//!   texels go through a buffer of the frame's slot and a blit in the
+//!   frame's command buffer, as on Vulkan: a write straight into the
+//!   texture (`replaceRegion`) would happen at once, while a frame in
+//!   flight may still read the texels it changes.
 //! - A frame in flight is waited for through its command buffer
 //!   (`waitUntilCompleted`), which is Metal's fence. No blocks are needed.
 //! - Command buffers keep what they use alive, so a texture or buffer can
@@ -98,6 +100,8 @@ struct FrameSlot {
     submitted: u64,
     instances: Buffer,
     clips: Buffer,
+    /// The atlas texels this frame uploads (see `upload`).
+    staging: Buffer,
 }
 
 /// Where a frame is drawn.
@@ -164,7 +168,7 @@ impl MetalDevice {
             unsafe { Gpu::replace_region(texture.id(), Region::new(0, 0, 1, 1), [0u8; 4].as_ptr(), 4) };
             dummies.push(texture);
         }
-        let slots = (0..FRAMES_IN_FLIGHT).map(|_| FrameSlot { last: None, timed: false, submitted: 0, instances: Buffer::EMPTY, clips: Buffer::EMPTY }).collect();
+        let slots = (0..FRAMES_IN_FLIGHT).map(|_| FrameSlot { last: None, timed: false, submitted: 0, instances: Buffer::EMPTY, clips: Buffer::EMPTY, staging: Buffer::EMPTY }).collect();
         let mut device = MetalDevice {
             gpu,
             lcd: options.lcd_text.unwrap_or(true),
@@ -254,6 +258,9 @@ unsafe impl rf_render::gpu::Device for MetalDevice {
     type Scope = Pool;
 
     const KEEPS_ALIVE: bool = true;
+    /// A blit from a buffer starts each region at a multiple of the
+    /// texel size (4 bytes for BGRA8).
+    const UPLOAD_ALIGN: (usize, usize) = (1, 16);
 
     fn new(options: &MetalOptions) -> Result<MetalDevice, Error> {
         let _pool = Pool::new();
@@ -404,26 +411,21 @@ unsafe impl rf_render::gpu::Device for MetalDevice {
         // a frame that still uses it keeps it alive
     }
 
-    /// Copy the changed atlas regions into the page textures, straight from
-    /// the CPU pages: no staging buffer.
-    fn upload(&mut self, _slot: usize, atlas: &Atlas, uploads: &[PageUpload], pages: &mut [Obj], _total: usize, reset: bool) -> Result<(), Error> {
-        // `replaceRegion` writes at once, not in the order of the command
-        // queue. New sprites go where no frame in flight reads. After an
-        // atlas reset places are used again, so those frames must be done.
-        if reset {
-            rf_render::gpu::Device::wait_idle(self);
-        }
+    /// Copy the changed atlas regions into the page textures: into the
+    /// slot's staging buffer, then a blit in the frame's command buffer.
+    /// The queue runs the blit after the frames before it, so a frame in
+    /// flight never sees texels change under it (an atlas reset, a page of
+    /// pictures cleared for new ones, the pages reused every frame).
+    fn upload(&mut self, slot: usize, atlas: &Atlas, uploads: &[PageUpload], pages: &mut [Obj], total: usize, _reset: bool) -> Result<(), Error> {
+        let command_buffer = self.frame();
+        let staging = &mut self.slots[slot].staging;
+        self.gpu.grow(staging, total)?;
         for upload in uploads {
-            let (index, [x0, y0, x1, y1]) = (upload.page, upload.rect);
-            let page = &atlas.pages()[index];
-            let bytes_per_pixel = page.format().bytes_per_pixel();
-            let (pixels, row) = (page.pixels(), page.size() as usize * bytes_per_pixel);
-            let start = y0 as usize * row + x0 as usize * bytes_per_pixel;
-            let last = (y1 - y0 - 1) as usize * row + (x1 - x0) as usize * bytes_per_pixel;
-            assert!(start + last <= pixels.len(), "the dirty region is outside its atlas page");
-            // SAFETY: the rows read are inside `pixels`, checked above.
-            unsafe { Gpu::replace_region(pages[index].id(), Region::new(x0, y0, upload.width(), upload.height()), pixels.as_ptr().add(start), row) };
+            upload.write(&atlas.pages()[upload.page], staging.bytes_mut());
         }
+        // SAFETY: the frame's command buffer has no encoder open (uploads
+        // come first); the regions are inside the buffer and the textures.
+        unsafe { layers::copy_from_buffer(command_buffer, staging.id(), uploads.iter().map(|u| (u.offset, u.row_pitch, u.rect, pages[u.page].id()))) };
         Ok(())
     }
 

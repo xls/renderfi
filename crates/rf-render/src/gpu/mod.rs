@@ -514,6 +514,10 @@ pub struct Builder {
     path_sprites: Vec<(Region, [i32; 2])>,
     /// Scratch list for the tiles of one image.
     image_tiles: Vec<sprites::Tile>,
+    /// Where the open pass's pixels are in the frame (the corner of the
+    /// layer it draws, in whole pixels): a picture's place in the frame,
+    /// for `Sprites::image`.
+    picture_origin: [i32; 2],
     /// The backend can draw `KIND_LCD` into the next target.
     lcd: bool,
     /// Strokes of one color are drawn as line pieces (`line.rs`). On by
@@ -573,6 +577,7 @@ impl Builder {
             polylines: Default::default(),
             path_sprites: Vec::new(),
             image_tiles: Vec::new(),
+            picture_origin: [0, 0],
             lcd: false,
             lines: rf_util::env::flag("RF_GPU_LINES") != Some(false),
             clear: 0,
@@ -1020,7 +1025,19 @@ impl Builder {
     fn push_image(&mut self, image: &crate::Image, at: [i32; 2], width: u32, height: u32, local: u32, tint: u32, nearest: bool) {
         let mut tiles = std::mem::take(&mut self.image_tiles);
         tiles.clear();
-        self.sprites.image(image, width, height, nearest, &mut tiles);
+        let place = [at[0] + self.picture_origin[0], at[1] + self.picture_origin[1]];
+        if let Some((w, h)) = self.sprites.image(image, place, width, height, nearest, &mut tiles) {
+            // a copy at another size stands in while this one waits: scaled to the box
+            self.push_device_transform(&[width as f32 / w as f32, 0.0, 0.0, height as f32 / h as f32, at[0] as f32, at[1] as f32], false);
+            if self.top().1 != Space::Hidden {
+                for tile in &tiles {
+                    self.push_sprite(tile.region, tile.at, KIND_COLOR | KIND_LOCAL | tile.joined, tint, 0.0);
+                }
+            }
+            self.pop_transform();
+            self.image_tiles = tiles;
+            return;
+        }
         for tile in &tiles {
             // Texel for pixel, each pixel is in one tile: nothing to join.
             // Filtered through a transform, the shader needs the shared edges.

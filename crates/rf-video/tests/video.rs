@@ -628,3 +628,93 @@ fn the_example_of_the_guide_plays_pauses_and_tells_the_time() {
     let s = state(&mut ui);
     assert_eq!((s.time, s.rate), (0.0, 2.0));
 }
+
+/// The attributes of a video as bindings, as a React port writes them
+/// (`poster={item.poster}`): each one drives the player, and a poster or
+/// a source that comes or changes later takes effect (gap 290).
+#[test]
+fn bound_attributes_drive_the_video_and_a_poster_can_come_later() {
+    let mut ui = Ui::with_threads(1);
+    let video = rf_video::install(&mut ui).unwrap();
+    video.set_threads(false);
+    video.add_source("a", clip(5, 10.0));
+    video.add_source("b", clip(30, 10.0));
+    ui.set_image("one.png", 2, 2, vec![0xFF11_2233; 4]);
+    ui.set_image("two.png", 2, 2, vec![0xFF44_5566; 4]);
+    ui.use_html_preset();
+    ui.set_data("src", "a");
+    ui.set_data("pic", "");
+    ui.set_data("stopped", true);
+    ui.set_data("again", false);
+    ui.set_data("quiet", true);
+    ui.set_data("rate", 1.0);
+    ui.set_data("at", 0.0);
+    ui.set_data("look", "width: 200px; height: 100px");
+    let markup = r#"<div><video id="v" src={src} poster={pic} paused={stopped} loop={again} muted={quiet} playback-rate={rate} current-time={at} style={look}></video></div>"#;
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    let app = TestApp::new(ui, (), (400.0, 300.0));
+    let v = app.ui.find("v").unwrap();
+    let mut s = Stage { app, video, v };
+    assert_eq!(s.app.ui.take_warnings(), Vec::<String>::new());
+    /// The pictures that are drawn: the first pixel and the size of each.
+    fn drawn(s: &mut Stage) -> Vec<(u32, f32, f32)> {
+        let list = s.app.ui.display_list().flatten();
+        list.cmds
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::Image { image, rect, .. } => Some((image.pixels[0] & 0xFF_FFFF, rect.width, rect.height)),
+                _ => None,
+            })
+            .collect()
+    }
+    let data = |s: &mut Stage, name: &str, value: Value| {
+        s.app.ui.set_data(name, value);
+        s.app.frame();
+    };
+    s.picture();
+    s.step(0.0);
+    assert_eq!(s.get("muted"), Value::Bool(true));
+    assert_eq!(drawn(&mut s), [(0, 200.0, 100.0)], "the first frame, and no poster yet");
+    // the poster comes later, and changes
+    data(&mut s, "pic", "one.png".into());
+    assert_eq!(drawn(&mut s), [(0, 200.0, 100.0), (0x11_2233, 100.0, 100.0)]);
+    data(&mut s, "pic", "two.png".into());
+    assert_eq!(drawn(&mut s), [(0, 200.0, 100.0), (0x44_5566, 100.0, 100.0)]);
+    // object-fit through a bound style: the frame and the poster follow
+    data(&mut s, "look", "width: 100px; height: 100px; object-fit: cover".into());
+    assert_eq!(drawn(&mut s), [(0, 200.0, 100.0), (0x44_5566, 100.0, 100.0)]);
+    data(&mut s, "look", "width: 100px; height: 100px; object-fit: fill".into());
+    assert_eq!(drawn(&mut s), [(0, 100.0, 100.0), (0x44_5566, 100.0, 100.0)]);
+    // the rate, then play: the poster goes, the frames come at double speed
+    data(&mut s, "rate", 2.0.into());
+    data(&mut s, "stopped", false.into());
+    assert_eq!(s.step(0.05), Some(1));
+    assert_eq!(drawn(&mut s), [(1, 100.0, 100.0)]);
+    assert!(close(s.state().rate, 2.0));
+    // loop and the position
+    data(&mut s, "again", true.into());
+    assert!(s.state().looping);
+    data(&mut s, "at", 0.3.into());
+    assert_eq!(s.step(0.0), Some(3));
+    // another source plays from its start
+    data(&mut s, "src", "b".into());
+    s.step(0.0);
+    assert_eq!(s.state().duration, 3.0);
+    assert_eq!(s.step(0.05), Some(1));
+    // a poster set from code on a video that had none
+    let mut ui = Ui::with_threads(1);
+    rf_video::install(&mut ui).unwrap();
+    ui.set_image("one.png", 2, 2, vec![0xFF11_2233; 4]);
+    ui.use_html_preset();
+    ui.set_data("auto", true);
+    let root = ui.load_markup(r#"<div><video id="v" src="missing.avi" autoplay={auto} style="width: 80px; height: 80px"></video></div>"#).unwrap();
+    ui.set_root(root).unwrap();
+    let app = TestApp::new(ui, (), (400.0, 300.0));
+    let v = app.ui.find("v").unwrap();
+    let mut s = Stage { app, video: s.video.clone(), v };
+    assert_eq!(s.get("paused"), Value::Bool(false), "a bound autoplay plays");
+    assert_eq!(drawn(&mut s), []);
+    s.set("poster", "one.png");
+    assert_eq!(drawn(&mut s), [(0x11_2233, 80.0, 80.0)]);
+}

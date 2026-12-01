@@ -538,14 +538,28 @@ impl Ui {
                     let what = if tag == "video" { "<video> is a placeholder: it shows the poster. To play video, install rf-video before the HTML preset is turned on (rf_video::install; guide page 'Video')" } else { "<audio> is not played yet: play sound from the app with rf-audio" };
                     self.frame.warn(what.into());
                 }
-                if let Some(poster) = attr("poster").filter(|p| !p.is_empty())
+                // The poster is an `img` child. A placeholder has one when
+                // it has the attribute; a poster that is a binding
+                // (`poster={item.poster}`) is the same binding on the
+                // image. A video has always one: the player gives it the
+                // `poster` of the video whenever that changes (a binding,
+                // or the app sets it later).
+                let bound = if tag == "video" { attrs.iter().find(|a| a.name == "poster" && matches!(a.value, AttrValue::Binding(_))) } else { None };
+                let poster = attr("poster").filter(|p| !p.is_empty());
+                if (poster.is_some() || bound.is_some() || (player && tag == "video"))
                     && let Ok(img) = self.ctx.create("img")
                 {
-                    let _ = self.ctx.set(img, atoms::SRC, poster);
-                    // (the poster of a player is placed like its pictures)
-                    let style = if player { "width: 100%; height: 100%; object-fit: inherit; object-position: inherit" } else { "width: 100%; height: 100%; object-fit: contain" };
-                    let _ = self.set_style(img, style);
+                    // (the poster is placed like the pictures of the video:
+                    // `contain` unless the video says otherwise)
+                    let _ = self.set_style(img, "width: 100%; height: 100%; object-fit: inherit; object-position: inherit");
                     let _ = self.ctx.append_child(node, img);
+                    if let Some(poster) = poster {
+                        let _ = self.ctx.set(img, atoms::SRC, poster);
+                    } else if let (Some(a), false) = (bound, player)
+                        && let Err(e) = self.apply_attr(img, &Attr { name: "src".into(), ..a.clone() })
+                    {
+                        self.frame.warn(format!("<video poster>: {e}"));
+                    }
                 }
             }
             _ => {}

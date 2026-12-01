@@ -442,6 +442,9 @@ pub(crate) fn value_attr(v: &Value) -> Option<AttrValue> {
 
 /// `class` or `style` of the root with what the use site gave: the two
 /// joined (`class`: with a space; `style`: the caller's last, so it wins).
+/// A side that is empty adds nothing, also when it is a binding that has
+/// no value while the page runs: a style is `a; b` only when both are
+/// there, and else the one that is.
 pub(crate) fn join_attr(name: &str, root: &AttrValue, given: &AttrValue) -> AttrValue {
     let sep = if name == "style" { "; " } else { " " };
     let piece = |v: &AttrValue| match v {
@@ -449,12 +452,23 @@ pub(crate) fn join_attr(name: &str, root: &AttrValue, given: &AttrValue) -> Attr
         AttrValue::Binding(b) => format!("({})", b.trim()),
         AttrValue::Flag => quote(""),
     };
-    match (root, given) {
-        (AttrValue::String(a), AttrValue::String(b)) if a.trim().is_empty() => AttrValue::String(b.clone()),
-        (AttrValue::String(a), AttrValue::String(b)) => AttrValue::String(format!("{}{sep}{b}", a.trim_end().trim_end_matches(';'))),
-        // (a class list in braces takes a list: each piece is one entry)
-        (a, b) if name == "class" => AttrValue::Binding(format!("[{}, {}]", piece(a), piece(b))),
-        (a, b) => AttrValue::Binding(format!("{} + {} + {}", piece(a), quote(sep), piece(b))),
+    // (a style: without the space and the `;` at its ends)
+    let text = |v: &AttrValue| match v {
+        AttrValue::String(s) if name == "style" => Some(s.trim().trim_end_matches(';').trim_end().to_string()),
+        AttrValue::String(s) => Some(s.clone()),
+        AttrValue::Flag => Some(String::new()),
+        AttrValue::Binding(_) => None,
+    };
+    match (text(root), text(given)) {
+        (Some(a), _) if a.trim().is_empty() => given.clone(),
+        (_, Some(b)) if b.trim().is_empty() => root.clone(),
+        (Some(a), Some(b)) => AttrValue::String(format!("{a}{sep}{b}")),
+        // (a class list in braces takes a list: each piece is one entry,
+        // and one with no value is left out)
+        _ if name == "class" => AttrValue::Binding(format!("[{}, {}]", piece(root), piece(given))),
+        (Some(a), None) => AttrValue::Binding(format!("{b} ? {} + {b} : {}", quote(&format!("{a}{sep}")), quote(&a), b = piece(given))),
+        (None, Some(b)) => AttrValue::Binding(format!("{a} ? {a} + {} : {}", quote(&format!("{sep}{b}")), quote(&b), a = piece(root))),
+        (None, None) => AttrValue::Binding(format!("{a} ? ({b} ? {a} + {} + {b} : {a}) : {b}", quote(sep), a = piece(root), b = piece(given))),
     }
 }
 

@@ -98,6 +98,7 @@ const STYLES: &str = "
   summary { cursor: pointer }
   summary::before { content: '\\25B8  ' }
   details[open] > summary::before { content: '\\25BE  ' }
+  video { object-fit: contain }
   video:not([width-hint]) { width: 300px }
   video:not([height-hint]) { height: 150px }
   audio { width: 300px; height: 54px; background-color: #f1f3f4 }

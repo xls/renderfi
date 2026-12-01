@@ -1,0 +1,15 @@
+<!-- The style of a use of a component and the style of the root of its
+     template: joined only when both are there. Written out (and in
+     Chromium): .a is <span class="a" style="color: rgb(255, 0, 0)">,
+     .b is <span class="b"> with no style, .c is <span class="c"
+     style="font-size: 20px; color: rgb(255, 0, 0)">, .d is <span class="d"
+     style="font-size: 20px">. No warning: a style with no value is none. -->
+<link rel="preset" href="html">
+<component name="plain-chip"><span class="chip">chip</span></component>
+<component name="big-chip"><span class="chip" style="font-size: 20px">chip</span></component>
+<body style="margin: 0; font: 16px sans-serif; color: rgb(0, 0, 255)">
+<p><plain-chip class="a" style={chip.red}/></p>
+<p><plain-chip class="b" style={chip.none}/></p>
+<p><big-chip class="c" style={chip.red}/></p>
+<p><big-chip class="d" style={chip.none}/></p>
+</body>
