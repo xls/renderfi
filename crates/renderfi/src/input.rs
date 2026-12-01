@@ -349,6 +349,10 @@ pub(crate) struct InputState {
     pub scopes: Vec<(NodeId, Option<NodeId>)>,
     /// The active focus scope: the last one in `scopes`.
     pub scope: Option<NodeId>,
+    /// The scope that holds the pointer: the last one in `scopes` that is
+    /// not only `aria-modal` (`NodeLayout::aria_modal`). Outside it, no
+    /// node takes the pointer.
+    pub pointer_scope: Option<NodeId>,
     /// The focus at the end of the last update: what a scope that opens
     /// gives the focus back to (the app may already have moved it inside).
     pub focus_seen: Option<NodeId>,
@@ -704,15 +708,18 @@ impl Ui {
     }
 
     /// The deepest node under (x, y) that takes pointer input. Inert nodes
-    /// and, while a focus scope is open, everything outside it take none.
+    /// and, while a `modal` focus scope is open, everything outside it take
+    /// none. (A scope made by `aria-modal` alone holds only the keyboard
+    /// focus: the pointer still reaches the nodes outside it, as in a
+    /// browser.)
     pub fn hit_test(&self, x: f32, y: f32) -> Option<NodeId> {
-        self.frame.hit_test(&self.ctx, &self.input.scroll, x, y).filter(|&h| self.in_scope(h))
+        self.frame.hit_test(&self.ctx, &self.input.scroll, x, y).filter(|&h| self.in_pointer_scope(h))
     }
 
     /// Like `hit_test`, but walks up from nodes that ignore the pointer, so
     /// scrolling still works over `pointer-events: none` content.
     pub(crate) fn hit_test_any(&self, x: f32, y: f32) -> Option<NodeId> {
-        self.hit_test(x, y).or_else(|| self.input.scope.or(self.ctx.root()))
+        self.hit_test(x, y).or_else(|| self.input.pointer_scope.or(self.ctx.root()))
     }
 
     // ---- focus scopes -------------------------------------------------------
@@ -732,6 +739,12 @@ impl Ui {
     /// True if `node` is inside the active focus scope (or there is none).
     pub fn in_scope(&self, node: NodeId) -> bool {
         self.input.scope.is_none_or(|s| self.ctx.tree().is_ancestor(s, node))
+    }
+
+    /// True if `node` is inside the scope that holds the pointer (or there
+    /// is none): see [`Ui::hit_test`].
+    pub(crate) fn in_pointer_scope(&self, node: NodeId) -> bool {
+        self.input.pointer_scope.is_none_or(|s| self.ctx.tree().is_ancestor(s, node))
     }
 
     /// True if `node` is `inert` or below an inert node (last update).
@@ -780,6 +793,8 @@ impl Ui {
         }
         self.input.scopes = scopes;
         self.input.scope = top;
+        // (a scope made by `aria-modal` alone does not hold the pointer)
+        self.input.pointer_scope = showing.iter().rev().copied().find(|&m| self.frame.layout(m).is_none_or(|l| !l.aria_modal));
         if top == before {
             return false;
         }
@@ -1105,8 +1120,9 @@ impl Ui {
     /// `hit`: the focus goes there, a text field puts its caret at the
     /// point, plain text starts a selection.
     fn press_focus(&mut self, hit: Option<NodeId>, x: f32, y: f32, mods: Modifiers) {
-        // a press on inert content (outside a focus scope) keeps the focus
-        if hit.is_some() || self.input.scope.is_none() {
+        // a press on inert content (outside a focus scope that holds the
+        // pointer) keeps the focus
+        if hit.is_some() || self.input.pointer_scope.is_none() {
             let target = hit.and_then(|h| self.focus_for_press(h)).or(hit);
             self.input.focus_by_pointer = true;
             self.set_focus(target);

@@ -2430,9 +2430,9 @@ impl Ui {
     }
 
     /// The node takes no input: `disabled` or `inert` here or above, or
-    /// outside the active focus scope.
+    /// outside the focus scope that holds the pointer.
     fn native_off(&self, node: NodeId) -> bool {
-        self.frame.layout(node).is_some_and(|l| l.is_off()) || !self.in_scope(node)
+        self.frame.layout(node).is_some_and(|l| l.is_off()) || !self.in_pointer_scope(node)
     }
 
     /// Where the focus is, for the paint hook.
