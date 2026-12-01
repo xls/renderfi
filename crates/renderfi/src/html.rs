@@ -152,6 +152,14 @@ const INLINE_TEXTS: &[&str] = &["a", "label", "button", "text"];
 /// The type of the text node made for loose text and inline elements in
 /// a box (an anonymous box of CSS).
 pub(crate) const ANONYMOUS: &str = "anonymous-text";
+
+/// Is `name` the type of an HTML element of the preset (or of the text it
+/// makes for loose text)? Such an element is no containing block of the
+/// absolute boxes below it unless it is positioned (containing.rs); in
+/// renderfi markup every box is one.
+pub(crate) fn is_element(name: &str) -> bool {
+    [BLOCKS, TEXTS, INLINE_TEXTS, SPANS, CONTENT_BOX, CONTENT_BOX_BUILTIN].iter().any(|l| l.contains(&name)) || matches!(name, ANONYMOUS | ANONYMOUS_SPAN | "p" | "img" | "button")
+}
 /// The type of a piece of loose text in an anonymous text.
 pub(crate) const ANONYMOUS_SPAN: &str = "anonymous-span";
 /// The element types of HTML whose box is the content box by default, as

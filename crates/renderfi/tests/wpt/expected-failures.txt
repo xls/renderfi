@@ -28,7 +28,7 @@ css-align/abspos/justify-self-vrl-ltr-htb.html	2/20	self-start and self-end of a
 css-align/abspos/justify-self-vrl-rtl-htb.html	2/20	self-start and self-end of an absolutely positioned box whose writing mode is not its containing block's	#16: div.item.rtl offset-y 20, expected 0
 css-align/abspos/stretch-intrinsic-size-htb-htb.html	1/12	an absolutely positioned box with an aspect ratio: the size the other axis gives it	#3: div.item.child width 20, expected 50
 css-align/abspos/stretch-intrinsic-size-htb-vrl.html	2/12	an absolutely positioned box with an aspect ratio: the size the other axis gives it	#2: div.item height 20, expected 40
-css-align/abspos/stretch-intrinsic-size-vrl-htb.html	5/12	an absolutely positioned box with an aspect ratio: the size the other axis gives it	#2: div.item width 20, expected 50
+css-align/abspos/stretch-intrinsic-size-vrl-htb.html	4/12	an absolutely positioned box with an aspect ratio: the size the other axis gives it	#2: div.item width 20, expected 50
 css-align/abspos/stretch-intrinsic-size-vrl-vrl.html	4/12	an absolutely positioned box with an aspect ratio: the size the other axis gives it	#3: div.item height 20, expected 40
 css-align/baseline-rules/synthesized-baseline-flexbox-001.html	5/7	synthesized baseline of a box without text (border, padding, margin)	#1: div.border-padding-margin offset-y 125, expected 30
 css-align/baseline-rules/synthesized-baseline-grid-001.html	7/7	synthesized baseline of a box without text (border, padding, margin)	#1: div.border-padding-margin offset-y 125, expected 30

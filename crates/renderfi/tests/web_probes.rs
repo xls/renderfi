@@ -376,6 +376,11 @@ const PROBES: &[Probe] = &[
     // on the scrim beside the panel reaches the scrim (gap 181; Chromium,
     // document.elementFromPoint)
     probe("aria-modal-scrim.rfml", 300.0, 300.0, &["hit 150 50 = .scrim", "hit 150 250 = .ok"]),
+    // an absolute box with `top: 0` in a parent that is not positioned (a
+    // flex row, a block, an inline span): at the top of its containing
+    // block, the nearest positioned ancestor (gap 180; Chromium: y 0, 200,
+    // 400, right: 12)
+    probe("abs-in-flex.rfml", 400.0, 600.0, &[".e1 y = 0", ".e2 y = 200", ".e3 y = 400", ".e1 right = 288", ".e2 right = 288", ".e3 right = 288", ".e1 h = 32"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at

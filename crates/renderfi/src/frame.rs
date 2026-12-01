@@ -23,6 +23,8 @@ use rf_util::time::Instant;
 
 #[path = "anchor_pos.rs"]
 mod anchor_pos;
+#[path = "containing.rs"]
+mod containing;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
@@ -1068,6 +1070,16 @@ pub(crate) struct FrameState {
     anchor_last: FastMap<NodeId, anchor_pos::LastTry>,
     /// The nodes with an `anchor-name`.
     anchor_named: FastSet<NodeId>,
+    /// The absolute nodes of a web page (HTML preset) with an inset: their
+    /// containing block may be above their parent (containing.rs).
+    cb_nodes: FastSet<NodeId>,
+    /// Of those placed against a block above the parent: the box rf-layout
+    /// gave them and the box they got (containing.rs).
+    cb_static: FastMap<NodeId, (L::Rect, L::Rect)>,
+    /// The absolute nodes in a text of a web page: the text, the
+    /// containing block they were placed against (None: the text) and its
+    /// box then (containing.rs).
+    cb_text: FastMap<NodeId, (NodeId, Option<NodeId>, Option<Rect>)>,
     /// A scroll offset moved the anchor of a node that tries other places
     /// or hides when it does not fit: the next update places it again.
     anchor_again: bool,
@@ -6239,6 +6251,9 @@ impl FrameState {
         self.anchors.clear();
         self.anchor_last.clear();
         self.anchor_named.clear();
+        self.cb_nodes.clear();
+        self.cb_static.clear();
+        self.cb_text.clear();
         self.attached.clear();
         self.layers.clear();
         self.modal_set.clear();
@@ -8278,6 +8293,17 @@ impl FrameState {
         if anchored || !self.anchors.is_empty() || cs.anchor.is_some() || !self.anchor_named.is_empty() {
             self.note_anchor(id, &cs, anchored);
         }
+        // (on a web page an absolute node with an inset: its containing
+        // block may be above its parent, containing.rs)
+        let in_block = pass.types.anonymous.is_some() && !anchored && id != pass.root && cs.layout.position == L::Position::Absolute && cs.layout.display != L::Display::None && {
+            let i = &cs.layout.inset;
+            [i.left, i.right, i.top, i.bottom].iter().any(|d| *d != L::Dimension::Auto)
+        };
+        if in_block {
+            self.cb_nodes.insert(id);
+        } else if !self.cb_nodes.is_empty() && self.cb_nodes.remove(&id) {
+            self.cb_static.remove(&id);
+        }
         let sticky = (cs.sticky || anchored) && id != pass.root;
         let stacked = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
         // a positioned node without a z-index: drawn after the in-flow
@@ -9404,6 +9430,11 @@ impl FrameState {
             self.place_nodes(&env, root, &todo, &mut rebuild);
         }
         rf_trace::zone!("ui.text.after");
+        // absolute nodes of a web page whose containing block is above
+        // their parent (containing.rs)
+        if !self.cb_nodes.is_empty() || !self.cb_text.is_empty() {
+            self.place_in_containing_blocks(ctx, fonts, font_set, inputs, types, root);
+        }
         // anchored nodes: placed next to their anchors, now that every
         // other box has its place (anchor_pos.rs)
         if !self.anchors.is_empty() {
@@ -9474,8 +9505,8 @@ impl FrameState {
     /// Where the local box of `c`, an absolute or fixed box in a text, is
     /// measured from. As every absolute box, it is placed against its
     /// parent's padding box: that of the text `text` (its box and style),
-    /// or for the anonymous text of the HTML preset that of the block it is
-    /// in (`block`); a fixed box against the window. An axis without insets
+    /// or on a web page that of its containing block (`block`: the nearest
+    /// positioned ancestor, containing.rs); a fixed box against the window. An axis without insets
     /// keeps the static position `corner` (where the box would be in the
     /// line). `None` when it has no box.
     fn out_of_line_origin(&self, c: NodeId, text: (Rect, &ComputedStyle), block: Option<NodeId>, corner: (f32, f32)) -> Option<(f32, f32)> {
@@ -10143,7 +10174,13 @@ impl FrameState {
                     // an absolute box: against its containing block
                     if self.layout_style(c).is_some_and(|s| s.layout.position.out_of_flow()) {
                         self.out_of_line.insert(c);
-                        let block = ctx.node(id).and_then(|n| n.parent).filter(|_| is_kind(ctx, id, types.anonymous));
+                        // (on a web page: the containing block, the nearest
+                        // positioned ancestor, containing.rs)
+                        let block = self.text_block(ctx, id, &nl.style, types);
+                        if types.anonymous.is_some() {
+                            let at = block.and_then(|b| self.layout(b)).map(|l| l.rect);
+                            self.cb_text.insert(c, (id, block, at));
+                        }
                         match self.out_of_line_origin(c, (rect, &nl.style), block, (x, y)) {
                             Some((x, y)) => stack.push((c, x, y)),
                             None => self.unplace(ctx, c),
