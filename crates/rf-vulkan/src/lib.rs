@@ -186,6 +186,10 @@ pub struct VulkanDevice {
     pass: (VkImage, VkImageLayout),
     /// GPU timestamps for the profiler (off unless tracing is on).
     timing: timing::Timing,
+    /// A frame was recorded and not submitted (`abandon`): the layout
+    /// changes of its uploads never ran, so the next upload starts every
+    /// page from nothing (the renderer sends all of each page again).
+    uploads_lost: bool,
 }
 
 /// The number of validation messages so far (see [`gpu::validation_message_count`]).
@@ -216,6 +220,7 @@ impl VulkanDevice {
             mesh3d: None,
             pass: (VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED),
             timing: timing::Timing::NONE,
+            uploads_lost: false,
         };
         d.init(options.calibrated_timestamps != Some(false))?;
         Ok(d)
@@ -667,6 +672,12 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
         self.submit_with(slot, &[], &[])
     }
 
+    fn abandon(&mut self, _slot: usize) {
+        self.uploads_lost = true;
+        // (their clear was in that frame too)
+        self.dummies.iter_mut().for_each(|d| d.ready = false);
+    }
+
     // ---- windows (swapchain.rs) ----
 
     fn acquire(&mut self, window: &mut SwapchainTarget, slot: usize, size: (u32, u32), _scale: f32, _clear: u32) -> Result<Option<Attachment>, Error> {
@@ -739,6 +750,7 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
     }
 
     fn upload(&mut self, slot: usize, atlas: &Atlas, uploads: &[PageUpload], pages: &mut [Texture], total: usize, _reset: bool) -> Result<(), Error> {
+        let lost = std::mem::take(&mut self.uploads_lost);
         let gpu = &self.gpu;
         let s = &mut self.slots[slot];
         gpu.grow_host_buffer(&mut s.staging, total, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, false)?;
@@ -752,7 +764,7 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
                 imageExtent: VkExtent3D { width: upload.width(), height: upload.height(), depth: 1 },
                 ..Default::default()
             };
-            let old = if texture.ready { VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } else { VK_IMAGE_LAYOUT_UNDEFINED };
+            let old = if texture.ready && !lost { VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } else { VK_IMAGE_LAYOUT_UNDEFINED };
             gpu.transition(s.cmd, texture.image.image, old, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             unsafe { (gpu.fns.vkCmdCopyBufferToImage)(s.cmd, s.staging.buffer, texture.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy) };
             gpu.transition(s.cmd, texture.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);

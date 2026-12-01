@@ -627,6 +627,10 @@ impl<D: Device> GpuRenderer<D> {
                 self.device.abandon(slot);
                 // (what the image and the buffers hold now is not known)
                 self.kept.forget();
+                // the atlas texels of this frame never reached the GPU:
+                // all pages go up again with the next frame (and the kept
+                // layers, drawn in this frame, are drawn again)
+                self.builder.textures_lost();
                 Err(e)
             }
         }

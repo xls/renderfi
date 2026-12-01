@@ -1500,6 +1500,8 @@ impl Ui {
     pub(crate) fn set_broken(&mut self, node: NodeId, on: bool) {
         self.set_state_bit(node, rf_markup::state::BROKEN, on);
         if on {
+            // the picture it kept while the file loaded goes (frame.rs, `image_of`)
+            self.frame.invalidate_layout_of(node);
             self.assets.broken.insert(node);
         } else {
             self.assets.broken.remove(&node);
@@ -1584,3 +1586,6 @@ pub(crate) fn unique(paths: Vec<String>) -> Vec<String> {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod swap_tests;
