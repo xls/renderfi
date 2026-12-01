@@ -78,3 +78,39 @@ fn bound_ids_reach_clip_paths_gradients_and_use() {
     ui.update(120.0, 40.0);
     assert_eq!((at(&mut ui, 10), at(&mut ui, 30), at(&mut ui, 60), at(&mut ui, 100)), (0xffffff, 0x0000ff, 0xff0000, 0x00ff00));
 }
+
+/// Gaps 170 and 171: every attribute of an inline svg can be bound, also
+/// the svg's own `viewBox` and `preserveAspectRatio`, a path's `d`, the
+/// geometry of the shapes and a `transform`; a new value draws anew.
+#[test]
+fn bound_geometry_and_view_box_draw_and_change() {
+    let markup = r##"<svg width="120" height="40" viewBox={vb} preserveAspectRatio={par} style="display: block">
+        <path d={d} fill="#fff"/>
+        <circle cx={cx} cy="2" r={r} fill="#f00"/>
+        <polygon points={pts} fill="#0f0"/>
+        <rect x="9" y="0" width="1" height="1" fill="#ff0" transform={tf}/>
+      </svg>"##;
+    let set = |ui: &mut Ui, vb: &str, d: &str, cx: i64| {
+        ui.set_data("vb", vb);
+        ui.set_data("par", "none");
+        ui.set_data("d", d);
+        ui.set_data("cx", cx);
+        ui.set_data("r", 1);
+        ui.set_data("pts", "6 0 8 0 8 4");
+        ui.set_data("tf", "translate(2 3)");
+    };
+    // (the viewBox 12 x 4 on 120 x 40: 10 px a unit)
+    let mut ui = page(markup, |ui| set(ui, "0 0 12 4", "M0 0h2v4h-2z", 4), 120.0, 40.0);
+    let at = |ui: &mut Ui, x, y| pixel(ui, 120.0, 40.0, x, y);
+    assert_eq!(at(&mut ui, 10, 20), 0xffffff, "the path");
+    assert_eq!(at(&mut ui, 40, 20), 0xff0000, "the circle");
+    assert_eq!(at(&mut ui, 75, 5), 0x00ff00, "the polygon");
+    assert_eq!(at(&mut ui, 115, 35), 0xffff00, "the moved rect");
+    assert_eq!(at(&mut ui, 25, 20), 0x0000ff, "nothing between");
+    // (a new path, circle place and viewBox: 20 px a unit)
+    set(&mut ui, "0 0 6 2", "M2 0h1v2h-1z", 1);
+    ui.update(120.0, 40.0);
+    assert_eq!(at(&mut ui, 50, 30), 0xffffff, "the new path");
+    assert_eq!(at(&mut ui, 20, 30), 0xff0000, "the circle in its new place");
+    assert_eq!(at(&mut ui, 110, 30), 0x0000ff, "the old path is gone");
+}

@@ -361,7 +361,20 @@ const PROBES: &[Probe] = &[
         400.0,
         &["#b1 y = #b2 y - 30", "#f1 y = #f2 y - 30", "#f1 h = #f2 h", "#f1 w = #f2 w", "#b3 y = #b4 y - 30", "#f3 y = #f4 y - 30", "#f3 h = #f4 h", "#f3 w = #f4 w"],
     ),
+    // a path's `d` and an svg's `viewBox` bound to data: three black squares
+    // in each box, as when written (gaps 170, 171; Chromium)
+    probe("svg-bound-path.rfml", 400.0, 140.0, SQUARES).with(qr),
 ];
+
+/// The pixels of svg-bound-path.rfml (Chromium): in each box the square at
+/// the top left and the one in the middle are black, between them white.
+const SQUARES: &[&str] = &["no warnings", "pixel 50 50 = 0x000000", "pixel 80 50 = 0xffffff", "pixel 70 70 = 0x000000", "pixel 180 50 = 0x000000", "pixel 210 50 = 0xffffff", "pixel 200 70 = 0x000000", "pixel 310 50 = 0x000000", "pixel 340 50 = 0xffffff", "pixel 330 70 = 0x000000"];
+
+/// The data of svg-bound-path.rfml: the path of the squares and the viewBox.
+fn qr(ui: &mut Ui) {
+    ui.set_data("d", "M1 1h2v2h-2zM5 1h2v2h-2zM3 3h2v2h-2z");
+    ui.set_data("vb", "0 0 8 6");
+}
 
 /// The pixels of the KindMark probes (Chromium, 300 x 170). The marks with
 /// the same mask id (3 and 4) are checked away from the count: Chromium

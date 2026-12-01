@@ -175,7 +175,9 @@ pub(crate) fn shape_declarations(index: Option<&rf_markup::StyleIndex>, host: El
                 let k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
                 props.push((el, k, v.trim().to_string(), false));
             }
-        } else if bound && !rf_markup::SHAPE_PROPERTIES.contains(&name) && !name.starts_with("--") {
+        } else if bound && (el == 0 || !rf_markup::SHAPE_PROPERTIES.contains(&name)) && !name.starts_with("--") {
+            // (a bound attribute of the svg itself, `viewBox`, `fill`: an
+            // attribute of the picture's root; the page's CSS wins over it)
             if let Some(v) = rf_markup::substitute_vars(value, vars) {
                 over.push((el, name.to_string(), v.into_owned()));
             }
