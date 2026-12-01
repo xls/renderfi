@@ -438,6 +438,15 @@ const PROBES: &[Probe] = &[
     // not wrap (nowrap): as wide as that span (gap 183; Chromium: .name
     // 104.3, .ep 104.3 x 19.59)
     probe("block-in-flex-item-span.rfml", 300.0, 80.0, &[".ep w = .name w", ".ep x = .name x", ".ep y > .name y + 10"]),
+    // an absolute box with `left: calc(<percent> + <length>)`, also with a
+    // var(): placed by it, as by a plain percent (gap 271; Chromium: x
+    // 137.7 in the 372 px box, right at 360)
+    probe("abs-left-calc-pct-var.rfml", 400.0, 320.0, &[".a x = 137.703", ".b x = 137.703", ".c x = 137.703", ".a right = 360", ".c right = 360", "no warnings"]),
+    // an inline-flex button with negative block margins and its label in
+    // spans: the line is as high as the strut, the button's margin box on
+    // its baseline (gap 272; Chromium: #wrap 24 high, #b's top at 11.5; boxes in
+    // text stand on whole pixels)
+    probe("inline-flex-negative-margin.rfml", 300.0, 120.0, &["#wrap h = 24", "#b y > 11", "#b y < 12.5", "#b h = 44"]),
     // a video whose poster is a binding shows the poster, like one with a
     // literal poster, cut by the video's object-fit (gap 290; Chromium:
     // the picture fills both boxes of 140 x 78.75, `cover`: the red band
