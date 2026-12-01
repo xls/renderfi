@@ -1520,7 +1520,7 @@ pub fn parse_animations(value: &str, errors: &mut Vec<String>) -> Vec<Animation>
         let name = at(7).trim_matches(['"', '\'']);
         let count = match at(3) {
             "infinite" => Some(None),
-            n => n.parse::<f64>().ok().filter(|n| *n >= 0.0).map(Some),
+            n => n.parse::<f64>().ok().or_else(|| rf_core::types::math_number(n)).filter(|n| *n >= 0.0).map(Some),
         };
         let direction = match at(4) {
             "reverse" => Some(Direction::Reverse),

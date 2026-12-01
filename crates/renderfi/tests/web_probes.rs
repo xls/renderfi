@@ -212,6 +212,8 @@ const PROBES: &[Probe] = &[
     probe("clamp-inline-children.rfml", 300.0, 300.0, &["#d w = 200", "#d h = #one h * 2"]),
     // a mask with a calc() with a var(), clamp(), min(), max() in its size or position paints as one with px; its url() is relative to the stylesheet (gap 95)
     probe("mask-url-relative.rfml", 480.0, 80.0, &["no warnings", "pixel 10 10 = 0xffffff", "pixel 30 10 = 0x000000", "pixel 50 10 = 0xffffff", "pixel 10 30 = 0x000000", "pixel 90 10 = 0xffffff", "pixel 110 10 = 0x000000", "pixel 130 10 = 0xffffff", "pixel 90 30 = 0x000000", "pixel 170 10 = 0x000000", "pixel 190 10 = 0xffffff", "pixel 250 10 = 0xffffff", "pixel 270 10 = 0x000000", "pixel 290 10 = 0xffffff", "pixel 250 30 = 0x000000", "pixel 330 10 = 0xffffff", "pixel 350 10 = 0x000000", "pixel 370 10 = 0xffffff", "pixel 330 30 = 0x000000", "pixel 410 10 = 0xffffff", "pixel 430 10 = 0x000000", "pixel 450 10 = 0xffffff", "pixel 410 30 = 0x000000"]).with(probe_files),
+    // a z-index that is a calc() with a var() counts: the box with 89 is over the one with 88 (gap 135)
+    probe("z-index-calc-var.rfml", 200.0, 100.0, &["no warnings", "top 100 50 = #b", "pixel 100 50 = 0x008000", "pixel 10 10 = 0xff0000"]),
     probe("custom-property-in-where.rfml", 412.0, 200.0, &["#a color = #white color", "#b color = #white color", "#c color = #white color", "#d color = #white color", "#e color = #white color", "#red color < #white color"]),
     // textarea rows (6, and 2 by default) and cols, and a bound maxlength; the soft
     // keyboard attributes give no warning

@@ -475,6 +475,45 @@ pub fn coerce_prop(name: Atom, v: &Value, kind: &Kind, interner: &mut Interner) 
     }
 }
 
+/// The number a math function gives (`calc(88 + 1)`, `calc(2 * 3)`), when
+/// it is a plain number (no unit, no percentage). `None` for other text.
+pub fn math_number(s: &str) -> Option<f64> {
+    let s = s.trim();
+    if !s.contains('(') {
+        return None;
+    }
+    Length::parse(s).filter(|l| l.unit == crate::value::LengthUnit::Px && l.value.is_finite()).map(|l| l.value as f64)
+}
+
+/// `text` with each `calc()`, `min()`, `max()` or `clamp()` that gives a
+/// plain number put in as that number, rounded to a whole number (the line
+/// numbers of `grid-row`: `span calc(1 + 1)`).
+pub fn whole_numbers(text: &str) -> std::borrow::Cow<'_, str> {
+    const FUNCTIONS: [&str; 4] = ["calc(", "min(", "max(", "clamp("];
+    if !FUNCTIONS.iter().any(|f| text.contains(f)) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = FUNCTIONS.iter().filter_map(|f| rest.find(f)).min() {
+        out.push_str(&rest[..i]);
+        let open = rest[i..].find('(').map_or(i, |o| i + o);
+        let mut depth = 0;
+        let end = rest[open..].char_indices().find_map(|(k, c)| {
+            depth += (c == '(') as i32 - (c == ')') as i32;
+            (depth == 0).then_some(open + k + 1)
+        });
+        let Some(end) = end else { break };
+        match math_number(&rest[i..end]) {
+            Some(n) => out.push_str(&format!("{}", n.round() as i64)),
+            None => out.push_str(&rest[i..end]),
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
+
 /// A value of `quotes`: `auto`, `none`, `match-parent`, or an even number
 /// of quoted strings.
 fn quotes_value(s: &str) -> bool {
@@ -509,9 +548,12 @@ fn aspect_ratio(s: &str) -> Option<f64> {
     if s.is_empty() {
         return Some(0.0);
     }
-    let (w, h) = match s.split_once('/') {
-        Some((w, h)) => (w.trim().parse::<f64>().ok()?, h.trim().parse::<f64>().ok()?),
-        None => (s.parse::<f64>().ok()?, 1.0),
+    let number = |t: &str| t.trim().parse::<f64>().ok().or_else(|| math_number(t));
+    // (a `/` inside a math function is its own)
+    let (w, h) = match crate::effects::split_top(s, '/')[..] {
+        [w, h] => (number(w)?, number(h)?),
+        [w] => (number(w)?, 1.0),
+        _ => return None,
     };
     (w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0).then(|| if h > 0.0 { w / h } else { 0.0 })
 }
@@ -540,7 +582,8 @@ pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, 
         },
         (Kind::Int, Value::Int(i)) => Value::Int(*i),
         (Kind::Int, Value::Float(f)) if f.fract() == 0.0 && f.is_finite() => Value::Int(*f as i64),
-        (Kind::Int, Value::String(s)) => Value::Int(s.trim().parse().map_err(|_| mismatch())?),
+        // (a whole number, or math that gives a number: `calc(88 + 1)`, rounded to the nearest)
+        (Kind::Int, Value::String(s)) => Value::Int(s.trim().parse().ok().or_else(|| math_number(s).map(|n| n.round() as i64)).ok_or_else(mismatch)?),
         (Kind::Float, Value::Float(f)) if f.is_finite() => Value::Float(*f),
         (Kind::Float, Value::Int(i)) => Value::Float(*i as f64),
         (Kind::Float, Value::String(s)) => match s.trim().strip_suffix("px").unwrap_or(s.trim()).parse::<f64>() {
@@ -549,6 +592,8 @@ pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, 
             // a number with another unit, a percentage or math: it becomes
             // a number when the style is computed (`2em`, `50%`, `calc()`)
             Err(_) => match Length::parse(s) {
+                // (math that gives a plain number is that number)
+                Some(l) if l.unit == crate::value::LengthUnit::Px && l.value.is_finite() => Value::Float(l.value as f64),
                 Some(l) if l.is_number() => Value::Length(l),
                 _ => return Err(mismatch()),
             },
@@ -582,7 +627,7 @@ pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, 
             Some(a) => Value::Atom(a),
             // an enum of numbers (font-weight: 100 ... 900) takes any whole
             // number from 1 to 1000 (variable fonts)
-            None => match s.trim().parse::<f64>() {
+            None => match s.trim().parse::<f64>().ok().or_else(|| math_number(s)).ok_or(()) {
                 Ok(n) if (1.0..=1000.0).contains(&n) && allowed.iter().any(|a| interner.name(*a).is_some_and(|x| x.parse::<u32>().is_ok())) => Value::Int(n.round() as i64),
                 _ => return Err(mismatch()),
             },
@@ -590,4 +635,21 @@ pub fn coerce(v: &Value, kind: &Kind, interner: &mut Interner) -> Result<Value, 
         (Kind::Enum(allowed), Value::Int(n)) if (1..=1000).contains(n) && allowed.iter().any(|a| interner.name(*a).is_some_and(|x| x.parse::<u32>().is_ok())) => Value::Int(*n),
         _ => return Err(mismatch()),
     })
+}
+
+#[cfg(test)]
+mod math_number_tests {
+    use super::*;
+
+    #[test]
+    fn math_that_gives_a_number() {
+        assert_eq!(math_number("calc(88 + 1)"), Some(89.0));
+        assert_eq!(math_number(" calc(2 * 3) "), Some(6.0));
+        assert_eq!(math_number("5"), None, "plain text is not math");
+        assert_eq!(math_number("calc(50% + 1px)"), None);
+        assert_eq!(math_number("calc(2em)"), None);
+        assert_eq!(whole_numbers("span calc(1 + 1)"), "span 2");
+        assert_eq!(whole_numbers("n calc(1.5 + 1) m calc(1 + 1)"), "n 3 m 2");
+        assert_eq!(whole_numbers("a 3"), "a 3");
+    }
 }

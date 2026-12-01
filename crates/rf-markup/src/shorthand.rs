@@ -260,7 +260,7 @@ fn motion_item(transition: bool, item: &str) -> Option<Vec<&str>> {
                 _ if is_time(t) => set(&mut v, 0, t) || set(&mut v, 2, t),
                 _ if is_easing(t) => set(&mut v, 1, t),
                 "infinite" => set(&mut v, 3, t),
-                _ if is_number(t) => set(&mut v, 3, t),
+                _ if is_number(t) || is_math(t) => set(&mut v, 3, t),
                 "normal" | "reverse" | "alternate" | "alternate-reverse" => set(&mut v, 4, t),
                 "none" | "forwards" | "backwards" | "both" => set(&mut v, 5, t),
                 "running" | "paused" => set(&mut v, 6, t),

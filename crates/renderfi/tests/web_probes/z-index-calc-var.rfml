@@ -1,0 +1,12 @@
+<!-- Gap 135: a z-index that is a calc() is dropped (the photo drawer over the style editor, picture.css
+     `.layers > .pic-stage ~ .sheet-backdrop { z-index: calc(var(--z-takeover-over) + 1) }`). A plain
+     var() works; calc(88 + 1) with no var() fails too.
+     Chromium (z-index-calc-var.html): the green box (#b, z 89 by calc) is over the red one (#a, z 88).
+     renderfi: the red box covers the green one. -->
+<link rel="preset" href="html">
+<body style="margin: 0; --z: 88">
+<div style="position: relative; width: 200px; height: 100px">
+  <div id="b" style="position: absolute; left: 40px; top: 20px; width: 120px; height: 60px; background: green; z-index: calc(var(--z) + 1)"></div>
+  <div id="a" style="position: absolute; inset: 0; background: red; z-index: var(--z)"></div>
+</div>
+</body>
