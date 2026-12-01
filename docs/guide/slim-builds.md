@@ -153,6 +153,13 @@ pictures that a CSS `url()` names loading on their own (SVG files drawn
 as vectors), and math in `clip-path` shapes. The limits went up with them
 (hello 5,720,000, slim 6,155,000, the game HUD 5,740,000 bytes).
 
+About 40 KB more (hello 5,759,136 bytes, slim 6,194,800, the game HUD
+5,781,776) later the same day, from more layout parity fixes: math in
+mask, background and number properties, bound attributes inside an
+inline SVG, scroll offsets that follow the content, baselines of empty
+items, and paint order through nodes without a box. The limits went up
+with them (hello 5,800,000, slim 6,235,000, the game HUD 5,820,000 bytes).
+
 The headless platform has no GPU, so the builds without the CPU renderer
 draw no pixels there: their resident memory is without a frame buffer.
 
