@@ -392,12 +392,9 @@ impl Ui {
     fn html_content_box(&self, first_own: u32) -> String {
         let own = |name: &str| name != "table" && self.type_of(name).is_some_and(|t| t.0 > first_own);
         let names: Vec<&str> = BLOCKS.iter().chain(TEXTS).chain(SPANS).chain(CONTENT_BOX).copied().filter(|n| own(n)).chain(CONTENT_BOX_BUILTIN.iter().copied()).collect();
-        format!(
-            "\n@layer preset-html {{\n  {}, {}, {} {{ box-sizing: content-box }}\n  input[type=search] {{ box-sizing: border-box }}\n}}\n",
-            names.join(", "),
-            rf_markup::Generated::Before.tag(),
-            rf_markup::Generated::After.tag()
-        )
+        // (`::before` by its name: a selector without it does not match
+        // the node of one, not even its tag)
+        format!("\n@layer preset-html {{\n  {}, ::before, ::after {{ box-sizing: content-box }}\n  input[type=search] {{ box-sizing: border-box }}\n}}\n", names.join(", "))
     }
 
     /// True when [`Ui::use_html_preset`] was called (or markup asked for it).

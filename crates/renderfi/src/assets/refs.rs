@@ -405,13 +405,15 @@ impl Ui {
         let (doc, _files, notes) = self.expand_includes(doc, file);
         let doc = Arc::new(doc);
         let (mut errors, mut created, mut roots) = (Vec::new(), Vec::new(), Vec::new());
-        for r in doc.roots.clone() {
-            if let NodeKind::Element { .. } = doc.nodes[r].kind
-                && let Some(n) = self.build_element(&doc, r, &mut errors, &mut created)
-            {
-                roots.push(n);
+        self.fresh(|ui| {
+            for r in doc.roots.clone() {
+                if let NodeKind::Element { .. } = doc.nodes[r].kind
+                    && let Some(n) = ui.build_element(&doc, r, &mut errors, &mut created)
+                {
+                    roots.push(n);
+                }
             }
-        }
+        });
         if !errors.is_empty() {
             for n in created {
                 let _ = self.ctx.destroy(n);

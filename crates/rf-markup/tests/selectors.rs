@@ -341,6 +341,64 @@ fn before_and_after() {
     }
 }
 
+/// A `::before` and an `::after` node are no elements for selectors that
+/// do not name them: not children, not siblings, not content.
+///
+/// ```text
+/// page
+///   box.s
+///     ::before  img.pic  h.t  ::after
+///   box.e
+///     ::before
+/// ```
+#[test]
+fn before_and_after_are_no_elements() {
+    let mut t = Tree::new();
+    let page = t.add(None, "page", None, "");
+    let s = t.add(Some(page), "box", None, "s");
+    let before = t.add(Some(s), "pseudo-before", None, "");
+    let pic = t.add(Some(s), "img", None, "pic");
+    let h = t.add(Some(s), "h", None, "t");
+    let after = t.add(Some(s), "pseudo-after", None, "");
+    let e = t.add(Some(page), "box", None, "e");
+    let e_before = t.add(Some(e), "pseudo-before", None, "");
+    let all = [s, before, pic, h, after, e, e_before];
+    let name = |i: usize| match t.nodes[i].tag.as_str() {
+        "pseudo-before" => "before".to_string(),
+        "pseudo-after" => "after".to_string(),
+        _ => t.nodes[i].classes[0].clone(),
+    };
+    let hits = |sel: &str| {
+        let sels = parse_selectors(sel).unwrap_or_else(|e| panic!("{sel}: {e}"));
+        all.iter().filter(|&&i| sels.iter().any(|x| rf_markup::matches(x, t.el(i)))).map(|&i| name(i)).collect::<Vec<_>>().join(" ")
+    };
+    // the port's rule: element children only
+    assert_eq!(hits(".s > :not(.pic)"), "t");
+    assert_eq!(hits("*"), "s pic t e");
+    assert_eq!(hits(".s > *"), "pic t");
+    assert_eq!(hits(".s *"), "pic t");
+    assert_eq!(hits(":is(.s > *)"), "pic t");
+    assert_eq!(hits(":where(.s *)"), "pic t");
+    // counting siblings: the img is the first child, the h the last
+    assert_eq!(hits(":first-child"), "s pic");
+    assert_eq!(hits(":last-child"), "t e");
+    assert_eq!(hits(":nth-child(2)"), "t e");
+    assert_eq!(hits(":nth-last-child(2)"), "s pic");
+    assert_eq!(hits(":first-of-type"), "s pic t");
+    assert_eq!(hits("* + *"), "t e");
+    assert_eq!(hits(".t ~ *, .t + *"), "");
+    // content: a box with only a ::before in it is empty
+    assert_eq!(hits(":empty"), "pic t e");
+    assert_eq!(hits(".e:empty"), "e");
+    assert_eq!(hits(":has(> *)"), "s");
+    assert_eq!(hits(":has(> .t:last-child)"), "s");
+    assert_eq!(hits(":has(.pic + .t)"), "s");
+    // a selector that names the pseudo-element still matches it
+    assert_eq!(hits(".s::before, .s::after"), "before after");
+    assert_eq!(hits(":not(.pic)::before"), "before before");
+    assert_eq!(hits(".e:empty::before"), "before");
+}
+
 #[test]
 fn escapes_in_names() {
     let one = |src: &str| parse_selectors(src).unwrap_or_else(|e| panic!("{src}: {e}")).remove(0);

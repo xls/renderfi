@@ -883,6 +883,12 @@ pub enum Part<'a> {
 }
 
 impl Expr {
+    /// Does it give true or false from a comparison (`a == b`, `a !== b`,
+    /// `a < b`)? `on-click={open == true}` is then a mistake for `=`.
+    pub fn compares(&self) -> bool {
+        matches!(self.ops.last(), Some(Op::Eq | Op::Ne | Op::StrictEq | Op::StrictNe | Op::Lt | Op::Le | Op::Gt | Op::Ge))
+    }
+
     /// Parse one expression. `handler`: `path = value` is allowed.
     pub fn parse(src: &str, handler: bool) -> Result<Expr, ExprError> {
         let mut p = Parser { src, i: 0, tok: Tok::End, at: 0, ops: Vec::new(), consts: Vec::new(), names: Vec::new(), depth: 0 };
@@ -1378,7 +1384,18 @@ pub fn split(text: &str) -> Result<Vec<Part<'_>>, usize> {
 pub(crate) struct Cache {
     /// One map per [`Form`].
     maps: [std::collections::HashMap<Box<str>, Arc<Expr>>; 3],
+    /// The expressions of markup, parsed when it loads (also those of
+    /// parts that are not built then: a `<show>` that is false, a
+    /// template), one map per [`Form`]. They stay: the part is built
+    /// later with what was parsed then. (Markup is as large as its files;
+    /// expressions made in code can be any number: those are forgotten.)
+    kept: [std::collections::HashMap<Box<str>, Arc<Expr>>; 3],
+    /// Markup is being loaded: new expressions are kept.
+    pub keep: bool,
 }
+
+/// At most this many expressions of markup are kept per [`Form`].
+const KEPT: usize = 1 << 16;
 
 /// How a source text is read.
 #[derive(Clone, Copy, PartialEq)]
@@ -1390,9 +1407,18 @@ pub(crate) enum Form {
 
 impl Cache {
     pub fn get(&mut self, src: &str, form: Form) -> Result<Arc<Expr>, ExprError> {
-        let map = &mut self.maps[form as usize];
-        if let Some(e) = map.get(src) {
+        let f = form as usize;
+        if let Some(e) = self.kept[f].get(src) {
             return Ok(e.clone());
+        }
+        if let Some(e) = self.maps[f].get(src) {
+            let e = e.clone();
+            if self.keep && self.kept[f].len() < KEPT {
+                // (now markup has it too: it stays)
+                self.maps[f].remove(src);
+                self.kept[f].insert(Box::from(src), e.clone());
+            }
+            return Ok(e);
         }
         let e = match form {
             Form::Text => {
@@ -1402,6 +1428,12 @@ impl Cache {
             _ => Expr::parse(src, form == Form::Handler)?,
         };
         let e = Arc::new(e);
+        // (a limit all the same: documents from outside can be large)
+        if self.keep && self.kept[f].len() < KEPT {
+            self.kept[f].insert(Box::from(src), e.clone());
+            return Ok(e);
+        }
+        let map = &mut self.maps[f];
         if map.len() >= 4096 {
             // forget the ones nothing uses any more
             map.retain(|_, e| Arc::strong_count(e) > 1);

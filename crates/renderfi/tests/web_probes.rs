@@ -317,6 +317,18 @@ const PROBES: &[Probe] = &[
     // a date input bound with text={bind d} or value={bind d}: the date-picker takes it
     // (typing and picking: rf-widgets/tests/html.rs)
     probe("date-input-bind.rfml", 412.0, 300.0, &["no warnings", "#d w = 200", "#d2 w = 200"]).with(dates),
+    // a ::before is no child for selectors: `.s > :not(.pic)` leaves it absolute over the box,
+    // its gradient red at the bottom (Chromium: the ::before 280 x 160; gap 130)
+    probe(
+        "child-not-skips-before.rfml",
+        300.0,
+        300.0,
+        &[".s::before rect = 0 0 280 160", "pixel 270 156 = 0xff0000", "pixel 270 10 = 0x222222", "pixel 140 40 = 0xff0000", "top 270 156 = #s", "#t bottom = 160", ".u::after color = #u color", "#u1 color > #u color", "#k1 color = #u1 color", "pixel 17 192 = 0x0000ff"],
+    )
+    .with(probe_files),
+    // text, <br> and text in a grid or flex box are one anonymous item with two lines (Chromium: lines
+    // at y 42 and 60 in the 120 px box); in a span the <br> breaks the line too (gap 131)
+    probe("grid-br-text.rfml", 300.0, 700.0, &["#a lines = 2", "#bs lines = 2", "#c lines = 2", "#d lines = 2", "#es lines = 2", "#f lines = 2", "#bs mid = 80", "#bs h > 40", "#bs y > 140", "#bs bottom < 220", "#es h = #bs h"]),
 ];
 
 /// The page of a probe, laid out, its pictures loaded.
