@@ -188,7 +188,7 @@ const PAGE: &str = r#"
   <script type="text/x-steps">
     bump: add count 1
   </script>
-  <component name="total-box" props="count:int=0">
+  <component name="total-box" scoped props="count:int=0">
     <text>{count}</text>
   </component>
   <total-box id="total"/>
@@ -268,7 +268,7 @@ const DEFERRED: &str = r#"
   <script type="text/x-steps" async>
     tiny: add count 1000
   </script>
-  <component name="total-box" props="count:int=0">
+  <component name="total-box" scoped props="count:int=0">
     <text>{count}</text>
   </component>
   <total-box id="total"/>

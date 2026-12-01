@@ -409,7 +409,7 @@ void testComponentScript(Test& t) {
     h.quiet = true;
     t.check(h.init(), "host starts");
     const std::string page = R"(<box id="comp" style="flex-direction: column; gap: 8">
-  <component name="js-counter" props="count:int=0 step:int=1">
+  <component name="js-counter" scoped props="count:int=0 step:int=1">
     <script type="text/javascript">
       export function inc(self, action) {
         self.set("count", Number(self.get("count")) + Number(self.get("step")));

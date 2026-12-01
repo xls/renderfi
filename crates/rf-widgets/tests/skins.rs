@@ -328,7 +328,7 @@ fn a_component_is_the_template_of_a_part() {
     rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     skin::set(&mut ui, Skin::Default).unwrap();
     ui.load_components(
-        r#"<component name="slider-thumb-skin" style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; justify-content: center; align-items: center">
+        r#"<component name="slider-thumb-skin" scoped style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; justify-content: center; align-items: center">
              <box class="grip" part="grip" style="width: 2; height: 8; background-color: #4a8cff"/>
            </component>"#,
     )

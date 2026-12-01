@@ -1,7 +1,7 @@
 <!-- A small button-like label, used inside the card (a component that uses
      another). A click sends its "tap" action: the card maps it to its own
      "visit" with on-tap="@visit". -->
-<component name="badge" props="label" actions="tap" role="button">
+<component name="badge" scoped props="label" actions="tap" role="button">
   <style scoped>
     .hit { padding: 3 10; border-radius: 9; background-color: #3a3f48; cursor: pointer }
     .hit:hover { background-color: #4a505c }

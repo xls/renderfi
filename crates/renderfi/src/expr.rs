@@ -338,6 +338,29 @@ struct Parser<'a> {
     consts: Vec<Value>,
     names: Vec<Box<str>>,
     depth: u32,
+    /// Where the names are in `src`, when asked for ([`name_spans`]).
+    spans: Option<Vec<NameSpan>>,
+}
+
+/// Where a name (the path of a signal) is in the text of an expression.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NameSpan {
+    /// The first byte and the number of bytes.
+    pub at: usize,
+    pub len: usize,
+    /// The place takes a path only: a list (`len(rows)`, `rows.length`,
+    /// `count(rows, "f")`) or the target of a handler.
+    pub path_only: bool,
+}
+
+/// The names of an expression, in the order of the text. `handler`:
+/// `path = value` is allowed.
+pub fn name_spans(src: &str, handler: bool) -> Result<Vec<NameSpan>, ExprError> {
+    let mut spans = Some(Vec::new());
+    Expr::parse_with(src, handler, &mut spans)?;
+    let mut spans = spans.unwrap_or_default();
+    spans.sort_by_key(|s| s.at);
+    Ok(spans)
 }
 
 type Res<T> = Result<T, ExprError>;
@@ -468,6 +491,13 @@ impl<'a> Parser<'a> {
             }
         };
         Ok(i as u16)
+    }
+
+    /// Note the name of `len` bytes at `at` ([`name_spans`]).
+    fn span(&mut self, at: usize, len: usize, path_only: bool) {
+        if let Some(s) = &mut self.spans {
+            s.push(NameSpan { at, len, path_only });
+        }
     }
 
     fn name(&mut self, path: &str) -> u16 {
@@ -655,9 +685,11 @@ impl<'a> Parser<'a> {
                     self.at = at;
                     return self.err(format!("'{p}' is not part of the expression language (use null for no value)"));
                 } else if let Some(list) = p.strip_suffix(".length") {
+                    self.span(at, list.len(), true);
                     let n = self.name(list);
                     self.push(Op::Len(n))?;
                 } else {
+                    self.span(at, p.len(), false);
                     let n = self.name(&p);
                     self.push(Op::Name(n))?;
                 }
@@ -703,7 +735,9 @@ impl<'a> Parser<'a> {
                 self.at = func_at;
                 return self.err("formatList takes a list and the name of a field: formatList(people, \"name\")");
             };
+            let list_at = self.at;
             self.next()?;
+            self.span(list_at, list.len(), true);
             self.expect(",")?;
             let Tok::Str(field) = self.tok.clone() else {
                 self.at = func_at;
@@ -801,6 +835,7 @@ impl<'a> Parser<'a> {
                 self.next()?;
                 if self.tok == Tok::P(")") {
                     self.next()?;
+                    self.span(save.1, list.len(), true);
                     let n = self.name(&list);
                     let c = self.constant(Value::from(field))?;
                     self.push(Op::Rows(agg, n, c))?;
@@ -820,6 +855,7 @@ impl<'a> Parser<'a> {
             self.next()?;
             if self.tok == Tok::P(")") {
                 self.next()?;
+                self.span(save.1, list.len(), true);
                 let n = self.name(&list);
                 self.push(Op::Len(n))?;
                 return Ok(());
@@ -891,7 +927,12 @@ impl Expr {
 
     /// Parse one expression. `handler`: `path = value` is allowed.
     pub fn parse(src: &str, handler: bool) -> Result<Expr, ExprError> {
-        let mut p = Parser { src, i: 0, tok: Tok::End, at: 0, ops: Vec::new(), consts: Vec::new(), names: Vec::new(), depth: 0 };
+        Expr::parse_with(src, handler, &mut None)
+    }
+
+    /// [`Expr::parse`]; `spans`: Some to get the places of the names.
+    fn parse_with(src: &str, handler: bool, spans: &mut Option<Vec<NameSpan>>) -> Result<Expr, ExprError> {
+        let mut p = Parser { src, i: 0, tok: Tok::End, at: 0, ops: Vec::new(), consts: Vec::new(), names: Vec::new(), depth: 0, spans: spans.take() };
         p.next()?;
         let mut assign = None;
         // `path = value`: one name, then one '=' (not '==')
@@ -907,6 +948,7 @@ impl Expr {
                     return p.err(format!("'{target}' cannot be written"));
                 }
                 p.next()?;
+                p.span(save.1, target.len(), true);
                 assign = Some(target.into_boxed_str());
             } else {
                 (p.i, p.at, p.tok) = save;
@@ -925,6 +967,7 @@ impl Expr {
             p.at = 0;
             return p.err("a handler in braces is one assignment, like {open = !open}; for other work name an action: on-click=\"save\"");
         }
+        *spans = p.spans.take();
         Ok(Expr { source: src.into(), ops: p.ops.into(), consts: p.consts.into(), names: p.names.into(), assign })
     }
 

@@ -146,7 +146,7 @@ fn scoped_style_and_component_links_parse() {
         r#"<box>
              <link rel="component" href="ui/card.rfml"/>
              <link rel="component" href="https://x.org/w/badge.rfml?v=2" name="Pill"/>
-             <component name="row"><style scoped>:host { gap: 4 }</style><text/></component>
+             <component name="row" scoped><style scoped>:host { gap: 4 }</style><text/></component>
              <style>.a { width: 1 }</style>
            </box>"#,
     )

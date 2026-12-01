@@ -111,7 +111,7 @@ A press on a widget inside a node (a button, a slider, an input, anything with `
 
 ```html
 <box style="width: 520; height: 240">
-  <component name="demo:gain-node" base="graph-node" props="title gain:float=0.5">
+  <component name="demo:gain-node" scoped base="graph-node" props="title gain:float=0.5">
     <text class="node-title">{title}</text>
     <box class="node-row"><node-port name="in" side="left"/><text class="grow">In</text><node-port name="out" side="right"/></box>
     <slider value="{gain}"/>

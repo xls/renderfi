@@ -379,7 +379,7 @@ fn a_component_script_counts_per_instance_and_goes_with_its_owner() {
         let mut plugin = 0;
         assert_eq!(rfCreateOwner(ctx, p, l, &mut plugin), RF_SUCCESS);
         assert_eq!(rfSetCurrentOwner(ctx, plugin, std::ptr::null_mut()), RF_SUCCESS);
-        let comp = "<component name=\"counter\" props=\"count:int=0\">\n<script type=\"text/test\">\nfn inc\nstyle 33\n</script>\n<text>{count}</text><box class=\"add\" on-click=\"inc\" style=\"width: 60; height: 20\"/></component>";
+        let comp = "<component name=\"counter\" scoped props=\"count:int=0\">\n<script type=\"text/test\">\nfn inc\nstyle 33\n</script>\n<text>{count}</text><box class=\"add\" on-click=\"inc\" style=\"width: 60; height: 20\"/></component>";
         let (p, l) = s(comp);
         assert_eq!(rfLoadComponents(ctx, p, l), RF_SUCCESS);
         assert_eq!(rfSetCurrentOwner(ctx, 0, std::ptr::null_mut()), RF_SUCCESS);

@@ -6,10 +6,12 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 
 | React | renderfi | read |
 |---|---|---|
-| a component that shows props | a markup `<component>` with `props` | [components.md](../../../docs/guide/components.md) |
-| a callback prop (`onToggle`) | an action of the component (`actions="toggle"`, sent with `on-click="@toggle"`) | [components.md](../../../docs/guide/components.md#actions) |
-| `children`, named children | `<slot>`, `<slot name="..">` | [components.md](../../../docs/guide/components.md#slots) |
-| `useState` in one component | `state=` of the component | [state.md](../../../docs/guide/state.md#state-of-a-component) |
+| a component | a markup `<component>` with `props`: no node of its own, and the web's CSS styles its inside | [components.md](../../../docs/guide/components.md), [the table of a port](../../../docs/guide/porting-from-the-web.md#components) |
+| a prop that is an object, an array | a prop of kind `record`, `list`: the use gives a path (`task={item}`) | [components.md](../../../docs/guide/components.md#props-are-the-callers-expressions) |
+| `className`, `style`, `...rest` on the root | nothing: these attributes of a use go to the root element | [components.md](../../../docs/guide/components.md#class-style-and-other-attributes) |
+| a callback prop (`onToggle`) | an action of the component (`actions="toggle"`, sent with `on-click="@toggle"`, named by the use with `on-toggle=`) | [components.md](../../../docs/guide/components.md#actions-the-caller-names) |
+| `children`, named children | `<slot>`, `<slot name="..">` | [components.md](../../../docs/guide/components.md#children-and-slots) |
+| `useState` in one component | a signal of the page, given as a `bind` prop; or `state=` of a `scoped` component | [state.md](../../../docs/guide/state.md#state-of-a-component) |
 | `useState` shared, a store (redux, zustand) | signals by path; code writes them with `ui.set_data` and `ui.set_list` | [state.md](../../../docs/guide/state.md), the region `state` of `crates/renderfi/examples/guide_port.rs` |
 | `useMemo`, `useCallback`, dependency arrays | delete them: write the expression, or `ui.set_computed` | [state.md](../../../docs/guide/state.md#derived-values-and-computed-signals) |
 | `useEffect` that sets state from other state | delete it: a derived value (an expression, a computed signal) | [state.md](../../../docs/guide/state.md#watches-work-outside-the-ui) |

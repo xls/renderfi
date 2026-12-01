@@ -47,5 +47,5 @@ A skin is one CSS file: variables for both sides, then rules for the parts, icon
 - **Sizes in markup.** A property set as an attribute or from code wins over every stylesheet, so a skin cannot change it. Put sizes in CSS.
 - **A `:hover` rule that hides the chosen state.** Write `.selected:hover` too.
 - **Fixed colors in a skin.** Use variables, so the dark and the light side both work.
-- **A part made of more than one box.** Give it a template (`<component name="slider-thumb-skin">`): see [A template for a part](skinning.md#a-template-for-a-part).
+- **A part made of more than one box.** Give it a template (`<component name="slider-thumb-skin" scoped>`): see [A template for a part](skinning.md#a-template-for-a-part).
 - **Your own widget does not follow the skin.** Read the theme variables in it: see [How to make a CSS-aware native widget](howto-css-aware-native-widget.md).

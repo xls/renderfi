@@ -28,6 +28,7 @@ mod css;
 mod cursor;
 mod invalidation;
 mod markup;
+pub use markup::finish_flow;
 mod media;
 mod selector;
 mod shorthand;
@@ -83,6 +84,13 @@ pub struct ParseOptions {
     /// an `initial-value` that does not fit the syntax is an error. This
     /// crate cannot read colors or lengths: the engine gives the check.
     pub values: Option<ValueCheck>,
+    /// HTML only: leave the spaces at the edges of an element that is not
+    /// an HTML element as they are, and note it ([`Document::deferred`]).
+    /// Such an element can be a component with no node of its own, whose
+    /// content takes its place: the spaces around it collapse by what
+    /// that content is. The engine sets this, puts the components in
+    /// place, and then calls [`finish_flow`].
+    pub defer_flow: bool,
 }
 
 /// Does `value` fit `syntax`? Given by the engine (see
@@ -247,6 +255,33 @@ pub struct MarkupNode {
     /// is kept as a private character: [`plain_text`] gives the brace back.
     /// False for every other node, and then the text is as it shows.
     pub dynamic: bool,
+    /// A text of an HTML document: which of its ends is a space that
+    /// collapses ([`EDGE_KNOWN`], [`EDGE_LEAD`], [`EDGE_TRAIL`]). 0 for
+    /// other nodes.
+    pub edge: u8,
+    /// The use of a component this node was copied for: an index into
+    /// [`Document::sites`] plus 1. 0: none.
+    pub site: u32,
+}
+
+/// [`MarkupNode::edge`]: the parser noted the ends of this text.
+pub const EDGE_KNOWN: u8 = 1;
+/// [`MarkupNode::edge`]: the text starts with a space that collapses.
+pub const EDGE_LEAD: u8 = 2;
+/// [`MarkupNode::edge`]: the text ends with a space that collapses.
+pub const EDGE_TRAIL: u8 = 4;
+
+/// A use of a component with no node of its own (`<avatar .../>`), whose
+/// template was copied into the document in its place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Site {
+    /// The component.
+    pub name: std::sync::Arc<str>,
+    /// The file of the use ("" when it is not known) and its place.
+    pub file: std::sync::Arc<str>,
+    pub pos: Pos,
+    /// The use this one is inside of (a component used in a component).
+    pub outer: Option<std::sync::Arc<Site>>,
 }
 
 /// The private characters that stand for `{` and `}` written as
@@ -270,6 +305,46 @@ pub fn plain_text(text: &str) -> std::borrow::Cow<'_, str> {
         std::borrow::Cow::Owned(text.replace(ESCAPED_OPEN, "{").replace(ESCAPED_CLOSE, "}"))
     } else {
         std::borrow::Cow::Borrowed(text)
+    }
+}
+
+/// Texts side by side under one parent become one text, as the parser
+/// makes one text of them. (They are side by side when a document was
+/// put together from parts: the text of a component's template and the
+/// text a use gives for its slot.) A text with bindings and a plain one
+/// make a text with bindings.
+pub fn merge_texts(doc: &mut Document) {
+    let escape = |t: &str| t.replace('{', &ESCAPED_OPEN.to_string()).replace('}', &ESCAPED_CLOSE.to_string());
+    for p in 0..=doc.nodes.len() {
+        let kids = if p == doc.nodes.len() { doc.roots.clone() } else { doc.nodes[p].children.clone() };
+        if !kids.windows(2).any(|w| matches!((&doc.nodes[w[0]].kind, &doc.nodes[w[1]].kind), (NodeKind::Text(_), NodeKind::Text(_)))) {
+            continue;
+        }
+        let mut out: Vec<usize> = Vec::with_capacity(kids.len());
+        for k in kids {
+            let prev = out.last().copied().filter(|&l| matches!(doc.nodes[l].kind, NodeKind::Text(_)));
+            let (Some(l), NodeKind::Text(t)) = (prev, &doc.nodes[k].kind) else {
+                out.push(k);
+                continue;
+            };
+            let (text, dynamic, edge) = (t.clone(), doc.nodes[k].dynamic, doc.nodes[k].edge);
+            let was = doc.nodes[l].dynamic;
+            let NodeKind::Text(first) = &mut doc.nodes[l].kind else { continue };
+            // (a brace of a plain text is text in the text with bindings too)
+            match (was, dynamic) {
+                (false, true) => *first = escape(first) + &text,
+                (true, false) => first.push_str(&escape(&text)),
+                _ => first.push_str(&text),
+            }
+            doc.nodes[l].dynamic = was || dynamic;
+            doc.nodes[l].edge = (doc.nodes[l].edge & (EDGE_KNOWN | EDGE_LEAD)) | (edge & (EDGE_KNOWN | EDGE_TRAIL));
+            doc.nodes[k].parent = None;
+        }
+        if p == doc.nodes.len() {
+            doc.roots = out;
+        } else {
+            doc.nodes[p].children = out;
+        }
     }
 }
 
@@ -302,6 +377,15 @@ pub struct Document {
     /// Problems that do not stop the load (an HTML page's `<link
     /// rel="icon">`): the engine passes them on as warnings.
     pub warnings: Vec<Diagnostic>,
+    /// The uses of components whose templates were copied into this
+    /// document ([`MarkupNode::site`]).
+    pub sites: Vec<std::sync::Arc<Site>>,
+    /// HTML: spaces at the edges of some elements wait for
+    /// [`finish_flow`] ([`ParseOptions::defer_flow`]).
+    pub deferred: bool,
+    /// `<link rel="components" href="parts/"/>`: folders where a tag that
+    /// is no type is looked up as `<folder>/<tag>.rfml`.
+    pub component_dirs: Vec<(String, Pos)>,
 }
 
 /// `<script type="text/angelscript">...</script>` or `<script type="..."
@@ -423,12 +507,12 @@ impl Document {
         kept.dedup();
         // (the kept nodes are sorted: the new index is the place in the list)
         let place = |old: usize| kept.binary_search(&old).expect("a kept node");
-        let mut out = Document { html: self.html, ..Document::default() };
+        let mut out = Document { html: self.html, sites: self.sites.clone(), deferred: self.deferred, ..Document::default() };
         let mut file = None;
         for (new, &old) in kept.iter().enumerate() {
             let n = &self.nodes[old];
             let parent = n.parent.and_then(|p| kept.binary_search(&p).ok()).filter(|_| !tops.contains(&old));
-            out.nodes.push(MarkupNode { kind: n.kind.clone(), children: n.children.iter().map(|&c| place(c)).collect(), parent, pos: n.pos, dynamic: n.dynamic });
+            out.nodes.push(MarkupNode { kind: n.kind.clone(), children: n.children.iter().map(|&c| place(c)).collect(), parent, pos: n.pos, dynamic: n.dynamic, edge: n.edge, site: n.site });
             let from = self.files.partition_point(|(start, _)| *start <= old).checked_sub(1);
             if from != file {
                 file = from;

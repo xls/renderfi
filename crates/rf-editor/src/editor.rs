@@ -999,7 +999,7 @@ impl Editor {
     }
 
     /// Make a component from `node`: a new markup file with
-    /// `<component name="...">`, and an instance in the node's place.
+    /// `<component name="..." scoped>`, and an instance in the node's place.
     ///
     /// - A container (a `box`, a `toolbar`...) becomes the component
     ///   itself (`base`), with what is inside it as the template. Its
@@ -1072,7 +1072,7 @@ impl Editor {
             on_component = format!(" props=\"{}\"{on_component}", declared.join(" "));
         }
         let body = if template.is_empty() { String::new() } else { format!("  {}\n", indent(&template, "  ")) };
-        let component = format!("<component name=\"{name}\"{on_component}>\n{body}</component>\n");
+        let component = format!("<component name=\"{name}\" scoped{on_component}>\n{body}</component>\n");
         let instance = format!("<{name}{on_instance}/>");
         // the page: a link to the file, and the instance in the element's place
         let mut edits = vec![TextEdit { range: src.range(i), text: instance.clone() }];

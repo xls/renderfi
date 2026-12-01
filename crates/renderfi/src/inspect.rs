@@ -257,7 +257,14 @@ impl Ui {
 
     /// How markup and CSS are parsed now.
     pub(crate) fn parse_options(&self) -> ParseOptions {
-        ParseOptions { spans: self.source_positions(), html: self.html_preset(), values: Some(crate::custom::fits) }
+        ParseOptions { spans: self.source_positions(), html: self.html_preset(), values: Some(crate::custom::fits), defer_flow: false }
+    }
+
+    /// How markup is parsed now: as [`Ui::parse_options`], and the spaces
+    /// around elements that can be components with no node wait
+    /// (`rf_markup::finish_flow`, when the components are in place).
+    pub(crate) fn markup_options(&self) -> ParseOptions {
+        ParseOptions { defer_flow: true, ..self.parse_options() }
     }
 
     /// Remember that `node` was built from node `i` of `doc`.

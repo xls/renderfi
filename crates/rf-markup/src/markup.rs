@@ -47,6 +47,7 @@ pub(crate) fn parse(src: &str, options: ParseOptions, limits: &crate::ParseLimit
         value_span: Span::default(),
         html: options.html,
         values: options.values,
+        defer_flow: options.defer_flow,
     };
     p.run();
     p.doc.spans = p.spans.map(Box::new);
@@ -109,6 +110,8 @@ struct Parser<'a> {
     html: bool,
     /// The engine's check of `@property` initial values (`ParseOptions::values`).
     values: Option<crate::ValueCheck>,
+    /// `ParseOptions::defer_flow`.
+    defer_flow: bool,
     limits: crate::ParseLimits,
     /// Bytes of CSS seen in `<style>` elements.
     style_bytes: usize,
@@ -328,6 +331,7 @@ impl<'a> Parser<'a> {
                 let idx = self.add_node(NodeKind::Text(t.s), pos);
                 self.doc.nodes[idx].dynamic = t.braces;
                 self.text_edges.push((idx, t.first_space, t.last_space));
+                self.doc.nodes[idx].edge = crate::EDGE_KNOWN | if t.first_space { crate::EDGE_LEAD } else { 0 } | if t.last_space { crate::EDGE_TRAIL } else { 0 };
                 if let (Some(spans), Some(span)) = (&mut self.spans, t.span) {
                     spans.nodes[idx].node = span;
                 }
@@ -366,7 +370,7 @@ impl<'a> Parser<'a> {
         }
         let idx = self.doc.nodes.len();
         let parent = self.stack.last().map(|o| o.node);
-        self.doc.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos, dynamic: false });
+        self.doc.nodes.push(MarkupNode { kind, children: Vec::new(), parent, pos, dynamic: false, edge: 0, site: 0 });
         if let Some(spans) = &mut self.spans {
             // (the caller fills in the spans it knows)
             spans.nodes.push(NodeSpan { first_attr: spans.attrs.len() as u32, ..NodeSpan::default() });
@@ -581,6 +585,13 @@ impl<'a> Parser<'a> {
                     self.doc.component_links.push(crate::ComponentLink { href: href.trim().to_string(), name, pos });
                 }
                 None => self.error(pos, "<link rel=\"component\"> needs href=\"file.rfml\""),
+            }
+            return;
+        }
+        if get("rel").as_deref() == Some("components") {
+            match get("href").filter(|h| !h.trim().is_empty()) {
+                Some(href) => self.doc.component_dirs.push((href.trim().to_string(), pos)),
+                None => self.error(pos, "<link rel=\"components\"> needs href=\"folder/\": a tag that is no element is looked up there as <folder>/<tag>.rfml"),
             }
             return;
         }
@@ -864,110 +875,12 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Rule 3 of the whitespace rule for HTML: the spaces of the texts
-    /// collapse along the flow of the text, as in CSS (`white-space:
-    /// normal`). A text's collapsed space at its start goes when the flow
-    /// before it ends with one or starts a line; a space at its end goes
-    /// when a line ends after it. Inline elements (`span`, `b`, `a` ...)
-    /// are part of the flow; a box in the line (`img`, `button`, a field)
-    /// is content; every other element is a block, with lines of its own.
+    /// Rule 3 of the whitespace rule for HTML: see [`finish_flow`]. With
+    /// `ParseOptions::defer_flow` the edges of the elements that are no
+    /// HTML elements wait.
     fn collapse_flow(&mut self) {
-        let collapsible: std::collections::HashMap<usize, (bool, bool)> = self.text_edges.iter().map(|&(i, l, t)| (i, (l, t))).collect();
-        let mut flow = Flow { space: true, trailing: None };
-        let roots = self.doc.roots.clone();
-        for r in roots {
-            self.flow_node(r, &collapsible, &mut flow);
-        }
-        flow.line_end(&mut self.doc);
-        // (a text that lost its only space is no node: the space between two
-        // items or blocks that collapsed)
-        let spaces: Vec<usize> = (0..self.doc.nodes.len()).filter(|&i| matches!(&self.doc.nodes[i].kind, NodeKind::Text(t) if t.is_empty())).collect();
-        for i in spaces {
-            self.drop_if_empty(i);
-        }
-    }
-
-    /// Take text node `i` out of its parent when it is empty.
-    fn drop_if_empty(&mut self, i: usize) {
-        if !matches!(&self.doc.nodes[i].kind, NodeKind::Text(t) if t.is_empty()) {
-            return;
-        }
-        match self.doc.nodes[i].parent {
-            Some(p) => self.doc.nodes[p].children.retain(|&c| c != i),
-            None => self.doc.roots.retain(|&c| c != i),
-        }
-    }
-
-    fn flow_node(&mut self, i: usize, collapsible: &std::collections::HashMap<usize, (bool, bool)>, flow: &mut Flow) {
-        let kind = match &self.doc.nodes[i].kind {
-            NodeKind::Text(t) => {
-                // (one space between two elements: collapsible at both ends)
-                let (lead, trail) = collapsible.get(&i).copied().unwrap_or((t == " ", t == " "));
-                let NodeKind::Text(t) = &mut self.doc.nodes[i].kind else { return };
-                if lead && flow.space && t.starts_with([' ', '\n']) {
-                    t.remove(0);
-                }
-                if !t.is_empty() {
-                    let ends = trail && t.ends_with([' ', '\n']);
-                    flow.space = ends;
-                    flow.trailing = ends.then_some(i);
-                }
-                return;
-            }
-            NodeKind::Element { tag, .. } => match tag.to_ascii_lowercase().as_str() {
-                "a" | "abbr" | "b" | "bdi" | "bdo" | "big" | "cite" | "code" | "data" | "del" | "dfn" | "em" | "font" | "i" | "ins" | "kbd" | "label" | "mark" | "q" | "s" | "samp" | "small" | "span" | "strong" | "sub" | "sup" | "time" | "tt" | "u" | "var" | "output" | "text" | "ruby" | "rt" | "rp" | "map" | "slot" => 0,
-                "show" | "repeat" => 6,
-                "br" => 1,
-                "wbr" | "style" | "script" | "template" | "link" | "meta" | "title" | "head" | "base" | "noscript" | "area" | "track" | "source" | "datalist" => 2,
-                "svg" | "select" | "button" => 3,
-                "img" | "input" | "textarea" | "video" | "audio" | "canvas" | "iframe" | "progress" | "meter" | "math" | "object" | "embed" => 5,
-                _ => 4,
-            },
-        };
-        let children = self.doc.nodes[i].children.clone();
-        match kind {
-            // inline: its texts are part of the flow
-            0 => {
-                for c in children {
-                    self.flow_node(c, collapsible, flow);
-                }
-            }
-            // a line break: the line ends there
-            1 => {
-                flow.line_end(&mut self.doc);
-            }
-            2 => {}
-            // the content of a `<show>` (there or not) and the rows of a
-            // `<repeat>` (any number of them): no space collapses across
-            // their edges here, the page collapses them as it runs
-            6 => {
-                let mut inside = Flow { space: false, trailing: None };
-                for c in children {
-                    self.flow_node(c, collapsible, &mut inside);
-                }
-                *flow = Flow { space: false, trailing: None };
-            }
-            // a box in the line: content of the line; inside it, lines of
-            // its own (a field, a picture: content written as it is)
-            3 | 5 => {
-                if kind == 3 {
-                    let mut inside = Flow { space: true, trailing: None };
-                    for c in children {
-                        self.flow_node(c, collapsible, &mut inside);
-                    }
-                    inside.line_end(&mut self.doc);
-                }
-                *flow = Flow { space: false, trailing: None };
-            }
-            // a block: lines of its own, and the line before it ends
-            _ => {
-                flow.line_end(&mut self.doc);
-                for c in children {
-                    self.flow_node(c, collapsible, flow);
-                }
-                flow.line_end(&mut self.doc);
-            }
-        }
+        let defer = self.defer_flow;
+        self.doc.deferred = collapse(&mut self.doc, &|tag| defer && !is_html_block(tag));
     }
 
     /// Rule 3 of the whitespace rule: trim text at the edges of each parent.
@@ -984,6 +897,135 @@ impl<'a> Parser<'a> {
             if is_first && lead {
                 t.remove(0);
             }
+        }
+    }
+}
+
+/// The spaces of the texts of an HTML document collapse along the flow
+/// of the text, as in CSS (`white-space: normal`). A text's collapsed
+/// space at its start goes when the flow before it ends with one or
+/// starts a line; a space at its end goes when a line ends after it.
+/// Inline elements (`span`, `b`, `a` ...) are part of the flow; a box in
+/// the line (`img`, `button`, a field) is content; every other element is
+/// a block, with lines of its own.
+///
+/// The parser does this. With [`ParseOptions::defer_flow`] it leaves the
+/// edges of elements that are no HTML elements alone; call this when the
+/// document is whole (the components with no node are in place): the
+/// rest collapses then, with every element that is left a block.
+/// `wait`: elements whose edges still wait (a component that is not in
+/// place yet). Doing it again changes nothing.
+pub fn finish_flow(doc: &mut Document, wait: &dyn Fn(&str) -> bool) {
+    doc.deferred = collapse(doc, wait);
+}
+
+/// The blocks of HTML: their edges never wait (`ParseOptions::defer_flow`).
+fn is_html_block(tag: &str) -> bool {
+    const BLOCKS: &[&str] = &[
+        "div", "p", "section", "article", "aside", "header", "footer", "main", "nav", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "form",
+        "fieldset", "legend", "blockquote", "pre", "figure", "figcaption", "details", "summary", "dl", "dt", "dd", "hr", "address", "body", "html",
+        "dialog", "menu", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col", "hgroup", "search", "optgroup",
+        "option", "picture",
+    ];
+    BLOCKS.contains(&tag.to_ascii_lowercase().as_str())
+}
+
+/// See [`finish_flow`]. Returns whether an element waited.
+fn collapse(doc: &mut Document, wait: &dyn Fn(&str) -> bool) -> bool {
+    let mut flow = Flow { space: true, trailing: None };
+    let mut waited = false;
+    let roots = doc.roots.clone();
+    for r in roots {
+        flow_node(doc, r, wait, &mut flow, &mut waited);
+    }
+    flow.line_end(doc);
+    // (a text that lost its only space is no node: the space between two
+    // items or blocks that collapsed)
+    let spaces: Vec<usize> = (0..doc.nodes.len()).filter(|&i| matches!(&doc.nodes[i].kind, NodeKind::Text(t) if t.is_empty())).collect();
+    for i in spaces {
+        match doc.nodes[i].parent {
+            Some(p) => doc.nodes[p].children.retain(|&c| c != i),
+            None => doc.roots.retain(|&c| c != i),
+        }
+    }
+    waited
+}
+
+fn flow_node(doc: &mut Document, i: usize, wait: &dyn Fn(&str) -> bool, flow: &mut Flow, waited: &mut bool) {
+    let edge = doc.nodes[i].edge;
+    let kind = match &mut doc.nodes[i].kind {
+        NodeKind::Text(t) => {
+            // (one space between two elements: collapsible at both ends)
+            let (lead, trail) = if edge & crate::EDGE_KNOWN != 0 { (edge & crate::EDGE_LEAD != 0, edge & crate::EDGE_TRAIL != 0) } else { (t == " ", t == " ") };
+            if lead && flow.space && t.starts_with([' ', '\n']) {
+                t.remove(0);
+            }
+            if !t.is_empty() {
+                let ends = trail && t.ends_with([' ', '\n']);
+                flow.space = ends;
+                flow.trailing = ends.then_some(i);
+            }
+            return;
+        }
+        NodeKind::Element { tag, .. } => match tag.to_ascii_lowercase().as_str() {
+            // (the content a use gives takes the place of a slot later)
+            "slot" if wait("slot") => 7,
+            "a" | "abbr" | "b" | "bdi" | "bdo" | "big" | "cite" | "code" | "data" | "del" | "dfn" | "em" | "font" | "i" | "ins" | "kbd" | "label" | "mark" | "q" | "s" | "samp" | "small" | "span" | "strong" | "sub" | "sup" | "time" | "tt" | "u" | "var" | "output" | "text" | "ruby" | "rt" | "rp" | "map" | "slot" => 0,
+            "show" | "repeat" => 6,
+            "br" => 1,
+            "wbr" | "style" | "script" | "template" | "link" | "meta" | "title" | "head" | "base" | "noscript" | "area" | "track" | "source" | "datalist" => 2,
+            "svg" | "select" | "button" => 3,
+            "img" | "input" | "textarea" | "video" | "audio" | "canvas" | "iframe" | "progress" | "meter" | "math" | "object" | "embed" => 5,
+            // (an element that is no HTML element can be a component
+            // with no node: its content takes its place later)
+            _ if wait(tag) => 7,
+            _ => 4,
+        },
+    };
+    let children = doc.nodes[i].children.clone();
+    match kind {
+        // inline: its texts are part of the flow
+        0 => {
+            for c in children {
+                flow_node(doc, c, wait, flow, waited);
+            }
+        }
+        // a line break: the line ends there
+        1 => {
+            flow.line_end(doc);
+        }
+        2 => {}
+        // the content of a `<show>` (there or not) and the rows of a
+        // `<repeat>` (any number of them): no space collapses across
+        // their edges here, the page collapses them as it runs. And an
+        // element that waits: its edges are left as they are.
+        6 | 7 => {
+            *waited |= kind == 7;
+            let mut inside = Flow { space: false, trailing: None };
+            for c in children {
+                flow_node(doc, c, wait, &mut inside, waited);
+            }
+            *flow = Flow { space: false, trailing: None };
+        }
+        // a box in the line: content of the line; inside it, lines of
+        // its own (a field, a picture: content written as it is)
+        3 | 5 => {
+            if kind == 3 {
+                let mut inside = Flow { space: true, trailing: None };
+                for c in children {
+                    flow_node(doc, c, wait, &mut inside, waited);
+                }
+                inside.line_end(doc);
+            }
+            *flow = Flow { space: false, trailing: None };
+        }
+        // a block: lines of its own, and the line before it ends
+        _ => {
+            flow.line_end(doc);
+            for c in children {
+                flow_node(doc, c, wait, flow, waited);
+            }
+            flow.line_end(doc);
         }
     }
 }

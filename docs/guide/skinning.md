@@ -452,7 +452,7 @@ When a part needs more than one box (a thumb with a grip, a track with marks, la
 
 ```html
 <box style="padding: 20">
-  <component name="slider-thumb-skin" style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; justify-content: center; align-items: center">
+  <component name="slider-thumb-skin" scoped style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; justify-content: center; align-items: center">
     <box part="grip" style="width: 2; height: 8; background-color: #4a8cff"/>
   </component>
   <slider min="0" max="10" value="5" style="width: 200"/>

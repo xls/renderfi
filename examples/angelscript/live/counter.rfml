@@ -4,7 +4,7 @@
      by 1, the second starts at 5 and counts by 2 (its step prop). What
      you type is applied when you stop typing. An error in the text shows
      in the editor and the old code keeps running. -->
-<component name="live-counter" props="count:int=0 step:int=1" style="flex-direction: column; gap: 8; padding: 12">
+<component name="live-counter" scoped props="count:int=0 step:int=1" style="flex-direction: column; gap: 8; padding: 12">
   <script type="text/angelscript">
 // The script of the live-counter component. There is one script for all
 // its instances. The state of one instance is in its props (count, step).

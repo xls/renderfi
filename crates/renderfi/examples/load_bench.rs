@@ -92,16 +92,16 @@ const STYLE: &str = r#"
 "#;
 
 const COMPONENTS: &str = r#"
-<component name="badge" props="label">
+<component name="badge" scoped props="label">
   <style scoped> :host { padding: 1 6; border-radius: 8; background-color: #3a4a6a } .t { font-size: 11 } </style>
   <text class="t">{label}</text>
 </component>
-<component name="card-header" props="title count">
+<component name="card-header" scoped props="title count">
   <style scoped> :host { flex-direction: row; gap: 6; align-items: center } .title { font-weight: bold; flex-grow: 1 } </style>
   <text class="title">{title}</text>
   <badge label="{count}"/>
 </component>
-<component name="card" props="title count subtitle=''">
+<component name="card" scoped props="title count subtitle=''">
   <style scoped>
     :host { width: 220; padding: 8; gap: 4; border: 1 solid #444; border-radius: 6; background-color: #26282b }
     .sub { color: #999; font-size: 12 }

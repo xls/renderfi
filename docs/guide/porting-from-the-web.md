@@ -201,6 +201,46 @@ Each `li` has `display: list-item` (any node can have it), so it gets a first ch
 Style it with `li::marker` (as on the web) or the selector `li-marker`. `list-style: none` on the list or the item removes it; `list-style-position: inside` puts it in the item's first text. See [Display and lists](css.md#display-and-lists).
 Because the marker is a child, `li > :first-child` is the marker.
 
+## Components
+
+A React component becomes a `<component>`: one file for each component, with the JSX as the template. A use makes no node. The nodes of the template take the place of the use. Thus the CSS of the web app styles the inside as it does in the browser, and the web's CSS files stay as they are.
+
+```html
+<link rel="preset" href="html">
+<body>
+  <component name="answer-row" props="answer:record" actions="pick">
+    <li class={["ans", answer.right && "ans--right"]}>
+      <button class="ans-tap" on-click="@pick"><span class="ans-word">{answer.text}</span><span class="peek">{answer.share}%</span></button>
+    </li>
+  </component>
+  <style>
+    .ans-tap > :not(.peek) { position: relative }
+    .quiz > .ans:first-child { margin-top: 0 }
+  </style>
+  <ul class="quiz">
+    <repeat each={answers}><answer-row answer={item} on-pick={"quiz.pick:" + item.id}/></repeat>
+  </ul>
+</body>
+```
+
+| React | renderfi |
+|---|---|
+| `function AnswerRow({ answer, onPick })` | `<component name="answer-row" props="answer:record" actions="pick">` |
+| a prop that is a text, a number or a flag | a prop with a kind: `size:int=40`, `tall:bool` |
+| a prop that is an object or a row | a `record` prop. The use gives a path: `answer={item}` |
+| a prop that is an array | a `list` prop, for `<repeat each={rows}>` |
+| `className`, `style` and `...rest` on the root | nothing to write: these attributes of a use go to the root element |
+| `children` | `<slot/>` |
+| a prop that holds JSX | `<slot name="head"/>`, and the child of the use has `slot="head"` |
+| `{head && <div className="top">{head}</div>}` | `<show when={slots.head}><div class="top"><slot name="head"/></div></show>` |
+| a callback prop (`onPick`) | an action: `actions="pick"`, `on-click="@pick"` in the template, `on-pick=...` at the use |
+| `value` with `onChange` | a `bind` prop: `props="value:bind"`, `value={bind form.name}` |
+| a component that renders itself (a tree, replies) | the component uses itself in a `<repeat>` or a `<show>` |
+| a web component with a shadow root | a `scoped` component |
+| CSS modules, styled-components | a `<component>`. Keep the unique class names in the page's CSS. If short names must stay and they clash, use `scoped` |
+
+The rules are in [components.md](components.md). The work on the state of a component is in [state.md](state.md).
+
 ## The look of a browser
 
 The preset's sheet gives the page the look of a browser's blank page: black text on white, 16 px, blue underlined links, grey buttons.

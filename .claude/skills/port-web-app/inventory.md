@@ -30,7 +30,7 @@ Make these lists before you write code. Mark each line `done`, `partial` or `mis
 ## Components
 | component | props | callbacks | port as | status |
 |---|---|---|---|---|
-| TaskItem | task | onToggle, onRemove | <component name="task-item"> | done |
+| TaskItem | task | onToggle, onRemove | <component name="task-item"> (no node of its own) | done |
 
 ## State
 | state | read by | port as |
