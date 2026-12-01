@@ -11680,10 +11680,13 @@ impl FrameState {
     /// the node is under a transform, so the boxes go through it (the
     /// upright box around each, as the node's own); else `stuck` moves
     /// them (see [`Frame::dump`]). `web`: a page of the HTML preset; an
-    /// element that `display: none` hides has the box [0 0 0x0] there, as
-    /// getBoundingClientRect gives in a browser (else it has no line).
+    /// element that is not drawn (`display: none` on it or around it,
+    /// inside `defs`, a `clipPath`, a `mask`, a gradient's `stop`) has the
+    /// box [0 0 0x0] there, as getBoundingClientRect gives in a browser
+    /// (else it has no line). `fonts`: the `text` elements are measured as
+    /// they are drawn.
     #[allow(clippy::too_many_arguments)]
-    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize, moved: bool, stuck: (f32, f32), web: bool) {
+    fn dump_svg_elements(&self, out: &mut String, ctx: &Context, id: NodeId, depth: usize, moved: bool, stuck: (f32, f32), web: bool, fonts: Option<(&rf_text::FontCollection, &crate::FontSet)>) {
         let Some(Value::String(src)) = ctx.get_set(id, atoms::SRC) else { return };
         if !src.starts_with("inline-svg:") && !src.starts_with("document-svg:") {
             return;
@@ -11701,9 +11704,10 @@ impl FrameState {
             d
         };
         let round = |v: f32| (v * 100.0).round() / 100.0;
-        for (i, b) in v.element_boxes(l.content, l.style.text.svg_paint()) {
+        for (i, b) in v.element_boxes(l.content, l.style.text.svg_paint(), fonts) {
             let Some(s) = shapes.get(i) else { continue };
-            if b.is_none() && !web {
+            // (the runs of a text have no boxes of their own here: no line)
+            if b.is_none() && (!web || s.name == "tspan") {
                 continue;
             }
             let _ = write!(out, "{}~ {}", "  ".repeat(depth + level(i).saturating_sub(1)), s.name);
@@ -11724,7 +11728,8 @@ impl FrameState {
 
     /// The tree dump of [`crate::Ui::dump_tree`]. `web`: a page of the
     /// HTML preset.
-    pub fn dump(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, language: Option<crate::lang::ActiveLang<'_>>, web: bool) -> String {
+    #[allow(clippy::too_many_arguments)]
+    pub fn dump(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, language: Option<crate::lang::ActiveLang<'_>>, web: bool, fonts: Option<(&rf_text::FontCollection, &crate::FontSet)>) -> String {
         let mut out = String::new();
         let Some(root) = ctx.root() else { return "(no root)\n".into() };
         // (on a web page a node with `display: none`, and every node
@@ -11790,7 +11795,7 @@ impl FrameState {
                 let _ = write!(out, " shown={:?}", resolve_text(ctx, id, language));
             }
             out.push('\n');
-            self.dump_svg_elements(&mut out, ctx, id, depth + 1, moved, stuck, web);
+            self.dump_svg_elements(&mut out, ctx, id, depth + 1, moved, stuck, web, fonts);
             for &c in n.children.iter().rev() {
                 stack.push((c, depth + 1, hidden, moved, stuck));
             }

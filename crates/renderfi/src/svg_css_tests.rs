@@ -259,3 +259,53 @@ fn transforms_of_shapes_move_in_transitions_and_keyframes() {
     assert!(!ui.is_animating());
     assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
 }
+
+/// The box `[x, y, w, h]` of the `~` line with `key` (a class).
+fn shape_box(ui: &Ui, key: &str) -> [f32; 4] {
+    let lines = shape_lines(ui);
+    let line = lines.iter().find(|l| l.split_whitespace().any(|w| w == key)).unwrap_or_else(|| panic!("no {key} in {lines:?}"));
+    let inner = &line[line.find('[').unwrap() + 1..line.find(']').unwrap()];
+    let v: Vec<f32> = inner.split([' ', 'x']).filter_map(|v| v.parse().ok()).collect();
+    [v[0], v[1], v[2], v[3]]
+}
+
+/// The box of a `text` in the dump is the one of its glyphs as drawn (the
+/// same layout): the advance placed by `text-anchor`, from the font's
+/// ascent to its descent. The ink of the drawn glyphs is inside it and
+/// spans nearly all its width. `letter-spacing` and `font-weight` from a
+/// page rule widen it.
+#[test]
+fn the_box_of_a_text_is_where_its_glyphs_are_drawn() {
+    let css = ".w .wide { letter-spacing: 2px } .w .bold { font-weight: 700 }";
+    let body = r##"<svg class="w" viewBox="0 0 100 60" width="200" height="120"><text class="mid" x="50" y="15" text-anchor="middle" font-size="12">BETA</text><text class="start" x="10" y="35" font-size="12">BETA</text><text class="end" x="90" y="55" text-anchor="end" font-size="12">BETA</text></svg><svg class="w" viewBox="0 0 100 60" width="200" height="120"><text class="wide" x="10" y="15" font-size="12">BETA</text><text class="bold" x="10" y="35" font-size="12">BETA</text></svg>"##;
+    let mut ui = page(css, body, 220.0, 260.0);
+    let (mid, start, end) = (shape_box(&ui, ".mid"), shape_box(&ui, ".start"), shape_box(&ui, ".end"));
+    assert!((mid[0] + mid[2] / 2.0 - 100.0).abs() < 0.05, "middle: {mid:?}");
+    assert!((start[0] - 20.0).abs() < 0.05, "start: {start:?}");
+    assert!((end[0] + end[2] - 180.0).abs() < 0.05, "end: {end:?}");
+    assert_eq!((mid[2], mid[3]), (start[2], start[3]), "the same text, the same size");
+    assert!(mid[2] > 50.0 && mid[2] < 75.0, "about 2.6 em of 24 px: {mid:?}");
+    // from the ascent to the descent, whole pixels (Noto Sans: 1.069 and
+    // 0.293 em of 24 px: 26 and 7)
+    assert_eq!((mid[1], mid[3]), (30.0 - 26.0, 33.0));
+    // the ink of each text is inside its box and spans it
+    let s = ui.render(220, 260, 1.0);
+    for b in [mid, start, end] {
+        let (mut x0, mut x1, mut y0, mut y1) = (u32::MAX, 0, u32::MAX, 0);
+        for y in 0..130 {
+            for x in 0..220 {
+                let near = (y as f32) >= b[1] - 4.0 && (y as f32) <= b[1] + b[3] + 4.0 && (x as f32) >= b[0] - 10.0 && (x as f32) <= b[0] + b[2] + 10.0;
+                if near && s.pixel(x, y) & 0xff < 128 {
+                    (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+                }
+            }
+        }
+        assert!(x0 as f32 >= b[0] - 0.5 && x1 as f32 <= b[0] + b[2] + 0.5, "ink {x0}..{x1} in {b:?}");
+        assert!(y0 as f32 >= b[1] && y1 as f32 <= b[1] + b[3], "ink {y0}..{y1} in {b:?}");
+        assert!(x0 as f32 - b[0] < 4.0 && b[0] + b[2] - x1 as f32 <= 4.0, "ink {x0}..{x1} spans {b:?}");
+    }
+    let (wide, bold) = (shape_box(&ui, ".wide"), shape_box(&ui, ".bold"));
+    // 2 user units after each of the 4 letters, 2 px each
+    assert!((wide[2] - start[2] - 16.0).abs() < 0.05, "{wide:?} {start:?}");
+    assert!(bold[2] > start[2] + 1.0, "{bold:?} {start:?}");
+}

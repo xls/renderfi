@@ -40,6 +40,8 @@ pub(crate) struct Style {
     pub font_size: f64,
     pub font_family: String,
     pub font_weight: u16,
+    /// `letter-spacing` in user units (0: normal).
+    pub letter_spacing: f64,
     pub italic: bool,
     pub anchor: Anchor,
     /// Custom properties (`--name: value`) set inside the SVG.
@@ -102,6 +104,7 @@ impl Style {
             font_size: 16.0,
             font_family: String::new(),
             font_weight: 400,
+            letter_spacing: 0.0,
             italic: false,
             anchor: Anchor::Start,
             vars: Vec::new(),
@@ -330,6 +333,18 @@ impl Style {
                 }
             }
             "font-family" => self.font_family = v.to_string(),
+            "letter-spacing" => {
+                let s = match v {
+                    "normal" => Some(0.0),
+                    _ => match v.strip_suffix("em") {
+                        Some(e) if !v.ends_with("rem") => parse_number(e).map(|e| e * self.font_size),
+                        _ => length(v, self.font_size),
+                    },
+                };
+                if let Some(s) = s.filter(|s| s.is_finite() && s.abs() < 1e6) {
+                    self.letter_spacing = s;
+                }
+            }
             "font-weight" => {
                 self.font_weight = match v {
                     "normal" => 400,

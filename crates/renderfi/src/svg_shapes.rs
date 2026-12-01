@@ -266,7 +266,7 @@ fn kind(name: &str) -> Option<Kind> {
     Some(match name {
         "fill" | "stroke" | "color" | "stop-color" => Kind::Color,
         "opacity" | "fill-opacity" | "stroke-opacity" | "stop-opacity" => Kind::Share,
-        "stroke-width" | "stroke-dashoffset" | "stroke-miterlimit" => Kind::Length,
+        "stroke-width" | "stroke-dashoffset" | "stroke-miterlimit" | "font-size" | "letter-spacing" => Kind::Length,
         "stroke-dasharray" => Kind::List,
         "transform" => Kind::Transform,
         _ => return None,
@@ -393,7 +393,8 @@ pub(crate) fn normalize<'v>(name: &str, value: &'v str, env: &rf_core::LenEnv) -
     let needs = match k {
         Kind::Color => rf_svg::parse_color(value).is_none(),
         Kind::Transform => true,
-        _ => value.contains('('),
+        // (`rem` and the viewport units: the SVG reader does not know them)
+        _ => value.contains('(') || value.contains("rem") || value.contains("vw") || value.contains("vh") || value.contains("vmin") || value.contains("vmax"),
     };
     match needs.then(|| ShapeValue::read(name, value, env)).flatten() {
         Some(v) => Cow::Owned(v.text()),

@@ -1072,7 +1072,7 @@ fn element_boxes_are_in_picture_coordinates() {
     </svg>"#;
     let names: Vec<String> = shapes(src).unwrap().into_iter().map(|s| s.name).collect();
     assert_eq!(names, ["svg", "defs", "circle", "g", "circle", "rect", "path", "circle"]);
-    let (svg, boxes, hidden) = element_boxes(src, &Host::default()).unwrap();
+    let (svg, boxes, hidden) = element_boxes(src, &Host::default(), None).unwrap();
     assert_eq!((svg.width, svg.height), (100.0, 100.0));
     let b = |i: usize| boxes[i].map(|b| b.map(|v| (v * 1000.0).round() / 1000.0));
     // the root, the defs and what is inside them, display: none

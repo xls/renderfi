@@ -386,16 +386,26 @@ impl OutlineSink for GlyphSink<'_> {
         self.out.push(rf_svg::PathCmd::Close);
     }
 }
+/// One span of a `text` laid out (see [`text_runs`]).
+struct Run {
+    /// The outlines of its glyphs (empty when not asked for).
+    cmds: Vec<rf_svg::PathCmd>,
+    /// The advance of its glyphs.
+    width: f32,
+    /// Its chunk: the spans from one with an `x` to the next one with an `x`.
+    chunk: usize,
+    /// Where it starts on the baseline, in the text's user space.
+    x: f32,
+    y: f32,
+    /// The font's ascent and descent at the span's size.
+    ascent: f32,
+    descent: f32,
+}
 
-/// Lay out a `text` element into shapes: one per span (all its glyphs in
-/// one path), in the text's user space.
-fn layout_text(t: &rf_svg::Text, tf: &TextFonts) -> Vec<Node> {
+/// The spans of a `text` laid out with the fonts (`outlines`: with the
+/// outlines of the glyphs), and the move of each chunk for `text-anchor`.
+fn text_runs(t: &rf_svg::Text, tf: &TextFonts, outlines: bool) -> (Vec<Run>, Vec<f32>) {
     // first the runs and their advances, then the chunks for `text-anchor`
-    struct Run {
-        cmds: Vec<rf_svg::PathCmd>,
-        width: f32,
-        chunk: usize,
-    }
     let mut runs: Vec<Run> = Vec::new();
     let (mut pen_x, mut pen_y) = (0.0f32, 0.0f32);
     let mut chunk = 0usize;
@@ -407,17 +417,27 @@ fn layout_text(t: &rf_svg::Text, tf: &TextFonts) -> Vec<Node> {
         pen_y = s.y.unwrap_or(pen_y) + s.dy;
         let family = if s.family.is_empty() { "sans-serif" } else { &s.family };
         let font = tf.fonts.match_css_weight(family, s.weight, s.italic, tf.sans, tf.mono);
-        let style = rf_text::TextStyle { font, size: s.font_size, ..Default::default() };
+        let style = rf_text::TextStyle { font, size: s.font_size, letter_spacing: s.letter_spacing, ..Default::default() };
         let layout = rf_text::layout(tf.fonts, &[rf_text::Span { text: &s.text, style }], &rf_text::LayoutOptions::default());
         let baseline = layout.lines.first().map_or(0.0, |l| l.baseline);
         let mut cmds = Vec::new();
-        for g in &layout.glyphs {
-            let Some(f) = tf.fonts.get(g.font) else { continue };
-            let k = g.size / f.metrics().units_per_em.max(1) as f32;
-            let mut sink = GlyphSink { out: &mut cmds, x: pen_x + g.x, y: pen_y + g.y - baseline, k };
-            tf.fonts.outline(g.font, g.glyph, &rf_text::Fit::default(), &mut sink);
+        if outlines {
+            for g in &layout.glyphs {
+                let Some(f) = tf.fonts.get(g.font) else { continue };
+                let k = g.size / f.metrics().units_per_em.max(1) as f32;
+                let mut sink = GlyphSink { out: &mut cmds, x: pen_x + g.x, y: pen_y + g.y - baseline, k };
+                tf.fonts.outline(g.font, g.glyph, &rf_text::Fit::default(), &mut sink);
+            }
         }
-        runs.push(Run { cmds, width: layout.width, chunk });
+        let (ascent, descent) = match tf.fonts.get(font) {
+            Some(f) => {
+                let m = f.metrics();
+                let k = s.font_size / m.units_per_em.max(1) as f32;
+                (m.ascender * k, -m.descender * k)
+            }
+            None => (s.font_size * 0.8, s.font_size * 0.2),
+        };
+        runs.push(Run { cmds, width: layout.width, chunk, x: pen_x, y: pen_y, ascent, descent });
         pen_x += layout.width;
     }
     let shift = |c: usize| -> f32 {
@@ -429,6 +449,41 @@ fn layout_text(t: &rf_svg::Text, tf: &TextFonts) -> Vec<Node> {
         }
     };
     let shifts: Vec<f32> = (0..=chunk).map(shift).collect();
+    (runs, shifts)
+}
+
+/// The box of a `text` element as `getBoundingClientRect` gives it in a
+/// browser: `[x, y, w, h]` in the text's user space, the advance of its
+/// glyphs placed by `text-anchor`, from the font's ascent above the
+/// baseline to its descent below. As in Chromium, the ascent and the
+/// descent are whole pixels of the font at the size it is drawn
+/// (`Text::transform`). The same layout as the drawing.
+pub fn text_box(t: &rf_svg::Text, tf: &TextFonts) -> Option<[f32; 4]> {
+    let (runs, shifts) = text_runs(t, tf, false);
+    // (the size of one user unit in the picture)
+    let m = t.transform;
+    let scale = (m[0] * m[3] - m[1] * m[2]).abs().sqrt();
+    let round = |v: f32| if scale > 0.0 && scale.is_finite() { (v * scale).round() / scale } else { v };
+    let mut acc: Option<[f32; 4]> = None;
+    for r in &runs {
+        let (ascent, descent) = (round(r.ascent), round(r.descent));
+        let b = [r.x + shifts[r.chunk], r.y - ascent, r.width, ascent + descent];
+        acc = Some(match acc {
+            None => b,
+            Some(a) => {
+                let (x0, y0) = (a[0].min(b[0]), a[1].min(b[1]));
+                let (x1, y1) = ((a[0] + a[2]).max(b[0] + b[2]), (a[1] + a[3]).max(b[1] + b[3]));
+                [x0, y0, x1 - x0, y1 - y0]
+            }
+        });
+    }
+    acc
+}
+
+/// Lay out a `text` element into shapes: one per span (all its glyphs in
+/// one path), in the text's user space.
+fn layout_text(t: &rf_svg::Text, tf: &TextFonts) -> Vec<Node> {
+    let (runs, shifts) = text_runs(t, tf, true);
     let mut out = Vec::new();
     for (run, s) in runs.into_iter().zip(&t.spans) {
         if run.cmds.is_empty() {

@@ -115,7 +115,7 @@ pub(crate) struct Index {
 /// transform with its box and origin, and what moves them (`transition`,
 /// `animation` and their longhands). Custom properties (`--name`) reach the
 /// elements too.
-pub const SHAPE_PROPERTIES: [&str; 47] = [
+pub const SHAPE_PROPERTIES: [&str; 58] = [
     "fill",
     "stroke",
     "stroke-width",
@@ -163,6 +163,17 @@ pub const SHAPE_PROPERTIES: [&str; 47] = [
     "mask",
     "marker-start",
     "marker-end",
+    "marker-mid",
+    "marker",
+    "vector-effect",
+    "shape-rendering",
+    "font",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "letter-spacing",
+    "text-anchor",
 ];
 
 /// A declaration a page rule can give an element of a picture: one of
@@ -181,14 +192,17 @@ const SVG_ELEMENTS: [&str; 20] = ["path", "circle", "ellipse", "line", "polyline
 /// Can the selector match an element inside an SVG picture? Its last
 /// compound names an SVG element (`.icon circle`), or names no type at
 /// all (`.m .hid`, `[data-on] .eye`, `*`): on the web such a rule matches
-/// the elements of an inline svg as it matches HTML elements. A type of
-/// HTML (`div`, `p`, `svg` itself) never matches inside.
+/// the elements of an inline svg as it matches HTML elements. `text` and
+/// `image` are node types too: they reach inside after another compound
+/// (`svg text`, `.logo text`), not alone (`text { .. }` is for the text
+/// nodes). A type of HTML (`div`, `p`, `svg` itself) never matches inside.
 fn reaches_into_svg(sel: &Selector) -> bool {
     let Some(last) = sel.parts.last() else { return false };
     if last.host || last.part.is_some() || last.generated.is_some() {
         return false;
     }
     match last.tag.as_deref() {
+        Some("text" | "image") => sel.parts.len() > 1,
         Some(t) => SVG_ELEMENTS.contains(&t),
         None => true,
     }
