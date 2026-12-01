@@ -17,6 +17,9 @@
 //! [`DisplayTicker`](crate::DisplayTicker) moves it from another thread,
 //! like a real display that ticks while the loop sleeps: each tick ends a
 //! blocked `wait_events`, with no input event needed.
+//! `Platform::set_display_silent` makes that display tell no frames (as a
+//! compositor that sends no frame callbacks): the frame clock then gives
+//! the frame events by itself, late (see `frame_clock::late_wait`).
 //!
 //! Popups follow the rules of the real backends, so app tests see them: a
 //! popup is not ready (`Window::is_ready`) and gets no first `Resized`
@@ -96,6 +99,8 @@ struct VirtualClock {
     /// The virtual time.
     now: Duration,
     interval: Duration,
+    /// The display tells no frames (`Platform::set_display_silent`).
+    silent: bool,
 }
 
 impl VirtualClock {
@@ -105,9 +110,15 @@ impl VirtualClock {
 
     /// The clock of a window: display frames at whole intervals from zero.
     fn window_clock(&self) -> DisplayClock {
-        let mut c = DisplayClock::new(self.interval, FrameSource::Virtual(Duration::ZERO));
+        let mut c = DisplayClock::new(self.interval, self.source());
         c.feedback(self.start, Some(self.interval), Some(0));
         c
+    }
+
+    /// What drives the window clocks: the virtual time, or a display that
+    /// tells nothing (the clock's own late frames, in virtual time).
+    fn source(&self) -> FrameSource {
+        if self.silent { FrameSource::Display } else { FrameSource::Virtual(Duration::ZERO) }
     }
 
     /// `time` as the app gets it: with its virtual time.
@@ -421,9 +432,17 @@ impl BackendImpl for HeadlessBackend {
 
     fn set_virtual_clock(&mut self, interval: Duration) {
         let mut st = self.state.borrow_mut();
-        let v = VirtualClock { start: Instant::now(), now: Duration::ZERO, interval };
+        let v = VirtualClock { start: Instant::now(), now: Duration::ZERO, interval, silent: false };
         st.virtual_clock = Some(v);
         st.windows.values_mut().for_each(|w| w.clock = Some(v.window_clock()));
+    }
+
+    fn set_display_silent(&mut self, silent: bool) {
+        let mut st = self.state.borrow_mut();
+        let Some(v) = &mut st.virtual_clock else { return };
+        v.silent = silent;
+        let v = *v;
+        st.windows.values_mut().filter_map(|w| w.clock.as_mut()).for_each(|c| c.set_source(v.interval, v.source()));
     }
 
     fn advance_clock(&mut self, by: Duration) {

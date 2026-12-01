@@ -499,8 +499,8 @@ impl crate::backend::pacer::Pump for MessagePump<'_> {
 }
 
 /// Most windows whose swapchain one wait can watch (Windows allows 63
-/// handles in all). More windows than this fall back to the slow timer
-/// of a display that says nothing (`frame_clock::STALLED`).
+/// handles in all). More windows than this fall back to the timer of a
+/// display that says nothing (`frame_clock::late_wait`, up to `STALLED`).
 const MAX_FRAME_WAITS: usize = 15;
 
 /// A duration as whole milliseconds, rounded up (a wait must not end

@@ -1041,6 +1041,16 @@ impl Platform {
     pub fn advance_clock(&mut self, by: std::time::Duration) {
         self.imp().advance_clock(by);
     }
+    /// Headless only, with a virtual clock: `true` makes the display tell
+    /// no frames, as a compositor that sends no frame callbacks (a hidden
+    /// window, or one that is late). A window that waits for a frame then
+    /// gets its [`Event::Frame`] from the frame clock itself, late (three
+    /// display frames the first time, then twice as long each time, up to
+    /// a quarter second), so a loop never stops. Real backends ignore the
+    /// call.
+    pub fn set_display_silent(&mut self, silent: bool) {
+        self.imp().set_display_silent(silent);
+    }
     /// The screens of the system, to check that a saved window place is
     /// still on one (a screen can be unplugged). The units are those of
     /// [`Window::position`]. Empty where the system does not tell or a
@@ -1303,7 +1313,11 @@ impl Window {
     /// waiting). `None`: the display is still busy with the last frame;
     /// one [`Event::Frame`] comes when it takes the next one. Asking again
     /// before that changes nothing. A frame that was asked for need not be
-    /// drawn.
+    /// drawn. When the display does not tell its next frame in time (a
+    /// lost frame callback, a hidden window), the event still comes: three
+    /// display frames late the first time, then later each time, up to a
+    /// quarter second late. A loop that sleeps in `wait_events` is woken
+    /// for it.
     ///
     /// This is the frame clock: an app that draws only on these answers
     /// draws at the display's refresh rate (60 to 240 Hz and more), and an
