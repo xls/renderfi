@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- An absolute img with z-index: 1 inside a boxless <show>, inside a
+     positioned inline-block div. Chromium draws it (React has no element
+     for the condition). The picture makes the show a piece of a line of
+     text, and renderfi drew nothing (litty: the bar's avatar). can.png is
+     red in its middle half (x 10..30 of 40), clear around it. -->
+<html><body style="margin:0;background:#000">
+<div class="avatar" style="position:relative;display:inline-block;width:32px;height:32px;margin:10px">
+  <show when={true}><img id="pic" alt="" src="can.png" style="position:absolute;left:-1px;top:-1px;width:34px;height:34px;z-index:1"></show>
+</div>
+</body></html>
