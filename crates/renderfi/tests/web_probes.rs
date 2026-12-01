@@ -336,6 +336,15 @@ const PROBES: &[Probe] = &[
     ),
     // (the probe scroll-shrink-fixed.rs of gap 112 scrolls and presses: it
     // is a test of its own, tests/scroll_clamp.rs)
+    // an inline-flex or inline-grid box whose first child is a <show> that
+    // shows nothing: its baseline is its first item's, as with no show
+    // (gap 120; Chromium: each row as the row below it, 30 px up)
+    probe(
+        "inline-flex-show.rfml",
+        412.0,
+        400.0,
+        &["#b1 y = #b2 y - 30", "#f1 y = #f2 y - 30", "#f1 h = #f2 h", "#f1 w = #f2 w", "#b3 y = #b4 y - 30", "#f3 y = #f4 y - 30", "#f3 h = #f4 h", "#f3 w = #f4 w"],
+    ),
 ];
 
 /// The pixels of the KindMark probes (Chromium, 300 x 170). The marks with

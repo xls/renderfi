@@ -5085,7 +5085,18 @@ impl<'a> Adapter<'a> {
             let b = self.baseline_of(c, last)?;
             Some(self.rect(c)?.y + b)
         };
-        let kids = &self.ctx.node(node)?.children;
+        // (through the nodes without a box, a `<show>`, a `<repeat>`,
+        // `display: contents`: their children are the items; one that
+        // shows nothing is no item and gives no baseline)
+        let mut kids = Vec::new();
+        let mut todo: Vec<NodeId> = self.ctx.node(node)?.children.iter().rev().copied().collect();
+        while let Some(c) = todo.pop() {
+            match self.computed(c) {
+                Some(cs) if no_box(cs) => todo.extend(self.ctx.node(c).map_or(&[][..], |n| &n.children).iter().rev()),
+                _ => kids.push(c),
+            }
+        }
+        let kids = &kids;
         // CSS: a flex or grid container set by the page has the baseline of
         // its first item (of an item aligned to the baseline, if one is),
         // and an item without a baseline has one at its bottom edge (an
