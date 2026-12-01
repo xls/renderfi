@@ -11,9 +11,16 @@
 //! `RF_FULL=1` prints the case as it failed too.
 //!
 //! Seams the pages leave out, still open:
-//! - A template that holds blocks, among text: whether it splits the line
-//!   depends on what it shows now, which the markup cannot know when it
-//!   builds the lines (`cd <show when={s}><p/></show><i/>`).
+//! - A template of only blocks, among text, is a block: it splits the line
+//!   also while it shows nothing (`cd <show when={s}><p/></show><i/>`).
+//!   One that holds inline content too is a piece of the line, and its
+//!   blocks stand on lines of their own in it (gap 150); but their
+//!   margins above and below do not collapse with the margins around the
+//!   line as a block's do, so the blocks of the hardening cases have none.
+//! - An absolute box in a template in a line: a space after it at the
+//!   start of the line stays, and a `::after` paints over it (seeds
+//!   306054952513236096, 12949839806637237410 of the hardening cases
+//!   before they left them out).
 //! - A link or a label alone among blocks is a block of its own (as wide
 //!   as the block); beside a template it is in a line, also when the
 //!   template shows nothing.
@@ -65,6 +72,12 @@ const CSS: &str = "
 .e:has(> .k) { background-color: #eee }
 .e:first-of-type { text-decoration: underline }
 .e:last-of-type { word-spacing: 2px }
+.bk { display: block }
+.fc { display: block; width: fit-content; margin: 0 auto }
+.ab { position: absolute; left: 7px }
+.bl { align-items: baseline }
+.e > svg, .e > img { margin-right: 3px }
+img { width: 12px; height: 12px }
 ";
 
 struct Rng(u64);
@@ -103,6 +116,8 @@ enum N {
     Item,
     /// `<show when={item.on}>` in a repeat
     ItemShow(Vec<N>),
+    /// markup written as it is in both pages (an svg, an img)
+    Raw(&'static str),
 }
 
 #[derive(Clone, Debug)]
@@ -141,6 +156,9 @@ struct Gen<'a> {
     st: State,
     budget: usize,
     repeat_depth: usize,
+    /// Also the nodes of [`Gen::hard_node`] (blocks and boxes in templates
+    /// among text).
+    hard: bool,
 }
 
 const WORDS: &[&str] = &["ab", "cd", "efg", "h i", "jk lm", "nopq", "r"];
@@ -196,6 +214,13 @@ impl Gen<'_> {
     }
 
     fn node(&mut self, ctx: Ctx, depth: usize) -> N {
+        if self.hard
+            && depth < 4
+            && self.r.chance(20)
+            && let Some(n) = self.hard_node(ctx, depth)
+        {
+            return n;
+        }
         self.budget = self.budget.saturating_sub(1);
         let deep = depth >= 4;
         if ctx == Ctx::List {
@@ -374,6 +399,7 @@ fn twin(kids: &[N], out: &mut String) {
                 twin(c, out);
                 out.push_str("</show>");
             }
+            N::Raw(s) => out.push_str(s),
         }
     }
 }
@@ -406,6 +432,7 @@ fn plain(kids: &[N], st: &State, row: Option<&RowData>, out: &mut String) {
                     plain(c, st, row, out);
                 }
             }
+            N::Raw(s) => out.push_str(s),
         }
     }
 }
@@ -450,6 +477,9 @@ fn build(src: &str, st: Option<&State>) -> Result<Ui, String> {
     if let Some(st) = st {
         apply(&mut ui, st);
     }
+    // (the names of an svg and an img first, in both pages: a style
+    // holds names by number, in the order they came)
+    ui.load_markup(PRELUDE).map_err(|e| format!("load: {e:#?}"))?;
     let root = ui.load_markup(src).map_err(|e| format!("load: {e:#?}"))?;
     ui.set_root(root).map_err(|e| format!("load: {e:?}"))?;
     ui.update(W, H);
@@ -571,6 +601,9 @@ fn differ(a: &Ui, b: &Ui) -> Option<String> {
         let at = la.iter().zip(&lb).position(|(x, y)| x != y).unwrap_or(la.len().min(lb.len()));
         return Some(format!("boxes differ at line {at}\n--- twin\n{}\n--- written out\n{}", la.join("\n"), lb.join("\n")));
     }
+    if let Some(d) = differ_hits_and_text(a, b) {
+        return Some(format!("{d}\n--- twin\n{}", la.join("\n")));
+    }
     if sa != sb {
         let (i, (x, y)) = sa.iter().zip(&sb).enumerate().find(|(_, (x, y))| x != y)?;
         let (dx, dy) = (format!("{:#?}", x.1.0), format!("{:#?}", y.1.0));
@@ -603,7 +636,7 @@ fn check(kids: &[N], states: &[State]) -> Result<(), String> {
 /// text; a condition flips; a value changes.
 fn change(r: &mut Rng, st: &State, next_key: &mut usize) -> State {
     let mut s = st.clone();
-    let mut g = Gen { r, st: State::default(), budget: 0, repeat_depth: 0 };
+    let mut g = Gen { r, st: State::default(), budget: 0, repeat_depth: 0, hard: false };
     for _ in 0..1 + g.r.below(3) {
         match g.r.below(3) {
             0 if !s.lists.is_empty() => {
@@ -702,6 +735,11 @@ fn reduce(mut kids: Vec<N>, mut states: Vec<State>) -> (Vec<N>, Vec<State>, Stri
                         _ => continue,
                     }
                 }
+                // (an inline element with nothing in it is a seam the pages
+                // leave out, see the module docs)
+                if empty_inline(&k) {
+                    continue;
+                }
                 if let Err(e) = check(&k, &states)
                     && !e.starts_with("load")
                 {
@@ -731,10 +769,10 @@ fn reduce(mut kids: Vec<N>, mut states: Vec<State>) -> (Vec<N>, Vec<State>, Stri
     }
 }
 
-fn case(seed: u64, steps: usize) -> (Vec<N>, Vec<State>) {
+fn case(seed: u64, steps: usize, hard: bool) -> (Vec<N>, Vec<State>) {
     let mut r = Rng::new(seed);
     let (kids, first) = {
-        let mut g = Gen { r: &mut r, st: State::default(), budget: 24, repeat_depth: 0 };
+        let mut g = Gen { r: &mut r, st: State::default(), budget: 24, repeat_depth: 0, hard };
         let kids = g.kids(Ctx::Block, 0);
         (kids, g.st)
     };
@@ -749,11 +787,17 @@ fn case(seed: u64, steps: usize) -> (Vec<N>, Vec<State>) {
 
 #[test]
 fn template_elements_lay_out_as_the_html_written_out() {
+    run_cases(0x7E3A_11CE_5EED_0001, false);
+}
+
+/// The cases of the random test from seed `first`; `hard`: with the nodes
+/// of [`Gen::hard_node`].
+fn run_cases(first: u64, hard: bool) {
     let steps = rf_util::env::number("RF_STEPS").unwrap_or(12) as usize;
     let seeds: Vec<u64> = match rf_util::env::number("RF_SEED") {
         Some(s) => vec![s],
         None => {
-            let mut r = Rng::new(0x7E3A_11CE_5EED_0001);
+            let mut r = Rng::new(first);
             (0..rf_util::env::number("RF_CASES").unwrap_or(60)).map(|_| r.next()).collect()
         }
     };
@@ -761,7 +805,7 @@ fn template_elements_lay_out_as_the_html_written_out() {
     let all = std::env::var_os("RF_ALL").is_some();
     let mut failed = 0;
     for seed in seeds {
-        let (kids, states) = case(seed, steps);
+        let (kids, states) = case(seed, steps, hard);
         if let Err(first) = check(&kids, &states) {
             // (`RF_FULL=1`: the case as it failed, before the reduction)
             let full = if std::env::var_os("RF_FULL").is_some() { format!("\n--- before the reduction\n{first}") } else { String::new() };
@@ -871,3 +915,181 @@ fn templates_that_show_nothing_are_nothing() {
     same("<div class=\"gr\"><repeat each={l0}><b class=\"e\">x</b></repeat><i class=\"e\">y</i></div>", &empty, "<div class=\"gr\"><i class=\"e\">y</i></div>");
 }
 
+
+// Hardening for gaps 150 and 151: blocks and boxes in templates among
+// text. Kept apart from the generator above: [`Gen::hard_node`] adds
+// nodes only when `Gen::hard` is set, and its own test runs them.
+
+const SVG_BOX: &str = "<svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\"><rect width=\"12\" height=\"12\"/></svg>";
+const IMG_BOX: &str = "<img src=\"none.png\" alt=\"\">";
+/// Nodes that are not shown: in a line they take no room and make none.
+const HIDDEN: &[&str] = &["<input type=\"text\" hidden>", "<span class=\"e\" hidden>gone </span>", "<b class=\"e\" style=\"display: none\">gone </b>", "<span class=\"e\" hidden=\"until-found\">gone </span>"];
+
+impl Gen<'_> {
+    /// A node of the hardening cases for the context `ctx`, if it has one:
+    /// a bare show or repeat of blocks (a div, a span made a block or a
+    /// centred fit-content block) and words among text, a span in a show
+    /// with an svg, an img or an inline-block at
+    /// its start, middle or end, a node that is hidden (the `hidden`
+    /// attribute, `display: none`; gap 200), a flex row with baseline
+    /// alignment and templates that may show nothing as its first and
+    /// last children.
+    fn hard_node(&mut self, ctx: Ctx, depth: usize) -> Option<N> {
+        let inline = match ctx {
+            Ctx::Block | Ctx::Run => false,
+            Ctx::Inline => true,
+            _ => return None,
+        };
+        self.budget = self.budget.saturating_sub(1);
+        // (a flex row only among blocks and text, not in a template: a
+        // template of only it is a block, see the module docs)
+        Some(match self.r.below(if ctx == Ctx::Block { 4 } else { 3 }) {
+            0 => {
+                // (with inline content beside the blocks: a template of
+                // only blocks among text is a block, see the module docs)
+                let mut kids: Vec<N> = (0..1 + self.r.below(2)).map(|_| self.block_kid(inline)).collect();
+                let at = self.r.below(kids.len() + 1);
+                let words = if self.r.chance(50) { N::Txt(self.words()) } else { N::El("b", self.class(&["k"]), vec![N::Txt(self.words())]) };
+                kids.insert(at, words);
+                self.hard_template(kids)
+            }
+            1 => {
+                let span = self.boxed_span();
+                self.hard_template(vec![span])
+            }
+            2 => N::Raw(HIDDEN[self.r.below(HIDDEN.len())]),
+            _ => self.baseline_row(depth),
+        })
+    }
+
+    /// A show or a repeat of `kids`.
+    fn hard_template(&mut self, kids: Vec<N>) -> N {
+        if self.r.chance(60) {
+            let k = self.st.shows.len();
+            let on = self.r.chance(70);
+            self.st.shows.push(on);
+            N::Show(k, kids)
+        } else {
+            let k = self.st.lists.len();
+            let n = self.r.below(4);
+            let rows = (0..n).map(|i| self.row(i)).collect();
+            self.st.lists.push(rows);
+            N::Repeat(k, kids)
+        }
+    }
+
+    /// A block-level child: a div (not in an inline), a span with
+    /// `display: block`, or one that is a centred fit-content block. (With
+    /// no margins above and below: see the module docs.)
+    fn block_kid(&mut self, inline: bool) -> N {
+        let words = vec![N::Txt(self.words())];
+        match self.r.below(if inline { 2 } else { 3 }) {
+            0 => N::El("span", "bk".into(), words),
+            1 => N::El("span", "fc".into(), words),
+            _ => N::El("div", if self.r.chance(50) { "w" } else { "k" }.into(), words),
+        }
+    }
+
+    /// A span with words and a box (an svg, an img, an inline-block) at
+    /// its start, in its middle or at its end.
+    fn boxed_span(&mut self) -> N {
+        let bx = match self.r.below(3) {
+            0 => N::Raw(SVG_BOX),
+            1 => N::Raw(IMG_BOX),
+            _ => N::El("span", "e ib".into(), vec![N::Txt(self.words())]),
+        };
+        let kids = match self.r.below(3) {
+            0 => vec![bx, N::Txt(self.words())],
+            1 => vec![N::Txt(self.words()), bx, N::Txt(self.words())],
+            _ => vec![N::Txt(self.words()), bx],
+        };
+        N::El("span", self.class(&["k"]), kids)
+    }
+
+    /// A flex row with `align-items: baseline` whose first and last
+    /// children are templates that may show nothing.
+    fn baseline_row(&mut self, depth: usize) -> N {
+        let edge = |g: &mut Self| {
+            let kid = N::El("b", g.class(&["k"]), vec![N::Txt(g.words())]);
+            g.hard_template(vec![kid])
+        };
+        let mut kids = vec![edge(self)];
+        for _ in 0..1 + self.r.below(2) {
+            let c = self.class(&["k", "ib"]);
+            let tag = if self.r.chance(50) { "span" } else { "div" };
+            let words = if depth < 3 && self.r.chance(30) { self.inline_kids(depth) } else { vec![N::Txt(self.words())] };
+            kids.push(N::El(tag, c, words));
+        }
+        kids.push(edge(self));
+        N::El("div", self.class(&["k"]) + " fx bl", kids)
+    }
+}
+
+/// The topmost node at points of the window (a grid over the page), each
+/// as the element it is in (a template, an anonymous box, a text are no
+/// elements): its type, classes and box; and the text of the page.
+fn hits_and_text(ui: &Ui) -> (Vec<String>, String) {
+    let ctx = ui.context();
+    let skip = ["show", "repeat", "anonymous-text", "anonymous-span", "text"];
+    let name = |n: NodeId| ctx.node(n).and_then(|n| ctx.registry().get(n.ty)).and_then(|t| ctx.atom_name(t.name)).unwrap_or_default();
+    let element = |mut at: Option<NodeId>| {
+        while let Some(n) = at {
+            if !skip.contains(&&*name(n)) {
+                break;
+            }
+            at = ctx.node(n).and_then(|n| n.parent);
+        }
+        let Some(n) = at else { return "nothing".to_string() };
+        let class = match ctx.node(n).and_then(|k| k.get_set(atoms::CLASS)) {
+            Some(Value::String(s)) => s.to_string(),
+            _ => String::new(),
+        };
+        let r = ui.layout(n).map_or(rf_render::Rect::new(0.0, 0.0, 0.0, 0.0), |l| l.rect);
+        let round = |v: f32| (v * 100.0).round() / 100.0;
+        format!("{} {class:?} [{} {} {}x{}]", name(n), round(r.x), round(r.y), round(r.width), round(r.height))
+    };
+    let bottom = ctx.root().and_then(|r| ui.layout(r)).map_or(0.0, |l| l.rect.height).min(H);
+    let mut hits = Vec::new();
+    let mut y = 2.0;
+    while y < bottom {
+        let mut x = 3.0;
+        while x < W {
+            hits.push(format!("{x} {y}: {}", element(ui.node_at(x, y))));
+            x += 11.0;
+        }
+        y += 6.0;
+    }
+    let text = ctx.root().map(|r| collapse(&ui.text_content(r)).trim().to_string()).unwrap_or_default();
+    (hits, text)
+}
+
+/// The first difference of the hit tests or the text of the two pages.
+fn differ_hits_and_text(a: &Ui, b: &Ui) -> Option<String> {
+    let ((ha, ta), (hb, tb)) = (hits_and_text(a), hits_and_text(b));
+    if ta != tb {
+        return Some(format!("the text differs:\n  twin {ta:?}\n  written out {tb:?}"));
+    }
+    let (x, y) = ha.iter().zip(&hb).find(|(x, y)| x != y)?;
+    Some(format!("hit tests differ:\n  twin {x}\n  written out {y}"))
+}
+
+/// Markup with the names of [`SVG_BOX`] and [`IMG_BOX`], loaded before
+/// each page.
+const PRELUDE: &str = "<link rel=\"preset\" href=\"html\"><div><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\"><rect width=\"12\" height=\"12\"/></svg><img src=\"none.png\" alt=\"\"/></div>";
+
+/// Is there an inline element with nothing of its own in it, only
+/// templates or nothing (as a reduced case can have)?
+fn empty_inline(kids: &[N]) -> bool {
+    kids.iter().any(|n| match n {
+        N::El(tag, _, k) => (matches!(*tag, "span" | "b" | "i" | "em" | "a") && !k.iter().any(|c| matches!(c, N::Txt(_) | N::El(..) | N::Raw(_)))) || empty_inline(k),
+        N::Show(_, k) | N::Repeat(_, k) | N::ItemShow(k) => empty_inline(k),
+        _ => false,
+    })
+}
+
+/// Blocks and boxes in templates among text (gaps 150, 151): the cases
+/// of the random test with the nodes of [`Gen::hard_node`].
+#[test]
+fn blocks_and_boxes_in_templates_lay_out_as_the_html_written_out() {
+    run_cases(0x0B10_C4B0_0E5E_0150, true);
+}

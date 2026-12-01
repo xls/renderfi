@@ -3511,7 +3511,7 @@ fn add_pieces<'a>(
                     out.brk.get_or_insert((last, node));
                 }
                 if !first && style.is_some() {
-                    line_break(out, at);
+                    line_break(out, at, types.anonymous.is_some());
                 }
                 out.inlines.push((if first { start } else { *at }, c));
                 if let Some(s) = own_line {
@@ -3540,6 +3540,8 @@ fn add_pieces<'a>(
             && text.starts_with(' ')
             && style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0
             && ((out.items && (boxed_before || before.is_none()))
+                // (a line break is due before it: a block ended, it starts a line)
+                || out.brk.is_some()
                 // (a box between them keeps both)
                 || (!boxed_before && before.is_some_and(|p| p.text.ends_with(' ') && p.style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0)))
         {
@@ -3554,9 +3556,9 @@ fn add_pieces<'a>(
         if block {
             let (last, node) = out.list.last().map_or((style, c), |p| (p.style, p.node));
             out.brk.get_or_insert((last, node));
-            line_break(out, at);
+            line_break(out, at, types.anonymous.is_some());
         } else if !text.trim_ascii().is_empty() || edges[0] > 0.0 {
-            line_break(out, at);
+            line_break(out, at, types.anonymous.is_some());
         }
         let begin = *at;
         // the room at the start of a span with a margin, a border or padding
@@ -3584,12 +3586,37 @@ fn add_pieces<'a>(
 
 /// The line break that is due ([`Pieces::brk`]), as a new line in the
 /// text. None when the line is empty: at the start of the text, or after
-/// a new line with no box after it.
-fn line_break(out: &mut Pieces, at: &mut usize) {
+/// a new line with no box after it. On a web page (`web`) a space that
+/// ends the line before it goes, as CSS takes the spaces at the end of a
+/// line away.
+fn line_break(out: &mut Pieces, at: &mut usize, web: bool) {
     let Some((style, node)) = out.brk.take() else { return };
     let new_line = out.list.iter().rev().find(|p| !p.text.is_empty()).is_none_or(|p| p.text.ends_with('\n'));
     if new_line && !out.inlines.iter().any(|&(b, c)| b == *at && c != NodeId::NULL) {
         return;
+    }
+    // (a box after the space keeps it: the space is not at the end then)
+    if web && !out.inlines.iter().any(|&(b, c)| b == *at && c != NodeId::NULL)
+        && let Some(p) = out.list.iter_mut().rev().find(|p| !p.text.is_empty())
+        && p.text.ends_with(' ')
+        && p.style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0
+    {
+        p.text = match std::mem::take(&mut p.text) {
+            Cow::Borrowed(t) => Cow::Borrowed(&t[..t.len() - 1]),
+            Cow::Owned(mut t) => {
+                t.pop();
+                Cow::Owned(t)
+            }
+        };
+        let end = *at;
+        *at -= 1;
+        for (b, _) in out.inlines.iter_mut().filter(|(b, _)| *b == end) {
+            *b -= 1;
+        }
+        for (_, a, z) in out.boxed.iter_mut() {
+            *a = (*a).min(*at);
+            *z = (*z).min(*at);
+        }
     }
     *at += 1;
     out.list.push(Piece { text: Cow::Borrowed("\n"), style: TextStyle { rise: 0.0, ..style }, node });
@@ -6212,15 +6239,22 @@ impl FrameState {
         pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
     }
 
-    /// [`Frame::laid_text`] as it is written: without `text-transform`.
-    pub(crate) fn written_text(&self, ctx: &Context, node: NodeId, language: Option<crate::lang::ActiveLang<'_>>) -> String {
+    /// The text of `node` as [`Frame::laid_text`] gives it (`written`: as
+    /// it is written, without `text-transform`), and the boxes in it (an inline-block, a
+    /// picture, a block on a line of its own): (the byte offset in the
+    /// text they stand before, node), in order.
+    pub(crate) fn text_and_boxes(&self, ctx: &Context, node: NodeId, language: Option<crate::lang::ActiveLang<'_>>, written: bool) -> (String, Vec<(usize, NodeId)>) {
         let styles = |n: NodeId| {
             self.layout_style(n).and_then(piece_style).map(|mut p| {
-                p.text.bits &= !TextStyle::TRANSFORM;
+                if written {
+                    p.text.bits &= !TextStyle::TRANSFORM;
+                }
                 p
             })
         };
-        pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
+        let p = pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles);
+        let boxes = p.inlines.iter().copied().filter(|&(_, c)| c != NodeId::NULL).collect();
+        (p.list.iter().map(|p| &*p.text).collect(), boxes)
     }
 
     /// `node` is laid out, and neither it nor a node above it is

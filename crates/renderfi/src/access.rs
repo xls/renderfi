@@ -518,13 +518,25 @@ impl Ui {
             // in a flex or grid container has no box, its pieces are items)
             let boxes = self.ctx.node(n).is_some_and(|x| !x.children.is_empty()) && crate::frame::holds_boxes(&self.ctx, n, self.layout(n).map(|l| &*l.style));
             if !boxes && ((self.is_type(n, atoms::TEXT) && !self.is_type(n, atoms::INPUT)) || self.is_type(n, atoms::SPAN)) {
-                let t = if written {
-                    self.frame.written_text(&self.ctx, n, self.languages.active_table())
-                } else {
-                    self.frame.laid_text(&self.ctx, n, self.languages.active_table())
-                };
+                // (the boxes in the text, an inline-block or a block on a
+                // line of its own, have their text where they stand)
+                let (t, inlines) = self.frame.text_and_boxes(&self.ctx, n, self.languages.active_table(), written);
                 if !t.trim().is_empty() {
-                    parts.push(t.trim().to_string());
+                    let mut from = 0;
+                    // (only boxes inside it: a generated box can stand for the node itself)
+                    for (at, c) in inlines.into_iter().filter(|&(_, c)| c != n && self.ctx.tree().is_ancestor(n, c)) {
+                        if let Some(run) = t.get(from..at).map(str::trim).filter(|r| !r.is_empty()) {
+                            parts.push(run.to_string());
+                        }
+                        from = from.max(at);
+                        let inside = self.text_content_with(c, written);
+                        if !inside.is_empty() {
+                            parts.push(inside);
+                        }
+                    }
+                    if let Some(run) = t.get(from..).map(str::trim).filter(|r| !r.is_empty()) {
+                        parts.push(run.to_string());
+                    }
                     continue;
                 }
             }

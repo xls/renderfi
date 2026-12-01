@@ -189,3 +189,21 @@ fn a_point_on_a_box_in_a_link_hits_the_link() {
     assert!(!inside(r.0 - 3.0, y), "before the link {r:?}");
 }
 
+/// An absolute box with no insets in a block sits at its static position:
+/// after the in-flow boxes before it and their margins, not at the top of
+/// the block (Chromium: #x and #y at 20, #z at 36).
+#[test]
+fn an_absolute_box_after_blocks_sits_after_them() {
+    let ui = load(
+        r#"<link rel="preset" href="html"><body style="margin: 0; font: 16px sans-serif">
+<div><p style="margin: 0; height: 20px"></p><span id="x" style="position: absolute">x</span></div>
+<div id="b"><div style="height: 20px"></div><div id="y" style="position: absolute">y</div></div>
+<div id="c" style="padding-top: 1px"><p style="margin: 0 0 15px; height: 20px"></p><div id="z" style="position: absolute">z</div><div style="height: 5px"></div></div>
+</body>"#,
+        300.0,
+        300.0,
+    );
+    assert_eq!(rect(&ui, "x").1, 20.0);
+    assert_eq!(rect(&ui, "y").1, rect(&ui, "b").1 + 20.0);
+    assert_eq!(rect(&ui, "z").1, rect(&ui, "c").1 + 36.0);
+}
