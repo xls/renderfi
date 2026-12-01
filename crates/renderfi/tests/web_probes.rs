@@ -140,6 +140,12 @@ impl renderfi::AssetSource for ProbeFiles {
     }
 }
 
+/// The poster of the video probe, for its binding.
+fn poster_pic(ui: &mut Ui) {
+    probe_files(ui);
+    ui.set_data("pic", "can.png");
+}
+
 fn probe_files(ui: &mut Ui) {
     let px: Vec<u32> = (0..40 * 40).map(|i| if (10..30).contains(&(i % 40)) { 0xFFFF_0000 } else { 0 }).collect();
     let image = renderfi::rf_image::ImageBuf::new(40, 40, px).unwrap();
@@ -437,6 +443,11 @@ const PROBES: &[Probe] = &[
     // not wrap (nowrap): as wide as that span (gap 183; Chromium: .name
     // 104.3, .ep 104.3 x 19.59)
     probe("block-in-flex-item-span.rfml", 300.0, 80.0, &[".ep w = .name w", ".ep x = .name x", ".ep y > .name y + 10"]),
+    // a video whose poster is a binding shows the poster, like one with a
+    // literal poster, cut by the video's object-fit (gap 290; Chromium:
+    // the picture fills both boxes of 140 x 78.75, `cover`: the red band
+    // of can.png is 70 px wide, from 35 px into the box)
+    probe("video-bound-poster.rfml", 400.0, 120.0, &["pixel 48 47 = 0xff0000", "pixel 196 47 = 0xff0000", "pixel 110 47 = 0xff0000", "pixel 258 47 = 0xff0000"]).with(poster_pic),
     // a "more" tail on a line past a line clamp has its real size, below the box (gap 231; Chromium .t 52.13 x 16 at x 0, y 79.38)
     probe("clamp-tail-width.rfml", 300.0, 200.0, &["no warnings", "#d w = 200", "#t w > 40", "#t w < 70", "#t y > #d bottom"]),
     // the style of a use of a component with no node joins the style of

@@ -79,6 +79,7 @@ pub(crate) struct VideoWidget {
     wrote_ready: i64,
     seen_paused: bool,
     seen_rate: f64,
+    seen_poster: Arc<str>,
     /// The poster children that the widget hid, and their `display`.
     hidden: Vec<(NodeId, Value)>,
 }
@@ -104,6 +105,7 @@ impl VideoWidget {
             wrote_ready: 0,
             seen_paused: true,
             seen_rate: 1.0,
+            seen_poster: "".into(),
             hidden: Vec::new(),
         };
         if cx.prop_bool("autoplay") && cx.prop_bool("paused") {
@@ -147,6 +149,16 @@ impl VideoWidget {
             self.player.unload();
             self.asked = false;
             cx.request_repaint();
+        }
+        // The poster is the first `img` child (the HTML preset makes it):
+        // it shows what `poster` names, also when that is a binding or
+        // the app sets it later.
+        let poster = cx.prop_string("poster");
+        if poster != self.seen_poster {
+            if let Some(img) = Self::children_of_type(cx, "img").first() {
+                cx.set_on(*img, "src", &*poster);
+            }
+            self.seen_poster = poster;
         }
         let looping = cx.prop_bool("loop");
         if looping != self.player.looping {
