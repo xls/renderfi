@@ -208,3 +208,42 @@ fn a_span_with_only_an_inline_box_updates_like_a_full_build() {
     ];
     steps_like_full_builds(STRUT, 412.0, 900.0, &steps);
 }
+
+/// Spans next to each other in a block, with no loose text between them:
+/// a price "Free" and " · Sold out", with spans, a link, and a `<text>`.
+const SOLD: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 13px sans-serif">
+  <p id="p"><span id="a1">Free</span><span id="b1"> · Sold out</span></p>
+  <div id="d"><span id="a2">Free</span><span id="b2"> · Sold out</span></div>
+  <div id="t"><span id="a3">Free</span><text id="b3">{" · Sold out"}</text></div>
+  <div id="l"><a id="a4" href="x">Free</a> <span id="b4">· Sold out</span></div>
+</body>"#;
+
+/// They share one line, and a span that starts with a space keeps it, as
+/// in a paragraph and in Chromium; renderfi gave each span a line of its
+/// own.
+#[test]
+fn spans_in_a_block_share_a_line() {
+    let ui = load(SOLD, 412.0, 900.0);
+    let (p, b1) = (rect(&ui, "p"), rect(&ui, "b1"));
+    for (div, a, b) in [("d", "a2", "b2"), ("t", "a3", "b3")] {
+        let (d, a, b) = (rect(&ui, div), rect(&ui, a), rect(&ui, b));
+        assert_eq!((b.0, b.1, b.2), (a.0 + a.2, a.1, b1.2), "{div}: {a:?} {b:?}");
+        assert_eq!(d.3, p.3, "{div}: one line");
+    }
+    let (a4, b4) = (rect(&ui, "a4"), rect(&ui, "b4"));
+    assert_eq!(b4.1, a4.1, "the link and the span share the line");
+    assert!(b4.0 > a4.0 + a4.2 + 2.0, "with the space between them: {a4:?} {b4:?}");
+}
+
+/// The spans change their words and display: an update equals a full
+/// build.
+#[test]
+fn spans_in_a_block_update_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set(ui.find("b2").unwrap(), "text", "  sold").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a2").unwrap(), "display: block").unwrap()),
+        Box::new(|ui| ui.set(ui.find("b3").unwrap(), "text", "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a2").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(SOLD, 412.0, 900.0, &steps);
+}
