@@ -9870,9 +9870,18 @@ impl FrameState {
             return;
         }
         let text = ctx.registry().find(atoms::TEXT);
+        // (a positioned box in the anonymous text of the HTML preset is one
+        // of the block's positioned boxes, after that text: CSS paints it
+        // with them, after a positioned sibling before the text; gap 361)
+        let anon = ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| ctx.registry().find(a));
+        let in_anon: Vec<(NodeId, NodeId)> = match anon {
+            Some(a) => tree_order(ctx, self.positioned.iter().copied()).into_iter().filter_map(|n| self.box_parent(ctx, n).filter(|&t| ctx.node(t).is_some_and(|x| x.ty == a)).map(|t| (t, n))).collect(),
+            None => Vec::new(),
+        };
         // (siblings through nodes without a box: the anonymous text of the
         // HTML preset in a flex container, say)
         let mut parents: Vec<NodeId> = self.positioned.iter().filter_map(|&n| self.box_parent(ctx, n)).collect();
+        parents.extend(in_anon.iter().filter_map(|&(t, _)| self.box_parent(ctx, t)));
         parents.sort_unstable();
         parents.dedup();
         let mut want: FastSet<NodeId> = FastSet::default();
@@ -9883,7 +9892,10 @@ impl FrameState {
             {
                 continue;
             }
-            let kids = self.box_children(ctx, p);
+            let mut kids = self.box_children(ctx, p);
+            if in_anon.iter().any(|&(t, _)| kids.contains(&t)) {
+                kids = kids.into_iter().flat_map(|c| std::iter::once(c).chain(in_anon.iter().filter(move |&&(t, _)| t == c).map(|&(_, n)| n))).collect();
+            }
             let kids = &kids[..];
             let mut flow_after = false;
             for &c in kids.iter().rev() {

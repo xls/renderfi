@@ -87,6 +87,8 @@ const CSS: &str = "
 .bl { align-items: baseline }
 .e > svg, .e > img { margin-right: 3px }
 img { width: 12px; height: 12px }
+.fr { position: relative }
+.sh { position: relative; height: 30px; background-color: #333 }
 ";
 
 pub(super) struct Rng(u64);
@@ -976,7 +978,7 @@ impl Gen<'_> {
         self.budget = self.budget.saturating_sub(1);
         // (a flex row only among blocks and text, not in a template: a
         // template of only it is a block, see the module docs)
-        Some(match self.r.below(if ctx == Ctx::Block { 6 } else { 3 }) {
+        Some(match self.r.below(if ctx == Ctx::Block { 7 } else { 3 }) {
             0 => {
                 // (with inline content beside the blocks: a template of
                 // only blocks among text is a block, see the module docs)
@@ -993,14 +995,27 @@ impl Gen<'_> {
             2 => N::Raw(HIDDEN[self.r.below(HIDDEN.len())]),
             3 => self.baseline_row(depth),
             4 => self.blank_between_row(),
-            _ => self.empty_value_row(),
+            5 => self.empty_value_row(),
+            _ => self.chip_after_block(),
         })
+    }
+
+    /// A positioned box with a positioned block, then an absolute span and
+    /// a template: the span is painted over the block (gap 361; the hit
+    /// tests see it).
+    fn chip_after_block(&mut self) -> N {
+        let chip = N::El("span", "e ab".into(), vec![N::Txt(self.words())]);
+        // (no space at the start of the line after the absolute box: see the
+        // module docs)
+        let kid = N::El("b", self.class(&["k"]), vec![N::Txt(self.words().trim_start().to_string())]);
+        let template = self.hard_template(vec![kid]);
+        N::El("div", "fr".into(), vec![N::El("div", "sh".into(), Vec::new()), chip, template])
     }
 
     /// A flex or grid box of an element between two values that are often
     /// "": an empty value is no item (gap 321).
     fn empty_value_row(&mut self) -> N {
-        let mut value = |g: &mut Self| {
+        let value = |g: &mut Self| {
             let k = g.st.vals.len();
             let v = if g.r.chance(50) { String::new() } else { g.words() };
             g.st.vals.push(v);

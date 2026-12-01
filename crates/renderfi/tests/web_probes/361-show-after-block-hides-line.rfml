@@ -1,0 +1,22 @@
+<!-- Gap 361: in a block that holds a block, then inline content (an absolute span, a <show>), the inline content
+     after the block is not drawn when a <show> (on or off) follows it. renderfi puts that content in an anonymous
+     line box (`anonymous-text`), lays it out, and paints nothing of it.
+     Where: the item page's hero (ItemScreen, DetailHero: `.dhero-frame` holds `.dhero-shot`, then the absolute
+     `span.dhero-chip` "Technology", then the rarity in a `<show>`). The port drew no chip over the product.
+     Each frame: a grey block, then the white chip (position: absolute; top-left).
+     #a: then an off <show>. #b: then an on <show> holding "x" (an inline span). #c: nothing after the chip.
+     Chromium (361-show-after-block-hides-line.html, the <show> as display: contents): the three chips are drawn;
+     #b's "x" too, under the grey block (y 216).
+     renderfi (examples/probe --size 300x330): #c is drawn; #a, #b and the "x" are not, though their boxes are right
+     (#a [18 18 88.06x29], #b [18 126 88.06x29]; the anonymous lines [8 108 200x0] and [8 216 200x22]). -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<style>
+  .frame { position: relative; width: 200px; height: 100px; margin: 8px }
+  .shot { position: relative; overflow: hidden; height: 100%; background: #333 }
+  .chip { position: absolute; top: 10px; left: 10px; padding: 6px 10px; background: white; color: black; font: 700 12px sans-serif }
+</style>
+<div class="frame"><div class="shot"></div><span id="a" class="chip">Technology</span><show when={false}><span>x</span></show></div>
+<div class="frame"><div class="shot"></div><span id="b" class="chip">Technology</span><show when={true}><span>x</span></show></div>
+<div class="frame"><div class="shot"></div><span id="c" class="chip">Technology</span></div>
+</body>
