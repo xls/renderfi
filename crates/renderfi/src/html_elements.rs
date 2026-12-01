@@ -300,7 +300,11 @@ impl Ui {
         let widget = tag == "input" && !self.is_type(node, atoms::INPUT);
         match (tag, name) {
             ("input", "type") if widget => Some(Ok(())), // (made as its widget by `html_type`)
-            ("input", "type") => Some(self.html_text_type(node, &v, true)),
+            // (kept as written too, for `input[type=search]` rules)
+            ("input", "type") => match self.ctx.set(node, "type", v.as_str()) {
+                Ok(()) => Some(self.html_text_type(node, &v, true)),
+                Err(e) => Some(Err(e.to_string())),
+            },
             // a text field's value is its text (a widget's `value` is its
             // own; a checkbox keeps it as text, for the form's data)
             ("input" | "textarea", "value") if !widget => set(self, "text", Value::from(v)),

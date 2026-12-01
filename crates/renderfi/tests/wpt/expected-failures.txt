@@ -113,7 +113,7 @@ css-sizing/aspect-ratio/box-sizing-dimensions.html	6/8	aspect-ratio and the size
 css-sizing/aspect-ratio/box-sizing-squashed.html	10/16	aspect-ratio and the size of a replaced element (img)	#2: img.item.horizontal width 40, expected 80
 css-sizing/aspect-ratio/replaced-element-042.html	2/4	aspect-ratio and the size of a replaced element (img)	#2: img width 70, expected 50
 css-sizing/available-height-for-replaced-content-001.html	1/1	the available height of a replaced element	#1: img height 0, expected 20
-css-sizing/contain-intrinsic-size/contain-intrinsic-size-029.html	5/8	contain-intrinsic-size on a button	#2: button.test.cis-height client-width 50, expected 0
+css-sizing/contain-intrinsic-size/contain-intrinsic-size-029.html	4/8	contain-intrinsic-size on a button	#2: button.test.cis-height client-width 50, expected 0
 css-sizing/contain-intrinsic-size/contain-intrinsic-size-030.html	16/24	scroll containers: min size and the room of the scroll bar (renderfi's bars float over the content)	#1: div.test.small-contents.overflow-auto.cis-none client-width 14, expected 0
 css-sizing/keyword-sizes-on-abspos.html	23/60	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#8: div.test.min-width width 100, expected 90
 css-sizing/keyword-sizes-on-flex-item-001.html	29/74	sizing keywords: stretch, min-content, max-content, fit-content on min-/max- sizes	#5: div.test.width width 150, expected 90

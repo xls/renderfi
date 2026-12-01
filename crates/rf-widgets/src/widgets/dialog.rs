@@ -234,7 +234,8 @@ impl Widgets {
     /// action has the typed text as payload (OK, Enter), or null (Cancel,
     /// Escape).
     pub fn prompt(&mut self, ui: &mut Ui, title: &str, message: &str, text: &str, on_close: &str) -> Result<NodeId, Error> {
-        let input = ui.add(None, "input", "")?;
+        // (border-box also on a page of the HTML preset, whose `input` is a content box)
+        let input = ui.add(None, "input", "box-sizing: border-box")?;
         ui.set(input, atoms::TEXT, text)?;
         ui.set(input, atoms::CLASS, "dialog-input")?;
         ui.set(input, atoms::ON_SUBMIT, action::DIALOG_SUBMIT)?;

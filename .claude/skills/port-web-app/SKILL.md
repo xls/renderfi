@@ -186,7 +186,7 @@ cargo run --release -p renderfi --example guide_port
 4. Look at both pictures. Then compare the numbers: `ui.dump_tree()` gives every box, and `getBoundingClientRect()` gives the same on the web.
 5. Fix the port's CSS for each difference. When the cause is a feature that renderfi does not have, write a gap.
 
-Common causes of a difference are listed in "What is different from a browser" of [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md#what-is-different-from-a-browser): the font (`sans`, not a browser's serif), `box-sizing: border-box`, text in text nodes, `z-index` on positioned nodes.
+Common causes of a difference are listed in "What is different from a browser" of [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md#what-is-different-from-a-browser): the font (`sans`, not a browser's serif), text in text nodes, `z-index` on positioned nodes.
 
 ## Rules
 

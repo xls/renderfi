@@ -222,6 +222,20 @@ A page of the preset is light. Its root gets the class `light`, so the form cont
 
 The font is the app's `sans`, not a serif font as in most browsers: set `font-family` for another one.
 
+### box-sizing
+
+The preset has the `box-sizing` of a browser. The HTML elements are content boxes: `width` and `height` are the size of the content, and the padding and the border come on top. A `div` with `width: 200px; padding: 20px; border: 1px solid` is 242 px wide. As in Chromium, `button`, `select`, `meter`, `progress`, `table`, `input type="search"`, checkboxes, radio buttons and color inputs are border boxes. A text `input`, a `textarea`, `::before` and `::after` are content boxes.
+
+One difference: an element that is a widget of rf-widgets keeps the widget's border box. That is also true for a date, time, number or range input, a file input, an input with a `list` (a combo-box) and the `dialog` widget, which are content boxes in Chromium. Give them the size you want with a rule of your own.
+
+Most web apps start their CSS with a reset. It works as in a browser and wins over the preset:
+
+```css
+*, *::before, *::after { box-sizing: border-box }
+```
+
+renderfi's own elements (`box`, `text`, `image`, `svg`), the parts of widgets and native widgets stay border boxes, also on a page of the preset. Without the preset every node is a border box ([Sizes](css.md#sizes)).
+
 ## Forms
 
 With rf-widgets, HTML's form controls are its widgets:
@@ -298,7 +312,6 @@ A modal scope (`modal`, or `role="dialog" aria-modal="true"`) moves the focus in
 ## What is different from a browser
 
 - **No JavaScript.** Elements send actions (`on-click="save"`); the app handles them in Rust, C or another language. `onclick` and other handler attributes are errors. A `<script>` is a section for a script host of the app, not JavaScript for a browser: see [script sections and JavaScript](#script-sections-and-javascript).
-- **`box-sizing` is `border-box`** for every element, as in most modern stylesheets. `box-sizing: content-box` is there when a rule needs it.
 - **Text is in text nodes** (see above). Inline elements nest and links break across lines, and the background, border, padding and margin of an inline element are drawn on each of its lines ([inline boxes](css.md#inline-boxes)). Give it `display: inline-block` for a box that does not break. A focused link shows `:focus-visible` styles of its text (color, decoration); `outline` is not drawn around its pieces.
 - **No floats and no table layout.** Use Flex and Grid.
 - **`z-index`** works on every node. A positioned node without one is drawn above the in-flow siblings after it, as on the web, but not above later in-flow nodes further up the tree: write `z-index: 0` for that.
@@ -359,7 +372,7 @@ What to do with the script of a web page, in this order:
 4. Load it. The errors name the line and column and say what to write instead.
 5. Call `ui.take_warnings()` after the first update: it lists every CSS property or value that was skipped, every attribute that was left out, and the elements that are placeholders (`video`) or fallbacks (`input type="date"` without rf-widgets).
 6. Replace floats and table tricks with Flex or Grid.
-7. The page looks like a browser's (16 px, black on white); set a root font size and colors for the app's theme.
+7. The page looks like a browser's (16 px, black on white, content boxes); set a root font size and colors for the app's theme.
 8. Forms: register rf-widgets (date, time, color, number, checkbox, radio, range, select, progress) and rf-app-kit's forms (validation) before loading. Handle the form's `on-submit` action: its payload is the form's data. With rf-app, give the actions to `HtmlFiles` for file inputs.
 9. Turn `<video>` and `<audio>` into the app's own media code; they only show a poster.
 10. React output: `className` becomes `class`, `htmlFor` becomes `for`, and `style={{...}}` becomes CSS text. JSX that the build turned into HTML is the input of this page, not the JSX.

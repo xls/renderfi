@@ -7541,11 +7541,14 @@ impl FrameState {
             // the root fills the viewport unless sized explicitly (like html, body { height: 100% })
             let viewport = is_viewport(&cs, pass.viewport);
             let cs = Arc::make_mut(&mut cs);
+            // (the window is the border box, also of a content box: `body`
+            // of a page of the HTML preset)
+            let pb = if cs.layout.content_box { cs.layout.padding_border(Some(pass.viewport.0)) } else { L::Size { width: 0.0, height: 0.0 } };
             if cs.layout.size.width == L::Dimension::Auto {
-                cs.layout.size.width = L::Dimension::Px(pass.viewport.0);
+                cs.layout.size.width = L::Dimension::Px((pass.viewport.0 - pb.width).max(0.0));
             }
             if cs.layout.size.height == L::Dimension::Auto {
-                cs.layout.size.height = L::Dimension::Px(pass.viewport.1);
+                cs.layout.size.height = L::Dimension::Px((pass.viewport.1 - pb.height).max(0.0));
             }
             // the root is the viewport: it scrolls what does not fit, unless
             // the `overflow` of `body` is hidden or clip

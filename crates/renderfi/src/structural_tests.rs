@@ -7,6 +7,7 @@ use crate::*;
 const PAGE: &str = r#"<link rel="preset" href="html">
 <body style="margin: 0; display: flex; gap: 10px">
   <style>
+    *, *::before, *::after { box-sizing: border-box }
     .col { width: 80px; height: 160px; display: flex; flex-direction: column; gap: 4px }
     .col > :first-child { margin-top: auto }
     .col > :last-child { margin-bottom: auto }

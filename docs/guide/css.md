@@ -5,7 +5,7 @@ Bad input never crashes: a bad rule is skipped and reported, a bad value is repo
 
 The differences from the web that matter most:
 
-- Sizes are border-box unless `box-sizing: content-box` says otherwise ([sizes](#sizes)).
+- Sizes are border-box unless `box-sizing: content-box` says otherwise ([sizes](#sizes)); the HTML elements of the HTML preset are content boxes, as in a browser.
 - The default `display` is `flex` (a row). The [HTML preset](porting-from-the-web.md) gives `div`, `p` and the other HTML names their HTML defaults.
 - No tables and no floats: Grid and Flex ([what is not supported](#what-is-not-supported)).
 - `z-index` works on every node ([position and stacking](#position-and-stacking)).
@@ -613,7 +613,7 @@ The host sets the values with `ui.set_css_env(CssEnv { safe_area, titlebar_area 
 `line-height: 1.4` is a multiple of the font size; `line-height: 20px` is 20 pixels.
 
 Sizes are **border-box** by default: `width`, `min-*`, `max-*` and `flex-basis` include padding and border, as if every sheet began with `* { box-sizing: border-box }`.
-This is not the web's default (`content-box`), but it is what nearly every web page sets; the HTML preset keeps it too. See [Sizes](#sizes) for `box-sizing: content-box`.
+This is not the web's default (`content-box`), but it is what nearly every web page sets. The HTML elements of the HTML preset have the browser's default instead ([box-sizing](porting-from-the-web.md#box-sizing)). See [Sizes](#sizes) for `box-sizing: content-box`.
 The root fills the window unless it is sized.
 
 ```css
@@ -1260,7 +1260,7 @@ Cards whose title, text and buttons line up across a row, with subgrid rows:
 .panel { interpolate-size: allow-keywords; height: calc-size(auto, size); transition: height 0.2s }
 ```
 
-`box-sizing: content-box` makes `width`, `height`, their `min-` and `max-` forms and `flex-basis` the size of the content box: padding and border come on top. The default is `border-box` (see [Value forms](#value-forms)).
+`box-sizing: content-box` makes `width`, `height`, their `min-` and `max-` forms and `flex-basis` the size of the content box: padding and border come on top. The default is `border-box` (see [Value forms](#value-forms)); on a page of the HTML preset the HTML elements are `content-box`, as in a browser ([box-sizing](porting-from-the-web.md#box-sizing)).
 
 `aspect-ratio: 16 / 9` (or one number, width divided by height) gives the other size of a box that has one size set and the other `auto`. It works in flex, block and grid layout and for absolute boxes, and stays inside `min-` and `max-` sizes. The ratio is that of the border box, also with `content-box`. An `image` or `svg` keeps the ratio of its picture unless the property is set.
 
