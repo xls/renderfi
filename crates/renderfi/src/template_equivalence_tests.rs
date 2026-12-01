@@ -848,3 +848,14 @@ fn text_is_no_element_for_selectors() {
 fn rows_keep_their_loose_text() {
     same("<repeat each={l0}><i class=\"e\">a</i>, {item.t}<i class=\"e\">b</i></repeat>", &state(&[], &[], &[&["x", "y"]]), "<i class=\"e\">a</i>, x<i class=\"e\">b</i><i class=\"e\">a</i>, y<i class=\"e\">b</i>");
 }
+
+/// A value that comes in while the page runs has its spaces collapsed as
+/// text written in the page has: runs of spaces are one, and a space at
+/// the start or the end of a line shows nothing.
+#[test]
+fn values_collapse_their_spaces() {
+    same("<div>pre {v0} post</div>", &state(&[" a  b "], &[], &[]), "<div>pre a b post</div>");
+    same("<b class=\"e\"><repeat each={l0}>{item.t}</repeat></b>", &state(&[], &[], &[&["cd ", "ef "]]), "<b class=\"e\">cd ef </b>");
+    same("<span class=\"e ib\"><show when={s0}> h i </show></span>", &state(&[], &[true], &[]), "<span class=\"e ib\"> h i </span>");
+    same("<repeat each={l0}> jk</repeat>", &state(&[], &[], &[&["", ""]]), " jk jk");
+}

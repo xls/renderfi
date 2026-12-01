@@ -3155,18 +3155,107 @@ fn pieces<'a>(
             item_gaps(&mut out, gap, |c| styles(c).is_some_and(|s| s.out_of_flow));
         }
     }
+    // on a web page a collapsible space at the start of the text starts
+    // its first line and shows nothing (CSS), in pieces too (the text of
+    // a row that is a whole inline-block, say), unless a box comes before
+    // it: the values of `<text>` and of rows change while the page runs
+    // (the parser took the space off text written in the page)
+    if rich && types.anonymous.is_some() && !out.items {
+        let start: usize = out.list.iter().take_while(|p| p.text.is_empty()).count();
+        // (a block before it, a `display: block` ::before, ends a line)
+        let boxed_before = out.inlines.iter().any(|&(o, b)| o == 0 && b != NodeId::NULL && !styles(b).is_some_and(|s| s.block || s.block_box));
+        if !boxed_before
+            && let Some(first) = out.list.get_mut(start)
+            && first.text.starts_with(' ')
+            && first.style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0
+        {
+            let n = first.text.len() - first.text.trim_start_matches(' ').len();
+            first.text = match std::mem::take(&mut first.text) {
+                Cow::Borrowed(t) => Cow::Borrowed(&t[n..]),
+                Cow::Owned(t) => Cow::Owned(t[n..].to_string()),
+            };
+            let shift = |o: usize| o - o.min(n);
+            out.inlines.iter_mut().for_each(|e| e.0 = shift(e.0));
+            out.boxed.iter_mut().for_each(|e| (e.1, e.2) = (shift(e.1), shift(e.2)));
+        }
+    }
+    // (and so does one at the end of its last line, unless a box comes
+    // after it)
+    if types.anonymous.is_some() && !out.placeholder && !is_kind(ctx, node, types.input) {
+        let len: usize = out.list.iter().map(|p| p.text.len()).sum();
+        let spaces = out.list.iter().rev().find(|p| !p.text.is_empty()).map_or(0, |p| p.text.len() - p.text.trim_end_matches(' ').len());
+        // (no box stands in the line after the space; the room of an
+        // empty span after it does not keep it, nor a block, a `display:
+        // block` ::after, which starts a line)
+        let after = out.inlines.iter().any(|&(o, b)| o > len - spaces && b != NodeId::NULL && !styles(b).is_some_and(|s| s.block || s.block_box));
+        if !after
+            && let Some(last) = out.list.iter_mut().rev().find(|p| !p.text.is_empty())
+            && last.text.ends_with(' ')
+            && last.style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0
+        {
+            last.text = match std::mem::take(&mut last.text) {
+                Cow::Borrowed(t) => Cow::Borrowed(t.trim_end_matches(' ')),
+                Cow::Owned(t) => Cow::Owned(t.trim_end_matches(' ').to_string()),
+            };
+            let end = len - spaces;
+            out.inlines.iter_mut().for_each(|e| e.0 = e.0.min(end));
+            out.boxed.iter_mut().for_each(|e| (e.1, e.2) = (e.1.min(end), e.2.min(end)));
+        }
+    }
     out
 }
 
-/// The text of a web page with its line breaks as `white-space` shows
-/// them: a line break that a page read as HTML has in its text (a run of
+/// The text of a web page with its white space as `white-space` shows
+/// it: a line break that a page read as HTML has in its text (a run of
 /// white space with a line break, see rf-markup) is a space unless
-/// `white-space` keeps line breaks (`pre-line`, `pre-wrap` ...).
+/// `white-space` keeps line breaks (`pre-line`, `pre-wrap` ...). Unless it
+/// keeps spaces (`pre`, `pre-wrap`, `break-spaces`), a run of spaces is
+/// one space: the parser collapsed the text written in the page, but not
+/// a value that comes in while the page runs (`pre {x} post`).
 fn shown_breaks<'a>(text: Cow<'a, str>, st: &TextStyle, types: TextTypes) -> Cow<'a, str> {
-    if types.anonymous.is_none() || !text.contains('\n') || (st.rare != 0 && st.rare().text4 & rf_core::style::TextRare::KEEP_BREAKS != 0) {
+    if types.anonymous.is_none() {
         return text;
     }
-    Cow::Owned(text.replace('\n', " "))
+    let keep_breaks = st.rare != 0 && st.rare().text4 & rf_core::style::TextRare::KEEP_BREAKS != 0;
+    if st.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) != 0 {
+        if !text.contains('\n') || keep_breaks {
+            return text;
+        }
+        return Cow::Owned(text.replace('\n', " "));
+    }
+    let b = text.as_bytes();
+    let collapses = b.iter().enumerate().any(|(i, &c)| match c {
+        b'\t' => true,
+        b'\n' => !keep_breaks || b.get(i + 1) == Some(&b' '),
+        b' ' => b.get(i + 1).is_some_and(|&d| d == b' ' || d == b'\t' || (keep_breaks && d == b'\n')),
+        _ => false,
+    });
+    if !collapses {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut space = false;
+    for ch in text.chars() {
+        match ch {
+            // (spaces around a kept line break go)
+            '\n' if keep_breaks => {
+                space = false;
+                out.push('\n');
+            }
+            ' ' | '\t' | '\n' => space = !out.ends_with('\n'),
+            _ => {
+                if space {
+                    out.push(' ');
+                    space = false;
+                }
+                out.push(ch);
+            }
+        }
+    }
+    if space {
+        out.push(' ');
+    }
+    Cow::Owned(out)
 }
 
 /// The pieces and boxes of `children` for [`pieces`]: `start` is where the
