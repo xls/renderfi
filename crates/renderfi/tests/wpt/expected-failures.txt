@@ -33,7 +33,6 @@ css-align/abspos/stretch-intrinsic-size-vrl-vrl.html	4/12	an absolutely position
 css-align/baseline-rules/synthesized-baseline-flexbox-001.html	5/7	synthesized baseline of a box without text (border, padding, margin)	#1: div.border-padding-margin offset-y 125, expected 30
 css-align/baseline-rules/synthesized-baseline-grid-001.html	7/7	synthesized baseline of a box without text (border, padding, margin)	#1: div.border-padding-margin offset-y 125, expected 30
 css-align/baseline-rules/synthesized-baseline-inline-block-001.html	3/3	synthesized baseline of a box without text (border, padding, margin)	#1: div.border-padding-margin offset-y 125, expected 30
-css-align/blocks/justify-self-block-in-inline.html	1/2	a block inside an inline box with justify-self	#2: div.block-in-inline width 0, expected 100
 css-align/blocks/justify-self-htb-ltr-vlr.html	2/16	self-start and self-end of a block whose writing mode is not its parent's	#12: div.item.rtl offset-x 20, expected 0
 css-align/blocks/justify-self-htb-ltr-vrl.html	2/16	self-start and self-end of a block whose writing mode is not its parent's	#4: div.item offset-x 0, expected 20
 css-align/blocks/justify-self-htb-rtl-vlr.html	2/16	self-start and self-end of a block whose writing mode is not its parent's	#12: div.item.rtl offset-x 20, expected 0

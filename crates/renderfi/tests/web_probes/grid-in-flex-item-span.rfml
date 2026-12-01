@@ -1,0 +1,12 @@
+<link rel="preset" href="html">
+<!-- A grid span inside a span that is an item of a column flexbox (the season's Stories row: .menu-row-main is a
+     flex column, .menu-row-label a span, .sst-row a span with display: grid). Chromium: the grid is as wide as the
+     label, 277 px, in both rows. renderfi: as wide as its longest line (gap 111). Row 3: the same with the label a
+     div: both 277 in renderfi too. -->
+<body style="margin: 0; background: #222; color: #fff; font: 14px sans-serif">
+  <div style="display: flex; flex-direction: column; width: 277px; gap: 4px">
+    <span id="l1" style="background: #333"><span id="g1" style="display: grid; gap: 2px; background: #a33"><span>Recap</span><span>Who is running it</span></span></span>
+    <span id="l2" style="background: #333"><span id="g2" style="display: grid; background: #3a3"><span>A short one</span></span></span>
+    <div id="l3" style="background: #333"><span id="g3" style="display: grid; background: #33a"><span>In a div</span></span></div>
+  </div>
+</body>

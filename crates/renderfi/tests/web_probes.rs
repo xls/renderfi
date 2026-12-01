@@ -323,6 +323,17 @@ const PROBES: &[Probe] = &[
     // the same with the mask's id and the rect's mask attribute written by
     // expressions (gap 110)
     probe("svg-bound-id.rfml", 300.0, 170.0, KINDMARK),
+    // a grid span in a span that is a flex item: a block box of the item,
+    // as wide as it (gap 111; Chromium 277 in all three rows)
+    probe("grid-in-flex-item-span.rfml", 412.0, 400.0, &["#g1 w = 277", "#g2 w = 277", "#g3 w = 277", "#g1 x = 0", "#l1 h = #g1 h", "#l2 h = #g2 h", "#g1 y = #l1 y", "#g2 y = #l2 y"]),
+    // the same for a flex span in a flex item span, a grid or flex span in a
+    // grid item span, and in a flex row item with a width (Chromium)
+    probe(
+        "box-span-in-item-span.rfml",
+        412.0,
+        400.0,
+        &["#l1 rect = 0 0 277 20", "#f1 rect = 0 0 277 20", "#l2 rect = 0 24 277 26", "#g2 rect = 3 27 271 20", "#l3 rect = 0 60 130 20", "#g3 rect = 0 60 130 20", "#l4 rect = 136 60 130 20", "#f4 rect = 136 60 130 20", "#l5 rect = 0 90 200 20", "#g5 rect = 0 90 200 20"],
+    ),
 ];
 
 /// The pixels of the KindMark probes (Chromium, 300 x 170). The marks with

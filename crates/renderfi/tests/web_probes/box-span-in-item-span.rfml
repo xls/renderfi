@@ -1,0 +1,18 @@
+<link rel="preset" href="html">
+<!-- Variants of grid-in-flex-item-span.rfml (gap 111): a span with display: flex or grid inside a span that is
+     an item of a flex or grid container. The item span is blockified, so the inner span is a block box of it
+     and fills its width. Chromium: every inner box is as wide as its item (277 px in the flex column, 130 px in
+     the grid of two columns, 200 px in the flex row with a width), the item spans are as tall as their boxes. -->
+<body style="margin: 0; background: #222; color: #fff; font: 14px/20px sans-serif">
+  <div style="display: flex; flex-direction: column; width: 277px; gap: 4px">
+    <span id="l1" style="background: #333"><span id="f1" style="display: flex; gap: 4px; background: #a33"><span>One</span><span>Two</span></span></span>
+    <span id="l2" style="background: #333; padding: 3px"><span id="g2" style="display: grid; background: #3a3"><span>Padded</span></span></span>
+  </div>
+  <div style="display: grid; grid-template-columns: 130px 130px; gap: 6px; margin-top: 10px">
+    <span id="l3" style="background: #333"><span id="g3" style="display: grid; background: #33a"><span>Grid item</span></span></span>
+    <span id="l4" style="background: #333"><span id="f4" style="display: flex; background: #a3a"><span>Flex</span></span></span>
+  </div>
+  <div style="display: flex; margin-top: 10px">
+    <span id="l5" style="background: #333; width: 200px"><span id="g5" style="display: grid; background: #aa3"><span>Row item</span></span></span>
+  </div>
+</body>
