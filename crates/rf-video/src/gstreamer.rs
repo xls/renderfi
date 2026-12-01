@@ -135,7 +135,8 @@ const NO_TIME: u64 = u64::MAX;
 /// How long one wait for a frame is (nanoseconds). The decoder looks for
 /// an error of the pipeline between two waits.
 const WAIT: u64 = 100_000_000;
-/// How long the first frame may take (waits): 30 seconds.
+/// How long a frame may take (waits): 30 seconds. After that the video
+/// ends with an error.
 const FIRST_FRAME_WAITS: u32 = 300;
 
 struct Libs {
@@ -379,11 +380,14 @@ impl Decoder for GstDecoder {
 
     fn next_frame(&mut self, frame: &mut Frame) -> Result<bool, String> {
         let sample = if self.first.is_null() {
+            // (a stream that stands still must not hold the worker for ever)
+            let mut waits = 0;
             loop {
                 match self.pull()? {
                     Pulled::Sample(s) => break s,
                     Pulled::End => return Ok(false),
-                    Pulled::Nothing => {}
+                    Pulled::Nothing if waits >= FIRST_FRAME_WAITS => return Err("GStreamer: no picture came in 30 seconds".into()),
+                    Pulled::Nothing => waits += 1,
                 }
             }
         } else {
