@@ -3337,12 +3337,14 @@ struct TextTypes {
     /// `anonymous-text`: the text node the HTML preset makes for loose
     /// text and inline elements in a box (html.rs).
     anonymous: Option<TypeId>,
+    /// `anonymous-span`: a piece of loose text in an anonymous text.
+    anonymous_span: Option<TypeId>,
 }
 
 impl TextTypes {
     fn of(ctx: &Context, generated: u32) -> TextTypes {
         let r = ctx.registry();
-        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), image: r.find(atoms::IMAGE), before: (generated != 0).then_some(TypeId(generated)), anonymous: ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| r.find(a)) }
+        TextTypes { text: r.find(atoms::TEXT), input: r.find(atoms::INPUT), textarea: r.find(atoms::TEXTAREA), span: r.find(atoms::SPAN), svg: r.find(atoms::SVG), image: r.find(atoms::IMAGE), before: (generated != 0).then_some(TypeId(generated)), anonymous: ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| r.find(a)), anonymous_span: ctx.lookup_atom(crate::html::ANONYMOUS_SPAN).and_then(|a| r.find(a)) }
     }
 
     /// A one-line text field (an `input` that is not a textarea).
@@ -5293,7 +5295,7 @@ impl<'a> Adapter<'a> {
         // sits on the line's baseline)
         let cs = self.computed(node)?;
         if cs.items && matches!(s.display, L::Display::Flex | L::Display::Grid) {
-            let item = |c: &&NodeId| self.computed(**c).is_some_and(|c| c.layout.display != L::Display::None && !c.layout.position.out_of_flow());
+            let item = |c: &&NodeId| self.computed(**c).is_some_and(|c| c.layout.display != L::Display::None && !c.layout.position.out_of_flow()) && !L::LayoutTree::no_box(&self, **c);
             let on_baseline = |c: &&NodeId| item(c) && self.computed(**c).is_some_and(|c| c.layout.align_self == L::AlignSelf::Baseline || (matches!(c.layout.align_self, L::AlignSelf::Auto | L::AlignSelf::LastBaseline) && s.align_items == L::AlignItems::Baseline));
             let first = if last { kids.iter().rev().find(on_baseline).or_else(|| kids.iter().rev().find(item)) } else { kids.iter().find(on_baseline).or_else(|| kids.iter().find(item)) };
             if let Some(&c) = first {
@@ -5728,6 +5730,25 @@ impl L::LayoutTree for &Adapter<'_> {
 
     fn left_out(&self, node: NodeId) -> bool {
         self.skips.skipped(node)
+    }
+
+    /// On a web page an anonymous piece of text with nothing in it, or
+    /// only spaces that collapse (a bound value that is "", gap 321): no
+    /// flex or grid item, no line.
+    fn no_box(&self, node: NodeId) -> bool {
+        if self.types.anonymous.is_none() {
+            return false;
+        }
+        let Some(n) = self.ctx.node(node) else { return false };
+        if !n.children.is_empty() || !(Some(n.ty) == self.types.anonymous || Some(n.ty) == self.types.anonymous_span) {
+            return false;
+        }
+        let blank = match n.get_set(atoms::TEXT) {
+            Some(Value::String(t)) => t.bytes().all(|b| b == b' ' || b == b'\t' || b == b'\n'),
+            None => true,
+            _ => false,
+        };
+        blank && self.computed(node).is_some_and(|cs| cs.text.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0 && (cs.text.rare == 0 || cs.text.rare().text4 & rf_core::style::TextRare::KEEP_BREAKS == 0))
     }
 
     /// Images, svg pictures and canvases (CSS replaced elements).

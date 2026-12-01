@@ -42,8 +42,9 @@
 //!   pseudo-elements are blocks, on boxes that hold no text of their own
 //!   (a block in a line: the space before it is counted in the box of
 //!   the inline element before it).
-//! - An empty value alone in a flex or grid box is an empty item, and
-//!   one alone between blocks keeps their margins apart.
+//! - An empty value alone in a flex or grid box (the box's own text) is
+//!   an empty text, and one alone between blocks keeps their margins
+//!   apart. (Beside an element it is no item, gap 321.)
 //! - A span alone among blocks whose words all come from templates is a
 //!   line while they show words and a box (with the boxes of a span with
 //!   no words) while they show none, as written out; the markup decides
@@ -975,7 +976,7 @@ impl Gen<'_> {
         self.budget = self.budget.saturating_sub(1);
         // (a flex row only among blocks and text, not in a template: a
         // template of only it is a block, see the module docs)
-        Some(match self.r.below(if ctx == Ctx::Block { 5 } else { 3 }) {
+        Some(match self.r.below(if ctx == Ctx::Block { 6 } else { 3 }) {
             0 => {
                 // (with inline content beside the blocks: a template of
                 // only blocks among text is a block, see the module docs)
@@ -991,8 +992,25 @@ impl Gen<'_> {
             }
             2 => N::Raw(HIDDEN[self.r.below(HIDDEN.len())]),
             3 => self.baseline_row(depth),
-            _ => self.blank_between_row(),
+            4 => self.blank_between_row(),
+            _ => self.empty_value_row(),
         })
+    }
+
+    /// A flex or grid box of an element between two values that are often
+    /// "": an empty value is no item (gap 321).
+    fn empty_value_row(&mut self) -> N {
+        let mut value = |g: &mut Self| {
+            let k = g.st.vals.len();
+            let v = if g.r.chance(50) { String::new() } else { g.words() };
+            g.st.vals.push(v);
+            g.st.blank.push(true);
+            N::Mix(String::new(), k, String::new())
+        };
+        let first = value(self);
+        let kid = N::El("span", self.class(&["k"]), vec![N::Txt(self.words())]);
+        let last = value(self);
+        N::El("div", if self.r.chance(50) { "fx" } else { "gr" }.into(), vec![first, kid, last])
     }
 
     /// A flex or grid box of templates of one element each with a space

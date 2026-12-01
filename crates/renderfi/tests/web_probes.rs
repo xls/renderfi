@@ -468,6 +468,9 @@ const PROBES: &[Probe] = &[
     // a flex box whose only children are shows that are off, with spaces between them, has no items: 0 x 0,
     // centred in its row, as the box with no children (gap 291; Chromium: both 0 x 0 at y 18)
     probe("empty-flex-shows.rfml", 300.0, 100.0, &["#shows w = 0", "#shows h = 0", "#none h = 0", "#shows y = 18", "#none y = 18"]).with(shows_off),
+    // an empty text (a bound value that is "") in an inline-flex box is no item: no gap after it (gap 321;
+    // Chromium: #a 40 x 20, as #b with no text)
+    probe("321-empty-text-flex-item.rfml", 300.0, 80.0, &["#a w = 40", "#a h = 20", "#b w = 40"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at

@@ -2389,3 +2389,5 @@ mod block_in_line_tests;
 mod hidden_in_line_tests;
 #[cfg(test)]
 mod blank_line_tests;
+#[cfg(test)]
+mod empty_text_item_tests;
