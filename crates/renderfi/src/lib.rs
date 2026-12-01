@@ -2230,6 +2230,8 @@ mod skip_ink_tests;
 #[cfg(test)]
 mod svg_css_tests;
 #[cfg(test)]
+mod svg_text_bound_tests;
+#[cfg(test)]
 mod svg_paint_tests;
 #[cfg(test)]
 mod svg_mask_tests;

@@ -619,6 +619,14 @@ impl Ui {
         for v in live {
             let value = match v.value {
                 Live::Css(css) => css,
+                Live::Text(text, pos) => {
+                    let var = format!("--rf-shape-{}-{}", v.element, v.name.trim_start_matches('#'));
+                    if let Err(e) = self.bind_text_var(node, &var, &text) {
+                        errors.push(Diagnostic { pos, message: format!("<svg>: {}: {e}", rf_markup::plain_text(&text)) });
+                        continue;
+                    }
+                    format!("var({var})")
+                }
                 // (a bound attribute of the svg itself that the node takes,
                 // `class`, `on-click`, `aria-label`, is bound on the node; the
                 // picture's, `viewBox`, `preserveAspectRatio`, go on)
@@ -827,6 +835,10 @@ pub(crate) struct LiveValue {
 enum Live {
     /// A bound attribute: the expression between the braces.
     Bound(String, rf_markup::Pos),
+    /// A text with bindings inside an element (`<text>{n}</text>`): the
+    /// text as written. Its name is `#text<k>`: the k-th text of the
+    /// element that is not only white space.
+    Text(String, rf_markup::Pos),
     /// A declaration with `var()`.
     Css(String),
 }
@@ -898,7 +910,18 @@ fn svg_source(doc: &Document, i: usize) -> (String, Vec<LiveValue>) {
                     out.push('"');
                 }
                 out.push('>');
+                let mut texts = 0;
                 for &c in &doc.nodes[i].children {
+                    // (a text with bindings: its value changes; the text as
+                    // written keeps its place in the picture)
+                    if let NodeKind::Text(t) = &doc.nodes[c].kind
+                        && !t.trim().is_empty()
+                    {
+                        if doc.nodes[c].dynamic && t.contains('{') && !top {
+                            live.push(LiveValue { element, name: format!("#text{texts}"), value: Live::Text(t.clone(), doc.nodes[c].pos) });
+                        }
+                        texts += 1;
+                    }
                     write(doc, c, false, out, live, count);
                 }
                 out.push_str("</");

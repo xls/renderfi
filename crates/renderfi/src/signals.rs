@@ -1086,6 +1086,15 @@ impl Ui {
         }
     }
 
+    /// A text with bindings (`{n} questions`) whose value goes into the
+    /// custom property `var` of `node` (the text of a shape inside an
+    /// inline svg, html_elements.rs).
+    pub(crate) fn bind_text_var(&mut self, node: NodeId, var: &str, text: &str) -> Result<(), String> {
+        let expr = self.signals.exprs.get(text, Form::Text).map_err(|e| e.to_string())?;
+        let atom = self.ctx.intern(var);
+        self.bind_target(node, Target::Var(node, atom), expr, None).map_err(|_| "item.* only works inside <repeat each={...}>".to_string())
+    }
+
     /// `attr={expression}`: the property takes the value of the expression.
     pub(crate) fn bind_expr(&mut self, node: NodeId, prop: Atom, expr: Arc<Expr>, host: Option<NodeId>) -> Result<(), ()> {
         self.bind_target(node, Target::Prop(node, prop), expr, host)
