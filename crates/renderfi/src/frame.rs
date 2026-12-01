@@ -8618,8 +8618,9 @@ impl FrameState {
         // a piece of an anonymous text that is a box now, or no longer:
         // the text may have a box, or none (`anonymous_without_box`). It is
         // styled before its pieces, so it is styled again in this update.
+        // (through nodes without a box: a `<show>` in the text)
         if pass.types.anonymous.is_some()
-            && let Some(p) = ctx.node(id).and_then(|n| n.parent)
+            && let Some(p) = std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&p| ctx.node(p).and_then(|n| n.parent)).take(16).find(|&p| is_kind(ctx, p, pass.types.anonymous) || !self.layout_style(p).is_some_and(no_box))
             && is_kind(ctx, p, pass.types.anonymous)
             && let Some(ps) = self.layout_style(p)
             && ps.layout.display != L::Display::None
@@ -8811,18 +8812,30 @@ impl FrameState {
         if items().unwrap_or(false) {
             return pieces_are_items(ctx, id);
         }
-        let mut boxes = false;
-        for &c in &n.children {
-            if self.layout_style(c).is_some_and(blockified_box) {
-                boxes = true;
-                continue;
+        // (through the nodes without a box, a `<show>` that holds a
+        // positioned button: its rows are pieces of the text too; one that
+        // shows nothing now is no piece)
+        fn only_boxes(s: &FrameState, ctx: &Context, kids: &[NodeId], boxes: &mut bool, depth: usize) -> bool {
+            for &c in kids {
+                if s.layout_style(c).is_some_and(blockified_box) {
+                    *boxes = true;
+                    continue;
+                }
+                if depth < 16 && s.layout_style(c).is_some_and(no_box) {
+                    if !only_boxes(s, ctx, ctx.node(c).map_or(&[][..], |k| &k.children), boxes, depth + 1) {
+                        return false;
+                    }
+                    continue;
+                }
+                let blank = ctx.node(c).is_some_and(|k| k.children.is_empty() && k.get_set(atoms::TEXT_KEY).is_none() && k.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim_ascii().is_empty()));
+                if !blank && !holds_nothing(ctx, c) {
+                    return false;
+                }
             }
-            let blank = ctx.node(c).is_some_and(|k| k.children.is_empty() && k.get_set(atoms::TEXT_KEY).is_none() && k.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim_ascii().is_empty()));
-            if !blank {
-                return false;
-            }
+            true
         }
-        boxes
+        let mut boxes = false;
+        only_boxes(self, ctx, &n.children, &mut boxes, 0) && boxes
     }
 
     /// Style the children of `id` again, and the children of those without
@@ -9679,6 +9692,24 @@ impl FrameState {
     pub(crate) fn box_parent(&self, ctx: &Context, node: NodeId) -> Option<NodeId> {
         let mut p = ctx.node(node)?.parent?;
         while self.layout_style(p).is_some_and(|s| s.layout.display == L::Display::Contents && !s.contents_box) {
+            p = ctx.node(p)?.parent?;
+        }
+        Some(p)
+    }
+
+    /// Does `id` pass the 3D space it is in on to its children, as CSS
+    /// gives `preserve-3d` to the children of the element: a node without
+    /// a box (`display: contents`, a `<show>`, a `<repeat>`), a span drawn
+    /// by its text, or the anonymous text of the HTML preset (no element).
+    pub(crate) fn passes_space(&self, ctx: &Context, id: NodeId, l: &NodeLayout) -> bool {
+        no_box(&l.style) || l.is_span || (l.style.paint.transform.is_none() && ctx.node(id).is_some_and(|n| ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| ctx.registry().find(a)).is_some_and(|t| ctx.registry().is_a(n.ty, t))))
+    }
+
+    /// The node whose 3D space `node` is in: its parent, past the nodes
+    /// that pass their space on ([`Self::passes_space`]).
+    pub(crate) fn space_parent(&self, ctx: &Context, node: NodeId) -> Option<NodeId> {
+        let mut p = ctx.node(node)?.parent?;
+        while self.layout(p).is_some_and(|l| self.passes_space(ctx, p, l)) {
             p = ctx.node(p)?.parent?;
         }
         Some(p)
@@ -11544,7 +11575,7 @@ impl FrameState {
                         snapping = false;
                         // a `preserve-3d` node: its children are sorted by depth
                         if crate::space3d::shares(l) {
-                            let outer = spaces.last().filter(|(parent, _)| !flatten && self.box_parent(ctx, id) == Some(*parent)).map(|(_, m)| crate::space3d::Space { matrix: *m, point: (0.0, 0.0) });
+                            let outer = spaces.last().filter(|(parent, _)| !flatten && self.space_parent(ctx, id) == Some(*parent)).map(|(_, m)| crate::space3d::Space { matrix: *m, point: (0.0, 0.0) });
                             spaces.push((id, crate::space3d::total(outer.as_ref(), &matrix, flatten)));
                         }
                     }
@@ -12257,8 +12288,21 @@ impl FrameState {
         {
             return Some(order);
         }
-        let children = &ctx.node(id).filter(|n| n.children.len() > 1)?.children;
-        let found = self.depth_order(ctx, scroll, id, children, space?, off);
+        let space = space?;
+        // (the children of a child without a box, a `<show>`, are in the
+        // space as children of their own: sorted with the others)
+        let n = ctx.node(id)?;
+        let flat;
+        let children: &[NodeId] = if n.children.iter().any(|&c| self.layout_style(c).is_some_and(no_box)) {
+            flat = self.box_children(ctx, id);
+            &flat
+        } else {
+            &n.children
+        };
+        if children.len() < 2 {
+            return None;
+        }
+        let found = self.depth_order(ctx, scroll, id, children, space, off);
         Some(crate::space3d::ChildOrder { order: found.order.iter().map(|&i| children[i as usize]).collect(), sorted: children.len(), space: Some(found), placed: false })
     }
 
@@ -12294,7 +12338,7 @@ impl FrameState {
         let (mut x, mut y, mut off) = (x, y, off);
         // the 3D space this node gives its children (one without a box,
         // `display: contents`, passes on the space it is in)
-        let mut inner = space.copied().filter(|_| l.style.layout.display == L::Display::Contents && !l.style.contents_box);
+        let mut inner = space.copied().filter(|_| self.passes_space(ctx, id, l));
         if !self.sticky.is_empty() && self.sticky.contains(&id) {
             // (`position-visibility`: an anchored node that is hidden now)
             if !self.anchors.is_empty() && self.anchor_hidden(ctx, scroll, id) {

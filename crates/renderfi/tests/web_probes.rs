@@ -427,6 +427,11 @@ const PROBES: &[Probe] = &[
     // not wrap (nowrap): as wide as that span (gap 183; Chromium: .name
     // 104.3, .ep 104.3 x 19.59)
     probe("block-in-flex-item-span.rfml", 300.0, 80.0, &[".ep w = .name w", ".ep x = .name x", ".ep y > .name y + 10"]),
+    // a <show> holding a button in a preserve-3d parent keeps the 3D of
+    // its children, shown or not (gap 300; Chromium: #b and #d turned,
+    // 104.53 high at y 17.74 as #a and #c, each spine 6.94 wider than the
+    // one before; the widths themselves differ: #a 3.34 in Chromium)
+    probe("show-in-3d.rfml", 400.0, 200.0, &["#a sy = 17.74", "#a sh = 104.53", "#b sy = 17.74", "#b sh = 104.53", "#c sy = 17.74", "#c sh = 104.53", "#d sy = 17.74", "#d sh = 104.53", "#b sw = #a sw + 6.94", "#c sw = #b sw + 6.94", "#d sw = #c sw + 6.94"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at

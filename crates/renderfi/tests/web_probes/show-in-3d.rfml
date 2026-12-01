@@ -1,0 +1,30 @@
+<!-- Gap 300: in a parent with transform-style: preserve-3d, the children of a <show> (display: contents)
+     are drawn flat (their rotateY with no perspective) when a <show> of that parent holds a <button>, shown
+     or not. A div or a span in a <show> with no button near it keeps the 3D, and so does a button with no
+     <show> round it. Play's shelf (ui/screens/play.rfml): a <show> round each spine, to choose the web's
+     tag (a <button> for the spine to press, an aria-hidden span for the others), made the spines vanish:
+     a spine turned 90deg and drawn flat has no width.
+     The probe: four books (preserve-3d; perspective 400px on the stage), each with a spine turned -60deg.
+     #a: a button, the book's own child. #b: a button inside a <show> that is true. #c: a div inside a
+     <show>. #d: a span inside a <show>, next to a false <show> that holds a button (the two-tag choice).
+     Chromium (300-show-in-3d.html: the markup with no <show>, as the web writes it), getBoundingClientRect:
+       #a [48.40 17.74 3.34x104.53]  #b [125.08 17.74 10.28x104.53]  #c [201.76 17.74 17.22x104.53]  #d [278.44 17.74 24.16x104.53]
+     renderfi (examples/probe --size 400x200):
+       #a [46.64 17.74 7.02x104.53]  #b [120 20 20x100] flat  #c [200 17.74 20.91x104.53]  #d [280 20 20x100] flat
+     (#a and #c are turned in 3D; their projected widths differ from Chromium's too, a second, smaller
+     difference.) -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<style>
+  .stage { display: flex; gap: 20px; padding: 20px; perspective: 400px }
+  .book { position: relative; width: 60px; height: 100px; transform-style: preserve-3d }
+  .spine { position: absolute; top: 0; left: 10px; width: 40px; height: 100%; padding: 0; border: 0;
+    background: green; backface-visibility: hidden; transform: rotateY(-60deg) }
+</style>
+<div class="stage">
+  <div class="book"><button id="a" type="button" class="spine"></button></div>
+  <div class="book"><show when={!shown}><button id="b" type="button" class="spine"></button></show></div>
+  <div class="book"><show when={!shown}><div id="c" class="spine"></div></show></div>
+  <div class="book"><show when={!shown}><span id="d" class="spine"></span></show><show when={shown}><button type="button" class="spine"></button></show></div>
+</div>
+</body>

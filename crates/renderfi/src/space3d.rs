@@ -150,9 +150,10 @@ impl FrameState {
     #[cold]
     fn placement_3d(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> Option<Placement> {
         let t = l.style.paint.transform.as_deref()?;
-        // (a parent without a box, `display: contents`, is passed: its
-        // children are in the space of the box around it)
-        let parent = self.box_parent(ctx, id).and_then(|p| self.layout(p).map(|pl| (p, pl)));
+        // (a parent without a box, `display: contents`, a span or an
+        // anonymous text, is passed: its children are in the space of the
+        // box around it)
+        let parent = self.space_parent(ctx, id).and_then(|p| self.layout(p).map(|pl| (p, pl)));
         let (mut perspective, mut shared) = (None, false);
         if let Some((p, pl)) = parent
             && let Some(pt) = pl.style.paint.transform.as_deref()
@@ -272,9 +273,10 @@ impl FrameState {
                     }
                 }
             }
-            // (a node without a box, `display: contents`, passes the space
-            // it is in on to its children, as when it is drawn)
-            if !(l.style.layout.display == rf_layout::Display::Contents && !l.style.contents_box) {
+            // (a node without a box, `display: contents`, a span or an
+            // anonymous text, passes the space it is in on to its children,
+            // as when it is drawn)
+            if !self.passes_space(ctx, id, l) {
                 space = inner;
             }
             if id != node
