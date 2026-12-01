@@ -1141,6 +1141,14 @@ fn action_event_to_c(name: &str) -> RfActionEvent {
         "beforeinput" => RF_ACTION_BEFORE_INPUT,
         "input" => RF_ACTION_INPUT,
         "selectionchange" => RF_ACTION_SELECTION_CHANGE,
+        "animationstart" => RF_ACTION_ANIMATION_START,
+        "animationiteration" => RF_ACTION_ANIMATION_ITERATION,
+        "animationend" => RF_ACTION_ANIMATION_END,
+        "animationcancel" => RF_ACTION_ANIMATION_CANCEL,
+        "transitionrun" => RF_ACTION_TRANSITION_RUN,
+        "transitionstart" => RF_ACTION_TRANSITION_START,
+        "transitionend" => RF_ACTION_TRANSITION_END,
+        "transitioncancel" => RF_ACTION_TRANSITION_CANCEL,
         _ => RF_ACTION_EMIT,
     }
 }

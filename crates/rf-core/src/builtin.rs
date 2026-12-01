@@ -662,6 +662,14 @@ pub const ATOMS: &[&str] = &[
     "user-invalid",
     "user-valid",
     "described-by",
+    "on-animationstart",
+    "on-animationiteration",
+    "on-animationend",
+    "on-animationcancel",
+    "on-transitionrun",
+    "on-transitionstart",
+    "on-transitionend",
+    "on-transitioncancel",
     "scroll-behavior",
     "overflow-anchor",
     "overscroll-behavior",
@@ -724,6 +732,14 @@ pub const ATOMS: &[&str] = &[
     "input",
     "selectionchange",
     "intersect",
+    "animationstart",
+    "animationiteration",
+    "animationend",
+    "animationcancel",
+    "transitionrun",
+    "transitionstart",
+    "transitionend",
+    "transitioncancel",
     "box",
     "backdrop",
     "text-key",
@@ -1450,134 +1466,150 @@ pub mod atoms {
     pub const USER_INVALID: Atom = Atom(653);
     pub const USER_VALID: Atom = Atom(654);
     pub const DESCRIBED_BY: Atom = Atom(655);
-    pub const SCROLL_BEHAVIOR: Atom = Atom(656);
-    pub const OVERFLOW_ANCHOR: Atom = Atom(657);
-    pub const OVERSCROLL_BEHAVIOR: Atom = Atom(658);
-    pub const SCROLL_SNAP_TYPE: Atom = Atom(659);
-    pub const SCROLL_SNAP_ALIGN: Atom = Atom(660);
-    pub const SCROLL_PADDING: Atom = Atom(661);
-    pub const TOUCH_ACTION: Atom = Atom(662);
-    pub const SCROLLBAR_GUTTER: Atom = Atom(663);
-    pub const SCROLL_DRAG: Atom = Atom(664);
-    pub const MOUSE: Atom = Atom(665);
-    pub const SCROLL_PADDING_TOP: Atom = Atom(666);
-    pub const SCROLL_PADDING_RIGHT: Atom = Atom(667);
-    pub const SCROLL_PADDING_BOTTOM: Atom = Atom(668);
-    pub const SCROLL_PADDING_LEFT: Atom = Atom(669);
-    pub const SCROLL_PADDING_INLINE_START: Atom = Atom(670);
-    pub const SCROLL_PADDING_INLINE_END: Atom = Atom(671);
-    pub const SCROLL_MARGIN: Atom = Atom(672);
-    pub const SCROLL_MARGIN_TOP: Atom = Atom(673);
-    pub const SCROLL_MARGIN_RIGHT: Atom = Atom(674);
-    pub const SCROLL_MARGIN_BOTTOM: Atom = Atom(675);
-    pub const SCROLL_MARGIN_LEFT: Atom = Atom(676);
-    pub const SCROLL_MARGIN_INLINE_START: Atom = Atom(677);
-    pub const SCROLL_MARGIN_INLINE_END: Atom = Atom(678);
-    pub const SCROLL_SNAP_STOP: Atom = Atom(679);
-    pub const OVERSCROLL_BEHAVIOR_X: Atom = Atom(680);
-    pub const OVERSCROLL_BEHAVIOR_Y: Atom = Atom(681);
-    pub const SCROLLBAR_WIDTH: Atom = Atom(682);
-    pub const THIN: Atom = Atom(683);
-    pub const SCROLLBAR_COLOR: Atom = Atom(684);
-    pub const CLICK: Atom = Atom(685);
-    pub const PRESS: Atom = Atom(686);
-    pub const RELEASE: Atom = Atom(687);
-    pub const DOUBLE_CLICK: Atom = Atom(688);
-    pub const KEY: Atom = Atom(689);
-    pub const ENTER: Atom = Atom(690);
-    pub const LEAVE: Atom = Atom(691);
-    pub const DISMISS: Atom = Atom(692);
-    pub const DRAG_START: Atom = Atom(693);
-    pub const DRAG: Atom = Atom(694);
-    pub const DRAG_END: Atom = Atom(695);
-    pub const DRAG_CANCEL: Atom = Atom(696);
-    pub const PAN_START: Atom = Atom(697);
-    pub const PAN: Atom = Atom(698);
-    pub const PAN_END: Atom = Atom(699);
-    pub const PAN_CANCEL: Atom = Atom(700);
-    pub const SWIPE: Atom = Atom(701);
-    pub const TAP: Atom = Atom(702);
-    pub const DOUBLE_TAP: Atom = Atom(703);
-    pub const LONG_PRESS: Atom = Atom(704);
-    pub const PINCH_START: Atom = Atom(705);
-    pub const PINCH: Atom = Atom(706);
-    pub const PINCH_END: Atom = Atom(707);
-    pub const ROTATE_START: Atom = Atom(708);
-    pub const ROTATE_END: Atom = Atom(709);
-    pub const DROP_ENTER: Atom = Atom(710);
-    pub const DROP_LEAVE: Atom = Atom(711);
-    pub const DROP: Atom = Atom(712);
-    pub const RESIZE: Atom = Atom(713);
-    pub const BEFOREINPUT: Atom = Atom(714);
-    pub const INPUT: Atom = Atom(715);
-    pub const SELECTIONCHANGE: Atom = Atom(716);
-    pub const INTERSECT: Atom = Atom(717);
-    pub const BOX: Atom = Atom(718);
-    pub const BACKDROP: Atom = Atom(719);
-    pub const TEXT_KEY: Atom = Atom(720);
-    pub const TEXT_ARGS: Atom = Atom(721);
-    pub const SIZE_TEXT: Atom = Atom(722);
-    pub const SVG: Atom = Atom(723);
-    pub const SRC: Atom = Atom(724);
-    pub const PLACEHOLDER: Atom = Atom(725);
-    pub const ICON: Atom = Atom(726);
-    pub const ON_LOAD: Atom = Atom(727);
-    pub const ON_ERROR: Atom = Atom(728);
-    pub const LOAD: Atom = Atom(729);
-    pub const ERROR: Atom = Atom(730);
-    pub const PLACEHOLDER_KEY: Atom = Atom(731);
-    pub const ON_CHANGE: Atom = Atom(732);
-    pub const ON_SUBMIT: Atom = Atom(733);
-    pub const PASSWORD: Atom = Atom(734);
-    pub const REQUIRED: Atom = Atom(735);
-    pub const MIN_LENGTH: Atom = Atom(736);
-    pub const MAX_LENGTH: Atom = Atom(737);
-    pub const PATTERN: Atom = Atom(738);
-    pub const MIN: Atom = Atom(739);
-    pub const MAX: Atom = Atom(740);
-    pub const VALIDATE: Atom = Atom(741);
-    pub const READONLY: Atom = Atom(742);
-    pub const STEP: Atom = Atom(743);
-    pub const CHANGE: Atom = Atom(744);
-    pub const SUBMIT: Atom = Atom(745);
-    pub const TEXTAREA: Atom = Atom(746);
-    pub const TAB_INSERTS: Atom = Atom(747);
-    pub const RESIZES: Atom = Atom(748);
-    pub const AXIS: Atom = Atom(749);
-    pub const HORIZONTAL: Atom = Atom(750);
-    pub const VERTICAL: Atom = Atom(751);
-    pub const INVERT: Atom = Atom(752);
-    pub const SPAN: Atom = Atom(753);
-    pub const B: Atom = Atom(754);
-    pub const CODE: Atom = Atom(755);
-    pub const I: Atom = Atom(756);
-    pub const REPEAT: Atom = Atom(757);
-    pub const ITEM_SIZE: Atom = Atom(758);
-    pub const VIRTUAL: Atom = Atom(759);
-    pub const ESTIMATE_SIZE: Atom = Atom(760);
-    pub const LANES: Atom = Atom(761);
-    pub const LANE_SIZE: Atom = Atom(762);
-    pub const OVERSCAN: Atom = Atom(763);
-    pub const KEEP_ROWS: Atom = Atom(764);
-    pub const STICKY_FIELD: Atom = Atom(765);
-    pub const STICK_TO_END: Atom = Atom(766);
-    pub const THRESHOLD: Atom = Atom(767);
-    pub const ON_END_REACHED: Atom = Atom(768);
-    pub const ON_START_REACHED: Atom = Atom(769);
-    pub const ON_RANGE: Atom = Atom(770);
-    pub const END_REACHED: Atom = Atom(771);
-    pub const START_REACHED: Atom = Atom(772);
-    pub const RANGE: Atom = Atom(773);
-    pub const SHOW: Atom = Atom(774);
-    pub const WHEN: Atom = Atom(775);
-    pub const FIT: Atom = Atom(776);
-    pub const PLAYING: Atom = Atom(777);
-    pub const LOADING: Atom = Atom(778);
-    pub const EAGER: Atom = Atom(779);
-    pub const LAZY: Atom = Atom(780);
-    pub const INCLUDE: Atom = Atom(781);
-    pub const CANVAS: Atom = Atom(782);
-    pub const CURRENTCOLOR: Atom = Atom(783);
+    pub const ON_ANIMATIONSTART: Atom = Atom(656);
+    pub const ON_ANIMATIONITERATION: Atom = Atom(657);
+    pub const ON_ANIMATIONEND: Atom = Atom(658);
+    pub const ON_ANIMATIONCANCEL: Atom = Atom(659);
+    pub const ON_TRANSITIONRUN: Atom = Atom(660);
+    pub const ON_TRANSITIONSTART: Atom = Atom(661);
+    pub const ON_TRANSITIONEND: Atom = Atom(662);
+    pub const ON_TRANSITIONCANCEL: Atom = Atom(663);
+    pub const SCROLL_BEHAVIOR: Atom = Atom(664);
+    pub const OVERFLOW_ANCHOR: Atom = Atom(665);
+    pub const OVERSCROLL_BEHAVIOR: Atom = Atom(666);
+    pub const SCROLL_SNAP_TYPE: Atom = Atom(667);
+    pub const SCROLL_SNAP_ALIGN: Atom = Atom(668);
+    pub const SCROLL_PADDING: Atom = Atom(669);
+    pub const TOUCH_ACTION: Atom = Atom(670);
+    pub const SCROLLBAR_GUTTER: Atom = Atom(671);
+    pub const SCROLL_DRAG: Atom = Atom(672);
+    pub const MOUSE: Atom = Atom(673);
+    pub const SCROLL_PADDING_TOP: Atom = Atom(674);
+    pub const SCROLL_PADDING_RIGHT: Atom = Atom(675);
+    pub const SCROLL_PADDING_BOTTOM: Atom = Atom(676);
+    pub const SCROLL_PADDING_LEFT: Atom = Atom(677);
+    pub const SCROLL_PADDING_INLINE_START: Atom = Atom(678);
+    pub const SCROLL_PADDING_INLINE_END: Atom = Atom(679);
+    pub const SCROLL_MARGIN: Atom = Atom(680);
+    pub const SCROLL_MARGIN_TOP: Atom = Atom(681);
+    pub const SCROLL_MARGIN_RIGHT: Atom = Atom(682);
+    pub const SCROLL_MARGIN_BOTTOM: Atom = Atom(683);
+    pub const SCROLL_MARGIN_LEFT: Atom = Atom(684);
+    pub const SCROLL_MARGIN_INLINE_START: Atom = Atom(685);
+    pub const SCROLL_MARGIN_INLINE_END: Atom = Atom(686);
+    pub const SCROLL_SNAP_STOP: Atom = Atom(687);
+    pub const OVERSCROLL_BEHAVIOR_X: Atom = Atom(688);
+    pub const OVERSCROLL_BEHAVIOR_Y: Atom = Atom(689);
+    pub const SCROLLBAR_WIDTH: Atom = Atom(690);
+    pub const THIN: Atom = Atom(691);
+    pub const SCROLLBAR_COLOR: Atom = Atom(692);
+    pub const CLICK: Atom = Atom(693);
+    pub const PRESS: Atom = Atom(694);
+    pub const RELEASE: Atom = Atom(695);
+    pub const DOUBLE_CLICK: Atom = Atom(696);
+    pub const KEY: Atom = Atom(697);
+    pub const ENTER: Atom = Atom(698);
+    pub const LEAVE: Atom = Atom(699);
+    pub const DISMISS: Atom = Atom(700);
+    pub const DRAG_START: Atom = Atom(701);
+    pub const DRAG: Atom = Atom(702);
+    pub const DRAG_END: Atom = Atom(703);
+    pub const DRAG_CANCEL: Atom = Atom(704);
+    pub const PAN_START: Atom = Atom(705);
+    pub const PAN: Atom = Atom(706);
+    pub const PAN_END: Atom = Atom(707);
+    pub const PAN_CANCEL: Atom = Atom(708);
+    pub const SWIPE: Atom = Atom(709);
+    pub const TAP: Atom = Atom(710);
+    pub const DOUBLE_TAP: Atom = Atom(711);
+    pub const LONG_PRESS: Atom = Atom(712);
+    pub const PINCH_START: Atom = Atom(713);
+    pub const PINCH: Atom = Atom(714);
+    pub const PINCH_END: Atom = Atom(715);
+    pub const ROTATE_START: Atom = Atom(716);
+    pub const ROTATE_END: Atom = Atom(717);
+    pub const DROP_ENTER: Atom = Atom(718);
+    pub const DROP_LEAVE: Atom = Atom(719);
+    pub const DROP: Atom = Atom(720);
+    pub const RESIZE: Atom = Atom(721);
+    pub const BEFOREINPUT: Atom = Atom(722);
+    pub const INPUT: Atom = Atom(723);
+    pub const SELECTIONCHANGE: Atom = Atom(724);
+    pub const INTERSECT: Atom = Atom(725);
+    pub const ANIMATIONSTART: Atom = Atom(726);
+    pub const ANIMATIONITERATION: Atom = Atom(727);
+    pub const ANIMATIONEND: Atom = Atom(728);
+    pub const ANIMATIONCANCEL: Atom = Atom(729);
+    pub const TRANSITIONRUN: Atom = Atom(730);
+    pub const TRANSITIONSTART: Atom = Atom(731);
+    pub const TRANSITIONEND: Atom = Atom(732);
+    pub const TRANSITIONCANCEL: Atom = Atom(733);
+    pub const BOX: Atom = Atom(734);
+    pub const BACKDROP: Atom = Atom(735);
+    pub const TEXT_KEY: Atom = Atom(736);
+    pub const TEXT_ARGS: Atom = Atom(737);
+    pub const SIZE_TEXT: Atom = Atom(738);
+    pub const SVG: Atom = Atom(739);
+    pub const SRC: Atom = Atom(740);
+    pub const PLACEHOLDER: Atom = Atom(741);
+    pub const ICON: Atom = Atom(742);
+    pub const ON_LOAD: Atom = Atom(743);
+    pub const ON_ERROR: Atom = Atom(744);
+    pub const LOAD: Atom = Atom(745);
+    pub const ERROR: Atom = Atom(746);
+    pub const PLACEHOLDER_KEY: Atom = Atom(747);
+    pub const ON_CHANGE: Atom = Atom(748);
+    pub const ON_SUBMIT: Atom = Atom(749);
+    pub const PASSWORD: Atom = Atom(750);
+    pub const REQUIRED: Atom = Atom(751);
+    pub const MIN_LENGTH: Atom = Atom(752);
+    pub const MAX_LENGTH: Atom = Atom(753);
+    pub const PATTERN: Atom = Atom(754);
+    pub const MIN: Atom = Atom(755);
+    pub const MAX: Atom = Atom(756);
+    pub const VALIDATE: Atom = Atom(757);
+    pub const READONLY: Atom = Atom(758);
+    pub const STEP: Atom = Atom(759);
+    pub const CHANGE: Atom = Atom(760);
+    pub const SUBMIT: Atom = Atom(761);
+    pub const TEXTAREA: Atom = Atom(762);
+    pub const TAB_INSERTS: Atom = Atom(763);
+    pub const RESIZES: Atom = Atom(764);
+    pub const AXIS: Atom = Atom(765);
+    pub const HORIZONTAL: Atom = Atom(766);
+    pub const VERTICAL: Atom = Atom(767);
+    pub const INVERT: Atom = Atom(768);
+    pub const SPAN: Atom = Atom(769);
+    pub const B: Atom = Atom(770);
+    pub const CODE: Atom = Atom(771);
+    pub const I: Atom = Atom(772);
+    pub const REPEAT: Atom = Atom(773);
+    pub const ITEM_SIZE: Atom = Atom(774);
+    pub const VIRTUAL: Atom = Atom(775);
+    pub const ESTIMATE_SIZE: Atom = Atom(776);
+    pub const LANES: Atom = Atom(777);
+    pub const LANE_SIZE: Atom = Atom(778);
+    pub const OVERSCAN: Atom = Atom(779);
+    pub const KEEP_ROWS: Atom = Atom(780);
+    pub const STICKY_FIELD: Atom = Atom(781);
+    pub const STICK_TO_END: Atom = Atom(782);
+    pub const THRESHOLD: Atom = Atom(783);
+    pub const ON_END_REACHED: Atom = Atom(784);
+    pub const ON_START_REACHED: Atom = Atom(785);
+    pub const ON_RANGE: Atom = Atom(786);
+    pub const END_REACHED: Atom = Atom(787);
+    pub const START_REACHED: Atom = Atom(788);
+    pub const RANGE: Atom = Atom(789);
+    pub const SHOW: Atom = Atom(790);
+    pub const WHEN: Atom = Atom(791);
+    pub const FIT: Atom = Atom(792);
+    pub const PLAYING: Atom = Atom(793);
+    pub const LOADING: Atom = Atom(794);
+    pub const EAGER: Atom = Atom(795);
+    pub const LAZY: Atom = Atom(796);
+    pub const INCLUDE: Atom = Atom(797);
+    pub const CANVAS: Atom = Atom(798);
+    pub const CURRENTCOLOR: Atom = Atom(799);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -1965,6 +1997,14 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "intersect-once", kind: PropKind::Bool, default: "false", flags: 0, category: "Events", doc: "For on-intersect and in-view: stop watching the node after it came into view once, so in-view stays true (triggerOnce). For content that loads once." },
             BuiltinProp { name: "validity", kind: PropKind::Enum(&["none", "valid", "invalid", "user-invalid", "user-valid"]), default: "none", flags: flags::PAINT, category: "Events", doc: "Set by form validation (rf-app-kit). valid and user-valid match :valid; user-valid (right after the user changed it, or after a submit) also matches :user-valid. invalid and user-invalid match :invalid; user-invalid (wrong after the user changed it, or after a submit) also matches :user-invalid." },
             BuiltinProp { name: "described-by", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "id of a node whose text describes this one, such as an error message; screen readers read it after the name." },
+            BuiltinProp { name: "on-animationstart", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as animationstart when a CSS keyframe animation of the node, or of a node inside it without its own handler, leaves its delay (as on the web, the event bubbles to the nearest handler). Payload: the animation name; RfAction.dx: the elapsed time in seconds; RfAction.target: the node that animates. A handler in braces reads event.animationName, event.elapsedTime and event.pseudoElement." },
+            BuiltinProp { name: "on-animationiteration", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as animationiteration when a keyframe animation begins its next iteration (not after the last one). Payload and dx as for on-animationstart." },
+            BuiltinProp { name: "on-animationend", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as animationend when a keyframe animation ends (also with fill-mode forwards). Payload: the animation name; RfAction.dx: the elapsed time (the duration times the iteration count)." },
+            BuiltinProp { name: "on-animationcancel", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as animationcancel when a keyframe animation stops before its end: its name left the animation property, or the node or a node above it got display: none. A node that is removed sends nothing." },
+            BuiltinProp { name: "on-transitionrun", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as transitionrun when a CSS transition is made, before its delay. Payload: the property name, such as opacity; RfAction.dx: the elapsed time. A handler in braces reads event.propertyName and event.elapsedTime." },
+            BuiltinProp { name: "on-transitionstart", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as transitionstart when a transition leaves its delay. Payload: the property name." },
+            BuiltinProp { name: "on-transitionend", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as transitionend when a transition ends. Payload: the property name; RfAction.dx: the duration." },
+            BuiltinProp { name: "on-transitioncancel", kind: PropKind::String, default: "", flags: 0, category: "Events", doc: "Action name sent as transitioncancel when a transition stops before its end: a new value starts another one, the node or a node above it got display: none, or the property left transition." },
             BuiltinProp { name: "scroll-behavior", kind: PropKind::Enum(&["auto", "smooth"]), default: "auto", flags: 0, category: "Scrolling", doc: "smooth: Ui::scroll_to and Ui::scroll_into_view (with the auto behavior) glide to the new place. The wheel and keys glide either way. Never animated when the system asks for reduced motion." },
             BuiltinProp { name: "overflow-anchor", kind: PropKind::Enum(&["auto", "none"]), default: "auto", flags: 0, category: "Scrolling", doc: "auto: when rows of a virtual list above the view change their size or are added or removed, the scroll offset moves with them, so that what you look at stays in place (scroll anchoring). none: the offset stays." },
             BuiltinProp { name: "overscroll-behavior", kind: PropKind::Enum(&["auto", "contain", "none"]), default: "auto", flags: 0, category: "Scrolling", doc: "What happens at the end of this scroll container. auto: the scroll goes on to the scroll container around it, and a rubber band may show (touchpads; on by default on macOS). contain: the scroll stays here; the rubber band may show. none: the scroll stays here and no rubber band shows." },
@@ -2028,6 +2068,14 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinEvent { name: "input", handler: "on-input", payload: Some(PropKind::String), doc: "Editable content changed (payload: the inputType). Read the content from the markup property." },
             BuiltinEvent { name: "selectionchange", handler: "on-selectionchange", payload: None, doc: "The selection of editable content moved." },
             BuiltinEvent { name: "intersect", handler: "on-intersect", payload: Some(PropKind::Bool), doc: "The node came into view, left it, or crossed a threshold: true while some of it is in view (RfAction.dx: the part that shows)." },
+            BuiltinEvent { name: "animationstart", handler: "on-animationstart", payload: Some(PropKind::String), doc: "A keyframe animation left its delay: its name (RfAction.dx: the elapsed time)." },
+            BuiltinEvent { name: "animationiteration", handler: "on-animationiteration", payload: Some(PropKind::String), doc: "A keyframe animation began its next iteration: its name (RfAction.dx: the elapsed time)." },
+            BuiltinEvent { name: "animationend", handler: "on-animationend", payload: Some(PropKind::String), doc: "A keyframe animation ended: its name (RfAction.dx: the elapsed time)." },
+            BuiltinEvent { name: "animationcancel", handler: "on-animationcancel", payload: Some(PropKind::String), doc: "A keyframe animation stopped before its end: its name (RfAction.dx: the elapsed time)." },
+            BuiltinEvent { name: "transitionrun", handler: "on-transitionrun", payload: Some(PropKind::String), doc: "A transition was made: the property name (RfAction.dx: the elapsed time)." },
+            BuiltinEvent { name: "transitionstart", handler: "on-transitionstart", payload: Some(PropKind::String), doc: "A transition left its delay: the property name." },
+            BuiltinEvent { name: "transitionend", handler: "on-transitionend", payload: Some(PropKind::String), doc: "A transition ended: the property name (RfAction.dx: the duration)." },
+            BuiltinEvent { name: "transitioncancel", handler: "on-transitioncancel", payload: Some(PropKind::String), doc: "A transition stopped before its end: the property name." },
         ],
     },
     BuiltinType {

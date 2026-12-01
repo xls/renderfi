@@ -331,6 +331,14 @@ typedef enum RfActionEvent {
     RF_ACTION_BEFORE_INPUT = 43, /* on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can */
     RF_ACTION_INPUT = 44, /* on-input: editable content changed; payload is the inputType */
     RF_ACTION_SELECTION_CHANGE = 45, /* on-selectionchange: the selection or the caret of editable content moved */
+    RF_ACTION_ANIMATION_START = 46, /* on-animationstart: a CSS keyframe animation of the node (or of a node inside it) left its delay; payload the animation name, dx the elapsed time in seconds (rfUpdate queues it) */
+    RF_ACTION_ANIMATION_ITERATION = 47, /* on-animationiteration: a keyframe animation began its next iteration; payload the animation name, dx the elapsed time (rfUpdate queues it) */
+    RF_ACTION_ANIMATION_END = 48, /* on-animationend: a keyframe animation ended; payload the animation name, dx the elapsed time (rfUpdate queues it) */
+    RF_ACTION_ANIMATION_CANCEL = 49, /* on-animationcancel: a keyframe animation stopped before its end (its name left animation, or the node or one above it got display: none); payload the animation name, dx the elapsed time (rfUpdate queues it) */
+    RF_ACTION_TRANSITION_RUN = 50, /* on-transitionrun: a CSS transition was made (its delay may still run); payload the property name, dx the elapsed time (rfUpdate queues it) */
+    RF_ACTION_TRANSITION_START = 51, /* on-transitionstart: a transition left its delay; payload the property name, dx the elapsed time (rfUpdate queues it) */
+    RF_ACTION_TRANSITION_END = 52, /* on-transitionend: a transition ended; payload the property name, dx the elapsed time (rfUpdate queues it) */
+    RF_ACTION_TRANSITION_CANCEL = 53, /* on-transitioncancel: a transition stopped before its end (a new value, display: none, the property left transition); payload the property name, dx the elapsed time (rfUpdate queues it) */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 

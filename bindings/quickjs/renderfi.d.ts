@@ -35,7 +35,7 @@ declare namespace rf {
     type ModifierFlags = number | ModifierFlagsBit[];
 
     /** What triggered an RfAction. */
-    type ActionEvent = "click" | "press" | "release" | "change" | "submit" | "dragStart" | "drag" | "dragEnd" | "dismiss" | "doubleClick" | "dragCancel" | "key" | "enter" | "leave" | "emit" | "dropEnter" | "dropLeave" | "drop" | "load" | "error" | "timer" | "net" | "panStart" | "pan" | "panEnd" | "panCancel" | "swipe" | "tap" | "doubleTap" | "longPress" | "pinchStart" | "pinch" | "pinchEnd" | "rotateStart" | "rotate" | "rotateEnd" | "motionEnd" | "navigate" | "resize" | "intersect" | "endReached" | "startReached" | "range" | "beforeInput" | "input" | "selectionChange";
+    type ActionEvent = "click" | "press" | "release" | "change" | "submit" | "dragStart" | "drag" | "dragEnd" | "dismiss" | "doubleClick" | "dragCancel" | "key" | "enter" | "leave" | "emit" | "dropEnter" | "dropLeave" | "drop" | "load" | "error" | "timer" | "net" | "panStart" | "pan" | "panEnd" | "panCancel" | "swipe" | "tap" | "doubleTap" | "longPress" | "pinchStart" | "pinch" | "pinchEnd" | "rotateStart" | "rotate" | "rotateEnd" | "motionEnd" | "navigate" | "resize" | "intersect" | "endReached" | "startReached" | "range" | "beforeInput" | "input" | "selectionChange" | "animationStart" | "animationIteration" | "animationEnd" | "animationCancel" | "transitionRun" | "transitionStart" | "transitionEnd" | "transitionCancel";
 
     /** How rfSetMotion moves a value. */
     type MotionKind = "set" | "spring" | "decay" | "snap";

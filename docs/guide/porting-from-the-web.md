@@ -359,6 +359,7 @@ What to do with the script of a web page, in this order:
 | `<script>` runs in the page, in the browser's JavaScript engine | a `<script type="...">` section is kept by renderfi and run by a host of the app |
 | one language | any language that has a host. The `type` picks the host |
 | `onclick="addTask()"` runs code | `on-click="addTask"` sends an action. A script function of that name takes it, else the app |
+| `onanimationend`, React's `onAnimationEnd` and `onTransitionEnd` (and `onAnimationStart`, `onAnimationIteration`, `onAnimationCancel`, `onTransitionRun`, `onTransitionStart`, `onTransitionCancel`) | `on-animationend`, `on-transitionend` and the others: they bubble as on the web; an action carries the animation or property name (`payload`) and the elapsed time (`dx`), and a handler in braces reads `event.animationName`. Do not copy CSS durations into timers: see [animation and transition events](css.md#animation-and-transition-events) |
 | `document.getElementById`, the DOM | the renderfi API of the host's binding: nodes, properties, selectors |
 | a script of an `<iframe>` runs in its sandbox | a sandboxed document runs no script, unless its policy lists the type |
 | `src="app.js"` from any URL | `src` is a file of the app's assets |
