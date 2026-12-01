@@ -1,0 +1,12 @@
+<!-- Gap 291: a flex box (in a row with align-items: center) whose only children are <show>s that are off is
+     0 x 14 in renderfi: it keeps a line's height. Chromium gives the same box with no children 0 x 0, centred
+     (the web draws no children there). The second box has no children at all. -->
+<link rel="preset" href="html">
+<div style="display: flex; align-items: center; justify-content: space-between; width: 200px; height: 36px; font-size: 12px; background: #222">
+  <span id="shows" style="display: flex; flex-wrap: wrap; gap: 4px 16px; min-width: 0">
+    <show when={shown}><span>3</span></show>
+    <show when={shown}><span>4</span></show>
+  </span>
+  <span id="none" style="display: flex; flex-wrap: wrap; gap: 4px 16px; min-width: 0"></span>
+  <span style="width: 70px; height: 36px; background: #fff"></span>
+</div>

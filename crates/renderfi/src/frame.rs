@@ -3666,6 +3666,14 @@ fn line_break(out: &mut Pieces, at: &mut usize, web: bool) {
     out.list.push(Piece { text: Cow::Borrowed("\n"), style: TextStyle { rise: 0.0, ..style }, node });
 }
 
+/// Are the pieces of a text only spaces that collapse, with no box and
+/// no room of a span's edge in them (the space between two templates
+/// that show nothing)? CSS makes no line box for them (gap 291): in a
+/// flex or grid box they are no item, in a block no line.
+fn blank_pieces(p: &Pieces) -> bool {
+    p.inlines.is_empty() && p.list.iter().all(|p| p.style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0 && p.text.bytes().all(|b| b == b' ' || b == b'\t'))
+}
+
 /// What [`pieces`] reads of a node's style: its text style and whether it
 /// has `display: inline`. `None` for `display: none`: a span that is not
 /// shown adds no text.
@@ -5553,9 +5561,7 @@ impl Adapter<'_> {
         // like an `a` or a `p` with nothing in it: no line, as in CSS)
         let web_text = self.types.anonymous.is_some() && !is_kind(self.ctx, node, self.types.input) && self.ctx.node(node).is_some_and(|n| Some(n.ty) != self.types.text);
         if (is_kind(self.ctx, node, self.types.span) || web_text)
-            && self.no_children(node)
-            && p.inlines.is_empty()
-            && p.list.iter().all(|p| p.text.is_empty())
+            && ((self.no_children(node) && p.inlines.is_empty() && p.list.iter().all(|p| p.text.is_empty())) || (self.types.anonymous.is_some() && blank_pieces(&p)))
             && self.computed(node).is_some_and(|cs| {
                 let l = &cs.layout;
                 atomic(cs) || px(l.margin.left) + px(l.margin.right) + px(l.padding.left) + px(l.padding.right) + l.border.left + l.border.right == 0.0
@@ -5816,8 +5822,9 @@ impl L::LayoutTree for &Adapter<'_> {
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
         let tl = self.paragraph(node, &set, &p, ts, Widths::wrap((!one_line).then_some(size.width)));
         // (an empty text has no line: CSS gives it no baseline, and the
-        // layout takes the bottom of its box, as `baseline_of` does)
-        if tl.text_len == 0 && tl.inlines.is_empty() {
+        // layout takes the bottom of its box, as `baseline_of` does; nor
+        // has one of only spaces on a web page, gap 291)
+        if (tl.text_len == 0 && tl.inlines.is_empty()) || (self.types.anonymous.is_some() && blank_pieces(&p)) {
             return None;
         }
         Some(tl.lines.first()?.baseline)

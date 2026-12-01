@@ -2378,3 +2378,5 @@ mod template_equivalence_tests;
 mod block_in_line_tests;
 #[cfg(test)]
 mod hidden_in_line_tests;
+#[cfg(test)]
+mod blank_line_tests;

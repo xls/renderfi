@@ -22,6 +22,9 @@
 //!   keeps apart: the written-out page has one space less than its twin
 //!   (seeds 7873582877288490601, 908551879586247231 at `RF_CASES=300`).
 //!   The hardening cases end the text of an inline-block with its word.
+//! - The parser takes away spaces alone in a box, so `<div> </div>` is
+//!   `:empty` here and not in a browser; the boxes of the hardening cases
+//!   with spaces between templates have no `.e`.
 //! - An absolute box in a template in a line: a space after it at the
 //!   start of the line stays, and a `::after` paints over it (seeds
 //!   306054952513236096, 12949839806637237410 of the hardening cases
@@ -535,6 +538,10 @@ fn boxes(ui: &Ui) -> (Vec<String>, Vec<(usize, ComputedStyleBox)>) {
         // line, which shows nothing: the boxes around show the rest)
         let words = collapse(&t.words);
         let words = words.trim();
+        // (a text of only spaces shows nothing: no line, no item)
+        if words.is_empty() {
+            return;
+        }
         lines.push(format!("{}#t {words:?}", "  ".repeat(t.depth)));
     }
     let ctx = ui.context();
@@ -968,7 +975,7 @@ impl Gen<'_> {
         self.budget = self.budget.saturating_sub(1);
         // (a flex row only among blocks and text, not in a template: a
         // template of only it is a block, see the module docs)
-        Some(match self.r.below(if ctx == Ctx::Block { 4 } else { 3 }) {
+        Some(match self.r.below(if ctx == Ctx::Block { 5 } else { 3 }) {
             0 => {
                 // (with inline content beside the blocks: a template of
                 // only blocks among text is a block, see the module docs)
@@ -983,8 +990,25 @@ impl Gen<'_> {
                 self.hard_template(vec![span])
             }
             2 => N::Raw(HIDDEN[self.r.below(HIDDEN.len())]),
-            _ => self.baseline_row(depth),
+            3 => self.baseline_row(depth),
+            _ => self.blank_between_row(),
         })
+    }
+
+    /// A flex or grid box of templates of one element each with a space
+    /// between them: while they show nothing the space is no item (gap 291).
+    fn blank_between_row(&mut self) -> N {
+        let mut kids = Vec::new();
+        for i in 0..2 + self.r.below(2) {
+            if i > 0 {
+                kids.push(N::Txt(" ".into()));
+            }
+            let kid = N::El("span", self.class(&["k"]), vec![N::Txt(self.words())]);
+            kids.push(self.hard_template(vec![kid]));
+        }
+        // (no `.e`: the parser takes the spaces alone in a box away, so the
+        // written-out box would be `:empty`, which a browser's is not)
+        N::El("div", if self.r.chance(50) { "fx" } else { "gr" }.into(), kids)
     }
 
     /// A show or a repeat of `kids`.

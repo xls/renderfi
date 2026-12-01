@@ -84,6 +84,11 @@ impl Probe {
 
 /// The three runs of text of the paragraph probes, as a list.
 /// The number of the flex text run probe.
+/// The shows of the empty flex shows probe: off.
+fn shows_off(ui: &mut Ui) {
+    ui.set_data("shown", false);
+}
+
 fn count(ui: &mut Ui) {
     ui.set_data("count", "120");
 }
@@ -437,6 +442,9 @@ const PROBES: &[Probe] = &[
     // an element with `hidden` (an input that is a widget too) is display: none: no line, no strut, no room
     // in a line (Chromium: #a, #b, #c 200 x 40; gap 200)
     probe("hidden-input.rfml", 300.0, 400.0, &["#a h = 40", "#b h = 40", "#c h = 40", "#boxA y = #a y", "#boxB y = #b y", "#d h = 40", "#e h = #f h", "#e2 x = #f2 x", "#e2 y = #e1 y", "#g1 w > 10"]),
+    // a flex box whose only children are shows that are off, with spaces between them, has no items: 0 x 0,
+    // centred in its row, as the box with no children (gap 291; Chromium: both 0 x 0 at y 18)
+    probe("empty-flex-shows.rfml", 300.0, 100.0, &["#shows w = 0", "#shows h = 0", "#none h = 0", "#shows y = 18", "#none y = 18"]).with(shows_off),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at
