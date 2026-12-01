@@ -75,7 +75,7 @@ impl Ui {
         // <component> elements and <link rel="component"> (component.rs)
         rf_trace::zone!(step => "load.components");
         let replacing = self.scripts.replacing.take();
-        self.take_components(&mut doc, file).map_err(in_file)?;
+        self.fresh(|ui| ui.take_components(&mut doc, file)).map_err(in_file)?;
         // the document's own script sections (script.rs): checked now,
         // loaded before the tree is built
         let blocks = std::mem::take(&mut doc.scripts);
@@ -95,7 +95,7 @@ impl Ui {
         let mut errors = Vec::new();
         let mut created = Vec::new();
         rf_trace::zone!(step => "load.build");
-        let root = self.build_element(&doc, roots[0], &mut errors, &mut created);
+        let root = self.fresh(|ui| ui.build_element(&doc, roots[0], &mut errors, &mut created));
         rf_trace::zone!(step => "load.sheets");
         if root.is_none() && errors.is_empty() {
             let mode = self.mode().name();
@@ -202,12 +202,15 @@ impl Ui {
 
     /// The children of markup node `i` as a template: its elements and its
     /// text (`<b>{item.name}</b>: {item.value}`; space alone makes no
-    /// node). One row is built and thrown away now, to report template
-    /// errors at load time.
+    /// node). When its markup was just read, one row is built and thrown
+    /// away, to report template errors at load time ([`Ui::fresh`]).
     fn template_of(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>) -> Arc<Template> {
         let children: Vec<usize> = doc.nodes[i].children.clone();
         let host = self.template_host(doc, i);
         let template = Arc::new(Template::new(doc, children, self.sandbox.building.map(|b| b.doc), host));
+        if self.data.fresh == 0 {
+            return template;
+        }
         let mut check = Vec::new();
         for n in self.instantiate(&template, "item.check", &mut check) {
             let _ = self.ctx.destroy(n);
@@ -379,6 +382,9 @@ impl Ui {
                 each = Some((self.data.scoped(path), a.pos));
                 continue;
             }
+            if self.data.fresh > 0 {
+                self.check_look_alike(doc, i, a);
+            }
             if let AttrValue::Binding(expr) = &a.value {
                 // what is between the braces: a path, an expression, `bind
                 // path`, or (for on-*) one assignment
@@ -532,14 +538,14 @@ impl Ui {
                         }
                     }
                     NodeKind::Element { tag: ctag, .. } => {
-                        errors.push(diag(doc.nodes[c].pos, format!("<{tag}> holds text only; <{ctag}> cannot be inside it")));
+                        errors.push(diag(doc.nodes[c].pos, in_file_of(doc, c, format!("<{tag}> holds text only; <{ctag}> cannot be inside it"))));
                     }
                 }
             }
             if dynamic {
                 // `Hello {user.name}`: the text follows the signals
                 if let Err(why) = self.bind_markup_text(node, &text) {
-                    errors.push(diag(mnode.pos, why));
+                    errors.push(diag(mnode.pos, in_file_of(doc, i, why)));
                 }
             } else if !text.is_empty() {
                 let _ = self.ctx.set(node, atoms::TEXT, text);
@@ -615,6 +621,32 @@ impl Ui {
     /// the action to a signal.
     pub(crate) fn is_handler(&mut self, name: &str, text: &str) -> bool {
         name.starts_with("on-") && crate::expr::is_assignment(text)
+    }
+
+    /// Warn about an attribute that looks like a binding but is not one:
+    /// `on-click="{open = !open}"` (in quotes: the name of an action, and
+    /// a name in braces does nothing), `class="{a}"` (in quotes: text),
+    /// `on-click={open == true}` (a comparison: true or false is the
+    /// name of the action). Only when markup loads ([`Ui::fresh`]).
+    fn check_look_alike(&mut self, doc: &Document, i: usize, a: &Attr) {
+        let at = || format!("{}{}", doc.file_of(i).map(|f| format!("{f}:")).unwrap_or_default(), a.pos);
+        match &a.value {
+            AttrValue::String(v) if !a.name.starts_with("data-") && !a.name.starts_with("aria-") => {
+                let Some(inner) = v.trim().strip_prefix('{').and_then(|r| r.strip_suffix('}')) else { return };
+                let why = if a.name.starts_with("on-") {
+                    "in quotes it is the name of an action, and an action name in braces does nothing"
+                } else if crate::expr::Expr::parse(inner, false).is_ok() {
+                    "in quotes it is text, not a binding"
+                } else {
+                    return;
+                };
+                self.frame.warn(format!("{}: {}=\"{v}\": {why}; write {}={{{}}} without the quotes", at(), a.name, a.name, inner.trim()));
+            }
+            AttrValue::Binding(b) if a.name.starts_with("on-") && !crate::expr::is_assignment(b) && self.signals.exprs.get(b.trim(), crate::expr::Form::Value).is_ok_and(|e| e.compares()) => {
+                self.frame.warn(format!("{}: {}={{{}}}: a comparison gives true or false as the name of the action; to write a signal, use one '='", at(), a.name, b.trim()));
+            }
+            _ => {}
+        }
     }
 
     /// Check what is between the braces of `name={...}`, before anything
@@ -695,7 +727,7 @@ impl Ui {
                 self.note_source(n, doc, i);
                 if doc.nodes[i].dynamic && text.contains('{') {
                     if let Err(why) = self.bind_markup_text(n, text) {
-                        errors.push(diag(pos, why));
+                        errors.push(diag(pos, in_file_of(doc, i, why)));
                     }
                 } else {
                     let _ = self.ctx.set(n, atoms::TEXT, text);
@@ -748,6 +780,15 @@ fn sheet_name(root: NodeId) -> String {
 /// of a virtual list, which places its rows itself.
 pub(crate) fn makes_element(name: &str) -> bool {
     matches!(name, "class" | "id" | "style" | "item-size" | "virtual" | "estimate-size")
+}
+
+/// `why`, a problem of node `i` of `doc`, with the name of its file
+/// first when the document is made of more files (includes).
+fn in_file_of(doc: &Document, i: usize, why: String) -> String {
+    match doc.file_of(i).filter(|_| doc.files.len() > 1) {
+        Some(f) => format!("{f}: {why}"),
+        None => why,
+    }
 }
 
 fn diag(pos: Pos, message: String) -> Diagnostic {
