@@ -1114,6 +1114,10 @@ pub(crate) struct FrameState {
     /// `svg` and `image` nodes laid out without their image: (node, src,
     /// is svg). The Ui takes them after each update (assets/mod.rs).
     pub(crate) missing: Vec<(NodeId, String, bool)>,
+    /// Picture names that the `url()`s of styles use (backgrounds, masks,
+    /// border images) and that are not registered: (node, name). The Ui
+    /// loads them from its assets after the update (assets/mod.rs).
+    pub(crate) css_missing: Vec<(NodeId, String)>,
     /// `image` nodes with a `src` (shown or still missing). The image
     /// cache looks at where they are on screen (image_cache.rs). Destroyed
     /// nodes stay until it sees they have no layout.
@@ -7975,6 +7979,17 @@ impl FrameState {
         if self.layouts[i].as_ref().filter(|l| l.id == id).is_some_and(|l| boxes_of(&l.style) != boxes_of(&cs)) {
             self.restyle_children(ctx, pass.types, id);
         }
+        // pictures of `url()`s that are not there: the Ui loads them (only
+        // nodes with backgrounds or effects get here, and only when styled)
+        if cs.paint.deco.is_some() || cs.paint.effects.is_some() {
+            let known = crate::vectors::Pictures { pixels: pass.inputs.images, vectors: pass.inputs.vectors };
+            let missing = &mut self.css_missing;
+            crate::deco::css_urls(&cs.paint, self.pixel_scale, &mut |name| {
+                if !known.has(name) {
+                    missing.push((id, name.to_string()));
+                }
+            });
+        }
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
                 // The picture of the node changes only with what the display
@@ -9932,7 +9947,7 @@ impl FrameState {
         ctx: &Context,
         scroll: &HashMap<NodeId, (f32, f32)>,
         edit: Option<EditView>,
-        images: &HashMap<String, Arc<rf_render::Image>>,
+        images: crate::vectors::Pictures,
         drawings: &HashMap<String, crate::canvas::Prepared>,
         native: Option<crate::native::PaintHook>,
     ) -> DisplayList {
@@ -9955,7 +9970,7 @@ impl FrameState {
         ctx: &Context,
         scroll: &HashMap<NodeId, (f32, f32)>,
         edit: Option<EditView>,
-        images: &HashMap<String, Arc<rf_render::Image>>,
+        images: crate::vectors::Pictures,
         drawings: &HashMap<String, crate::canvas::Prepared>,
         native: Option<crate::native::PaintHook>,
     ) -> DisplayList {
@@ -10630,7 +10645,7 @@ impl FrameState {
         ctx: &Context,
         scroll: &HashMap<NodeId, (f32, f32)>,
         edit: Option<EditView>,
-        images: &HashMap<String, Arc<rf_render::Image>>,
+        images: crate::vectors::Pictures,
         drawings: &HashMap<String, crate::canvas::Prepared>,
         native: Option<crate::native::PaintHook>,
     ) -> &DisplayList {
@@ -11052,7 +11067,7 @@ impl FrameState {
                     }
                     // a native widget (native.rs): its own drawing, cached per node
                     if let Some(n) = &native {
-                        n.paint(&mut dl, crate::native::PaintArgs { ctx, layout: l, rect: r, off, opacity: op, scale: self.pixel_scale, cache: &self.text_cache, vars: self.vars_of(id), sheet: self.sheet_of(id), images, frame: self });
+                        n.paint(&mut dl, crate::native::PaintArgs { ctx, layout: l, rect: r, off, opacity: op, scale: self.pixel_scale, cache: &self.text_cache, vars: self.vars_of(id), sheet: self.sheet_of(id), images: images.pixels, frame: self });
                     }
                     // a part of a view transition: a picture of a node
                     if !self.vt.pictures.is_empty()

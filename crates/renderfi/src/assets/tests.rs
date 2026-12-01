@@ -799,3 +799,115 @@ fn data_url_parts() {
     assert!(is_svg_src("a/b.SVG?v=2") && is_svg_src("DATA:image/svg+xml,<svg/>") && !is_svg_src("a.png"));
     assert!(looks_like_svg(b"\xEF\xBB\xBF  <svg/>") && looks_like_svg(b"<?xml?>") && !looks_like_svg(b"\x89PNG"));
 }
+
+// ---- pictures of CSS url()s --------------------------------------------------
+
+/// A square SVG with only a ratio (a viewBox): its left half is red.
+const HALF: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="10" fill="red"/></svg>"#;
+const RED: u32 = 0xFFFF_0000;
+const WHITE: u32 = 0xFFFF_FFFF;
+const GREEN: u32 = 0xFF00_A000;
+
+/// A page of boxes on white, with the files of the assets, its files loaded.
+fn css_page(files: &[(&str, &[u8])], css: &str, boxes: &str) -> Ui {
+    let mut ui = ui_with(files);
+    let root = ui.load_markup(&format!(r#"<box style="width: 200; height: 100; background-color: #ffffff; align-items: flex-start"><style>{css}</style>{boxes}</box>"#)).unwrap();
+    ui.set_root(root).unwrap();
+    wait(&mut ui, |ui| ui.assets_pending() == 0);
+    ui
+}
+
+/// An SVG file as `mask-image` loads by itself (no node asks for it) and
+/// masks with its alpha: inside the shape the box is painted, outside it
+/// is gone. A PNG-like file (QOI here) as a background loads the same way.
+#[test]
+fn an_svg_mask_of_a_css_url_loads_and_masks_with_its_shape() {
+    let mut ui = css_page(
+        &[("signs/half.svg", HALF), ("g.qoi", &qoi(0x80))],
+        "#m { width: 40; height: 20; background-color: #00a000; mask: url(signs/half.svg) center / contain no-repeat }
+         #p { width: 30; height: 20; background: url(g.qoi) 0 0 / 30px 20px no-repeat }",
+        r#"<box id="m"/><box id="p"/>"#,
+    );
+    let s = ui.render(200, 100, 1.0);
+    // contain: the square is 20x20 in the middle (x 10..30), its left half shows
+    assert_eq!(s.pixel(15, 10), GREEN, "inside the shape");
+    assert_eq!(s.pixel(25, 10), WHITE, "outside the shape");
+    assert_eq!(s.pixel(5, 10), WHITE, "outside the picture");
+    assert_eq!(s.pixel(45, 10), 0xFF80_8080, "the QOI background");
+    let w = ui.take_warnings();
+    assert!(w.is_empty(), "{w:?}");
+}
+
+/// An SVG background: `contain`, tiles that repeat, and the natural size
+/// of an SVG with `width` and `height` (CSS Images 3 default sizing).
+#[test]
+fn an_svg_background_takes_size_position_and_repeat() {
+    let sized: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 10 10"><rect width="5" height="10" fill="red"/></svg>"#;
+    let mut ui = css_page(
+        &[("half.svg", HALF), ("sized.svg", sized)],
+        "#c { width: 40; height: 20; background: url(half.svg) center / contain no-repeat }
+         #t { width: 40; height: 20; background: url(half.svg) 0 0 / 10px 10px repeat }
+         #n { width: 40; height: 20; background: url(sized.svg) no-repeat }",
+        r#"<box id="c"/><box id="t"/><box id="n"/>"#,
+    );
+    let s = ui.render(200, 100, 1.0);
+    // contain: 20x20 at x 10..30
+    assert_eq!([s.pixel(15, 10), s.pixel(25, 10), s.pixel(5, 10)], [RED, WHITE, WHITE], "contain");
+    // tiles of 10x10 from x 40: red, white, red, white ... in both rows
+    assert_eq!([s.pixel(42, 5), s.pixel(47, 5), s.pixel(52, 15), s.pixel(57, 15), s.pixel(72, 5)], [RED, WHITE, RED, WHITE, RED], "repeat");
+    // auto: its own 8x8 at x 80
+    assert_eq!([s.pixel(82, 2), s.pixel(86, 2), s.pixel(82, 10)], [RED, WHITE, WHITE], "natural size");
+    assert!(ui.take_warnings().is_empty());
+}
+
+/// At a scale of 2 the SVG is drawn with the screen's pixels: an edge on
+/// a half px (a whole device pixel) is sharp, not the blur of a picture
+/// made at scale 1 and stretched.
+#[test]
+fn an_svg_background_is_sharp_at_scale_2() {
+    let edge: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 10"><rect width="41" height="10" fill="red"/></svg>"#;
+    let mut ui = css_page(&[("edge.svg", edge)], "#e { width: 40; height: 5; background: url(edge.svg) 0 0 / 40px 5px no-repeat }", r#"<box id="e"/>"#);
+    // the edge is at 20.5 px: device pixel 41
+    let s = ui.render(200, 100, 2.0);
+    assert_eq!((s.pixel(40, 4), s.pixel(41, 4)), (RED, WHITE));
+}
+
+/// A box that changes its size draws the SVG at the new size, the same as
+/// a page made at that size.
+#[test]
+fn an_svg_mask_follows_the_size_of_its_box() {
+    let css = "#m { width: 40; height: 20; background-color: #00a000; mask: url(half.svg) center / contain no-repeat } #m.big { width: 80; height: 40 }";
+    let mut ui = css_page(&[("half.svg", HALF)], css, r#"<box id="m"/>"#);
+    let before = ui.render(200, 100, 1.0);
+    assert_eq!(before.pixel(15, 10), GREEN);
+    let m = ui.find("m").unwrap();
+    ui.set_class(m, "big", true).unwrap();
+    ui.update(200.0, 100.0);
+    let after = ui.render(200, 100, 1.0);
+    // 40x40 at x 20..60: its left half (20..40) shows
+    assert_eq!([after.pixel(30, 20), after.pixel(50, 20), after.pixel(15, 20)], [GREEN, WHITE, WHITE]);
+    let mut full = css_page(&[("half.svg", HALF)], css, r#"<box id="m" class="big"/>"#);
+    let fresh = full.render(200, 100, 1.0);
+    for y in 0..100 {
+        for x in 0..200 {
+            assert_eq!(after.pixel(x, y), fresh.pixel(x, y), "at {x}, {y}: incremental = full");
+        }
+    }
+}
+
+/// An SVG file that does not parse, and a file that is not there, give a
+/// warning each (once), and the box draws as without the picture.
+#[test]
+fn a_broken_svg_of_a_css_url_warns() {
+    let mut ui = css_page(
+        &[("bad.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"5\"")],
+        "#a { width: 40; height: 20; background: url(bad.svg) } #b { width: 40; height: 20; mask-image: url(gone.svg) }",
+        r#"<box id="a"/><box id="b"/>"#,
+    );
+    let w = ui.take_warnings();
+    assert!(w.iter().any(|w| w.contains("url(bad.svg)")), "{w:?}");
+    assert!(w.iter().any(|w| w.contains("url(gone.svg)") && w.contains("not found")), "{w:?}");
+    assert_eq!(w.len(), 2, "{w:?}");
+    ui.update(200.0, 100.0);
+    assert!(ui.take_warnings().is_empty(), "once");
+}

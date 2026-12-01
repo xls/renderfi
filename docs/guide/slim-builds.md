@@ -146,6 +146,13 @@ flow, border widths on device pixels, fractional text heights, and
 standard CSS, so they stay in the core; the limits went up with them
 (hello 5,660,000, slim 6,095,000, the game HUD 5,690,000 bytes).
 
+About 30 KB more (hello 5,689,328 bytes, slim 6,124,224, the game HUD
+5,710,288) the same day: page CSS on the shapes of an inline SVG (with
+their transitions and keyframes), every HTML element in the HTML preset,
+pictures that a CSS `url()` names loading on their own (SVG files drawn
+as vectors), and math in `clip-path` shapes. The limits went up with them
+(hello 5,720,000, slim 6,155,000, the game HUD 5,740,000 bytes).
+
 The headless platform has no GPU, so the builds without the CPU renderer
 draw no pixels there: their resident memory is without a frame buffer.
 

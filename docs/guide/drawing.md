@@ -25,6 +25,7 @@ Four ways to put pictures in a UI. Choose by who makes the picture.
 - Icons on disk: read every `icons/<name>.svg` and call `add_svg(name, text)`.
 - `add_svg` returns an error with line and column for broken SVG.
 - Register all names before the first update. A missing name is a warning: `svg: no image named 'x' (register it with Ui::add_svg)`.
+- An SVG file is also a picture for CSS: `background: url(icons/dots.svg)`, `mask: url(icons/star.svg) center / contain no-repeat`, `border-image-source`. It is drawn as vectors at the size CSS gives it, and `currentColor` in it is black, as in browsers. See [Pictures in url()](css.md#pictures-in-url).
 - `var(--name, fallback)` in `fill` or `stroke` reads the custom property `--name` of the node, so a theme can colour parts of an icon: `.logo { --accent: #e0a000 }`. Custom properties set inside the SVG work too.
 
 Supported elements: `svg` (also nested), `g`, `a`, `switch`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `use`, `symbol`, `linearGradient`, `radialGradient`, `stop`, `pattern`, `clipPath`, `mask`, `marker`, `filter`, `image` (embedded `data:` URLs only, also SVG), `text` and `tspan` (one line per chunk), `style` (CSS with simple selectors: type, `.class`, `#id`, `[attr]`, descendant and child).

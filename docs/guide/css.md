@@ -1518,7 +1518,7 @@ Shadows animate: shadow by shadow, and a list that is shorter counts as filled u
 - `radial-gradient([circle | ellipse] [size] [at x y,] color [place], ...)`. It runs from the center to the edge that the size names. The size is `farthest-corner` (the default), `closest-side`, `farthest-side`, `closest-corner`, one length for a circle (`600px circle`, `circle 40px`), or two lengths or percentages for an ellipse (`ellipse 30% 10%`: the percentages are of the width and of the height). The shape and the size come in any order. The place after `at` is one or two words, as in `background-position`: `at top`, `at 30% 70%`, `at right bottom`.
 - `repeating-linear-gradient(...)` and `repeating-radial-gradient(...)`. The stops start again after the last one. Use it for stripes and rings.
 - `conic-gradient([from angle] [at x y,] color [place], ...)`: round the centre, clockwise from the top (or from `from`). Places are angles (`90deg`) or percentages of the turn. `repeating-conic-gradient(...)` starts the stops again. It is drawn as a picture (at twice the box's size, at most 1024 pixels a side), made once while the box keeps its size.
-- `url(name)`. The same names as the `src` of an `image`: a name the app registered, or an asset file.
+- `url(name)`. The same names as the `src` of an `image`: a name the app registered (`ui.set_image`, `ui.add_svg`), or an asset file. An SVG file works too. See [Pictures in url()](#pictures-in-url).
 - `image-set(url(a.png) 1x, url(a@2x.png) 2x)` (also `-webkit-image-set`, and a name in quotes for `url()`): the picture for the screen's scale. The one with the smallest resolution that is at least the scale is taken, else the largest. A resolution is `2x`, `2dppx` or `192dpi`; `type()` is read and left out. A `2x` picture is drawn at half its pixel size.
 - `cross-fade(url(a.png) 30%, url(b.png))`: the pictures (or gradients) mixed, each by its part. A part without a percentage gets what is left of 100%. The old form `-webkit-cross-fade(a, b, 0.3)` is `b` at 30%.
 
@@ -1580,6 +1580,23 @@ The background follows the corners of the box. Things to know:
 
 A box with a `fixed` or `local` layer is drawn again in each frame in which something scrolls; other boxes are not.
 
+### Pictures in url()
+
+A `url()` in `background-image`, `mask-image`, `border-image-source` and `mask-border-source` names a picture: a name the app gave to `ui.set_image` or `ui.add_svg`, else a file of the [assets](assets.md) (a path or, with a URL source, a URL), else a `data:` URL. A file loads by itself the first time a style uses it, as in browsers: no `image` node has to ask for it. Pictures decode on a worker and show at a later `update`; a local SVG file is read at once, so it is in the first frame. `ui.assets_pending()` counts these files too.
+
+- **SVG.** A file is SVG when its name ends in `.svg`, when a `data:` URL has the type `image/svg+xml`, or when its content starts with `<svg` or `<?xml`. It is drawn as vectors at the size that CSS gives it, with the pixels of the screen, so its edges are sharp at every scale. A new size of the box draws it at the new size.
+- **Its size** (`background-size: auto`, as CSS Images 3 says): the `width` and `height` of its root element. A side that is not given comes from the other side and the ratio of the `viewBox`. With no size at all, the `viewBox` ratio is fitted into the box (as `contain`), and with no `viewBox` either, it fills the box. `contain`, `cover` and lengths use the ratio. In a tile of another shape the picture is fitted and centred, as `preserveAspectRatio` does by default.
+- **Colors.** `currentColor` in the file is black, as in browsers: a picture in a `url()` does not see the page's CSS. To color an icon, use it as a mask on a box with a background: `.icon { background: currentColor; mask: url(icons/star.svg) center / contain no-repeat }`.
+- **Masks** take the alpha of the picture (`mask-mode: alpha`, and `match-source` for a picture), or its luminance with `mask-mode: luminance`.
+- **Problems** are warnings, once per name: a file that is not there (`url(icons/x.svg): icons/x.svg: not found in the assets`) or that does not parse. Then the layer draws nothing; a mask layer hides the box, as in browsers.
+- Without any asset source a name that is not registered draws nothing and gives no warning: the app may register it later. In a sandboxed document a `url()` of its CSS loads no file yet.
+
+```css
+.signmark { width: 40px; height: 40px; background: currentColor; mask: url(icons/signs/pisces.svg) center / contain no-repeat }
+.pattern { background: url(dots.svg) 0 0 / 16px 16px repeat }
+.frame { border: 12px solid transparent; border-image: url(frame.svg) 30 round }
+```
+
 ### Borders and outlines
 
 `border-width`, `border-color` and `border-style` set all four sides. Each side also has its own three properties, such as `border-top-width`, `border-top-style` and `border-top-color`. A side that sets nothing has the value for all sides.
@@ -1630,7 +1647,7 @@ Things to know:
 
 **`border-image`** draws a picture over the border area instead of the border. The picture is cut into nine parts: four corners, four edges and the middle. The corners are drawn in the corners of the border, the edges along its sides.
 
-- `border-image-source`: `url(name)` or a gradient (it is as large as the border area). While a picture is not loaded, the border is drawn as usual.
+- `border-image-source`: `url(name)` (also an SVG file, see [Pictures in url()](#pictures-in-url)) or a gradient (it is as large as the border area). While a picture is not loaded, the border is drawn as usual.
 - `border-image-slice`: where the picture is cut, from each edge: one to four numbers (pixels of the picture) or percentages of its size, like `margin`. `fill` draws the middle part too, over the background. Default: `100%`.
 - `border-image-width`: how wide each edge part is: numbers (times the border width, the default `1`), lengths, percentages of the area, or `auto` (the size of the cut). Parts that do not fit are made smaller together.
 - `border-image-outset`: how far the drawing reaches out of the border box: numbers (times the border width) or lengths.
@@ -2348,7 +2365,7 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 - `linear-gradient([angle | to side,] color [place], color [place], ...)`. Without a direction the line runs from top to bottom. `to right`, `to bottom left` and angles such as `45deg` work as in CSS.
 - `radial-gradient([circle | ellipse] [size] [at x y,] color [place], ...)`. The gradient runs from the centre to the edge that the size names (default: the farthest corner), as for [backgrounds](#backgrounds).
 - `conic-gradient(...)`, and the `repeating-` forms of all three.
-- `url(name)`. An image of the app, by the name an `image` node uses as `src`.
+- `url(name)`. An image of the app, by the name an `image` node uses as `src`, or a file of the assets: a PNG, an SVG ... (see [Pictures in url()](#pictures-in-url)).
 
 ```css
 .sweep { mask-image: linear-gradient(90deg, #00000066 30%, black 50%, #00000066 70%); mask-size: 200% 100%; animation: sweep 2s linear infinite }

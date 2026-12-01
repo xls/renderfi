@@ -29,8 +29,8 @@ use rf_core::deco::BgBox;
 use rf_core::effects::{Blend, ClipShape, Composite, FilterFn, FilterList, MaskImage, MaskLayer, MaskMode, NodeEffects};
 use rf_core::style::PaintStyle;
 use rf_core::NodeId;
-use rf_render::{BlendMode, Cmd, ColorMatrix, DisplayList, FillRule, Filter, FilterOp, Image, Layer, Paint, Path, PathVerb, Radii, Rect, Spread};
-use std::collections::HashMap;
+use rf_render::{BlendMode, Cmd, ColorMatrix, DisplayList, FillRule, Filter, FilterOp, Layer, Paint, Path, PathVerb, Radii, Rect, Spread};
+use crate::vectors::Pictures;
 use std::sync::Arc;
 
 /// The kept picture of one layer node.
@@ -147,7 +147,7 @@ pub(crate) fn mask_boxes(ps: &PaintStyle, rect: &Rect, content: &Rect) -> ([Rect
 /// The key of the mask of a node, or `None` without one. `boxes`: see
 /// [`mask_boxes`]; `bounds`: a box around what the node draws, with its
 /// corner at 0,0 (x0 y0 x1 y1).
-pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, (boxes, radii): ([Rect; 3], Radii), bounds: [f32; 4], images: &HashMap<String, Arc<Image>>, scale: f32) -> Option<MaskKey> {
+pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, (boxes, radii): ([Rect; 3], Radii), bounds: [f32; 4], images: Pictures, scale: f32) -> Option<MaskKey> {
     let shape = shape.filter(|s| !matches!(s, ClipShape::Round { .. }));
     if e.masks.is_empty() && e.mask_border.is_none() && shape.is_none() {
         return None;
@@ -156,7 +156,7 @@ pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, (boxes, radii)
         .masks
         .iter()
         .filter_map(|m| match m.layer.image.pick(scale).0 {
-            MaskImage::Url(name) => images.get(name).map(|i| (i.id(), i.version())),
+            MaskImage::Url(name) => images.key(name),
             _ => None,
         })
         .collect();
@@ -169,7 +169,7 @@ pub(crate) fn mask_key(e: &NodeEffects, shape: Option<ClipShape>, (boxes, radii)
     };
     let mut pixels: Vec<(u64, u64)> = pixels;
     if let Some(MaskImage::Url(name)) = e.mask_border.as_ref().map(|b| &b.source) {
-        pixels.extend(images.get(name).map(|i| (i.id(), i.version())));
+        pixels.extend(images.key(name));
     }
     // (the border widths: a mask border measures with them)
     let p = boxes[1];
@@ -191,7 +191,7 @@ fn composite_mode(c: Composite) -> BlendMode {
 /// is what stays of the node. The layers are drawn from the bottom one
 /// up, each put together with those below by its `mask-composite`. With
 /// mask layers and a shape, the layers are drawn inside the shape.
-pub(crate) fn mask_list(key: &MaskKey, images: &HashMap<String, Arc<Image>>) -> DisplayList {
+pub(crate) fn mask_list(key: &MaskKey, images: Pictures) -> DisplayList {
     let mut dl = DisplayList::new();
     let white = Paint::Solid(0xFFFF_FFFF);
     // the shape as white paths (a rounded box is a clip, not a mask: `mask_key` leaves it out)
@@ -307,7 +307,7 @@ pub(crate) fn clip_boxes(ps: &PaintStyle, rect: &Rect, content: &Rect, margins: 
 /// One mask layer: its image in tiles (`mask-size`, `-position`,
 /// `-repeat`, measured from the `mask-origin` box), cut to the
 /// `mask-clip` box.
-fn mask_layer(dl: &mut DisplayList, m: &MaskLayer, key: &MaskKey, images: &HashMap<String, Arc<Image>>) {
+fn mask_layer(dl: &mut DisplayList, m: &MaskLayer, key: &MaskKey, images: Pictures) {
     let l = &m.layer;
     let pick = |b: BgBox| match b {
         BgBox::Padding => key.boxes[1],
@@ -317,8 +317,8 @@ fn mask_layer(dl: &mut DisplayList, m: &MaskLayer, key: &MaskKey, images: &HashM
     let (origin, clip) = (pick(l.origin), if m.no_clip { key.area } else { pick(l.clip) });
     let (image, density) = l.image.pick(key.scale);
     let own = match image {
-        MaskImage::Url(name) => match images.get(name) {
-            Some(i) => Some((i.natural_size().0 as f32 / density, i.natural_size().1 as f32 / density)),
+        MaskImage::Url(name) => match images.size(name, density, (origin.width, origin.height)) {
+            Some(size) => Some(size),
             // not loaded (yet): the layer is transparent
             None => return,
         },
@@ -351,7 +351,7 @@ fn mask_layer(dl: &mut DisplayList, m: &MaskLayer, key: &MaskKey, images: &HashM
 }
 
 /// One tile of a mask image, at `r`.
-fn mask_tile(dl: &mut DisplayList, image: &MaskImage, r: Rect, images: &HashMap<String, Arc<Image>>, scale: f32) {
+fn mask_tile(dl: &mut DisplayList, image: &MaskImage, r: Rect, images: Pictures, scale: f32) {
     let (w, h) = (r.width, r.height);
     let rect = |w: f32, h: f32| Arc::new(Path::new(vec![PathVerb::MoveTo(r.x, r.y), PathVerb::LineTo(r.x + w, r.y), PathVerb::LineTo(r.x + w, r.y + h), PathVerb::LineTo(r.x, r.y + h), PathVerb::Close]));
     match image {
@@ -390,6 +390,10 @@ fn mask_tile(dl: &mut DisplayList, image: &MaskImage, r: Rect, images: &HashMap<
         MaskImage::Url(name) => {
             if let Some(pixels) = images.get(name) {
                 dl.image(r, pixels.clone());
+            } else if let Some(v) = images.vector(name) {
+                // an SVG: its paths, drawn at the screen's scale (its alpha
+                // is the mask; `mask-mode: luminance` reads its colours)
+                v.draw_css(dl, r, (r.width, r.height), 1.0);
             }
         }
         // (cross-fade() and image-set() draw as on a background)
