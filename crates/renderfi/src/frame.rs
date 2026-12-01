@@ -471,6 +471,12 @@ fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSe
     let mut out = Vec::with_capacity(spans.len());
     for (k, &(end, node)) in spans.iter().enumerate() {
         let start = if k == 0 { 0 } else { spans[k - 1].0 };
+        // (a piece on the lines past a line clamp: as laid out with no
+        // clamp, below the box, which clips it)
+        let tl = match (&tl.unclamped, tl.lines.last()) {
+            (Some(full), Some(last)) if start >= last.end => &**full,
+            _ => tl,
+        };
         // (the pieces inside it come right after it)
         let last = spans[k + 1..].iter().take_while(|&&(_, n)| ctx.tree().is_ancestor(node, n)).last().map_or(end, |e| e.0);
         let own = style(node);

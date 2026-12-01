@@ -698,6 +698,10 @@ impl Ui {
                 continue;
             };
             let (k, v) = (k.trim(), v.trim());
+            // (the old `-webkit-box` has no property of its own here: `display: -webkit-box` is a block)
+            if k.eq_ignore_ascii_case("-webkit-box-orient") {
+                continue;
+            }
             let (v, important) = match v.rsplit_once('!') {
                 Some((v, imp)) if imp.trim().eq_ignore_ascii_case("important") => (v.trim(), true),
                 _ => (v, false),
