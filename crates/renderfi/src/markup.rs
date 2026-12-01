@@ -196,10 +196,12 @@ impl Ui {
         }
     }
 
-    /// The element children of markup node `i` as a template. One row is
-    /// built and thrown away now, to report template errors at load time.
+    /// The children of markup node `i` as a template: its elements and its
+    /// text (`<b>{item.name}</b>: {item.value}`; space alone makes no
+    /// node). One row is built and thrown away now, to report template
+    /// errors at load time.
     fn template_of(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>) -> Arc<Template> {
-        let children: Vec<usize> = doc.nodes[i].children.iter().copied().filter(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. })).collect();
+        let children: Vec<usize> = doc.nodes[i].children.clone();
         let host = self.template_host(doc, i);
         let template = Arc::new(Template::new(doc, children, self.sandbox.building.map(|b| b.doc), host));
         let mut check = Vec::new();

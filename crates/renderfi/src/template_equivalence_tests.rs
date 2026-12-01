@@ -842,3 +842,9 @@ fn text_is_no_element_for_selectors() {
         assert_eq!(ui.layout(n).unwrap().style.layout.padding.top, rf_layout::Dimension::Px(1.0), "{sel} is :first-child");
     }
 }
+
+/// The rows of a `<repeat>` keep the loose text of its template.
+#[test]
+fn rows_keep_their_loose_text() {
+    same("<repeat each={l0}><i class=\"e\">a</i>, {item.t}<i class=\"e\">b</i></repeat>", &state(&[], &[], &[&["x", "y"]]), "<i class=\"e\">a</i>, x<i class=\"e\">b</i><i class=\"e\">a</i>, y<i class=\"e\">b</i>");
+}
