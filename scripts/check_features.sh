@@ -61,6 +61,7 @@ check_crate modeler cpu-renderer
 check_crate rf-capi cpu-renderer widgets code-editor node-graph lsp tools accessibility images font-sans store net router intl
 check_crate rf-store ui widgets charts sqlite
 check_crate rf-terminal
+check_crate rf-video gstreamer
 
 # the presets of the guide
 check -p slim-builds                          # core + basic widgets, no tools, no CPU renderer, PNG and JPEG
