@@ -374,7 +374,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `flex-wrap` | `nowrap`, `wrap`, `wrap-reverse` | `nowrap` |
 | `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `flex-start` |
 | `align-items` | `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `stretch` |
-| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `baseline`, `anchor-center` (see [Anchor positioning](#anchor-positioning)) | `auto` |
+| `align-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `baseline`, `anchor-center` (see [Anchor positioning](#anchor-positioning)); the web's `start`, `end`, `self-start`, `self-end`, `last baseline`, `safe end`, `unsafe end` too. An absolutely positioned box with `top` and `bottom` and an `auto` height is as high as its content and aligned between them (not with `auto` or `stretch`); a box larger than that room stays in its containing block when it can (`safe`: at the start, `unsafe`: where it is aligned) | `auto` |
 | `order` | whole number | `0` |
 | `align-content` | `stretch`, `flex-start`, `flex-end`, `center`, `space-between`, `space-around` | `stretch` |
 | `flex-grow`, `flex-shrink` | number | `0`, `1` |
@@ -387,7 +387,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `grid-column`, `grid-row` | placement text | `auto` |
 | `grid-row-start`, `grid-row-end`, `grid-column-start`, `grid-column-end` | one line: `2`, `-1`, `span 2`, `auto` | not set |
 | `justify-items` | `stretch`, `flex-start`, `flex-end`, `center` | `stretch` |
-| `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `anchor-center` | `auto` |
+| `justify-self` | `auto`, `stretch`, `flex-start`, `flex-end`, `center`, `anchor-center`; the web's `start`, `end`, `self-start`, `self-end`, `left`, `right`, `baseline`, `last baseline`, `safe end`, `unsafe end` too. On an absolutely positioned box with `left` and `right`, as `align-self` with `top` and `bottom`. On a block in a block with an `auto` width, the block is as wide as its content and placed across its parent (auto margins win; a block wider than its parent starts at the start unless `unsafe`) | `auto` |
 | `overflow`, `overflow-x`, `overflow-y` | `visible`, `hidden`, `scroll`, `auto`, `clip` | `visible` |
 | `overflow-clip-margin` | a length, after `padding-box`, `border-box` or `content-box`: how far `clip` still draws outside the box (see [Position and stacking](#position-and-stacking)) | `0px` |
 | `box-decoration-break` | `slice`, `clone`: the box of a span broken across lines (see [Inline boxes](#inline-boxes)) | `slice` |
@@ -1958,6 +1958,37 @@ pub fn fonts_and_emoji() {
 ```
 
 Not supported yet: right-to-left layout and Arabic joining (the letters show, unjoined, left to right), the positioning of marks that a font does with `GPOS` (a decomposed "e" + accent can sit beside its letter). On Windows and macOS only the font folders are scanned.
+
+#### Measuring text in code
+
+A web app measures text with `canvas.measureText` or a hidden span: a title that fits its box, a label drawn on a canvas, a column as wide as its longest cell. In renderfi `ui.measure_text` does it without a layout pass. It takes a `MeasureTextInfo`:
+
+- `text`: the text, as it is (spaces are not collapsed).
+- `style`: a CSS `font` shorthand (`"600 32px sans-serif"`) or declarations (`"font-size: 20px; letter-spacing: 1px; text-transform: uppercase"`). `var()` is not read here.
+- `max_width`: wrap the lines at this width (`None`: one line per line break).
+- `white_space`: `WhiteSpace::Nowrap` and the others; `Inherit` takes what the style says.
+- `parent`: the node the text inherits its font, size and line height from (`None`: the root).
+
+It gives a `TextMeasure`: `width` (the widest line), `height` (all lines), `line_count` and `baseline` (of the first line, from the top). The numbers are the size a span with that style gets alone in a box below `parent`: the same fonts, fallbacks, family lists, `letter-spacing` and wrapping as layout, and the same units (widths in 1/64 px, as browsers do; heights in 1/64 px on a page of the HTML preset, else whole pixels). The style of one style text is kept, and the layout comes from the text cache that layout uses, so the same text again costs a lookup.
+
+```rust
+// from: crates/renderfi/examples/guide_port.rs#measure-text
+/// A title that fits its box, as a React app does with a hidden span or
+/// `canvas.measureText`: measure the text at one size, then pick the size
+/// that fits. No layout pass runs; the numbers are the ones layout gives a
+/// span with that style, and the same text again costs a lookup.
+pub fn fitted_title(ui: &Ui, title: &str, room: f32) -> f32 {
+    let at_32 = ui.measure_text(&MeasureTextInfo { text: title, style: "600 32px sans-serif", ..Default::default() }).unwrap();
+    let size = (32.0 * room / at_32.width).clamp(12.0, 32.0).floor();
+    // the size chosen fits: one line, no wider than the room
+    let style = format!("font: 600 {size}px sans-serif");
+    let m = ui.measure_text(&MeasureTextInfo { text: title, style: &style, max_width: Some(room), white_space: WhiteSpace::Nowrap, ..Default::default() }).unwrap();
+    assert!(m.width <= room && m.line_count == 1);
+    size
+}
+```
+
+In C it is `rfMeasureText(ctx, &info, &metrics)` with an `RfMeasureTextInfo` and an `RfTextMetrics`; the bindings have `ui.styles.measureText(...)` (Python: `ui.styles.measure_text(...)`).
 
 ### Right to left
 

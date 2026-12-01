@@ -580,6 +580,8 @@ impl Ui {
             // `--gap="8px"`: a custom property of the node's own style
             AttrValue::String(v) if a.name.starts_with("--") => self.set_css_var(node, &a.name, Some(v)),
             AttrValue::String(v) => self.ctx.set(node, a.name.as_str(), v.as_str()),
+            // (`<div data-open>`: "", as in HTML; a bound true is "true")
+            AttrValue::Flag if a.name.starts_with("data-") => self.ctx.set(node, a.name.as_str(), ""),
             // (`<div contenteditable>`: a flag on a property that takes text is "")
             AttrValue::Flag => self.ctx.set(node, a.name.as_str(), true).or_else(|e| match e {
                 Error::TypeMismatch { .. } => self.ctx.set(node, a.name.as_str(), ""),

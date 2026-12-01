@@ -34,7 +34,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
 | 1. CSS | 123 | 19 | 16 | 3 |
-| 2. DOM and platform APIs | 41 | 24 | 6 | 1 |
+| 2. DOM and platform APIs | 42 | 24 | 6 | 1 |
 | 3. Library patterns | 25 | 7 | 1 | 0 |
 | 4. Renderfi-only features | 15 | 0 | 0 | 0 |
 
@@ -277,6 +277,7 @@ The largest missing parts for a port of a React app:
 | `sessionStorage`, IndexedDB, the Cache API | rf-store: typed collections saved in a crash-safe log, SQLite, or IndexedDB on the web (not tried in a browser yet): [Data store](guide/data-store.md) | partial | `examples/store_sync/tests/store_sync.rs` | |
 | the Clipboard API | text fields copy and paste by themselves; other formats (HTML, PNG, files) through `window.set_clipboard_data`: [Clipboard](guide/app-loop.md#clipboard) | done | `crates/rf-app/tests/clipboard.rs`, `crates/renderfi/examples/guide_app.rs` | `input/selection` |
 | `getBoundingClientRect`, `elementFromPoint` | `ui.layout(node)`, `ui.screen_rect(node)`, `ui.hit_test(x, y)`: [Scrolling from code](guide/scrolling.md#scrolling-from-code) | done | `crates/renderfi/src/tests.rs` (`node_to_screen_follows_scrolling_and_transforms`) | |
+| `measureText` of a canvas, a hidden span that is measured | `ui.measure_text(&MeasureTextInfo)` (C: `rfMeasureText`): width, height, lines and baseline of a text with a CSS `font` or declarations, with an optional wrap width and `white-space`, without a layout pass; the same numbers as a span with that style: [Measuring text in code](guide/css.md#measuring-text-in-code) | done | `crates/renderfi/src/measure_tests.rs` (`the_numbers_are_those_of_a_span_with_the_style`) | |
 | `scrollIntoView`, `scrollTo` | `ui.scroll_into_view`, `ui.scroll_to`: [Scrolling from code](guide/scrolling.md#scrolling-from-code) | done | `crates/renderfi/src/scroll_tests.rs` (`scroll_to_and_into_view`) | `scrolling/scroll-to` |
 | `getComputedStyle`, `classList`, `element.style` | `ui.computed`, `ui.add_class`, `ui.toggle_class`, `ui.set_style`, `ui.css_var`. A custom property cannot be set on one node from code: [Reading a variable in code](guide/themes-and-languages.md#reading-a-variable-in-code) | partial | `crates/renderfi/src/tests.rs` (`css_variables_can_be_read_by_code`) | |
 | `innerHTML`, `createElement`, `appendChild` | `ui.load_markup`, `ui.add`, `ui.append_child`, the builder: [The same tree in code](guide/markup.md#the-same-tree-in-code) | done | `crates/renderfi/examples/guide_data.rs` | |

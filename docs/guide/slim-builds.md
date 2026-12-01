@@ -137,6 +137,15 @@ About 20 KB more (hello 5,517,408 bytes, slim 5,949,104, the game HUD
 blend modes) are drawn in Rust without the CPU renderer, so emoji of a
 COLR font (Segoe UI Emoji on Windows) show in every native GPU build.
 
+About 60 KB more (hello 5,620,064 bytes, slim 6,054,848, the game HUD
+5,652,112) later on 2026-12-01 with the layout parity fixes that a React
+port found: flex and grid spans in text, inline-level boxes in lines,
+logical and physical properties in one cascade, white space along the
+flow, border widths on device pixels, fractional text heights, and
+`align-self` and `justify-self` on absolute boxes and blocks. They are
+standard CSS, so they stay in the core; the limits went up with them
+(hello 5,660,000, slim 6,095,000, the game HUD 5,690,000 bytes).
+
 The headless platform has no GPU, so the builds without the CPU renderer
 draw no pixels there: their resident memory is without a frame buffer.
 
