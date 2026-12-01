@@ -70,6 +70,7 @@ impl Sz {
             TrackSize::Auto | TrackSize::MinMax(..) | TrackSize::FitContent(_) => Sz::Auto,
             TrackSize::MinContent => Sz::MinContent,
             TrackSize::MaxContent => Sz::MaxContent,
+            TrackSize::Len(d) => resolve(d, base).map_or(Sz::Auto, |v| Sz::Fixed(v.max(0.0))),
         }
     }
     fn intrinsic(self) -> bool {

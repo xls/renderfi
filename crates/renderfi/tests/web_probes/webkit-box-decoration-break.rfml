@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 190: `-webkit-box-decoration-break`, the prefixed name Chromium and Safari take for box-decoration-break
+     (a tagline's sticker on a rail card, templates.css `.tagline-sticker > span`). Chromium (headless, 2026-12-01):
+     CSS.supports("-webkit-box-decoration-break", "clone") is true; the span's three line boxes each start at x 0
+     with their own padding (111.5, 69.3 and 83.8 wide). renderfi warns "unknown property
+     '-webkit-box-decoration-break'" and drops it. The web writes the unprefixed property beside it, which renderfi
+     reads, so on the card only the warning differs. -->
+<html><head><style>
+.s { width: 120px; font: 900 20px sans-serif; line-height: 1.4; }
+.s span { padding: 0 8px; background: #fff; color: #000; -webkit-box-decoration-break: clone; }
+</style></head><body style="margin:0;background:#333">
+<div class="s"><span>Who goes home tonight</span></div>
+</body></html>

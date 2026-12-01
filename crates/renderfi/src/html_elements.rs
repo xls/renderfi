@@ -276,7 +276,9 @@ impl Ui {
                 "level" => self.ctx.set(node, atoms::LEVEL, v.as_str()),
                 "setsize" => self.ctx.set(node, atoms::SET_SIZE, v.as_str()),
                 "posinset" => self.ctx.set(node, atoms::POS_IN_SET, v.as_str()),
-                "modal" => self.ctx.set(node, atoms::MODAL, truth()),
+                // (`aria-modal` stays as written: the style pass makes the
+                // node a focus scope that does not hold the pointer, see
+                // `NodeLayout::aria_modal`)
                 // a live region is a status (polite) or an alert (assertive)
                 "live" if v == "polite" || v == "assertive" => match self.ctx.get_set(node, atoms::ROLE) {
                     None => self.ctx.set(node, atoms::ROLE, if v == "polite" { "status" } else { "alert" }),

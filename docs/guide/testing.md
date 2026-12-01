@@ -88,7 +88,7 @@ When a locator must find one element (all actions and most checks), finding none
     assert_eq!(actions.names(), ["form.send/click"]);
 ```
 
-- Pointer: `click`, `double_click`, `right_click`, `click_with(target, button, mods)`, `hover`, `mouse_down`, `mouse_up`, `move_to`, `drag(from, to)`, `drag_steps(from, to, steps)`, `drag_by(target, dx, dy)`, `wheel(target, dx, dy)`, `leave`, and `drop_data(target, mime, bytes)` for a drop from another app.
+- Pointer: `click`, `double_click`, `right_click`, `click_with(target, button, mods)`, `hover`, `mouse_down`, `mouse_up`, `move_to`, `drag(from, to)`, `drag_steps(from, to, steps)`, `drag_by(target, dx, dy)`, the same with a finger: `touch_drag_steps(from, to, steps)` and `touch_drag_by(target, dx, dy)`, `wheel(target, dx, dy)`, `leave`, and `drop_data(target, mime, bytes)` for a drop from another app.
 - Keyboard: `press("Ctrl+Shift+Z")`, `key(Key::F(2))`, `key_with`, `key_down`, `key_up`, `type_text`, `fill(target, text)` (click, select all, replace), `focus`, `tab`, `shift_tab`, and `hold(mods)` for modifier keys held during pointer actions.
 - Raw events: `send(Input::...)`.
 
@@ -225,7 +225,7 @@ The script has positions, not locators: it is a quick start for a test, best tur
 A port of a web app finds places where renderfi lays out a page in another way than Chromium. The port reduces each one to a small page, a probe. renderfi keeps these probes as a test, so that a later change that breaks one again fails in renderfi's own tests, not only in the port.
 
 - The pages are in `crates/renderfi/tests/web_probes/`, one `.rfml` file each, with the HTML preset. A comment in the file says what Chromium gives.
-- The table `PROBES` in `crates/renderfi/tests/web_probes.rs` has one entry per page: the file, the window size and the checks. A check is one line of text, like `#a w = 186`, `#b x = #a right`, `.ring screen = 8 8 184 184`, `top 80 60 = #pic`, `pixel 118 15 = 0xffffff` (the color of a pixel of the CPU picture, for what only shows in paint) or `no warnings`. The top of the file lists them all.
+- The table `PROBES` in `crates/renderfi/tests/web_probes.rs` has one entry per page: the file, the window size and the checks. A check is one line of text, like `#a w = 186`, `#b x = #a right`, `.ring screen = 8 8 184 184`, `top 80 60 = #pic`, `hit 150 50 = .scrim` (the node a press reaches), `pixel 118 15 = 0xffffff` (the color of a pixel of the CPU picture, for what only shows in paint) or `no warnings`. The top of the file lists them all.
 - A number from Chromium goes in a check only when it does not depend on the font. The test uses renderfi's own fonts, so a width that comes from the words is a relation: "the same width as the div", "as many lines as the other paragraph".
 - A probe whose gap is still open in renderfi is marked `.open("gap 77")`. Its differences are printed but do not fail the test. When it passes, the test says so: remove the mark then.
 - All probes run in one process, in less than a second: `cargo test --release -p renderfi --test web_probes -- --nocapture`. `RF_PROBE=<part of a file name>` runs one probe and prints its tree.

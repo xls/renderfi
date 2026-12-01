@@ -225,9 +225,32 @@ On the desktop a mouse does not scroll by dragging: a drag selects text. A carou
 - **No text selection.** Plain text in the container cannot be selected with the mouse, because a drag scrolls.
 - **Edges.** With the rubber band on (`ScrollConfig::rubber_band`), a drag can pull the view a little past its edge, and it springs back when you let go. `overscroll-behavior: none` turns this off for the container.
 - **Reduced motion.** Nothing flings: the view stays where you let go, or jumps to the snap position.
-- **Nested containers.** When containers inside each other both have `scroll-drag: mouse`, the drag takes the innermost one that can scroll in the direction of the first move. A carousel (`x`) in a page (`y`) moves sideways, and the page moves up and down.
+- **Nested containers.** When containers inside each other both have `scroll-drag: mouse`, the drag takes the innermost one that can scroll in the direction of the first move. A carousel (`x`) in a page (`y`) moves sideways, and the page moves up and down. See [Drags, scrolls and pans](#drags-scrolls-and-pans).
 
 Touchpads, fingers and pens scroll every container, with or without `scroll-drag`. A finger or a pen (`Input::Pointer` with `PointerKind::Touch` or `Pen`) drags a container the way a mouse drags a `scroll-drag: mouse` one, after 10 px instead of 4: see [Touch and pens](markup.md#touch-and-pens).
+
+## Drags, scrolls and pans
+
+A drag that starts in a scroll container goes up the tree to the first node that takes it, as browsers chain a scroll. This is the same for a finger, a pen and a mouse drag of a `scroll-drag: mouse` container. The direction of the first move (past 10 px for a finger, 4 px for the mouse) decides:
+
+- **A container that can scroll that way takes it.** A list that has scrolled down takes a drag down; a list at its top takes a drag up.
+- **A container at its edge that way passes it on**: to the container around it, or to a pan recognizer (`on-pan`, `on-swipe`) around it whose axis takes the move. So a drawer with `on-pan` moves when the finger pulls down in its list and the list is at its top, and the list scrolls in every other case. A recognizer inside the container still comes first: a row that swipes sideways in a vertical list takes the sideways drags.
+- **`overscroll-behavior: contain` or `none` stops the walk** on that axis: the container keeps the drag (its rubber band), and nothing around it moves.
+- **`touch-action`** of the nodes from the press up to a container says which pans the container may take; one it may not take goes on up. A recognizer around a list never takes a drag from the list while the list can scroll that way, whatever its own `touch-action` says.
+- **Nothing takes it**: the innermost container that may take the pan does, for its rubber band.
+- **The owner keeps it.** Once a container scrolls or a recognizer pans, it keeps the drag until the pointer goes up, also when the drag turns or the list reaches its edge. A drag does not switch between owners, as in Chromium.
+
+The wheel and the touchpad do not pan: they scroll, and chain from container to container by `overscroll-behavior` ([The page scrolls](#the-page-scrolls)).
+
+```html
+<link rel="preset" href="html">
+<div id="drawer" on-pan="drawer.pan" gesture-axis="y" style="position: absolute; bottom: 0; height: 300px; display: flex; flex-direction: column">
+  <div class="grip"></div>
+  <div class="list" style="flex: 1; min-height: 0; overflow-y: auto">...</div>
+</div>
+```
+
+To test it headless, drag with a finger: `TestApp::touch_drag_by(id("list"), 0.0, 80.0)` ([Testing](testing.md)); `crates/rf-testkit/tests/scroll_chain.rs` has the cases.
 
 ## Input from the platform
 
