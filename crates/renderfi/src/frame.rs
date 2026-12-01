@@ -393,8 +393,23 @@ pub(crate) const SPAN_END: u8 = 2;
 /// font's ascent and descent) and its padding and border. With
 /// `box-decoration-break: slice` only the first piece has the start side
 /// and only the last the end side; with `clone` every piece has both.
+/// The left side of the first box in line `li` of `tl` that stands after
+/// the letters of `node` and is not inside it (`boxes`: the node of each
+/// entry of `tl.inlines`, `NodeId::NULL` for the room of a margin, border
+/// or padding), right of `from`: the end of the node's piece on that line.
+/// A box sits in the text where the next letter is, so the run of a piece
+/// that ends before an inline-block would take the box in (gap 182).
+fn box_after(ctx: &Context, tl: &TextLayout, boxes: &[NodeId], li: usize, node: NodeId, from: f32) -> Option<f32> {
+    tl.inlines
+        .iter()
+        .zip(boxes)
+        .filter(|(p, c)| p.line == li && p.x > from + 0.01 && **c != NodeId::NULL && **c != node && !is_below(ctx, **c, node))
+        .map(|(p, _)| p.x)
+        .reduce(f32::min)
+}
+
 #[allow(clippy::too_many_arguments)]
-fn span_boxes(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, node: NodeId, s: &ComputedStyle, a: usize, z: usize, out: &mut Vec<Decoration>) {
+fn span_boxes(ctx: &Context, fonts: &FontCollection, set: &FontSet, tl: &TextLayout, boxes: &[NodeId], node: NodeId, s: &ComputedStyle, a: usize, z: usize, out: &mut Vec<Decoration>) {
     let st = &s.text;
     let m = fonts.get(font_for(fonts, set, st)).map(|f| f.metrics()).unwrap_or_default();
     let k = st.font_size / m.units_per_em.max(1) as f32;
@@ -416,6 +431,10 @@ fn span_boxes(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, node: Node
         });
         if x0 > x1 {
             continue;
+        }
+        // (not over a box after it: an inline-block that follows)
+        if !st.rtl && let Some(cut) = box_after(ctx, tl, boxes, li, node, x0) {
+            x1 = x1.min(cut);
         }
         let y = line.baseline - st.rise;
         pieces.push((x0, x1, y - asc - top, y + desc + bottom));
@@ -447,7 +466,7 @@ fn span_boxes(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, node: Node
 /// the box of its first entry holds). `None` where it is not known
 /// (vertical text, no lines): the piece then has the text's box.
 #[allow(clippy::too_many_arguments)]
-fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSet, style: &dyn Fn(NodeId) -> Option<PieceRoom>, spans: &[(usize, NodeId)], tl: Option<&TextLayout>, ts: &TextStyle, content: Rect) -> Vec<Option<Rect>> {
+fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSet, style: &dyn Fn(NodeId) -> Option<PieceRoom>, spans: &[(usize, NodeId)], boxes: &[NodeId], tl: Option<&TextLayout>, ts: &TextStyle, content: Rect) -> Vec<Option<Rect>> {
     let Some(tl) = tl.filter(|_| !ts.vertical() && ts.writing_mode() == 0) else { return vec![None; spans.len()] };
     let mut out = Vec::with_capacity(spans.len());
     for (k, &(end, node)) in spans.iter().enumerate() {
@@ -526,6 +545,10 @@ fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSe
                 // order of the text there, the room is not taken out)
                 let a = tl.runs.partition_point(|r| r.line < li);
                 let rtl = tl.runs[a..].iter().take_while(|r| r.line == li).any(|r| r.is_rtl());
+                // (not over a box after it: an inline-block that follows)
+                if !rtl && let Some(cut) = box_after(ctx, tl, boxes, li, node, l0) {
+                    l1 = l1.min(cut);
+                }
                 fragments.push((l0, l1, top - room.above, bottom + room.below, !rtl));
             }
         }
@@ -10044,9 +10067,10 @@ impl FrameState {
                             if !decorated.is_empty() || !p.boxed.is_empty() {
                                 let mut all = self::decorations(fonts, &set, &tl, &decorated, first.as_ref().map_or(0, |f| f.end), &mut self.skip_ink.borrow_mut());
                                 // the boxes of spans, behind the text (box-decoration-break)
+                                let boxes: Vec<NodeId> = p.inlines.iter().map(|&(_, c)| c).collect();
                                 for &(node, a, z) in &p.boxed {
                                     if let Some(s) = self.layout_style(node) {
-                                        span_boxes(fonts, &set, &tl, node, s, a, z, &mut all);
+                                        span_boxes(ctx, fonts, &set, &tl, &boxes, node, s, a, z, &mut all);
                                     }
                                 }
                                 decorations = Some(all.into_boxed_slice()).filter(|d| !d.is_empty());
@@ -10125,7 +10149,7 @@ impl FrameState {
             let runs = match font_set {
                 Some(set) if nl.style.layout.display != L::Display::None => {
                     let style = |n: NodeId| self.layout_style(n).map(piece_room);
-                    piece_boxes(ctx, id, fonts, &set, &style, nl.spans(), nl.text.as_deref(), &nl.style.text, content)
+                    piece_boxes(ctx, id, fonts, &set, &style, nl.spans(), nl.inlines(), nl.text.as_deref(), &nl.style.text, content)
                 }
                 _ => Vec::new(),
             };

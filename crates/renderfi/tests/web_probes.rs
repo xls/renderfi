@@ -381,6 +381,10 @@ const PROBES: &[Probe] = &[
     // block, the nearest positioned ancestor (gap 180; Chromium: y 0, 200,
     // 400, right: 12)
     probe("abs-in-flex.rfml", 400.0, 600.0, &[".e1 y = 0", ".e2 y = 200", ".e3 y = 400", ".e1 right = 288", ".e2 right = 288", ".e3 right = 288", ".e1 h = 32"]),
+    // an inline element followed by an inline-flex box: its box (and its
+    // background) ends at its own letters (gap 182; Chromium: .b1 as wide
+    // as .b2, .f1 right after .b1)
+    probe("inline-b-before-inline-flex.rfml", 400.0, 120.0, &[".b1 w = .b2 w", ".b1 x = 0", ".f1 x < .b1 right + 1", ".f1 x > .b1 right - 1", ".who right < .f1 right + 1", ".who right > .f1 right - 1", "pixel 140 15 = 0xffffff", "pixel 50 15 = 0xffcc00"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at

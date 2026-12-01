@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 182. An inline element followed by an inline-flex sibling takes the sibling into its own box: its
+     box (and its background) runs on over the inline-flex box. litty: a show's own news, the lead post's
+     head (`.np-post-who`: `<b>` the show's name, then `.np-facts`, news.css: inline-flex); in the web's
+     captured DOM loaded into renderfi (examples/dom, `nshowli`) the `b` is 245 px wide (Chromium 123.17)
+     and `.np-post-who` 245 (Chromium 217). Nothing paints there in the app, so the port needs no rule.
+     Chromium (measured): .b1 x 0 w 110.47 (as .b2), .f1 x 110.47. renderfi: .b1 w 221.7, its yellow
+     painted on under .f1 (to x 178); .b2 (followed by a plain span) w 110.9, right. -->
+<html><body style="margin: 0; font: 14px/1.4 sans-serif">
+<div style="width: 380px"><span class="who"><b class="b1" style="background: #fc0">Love Island USA</b><span class="f1" style="display: inline-flex; align-items: baseline; font-size: 11px"><span>Recap</span><span>1h ago</span></span></span><button style="width: 44px; height: 44px">x</button></div>
+<div style="width: 380px"><span class="who2"><b class="b2" style="background: #fc0">Love Island USA</b><span class="f2" style="font-size: 11px"><span>Recap</span><span>1h ago</span></span></span><button style="width: 44px; height: 44px">x</button></div>
+</body></html>
