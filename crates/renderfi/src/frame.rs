@@ -4756,6 +4756,8 @@ struct Adapter<'a> {
     ime: Ime<'a>,
     vectors: &'a VectorStore,
     images: &'a HashMap<String, Arc<rf_render::Image>>,
+    /// Interaction state bits per node (`:broken`).
+    states: &'a HashMap<NodeId, u32>,
     /// Results. In a `RefCell` because measuring a text node lays out the
     /// boxes inside it, each as a small layout of its own.
     out: &'a RefCell<Local>,
@@ -4822,6 +4824,7 @@ impl<'a> Adapter<'a> {
             ime: inputs.ime,
             vectors: inputs.vectors,
             images: inputs.images,
+            states: inputs.states,
             out,
             inline: RefCell::default(),
             holder: std::cell::Cell::new(None),
@@ -5350,7 +5353,11 @@ fn icon_source(value: &str) -> Option<Arc<str>> {
 }
 
 /// `icon`: the CSS `icon` of an svg node, which wins over its `src`.
-fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>) -> Option<Result<Graphic, NoImage>> {
+/// `before`: the graphic the node showed in its last layout (see
+/// [`shown_before`]). An `image` node whose new `src` is still on its way
+/// keeps it (as browsers do): no frame shows the box without a picture
+/// between the old picture and the new one.
+fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>, before: Option<&Graphic>) -> Option<Result<Graphic, NoImage>> {
     let get = |prop| ctx.node(node)?.get_set(prop).and_then(Value::as_str);
     let svg = is_kind(ctx, node, svg_type);
     let found = if svg {
@@ -5374,12 +5381,26 @@ fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<Ty
     } else {
         return None;
     };
-    let placeholder = get(atoms::PLACEHOLDER).and_then(|name| match svg {
-        true => vectors.get(name).ok().map(Graphic::Vector),
-        false => images.get(name).cloned().map(Graphic::Pixels),
+    // (an empty `src` has no picture: nothing to wait for)
+    let held = if svg || found.is_empty() { None } else { before.cloned() };
+    let placeholder = held.or_else(|| {
+        get(atoms::PLACEHOLDER).and_then(|name| match svg {
+            true => vectors.get(name).ok().map(Graphic::Vector),
+            false => images.get(name).cloned().map(Graphic::Pixels),
+        })
     });
     let svg = svg || crate::assets::is_svg_src(found);
     Some(Err(NoImage::Missing { src: found.to_string(), svg, placeholder }))
+}
+
+/// The graphic `layout` (the node's last layout) showed, unless the node
+/// is `:broken`: a new `src` that failed shows no picture (as in Chromium).
+fn shown_before<'l>(layout: Option<&'l NodeLayout>, states: &HashMap<NodeId, u32>) -> Option<&'l Graphic> {
+    let l = layout?;
+    if states.get(&l.id).is_some_and(|s| s & rf_markup::state::BROKEN != 0) {
+        return None;
+    }
+    l.image()
 }
 
 /// A text width in the unit of browsers' layout, 1/64 px, rounded up
@@ -5584,7 +5605,8 @@ impl L::LayoutTree for &Adapter<'_> {
         if let Some((w, h)) = self.skips.content_size(node, self.style(node)) {
             return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
         }
-        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images) {
+        let before = shown_before(node.index().and_then(|i| self.styles.get(i)).and_then(Option::as_ref).filter(|l| l.id == node), self.states);
+        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images, before) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
@@ -8329,7 +8351,7 @@ impl FrameState {
         let live = if svg { ctx.get_set(id, ctx.intern("svg-shape-css")).and_then(Value::as_str) } else { None };
         let rules = pass.inputs.index.filter(|i| i.has_shape_rules());
         if svg && (rules.is_some() || live.is_some() || self.animator.has_shape_motion(id)) {
-            let picture = match image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images) {
+            let picture = match image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images, None) {
                 Some(Ok(Graphic::Vector(v))) => Some(v),
                 _ => None,
             };
@@ -10029,7 +10051,7 @@ impl FrameState {
             };
             let icon = nl.icon().cloned();
             let mut pixels = false;
-            let image = match image_of(ctx, id, icon.as_deref(), svg_type, inputs.vectors, inputs.images) {
+            let image = match image_of(ctx, id, icon.as_deref(), svg_type, inputs.vectors, inputs.images, shown_before(Some(&nl), inputs.states)) {
                 Some(Ok(img)) => {
                     pixels = matches!(img, Graphic::Pixels(_));
                     Some(img)

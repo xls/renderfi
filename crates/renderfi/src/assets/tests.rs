@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicUsize;
 const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20" fill="red"/></svg>"#;
 
 /// A 3x2 QOI image of gray `v`.
-fn qoi(v: u8) -> Vec<u8> {
+pub(crate) fn qoi(v: u8) -> Vec<u8> {
     let mut f = b"qoif\0\0\0\x03\0\0\0\x02\x03\0".to_vec();
     f.extend_from_slice(&[0xFE, v, v, v, 0xC4, 0, 0, 0, 0, 0, 0, 0, 1]);
     f
@@ -213,20 +213,20 @@ fn files_load_from_the_assets() {
 
 /// A network-like source: requests wait until the test answers them.
 #[derive(Clone, Default)]
-struct Later {
+pub(crate) struct Later {
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     sinks: Arc<Mutex<Vec<(String, AssetSink)>>>,
-    requests: Arc<AtomicUsize>,
+    pub(crate) requests: Arc<AtomicUsize>,
 }
 
 impl Later {
-    fn with(files: &[(&str, &[u8])]) -> Later {
+    pub(crate) fn with(files: &[(&str, &[u8])]) -> Later {
         let l = Later::default();
         l.files.lock().unwrap().extend(files.iter().map(|(p, b)| (p.to_string(), b.to_vec())));
         l
     }
 
-    fn answer(&self) {
+    pub(crate) fn answer(&self) {
         let sinks = std::mem::take(&mut *self.sinks.lock().unwrap());
         for (p, s) in sinks {
             let r = self.files.lock().unwrap().get(&p).cloned().ok_or_else(|| "404".to_string());
