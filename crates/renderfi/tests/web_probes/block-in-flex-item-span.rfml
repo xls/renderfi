@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 183. A span with display: block inside a span that is a flex item (so a block box) is as wide as
+     its text, not as its parent. Gap 111's fix (renderfi cf82b131) made a grid span there a block; a block
+     span is still narrow. litty: the reel's call slide, the call card's bar (play.css `.scl-bar-show` is
+     inline-flex, `.scl-bar-name` a span in it, `.scl-bar--lg .scl-bar-ep { display: block }` the slate code
+     "S7 E22"); in the web's captured DOM loaded into renderfi (examples/dom, `ncall`) the code is 42 px wide,
+     Chromium 150.8. Nothing paints its box, so the port needs no rule.
+     Chromium (measured): .name 104.3 wide, .ep 104.3 x 19.59 (its parent's width). renderfi: .name 104.9,
+     .ep 43.14 (its text). -->
+<html><body style="margin: 0; font: 14px/1.4 sans-serif">
+<span class="show" style="display: inline-flex; align-items: center; width: 200px"><span class="name" style="min-width: 0; overflow: hidden; white-space: nowrap">Love Island USA<span class="ep" style="display: block; background: #fc0">S7 E22</span></span></span>
+</body></html>

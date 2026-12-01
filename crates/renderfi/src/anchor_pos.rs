@@ -827,6 +827,35 @@ impl FrameState {
         if fits && !ast.tries.is_empty() && last != Some(option) {
             self.anchor_last.insert(node, LastTry { option, style: ast.clone(), rules });
         }
+        self.set_local_box(ctx, fonts, font_set, inputs, types, root, node, rect, parent_size);
+        let placed = self.local.get_mut().rects[i].map(|l| l.rect);
+        let snap = anchor.map_or((0.0, 0.0), |a| self.scroll_between(ctx, scroll, a, node, 0));
+        let overflows = !fits && ast.visibility & VISIBLE_NO_OVERFLOW != 0;
+        let watch = ast.visibility & VISIBLE_ANCHORS != 0;
+        let used = if tries {
+            let mut list: Vec<NodeId> = sc.found.borrow().iter().filter_map(|e| e.1).chain(tried.iter().filter_map(|t| t.1)).collect();
+            list.sort_unstable();
+            list.dedup();
+            list.into_iter().map(|a| (a, self.scroll_between(ctx, scroll, a, node, 0))).collect()
+        } else {
+            Box::default()
+        };
+        let now = Anchored { anchor, snap, used, overflows, watch, tries, option, placed, static_at: was.static_at };
+        if was.overflows != overflows {
+            // drawn or not: the picture changes
+            self.kept.touch(node);
+            self.touch(ctx, node, true);
+        }
+        self.anchors.insert(node, now);
+    }
+
+    /// Lay out `node` at the size of `rect` (`parent`: the size its
+    /// percentages are of; the cache does nothing when the size and the
+    /// room are the ones of before), put its local box at the place of
+    /// `rect` and give what changed its place in the window.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn set_local_box(&mut self, ctx: &Context, fonts: &FontCollection, font_set: Option<FontSet>, inputs: &StyleInputs, types: TextTypes, root: NodeId, node: NodeId, rect: L::Rect, parent_size: L::Size<Option<f32>>) {
+        let (w, h) = (f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2));
         // lay out what is inside at that size (the cache does nothing when
         // the size and the room are the ones of before)
         let mut redo = Vec::new();
@@ -849,7 +878,6 @@ impl FrameState {
             self.inline.extend(adapter.inline.into_inner());
         }
         self.local.get_mut().edit(node, |l| (l.rect.x, l.rect.y) = (rect.x, rect.y));
-        let placed = self.local.get_mut().rects[i].map(|l| l.rect);
         // places in the window for what changed
         let changed = std::mem::take(&mut self.local.get_mut().changed);
         if !changed.is_empty() || !redo.is_empty() {
@@ -880,24 +908,6 @@ impl FrameState {
             let env = PlaceEnv { ctx, fonts, font_set, inputs, types, svg_type: ctx.registry().find(atoms::SVG) };
             self.place_nodes(&env, root, &todo, &mut rebuild);
         }
-        let snap = anchor.map_or((0.0, 0.0), |a| self.scroll_between(ctx, scroll, a, node, 0));
-        let overflows = !fits && ast.visibility & VISIBLE_NO_OVERFLOW != 0;
-        let watch = ast.visibility & VISIBLE_ANCHORS != 0;
-        let used = if tries {
-            let mut list: Vec<NodeId> = sc.found.borrow().iter().filter_map(|e| e.1).chain(tried.iter().filter_map(|t| t.1)).collect();
-            list.sort_unstable();
-            list.dedup();
-            list.into_iter().map(|a| (a, self.scroll_between(ctx, scroll, a, node, 0))).collect()
-        } else {
-            Box::default()
-        };
-        let now = Anchored { anchor, snap, used, overflows, watch, tries, option, placed, static_at: was.static_at };
-        if was.overflows != overflows {
-            // drawn or not: the picture changes
-            self.kept.touch(node);
-            self.touch(ctx, node, true);
-        }
-        self.anchors.insert(node, now);
     }
 
     /// The border-box size of `node` for the axes of a place: set sizes
