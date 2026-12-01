@@ -202,6 +202,8 @@ const PROBES: &[Probe] = &[
     // an inline element's box is its border box: margins outside, the height of its own font's
     // content area (Chromium: 12.41 x 15 for the b)
     probe("inline-margin-box.rfml", 300.0, 300.0, &["#a h = #plain h", "#b h = #plain h", "#c h = #plain h", "#a w = #b w", "#b w = #c w + 1.56", "#c w < #c w + 6", "#b x = 0", "#c x = 0", "#d w = #plain w + 8", "#d h = #plain h + 6", "#e h = #plain h", "#e w = #plain w", "#f h = #plain h", "#g h > #plain h", "#g x = 0", "#g2 right = 100", "#k right = #kref right", "#g2 x = #gpre right + 11", "#g2 h > #plain h"]),
+    // -webkit-line-clamp over text in inline children (a span, a bold span): two lines (Chromium: 200 x 39.19; the tail is cut off)
+    probe("clamp-inline-children.rfml", 300.0, 300.0, &["#d w = 200", "#d h = #one h * 2"]),
     probe("custom-property-in-where.rfml", 412.0, 200.0, &["#a color = #white color", "#b color = #white color", "#c color = #white color", "#d color = #white color", "#e color = #white color", "#red color < #white color"]),
 ];
 

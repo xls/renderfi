@@ -1268,10 +1268,21 @@ impl TextLayout {
     /// right-to-left parts or boxes: then nothing is cut. `width`: the
     /// width the "…" must fit in.
     pub fn clamped(&self, fonts: &FontCollection, lines: usize, width: f32) -> Option<TextLayout> {
-        if lines == 0 || self.lines.len() <= lines || !self.runs.is_empty() || !self.inlines.is_empty() {
+        if lines == 0 || self.lines.len() <= lines {
             return None;
         }
         let last = self.lines[lines - 1];
+        // (boxes in the text and runs right to left: the lines past the clamp
+        // go, the last line keeps its end, as the ellipsis would need the
+        // boxes and the runs moved. The boxes of the lines past it stay where
+        // they are, below the box, which clips them.)
+        if !self.runs.is_empty() || self.inlines.iter().any(|b| b.line == lines - 1) {
+            let mut out = TextLayout { glyphs: self.glyphs[..last.glyph_end].to_vec(), lines: self.lines[..lines].to_vec(), inlines: self.inlines.clone(), text_len: self.text_len, ..TextLayout::default() };
+            out.runs = self.runs.iter().filter(|r| r.line < lines).copied().collect();
+            out.width = out.lines.iter().fold(0.0f32, |w, l| w.max(l.width));
+            out.height = last.top + last.height - self.lines[0].top;
+            return Some(out);
+        }
         // the last line alone, with a terminator, then cut with "…"
         let mut one = TextLayout { glyphs: self.glyphs[last.glyph_start..last.glyph_end].to_vec(), lines: vec![last], height: last.height, text_len: self.text_len, ..TextLayout::default() };
         let prev = *self.glyphs.get(last.glyph_end.checked_sub(1)?)?;
@@ -1281,7 +1292,7 @@ impl TextLayout {
         one.lines[0].glyph_end = one.glyphs.len();
         // (a line that fits still gets its "…": the text goes on)
         let cut = one.ellipsize(fonts, (width - 0.01).min(last.width - 0.02).max(0.0)).or_else(|| one.ellipsize(fonts, width))?;
-        let mut out = TextLayout { glyphs: self.glyphs[..last.glyph_start].to_vec(), lines: self.lines[..lines].to_vec(), text_len: self.text_len, ..TextLayout::default() };
+        let mut out = TextLayout { glyphs: self.glyphs[..last.glyph_start].to_vec(), lines: self.lines[..lines].to_vec(), inlines: self.inlines.clone(), text_len: self.text_len, ..TextLayout::default() };
         let start = out.glyphs.len();
         out.glyphs.extend_from_slice(&cut.glyphs);
         let l = &mut out.lines[lines - 1];

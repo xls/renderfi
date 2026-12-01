@@ -1101,3 +1101,78 @@ fn a_click_in_the_margin_of_an_inline_box_misses_it() {
     assert_ne!(ui.hit_test(a.0 + a.2 + 8.0, y), Some(link), "in the margin on the right");
     assert_ne!(ui.hit_test(a.0 - 8.0, y), Some(link), "in the margin on the left");
 }
+
+/// A line clamp over text in inline children (litty's reel standfirst):
+/// spans, nested spans, a bold tail, a bound value, a `<text>`, and a box
+/// that is an atom of the line. `#one` is one line high.
+const CLAMP_INLINE: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px/1.4 sans-serif">
+  <style>.c { width: 200px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden } .s { line-clamp: 2; display: block; overflow: hidden; width: 200px }</style>
+  <div id="one" style="width: 200px">x</div>
+  <div id="a" class="c"><span id="a1">Nat promised to kiss Jack in a challenge no matter what. Episode 16 is where Sammi finds out what that means</span><b id="a2"> more</b></div>
+  <div id="b" class="c"><span>Nat promised to kiss Jack in a challenge <i>no matter what. Episode 16</i> is where Sammi</span> finds out what that means and then some more words <b>to fill</b></div>
+  <div id="c" class="c"><text id="ct">{"Nat promised to kiss Jack in a challenge no matter what. Episode 16 is where Sammi finds out what that means"}</text><b> more</b></div>
+  <div id="d" class="c">Nat promised to kiss Jack in a challenge <span style="display: inline-block; width: 30px; height: 10px"></span> no matter what. Episode 16 is where Sammi finds out what that means</div>
+  <div id="e" class="s"><b>Short</b> text</div>
+  <div id="f" class="c">Nat promised to kiss Jack in a challenge no matter what. Episode 16 is where <span id="f1" style="display: inline-block; width: 30px; height: 10px"></span> Sammi finds out what that means and then some</div>
+</body>"#;
+
+fn clamp_text(ui: &Ui, id: &str) -> std::sync::Arc<rf_text::TextLayout> {
+    let div = ui.find(id).unwrap();
+    let kids = ui.context().node(div).unwrap().children.clone();
+    kids.iter().find_map(|&k| ui.layout(k)?.text.clone()).unwrap_or_else(|| panic!("no text in #{id}"))
+}
+
+/// The box is as high as its lines (two, less than the text has) when the
+/// text is in inline children, and the last line ends with an ellipsis.
+#[test]
+fn a_line_clamp_counts_the_lines_across_inline_children() {
+    let ui = load(CLAMP_INLINE, 300.0, 600.0);
+    let one = rect(&ui, "one").3;
+    for id in ["a", "b", "c", "d", "f"] {
+        let r = rect(&ui, id);
+        assert_eq!((r.2, r.3), (200.0, one * 2.0), "#{id}: {r:?}");
+        let t = clamp_text(&ui, id);
+        assert_eq!(t.lines.len(), 2, "#{id}");
+    }
+    // a text of one line is not cut
+    assert_eq!(rect(&ui, "e").3, one);
+    // the ellipsis ends the last line, in the style of its last piece
+    for id in ["a", "b", "c"] {
+        let t = clamp_text(&ui, id);
+        let last = t.lines[1];
+        let g = t.glyphs[last.glyph_end - 2];
+        let (_, dots) = ui.fonts().glyph_for('\u{2026}', g.font.face());
+        assert_eq!(g.glyph, dots, "#{id}: the last line ends with an ellipsis");
+        assert!(last.width <= 200.01, "#{id}: it fits: {}", last.width);
+    }
+    // a box in the line past the clamp is below the box, which clips it
+    let f = ui.layout(ui.find("f1").unwrap()).unwrap().rect;
+    assert!(f.y >= rect(&ui, "f").1 + rect(&ui, "f").3, "{f:?}");
+}
+
+/// A change of the words gives the layout of a full build.
+#[test]
+fn a_line_clamp_over_inline_children_updates_like_a_full_build() {
+    let long = "Nat promised to kiss Jack in a challenge no matter what. Episode 16 is where Sammi finds out what that means";
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set(ui.find("a1").unwrap(), "text", "Short").unwrap()),
+        Box::new(move |ui| ui.set(ui.find("a1").unwrap(), "text", long).unwrap()),
+        Box::new(|ui| ui.set(ui.find("a2").unwrap(), "text", " a good deal more than it was, with many more words in it").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "-webkit-line-clamp: 3").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a").unwrap(), "line-clamp: none").unwrap()),
+        Box::new(|ui| ui.set(ui.find("ct").unwrap(), "text", "A few words").unwrap()),
+    ];
+    steps_like_full_builds(CLAMP_INLINE, 300.0, 600.0, &steps);
+}
+
+/// The clamp of a block does not reach into its block children (they
+/// have lines of their own, with the clamp of their own).
+#[test]
+fn a_block_child_has_its_own_line_clamp() {
+    let page = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px/1.4 sans-serif">
+      <div id="one" style="width: 200px">x</div>
+      <div id="w" style="width: 200px"><p id="p" style="margin: 0; line-clamp: 2; overflow: hidden">Nat promised to kiss Jack in a challenge no matter what. Episode 16 is where Sammi finds out what that means</p></div>
+    </body>"#;
+    let ui = load(page, 300.0, 300.0);
+    assert_eq!(rect(&ui, "p").3, rect(&ui, "one").3 * 2.0);
+}

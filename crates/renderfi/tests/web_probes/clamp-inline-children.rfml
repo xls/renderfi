@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 93. A -webkit-box with -webkit-line-clamp: 2 whose text is in inline children (a span, then a bold
+     span) clips the lines past the second: the tail after them does not show (its box is below the
+     clamp). litty: a reel's standfirst (`.np-cv-deck`, news.css) with DeckMore's words and " … more".
+     Chromium (measured): .d 200x39.19 (two lines), .t at y 79.38 (cut off). renderfi: .d 200x98 (every line shows). -->
+<html><body style="margin: 0; font: 14px/1.4 sans-serif">
+<div id="d" class="d" style="width: 200px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden"><span class="w">Nat promised to kiss Jack in a challenge no matter what. Episode 16 is where Sammi finds out what that means</span><b class="t"> …&nbsp;more</b></div>
+<div id="one">x</div>
+</body></html>
