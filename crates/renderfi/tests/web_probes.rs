@@ -370,6 +370,8 @@ const PROBES: &[Probe] = &[
     probe("flex-baseline-empty.rfml", 300.0, 80.0, &["#dots h = 2", "#dots y > #a y + 10", "#dots bottom < #a bottom", "#a y = 16", "#b y = 16"]),
     // grid tracks that are calc() with a var(), also minmax() and repeat() with math (gap 191): columns 24, 32, 116, 96, 48
     probe("grid-track-calc.rfml", 316.0, 60.0, &["no warnings", "#bar x = 172", "#bar w = 96", "#bar right = 268"]),
+    // -webkit-box-decoration-break is box-decoration-break: no warning, each line box has its own padding (gap 190)
+    probe("webkit-box-decoration-break.rfml", 300.0, 200.0, &["no warnings"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at

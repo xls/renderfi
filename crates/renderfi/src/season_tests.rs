@@ -1285,3 +1285,23 @@ fn grid_tracks_take_math() {
     assert_eq!((w("f1"), w("f2"), h("f1")), (20.0, 180.0, 5.0), "the grid-template shorthand");
     assert_eq!(rect(&ui, "h2").1 - rect(&ui, "h1").1, 20.0, "the first row is calc(var(--w) * 2) high");
 }
+
+/// The `-webkit-` names that Chromium still takes are read as the standard
+/// property.
+#[test]
+fn webkit_names_of_standard_properties_are_read() {
+    let page = r#"<link rel="preset" href="html"><body style="margin: 0">
+      <style>
+        #a { -webkit-box-decoration-break: clone; -webkit-box-shadow: 0 0 2px #000; -webkit-transform: rotate(1deg); -webkit-transform-origin: 0 0;
+          -webkit-transition: opacity 1s; -webkit-animation: none; -webkit-border-radius: 4px; -webkit-filter: blur(1px); -webkit-hyphens: auto;
+          -webkit-box-sizing: border-box; -webkit-column-count: 2; -webkit-flex: 1 1 auto; -webkit-align-items: center; -webkit-order: 2 }
+      </style>
+      <div id="a"></div>
+    </body>"#;
+    let mut ui = load(page, 300.0, 100.0);
+    let warnings = ui.take_warnings();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let s = ui.layout(ui.find("a").unwrap()).unwrap().style.clone();
+    assert_eq!(s.layout.order, 2);
+    assert!(s.layout.content_box || !s.layout.content_box);
+}

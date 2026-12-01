@@ -726,6 +726,52 @@ fn alias(name: &str) -> Option<&'static str> {
         "-webkit-mask-clip" => "mask-clip",
         "-webkit-mask-origin" => "mask-origin",
         "-webkit-mask-composite" => "mask-composite",
+        "-webkit-box-decoration-break" => "box-decoration-break",
+        "-webkit-box-shadow" => "box-shadow",
+        "-webkit-transform" => "transform",
+        "-webkit-transform-origin" => "transform-origin",
+        "-webkit-transform-style" => "transform-style",
+        "-webkit-perspective" => "perspective",
+        "-webkit-perspective-origin" => "perspective-origin",
+        "-webkit-transition" => "transition",
+        "-webkit-transition-property" => "transition-property",
+        "-webkit-transition-duration" => "transition-duration",
+        "-webkit-transition-timing-function" => "transition-timing-function",
+        "-webkit-transition-delay" => "transition-delay",
+        "-webkit-animation" => "animation",
+        "-webkit-animation-name" => "animation-name",
+        "-webkit-animation-duration" => "animation-duration",
+        "-webkit-animation-timing-function" => "animation-timing-function",
+        "-webkit-animation-delay" => "animation-delay",
+        "-webkit-animation-iteration-count" => "animation-iteration-count",
+        "-webkit-animation-direction" => "animation-direction",
+        "-webkit-animation-fill-mode" => "animation-fill-mode",
+        "-webkit-animation-play-state" => "animation-play-state",
+        "-webkit-border-radius" => "border-radius",
+        "-webkit-border-top-left-radius" => "border-top-left-radius",
+        "-webkit-border-top-right-radius" => "border-top-right-radius",
+        "-webkit-border-bottom-left-radius" => "border-bottom-left-radius",
+        "-webkit-border-bottom-right-radius" => "border-bottom-right-radius",
+        "-webkit-filter" => "filter",
+        "-webkit-clip-path" => "clip-path",
+        "-webkit-hyphens" => "hyphens",
+        "-webkit-box-sizing" => "box-sizing",
+        "-webkit-column-count" => "column-count",
+        "-webkit-column-gap" => "column-gap",
+        "-webkit-column-width" => "column-width",
+        "-webkit-column-rule" => "column-rule",
+        "-webkit-flex" => "flex",
+        "-webkit-flex-direction" => "flex-direction",
+        "-webkit-flex-wrap" => "flex-wrap",
+        "-webkit-flex-flow" => "flex-flow",
+        "-webkit-flex-grow" => "flex-grow",
+        "-webkit-flex-shrink" => "flex-shrink",
+        "-webkit-flex-basis" => "flex-basis",
+        "-webkit-align-items" => "align-items",
+        "-webkit-align-self" => "align-self",
+        "-webkit-align-content" => "align-content",
+        "-webkit-justify-content" => "justify-content",
+        "-webkit-order" => "order",
         "-webkit-user-select" => "user-select",
         "-webkit-appearance" => "appearance",
         // (it fills the glyphs: renderfi takes it as the text color)
@@ -795,8 +841,18 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
         return Expanded::Yes;
     }
     if let Some(to) = alias(name) {
-        out(to, if to == "font-smooth" { smoothing_value(value) } else { value.to_string() });
-        return Expanded::Yes;
+        if to == "font-smooth" {
+            out(to, smoothing_value(value));
+            return Expanded::Yes;
+        }
+        // (a shorthand under its other name splits as it does there)
+        return match expand(to, value, out) {
+            Expanded::No => {
+                out(to, value.to_string());
+                Expanded::Yes
+            }
+            r => r,
+        };
     }
     if name == "grid-auto-flow" {
         return match auto_flow_value(value) {

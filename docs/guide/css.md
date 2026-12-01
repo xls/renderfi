@@ -2815,7 +2815,9 @@ Web CSS still writes some properties with the `-webkit-` prefix. renderfi reads 
 | `-webkit-appearance` | `appearance` |
 | `-webkit-font-smoothing`, `-moz-osx-font-smoothing` | `font-smooth` (`antialiased` is `grayscale`) |
 
-Other `-webkit-` properties are unknown properties: leave them out.
+These `-webkit-` names that Chromium still takes are read as the standard property too: `-webkit-box-decoration-break`, `-webkit-box-shadow`, `-webkit-box-sizing`, `-webkit-transform` and `-webkit-transform-origin`, `-webkit-transform-style`, `-webkit-perspective` (and `-origin`), `-webkit-transition` and `-webkit-animation` (with their longhands), `-webkit-border-radius` (and the corners), `-webkit-filter`, `-webkit-clip-path`, `-webkit-hyphens`, `-webkit-column-count`, `-webkit-column-gap`, `-webkit-column-width`, `-webkit-column-rule`, and the old flexbox names (`-webkit-flex`, `-webkit-flex-direction`, `-webkit-align-items`, `-webkit-order`, ...).
+
+Other `-webkit-` properties are unknown properties: leave them out. These have no counterpart yet: `-webkit-text-stroke` (and its longhands), `-webkit-text-size-adjust`, `-webkit-tap-highlight-color`, `-webkit-text-emphasis`, `-webkit-box-reflect`, `-webkit-mask-box-image`, `-webkit-overflow-scrolling`, `-webkit-text-security`.
 
 ```css
 .title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
