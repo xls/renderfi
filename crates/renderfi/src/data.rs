@@ -112,6 +112,9 @@ pub(crate) struct DataStore {
     /// A `<show>` of markup whose attributes are being set: it gets its
     /// template when they are done.
     pub(crate) show_in_work: Option<NodeId>,
+    /// Markup that was just read is being built (a document, an include
+    /// that arrived): see [`Ui::fresh`].
+    pub(crate) fresh: u32,
     /// Some repeat was virtual once: `sync_virtual` has work.
     pub(crate) has_virtual: bool,
     /// Updates in a row that `sync_virtual` asked for (a limit against loops).
@@ -409,6 +412,21 @@ impl Ui {
         self.sync_repeats(path);
     }
 
+    /// Build markup that was just read: a document, or an include that
+    /// arrived. Each part of it that is not built now (a `<show>` that is
+    /// false, the template of a `<repeat>`) is built once and thrown away,
+    /// so its mistakes are reported now, and the expressions parsed stay
+    /// for when the part is built (`expr::Cache::keep`). A part built
+    /// again later, or once per row, is not checked again.
+    pub(crate) fn fresh<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R {
+        self.data.fresh += 1;
+        let keep = std::mem::replace(&mut self.signals.exprs.keep, true);
+        let r = f(self);
+        self.signals.exprs.keep = keep;
+        self.data.fresh -= 1;
+        r
+    }
+
     /// The children of the `<show>` node `node` are a template from now on.
     pub(crate) fn add_show(&mut self, node: NodeId, template: Arc<Template>, errors: &mut Vec<Diagnostic>) {
         let ctx = &self.ctx;
@@ -417,9 +435,10 @@ impl Ui {
         self.data.shows.insert(node, Show { template: template.clone(), scope: scope.clone(), built: Vec::new() });
         self.data.show_in_work = None;
         self.sync_show(node);
-        if self.data.shows.get(&node).is_some_and(|s| s.built.is_empty()) {
+        if self.data.fresh > 0 && self.data.shows.get(&node).is_some_and(|s| s.built.is_empty()) {
             // not shown now: build it once and throw it away, to report
-            // the mistakes in it at load time
+            // the mistakes in it at load time (once: a show built again
+            // later, or one in a row, was checked when its markup loaded)
             let mut check = Vec::new();
             for n in self.instantiate_in(&template, scope, &mut check) {
                 let _ = self.ctx.destroy(n);

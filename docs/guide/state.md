@@ -253,6 +253,7 @@ pub fn derived_values() {
 ```
 
 - What is not built reads nothing and costs nothing.
+- When the document loads, every part is checked once, also a show that is false and the template of a repeat with no rows. A mistake in an expression (`{a +}`, `&amp;&amp;` in an attribute, a function that does not exist) is then an error of the load, with its file, line and column. The parsed expressions are kept for when the part is built; it is not checked again.
 - The children are built again each time, so state inside them starts again (as in React and SwiftUI). To keep it, hide the part with a class: `class={["panel", !open && "hidden"]}` and `.hidden { display: none }`.
 - Inside a component template, the children of a `<show>` are made with the instance and are hidden while false, so a `<slot>` can be inside it.
 - The children come in with their `@starting-style` and leave with their `:exiting` motion, as with Framer Motion's `AnimatePresence` (see [Exit motion](css.md#exit-motion-of-removed-nodes)). Rows of a `<repeat>` do the same.
@@ -300,6 +301,7 @@ An `on-*` attribute with one assignment in braces writes a signal. No action goe
 </box>
 ```
 
+- No quotes around the braces: `on-click="{open = !open}"` is the name of an action, which does nothing, and `on-click={open == true}` gives `true` or `false` as the name of the action. Both are warnings when the document loads.
 - It is one assignment: `path = expression`. For more than that, name an action (`on-click="file.save"`) and do the work in code.
 - `on-click={item.action}` (no `=`) is a binding: the name of the action comes from a signal.
 - A handler in a row can write the row: `on-click={item.done = !item.done}`.
