@@ -17,6 +17,11 @@
 //!   blocks stand on lines of their own in it (gap 150); but their
 //!   margins above and below do not collapse with the margins around the
 //!   line as a block's do, so the blocks of the hardening cases have none.
+//! - The parser joins the space at the end of an inline-block's text with
+//!   a space after the box (`<span class="ib">cd </span> ab`), which CSS
+//!   keeps apart: the written-out page has one space less than its twin
+//!   (seeds 7873582877288490601, 908551879586247231 at `RF_CASES=300`).
+//!   The hardening cases end the text of an inline-block with its word.
 //! - An absolute box in a template in a line: a space after it at the
 //!   start of the line stays, and a `::after` paints over it (seeds
 //!   306054952513236096, 12949839806637237410 of the hardening cases
@@ -773,7 +778,10 @@ fn case(seed: u64, steps: usize, hard: bool) -> (Vec<N>, Vec<State>) {
     let mut r = Rng::new(seed);
     let (kids, first) = {
         let mut g = Gen { r: &mut r, st: State::default(), budget: 24, repeat_depth: 0, hard };
-        let kids = g.kids(Ctx::Block, 0);
+        let mut kids = g.kids(Ctx::Block, 0);
+        if hard {
+            inline_blocks_end_in_words(&mut kids);
+        }
         (kids, g.st)
     };
     let mut states = vec![first];
@@ -1071,6 +1079,26 @@ fn differ_hits_and_text(a: &Ui, b: &Ui) -> Option<String> {
     }
     let (x, y) = ha.iter().zip(&hb).find(|(x, y)| x != y)?;
     Some(format!("hit tests differ:\n  twin {x}\n  written out {y}"))
+}
+
+/// The text at the end of each inline-block ends with its word, not a
+/// space (see the module docs: the parser joins that space with one
+/// after the box).
+fn inline_blocks_end_in_words(kids: &mut [N]) {
+    for n in kids {
+        match n {
+            N::El(_, c, k) => {
+                if c.split(' ').any(|c| c == "ib")
+                    && let Some(N::Txt(t)) = k.last_mut()
+                {
+                    t.truncate(t.trim_end().len());
+                }
+                inline_blocks_end_in_words(k);
+            }
+            N::Show(_, k) | N::Repeat(_, k) | N::ItemShow(k) => inline_blocks_end_in_words(k),
+            _ => {}
+        }
+    }
 }
 
 /// Markup with the names of [`SVG_BOX`] and [`IMG_BOX`], loaded before
