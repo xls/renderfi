@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- An absolute box whose size comes from its insets (A), or an img of width and height 100% (C),
+     inside a <show> among inline content (the box's children are a line). Chromium: A 250 x 180 at
+     10, 10; C 270 x 150 at 0, 200. litty: the share picture's pattern and white panel (gap 94). -->
+<html><body style="margin:0;background:#000">
+<div id="h1" style="position:relative;width:270px;height:200px;background:#333">
+  <show when={true}><span class="a" id="a" style="position:absolute;left:10px;top:10px;right:10px;bottom:10px;background:red"></span></show>
+  <span class="b">words</span>
+</div>
+<div id="h2" style="position:relative;width:270px;height:150px;background:#333">
+  <show when={true}><img class="c" id="c" alt="" src="can.png" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover"></show>
+  <span class="d">words</span>
+</div>
+</body></html>

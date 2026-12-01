@@ -447,7 +447,7 @@ fn a_piece_has_the_box_of_its_letters() {
 
 const FILLS: &str = r#"<link rel="preset" href="html"><body style="margin: 0; padding: 10px; display: flex; gap: 10px; font: 14px sans-serif">
   <style>
-    .host { position: relative; display: block; width: 64px; height: 64px; overflow: hidden }
+    .host { position: relative; display: block; width: 64px; height: 64px; overflow: hidden; flex: none }
     .host .pic { position: absolute; inset: 0; width: 100%; height: 100% }
     .host .half { position: absolute; right: 0; bottom: 0; width: 50%; height: calc(50% - 2px); padding: 1px; box-sizing: border-box }
   </style>
@@ -458,6 +458,7 @@ const FILLS: &str = r#"<link rel="preset" href="html"><body style="margin: 0; pa
   <span class="host" id="h5"><show when="true"><svg id="p5" class="pic" width="300" height="300" viewBox="0 0 10 10"><rect width="10" height="10"/></svg></show>AB</span>
   <div class="host" id="h6"><svg id="p6" class="pic" width="300" height="300" viewBox="0 0 10 10"><rect width="10" height="10"/></svg><i>AB</i></div>
   <div class="host" id="h7">AB <span id="p7" class="half">x</span></div>
+  <div class="host" id="h8"><show when={true}><span id="p8" style="position: absolute; left: 10px; top: 10px; right: 10px; bottom: 10px"></span></show> <b>AB</b></div>
 </body>"#;
 
 /// An absolute box with insets and sizes in percent beside words or an
@@ -474,6 +475,9 @@ fn an_absolute_box_in_a_line_sizes_against_its_holder() {
     }
     let (h, p) = (rect(&ui, "h7"), rect(&ui, "p7"));
     assert_eq!(p, (h.0 + 32.0, h.1 + 34.0, 32.0, 30.0));
+    // a box sized by its insets alone, in a show among words (gap 94)
+    let (h, p) = (rect(&ui, "h8"), rect(&ui, "p8"));
+    assert_eq!(p, (h.0 + 10.0, h.1 + 10.0, 44.0, 44.0));
 }
 
 /// The holder's size, the picture's sizes and its words change: an update
@@ -485,6 +489,7 @@ fn an_absolute_box_in_a_line_updates_like_a_full_build() {
         Box::new(|ui| ui.set_style(ui.find("p2").unwrap(), "width: 50%").unwrap()),
         Box::new(|ui| ui.set_style(ui.find("h4").unwrap(), "height: 100px").unwrap()),
         Box::new(|ui| ui.set_style(ui.find("h6").unwrap(), "width: 30px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("h8").unwrap(), "width: 100px; height: 30px").unwrap()),
         Box::new(|ui| ui.set_style(ui.find("p7").unwrap(), "position: static").unwrap()),
         Box::new(|ui| ui.set_style(ui.find("p7").unwrap(), "").unwrap()),
         Box::new(|ui| ui.set_style(ui.find("p2").unwrap(), "").unwrap()),
@@ -510,4 +515,102 @@ fn an_absolute_box_in_a_line_updates_like_a_full_build() {
     let (h, p) = (rect(&ui, "h2"), rect(&ui, "p2"));
     assert_eq!(p, (h.0, h.1, 90.0, 40.0));
 }
+
+const AVATARS: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 16px sans-serif">
+  <style>
+    .row { display: flex; align-items: flex-start; gap: 8px; height: 48px }
+    .lb-face { display: grid; place-items: center; flex: none; width: 48px; height: 48px }
+    .ig-face--bare { display: contents }
+    .avatar { position: relative; flex-shrink: 0; display: inline-block; width: 40px; height: 40px }
+    .pic { position: absolute; left: 2px; top: 2px; width: calc(100% - 4px); height: calc(100% - 4px); z-index: 1 }
+    .inner { position: absolute; inset: 2.5px; display: flex; align-items: center; justify-content: center; z-index: 1 }
+    .ring { position: absolute; inset: 0; border: 2px solid; box-sizing: border-box; z-index: 2 }
+  </style>
+  <repeat each={rows}><div class="row"><span class="lb-face"><span class="ig-face ig-face--bare"><div class="avatar">
+    <show when={item.pic}><img class="pic" alt="" src="none.png"></show>
+    <show when={!item.pic}><div class="inner"><span>{item.initial}</span></div></show>
+    <div class="ring"></div>
+  </div></span></span><div class="info">{item.name}</div></div></repeat>
+</body>"#;
+
+fn avatar_rows(ui: &mut Ui, pics: [bool; 2]) {
+    ui.set_list("rows", pics.iter().enumerate().map(|(i, &p)| Row::new(format!("r{i}")).with("pic", p).with("initial", "A").with("name", "Ada")).collect());
+}
+
+/// litty's avatar (gap 94): every child of the inline-block avatar is out
+/// of the flow, through bare shows or not, so it has no line box and no
+/// strut: it is 40 x 40 in the middle of its 48 x 48 grid cell, the picture (sized in
+/// percent) 36 x 36 at 2, 2, the initials 35 x 35 at 2.5, 2.5, the ring
+/// 40 x 40, the name on the row's top. The four ways of the two shows,
+/// and an update equals a full build when they change.
+#[test]
+fn an_avatar_of_absolute_boxes_in_shows_has_no_line() {
+    let check = |ui: &Ui, pics: [bool; 2]| {
+        let sel = |s: &str| ui.select(s).unwrap();
+        let (rows, avatars, rings, infos) = (sel(".row"), sel(".avatar"), sel(".ring"), sel(".info"));
+        let (pics_n, inners) = (sel(".pic"), sel(".inner"));
+        assert_eq!(pics_n.len(), pics.iter().filter(|p| **p).count());
+        assert_eq!(inners.len(), pics.iter().filter(|p| !**p).count());
+        let r = |n: NodeId| {
+            let r = ui.layout(n).unwrap().rect;
+            (r.x, r.y, r.width, r.height)
+        };
+        let (mut pi, mut ii) = (0, 0);
+        for k in 0..2 {
+            let (row, av) = (r(rows[k]), r(avatars[k]));
+            assert_eq!(av, (row.0 + 4.0, row.1 + 4.0, 40.0, 40.0), "{pics:?} avatar {k}");
+            assert_eq!(r(rings[k]), av, "{pics:?} ring {k}");
+            assert_eq!(r(infos[k]).1, row.1, "{pics:?} the name on the row's top");
+            if pics[k] {
+                assert_eq!(r(pics_n[pi]), (av.0 + 2.0, av.1 + 2.0, 36.0, 36.0), "{pics:?} picture {k}");
+                pi += 1;
+            } else {
+                assert_eq!(r(inners[ii]), (av.0 + 2.5, av.1 + 2.5, 35.0, 35.0), "{pics:?} initials {k}");
+                ii += 1;
+            }
+        }
+    };
+    let all = [[true, true], [true, false], [false, true], [false, false]];
+    for pics in all {
+        let mut ui = Ui::with_threads(1);
+        avatar_rows(&mut ui, pics);
+        let root = ui.load_markup(AVATARS).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(400.0, 300.0);
+        check(&ui, pics);
+    }
+    let mut inc = Ui::with_threads(1);
+    let mut full = Ui::with_threads(1);
+    for ui in [&mut inc, &mut full] {
+        avatar_rows(ui, [true, false]);
+        let root = ui.load_markup(AVATARS).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(400.0, 300.0);
+    }
+    for (k, pics) in [[false, true], [false, false], [true, true], [true, false]].into_iter().enumerate() {
+        for ui in [&mut inc, &mut full] {
+            ui.set_data("rows.r0.pic", pics[0]);
+            ui.set_data("rows.r1.pic", pics[1]);
+        }
+        inc.update(400.0, 300.0);
+        full.frame.invalidate();
+        full.update(400.0, 300.0);
+        check(&inc, pics);
+        same(&mut inc, &mut full, &format!("step {k}"));
+    }
+    // the cell stops being a grid and is one again: the bare span is a line in it, then not
+    for (k, style) in ["display: block", "display: flex", "display: grid"].into_iter().enumerate() {
+        for ui in [&mut inc, &mut full] {
+            let face = ui.select(".lb-face").unwrap()[0];
+            ui.set_style(face, style).unwrap();
+        }
+        inc.update(400.0, 300.0);
+        full.frame.invalidate();
+        full.update(400.0, 300.0);
+        same(&mut inc, &mut full, &format!("display step {k}"));
+    }
+    check(&inc, [true, false]);
+}
+
+
 

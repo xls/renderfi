@@ -3822,7 +3822,28 @@ fn text_leaf_styled(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Op
     // (nor is a span among boxes with `display: flex` or `grid`: its
     // children are its items, as for a text node)
     let items = !n.children.is_empty() && own.is_some_and(|cs| cs.items) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty);
-    words && !items && (own.is_some_and(atomic) || !in_text_above(ctx, node, types, layouts))
+    words && !items && !contents_in_items(ctx, node, layouts, own) &&(own.is_some_and(atomic) || !in_text_above(ctx, node, types, layouts))
+}
+
+/// Is `node` (a span with style `own`) one with `display: contents` set by
+/// the page in a flex or grid container (through other nodes without a
+/// box)? CSS gives it no box: its children are the container's items
+/// (an inline-block among them is blockified), not pieces of a line.
+fn contents_in_items(ctx: &Context, node: NodeId, layouts: &[Option<NodeLayout>], own: Option<&ComputedStyle>) -> bool {
+    if !own.is_some_and(|cs| cs.layout.display == L::Display::Contents && !cs.contents_box && !cs.inline) {
+        return false;
+    }
+    let mut at = node;
+    for _ in 0..64 {
+        let Some(p) = ctx.node(at).and_then(|n| n.parent) else { return false };
+        let Some(s) = style_in(layouts, p) else { return false };
+        if s.layout.display == L::Display::Contents && !s.contents_box {
+            at = p;
+            continue;
+        }
+        return s.items && matches!(s.layout.display, L::Display::Flex | L::Display::Grid);
+    }
+    false
 }
 
 #[cfg(test)]
@@ -5026,6 +5047,11 @@ impl<'a> Adapter<'a> {
             let (top, text) = self.final_text(node)?;
             // (an empty text has no line: CSS gives it no baseline)
             if text.text_len == 0 && text.inlines.is_empty() {
+                return None;
+            }
+            // (nor has a text whose boxes are all out of the flow: CSS
+            // makes no line box for them)
+            if text.text_len == 0 && self.pieces(node).inlines.iter().all(|&(_, c)| c == NodeId::NULL || self.computed(c).is_none_or(|cs| cs.layout.position.out_of_flow() || cs.layout.display == L::Display::None)) {
                 return None;
             }
             let line = if last { text.lines.last() } else { text.lines.first() };
