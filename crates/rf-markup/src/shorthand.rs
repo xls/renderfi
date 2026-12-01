@@ -411,6 +411,14 @@ fn is_math(t: &str) -> bool {
     t.split_once('(').is_some_and(|(name, _)| NAMES.iter().any(|n| n.eq_ignore_ascii_case(name)))
 }
 
+/// A size or place of a background or mask: a length (with any unit), a
+/// percentage, a number, or a math function (`calc()`, `min()`, `clamp()`).
+fn is_place_length(t: &str) -> bool {
+    let end = t.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%').len();
+    let (number, unit) = t.split_at(end);
+    is_math(t) || (!number.is_empty() && number.parse::<f32>().is_ok() && unit.chars().all(|c| c.is_ascii_alphabetic() || c == '%') && unit.len() <= 4)
+}
+
 fn is_length(t: &str) -> bool {
     let number = t.strip_suffix("px").or_else(|| t.strip_suffix('%')).unwrap_or(t);
     !number.is_empty() && number.parse::<f32>().is_ok()
@@ -495,9 +503,9 @@ fn background(value: &str) -> Option<[Option<String>; 9]> {
                 repeat.push(low);
             } else if matches!(low.as_str(), "border-box" | "padding-box" | "content-box" | "text") && boxes.len() < 2 {
                 boxes.push(low);
-            } else if in_size && (is_length(tok) || matches!(low.as_str(), "auto" | "cover" | "contain")) {
+            } else if in_size && (is_place_length(tok) || matches!(low.as_str(), "auto" | "cover" | "contain")) {
                 size.push(low);
-            } else if is_length(tok) || matches!(low.as_str(), "left" | "right" | "top" | "bottom" | "center") {
+            } else if is_place_length(tok) || matches!(low.as_str(), "left" | "right" | "top" | "bottom" | "center") {
                 place.push(low);
             } else if i == last && color.is_none() {
                 color = Some(tok.to_string());
@@ -1683,6 +1691,14 @@ mod tests {
         assert!(!reads_node("myattr(x) 1px") && reads_node("ATTR(x)"));
         assert_eq!(resolve_pending("border-color", "\u{1}border\u{1}4px solid #00ff00"), Some("#00ff00".to_string()));
         assert!(ex("border", "calc(progress(5px, 0px, 10px) * 4px) solid red").starts_with("border-width: calc(progress(5px, 0px, 10px) * 4px);"));
+    }
+
+    #[test]
+    fn a_background_or_mask_place_and_size_take_math_and_units() {
+        let bg = ex("background", "url(a.png) calc(100% - 4px) 2em / min(40px, 50%) clamp(1px, 2vw, 9px) no-repeat");
+        assert!(bg.contains("background-size: min(40px, 50%) clamp(1px, 2vw, 9px)") && bg.contains("background-position: calc(100% - 4px) 2em"), "{bg}");
+        let mask = ex("mask", "url(a.svg) top left / calc(4 * 10px) auto repeat");
+        assert!(mask.contains("mask-size: calc(4 * 10px) auto") && mask.contains("mask-position: top left"), "{mask}");
     }
 
     #[test]

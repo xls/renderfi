@@ -129,7 +129,7 @@ impl BorderImage {
         let mut fill = false;
         let words: Vec<&str> = slice_text.split_whitespace().filter(|w| if *w == "fill" { fill = true; false } else { true }).collect();
         let slice = if words.is_empty() {
-            [if mask { Side::Number(0.0) } else { Side::Len(Len { px: 0.0, percent: 100.0 }) }; 4]
+            [if mask { Side::Number(0.0) } else { Side::Len(Len::percent(100.0)) }; 4]
         } else {
             let v: Option<Vec<Side>> = words.iter().map(|w| side(w, false, true).filter(|s| !matches!(s, Side::Len(l) if l.px != 0.0))).collect();
             v.as_deref().and_then(four).ok_or_else(|| format!("{prefix}-slice: '{slice}' is not one to four numbers or percentages, and fill"))?

@@ -3716,7 +3716,7 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             Value::Length(l) if matches!(l.unit, LengthUnit::Percent | LengthUnit::Calc) => {
                 cs.paint.border_radius = 0.0;
                 let (percent, px) = dimension(*l).linear().unwrap_or((0.0, 0.0));
-                late.radius = Some(crate::effects::Len { px, percent });
+                late.radius = Some(crate::effects::Len { px, percent, expr: 0 });
             }
             _ => {
                 cs.paint.border_radius = num(value, env).unwrap_or(0.0).max(0.0);

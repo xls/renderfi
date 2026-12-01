@@ -153,7 +153,7 @@ pub(crate) fn conic_picture(image: &CssImage, width: f32, height: f32) -> Option
     let stops = MaskImage::stops_in(stops, 360.0, *space);
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (from.to_bits(), x.px.to_bits(), x.percent.to_bits(), y.px.to_bits(), y.percent.to_bits(), *repeating, pw, ph).hash(&mut h);
+    (from.to_bits(), x.px.to_bits(), x.percent.to_bits(), x.expr, y.px.to_bits(), y.percent.to_bits(), y.expr, *repeating, pw, ph).hash(&mut h);
     for (at, c) in &stops {
         (at.to_bits(), c).hash(&mut h);
     }
@@ -287,7 +287,7 @@ pub(crate) fn tiles_of(size: BgSize, px: Len, py: Len, repeat: (Repeat, Repeat),
 /// A tile `w` x `h` in `area`: a percentage of the position lines up that
 /// point of the tile with that point of the area.
 fn placed(area: &Rect, w: f32, h: f32, px: Len, py: Len) -> Rect {
-    Rect::new(area.x + (area.width - w) * px.percent / 100.0 + px.px, area.y + (area.height - h) * py.percent / 100.0 + py.px, w, h)
+    Rect::new(area.x + px.resolve(area.width - w), area.y + py.resolve(area.height - h), w, h)
 }
 
 /// The tile of an image of `size` placed at `x`, `y` in `area` (see `tile`).

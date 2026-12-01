@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 95 (litty's style drawer pattern chip). A mask whose size or position is a calc() with a var(),
+     or a clamp(), min() or max(), paints the pattern as one with a pixel size does (the square 0..20 of
+     every 40 px tile is white); renderfi dropped the mask and painted a plain box. The url() is relative
+     to the stylesheet's file (mask-url-relative/style.css).
+     .a: calc(4 * var(--s)) size   .b: 40px size   .c: calc() position   .d: clamp() size
+     .e: min() and max() sizes     .f: url() with ../ -->
+<html><head>
+<link rel="stylesheet" href="mask-url-relative/style.css">
+<style>
+:root { --s: 10px }
+body { margin: 0; display: grid; grid-template-columns: repeat(6, 80px) }
+</style></head><body>
+<div class="chip a"></div><div class="chip b"></div><div class="chip c"></div><div class="chip d"></div><div class="chip e"></div><div class="chip f"></div>
+</body></html>
