@@ -333,6 +333,9 @@ const PROBES: &[Probe] = &[
     // text, <br> and text in a grid or flex box are one anonymous item with two lines (Chromium: lines
     // at y 42 and 60 in the 120 px box); in a span the <br> breaks the line too (gap 131)
     probe("grid-br-text.rfml", 300.0, 700.0, &["#a lines = 2", "#bs lines = 2", "#c lines = 2", "#d lines = 2", "#es lines = 2", "#f lines = 2", "#bs mid = 80", "#bs h > 40", "#bs y > 140", "#bs bottom < 220", "#es h = #bs h"]),
+    // an inline span that starts with an inline svg has the svg in its box, and the text before it does
+    // not take the svg's room (Chromium: .c x 23.25, 45.4 wide: the svg 12, its margin 4 and the words; gap 151)
+    probe("inline-span-leading-svg.rfml", 300.0, 100.0, &["#c x > #s sx - 0.5", "#c x < #s sx + 0.5", "top 27 7 = #c", "#c w = #ref w + 16", "#c right = #d right"]),
 ];
 
 /// The page of a probe, laid out, its pictures loaded.

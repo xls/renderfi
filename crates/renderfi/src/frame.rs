@@ -137,7 +137,8 @@ struct Rare {
     icon: Option<Arc<str>>,
     bar: ScrollbarStyle,
     spans: Vec<(usize, NodeId)>,
-    inlines: Vec<NodeId>,
+    /// (byte offset in the text, node) of each box in the text.
+    inlines: Vec<(usize, NodeId)>,
     clip: Option<Rect>,
     placing: Option<Box<crate::native::Placing>>,
     child_space: Option<Box<crate::native::ChildSpace>>,
@@ -208,8 +209,9 @@ impl NodeLayout {
         self.rare.as_ref()?.first.as_deref()
     }
 
-    /// The boxes that flow in this node's text, in the order of `text.inlines`.
-    pub(crate) fn inlines(&self) -> &[NodeId] {
+    /// The boxes that flow in this node's text, in the order of
+    /// `text.inlines`: (the byte offset they stand before, node).
+    pub(crate) fn inlines(&self) -> &[(usize, NodeId)] {
         self.rare.as_ref().map_or(&[], |r| &r.inlines)
     }
 
@@ -435,11 +437,14 @@ fn span_boxes(fonts: &FontCollection, set: &FontSet, tl: &TextLayout, node: Node
 /// last. `style` gives a piece's text style and its room ([`PieceRoom`]).
 /// The box is the border box of CSS: it has the piece's border and
 /// padding (also above and below the font's area), and not its margin,
-/// nor the room of the margins of the pieces around it. A piece's line break after its letters adds nothing (`None`:
+/// nor the room of the margins of the pieces around it. The margin boxes
+/// of the atomic inlines inside it (`boxes`: an svg, an img, an
+/// inline-block) are in it, at its start, in its middle or at its end, and
+/// those of the boxes around it are not. A piece's line break after its letters adds nothing (`None`:
 /// the box of its first entry holds). `None` where it is not known
 /// (vertical text, no lines): the piece then has the text's box.
 #[allow(clippy::too_many_arguments)]
-fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSet, style: &dyn Fn(NodeId) -> Option<PieceRoom>, spans: &[(usize, NodeId)], tl: Option<&TextLayout>, ts: &TextStyle, content: Rect) -> Vec<Option<Rect>> {
+fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSet, style: &dyn Fn(NodeId) -> Option<PieceRoom>, spans: &[(usize, NodeId)], boxes: &[TextBox], tl: Option<&TextLayout>, ts: &TextStyle, content: Rect) -> Vec<Option<Rect>> {
     let Some(tl) = tl.filter(|_| !ts.vertical() && ts.writing_mode() == 0) else { return vec![None; spans.len()] };
     let mut out = Vec::with_capacity(spans.len());
     for (k, &(end, node)) in spans.iter().enumerate() {
@@ -452,7 +457,9 @@ fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSe
         let room = own.unwrap_or(PieceRoom { text: *ts, block: false, edges: [0.0; 2], margin: [0.0; 2], above: 0.0, below: 0.0 });
         // (the room that the pieces around it take on its lines: what is
         // inside it stays in its box, what is outside is taken out)
-        let edges_of = |j: usize| style(spans[j].1).map_or(0.0, |r| r.edges[0]);
+        // (the line break after a box on a line of its own has the box's
+        // node: it is no piece, its room is not in the line)
+        let edges_of = |j: usize| if boxes.iter().any(|b| b.node == spans[j].1) { 0.0 } else { style(spans[j].1).map_or(0.0, |r| r.edges[0]) };
         let start_of = |j: usize| if j == 0 { 0 } else { spans[j - 1].0 };
         let sub_end = k + 1 + spans[k + 1..].iter().take_while(|&&(_, n)| ctx.tree().is_ancestor(node, n)).count();
         let mut inner_in = 0.0;
@@ -497,8 +504,16 @@ fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSe
                 continue;
             }
             let (from, to) = (start.max(line.start), last.min(line.end));
-            if from >= to {
-                continue;
+            // (no letters of it on this line: the boxes of it there, if any)
+            let only_boxes = from >= to;
+            let (mut b0, mut b1) = (f32::INFINITY, f32::NEG_INFINITY);
+            if only_boxes {
+                for b in boxes.iter().filter(|b| b.line == li && (start..=last).contains(&b.offset) && ctx.tree().is_ancestor(node, b.node)) {
+                    (b0, b1) = (b0.min(b.x), b1.max(b.x + b.width));
+                }
+                if b0 > b1 {
+                    continue;
+                }
             }
             // (its baseline: the line's, raised; or its own line's, from the
             // top of the line, with `vertical-align: top`)
@@ -509,6 +524,10 @@ fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSe
                 }
                 None => (line.top, line.top + line.height),
             };
+            if only_boxes {
+                fragments.push((b0, b1, top - room.above, bottom + room.below, true, true));
+                continue;
+            }
             let (mut l0, mut l1) = (f32::INFINITY, f32::NEG_INFINITY);
             tl.line_range(li, from, to, &mut |l, r| {
                 (l0, l1) = (l0.min(l), l1.max(r));
@@ -518,7 +537,21 @@ fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSe
                 // order of the text there, the room is not taken out)
                 let a = tl.runs.partition_point(|r| r.line < li);
                 let rtl = tl.runs[a..].iter().take_while(|r| r.line == li).any(|r| r.is_rtl());
-                fragments.push((l0, l1, top - room.above, bottom + room.below, !rtl));
+                if !rtl {
+                    // (a box stands before the letter at its offset, and the
+                    // carets do not see it: the boxes of this piece at its
+                    // start are before `l0`, those of others at its end
+                    // before `l1`)
+                    for b in boxes.iter().filter(|b| b.line == li) {
+                        let mine = ctx.tree().is_ancestor(node, b.node);
+                        if mine && b.offset == from && from == start {
+                            l0 -= b.width;
+                        } else if !mine && b.offset == to {
+                            l1 -= b.width;
+                        }
+                    }
+                }
+                fragments.push((l0, l1, top - room.above, bottom + room.below, !rtl, false));
             }
         }
         // (the first fragment has the start side, the last the end side:
@@ -526,12 +559,14 @@ fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSe
         // padding stays)
         let n = fragments.len();
         let bp_start = room.edges[0] - room.margin[0];
-        for (i, &(mut l0, mut l1, top, bottom, ltr)) in fragments.iter().enumerate() {
+        for (i, &(mut l0, mut l1, top, bottom, ltr, only_boxes)) in fragments.iter().enumerate() {
             if ltr && i == 0 {
                 l0 -= inner_in + bp_start;
             }
+            // (a fragment of boxes ends at the last box: then its own
+            // border and padding)
             if ltr && i + 1 == n {
-                l1 -= outer_out + room.margin[1];
+                l1 = if only_boxes { l1 + room.edges[1] - room.margin[1] } else { l1 - outer_out - room.margin[1] };
             }
             (x0, x1) = (x0.min(l0), x1.max(l1));
             (y0, y1) = (y0.min(top), y1.max(bottom));
@@ -544,6 +579,17 @@ fn piece_boxes(ctx: &Context, text: NodeId, fonts: &FontCollection, set: &FontSe
         out.push(Some(Rect::new(content.x + x0, content.y + y0, x1 - x0, y1 - y0)));
     }
     out
+}
+
+/// A box in the flow of a text (an atomic inline), for [`piece_boxes`]:
+/// the byte offset it stands before, its node, its line, and the left
+/// side and width of its margin box in the text's content box.
+struct TextBox {
+    offset: usize,
+    node: NodeId,
+    line: usize,
+    x: f32,
+    width: f32,
 }
 
 /// What a piece of text takes around its letters, for [`piece_boxes`].
@@ -9916,7 +9962,7 @@ impl FrameState {
                                 decorations = Some(all.into_boxed_slice()).filter(|d| !d.is_empty());
                             }
                         }
-                        inlines = p.inlines.iter().map(|&(_, c)| c).collect();
+                        inlines = p.inlines.clone();
                         Some(tl)
                     }
                 }
@@ -9989,7 +10035,18 @@ impl FrameState {
             let runs = match font_set {
                 Some(set) if nl.style.layout.display != L::Display::None => {
                     let style = |n: NodeId| self.layout_style(n).map(piece_room);
-                    piece_boxes(ctx, id, fonts, &set, &style, nl.spans(), nl.text.as_deref(), &nl.style.text, content)
+                    // (the boxes in the flow of the text: atomic inlines)
+                    let boxes: Vec<TextBox> = match &nl.text {
+                        Some(tl) => nl
+                            .inlines()
+                            .iter()
+                            .zip(&tl.inlines)
+                            .filter(|((_, c), _)| *c != NodeId::NULL && self.layout_style(*c).is_some_and(|s| !s.layout.position.out_of_flow()))
+                            .filter_map(|(&(offset, node), at)| Some(TextBox { offset, node, line: at.line, x: at.x, width: self.inline.get(&node)?.bx.width }))
+                            .collect(),
+                        None => Vec::new(),
+                    };
+                    piece_boxes(ctx, id, fonts, &set, &style, nl.spans(), &boxes, nl.text.as_deref(), &nl.style.text, content)
                 }
                 _ => Vec::new(),
             };
@@ -10026,14 +10083,14 @@ impl FrameState {
             let none = nl.style.layout.display == L::Display::None;
             if none {
                 for k in 0..nl.inlines().len() {
-                    let c = nl.inlines()[k];
+                    let c = nl.inlines()[k].1;
                     if c != NodeId::NULL {
                         self.unplace(ctx, c);
                     }
                 }
             }
             if let Some(tl) = &nl.text {
-                for (&c, at) in nl.inlines().iter().zip(&tl.inlines).filter(|(c, _)| **c != NodeId::NULL && !none) {
+                for (&(_, c), at) in nl.inlines().iter().zip(&tl.inlines).filter(|(c, _)| c.1 != NodeId::NULL && !none) {
                     let (x, y) = inline_corner(content, &nl.style.text, at, self.inline.get(&c), item);
                     // an absolute box: against its containing block
                     if self.layout_style(c).is_some_and(|s| s.layout.position.out_of_flow()) {
@@ -10058,7 +10115,7 @@ impl FrameState {
                 for &c in &n.children {
                     if nl.spans().iter().any(|s| s.1 == c) {
                         below.extend(ctx.node(c).map_or(&[][..], |n| &n.children));
-                    } else if !nl.inlines().contains(&c) {
+                    } else if !nl.inlines().iter().any(|i| i.1 == c) {
                         self.unplace(ctx, c);
                     }
                 }
@@ -10066,7 +10123,7 @@ impl FrameState {
                 while let Some(c) = below.pop() {
                     if nl.spans().iter().any(|s| s.1 == c) {
                         below.extend(ctx.node(c).map_or(&[][..], |n| &n.children));
-                    } else if !nl.inlines().contains(&c) {
+                    } else if !nl.inlines().iter().any(|i| i.1 == c) {
                         self.unplace(ctx, c);
                     }
                 }
@@ -12308,14 +12365,32 @@ impl FrameState {
         let on = |n: NodeId| self.layout(n).is_none_or(|b| !b.is_span || (px0 >= b.rect.x - l.rect.x && px0 <= b.rect.x - l.rect.x + b.rect.width && py0 >= b.rect.y - l.rect.y && py0 <= b.rect.y - l.rect.y + b.rect.height));
         let (x, y) = (x - (l.content.x - l.rect.x), y - (l.content.y - l.rect.y));
         let (x, y) = text_point((l.content.width, l.content.height), &l.style.text, x, y);
-        let line = t.lines.iter().find(|ln| y >= ln.top && y < ln.top + ln.height)?;
+        let li = t.lines.iter().position(|ln| y >= ln.top && y < ln.top + ln.height)?;
+        let line = &t.lines[li];
         if x < line.x || x > line.x + line.width {
             return None;
         }
-        // the letter under the point: the last one that starts before it
-        let glyphs = t.glyphs.get(line.glyph_start..line.glyph_end)?;
-        let at = glyphs.iter().filter(|g| g.x <= x).max_by(|a, b| a.x.total_cmp(&b.x))?.cluster;
-        let &(_, piece) = l.spans().iter().find(|&&(end, _)| end > at)?;
+        // a box in the line under the point (its margin box): the piece it
+        // is in (a point in the margin of an svg in a link is on the link)
+        let in_box = l.inlines().iter().zip(&t.inlines).find(|((_, c), at)| *c != NodeId::NULL && at.line == li && self.inline.get(c).is_some_and(|b| x >= at.x && x < at.x + b.bx.width)).map(|((_, c), _)| *c);
+        let piece = match in_box {
+            Some(c) => {
+                let mut p = ctx.node(c)?.parent?;
+                while !l.spans().iter().any(|&(_, s)| s == p) {
+                    if p == id {
+                        return None;
+                    }
+                    p = ctx.node(p)?.parent?;
+                }
+                p
+            }
+            None => {
+                // the letter under the point: the last one that starts before it
+                let glyphs = t.glyphs.get(line.glyph_start..line.glyph_end)?;
+                let at = glyphs.iter().filter(|g| g.x <= x).max_by(|a, b| a.x.total_cmp(&b.x))?.cluster;
+                l.spans().iter().find(|&&(end, _)| end > at)?.1
+            }
+        };
         // it, or a piece around it (a link around a bold word)
         let mut n = piece;
         while n != id {
