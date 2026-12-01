@@ -364,6 +364,10 @@ const PROBES: &[Probe] = &[
     // a path's `d` and an svg's `viewBox` bound to data: three black squares
     // in each box, as when written (gaps 170, 171; Chromium)
     probe("svg-bound-path.rfml", 400.0, 140.0, SQUARES).with(qr),
+    // an empty span in a flex row with align-items: baseline: its bottom on
+    // the words' baseline (gap 172; Chromium #dots [62.4 31 155x2], the
+    // words at y 16; the exact baseline: tests/show_items.rs)
+    probe("flex-baseline-empty.rfml", 300.0, 80.0, &["#dots h = 2", "#dots y > #a y + 10", "#dots bottom < #a bottom", "#a y = 16", "#b y = 16"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at

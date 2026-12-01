@@ -59,3 +59,26 @@ fn text_and_presses_reach_what_is_inside_a_show() {
     assert_eq!(app.text(&css(".chip--onair")), "On air");
     assert!(app.click(css("#back")).has("back"), "the press reaches the button");
 }
+
+/// Gap 172: an empty item in a flex or grid row aligned to the baseline
+/// has no baseline of its own: its bottom sits on the words' baseline
+/// (Chromium: the dots' bottom at the baseline of the text beside them).
+#[test]
+fn an_empty_item_sits_on_the_baseline_by_its_bottom() {
+    for display in ["display: flex; align-items: baseline", "display: grid; grid-auto-flow: column; align-items: baseline"] {
+        let markup = format!(
+            r#"<link rel="preset" href="html"><body style="margin: 10px; font: 16px sans-serif">
+              <div style="{display}; gap: 6px; padding: 6px 0; width: 280px"><span id="a">Paid with</span><span id="dots" style="flex: 1; border-bottom: 2px dotted #000"></span><b>Your wallet</b></div>
+            </body>"#
+        );
+        let mut ui = Ui::with_threads(1);
+        let root = ui.load_markup(&markup).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(300.0, 100.0);
+        let a = ui.layout(ui.select("#a").unwrap()[0]).unwrap();
+        let baseline = a.rect.y + a.text.as_ref().unwrap().lines[0].baseline;
+        let dots = ui.layout(ui.select("#dots").unwrap()[0]).unwrap().rect;
+        assert_eq!(dots.height, 2.0, "{display}");
+        assert!((dots.y + dots.height - baseline).abs() < 0.01, "{display}: the bottom {} on the baseline {baseline}", dots.y + dots.height);
+    }
+}

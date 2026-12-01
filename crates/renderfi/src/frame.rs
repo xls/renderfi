@@ -5671,6 +5671,11 @@ impl L::LayoutTree for &Adapter<'_> {
         let p = self.pieces(node);
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
         let tl = self.paragraph(node, &set, &p, ts, Widths::wrap((!one_line).then_some(size.width)));
+        // (an empty text has no line: CSS gives it no baseline, and the
+        // layout takes the bottom of its box, as `baseline_of` does)
+        if tl.text_len == 0 && tl.inlines.is_empty() {
+            return None;
+        }
         Some(tl.lines.first()?.baseline)
     }
     /// The lines of a text node as it is drawn (`final_text`), so a box
