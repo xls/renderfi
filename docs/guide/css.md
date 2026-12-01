@@ -2609,6 +2609,83 @@ A keyframe that is left out (no `from`, say) is the value under the animation. V
 .icon { transform: scale(1.2); animation: nudge 300ms, spin 2s linear infinite; animation-composition: add }
 ```
 
+### Animation and transition events
+
+The web's events of CSS animations and transitions are handler properties, as `on-click` is. The UI sends them: no timer and no duration in code.
+
+| attribute | event | sent when |
+|---|---|---|
+| `on-animationstart` | `animationstart` | a keyframe animation leaves its delay (at once with no delay) |
+| `on-animationiteration` | `animationiteration` | a keyframe animation begins its next iteration (not after the last one) |
+| `on-animationend` | `animationend` | a keyframe animation ends, also with `forwards` |
+| `on-animationcancel` | `animationcancel` | a keyframe animation stops before its end: its name left `animation` (a class went away), or the node or a node above it got `display: none` |
+| `on-transitionrun` | `transitionrun` | a transition is made, before its delay |
+| `on-transitionstart` | `transitionstart` | a transition leaves its delay |
+| `on-transitionend` | `transitionend` | a transition ends |
+| `on-transitioncancel` | `transitioncancel` | a transition stops before its end: a new value starts another one, the node or a node above it got `display: none`, or the property left `transition` |
+
+- The event bubbles, as on the web: the nearest node at or above the one that animates with a handler of that kind gets it, as with `on-click`. React's `onAnimationEnd` on a parent also hears its children; check the name (or the target) when that matters.
+- A handler in braces runs in the same update and reads the event as `event`: `event.type`, `event.animationName` (for a transition `event.propertyName`), `event.elapsedTime` (seconds, the delay not counted, as on the web) and `event.pseudoElement` (`"::before"`, `"::after"` or `""`). What it writes shows in the same frame.
+- A named handler is an action, taken with `ui.take_actions()` after `ui.update`: `event` is the event name, `payload` the animation name or the property name, `dx` the elapsed time, `node` the node with the handler and `target` the node that animated (a `::before` or `::after` node is a node of its own). C and the bindings get `RF_ACTION_ANIMATION_END` and the others.
+- As on the web, `display: none` cancels the keyframe animations of the node and of the nodes inside it, and they start from the beginning when it shows again. A node that is removed sends nothing.
+- A jump of the clock over several iterations sends one `animationiteration`, as on the web. Animations on a scroll or view timeline send no events.
+- Events are made only while some node has a handler of that kind, for the animations and transitions that start from then on. With no handler nothing is watched and nothing is made. With handlers, the events come from the clocks of the animations, not from their styles: a node that is out of view and not styled still sends its end on time (`ui.next_frame_in()` says when).
+
+The sheet of a React port, which mounts, plays `sheetIn`, is `--entered` on its end, gets `--leaving` on close and unmounts on the end of `sheetOut`:
+
+```rust
+// from: crates/renderfi/examples/guide_motion_events.rs#motion-sheet
+/// A sheet that slides in and out, as React ports write it with
+/// `onAnimationEnd`: the CSS says how long, the code has no timer.
+const SHEET: &str = r##"
+<box class="app">
+  <style>
+    @keyframes sheetIn { from { transform: translateY(100%) } to { transform: translateY(0) } }
+    @keyframes sheetOut { from { transform: translateY(0) } to { transform: translateY(100%) } }
+    .sheet { height: 160; padding: 12; background-color: var(--panel); animation: sheetIn 0.3s ease-out }
+    .sheet--entered { box-shadow: 0 -4px 16px #00000080 }
+    .sheet--leaving { animation: sheetOut 0.2s ease-in forwards }
+  </style>
+  <button id="open" on-click={sheet.phase = "enter"}><text>Open</text></button>
+  <show when={sheet.phase != null}>
+    <box id="sheet"
+         class={["sheet", sheet.phase == "entered" && "sheet--entered", sheet.phase == "leaving" && "sheet--leaving"]}
+         on-animationend={sheet.phase = event.animationName == "sheetIn" ? "entered" : null}>
+      <button id="close" on-click={sheet.phase = "leaving"}><text>Close</text></button>
+    </box>
+  </show>
+</box>"##;
+```
+
+A named handler on a list hears the end of each toast in it:
+
+```rust
+// from: crates/renderfi/examples/guide_motion_events.rs#motion-toast-markup
+const TOAST: &str = r##"
+<box class="app">
+  <style>
+    @keyframes toastOut { to { opacity: 0 } }
+    .toast { padding: 8; background-color: var(--panel); animation: toastOut 0.4s ease-in 2s forwards }
+  </style>
+  <box id="list" on-animationend="toast.gone">
+    <box class="toast"><text>Saved</text></box>
+  </box>
+</box>"##;
+```
+
+```rust
+// from: crates/renderfi/examples/guide_motion_events.rs#motion-toast-action
+/// A named handler: the action carries the event. `payload` is the
+/// animation name (the property name for a transition), `dx` the elapsed
+/// time in seconds, `target` the node that animated. The handler is on the
+/// list: the event of each toast bubbles up to it.
+pub fn on_action(ui: &mut Ui, a: &Action) {
+    if a.event == "animationend" && &*a.name == "toast.gone" && a.payload.as_str() == Some("toastOut") {
+        let _ = ui.remove(a.target);
+    }
+}
+```
+
 ### View transitions
 
 A view transition morphs the whole window from one state to the next, like `document.startViewTransition()` of the web. The app makes its change inside `ui.start_view_transition` (C: `rfStartViewTransition`, then the change):

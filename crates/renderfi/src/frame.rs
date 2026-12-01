@@ -7378,7 +7378,15 @@ impl FrameState {
         // `cascaded`: the style without the animations, the transitions' target.
         let cascaded = (transition.is_some() && animation.is_some()).then(|| cs.clone());
         let mut animated = 0;
+        // As on the web, a node that is not shown (`display: none`, or a
+        // node above it is) runs no keyframe animation: they are
+        // cancelled, and start anew when it shows again. (A transition of
+        // `display` with `allow-discrete` may keep it shown: then it is
+        // known below, after the transitions.)
+        let not_shown = parent.hidden
+            || (cs.layout.display == L::Display::None && !self.animator.is_held(id) && !transition.as_ref().is_some_and(|t| self.animator.holds_display(t, &mut pass.warnings)));
         match &animation {
+            Some(_) if not_shown => self.animator.hide(id, now),
             Some(a) => {
                 // (`em` in keyframes: the node's font size; for `font-size`, the parent's)
                 let mut node_env = self.len_env(cs.text.font_size, self.root_font, pass.viewport);
@@ -7403,7 +7411,7 @@ impl FrameState {
                 origin_animated = r.origin;
                 animated = r.fields;
             }
-            _ => self.animator.stop_animations(id),
+            _ => self.animator.stop_animations(id, now),
         }
         match &transition {
             Some(t) => {
@@ -7447,7 +7455,7 @@ impl FrameState {
                 }
             }
             _ => {
-                self.animator.clear(id);
+                self.animator.clear(id, now);
                 if self.glides.set(id, None, || None) {
                     self.kept.touch(id);
                 }
@@ -7468,6 +7476,9 @@ impl FrameState {
         }
         // (after the transitions: one with `allow-discrete` may keep the node shown)
         let hidden = parent.hidden || cs.layout.display == L::Display::None;
+        if hidden && animation.is_some() {
+            self.animator.hide(id, now);
+        }
         if cs.paint.transform.as_ref().is_some_and(|t| t.preserve_3d) {
             self.spaces = true;
         }
@@ -8306,6 +8317,13 @@ impl FrameState {
                 }
                 l.hidden = hidden;
                 stack.extend(ctx.node(c).map_or(&[][..], |n| &n.children).iter().map(|&k| (k, hidden)));
+                // (as on the web: its animations stop, and start anew when it shows)
+                if hidden {
+                    self.animator.hide(c, inputs.now);
+                } else if self.animator.shown(c) {
+                    self.style_dirty.insert(c);
+                    self.animating = true;
+                }
             }
         }
         // nodes that joined the top layer together: the later in tree order

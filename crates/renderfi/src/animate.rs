@@ -19,7 +19,11 @@ use rf_util::FastMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod events;
 mod shapes;
+
+pub(crate) use events::{MotionEvent, MotionEventKind, ANIMATION_BITS, TRANSITION_BITS};
+use events::{TrackWatch, Watch};
 
 /// One entry of a `transition` value.
 #[derive(Clone, Debug, PartialEq)]
@@ -1394,6 +1398,8 @@ struct Track {
     delay: f64,
     duration: f64,
     easing: Easing,
+    /// Its events (see animate/events.rs).
+    watch: TrackWatch,
 }
 
 impl Track {
@@ -1402,11 +1408,21 @@ impl Track {
             // the measuring layout sees the end value
             return (self.end.clone(), false);
         }
-        let t = ((now - self.start - self.delay) / self.duration.max(1e-9)).clamp(0.0, 1.0) as f32;
+        let t = self.progress(now);
         if t >= 1.0 {
             return (self.end.clone(), true);
         }
         (lerp(&self.from, &self.to, self.easing.apply(t)), false)
+    }
+
+    /// How far it is at `now`, 0 to 1 (before the curve).
+    fn progress(&self, now: f64) -> f32 {
+        ((now - self.start - self.delay) / self.duration.max(1e-9)).clamp(0.0, 1.0) as f32
+    }
+
+    /// It is over at `now` (a pending one too).
+    fn over(&self, now: f64) -> bool {
+        self.progress(now) >= 1.0
     }
 }
 
@@ -1764,6 +1780,18 @@ pub(crate) struct Animator {
     /// The transitions and keyframe animations of the elements inside SVG
     /// pictures (animate/shapes.rs), by svg node.
     shapes: shapes::ShapeMotion,
+    /// The kinds of events some node has a handler for (animate/events.rs).
+    listen: u8,
+    /// The events made and not taken yet, and how many were taken.
+    events: Vec<MotionEvent>,
+    events_made: u64,
+    /// The nodes with keyframe animations or transitions whose events
+    /// can still come.
+    watched_anims: rf_util::FastSet<NodeId>,
+    watched_tracks: rf_util::FastSet<NodeId>,
+    /// Nodes whose animations stopped because they were hidden: shown
+    /// again, they are styled again and start them anew.
+    hidden_stopped: rf_util::FastSet<NodeId>,
 }
 
 /// What a node that was hidden keeps until its transition ends: the
@@ -1813,12 +1841,16 @@ struct Playing {
     /// [`Animator::active`]. A node with only scroll-driven animations is
     /// styled again only when a progress changes.
     timed: bool,
+    /// What each animation sent of its events (animate/events.rs); empty
+    /// when none is watched.
+    watch: Vec<Watch>,
 }
 
 impl Playing {
-    fn new(value: Arc<str>, list: Arc<Vec<Animation>>, now: f64) -> Playing {
+    fn new(value: Arc<str>, list: Arc<Vec<Animation>>, now: f64, watched: bool) -> Playing {
         let n = list.len();
-        Playing { value, timed: list.iter().any(|a| !a.driven()), list, clocks: vec![Clock { start: now, paused: None }; n], progress: vec![None; n] }
+        let watch = if watched { vec![Watch::NEW; n] } else { Vec::new() };
+        Playing { value, timed: list.iter().any(|a| !a.driven()), list, clocks: vec![Clock { start: now, paused: None }; n], progress: vec![None; n], watch }
     }
 }
 
@@ -1882,6 +1914,13 @@ pub(crate) struct Running {
     pub fields: u128,
 }
 
+/// The transitions `old` of `node` were dropped before their end.
+fn cancel_tracks(node: NodeId, mut old: Vec<Track>, now: f64, listen: u8, events: &mut Vec<MotionEvent>) {
+    for t in old.iter_mut().filter(|t| t.watch.watched) {
+        events::track_cancel(node, t, now, listen, events);
+    }
+}
+
 /// `width` and `height`: sizes that can animate to and from `auto`.
 fn is_size(field: usize) -> bool {
     matches!(FIELDS[field].name, "width" | "height")
@@ -1895,6 +1934,12 @@ impl Animator {
         let p = Arc::new(parse(value, errors));
         self.parsed.insert(value.clone(), p.clone());
         p
+    }
+
+    /// A `transition` value that keeps a node shown while its `display`
+    /// turns `none` (`display ... allow-discrete`).
+    pub fn holds_display(&mut self, value: &Arc<str>, errors: &mut Vec<String>) -> bool {
+        self.specs(value, errors).iter().any(|s| s.holds(Discrete::Display).is_some())
     }
 
     /// `cs` is the new target style. Start tracks for changed fields, then
@@ -1927,8 +1972,8 @@ impl Animator {
         let prev = match before {
             Before::Last => self.targets.get(&node),
             Before::Starting(start) => {
-                if !self.tracks.is_empty() {
-                    self.tracks.remove(&node);
+                if !self.tracks.is_empty() && let Some(old) = self.tracks.remove(&node) {
+                    cancel_tracks(node, old, now, self.listen, &mut self.events);
                 }
                 start
             }
@@ -1957,8 +2002,8 @@ impl Animator {
         }
         let held = || self.holds.get(&node).and_then(|h| h.display).is_some_and(|(_, until)| now < until);
         let hidden = hidden_above || (new_target.layout.display == rf_layout::Display::None && !held());
-        if hidden && !self.tracks.is_empty() {
-            self.tracks.remove(&node);
+        if hidden && !self.tracks.is_empty() && let Some(old) = self.tracks.remove(&node) {
+            cancel_tracks(node, old, now, self.listen, &mut self.events);
         }
         if let Some(prev) = prev.filter(|_| !hidden) {
             for (f, field) in FIELDS.iter().enumerate() {
@@ -1979,7 +2024,9 @@ impl Animator {
                 // start from what is on screen now; a turn back is shorter (see `turn_factor`)
                 let (mut from, back, factor) = match tracks.iter().position(|t| t.field == f) {
                     Some(i) => {
-                        let t = tracks.swap_remove(i);
+                        let mut t = tracks.swap_remove(i);
+                        // (a new value replaces it: as on the web, it is cancelled)
+                        events::track_cancel(node, &mut t, now, self.listen, &mut self.events);
                         let shown = t.value(now).0;
                         if t.back == new {
                             let p = eased(now, t.start, t.delay, t.duration, t.easing);
@@ -2005,7 +2052,13 @@ impl Animator {
                 if pending {
                     self.pending.push(node);
                 }
-                tracks.push(Track { field: f, from, to: new.clone(), end: new, pending, back, factor, start: now, delay, duration, easing: spec.easing });
+                let watched = self.listen & TRANSITION_BITS != 0;
+                let track = Track { field: f, from, to: new.clone(), end: new, pending, back, factor, start: now, delay, duration, easing: spec.easing, watch: TrackWatch { watched, started: false } };
+                if watched {
+                    events::track_run(node, &track, self.listen, &mut self.events);
+                    self.watched_tracks.insert(node);
+                }
+                tracks.push(track);
             }
         }
         // (a target style is read when a transition starts: it holds its shared values)
@@ -2045,8 +2098,12 @@ impl Animator {
             }
         }
         if let Some(tracks) = self.tracks.get_mut(&node) {
-            tracks.retain(|t| {
+            let (listen, events) = (self.listen, &mut self.events);
+            tracks.retain_mut(|t| {
                 let (v, done) = t.value(now);
+                if t.watch.watched {
+                    events::track_due(node, t, now, listen, events);
+                }
                 if done {
                     // at its end: `cs` holds that value as the cascade made
                     // it. (Not written again from the track: some values do
@@ -2211,9 +2268,16 @@ impl Animator {
             }
         };
         let fresh = !self.playing.contains_key(&node);
+        let watching = self.listen & ANIMATION_BITS != 0;
         if fresh {
-            self.playing.insert(node, Playing::new(value.clone(), list.clone(), now));
+            self.playing.insert(node, Playing::new(value.clone(), list.clone(), now, watching));
             self.started += list.iter().any(|a| !a.driven()) as u64;
+            if watching {
+                self.watched_anims.insert(node);
+            }
+            if !self.hidden_stopped.is_empty() {
+                self.hidden_stopped.remove(&node);
+            }
         }
         let p = self.playing.get_mut(&node).expect("just put in");
         let mut list_changed = fresh;
@@ -2223,6 +2287,8 @@ impl Animator {
             // state does not start it again); a new name starts now.
             let mut used = vec![false; p.list.len()];
             let mut began = false;
+            let watched = watching || !p.watch.is_empty();
+            let mut watch = Vec::new();
             let (clocks, progress): (Vec<Clock>, Vec<Option<f32>>) = list
                 .iter()
                 .enumerate()
@@ -2231,19 +2297,34 @@ impl Animator {
                     match (j < p.list.len() && same(j)).then_some(j).or_else(|| (0..p.list.len()).find(|&k| same(k))) {
                         Some(k) => {
                             used[k] = true;
+                            if watched {
+                                watch.push(p.watch.get(k).copied().unwrap_or(Watch::OFF));
+                            }
                             // (another timeline or range: its progress is looked at again)
                             let keep = p.list[k].timeline == a.timeline && p.list[k].range == a.range;
                             (p.clocks[k], if keep { p.progress[k] } else { None })
                         }
                         None => {
                             began |= !a.driven();
+                            if watched {
+                                watch.push(if watching { Watch::NEW } else { Watch::OFF });
+                            }
                             (Clock { start: now, paused: None }, None)
                         }
                     }
                 })
                 .unzip();
+            // the animations that left the list stop: those that ran are cancelled
+            for (k, w) in p.watch.iter_mut().enumerate() {
+                if !used[k] {
+                    events::animation_cancel(node, &p.list[k], &p.clocks[k], w, now, self.listen, &mut self.events);
+                }
+            }
+            if watch.iter().any(|w| !w.done()) {
+                self.watched_anims.insert(node);
+            }
             p.timed = list.iter().any(|a| !a.driven());
-            (p.value, p.list, p.clocks, p.progress) = (value.clone(), list.clone(), clocks, progress);
+            (p.value, p.list, p.clocks, p.progress, p.watch) = (value.clone(), list.clone(), clocks, progress, watch);
             self.started += began as u64;
             list_changed = true;
         }
@@ -2503,22 +2584,54 @@ impl Animator {
         (self.started, self.tracks.len() as u64 + ((self.playing.len() as u64) << 20) + ((self.var_tracks.len() as u64) << 40) + ((self.holds.len() as u64) << 60) + ((self.shapes.count() as u64) << 50))
     }
 
-    pub fn stop_animations(&mut self, node: NodeId) {
+    /// The node's keyframe animations stop (its `animation` is none now,
+    /// or it is hidden): those that ran and are watched are cancelled.
+    pub fn stop_animations(&mut self, node: NodeId, now: f64) {
         // (most nodes never had one: no hashing then)
-        if !self.playing.is_empty() && self.playing.remove(&node).is_some() && self.driven.remove(&node) {
-            self.driven_version += 1;
+        if self.playing.is_empty() {
+            return;
+        }
+        if let Some(mut p) = self.playing.remove(&node) {
+            for (k, w) in p.watch.iter_mut().enumerate() {
+                events::animation_cancel(node, &p.list[k], &p.clocks[k], w, now, self.listen, &mut self.events);
+            }
+            if self.driven.remove(&node) {
+                self.driven_version += 1;
+            }
         }
     }
 
-    /// Forget a node with no transitions any more.
-    pub fn clear(&mut self, node: NodeId) {
+    /// The node or a node above it is `display: none` now, as on the web:
+    /// its keyframe animations and transitions are cancelled, and the
+    /// animations start anew when it shows again (see [`Animator::shown`]).
+    pub fn hide(&mut self, node: NodeId, now: f64) {
+        if !self.playing.is_empty() && self.playing.contains_key(&node) {
+            self.stop_animations(node, now);
+            self.hidden_stopped.insert(node);
+        }
+        if !self.tracks.is_empty() && let Some(old) = self.tracks.remove(&node) {
+            cancel_tracks(node, old, now, self.listen, &mut self.events);
+        }
+    }
+
+    /// A node that [`Animator::hide`] stopped shows again: true when it
+    /// must be styled again to start its animations.
+    pub fn shown(&mut self, node: NodeId) -> bool {
+        !self.hidden_stopped.is_empty() && self.hidden_stopped.remove(&node)
+    }
+
+
+
+    /// Forget a node with no transitions any more: the running ones are
+    /// cancelled.
+    pub fn clear(&mut self, node: NodeId, now: f64) {
         if !self.targets.is_empty()
             && let Some(old) = self.targets.remove(&node)
         {
             rf_core::style::TextStyle::unpin(old.text.handles());
         }
-        if !self.tracks.is_empty() {
-            self.tracks.remove(&node);
+        if !self.tracks.is_empty() && let Some(old) = self.tracks.remove(&node) {
+            cancel_tracks(node, old, now, self.listen, &mut self.events);
         }
         if !self.holds.is_empty() {
             self.holds.remove(&node);
@@ -2528,10 +2641,10 @@ impl Animator {
     /// End the transitions of a node now, and forget the values it had:
     /// its next style starts no transition. See [`crate::Ui::finish_transitions`].
     /// Returns true if a transition ran.
-    pub fn finish(&mut self, node: NodeId) -> bool {
+    pub fn finish(&mut self, node: NodeId, now: f64) -> bool {
         let ran = self.tracks.contains_key(&node) || self.var_tracks.contains_key(&node) || self.holds.contains_key(&node);
         let ran = self.shapes.finish(node) || ran;
-        self.clear(node);
+        self.clear(node, now);
         self.clear_vars(node);
         ran
     }
@@ -2548,9 +2661,24 @@ impl Animator {
     /// animations and sizes still to be measured. (Its slot may hold
     /// another node soon: nothing of it may reach that one.)
     pub fn forget(&mut self, node: NodeId) {
-        self.clear(node);
+        // (as on the web, a node that is removed sends no events)
+        if !self.watched_tracks.is_empty() {
+            self.watched_tracks.remove(&node);
+            if let Some(ts) = self.tracks.get_mut(&node) {
+                ts.iter_mut().for_each(|t| t.watch.watched = false);
+            }
+        }
+        if !self.watched_anims.is_empty() && self.watched_anims.remove(&node)
+            && let Some(p) = self.playing.get_mut(&node)
+        {
+            p.watch.clear();
+        }
+        if !self.hidden_stopped.is_empty() {
+            self.hidden_stopped.remove(&node);
+        }
+        self.clear(node, 0.0);
         self.clear_vars(node);
-        self.stop_animations(node);
+        self.stop_animations(node, 0.0);
         self.shapes.forget(node);
         if !self.pending.is_empty() {
             self.pending.retain(|&n| n != node);
@@ -2572,6 +2700,9 @@ impl Animator {
         self.driven.retain(|n| alive(*n));
         self.var_targets.retain(|n, _| alive(*n));
         self.var_tracks.retain(|n, _| alive(*n));
+        self.watched_anims.retain(|n| alive(*n));
+        self.watched_tracks.retain(|n| alive(*n));
+        self.hidden_stopped.retain(|n| alive(*n));
         self.shapes.prune(alive);
     }
 
@@ -2844,7 +2975,7 @@ impl crate::Ui {
     /// ui.set(node, "left", 120.0).unwrap(); // no slide to 120
     /// ```
     pub fn finish_transitions(&mut self, node: NodeId) {
-        let ran = self.frame.animator.finish(node);
+        let ran = self.frame.animator.finish(node, self.animation_time());
         self.frame.finish_glide(node);
         if ran {
             // (with no other change the node still has to show its end values)

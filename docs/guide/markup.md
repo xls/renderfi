@@ -417,6 +417,8 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 | `on-rotate` | `rotate-start`, `rotate`, `rotate-end` | two fingers turn over the node; the payload is the angle since the start, in degrees |
 | `on-resize` | `resize` | after the layout of a frame in which the content box got another size, and once at the start (`ResizeObserver`). `dx`, `dy`: the width and the height. See [observers](observers.md) |
 | `on-intersect` | `intersect` | the node came into view, left it, or crossed a value of `intersect-threshold`, and once at the start (`IntersectionObserver`). The payload is true while it is in view; `dx` is the part that shows. `intersect-root`, `intersect-margin` and `intersect-once` set it up. See [observers](observers.md) |
+| `on-animationstart`, `on-animationiteration`, `on-animationend`, `on-animationcancel` | the same names | a CSS keyframe animation of the node or of a node inside it started, began an iteration, ended or was cancelled. The payload is the animation name, `dx` the elapsed time; it fires in `ui.update`. See [Animation and transition events](css.md#animation-and-transition-events) |
+| `on-transitionrun`, `on-transitionstart`, `on-transitionend`, `on-transitioncancel` | the same names | a CSS transition was made, started, ended or was cancelled. The payload is the property name, `dx` the elapsed time |
 | `on-change` | `change` | an `input` was edited (and widgets: their value changed) |
 | `on-submit` | `submit` | Enter in an `input` |
 
@@ -434,11 +436,11 @@ What `ui.input(...)` returns is a `Vec<Action>`:
 | field | meaning |
 |---|---|
 | `name` | The value of the handler property, like `"file.save"`. |
-| `event` | `"click"`, `"press"`, `"release"`, `"double-click"`, `"key"`, `"enter"`, `"leave"`, `"dismiss"`, `"drag-start"`, `"drag"`, `"drag-end"`, `"drag-cancel"`, `"change"`, `"submit"`, the gesture events (`"pan"`, `"tap"` ...) and `"motion-end"`. |
+| `event` | `"click"`, `"press"`, `"release"`, `"double-click"`, `"key"`, `"enter"`, `"leave"`, `"dismiss"`, `"drag-start"`, `"drag"`, `"drag-end"`, `"drag-cancel"`, `"change"`, `"submit"`, the gesture events (`"pan"`, `"tap"` ...), the animation and transition events (`"animationend"`, `"transitionend"` ...) and `"motion-end"`. |
 | `node` | The node that has the handler. |
 | `target` | The deepest node under the pointer. For `drag-end`, the drop target. |
 | `x`, `y` | Pointer position in logical pixels. |
-| `dx`, `dy` | For drag and pan events: the offset from where the drag started. |
+| `dx`, `dy` | For drag and pan events: the offset from where the drag started. For animation and transition events, `dx` is the elapsed time in seconds. |
 | `vx`, `vy` | For `pan`, `pan-end` and `swipe`: the speed of the pointer in px/s (at `pan-end`: when it went up, for a fling). |
 | `button` | `PointerButton::Primary`, `Middle` or `Secondary` (right click). In C and the bindings it is a number, as on the web: 0 primary, 1 middle, 2 secondary, 3 back, 4 forward. |
 | `key`, `mods` | For `key` actions (and drags: the modifiers held). |

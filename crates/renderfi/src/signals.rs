@@ -605,6 +605,44 @@ struct Reader<'a> {
     sigs: &'a [Sid],
 }
 
+/// The event object that a handler in braces reads as `event`, as an
+/// inline handler of the web does (`event.animationName`).
+pub(crate) struct HandlerEvent {
+    /// The fields, by name without `event.`.
+    pub fields: Vec<(&'static str, Value)>,
+}
+
+impl HandlerEvent {
+    /// The value of path `event.name`; None for a path that is not `event.*`.
+    fn field(&self, path: &str) -> Option<Value> {
+        let name = path.strip_prefix("event.")?;
+        Some(self.fields.iter().find(|(n, _)| *n == name).map_or(Value::Null, |(_, v)| v.clone()))
+    }
+}
+
+/// A [`Reader`] where some names are fields of the event.
+struct EventReader<'a> {
+    inner: Reader<'a>,
+    fields: &'a [Option<Value>],
+}
+
+impl expr::Scope for EventReader<'_> {
+    fn get(&mut self, name: usize) -> Value {
+        match &self.fields[name] {
+            Some(v) => v.clone(),
+            None => self.inner.get(name),
+        }
+    }
+    fn rows(&mut self, name: usize) -> Option<usize> {
+        self.fields[name].is_none().then(|| self.inner.rows(name)).flatten()
+    }
+    fn each(&mut self, name: usize, field: &str, f: &mut dyn FnMut(&Value)) {
+        if self.fields[name].is_none() {
+            self.inner.each(name, field, f);
+        }
+    }
+}
+
 impl expr::Scope for Reader<'_> {
     fn get(&mut self, name: usize) -> Value {
         let s = self.sigs[name];
@@ -1511,6 +1549,13 @@ impl Ui {
     /// run with the names of the row (`scope`) and of the component
     /// instance the node is in, and its value is written to the signal.
     pub(crate) fn run_handler(&mut self, node: NodeId, name: &str) {
+        self.run_handler_with(node, name, None);
+    }
+
+    /// [`Ui::run_handler`] with the event object of the web: the paths
+    /// `event.*` of the expression read the fields of `event` (an
+    /// animation event: `event.animationName`, `event.elapsedTime`).
+    pub(crate) fn run_handler_with(&mut self, node: NodeId, name: &str, event: Option<&HandlerEvent>) {
         let Some((source, scope)) = name[1..].rsplit_once("}@") else { return };
         let expr = match self.signals.exprs.get(source, Form::Handler) {
             Ok(e) => e,
@@ -1519,7 +1564,7 @@ impl Ui {
         let target = expr.assign.clone().unwrap_or_default();
         let locale_write = crate::locales::is_locale_signal(&target);
         // a document that is not trusted writes and reads only what its policy lists
-        if let Some(why) = self.document_handler(node, &expr) {
+        if let Some(why) = self.document_handler(node, &expr, event.is_some()) {
             return self.frame.warn(format!("handler {{{source}}}: {why}"));
         }
         let host = self.component_host(node);
@@ -1527,7 +1572,9 @@ impl Ui {
             "" => self.data.scope_take(),
             s => self.data.scope_replace(s),
         };
-        let sigs: Result<Vec<Sid>, ()> = expr.names.iter().map(|n| self.resolve_name(n, host)).collect();
+        // (the names `event.*` read the event, not a signal)
+        let fields: Vec<Option<Value>> = expr.names.iter().map(|n| event.and_then(|e| e.field(n))).collect();
+        let sigs: Result<Vec<Sid>, ()> = expr.names.iter().zip(&fields).map(|(n, f)| if f.is_some() { Ok(0) } else { self.resolve_name(n, host) }).collect();
         let local = host.and_then(|h| self.component_local(h, &target));
         let to = match local {
             _ if locale_write => Ok(0),
@@ -1544,7 +1591,11 @@ impl Ui {
             return self.frame.warn(format!("handler {{{source}}}: {why}"));
         };
         self.signals.evaluations.set(self.signals.evaluations.get() + 1);
-        let (v, bad) = expr.eval(&mut Reader { signals: &self.signals, sigs: &sigs });
+        let reader = Reader { signals: &self.signals, sigs: &sigs };
+        let (v, bad) = match event {
+            Some(_) => expr.eval(&mut EventReader { inner: reader, fields: &fields }),
+            None => expr.eval(&mut { reader }),
+        };
         if bad {
             return self.frame.warn(format!("handler {{{source}}}: a value has a type that an operator or a function cannot use; nothing is written"));
         }

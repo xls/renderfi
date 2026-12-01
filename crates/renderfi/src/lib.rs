@@ -72,6 +72,7 @@ mod touch;
 mod dnd;
 pub use dnd::{AUTO_SCROLL_EDGE, AUTO_SCROLL_SPEED};
 pub mod motion;
+mod motion_events;
 mod observe;
 pub use observe::{ObserverEntry, ObserverId, ObserverInfo, ObserverKind, ObserverStats, ResizeBox};
 mod layers;
@@ -388,6 +389,8 @@ pub struct Ui {
     scopes: scope::Scopes,
     /// Resize and intersection observers (observe.rs).
     observers: observe::Observers,
+    /// The nodes with handlers of animation and transition events (motion_events.rs).
+    motion_listeners: motion_events::MotionListeners,
 }
 
 /// Code that runs for each new node of a type, at the start of the next
@@ -470,6 +473,7 @@ impl Ui {
             motions: Default::default(),
             scopes: Default::default(),
             observers: Default::default(),
+            motion_listeners: Default::default(),
         };
         // `:state(name)` reads the words of `states` (see `set_custom_state`)
         ui.ctx.allow_free_attribute("states");
@@ -1608,6 +1612,7 @@ impl Ui {
         self.viewport = (width, height);
         self.sync_styles(); // (a sheet from a file that arrived, a component's sheet)
         self.observe_markup(); // nodes with on-resize, on-intersect, in-view ... (observe.rs)
+        self.motion_listeners_sync(); // nodes with on-animationend, on-transitionend ... (motion_events.rs)
         let inputs = frame::StyleInputs {
             registered: &self.registered,
             index: self.style_index.as_ref(),
@@ -1685,6 +1690,9 @@ impl Ui {
             return self.update(width, height);
         }
         self.data.virtual_passes = 0;
+        // the events of animations and transitions: handlers in braces
+        // write signals, which show in this frame (motion_events.rs)
+        self.motion_events();
         // signals written while the frame was made (a widget in its layout)
         if self.signals.pending() && self.signal_reruns < 4 {
             self.signal_reruns += 1;
@@ -2131,6 +2139,8 @@ mod cache_tests;
 mod skip_tests;
 #[cfg(test)]
 mod observe_tests;
+#[cfg(test)]
+mod motion_events_tests;
 #[cfg(test)]
 mod columns_tests;
 #[cfg(test)]
