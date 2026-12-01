@@ -1,0 +1,24 @@
+<link rel="preset" href="html">
+<body style="margin: 0; padding: 10px; font: 16px sans-serif">
+  <!-- Form attributes a port's pages use (a feedback field, a postcode, a phone field).
+       Chromium (headless, 16 px sans-serif, body padding 10 px), measured 2026-12-01:
+         textarea rows="6"  306x114   (six lines tall; width 300 + 2 px padding + 1 px border)
+         textarea           306x42    (two lines, the default)
+         t3, t4: the same with the font, padding and border written out (the widgets' skin gives
+         a field another look): 306x114 and 306x42
+         c, cols="10" rows="3" in 20px/30px monospace: 135x90 (10 x 12 px and 15 px for the
+         scroll bar Chromium keeps)
+         input maxlength=4  typing "123456" keeps "1234", also when maxlength is bound
+       renderfi gave the textareas three lines with "unknown attribute 'rows'", and a bound
+       maxlength={...} warned "unknown attribute 'maxlength'" and was left out; autocapitalize and
+       autocorrect warned too. The typing is checked in crates/renderfi/src/html_elements_tests.rs
+       (maxlength_written_or_bound_stops_typing) and crates/rf-widgets/tests/html.rs. -->
+  <textarea id="t" rows="6" style="width: 300px"></textarea>
+  <textarea id="t2" style="width: 300px"></textarea>
+  <textarea id="t3" rows="6" style="width: 300px; font: 13px/18px monospace; padding: 2px; border: 1px solid #767676"></textarea>
+  <textarea id="t4" style="width: 300px; font: 13px/18px monospace; padding: 2px; border: 1px solid #767676"></textarea>
+  <textarea id="c" rows="3" cols="10" style="font: 20px/30px monospace; padding: 0; border: 0"></textarea>
+  <input id="i" maxlength="4" style="width: 200px">
+  <input id="i2" maxlength={true ? "4" : "12"} style="width: 200px">
+  <input id="i3" type="tel" autocapitalize="none" autocorrect="off" autocomplete="tel" inputmode="tel" enterkeyhint="done" spellcheck="false">
+</body>

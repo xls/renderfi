@@ -226,7 +226,7 @@ Rules go in the markup. A `form` checks its fields, CSS shows their state, `fiel
 | rule | on | the field is right when |
 |---|---|---|
 | `required` | `input`, `textarea`, `select`, `combo-box`, `radio-group`, `date-picker`, `time-picker`, `checkbox`, `toggle` | it is not empty (a select, combo-box or picker has a value, a radio is chosen, a checkbox is checked) |
-| `min-length`, `max-length` | `input`, `textarea` | it has at least / at most this many characters (`max-length` does not stop typing) |
+| `min-length`, `max-length` | `input`, `textarea` | it has at least / at most this many characters (typing and pasting stop at `max-length`) |
 | `pattern` | `input`, `textarea` | the whole text matches the pattern (see below) |
 | `min`, `max` | `input`, `textarea` | the text is a number in this range (written the user's way, `2,5` in German, or with a point) |
 | `step` | `input`, `textarea` | the number is `min` (or 0) plus a whole number of steps (`any` or empty: no step); message `validation.step` (`{step}`) |

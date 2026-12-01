@@ -201,6 +201,9 @@ const PROBES: &[Probe] = &[
     // content area (Chromium: 12.41 x 15 for the b)
     probe("inline-margin-box.rfml", 300.0, 300.0, &["#a h = #plain h", "#b h = #plain h", "#c h = #plain h", "#a w = #b w", "#b w = #c w + 1.56", "#c w < #c w + 6", "#b x = 0", "#c x = 0", "#d w = #plain w + 8", "#d h = #plain h + 6", "#e h = #plain h", "#e w = #plain w", "#f h = #plain h", "#g h > #plain h", "#g x = 0", "#g2 right = 100", "#k right = #kref right", "#g2 x = #gpre right + 11", "#g2 h > #plain h"]),
     probe("custom-property-in-where.rfml", 412.0, 200.0, &["#a color = #white color", "#b color = #white color", "#c color = #white color", "#d color = #white color", "#e color = #white color", "#red color < #white color"]),
+    // textarea rows (6, and 2 by default) and cols, and a bound maxlength; the soft
+    // keyboard attributes give no warning
+    probe("form-attrs.rfml", 412.0, 600.0, &["no warnings", "#t h > #t2 h", "#t w = #t2 w", "#t3 w = 306", "#t3 h = 114", "#t4 w = 306", "#t4 h = 42", "#c w = 135", "#c h = 90", "#i2 w = #i w"]),
 ];
 
 /// The page of a probe, laid out, its pictures loaded.
