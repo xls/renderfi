@@ -2064,7 +2064,7 @@ Guide: `docs/guide/widgets.md`, "Composite widgets".
 
 ### 2.8.1 Markup components (`renderfi/src/component.rs`)
 
-`<component name="card" props="title count:int=0" actions="visit">` with
+`<component name="card" scoped props="title count:int=0" actions="visit">` with
 a template, used as `<card title="Mars">...</card>`. Guide:
 `docs/guide/components.md`.
 

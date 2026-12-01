@@ -322,7 +322,7 @@ A component has three kinds of names that its template reads: props, state and b
 /// A component with state of its own (`open`), and one that reads and
 /// writes a signal of the outside through a prop of kind `bind` (`value`).
 pub const COMPONENTS: &str = r##"
-<component name="disclosure" props="title" state="open:bool=false">
+<component name="disclosure" scoped props="title" state="open:bool=false">
   <box class="head" on-click={open = !open}>
     <text class="mark">{open ? "▾" : "▸"}</text>
     <text>{title}</text>
@@ -330,7 +330,7 @@ pub const COMPONENTS: &str = r##"
   <show when={open}><slot/></show>
 </component>
 
-<component name="stepper" props="value:bind step:int=1">
+<component name="stepper" scoped props="value:bind step:int=1">
   <button class="minus" on-click={value = value - step}><text>-</text></button>
   <text class="value">{value}</text>
   <button class="plus" on-click={value = value + step}><text>+</text></button>

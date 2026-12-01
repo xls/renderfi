@@ -89,7 +89,7 @@ The markup of the port is `examples/port/tasks.rfml`. `TaskItem` became a compon
 ```html
 <link rel="preset" href="html">
 <body>
-  <component name="task-item" props="title done:bind" actions="remove" role="listitem">
+  <component name="task-item" scoped props="title done:bind" actions="remove" role="listitem">
     <style scoped>
       label { flex: 1; display: flex; align-items: center; gap: 0.5rem }
       :host(.done) .title { text-decoration: line-through; color: var(--muted, #6b7385) }

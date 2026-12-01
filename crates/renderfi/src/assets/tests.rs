@@ -467,8 +467,8 @@ fn app_files_load_on_a_thread_and_arrive_as_events() {
 
 // ---- components ------------------------------------------------------------------
 
-const CARD_V1: &str = r#"<component name="card" props="title"><text class="t">{title}</text><box class="body"><slot/></box></component>"#;
-const CARD_V2: &str = r#"<component name="card" props="title"><style scoped>.t2 { color: #00ff00 }</style><box class="body2"><slot/></box><text class="t2">New: {title}</text></component>"#;
+const CARD_V1: &str = r#"<component name="card" scoped props="title"><text class="t">{title}</text><box class="body"><slot/></box></component>"#;
+const CARD_V2: &str = r#"<component name="card" scoped props="title"><style scoped>.t2 { color: #00ff00 }</style><box class="body2"><slot/></box><text class="t2">New: {title}</text></component>"#;
 
 /// The text of the first node inside instance `host` that has one.
 fn first_text(ui: &Ui, host: NodeId) -> String {
@@ -510,7 +510,7 @@ fn component_files_reload_in_place() {
     assert_eq!(ui.layout(t2).unwrap().style.text.color, 0xFF00_FF00, "the new scoped style applies");
     assert!(ui.asset_events().contains(&AssetEvent::Changed { path: "card.rfml".into() }));
     // a broken edit keeps the old definition and warns
-    rewrite(&dir.join("card.rfml"), r#"<component name="card"><text>unclosed</component>"#);
+    rewrite(&dir.join("card.rfml"), r#"<component name="card" scoped><text>unclosed</component>"#);
     ui.check_assets();
     ui.update(200.0, 200.0);
     assert_eq!(first_text(&ui, card), "New: Venus");

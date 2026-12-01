@@ -6,7 +6,7 @@ use renderfi_c::generated::*;
 use renderfi_c::*;
 use std::ffi::c_char;
 
-const CARD: &str = r#"<component name="card" props="title count:int=0" actions="visit">
+const CARD: &str = r#"<component name="card" scoped props="title count:int=0" actions="visit">
   <text class="title">{title} ({count})</text>
   <slot/>
 </component>"#;
@@ -28,7 +28,7 @@ fn components_from_c() {
         let mut ctx: RfContext = std::ptr::null_mut();
         assert_eq!(rfCreateContext(&ci, &mut ctx), RF_SUCCESS);
         assert_eq!(rfLoadComponents(ctx, CARD.as_ptr() as *const c_char, CARD.len()), RF_SUCCESS);
-        let bad = "<component name='x' props='a:vector'/>";
+        let bad = "<component name='x' scoped props='a:vector'/>";
         assert_eq!(rfLoadComponents(ctx, bad.as_ptr() as *const c_char, bad.len()), RF_ERROR_PARSE);
 
         // listed, and reflected like any type

@@ -101,7 +101,7 @@ impl ScriptHost for StepHost {
 // region: use
 const PAGE: &str = r#"
 <box style="flex-direction: column; gap: 8; padding: 16">
-  <component name="step-counter" props="count:int=0" style="flex-direction: row; gap: 8; align-items: center">
+  <component name="step-counter" scoped props="count:int=0" style="flex-direction: row; gap: 8; align-items: center">
     <script type="text/x-steps">
       inc: add count 1
       big: add count 10

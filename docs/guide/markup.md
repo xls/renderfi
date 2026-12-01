@@ -16,7 +16,7 @@ Anything markup can do, code can do with `Ui::add` and `Ui::set` (see [the Rust 
 - Attribute values are quoted (`"` or `'`), or `{path}` for a data binding, or missing (a flag).
 - A flag is `true`: `<checkbox checked/>`. A string `"false"` is `false`.
 - `<style>` holds CSS. Its rules apply to the whole UI, not only to this markup. `<style scoped>` inside a `<component>` applies to the component only.
-- `<component name="...">` defines a reusable piece of UI, used by its name: see [Components](components.md). It does not count as the root.
+- `<component name="..." scoped>` defines a reusable piece of UI, used by its name: see [Components](components.md). It does not count as the root.
 - `<!-- comments -->`, and the entities `&amp; &lt; &gt; &quot; &apos; &nbsp; &#NN; &#xNN;`.
 - `<script type="...">` holds code for a script host of the app: see [Script sections](#script-sections). It makes no node.
 - No `<!DOCTYPE>`, no bare `&`, no unquoted values.

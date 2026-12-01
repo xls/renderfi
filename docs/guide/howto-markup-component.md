@@ -10,7 +10,7 @@ The example is `<setting-card>` of the app template (`templates/app/assets/compo
 
 ```html
 <!-- from: templates/app/assets/components.rfml#setting-card -->
-<component name="setting-card" props="title hint=''" actions="reset" role="group">
+<component name="setting-card" scoped props="title hint=''" actions="reset" role="group">
   <style scoped>
     :host { flex-direction: column; align-items: center; gap: 8; padding: 12; width: 170;
             border-radius: 10; border-width: 1; border-color: var(--line, #3a3f48);

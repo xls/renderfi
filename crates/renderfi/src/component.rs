@@ -1,7 +1,7 @@
 //! Markup components: a node type made in markup.
 //!
 //! ```html
-//! <component name="card" props="title image subtitle='' count:int=0" actions="visit" role="group">
+//! <component name="card" scoped props="title image subtitle='' count:int=0" actions="visit" role="group">
 //!   <style scoped> :host { padding: 12 } .title { font-weight: bold } </style>
 //!   <image src="{image}"/>
 //!   <text class="title">{title}</text>
@@ -239,6 +239,14 @@ struct Spec {
     /// Its `<script>` sections, checked (script.rs).
     scripts: Vec<crate::script::Pending>,
 }
+
+/// Has the `<component>` at `c` the word `scoped`: a node type with a
+/// style scope of its own? Without it a component has no node of its own.
+fn is_scoped(doc: &Document, c: usize) -> bool {
+    matches!(&doc.nodes[c].kind, NodeKind::Element { attrs, .. } if attrs.iter().any(|a| a.name == "scoped" && !matches!(&a.value, AttrValue::String(v) if v == "false")))
+}
+
+const OPEN_NOT_BUILT: &str = "a <component> without the word scoped has no node of its own, and this kind is not built yet; write <component name=\"...\" scoped> for a component that is a node type with a style scope";
 
 fn diag(pos: Pos, message: impl Into<String>) -> Diagnostic {
     Diagnostic { pos, message: message.into() }
@@ -597,6 +605,10 @@ impl Ui {
                 errors.push(diag(doc.nodes[c].pos, "a <component> cannot be inside another <component>; put it next to it"));
                 continue;
             }
+            if !is_scoped(doc, c) {
+                errors.push(diag(doc.nodes[c].pos, OPEN_NOT_BUILT));
+                continue;
+            }
             if let Some(mut s) = self.read_spec(doc, c, &mut errors) {
                 let (own, others): (Vec<_>, Vec<_>) = scripts.into_iter().partition(|b| b.component == Some(c));
                 scripts = others;
@@ -696,6 +708,8 @@ impl Ui {
             };
             match (a.name.as_str(), text) {
                 ("name", Some(n)) => name = n.trim().to_string(),
+                // (the kind: a node type with a style scope; see `is_scoped`)
+                ("scoped", None) => {}
                 ("base", Some(b)) => base = b.trim().to_string(),
                 ("doc", Some(d)) => doc_text = d.to_string(),
                 ("props", Some(p)) => props = parse_props(p, a.pos, errors),
@@ -866,7 +880,7 @@ impl Ui {
             && !self.components.is_defined(ty)
             && !self.components.is_waiting(ty)
         {
-            return Err(format!("<component name=\"{}\">: there is a type of that name already", s.name));
+            return Err(format!("<component name=\"{}\" scoped>: there is a type of that name already", s.name));
         }
         let base_ty = self.ctx.registry().find(self.ctx.intern(&s.base)).ok_or_else(|| format!("<component base=\"{}\">: no such type", s.base))?;
         if self.components.is_defined(base_ty) || self.ctx.registry().find(name_atom).is_some_and(|t| self.ctx.registry().is_a(base_ty, t)) {
@@ -916,12 +930,12 @@ impl Ui {
         let events = s.actions.iter().map(|a| rf_core::EventDesc { name: a.clone(), handler: format!("on-{a}"), payload: None, doc: format!("Sent by the {} component.", s.name) }).collect();
         let ty = self.ctx.add_type_with_events(&s.name, &s.base, &doc, &refs, descs, events).map_err(|e| match e {
             Error::UnknownProperty { name, nearest, .. } => format!(
-                "<component name=\"{}\">: the attribute '{name}' is not a property of {}{} (attributes other than name, base, doc, props and actions are defaults of the base type's properties)",
+                "<component name=\"{}\" scoped>: the attribute '{name}' is not a property of {}{} (attributes other than name, base, doc, props and actions are defaults of the base type's properties)",
                 s.name,
                 s.base,
                 nearest.map(|n| format!("; did you mean '{n}'?")).unwrap_or_default()
             ),
-            e => format!("<component name=\"{}\">: {e}", s.name),
+            e => format!("<component name=\"{}\" scoped>: {e}", s.name),
         })?;
         self.ctx.set_component_type(ty, true);
         self.native.get_mut().types_changed();
@@ -991,7 +1005,7 @@ impl Ui {
             let free = attr.as_deref().is_some_and(|a| a == "style" || a.starts_with("--"));
             if !free && self.ctx.type_info(n).and_then(|t| t.property(prop)).is_none() {
                 let tag = self.ctx.type_info(n).and_then(|t| self.ctx.atom_name(t.name)).unwrap_or_default();
-                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\">: <{tag}> has no attribute '{}'", s.name, attr.as_deref().unwrap_or("text")))]);
+                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\" scoped>: <{tag}> has no attribute '{}'", s.name, attr.as_deref().unwrap_or("text")))]);
             }
             let mask = p.iter().fold(0u64, |m, x| if let Piece::Prop(i) = x { m | 1 << i } else { m });
             def.bindings.push(PBinding { node: pn, prop, pieces: p.clone().into(), mask });
@@ -1016,7 +1030,7 @@ impl Ui {
             let free = attr.as_deref().is_some_and(|a| a == "style" || a.starts_with("--"));
             if !nested_bind && !free && self.ctx.type_info(n).and_then(|t| t.property(prop)).is_none() {
                 let tag = self.ctx.type_info(n).and_then(|t| self.ctx.atom_name(t.name)).unwrap_or_default();
-                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\">: <{tag}> has no attribute '{}'", s.name, attr.as_deref().unwrap_or("text")))]);
+                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\" scoped>: <{tag}> has no attribute '{}'", s.name, attr.as_deref().unwrap_or("text")))]);
             }
             def.exprs.push(PExpr { node: pn, prop, source: source.as_str().into(), text: attr.is_none() });
         }
@@ -1025,7 +1039,7 @@ impl Ui {
                 def.slot_parents.push(i as u32);
             }
             if pn.ty == ty {
-                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\"> uses itself", s.name))]);
+                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\" scoped> uses itself", s.name))]);
             }
             if self.components.is_defined(pn.ty) || self.components.is_waiting(pn.ty) {
                 def.nested.push(i as u32);

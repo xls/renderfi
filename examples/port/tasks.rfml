@@ -9,7 +9,7 @@
        Rules of app.css that style the inside of a task (`.task label`,
        `.task.done .title`, `.remove`) are here as scoped style: a rule from
        outside stops at a component, as at a shadow root on the web. -->
-  <component name="task-item" props="title done:bind" actions="remove" role="listitem">
+  <component name="task-item" scoped props="title done:bind" actions="remove" role="listitem">
     <style scoped>
       label { flex: 1; display: flex; align-items: center; gap: 0.5rem }
       :host(.done) .title { text-decoration: line-through; color: var(--muted) }

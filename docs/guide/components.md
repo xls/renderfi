@@ -5,7 +5,7 @@ It is the markup way to make a widget. It is like an HTML custom element with a 
 
 ```html
 <box style="flex-direction: row; gap: 8; padding: 8; align-items: flex-start">
-  <component name="card" props="title subtitle=''">
+  <component name="card" scoped props="title subtitle=''">
     <style scoped>
       :host { flex-direction: column; gap: 4; padding: 10; border-radius: 8; background-color: #2a2d34 }
       .title { font-weight: bold }
@@ -19,7 +19,7 @@ It is the markup way to make a widget. It is like an HTML custom element with a 
 </box>
 ```
 
-- `<component name="card">` makes a new node type, `card`. Markup, CSS (`card { ... }`), `Ui::add`, the C API, reflection, the inspector, screen readers and [rf-testkit](testing.md) see it like any other type.
+- `<component name="card" scoped>` makes a new node type, `card`. Markup, CSS (`card { ... }`), `Ui::add`, the C API, reflection, the inspector, screen readers and [rf-testkit](testing.md) see it like any other type.
 - `props` are the attributes of a card. `{title}` shows one inside the template.
 - The children written inside `<card>...</card>` go where `<slot/>` is.
 - `<style scoped>` styles the inside of the component only.
@@ -41,7 +41,7 @@ Prop kinds: `string` (the default), `int`, `float`, `bool`, `color`, `length`, `
 
 ```html
 <box>
-  <component name="task" props="label done:bool count:int=0 tint:color=#4a8cff size:enum(small|large)=small" role="listitem">
+  <component name="task" scoped props="label done:bool count:int=0 tint:color=#4a8cff size:enum(small|large)=small" role="listitem">
     <text>{label} ({count})</text>
   </component>
   <task label="Write the docs" count="3" done/>
@@ -58,7 +58,7 @@ Everything inside `<component>` but `<style>` is the template. It is built **onc
 
 ```html
 <box>
-  <component name="file-row" props="name size:int=0">
+  <component name="file-row" scoped props="name size:int=0">
     <box class="row file-{name}"><text>{name} ({size} KB)</text></box>
   </component>
   <file-row name="report" size="12"/>
@@ -83,7 +83,7 @@ The children of a component node in markup (or appended in code) are its **light
 
 ```html
 <box>
-  <component name="panel" props="heading">
+  <component name="panel" scoped props="heading">
     <text style="font-weight: bold">{heading}</text>
     <box class="body"><slot><text>Nothing here yet.</text></slot></box>
     <box class="footer" style="flex-direction: row"><slot name="buttons"/></box>
@@ -123,7 +123,7 @@ When rules from outside and from inside set the same property, the outside wins,
     card::part(subtitle) { color: #a0b4d0 }
     card.chosen { border-color: #e0a040 }
   </style>
-  <component name="card" props="title subtitle">
+  <component name="card" scoped props="title subtitle">
     <style scoped>
       :host { padding: 10; border-width: 1; border-color: #3a3f48 }
       .title { font-weight: bold; color: var(--accent) }
@@ -146,7 +146,7 @@ A component says which actions it sends (`actions="visit"`). Inside the template
 
 ```html
 <box>
-  <component name="planet-row" props="name" actions="visit">
+  <component name="planet-row" scoped props="name" actions="visit">
     <text>{name}</text>
     <button on-click="@visit"><text>Visit</text></button>
   </component>
@@ -180,7 +180,7 @@ The example in [examples/components](../../examples/components) works this way: 
 A component name can start with a package name and a colon: `mylib:card`. Two packages can then both have a `card` without a clash. The package name follows the same rules as the name (lowercase letters, digits and `-`), and there is one colon, between the two.
 
 ```html
-<component name="mylib:card" props="title">
+<component name="mylib:card" scoped props="title">
   <text class="title">{title}</text>
 </component>
 <box>
@@ -200,7 +200,7 @@ A component name can start with a package name and a colon: `mylib:card`. Two pa
 /// `load_components` registers the type: from here on `<card>` works in
 /// markup, CSS, reflection, `Ui::add` and the C API.
 const CARD: &str = r##"
-<component name="card" props="title subtitle='' moons:int=0" actions="visit" role="group">
+<component name="card" scoped props="title subtitle='' moons:int=0" actions="visit" role="group">
   <style scoped>
     :host { flex-direction: column; gap: 4; padding: 10; border-radius: 8; width: 150; background-color: #2a2d34 }
     .title { font-weight: bold }
@@ -277,7 +277,7 @@ From C, a component's props are properties: `rfSetProperty`, `rfGetProperty`, `r
 
 ```html
 <box>
-  <component name="counter" props="count:int=0">
+  <component name="counter" scoped props="count:int=0">
     <script type="text/angelscript">
       void inc(Node self) {
           int n = int(self.get("count").integer);
@@ -308,7 +308,7 @@ renderfi runs no code for a component. When a component needs code:
 
 - **Actions** are the default: the app reacts to `on-visit` and sets props.
 - **A script section**: a `<script>` inside the component, run by a script host of the app. See [A script in a component](#a-script-in-a-component).
-- **A native component**: `<component name="labelled-meter" base="meter">` on a type registered with `Ui::register_native` (C: `rfRegisterType` with an `RfNativeWidgetInfo`) is that native widget, with the template's nodes laid out and painted over its drawing. A script host does the same through the C API: register the native type, then define the component on it.
+- **A native component**: `<component name="labelled-meter" scoped base="meter">` on a type registered with `Ui::register_native` (C: `rfRegisterType` with an `RfNativeWidgetInfo`) is that native widget, with the template's nodes laid out and painted over its drawing. A script host does the same through the C API: register the native type, then define the component on it.
 - **A composite**: [rf-widgets](widgets.md)' `Widgets::attach_composite(ui, ty, code)` gives a component type a `Composite`. The template makes the parts (so `Composite::build` is not called), `widget:` actions of the template go to the code, and it can open popups and take keys like the built-in widgets.
 
 ```rust
@@ -338,7 +338,7 @@ impl Composite for Stepper {
 pub fn stepper_type(ui: &mut Ui, widgets: &mut Widgets) -> Result<(), Error> {
     let types = ui
         .load_components(
-            r#"<component name="stepper" props="value:float=0" actions="change" role="spinbutton" style="flex-direction: row; gap: 4">
+            r#"<component name="stepper" scoped props="value:float=0" actions="change" role="spinbutton" style="flex-direction: row; gap: 4">
                  <text class="value">{value}</text>
                  <button on-click="widget:stepper-plus"><text>+</text></button>
                </component>"#,

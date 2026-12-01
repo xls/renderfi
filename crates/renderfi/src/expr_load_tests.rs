@@ -55,8 +55,8 @@ fn a_false_show_with_a_bad_expression_fails_at_load() {
 fn templates_with_a_bad_expression_fail_at_load() {
     assert_eq!(errors("<box><repeat each={rows}><text>{item.a +}</text></repeat></box>"), ["1:26: {item.a +}: the expression ends too early (at character 9)"]);
     assert_eq!(errors("<box><repeat each={rows}><show when={item.x}><text>{item.a +}</text></show></repeat></box>"), ["1:46: {item.a +}: the expression ends too early (at character 9)"]);
-    let src = r#"<box><component name="card" props="title"><box><show when={false}><text class={title +}>x</text></show></box></component><box/></box>"#;
-    assert_eq!(errors(src), ["1:73: class={title +}: the expression ends too early (at character 8)"]);
+    let src = r#"<box><component name="card" scoped props="title"><box><show when={false}><text class={title +}>x</text></show></box></component><box/></box>"#;
+    assert_eq!(errors(src), ["1:80: class={title +}: the expression ends too early (at character 8)"]);
 }
 
 /// A bad expression in a false show of an included file names that file.

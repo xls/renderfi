@@ -361,7 +361,7 @@ fn script_text_keeps_its_lines_and_position() {
 
 #[test]
 fn script_src_and_components() {
-    let doc = parse("<component name=\"counter\"><script type=\"text/x\" src=\"counter.as\"/><text>0</text></component><script type=\"text/y\" src='main.y'></script><box/>");
+    let doc = parse("<component name=\"counter\" scoped><script type=\"text/x\" src=\"counter.as\"/><text>0</text></component><script type=\"text/y\" src='main.y'></script><box/>");
     assert_eq!(doc.scripts.len(), 2);
     assert_eq!(doc.scripts[0].src.as_deref(), Some("counter.as"));
     assert_eq!(doc.scripts[0].text, "");

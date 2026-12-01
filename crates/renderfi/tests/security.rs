@@ -299,7 +299,7 @@ fn only_allowed_elements_are_built() {
     // with the widget on the list it is
     ui.load_document(frame, markup("<box><file-picker/></box>"), &strict.clone().allow_element("file-picker")).unwrap();
     // components cannot be defined by a document
-    let e = ui.load_document(frame, markup(r#"<component name="text"><box/></component><box/>"#), &strict).unwrap_err();
+    let e = ui.load_document(frame, markup(r#"<component name="text" scoped><box/></component><box/>"#), &strict).unwrap_err();
     assert!(e.contains("cannot define components"), "{e}");
     // trusted markup is as free as before
     assert!(ui.load_markup("<box><file-picker/></box>").is_ok());

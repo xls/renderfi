@@ -32,7 +32,7 @@ pub fn main() {
 /// `load_components` registers the type: from here on `<card>` works in
 /// markup, CSS, reflection, `Ui::add` and the C API.
 const CARD: &str = r##"
-<component name="card" props="title subtitle='' moons:int=0" actions="visit" role="group">
+<component name="card" scoped props="title subtitle='' moons:int=0" actions="visit" role="group">
   <style scoped>
     :host { flex-direction: column; gap: 4; padding: 10; border-radius: 8; width: 150; background-color: #2a2d34 }
     .title { font-weight: bold }
@@ -124,7 +124,7 @@ impl Composite for Stepper {
 pub fn stepper_type(ui: &mut Ui, widgets: &mut Widgets) -> Result<(), Error> {
     let types = ui
         .load_components(
-            r#"<component name="stepper" props="value:float=0" actions="change" role="spinbutton" style="flex-direction: row; gap: 4">
+            r#"<component name="stepper" scoped props="value:float=0" actions="change" role="spinbutton" style="flex-direction: row; gap: 4">
                  <text class="value">{value}</text>
                  <button on-click="widget:stepper-plus"><text>+</text></button>
                </component>"#,

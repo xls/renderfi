@@ -78,7 +78,7 @@ const ICONS: &[(&str, &str)] = &[
 /// The controls of a graph, as React Flow's `<Controls>`: zoom in, zoom
 /// out, show all and lock, in a column. The graph disables the zoom
 /// buttons at the limits and checks the lock while the graph is `readonly`.
-const CONTROLS: &str = r#"<component name="graph-controls" base="graph-panel" doc="Zoom buttons, show all and lock for a node-graph, as React Flow's Controls.">
+const CONTROLS: &str = r#"<component name="graph-controls" scoped base="graph-panel" doc="Zoom buttons, show all and lock for a node-graph, as React Flow's Controls.">
   <style scoped>
     graph-button {
       width: 28px; height: 28px; flex-shrink: 0; align-items: center; justify-content: center;

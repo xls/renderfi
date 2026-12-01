@@ -21,7 +21,7 @@ const ROWS: usize = 1_000_000;
 
 /// The markup: a component for the progress cells, the grid, a status line.
 const MARKUP: &str = r#"<box class="app" style="width: 1200; height: 800">
-  <component name="task-progress" props="value:float done:bool" style="flex-direction: row; align-items: center; gap: 8">
+  <component name="task-progress" scoped props="value:float done:bool" style="flex-direction: row; align-items: center; gap: 8">
     <style scoped>
       /* the page's rules do not reach inside a component: the bar gets its look here */
       progress { height: 6; border-radius: 3; background-color: var(--line, #3a3d44) }
