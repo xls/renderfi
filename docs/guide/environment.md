@@ -105,6 +105,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 
 | Variable | Values | Default | API | What it does |
 |---|---|---|---|---|
+| `RF_ALL` | `1` or `0` | 0 | none | The template equivalence test of renderfi goes on after a failure and prints each reduced case. |
 | `RF_AUTOCLOSE_MS` | a number | not set | `rf_app::auto_close` | Close the app after this many milliseconds. For checking a window with no person there. `rf_app::run` and `rfRun` read it. |
 | `RF_BENCH_FULL` | `1` or `0` | 0 | none | The CPU benchmark runs every scene at every size. |
 | `RF_BENCH_SECONDS` | a number | 10 | none | The profiler's open_bench example records this many seconds in the background before it opens the viewer. |
@@ -113,6 +114,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_BLESS` | `1` or `0` | 0 | none | Tests write their golden files new and do not compare. Look at the difference before you commit. |
 | `RF_CASES` | a number | set by each test | none | How many random cases the random tests run. |
 | `RF_DUMP` | `1` or `0` | 0 | none | The modeler example of renderfi prints its node tree. |
+| `RF_FULL` | `1` or `0` | 0 | none | The template equivalence test of renderfi also prints the failing case as it was before the reduction. |
 | `RF_FUZZ_DUMP` | `1` or `0` | 0 | none | The document fuzz test of renderfi prints the document of each case. |
 | `RF_GPU_KEEP` | `1` or `0` | 0 | none | The GPU tests keep their pictures, also when they pass. |
 | `RF_GUIDE_SYNC` | `1` or `0` | 0 | none | The guide tests write the code blocks of the guide pages new from the examples (and this page's tables from the variable table). |
@@ -132,12 +134,28 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_LOAD_TRACE` | `1` or `0` | 0 | none | The load benchmark of renderfi and the thumbnails example record a trace. |
 | `RF_ONLY` | a number | not set | none | The random UI test of renderfi runs only the case with this number. |
 | `RF_POINTER_LOCK` | `1` or `0` | 0 | none | The window example of rf-platform locks the pointer. |
+| `RF_PROBE` | text | not set | none | The web probe test of renderfi runs only the probes whose file name has this text, and prints what it found. |
 | `RF_RECORD` | a path | not set | `rf_testkit::Recorder` | rf-testkit writes the steps of a test to this file. |
 | `RF_SECONDS` | a number | 900 | none | The random UI test of renderfi stops after this many seconds. |
 | `RF_SEED` | a number | set by each test | none | The seed of the random tests. A failing test prints the seed to run again. |
 | `RF_SHOT_DIR` | a path | not set | none | The modeler's GPU picture tests write their GPU and CPU pictures into this folder. |
+| `RF_STEPS` | a number | 12 | none | The template equivalence test of renderfi: how many steps each random case has. |
 | `RF_TREE_PNG` | `1` or `0` | 0 | none | The tree picture tests of rf-widgets write their pictures as PNG files. |
+| `RF_VIDEO_TEST_SOURCE` | text | not set | none | The GStreamer test of rf-video decodes this file or URL and prints what it found. |
 | `RF_VT_FRAMES` | `1` or `0` | 0 | none | The showcase view transition test writes its frames as PNG files to out/view-transition. |
+| `RF_WEB_ALLOCS` | `1` or `0` | 0 | none | The web page benchmark of renderfi counts the callers of each allocation, per case (slow). |
+| `RF_WEB_CSS` | text | not set | none | The web page benchmark of renderfi adds these rules at the end of the sheet, to try what a rule costs. |
+| `RF_WEB_FEED` | a number | 40 | none | The web page benchmark of renderfi: how many rows the repeat has. |
+| `RF_WEB_FRAMES` | a number | 120 | none | The web page benchmark of renderfi: how many frames each case runs. |
+| `RF_WEB_PLAIN` | `1` or `0` | 0 | none | The web page benchmark of renderfi uses inline styles without var(), to see what var() costs. |
+| `RF_WEB_ROWS` | a number | 150 | none | The web page benchmark of renderfi: how many rows the table has. |
+| `RF_WEB_SHAPES` | `1` or `0` | 0 | none | The web page benchmark of renderfi adds page rules for the shapes inside the svg icons. |
+| `RF_WEB_WARNINGS` | `1` or `0` | 0 | none | The web page benchmark of renderfi prints up to 100 warnings of the page. |
+| `RF_WEB_ZONES` | `1` or `0` | 0 | none | The web page benchmark of renderfi prints the time of each trace zone per frame. |
+| `RF_WPT_DUMP` | `1` or `0` | 0 | none | The web platform tests of renderfi print the node tree of each page. |
+| `RF_WPT_ONLY` | text | not set | none | The web platform tests of renderfi run only the pages whose path has one of these words (commas between them). |
+| `RF_WPT_VERBOSE` | `1` or `0` | 0 | none | The web platform tests of renderfi print every failing check. |
+| `RF_WPT_WRITE` | `1` or `0` | 0 | none | The web platform tests of renderfi write the file of expected failures new. Look at the difference first. |
 
 ### The build
 

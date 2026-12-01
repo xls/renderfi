@@ -648,6 +648,7 @@ dependencies = [
  "rf-image",
  "rf-syslib",
  "rf-testkit",
+ "rf-util",
 ]
 
 [[package]]
