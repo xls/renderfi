@@ -245,9 +245,13 @@ fn svg_hosts(sel: &Selector, own: bool) -> Vec<Selector> {
             own[j].tag = Some("svg".into());
             out.push(Selector { parts: own, combinators: combinators.clone(), specificity: sel.specificity });
         }
-        parts.push(svg());
-        combinators.push(Combinator::Descendant);
-        out.push(Selector { parts, combinators, specificity: sel.specificity });
+        // (after `>` the compound is the svg node or a shape: no node
+        // between it and the shapes)
+        if sel.combinators[j] == Combinator::Descendant {
+            parts.push(svg());
+            combinators.push(Combinator::Descendant);
+            out.push(Selector { parts, combinators, specificity: sel.specificity });
+        }
     }
     out
 }
