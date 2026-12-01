@@ -679,9 +679,10 @@ impl Ui {
         }
     }
 
-    /// A presentation attribute of an `<svg>` with `var()` (`color="rgb(var(--ink))"`,
-    /// one of [`SVG_HINTS`]): a hint that the page's CSS wins over, as on
-    /// the web. The value goes to the custom property `--svg-hint-<name>`
+    /// A presentation attribute of an `<svg>` (`color="#777"`,
+    /// `color="rgb(var(--ink))"`, one of [`SVG_HINTS`]): a hint that every
+    /// rule of the page's CSS wins over, as on the web (it counts as a rule
+    /// of specificity 0 before every sheet). The value goes to the custom property `--svg-hint-<name>`
     /// of the node, and a sheet of the engine, first in the cascade and
     /// with no specificity, reads it: `:where(svg[svg-hint-color]) {
     /// color: var(--svg-hint-color) }`. So `var()` is worked out for the
@@ -699,7 +700,10 @@ impl Ui {
             }
         }
         let _ = self.ctx.set(node, format!("svg-hint-{name}").as_str(), "1");
-        let _ = self.set_css_var(node, &format!("--svg-hint-{name}"), Some(value.trim()));
+        // (empty: the value is bound to data, see `build_element_inner`)
+        if !value.trim().is_empty() {
+            let _ = self.set_css_var(node, &format!("--svg-hint-{name}"), Some(value.trim()));
+        }
     }
 
     /// An attribute of an inline `<svg>` that the node does not take

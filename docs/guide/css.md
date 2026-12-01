@@ -2277,7 +2277,7 @@ The SVG paint properties style the picture of an `svg` node from the page, as CS
 - `currentColor` is the `color` of the svg node, so `color` on a button colors the icons inside it.
 - `fill`, `stroke`, `stroke-width`, `stroke-opacity`, `fill-opacity` and `stroke-dashoffset` animate in `transition` and `@keyframes`. A color animates as a color; `none` and `url()` move as transparent.
 - `:hover`, `:active` and the other states work on the `svg` node and its parents.
-- The attributes `fill`, `stroke` and the others on an inline `<svg>` in markup are the picture's, not CSS of the node.
+- The attributes `fill`, `stroke` and the others on an inline `<svg>` in markup are the picture's, not CSS of the node. The attributes `color`, `opacity`, `visibility`, `overflow` and `display` of an inline `<svg>` (written, with `var()`, or bound to data) are presentation attributes of the node, as on the web: every CSS rule wins over them, even `* { color: red }`, and so does the `style` attribute; they win over what the svg inherits. So `<svg color="#777">` in a `.night svg { color: white }` is white.
 - The `width` and `height` attributes of an inline `<svg>` are hints, as on the web: `width` and `height` from CSS (a rule or the `style` attribute) win over them. With one side the other comes from the `viewBox`; with no size and no `viewBox` the picture is 300 x 150. The SVG names with capitals (`viewBox`, `preserveAspectRatio`, `linearGradient` ...) keep them, although markup reads names in lowercase.
 - The picture is made again for each set of values and kept (a few per picture), so a hover costs nothing after the first time. An animation of a value makes the picture again in each frame. For a picture of a few paths (an icon) that is a few microseconds.
 
