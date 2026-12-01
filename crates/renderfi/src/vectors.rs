@@ -24,6 +24,12 @@ pub struct VectorImage {
     /// The elements of the SVG, for the page's rules for them
     /// (svg_shapes.rs): read the first time a sheet has such rules.
     shapes: std::sync::OnceLock<Vec<rf_svg::Shape>>,
+    /// A number no other parsed SVG has (a mask made with it is kept by it).
+    id: u64,
+    /// The root's `width` and `height` are given (not in `%`), and it has
+    /// a ratio (a `viewBox`, or both sizes): the natural size CSS sees
+    /// when the SVG is the image of a `url()` (CSS Images 3).
+    natural: (bool, bool, bool),
 }
 
 /// Most pictures one SVG keeps for CSS paint values: the states of an
@@ -40,7 +46,48 @@ impl VectorImage {
     /// pictures inside it may have `max_pixels` pixels together.
     pub(crate) fn parse_limited(src: &str, max_pixels: u64) -> Result<VectorImage, rf_svg::Error> {
         let picture = Picture::with_pixel_limit(&rf_svg::parse(src)?, max_pixels);
-        Ok(VectorImage { width: picture.width, height: picture.height, picture, source: src.into(), max_pixels, styled: Mutex::default(), shapes: std::sync::OnceLock::new() })
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let natural = root_sizes(src);
+        Ok(VectorImage { width: picture.width, height: picture.height, picture, source: src.into(), max_pixels, styled: Mutex::default(), shapes: std::sync::OnceLock::new(), id, natural })
+    }
+
+    /// The size of the SVG as the image of a CSS `url()` drawn in an area
+    /// of `area` px, before `background-size` (CSS Images 3, default
+    /// sizing): its `width` and `height`; a side that is not given comes
+    /// from the other side and the ratio, else from the area; with no
+    /// size at all, the ratio fitted into the area; with no ratio either,
+    /// the area.
+    pub(crate) fn css_size(&self, area: (f32, f32)) -> (f32, f32) {
+        let (w, h, ratio) = self.natural;
+        let (aw, ah) = area;
+        match (w, h) {
+            (true, true) => (self.width, self.height),
+            (true, false) => (self.width, if ratio { self.height } else { ah }),
+            (false, true) => (if ratio { self.width } else { aw }, self.height),
+            (false, false) if ratio && self.width > 0.0 && self.height > 0.0 => {
+                let k = (aw / self.width).min(ah / self.height);
+                (self.width * k, self.height * k)
+            }
+            (false, false) => area,
+        }
+    }
+
+    /// Draw as the image of a CSS `url()`: the picture fitted and centred
+    /// in an image of `size` px (`preserveAspectRatio` as `meet`), and
+    /// that image stretched over `rect`. `currentColor` is black, as in an
+    /// SVG that browsers show as an image. The paths are drawn at the
+    /// screen's scale, so the edges stay sharp at every scale.
+    pub(crate) fn draw_css(&self, dl: &mut DisplayList, rect: Rect, size: (f32, f32), opacity: f32) {
+        let (sw, sh) = size;
+        if self.width <= 0.0 || self.height <= 0.0 || sw <= 0.0 || sh <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 || opacity <= 0.0 {
+            return;
+        }
+        let s = (sw / self.width).min(sh / self.height);
+        let (kx, ky) = (rect.width / sw, rect.height / sh);
+        let (x, y) = ((sw - self.width * s) / 2.0, (sh - self.height * s) / 2.0);
+        let place = [s * kx, 0.0, 0.0, s * ky, rect.x + x * kx, rect.y + y * ky];
+        self.picture.draw_with(dl, &place, &DrawEnv::plain(0xFF00_0000, opacity));
     }
 
     /// The picture for the CSS paint values of handle `svg`
@@ -156,6 +203,92 @@ fn host_of(svg: u32) -> rf_svg::Host {
     rf_svg::Host { inherited: p.declarations(p.set & !p.own), own: p.declarations(p.own), shapes: p.shape_declarations() }
 }
 
+/// Which of `width`, `height` and `viewBox` the root `<svg>` tag of
+/// `src` has (a size in `%` is no size), and whether that gives a ratio.
+fn root_sizes(src: &str) -> (bool, bool, bool) {
+    let Some(start) = src.find("<svg") else { return (false, false, false) };
+    let tag = &src[start + 4..];
+    let tag = &tag[..tag.find('>').unwrap_or(tag.len())];
+    let (mut w, mut h, mut view) = (false, false, false);
+    let mut rest = tag;
+    while let Some(eq) = rest.find('=') {
+        let name = rest[..eq].trim_end().rsplit(char::is_whitespace).next().unwrap_or("");
+        let after = rest[eq + 1..].trim_start();
+        let (value, next) = match after.chars().next() {
+            Some(q @ ('"' | '\'')) => {
+                let body = &after[1..];
+                let end = body.find(q).unwrap_or(body.len());
+                (&body[..end], &body[(end + 1).min(body.len())..])
+            }
+            _ => {
+                let end = after.find(char::is_whitespace).unwrap_or(after.len());
+                (&after[..end], &after[end..])
+            }
+        };
+        let value = value.trim();
+        match name {
+            "width" => w = !value.is_empty() && !value.ends_with('%'),
+            "height" => h = !value.is_empty() && !value.ends_with('%'),
+            "viewBox" => view = !value.is_empty(),
+            _ => {}
+        }
+        rest = next;
+    }
+    (w, h, view || (w && h))
+}
+
+/// The pictures a CSS `url()` can name: app pixels (`Ui::set_image`, a
+/// loaded image file) and SVGs (`Ui::add_svg`, a loaded SVG file). The
+/// pixels win when a name has both.
+#[derive(Clone, Copy)]
+pub(crate) struct Pictures<'a> {
+    pub pixels: &'a HashMap<String, Arc<rf_render::Image>>,
+    pub vectors: &'a VectorStore,
+}
+
+impl<'a> Pictures<'a> {
+    /// The pixels of `name`.
+    pub(crate) fn get(&self, name: &str) -> Option<&'a Arc<rf_render::Image>> {
+        self.pixels.get(name)
+    }
+
+    /// Is there a picture of `name`?
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.pixels.contains_key(name) || self.vectors.named.contains_key(name)
+    }
+
+    /// The SVG of `name`, when it has no pixels.
+    pub(crate) fn vector(&self, name: &str) -> Option<&'a Arc<VectorImage>> {
+        if self.pixels.contains_key(name) {
+            return None;
+        }
+        self.vectors.named.get(name)
+    }
+
+    /// The size in px of the picture `name` of resolution `density` (a
+    /// `2x` picture of `image-set()` is half as large) drawn in an area
+    /// of `area`, before `background-size`. `None`: no such picture.
+    pub(crate) fn size(&self, name: &str, density: f32, area: (f32, f32)) -> Option<(f32, f32)> {
+        if let Some(p) = self.pixels.get(name) {
+            let (w, h) = p.natural_size();
+            return Some((w as f32 / density, h as f32 / density));
+        }
+        let v = self.vectors.named.get(name)?;
+        let (w, h) = v.css_size(area);
+        let (sw, sh, _) = v.natural;
+        Some((if sw { w / density } else { w }, if sh { h / density } else { h }))
+    }
+
+    /// What a mask made with the picture `name` is kept by: the id and
+    /// the version of its pixels, or the id of its SVG.
+    pub(crate) fn key(&self, name: &str) -> Option<(u64, u64)> {
+        match self.pixels.get(name) {
+            Some(i) => Some((i.id(), i.version())),
+            None => self.vectors.named.get(name).map(|v| (v.id, u64::MAX)),
+        }
+    }
+}
+
 /// Something with a natural size drawn into a box: an SVG or app pixels.
 #[derive(Clone, Debug)]
 pub enum Graphic {
@@ -244,6 +377,11 @@ impl VectorStore {
     /// A registered picture (not inline source).
     pub(crate) fn named(&self, name: &str) -> Option<Arc<VectorImage>> {
         self.named.get(name).cloned()
+    }
+
+    /// Is a picture registered under `name`?
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.named.contains_key(name)
     }
 
     /// Resolve a `src` value: inline source or a registered name.

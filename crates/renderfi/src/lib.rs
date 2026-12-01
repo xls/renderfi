@@ -1651,7 +1651,7 @@ impl Ui {
         rf_trace::counter!("restyled nodes", if stats.relayout || stats.styled > 0 { stats.styled } else { 0 });
         rf_trace::counter!("relayout", stats.relayout as u8);
         // images that nodes want and that are not registered: from the assets
-        if !self.frame.missing.is_empty() && self.assets_after_update() {
+        if (!self.frame.missing.is_empty() || !self.frame.css_missing.is_empty()) && self.assets_after_update() {
             return self.update(width, height);
         }
         // `content-visibility`: what came into view is laid out now, what
@@ -1919,7 +1919,7 @@ impl Ui {
         let edit = self.edit_view();
         let now = self.now();
         let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.native_focus());
-        self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native)
+        self.frame.display_list(&self.ctx, &self.input.scroll, edit, crate::vectors::Pictures { pixels: &self.images, vectors: &self.vectors }, &self.drawings, native)
     }
 
     /// The display list made in one piece, with nothing kept from earlier
@@ -1931,7 +1931,7 @@ impl Ui {
         let edit = self.edit_view();
         let now = self.now();
         let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.native_focus());
-        self.frame.flat_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native)
+        self.frame.flat_list(&self.ctx, &self.input.scroll, edit, crate::vectors::Pictures { pixels: &self.images, vectors: &self.vectors }, &self.drawings, native)
     }
 
     fn edit_view(&self) -> Option<frame::EditView> {
@@ -2021,7 +2021,7 @@ impl Ui {
         let now = self.now();
         self.rendered = Some(self.frame.paint_state(&self.ctx));
         let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.native_focus());
-        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native);
+        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, crate::vectors::Pictures { pixels: &self.images, vectors: &self.vectors }, &self.drawings, native);
         (dl, &self.fonts)
     }
 

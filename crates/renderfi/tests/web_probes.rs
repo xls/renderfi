@@ -69,7 +69,51 @@ fn runs(ui: &mut Ui) {
     ui.set_list("runs", texts.iter().enumerate().map(|(i, t)| Row::new(i.to_string()).with("text", *t)).collect());
 }
 
+/// The files of the probes (this folder) as assets, and `can.png`: 40x40,
+/// opaque red in x 10..30, made here (picture files stay out of git).
+struct ProbeFiles(Vec<u8>);
+
+impl renderfi::AssetSource for ProbeFiles {
+    fn read(&self, path: &str) -> Option<std::borrow::Cow<'_, [u8]>> {
+        if path == "can.png" {
+            return Some(std::borrow::Cow::Borrowed(&self.0));
+        }
+        std::fs::read(format!("{}/tests/web_probes/{path}", env!("CARGO_MANIFEST_DIR"))).ok().map(std::borrow::Cow::Owned)
+    }
+}
+
+fn probe_files(ui: &mut Ui) {
+    let px: Vec<u32> = (0..40 * 40).map(|i| if (10..30).contains(&(i % 40)) { 0xFFFF_0000 } else { 0 }).collect();
+    let image = renderfi::rf_image::ImageBuf::new(40, 40, px).unwrap();
+    let png = ui.image_codecs().encode(&image, "png", &Default::default()).unwrap();
+    ui.set_assets(ProbeFiles(png));
+}
+
 const PROBES: &[Probe] = &[
+    // SVG files in url(): a mask (style attribute, class, data URL) and a
+    // background draw the picture, as a PNG does; nothing else asks for the files
+    probe(
+        "svg-in-css-url.rfml",
+        320.0,
+        60.0,
+        &[
+            "no warnings",
+            "pixel 30 30 = 0x00a000",
+            "pixel 30 16 = 0xffffff",
+            "pixel 12 12 = 0xffffff",
+            "pixel 80 30 = 0x00a000",
+            "pixel 80 16 = 0xffffff",
+            "pixel 130 30 = 0x00a000",
+            "pixel 113 30 = 0xffffff",
+            "pixel 180 30 = 0x00a000",
+            "pixel 162 12 = 0xffffff",
+            "pixel 230 30 = 0x000000",
+            "pixel 230 16 = 0xffffff",
+            "pixel 280 30 = 0xff0000",
+            "pixel 263 30 = 0xffffff",
+        ],
+    )
+    .with(probe_files),
     // a flex: 1 item keeps its min-content width (Chromium 186, 190 + 190)
     probe("flex1-min-content-floor.rfml", 412.0, 300.0, &["#a x = 0", "#a w = 186", "#b x = 190", "#b w = 190"]),
     // a leading space of a text that is its own flex item collapses

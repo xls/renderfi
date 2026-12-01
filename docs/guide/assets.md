@@ -55,6 +55,7 @@ const APP_CSS: &str = r#"@import "theme.css";
 | `<include src="panels/header.rfml"/>` | the markup of that file takes the place of the `include`. Its `<style>` and `<link>` sheets come before the including file's. |
 | `<link rel="component" href="card.rfml"/>` | defines the [components](components.md) of that file. `ui.load_components_file(path)` does the same from code. |
 | `<svg src="icons/logo.svg"/>`, `<image src="images/photo.png"/>` | when `src` is not a name given to `add_svg` / `set_image`, it is a file. Registered names always come first. |
+| `background: url(images/sky.png)`, `mask: url(icons/star.svg) center / contain no-repeat` | a `url()` in `background-image`, `mask-image`, `border-image-source` or `mask-border-source` that is not a registered name is a file. It loads when a style first uses it; an SVG file is drawn as vectors ([Pictures in url()](css.md#pictures-in-url)). |
 | `ui.load_markup_file(path)` | like `load_markup`, from a file. |
 | `ui.set_stylesheet_file(name, path)` | like `set_stylesheet`, from a file (with its imports). |
 | `ui.load_language_file(code, path)` | like `set_language_text`, from a file. |
@@ -427,7 +428,7 @@ Files read from a folder (`DirAssets`, or `RF_ASSETS_DIR`) are watched. When one
 |---|---|
 | a stylesheet or a file it imports | the sheet is put together again: a restyle |
 | a language file | the texts change |
-| an SVG or image from `src` | the picture changes |
+| an SVG or image from `src`, an SVG of a CSS `url()` | the picture changes |
 | markup from `load_markup_file`, or a file it includes | it is built again and put in place of the old tree; `ui.asset_events()` has `MarkupReplaced { old, new }` |
 | a file of [components](components.md) | its components are defined again; every instance is made again in place and keeps its node id, props and children |
 
