@@ -228,8 +228,11 @@ fn wrappers_without_a_box_keep_the_paint_order() {
             r ^= r << 17;
             (r % n as u64) as usize
         };
-        // the parent: a stacking context or not, with a background or not
-        let parent = ["", "isolation:isolate;", "background:#888;", "background:#888;isolation:isolate;"][next(4)];
+        // the parent: a stacking context or not, with a background or not,
+        // or a 3D space (`preserve-3d`, the perspective above it) with
+        // boxes turned in it
+        let parent = ["", "isolation:isolate;", "background:#888;", "background:#888;isolation:isolate;", "transform-style:preserve-3d;"][next(5)];
+        let space = parent.starts_with("transform-style");
         let line = next(2) == 0;
         let mut plain = String::new();
         let mut wrapped = String::new();
@@ -238,12 +241,15 @@ fn wrappers_without_a_box_keep_the_paint_order() {
             let pos = positions[next(positions.len())];
             let z = if pos.is_empty() { "" } else { zs[next(zs.len())] };
             let (w, h) = (20 + next(30), 15 + next(25));
-            // an img (a box in a line of text) or a span block
-            let el = if next(2) == 0 {
-                let src = if next(2) == 0 { "red.png" } else { "blue.png" };
-                format!("<img alt=\"\" src=\"{src}\" style=\"{pos};left:{x}px;top:{y}px;width:{w}px;height:{h}px{z}\">")
-            } else {
-                format!("<span style=\"display:inline-block;{pos};left:{x}px;top:{y}px;width:{w}px;height:{h}px;background:{}{z}\"></span>", colors[k % colors.len()])
+            let turn = if space { ["", ";transform:rotateY(50deg)", ";transform:rotateY(-60deg)", ";transform:rotateX(40deg) translateZ(10px)"][next(4)] } else { "" };
+            // an img (a box in a line of text), a span block or a button
+            let el = match next(3) {
+                0 => {
+                    let src = if next(2) == 0 { "red.png" } else { "blue.png" };
+                    format!("<img alt=\"\" src=\"{src}\" style=\"{pos};left:{x}px;top:{y}px;width:{w}px;height:{h}px{z}{turn}\">")
+                }
+                1 => format!("<span style=\"display:inline-block;{pos};left:{x}px;top:{y}px;width:{w}px;height:{h}px;background:{}{z}{turn}\"></span>", colors[k % colors.len()]),
+                _ => format!("<button type=\"button\" style=\"{pos};left:{x}px;top:{y}px;width:{w}px;height:{h}px;padding:0;border:0;background:{}{z}{turn}\"></button>", colors[k % colors.len()]),
             };
             plain.push_str(&el);
             let mut el = el;
@@ -260,11 +266,67 @@ fn wrappers_without_a_box_keep_the_paint_order() {
         }
         // (loose text makes the boxes pieces of a line)
         let text = if line { "<span style=\"color:transparent\">a</span>" } else { "" };
-        let page_of = |inner: &str| format!("<div style=\"position:relative;width:100px;height:50px;{parent}\">{text}{inner}</div>");
+        let page_of = |inner: &str| format!("<div style=\"perspective:200px\"><div style=\"position:relative;width:100px;height:50px;{parent}\">{text}{inner}</div></div>");
         let (a, b) = (page_of(&plain), page_of(&wrapped));
         let mut pa = page(&a, |_| {});
         let mut pb = page(&b, |_| {});
         let n = differ(&picture(&mut pa), &picture(&mut pb));
         assert_eq!(n, 0, "seed {seed}: {n} pixels differ\nwithout wrappers: {a}\nwith wrappers: {b}\n{}\n{}", pa.dump_tree(), pb.dump_tree());
+    }
+}
+
+const SHELF: &str = "<style>.stage{display:flex;padding:5px 20px;perspective:150px}.book{position:relative;width:40px;height:50px;transform-style:preserve-3d}.spine{position:absolute;top:0;left:5px;width:30px;height:100%;padding:0;border:0;background:#0f0;backface-visibility:hidden;transform:rotateY(-60deg)}</style>";
+
+/// The 3D shelf of gap 300 (litty's Play page): in a `preserve-3d` book,
+/// a spine turned -60deg in a `<show>` (a button, which makes the show a
+/// piece of a line; next to a false show that holds a button; beside
+/// words; in a repeat) is turned in 3D as without the show: the same
+/// picture, the same box on screen, hit where it is drawn.
+#[test]
+fn a_show_in_a_3d_space_keeps_it() {
+    let spine = |tag: &str| format!("<{tag} id=\"s\" class=\"spine\"></{tag}>");
+    let page_of = |book: &str| format!("{SHELF}<div class=\"stage\"><div class=\"book\">{book}</div></div>");
+    let button = spine("button");
+    let words = "<span style=\"color:transparent\">a</span>";
+    let cases = [
+        (format!("<show when={{true}}>{button}</show>"), button.clone()),
+        (format!("<show when={{true}}><show when={{true}}>{button}</show></show>"), button.clone()),
+        (format!("<show when={{true}}>{}</show><show when={{false}}>{button}</show>", spine("span")), spine("span")),
+        (format!("<span style=\"display:contents\">{button}</span>"), button.clone()),
+        (format!("{words}<show when={{true}}>{button}</show>"), format!("{words}{button}")),
+        ("<repeat each={rows}><button id={item.id} class=\"spine\"></button></repeat>".to_string(), button.clone()),
+    ];
+    let rows = |ui: &mut Ui| ui.set_list("rows", vec![Row::new("s").with("id", "s")]);
+    for (with, without) in &cases {
+        let mut a = page(&page_of(with), rows);
+        let mut b = page(&page_of(without), |_| {});
+        let (pa, pb) = (picture(&mut a), picture(&mut b));
+        assert_eq!(differ(&pa, &pb), 0, "{with}\n{}\n{}", a.dump_tree(), b.dump_tree());
+        // turned: narrower than the flat 30 px box, taller at its near edge
+        let id = a.select("#s").unwrap()[0];
+        let r = a.screen_rect(id).unwrap();
+        let other = b.screen_rect(b.select("#s").unwrap()[0]).unwrap();
+        assert!(r.width < 25.0 && r.height > 50.0, "{with}: {r:?}\n{}", a.dump_tree());
+        assert_eq!(format!("{r:?}"), format!("{other:?}"), "{with}");
+        // hit where it is drawn
+        let (mx, my) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        assert_eq!(a.node_at(mx, my), Some(id), "{with}: {mx} {my}");
+    }
+}
+
+/// The shelf's shows turned off and on: each step draws as a fresh page,
+/// the spine turned whenever it is there.
+#[test]
+fn toggling_a_show_in_a_3d_space_draws_as_a_fresh_page() {
+    let body = format!("{SHELF}<div class=\"stage\"><div class=\"book\"><show when={{on}}><button class=\"spine\"></button></show><show when={{!on}}><span class=\"spine\"></span></show></div></div>");
+    let mut ui = page(&body, |ui| ui.set_data("on", false));
+    for (step, on) in [true, false, true].into_iter().enumerate() {
+        ui.set_data("on", on);
+        settle(&mut ui);
+        let got = picture(&mut ui);
+        let mut fresh = page(&body, |ui| ui.set_data("on", on));
+        assert_eq!(differ(&got, &picture(&mut fresh)), 0, "step {step} (on: {on}):\n{}", ui.dump_tree());
+        let r = ui.screen_rect(ui.select(".spine").unwrap()[0]).unwrap();
+        assert!(r.width < 25.0, "step {step}: {r:?}\n{}", ui.dump_tree());
     }
 }

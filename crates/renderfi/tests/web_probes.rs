@@ -468,6 +468,32 @@ const PROBES: &[Probe] = &[
     // a flex box whose only children are shows that are off, with spaces between them, has no items: 0 x 0,
     // centred in its row, as the box with no children (gap 291; Chromium: both 0 x 0 at y 18)
     probe("empty-flex-shows.rfml", 300.0, 100.0, &["#shows w = 0", "#shows h = 0", "#none h = 0", "#shows y = 18", "#none y = 18"]).with(shows_off),
+    // a <show> holding a button in a preserve-3d parent keeps the 3D of
+    // its children, shown or not (gap 300; Chromium: #b and #d turned,
+    // 104.53 high at y 17.74 as #a and #c, each spine 6.94 wider than the
+    // one before; the widths themselves differ: #a 3.34 in Chromium)
+    probe("show-in-3d.rfml", 400.0, 200.0, &["#a sy = 17.74", "#a sh = 104.53", "#b sy = 17.74", "#b sh = 104.53", "#c sy = 17.74", "#c sh = 104.53", "#d sy = 17.74", "#d sh = 104.53", "#b sw = #a sw + 6.94", "#c sw = #b sw + 6.94", "#d sw = #c sw + 6.94"]),
+    // an absolute box with `left: calc(<percent> + <length>)`, also with a
+    // var(): placed by it, as by a plain percent (gap 271; Chromium: x
+    // 137.7 in the 372 px box, right at 360)
+    probe("abs-left-calc-pct-var.rfml", 400.0, 320.0, &[".a x = 137.703", ".b x = 137.703", ".c x = 137.703", ".a right = 360", ".c right = 360", "no warnings"]),
+    // an inline-flex button with negative block margins and its label in
+    // spans: the line is as high as the strut, the button's margin box on
+    // its baseline (gap 272; Chromium: #wrap 24 high, #b's top at 11.5; boxes in
+    // text stand on whole pixels)
+    probe("inline-flex-negative-margin.rfml", 300.0, 120.0, &["#wrap h = 24", "#b y > 11", "#b y < 12.5", "#b h = 44"]),
+    // a video whose poster is a binding shows the poster, like one with a
+    // literal poster, cut by the video's object-fit (gap 290; Chromium:
+    // the picture fills both boxes of 140 x 78.75, `cover`: the red band
+    // of can.png is 70 px wide, from 35 px into the box)
+    probe("video-bound-poster.rfml", 400.0, 120.0, &["pixel 48 47 = 0xff0000", "pixel 196 47 = 0xff0000", "pixel 110 47 = 0xff0000", "pixel 258 47 = 0xff0000"]).with(poster_pic),
+    // a "more" tail on a line past a line clamp has its real size, below the box (gap 231; Chromium .t 52.13 x 16 at x 0, y 79.38)
+    probe("clamp-tail-width.rfml", 300.0, 200.0, &["no warnings", "#d w = 200", "#t w > 40", "#t w < 70", "#t y > #d bottom"]),
+    // the style of a use of a component with no node joins the style of
+    // the root only when both are there: a style with no value adds no
+    // `; ` and no warning (the port's ui/parts/pic.rfml with
+    // style={item.art}; as the same spans written out in Chromium)
+    probe("component-style-merge.rfml", 300.0, 200.0, &[".a color = 16711680", ".b color = 255", ".c color = 16711680", ".d color = 255", ".c h > .a h + 3", ".d h = .c h", ".b h = .a h"]).with(chip_styles),
     // an empty text (a bound value that is "") in an inline-flex box is no item: no gap after it (gap 321;
     // Chromium: #a 40 x 20, as #b with no text)
     probe("321-empty-text-flex-item.rfml", 300.0, 80.0, &["#a w = 40", "#a h = 20", "#b w = 40"]),

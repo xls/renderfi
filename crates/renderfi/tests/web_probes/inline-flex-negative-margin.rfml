@@ -1,0 +1,14 @@
+<link rel="preset" href="html">
+<html>
+<body style="margin: 0; background: black; color: white; font: 16px/1.5 sans-serif">
+  <!-- Gap 272: an inline-flex button with negative block margins whose text is in spans (the season page's
+       rail filter, Dropdown `link`: `.section-head-row .section-link { margin-block: calc(-1 * var(--space-5)) }`,
+       the label `<span>All<span class="dropdown-n">5</span></span>`, in Dropdown's `<div style="position: relative">`).
+       Chromium: #wrap 24 tall, the button's top at 11.5. renderfi: #wrap 40.44 tall, the button's top at 28.
+       With the label as bare text ("All 5") renderfi gets 24 too. -->
+  <div style="display: flex; align-items: flex-start; gap: 8px; padding: 20px">
+    <h2 style="margin: 0; line-height: 20px; font-size: 16px">Title</h2>
+    <div id="wrap" style="position: relative"><button id="b" style="display: inline-flex; align-items: center; min-height: 44px; margin-block: -12px; padding: 0; border: 0; background: #444; color: white; font: 11px/1 sans-serif"><span>All<span>5</span></span></button></div>
+  </div>
+</body>
+</html>
