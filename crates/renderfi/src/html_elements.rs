@@ -603,6 +603,10 @@ impl Ui {
         for v in live {
             let value = match v.value {
                 Live::Css(css) => css,
+                // (a bound attribute of the svg itself that the node takes,
+                // `class`, `on-click`, `aria-label`, is bound on the node; the
+                // picture's, `viewBox`, `preserveAspectRatio`, go on)
+                Live::Bound(ref expr, pos) if v.element == 0 && !self.is_svg_own_attr(node, &Attr { name: v.name.clone(), value: AttrValue::Binding(expr.clone()), pos }) => continue,
                 Live::Bound(expr, pos) => {
                     let var = format!("--rf-shape-{}-{}", v.element, v.name);
                     let a = Attr { name: var.clone(), value: AttrValue::Binding(expr), pos };
@@ -615,7 +619,9 @@ impl Ui {
             };
             lines.push_str(&format!("{}\t{}\t{}\n", v.element, v.name, value));
         }
-        let _ = self.ctx.set(node, ATTR, lines.as_str());
+        if !lines.is_empty() {
+            let _ = self.ctx.set(node, ATTR, lines.as_str());
+        }
     }
 
     /// The `width` or `height` attribute of an `<svg>` (inline or with
@@ -844,8 +850,10 @@ fn svg_source(doc: &Document, i: usize) -> (String, Vec<LiveValue>) {
                         AttrValue::String(s) => s.as_str(),
                         AttrValue::Flag => "",
                         AttrValue::Binding(expr) => {
-                            if !top {
-                                live.push(LiveValue { element, name: a.name.clone(), value: Live::Bound(expr.clone(), a.pos) });
+                            // (on the svg itself: those of the picture, `viewBox`, are
+                            // picked by `live_shape_values`; the rest are the node's)
+                            if !top || !matches!(a.name.as_str(), "width" | "height") {
+                                live.push(LiveValue { element, name: svg_case(&a.name, SVG_ATTRS).to_string(), value: Live::Bound(expr.clone(), a.pos) });
                             }
                             continue;
                         }

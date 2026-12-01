@@ -365,7 +365,9 @@ pub struct Host {
     /// attributes and the `<style>` rules of the picture and lose to its
     /// `style` attributes, as on the web. A name with a `!` in front
     /// (`!opacity`: an `!important` rule, a value that moves) wins over
-    /// the `style` attribute too.
+    /// the `style` attribute too. A name with an `@` in front (`@id`,
+    /// `@href`: an attribute the page binds to data) is an attribute of
+    /// the element, in place of the written one.
     pub shapes: Vec<(u32, Vec<(String, String)>)>,
 }
 

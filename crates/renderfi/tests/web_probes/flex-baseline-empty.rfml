@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- An empty span in a flex row with align-items: baseline (the receipt's dotted leader, ui.css
+     `.tk-row` and `.tk-dots`). An item with no text has no baseline: CSS takes the bottom of its
+     box as one, so the dots sit on the words' baseline.
+       cargo run --release --example probe -- probes/flex-baseline-empty.rfml --size 300x80
+     Chromium (probes/flex-baseline-empty.html): #dots [62.4 31 155x2], the bottom on the baseline.
+     renderfi: the span at the top of the row. -->
+<html><head><style>
+body { margin: 10px; background: #fff; font: 16px sans-serif; }
+.row { display: flex; align-items: baseline; gap: 6px; padding: 6px 0; width: 280px; }
+#dots { flex: 1; border-bottom: 2px dotted #000; }
+</style></head>
+<body>
+  <div class="row"><span id="a">Paid with</span><span id="dots"></span><b id="b">Your wallet</b></div>
+</body></html>
