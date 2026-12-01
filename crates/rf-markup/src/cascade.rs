@@ -107,42 +107,131 @@ pub(crate) struct Index {
     conds: std::sync::Arc<ValueConds>,
     /// The rules for the elements inside SVG pictures (see
     /// `reaches_into_svg`): (selector, sort key, rule number).
-    shape_rules: Vec<(Selector, u64, u32)>,
+    shape_rules: ShapeRules,
 }
 
-/// The SVG properties a page rule can give an element inside a picture.
-pub const SHAPE_PROPERTIES: [&str; 19] = [
-    "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "fill-opacity", "fill-rule", "clip-rule", "paint-order", "opacity", "color", "visibility", "display", "stop-color", "stop-opacity",
+/// The properties a page rule can give an element inside an SVG picture:
+/// the presentation properties, `display`, `visibility`, `opacity`, the
+/// transform with its box and origin, and what moves them (`transition`,
+/// `animation` and their longhands). Custom properties (`--name`) reach the
+/// elements too.
+pub const SHAPE_PROPERTIES: [&str; 47] = [
+    "fill",
+    "stroke",
+    "stroke-width",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-opacity",
+    "fill-opacity",
+    "fill-rule",
+    "clip-rule",
+    "paint-order",
+    "opacity",
+    "color",
+    "visibility",
+    "display",
+    "stop-color",
+    "stop-opacity",
+    "transform",
+    "transform-box",
+    "transform-origin",
+    "transition",
+    "transition-property",
+    "transition-duration",
+    "transition-timing-function",
+    "transition-delay",
+    "transition-behavior",
+    "animation",
+    "animation-name",
+    "animation-duration",
+    "animation-timing-function",
+    "animation-delay",
+    "animation-iteration-count",
+    "animation-direction",
+    "animation-fill-mode",
+    "animation-play-state",
+    "animation-composition",
+    "animation-timeline",
+    "animation-range-start",
+    "animation-range-end",
+    "mix-blend-mode",
+    "filter",
+    "clip-path",
+    "mask",
+    "marker-start",
+    "marker-end",
 ];
+
+/// A declaration a page rule can give an element of a picture: one of
+/// [`SHAPE_PROPERTIES`] or a custom property.
+fn for_shapes(name: &str) -> bool {
+    name.starts_with("--") || SHAPE_PROPERTIES.contains(&name)
+}
+
+/// The properties only SVG has.
+const SVG_ONLY: [&str; 15] = ["fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "fill-opacity", "fill-rule", "clip-rule", "paint-order", "stop-color", "stop-opacity"];
 
 /// The names of SVG elements that are never nodes of their own (`text`
 /// and `image` are node types too, so they do not count).
 const SVG_ELEMENTS: [&str; 20] = ["path", "circle", "ellipse", "line", "polyline", "polygon", "rect", "g", "use", "tspan", "textPath", "stop", "linearGradient", "radialGradient", "symbol", "marker", "pattern", "mask", "clipPath", "defs"];
 
-/// The properties only SVG has: a rule with one of them and a last
-/// compound without a type (`.icon .accent { stroke: red }`) is for the
-/// elements of pictures too.
-const SVG_ONLY: [&str; 15] = ["fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "fill-opacity", "fill-rule", "clip-rule", "paint-order", "stop-color", "stop-opacity"];
-
-/// Does the selector reach into an SVG picture? Its last compound names
-/// an SVG element (`.icon circle`), or a compound before it names `svg`
-/// (`svg .accent`), or the last compound has no type and the rule sets
-/// a property only SVG has (`svg_only`: `.icon .accent { stroke: red }`).
-fn reaches_into_svg(sel: &Selector, svg_only: bool) -> bool {
-    let Some((last, before)) = sel.parts.split_last() else { return false };
+/// Can the selector match an element inside an SVG picture? Its last
+/// compound names an SVG element (`.icon circle`), or names no type at
+/// all (`.m .hid`, `[data-on] .eye`, `*`): on the web such a rule matches
+/// the elements of an inline svg as it matches HTML elements. A type of
+/// HTML (`div`, `p`, `svg` itself) never matches inside.
+fn reaches_into_svg(sel: &Selector) -> bool {
+    let Some(last) = sel.parts.last() else { return false };
     if last.host || last.part.is_some() || last.generated.is_some() {
         return false;
     }
     match last.tag.as_deref() {
         Some(t) => SVG_ELEMENTS.contains(&t),
-        None => svg_only || before.iter().any(|c| c.tag.as_deref() == Some("svg")),
+        None => true,
+    }
+}
+
+/// The rules for the elements inside SVG pictures, by the last compound
+/// of their selector (as the buckets of the nodes): an element looks only
+/// at the rules of its id, its classes and its tag, and at the rest.
+#[derive(Clone, Debug, Default)]
+struct ShapeRules {
+    /// (selector, sort key, rule number).
+    rules: Vec<(Selector, u64, u32)>,
+    by_id: FxMap<String, Vec<u32>>,
+    by_class: FxMap<String, Vec<u32>>,
+    by_tag: FxMap<String, Vec<u32>>,
+    rest: Vec<u32>,
+}
+
+impl ShapeRules {
+    fn add(&mut self, sel: Selector, key: u64, rule: u32) {
+        let at = self.rules.len() as u32;
+        let last = sel.parts.last().expect("a selector has a compound");
+        if let Some(id) = &last.id {
+            self.by_id.entry(id.clone()).or_default().push(at);
+        } else if let Some(c) = last.classes.first() {
+            self.by_class.entry(c.clone()).or_default().push(at);
+        } else if let Some(t) = &last.tag {
+            self.by_tag.entry(t.clone()).or_default().push(at);
+        } else {
+            self.rest.push(at);
+        }
+        self.rules.push((sel, key, rule));
     }
 }
 
 /// The selectors whose answer for an svg node (or a node above it) a
 /// rule for the shapes inside reads: a change they see restyles the svg
 /// node. For `.card:hover circle`: `.card:hover svg` and `svg.card:hover`.
-fn svg_hosts(sel: &Selector) -> Vec<Selector> {
+/// `own`: also the svg node itself in the place of a compound without a
+/// type (`svg.card:hover`). Without it, a change of the svg node's own
+/// classes, attributes and states still restyles it (the engine marks
+/// such a node itself), but a change of a sibling before it does not.
+fn svg_hosts(sel: &Selector, own: bool) -> Vec<Selector> {
     let svg = || Compound { tag: Some("svg".into()), ..Compound::default() };
     let mut out = Vec::new();
     for j in 0..sel.parts.len() - 1 {
@@ -151,14 +240,18 @@ fn svg_hosts(sel: &Selector) -> Vec<Selector> {
         }
         let mut parts = sel.parts[..=j].to_vec();
         let mut combinators = sel.combinators[..j].to_vec();
-        if parts[j].tag.as_deref().is_none_or(|t| t == "svg") {
+        if parts[j].tag.as_deref() == Some("svg") || (own && parts[j].tag.is_none()) {
             let mut own = parts.clone();
             own[j].tag = Some("svg".into());
             out.push(Selector { parts: own, combinators: combinators.clone(), specificity: sel.specificity });
         }
-        parts.push(svg());
-        combinators.push(Combinator::Descendant);
-        out.push(Selector { parts, combinators, specificity: sel.specificity });
+        // (after `>` the compound is the svg node or a shape: no node
+        // between it and the shapes)
+        if sel.combinators[j] == Combinator::Descendant {
+            parts.push(svg());
+            combinators.push(Combinator::Descendant);
+            out.push(Selector { parts, combinators, specificity: sel.specificity });
+        }
     }
     out
 }
@@ -572,11 +665,15 @@ impl Index {
                 container,
             });
             let decls = &ix.rules[r as usize].declarations;
-            let paints = decls.iter().any(|d| SHAPE_PROPERTIES.contains(&d.name.as_str()));
-            let svg_only = paints && decls.iter().any(|d| SVG_ONLY.contains(&d.name.as_str()));
-            for sel in rule.selectors.iter().filter(|s| paints && reaches_into_svg(s, svg_only)) {
-                ix.shape_rules.push((sel.clone(), (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), r));
-                for host in svg_hosts(sel) {
+            let paints = decls.iter().any(|d| for_shapes(&d.name));
+            // (a rule only SVG can use: a property only SVG has, or a
+            // selector that names an SVG element or `svg`; the others are
+            // mostly for the nodes, and the svg node's own changes restyle it)
+            let svg_only = decls.iter().any(|d| SVG_ONLY.contains(&d.name.as_str()));
+            for sel in rule.selectors.iter().filter(|s| paints && reaches_into_svg(s)) {
+                ix.shape_rules.add(sel.clone(), (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), r);
+                let own = svg_only || sel.parts.iter().any(|c| c.tag.as_deref().is_some_and(|t| t == "svg" || SVG_ELEMENTS.contains(&t)));
+                for host in svg_hosts(sel, own) {
                     ix.note_selector(&host);
                     ix.sets.add(&host);
                 }
@@ -839,26 +936,43 @@ impl Index {
 
     /// Are there rules for the elements inside SVG pictures?
     pub(crate) fn has_shape_rules(&self) -> bool {
-        !self.shape_rules.is_empty()
+        !self.shape_rules.rules.is_empty()
     }
 
     /// The declarations the rules for the elements inside SVG pictures
-    /// give `el` (an element of a picture), in cascade order: the normal
-    /// ones, then the `!important` ones. Only [`SHAPE_PROPERTIES`].
-    pub(crate) fn shape_declarations<E: Element>(&self, el: E, viewport: (f32, f32)) -> Vec<&Declaration> {
+    /// give `el` (an element of a picture with the classes `classes`), in
+    /// cascade order: the normal ones, then the `!important` ones. Only
+    /// [`SHAPE_PROPERTIES`] and custom properties.
+    pub(crate) fn shape_declarations<E: Element>(&self, el: E, classes: &[&str], viewport: (f32, f32)) -> Vec<&Declaration> {
+        let sr = &self.shape_rules;
         let mut hits: Vec<(u64, u32)> = Vec::new();
-        for (sel, key, r) in &self.shape_rules {
-            let rule = &self.rules[*r as usize];
-            if rule.container.is_none() && rule.media.as_ref().is_none_or(|m| m.matches(viewport)) && crate::selector::matches(sel, el, Some(rule.scope)) {
-                hits.push((*key, *r));
+        let mut test = |list: &[u32]| {
+            for &k in list {
+                let (sel, key, r) = &sr.rules[k as usize];
+                let rule = &self.rules[*r as usize];
+                if rule.container.is_none() && rule.media.as_ref().is_none_or(|m| m.matches(viewport)) && crate::selector::matches(sel, el, Some(rule.scope)) {
+                    hits.push((*key, *r));
+                }
+            }
+        };
+        if let Some(list) = el.id().and_then(|id| sr.by_id.get(id)) {
+            test(list);
+        }
+        for c in classes {
+            if let Some(list) = sr.by_class.get(*c) {
+                test(list);
             }
         }
+        if let Some(list) = sr.by_tag.get(el.tag()) {
+            test(list);
+        }
+        test(&sr.rest);
         if hits.is_empty() {
             return Vec::new();
         }
         hits.sort_unstable();
         hits.dedup_by_key(|h| h.1);
-        let all = || hits.iter().flat_map(|&(_, r)| &self.rules[r as usize].declarations).filter(|d| SHAPE_PROPERTIES.contains(&d.name.as_str()));
+        let all = || hits.iter().flat_map(|&(_, r)| &self.rules[r as usize].declarations).filter(|d| for_shapes(&d.name));
         all().filter(|d| !d.important).chain(all().filter(|d| d.important)).collect()
     }
 

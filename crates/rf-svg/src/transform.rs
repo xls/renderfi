@@ -94,7 +94,9 @@ pub(crate) fn parse(s: &str) -> Result<M, String> {
             ("scale", &[x, y]) => scale(x, y),
             ("rotate", &[a]) => rotate(a),
             ("rotate", &[a, cx, cy]) => mul(translate(cx, cy), mul(rotate(a), translate(-cx, -cy))),
-            ("skewX", &[a]) => [1.0, 0.0, a.to_radians().tan(), 1.0, 0.0, 0.0],
+            ("skewX", &[a]) | ("skew", &[a]) => [1.0, 0.0, a.to_radians().tan(), 1.0, 0.0, 0.0],
+            // (CSS `skew(ax, ay)`)
+            ("skew", &[a, b]) => [1.0, b.to_radians().tan(), a.to_radians().tan(), 1.0, 0.0, 0.0],
             ("skewY", &[a]) => [1.0, a.to_radians().tan(), 0.0, 1.0, 0.0, 0.0],
             _ => return Err(format!("invalid transform '{name}'")),
         };
