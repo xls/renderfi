@@ -299,6 +299,9 @@ pub struct Document {
     /// runs nothing; a script host of the app does (the engine's `script`
     /// module).
     pub scripts: Vec<ScriptBlock>,
+    /// Problems that do not stop the load (an HTML page's `<link
+    /// rel="icon">`): the engine passes them on as warnings.
+    pub warnings: Vec<Diagnostic>,
 }
 
 /// `<script type="text/angelscript">...</script>` or `<script type="..."
@@ -2018,22 +2021,21 @@ impl StyleIndex {
     /// rules, inline declarations and parent variables get the same
     /// result, so an engine can keep it and skip this step for them.
     /// Are there rules for the elements inside SVG pictures (`.icon
-    /// circle { fill: red }`, `svg .accent { stroke-width: 3 }`)? A rule
-    /// reaches into a picture when its last compound names an SVG element
-    /// (`path`, `circle`, `rect`, `g` ...; not `text` or `image`, which
-    /// are node types), or a compound before it names `svg`, or its last
-    /// compound has no type and it sets a property only SVG has (`fill`,
-    /// `stroke`, `stroke-width` ...).
+    /// circle { fill: red }`, `.m .hid { display: none }`)? A rule reaches
+    /// into a picture when it sets one of [`SHAPE_PROPERTIES`] (or a custom
+    /// property) and its last compound names an SVG element (`path`,
+    /// `circle`, `rect`, `g` ...; not `text` or `image`, which are node
+    /// types) or no type at all.
     pub fn has_shape_rules(&self) -> bool {
         self.inner.has_shape_rules()
     }
 
     /// The declarations those rules give `element`, an element of a
-    /// picture whose parents lead to the svg node and on up the tree: the
-    /// normal ones in cascade order, then the `!important` ones. Only the
-    /// SVG properties ([`SHAPE_PROPERTIES`]).
-    pub fn shape_declarations<E: Element>(&self, element: E, viewport: (f32, f32)) -> Vec<&Declaration> {
-        self.inner.shape_declarations(element, viewport)
+    /// picture whose parents lead to the svg node and on up the tree, with
+    /// the classes `classes`: the normal ones in cascade order, then the
+    /// `!important` ones. Only [`SHAPE_PROPERTIES`] and custom properties.
+    pub fn shape_declarations<E: Element>(&self, element: E, classes: &[&str], viewport: (f32, f32)) -> Vec<&Declaration> {
+        self.inner.shape_declarations(element, classes, viewport)
     }
 
     pub fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<Won<'a>>) -> Option<Vars> {

@@ -22,7 +22,7 @@ The blocks marked `bad` on this page really fail. The tests check the messages.
 
 ### unknown element
 
-Tag names are node type names. `div`, `p`, `img` and `a` do not exist. `button`, `select` and the other widgets exist only after `Widgets::install(&mut ui, &WidgetsInfo::default())`.
+Tag names are node type names. `div`, `p`, `img` and `a` do not exist until the HTML preset is on (`<link rel="preset" href="html">`). `button`, `select` and the other widgets exist only after `Widgets::install(&mut ui, &WidgetsInfo::default())`. In a page of the HTML preset an unknown element is no error: it is an inline element, like a span, with a warning (see [Porting from the web](porting-from-the-web.md#elements-that-html-does-not-know)).
 
 ```html bad
 <box><div>Hello</div></box>

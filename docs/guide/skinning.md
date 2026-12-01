@@ -138,7 +138,7 @@ States are pseudo-classes of the widget, or classes and attributes the widget se
 |---|---|---|
 | pointer over it, button down on it | `:hover`, `:active` | every widget and part |
 | has the keyboard focus | `:focus` | every widget that takes keys |
-| has the focus, and the user should see it: the focus came from the keyboard or from code, or the node takes text | `:focus-visible` | the same. Use it for focus rings. A click on a button then shows none |
+| has the focus, and the user should see it: the focus came from the keyboard, or from code after a key press, or the node takes text | `:focus-visible` | the same. Use it for focus rings. A click on a button then shows none |
 | on | `:checked` | `checkbox`, `toggle`, `radio`, `segment`, `password-toggle`, a toolbar `button` with a `group` |
 | cannot be used | `:disabled` | every widget |
 | wrong value | `:invalid`, `:user-invalid` | fields and widgets inside a [form](app-kit.md#form-validation) |

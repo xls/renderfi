@@ -149,13 +149,22 @@ fn a_type_without_a_host_is_a_clear_error() {
 }
 
 #[test]
-fn the_html_preset_refuses_javascript_and_says_what_to_do() {
-    let mut ui = Ui::with_threads(1);
+fn the_html_preset_leaves_javascript_out_and_says_what_to_do() {
+    // (the page loads without the script, as in a browser with scripts off)
     for script in ["<script>let a = 1</script>", "<script type=\"text/javascript\" src=\"app.js\"></script>", "<script type=\"module\">import x from 'y'</script>"] {
-        let e = first_error(ui.load_markup(&format!("<link rel=\"preset\" href=\"html\"><div>{script}<p>Hi</p></div>")));
-        assert!(e.contains("holds JavaScript") && e.contains("renderfi runs no JavaScript itself"), "{e}");
-        assert!(e.contains("on-* attributes") && e.contains("register a JavaScript host"), "{e}");
+        // (a new UI for each: a warning is given once)
+        let mut ui = Ui::with_threads(1);
+        ui.load_markup(&format!("<link rel=\"preset\" href=\"html\"><div>{script}<p>Hi</p></div>")).unwrap();
+        let w = ui.take_warnings();
+        let e = w.first().cloned().unwrap_or_default();
+        assert!(w.len() == 1 && e.contains("holds JavaScript") && e.contains("renderfi runs no JavaScript itself"), "{w:?}");
+        assert!(e.contains("on-* attributes") && e.contains("register a JavaScript host") && e.ends_with("the script is left out"), "{e}");
+        assert!(ui.scripts().is_empty());
     }
+    let mut ui = Ui::with_threads(1);
+    // a document that is not an HTML page keeps the error
+    let e = first_error(ui.load_markup("<box><script type=\"text/javascript\">let a = 1</script></box>"));
+    assert!(e.contains("holds JavaScript"), "{e}");
     // with a host for JavaScript the same page loads and the host gets the text
     let (mut ui, host) = ui_with_host(&["text/javascript"]);
     ui.load_markup("<link rel=\"preset\" href=\"html\"><div><script>let a = 1</script><p>Hi</p></div>").unwrap();

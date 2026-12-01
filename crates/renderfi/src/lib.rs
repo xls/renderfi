@@ -2188,6 +2188,8 @@ mod structural_tests;
 #[cfg(test)]
 mod html_elements_tests;
 #[cfg(test)]
+mod html_all_elements_tests;
+#[cfg(test)]
 mod fontvariant_tests;
 #[cfg(test)]
 mod web_tests;
@@ -2197,6 +2199,8 @@ mod subgrid_tests;
 mod first_line_tests;
 #[cfg(test)]
 mod skip_ink_tests;
+#[cfg(test)]
+mod svg_css_tests;
 #[cfg(test)]
 mod svg_paint_tests;
 #[cfg(test)]

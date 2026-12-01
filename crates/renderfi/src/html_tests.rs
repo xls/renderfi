@@ -290,16 +290,18 @@ fn the_background_of_body_paints_the_whole_page() {
 
 #[test]
 fn form_widgets_need_rf_widgets() {
+    // (the page loads: a warning says which widget the control needs)
     let mut ui = Ui::with_threads(1);
     let cases = [
-        (r#"<input type="checkbox">"#, "'checkbox' widget"),
-        (r#"<input type="radio" name="x">"#, "'radio' widget"),
-        (r#"<input type="range">"#, "'slider' widget"),
-        ("<select><option>a</option></select>", "'select' widget"),
+        (r#"<input type="checkbox">"#, "'checkbox' widget", "a text field"),
+        (r#"<input type="radio" name="x">"#, "'radio' widget", "a text field"),
+        (r#"<input type="range">"#, "'slider' widget", "a text field"),
+        ("<select><option>a</option></select>", "'select' widget", "an inline element"),
     ];
-    for (src, what) in cases {
-        let e = ui.load_markup(&format!(r#"<link rel="preset" href="html"><div>{src}</div>"#)).unwrap_err();
-        assert!(e.iter().any(|d| d.message.contains(what) && d.message.contains("Widgets::install")), "{src}: {e:?}");
+    for (src, what, now) in cases {
+        ui.load_markup(&format!(r#"<link rel="preset" href="html"><div>{src}</div>"#)).unwrap();
+        let w = ui.take_warnings();
+        assert!(w.iter().any(|w| w.contains(what) && w.contains("Widgets::install") && w.contains(now)), "{src}: {w:?}");
     }
 }
 

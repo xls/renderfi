@@ -202,7 +202,8 @@ language. The rules:
 - **`type` is required.** It is the MIME type of the language, like
   `text/angelscript`. A `<script>` whose type has no host is a load error.
   The error names the type and says how to register a host. Nothing of
-  that markup is built.
+  that markup is built. In a page of the HTML preset it is a warning
+  instead, and the page loads without the script, as in a browser.
 - **`src="ui/file.as"`** takes the text from an asset file. The path is
   from the asset root, like every path in markup. The element then has
   no text of its own. A changed file is reloaded while

@@ -91,6 +91,10 @@ const PROBES: &[Probe] = &[
         .with(runs),
     // the box of an svg shape is its fill geometry (Chromium [8 8 184x184], [8 208 184x184])
     probe("svg-shape-box.rfml", 412.0, 500.0, &[".c1 screen = 8 8 184 184", ".c2 screen = 8 208 184 184"]),
+    // page rules on the shapes inside an inline svg: display: none, a CSS
+    // transform with transform-box: view-box (Chromium .hid [0 0 0x0], .mv
+    // [20 40 20x20], .painted [60 60 20x20])
+    probe("svg-css-rules.rfml", 412.0, 300.0, &[".hid screen = 0 0 0 0", ".mv screen = 20 40 20 20", ".painted screen = 60 60 20 20"]),
     // transforms with calc() and var() move each box 100 px
     probe("transform-calc-var.rfml", 412.0, 500.0, &["#a sx = 110", "#b sx = 110", "#c sx = 110", "#d sx = 110", "#e sx = 110", "#f sx = 110", "#g sx = 110", "#h sx = 110", "#i sx = 110", "#j sx = 110"]),
     // words in a flex box that is a span lay out (gap 55)
@@ -117,6 +121,8 @@ const PROBES: &[Probe] = &[
             "#bs-tag h > 40",
         ],
     ),
+    // <address> is a block (Chromium 392 px wide at x 10, three lines)
+    probe("address-element.rfml", 412.0, 300.0, &["#a x = 10", "#a y = 10", "#a w = 392", "#a>text lines = 3", "#a h = #a>text h"]),
     // custom properties and colors from :where() rules
     // clip-path: polygon() with calc() in a point (the slant of the cast sheet tab)
     probe("clip-polygon-calc.rfml", 140.0, 140.0, &["no warnings", "pixel 40 20 = 0x000000", "pixel 120 9 = 0xffffff", "pixel 120 30 = 0x000000", "pixel 110 9 = 0x000000", "pixel 40 52 = 0x000000", "pixel 120 41 = 0xffffff", "pixel 120 62 = 0x000000", "pixel 110 41 = 0x000000", "pixel 40 84 = 0x000000", "pixel 120 73 = 0xffffff", "pixel 120 94 = 0x000000", "pixel 110 73 = 0x000000", "pixel 40 116 = 0x000000", "pixel 120 105 = 0xffffff", "pixel 120 126 = 0x000000", "pixel 110 105 = 0x000000"]),

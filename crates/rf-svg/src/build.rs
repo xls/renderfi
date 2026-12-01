@@ -659,6 +659,10 @@ impl<'a> Builder<'a> {
         }
         let p = props(el);
         if get(&p, "display").map(str::trim) == Some("none") {
+            // (for `crate::element_boxes`: hidden, a box of NaN)
+            if let Some(boxes) = self.boxes.as_mut() {
+                boxes.entry(el as *const Element).or_insert([f64::NAN; 4]);
+            }
             return;
         }
         let mut st = parent.clone();
@@ -682,8 +686,11 @@ impl<'a> Builder<'a> {
             "image" => self.image(el, &p, &st, m, &mut inner),
             _ => self.shape(el, &p, &st, m, depth, &mut inner),
         }
+        // (the origin is `0 0` of the reference box by default: for a
+        // `transform-box` other than the view box, its corner)
+        let origin = get(&p, "transform-origin").or_else(|| get(&p, "transform-box").filter(|b| b.trim() != "view-box").map(|_| "0 0"));
         if let Some(t) = own
-            && let Some(origin) = get(&p, "transform-origin")
+            && let Some(origin) = origin
         {
             m = self.around_origin(&p, origin, ctm, t, m, &mut inner);
         }
@@ -710,7 +717,7 @@ impl<'a> Builder<'a> {
             _ => {
                 let mut acc = drawn_box(inner);
                 for c in &el.children {
-                    if let Some(b) = boxes.get(&(c as *const Element)) {
+                    if let Some(b) = boxes.get(&(c as *const Element)).filter(|b| !b[0].is_nan()) {
                         union(&mut acc, *b);
                     }
                 }

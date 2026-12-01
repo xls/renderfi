@@ -48,9 +48,13 @@ fn a_class_left_of_a_descendant_combinator_restyles_what_could_match_below() {
     let ix = index(".panel .title { color: red } .panel .btn text { color: blue } .panel > .btn { padding: 1 }");
     let i = inv(&ix, &t, main, Change::Class("panel"));
     assert!(!i.own && !i.subtree);
-    // the subjects: `.title` and `text` at any depth, `.btn` among the children
+    // the subjects: `.title` and `text` at any depth, `.btn` among the
+    // children, and `svg` at any depth (`color` reaches the shapes of a
+    // picture: `.title` may be one)
     let d = i.descendants.as_ref().unwrap();
-    assert_eq!((classes(&i.descendants), d.tags.iter().cloned().collect::<Vec<_>>(), d.depth, d.any), (vec!["title".to_string()], vec!["text".to_string()], u32::MAX, false));
+    let mut tags: Vec<String> = d.tags.iter().cloned().collect();
+    tags.sort();
+    assert_eq!((classes(&i.descendants), tags, d.depth, d.any), (vec!["title".to_string()], vec!["svg".to_string(), "text".to_string()], u32::MAX, false));
     assert_eq!(classes(&i.children), vec!["btn".to_string()]);
     // `.btn` is in the middle of the second rule: below it, any `text`
     let i = inv(&ix, &t, main, Change::Class("btn"));
@@ -231,7 +235,7 @@ fn the_filter_never_changes_what_matches() {
 #[test]
 fn has_rules_follow_the_combinators_and_the_rest_of_the_rule() {
     let (t, [_, main, title, _]) = tree();
-    let ix = index("#hud:has(> .overlay:not(.hidden)) .crosshair { color: red } .a:has(.deep) { color: blue }");
+    let ix = index("#hud:has(> .overlay:not(.hidden)) .crosshair { padding: 1 } .a:has(.deep) { padding: 2 }");
     let rule = |change| {
         let i = inv(&ix, &t, title, change);
         assert_eq!(i.has.len(), 1);
