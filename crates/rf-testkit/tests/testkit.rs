@@ -97,9 +97,12 @@ fn bound_text_in_an_inline_element_reads() {
     // the value comes after the first frame, as an answer of an API does
     app.ui.set_data("v", "63%");
     app.frame();
-    // (two inline elements straight in a block are two texts: one space between)
+    // (two inline elements straight in a block share one line, as on the
+    // web: with no space between them in the source, a browser shows
+    // "Accuracy63%" and its innerText and textContent are that too; the
+    // two spans in the grid of #g are two items, so two texts)
     let got: Vec<(&str, String)> = ["#a", "#a b", "#b", "#c", "#d", "#d b", "#e", "#f", "#f span", "#g"].into_iter().map(|s| (s, app.text(&css(s)))).collect();
-    let want = [("#a", "Accuracy 63%"), ("#a b", "63%"), ("#b", "static"), ("#c", "63%"), ("#d", "63%"), ("#d b", "63%"), ("#e", "Accuracy63%"), ("#f", "Accuracy63%"), ("#f span", "Accuracy63%"), ("#g", "Accuracy63% Calls63%")];
+    let want = [("#a", "Accuracy63%"), ("#a b", "63%"), ("#b", "static"), ("#c", "63%"), ("#d", "63%"), ("#d b", "63%"), ("#e", "Accuracy63%"), ("#f", "Accuracy63%"), ("#f span", "Accuracy63%"), ("#g", "Accuracy63% Calls63%")];
     assert_eq!(got, want.map(|(s, t)| (s, t.to_string())));
 }
 
@@ -142,6 +145,9 @@ fn an_inline_element_has_its_own_text() {
     app.expect(css(".up")).text("LOUD");
     assert_eq!(app.ui.written_text_content(app.node(&css(".up"))), "loud");
     app.expect(css("button")).text("#41 Ada");
+    // (the space between them shows: a button's text and spans flow in one line)
+    let (rank, name) = (app.rect(&css(".rank")), app.rect(&css(".name")));
+    assert!(name.x - (rank.x + rank.width) > 2.0, "no space between {rank:?} and {name:?}");
     app.expect(css("p")).text("Before read more after LOUD");
     app.expect(css("button")).accessible("button", "#41 Ada");
 }

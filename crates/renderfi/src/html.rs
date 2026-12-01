@@ -267,7 +267,7 @@ impl Ui {
             add(self, name, "span", "HTML preset: rich text.", &[], Vec::new());
         }
         add(self, ANONYMOUS_SPAN, "span", "HTML preset: a piece of loose text in an anonymous-text. Selectors do not match it.", &[], Vec::new());
-        add(self, ANONYMOUS, "text", "HTML preset: the text node made for loose text and inline elements in a box (an anonymous box of CSS). In a flex or grid container it has no box: its pieces are the items.", &[], Vec::new());
+        add(self, ANONYMOUS, "text", "HTML preset: the text node made for loose text and inline elements in a box (an anonymous box of CSS). In a flex or grid container it has no box: its pieces are the items (not in a button whose display is its own).", &[], Vec::new());
         // (as on the web: `object-fit: fill` is the initial value)
         add(self, "img", "image", "HTML preset: an image. Its picture fills the box (object-fit: fill), as on the web.", &[("fit", Value::from("fill"))], vec![text("alt").with_doc("Text for when the image cannot be seen.")]);
         // forms, media, details, dialog (html_elements.rs)

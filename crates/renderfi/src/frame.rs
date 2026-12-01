@@ -3470,7 +3470,7 @@ fn style_in(layouts: &[Option<NodeLayout>], node: NodeId) -> Option<&ComputedSty
 /// blockification), or `contents` (the anonymous text of the HTML preset
 /// in a flex or grid container has it: see `FrameState::style_node`).
 /// Only when it has children: else it shows its own text.
-fn holds_boxes(cs: Option<&ComputedStyle>) -> bool {
+pub(crate) fn holds_boxes(cs: Option<&ComputedStyle>) -> bool {
     cs.is_some_and(|cs| (cs.items || cs.layout.display == L::Display::Contents) && !cs.contents_box && !cs.inline)
 }
 
@@ -7992,7 +7992,13 @@ impl FrameState {
                 at = ctx.node(at)?.parent?;
                 s = self.layout_style(at)?;
             }
-            Some(matches!(s.layout.display, L::Display::Flex | L::Display::Grid) && !text_leaf(ctx, at, types, &self.layouts))
+            // (a button whose flex row is its own, not set by the page, is
+            // not such a container for its text: as in a browser, its
+            // text and spans flow in one line, with the spaces between
+            // them; `fit_in_block` marks a button, see rf-core's
+            // button_box)
+            let own_button = s.layout.fit_in_block && !s.items;
+            Some(matches!(s.layout.display, L::Display::Flex | L::Display::Grid) && !own_button && !text_leaf(ctx, at, types, &self.layouts))
         };
         if items().unwrap_or(false) {
             return true;
