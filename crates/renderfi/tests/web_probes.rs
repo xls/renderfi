@@ -84,6 +84,11 @@ impl Probe {
 
 /// The three runs of text of the paragraph probes, as a list.
 /// The number of the flex text run probe.
+/// The shows of the empty flex shows probe: off.
+fn shows_off(ui: &mut Ui) {
+    ui.set_data("shown", false);
+}
+
 fn count(ui: &mut Ui) {
     ui.set_data("count", "120");
 }
@@ -438,6 +443,24 @@ const PROBES: &[Probe] = &[
     // not wrap (nowrap): as wide as that span (gap 183; Chromium: .name
     // 104.3, .ep 104.3 x 19.59)
     probe("block-in-flex-item-span.rfml", 300.0, 80.0, &[".ep w = .name w", ".ep x = .name x", ".ep y > .name y + 10"]),
+    // a span made a centred fit-content block (display: block; width: fit-content; margin: 0 auto) in a
+    // bare <show> between blocks is a block of its own, in the middle (Chromium: x 109.6, 80.7 wide in the
+    // 300 px box, right under the heading, the list 24 px under it; gap 150)
+    probe("show-block-span-centred.rfml", 300.0, 200.0, &["#r mid = 150", "#r w < 120", "#r y = #h bottom", "#l y = #r bottom + 24", "#l w = 300"]),
+    // an inline span that starts with an inline svg has the svg in its box, and the text before it does
+    // not take the svg's room (Chromium: .c x 23.25, 45.4 wide: the svg 12, its margin 4 and the words; gap 151)
+    probe("inline-span-leading-svg.rfml", 300.0, 100.0, &["#c x > #s sx - 0.5", "#c x < #s sx + 0.5", "top 27 7 = #c", "#c w = #ref w + 16", "#c right = #d right"]),
+    // an element with `hidden` (an input that is a widget too) is display: none: no line, no strut, no room
+    // in a line (Chromium: #a, #b, #c 200 x 40; gap 200)
+    probe("hidden-input.rfml", 300.0, 400.0, &["#a h = 40", "#b h = 40", "#c h = 40", "#boxA y = #a y", "#boxB y = #b y", "#d h = 40", "#e h = #f h", "#e2 x = #f2 x", "#e2 y = #e1 y", "#g1 w > 10"]),
+    // a flex box whose only children are shows that are off, with spaces between them, has no items: 0 x 0,
+    // centred in its row, as the box with no children (gap 291; Chromium: both 0 x 0 at y 18)
+    probe("empty-flex-shows.rfml", 300.0, 100.0, &["#shows w = 0", "#shows h = 0", "#none h = 0", "#shows y = 18", "#none y = 18"]).with(shows_off),
+    // a <show> holding a button in a preserve-3d parent keeps the 3D of
+    // its children, shown or not (gap 300; Chromium: #b and #d turned,
+    // 104.53 high at y 17.74 as #a and #c, each spine 6.94 wider than the
+    // one before; the widths themselves differ: #a 3.34 in Chromium)
+    probe("show-in-3d.rfml", 400.0, 200.0, &["#a sy = 17.74", "#a sh = 104.53", "#b sy = 17.74", "#b sh = 104.53", "#c sy = 17.74", "#c sh = 104.53", "#d sy = 17.74", "#d sh = 104.53", "#b sw = #a sw + 6.94", "#c sw = #b sw + 6.94", "#d sw = #c sw + 6.94"]),
     // an absolute box with `left: calc(<percent> + <length>)`, also with a
     // var(): placed by it, as by a plain percent (gap 271; Chromium: x
     // 137.7 in the 372 px box, right at 360)

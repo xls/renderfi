@@ -2387,3 +2387,9 @@ mod open_component_tests;
 mod component_equivalence_tests;
 #[cfg(test)]
 mod template_equivalence_tests;
+#[cfg(test)]
+mod block_in_line_tests;
+#[cfg(test)]
+mod hidden_in_line_tests;
+#[cfg(test)]
+mod blank_line_tests;

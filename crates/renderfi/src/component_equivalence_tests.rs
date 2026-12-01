@@ -188,6 +188,8 @@ impl Writer<'_> {
                 self.kids(c, out);
                 out.push_str("</show>");
             }
+            // (markup as it is: the hardening cases of the template test)
+            N::Raw(s) => out.push_str(s),
         }
     }
 
