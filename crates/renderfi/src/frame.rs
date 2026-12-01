@@ -3548,7 +3548,10 @@ fn takes_pointer(ctx: &Context, node: NodeId) -> bool {
         let set = ctx.get_set(node, h).cloned().or_else(|| ctx.type_default(node, h));
         set.is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
     });
-    handler || ctx.lookup_atom("for").and_then(|f| ctx.get_set(node, f)).is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+    // (a label acts on a click: it focuses or clicks its control, the one
+    // it is for or the one inside it)
+    let label = || ctx.node(node).and_then(|n| ctx.registry().get(n.ty)).and_then(|t| ctx.atom_name(t.name)).is_some_and(|t| &*t == "label");
+    handler || ctx.lookup_atom("for").and_then(|f| ctx.get_set(node, f)).is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty())) || label()
 }
 
 /// The text a text node shows: the translation of `text-key` if there is one,
@@ -3916,6 +3919,14 @@ impl<'a> El<'a> {
         self.ctx.node(id).is_some_and(|n| matches!(self.type_name(n.ty), crate::html::ANONYMOUS | crate::html::ANONYMOUS_SPAN))
     }
 
+    /// `id` is no child for selectors that count children (`:first-child`,
+    /// `+`): anonymous text, or the marker of a list item (`::marker`
+    /// rules match it, see markers.rs).
+    #[inline]
+    fn is_unseen(&self, id: NodeId) -> bool {
+        self.ctx.node(id).is_some_and(|n| matches!(self.type_name(n.ty), crate::html::ANONYMOUS | crate::html::ANONYMOUS_SPAN | crate::markers::MARKER))
+    }
+
     fn type_name(&self, ty: TypeId) -> &str {
         self.env.type_names.get(ty.0 as usize).map_or("", |s| &**s)
     }
@@ -3936,11 +3947,13 @@ impl<'a> El<'a> {
     }
 
     /// The children selectors see under `id`: the children of `<show>` and
-    /// `<repeat>` nodes in their place, without `::before` and `::after`.
+    /// `<repeat>` nodes in their place, without `::before` and `::after`,
+    /// anonymous text (loose text in a `p` is no element) and the marker
+    /// of a list item.
     /// None when it is the plain list of children (nearly always).
     pub(crate) fn seen_children(&self, id: NodeId) -> Option<Vec<NodeId>> {
         let kids = &self.ctx.node(id)?.children;
-        if !kids.iter().any(|&c| self.is_structural(c)) {
+        if !kids.iter().any(|&c| self.is_structural(c) || self.is_unseen(c)) {
             return None;
         }
         let mut out = Vec::with_capacity(kids.len());
@@ -3948,11 +3961,23 @@ impl<'a> El<'a> {
         while let Some(c) = todo.pop() {
             if self.is_structural(c) {
                 todo.extend(self.ctx.node(c).map_or(&[][..], |n| &n.children).iter().rev());
-            } else if !self.is_generated(c) && !self.is_anonymous(c) {
+            } else if !self.is_generated(c) && !self.is_unseen(c) {
                 out.push(c);
             }
         }
         Some(out)
+    }
+
+    /// Has `id` loose text with words among its children (an anonymous
+    /// piece, also in a `<show>` or a `<repeat>`)? Selectors do not see
+    /// such a child, but it is content: its parent is not `:empty`.
+    fn has_anonymous_text(&self, id: NodeId) -> bool {
+        self.ctx.node(id).is_some_and(|n| {
+            n.children.iter().any(|&c| {
+                (self.is_anonymous(c) && self.ctx.node(c).and_then(|k| k.get_set(atoms::TEXT)).and_then(Value::as_str).is_some_and(|t| !t.is_empty()))
+                    || (self.is_structural(c) && self.has_anonymous_text(c))
+            })
+        })
     }
 
     /// The place of this node among the children of `p`, its parent, and
@@ -4145,7 +4170,7 @@ impl Element for El<'_> {
     fn has_text(&self) -> bool {
         let n = self.node();
         let own = n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) || n.get_set(atoms::TEXT_KEY).and_then(Value::as_str).is_some_and(|t| !t.is_empty());
-        own && !self.ctx.registry().find(atoms::INPUT).is_some_and(|i| self.ctx.registry().is_a(n.ty, i))
+        (own && !self.ctx.registry().find(atoms::INPUT).is_some_and(|i| self.ctx.registry().is_a(n.ty, i))) || self.has_anonymous_text(self.id)
     }
     fn host(&self) -> Option<Self> {
         let h = self.node().host;
@@ -6059,6 +6084,17 @@ impl FrameState {
                     continue;
                 }
                 selector_change(index, el(*node), *prop, old, n.get_set(*prop), invs.entry(*node).or_default());
+                // the words of an anonymous piece came or went: what
+                // `:empty` sees of the element it is in (`El::has_text`)
+                let words = |v: Option<&Value>| v.and_then(Value::as_str).is_some_and(|t| !t.is_empty());
+                if *prop == atoms::TEXT
+                    && index.reach().empty
+                    && words(Some(old)) != words(n.get_set(*prop))
+                    && el(*node).is_anonymous(*node)
+                    && let Some(p) = el(*node).seen_parent(*node)
+                {
+                    index.invalidation(el(p), Change::Text, invs.entry(p).or_default());
+                }
             }
             for (&node, &bits) in states {
                 if ctx.node(node).is_some() {

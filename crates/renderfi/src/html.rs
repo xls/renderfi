@@ -385,7 +385,7 @@ impl Ui {
             let (run, end) = self.html_run(doc, kids, k, flex);
             k = end;
             if self.html_line_run(doc, run) {
-                out.extend(self.html_line(doc, run, errors, created));
+                out.extend(self.html_line(doc, run, flex, errors, created));
             } else {
                 for &c in run.iter().filter(|&&c| !blank(c)) {
                     let NodeKind::Element { tag, .. } = &doc.nodes[c].kind else { continue };
@@ -393,7 +393,12 @@ impl Ui {
                     // `position: absolute` one then places against its
                     // parent, as on the web, and adds nothing to a line)
                     if self.type_of(tag).is_some_and(|t| self.is_span_type(t)) && has_words(doc, c) {
-                        out.extend(self.html_line(doc, &[c], errors, created));
+                        out.extend(self.html_line(doc, &[c], flex, errors, created));
+                    } else if let Some((c, text)) = self.html_bare_text(doc, c) {
+                        // (a bare `<text>` alone is the text node loose
+                        // text alone is)
+                        let ty = if flex { atoms::TEXT } else { self.ctx.intern(ANONYMOUS) };
+                        out.extend(self.html_text(ty, text, doc, c, errors, created));
                     } else {
                         out.extend(self.build_element(doc, c, errors, created));
                     }
@@ -401,6 +406,27 @@ impl Ui {
             }
         }
         out
+    }
+
+    /// A bare `<text>` of the HTML preset (no attributes, only text in
+    /// it): it is text, as loose text is. The markup node of its text (or
+    /// of the element when it is empty) and the text.
+    pub(crate) fn html_bare_text<'d>(&self, doc: &'d Document, i: usize) -> Option<(usize, &'d str)> {
+        if !self.html_preset() {
+            return None;
+        }
+        let NodeKind::Element { tag, attrs } = &doc.nodes[i].kind else { return None };
+        if tag != "text" || !attrs.is_empty() {
+            return None;
+        }
+        match doc.nodes[i].children.as_slice() {
+            [] => Some((i, "")),
+            &[c] => match &doc.nodes[c].kind {
+                NodeKind::Text(t) => Some((c, t.as_str())),
+                NodeKind::Element { .. } => None,
+            },
+            _ => None,
+        }
     }
 
     /// Is markup node `c` a part of a run of text and inline elements in
@@ -507,14 +533,16 @@ impl Ui {
     }
 
     /// One text node for the markup nodes `run` (text and inline
-    /// elements): a plain text node for text alone, else an anonymous
-    /// text with the run as its pieces.
-    fn html_line(&mut self, doc: &Arc<Document>, run: &[usize], errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
-        // only text: a plain text node, as without the preset
+    /// elements): an anonymous text with the run as its pieces, or with
+    /// the text when it is text alone (in a button (`flex`) a plain text
+    /// node, its label). Selectors do not see an anonymous text: loose
+    /// text is no element on the web.
+    fn html_line(&mut self, doc: &Arc<Document>, run: &[usize], flex: bool, errors: &mut Vec<Diagnostic>, created: &mut Vec<NodeId>) -> Option<NodeId> {
         if let [c] = run
             && let NodeKind::Text(t) = &doc.nodes[*c].kind
         {
-            return self.html_text(atoms::TEXT, t, doc, *c, errors, created);
+            let ty = if flex { atoms::TEXT } else { self.ctx.intern(ANONYMOUS) };
+            return self.html_text(ty, t, doc, *c, errors, created);
         }
         let anonymous = self.ctx.intern(ANONYMOUS);
         let line = self.html_text(anonymous, "", doc, run[0], errors, created)?;

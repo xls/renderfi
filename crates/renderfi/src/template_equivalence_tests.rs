@@ -823,3 +823,22 @@ fn texts_and_rows_share_the_line_of_a_block() {
     same("<div class=\"fx\"><text>+</text><text>120</text></div>", &none, "<div class=\"fx\">+120</div>");
     same("<div class=\"gr\">+{v0}</div>", &state(&["120"], &[], &[]), "<div class=\"gr\">+120</div>");
 }
+
+/// A bare `<text>`, loose text in a `p` and the marker of a list item are
+/// no elements for selectors: `:first-child`, `:only-child`, `+` and
+/// `:empty` see past them, as a browser does past text.
+#[test]
+fn text_is_no_element_for_selectors() {
+    let none = state(&[], &[], &[]);
+    same("<i class=\"e\"></i><text>{\"efg\"}</text>", &none, "<i class=\"e\"></i>efg");
+    same("<p><text>a</text><b class=\"e\">x</b></p>", &none, "<p>a<b class=\"e\">x</b></p>");
+    same("<ul><li class=\"e\"><repeat each={l0}><p class=\"e\">{item.t}</p></repeat></li></ul>", &state(&[], &[], &[&["x"]]), "<ul><li class=\"e\"><p class=\"e\">x</p></li></ul>");
+    same("<p><span class=\"e\"><text>{v0}</text></span></p>", &state(&[""], &[], &[]), "<p><span class=\"e\"></span></p>");
+    same("<p><span class=\"e\"><text>{v0}</text></span></p>", &state(&["x"], &[], &[]), "<p><span class=\"e\">x</span></p>");
+    // the browser's view: loose text before it, `b` is the first child
+    let ui = build(&page("<p>a<b id=\"b\" class=\"e\">x</b></p><ul><li><p id=\"p\" class=\"e\">y</p></li></ul>"), None).unwrap();
+    for sel in ["#b", "#p"] {
+        let n = ui.select(sel).unwrap()[0];
+        assert_eq!(ui.layout(n).unwrap().style.layout.padding.top, rf_layout::Dimension::Px(1.0), "{sel} is :first-child");
+    }
+}

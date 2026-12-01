@@ -75,9 +75,9 @@ fn a_page_of_html_lays_out_like_html() {
     assert_eq!((h1.text.font_size, h1.text.bold()), (32.0, true), "2em of the browser's 16 px");
     assert_eq!(style("intro").layout.margin.top, L::Dimension::Px(16.0));
     // inline elements are pieces of the paragraph's text; spans nest like the elements
-    assert_eq!(kids(&ui, id("intro")), ["span", "b", "span", "a", "span"]);
+    assert_eq!(kids(&ui, id("intro")), ["anonymous-span", "b", "anonymous-span", "a", "anonymous-span"]);
     let b = ui.context().node(id("intro")).unwrap().children[1];
-    assert_eq!(kids(&ui, b), ["span", "i"]);
+    assert_eq!(kids(&ui, b), ["anonymous-span", "i"]);
     let nested = ui.context().node(b).unwrap().children[1];
     let s = ui.layout(nested).unwrap().style.text;
     assert!(s.bold() && s.italic, "the inner span inherits the look of the outer one");
@@ -87,11 +87,11 @@ fn a_page_of_html_lays_out_like_html() {
     assert!(link.2 > 10.0 && link.1 >= intro.1 && link.1 + link.3 <= intro.1 + intro.3 + 1.0, "{link:?} in {intro:?}");
     assert_eq!(ui.get(id("link"), "href").unwrap(), Value::from("https://example.com"));
     // text and inline elements in a block become text nodes around the inner block
-    assert_eq!(kids(&ui, id("mixed")), ["anonymous-text", "div", "text"]);
+    assert_eq!(kids(&ui, id("mixed")), ["anonymous-text", "div", "anonymous-text"]);
     let inner = rect(&ui, "inner");
     assert_eq!(inner.2, rect(&ui, "mixed").2 - 22.0, "a block fills the content box");
     // list items have markers
-    assert_eq!(kids(&ui, id("one")), ["li-marker", "text"]);
+    assert_eq!(kids(&ui, id("one")), ["li-marker", "anonymous-text"]);
     let marker = |li: &str| ui.get(ui.context().node(id(li)).unwrap().children[0], "text").unwrap();
     assert_eq!((marker("one"), marker("s1"), marker("s2")), (Value::from("\u{2022} "), Value::from("1. "), Value::from("2. ")));
     assert_eq!(rect(&ui, "one").0, 48.0, "list items are indented by 40");
@@ -158,7 +158,7 @@ fn list_markers_follow_the_list() {
     ui.set_stylesheet("app", "#list { list-style-type: square } #two { list-style: none }").unwrap();
     ui.update(600.0, 900.0);
     assert_eq!(marker(&ui, ui.find("one").unwrap()).unwrap().1, Value::from("\u{25AA} "));
-    assert_eq!(kids(&ui, ui.find("two").unwrap()), ["text"], "no marker");
+    assert_eq!(kids(&ui, ui.find("two").unwrap()), ["anonymous-text"], "no marker");
     ui.set_style(list, "list-style-type: decimal").unwrap();
     ui.update(600.0, 900.0);
     assert_eq!(marker(&ui, ui.find("one").unwrap()).unwrap().1, Value::from("1. "));

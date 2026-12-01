@@ -246,6 +246,12 @@ impl Ui {
         if attrs.iter().filter_map(only).any(|wanted| !mode.fits(wanted)) {
             return None;
         }
+        // (the HTML preset: a bare `<text>` is text, as loose text is: a
+        // piece of the line it is in, which selectors do not see)
+        if let Some((c, text)) = self.html_bare_text(doc, i) {
+            let piece = self.ctx.intern(crate::html::ANONYMOUS_SPAN);
+            return self.text_child(piece, text, doc, c, errors, created);
+        }
         // (the HTML preset makes some inputs widgets of rf-widgets, html.rs)
         let made = match self.html.is_some().then(|| self.html_type(tag, attrs)).transpose() {
             Ok(t) => t.flatten().unwrap_or(tag.as_str()),
@@ -464,7 +470,9 @@ impl Ui {
             for &c in &mnode.children {
                 let mut children = Vec::new();
                 match &doc.nodes[c].kind {
-                    NodeKind::Text(t) => children.extend(self.text_child(atoms::SPAN, t, doc, c, errors, created)),
+                    // (with the HTML preset loose text is no element: an
+                    // anonymous piece, which selectors do not see)
+                    NodeKind::Text(t) => children.extend(self.text_child(if self.html_preset() { self.ctx.intern(crate::html::ANONYMOUS_SPAN) } else { atoms::SPAN }, t, doc, c, errors, created)),
                     NodeKind::Element { .. } => children.extend(self.build_element(doc, c, errors, created)),
                 };
                 for child in children {
