@@ -308,6 +308,8 @@ impl Ui {
             // a text field's value is its text (a widget's `value` is its
             // own; a checkbox keeps it as text, for the form's data)
             ("input" | "textarea", "value") if !widget => set(self, "text", Value::from(v)),
+            // (`text` of a date, time, color, number or range input is its value)
+            ("input", "text") if widget && has(self, "value") => set(self, "value", Value::from(v)),
             ("input", "list") => {
                 if widget {
                     // the options come from the datalist when the page is built
@@ -391,16 +393,37 @@ impl Ui {
     /// names another way: it is bound to the same property as the
     /// attribute written as text (see `html_attr`). None: bound as named.
     fn html_bound_attr(&mut self, node: NodeId, tag: &str, a: &Attr, widget: bool) -> Option<Result<(), String>> {
+        let has = |ui: &Ui, prop: &str| ui.ctx.type_info(node).is_some_and(|t| t.property(ui.ctx.intern(prop)).is_some());
         let prop = match (tag, a.name.as_str()) {
             // (a widget has no text limits, as when written as text)
             ("input", "maxlength" | "minlength") if widget => return Some(Ok(())),
             ("input" | "textarea", "maxlength") => "max-length",
             ("input" | "textarea", "minlength") => "min-length",
             ("input" | "textarea", "value") if !widget => "text",
+            // a date, time, color, number or range input: its widget's
+            // value (React writes `value={day}`; `text={bind day}` works too)
+            ("input", "text" | "value") if widget && has(self, "value") => "value",
             _ => return None,
         };
         let renamed = Attr { name: prop.to_string(), ..a.clone() };
-        Some(self.apply_attr(node, &renamed).map_err(|e| e.to_string()))
+        let r = self.apply_attr(node, &renamed).map_err(|e| e.to_string());
+        if widget {
+            self.web_value(node);
+        }
+        Some(r)
+    }
+
+    /// A signal bound both ways to the value of an input that is a widget
+    /// holds the value as the web writes it: a color as `#rrggbb` text,
+    /// not a color (the widget's value). Then a two-way binding keeps it
+    /// text (see `Ui::sync_two_way`).
+    fn web_value(&mut self, node: NodeId) {
+        let value = self.ctx.intern("value");
+        let Some(s) = self.signals.two_way_signal(node, value) else { return };
+        if let v @ Value::Color(_) = self.signals.value(s) {
+            let text = crate::expr::text(v);
+            self.signals.write(s, Value::from(text));
+        }
     }
 
     /// The `type` of an `<input>` that is a text field: `password` shows

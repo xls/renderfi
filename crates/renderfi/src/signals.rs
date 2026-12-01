@@ -337,6 +337,11 @@ pub const ENV_SIGNALS: &[(&str, &str)] = &[
 ];
 
 impl Signals {
+    /// The signal that property `prop` of `node` is bound to both ways.
+    pub(crate) fn two_way_signal(&self, node: NodeId, prop: Atom) -> Option<Sid> {
+        self.bound.get(&node)?.props.iter().find(|&&(p, _, two)| p == prop && two).map(|p| p.1)
+    }
+
     /// True when property `prop` of `node` has a two-way binding (`{bind path}`).
     #[cfg(feature = "contenteditable")]
     pub(crate) fn is_bound(&self, node: NodeId, prop: Atom) -> bool {
@@ -1648,10 +1653,15 @@ impl Ui {
                 if !two || self.signals.sigs[s as usize].dirty {
                     continue;
                 }
-                if let Ok(v) = self.get(n, prop)
-                    && v != Value::Null
-                    && !same_value(&v, self.signals.value(s))
-                {
+                // (a signal that holds text keeps text: a number or a
+                // color from a widget is written the web's way, `#3366cc`)
+                let Ok(v) = self.get(n, prop) else { continue };
+                let v = match (&v, self.signals.value(s)) {
+                    (Value::Null, _) => continue,
+                    (Value::Int(_) | Value::Float(_) | Value::Color(_), Value::String(_)) => Value::from(crate::expr::text(&v)),
+                    _ => v,
+                };
+                if !same_value(&v, self.signals.value(s)) {
                     writes.push((s, v, n, prop));
                 }
             }

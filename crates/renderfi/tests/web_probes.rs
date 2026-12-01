@@ -70,6 +70,12 @@ fn count(ui: &mut Ui) {
     ui.set_data("count", "120");
 }
 
+/// The dates of the date input probe.
+fn dates(ui: &mut Ui) {
+    ui.set_data("d", "1996-01-02");
+    ui.set_data("d2", "1996-01-02");
+}
+
 fn runs(ui: &mut Ui) {
     let texts = ["Jack ended things. If you missed it, ", "we covered the plan for Jack", " after episode 15."];
     ui.set_list("runs", texts.iter().enumerate().map(|(i, t)| Row::new(i.to_string()).with("text", *t)).collect());
@@ -204,6 +210,9 @@ const PROBES: &[Probe] = &[
     // textarea rows (6, and 2 by default) and cols, and a bound maxlength; the soft
     // keyboard attributes give no warning
     probe("form-attrs.rfml", 412.0, 600.0, &["no warnings", "#t h > #t2 h", "#t w = #t2 w", "#t3 w = 306", "#t3 h = 114", "#t4 w = 306", "#t4 h = 42", "#c w = 135", "#c h = 90", "#i2 w = #i w"]),
+    // a date input bound with text={bind d} or value={bind d}: the date-picker takes it
+    // (typing and picking: rf-widgets/tests/html.rs)
+    probe("date-input-bind.rfml", 412.0, 300.0, &["no warnings", "#d w = 200", "#d2 w = 200"]).with(dates),
 ];
 
 /// The page of a probe, laid out, its pictures loaded.

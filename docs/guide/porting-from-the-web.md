@@ -258,6 +258,8 @@ Install the widgets before the markup is loaded (`Widgets::install(&mut ui, &Wid
 `datetime-local`, `month` and `week` are text fields in the ISO form (`2026-11-28T09:30`, `2026-11`, `2026-W48`) with a warning: use a date-picker and a time-picker side by side.
 The widgets send their actions (`on-change`) as everywhere else.
 
+A React field is controlled: `value={draft}` with an `onChange`. In renderfi write `value={bind draft}` (or `text={bind draft}`): it binds both ways on every input type. On a text field (also `month`, `week` and `datetime-local`) it is the text. On a widget it is the widget's `value`: what the user types or picks writes the signal in the web's form, and a new value of the signal shows in the widget. A date is `YYYY-MM-DD` (typing gives the signal a date as soon as it is a whole date in range, as a browser's date input does), a time `HH:MM`, a color `#rrggbb` text. A number or a range writes a number into a signal that holds a number, and text (`"5"`, as `event.target.value` on the web) into a signal that holds text.
+
 Other form elements:
 
 - `<fieldset>` is a block with a frame; its `<legend>` names it for screen readers. `disabled` on it turns off what is inside.

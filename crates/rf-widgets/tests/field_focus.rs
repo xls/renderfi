@@ -299,8 +299,9 @@ fn tab_types_at_once_in_every_widget_with_a_text_field() {
     // date-picker
     t.key(Key::Tab);
     selected(&t, input_of(&t, due), 10);
-    type_str(&mut t, "2024-03-01");
-    assert_eq!(Test::names(&t.key(Key::Enter)), ["due/change"]);
+    // (a whole date is the value at once, as in a browser; Enter keeps it)
+    assert!(type_str(&mut t, "2024-03-01").contains(&"due/change".to_string()));
+    assert!(Test::names(&t.key(Key::Enter)).is_empty());
     assert_eq!(t.ui.get(due, "value").unwrap().as_str(), Some("2024-03-01"));
     // time-picker: the hour and the minute are a stop each; digits set them
     t.key(Key::Tab);

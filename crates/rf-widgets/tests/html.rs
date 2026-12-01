@@ -6,7 +6,7 @@ use rf_widgets::{check, color, number, progress, select};
 
 mod common;
 use common::{Test, WidgetTest};
-use rf_testkit::id;
+use rf_testkit::{css, id};
 
 fn ty(t: &Test, n: &str) -> String {
     let ctx = t.ui.context();
@@ -454,4 +454,117 @@ fn a_prompt_field_on_a_page_is_a_border_box() {
     let content_box = |n| t.ui.layout(n).unwrap().style.layout.content_box;
     assert!(!content_box(field), "the prompt's field");
     assert!(content_box(t.by_id("page")), "the page's input");
+}
+
+/// An input type that is a widget binds both ways, with `value={bind x}`
+/// (as React writes it) or `text={bind x}`: what the user types or picks
+/// writes the signal in the web's form (a date `YYYY-MM-DD`, a time
+/// `HH:MM`, a color `#rrggbb`), and a new value of the signal shows in
+/// the widget. A signal that holds text keeps text (a number input's
+/// value is text on the web); one that holds a number keeps a number.
+#[test]
+fn input_widgets_bind_both_ways() {
+    let mut ui = rf_testkit::TestApp::widgets_ui();
+    for (k, v) in [("d", "1996-01-02"), ("d2", "2000-05-05"), ("t", "09:30"), ("ns", "4"), ("c", "#3366cc"), ("m", "2026-11"), ("w", "2026-W48"), ("dl", "2026-11-28T09:30")] {
+        ui.set_data(k, v);
+    }
+    ui.set_data("n", 2.5);
+    ui.set_data("r", 50);
+    let mut t = rf_testkit::TestApp::with_widgets(
+        ui,
+        r##"<link rel="preset" href="html">
+<body style="margin: 0; padding: 10px">
+  <input id="d" type="date" style="width: 200px" text={bind d}>
+  <input id="d2" type="date" style="width: 200px" value={bind d2}>
+  <input id="t" type="time" value={bind t}>
+  <input id="n" type="number" step="0.5" value={bind n}>
+  <input id="ns" type="number" step="1" value={bind ns}>
+  <input id="r" type="range" min="0" max="100" step="1" value={bind r}>
+  <input id="c" type="color" value={bind c}>
+  <input id="c0" type="color" value={bind fresh}>
+  <input id="m" type="month" value={bind m}>
+  <input id="w" type="week" value={bind w}>
+  <input id="dl" type="datetime-local" value={bind dl}>
+</body>"##,
+        (800.0, 600.0),
+    );
+    let data = |t: &Test, k: &str| t.ui.data(k).cloned().unwrap_or(Value::Null);
+    let value = |t: &Test, n: &str| t.ui.get(t.by_id(n), "value").unwrap();
+    // the signals' values are the widgets' values
+    assert_eq!([value(&t, "d"), value(&t, "d2"), value(&t, "t")], [Value::from("1996-01-02"), Value::from("2000-05-05"), Value::from("09:30")]);
+    assert_eq!(number::value(&t.ui, t.by_id("n")), 2.5);
+    assert_eq!(color::to_hex(color::value(&t.ui, t.by_id("c"))), "#3366cc");
+    t.expect(css("#d date-input")).value("1996-01-02");
+    // typing a date: the signal has it as soon as it is a whole date
+    t.fill(css("#d date-input"), "1990-08-0");
+    assert_eq!(data(&t, "d"), Value::from("1996-01-02"), "not a whole date yet");
+    t.type_text("1");
+    assert_eq!(data(&t, "d"), Value::from("1990-08-01"));
+    t.expect(css("#d date-input")).value("1990-08-01");
+    t.fill(css("#d2 date-input"), "2024-02-29");
+    assert_eq!(data(&t, "d2"), Value::from("2024-02-29"));
+    // picking a day in the calendar
+    t.click(css("#d date-button"));
+    assert!(t.popup().is_some(), "the calendar is open");
+    t.click(css("calendar-day:not(.outside)").has_text("15"));
+    assert_eq!(data(&t, "d"), Value::from("1990-08-15"));
+    // a new value of the signal shows in the widget and its field
+    t.ui.set_data("d", "2001-02-03");
+    t.frame();
+    assert_eq!(value(&t, "d"), Value::from("2001-02-03"));
+    t.expect(css("#d date-input")).value("2001-02-03");
+    // a time: Up on the hour field
+    t.click(css("#t .hour"));
+    t.key(Key::Up);
+    assert_eq!(data(&t, "t"), Value::from("10:30"));
+    t.ui.set_data("t", "18:05");
+    t.frame();
+    assert_eq!(value(&t, "t"), Value::from("18:05"));
+    // numbers and a range: the arrow keys step them
+    t.focus(&css("#n"));
+    t.key(Key::Up);
+    assert_eq!(data(&t, "n"), Value::Float(3.0));
+    t.focus(&css("#ns"));
+    t.key(Key::Up);
+    assert_eq!(data(&t, "ns"), Value::from("5"), "a text signal keeps text");
+    t.focus(&css("#r"));
+    t.key(Key::Up);
+    assert_eq!(t.ui.get(t.by_id("r"), "value").unwrap(), Value::Float(51.0));
+    assert!(matches!(data(&t, "r"), Value::Int(51) | Value::Float(51.0)), "{:?}", data(&t, "r"));
+    t.ui.set_data("r", 20);
+    t.frame();
+    assert_eq!(t.ui.get(t.by_id("r"), "value").unwrap(), Value::Float(20.0));
+    // a color: text in the web's form, also for a signal that had no value
+    let c = t.by_id("c");
+    color::set_value(&mut t.ui, c, 0xFFFF_0000).unwrap();
+    t.frame();
+    assert_eq!(data(&t, "c"), Value::from("#ff0000"));
+    t.ui.set_data("c", "#00ff00");
+    t.frame();
+    assert_eq!(color::to_hex(color::value(&t.ui, c)), "#00ff00");
+    assert!(matches!(data(&t, "fresh"), Value::String(s) if s.starts_with('#')), "{:?}", data(&t, "fresh"));
+    // month, week and datetime-local are text fields: value is their text
+    for (n, typed) in [("m", "2027-01"), ("w", "2027-W02"), ("dl", "2027-01-05T08:15")] {
+        assert_eq!(t.ui.get(t.by_id(n), "text").unwrap(), data(&t, n));
+        t.fill(id(n), typed);
+        assert_eq!(data(&t, n), Value::from(typed), "{n}");
+    }
+}
+
+/// A bound `maxlength` stops typing as a written one does.
+#[test]
+fn a_bound_maxlength_stops_typing() {
+    let mut ui = rf_testkit::TestApp::widgets_ui();
+    ui.set_data("short", true);
+    let mut t = rf_testkit::TestApp::with_widgets(
+        ui,
+        r#"<link rel="preset" href="html"><body><input id="i" maxlength="4"> <input id="i2" maxlength={short ? "4" : "12"}></body>"#,
+        (800.0, 600.0),
+    );
+    t.expect_no_problems();
+    for n in ["i", "i2"] {
+        t.click(id(n));
+        t.type_text("123456");
+        t.expect(id(n)).value("1234");
+    }
 }
