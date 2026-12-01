@@ -136,6 +136,11 @@ fn path_bounds(verbs: &[PathVerb]) -> [f32; 4] {
     b
 }
 
+/// Places of pictures kept before old ones are dropped (`Sprites::places`).
+const PLACES: usize = 4096;
+/// Frames a place of a picture is kept (a minute at 60 frames a second).
+const PLACE_FRAMES: u64 = 3600;
+
 /// (image id, version, device width, device height)
 /// Id, version, width, height, and the nearest pixel (`Sampling::Nearest`).
 type ImageKey = (u64, u64, u32, u32, bool);
@@ -178,6 +183,16 @@ pub struct Sprites {
     image_versions: FastMap<u64, u64>,
     /// The images with a tile on each page of `Pool::Images`.
     page_images: FastMap<u32, Vec<ImageKey>>,
+    /// The last kept copy of each image (by id): what a frame draws in
+    /// its place while a new copy (another size) waits for its turn.
+    latest: FastMap<u64, ImageKey>,
+    /// The places (x, y, width, height) where pictures were drawn, and
+    /// the last frame that drew one there. A new picture at a place that
+    /// showed a picture in an earlier frame (a new `src`, the atlas made
+    /// new) never waits: the place would show nothing for a frame. (A
+    /// picture in a kept layer is not drawn again in each frame: its place
+    /// is remembered for a while, see `begin_frame`.)
+    places: FastMap<[i32; 4], u64>,
     /// Bytes the image pages may take before the least recently drawn
     /// page is cleared for new pictures.
     image_budget: usize,
@@ -214,6 +229,8 @@ impl Sprites {
             images: FastMap::default(),
             image_versions: FastMap::default(),
             page_images: FastMap::default(),
+            latest: FastMap::default(),
+            places: FastMap::default(),
             image_budget: usize::MAX,
             frame: 0,
             upload_budget: None,
@@ -301,6 +318,11 @@ impl Sprites {
         self.atlas.recycle_transient();
         std::mem::swap(&mut self.volatile_now, &mut self.volatile_before);
         self.volatile_now.clear();
+        // places not drawn for a minute go, when there are many
+        if self.places.len() > PLACES && self.frame % 64 == 0 {
+            let frame = self.frame;
+            self.places.retain(|_, f| *f + PLACE_FRAMES > frame);
+        }
         if self.shapes.len() > 256 {
             self.shapes.clear();
         }
@@ -314,6 +336,7 @@ impl Sprites {
         self.paths.clear();
         self.images.clear();
         self.page_images.clear();
+        self.latest.clear();
         self.generation += 1;
         self.atlas.reset();
     }
@@ -328,17 +351,37 @@ impl Sprites {
     /// the smaller copy that fits when the image is shown much smaller
     /// (`crate::mip`). An image the size of its box (a 3D view rendered at
     /// its display size) is copied as is.
-    pub fn image(&mut self, image: &Image, width: u32, height: u32, nearest: bool, out: &mut Vec<Tile>) {
+    ///
+    /// `at` is where the picture is drawn. Over the upload budget a new
+    /// picture waits for a later frame; then the tiles of a kept copy of
+    /// the same image at another size stand in, and the result is that
+    /// copy's size (draw it scaled to the box). A picture that has no such
+    /// copy shows nothing while it waits, unless its place showed a
+    /// picture in the frame before: then it never waits.
+    pub fn image(&mut self, image: &Image, at: [i32; 2], width: u32, height: u32, nearest: bool, out: &mut Vec<Tile>) -> Option<(u32, u32)> {
         if width == 0 || height == 0 || image.width == 0 || image.height == 0 {
-            return;
+            return None;
         }
+        let place = [at[0], at[1], width as i32, height as i32];
+        let before = out.len();
+        let size = self.image_tiles(image, place, nearest, out);
+        // (a place counts once a picture is drawn there)
+        if self.upload_budget.is_some() && out.len() > before {
+            self.places.insert(place, self.frame);
+        }
+        size
+    }
+
+    /// `image` without the note of its place.
+    fn image_tiles(&mut self, image: &Image, place: [i32; 4], nearest: bool, out: &mut Vec<Tile>) -> Option<(u32, u32)> {
+        let (width, height) = (place[2] as u32, place[3] as u32);
         let key = (image.id(), image.version(), width, height, nearest);
         if let Some(tiles) = self.images.get(&key) {
             for t in tiles {
                 self.atlas.touch(t.region.page, self.frame);
             }
             out.extend_from_slice(tiles);
-            return;
+            return None;
         }
         rf_trace::zone!("gpu.image.new");
         // a new image (version 1) is most likely a still picture: keep it;
@@ -350,10 +393,19 @@ impl Sprites {
         let timed = self.upload_budget.filter(|_| steady);
         if let Some(budget) = timed
             && self.upload_spent > budget
+            && self.places.get(&place).is_none_or(|&f| f == self.frame)
         {
             self.waiting += 1;
             self.passing += 1;
-            return;
+            let stand_in = self.latest.get(&image.id()).and_then(|k| Some((*k, self.images.get(k)?)));
+            if let Some((k, tiles)) = stand_in {
+                for t in tiles {
+                    self.atlas.touch(t.region.page, self.frame);
+                }
+                out.extend_from_slice(tiles);
+                return Some((k.2, k.3));
+            }
+            return None;
         }
         if !steady {
             self.passing += 1;
@@ -409,7 +461,9 @@ impl Sprites {
                 }
             }
             self.images.insert(key, tiles);
+            self.latest.insert(image.id(), key);
         }
+        None
     }
 
     /// A region for a kept picture: in an image page with room; over the
@@ -425,6 +479,9 @@ impl Sprites {
         {
             for key in self.page_images.remove(&page).unwrap_or_default() {
                 self.images.remove(&key);
+                if self.latest.get(&key.0) == Some(&key) {
+                    self.latest.remove(&key.0);
+                }
             }
             self.atlas.clear_page(page);
             self.generation += 1;
