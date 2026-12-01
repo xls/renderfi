@@ -162,7 +162,7 @@ impl Ui {
     fn counter_ops(&self, node: NodeId) -> Ops {
         let read = |a: Atom| {
             let v = self.frame.declared(&self.ctx, node, a)?;
-            rf_markup::parse_counter_ops(v.as_str()?)
+            rf_markup::parse_counter_ops(&rf_core::types::whole_numbers(v.as_str()?))
         };
         let mut ops = Ops { reset: read(atoms::COUNTER_RESET).unwrap_or_default(), increment: read(atoms::COUNTER_INCREMENT).unwrap_or_default(), set: read(atoms::COUNTER_SET).unwrap_or_default(), list_item: self.markers.items.contains(&node) };
         if self.html_preset() {

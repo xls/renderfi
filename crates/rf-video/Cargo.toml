@@ -1,0 +1,25 @@
+[package]
+name = "rf-video"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Video for renderfi apps: the <video> element as a player. Decoders are providers: a built-in one for AVI with RGB or Motion JPEG frames (every platform), GStreamer on Linux (opened at run time). Optional: the renderfi core does not use it."
+
+[features]
+default = ["gstreamer"]
+# The GStreamer provider (Linux only). The libraries are opened at run
+# time: a build needs no GStreamer, and neither does the machine that runs
+# the app (its videos then show the poster).
+gstreamer = ["dep:rf-syslib"]
+
+[dependencies]
+renderfi = { path = "../renderfi", default-features = false }
+# The Motion JPEG frames of the built-in decoder.
+rf-image = { path = "../rf-image", default-features = false, features = ["jpeg"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rf-syslib = { path = "../rf-syslib", optional = true }
+
+[dev-dependencies]
+renderfi = { path = "../renderfi", features = ["html-preset"] }
+rf-testkit = { path = "../rf-testkit" }

@@ -216,7 +216,7 @@ impl Path {
                 None => Some((words.len(), Len::ZERO)),
             }
         };
-        let full = |l: Len| Len { px: -l.px, percent: 100.0 - l.percent };
+        let full = |l: Len| Len { px: -l.px, percent: 100.0 - l.percent, expr: 0 };
         Some(match name.as_str() {
             "path" => {
                 // (a fill rule first does not matter for a path to move on)
@@ -285,7 +285,7 @@ impl Path {
                     // rect(top right bottom left): edges from the top and the left
                     ("rect", [t, r, b, l]) => [*t, full(*r), full(*b), *l],
                     // xywh(x y width height)
-                    ("xywh", [x, y, w, h]) => [*y, full(Len { px: x.px + w.px, percent: x.percent + w.percent }), full(Len { px: y.px + h.px, percent: y.percent + h.percent }), *x],
+                    ("xywh", [x, y, w, h]) => [*y, full(Len { px: x.px + w.px, percent: x.percent + w.percent, expr: 0 }), full(Len { px: y.px + h.px, percent: y.percent + h.percent, expr: 0 }), *x],
                     _ => return None,
                 };
                 Path::Inset { sides, round: r }
@@ -692,7 +692,7 @@ mod tests {
         assert_eq!(Position::parse("auto"), Ok(Position::Auto));
         assert_eq!(Position::parse("left top"), Ok(Position::At([Len::ZERO, Len::ZERO])));
         assert_eq!(parse_anchor("auto"), Ok(None));
-        assert_eq!(parse_anchor("100% 50%"), Ok(Some([Len { px: 0.0, percent: 100.0 }, Len::HALF])));
+        assert_eq!(parse_anchor("100% 50%"), Ok(Some([Len { px: 0.0, percent: 100.0, expr: 0 }, Len::HALF])));
     }
 
     #[test]
@@ -700,7 +700,7 @@ mod tests {
         let g = geo();
         // half way along a line from (0, 50) to (100, 50): (50, 50); the
         // center of the node (the anchor) goes there, not turned
-        let o = offset("path('M 0 50 L 100 50')", |o| o.distance = Len { px: 0.0, percent: 50.0 });
+        let o = offset("path('M 0 50 L 100 50')", |o| o.distance = Len { px: 0.0, percent: 50.0, expr: 0 });
         assert!(near(map(o.resolve(&g), &g, [10.0, 5.0]), [50.0, 50.0]));
         // a line going down: auto turns the node a quarter
         let o = offset("path('M 50 0 L 50 100')", |o| o.distance = Len::px(30.0));
@@ -737,17 +737,17 @@ mod tests {
         assert!(near(r(offset("inset(10px)", |_| {})), [10.0, 10.0]));
         assert!(near(r(offset("inset(10px)", |o| o.distance = Len::px(190.0))), [190.0, 20.0]));
         // a box alone: the parent's box
-        assert!(near(r(offset("border-box", |o| o.distance = Len { px: 0.0, percent: 50.0 })), [200.0, 100.0]));
+        assert!(near(r(offset("border-box", |o| o.distance = Len { px: 0.0, percent: 50.0, expr: 0 })), [200.0, 100.0]));
         // a ray from the middle, 90deg is to the right; it is not clamped
         assert!(near(r(offset("ray(90deg)", |o| o.distance = Len::px(30.0))), [130.0, 50.0]));
-        assert!(near(r(offset("ray(180deg)", |o| o.distance = Len { px: 0.0, percent: 100.0 })), [100.0, 100.0]), "closest-side: 50 px");
+        assert!(near(r(offset("ray(180deg)", |o| o.distance = Len { px: 0.0, percent: 100.0, expr: 0 })), [100.0, 100.0]), "closest-side: 50 px");
         // ray(): 90deg is the x axis, so auto does not turn the node
         let o = offset("ray(90deg)", |o| o.distance = Len::px(30.0));
         assert!(near(map(o.resolve(&g), &g, [20.0, 5.0]), [140.0, 50.0]));
         // offset-position: auto starts the ray at the node's own corner
         assert!(near(r(offset("ray(90deg)", |o| (o.position, o.distance) = (Position::Auto, Len::px(10.0)))), [40.0, 40.0]));
         // contain: the node stays in the path
-        assert!(near(r(offset("ray(90deg closest-side contain)", |o| o.distance = Len { px: 0.0, percent: 200.0 })), [140.0, 50.0]));
+        assert!(near(r(offset("ray(90deg closest-side contain)", |o| o.distance = Len { px: 0.0, percent: 200.0, expr: 0 })), [140.0, 50.0]));
     }
 
     #[test]

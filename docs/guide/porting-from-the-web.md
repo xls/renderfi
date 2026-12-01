@@ -127,7 +127,8 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 | `dialog` | the `dialog` widget of rf-widgets, or without it a box that shows while `open` is set; `modal` makes it modal (see [Dialogs](#dialogs)) |
 | `picture`, `source` | the `img` inside gets the first `srcset` URL of the first `source` whose `type` can be read |
 | `svg` with SVG markup inside | the `svg` node; the markup is its picture (`<svg viewBox=".."><path d=".."/></svg>`) |
-| `video`, `audio` | a placeholder that shows the `poster`; media does not play yet (a warning says so) |
+| `video` | with rf-video installed (`rf_video::install`, before the preset): a player with HTML's attributes, the DOM properties as node properties and the events as actions, without sound: [Video](video.md). Without it: a placeholder that shows the `poster` (a warning says so) |
+| `audio` | a placeholder; sound does not play yet (a warning says so) |
 | `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th`, `caption` | the table is a grid, the cells are its items: see below |
 | `head`, `title`, `meta`, `base` | read and not shown (`base` changes no paths: they are from the asset root) |
 | `noscript`, `template`, `colgroup`, `col`, `track`, `area`, `optgroup` | not shown (`display: none`), as in a browser that runs scripts. The options of an `optgroup` are its select's options |
@@ -363,7 +364,7 @@ A modal scope (`modal`, or `role="dialog" aria-modal="true"`) moves the focus in
 - **A box has one overflow mode**: the stronger of `overflow-x` and `overflow-y`.
 - **`::before` and `::after`** make real child nodes (of the types `pseudo-before` and `pseudo-after`), so code that lists a node's children sees them; selectors do not count them. `content` takes strings and `attr()`; `counter()` is not supported. See [CSS](css.md#before-and-after).
 - **Forms** do not go to a server. A submit is an action with the form's data; the app sends it where it wants. Validation is rf-app-kit's. Many input types are widgets of rf-widgets (see [Forms](#forms)).
-- **Media**: `<video>` and `<audio>` do not play; they are placeholders (a warning says so). Play sound with rf-audio.
+- **Media**: `<video>` plays when the optional crate rf-video is installed, without sound and without controls ([Video](video.md)); else it is a placeholder (a warning says so). The web's `video.play()`, `video.currentTime = t` and `video.playbackRate = r` are the properties `paused`, `current-time` and `playback-rate`; `onTimeUpdate` and the other events are `on-timeupdate` and so on. `<audio>` does not play: play sound with rf-audio.
 - **Old HTML** is left out: `<font>`, `<center>`, `<big>`, `<tt>`, `<strike>`, `<marquee>`, `bgcolor`, `align`, quirks mode. Such an element is an unknown element (an inline element), and its warning names what to write instead. `<iframe>`, `<object>` and `<embed>` show no other document: load it as a sandboxed document.
 - **Modern CSS carries over**: nesting (`&`), `@font-face` (TTF, OTF and WOFF; not WOFF2), variable fonts, `@media (prefers-color-scheme: dark)` (the app can choose with `ui.set_preferred_color_scheme`), `@container`, `@layer`, `@scope`, grid areas and `repeat(auto-fill, ...)`, `conic-gradient`, `line-clamp`, `text-align: justify`, `::placeholder`, `::selection`, `:lang()`, `:dir()`. The warnings say what is left out.
 
@@ -417,5 +418,5 @@ What to do with the script of a web page, in this order:
 6. Replace floats and table tricks with Flex or Grid.
 7. The page looks like a browser's (16 px, black on white, content boxes); set a root font size and colors for the app's theme.
 8. Forms: register rf-widgets (date, time, color, number, checkbox, radio, range, select, progress) and rf-app-kit's forms (validation) before loading. Handle the form's `on-submit` action: its payload is the form's data. With rf-app, give the actions to `HtmlFiles` for file inputs.
-9. Turn `<video>` and `<audio>` into the app's own media code; they only show a poster.
+9. Video: add rf-video and call `rf_video::install` before the preset; the `<video>` markup stays ([Video](video.md)). Turn `<audio>` into the app's own code with rf-audio.
 10. React output: `className` becomes `class`, `htmlFor` becomes `for`, and `style={{...}}` becomes CSS text. JSX that the build turned into HTML is the input of this page, not the JSX.

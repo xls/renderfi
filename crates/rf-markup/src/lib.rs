@@ -1631,7 +1631,9 @@ pub trait Element: Copy {
     fn has_class(&self, class: &str) -> bool;
     fn attr(&self, name: &str) -> Option<&str>;
     fn parent(&self) -> Option<Self>;
-    /// (index among element siblings, number of element siblings).
+    /// (index among element siblings, number of element siblings). A
+    /// `::before` or `::after` node ([`Element::is_pseudo_element`]) is no
+    /// sibling: it is not counted.
     fn sibling_position(&self) -> (usize, usize);
     /// The sibling just before this element. Needed by `+`, `~`,
     /// `:nth-of-type()` and `:nth-child(... of S)`; with the default
@@ -1644,6 +1646,14 @@ pub trait Element: Copy {
     /// from the end, and (with `first_child`) by `:has()`.
     fn next_sibling(&self) -> Option<Self> {
         None
+    }
+    /// The element is the node of a `::before` or `::after` (its tag is
+    /// `pseudo-before` or `pseudo-after`, see [`Generated::tag`]). Only a
+    /// selector that names the pseudo-element matches it: for all other
+    /// selectors it is no element and no child (`.x > :not(.y)`, `.x *`,
+    /// `:is()`). The default looks at the tag; an engine may know faster.
+    fn is_pseudo_element(&self) -> bool {
+        matches!(self.tag(), "pseudo-before" | "pseudo-after")
     }
     /// The first child. Needed by `:has()` and `:empty`; with the default
     /// (none) every element counts as empty.

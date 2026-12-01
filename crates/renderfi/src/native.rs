@@ -2257,6 +2257,13 @@ impl Ui {
         store.scan_all = true;
     }
 
+    /// Is the type of `node` (or a base of it) a native widget's? True
+    /// before the instance of a new node is made.
+    pub(crate) fn is_native_type(&mut self, node: NodeId) -> bool {
+        let Some(ty) = self.ctx.node(node).map(|n| n.ty) else { return false };
+        self.native.get_mut().factory(&self.ctx, ty).is_some()
+    }
+
     /// Is `node` a native widget with a live instance?
     pub fn is_native(&self, node: NodeId) -> bool {
         self.native.borrow().has(node)

@@ -323,6 +323,14 @@ pub(crate) fn apply_host_shapes(root: &mut Element, shapes: &[(u32, Vec<(String,
         }
         if let Ok(i) = shapes.binary_search_by_key(n, |s| s.0) {
             for (k, v) in &shapes[i].1 {
+                if let Some(name) = k.strip_prefix('@') {
+                    // (an attribute: in place of the written one)
+                    match el.attrs.iter_mut().find(|(n, _)| n == name) {
+                        Some(a) => a.1 = v.clone(),
+                        None => el.attrs.push((name.to_string(), v.clone())),
+                    }
+                    continue;
+                }
                 match k.strip_prefix('!') {
                     Some(k) => el.css_important.push((k.to_string(), v.clone())),
                     None => el.css.push((k.clone(), v.clone())),
@@ -340,6 +348,16 @@ pub(crate) fn apply_host_shapes(root: &mut Element, shapes: &[(u32, Vec<(String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_attributes_replace_the_written_ones() {
+        // (an `@` name is an attribute: a bound id that a mask reference finds)
+        let mut root = crate::xml::parse(r#"<svg xmlns="http://www.w3.org/2000/svg"><mask id="old"/><rect/></svg>"#).unwrap();
+        apply_host_shapes(&mut root, &[(1, vec![("@id".into(), "new".into())]), (2, vec![("@mask".into(), "url(#new)".into()), ("fill".into(), "red".into())])]);
+        assert_eq!(root.children[0].attr("id"), Some("new"));
+        assert_eq!(root.children[1].attr("mask"), Some("url(#new)"));
+        assert_eq!(root.children[1].css, vec![("fill".to_string(), "red".to_string())]);
+    }
 
     #[test]
     fn selectors_parse() {

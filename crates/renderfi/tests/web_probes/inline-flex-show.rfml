@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 120. An inline-flex box whose first child is a <show> that shows nothing (when false) is placed too
+     low in its line: its baseline is taken as if it had no first item. litty: the lead post's head of a
+     show's own news (np-post-who: b + .np-facts, news.css: .np-facts is inline-flex, align-items: baseline;
+     the episode's part is a <show>).
+     Chromium (measured, the empty <show> as an empty span with display: contents): .f1 and .f2 both 2 px
+     under their b (b y 1, .f1 y 3; b y 20.59, .f2 y 22.59). renderfi: .f1 14.8 px under its b (b y 0.23,
+     .f1 y 15), .f2 2.8 px (b y 30.84, .f2 y 33.61).
+     In renderfi's copy each row is 30 px tall (the places do not depend on the font: row 1 is row 2 moved
+     30 px up), and rows 3 and 4 do the same with inline-grid. -->
+<html><body style="margin: 0; font: 14px/1.4 sans-serif">
+<div style="width: 300px; height: 30px"><span class="w1"><b id="b1">Bake Off</b><span id="f1" class="f1" style="font-size: 11px; display: inline-flex; align-items: baseline"><show when={false}><span>Ep 2</span></show><span>Recap</span><span>30m ago</span></span></span></div>
+<div style="width: 300px; height: 30px"><span class="w2"><b id="b2">Bake Off</b><span id="f2" class="f2" style="font-size: 11px; display: inline-flex; align-items: baseline"><span>Recap</span><span>30m ago</span></span></span></div>
+<div style="width: 300px; height: 30px"><span><b id="b3">Bake Off</b><span id="f3" style="font-size: 11px; display: inline-grid; grid-auto-flow: column"><show when={false}><span>Ep 2</span></show><span>Recap</span><span>30m ago</span></span></span></div>
+<div style="width: 300px; height: 30px"><span><b id="b4">Bake Off</b><span id="f4" style="font-size: 11px; display: inline-grid; grid-auto-flow: column"><span>Recap</span><span>30m ago</span></span></span></div>
+</body></html>

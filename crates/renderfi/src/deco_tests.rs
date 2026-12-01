@@ -729,8 +729,8 @@ fn repeat_space_and_round_place_whole_tiles() {
     use rf_core::deco::Repeat::{NoRepeat, Repeat, Round, Space};
     use rf_core::effects::Len;
     let area = rf_render::Rect::new(10.0, 20.0, 110.0, 50.0);
-    let size = |w: f32, h: f32| BgSize::Size(Some(Len { px: 0.0, percent: w }), Some(Len { px: 0.0, percent: h }));
-    let quarter = Len { px: 0.0, percent: 25.0 };
+    let size = |w: f32, h: f32| BgSize::Size(Some(Len { px: 0.0, percent: w, expr: 0 }), Some(Len { px: 0.0, percent: h, expr: 0 }));
+    let quarter = Len { px: 0.0, percent: 25.0, expr: 0 };
     // space: two tiles of 49.5 fit in 110. They touch the edges, the 11
     // that are left are between them, and the position does not count.
     let t = tiles_of(size(45.0, 100.0), quarter, Len::ZERO, (Space, Repeat), &area, None);
@@ -1049,7 +1049,7 @@ fn border_image_reads_its_longhands_and_animates_its_sides() {
     ui.update(400.0, 300.0);
     let b = node(&ui, "b");
     let bi = ui.layout(b).unwrap().style.paint.deco.as_ref().unwrap().border_image.clone().unwrap();
-    assert_eq!(bi.slice[0], Side::Len(rf_core::effects::Len { px: 0.0, percent: 30.0 }));
+    assert_eq!(bi.slice[0], Side::Len(rf_core::effects::Len { px: 0.0, percent: 30.0, expr: 0 }));
     assert_eq!((bi.slice[1], bi.fill, bi.width[0], bi.width[1]), (Side::Number(10.0), true, Side::Number(2.0), Side::Auto));
     assert_eq!((bi.outset[0], bi.repeat), (Side::Len(rf_core::effects::Len::px(4.0)), (Fit::Repeat, Fit::Space)));
     ui.set_class(b, "on", true).unwrap();

@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- A path whose `d` comes from a signal, in an inline svg (the invite's QR: QrPlate.tsx
+     binds the path of its squares, and the viewBox from the QR's size).
+       cargo run --release --example probe -- probes/svg-bound-path.rfml --size 400x140 --set "d=M1 1h2v2h-2zM5 1h2v2h-2zM3 3h2v2h-2z" --set "vb=0 0 8 6"
+     Each box is 120 x 90 and should show three black squares (Chromium does, measured with
+     probes/svg-bound-path.html, which has the same values written in). A: d and viewBox written.
+     B: d from the signal `d`. C: viewBox from the signal `vb`, d written. -->
+<html><head><style>
+body { margin: 10px; background: #fff; display: flex; gap: 10px; }
+svg { width: 120px; height: 90px; outline: 1px solid #ccc; color: #000; }
+</style></head>
+<body>
+  <svg id="a" viewBox="0 0 8 6"><path d="M1 1h2v2h-2zM5 1h2v2h-2zM3 3h2v2h-2z" fill="currentColor"/></svg>
+  <svg id="b" viewBox="0 0 8 6"><path d={d} fill="currentColor"/></svg>
+  <svg id="c" viewBox={vb}><path d="M1 1h2v2h-2zM5 1h2v2h-2zM3 3h2v2h-2z" fill="currentColor"/></svg>
+</body></html>

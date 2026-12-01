@@ -514,7 +514,7 @@ pub fn parse_size(s: &str) -> Option<BgSize> {
 /// a length or a percentage. One value: the other axis is centered.
 /// `background-position` or `mask-position` of one layer (lowercase).
 pub fn parse_position(s: &str) -> Option<(Len, Len)> {
-    parse_position_with(s, Len::parse, [Len::ZERO, Len::HALF, Len { px: 0.0, percent: 100.0 }])
+    parse_position_with(s, Len::parse, [Len::ZERO, Len::HALF, Len::percent(100.0)])
 }
 
 /// [`parse_position`] for another length type: `len` reads a length,
@@ -784,7 +784,7 @@ mod tests {
         let l = parse_layers("url(a.png), linear-gradient(red, blue)", "cover, 20px auto", "right 10px, center", "no-repeat").unwrap();
         assert_eq!(l.len(), 2);
         assert_eq!(l[0].image, Image::Url("a.png".into()));
-        assert_eq!((l[0].size, l[0].x, l[0].y), (BgSize::Cover, Len { px: 0.0, percent: 100.0 }, Len::px(10.0)));
+        assert_eq!((l[0].size, l[0].x, l[0].y), (BgSize::Cover, Len::percent(100.0), Len::px(10.0)));
         assert_eq!(l[1].size, BgSize::Size(Some(Len::px(20.0)), None));
         assert_eq!((l[1].x, l[1].y), (Len::HALF, Len::HALF));
         // a short list starts again
@@ -817,7 +817,7 @@ mod tests {
         assert_eq!(m.len(), 1);
         let Image::Linear { angle, stops, .. } = &m[0].image else { panic!() };
         assert_eq!(*angle, 45.0);
-        assert_eq!((stops[0].color, stops[1].at), (0xFF80_8080, Some(Len { px: 0.0, percent: 75.0 })));
+        assert_eq!((stops[0].color, stops[1].at), (0xFF80_8080, Some(Len { px: 0.0, percent: 75.0, expr: 0 })));
         // another count of stops: `to` comes in over `from`
         let d = parse_layers("linear-gradient(red, green, blue)", "", "", "").unwrap();
         let m = mix_layers(&b, &d, 0.25);

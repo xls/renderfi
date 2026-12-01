@@ -3635,12 +3635,15 @@ fn set_display(n: &rf_core::Node) -> Option<Atom> {
     }
 }
 
-/// Is `node` loose text of a web page (an anonymous piece), or a node
-/// without a box (a `<show>`, a `<repeat>`) with only such text in it?
+/// Is `node` loose text of a web page (an anonymous piece), a `<br>`, or
+/// a node without a box (a `<show>`, a `<repeat>`) with only such text in
+/// it? A `<br>` is a part of the run of text it is in, as in browsers
+/// (they make it a piece of text, not an element box): text, a `<br>`
+/// and text in a flex or grid box are one item of two lines.
 fn text_piece(ctx: &Context, node: NodeId) -> bool {
     let Some(n) = ctx.node(node) else { return true };
     let name = ctx.registry().get(n.ty).and_then(|t| ctx.atom_name(t.name));
-    if name.as_deref() == Some(crate::html::ANONYMOUS_SPAN) {
+    if matches!(name.as_deref(), Some(crate::html::ANONYMOUS_SPAN | "br")) {
         return true;
     }
     match set_display(n) {
@@ -3712,10 +3715,15 @@ fn in_text(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<Node
 /// [`in_text`] without the node's own style (for a node being styled: its
 /// style in `layouts` is the old one).
 fn in_text_above(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Option<NodeLayout>]) -> bool {
+    // On a web page, where the walk ends at a node that lays its children
+    // out as boxes (a flex or grid item each): a span passed on the way
+    // up is a text of its own then, and `node` a piece of it (a `<br>` in
+    // a span that is a grid item, say).
+    let leaf = |at: NodeId| types.anonymous.is_some() && at != node && is_kind(ctx, at, types.span) && span_words(ctx, at, types, layouts);
     let mut at = node;
     while let Some(p) = ctx.node(at).and_then(|n| n.parent) {
         if is_kind(ctx, p, types.text) {
-            return !holds_boxes(style_in(layouts, p));
+            return !holds_boxes(ctx, p, style_in(layouts, p)) || leaf(at);
         }
         // (a node without a box, a `<repeat>`, passes the text on)
         if !is_kind(ctx, p, types.span) {
@@ -3723,13 +3731,17 @@ fn in_text_above(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Optio
                 at = p;
                 continue;
             }
-            return false;
+            return leaf(at);
         }
         // (an atomic span with words is a text of its own; one with
-        // `display: flex` or `grid` lays its children out as items)
+        // `display: flex` or `grid` lays its children out as items,
+        // unless they are one run of text)
         if let Some(ps) = style_in(layouts, p).filter(|s| atomic(s)) {
             let empty = ctx.node(p).and_then(|n| n.get_set(atoms::TEXT)).and_then(Value::as_str).is_none_or(str::is_empty);
-            return span_words(ctx, p, types, layouts) && !(ps.items && empty);
+            if ps.items && empty && pieces_are_items(ctx, p) {
+                return leaf(at);
+            }
+            return span_words(ctx, p, types, layouts);
         }
         at = p;
     }
@@ -3778,9 +3790,19 @@ fn style_in(layouts: &[Option<NodeLayout>], node: NodeId) -> Option<&ComputedSty
 /// as pieces of its text? With `display: flex` or `grid` set on it (CSS
 /// blockification), or `contents` (the anonymous text of the HTML preset
 /// in a flex or grid container has it: see `FrameState::style_node`).
-/// Only when it has children: else it shows its own text.
-pub(crate) fn holds_boxes(cs: Option<&ComputedStyle>) -> bool {
-    cs.is_some_and(|cs| (cs.items || cs.layout.display == L::Display::Contents) && !cs.contents_box && !cs.inline)
+/// Only when it has children: else it shows its own text. With `display:
+/// flex` or `grid`, children that are all pieces of text ([`text_piece`]:
+/// loose text and `<br>`) are one run of text, one anonymous item: the
+/// text lays them out as its own text then (CSS Flexbox 4, CSS Grid 6.1).
+pub(crate) fn holds_boxes(ctx: &Context, node: NodeId, cs: Option<&ComputedStyle>) -> bool {
+    cs.is_some_and(|cs| (cs.layout.display == L::Display::Contents || (cs.items && pieces_are_items(ctx, node))) && !cs.contents_box && !cs.inline)
+}
+
+/// Are the children of the flex or grid text or span `node` items each?
+/// Not when all of them are pieces of text ([`text_piece`]): that run is
+/// one item. Only the HTML preset has such pieces.
+fn pieces_are_items(ctx: &Context, node: NodeId) -> bool {
+    ctx.node(node).is_some_and(|n| n.children.iter().any(|&c| !text_piece(ctx, c)))
 }
 
 /// Is a piece of a text with style `cs` a box that CSS takes out of the
@@ -3795,6 +3817,19 @@ fn blockified_box(cs: &ComputedStyle) -> bool {
     cs.layout.display != L::Display::None && (cs.layout.position.out_of_flow() || (cs.items && !cs.inline_box) || block)
 }
 
+/// Is the display of a span with style `cs` the type's default (a flex
+/// row): no `display` set by a sheet or the node. (A positioned span is
+/// left as it is: it is no item.)
+fn span_display_unset(cs: &ComputedStyle) -> bool {
+    cs.layout.display == L::Display::Flex && !cs.items && !cs.inline_box && !cs.inline && !cs.block && !cs.layout.position.out_of_flow()
+}
+
+/// Has a span with style `cs` the block display that
+/// `FrameState::span_holds_blocks` gives it (not one a sheet set)?
+fn span_made_block(cs: &ComputedStyle) -> bool {
+    cs.layout.display == L::Display::Block && !cs.items && !cs.inline_box && !cs.inline && !cs.block && !cs.layout.position.out_of_flow()
+}
+
 /// Is `node` a text node that lays out text: a text node (not one that
 /// holds boxes, see [`holds_boxes`]), or a span with words that is not
 /// in text (a span among boxes is an item of its own, with its text inside).
@@ -3807,7 +3842,7 @@ fn text_leaf_styled(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Op
     let Some(n) = ctx.node(node) else { return false };
     let is = |k: Option<TypeId>| k.is_some_and(|k| ctx.registry().is_a(n.ty, k));
     if is(types.text) {
-        return n.children.is_empty() || is(types.input) || !holds_boxes(own);
+        return n.children.is_empty() || is(types.input) || !holds_boxes(ctx, node, own);
     }
     // (a box is asked this once for each of its children when they are
     // placed: it must not look at all its children to say no)
@@ -3821,8 +3856,9 @@ fn text_leaf_styled(ctx: &Context, node: NodeId, types: TextTypes, layouts: &[Op
     let words = span_words(ctx, node, types, layouts);
     // (nor is a span among boxes with `display: flex` or `grid`: its
     // children are its items, as for a text node)
-    let items = !n.children.is_empty() && own.is_some_and(|cs| cs.items) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty);
-    words && !items && !contents_in_items(ctx, node, layouts, own) &&(own.is_some_and(atomic) || !in_text_above(ctx, node, types, layouts))
+    // (a run of pieces of text alone is one item: the span's own text)
+    let items = !n.children.is_empty() && own.is_some_and(|cs| cs.items) && n.get_set(atoms::TEXT).and_then(Value::as_str).is_none_or(str::is_empty) && pieces_are_items(ctx, node);
+    words && !items && !contents_in_items(ctx, node, layouts, own) && (own.is_some_and(atomic) || !in_text_above(ctx, node, types, layouts))
 }
 
 /// Is `node` (a span with style `own`) one with `display: contents` set by
@@ -4478,6 +4514,11 @@ impl Element for El<'_> {
     fn next_sibling(&self) -> Option<Self> {
         self.seen_sibling(1)
     }
+    /// A `::before` or `::after` node, or a piece of one (the span, image
+    /// or box of a `content` with pictures): no element for selectors.
+    fn is_pseudo_element(&self) -> bool {
+        self.env.generated != 0 && (self.is_generated(self.id) || self.node().parent.is_some_and(|p| self.is_generated(p)))
+    }
     fn first_child(&self) -> Option<Self> {
         if let Some(seen) = self.seen_children(self.id) {
             return seen.first().map(|&c| El { id: c, ..*self });
@@ -5072,7 +5113,18 @@ impl<'a> Adapter<'a> {
             let b = self.baseline_of(c, last)?;
             Some(self.rect(c)?.y + b)
         };
-        let kids = &self.ctx.node(node)?.children;
+        // (through the nodes without a box, a `<show>`, a `<repeat>`,
+        // `display: contents`: their children are the items; one that
+        // shows nothing is no item and gives no baseline)
+        let mut kids = Vec::new();
+        let mut todo: Vec<NodeId> = self.ctx.node(node)?.children.iter().rev().copied().collect();
+        while let Some(c) = todo.pop() {
+            match self.computed(c) {
+                Some(cs) if no_box(cs) => todo.extend(self.ctx.node(c).map_or(&[][..], |n| &n.children).iter().rev()),
+                _ => kids.push(c),
+            }
+        }
+        let kids = &kids;
         // CSS: a flex or grid container set by the page has the baseline of
         // its first item (of an item aligned to the baseline, if one is),
         // and an item without a baseline has one at its bottom edge (an
@@ -5619,6 +5671,11 @@ impl L::LayoutTree for &Adapter<'_> {
         let p = self.pieces(node);
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
         let tl = self.paragraph(node, &set, &p, ts, Widths::wrap((!one_line).then_some(size.width)));
+        // (an empty text has no line: CSS gives it no baseline, and the
+        // layout takes the bottom of its box, as `baseline_of` does)
+        if tl.text_len == 0 && tl.inlines.is_empty() {
+            return None;
+        }
         Some(tl.lines.first()?.baseline)
     }
     /// The lines of a text node as it is drawn (`final_text`), so a box
@@ -6544,6 +6601,46 @@ impl FrameState {
                 && let Some(p) = n.parent
             {
                 pass.todo.push(p);
+            }
+            // A span (HTML preset) that got or lost children, also in a
+            // `<show>` or a `<repeat>` in it: it may hold only block boxes
+            // now, or no longer (`span_holds_blocks`; a child that came is
+            // styled after it and asks again then)
+            if n.dirty & CHILDREN != 0 && pass.types.anonymous.is_some() {
+                let mut at = Some(id);
+                while let Some(s) = at {
+                    if is_kind(ctx, s, pass.types.span) {
+                        if self.layout_style(s).is_some_and(|ps| (span_display_unset(ps) || span_made_block(ps)) && span_made_block(ps) != self.span_holds_blocks(ctx, pass.types, s)) {
+                            pass.todo.push(s);
+                        }
+                        break;
+                    }
+                    at = if el(s).is_structural(s) { ctx.node(s).and_then(|k| k.parent) } else { None };
+                }
+            }
+            // A flex or grid text or span that got or lost children (also
+            // through a `<show>` in it): its children may be one run of
+            // text now, or items each (`holds_boxes`): they are styled
+            // again, as pieces or as items
+            if n.dirty & CHILDREN != 0 && pass.types.anonymous.is_some() {
+                let mut at = Some(id);
+                while let Some(p) = at.filter(|&p| el(p).is_structural(p)) {
+                    at = ctx.node(p).and_then(|k| k.parent);
+                }
+                if let Some(p) = at
+                    && self.layout_style(p).is_some_and(|s| s.items)
+                    && (is_kind(ctx, p, pass.types.text) || is_kind(ctx, p, pass.types.span))
+                {
+                    let mut todo = vec![p];
+                    while let Some(q) = todo.pop() {
+                        for &c in ctx.node(q).map_or(&[][..], |k| &k.children) {
+                            pass.todo.push(c);
+                            if el(c).is_structural(c) {
+                                todo.push(c);
+                            }
+                        }
+                    }
+                }
             }
             if n.dirty & CHILDREN != 0
                 && let Some(index) = index
@@ -8300,7 +8397,7 @@ impl FrameState {
         };
         // a text that starts or stops laying its children out as boxes:
         // they become texts of their own, or pieces (styled again below)
-        let flips = is_kind(ctx, id, pass.types.text) && self.layouts[i].as_ref().filter(|l| l.id == id).is_some_and(|l| holds_boxes(Some(&l.style)) != holds_boxes(Some(&cs)));
+        let flips = is_kind(ctx, id, pass.types.text) && self.layouts[i].as_ref().filter(|l| l.id == id).is_some_and(|l| holds_boxes(ctx, id, Some(&l.style)) != holds_boxes(ctx, id, Some(&cs)));
         // a motion path (nearly no node has one): the matrix of the last
         // layout until `resolve_offsets` works out the new one
         if cs.paint.transform.as_ref().is_some_and(|t| t.path().is_some()) {
@@ -8334,6 +8431,7 @@ impl FrameState {
             };
         }
         let had_transform = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| holds_fixed(&l.style));
+        let was_box = self.layouts[i].as_ref().filter(|l| l.id == id).is_some_and(|l| blockified_box(&l.style));
         // how the node lays out its children changed: those that are
         // blockified, or pieces of its text, are styled again
         let boxes_of = |s: &ComputedStyle| (s.layout.display, s.items);
@@ -8468,6 +8566,22 @@ impl FrameState {
         {
             self.style_dirty.insert(p);
         }
+        // a child of a span that is a block box now, or no longer: the span
+        // may be a block container, or no longer (`span_holds_blocks`).
+        // It is styled before its children, so it is styled again in this
+        // update.
+        if pass.types.anonymous.is_some()
+            && let Some(p) = ctx.node(id).and_then(|n| n.parent)
+            && is_kind(ctx, p, pass.types.span)
+            && let Some(ps) = self.layout_style(p)
+            && (span_display_unset(ps) || span_made_block(ps))
+            // (only a box that came or went, or any child of such a span:
+            // a span of text with many pieces does not look at them all)
+            && (was_box || span_made_block(ps) || self.layout_style(id).is_some_and(blockified_box))
+            && span_made_block(ps) != self.span_holds_blocks(ctx, pass.types, p)
+        {
+            self.style_dirty.insert(p);
+        }
         // a transform came or went: the fixed nodes below have another
         // containing block (styled again in this update)
         if !self.declared_fixed.is_empty() && had_transform.is_some_and(|h| h != has_transform) {
@@ -8562,7 +8676,36 @@ impl FrameState {
             let blank = n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim_ascii().is_empty());
             return blank.then_some(L::Display::None);
         }
+        if types.anonymous.is_some() && span_display_unset(cs) && self.span_holds_blocks(ctx, types, id) {
+            return Some(L::Display::Block);
+        }
         None
+    }
+
+    /// Is `id` (HTML preset) a span that is no piece of a text (an item of
+    /// a flex or grid container, blockified) and holds block-level boxes
+    /// and no words: a grid span, a span with `display: block`? CSS makes
+    /// it a block container then: its boxes stack and fill its width (a
+    /// row of the type's default flex box would make them as wide as
+    /// their content). Its children are styled after it: `style_node`
+    /// styles it again when one of them changes this.
+    fn span_holds_blocks(&self, ctx: &Context, types: TextTypes, id: NodeId) -> bool {
+        let Some(n) = ctx.node(id) else { return false };
+        if !is_kind(ctx, id, types.span) || n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) {
+            return false;
+        }
+        // (an in-flow block-level box among the children, through nodes
+        // without a box: a `<show>`, a `<repeat>`)
+        fn any_block(ctx: &Context, node: NodeId, layouts: &[Option<NodeLayout>], depth: usize) -> bool {
+            ctx.node(node).is_some_and(|n| {
+                n.children.iter().any(|&c| match style_in(layouts, c) {
+                    Some(s) if no_box(s) && depth < 16 => any_block(ctx, c, layouts, depth + 1),
+                    Some(s) => blockified_box(s) && !s.layout.position.out_of_flow(),
+                    None => false,
+                })
+            })
+        }
+        any_block(ctx, id, &self.layouts, 0) && !span_words(ctx, id, types, &self.layouts) && !in_text_above(ctx, id, types, &self.layouts)
     }
 
     /// Has the anonymous text `id` (HTML preset) no box? In a flex or grid
@@ -8601,7 +8744,7 @@ impl FrameState {
         // (texts side by side are one item, as CSS makes one anonymous
         // item of a run of text: only a box among them splits them)
         if items().unwrap_or(false) {
-            return n.children.iter().any(|&c| !text_piece(ctx, c));
+            return pieces_are_items(ctx, id);
         }
         let mut boxes = false;
         for &c in &n.children {

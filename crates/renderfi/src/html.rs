@@ -98,7 +98,6 @@ const STYLES: &str = "
   summary { cursor: pointer }
   summary::before { content: '\\25B8  ' }
   details[open] > summary::before { content: '\\25BE  ' }
-  video { background-color: black }
   video:not([width-hint]) { width: 300px }
   video:not([height-hint]) { height: 150px }
   audio { width: 300px; height: 54px; background-color: #f1f3f4 }
@@ -117,6 +116,15 @@ const DIALOG_STYLES: &str = "
   dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 1em; border-width: 1px; border-color: black; background-color: white; color: black }
   dialog:not([open]) { display: none }
   dialog[modal] { box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.1) }
+}
+";
+
+/// The look of the preset's own `video`, a placeholder: a dark box. (A
+/// player, rf-video's, draws nothing where it has no picture, as in a
+/// browser.)
+const VIDEO_STYLES: &str = "
+@layer preset-html {
+  video { background-color: black }
 }
 ";
 
@@ -310,6 +318,8 @@ impl Ui {
         add(self, "img", "image", "HTML preset: an image. Its picture fills the box (object-fit: fill), as on the web.", &[("fit", Value::from("fill"))], vec![text("alt").with_doc("Text for when the image cannot be seen.")]);
         // forms, media, details, dialog (html_elements.rs)
         let had_dialog = self.ctx.registry().find(self.ctx.intern("dialog")).is_some();
+        // (with rf-video, `video` is its player)
+        let had_video = self.ctx.registry().find(self.ctx.intern("video")).is_some();
         self.html_more_types();
 
         let find = |ui: &Ui, name: &str| ui.ctx.registry().find(ui.ctx.intern(name));
@@ -362,6 +372,9 @@ impl Ui {
         if !had_widgets {
             styles.push_str(FIELD_STYLES);
         }
+        if !had_video {
+            styles.push_str(VIDEO_STYLES);
+        }
         styles.push_str(&self.html_content_box(first_own));
         let (sheet, _) = rf_markup::parse_stylesheet_partial(&styles);
         self.sheets.insert(0, (SHEET.to_string(), Arc::new(sheet)));
@@ -379,12 +392,9 @@ impl Ui {
     fn html_content_box(&self, first_own: u32) -> String {
         let own = |name: &str| name != "table" && self.type_of(name).is_some_and(|t| t.0 > first_own);
         let names: Vec<&str> = BLOCKS.iter().chain(TEXTS).chain(SPANS).chain(CONTENT_BOX).copied().filter(|n| own(n)).chain(CONTENT_BOX_BUILTIN.iter().copied()).collect();
-        format!(
-            "\n@layer preset-html {{\n  {}, {}, {} {{ box-sizing: content-box }}\n  input[type=search] {{ box-sizing: border-box }}\n}}\n",
-            names.join(", "),
-            rf_markup::Generated::Before.tag(),
-            rf_markup::Generated::After.tag()
-        )
+        // (`::before` by its name: a selector without it does not match
+        // the node of one, not even its tag)
+        format!("\n@layer preset-html {{\n  {}, ::before, ::after {{ box-sizing: content-box }}\n  input[type=search] {{ box-sizing: border-box }}\n}}\n", names.join(", "))
     }
 
     /// True when [`Ui::use_html_preset`] was called (or markup asked for it).

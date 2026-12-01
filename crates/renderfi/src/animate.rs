@@ -745,7 +745,7 @@ fn composite(under: &Val, v: Val, how: Composition) -> Val {
         (Val::E(x), Val::E(y)) => Val::E([x[0] + y[0], x[1] + y[1], x[2] + y[2], x[3] + y[3]]),
         (Val::Pair(x), Val::Pair(y)) => Val::Pair([x[0] + y[0], x[1] + y[1]]),
         (Val::Radius(x), Val::Radius(y)) => {
-            let add = |a: rf_core::effects::Len, b: rf_core::effects::Len| rf_core::effects::Len { px: a.px + b.px, percent: a.percent + b.percent };
+            let add = |a: rf_core::effects::Len, b: rf_core::effects::Len| rf_core::effects::Len { px: a.px + b.px, percent: a.percent + b.percent, expr: 0 };
             Val::Radius([add(x[0], y[0]), add(x[1], y[1])])
         }
         (Val::O(Some(x)), Val::O(Some(y))) => Val::O(Some([0, 1, 2, 3, 4].map(|i| x[i] + y[i]))),
@@ -787,7 +787,7 @@ fn composite(under: &Val, v: Val, how: Composition) -> Val {
             Val::Filter(FilterList(x.0.iter().chain(&y.0).copied().collect()))
         }
         (Val::Shadows(x), Val::Shadows(y)) => Val::Shadows(x.iter().chain(y).cloned().collect()),
-        (Val::Len(x), Val::Len(y)) => Val::Len(Len { px: x.px + y.px, percent: x.percent + y.percent }),
+        (Val::Len(x), Val::Len(y)) => Val::Len(Len { px: x.px + y.px, percent: x.percent + y.percent, expr: 0 }),
         (Val::OffsetRotate(x), Val::OffsetRotate(y)) if (x.auto, x.reverse) == (y.auto, y.reverse) => Val::OffsetRotate(offset::Rotate { angle: x.angle + y.angle, ..*x }),
         (Val::TextShadows(x), Val::TextShadows(y)) => Val::TextShadows(x.iter().chain(y).cloned().collect()),
         _ => v,
@@ -1520,7 +1520,7 @@ pub fn parse_animations(value: &str, errors: &mut Vec<String>) -> Vec<Animation>
         let name = at(7).trim_matches(['"', '\'']);
         let count = match at(3) {
             "infinite" => Some(None),
-            n => n.parse::<f64>().ok().filter(|n| *n >= 0.0).map(Some),
+            n => n.parse::<f64>().ok().or_else(|| rf_core::types::math_number(n)).filter(|n| *n >= 0.0).map(Some),
         };
         let direction = match at(4) {
             "reverse" => Some(Direction::Reverse),

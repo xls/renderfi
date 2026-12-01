@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- Gap 130: a ::before is no child for selectors. `.s > :not(.pic)` matches the element children
+     only, so the ::before keeps `position: absolute` from `.s::before` and covers the box: 280 x 160,
+     its gradient red at the bottom (Chromium). renderfi matched the ::before node with the child
+     selector: it became `position: relative`, a flex item 0 px high, and the gradient was lost.
+     can.png is red in its middle half (x 10..30 of 40), clear around it: with object-fit: cover it is
+     red in x 70..210. The other boxes check `> *`, `:empty` and `:first-child` next to a ::before or
+     an ::after: `.u::after` stays black, `.e` is empty (blue), `.k1` is the first child (green). -->
+<html><head><style>
+.s { position: relative; display: flex; flex-direction: column; justify-content: flex-end; height: 160px; width: 280px; background: #222; color: #fff; }
+.pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
+.s::before { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(180deg, transparent 30%, rgb(255 0 0) 92%); }
+.s > :not(.pic) { position: relative; z-index: 2; }
+.t { margin: 0; padding: 8px; font: 700 18px sans-serif; }
+.u, .k { margin: 0; color: rgb(0 0 0); }
+.u > * { color: rgb(0 128 0); }
+.u::after { content: "!"; }
+.e:empty { background: rgb(0 0 255); }
+.e::before { content: "x"; }
+.k > :first-child { color: rgb(0 128 0); }
+.k::before { content: "y"; }
+</style></head><body style="margin:0;background:#fff">
+<header class="s" id="s"><img class="pic" id="pic" alt="" src="can.png"><h2 class="t" id="t">Question</h2></header>
+<p class="u" id="u"><span id="u1">a</span></p>
+<div class="e" id="e" style="width:20px;height:20px"></div>
+<p class="k" id="k"><span id="k1">b</span></p>
+</body></html>
