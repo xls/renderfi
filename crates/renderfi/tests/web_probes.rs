@@ -32,6 +32,9 @@
 //! text; of a box with no text of its own: of the texts in it), `twide`
 //! (the width of its widest line), `color` (the text color, 0xRRGGBB).
 //!
+//! A probe may run a step after the page is laid out (`.then`): input, as
+//! a user gives it, and what the app does with the actions.
+//!
 //! A probe whose gap is still open in renderfi is marked `.open("...")`:
 //! its failures are printed, not fatal. When it passes, the test says so:
 //! remove the mark then. `RF_PROBE=<file>` runs one probe and prints its
@@ -39,23 +42,34 @@
 
 use renderfi::{NodeId, Row, Ui};
 
+/// Input after the first layout, and what the app does with it: the UI and the window size.
+type Step = fn(&mut Ui, (f32, f32));
+
 /// One probe: a file of `tests/web_probes`, the window and the checks.
 struct Probe {
     file: &'static str,
     size: (f32, f32),
     checks: &'static [&'static str],
     setup: Option<fn(&mut Ui)>,
+    /// A step after the first layout: input and the app's answer.
+    step: Option<Step>,
     open: Option<&'static str>,
 }
 
 const fn probe(file: &'static str, w: f32, h: f32, checks: &'static [&'static str]) -> Probe {
-    Probe { file, size: (w, h), checks, setup: None, open: None }
+    Probe { file, size: (w, h), checks, setup: None, step: None, open: None }
 }
 
 impl Probe {
     /// Data the page needs, set before the first update.
     const fn with(mut self, setup: fn(&mut Ui)) -> Self {
         self.setup = Some(setup);
+        self
+    }
+
+    /// Input after the first layout (and what the app does with it).
+    const fn then(mut self, step: Step) -> Self {
+        self.step = Some(step);
         self
     }
 
@@ -78,6 +92,24 @@ fn count(ui: &mut Ui) {
 fn dates(ui: &mut Ui) {
     ui.set_data("d", "1996-01-02");
     ui.set_data("d2", "1996-01-02");
+}
+
+/// A finger drags 80 px down from the list at its top, in 8 moves; the
+/// app moves the panel by the pan (`transform`), as the port's drawer does.
+fn pull_panel(ui: &mut Ui, (w, h): (f32, f32)) {
+    use renderfi::{Input, PointerEvent, PointerKind, PointerPhase};
+    let finger = |phase, y: f32| Input::Pointer(PointerEvent { phase, x: 200.0, y, kind: PointerKind::Touch, id: 1, ..Default::default() });
+    let mut acts = ui.input(finger(PointerPhase::Down, 450.0));
+    for i in 1..=8 {
+        ui.set_time(i as f64 * 0.016);
+        acts.extend(ui.input(finger(PointerPhase::Move, 450.0 + 10.0 * i as f32)));
+    }
+    acts.extend(ui.input(finger(PointerPhase::Up, 530.0)));
+    let dy = acts.iter().rev().find(|a| &*a.name == "panel.pan").map_or(0.0, |a| a.dy);
+    let panel = ui.find("panel").unwrap();
+    ui.set_style(panel, &format!("transform: translateY({dy}px)")).unwrap();
+    ui.set_time(5.0);
+    ui.update(w, h);
 }
 
 fn runs(ui: &mut Ui) {
@@ -130,6 +162,8 @@ const PROBES: &[Probe] = &[
         ],
     )
     .with(probe_files),
+    // a finger that pulls down from a list at its top pans the drawer around it (Chromium: 300 -> 380, the list stays)
+    probe("pan-around-scroller.rfml", 400.0, 600.0, &["#panel sy = 380", "#content sy = #list sy", "#list sy = 420"]).then(pull_panel),
     // a flex: 1 item keeps its min-content width (Chromium 186, 190 + 190)
     probe("flex1-min-content-floor.rfml", 412.0, 300.0, &["#a x = 0", "#a w = 186", "#b x = 190", "#b w = 190"]),
     // a leading space of a text that is its own flex item collapses
@@ -372,6 +406,10 @@ const PROBES: &[Probe] = &[
     // the words' baseline (gap 172; Chromium #dots [62.4 31 155x2], the
     // words at y 16; the exact baseline: tests/show_items.rs)
     probe("flex-baseline-empty.rfml", 300.0, 80.0, &["#dots h = 2", "#dots y > #a y + 10", "#dots bottom < #a bottom", "#a y = 16", "#b y = 16"]),
+    // grid tracks that are calc() with a var(), also minmax() and repeat() with math (gap 191): columns 24, 32, 116, 96, 48
+    probe("grid-track-calc.rfml", 316.0, 60.0, &["no warnings", "#bar x = 172", "#bar w = 96", "#bar right = 268"]),
+    // -webkit-box-decoration-break is box-decoration-break: no warning, each line box has its own padding (gap 190)
+    probe("webkit-box-decoration-break.rfml", 300.0, 200.0, &["no warnings"]),
     // `aria-modal` on a drawer's panel does not hold the pointer: a press
     // on the scrim beside the panel reaches the scrim (gap 181; Chromium,
     // document.elementFromPoint)
@@ -430,6 +468,9 @@ fn load(p: &Probe) -> Ui {
         ui.update(w, h);
     }
     ui.update(w, h);
+    if let Some(step) = p.step {
+        step(&mut ui, p.size);
+    }
     ui
 }
 

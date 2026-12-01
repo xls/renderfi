@@ -243,6 +243,11 @@ pub enum TrackSize {
     /// track grows no wider than the limit (unless its content's minimum
     /// needs more).
     FitContent(Box<TrackSize>),
+    /// A length that is math or has a unit the parser did not read itself
+    /// (`calc(var(--w) * 2)`, `min(20%, 200px)`, `10em` as px): a
+    /// `Dimension::Px`, `Calc` or `Expr`, with percentages of the grid's
+    /// content box (`auto` while that is not definite).
+    Len(Dimension),
 }
 
 impl TrackSize {
@@ -298,6 +303,9 @@ pub struct TrackList {
     /// [`GridExtra::subgrid`]). `tracks` is empty, `names` are the names
     /// of the subgrid's own lines.
     pub subgrid: bool,
+    /// The values the parser could not read, one text each. Each such
+    /// track is `auto` (the other tracks stay as written).
+    pub problems: Vec<String>,
 }
 
 /// One named area: hashes of `name`, `name-start`, `name-end`; column
@@ -1022,7 +1030,7 @@ pub fn compute_layout_sized<T: LayoutTree>(
     algo::compute_sized(tree, root, size, parent, fixed, cache)
 }
 
-pub use parse::{parse_areas, parse_placement, parse_track, parse_track_list, parse_tracks};
+pub use parse::{LenReader, parse_areas, parse_placement, parse_track, parse_track_list, parse_track_list_with, parse_track_with, parse_tracks};
 
 /// Most grid tracks per axis that line numbers, spans and `repeat()` can
 /// reach, so bad input cannot allocate huge grids.

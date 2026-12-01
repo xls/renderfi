@@ -10,10 +10,15 @@
 //! one under the pointer up to the root (innermost first). Each recognizer
 //! is a member of the press's arena. When the pointer moves past a
 //! member's threshold, the innermost member whose axis takes the move
-//! wins; the others lose. A scroll container with `scroll-drag: mouse`
-//! inside a member that can scroll along the move wins over that member,
-//! and one outside it loses: so a horizontal swipe inside a vertical list
-//! takes the sideways drags and the list takes the others. A node that
+//! wins; the others lose. Scroll containers take part as browsers chain a
+//! scroll: a container inside a member that can scroll in the drag's
+//! direction wins over that member, one at its edge that way passes the
+//! drag on (unless its `overscroll-behavior` is `contain` or `none`), and
+//! one outside the member loses. So a horizontal swipe inside a vertical
+//! list takes the sideways drags and the list takes the others, and a
+//! drawer pans down from a list at its top. Whoever takes the drag keeps
+//! it until the release. (A finger drags every scroll container, the mouse
+//! only those with `scroll-drag: mouse`.) A node that
 //! takes every drag itself (a text field, a splitter, `on-drag`, a
 //! `draggable` node with `drag-data`) ends the walk: recognizers above it
 //! never see its presses. Tap, double tap and long press stay possible
@@ -453,6 +458,13 @@ impl Ui {
         self.input.gesture.as_ref().is_some_and(|a| a.won.is_some() || a.long_fired)
     }
 
+    /// The innermost pan recognizer of the press that may still take a
+    /// drag by (dx, dy): it has not lost, and its axis takes the move.
+    pub(crate) fn pan_candidate(&self, dx: f32, dy: f32) -> Option<NodeId> {
+        let a = self.input.gesture.as_ref().filter(|a| !a.lost && a.won.is_none() && !a.long_fired)?;
+        a.members.iter().find(|m| !m.out && m.axis.takes(dx, dy)).map(|m| m.node)
+    }
+
     /// The pointer moved with the primary button down. Decides the arena
     /// and sends the pan actions. True when a pan has the pointer.
     pub(crate) fn gesture_move(&mut self, x: f32, y: f32, out: &mut Vec<Action>) -> bool {
@@ -496,8 +508,10 @@ impl Ui {
             return false;
         };
         let node = arena.members[w].node;
-        // a scroll container inside the winner that takes this move wins over it
-        if self.drag_scroller_inside(node, dx, dy) {
+        // a drag scroll that runs keeps the pointer; a scroll container
+        // inside the winner that can scroll this way takes the drag first
+        // (scroll.rs `drag_owner`)
+        if self.drag_scrolling() || matches!(self.press_drag_owner(dx, dy, node), Some(crate::scroll::DragOwner::Scroll(_))) {
             if let Some(a) = self.input.gesture.as_mut() {
                 a.lost = true;
             }

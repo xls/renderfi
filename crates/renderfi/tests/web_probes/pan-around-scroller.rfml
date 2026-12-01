@@ -1,0 +1,15 @@
+<!-- Gap 230: a pan recognizer around a scroll container gets a drag that starts in the container when
+     the container cannot scroll that way (at its top, the finger goes down), as the web's drawers do
+     (a pull down in a list at its top moves the drawer; a pull in a list that has scrolled scrolls it).
+     Chromium (a touch drag of 80 px down from the list at its top, the drawer rule in a script): the
+     panel moves from 300 to 380, the list stays at 0. The probe's step (web_probes.rs `pull_panel`)
+     drags with a finger and moves the panel by the pan, as the app does. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<div id="panel" on-pan="panel.pan" gesture-axis="y" style="position: absolute; left: 0; right: 0; bottom: 0; height: 300px; background: #333; display: flex; flex-direction: column">
+  <div style="height: 40px; background: #555"></div>
+  <div id="list" style="flex: 1; min-height: 0; overflow-y: auto">
+    <div id="content" style="height: 800px; background: linear-gradient(#a33, #33a)"></div>
+  </div>
+</div>
+</body>

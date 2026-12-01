@@ -601,6 +601,33 @@ impl<D: Driver> TestApp<D> {
         self.drag_steps((x, y), (x + dx, y + dy), DRAG_STEPS)
     }
 
+    /// A finger on a touch screen: down on `from`, to `to` in `steps`
+    /// moves, up. A finger drags every scroll container and its hold
+    /// opens no hover.
+    #[track_caller]
+    pub fn touch_drag_steps(&mut self, from: impl Into<Target>, to: impl Into<Target>, steps: usize) -> Actions {
+        use renderfi::{PointerEvent, PointerKind, PointerPhase};
+        let (fx, fy) = self.point(&from.into(), Need::Act, "touch drag from");
+        let (tx, ty) = self.point(&to.into(), Need::See, "touch drag to");
+        let finger = |phase, x, y| Input::Pointer(PointerEvent { phase, x, y, kind: PointerKind::Touch, id: 1, ..Default::default() });
+        self.begin();
+        self.event(finger(PointerPhase::Down, fx, fy));
+        let steps = steps.max(1);
+        for i in 1..=steps {
+            let t = i as f32 / steps as f32;
+            self.event(finger(PointerPhase::Move, fx + (tx - fx) * t, fy + (ty - fy) * t));
+        }
+        self.event(finger(PointerPhase::Up, tx, ty));
+        self.end()
+    }
+
+    /// Drag the target by `(dx, dy)` pixels with a finger.
+    #[track_caller]
+    pub fn touch_drag_by(&mut self, target: impl Into<Target>, dx: f32, dy: f32) -> Actions {
+        let (x, y) = self.point(&target.into(), Need::Act, "touch drag");
+        self.touch_drag_steps((x, y), (x + dx, y + dy), DRAG_STEPS)
+    }
+
     /// Move over the target and turn the wheel (positive `dy` scrolls the content up).
     #[track_caller]
     pub fn wheel(&mut self, target: impl Into<Target>, dx: f32, dy: f32) -> Actions {
