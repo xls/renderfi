@@ -334,6 +334,8 @@ const PROBES: &[Probe] = &[
         400.0,
         &["#l1 rect = 0 0 277 20", "#f1 rect = 0 0 277 20", "#l2 rect = 0 24 277 26", "#g2 rect = 3 27 271 20", "#l3 rect = 0 60 130 20", "#g3 rect = 0 60 130 20", "#l4 rect = 136 60 130 20", "#f4 rect = 136 60 130 20", "#l5 rect = 0 90 200 20", "#g5 rect = 0 90 200 20"],
     ),
+    // (the probe scroll-shrink-fixed.rs of gap 112 scrolls and presses: it
+    // is a test of its own, tests/scroll_clamp.rs)
 ];
 
 /// The pixels of the KindMark probes (Chromium, 300 x 170). The marks with

@@ -1634,6 +1634,11 @@ impl Ui {
         // (anchored nodes that try other places: did their anchors scroll? anchor_pos.rs)
         self.frame.anchors_scrolled(&self.ctx, &self.input.scroll);
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
+        // a new layout: scroll offsets past the end of shorter content
+        // come back to it (scroll.rs)
+        if stats.relayout {
+            self.clamp_scroll_offsets();
+        }
         if self.exits_pending() {
             self.exits_after_update();
         }
