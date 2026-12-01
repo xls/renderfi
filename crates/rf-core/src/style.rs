@@ -2618,8 +2618,13 @@ fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeI
     if cs.text.rare != 0 {
         let r = cs.text.rare();
         if r.line_clamp != 0 || r.text4 & TextRare::TEXT4_OWN != 0 {
+            // (the anonymous text of the HTML preset is the block's own lines:
+            // the clamp of the block counts them)
+            let keep = r.line_clamp != 0 && info.is_some_and(|t| ctx.atom_name(t.name).is_some_and(|n| &*n == "anonymous-text"));
             cs.text.set_rare(|r| {
-                r.line_clamp = 0;
+                if !keep {
+                    r.line_clamp = 0;
+                }
                 r.text4 &= !TextRare::TEXT4_OWN;
             });
         }

@@ -1,0 +1,11 @@
+<link rel="preset" href="html">
+<body style="margin: 0; padding: 10px; font: 16px sans-serif">
+  <!-- A date of birth drawer is an <input type="date"> bound to a signal.
+       Chromium: fill("1990-08-01") gives the value "1990-08-01" (a 200 x 24 field).
+       renderfi with rf-widgets attached (as the app runs) gave "unknown attribute 'text'" on the
+       date-picker, and typing into the field did not reach text={bind d}: the bound value stayed
+       what it was. Typing, picking and the binding both ways are checked in
+       crates/rf-widgets/tests/html.rs (input_widgets_bind_both_ways). -->
+  <input id="d" type="date" style="width: 200px" text={bind d}>
+  <input id="d2" type="date" style="width: 200px" value={bind d2}>
+</body>

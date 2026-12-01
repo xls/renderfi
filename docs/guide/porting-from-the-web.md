@@ -117,7 +117,7 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 | `input` | the text field; `type` can be `text`, `password`, `email`, `search`, `tel`, `url`, `number`; `value` is its text. A bound type follows its value: `type={shown ? "text" : "password"}` shows dots while the value is `password`. A text field cannot become a checkbox, a radio, a slider, a file button or a hidden input later: that gives a warning and the field stays as it was. Without rf-widgets it looks like a browser's field (a white box, a 1px gray border, 1px 2px of padding, a 13.333px font); with rf-widgets the skin draws it. Like `textarea` and `select` it starts its text at the start (`text-align: start`), not centered by a centered column |
 | `input type="checkbox"`, `"radio"`, `"range"`, `"number"`, `"date"`, `"time"`, `"color"`, `select` with `option` | widgets of rf-widgets (see [Forms](#forms)). A `select` with no `selected` option chooses its first option that is not disabled; `appearance: none` on it removes the arrow and keeps the text |
 | `input type="file"`, `"hidden"` | a button that asks the app for a file dialog; a node that is not shown (see [Forms](#forms)) |
-| `textarea` | the multi-line field |
+| `textarea` | the multi-line field, inline-level like a browser's. `rows` and `cols` (2 and 20 by default) are its size when CSS sets none, as in Chromium: `rows` line heights (with `line-height: normal` the font's) and `cols` times the width of `0` in its font (whole pixels) plus 15 px for a scroll bar (10 px with `scrollbar-width: thin`, none with `overflow: hidden`). They are properties of every `textarea`, also bound (`rows={n}`) |
 | `label` | a text node with `display: inline`; it names its control and a click on it works the control (see [Forms](#forms)) |
 | `fieldset`, `legend` | a block with a frame (role `group`); a text node that names the fieldset |
 | `output` | a text node (role `status`) |
@@ -258,6 +258,8 @@ Install the widgets before the markup is loaded (`Widgets::install(&mut ui, &Wid
 `datetime-local`, `month` and `week` are text fields in the ISO form (`2026-11-28T09:30`, `2026-11`, `2026-W48`) with a warning: use a date-picker and a time-picker side by side.
 The widgets send their actions (`on-change`) as everywhere else.
 
+A React field is controlled: `value={draft}` with an `onChange`. In renderfi write `value={bind draft}` (or `text={bind draft}`): it binds both ways on every input type. On a text field (also `month`, `week` and `datetime-local`) it is the text. On a widget it is the widget's `value`: what the user types or picks writes the signal in the web's form, and a new value of the signal shows in the widget. A date is `YYYY-MM-DD` (typing gives the signal a date as soon as it is a whole date in range, as a browser's date input does), a time `HH:MM`, a color `#rrggbb` text. A number or a range writes a number into a signal that holds a number, and text (`"5"`, as `event.target.value` on the web) into a signal that holds text.
+
 Other form elements:
 
 - `<fieldset>` is a block with a frame; its `<legend>` names it for screen readers. `disabled` on it turns off what is inside.
@@ -303,10 +305,10 @@ A modal scope (`modal`, or `role="dialog" aria-modal="true"`) moves the focus in
 | `tabindex` | `0` and up: Tab can reach it (`focusable`); `-1`: Tab skips it, code can still focus it. A positive order is not supported (a warning): Tab follows the tree |
 | `autofocus` | the node gets the focus after the first update |
 | `disabled`, `readonly`, `required`, `placeholder`, `pattern`, `min`, `max`, `step` | the properties of the same name (`readonly`: the user cannot change the text) |
-| `maxlength`, `minlength` | `max-length`, `min-length` (form validation; typing more is not blocked) |
+| `maxlength`, `minlength` | `max-length`, `min-length`, written or bound (`maxlength={n}`). As in a browser, typing and pasting stop at `maxlength` (counted in UTF-16 units); text set by code is not cut. Both are form validation rules too |
 | `name`, `value`, `checked`, `selected`, `type`, `for`, `href`, `target` | as on the web (see [Forms](#forms) and the link row above) |
 | `multiple` on `select` | not supported (a warning): a select holds one value; use checkboxes |
-| `loading`, `decoding`, `crossorigin`, `referrerpolicy`, `rel`, `download`, `autocomplete`, `inputmode`, `spellcheck`, `translate` | kept as text, no effect |
+| `loading`, `decoding`, `crossorigin`, `referrerpolicy`, `rel`, `download`, `translate`, and the soft keyboard hints `autocomplete`, `autocapitalize`, `autocorrect`, `inputmode`, `enterkeyhint`, `spellcheck`, `writingsuggestions`, `virtualkeyboardpolicy`, `dirname` | kept as text (written or bound), no warning. They have no effect yet: no platform layer has a soft keyboard |
 | any other attribute | left out with a warning that names it (an error without the preset). So is a value that cannot be read (`tabindex="x"`): a page always loads |
 
 ## What is different from a browser

@@ -5157,7 +5157,7 @@
       {"name": "password", "kind": "bool", "values": [], "default": "false", "flags": ["layout"], "category": "", "doc": "Shows every character as a dot, for passwords. The text itself is unchanged; selected_text gives nothing, so it cannot be copied, and the accessible value is dots too."},
       {"name": "required", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "", "doc": "Form validation: the text must not be empty."},
       {"name": "min-length", "kind": "int", "values": [], "default": "0", "flags": [], "category": "", "doc": "Form validation: at least this many characters (when not empty)."},
-      {"name": "max-length", "kind": "int", "values": [], "default": "0", "flags": [], "category": "", "doc": "Form validation: at most this many characters. 0: no limit. Typing more is not blocked."},
+      {"name": "max-length", "kind": "int", "values": [], "default": "0", "flags": [], "category": "", "doc": "At most this many characters (UTF-16 units, as HTML's maxlength): typing and pasting stop there, and form validation checks it. Text set by code is not cut. 0: no limit."},
       {"name": "pattern", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: the whole text must match this pattern (a small regex subset, see the guide)."},
       {"name": "min", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: the text must be a number, at least this one. Empty: no limit."},
       {"name": "max", "kind": "string", "values": [], "default": "", "flags": [], "category": "", "doc": "Form validation: the text must be a number, at most this one. Empty: no limit."},
@@ -5168,9 +5168,11 @@
       {"name": "change", "handler": "on-change", "payload": "none", "doc": "The text was edited (read it with rfGetText)."},
       {"name": "submit", "handler": "on-submit", "payload": "none", "doc": "Enter was pressed (Ctrl+Enter in a textarea)."}
     ]},
-    {"kind": "nodeType", "name": "textarea", "base": "input", "doc": "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS.", "properties": [
+    {"kind": "nodeType", "name": "textarea", "base": "input", "doc": "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS, or with rows and cols.", "properties": [
       {"name": "overflow", "kind": "enum", "values": ["visible", "hidden", "scroll", "auto", "clip"], "default": "scroll", "flags": ["layout", "paint"], "category": "", "doc": "Scrolls by default."},
       {"name": "tab-inserts", "kind": "bool", "values": [], "default": "false", "flags": [], "category": "", "doc": "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)."},
+      {"name": "rows", "kind": "int", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "How many lines tall the textarea is when CSS sets no height (HTML's rows; the HTML preset gives 2): that many line heights. 0: three lines."},
+      {"name": "cols", "kind": "int", "values": [], "default": "0", "flags": ["layout"], "category": "", "doc": "How many characters wide the textarea is when CSS sets no width (HTML's cols; the HTML preset gives 20): that many times the width of '0' in its font, plus the room a browser keeps for a scroll bar (15 px, 10 px with scrollbar-width: thin, none without a scroll bar). 0: 10 em."},
       {"name": "overflow-wrap", "kind": "enum", "values": ["normal", "break-word", "anywhere"], "default": "break-word", "flags": ["layout", "inherited"], "category": "", "doc": "A word wider than the line is cut at its end, as in a browser's textarea."}
     ], "events": []},
     {"kind": "nodeType", "name": "splitter", "base": "box", "doc": "A bar you drag to resize another node (panels, docks).", "properties": [

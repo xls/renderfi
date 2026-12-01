@@ -46,7 +46,7 @@ The built-in types:
 | `text` | A run of text. Wraps to its width. | `text`, `text-key`, `text-args`, `size-text` |
 | `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit`, `password`, and the validation rules `required`, `min-length`, `max-length`, `pattern`, `min`, `max`, `validate` |
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
-| `textarea` | A multi-line text field (an `input`). | `tab-inserts`, plus the attributes of `input` |
+| `textarea` | A multi-line text field (an `input`). | `tab-inserts`, `rows` and `cols` (its size when CSS sets none), plus the attributes of `input` |
 | `svg` | A vector image (an SVG subset). | `src`, `placeholder`, `icon`, `on-load`, `on-error` |
 | `image` | Pixels the app provides, or an image file. | `src`, `fit`, `playing`, `placeholder`, `on-load`, `on-error` |
 | `include` | Markup from another file, put in its place. | `src`, `on-load`, `on-error` |
@@ -118,7 +118,7 @@ The typed text is its `text` property. The app owns the clipboard (`ui.selected_
 - To read it: `ui.get(node, atoms::TEXT)`. To set it: `ui.set(node, atoms::TEXT, "...")`. This is fine while the user is typing in it: the caret moves back inside the new text.
 - `password` shows every character as a dot (•). The `text` is unchanged. `ui.selected_text()` gives nothing for it, so a password is never copied, and screen readers hear dots. Ctrl+Left/Right go to the ends, and input methods are off. The tools show dots too: the tree dump, the inspector, rf-testkit's reports, and the signals that the field's text reads (their value in the signal list and the change log). The `password-field` widget adds a show/hide button.
 - `readonly`: the user can select and copy the text but not change it (typing, pasting, cutting and undo do nothing). Code can still set it.
-- Validation rules, checked inside a `form` by `rf-app-kit` ([App kit](app-kit.md#form-validation)): `required` (not empty), `min-length` and `max-length` (characters; `max-length` does not stop typing), `pattern` (the whole text matches a small regex subset), `min` and `max` (the text is a number in this range, written as text, like `min="0.5"`), `step` (the number is `min`, or 0, plus a whole number of steps), and `validate` (validators the app registered, by name).
+- Validation rules, checked inside a `form` by `rf-app-kit` ([App kit](app-kit.md#form-validation)): `required` (not empty), `min-length` and `max-length` (characters; typing and pasting stop at `max-length`), `pattern` (the whole text matches a small regex subset), `min` and `max` (the text is a number in this range, written as text, like `min="0.5"`), `step` (the number is `min`, or 0, plus a whole number of steps), and `validate` (validators the app registered, by name).
 
 ```html
 <input id="zip" required pattern="\d{5}" min-length="5" max-length="5" style="height: 24"/>

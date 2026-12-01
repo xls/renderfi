@@ -318,7 +318,7 @@ impl Ui {
         let (Some(li), Some(ol), Some(ul)) = (find(self, "li"), find(self, "ol"), find(self, "ul")) else { return };
         let Ok(table) = ["table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th"].map(|n| find(self, n).ok_or(())).into_iter().collect::<Result<Vec<_>, ()>>() else { return };
         let mut inline = set(self, INLINE_TEXTS);
-        inline.extend(set(self, &["img", "image", "svg", "input", "select", "output", "file-input", "progress", "meter", "iframe", "embed"]));
+        inline.extend(set(self, &["img", "image", "svg", "input", "textarea", "select", "output", "file-input", "progress", "meter", "iframe", "embed"]));
         let menu = if had_menu { None } else { find(self, "menu") };
         let mut blocks = set(self, BLOCKS);
         if had_menu
