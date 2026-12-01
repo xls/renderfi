@@ -254,6 +254,8 @@ pub struct TextSpan {
     /// 100 to 900.
     pub weight: u16,
     pub italic: bool,
+    /// `letter-spacing`: space after each letter, in user units.
+    pub letter_spacing: f32,
     pub fill: Option<Paint>,
     pub fill_opacity: f32,
     pub stroke: Option<Stroke>,
@@ -411,6 +413,13 @@ pub fn shapes(src: &str) -> Result<Vec<Shape>, Error> {
     Ok(out)
 }
 
+/// The box of a laid out `text` for [`element_boxes`]: `[x, y, w, h]` in
+/// the text's user space (before [`Text::transform`]), as
+/// `getBoundingClientRect` gives it: the advance of the glyphs, placed by
+/// `text-anchor`, the font's ascent above the baseline and its descent
+/// below. None: the text cannot be measured (a rough guess is used).
+pub type TextMeasure<'a> = dyn Fn(&Text) -> Option<[f32; 4]> + 'a;
+
 /// The boxes of [`element_boxes`]: one per element, by its number in [`shapes`].
 pub type ElementBoxes = Vec<Option<[f32; 4]>>;
 
@@ -421,10 +430,11 @@ pub type ElementBoxes = Vec<Option<[f32; 4]>>;
 /// transforms worked out). `None`: the element is not drawn (the root, an
 /// element in `defs`, `display: none`, an element that is not a shape).
 /// The third list says which elements `display: none` hides (on them or
-/// on an element around them). The box of a `text` is a rough guess (the
-/// font size high, 0.6 of it wide per letter). It builds the picture
-/// again: do not call it per frame.
-pub fn element_boxes(src: &str, host: &Host) -> Result<(Svg, ElementBoxes, Vec<bool>), Error> {
+/// on an element around them). The box of a `text` comes from `measure`
+/// (the caller has the fonts); without it, it is a rough guess (the font
+/// size high, 0.6 of it wide per letter). It builds the picture again: do
+/// not call it per frame.
+pub fn element_boxes(src: &str, host: &Host, measure: Option<&TextMeasure>) -> Result<(Svg, ElementBoxes, Vec<bool>), Error> {
     fn walk(el: &xml::Element, boxes: &build::Boxes, hidden: bool, out: &mut Vec<Option<[f32; 4]>>, gone: &mut Vec<bool>) {
         if el.name == "#text" {
             return;
@@ -443,7 +453,7 @@ pub fn element_boxes(src: &str, host: &Host) -> Result<(Svg, ElementBoxes, Vec<b
     if !host.shapes.is_empty() {
         css::apply_host_shapes(&mut root, &host.shapes);
     }
-    let (svg, boxes) = build::build_boxes(&root, src, host)?;
+    let (svg, boxes) = build::build_boxes(&root, src, host, measure)?;
     let (mut out, mut gone) = (Vec::new(), Vec::new());
     walk(&root, &boxes, false, &mut out, &mut gone);
     Ok((svg, out, gone))

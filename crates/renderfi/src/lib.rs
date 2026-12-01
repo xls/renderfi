@@ -2108,7 +2108,7 @@ impl Ui {
     /// out, as everywhere in the dump). So the dump of a web page compares
     /// with a browser's boxes.
     pub fn dump_tree(&self) -> String {
-        self.frame.dump(&self.ctx, &self.input.scroll, self.languages.active_table(), self.html.is_some())
+        self.frame.dump(&self.ctx, &self.input.scroll, self.languages.active_table(), self.html.is_some(), self.font_set.as_ref().map(|s| (&self.fonts, s)))
     }
 }
 

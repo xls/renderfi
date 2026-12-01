@@ -78,10 +78,14 @@ impl VectorImage {
     /// h]`) in the coordinates of `rect`, the box the picture is drawn in
     /// (fitted and centered, as `Picture::place` does), with the CSS paint
     /// values of handle `svg`. An element that `display: none` hides (on
-    /// it or around it) has `None`. It builds the picture again: only for
-    /// tools.
-    pub(crate) fn element_boxes(&self, rect: Rect, svg: u32) -> Vec<(usize, Option<[f32; 4]>)> {
-        let Ok((pic, boxes, hidden)) = rf_svg::element_boxes(&self.source, &host_of(svg)) else { return Vec::new() };
+    /// it or around it) has `None`. `fonts`:
+    /// measure the `text` elements as they are drawn (else a rough guess).
+    /// It builds the picture again: only for tools.
+    pub(crate) fn element_boxes(&self, rect: Rect, svg: u32, fonts: Option<(&rf_text::FontCollection, &crate::FontSet)>) -> Vec<(usize, Option<[f32; 4]>)> {
+        let tf = fonts.map(|(fonts, set)| rf_render::svg::TextFonts { fonts, sans: set.sans, mono: set.mono });
+        let measure = |t: &rf_svg::Text| rf_render::svg::text_box(t, tf.as_ref()?);
+        let measure: Option<&rf_svg::TextMeasure> = if tf.is_some() { Some(&measure) } else { None };
+        let Ok((pic, boxes, hidden)) = rf_svg::element_boxes(&self.source, &host_of(svg), measure) else { return Vec::new() };
         if pic.width <= 0.0 || pic.height <= 0.0 {
             return Vec::new();
         }

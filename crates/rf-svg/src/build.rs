@@ -170,23 +170,26 @@ pub(crate) struct Builder<'a> {
     /// coordinates (`crate::element_boxes`). `None`: not asked for, so a
     /// plain build pays nothing.
     boxes: Option<Boxes>,
+    /// The box of a `text` (see `crate::TextMeasure`) for the boxes; None:
+    /// a rough guess.
+    measure: Option<&'a crate::TextMeasure<'a>>,
 }
 
 pub(crate) fn build(root: &Element, src: &str, host: &crate::Host) -> Result<Svg, Error> {
     let mut nested_bytes = MAX_NESTED_BYTES;
-    build_nested(root, src, 0, &mut nested_bytes, host, None).map(|(svg, _)| svg)
+    build_nested(root, src, 0, &mut nested_bytes, host, None, None).map(|(svg, _)| svg)
 }
 
 /// See `crate::element_boxes`: the picture, and the box of each element
 /// drawn by its address.
-pub(crate) fn build_boxes(root: &Element, src: &str, host: &crate::Host) -> Result<(Svg, Boxes), Error> {
+pub(crate) fn build_boxes<'a>(root: &'a Element, src: &str, host: &crate::Host, measure: Option<&'a crate::TextMeasure<'a>>) -> Result<(Svg, Boxes), Error> {
     let mut nested_bytes = MAX_NESTED_BYTES;
-    build_nested(root, src, 0, &mut nested_bytes, host, Some(HashMap::new())).map(|(svg, b)| (svg, b.unwrap_or_default()))
+    build_nested(root, src, 0, &mut nested_bytes, host, Some(HashMap::new()), measure).map(|(svg, b)| (svg, b.unwrap_or_default()))
 }
 
 /// `nested_bytes`: what is left of `MAX_NESTED_BYTES` for the whole
 /// picture; the pictures inside take from the same count.
-fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &mut usize, host: &crate::Host, boxes: Option<Boxes>) -> Result<(Svg, Option<Boxes>), Error> {
+fn build_nested<'a>(root: &'a Element, src: &str, image_nesting: usize, nested_bytes: &mut usize, host: &crate::Host, boxes: Option<Boxes>, measure: Option<&'a crate::TextMeasure<'a>>) -> Result<(Svg, Option<Boxes>), Error> {
     if root.name != "svg" {
         return Err(crate::error_at(src, root.pos, format!("root element is <{}>, expected <svg>", root.name)));
     }
@@ -205,7 +208,7 @@ fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &
     let mut ids = HashMap::new();
     collect_ids(root, &mut ids);
     let (vw, vh) = vb.as_ref().map_or((width, height), |v| (v.w, v.h));
-    let mut b = Builder { ids, vw, vh, nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting, nested_bytes: *nested_bytes, image_files: HashMap::new(), boxes };
+    let mut b = Builder { ids, vw, vh, nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting, nested_bytes: *nested_bytes, image_files: HashMap::new(), boxes, measure };
     let mut ctm = match &vb {
         Some(v) => viewbox_matrix(v, root.attr("preserveAspectRatio"), width, height),
         None => IDENTITY,
@@ -237,7 +240,7 @@ fn build_nested(root: &Element, src: &str, image_nesting: usize, nested_bytes: &
 pub(crate) fn clip_shapes(root: &Element, id: &str, bbox: [f64; 4]) -> Option<Vec<(Vec<PathCmd>, bool)>> {
     let mut ids = HashMap::new();
     collect_ids(root, &mut ids);
-    let mut b = Builder { ids, vw: bbox[2].max(1.0), vh: bbox[3].max(1.0), nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting: 0, nested_bytes: MAX_NESTED_BYTES, image_files: HashMap::new(), boxes: None };
+    let mut b = Builder { ids, vw: bbox[2].max(1.0), vh: bbox[3].max(1.0), nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting: 0, nested_bytes: MAX_NESTED_BYTES, image_files: HashMap::new(), boxes: None, measure: None };
     let mask = b.clip(id, IDENTITY, Some(bbox), 0)?;
     fn walk(nodes: &[Node], out: &mut Vec<(Vec<PathCmd>, bool)>) {
         for n in nodes {
@@ -412,7 +415,7 @@ pub(crate) fn nodes_bounds(nodes: &[Node]) -> Option<[f64; 4]> {
 
 /// The box of drawn nodes in viewport coordinates: their geometry, no
 /// stroke (as `getBoundingClientRect`). For `Builder::record_box`.
-fn drawn_box(nodes: &[Node]) -> Option<[f64; 4]> {
+fn drawn_box(nodes: &[Node], measure: Option<&crate::TextMeasure>) -> Option<[f64; 4]> {
     let mut acc = None;
     for n in nodes {
         match n {
@@ -423,13 +426,13 @@ fn drawn_box(nodes: &[Node]) -> Option<[f64; 4]> {
                 union(&mut acc, b);
             }
             Node::Group(g) => {
-                if let Some(b) = drawn_box(&g.children) {
+                if let Some(b) = drawn_box(&g.children, measure) {
                     union(&mut acc, b);
                 }
             }
             Node::Image(i) => union(&mut acc, map_box(&m64(&i.transform), i.rect.map(|v| v as f64))),
             Node::Text(t) => {
-                if let Some(b) = text_box(t) {
+                if let Some(b) = measure.and_then(|f| f(t)).map(|b| b.map(f64::from)).or_else(|| text_box(t)) {
                     union(&mut acc, map_box(&m64(&t.transform), b));
                 }
             }
@@ -595,7 +598,7 @@ fn length_list(s: Option<&str>, base: f64) -> Vec<f64> {
 impl<'a> Builder<'a> {
     #[cfg(test)]
     pub(crate) fn for_tests(ids: HashMap<String, &'a Element>) -> Builder<'a> {
-        Builder { ids, vw: 100.0, vh: 100.0, nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting: 0, nested_bytes: MAX_NESTED_BYTES, image_files: HashMap::new(), boxes: None }
+        Builder { ids, vw: 100.0, vh: 100.0, nodes: 0, items: 0, commands: 0, active: Vec::new(), image_nesting: 0, nested_bytes: MAX_NESTED_BYTES, image_files: HashMap::new(), boxes: None, measure: None }
     }
 
     pub(crate) fn diag(&self) -> f64 {
@@ -715,7 +718,7 @@ impl<'a> Builder<'a> {
                 bbox(&pts)
             }),
             _ => {
-                let mut acc = drawn_box(inner);
+                let mut acc = drawn_box(inner, self.measure);
                 for c in &el.children {
                     if let Some(b) = boxes.get(&(c as *const Element)).filter(|b| !b[0].is_nan()) {
                         union(&mut acc, *b);
@@ -1387,6 +1390,7 @@ impl<'a> Builder<'a> {
             family: st.font_family.clone(),
             weight: st.font_weight,
             italic: st.italic,
+            letter_spacing: st.letter_spacing as f32,
             fill: if visible { resolve(&st.fill, &env, bb) } else { None },
             fill_opacity: st.fill_opacity as f32,
             stroke: if visible { self.stroke_of(st, &env, bb, None) } else { None },
@@ -1422,7 +1426,7 @@ impl<'a> Builder<'a> {
             let Ok(text) = String::from_utf8(data) else { return };
             let Ok(mut root) = crate::xml::parse(&text) else { return };
             crate::css::apply_style_sheets(&mut root);
-            let Ok(svg) = build_nested(&root, &text, self.image_nesting + 1, &mut self.nested_bytes, &crate::Host::default(), None) else { return };
+            let Ok(svg) = build_nested(&root, &text, self.image_nesting + 1, &mut self.nested_bytes, &crate::Host::default(), None, None) else { return };
             let svg = svg.0;
             let (iw, ih) = (svg.width as f64, svg.height as f64);
             let (w, h) = (w.unwrap_or(iw), h.unwrap_or(ih));
