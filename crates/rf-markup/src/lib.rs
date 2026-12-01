@@ -299,6 +299,9 @@ pub struct Document {
     /// runs nothing; a script host of the app does (the engine's `script`
     /// module).
     pub scripts: Vec<ScriptBlock>,
+    /// Problems that do not stop the load (an HTML page's `<link
+    /// rel="icon">`): the engine passes them on as warnings.
+    pub warnings: Vec<Diagnostic>,
 }
 
 /// `<script type="text/angelscript">...</script>` or `<script type="..."

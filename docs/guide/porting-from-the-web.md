@@ -103,13 +103,15 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 
 | HTML | in renderfi |
 |---|---|
-| `div`, `section`, `header`, `footer`, `nav`, `main`, `article`, `aside`, `form`, `blockquote`, `figure`, `body`, `html` | a box with `display: block` |
+| `div`, `section`, `header`, `footer`, `nav`, `main`, `article`, `aside`, `address`, `hgroup`, `search`, `form`, `blockquote`, `figure`, `body`, `html` | a box with `display: block` (`address` is italic) |
 | `p`, `h1` to `h6`, `pre`, `caption`, `figcaption` | a text node (a block of text) |
-| `span`, `b`, `strong`, `i`, `em`, `u`, `s`, `small`, `code`, `mark`, `sub`, `sup`, `kbd`, `samp`, `del`, `ins`, `abbr`, `cite`, `q`, `time` | rich text inside a text node; they nest like the elements |
+| `span`, `b`, `strong`, `i`, `em`, `u`, `s`, `small`, `code`, `mark`, `sub`, `sup`, `kbd`, `samp`, `del`, `ins`, `abbr`, `cite`, `dfn`, `var`, `q`, `time`, `data`, `bdi`, `bdo` | rich text inside a text node; they nest like the elements. A `q` gets quotation marks (`content: open-quote` and `close-quote`) |
+| `ruby`, `rt`, `rp` | rich text, with no ruby layout: the `rt` follows its base text in the line, and the `rp` parentheses show, as in a browser without ruby: `漢(kan)` |
 | `br` | a line break in the text |
+| `wbr` | a place where a long word may break (a zero width space) |
 | `a` | a text node with `display: inline`: in text it flows like a span and breaks across lines; it is one link on every line (hover, click, focus). A click (or Enter) sends the action `link` (or the one in `on-click`) with the `href` as its payload; the action's node has `target` and `rel` |
 | `img` | an `image`, with `src`, `alt`, `width`, `height`. An SVG file (`logo.svg`, a `data:image/svg+xml` URL, or a file whose content starts with `<svg` or `<?xml`) is drawn as vectors. `data:` URLs (percent-encoded or base64) load like files |
-| `ul`, `ol`, `li` | blocks; `li` has `display: list-item`, so it gets a marker child of type `li-marker` (`list-style-type`, `list-style-position`, `list-style-image`: see [Display and lists](css.md#display-and-lists)) |
+| `ul`, `ol`, `menu`, `li` | blocks (`menu` is a list like `ul`; with rf-widgets, whose `menu` is a popup menu, a `<menu>` of a page is made as a `ul`); `li` has `display: list-item`, so it gets a marker child of type `li-marker` (`list-style-type`, `list-style-position`, `list-style-image`: see [Display and lists](css.md#display-and-lists)) |
 | `dl`, `dt`, `dd`, `hr` | blocks |
 | `button` | a box (`display: inline-block`, as in browsers; it lays out as a flex row that centers its content while its display is its own: `display: flex` or `grid` from the app makes it a plain container, as in browsers) that holds text, icons and other elements; with rf-widgets the `button` widget, built the same way. Enter or Space on a focused one clicks it. In a form it submits (see [Forms](#forms)) |
 | `input` | the text field; `type` can be `text`, `password`, `email`, `search`, `tel`, `url`, `number`; `value` is its text. A bound type follows its value: `type={shown ? "text" : "password"}` shows dots while the value is `password`. A text field cannot become a checkbox, a radio, a slider, a file button or a hidden input later: that gives a warning and the field stays as it was. Without rf-widgets it looks like a browser's field (a white box, a 1px gray border, 1px 2px of padding, a 13.333px font); with rf-widgets the skin draws it. Like `textarea` and `select` it starts its text at the start (`text-align: start`), not centered by a centered column |
@@ -127,13 +129,27 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 | `svg` with SVG markup inside | the `svg` node; the markup is its picture (`<svg viewBox=".."><path d=".."/></svg>`) |
 | `video`, `audio` | a placeholder that shows the `poster`; media does not play yet (a warning says so) |
 | `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th`, `caption` | the table is a grid, the cells are its items: see below |
-| `head`, `title`, `meta` | read and not shown |
+| `head`, `title`, `meta`, `base` | read and not shown (`base` changes no paths: they are from the asset root) |
+| `noscript`, `template`, `colgroup`, `col`, `track`, `area`, `optgroup` | not shown (`display: none`), as in a browser that runs scripts. The options of an `optgroup` are its select's options |
+| `slot` | no box (`display: contents`): its children show in its place |
+| `link` other than `rel="stylesheet"`, `"component"` and `"preset"` (icons, preloads, a manifest) | left out, with a warning |
 | `<!DOCTYPE html>` | skipped |
-| `<script>` | JavaScript does not run: an error that says what to do. See [script sections and JavaScript](#script-sections-and-javascript). |
-| `iframe`, `canvas` drawing from script, `object`, `embed`, `template`, `slot` (web components) | not supported: for other documents load them as a sandboxed document ([assets](assets.md#loading-remote-ui-safely)); for components use renderfi's `<component>` ([components](components.md)) |
+| `<script>` | JavaScript does not run: the script is left out with a warning that says what to do. See [script sections and JavaScript](#script-sections-and-javascript). |
+| `iframe`, `embed` | an empty box (an iframe is 300 x 150 with a 2px inset border, or its `width` and `height`), with a warning. For other documents load them as a sandboxed document ([assets](assets.md#loading-remote-ui-safely)) |
+| `object` | its fallback content (the elements inside it) shows, with a warning: the resource is not loaded |
+| `map` | rich text that does nothing, with a warning: image maps are not supported; put links over the image |
+| `math` | MathML is the `math` widget of the crate rf-math; without it an unknown element (see below) |
+| `canvas` drawing from script | the `canvas` node draws a `Drawing` from the app ([canvas](drawing.md#canvas)) |
+| web components (`x-foo`, `template`, `slot`) | a custom element is an unknown element (see below); for components use renderfi's `<component>` ([components](components.md)) |
 
-`<br>`, `<img>`, `<input>`, `<hr>`, `<meta>`, `<wbr>` and `<source>` need no `/>` once the preset line was read.
+`<br>`, `<img>`, `<input>`, `<hr>`, `<meta>`, `<link>`, `<base>`, `<wbr>`, `<source>`, `<track>`, `<col>`, `<area>` and `<embed>` need no `/>` once the preset line was read; an end tag of one of them (`<img></img>`) is skipped, as in a browser.
 Every other element needs its end tag (`<li>one</li>`, not `<li>one`).
+
+### Elements that HTML does not know
+
+An element that neither HTML nor the app defines (a custom element such as `<x-card>`, an old one such as `<center>`, a typo) does not stop the page, as in a browser (`HTMLUnknownElement`): it is an inline element, like a `span`, and the load gives a warning (`unknown element <x-card>; it is an inline element, like a span`). The first one makes a type of its name, so a rule can style it: `x-card { display: block }`. Two things differ from a browser: the white space right before and after it collapses as around a block (write `&nbsp;` for a space that must stay), and its attributes other than `data-*`, `aria-*` and the global ones are left out with a warning.
+
+Without the preset, renderfi's own markup keeps the error for an unknown element: there a typo should stop the load.
 
 ### Text in blocks
 
@@ -221,7 +237,7 @@ With rf-widgets, HTML's form controls are its widgets:
 | `<progress value="30" max="100">`, `<progress>` | `progress`; without a value it is `indeterminate` |
 | `<meter min="10" max="20" value="15">` | `progress`, from `min` to `max` (`low`, `high`, `optimum` are left out) |
 
-Install the widgets before the markup is loaded (`Widgets::install(&mut ui, &WidgetsInfo::default())` in Rust). Without them checkbox, radio, range, select, datalist, progress and meter are errors that say so; `number` is a text field, and `date`, `time` and `color` are text fields in the ISO form with a warning that names the widget.
+Install the widgets before the markup is loaded (`Widgets::install(&mut ui, &WidgetsInfo::default())` in Rust). Without them the page still loads, with a warning that names the widget: checkbox, radio and range are text fields, and select, option, progress and meter are inline elements that show nothing of the control; `number` is a text field, and `date`, `time` and `color` are text fields in the ISO form with a warning that names the widget.
 `datetime-local`, `month` and `week` are text fields in the ISO form (`2026-11-28T09:30`, `2026-11`, `2026-W48`) with a warning: use a date-picker and a time-picker side by side.
 The widgets send their actions (`on-change`) as everywhere else.
 
@@ -290,7 +306,7 @@ A modal scope (`modal`, or `role="dialog" aria-modal="true"`) moves the focus in
 - **`::before` and `::after`** make real child nodes (of the types `pseudo-before` and `pseudo-after`), so code that lists a node's children sees them; selectors do not count them. `content` takes strings and `attr()`; `counter()` is not supported. See [CSS](css.md#before-and-after).
 - **Forms** do not go to a server. A submit is an action with the form's data; the app sends it where it wants. Validation is rf-app-kit's. Many input types are widgets of rf-widgets (see [Forms](#forms)).
 - **Media**: `<video>` and `<audio>` do not play; they are placeholders (a warning says so). Play sound with rf-audio.
-- **Old HTML** is left out: `<font>`, `<center>`, `<big>`, `<tt>`, `<strike>`, `<marquee>`, `bgcolor`, `align`, quirks mode. Their errors name what to write instead. So are `<iframe>`, `<object>` and `<embed>`: load another document as a sandboxed document.
+- **Old HTML** is left out: `<font>`, `<center>`, `<big>`, `<tt>`, `<strike>`, `<marquee>`, `bgcolor`, `align`, quirks mode. Such an element is an unknown element (an inline element), and its warning names what to write instead. `<iframe>`, `<object>` and `<embed>` show no other document: load it as a sandboxed document.
 - **Modern CSS carries over**: nesting (`&`), `@font-face` (TTF, OTF and WOFF; not WOFF2), variable fonts, `@media (prefers-color-scheme: dark)` (the app can choose with `ui.set_preferred_color_scheme`), `@container`, `@layer`, `@scope`, grid areas and `repeat(auto-fill, ...)`, `conic-gradient`, `line-clamp`, `text-align: justify`, `::placeholder`, `::selection`, `:lang()`, `:dir()`. The warnings say what is left out.
 
 The full list of CSS that is and is not supported is in [css.md](css.md).
@@ -300,7 +316,7 @@ The parity matrix [../parity.md](../parity.md) lists CSS, browser APIs and commo
 
 renderfi has no JavaScript engine and no DOM API. A `<script>` in markup is a **script section**: text for a script host that the app registered for the section's `type` ([scripting](scripting.md#script-sections-in-markup)).
 
-With the HTML preset, a `<script>` without a `type` is JavaScript, as on the web. So are `type="text/javascript"`, `application/javascript` and `module`. No host is registered for these types by default. The page then does not load, and the error names the line and says what to do:
+With the HTML preset, a `<script>` without a `type` is JavaScript, as on the web. So are `type="text/javascript"`, `application/javascript` and `module`. No host is registered for these types by default. The page then loads without the script, as a browser with scripts turned off, and a warning names the line and says what to do:
 
 ```html bad
 <link rel="preset" href="html">
@@ -311,7 +327,7 @@ With the HTML preset, a `<script>` without a `type` is JavaScript, as on the web
 ```
 
 ```text
-3:3: <script> holds JavaScript ('text/javascript') and no script host is registered for it; renderfi runs no JavaScript itself. To port a web page: move the logic to app code and send it actions with on-* attributes, or write it for a script host that is registered (<script type="text/angelscript">), or register a JavaScript host for 'text/javascript' (Ui::register_script_host, rfRegisterScriptHost in C). Now hosts are registered for: text/angelscript, text/typescript
+3:3: <script> holds JavaScript ('text/javascript') and no script host is registered for it; renderfi runs no JavaScript itself. To port a web page: move the logic to app code and send it actions with on-* attributes, or write it for a script host that is registered (<script type="text/angelscript">), or register a JavaScript host for 'text/javascript' (Ui::register_script_host, rfRegisterScriptHost in C). Now hosts are registered for: text/angelscript, text/typescript; the script is left out
 ```
 
 (The last sentence lists the hosts of the app that loaded the page. This guide is checked with hosts for `text/angelscript` and `text/typescript`.)
