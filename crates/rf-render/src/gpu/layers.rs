@@ -931,6 +931,7 @@ impl Builder {
             } else {
                 let Some(slot) = self.fx.pool.acquire(size[0], size[1]) else { return false };
                 self.fx.layers_drawn += 1;
+                let passing = self.sprites.passing();
                 let offset = (off.0 - origin.0 / s, off.1 - origin.1 / s);
                 self.open_pass(slot);
                 self.walk_inside(content, offset, origin, size, fonts, s);
@@ -946,6 +947,12 @@ impl Builder {
                         Some(slot)
                     }
                 };
+                // a picture inside waited for its upload (or is drawn for
+                // this frame only): the content is not kept, so a later
+                // frame draws it again with the picture
+                if self.sprites.passing() != passing {
+                    cache = None;
+                }
             }
             let start = Pic { slot: content_slot, width: size[0], height: size[1], levels: 0, full: size };
             let Some(filtered) = self.filter(start, ops, s, false, cache.map(|_| content_slot)) else {
