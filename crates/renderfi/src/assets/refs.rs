@@ -301,8 +301,9 @@ impl Expander<'_> {
             }
             k => k.clone(),
         };
-        // (a page reads all the rows around a place as written: nothing to do)
-        let plain = cx.env.is_none() && cx.binders.len() == self.repeats;
+        // (a page reads all the rows around a place as written: nothing to
+        // do; and a build without components has no other place)
+        let plain = !cfg!(feature = "components") || (cx.env.is_none() && cx.binders.len() == self.repeats);
         let mut dynamic = node.dynamic;
         let mut when = None;
         let mut same_attrs = true;
@@ -785,7 +786,7 @@ impl Ui {
         if x.out.deferred {
             rf_markup::finish_flow(&mut x.out, &|_| false);
         }
-        if x.expanded {
+        if cfg!(feature = "components") && x.expanded {
             // (the text of a template beside the text a use gave: one text)
             rf_markup::merge_texts(&mut x.out);
         }
