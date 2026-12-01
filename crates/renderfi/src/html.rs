@@ -407,16 +407,29 @@ impl Ui {
             if has_text || run.iter().any(|&c| atomic(c)) {
                 out.extend(self.html_line(doc, run, errors, created));
             } else {
-                for &c in run.iter().filter(|&&c| !blank(c)) {
+                // spans with words next to each other (and the links,
+                // labels and `<text>` among them) share one line, with the
+                // white space between them (a link, a label or a `<text>`
+                // alone is a box of its own); a span with no text in it,
+                // only boxes, is a box: a `position: absolute` one then
+                // places against its parent, as on the web, and adds
+                // nothing to a line
+                let alone = |ui: &Self, c: usize| matches!(&doc.nodes[c].kind, NodeKind::Element { tag, .. } if !ui.type_of(tag).is_some_and(|t| ui.is_span_type(t)));
+                let mut group: Option<(usize, usize)> = None;
+                for (i, &c) in run.iter().enumerate() {
                     let NodeKind::Element { tag, .. } = &doc.nodes[c].kind else { continue };
-                    // (a span with no text in it, only boxes, is a box: a
-                    // `position: absolute` one then places against its
-                    // parent, as on the web, and adds nothing to a line)
-                    if self.type_of(tag).is_some_and(|t| self.is_span_type(t)) && has_words(doc, c) {
-                        out.extend(self.html_line(doc, &[c], errors, created));
-                    } else {
-                        out.extend(self.build_element(doc, c, errors, created));
+                    let words = has_words(doc, c) && (matches!(tag.as_str(), "a" | "label" | "text") || self.type_of(tag).is_some_and(|t| self.is_span_type(t)));
+                    if words {
+                        group = Some((group.map_or(i, |g| g.0), i));
+                        continue;
                     }
+                    if let Some((a, z)) = group.take() {
+                        out.extend(if a == z && alone(self, run[a]) { self.build_element(doc, run[a], errors, created) } else { self.html_line(doc, &run[a..=z], errors, created) });
+                    }
+                    out.extend(self.build_element(doc, c, errors, created));
+                }
+                if let Some((a, z)) = group {
+                    out.extend(if a == z && alone(self, run[a]) { self.build_element(doc, run[a], errors, created) } else { self.html_line(doc, &run[a..=z], errors, created) });
                 }
             }
         }

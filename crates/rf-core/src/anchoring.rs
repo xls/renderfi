@@ -339,9 +339,9 @@ impl SelfAlign {
         use rf_layout::AlignSelf as A;
         match a {
             _ if anchor_center => SelfAlign::AnchorCenter,
-            A::Auto => SelfAlign::Normal,
-            A::FlexStart | A::Baseline => SelfAlign::Start,
-            A::FlexEnd => SelfAlign::End,
+            A::Auto | A::LastBaseline => SelfAlign::Normal,
+            A::FlexStart | A::Baseline | A::SelfStart | A::Left => SelfAlign::Start,
+            A::FlexEnd | A::SelfEnd | A::Right => SelfAlign::End,
             A::Center => SelfAlign::Center,
             A::Stretch => SelfAlign::Stretch,
         }

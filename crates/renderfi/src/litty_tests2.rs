@@ -173,3 +173,77 @@ fn the_rows_of_a_repeat_in_a_paragraph_update_like_a_full_build() {
     ];
     steps_like_full_builds(RUNS, 300.0, 400.0, &steps);
 }
+
+/// A span that holds only an inline svg, a picture or an inline-block,
+/// in a grid and as a block; the same box with display: block.
+const STRUT: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+  <div style="display: grid; place-items: center; width: 200px; height: 100px"><span id="e" style="font-size: 48px; line-height: 1"><svg viewBox="0 0 10 10" width="40" height="40"><rect width="10" height="10"/></svg></span></div>
+  <div><span id="f" style="display: block; font-size: 48px; line-height: 1"><svg viewBox="0 0 10 10" width="40" height="40"><rect width="10" height="10"/></svg></span></div>
+  <div><span id="g" style="display: block; font-size: 48px; line-height: 1"><span style="display: inline-block; width: 40px; height: 40px"></span></span></div>
+  <div><span id="h" style="display: block; font-size: 48px; line-height: 1"><svg style="display: block" viewBox="0 0 10 10" width="40" height="40"><rect width="10" height="10"/></svg></span></div>
+</body>"#;
+
+/// A span with only an inline box in it is a line: the strut of its font
+/// takes part, the box sits on the baseline. Chromium: 40 x 48 in the
+/// grid, 48 high as a block (renderfi had the svg alone, 40); a block svg
+/// is out of the line: 40.
+#[test]
+fn a_span_with_only_an_inline_box_keeps_its_strut() {
+    let ui = load(STRUT, 412.0, 900.0);
+    assert_eq!((rect(&ui, "e").2, rect(&ui, "e").3), (40.0, 48.0), "{:?}", rect(&ui, "e"));
+    assert_eq!(rect(&ui, "f").3, 48.0, "{:?}", rect(&ui, "f"));
+    assert_eq!(rect(&ui, "g").3, 48.0, "{:?}", rect(&ui, "g"));
+    assert_eq!(rect(&ui, "h").3, 40.0, "{:?}", rect(&ui, "h"));
+}
+
+/// The svg goes block and back, the font size changes: an update equals a
+/// full build.
+#[test]
+fn a_span_with_only_an_inline_box_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("e").unwrap(), "font-size: 20px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("h").unwrap(), "display: inline").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("e").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("h").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(STRUT, 412.0, 900.0, &steps);
+}
+
+/// Spans next to each other in a block, with no loose text between them:
+/// a price "Free" and " · Sold out", with spans, a link, and a `<text>`.
+const SOLD: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 13px sans-serif">
+  <p id="p"><span id="a1">Free</span><span id="b1"> · Sold out</span></p>
+  <div id="d"><span id="a2">Free</span><span id="b2"> · Sold out</span></div>
+  <div id="t"><span id="a3">Free</span><text id="b3">{" · Sold out"}</text></div>
+  <div id="l"><a id="a4" href="x">Free</a> <span id="b4">· Sold out</span></div>
+</body>"#;
+
+/// They share one line, and a span that starts with a space keeps it, as
+/// in a paragraph and in Chromium; renderfi gave each span a line of its
+/// own.
+#[test]
+fn spans_in_a_block_share_a_line() {
+    let ui = load(SOLD, 412.0, 900.0);
+    let (p, b1) = (rect(&ui, "p"), rect(&ui, "b1"));
+    for (div, a, b) in [("d", "a2", "b2"), ("t", "a3", "b3")] {
+        let (d, a, b) = (rect(&ui, div), rect(&ui, a), rect(&ui, b));
+        assert_eq!((b.0, b.1, b.2), (a.0 + a.2, a.1, b1.2), "{div}: {a:?} {b:?}");
+        assert_eq!(d.3, p.3, "{div}: one line");
+    }
+    let (a4, b4) = (rect(&ui, "a4"), rect(&ui, "b4"));
+    assert_eq!(b4.1, a4.1, "the link and the span share the line");
+    assert!(b4.0 > a4.0 + a4.2 + 2.0, "with the space between them: {a4:?} {b4:?}");
+}
+
+/// The spans change their words and display: an update equals a full
+/// build.
+#[test]
+fn spans_in_a_block_update_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set(ui.find("b2").unwrap(), "text", "  sold").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a2").unwrap(), "display: block").unwrap()),
+        Box::new(|ui| ui.set(ui.find("b3").unwrap(), "text", "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("a2").unwrap(), "").unwrap()),
+    ];
+    steps_like_full_builds(SOLD, 412.0, 900.0, &steps);
+}

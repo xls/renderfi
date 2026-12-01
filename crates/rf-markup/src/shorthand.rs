@@ -360,7 +360,20 @@ fn range_item(item: &str) -> Option<(String, String)> {
 
 /// The web's other names for alignment values, in renderfi's.
 fn align_value<'a>(name: &str, v: &'a str) -> &'a str {
+    let own = matches!(name, "align-self" | "justify-self");
     match v {
+        // (an absolutely positioned box tells them apart: its own
+        // direction, and left and right on the inline axis)
+        "self-start" | "self-end" if own => v,
+        "left" | "right" if name == "justify-self" => v,
+        // (`safe` and `unsafe` matter to an absolutely positioned box)
+        "safe start" | "safe flex-start" | "safe self-start" if own => "safe-flex-start",
+        "safe end" | "safe flex-end" | "safe self-end" if own => "safe-flex-end",
+        "safe center" if own => "safe-center",
+        "unsafe start" | "unsafe flex-start" | "unsafe self-start" if own => "unsafe-flex-start",
+        "unsafe end" | "unsafe flex-end" | "unsafe self-end" if own => "unsafe-flex-end",
+        "unsafe center" if own => "unsafe-center",
+        "last baseline" if own => "last-baseline",
         "start" | "self-start" | "left" => "flex-start",
         "end" | "self-end" | "right" => "flex-end",
         "normal" => match name {
