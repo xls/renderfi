@@ -310,6 +310,10 @@ const PROBES: &[Probe] = &[
     .with(probe_files),
     // -webkit-line-clamp over text in inline children (a span, a bold span): two lines (Chromium: 200 x 39.19; the tail is cut off)
     probe("clamp-inline-children.rfml", 300.0, 300.0, &["#d w = 200", "#d h = #one h * 2"]),
+    // a mask with a calc() with a var(), clamp(), min(), max() in its size or position paints as one with px; its url() is relative to the stylesheet (gap 95)
+    probe("mask-url-relative.rfml", 480.0, 80.0, &["no warnings", "pixel 10 10 = 0xffffff", "pixel 30 10 = 0x000000", "pixel 50 10 = 0xffffff", "pixel 10 30 = 0x000000", "pixel 90 10 = 0xffffff", "pixel 110 10 = 0x000000", "pixel 130 10 = 0xffffff", "pixel 90 30 = 0x000000", "pixel 170 10 = 0x000000", "pixel 190 10 = 0xffffff", "pixel 250 10 = 0xffffff", "pixel 270 10 = 0x000000", "pixel 290 10 = 0xffffff", "pixel 250 30 = 0x000000", "pixel 330 10 = 0xffffff", "pixel 350 10 = 0x000000", "pixel 370 10 = 0xffffff", "pixel 330 30 = 0x000000", "pixel 410 10 = 0xffffff", "pixel 430 10 = 0x000000", "pixel 450 10 = 0xffffff", "pixel 410 30 = 0x000000"]).with(probe_files),
+    // a z-index that is a calc() with a var() counts: the box with 89 is over the one with 88 (gap 135)
+    probe("z-index-calc-var.rfml", 200.0, 100.0, &["no warnings", "top 100 50 = #b", "pixel 100 50 = 0x008000", "pixel 10 10 = 0xff0000"]),
     probe("custom-property-in-where.rfml", 412.0, 200.0, &["#a color = #white color", "#b color = #white color", "#c color = #white color", "#d color = #white color", "#e color = #white color", "#red color < #white color"]),
     // textarea rows (6, and 2 by default) and cols, and a bound maxlength; the soft
     // keyboard attributes give no warning
@@ -317,6 +321,18 @@ const PROBES: &[Probe] = &[
     // a date input bound with text={bind d} or value={bind d}: the date-picker takes it
     // (typing and picking: rf-widgets/tests/html.rs)
     probe("date-input-bind.rfml", 412.0, 300.0, &["no warnings", "#d w = 200", "#d2 w = 200"]).with(dates),
+    // a ::before is no child for selectors: `.s > :not(.pic)` leaves it absolute over the box,
+    // its gradient red at the bottom (Chromium: the ::before 280 x 160; gap 130)
+    probe(
+        "child-not-skips-before.rfml",
+        300.0,
+        300.0,
+        &[".s::before rect = 0 0 280 160", "pixel 270 156 = 0xff0000", "pixel 270 10 = 0x222222", "pixel 140 40 = 0xff0000", "top 270 156 = #s", "#t bottom = 160", ".u::after color = #u color", "#u1 color > #u color", "#k1 color = #u1 color", "pixel 17 192 = 0x0000ff"],
+    )
+    .with(probe_files),
+    // text, <br> and text in a grid or flex box are one anonymous item with two lines (Chromium: lines
+    // at y 42 and 60 in the 120 px box); in a span the <br> breaks the line too (gap 131)
+    probe("grid-br-text.rfml", 300.0, 700.0, &["#a lines = 2", "#bs lines = 2", "#c lines = 2", "#d lines = 2", "#es lines = 2", "#f lines = 2", "#bs mid = 80", "#bs h > 40", "#bs y > 140", "#bs bottom < 220", "#es h = #bs h"]),
     // three bubbles cut out of a rect by a mask (Chromium's pixels: white
     // in the front bubble, the page's blue outside the bubbles)
     probe("kindmark.rfml", 300.0, 170.0, KINDMARK),

@@ -657,7 +657,7 @@ fn filter_lists_parse_and_blend() {
 #[test]
 fn radial_gradients_take_a_size_and_a_place() {
     use crate::effects::{Len, MaskImage, RadialSize};
-    let pct = |p: f32| Len { px: 0.0, percent: p };
+    let pct = |p: f32| Len { px: 0.0, percent: p, expr: 0 };
     let radial = |css: &str| match MaskImage::parse(css).unwrap() {
         Some(MaskImage::Radial { circle, size, x, y, .. }) => (circle, size, x, y),
         other => panic!("{css}: {other:?}"),
@@ -686,7 +686,7 @@ fn radial_gradients_take_a_size_and_a_place() {
 #[test]
 fn masks_and_clip_paths_parse() {
     use crate::effects::{ClipPath, ClipShape, Len, MaskImage, Stop};
-    let pct = |p: f32| Len { px: 0.0, percent: p };
+    let pct = |p: f32| Len { px: 0.0, percent: p, expr: 0 };
     assert_eq!(MaskImage::parse("none").unwrap(), None);
     let Some(MaskImage::Linear { angle, stops, .. }) = MaskImage::parse("linear-gradient(to right, #000 20%, transparent)").unwrap() else { panic!() };
     assert_eq!((angle, stops.len()), (90.0, 2));

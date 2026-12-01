@@ -2189,6 +2189,8 @@ mod blockify_tests;
 #[cfg(test)]
 mod atomic_inline_tests;
 #[cfg(test)]
+mod expr_load_tests;
+#[cfg(test)]
 mod line_width_tests;
 #[cfg(test)]
 mod season_tests;

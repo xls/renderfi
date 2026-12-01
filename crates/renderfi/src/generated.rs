@@ -5,7 +5,9 @@
 //! `pseudo-after`), a text node, as its first (or last) child. The rule
 //! styles that child through the normal cascade (`rf_markup` matches a
 //! `x::before` selector against a `pseudo-before` node whose parent fits
-//! `x`). Selectors do not count generated nodes as children (`:empty`,
+//! `x`). Only a selector that names the pseudo-element matches a
+//! generated node or a piece of it (`.x > *` does not, as on the web), and
+//! selectors do not count generated nodes as children (`:empty`,
 //! `:first-child`, `:nth-child()`, `+`, `~`).
 //!
 //! The children are kept right after each update, for the nodes that were

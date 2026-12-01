@@ -635,3 +635,56 @@ fn blockified_texts_share_one_style() {
     unique.dedup();
     assert!(unique.len() <= 2, "{} copies of the style for 50 texts", unique.len());
 }
+
+/// Text, a `<br>` and text in a grid or flex box are one anonymous item
+/// of two lines, as browsers make a `<br>` a piece of text (gap 131):
+/// in a span that is a grid item the `<br>` breaks the line too. When a
+/// `<br>` or a box comes or goes in a `<show>`, or the text changes, an
+/// update equals a full build.
+#[test]
+fn text_and_br_in_a_grid_are_one_item() {
+    const PAGE: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+      <style>.g { display: grid; place-items: center; width: 160px; height: 120px; font: 16px sans-serif } .f { display: flex }</style>
+      <b id="a" class="g">{w1}<show when={br}><br></show>in</b>
+      <b id="b" class="g"><span id="bs">Locked<show when={br}><br></show>{w2}</span></b>
+      <div id="c" class="g f">Locked<br>in<show when={boxed}><i id="ib" style="display: block">box</i></show></div>
+      <p id="d" class="g">{w1}<br>{w2}</p>
+    </body>"#;
+    let build = |br: bool, boxed: bool, w1: &str, w2: &str| {
+        let mut ui = Ui::with_threads(1);
+        ui.set_data("br", br);
+        ui.set_data("boxed", boxed);
+        ui.set_data("w1", w1);
+        ui.set_data("w2", w2);
+        let root = ui.load_markup(PAGE).unwrap_or_else(|e| panic!("{e:#?}"));
+        ui.set_root(root).unwrap();
+        ui.update(400.0, 600.0);
+        ui
+    };
+    // the lines of the texts in a box (an anonymous text no selector finds)
+    let lines = |ui: &Ui, id: &str| -> Vec<f32> {
+        let n = ui.find(id).unwrap();
+        let mut texts = vec![n];
+        texts.extend(ui.context().node(n).unwrap().children.iter().copied());
+        texts.iter().filter_map(|&t| ui.layout(t)?.text.as_ref().map(|tl| tl.lines.iter().map(|l| l.width).collect::<Vec<_>>())).flatten().collect()
+    };
+    let mut ui = build(true, false, "Locked", "in");
+    for id in ["a", "bs", "c", "d"] {
+        assert_eq!(lines(&ui, id).len(), 2, "#{id}: one item of two lines\n{}", ui.dump_tree());
+    }
+    // the item is in the middle of the box: its two lines too
+    let bs = rect(&ui, "bs");
+    assert!((bs.0 + bs.2 / 2.0 - 80.0).abs() < 0.01 && (bs.1 + bs.3 / 2.0 - 180.0).abs() < 0.5, "{bs:?}");
+    let steps: [(bool, bool, &str, &str); 6] = [(false, false, "Locked", "in"), (true, false, "Locked", "in"), (true, true, "Locked", "in"), (true, true, "Gone", "out"), (false, true, "Gone", "out"), (true, false, "Locked", "in")];
+    for (k, &(br, boxed, w1, w2)) in steps.iter().enumerate() {
+        ui.set_data("br", br);
+        ui.set_data("boxed", boxed);
+        ui.set_data("w1", w1);
+        ui.set_data("w2", w2);
+        ui.update(400.0, 600.0);
+        let full = build(br, boxed, w1, w2);
+        same_tree(&ui, &full, &format!("step {k}"));
+        assert_eq!(lines(&ui, "a").len(), if br { 2 } else { 1 }, "step {k}");
+        assert_eq!(lines(&ui, "bs").len(), if br { 2 } else { 1 }, "step {k}");
+    }
+}

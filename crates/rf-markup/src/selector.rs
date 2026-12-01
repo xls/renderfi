@@ -898,6 +898,11 @@ pub(crate) fn matches<E: Element>(sel: &Selector, el: E, scope: Option<u32>) -> 
         let owner = if g == Generated::Backdrop { el.first_child() } else { el.parent() };
         return el.tag() == g.tag() && owner.is_some_and(|p| match_from(sel, n, p, scope) == Match::Yes);
     }
+    // (a `::before` or `::after` node is no element for a selector that
+    // does not name it: `.x > :not(.y)`, `.x *`)
+    if el.is_pseudo_element() {
+        return false;
+    }
     match &last.part {
         // `x::part(name)`: `el` is the part, the compound matches its component
         Some(name) => {
@@ -990,17 +995,17 @@ fn match_left<E: Element>(sel: &Selector, idx: usize, el: E, scope: Option<u32>)
         },
         // (a sibling that does not fit says nothing about the elements
         // higher up: they have other siblings)
-        Combinator::NextSibling => match el.prev_sibling() {
+        Combinator::NextSibling => match prev_el(el) {
             Some(p) if match_from(sel, idx - 1, p, scope) == Match::Yes => Match::Yes,
             _ => Match::Higher,
         },
         Combinator::SubsequentSibling => {
-            let mut cur = el.prev_sibling();
+            let mut cur = prev_el(el);
             while let Some(p) = cur {
                 if match_from(sel, idx - 1, p, scope) == Match::Yes {
                     return Match::Yes;
                 }
-                cur = p.prev_sibling();
+                cur = prev_el(p);
             }
             Match::Higher
         }
@@ -1050,11 +1055,27 @@ fn find_forward<E: Element>(sel: &Selector, idx: usize, from: E, how: Combinator
             && (idx + 1 == sel.parts.len() || find_forward(sel, idx + 1, x, sel.combinators[idx], scope))
     };
     match how {
-        Combinator::NextSibling => from.next_sibling().is_some_and(fits),
-        Combinator::SubsequentSibling => std::iter::successors(from.next_sibling(), |x| x.next_sibling()).any(fits),
-        Combinator::Child => std::iter::successors(from.first_child(), |x| x.next_sibling()).any(fits),
-        Combinator::Descendant => std::iter::successors(from.first_child(), |x| x.next_sibling()).any(|x| fits(x) || find_forward(sel, idx, x, Combinator::Descendant, scope)),
+        Combinator::NextSibling => next_el(from).is_some_and(fits),
+        Combinator::SubsequentSibling => std::iter::successors(next_el(from), |&x| next_el(x)).any(fits),
+        Combinator::Child => std::iter::successors(first_el(from), |&x| next_el(x)).any(fits),
+        Combinator::Descendant => std::iter::successors(first_el(from), |&x| next_el(x)).any(|x| fits(x) || find_forward(sel, idx, x, Combinator::Descendant, scope)),
     }
+}
+
+/// The sibling before `el` that selectors see: `::before` and `::after`
+/// nodes are no siblings (the engine's list may hold them).
+fn prev_el<E: Element>(el: E) -> Option<E> {
+    std::iter::successors(el.prev_sibling(), |x| x.prev_sibling()).find(|x| !x.is_pseudo_element())
+}
+
+/// The sibling after `el` that selectors see (see [`prev_el`]).
+fn next_el<E: Element>(el: E) -> Option<E> {
+    std::iter::successors(el.next_sibling(), |x| x.next_sibling()).find(|x| !x.is_pseudo_element())
+}
+
+/// The first child of `el` that selectors see (see [`prev_el`]).
+fn first_el<E: Element>(el: E) -> Option<E> {
+    el.first_child().and_then(|c| if c.is_pseudo_element() { next_el(c) } else { Some(c) })
 }
 
 /// Is the element number `a*n + b` among the siblings `nth` counts?
@@ -1070,7 +1091,7 @@ fn nth_matches<E: Element>(nth: &Nth, el: E, scope: Option<u32>) -> bool {
         if !counts(el) {
             return false;
         }
-        let step = |x: &E| if nth.last { x.next_sibling() } else { x.prev_sibling() };
+        let step = |x: &E| if nth.last { next_el(*x) } else { prev_el(*x) };
         1 + std::iter::successors(step(&el), step).filter(|x| counts(*x)).count()
     };
     let (pos, a, b) = (pos as i64, nth.a as i64, nth.b as i64);
@@ -1079,7 +1100,7 @@ fn nth_matches<E: Element>(nth: &Nth, el: E, scope: Option<u32>) -> bool {
 
 /// A sibling of the same type before (`back`) or after the element.
 fn has_type_sibling<E: Element>(el: E, back: bool) -> bool {
-    let step = |x: &E| if back { x.prev_sibling() } else { x.next_sibling() };
+    let step = |x: &E| if back { prev_el(*x) } else { next_el(*x) };
     std::iter::successors(step(&el), step).any(|x| x.tag().eq_ignore_ascii_case(el.tag()))
 }
 
@@ -1219,7 +1240,7 @@ fn pseudo_matches<E: Element>(p: &PseudoClass, el: E, scope: Option<u32>, st: u3
         PseudoClass::FirstOfType => !has_type_sibling(el, true),
         PseudoClass::LastOfType => !has_type_sibling(el, false),
         PseudoClass::OnlyOfType => !has_type_sibling(el, true) && !has_type_sibling(el, false),
-        PseudoClass::Empty => el.first_child().is_none() && !el.has_text(),
+        PseudoClass::Empty => first_el(el).is_none() && !el.has_text(),
         PseudoClass::Dir(rtl) => inherited_attr(el, "dir").is_some_and(|d| d.eq_ignore_ascii_case("rtl")) == *rtl,
         PseudoClass::Lang(list) => inherited_attr(el, "lang").is_some_and(|l| list.iter().any(|w| l.as_bytes().get(..w.len()).is_some_and(|b| b.eq_ignore_ascii_case(w.as_bytes())) && (l.len() == w.len() || l.as_bytes()[w.len()] == b'-'))),
         PseudoClass::AnyLink => el.attr("href").is_some_and(|h| !h.is_empty()),

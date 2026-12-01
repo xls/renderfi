@@ -405,13 +405,15 @@ impl Ui {
         let (doc, _files, notes) = self.expand_includes(doc, file);
         let doc = Arc::new(doc);
         let (mut errors, mut created, mut roots) = (Vec::new(), Vec::new(), Vec::new());
-        for r in doc.roots.clone() {
-            if let NodeKind::Element { .. } = doc.nodes[r].kind
-                && let Some(n) = self.build_element(&doc, r, &mut errors, &mut created)
-            {
-                roots.push(n);
+        self.fresh(|ui| {
+            for r in doc.roots.clone() {
+                if let NodeKind::Element { .. } = doc.nodes[r].kind
+                    && let Some(n) = ui.build_element(&doc, r, &mut errors, &mut created)
+                {
+                    roots.push(n);
+                }
             }
-        }
+        });
         if !errors.is_empty() {
             for n in created {
                 let _ = self.ctx.destroy(n);
@@ -589,7 +591,11 @@ impl Ui {
                 }
             }
         }
-        out.append(sheet, referrer);
+        // (a `url()` in a sheet is relative to the sheet's own file)
+        match referrer.and_then(|r| rebased(sheet, r)) {
+            Some(own) => out.append(&own, referrer),
+            None => out.append(sheet, referrer),
+        }
     }
 
     /// Get a stylesheet file. For a sandboxed document, and for a file
@@ -633,4 +639,61 @@ impl Ui {
         src.fetched.insert(path.to_string(), r);
         self.assemble(slot);
     }
+}
+
+/// The sheet with its relative `url()`s made to point from the root of the
+/// assets (or the full URL), when the file `file` it came from is not in
+/// the root: CSS reads a `url()` relative to the sheet's own file. `None`:
+/// no `url()` to change.
+fn rebased(sheet: &Stylesheet, file: &str) -> Option<Stylesheet> {
+    if !is_url(file) && !file.contains('/') {
+        return None;
+    }
+    let has = |d: &rf_markup::Declaration| d.value.contains("url(");
+    if !sheet.rules.iter().any(|r| r.declarations.iter().any(has)) && !sheet.keyframes.iter().any(|k| k.frames.iter().any(|f| f.1.iter().any(has))) {
+        return None;
+    }
+    let mut own = sheet.clone();
+    let fix = |d: &mut rf_markup::Declaration| {
+        if has(d) {
+            d.value = rebase_urls(&d.value, file);
+        }
+    };
+    own.rules.iter_mut().flat_map(|r| r.declarations.iter_mut()).for_each(fix);
+    own.keyframes.iter_mut().flat_map(|k| k.frames.iter_mut().flat_map(|f| f.1.iter_mut())).for_each(fix);
+    Some(own)
+}
+
+/// `value` with each relative `url(x)` resolved against `file`.
+fn rebase_urls(value: &str, file: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 16);
+    let mut rest = value;
+    while let Some(i) = rest.find("url(") {
+        let (before, after) = rest.split_at(i + 4);
+        out.push_str(before);
+        let Some(end) = after.find(')') else { break };
+        let arg = after[..end].trim();
+        let (quote, name) = match arg.chars().next() {
+            Some(q @ ('"' | '\'')) if arg.len() >= 2 && arg.ends_with(q) => (q, &arg[1..arg.len() - 1]),
+            _ => ('"', arg),
+        };
+        let local = !is_url(file);
+        let skip = name.is_empty() || (local && name.starts_with('/')) || name.starts_with('#') || is_url(name) || super::is_data_url(name);
+        let path = if skip {
+            None
+        } else if local {
+            // (the folder of the file, then the name)
+            let dir = file.rsplit_once('/').map_or("", |d| d.0);
+            super::normalize_path(&format!("{dir}/{name}"))
+        } else {
+            resolve(Some(file), name).ok()
+        };
+        match path {
+            Some(path) => out.push_str(&format!("{quote}{path}{quote}")),
+            None => out.push_str(&after[..end]),
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
 }
