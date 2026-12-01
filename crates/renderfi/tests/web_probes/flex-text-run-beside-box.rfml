@@ -1,0 +1,8 @@
+<link rel="preset" href="html">
+<body style="background: #222; color: white; margin: 0; padding: 10px; font: 700 28px sans-serif">
+  <!-- Texts side by side in a flex box with an element after them: the run of text is ONE anonymous
+       flex item (CSS Flexbox 4), the b another, so one gap of 20px. #a is the text alone. renderfi
+       (2026-12-01): each piece of the run is an item when an element is among them: two gaps. -->
+  <div id="a" style="display: flex; gap: 20px; width: max-content">+120</div>
+  <div id="f" style="display: flex; gap: 20px; width: max-content; margin-top: 8px"><text>+</text>{count}<b id="g">!</b></div>
+</body>

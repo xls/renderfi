@@ -2341,3 +2341,5 @@ fn sized_by_style(style: &rf_layout::Style) -> bool {
         && matches!(style.flex_basis, Auto | Px(_))
         && (style.flex_shrink == 0.0 || (style.min_size.width != Auto && style.min_size.height != Auto))
 }
+#[cfg(test)]
+mod template_equivalence_tests;

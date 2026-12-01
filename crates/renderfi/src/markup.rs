@@ -200,7 +200,8 @@ impl Ui {
     /// built and thrown away now, to report template errors at load time.
     fn template_of(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>) -> Arc<Template> {
         let children: Vec<usize> = doc.nodes[i].children.iter().copied().filter(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. })).collect();
-        let template = Arc::new(Template::new(doc, children, self.sandbox.building.map(|b| b.doc)));
+        let host = self.template_host(doc, i);
+        let template = Arc::new(Template::new(doc, children, self.sandbox.building.map(|b| b.doc), host));
         let mut check = Vec::new();
         for n in self.instantiate(&template, "item.check", &mut check) {
             let _ = self.ctx.destroy(n);
@@ -436,7 +437,8 @@ impl Ui {
         if is_show && self.components.record.is_none() {
             // the children are a template, built while `when` is true
             let children: Vec<usize> = mnode.children.clone();
-            let template = Arc::new(Template::new(doc, children, self.sandbox.building.map(|b| b.doc)));
+            let host = self.template_host(doc, i);
+            let template = Arc::new(Template::new(doc, children, self.sandbox.building.map(|b| b.doc), host));
             self.add_show(node, template, errors);
             return Some(node);
         }

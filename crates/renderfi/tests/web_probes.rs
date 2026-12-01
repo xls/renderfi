@@ -60,6 +60,11 @@ impl Probe {
 }
 
 /// The three runs of text of the paragraph probes, as a list.
+/// The number of the flex text run probe.
+fn count(ui: &mut Ui) {
+    ui.set_data("count", "120");
+}
+
 fn runs(ui: &mut Ui) {
     let texts = ["Jack ended things. If you missed it, ", "we covered the plan for Jack", " after episode 15."];
     ui.set_list("runs", texts.iter().enumerate().map(|(i, t)| Row::new(i.to_string()).with("text", *t)).collect());
@@ -81,6 +86,10 @@ const PROBES: &[Probe] = &[
     // spans of a bare <repeat> flow in the paragraph's lines
     probe("spans-of-repeat-in-paragraph.rfml", 300.0, 400.0, &["#p2 h = #p1 h", "#p2>.r:nth-child(1) x = #a1 x", "#p2>.r:nth-child(2) x = #b1 x", "#p2>.r:nth-child(2) w = #b1 w", "#p2>.r:nth-child(3) x = #c1 x"])
         .with(runs),
+    // texts side by side in a flex or grid box are one item: no gap between them (gap 81; Chromium 63.08 for #a, #b, #c)
+    probe("flex-text-run.rfml", 412.0, 400.0, &["#b w = #a w", "#c w = #a w", "#d w = #a w", "#e w = #a w"]).with(count),
+    // the same beside an element: the run of text is one item, the element another
+    probe("flex-text-run-beside-box.rfml", 412.0, 400.0, &["#g x = #a right + 20"]).with(count).open("gap 81: pieces of text beside an element in a flex box are items each"),
     // the box of an svg shape is its fill geometry (Chromium [8 8 184x184], [8 208 184x184])
     probe("svg-shape-box.rfml", 412.0, 500.0, &[".c1 screen = 8 8 184 184", ".c2 screen = 8 208 184 184"]),
     // transforms with calc() and var() move each box 100 px

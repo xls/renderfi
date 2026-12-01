@@ -1,0 +1,12 @@
+<link rel="preset" href="html">
+<body style="background: #222; color: white; margin: 0; padding: 10px; font: 700 28px sans-serif">
+  <!-- Two texts side by side in a flex box with a gap: "+" and "120" (a port's "+120": `+<Count/>`
+       gives two text nodes). CSS Flexbox 4: each run of text is ONE anonymous flex item, so the gap
+       does not come between them. Chromium: 63.08 px wide for the three flex rows (two text nodes
+       split by a comment, two <text>, one text). The same for grid items. (gap 81) -->
+  <div id="a" style="display: flex; gap: 20px; width: max-content; background: #444">+<!-- -->120</div>
+  <div id="b" style="display: flex; gap: 20px; width: max-content; background: #444; margin-top: 8px"><text>+</text><text>120</text></div>
+  <div id="c" style="display: flex; gap: 20px; width: max-content; background: #444; margin-top: 8px">+120</div>
+  <div id="d" style="display: grid; grid-auto-flow: column; gap: 20px; width: max-content; background: #444; margin-top: 8px"><text>+</text><text>120</text></div>
+  <div id="e" style="display: grid; grid-auto-flow: column; gap: 20px; width: max-content; background: #444; margin-top: 8px">+{count}</div>
+</body>

@@ -3359,6 +3359,33 @@ fn item_gaps(out: &mut Pieces, gap: f32, out_of_flow: impl Fn(NodeId) -> bool) {
     out.gaps = with.iter().filter(|e| e.1 == NodeId::NULL).map(|e| e.2).collect();
 }
 
+/// The display set on node `n` itself when it is `none` or `contents`
+/// (the markup sets it on a `<show>` and a `<repeat>`): what it is before
+/// it is styled.
+fn set_display(n: &rf_core::Node) -> Option<Atom> {
+    match n.get_set(atoms::DISPLAY) {
+        Some(Value::Atom(d)) => Some(*d),
+        Some(Value::String(d)) if &**d == "none" => Some(atoms::NONE),
+        Some(Value::String(d)) if &**d == "contents" => Some(atoms::CONTENTS),
+        _ => None,
+    }
+}
+
+/// Is `node` loose text of a web page (an anonymous piece), or a node
+/// without a box (a `<show>`, a `<repeat>`) with only such text in it?
+fn text_piece(ctx: &Context, node: NodeId) -> bool {
+    let Some(n) = ctx.node(node) else { return true };
+    let name = ctx.registry().get(n.ty).and_then(|t| ctx.atom_name(t.name));
+    if name.as_deref() == Some(crate::html::ANONYMOUS_SPAN) {
+        return true;
+    }
+    match set_display(n) {
+        Some(d) if d == atoms::NONE => true,
+        Some(d) if d == atoms::CONTENTS => n.get_set(atoms::CLASS).is_none() && n.children.iter().all(|&c| text_piece(ctx, c)),
+        _ => false,
+    }
+}
+
 /// Does `node` flow in a text node it is in (as a piece of its text): a
 /// span, a text node (not a field) with `display: inline`, or a node with
 /// no box on a web page (`display: contents`, a `<repeat>`: its children
@@ -3875,13 +3902,7 @@ impl<'a> El<'a> {
         self.ctx.node(id).is_some_and(|n| match self.type_name(n.ty) {
             crate::html::ANONYMOUS => true,
             "show" | "repeat" => {
-                n.get_set(atoms::CLASS).is_none()
-                    && n.get_set(atoms::ID).is_none()
-                    && match n.get_set(atoms::DISPLAY) {
-                        Some(Value::Atom(d)) => *d == atoms::CONTENTS || *d == atoms::NONE,
-                        Some(Value::String(d)) => &**d == "contents" || &**d == "none",
-                        _ => false,
-                    }
+                n.get_set(atoms::CLASS).is_none() && n.get_set(atoms::ID).is_none() && set_display(n).is_some_and(|d| d == atoms::CONTENTS || d == atoms::NONE)
             }
             _ => false,
         })
@@ -7920,8 +7941,10 @@ impl FrameState {
             }
             Some(matches!(s.layout.display, L::Display::Flex | L::Display::Grid) && !text_leaf(ctx, at, types, &self.layouts))
         };
+        // (texts side by side are one item, as CSS makes one anonymous
+        // item of a run of text: only a box among them splits them)
         if items().unwrap_or(false) {
-            return true;
+            return n.children.iter().any(|&c| !text_piece(ctx, c));
         }
         let mut boxes = false;
         for &c in &n.children {
