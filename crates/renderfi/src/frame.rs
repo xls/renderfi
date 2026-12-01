@@ -1027,6 +1027,20 @@ fn is_viewport(cs: &ComputedStyle, window: (f32, f32)) -> bool {
     cs.own_overflow().is_none() && fills(cs.layout.size.width, window.0) && fills(cs.layout.size.height, window.1)
 }
 
+/// A length of an inset, a size or a margin in px, with percentages of
+/// `of`: px, percent, `calc()` with both and `min()`, `max()`, `clamp()`
+/// with a percentage (None: `auto` and the content sizes). A `calc()`
+/// with a percentage is a length too (gap 271).
+pub(crate) fn inset_len(d: L::Dimension, of: f32) -> Option<f32> {
+    match d {
+        L::Dimension::Px(v) => Some(v),
+        L::Dimension::Percent(p) => Some(p * of / 100.0),
+        L::Dimension::Calc(p, v) => Some(p * of / 100.0 + v),
+        L::Dimension::Expr(id) => L::eval_expr(id, of),
+        _ => None,
+    }
+}
+
 /// The shapes of `clip-path: url()`: (url, box size in bits) to the shape.
 type ClipUrls = FastMap<(String, [u32; 2]), Option<rf_core::effects::ClipShape>>;
 
@@ -4972,11 +4986,7 @@ impl<'a> Adapter<'a> {
         if !l.position.out_of_flow() || l.position == L::Position::Fixed {
             return (None, None);
         }
-        let len = |d: L::Dimension, of: f32| match d {
-            L::Dimension::Px(v) => Some(v),
-            L::Dimension::Percent(p) => Some(p * of / 100.0),
-            _ => None,
-        };
+        let len = inset_len;
         let axis = |a: L::Dimension, b: L::Dimension, size: L::Dimension, m: (L::Dimension, L::Dimension), of: f32| match (len(a, of), len(b, of)) {
             (Some(a), Some(b)) if size == L::Dimension::Auto => Some((of - a - b - px(m.0) - px(m.1)).max(0.0)),
             _ => None,
@@ -9549,11 +9559,7 @@ impl FrameState {
             Some(b) => padding_box(b.rect, &b.style),
             None => padding_box(text.0, text.1),
         };
-        let len = |d: L::Dimension, of: f32| match d {
-            L::Dimension::Px(v) => Some(v),
-            L::Dimension::Percent(p) => Some(p * of / 100.0),
-            _ => None,
-        };
+        let len = inset_len;
         let x = match (len(l.inset.left, cb.width), len(l.inset.right, cb.width)) {
             (Some(left), _) => cb.x + left + px(l.margin.left),
             (None, Some(right)) => cb.x + cb.width - right - px(l.margin.right) - w,

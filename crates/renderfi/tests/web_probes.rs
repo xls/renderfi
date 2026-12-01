@@ -427,6 +427,10 @@ const PROBES: &[Probe] = &[
     // not wrap (nowrap): as wide as that span (gap 183; Chromium: .name
     // 104.3, .ep 104.3 x 19.59)
     probe("block-in-flex-item-span.rfml", 300.0, 80.0, &[".ep w = .name w", ".ep x = .name x", ".ep y > .name y + 10"]),
+    // an absolute box with `left: calc(<percent> + <length>)`, also with a
+    // var(): placed by it, as by a plain percent (gap 271; Chromium: x
+    // 137.7 in the 372 px box, right at 360)
+    probe("abs-left-calc-pct-var.rfml", 400.0, 320.0, &[".a x = 137.703", ".b x = 137.703", ".c x = 137.703", ".a right = 360", ".c right = 360", "no warnings"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at

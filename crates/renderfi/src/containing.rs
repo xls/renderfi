@@ -138,11 +138,7 @@ impl FrameState {
         let b = &bl.style.layout.border;
         let pad = Rect::new(bl.rect.x + b.left, bl.rect.y + b.top, (bl.rect.width - b.left - b.right).max(0.0), (bl.rect.height - b.top - b.bottom).max(0.0));
         let lay = &cs.layout;
-        let len = |d: L::Dimension, of: f32| match d {
-            L::Dimension::Px(v) => Some(v),
-            L::Dimension::Percent(p) => Some(p * of / 100.0),
-            _ => None,
-        };
+        let len = inset_len;
         // the box on one axis: (start, size) in the window. `insets` the
         // start and end insets, `m` the margins, `room` the padding box of
         // the containing block on that axis, `at` and `size` rf-layout's,

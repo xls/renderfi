@@ -1,0 +1,16 @@
+<link rel="preset" href="html">
+<html>
+<body style="margin: 0; background: black">
+  <style>
+    :root { --space-5: 20px; }
+    .box { position: relative; width: 372px; height: 100px; background: #a10000; }
+    .t { position: absolute; top: 10px; right: 12px; height: 20px; background: white; }
+    .a { left: calc(100% * 81 / 256 + var(--space-5)); }
+    .b { left: calc(100% * 81 / 256 + 20px); }
+    .c { left: calc(31.640625% + var(--space-5)); }
+  </style>
+  <div class="box"><span class="t a">a</span></div>
+  <div class="box"><span class="t b">b</span></div>
+  <div class="box"><span class="t c">c</span></div>
+</body>
+</html>
