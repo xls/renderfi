@@ -4,7 +4,7 @@
      The look of the frame (.view, .view.active) is in modeler.css: outside
      rules style the instance. A click focuses the view, a press may open
      its context menu. -->
-<component name="view-pane" props="title mode picture" role="group" on-click="view.focus" on-press="view.press">
+<component name="view-pane" scoped props="title mode picture" role="group" on-click="view.focus" on-press="view.press">
   <style scoped>
     /* the 3D picture fills the view; the title sits on top */
     .picture { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none }

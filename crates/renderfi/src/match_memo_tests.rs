@@ -154,7 +154,7 @@ fn animations_stay_per_node() {
 fn component_instances_share_their_scoped_rules() {
     let mut ui = Ui::with_threads(1);
     ui.load_components(
-        r#"<component name="chip" props="label tone=''">
+        r#"<component name="chip" scoped props="label tone=''">
              <style scoped> :host { padding: 2 } .t { color: #ff0000 } :host(.warn) .t { color: #0000ff } </style>
              <text class="t">{label}</text>
            </component>"#,

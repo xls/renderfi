@@ -103,7 +103,7 @@ impl GridSource for Squares {
 // region: template-cells
 const TASKS: &str = r##"
 <box class="app">
-  <component name="task-progress" props="value:float done:bool" style="flex-direction: row; align-items: center; gap: 6">
+  <component name="task-progress" scoped props="value:float done:bool" style="flex-direction: row; align-items: center; gap: 6">
     <style scoped>
       /* the page's rules do not reach inside a component: the bar gets its look here */
       progress { flex-grow: 1; height: 6; border-radius: 3; background-color: var(--line) }

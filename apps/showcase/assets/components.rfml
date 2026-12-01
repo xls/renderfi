@@ -4,7 +4,7 @@
 <!-- One row of the list at the left: a demo, or (class `group`) the
      heading of a group. The class `on` marks the open demo, `waits` a demo
      whose CSS this build does not have yet. -->
-<component name="demo-link" props="label tag=''" role="listitem" focusable>
+<component name="demo-link" scoped props="label tag=''" role="listitem" focusable>
   <style scoped>
     :host { flex-direction: row; align-items: center; gap: 6; padding: 4 8; border-radius: 4;
             cursor: pointer; transition: background-color 120ms ease-out }
@@ -27,7 +27,7 @@
 </component>
 
 <!-- The card that stands in for a demo this build cannot show yet. -->
-<component name="gate-card" props="heading reason details" role="group">
+<component name="gate-card" scoped props="heading reason details" role="group">
   <style scoped>
     :host { flex-direction: column; gap: 10; margin: 24; padding: 18; max-width: 560; border-radius: 8;
             border-width: 1; border-color: var(--line); background-color: var(--panel) }

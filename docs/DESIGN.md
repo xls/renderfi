@@ -2064,7 +2064,17 @@ Guide: `docs/guide/widgets.md`, "Composite widgets".
 
 ### 2.8.1 Markup components (`renderfi/src/component.rs`)
 
-`<component name="card" props="title count:int=0" actions="visit">` with
+There are two kinds. A `<component>` with no node of its own is the
+default (`renderfi/src/open_component.rs`): a use is replaced by the nodes
+of its template when the document is put together, with the props as the
+caller's expressions. The tree is the tree of the markup written out, so
+the page's CSS styles the inside, as for a React component. The design,
+the decisions and what was built are in
+[design/components-unscoped.md](design/components-unscoped.md). The rest of
+this part is about the other kind, `<component scoped>`: a node type with
+a style scope.
+
+`<component name="card" scoped props="title count:int=0" actions="visit">` with
 a template, used as `<card title="Mars">...</card>`. Guide:
 `docs/guide/components.md`.
 

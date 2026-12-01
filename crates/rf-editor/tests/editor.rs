@@ -344,7 +344,7 @@ fn a_subtree_is_saved_as_a_component() {
     let (diffs, _) = ed.diff(&ui);
     assert_eq!(diffs.iter().map(|d| (d.file.as_str(), d.new)).collect::<Vec<_>>(), [("page.rfml", false), ("components/tool-bar.rfml", true)]);
     ed.save(&mut ui);
-    assert_eq!(read(&dir, "components/tool-bar.rfml"), "<component name=\"tool-bar\" style=\"gap: 4; padding: 8\">\n  <text id=\"one\">One</text>\n  <text id='two' class=\"big\">Two</text>\n</component>\n");
+    assert_eq!(read(&dir, "components/tool-bar.rfml"), "<component name=\"tool-bar\" scoped style=\"gap: 4; padding: 8\">\n  <text id=\"one\">One</text>\n  <text id='two' class=\"big\">Two</text>\n</component>\n");
     assert_eq!(
         read(&dir, "page.rfml"),
         PAGE.replace("  <link rel=\"stylesheet\"", "  <link rel=\"component\" href=\"components/tool-bar.rfml\"/>\n  <link rel=\"stylesheet\"").replace("  <box id=\"bar\" class=\"bar\" style=\"gap: 4; padding: 8\">\n    <text id=\"one\">One</text>\n    <text id='two' class=\"big\">Two</text>\n  </box>\n", "  <tool-bar id=\"bar\" class=\"bar\"/>\n")
@@ -361,7 +361,7 @@ fn a_subtree_is_saved_as_a_component() {
     assert!(ed.markup_of(&ui, label).unwrap().contains("<big-label class=\"big\"/>"));
     let (diffs, _) = ed.diff(&ui);
     let component = diffs.iter().find(|d| d.file == "parts/label.rfml").expect("the new file");
-    assert!(component.diff.contains("+<component name=\"big-label\" props=\"class='big'\">") && component.diff.contains("+  <text id='two' class=\"{class}\">Two</text>"), "{}", component.diff);
+    assert!(component.diff.contains("+<component name=\"big-label\" scoped props=\"class='big'\">") && component.diff.contains("+  <text id='two' class=\"{class}\">Two</text>"), "{}", component.diff);
 }
 
 #[test]

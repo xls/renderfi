@@ -1,7 +1,7 @@
 //! Script sections and script hosts.
 //!
 //! ```html
-//! <component name="counter" props="count:int=0">
+//! <component name="counter" scoped props="count:int=0">
 //!   <script type="text/angelscript">
 //!     void inc(const Action &in a) { ... }
 //!   </script>

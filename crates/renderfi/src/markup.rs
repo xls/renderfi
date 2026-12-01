@@ -64,7 +64,7 @@ impl Ui {
             d
         };
         rf_trace::zone!(step = "load.parse");
-        let mut doc = rf_markup::parse_document_with(src, self.parse_options()).map_err(in_file)?;
+        let mut doc = rf_markup::parse_document_with(src, self.markup_options()).map_err(in_file)?;
         if doc.html {
             self.use_html_preset(); // <link rel="preset" href="html"> (html.rs)
         }
@@ -83,7 +83,10 @@ impl Ui {
         let pending = if blocks.is_empty() { Vec::new() } else { self.prepare_scripts(blocks, file, doc.html || self.html_preset(), None).map_err(in_file)? };
         self.assets.new_includes.clear();
         self.sandbox.depth = 0;
-        let (doc, files, notes) = self.expand_includes(doc, file);
+        let (doc, files, notes, problems) = self.expand_includes(doc, file);
+        if !problems.is_empty() {
+            return Err(in_file(problems));
+        }
         let doc = Arc::new(doc);
         self.note_markup_text(&doc, src, file);
         let roots: Vec<usize> = doc.roots.iter().copied().filter(|&i| matches!(doc.nodes[i].kind, NodeKind::Element { .. })).collect();
@@ -207,8 +210,13 @@ impl Ui {
     fn template_of(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>) -> Arc<Template> {
         let children: Vec<usize> = doc.nodes[i].children.clone();
         let host = self.template_host(doc, i);
-        let template = Arc::new(Template::new(doc, children, self.sandbox.building.map(|b| b.doc), host));
-        if self.data.fresh == 0 {
+        let (doc, children, lazy) = &self.lazy_template(doc, i, children);
+        let mut template = Template::new(doc, children.clone(), self.sandbox.building.map(|b| b.doc), host);
+        template.outer = self.data.outer_scope();
+        let template = Arc::new(template);
+        // (a component that uses itself: its template was checked once,
+        // and a row of it here would build the next one, without end)
+        if self.data.fresh == 0 || *lazy {
             return template;
         }
         let mut check = Vec::new();
@@ -235,8 +243,17 @@ impl Ui {
             return None;
         }
         self.sandbox.depth += 1;
+        let first_error = errors.len();
         let node = self.build_element_inner(doc, i, errors, created);
         self.sandbox.depth -= 1;
+        if errors.len() > first_error
+            && mnode.site != 0
+            && doc.nodes[i].parent.is_none_or(|p| doc.nodes[p].site != mnode.site)
+            && let Some(site) = crate::open_component::site_text(doc, i)
+        {
+            // problems inside a component name its use too
+            errors[first_error..].iter_mut().for_each(|d| d.message = format!("{} ({site})", d.message));
+        }
         node
     }
 
@@ -284,6 +301,10 @@ impl Ui {
         };
         let node = match placeholder.map_or_else(|| self.ctx.create(made), Ok) {
             Ok(n) => n,
+            Err(_) if self.components.open(tag).is_some() => {
+                errors.push(diag(mnode.pos, format!("<{tag}> uses itself here with nothing that ends it; a component can use itself only inside a <show> or a <repeat>")));
+                return None;
+            }
             Err(e) => {
                 let file = doc.file_of(i).map(|f| format!("{f}: ")).unwrap_or_default();
                 let unknown = matches!(e, Error::UnknownType { .. });
@@ -309,6 +330,7 @@ impl Ui {
         };
         created.push(node);
         self.note_source(node, doc, i);
+        self.note_site(node, doc, i);
         if self.html_preset() && tag == "br" {
             // the HTML preset: a line break is a span whose text is a new line
             let _ = self.ctx.set(node, atoms::TEXT, "\n");
@@ -484,8 +506,12 @@ impl Ui {
             // the children are a template, built while `when` is true
             let children: Vec<usize> = mnode.children.clone();
             let host = self.template_host(doc, i);
-            let template = Arc::new(Template::new(doc, children, self.sandbox.building.map(|b| b.doc), host));
+            let (doc, children, lazy) = &self.lazy_template(doc, i, children);
+            let template = Arc::new(Template::new(doc, children.clone(), self.sandbox.building.map(|b| b.doc), host));
+            // (a component that uses itself is not built for the check: see `template_of`)
+            let fresh = if *lazy { std::mem::take(&mut self.data.fresh) } else { self.data.fresh };
             self.add_show(node, template, errors);
+            self.data.fresh = fresh;
             return Some(node);
         }
         if is_show {
@@ -725,6 +751,7 @@ impl Ui {
                     let _ = self.ctx.set_host(n, b.doc);
                 }
                 self.note_source(n, doc, i);
+                self.note_site(n, doc, i);
                 if doc.nodes[i].dynamic && text.contains('{') {
                     if let Err(why) = self.bind_markup_text(n, text) {
                         errors.push(diag(pos, in_file_of(doc, i, why)));

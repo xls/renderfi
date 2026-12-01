@@ -243,3 +243,18 @@ Status: built (2026-11-29). The guide page is [guide/state.md](guide/state.md),
 the numbers are in [perf-log.md](perf-log.md). Open: a native widget as a
 reader of a signal (a widget binds a property today); following single fields
 of a list in list functions; the Swift sugar is not compiled on Linux.
+
+## 9. Components with no node of their own (approved)
+
+[design/components-unscoped.md](design/components-unscoped.md) proposes a second
+kind of markup component, made like a React component: no host node and no
+style scope, so the CSS of a ported web app styles its inside. Props are
+expressions of the caller, slots keep the caller's scope, and the tree is the
+same as for written-out markup. The document covers markup, the Rust and C
+API, the script hosts, the tools, the move of the port, and a build plan in
+phases.
+
+Status: approved (2026-12-01). Phase 1 (markup) is built: the guide page is
+[guide/components.md](guide/components.md), and part 15 of the design says what
+works. Next: state and tools (phase 2), the API for code (phase 3), scripts
+(phase 4).

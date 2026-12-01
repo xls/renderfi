@@ -148,7 +148,7 @@ fn every_editor_operation_is_a_method() {
     assert_eq!(children(a, &mut ui, &page)[0], made.get("nodeId").as_u64().unwrap());
     let out = dir.join("exported.rfml");
     call(a, &mut ui, "Editor.export", &[("file", "components/top-bar.rfml".into()), ("path", out.display().to_string().into())]);
-    assert!(read(&dir, "exported.rfml").starts_with("<component name=\"top-bar\">"));
+    assert!(read(&dir, "exported.rfml").starts_with("<component name=\"top-bar\" scoped>"));
     call(a, &mut ui, "Editor.revert", &[]);
     assert_eq!(children(a, &mut ui, &page)[0], bar.as_u64().unwrap());
     assert_eq!(call(a, &mut ui, "Editor.getState", &[]).get("dirty").as_bool(), Some(false));

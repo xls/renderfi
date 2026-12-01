@@ -4,7 +4,7 @@
 use crate::*;
 
 const CARD: &str = r##"
-<component name="card" props="title image subtitle='none' count:int=0 done:bool tint:color=#ff0000 size:enum(small|large)=small" actions="visit close" role="group" doc="A card with a picture.">
+<component name="card" scoped props="title image subtitle='none' count:int=0 done:bool tint:color=#ff0000 size:enum(small|large)=small" actions="visit close" role="group" doc="A card with a picture.">
   <style scoped>
     :host { padding: 12; flex-direction: column }
     :host(.wide) { width: 300 }
@@ -77,9 +77,9 @@ fn a_component_is_a_reflected_type() {
     assert_eq!(prop("role").default, Value::Atom(ui.context().lookup_atom("group").unwrap()));
     // a name that is a type already is refused
     let mut ui = ui;
-    let e = ui.load_components(r#"<component name="text"/>"#).unwrap_err();
+    let e = ui.load_components(r#"<component name="text" scoped/>"#).unwrap_err();
     assert!(e[0].message.contains("a type of that name already"), "{e:?}");
-    let e = ui.load_components(r#"<component name="x" props="a:vector"/>"#).unwrap_err();
+    let e = ui.load_components(r#"<component name="x" scoped props="a:vector"/>"#).unwrap_err();
     assert!(e[0].message.contains("unknown kind"), "{e:?}");
 }
 
@@ -263,12 +263,12 @@ fn components_use_components() {
     // a component used by another, defined in the same markup in any order
     ui.load_components(
         r#"<box>
-             <component name="planet-list" props="heading" actions="pick">
+             <component name="planet-list" scoped props="heading" actions="pick">
                <text class="h">{heading}</text>
                <badge class="b" label="{heading}!" on-tap="@pick"><text class="inner">in badge</text></badge>
                <slot/>
              </component>
-             <component name="badge" props="label" actions="tap">
+             <component name="badge" scoped props="label" actions="tap">
                <style scoped> .l { color: #00ff00 } </style>
                <text class="l">{label}</text>
                <slot/>
@@ -300,7 +300,7 @@ fn components_use_components() {
     let click = acts.iter().find(|a| a.event == "click").unwrap();
     assert_eq!((&*click.name, click.node), ("list.pick", l));
     // a component that uses itself is refused
-    let e = ui.load_components(r#"<component name="loop"><loop/></component>"#).unwrap_err();
+    let e = ui.load_components(r#"<component name="loop" scoped><loop/></component>"#).unwrap_err();
     assert!(e[0].message.contains("uses itself"), "{e:?}");
 }
 
@@ -310,7 +310,7 @@ fn instances_from_code_and_inline_definitions() {
     // inline in the same markup as its use, next to the root
     let root = load(
         &mut ui,
-        r#"<component name="row" props="key value"><text class="k">{key}</text><text class="v">{value}</text></component>
+        r#"<component name="row" scoped props="key value"><text class="k">{key}</text><text class="v">{value}</text></component>
            <box id="root"><row id="r" key="Size" value="12"/></box>"#,
     );
     assert_eq!(ui.find("root"), Some(root));
@@ -337,7 +337,7 @@ fn instances_from_code_and_inline_definitions() {
 #[ignore]
 fn components_are_fast() {
     const N: usize = 10_000;
-    let def = r#"<component name="item" props="title subtitle">
+    let def = r#"<component name="item" scoped props="title subtitle">
         <style scoped> .t { font-weight: bold } </style>
         <box class="pic" style="width: 32; height: 32"/>
         <box class="text" style="flex-direction: column"><text class="t">{title}</text><text class="s">{subtitle}</text></box>
@@ -398,7 +398,7 @@ fn a_component_can_be_a_native_widget() {
     }
     let mut ui = Ui::with_threads(1);
     ui.register_native("meter", "box", vec![native::prop("level", Kind::Float, 0.0)], &[], |_| Box::new(Meter)).unwrap();
-    ui.load_components(r#"<component name="labelled-meter" base="meter" props="label level" style="height: 20"><text class="l">{label}: {level}</text></component>"#).unwrap();
+    ui.load_components(r#"<component name="labelled-meter" scoped base="meter" props="label level" style="height: 20"><text class="l">{label}: {level}</text></component>"#).unwrap();
     load(&mut ui, r#"<box><labelled-meter id="m" label="Disk" level="0.5"/></box>"#);
     let m = ui.find("m").unwrap();
     assert!(ui.is_native(m));
@@ -411,7 +411,7 @@ fn a_component_can_be_a_native_widget() {
 #[test]
 fn package_names_with_a_colon() {
     let mut ui = Ui::with_threads(1);
-    ui.load_components(r#"<component name="mylib:card" props="title"><text class="t">{title}</text></component>"#).unwrap();
+    ui.load_components(r#"<component name="mylib:card" scoped props="title"><text class="t">{title}</text></component>"#).unwrap();
     // the markup, CSS with an escaped colon (also as a hex escape), queries, code
     let root = load(&mut ui, r#"<box><style>mylib\:card { padding: 7 } mylib\3A card { margin-left: 3 }</style><mylib:card id="c" title="x"/></box>"#);
     let c = ui.find("c").unwrap();
@@ -424,7 +424,7 @@ fn package_names_with_a_colon() {
     assert_eq!(type_name(&ui, made), "mylib:card");
     // one colon, between two names
     for bad in ["mylib:", ":card", "a:b:c"] {
-        let e = ui.load_components(&format!(r#"<component name="{bad}"><box/></component>"#)).unwrap_err();
+        let e = ui.load_components(&format!(r#"<component name="{bad}" scoped><box/></component>"#)).unwrap_err();
         assert!(e.iter().any(|d| d.message.contains("mylib:card")), "{bad}: {e:?}");
     }
 }

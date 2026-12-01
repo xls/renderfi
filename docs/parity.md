@@ -35,7 +35,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 |---|---|---|---|---|
 | 1. CSS | 125 | 18 | 16 | 3 |
 | 2. DOM and platform APIs | 45 | 24 | 6 | 1 |
-| 3. Library patterns | 25 | 7 | 1 | 0 |
+| 3. Library patterns | 25 | 8 | 1 | 0 |
 | 4. Renderfi-only features | 15 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
@@ -341,7 +341,8 @@ The largest missing parts for a port of a React app:
 | routers (react-router) | rf-router: a route table in markup with nested routes, `<outlet/>`, index, redirects, a not-found route, lazy pages (`src`), params and the query as data paths, `<nav-link>` with `active`. No loaders, actions or blockers: [Routes and history](guide/navigation.md) | done | `crates/rf-router/src/tests.rs`, `crates/rf-router/src/table.rs` | `app/router` |
 | form libraries (react-hook-form, formik) | rf-app-kit forms: rules, patterns, messages, `:user-invalid`, submit. No schema library: [Form validation](guide/app-kit.md#form-validation) | done | `crates/rf-app-kit/tests/forms.rs` | `input/forms` |
 | state stores (redux, zustand, jotai, MobX) | signals by path: code writes them (`ui.set_data`, typed `Signal<T>`), markup reads them, computed signals for derived values, watches for work outside the UI; or rf-store with live queries and undo: [State](guide/state.md), [Data store](guide/data-store.md) | done | `crates/renderfi/src/signal_tests.rs`, `crates/renderfi/examples/guide_state.rs`, `crates/renderfi/examples/guide_port.rs` | `app/state`, `app/store` |
-| React `useState`, `useReducer` | `state=` of a component for local state; a signal for shared state; a reducer is the app's code for an action, which writes signals: [State of a component](guide/state.md#state-of-a-component) | done | `crates/renderfi/src/signal_tests.rs` (`component_state_and_handlers`) | `app/state` |
+| React function components (props, `children`, callback props, `className`, an object as a prop) | a `<component>` with no node of its own: a use is the nodes of its template, so the page's CSS styles the inside. Props are the caller's expressions, also a row (`record`) or a list. No handle from code and no `state=` yet: [Components](guide/components.md), [porting](guide/porting-from-the-web.md#components) | partial | `crates/renderfi/src/component_equivalence_tests.rs`, `crates/renderfi/src/open_component_tests.rs`, `crates/renderfi/examples/guide_port.rs` | |
+| React `useState`, `useReducer` | `state=` of a scoped component for local state; a signal for shared state; a reducer is the app's code for an action, which writes signals: [State of a component](guide/state.md#state-of-a-component) | done | `crates/renderfi/src/signal_tests.rs` (`component_state_and_handlers`) | `app/state` |
 | React `useMemo`, `useCallback`, dependency arrays | none needed: an expression in markup or a computed signal finds what it reads, is kept, and runs only when it is read and stale: [Derived values](guide/state.md#derived-values-and-computed-signals) | done | `crates/renderfi/src/signal_tests.rs` (`a_computed_signal_runs_only_when_it_is_read_and_stale`) | |
 | React `useEffect` | state from other state: a derived value. Work outside the UI (save, fetch): a watch, once per frame: [Watches](guide/state.md#watches-work-outside-the-ui) | done | `crates/renderfi/src/signal_tests.rs` (`watches_run_once_per_frame_after_the_ui`) | |
 | JSX expressions (`{a ? b : c}`, `{cond && <X/>}`, `{list.length}`, `clsx(...)`) | expressions in braces (a strict subset of JavaScript), `<show when>`, `len(list)`, `class={["a", cond && "b"]}`: [Expressions](guide/state.md#expressions) | done | `crates/renderfi/src/expr_tests.rs`, `crates/renderfi/src/signal_tests.rs` (`expressions_in_attributes_and_text`) | `app/state` |
