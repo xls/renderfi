@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- A star sign's mark (a port's SignMark.tsx): a span with background: currentColor and the
+     sign's SVG file as a mask. Nothing else asks for the files: the url()s load them.
+     a: the SVG file as the mask, in a style attribute
+     b: the same from a class
+     d: a PNG file as the mask (can.png: opaque in x 10..30 of 40, the test makes it)
+     e: an SVG data URL as the mask
+     f: the SVG file as a background (no mask)
+     g: the PNG file as a background (no mask)
+     Chromium 2026-12-01 (served over http): a and b draw the glyph in green, d the PNG's
+     shape in green, e a green round, f the glyph in black (currentColor of an SVG image),
+     g the PNG. Before renderfi drew SVG files in url(), a, b, e and f drew nothing, with no
+     warning (a mask that is not there hides the whole box). -->
+<html><head><style>
+body { margin: 0; padding: 10px; background: #fff; color: rgb(0, 160, 0); display: flex; gap: 10px; }
+span { display: block; flex-shrink: 0; width: 40px; height: 40px; }
+.m { background: currentColor; }
+.b { mask: url("icons/signs/pisces.svg") center / contain no-repeat; }
+.d { mask: url("/can.png") center / contain no-repeat; }
+.e { mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='5'/%3E%3C/svg%3E") center / contain no-repeat; }
+.f { background: url("icons/signs/pisces.svg") center / contain no-repeat; }
+.g { background: url("/can.png") center / contain no-repeat; }
+</style></head><body>
+<span class="m a" style="mask: url(&quot;icons/signs/pisces.svg&quot;) center / contain no-repeat"></span>
+<span class="m b"></span>
+<span class="m d"></span>
+<span class="m e"></span>
+<span class="f"></span>
+<span class="g"></span>
+</body></html>

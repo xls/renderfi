@@ -95,7 +95,7 @@ impl Ui {
         }
         let edit = self.edit_view();
         let native = crate::native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, self.now(), self.native_focus());
-        Ok(self.frame.subtree_list(node, &self.ctx, &self.input.scroll, edit, &self.images, &self.drawings, native))
+        Ok(self.frame.subtree_list(node, &self.ctx, &self.input.scroll, edit, crate::vectors::Pictures { pixels: &self.images, vectors: &self.vectors }, &self.drawings, native))
     }
 
     /// The display lists waiting for their targets. A GPU app calls this

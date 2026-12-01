@@ -200,11 +200,14 @@ impl Ui {
         }
     }
 
-    /// The element children of markup node `i` as a template. One row is
-    /// built and thrown away now, to report template errors at load time.
+    /// The children of markup node `i` as a template: its elements and its
+    /// text (`<b>{item.name}</b>: {item.value}`; space alone makes no
+    /// node). One row is built and thrown away now, to report template
+    /// errors at load time.
     fn template_of(&mut self, doc: &Arc<Document>, i: usize, errors: &mut Vec<Diagnostic>) -> Arc<Template> {
-        let children: Vec<usize> = doc.nodes[i].children.iter().copied().filter(|&c| matches!(doc.nodes[c].kind, NodeKind::Element { .. })).collect();
-        let template = Arc::new(Template::new(doc, children, self.sandbox.building.map(|b| b.doc)));
+        let children: Vec<usize> = doc.nodes[i].children.clone();
+        let host = self.template_host(doc, i);
+        let template = Arc::new(Template::new(doc, children, self.sandbox.building.map(|b| b.doc), host));
         let mut check = Vec::new();
         for n in self.instantiate(&template, "item.check", &mut check) {
             let _ = self.ctx.destroy(n);
@@ -248,6 +251,12 @@ impl Ui {
         };
         if attrs.iter().filter_map(only).any(|wanted| !mode.fits(wanted)) {
             return None;
+        }
+        // (the HTML preset: a bare `<text>` is text, as loose text is: a
+        // piece of the line it is in, which selectors do not see)
+        if let Some((c, text)) = self.html_bare_text(doc, i) {
+            let piece = self.ctx.intern(crate::html::ANONYMOUS_SPAN);
+            return self.text_child(piece, text, doc, c, errors, created);
         }
         // (the HTML preset makes some inputs widgets of rf-widgets, html.rs)
         let mut placeholder = None;
@@ -468,7 +477,8 @@ impl Ui {
         if is_show && self.components.record.is_none() {
             // the children are a template, built while `when` is true
             let children: Vec<usize> = mnode.children.clone();
-            let template = Arc::new(Template::new(doc, children, self.sandbox.building.map(|b| b.doc)));
+            let host = self.template_host(doc, i);
+            let template = Arc::new(Template::new(doc, children, self.sandbox.building.map(|b| b.doc), host));
             self.add_show(node, template, errors);
             return Some(node);
         }
@@ -494,7 +504,9 @@ impl Ui {
             for &c in &mnode.children {
                 let mut children = Vec::new();
                 match &doc.nodes[c].kind {
-                    NodeKind::Text(t) => children.extend(self.text_child(atoms::SPAN, t, doc, c, errors, created)),
+                    // (with the HTML preset loose text is no element: an
+                    // anonymous piece, which selectors do not see)
+                    NodeKind::Text(t) => children.extend(self.text_child(if self.html_preset() { self.ctx.intern(crate::html::ANONYMOUS_SPAN) } else { atoms::SPAN }, t, doc, c, errors, created)),
                     NodeKind::Element { .. } => children.extend(self.build_element(doc, c, errors, created)),
                 };
                 for child in children {

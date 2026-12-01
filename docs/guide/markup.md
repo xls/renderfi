@@ -287,7 +287,7 @@ Only the readers of that signal change. Nothing is diffed or rebuilt. [State: si
 ```
 
 `<show when={expression}>` builds its children while the expression is true and removes them while it is false. It adds no box of its own (unless it has a class, an id or a style: see below).
-Loose text in it becomes a text node, as in a box. With the HTML preset its text and inline elements are built as in the box around it (see [porting from the web](porting-from-the-web.md#text-in-blocks)).
+Loose text in it becomes a text node, as in a box; loose text in a `<repeat>` is part of each row. With the HTML preset its text and inline elements are built as in the box around it: in a line of text they are part of that line (see [porting from the web](porting-from-the-web.md#text-in-blocks)).
 
 One rule decides what a `<show>` or a `<repeat>` is:
 

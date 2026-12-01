@@ -915,7 +915,8 @@ impl<'a> Parser<'a> {
                 return;
             }
             NodeKind::Element { tag, .. } => match tag.to_ascii_lowercase().as_str() {
-                "a" | "abbr" | "b" | "bdi" | "bdo" | "big" | "cite" | "code" | "data" | "del" | "dfn" | "em" | "font" | "i" | "ins" | "kbd" | "label" | "mark" | "q" | "s" | "samp" | "small" | "span" | "strong" | "sub" | "sup" | "time" | "tt" | "u" | "var" | "output" | "show" | "repeat" | "text" | "ruby" | "rt" | "rp" | "map" | "slot" => 0,
+                "a" | "abbr" | "b" | "bdi" | "bdo" | "big" | "cite" | "code" | "data" | "del" | "dfn" | "em" | "font" | "i" | "ins" | "kbd" | "label" | "mark" | "q" | "s" | "samp" | "small" | "span" | "strong" | "sub" | "sup" | "time" | "tt" | "u" | "var" | "output" | "text" | "ruby" | "rt" | "rp" | "map" | "slot" => 0,
+                "show" | "repeat" => 6,
                 "br" => 1,
                 "wbr" | "style" | "script" | "template" | "link" | "meta" | "title" | "head" | "base" | "noscript" | "area" | "track" | "source" | "datalist" => 2,
                 "svg" | "select" | "button" => 3,
@@ -936,6 +937,16 @@ impl<'a> Parser<'a> {
                 flow.line_end(&mut self.doc);
             }
             2 => {}
+            // the content of a `<show>` (there or not) and the rows of a
+            // `<repeat>` (any number of them): no space collapses across
+            // their edges here, the page collapses them as it runs
+            6 => {
+                let mut inside = Flow { space: false, trailing: None };
+                for c in children {
+                    self.flow_node(c, collapsible, &mut inside);
+                }
+                *flow = Flow { space: false, trailing: None };
+            }
             // a box in the line: content of the line; inside it, lines of
             // its own (a field, a picture: content written as it is)
             3 | 5 => {

@@ -28,8 +28,9 @@ pub(crate) struct Template {
     /// rows built later belong to it too.
     pub sandbox: Option<NodeId>,
     /// The tag of the element the `<repeat>` or `<show>` is in (through
-    /// other repeats and shows): with the HTML preset, rows built in a
-    /// text (a `p`, a `span`) are pieces of that text.
+    /// other repeats and shows), or `anonymous-text` when it is in a line
+    /// of text of a block: with the HTML preset, rows built in a text (a
+    /// `p`, a `span`, a line) are pieces of that text.
     pub host: Option<String>,
 }
 
@@ -43,18 +44,8 @@ impl Template {
     /// document: it gets a document with only its own nodes
     /// (`Document::subtrees`). A document with source positions is kept
     /// whole: the tools show its nodes by their place in it.
-    pub fn new(doc: &Arc<Document>, children: Vec<usize>, sandbox: Option<NodeId>) -> Template {
-        let host = children.first().and_then(|&c| {
-            let mut at = doc.nodes[c].parent?;
-            loop {
-                at = doc.nodes[at].parent?;
-                match &doc.nodes[at].kind {
-                    rf_markup::NodeKind::Element { tag, .. } if tag == "repeat" || tag == "show" => {}
-                    rf_markup::NodeKind::Element { tag, .. } => return Some(tag.clone()),
-                    rf_markup::NodeKind::Text(_) => return None,
-                }
-            }
-        });
+    /// `host`: see [`Template::host`] ([`Ui::template_host`]).
+    pub fn new(doc: &Arc<Document>, children: Vec<usize>, sandbox: Option<NodeId>, host: Option<String>) -> Template {
         if doc.spans.is_none() && doc.nodes.len() >= TEMPLATE_SAVES {
             let (small, tops) = doc.subtrees(&children);
             if small.nodes.len() + TEMPLATE_SAVES <= doc.nodes.len() && small.nodes.len() * 2 <= doc.nodes.len() {
@@ -108,6 +99,9 @@ pub(crate) struct DataStore {
     pub(crate) repeats: HashMap<String, Vec<Repeat>>,
     /// While building a row: what `item` stands for.
     scope: Option<String>,
+    /// While building a row: the host of its template (see
+    /// [`Template::host`]), for the templates inside it.
+    pub(crate) row_host: Option<String>,
     /// Node types whose markup children are kept as a template
     /// (`Ui::add_template_type`). Empty for most UIs.
     pub(crate) template_types: Vec<rf_core::TypeId>,
@@ -487,6 +481,7 @@ impl Ui {
     fn instantiate_in(&mut self, template: &Template, scope: Option<String>, errors: &mut Vec<Diagnostic>) -> Vec<NodeId> {
         let doc = template.doc.clone();
         let previous = std::mem::replace(&mut self.data.scope, scope);
+        let host = std::mem::replace(&mut self.data.row_host, template.host.clone());
         let outer = self.sandbox.enter_rows(template.sandbox);
         let mut created = Vec::new();
         // A `<show>` and a `<repeat>` have no box: their content is built
@@ -511,6 +506,7 @@ impl Ui {
         };
         self.sandbox.building = outer;
         self.data.scope = previous;
+        self.data.row_host = host;
         roots
     }
 

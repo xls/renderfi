@@ -9,8 +9,34 @@ use rf_core::deco::{Attach, BgBox, BgLayer, BgSize, BoxDeco, Image as CssImage, 
 use rf_core::effects::{Len, MaskImage};
 use rf_core::style::PaintStyle;
 use rf_render::{BorderSide, BorderStyle, BoxFill, BoxShadow, DisplayList, Image, Layer, Radii, Rect, Stops, StyledBox, with_opacity};
-use std::collections::HashMap;
+use crate::vectors::Pictures;
 use std::sync::Arc;
+
+/// Call `f` with each picture name that the `url()`s of `ps` use:
+/// background layers, `border-image-source`, mask layers and
+/// `mask-border-source`. Of an `image-set()` only the picture for the
+/// scale `scale`; of a `cross-fade()` every one.
+pub(crate) fn css_urls(ps: &PaintStyle, scale: f32, f: &mut impl FnMut(&str)) {
+    fn walk(image: &CssImage, scale: f32, f: &mut impl FnMut(&str)) {
+        match image.pick(scale).0 {
+            CssImage::Url(name) if !name.is_empty() && !name.starts_with('#') => f(name),
+            CssImage::CrossFade(parts) => parts.iter().for_each(|(p, _)| walk(p, scale, f)),
+            _ => {}
+        }
+    }
+    if let Some(d) = ps.deco.as_deref() {
+        d.layers.iter().for_each(|l| walk(&l.image, scale, f));
+        if let Some(bi) = d.border_image.as_deref() {
+            walk(&bi.source, scale, f);
+        }
+    }
+    if let Some(e) = ps.effects.as_deref() {
+        e.masks.iter().for_each(|m| walk(&m.layer.image, scale, f));
+        if let Some(bi) = e.mask_border.as_deref() {
+            walk(&bi.source, scale, f);
+        }
+    }
+}
 
 /// Most tiles of a gradient that repeats (`background-size` far smaller
 /// than the box). More are not drawn.
@@ -299,7 +325,7 @@ pub(crate) struct BoxArgs<'a> {
     pub opacity: f32,
     /// The node's text color (the outline's color when it has none).
     pub text_color: u32,
-    pub images: &'a HashMap<String, Arc<Image>>,
+    pub images: Pictures<'a>,
     /// Device pixels per logical pixel (tile edges go on whole pixels), or 0.
     pub scale: f32,
     /// The content box (`background-clip` and `background-origin`).
@@ -540,21 +566,21 @@ fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, area: &Rect, cut: (&Rect, 
         }
         return;
     }
-    let picture = match image {
-        CssImage::Url(name) => match args.images.get(name) {
-            Some(i) => Some(i),
-            // not loaded (yet): nothing to draw
-            None => return,
+    let area = (inner.width, inner.height);
+    let (picture, vector) = match image {
+        CssImage::Url(name) => match (args.images.get(name), args.images.vector(name)) {
+            (None, None) => return, // not loaded (yet): nothing to draw
+            found => found,
         },
-        _ => None,
+        _ => (None, None),
     };
     // the size of the picture in px (a 2x picture is half as large), or of
     // the first picture of a cross-fade
-    let own = match (picture, image) {
-        (Some(i), _) => Some((i.natural_size().0 as f32 / density, i.natural_size().1 as f32 / density)),
-        (None, CssImage::CrossFade(parts)) => parts.iter().find_map(|(p, _)| {
+    let own = match image {
+        CssImage::Url(name) => args.images.size(name, density, area),
+        CssImage::CrossFade(parts) => parts.iter().find_map(|(p, _)| {
             let (p, d) = p.pick(args.pixel_scale);
-            if let CssImage::Url(n) = p { args.images.get(n).map(|i| (i.natural_size().0 as f32 / d, i.natural_size().1 as f32 / d)) } else { None }
+            if let CssImage::Url(n) = p { args.images.size(n, d, area) } else { None }
         }),
         _ => None,
     };
@@ -563,9 +589,21 @@ fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, area: &Rect, cut: (&Rect, 
         return;
     }
     let layered = dl.push_clip_radii(*r, radii);
-    match picture {
-        Some(image) => dl.image_tiled_spaced(*r, tiles.tile, tiles.step, image.clone(), opacity, tiles.repeat.0, tiles.repeat.1, args.scale),
-        None => {
+    match (picture, vector) {
+        (Some(image), _) => dl.image_tiled_spaced(*r, tiles.tile, tiles.step, image.clone(), opacity, tiles.repeat.0, tiles.repeat.1, args.scale),
+        // an SVG: its paths in each tile, drawn at the screen's scale
+        (None, Some(v)) => {
+            let ((x0, x1), (y0, y1)) = tiles.range(r);
+            if (x1 - x0) * (y1 - y0) <= MAX_TILES {
+                let size = (tiles.tile.width, tiles.tile.height);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        v.draw_css(dl, tiles.at(x, y), size, opacity);
+                    }
+                }
+            }
+        }
+        (None, None) => {
             let ((x0, x1), (y0, y1)) = tiles.range(r);
             if (x1 - x0) * (y1 - y0) <= MAX_TILES {
                 for y in y0..y1 {
@@ -584,7 +622,7 @@ fn paint_layer(dl: &mut DisplayList, layer: &BgLayer, area: &Rect, cut: (&Rect, 
 /// the scale `scale`, or a `cross-fade()` (the pictures added, each by
 /// its part: a group with `plus-lighter`). A picture that is not loaded
 /// draws nothing.
-pub(crate) fn draw_image(dl: &mut DisplayList, image: &CssImage, rect: Rect, opacity: f32, images: &HashMap<String, Arc<Image>>, scale: f32) {
+pub(crate) fn draw_image(dl: &mut DisplayList, image: &CssImage, rect: Rect, opacity: f32, images: Pictures, scale: f32) {
     if opacity <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
         return;
     }
@@ -592,6 +630,8 @@ pub(crate) fn draw_image(dl: &mut DisplayList, image: &CssImage, rect: Rect, opa
         CssImage::Url(name) => {
             if let Some(i) = images.get(name) {
                 dl.image_with_opacity(rect, i.clone(), opacity);
+            } else if let Some(v) = images.vector(name) {
+                v.draw_css(dl, rect, (rect.width, rect.height), opacity);
             }
         }
         CssImage::Set(_) => draw_image(dl, image.pick(scale).0, rect, opacity, images, scale),

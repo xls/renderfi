@@ -3,18 +3,28 @@
 //! piece, under a clip to the piece. So a gradient and a picture are
 //! drawn the same way, on every renderer.
 
+use crate::vectors::{Pictures, VectorImage};
 use rf_core::border_image::BorderImage;
 use rf_core::deco::Image as CssImage;
 use rf_render::{DisplayList, Image, Rect};
-use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The picture of a border image: pixels, or a gradient (`None`) as
-/// large as the area. `None` when a picture is not loaded (yet).
-fn picture(source: &CssImage, images: &HashMap<String, Arc<Image>>) -> Option<Option<Arc<Image>>> {
+/// The picture of a border image.
+enum Picture<'a> {
+    Pixels(&'a Arc<Image>),
+    Vector(&'a Arc<VectorImage>),
+    /// A gradient, as large as the area.
+    Gradient,
+}
+
+/// The picture of `source`. `None` when it is not loaded (yet).
+fn picture<'a>(source: &CssImage, images: Pictures<'a>) -> Option<Picture<'a>> {
     match source {
-        CssImage::Url(name) => images.get(name).map(|i| Some(i.clone())),
-        _ => Some(None),
+        CssImage::Url(name) => match images.get(name) {
+            Some(i) => Some(Picture::Pixels(i)),
+            None => images.vector(name).map(Picture::Vector),
+        },
+        _ => Some(Picture::Gradient),
     }
 }
 
@@ -22,14 +32,14 @@ fn picture(source: &CssImage, images: &HashMap<String, Arc<Image>>) -> Option<Op
 /// (top, right, bottom, left), its colours faded by `opacity`. False when
 /// nothing was drawn because the picture is not loaded: then the border
 /// is drawn as usual (as in CSS).
-pub(crate) fn paint(dl: &mut DisplayList, bi: &BorderImage, rect: Rect, border: [f32; 4], images: &HashMap<String, Arc<Image>>, opacity: f32, scale: f32) -> bool {
+pub(crate) fn paint(dl: &mut DisplayList, bi: &BorderImage, rect: Rect, border: [f32; 4], images: Pictures, opacity: f32, scale: f32) -> bool {
     // `image-set()`: the picture for the screen's scale
     let (source, density) = bi.source.pick(scale);
     let Some(pixels) = picture(source, images) else { return false };
-    let natural = pixels.as_ref().map(|p| {
-        let (w, h) = p.natural_size();
-        (w as f32 / density, h as f32 / density)
-    });
+    let natural = match (&pixels, source) {
+        (Picture::Pixels(_) | Picture::Vector(_), CssImage::Url(name)) => images.size(name, density, (rect.width, rect.height)),
+        _ => None,
+    };
     let plan = bi.plan(rect.width, rect.height, border, natural);
     let (iw, ih) = plan.image;
     if iw <= 0.0 || ih <= 0.0 {
@@ -37,7 +47,7 @@ pub(crate) fn paint(dl: &mut DisplayList, bi: &BorderImage, rect: Rect, border: 
     }
     // a conic gradient is drawn as a picture of the area's size
     let conic = match (&pixels, source) {
-        (None, CssImage::Conic { .. }) => crate::deco::conic_picture(source, iw, ih),
+        (Picture::Gradient, CssImage::Conic { .. }) => crate::deco::conic_picture(source, iw, ih),
         _ => None,
     };
     for part in &plan.parts {
@@ -52,9 +62,11 @@ pub(crate) fn paint(dl: &mut DisplayList, bi: &BorderImage, rect: Rect, border: 
             let whole = Rect::new(rect.x + p[0] - part.from[0] * kx, rect.y + p[1] - part.from[1] * ky, iw * kx, ih * ky);
             dl.push_clip(Rect::new(rect.x + clip[0], rect.y + clip[1], clip[2] - clip[0], clip[3] - clip[1]), 0.0);
             match (&pixels, &conic) {
-                (Some(image), _) => dl.image_with_opacity(whole, image.clone(), opacity),
-                (None, Some(picture)) => dl.image_with_opacity(whole, picture.clone(), opacity),
-                (None, None) => crate::deco::draw_image(dl, source, whole, opacity, images, scale),
+                (Picture::Pixels(image), _) => dl.image_with_opacity(whole, (*image).clone(), opacity),
+                // an SVG: drawn whole at the picture's size, stretched as the piece is
+                (Picture::Vector(v), _) => v.draw_css(dl, whole, (iw, ih), opacity),
+                (Picture::Gradient, Some(picture)) => dl.image_with_opacity(whole, picture.clone(), opacity),
+                (Picture::Gradient, None) => crate::deco::draw_image(dl, source, whole, opacity, images, scale),
             }
             dl.pop_clip();
         }

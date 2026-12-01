@@ -25,7 +25,8 @@
 //!
 //! Values: `x y w h right bottom mid` (the layout box; `mid` is the
 //! middle in x), `sx sy sw sh smid` (the box of the dump; `smid` is its middle in x), `lines` (lines of
-//! text), `twide` (the width of its widest line), `color` (the text color, 0xRRGGBB).
+//! text; of a box with no text of its own: of the texts in it), `twide`
+//! (the width of its widest line), `color` (the text color, 0xRRGGBB).
 //!
 //! A probe whose gap is still open in renderfi is marked `.open("...")`:
 //! its failures are printed, not fatal. When it passes, the test says so:
@@ -64,12 +65,61 @@ impl Probe {
 }
 
 /// The three runs of text of the paragraph probes, as a list.
+/// The number of the flex text run probe.
+fn count(ui: &mut Ui) {
+    ui.set_data("count", "120");
+}
+
 fn runs(ui: &mut Ui) {
     let texts = ["Jack ended things. If you missed it, ", "we covered the plan for Jack", " after episode 15."];
     ui.set_list("runs", texts.iter().enumerate().map(|(i, t)| Row::new(i.to_string()).with("text", *t)).collect());
 }
 
+/// The files of the probes (this folder) as assets, and `can.png`: 40x40,
+/// opaque red in x 10..30, made here (picture files stay out of git).
+struct ProbeFiles(Vec<u8>);
+
+impl renderfi::AssetSource for ProbeFiles {
+    fn read(&self, path: &str) -> Option<std::borrow::Cow<'_, [u8]>> {
+        if path == "can.png" {
+            return Some(std::borrow::Cow::Borrowed(&self.0));
+        }
+        std::fs::read(format!("{}/tests/web_probes/{path}", env!("CARGO_MANIFEST_DIR"))).ok().map(std::borrow::Cow::Owned)
+    }
+}
+
+fn probe_files(ui: &mut Ui) {
+    let px: Vec<u32> = (0..40 * 40).map(|i| if (10..30).contains(&(i % 40)) { 0xFFFF_0000 } else { 0 }).collect();
+    let image = renderfi::rf_image::ImageBuf::new(40, 40, px).unwrap();
+    let png = ui.image_codecs().encode(&image, "png", &Default::default()).unwrap();
+    ui.set_assets(ProbeFiles(png));
+}
+
 const PROBES: &[Probe] = &[
+    // SVG files in url(): a mask (style attribute, class, data URL) and a
+    // background draw the picture, as a PNG does; nothing else asks for the files
+    probe(
+        "svg-in-css-url.rfml",
+        320.0,
+        60.0,
+        &[
+            "no warnings",
+            "pixel 30 30 = 0x00a000",
+            "pixel 30 16 = 0xffffff",
+            "pixel 12 12 = 0xffffff",
+            "pixel 80 30 = 0x00a000",
+            "pixel 80 16 = 0xffffff",
+            "pixel 130 30 = 0x00a000",
+            "pixel 113 30 = 0xffffff",
+            "pixel 180 30 = 0x00a000",
+            "pixel 162 12 = 0xffffff",
+            "pixel 230 30 = 0x000000",
+            "pixel 230 16 = 0xffffff",
+            "pixel 280 30 = 0xff0000",
+            "pixel 263 30 = 0xffffff",
+        ],
+    )
+    .with(probe_files),
     // a flex: 1 item keeps its min-content width (Chromium 186, 190 + 190)
     probe("flex1-min-content-floor.rfml", 412.0, 300.0, &["#a x = 0", "#a w = 186", "#b x = 190", "#b w = 190"]),
     // a leading space of a text that is its own flex item collapses
@@ -89,6 +139,10 @@ const PROBES: &[Probe] = &[
     // spans of a bare <repeat> flow in the paragraph's lines
     probe("spans-of-repeat-in-paragraph.rfml", 300.0, 400.0, &["#p2 h = #p1 h", "#p2>.r:nth-child(1) x = #a1 x", "#p2>.r:nth-child(2) x = #b1 x", "#p2>.r:nth-child(2) w = #b1 w", "#p2>.r:nth-child(3) x = #c1 x"])
         .with(runs),
+    // texts side by side in a flex or grid box are one item: no gap between them (gap 81; Chromium 63.08 for #a, #b, #c)
+    probe("flex-text-run.rfml", 412.0, 400.0, &["#b w = #a w", "#c w = #a w", "#d w = #a w", "#e w = #a w"]).with(count),
+    // the same beside an element: the run of text is one item, the element another
+    probe("flex-text-run-beside-box.rfml", 412.0, 400.0, &["#g x = #a right + 20"]).with(count).open("gap 81: pieces of text beside an element in a flex box are items each"),
     // the box of an svg shape is its fill geometry (Chromium [8 8 184x184], [8 208 184x184])
     probe("svg-shape-box.rfml", 412.0, 500.0, &[".c1 screen = 8 8 184 184", ".c2 screen = 8 208 184 184"]),
     // page rules on the shapes inside an inline svg: display: none, a CSS
@@ -139,7 +193,7 @@ const PROBES: &[Probe] = &[
         ],
     ),
     // <address> is a block (Chromium 392 px wide at x 10, three lines)
-    probe("address-element.rfml", 412.0, 300.0, &["#a x = 10", "#a y = 10", "#a w = 392", "#a>text lines = 3", "#a h = #a>text h"]),
+    probe("address-element.rfml", 412.0, 300.0, &["#a x = 10", "#a y = 10", "#a w = 392", "#a lines = 3"]),
     // custom properties and colors from :where() rules
     // clip-path: polygon() with calc() in a point (the slant of the cast sheet tab)
     probe("clip-polygon-calc.rfml", 140.0, 140.0, &["no warnings", "pixel 40 20 = 0x000000", "pixel 120 9 = 0xffffff", "pixel 120 30 = 0x000000", "pixel 110 9 = 0x000000", "pixel 40 52 = 0x000000", "pixel 120 41 = 0xffffff", "pixel 120 62 = 0x000000", "pixel 110 41 = 0x000000", "pixel 40 84 = 0x000000", "pixel 120 73 = 0xffffff", "pixel 120 94 = 0x000000", "pixel 110 73 = 0x000000", "pixel 40 116 = 0x000000", "pixel 120 105 = 0xffffff", "pixel 120 126 = 0x000000", "pixel 110 105 = 0x000000"]),
@@ -208,7 +262,17 @@ fn value(ui: &Ui, sel: &str, prop: &str) -> Result<f32, String> {
     let n = node(ui, sel)?;
     let l = ui.layout(n).ok_or_else(|| format!("{sel} has no layout"))?;
     let r = l.rect;
-    let lines = l.text.as_ref().map(|t| &t.lines);
+    // (a box with no text of its own: the lines of the texts in it, loose
+    // text in a block is an anonymous text, which no selector finds)
+    let lines: Option<Vec<(f32, ())>> = match &l.text {
+        Some(t) => Some(t.lines.iter().map(|l| (l.width, ())).collect()),
+        None => {
+            let kids = ui.context().node(n).map(|k| k.children.clone()).unwrap_or_default();
+            let texts: Vec<(f32, ())> = kids.iter().filter_map(|&c| ui.layout(c)?.text.as_ref().map(|t| t.lines.iter().map(|l| (l.width, ())).collect::<Vec<_>>())).flatten().collect();
+            (!texts.is_empty()).then_some(texts)
+        }
+    };
+    let lines = lines.as_ref();
     Ok(match prop {
         "x" => r.x,
         "y" => r.y,
@@ -218,7 +282,7 @@ fn value(ui: &Ui, sel: &str, prop: &str) -> Result<f32, String> {
         "bottom" => r.y + r.height,
         "mid" => r.x + r.width / 2.0,
         "lines" => lines.map_or(0, |l| l.len()) as f32,
-        "twide" => lines.ok_or_else(|| format!("{sel} has no text"))?.iter().map(|l| l.width).fold(0.0, f32::max),
+        "twide" => lines.ok_or_else(|| format!("{sel} has no text"))?.iter().map(|l| l.0).fold(0.0, f32::max),
         // 0xRRGGBB, exact in an f32 (the alpha is left out)
         "color" => (l.style.text.color & 0xff_ffff) as f32,
         _ => return Err(format!("unknown value {prop:?}")),

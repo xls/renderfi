@@ -551,6 +551,8 @@ pub(crate) enum Waiter {
     Components,
     /// The app (`Ui::load_file`).
     App,
+    /// The picture of a CSS `url()` (a background, a mask, a border image).
+    Css(String),
 }
 
 struct Pending {
@@ -630,6 +632,8 @@ pub(crate) struct Assets {
     /// The load each node waits for (its src then), to find the nodes
     /// that left a load (`prune_image_loads`).
     load_of: HashMap<NodeId, String>,
+    /// Pictures of CSS `url()`s being read or decoded, by name.
+    css: HashSet<String>,
     /// Grows when an image or an svg gets a new name (it may be one that
     /// a load waits for).
     pub(crate) registered: u64,
@@ -957,7 +961,9 @@ impl Ui {
     /// not count (`Ui::image_stats` has them).
     pub fn assets_pending(&self) -> usize {
         let decoding = self.assets.images.iter().filter(|(src, l)| !l.svg && !self.assets.pending.contains_key(&l.path) && !self.loader.cache.is_deferred(src)).count();
-        self.assets.pending.len() + decoding
+        // (CSS pictures being read or decoded; one being read is in `pending` too)
+        let css = self.assets.css.len();
+        self.assets.pending.len() + decoding + css
     }
 
     /// Hold back frames (`needs_render` says false) while stylesheets from
@@ -1056,6 +1062,9 @@ impl Ui {
             }
             now |= self.load_image_src(node, &src, svg);
         }
+        for (node, src) in std::mem::take(&mut self.frame.css_missing) {
+            now |= self.load_css_image(node, &src);
+        }
         now
     }
 
@@ -1101,6 +1110,9 @@ impl Ui {
                 self.image_load_done(&src, r, true);
             }
             Waiter::Include { node, chain } => self.include_arrived(node, path, chain, result),
+            Waiter::Css(src) => {
+                self.css_image_arrived(&src, path, result);
+            }
             Waiter::App => self.assets.event(AssetEvent::File { path: path.to_string(), data: result.map(Arc::from).map_err(str::to_string) }),
             Waiter::Sheet(slot) => self.sheet_part_arrived(&slot, path, result),
             Waiter::Components => self.components_arrived(path, result),
@@ -1247,6 +1259,104 @@ impl Ui {
         r.is_ok()
     }
 
+    /// The picture `src` of a CSS `url()` of `node` (a background, a mask,
+    /// a border image) is not registered: load it from the assets. An SVG
+    /// (by its name, a `data:image/svg+xml` URL or its content) is kept as
+    /// vectors, other files are decoded on a worker. Problems are
+    /// warnings, once per name. Returns true when it is there at once.
+    fn load_css_image(&mut self, node: NodeId, src: &str) -> bool {
+        if self.images.contains_key(src) || self.vectors.has(src) || self.assets.css.contains(src) || self.assets.images.contains_key(src) || self.assets.has_failed(None, src) {
+            return false;
+        }
+        // (a node of a sandboxed document: its policy would have to decide; not yet)
+        if self.document_for(node).is_some() {
+            return false;
+        }
+        if is_data_url(src) {
+            let short: String = src.chars().take(40).collect();
+            let r = decode_data_url(src).and_then(|(media, bytes)| {
+                if media == "image/svg+xml" || looks_like_svg(&bytes) {
+                    self.put_svg(src, &bytes)
+                } else {
+                    self.load_image(src, &bytes).map_err(|e| e.to_string())
+                }
+            });
+            if let Err(e) = &r {
+                self.frame.warn(format!("url('{short}...'): {e}"));
+                self.assets.note_failed(None, src);
+            }
+            return r.is_ok();
+        }
+        // no assets: the app registers its pictures itself (Ui::set_image, Ui::add_svg)
+        let no_source = if is_url(src) { self.assets.urls.is_none() } else { self.assets.local.is_none() };
+        if no_source {
+            return false;
+        }
+        let path = match resolve(None, src) {
+            Ok(p) => p,
+            Err(e) => {
+                self.frame.warn(format!("url({src}): {e}"));
+                self.assets.note_failed(None, src);
+                return false;
+            }
+        };
+        // a local SVG is read now (it shows in the first frame); other
+        // files are read on a thread or by the async source
+        let waiter = Waiter::Css(src.to_string());
+        if is_svg_src(&path) && self.assets.is_sync(&path) {
+            return match self.assets.fetch(&path, waiter) {
+                Got::Now(b) => self.css_image_arrived(src, &path, Ok(&b)),
+                Got::Later => {
+                    self.assets.css.insert(src.to_string());
+                    false
+                }
+                Got::Err(e) => self.css_image_arrived(src, &path, Err(&e)),
+            };
+        }
+        match self.assets.fetch_in_background(&path, waiter) {
+            Ok(()) => {
+                self.assets.css.insert(src.to_string());
+            }
+            Err(e) => {
+                self.css_image_arrived(src, &path, Err(&e));
+            }
+        }
+        false
+    }
+
+    /// The file of the CSS picture `src` arrived from `path`, or failed.
+    /// Returns true when it shows at once (an SVG).
+    fn css_image_arrived(&mut self, src: &str, path: &str, r: Result<&[u8], &str>) -> bool {
+        self.assets.css.remove(src);
+        let r = match r {
+            Ok(b) if is_svg_src(path) || looks_like_svg(b) => self.put_svg(src, b).map(|()| true),
+            Ok(b) => {
+                // decode on a worker; `asset_image_done` follows
+                self.assets.css.insert(src.to_string());
+                self.loader.submit(src, crate::images::Input::Bytes(b.to_vec()), crate::images::Job::app(self.assets.max_image_pixels));
+                Ok(false)
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        match r {
+            Ok(now) => {
+                if now {
+                    if self.assets.is_sync(path) {
+                        self.watch_file(path, Use::Svg(src.to_string()));
+                    }
+                    self.assets.event(AssetEvent::Loaded { path: path.to_string() });
+                }
+                now
+            }
+            Err(e) => {
+                self.frame.warn(format!("url({src}): {e}"));
+                self.assets.note_failed(None, src);
+                self.assets.event(AssetEvent::Failed { path: path.to_string(), error: e });
+                false
+            }
+        }
+    }
+
     /// Parse the SVG file of a load and keep it under `name`. The load of
     /// a sandboxed document has a pixel limit for the pictures inside.
     pub(crate) fn put_svg(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -1262,6 +1372,9 @@ impl Ui {
 
     /// Called for every finished async image decode (images.rs).
     pub(crate) fn asset_image_done(&mut self, name: &str, r: Result<(), String>) {
+        if !self.assets.css.is_empty() && self.assets.css.remove(name) && r.is_err() {
+            self.assets.note_failed(None, name); // (finish_load warned)
+        }
         if self.assets.images.contains_key(name) {
             self.image_load_done(name, r, false); // finish_load warned already
         }
