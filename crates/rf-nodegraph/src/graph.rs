@@ -1806,7 +1806,8 @@ impl NativeWidget for NodeGraph {
                 Item::Panel | Item::Other => {
                     let s = children.measure(i, Size::new(f32::INFINITY, f32::INFINITY));
                     let place = word(ctx, children.node(i), self.names.place);
-                    let (g, w, h) = (PANEL_GAP, s.width.min(size.width), s.height.min(size.height));
+                    // (whole pixels: text widths are fractional, and a panel must end exactly one gap from the edge)
+                    let (g, w, h) = (PANEL_GAP, s.width.ceil().min(size.width), s.height.ceil().min(size.height));
                     let x = if place.ends_with("right") { size.width - w - g } else if place.ends_with("left") || place.is_empty() { g } else { (size.width - w) / 2.0 };
                     let y = if place.starts_with("bottom") { size.height - h - g } else if place.starts_with("top") || place.is_empty() { g } else { (size.height - h) / 2.0 };
                     children.place(i, Rect::new(x.round(), y.round(), w, h));

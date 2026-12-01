@@ -771,13 +771,13 @@ fn template_elements_lay_out_as_the_html_written_out() {
         }
     };
     // (`RF_ALL=1`: go on after a failure, print each reduced case)
-    let all = std::env::var_os("RF_ALL").is_some();
+    let all = rf_util::env::on("RF_ALL");
     let mut failed = 0;
     for seed in seeds {
         let (kids, states) = case(seed, steps);
         if let Err(first) = check(&kids, &states) {
             // (`RF_FULL=1`: the case as it failed, before the reduction)
-            let full = if std::env::var_os("RF_FULL").is_some() { format!("\n--- before the reduction\n{first}") } else { String::new() };
+            let full = if rf_util::env::on("RF_FULL") { format!("\n--- before the reduction\n{first}") } else { String::new() };
             let (_, states, err) = reduce(kids, states);
             let msg = format!("RF_SEED={seed} RF_STEPS={steps} fails ({} states after reduction):\n{err}{full}", states.len());
             if !all {
