@@ -4845,7 +4845,10 @@ impl<'a> Adapter<'a> {
     fn holder_of(&self, child: NodeId) -> Option<(f32, f32)> {
         let (text, size) = self.holder.get()?;
         let mut at = self.ctx.node(child)?.parent?;
-        while at != text && is_kind(self.ctx, at, self.types.span) && !text_leaf(self.ctx, at, self.types, self.styles) {
+        // (through spans and boxes with no box of their own: a `<show>`,
+        // `display: contents`)
+        let through = |at: NodeId| (is_kind(self.ctx, at, self.types.span) && !text_leaf(self.ctx, at, self.types, self.styles)) || self.computed(at).is_some_and(|cs| cs.layout.display == L::Display::Contents);
+        while at != text && through(at) {
             at = self.ctx.node(at)?.parent?;
         }
         (at == text).then_some(size)
@@ -4887,6 +4890,25 @@ impl<'a> Adapter<'a> {
             return c;
         }
         let mut fill = self.fill_of(child);
+        // an absolute box with a size in percent (or a calc with one): of
+        // the box it is placed against, as when it is no piece of a line
+        // (CSS: its containing block); not of nothing, which gives a
+        // picture its own size
+        if out
+            && let Some((w, h)) = self.holder_of(child)
+            && let Some(cs) = self.computed(child)
+        {
+            let pct = |d: L::Dimension| matches!(d, L::Dimension::Percent(_) | L::Dimension::Calc(..));
+            let tree = self;
+            let parent = L::Size { width: Some(w), height: Some(h) };
+            let avail = L::Size { width: L::AvailableSpace::Definite(w), height: L::AvailableSpace::Definite(h) };
+            if fill.0.is_none() && pct(cs.layout.size.width) {
+                fill.0 = Some(self.side(|cache| L::measure_node_known(&tree, child, L::Size { width: None, height: fill.1 }, parent, avail, cache)).width);
+            }
+            if fill.1.is_none() && pct(cs.layout.size.height) {
+                fill.1 = Some(self.side(|cache| L::measure_node_known(&tree, child, L::Size { width: fill.0, height: None }, parent, avail, cache)).height);
+            }
+        }
         // a box with a width in percent (or a calc with one): of the room
         // of the line, the width of the block it is in (CSS: its
         // containing block), not of nothing

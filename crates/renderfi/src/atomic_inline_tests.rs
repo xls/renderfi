@@ -444,3 +444,70 @@ fn a_piece_has_the_box_of_its_letters() {
     assert!(b.3 > p.3 / 2.0 && b.1 >= p.1 && b.2 <= p.2 + 0.01, "{p:?} {b:?}");
     assert_eq!(b.1, p.1, "from the first line: {p:?} {b:?}");
 }
+
+const FILLS: &str = r#"<link rel="preset" href="html"><body style="margin: 0; padding: 10px; display: flex; gap: 10px; font: 14px sans-serif">
+  <style>
+    .host { position: relative; display: block; width: 64px; height: 64px; overflow: hidden }
+    .host .pic { position: absolute; inset: 0; width: 100%; height: 100% }
+    .host .half { position: absolute; right: 0; bottom: 0; width: 50%; height: calc(50% - 2px); padding: 1px; box-sizing: border-box }
+  </style>
+  <span class="host" id="h1"><svg id="p1" class="pic" width="300" height="300" viewBox="0 0 10 10"><rect width="10" height="10"/></svg></span>
+  <span class="host" id="h2"><svg id="p2" class="pic" width="300" height="300" viewBox="0 0 10 10"><rect width="10" height="10"/></svg><b>AB</b></span>
+  <span class="host" id="h3">AB<svg id="p3" class="pic" width="300" height="300" viewBox="0 0 10 10"><rect width="10" height="10"/></svg> CD</span>
+  <span class="host" id="h4"><span>AB<svg id="p4" class="pic" width="300" height="300" viewBox="0 0 10 10"><rect width="10" height="10"/></svg></span></span>
+  <span class="host" id="h5"><show when="true"><svg id="p5" class="pic" width="300" height="300" viewBox="0 0 10 10"><rect width="10" height="10"/></svg></show>AB</span>
+  <div class="host" id="h6"><svg id="p6" class="pic" width="300" height="300" viewBox="0 0 10 10"><rect width="10" height="10"/></svg><i>AB</i></div>
+  <div class="host" id="h7">AB <span id="p7" class="half">x</span></div>
+</body>"#;
+
+/// An absolute box with insets and sizes in percent beside words or an
+/// element (a piece of a line) has the sizes it has alone: of the box it
+/// is placed against, not of nothing (gap 92 of the litty port). Chromium:
+/// each picture 64 x 64 at its box's corner; the half box 32 x 30 at the
+/// bottom right.
+#[test]
+fn an_absolute_box_in_a_line_sizes_against_its_holder() {
+    let ui = load(FILLS, 600.0, 200.0);
+    for k in 1..=6 {
+        let (h, p) = (rect(&ui, &format!("h{k}")), rect(&ui, &format!("p{k}")));
+        assert_eq!(p, (h.0, h.1, 64.0, 64.0), "picture {k}");
+    }
+    let (h, p) = (rect(&ui, "h7"), rect(&ui, "p7"));
+    assert_eq!(p, (h.0 + 32.0, h.1 + 34.0, 32.0, 30.0));
+}
+
+/// The holder's size, the picture's sizes and its words change: an update
+/// equals a full build.
+#[test]
+fn an_absolute_box_in_a_line_updates_like_a_full_build() {
+    let steps: Vec<Step> = vec![
+        Box::new(|ui| ui.set_style(ui.find("h2").unwrap(), "width: 90px; height: 40px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("p2").unwrap(), "width: 50%").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("h4").unwrap(), "height: 100px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("h6").unwrap(), "width: 30px").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("p7").unwrap(), "position: static").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("p7").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("p2").unwrap(), "").unwrap()),
+        Box::new(|ui| ui.set_style(ui.find("h2").unwrap(), "").unwrap()),
+    ];
+    // (words in place of the svg pictures: their pictures have ids of
+    // the process, which differ between the two UIs)
+    let page = FILLS.replace(r#" width="300" height="300" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>"#, ">x</em>").replace("<svg", "<em");
+    let mut inc = load(&page, 600.0, 200.0);
+    let mut full = load(&page, 600.0, 200.0);
+    for (k, step) in steps.iter().enumerate() {
+        step(&mut inc);
+        step(&mut full);
+        inc.update(600.0, 200.0);
+        full.frame.invalidate();
+        full.update(600.0, 200.0);
+        same(&mut inc, &mut full, &format!("step {k}"));
+    }
+    // the picture follows its holder's new size
+    let mut ui = load(FILLS, 600.0, 200.0);
+    ui.set_style(ui.find("h2").unwrap(), "width: 90px; height: 40px").unwrap();
+    ui.update(600.0, 200.0);
+    let (h, p) = (rect(&ui, "h2"), rect(&ui, "p2"));
+    assert_eq!(p, (h.0, h.1, 90.0, 40.0));
+}
+

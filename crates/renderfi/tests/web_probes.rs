@@ -200,6 +200,44 @@ const PROBES: &[Probe] = &[
     // an inline element's box is its border box: margins outside, the height of its own font's
     // content area (Chromium: 12.41 x 15 for the b)
     probe("inline-margin-box.rfml", 300.0, 300.0, &["#a h = #plain h", "#b h = #plain h", "#c h = #plain h", "#a w = #b w", "#b w = #c w + 1.56", "#c w < #c w + 6", "#b x = 0", "#c x = 0", "#d w = #plain w + 8", "#d h = #plain h + 6", "#e h = #plain h", "#e w = #plain w", "#f h = #plain h", "#g h > #plain h", "#g x = 0", "#g2 right = 100", "#k right = #kref right", "#g2 x = #gpre right + 11", "#g2 h > #plain h"]),
+    // an absolute picture with insets and 100% sizes from a rule is no piece of a line when text
+    // or an element is beside it: its box is the positioned holder's (Chromium: 64 x 64, gap 92)
+    probe(
+        "abs-img-with-sibling.rfml",
+        600.0,
+        200.0,
+        &[
+            "#a sx = #ha sx",
+            "#a sy = #ha sy",
+            "#a sw = 64",
+            "#a sh = 64",
+            "#b sx = #hb sx",
+            "#b sy = #hb sy",
+            "#b sw = 64",
+            "#b sh = 64",
+            "#c sx = #hc sx",
+            "#c sy = #hc sy",
+            "#c sw = 64",
+            "#c sh = 64",
+            "#d sx = #hd sx",
+            "#d sy = #hd sy",
+            "#d sw = 64",
+            "#d sh = 64",
+            "#e sx = #he sx",
+            "#e sy = #he sy",
+            "#e sw = 64",
+            "#e sh = 64",
+            "#f sx = #hf sx",
+            "#f sy = #hf sy",
+            "#f sw = 64",
+            "#f sh = 64",
+            "#g sx = #hg sx",
+            "#g sy = #hg sy",
+            "#g sw = 64",
+            "#g sh = 64",
+        ],
+    )
+    .with(probe_files),
     probe("custom-property-in-where.rfml", 412.0, 200.0, &["#a color = #white color", "#b color = #white color", "#c color = #white color", "#d color = #white color", "#e color = #white color", "#red color < #white color"]),
 ];
 
