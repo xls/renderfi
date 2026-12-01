@@ -645,7 +645,7 @@ fn check(ui: &mut Ui, line: &str, size: (f32, f32)) -> Result<(), String> {
 
 #[test]
 fn web_probes_match_chromium() {
-    let only = std::env::var("RF_PROBE").ok();
+    let only = rf_util::env::text("RF_PROBE");
     let mut failed = Vec::new();
     for p in PROBES.iter().filter(|p| only.as_deref().is_none_or(|o| p.file.contains(o))) {
         let mut ui = load(p);

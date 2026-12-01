@@ -166,7 +166,7 @@ fn the_video_element_plays_a_file_with_gstreamer() {
 /// prints what it found.
 #[test]
 fn a_source_of_the_user_decodes() {
-    let Ok(source) = std::env::var("RF_VIDEO_TEST_SOURCE") else { return };
+    let Some(source) = rf_util::env::text("RF_VIDEO_TEST_SOURCE") else { return };
     let source = if source.contains("://") { Source::Url(source) } else { Source::File(source.into()) };
     let mut d = GstProvider.open(&source).expect("it opens").expect("GStreamer takes it");
     let info = d.info();

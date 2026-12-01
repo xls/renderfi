@@ -397,7 +397,7 @@ fn main() {
     let plain = rf_util::env::on("RF_WEB_PLAIN");
     let mut markup = page(rows, plain);
     // (`RF_WEB_CSS`: more rules at the end of the sheet, to try what a rule costs)
-    if let Ok(css) = std::env::var("RF_WEB_CSS") {
+    if let Some(css) = rf_util::env::text("RF_WEB_CSS") {
         markup = markup.replace("</style>", &format!("{css}</style>"));
     }
     // (`RF_WEB_SHAPES=1`: page rules for the shapes inside the svg icons)
