@@ -22,6 +22,10 @@
 //!   argument).
 //! - `top 20 30 = #pic`: the topmost node at that point of the window is
 //!   the node or a node inside it (the paint order).
+//! - `hit 150 50 = .scrim`: the node a press at that point reaches
+//!   (`Ui::hit_test`: the pointer, with `pointer-events`, `inert` and the
+//!   focus scopes) is the node or a node inside it; `hit 150 50 = none`:
+//!   no node takes it.
 //!
 //! Values: `x y w h right bottom mid` (the layout box; `mid` is the
 //! middle in x), `sx sy sw sh smid` (the box of the dump; `smid` is its middle in x), `lines` (lines of
@@ -372,6 +376,10 @@ const PROBES: &[Probe] = &[
     probe("grid-track-calc.rfml", 316.0, 60.0, &["no warnings", "#bar x = 172", "#bar w = 96", "#bar right = 268"]),
     // -webkit-box-decoration-break is box-decoration-break: no warning, each line box has its own padding (gap 190)
     probe("webkit-box-decoration-break.rfml", 300.0, 200.0, &["no warnings"]),
+    // `aria-modal` on a drawer's panel does not hold the pointer: a press
+    // on the scrim beside the panel reaches the scrim (gap 181; Chromium,
+    // document.elementFromPoint)
+    probe("aria-modal-scrim.rfml", 300.0, 300.0, &["hit 150 50 = .scrim", "hit 150 250 = .ok"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at
@@ -526,6 +534,23 @@ fn check(ui: &mut Ui, line: &str, size: (f32, f32)) -> Result<(), String> {
             }
             let got = got.map_or("nothing".to_string(), |n| format!("{n:?} ({:?})", ui.get(n, "class").ok()));
             Err(format!("the topmost node at {x}, {y} is {got}"))
+        }
+        ["hit", x, y, "=", sel] => {
+            let (x, y) = (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap());
+            let hit = ui.hit_test(x, y);
+            let want = if sel == "none" { None } else { Some(node(ui, sel)?) };
+            let mut at = hit;
+            while let (Some(n), Some(w)) = (at, want) {
+                if n == w {
+                    return Ok(());
+                }
+                at = ui.context().node(n).and_then(|n| n.parent);
+            }
+            if want.is_none() && hit.is_none() {
+                return Ok(());
+            }
+            let got = hit.map_or("nothing".to_string(), |n| format!("{n:?} ({:?})", ui.get(n, "class").ok()));
+            Err(format!("a press at {x}, {y} reaches {got}"))
         }
         [sel, kind @ ("rect" | "screen"), "=", ..] => {
             let want: Vec<f32> = words[3..].iter().map(|v| v.parse().unwrap()).collect();
