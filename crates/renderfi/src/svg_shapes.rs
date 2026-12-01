@@ -151,7 +151,8 @@ impl Element for ShapeEl<'_, '_> {
 ///   `live_shape_values`): lines of element number, name and value. A
 ///   bound presentation attribute loses to the page's rules, a `var()` in
 ///   a `style` attribute wins over them, and a bound attribute that is no
-///   property (`class`, `id`, `data-*`) is what the selectors see.
+///   property (`class`, `id`, `data-*`, `href`) is what the selectors see
+///   and an attribute of the element in the picture (`@id`).
 /// - `vars`: the custom properties of the svg node.
 ///
 /// Values have their variables put in (a value whose variable is missing
@@ -174,7 +175,9 @@ pub(crate) fn shape_declarations(index: Option<&rf_markup::StyleIndex>, host: El
                 let k = if k.starts_with("--") { k.to_string() } else { k.to_ascii_lowercase() };
                 props.push((el, k, v.trim().to_string(), false));
             }
-        } else if bound && !rf_markup::SHAPE_PROPERTIES.contains(&name) && !name.starts_with("--") {
+        } else if bound && (el == 0 || !rf_markup::SHAPE_PROPERTIES.contains(&name)) && !name.starts_with("--") {
+            // (a bound attribute of the svg itself, `viewBox`, `fill`: an
+            // attribute of the picture's root; the page's CSS wins over it)
             if let Some(v) = rf_markup::substitute_vars(value, vars) {
                 over.push((el, name.to_string(), v.into_owned()));
             }
@@ -235,6 +238,16 @@ pub(crate) fn shape_declarations(index: Option<&rf_markup::StyleIndex>, host: El
         for p in live.iter().filter(|p| !p.3) {
             put(&p.1, &p.2, false);
         }
+    }
+    // a bound attribute that is no property (`id`, `href`, `d`, `x` ...)
+    // is an attribute of the element in the picture too, named with an `@`
+    // (rf_svg::Host::shapes): so `mask="url(#..)"` finds a bound `id`, and
+    // a new value makes the picture again
+    if !over.is_empty() {
+        out.extend(over.iter().map(|(el, name, v)| (*el, format!("@{name}"), v.clone())));
+        // (by element number, as the picture reads them; stable: the
+        // order of one element's declarations stays)
+        out.sort_by_key(|d| d.0);
     }
     out
 }

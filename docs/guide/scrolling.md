@@ -13,6 +13,8 @@ A node with `overflow: scroll` is a **scroll container**: its children can be la
 
 A scroll only changes the scroll offset. It never restyles or lays out anything, so a scroll frame costs only a new display list, and virtual lists ([`repeat` with `item-size` or `virtual`](virtual-lists.md), `tree-view`) build only the rows that come into view. When nothing moves, `ui.is_animating()` is false and the app loop sleeps.
 
+When the content of a scroll container gets shorter, or the container (or the window) gets larger, its offset comes back to the new end after the layout, as in a browser: a page scrolled far down that switches to a short page shows the short page from its top, and its fixed boxes take presses where they show. A glide or a snap that heads past the new end stops at it. A container that a finger or the mouse holds keeps its place until it is let go.
+
 ## The page scrolls
 
 The root is the **viewport**, as the window of a browser is. When the root fills the window (its width and height are `auto`, `100%` or the window's size) and its `overflow` is `visible`, it is a scroll container: what does not fit in the window scrolls, with no `overflow` rule. This is the rule for every app, with or without the HTML preset:

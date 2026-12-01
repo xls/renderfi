@@ -25,6 +25,21 @@ pub fn parse_tracks(s: &str) -> Result<Vec<TrackSize>, String> {
 /// one `repeat(auto-fill | auto-fit, tracks)`. Or `subgrid` with the names
 /// of its lines: `subgrid [a] [b c] [d]` names lines 1, 2 and 3.
 pub fn parse_track_list(s: &str) -> Result<TrackList, String> {
+    let mut list = parse_track_list_with(s, &|_| None)?;
+    match list.problems.pop() {
+        Some(e) => Err(e),
+        None => Ok(list),
+    }
+}
+
+/// Reads a length the track parser does not know: `calc()`, `min()`,
+/// `10em`, ... as a track size (`TrackSize::Len`). `None`: not a length.
+pub type LenReader<'a> = &'a dyn Fn(&str) -> Option<TrackSize>;
+
+/// [`parse_track_list`], where `len` reads the lengths that are not plain
+/// (math, units of the style). A track that cannot be read is `auto` and
+/// is named in [`TrackList::problems`]; the other tracks stay.
+pub fn parse_track_list_with(s: &str, len: LenReader) -> Result<TrackList, String> {
     let s = s.trim().to_ascii_lowercase();
     let mut out = TrackList::default();
     if let Some(rest) = s.strip_prefix("subgrid").filter(|r| r.is_empty() || r.starts_with(|c: char| c.is_whitespace() || c == '[')) {
@@ -51,7 +66,7 @@ pub fn parse_track_list(s: &str) -> Result<TrackList, String> {
         return Err("masonry is not supported; place the items in rows or columns, or use flex columns".into());
     }
     if s != "none" {
-        track_list(&s, &mut out, true)?;
+        track_list(&s, &mut out, true, len)?;
     }
     Ok(out)
 }
@@ -111,7 +126,12 @@ pub fn parse_areas(s: &str) -> Result<GridAreas, String> {
 /// Parse one track size (`grid-auto-rows` / `-columns`), for example
 /// `100px`, `1fr`, `auto`, `minmax(50px, max-content)`.
 pub fn parse_track(s: &str) -> Result<TrackSize, String> {
-    track(s.trim().to_ascii_lowercase().as_str())
+    parse_track_with(s, &|_| None)
+}
+
+/// [`parse_track`] with a reader for the lengths that are not plain.
+pub fn parse_track_with(s: &str, len: LenReader) -> Result<TrackSize, String> {
+    track(s.trim().to_ascii_lowercase().as_str(), len)
 }
 
 /// Parse `grid-column` / `grid-row`: `1 / 3`, `2`, `-1`, `span 2`,
@@ -169,7 +189,7 @@ fn named(name: &str, nth: i16) -> GridLine {
 
 /// The tracks of `s` into `out`; `top`: not inside a repeat (names and
 /// an automatic repeat are kept only there).
-fn track_list(s: &str, out: &mut TrackList, top: bool) -> Result<(), String> {
+fn track_list(s: &str, out: &mut TrackList, top: bool, len: LenReader) -> Result<(), String> {
     for tok in tokens(s)? {
         if let Some(names) = tok.strip_prefix('[') {
             if top && out.auto.as_ref().is_none_or(|a| a.at != out.tracks.len()) {
@@ -180,17 +200,24 @@ fn track_list(s: &str, out: &mut TrackList, top: bool) -> Result<(), String> {
             continue;
         }
         let Some(args) = call(tok, "repeat")? else {
-            out.tracks.push(track(tok)?);
+            match track(tok, len) {
+                Ok(t) => out.tracks.push(t),
+                Err(e) => {
+                    out.problems.push(e);
+                    out.tracks.push(TrackSize::Auto);
+                }
+            }
             continue;
         };
         // (as in CSS: no repeat inside a repeat, so the depth is 2 at most)
         if !top {
             return Err(format!("`{tok}`: a repeat cannot hold a repeat"));
         }
-        let (n, list) = args.split_once(',').ok_or_else(|| format!("missing `,` in `{tok}`"))?;
+        let (n, list) = split_comma(args).ok_or_else(|| format!("missing `,` in `{tok}`"))?;
         let n = n.trim();
         let mut one = TrackList::default();
-        track_list(list, &mut one, false)?;
+        track_list(list, &mut one, false, len)?;
+        out.problems.append(&mut one.problems);
         if one.tracks.is_empty() {
             return Err(format!("empty repeat in `{tok}`"));
         }
@@ -201,7 +228,15 @@ fn track_list(s: &str, out: &mut TrackList, top: bool) -> Result<(), String> {
             out.auto = Some(AutoRepeat { at: out.tracks.len(), fit: n == "auto-fit", tracks: one.tracks });
             continue;
         }
-        let count: usize = n.parse().map_err(|_| format!("repeat count must be a positive integer, auto-fill or auto-fit, got `{n}`"))?;
+        // (a count that is math: `repeat(calc(1 + 1), 1fr)`, rounded)
+        let count: usize = match n.parse() {
+            Ok(c) => c,
+            Err(_) => match len(n) {
+                Some(TrackSize::Len(crate::Dimension::Px(v))) if v.is_finite() && v >= 0.5 => v.round() as usize,
+                Some(TrackSize::Px(v)) if v.is_finite() && v >= 0.5 => v.round() as usize,
+                _ => return Err(format!("repeat count must be a positive integer, auto-fill or auto-fit, got `{n}`")),
+            },
+        };
         if count == 0 {
             return Err(format!("empty repeat in `{tok}`"));
         }
@@ -246,6 +281,20 @@ fn tokens(s: &str) -> Result<Vec<&str>, String> {
     Ok(out)
 }
 
+/// Split at the first `,` that is not inside `()`.
+fn split_comma(s: &str) -> Option<(&str, &str)> {
+    let mut depth = 0i32;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => return Some((&s[..i], &s[i + 1..])),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// The arguments of `name(...)`, or `None` if `t` is not that function.
 fn call<'a>(t: &'a str, name: &str) -> Result<Option<&'a str>, String> {
     match t.strip_prefix(name).and_then(|r| r.strip_prefix('(')) {
@@ -254,16 +303,16 @@ fn call<'a>(t: &'a str, name: &str) -> Result<Option<&'a str>, String> {
     }
 }
 
-fn track(t: &str) -> Result<TrackSize, String> {
+fn track(t: &str, len: LenReader) -> Result<TrackSize, String> {
     if let Some(arg) = call(t, "fit-content")? {
-        return match breadth(arg.trim())? {
-            l @ (TrackSize::Px(_) | TrackSize::Percent(_)) => Ok(TrackSize::FitContent(Box::new(l))),
+        return match breadth(arg.trim(), len)? {
+            l @ (TrackSize::Px(_) | TrackSize::Percent(_) | TrackSize::Len(_)) => Ok(TrackSize::FitContent(Box::new(l))),
             _ => Err(format!("fit-content() takes a length or a percentage: `{t}`")),
         };
     }
-    let Some(args) = call(t, "minmax")? else { return breadth(t) };
-    let (a, b) = args.split_once(',').ok_or_else(|| format!("minmax() needs two values: `{t}`"))?;
-    let (min, max) = (breadth(a.trim())?, breadth(b.trim())?);
+    let Some(args) = call(t, "minmax")? else { return breadth(t, len) };
+    let (a, b) = split_comma(args).ok_or_else(|| format!("minmax() needs two values: `{t}`"))?;
+    let (min, max) = (breadth(a.trim(), len)?, breadth(b.trim(), len)?);
     if let TrackSize::Fr(_) = min {
         return Err(format!("the minimum in `{t}` cannot be fr"));
     }
@@ -271,11 +320,15 @@ fn track(t: &str) -> Result<TrackSize, String> {
 }
 
 /// One plain track breadth: a keyword, length, percentage or fr.
-fn breadth(t: &str) -> Result<TrackSize, String> {
+fn breadth(t: &str, len: LenReader) -> Result<TrackSize, String> {
     let num = |v: &str| match v.trim().parse::<f32>() {
         Ok(n) if n.is_finite() && n >= 0.0 => Ok(n),
         _ => Err(format!("invalid track size `{t}`")),
     };
+    // math and units of the style: read by the caller
+    if t.contains('(') || t.ends_with(|c: char| c.is_ascii_alphabetic()) && !t.ends_with("px") && !t.ends_with("fr") && !matches!(t, "auto" | "min-content" | "max-content") {
+        return len(t).ok_or_else(|| format!("invalid track size `{t}`"));
+    }
     Ok(match t {
         "auto" => TrackSize::Auto,
         "min-content" => TrackSize::MinContent,

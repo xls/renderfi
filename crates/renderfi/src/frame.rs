@@ -98,8 +98,14 @@ pub struct NodeLayout {
     /// `inert` here or above: no pointer, no keys, no focus, not in the
     /// accessibility tree.
     pub inert: bool,
-    /// `modal`: the node is a focus scope (see `Ui::modal_scope`).
+    /// `modal` (or the attribute `aria-modal="true"`): the node is a focus
+    /// scope (see `Ui::modal_scope`).
     pub modal: bool,
+    /// The focus scope comes from `aria-modal="true"` alone, not from
+    /// `modal`: it holds the keyboard focus and hides the rest from the
+    /// accessibility tree, but the nodes outside it still take the
+    /// pointer (as in a browser).
+    pub aria_modal: bool,
     /// An empty `input` showing its placeholder.
     pub placeholder: bool,
     /// Text fields (`input`, `textarea`): the text by paragraph, for
@@ -1820,6 +1826,8 @@ struct StylePass<'a, 'i> {
     inputs: &'a StyleInputs<'i>,
     /// Type and atom names by number.
     names: Arc<Names>,
+    /// The atom of the attribute `aria-modal` (None: no node has it).
+    aria_modal: Option<Atom>,
     types: TextTypes,
     viewport: (f32, f32),
     root: NodeId,
@@ -3914,6 +3922,19 @@ fn blockified_box(cs: &ComputedStyle) -> bool {
     cs.layout.display != L::Display::None && (cs.layout.position.out_of_flow() || (cs.items && !cs.inline_box) || block)
 }
 
+/// Is the display of a span with style `cs` the type's default (a flex
+/// row): no `display` set by a sheet or the node. (A positioned span is
+/// left as it is: it is no item.)
+fn span_display_unset(cs: &ComputedStyle) -> bool {
+    cs.layout.display == L::Display::Flex && !cs.items && !cs.inline_box && !cs.inline && !cs.block && !cs.layout.position.out_of_flow()
+}
+
+/// Has a span with style `cs` the block display that
+/// `FrameState::span_holds_blocks` gives it (not one a sheet set)?
+fn span_made_block(cs: &ComputedStyle) -> bool {
+    cs.layout.display == L::Display::Block && !cs.items && !cs.inline_box && !cs.inline && !cs.block && !cs.layout.position.out_of_flow()
+}
+
 /// Is `node` a text node that lays out text: a text node (not one that
 /// holds boxes, see [`holds_boxes`]), or a span with words that is not
 /// in text (a span among boxes is an item of its own, with its text inside).
@@ -5197,7 +5218,18 @@ impl<'a> Adapter<'a> {
             let b = self.baseline_of(c, last)?;
             Some(self.rect(c)?.y + b)
         };
-        let kids = &self.ctx.node(node)?.children;
+        // (through the nodes without a box, a `<show>`, a `<repeat>`,
+        // `display: contents`: their children are the items; one that
+        // shows nothing is no item and gives no baseline)
+        let mut kids = Vec::new();
+        let mut todo: Vec<NodeId> = self.ctx.node(node)?.children.iter().rev().copied().collect();
+        while let Some(c) = todo.pop() {
+            match self.computed(c) {
+                Some(cs) if no_box(cs) => todo.extend(self.ctx.node(c).map_or(&[][..], |n| &n.children).iter().rev()),
+                _ => kids.push(c),
+            }
+        }
+        let kids = &kids;
         // CSS: a flex or grid container set by the page has the baseline of
         // its first item (of an item aligned to the baseline, if one is),
         // and an item without a baseline has one at its bottom edge (an
@@ -5744,6 +5776,11 @@ impl L::LayoutTree for &Adapter<'_> {
         let p = self.pieces(node);
         let one_line = self.types.one_line(self.ctx, node) || ts.nowrap;
         let tl = self.paragraph(node, &set, &p, ts, Widths::wrap((!one_line).then_some(size.width)));
+        // (an empty text has no line: CSS gives it no baseline, and the
+        // layout takes the bottom of its box, as `baseline_of` does)
+        if tl.text_len == 0 && tl.inlines.is_empty() {
+            return None;
+        }
         Some(tl.lines.first()?.baseline)
     }
     /// The lines of a text node as it is drawn (`final_text`), so a box
@@ -6676,6 +6713,22 @@ impl FrameState {
                 && let Some(p) = n.parent
             {
                 pass.todo.push(p);
+            }
+            // A span (HTML preset) that got or lost children, also in a
+            // `<show>` or a `<repeat>` in it: it may hold only block boxes
+            // now, or no longer (`span_holds_blocks`; a child that came is
+            // styled after it and asks again then)
+            if n.dirty & CHILDREN != 0 && pass.types.anonymous.is_some() {
+                let mut at = Some(id);
+                while let Some(s) = at {
+                    if is_kind(ctx, s, pass.types.span) {
+                        if self.layout_style(s).is_some_and(|ps| (span_display_unset(ps) || span_made_block(ps)) && span_made_block(ps) != self.span_holds_blocks(ctx, pass.types, s)) {
+                            pass.todo.push(s);
+                        }
+                        break;
+                    }
+                    at = if el(s).is_structural(s) { ctx.node(s).and_then(|k| k.parent) } else { None };
+                }
             }
             // A flex or grid text or span that got or lost children (also
             // through a `<show>` in it): its children may be one run of
@@ -7918,6 +7971,8 @@ impl FrameState {
                 own[k] = Some(v);
             }
         }
+        // `aria-modal="true"` (an attribute: only on the node)
+        let aria_modal = pass.aria_modal.is_some_and(|am| node_props.iter().any(|(a, v)| *a == am && matches!(v, Value::String(s) if &**s == "true")));
         let ty = ctx.node(id).map_or(TypeId(0), |n| n.ty);
         let defaults = match self.type_defaults.get(ty.0 as usize).and_then(Option::as_ref) {
             Some(d) => d.clone(),
@@ -8362,7 +8417,9 @@ impl FrameState {
         let ignores = ignores || (span && !takes_pointer(ctx, id));
         // (a node of a sandboxed document cannot make the app around it inert)
         let sandboxed = ctx.node(id).is_some_and(|n| !n.host.is_null() && ctx.document_scope(n.host).is_some());
-        let modal = !span && !sandboxed && matches!(prop(OWN_MODAL), Some(Value::Bool(true)));
+        let own_modal = matches!(prop(OWN_MODAL), Some(Value::Bool(true)));
+        let modal = !span && !sandboxed && (own_modal || aria_modal);
+        let aria_modal = modal && !own_modal;
         // `icon` (svg nodes): from the sheet, else the type's default
         let icon = match lookup(atoms::ICON).or_else(|| if is_kind(ctx, id, pass.types.svg) { ctx.type_default(id, atoms::ICON) } else { None }) {
             Some(Value::String(s)) => icon_source(&s),
@@ -8490,6 +8547,7 @@ impl FrameState {
             };
         }
         let had_transform = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| holds_fixed(&l.style));
+        let was_box = self.layouts[i].as_ref().filter(|l| l.id == id).is_some_and(|l| blockified_box(&l.style));
         // how the node lays out its children changed: those that are
         // blockified, or pieces of its text, are styled again
         let boxes_of = |s: &ComputedStyle| (s.layout.display, s.items);
@@ -8537,7 +8595,7 @@ impl FrameState {
                 l.ignores_pointer = ignores;
                 l.pointer = pointer;
                 l.edges = edges;
-                (l.inert, l.modal) = (inert, modal);
+                (l.inert, l.modal, l.aria_modal) = (inert, modal, aria_modal);
                 l.transform_animating = transform_animating;
                 l.layout_animating = layout_animating;
                 if l.hidden != hidden && !starting {
@@ -8590,6 +8648,7 @@ impl FrameState {
                     edges,
                     inert,
                     modal,
+                    aria_modal,
                     placeholder: false,
                     field: None,
                     decorations: None,
@@ -8621,6 +8680,22 @@ impl FrameState {
             // in one without, can change it: nearly never)
             && (ps.layout.display == L::Display::Contents) != self.layout_style(id).is_some_and(blockified_box)
             && (ps.layout.display == L::Display::Contents) != self.anonymous_without_box(ctx, pass.types, p)
+        {
+            self.style_dirty.insert(p);
+        }
+        // a child of a span that is a block box now, or no longer: the span
+        // may be a block container, or no longer (`span_holds_blocks`).
+        // It is styled before its children, so it is styled again in this
+        // update.
+        if pass.types.anonymous.is_some()
+            && let Some(p) = ctx.node(id).and_then(|n| n.parent)
+            && is_kind(ctx, p, pass.types.span)
+            && let Some(ps) = self.layout_style(p)
+            && (span_display_unset(ps) || span_made_block(ps))
+            // (only a box that came or went, or any child of such a span:
+            // a span of text with many pieces does not look at them all)
+            && (was_box || span_made_block(ps) || self.layout_style(id).is_some_and(blockified_box))
+            && span_made_block(ps) != self.span_holds_blocks(ctx, pass.types, p)
         {
             self.style_dirty.insert(p);
         }
@@ -8718,7 +8793,36 @@ impl FrameState {
             let blank = n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty() && t.trim_ascii().is_empty());
             return blank.then_some(L::Display::None);
         }
+        if types.anonymous.is_some() && span_display_unset(cs) && self.span_holds_blocks(ctx, types, id) {
+            return Some(L::Display::Block);
+        }
         None
+    }
+
+    /// Is `id` (HTML preset) a span that is no piece of a text (an item of
+    /// a flex or grid container, blockified) and holds block-level boxes
+    /// and no words: a grid span, a span with `display: block`? CSS makes
+    /// it a block container then: its boxes stack and fill its width (a
+    /// row of the type's default flex box would make them as wide as
+    /// their content). Its children are styled after it: `style_node`
+    /// styles it again when one of them changes this.
+    fn span_holds_blocks(&self, ctx: &Context, types: TextTypes, id: NodeId) -> bool {
+        let Some(n) = ctx.node(id) else { return false };
+        if !is_kind(ctx, id, types.span) || n.children.is_empty() || n.get_set(atoms::TEXT).and_then(Value::as_str).is_some_and(|t| !t.is_empty()) {
+            return false;
+        }
+        // (an in-flow block-level box among the children, through nodes
+        // without a box: a `<show>`, a `<repeat>`)
+        fn any_block(ctx: &Context, node: NodeId, layouts: &[Option<NodeLayout>], depth: usize) -> bool {
+            ctx.node(node).is_some_and(|n| {
+                n.children.iter().any(|&c| match style_in(layouts, c) {
+                    Some(s) if no_box(s) && depth < 16 => any_block(ctx, c, layouts, depth + 1),
+                    Some(s) => blockified_box(s) && !s.layout.position.out_of_flow(),
+                    None => false,
+                })
+            })
+        }
+        any_block(ctx, id, &self.layouts, 0) && !span_words(ctx, id, types, &self.layouts) && !in_text_above(ctx, id, types, &self.layouts)
     }
 
     /// Has the anonymous text `id` (HTML preset) no box? In a flex or grid
@@ -8966,6 +9070,7 @@ impl FrameState {
         let mut pass = StylePass {
             inputs,
             names: self.names(ctx),
+            aria_modal: ctx.lookup_atom("aria-modal"),
             types: TextTypes::of(ctx, self.generated),
             viewport: (width, height),
             root,

@@ -500,7 +500,7 @@ RFML + CSS ──► renderfi Ui (signals, events) ──► named actions ─�
 | `rf-core`, `rf-markup`, `rf-layout`, `rf-text` | the node tree and style resolution, the RFML and CSS parser, CSS layout (flex, grid, block), fonts and text shaping |
 | `rf-render` and the GPU crates | the display list, the CPU renderer, and the backends `rf-vulkan`, `rf-d3d12`, `rf-metal`, `rf-webgpu` |
 | `rf-platform`, `rf-app` | native windows and input; the loop that joins a window, a renderer and a `Ui` |
-| `rf-widgets` and the optional crates | widgets, `rf-charts`, `rf-markdown`, `rf-math`, `rf-nodegraph`, `rf-terminal`, `rf-net`, `rf-store`, `rf-router`, `rf-intl`, `rf-audio` |
+| `rf-widgets` and the optional crates | widgets, `rf-charts`, `rf-markdown`, `rf-math`, `rf-nodegraph`, `rf-terminal`, `rf-net`, `rf-store`, `rf-router`, `rf-intl`, `rf-audio`, `rf-video` |
 | `rf-capi`, `rf-gen` | the C library, and the generator that makes the C header and every binding from `spec/renderfi.rfspec` |
 
 The core stays lean: new features go into optional crates and Cargo
@@ -524,7 +524,7 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 ## What is missing
 
 - iOS and Android: not started.
-- Video: no playback yet.
+- Video: `rf-video` plays pictures in `<video>` ([video.md](docs/guide/video.md)); no sound yet, and only Linux has a system decoder (GStreamer).
 - CSS and the web platform: the parity matrix counts what is done
   ([parity.md](docs/parity.md)):
 

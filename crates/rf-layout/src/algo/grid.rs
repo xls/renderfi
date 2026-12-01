@@ -18,7 +18,11 @@
 //! - subgrids (`grid-template-columns: subgrid`, Level 2 section 9), see
 //!   "Subgrids" below.
 //!
-//! Not supported: baseline alignment, `span name`, masonry.
+//! - `align-self: baseline` lines up the first baselines of the items in
+//!   one row (the row is not made taller for it).
+//!
+//! Not supported: baseline alignment of columns and of items that span
+//! rows, `span name`, masonry.
 //!
 //! Subgrids: a grid item whose own grid takes the tracks of its parent in
 //! an axis. The parent lends it what it needs ([`Subs`]): the number of
@@ -66,6 +70,7 @@ impl Sz {
             TrackSize::Auto | TrackSize::MinMax(..) | TrackSize::FitContent(_) => Sz::Auto,
             TrackSize::MinContent => Sz::MinContent,
             TrackSize::MaxContent => Sz::MaxContent,
+            TrackSize::Len(d) => resolve(d, base).map_or(Sz::Auto, |v| Sz::Fixed(v.max(0.0))),
         }
     }
     fn intrinsic(self) -> bool {
@@ -912,9 +917,36 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         let mut ext = Extent::new(bx);
         let (left, top) = (bx.left(), bx.top());
         for i in 0..g.items.len() {
-            let (y0, ah) = area(&g.tracks[1], g.items[i].span[1]);
+            let (_, ah) = area(&g.tracks[1], g.items[i].span[1]);
             g.items[i].area[1] = ah;
             g.items[i].size[1] = self.item_size(&g.items[i], 1);
+        }
+        // `align-self: baseline` in a row: the items of one row that start
+        // there and span it alone line up their first baselines (CSS Box
+        // Alignment 9.3); an item with no line of text has its baseline at
+        // the bottom of its box. (The row is not made taller for it.)
+        let mut shift = vec![0.0f32; g.items.len()];
+        if g.items.iter().any(|it| it.align[1] == AlignItems::Baseline) {
+            let mut base: Vec<(usize, f32)> = Vec::new();
+            for (i, it) in g.items.iter().enumerate() {
+                let (auto_s, auto_e) = it.auto_margins(1);
+                if it.align[1] != AlignItems::Baseline || it.span[1].1 - it.span[1].0 != 1 || auto_s || auto_e {
+                    continue;
+                }
+                let known = Size { width: Some(it.size[0]), height: Some(it.size[1]) };
+                let parent = Size { width: Some(it.area[0]), height: Some(it.area[1]) };
+                let avail = Size { width: Definite(it.size[0]), height: Definite(it.size[1]) };
+                let b = self.compute(it.node, Inputs { baseline: true, ..Inputs::measure(known, parent, avail) }).baseline;
+                base.push((i, it.m.v.top + b));
+            }
+            for &(i, b) in &base {
+                let row = g.items[i].span[1].0;
+                let most = base.iter().filter(|(j, _)| g.items[*j].span[1].0 == row).map(|p| p.1).fold(0.0, f32::max);
+                shift[i] = most - b;
+            }
+        }
+        for (i, &shift) in shift.iter().enumerate() {
+            let (y0, _) = area(&g.tracks[1], g.items[i].span[1]);
             let it = &g.items[i];
             let x0 = g.tracks[0][it.span[0].0].pos;
             let mut pos = [0.0; 2];
@@ -931,7 +963,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 extra_end[a] = ee;
             }
             let x = if rtl { left + inner_w - x0 - pos[0] - it.m.v.right - it.size[0] } else { left + x0 + pos[0] + it.m.v.left };
-            let y = top + y0 + pos[1] + it.m.v.top;
+            let y = top + y0 + pos[1] + it.m.v.top + shift;
             let size = Size { width: it.size[0], height: it.size[1] };
             let known = Size { width: Some(size.width), height: Some(size.height) };
             let parent = Size { width: Some(it.area[0]), height: Some(it.area[1]) };

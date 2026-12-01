@@ -98,7 +98,6 @@ const STYLES: &str = "
   summary { cursor: pointer }
   summary::before { content: '\\25B8  ' }
   details[open] > summary::before { content: '\\25BE  ' }
-  video { background-color: black }
   video:not([width-hint]) { width: 300px }
   video:not([height-hint]) { height: 150px }
   audio { width: 300px; height: 54px; background-color: #f1f3f4 }
@@ -117,6 +116,15 @@ const DIALOG_STYLES: &str = "
   dialog { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 1em; border-width: 1px; border-color: black; background-color: white; color: black }
   dialog:not([open]) { display: none }
   dialog[modal] { box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.1) }
+}
+";
+
+/// The look of the preset's own `video`, a placeholder: a dark box. (A
+/// player, rf-video's, draws nothing where it has no picture, as in a
+/// browser.)
+const VIDEO_STYLES: &str = "
+@layer preset-html {
+  video { background-color: black }
 }
 ";
 
@@ -310,6 +318,8 @@ impl Ui {
         add(self, "img", "image", "HTML preset: an image. Its picture fills the box (object-fit: fill), as on the web.", &[("fit", Value::from("fill"))], vec![text("alt").with_doc("Text for when the image cannot be seen.")]);
         // forms, media, details, dialog (html_elements.rs)
         let had_dialog = self.ctx.registry().find(self.ctx.intern("dialog")).is_some();
+        // (with rf-video, `video` is its player)
+        let had_video = self.ctx.registry().find(self.ctx.intern("video")).is_some();
         self.html_more_types();
 
         let find = |ui: &Ui, name: &str| ui.ctx.registry().find(ui.ctx.intern(name));
@@ -361,6 +371,9 @@ impl Ui {
         let mut styles = if had_dialog { STYLES.to_string() } else { format!("{STYLES}{DIALOG_STYLES}") };
         if !had_widgets {
             styles.push_str(FIELD_STYLES);
+        }
+        if !had_video {
+            styles.push_str(VIDEO_STYLES);
         }
         styles.push_str(&self.html_content_box(first_own));
         let (sheet, _) = rf_markup::parse_stylesheet_partial(&styles);

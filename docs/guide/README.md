@@ -244,6 +244,7 @@ Short pages for one task each, step by step, with one tested example. Each has "
 | [native-widgets.md](native-widgets.md) | a widget that measures, paints and handles input in your own code (Rust, C, C++): huge grids, scopes, editors |
 | [node-graph.md](node-graph.md) | `rf-nodegraph`: a node editor where the nodes are real UI (widgets inside), with ports, wires styled by CSS, pan and zoom, a minimap, undo; 5,000 nodes stay fast |
 | [terminal.md](terminal.md) | `rf-terminal`: a terminal element that runs a program on a pty, or shows the bytes of the app's own transport (SSH, a serial port) with keys out as actions; colors by CSS variables |
+| [video.md](video.md) | `rf-video`: the `video` element as a player (`src`, `autoplay`, `loop`, `poster`, `object-fit`; `paused`, `current-time` and `playback-rate` as properties; the events as actions); GStreamer on Linux and a built-in format for every platform; no sound yet |
 | [custom-widgets-modeler.md](custom-widgets-modeler.md) | building a large widget of your own, shown on the modeler's 3D view: the picture, overlays, input, the gizmo, picking, undo by snapshot, a shared document, pointer lock, tests |
 | [cookbook.md](cookbook.md) | 34 complete recipes: forms, validation, undo, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests, a single binary |
 | [testing.md](testing.md) | `rf-testkit`: drive your app in tests like a user (locators, clicks, keys, waiting, checks, screenshots, goldens) |
@@ -295,7 +296,7 @@ When PowerShell does not allow scripts, use the `.cmd` file, or run the `.ps1` f
 These are **not** in this guide because they do not exist yet (`docs/ROADMAP.md` has the full list):
 
 - iOS and Android platform layers.
-- Video playback and PDF viewing.
+- Sound and controls for video ([video.md](video.md) plays pictures), and PDF viewing.
 - Images and other nodes inside rich text (embeds); the editing itself is in [rich-text.md](rich-text.md).
 - Tray icons, printing, spell checking.
 - More script languages (AngelScript is in [scripting.md](scripting.md), JavaScript and TypeScript in [typescript.md](typescript.md)).

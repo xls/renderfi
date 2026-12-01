@@ -984,6 +984,55 @@ impl Ui {
         }
     }
 
+    /// After a layout: every scroll offset in [0, max] of its container,
+    /// as in a browser when the content gets shorter or the box larger
+    /// (a page that switches to a short one goes up to the new end, and
+    /// its fixed boxes take presses where they show). A glide, a fling or
+    /// a snap that is past the new end stops at it; a bounce back to an
+    /// edge that is still there goes on, and so does a container that a
+    /// finger or the mouse holds (it may be pulled past an edge).
+    pub(crate) fn clamp_scroll_offsets(&mut self) {
+        if self.input.scroll.is_empty() {
+            return;
+        }
+        let p = &self.input.physics;
+        let held = |n: NodeId| (p.latched == Some(n) && (p.touching || p.momentum)) || p.mouse.and_then(|d| d.node) == Some(n);
+        let mut fix = Vec::new();
+        for (&n, &(x, y)) in &self.input.scroll {
+            // (a node with no layout now, one not shown, keeps its offset)
+            if self.frame.layout(n).is_none() || held(n) {
+                continue;
+            }
+            let (mx, my) = self.frame.max_scroll(n);
+            let motion = p.motions.iter().find(|m| m.node == n);
+            let mut to = [x, y];
+            let mut stop = [false; 2];
+            for (i, max) in [mx, my].into_iter().enumerate() {
+                if (0.0..=max).contains(&to[i]) {
+                    continue;
+                }
+                let bounce = motion.is_some_and(|m| matches!(m.axes[i], Curve::Spring { .. }) && m.axes[i].rest().is_some_and(|r| (0.0..=max + SETTLED).contains(&r)));
+                if !bounce {
+                    to[i] = to[i].clamp(0.0, max);
+                    stop[i] = motion.is_some();
+                }
+            }
+            if to != [x, y] {
+                fix.push((n, (to[0], to[1]), stop));
+            }
+        }
+        for (n, to, stop) in fix {
+            if let Some(m) = self.input.physics.motions.iter_mut().find(|m| m.node == n) {
+                for (axis, stop) in m.axes.iter_mut().zip(stop) {
+                    if stop {
+                        *axis = Curve::Still;
+                    }
+                }
+            }
+            self.place(n, to);
+        }
+    }
+
     /// One motion at `now`. False when it has ended.
     fn step(&mut self, m: &mut Motion, now: f64) -> bool {
         if self.scroller(m.node).is_none() {

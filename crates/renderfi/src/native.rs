@@ -2257,6 +2257,13 @@ impl Ui {
         store.scan_all = true;
     }
 
+    /// Is the type of `node` (or a base of it) a native widget's? True
+    /// before the instance of a new node is made.
+    pub(crate) fn is_native_type(&mut self, node: NodeId) -> bool {
+        let Some(ty) = self.ctx.node(node).map(|n| n.ty) else { return false };
+        self.native.get_mut().factory(&self.ctx, ty).is_some()
+    }
+
     /// Is `node` a native widget with a live instance?
     pub fn is_native(&self, node: NodeId) -> bool {
         self.native.borrow().has(node)
@@ -2423,9 +2430,9 @@ impl Ui {
     }
 
     /// The node takes no input: `disabled` or `inert` here or above, or
-    /// outside the active focus scope.
+    /// outside the focus scope that holds the pointer.
     fn native_off(&self, node: NodeId) -> bool {
-        self.frame.layout(node).is_some_and(|l| l.is_off()) || !self.in_scope(node)
+        self.frame.layout(node).is_some_and(|l| l.is_off()) || !self.in_pointer_scope(node)
     }
 
     /// Where the focus is, for the paint hook.

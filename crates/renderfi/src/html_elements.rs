@@ -276,7 +276,9 @@ impl Ui {
                 "level" => self.ctx.set(node, atoms::LEVEL, v.as_str()),
                 "setsize" => self.ctx.set(node, atoms::SET_SIZE, v.as_str()),
                 "posinset" => self.ctx.set(node, atoms::POS_IN_SET, v.as_str()),
-                "modal" => self.ctx.set(node, atoms::MODAL, truth()),
+                // (`aria-modal` stays as written: the style pass makes the
+                // node a focus scope that does not hold the pointer, see
+                // `NodeLayout::aria_modal`)
                 // a live region is a status (polite) or an alert (assertive)
                 "live" if v == "polite" || v == "assertive" => match self.ctx.get_set(node, atoms::ROLE) {
                     None => self.ctx.set(node, atoms::ROLE, if v == "polite" { "status" } else { "alert" }),
@@ -529,13 +531,20 @@ impl Ui {
             "object" => self.frame.warn("<object> is not loaded: its fallback content shows. Use an img or an svg for a picture".into()),
             "map" => self.frame.warn("<map> does nothing: image maps are not supported; put links (a) over the image".into()),
             "video" | "audio" => {
-                let what = if tag == "video" { "<video> is a placeholder: video is not played yet; it shows the poster. Play video in the app (a native widget or a render target) and show it in a canvas" } else { "<audio> is not played yet: play sound from the app with rf-audio" };
-                self.frame.warn(what.into());
+                // (a player, rf-video's `video`: it plays, and it hides
+                // the poster when its first picture shows)
+                let player = self.is_native_type(node);
+                if !player {
+                    let what = if tag == "video" { "<video> is a placeholder: it shows the poster. To play video, install rf-video before the HTML preset is turned on (rf_video::install; guide page 'Video')" } else { "<audio> is not played yet: play sound from the app with rf-audio" };
+                    self.frame.warn(what.into());
+                }
                 if let Some(poster) = attr("poster").filter(|p| !p.is_empty())
                     && let Ok(img) = self.ctx.create("img")
                 {
                     let _ = self.ctx.set(img, atoms::SRC, poster);
-                    let _ = self.set_style(img, "width: 100%; height: 100%; object-fit: contain");
+                    // (the poster of a player is placed like its pictures)
+                    let style = if player { "width: 100%; height: 100%; object-fit: inherit; object-position: inherit" } else { "width: 100%; height: 100%; object-fit: contain" };
+                    let _ = self.set_style(img, style);
                     let _ = self.ctx.append_child(node, img);
                 }
             }
@@ -596,6 +605,10 @@ impl Ui {
         for v in live {
             let value = match v.value {
                 Live::Css(css) => css,
+                // (a bound attribute of the svg itself that the node takes,
+                // `class`, `on-click`, `aria-label`, is bound on the node; the
+                // picture's, `viewBox`, `preserveAspectRatio`, go on)
+                Live::Bound(ref expr, pos) if v.element == 0 && !self.is_svg_own_attr(node, &Attr { name: v.name.clone(), value: AttrValue::Binding(expr.clone()), pos }) => continue,
                 Live::Bound(expr, pos) => {
                     let var = format!("--rf-shape-{}-{}", v.element, v.name);
                     let a = Attr { name: var.clone(), value: AttrValue::Binding(expr), pos };
@@ -608,7 +621,9 @@ impl Ui {
             };
             lines.push_str(&format!("{}\t{}\t{}\n", v.element, v.name, value));
         }
-        let _ = self.ctx.set(node, ATTR, lines.as_str());
+        if !lines.is_empty() {
+            let _ = self.ctx.set(node, ATTR, lines.as_str());
+        }
     }
 
     /// The `width` or `height` attribute of an `<svg>` (inline or with
@@ -837,8 +852,10 @@ fn svg_source(doc: &Document, i: usize) -> (String, Vec<LiveValue>) {
                         AttrValue::String(s) => s.as_str(),
                         AttrValue::Flag => "",
                         AttrValue::Binding(expr) => {
-                            if !top {
-                                live.push(LiveValue { element, name: a.name.clone(), value: Live::Bound(expr.clone(), a.pos) });
+                            // (on the svg itself: those of the picture, `viewBox`, are
+                            // picked by `live_shape_values`; the rest are the node's)
+                            if !top || !matches!(a.name.as_str(), "width" | "height") {
+                                live.push(LiveValue { element, name: svg_case(&a.name, SVG_ATTRS).to_string(), value: Live::Bound(expr.clone(), a.pos) });
                             }
                             continue;
                         }

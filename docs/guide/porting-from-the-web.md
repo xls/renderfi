@@ -127,7 +127,8 @@ The app loads it with `ui.load_markup(text)` and reads the actions that `ui.inpu
 | `dialog` | the `dialog` widget of rf-widgets, or without it a box that shows while `open` is set; `modal` makes it modal (see [Dialogs](#dialogs)) |
 | `picture`, `source` | the `img` inside gets the first `srcset` URL of the first `source` whose `type` can be read |
 | `svg` with SVG markup inside | the `svg` node; the markup is its picture (`<svg viewBox=".."><path d=".."/></svg>`) |
-| `video`, `audio` | a placeholder that shows the `poster`; media does not play yet (a warning says so) |
+| `video` | with rf-video installed (`rf_video::install`, before the preset): a player with HTML's attributes, the DOM properties as node properties and the events as actions, without sound: [Video](video.md). Without it: a placeholder that shows the `poster` (a warning says so) |
+| `audio` | a placeholder; sound does not play yet (a warning says so) |
 | `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th`, `caption` | the table is a grid, the cells are its items: see below |
 | `head`, `title`, `meta`, `base` | read and not shown (`base` changes no paths: they are from the asset root) |
 | `noscript`, `template`, `colgroup`, `col`, `track`, `area`, `optgroup` | not shown (`display: none`), as in a browser that runs scripts. The options of an `optgroup` are its select's options |
@@ -284,6 +285,8 @@ A `button` in a `form` submits it, unless it has `type="button"` or an `on-click
 `<dialog>` is the dialog widget of rf-widgets when the widgets are registered (`open`, `modal`, `title`, buttons: see [Widgets](widgets.md)). Without them it is a box in the middle of the window that shows while `open` is set.
 `showModal()` is the attribute `modal` with `open`: the dialog is a focus scope (Tab stays inside, the rest of the page is inert), the page behind is dimmed, and Escape closes it and sends its `on-close` (default `close`). `close()` is `ui.set(dialog, "open", false)`.
 
+`aria-modal="true"` changes the keyboard and the accessibility tree only, as in a browser: Tab stays inside, and screen readers see only the scope. The pointer still reaches the rest of the page, so a tap on a drawer's scrim beside its `aria-modal` panel closes the drawer. Only a `<dialog>` with `modal` (`showModal()`) and `inert` make the rest of the page inert.
+
 A modal scope (`modal`, or `role="dialog" aria-modal="true"`) moves the focus into itself when it opens, for keyboard and screen reader users. Browsers do that only for `<dialog>`; an app with a `div` dialog focuses its panel from script. renderfi picks the node like this: the first node with `autofocus`, else the scope or one of its children with `tabindex="-1"` (the panel), else the first focusable node. As in browsers, `:focus-visible` matches this focus only when the last input was a key: after a click or a tap no focus ring shows. Text fields always match.
 
 ### details and summary
@@ -298,7 +301,7 @@ A modal scope (`modal`, or `role="dialog" aria-modal="true"`) moves the focus in
 | `disabled=""`, `inert="inert"` ... | the boolean attributes of HTML are true when they are there, with any of the values React writes (empty or the name) |
 | a bound boolean: `disabled={busy}`, `aria-selected={on}` | what React renders. On `aria-*` and `data-*` the text `"true"` or `"false"`, so `[aria-selected="true"]` matches and `[aria-selected="false"]` matches the other side. On the boolean attributes (`disabled`, `hidden`, `open`, `required`, `readonly`, `checked` ...) the attribute is there when true and gone when false, so `[disabled]` matches only when true. A change of the value styles the node again |
 | `data-*` | kept as text on any node: `ui.get(node, "data-id")`, CSS `[data-state="open"]`, `content: attr(data-label)` |
-| `aria-*` | kept as written (CSS `[aria-expanded="true"]` works), and mapped: `aria-label` is `label`, `aria-labelledby` `labelled-by`, `aria-describedby` `described-by`, `aria-controls` `controls`, `aria-activedescendant` `active-descendant`, `aria-expanded` `expanded`, `aria-selected` `selected`, `aria-checked` `checked`, `aria-level` `level`, `aria-modal` `modal`. `aria-hidden="true"` leaves the node and what is inside it out of the accessibility tree; `aria-disabled="true"` makes it disabled for screen readers only; `aria-live="polite"` and `"assertive"` give the role `status` and `alert` |
+| `aria-*` | kept as written (CSS `[aria-expanded="true"]` works), and mapped: `aria-label` is `label`, `aria-labelledby` `labelled-by`, `aria-describedby` `described-by`, `aria-controls` `controls`, `aria-activedescendant` `active-descendant`, `aria-expanded` `expanded`, `aria-selected` `selected`, `aria-checked` `checked`, `aria-level` `level`; `aria-modal="true"` makes a focus scope that does not hold the pointer (see [Dialogs](#dialogs)). `aria-hidden="true"` leaves the node and what is inside it out of the accessibility tree; `aria-disabled="true"` makes it disabled for screen readers only; `aria-live="polite"` and `"assertive"` give the role `status` and `alert` |
 | `role` | the role of the same name; `presentation` is `none`, `img` `image`, `main`, `banner`, `article` and the other landmarks `region`. An unknown role gives a warning |
 | `title` | kept; with rf-widgets it is the tooltip |
 | `hidden` | `display: none` (a rule of yours can show it again, as on the web) |
@@ -323,7 +326,7 @@ A modal scope (`modal`, or `role="dialog" aria-modal="true"`) moves the focus in
 - **A box has one overflow mode**: the stronger of `overflow-x` and `overflow-y`.
 - **`::before` and `::after`** make real child nodes (of the types `pseudo-before` and `pseudo-after`), so code that lists a node's children sees them; selectors do not count them. `content` takes strings and `attr()`; `counter()` is not supported. See [CSS](css.md#before-and-after).
 - **Forms** do not go to a server. A submit is an action with the form's data; the app sends it where it wants. Validation is rf-app-kit's. Many input types are widgets of rf-widgets (see [Forms](#forms)).
-- **Media**: `<video>` and `<audio>` do not play; they are placeholders (a warning says so). Play sound with rf-audio.
+- **Media**: `<video>` plays when the optional crate rf-video is installed, without sound and without controls ([Video](video.md)); else it is a placeholder (a warning says so). The web's `video.play()`, `video.currentTime = t` and `video.playbackRate = r` are the properties `paused`, `current-time` and `playback-rate`; `onTimeUpdate` and the other events are `on-timeupdate` and so on. `<audio>` does not play: play sound with rf-audio.
 - **Old HTML** is left out: `<font>`, `<center>`, `<big>`, `<tt>`, `<strike>`, `<marquee>`, `bgcolor`, `align`, quirks mode. Such an element is an unknown element (an inline element), and its warning names what to write instead. `<iframe>`, `<object>` and `<embed>` show no other document: load it as a sandboxed document.
 - **Modern CSS carries over**: nesting (`&`), `@font-face` (TTF, OTF and WOFF; not WOFF2), variable fonts, `@media (prefers-color-scheme: dark)` (the app can choose with `ui.set_preferred_color_scheme`), `@container`, `@layer`, `@scope`, grid areas and `repeat(auto-fill, ...)`, `conic-gradient`, `line-clamp`, `text-align: justify`, `::placeholder`, `::selection`, `:lang()`, `:dir()`. The warnings say what is left out.
 
@@ -377,5 +380,5 @@ What to do with the script of a web page, in this order:
 6. Replace floats and table tricks with Flex or Grid.
 7. The page looks like a browser's (16 px, black on white, content boxes); set a root font size and colors for the app's theme.
 8. Forms: register rf-widgets (date, time, color, number, checkbox, radio, range, select, progress) and rf-app-kit's forms (validation) before loading. Handle the form's `on-submit` action: its payload is the form's data. With rf-app, give the actions to `HtmlFiles` for file inputs.
-9. Turn `<video>` and `<audio>` into the app's own media code; they only show a poster.
+9. Video: add rf-video and call `rf_video::install` before the preset; the `<video>` markup stays ([Video](video.md)). Turn `<audio>` into the app's own code with rf-audio.
 10. React output: `className` becomes `class`, `htmlFor` becomes `for`, and `style={{...}}` becomes CSS text. JSX that the build turned into HTML is the input of this page, not the JSX.

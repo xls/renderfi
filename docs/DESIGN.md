@@ -2477,6 +2477,92 @@ that joins the two, as the `<terminal>` element. It was the view of
   Cargo project of its own, outside the workspace, because it uses crates
   from crates.io (russh, tokio); the library itself still has none.
 
+### 2.13 Video (`rf-video`, 2026-12-01)
+
+Video is an optional crate. The core does not use it and does not grow:
+without `rf_video::install` the HTML preset's `<video>` stays the
+placeholder that shows the poster. Phase 1 plays pictures only (no sound).
+
+- **One element, driven by properties.** `rf_video::install(&mut ui)`
+  registers the type `video` as a native widget, before the HTML preset
+  is turned on (the preset keeps a name that is already a type, as it does
+  for rf-widgets). The attributes are HTML's: `src` (or a `<source>`
+  child), `poster`, `autoplay`, `loop`, `muted`, `controls`, `preload`,
+  `playsinline`. The DOM properties are node properties: `paused`,
+  `current-time` (set it to seek), `playback-rate`, and, set by the
+  player, `duration`, `ended`, `video-width`, `video-height`,
+  `ready-state`. So markup, bindings, CSS selectors and every language
+  binding control a video with the calls they have. For code there is one
+  function with an info struct: `rf_video::video(ui, node, &VideoInfo)`
+  (command: query, play, pause, seek, rate) returns a `VideoState`.
+- **Events are actions**: `on-loadedmetadata`, `on-playing`, `on-pause`,
+  `on-ended`, `on-timeupdate` (at most 4 per second, as browsers do) and
+  `on-error`, sent like the animation events (`motion_events.rs`): a
+  named handler is an action, a handler in braces runs at once.
+- **Decoders are providers**, as in rf-image. `Provider::open(&Source)`
+  gives a `Decoder`: `info`, `seek(time)`, `next_frame(&mut Frame)`. A
+  decoder is a pull source and knows nothing of clocks. The providers of
+  a UI are asked in order; an app or a plugin can add its own.
+  - built in: AVI with uncompressed RGB frames or Motion JPEG (rf-image's
+    decoder). Small, the same on every platform and the web, so tests
+    and samples run anywhere. `rf_video::avi::Writer` writes such a file.
+  - Linux: GStreamer, opened at run time (`rf-syslib`, like PipeWire in
+    rf-audio). No link-time dependency: a build needs no GStreamer, and
+    an app on a machine without it shows the poster and sends `error`.
+    The pipeline is a `playbin` that plays only the pictures (`flags=1`,
+    so the sound is not decoded) into `videoconvert ! appsink` with
+    `sync=false`: the decoder runs ahead as far as the small queue
+    allows, the UI clock decides what shows. (`uridecodebin` with video
+    caps fails on a file that also has sound.)
+  - Windows: Media Foundation's source reader (`IMFSourceReader`,
+    `ReadSample`), the same pull model. Stub in phase 1.
+  - macOS: AVFoundation (`AVAssetReader` for files,
+    `AVPlayerItemVideoOutput` for streams). Stub in phase 1.
+  - web: the browser plays (`HTMLVideoElement`); its picture is copied
+    to a texture (`copyExternalImageToTexture`). It is not a `Decoder`:
+    the browser owns the clock. Phase 2; the built-in decoder is built
+    for the web now (inside the update: the web has no threads).
+- **The UI clock is the media clock.** The player keeps an anchor (media
+  time at a UI time) and the rate; the media time is worked out from
+  `Ui::now`, never counted per frame. So `set_time` in a test moves a
+  video like an animation, a rate change or a pause is a new anchor, and
+  a video that was hidden for a minute is at the right place when it
+  shows again. When the decoder has no frame yet (start, seek, a slow
+  network), the clock stops until one arrives.
+- **Threads.** One worker per open video decodes into a queue of 3
+  frames and sleeps when it is full. A seek bumps a generation number, so
+  frames of the old position are dropped. With `loop` the worker starts
+  again at the end by itself, so a loop has no gap. Without threads (the
+  web, tests that want exact frames) the same pump runs inside the tick.
+- **Wake-ups follow the video.** A playing video sets one timer
+  (`WidgetCx::request_tick_at`) for the time its next frame is due, so
+  the loop wakes 24 times a second for a 24 fps video, not at the rate
+  of the display. When the timer fires, the widget asks for a frame
+  (`request_frame`), which the engine gives only to a widget that can be
+  seen: a hidden or scrolled-away video gets none, sets no new timer,
+  pops no frames (the worker sleeps on its full queue) and costs nothing.
+  Only a video that does not loop keeps one timer, for its `ended`. A
+  paused or ended video has no timer at all.
+- **Memory.** The frame buffers go around: the widget hands the buffer of
+  the frame before the last one back to the worker (4 or 5 buffers per
+  video, no allocation per frame). A frame is an `rf_render::Image` with
+  a stable id and a new version, so the renderers draw it through the
+  path for pictures that change every frame (no new texture per frame).
+  The picture is placed with `object-fit` and `object-position` by the
+  same code as an image. Phase 2: frames in YUV (NV12) straight to a
+  texture of their own, without the CPU copy and scale.
+- **When it cannot play** (no decoder, a broken file, no GStreamer) the
+  widget draws nothing, so the poster or the colour behind shows, and
+  sends `error`. The poster is an `img` child: the preset makes it from
+  the `poster` attribute; the player hides it when the video plays or
+  was moved and has a picture, as a browser does.
+- **Sound** is left out in phase 1: every video plays as if `muted`.
+  Phase 2 gives the decoder's sound to an rf-audio mixer channel and
+  takes the media clock from the sound device while sound plays.
+- **C and the bindings** (phase 2): `rfEnableVideo(ctx)` in a `video`
+  feature of the C library, like `rfEnableTerminal`. Nothing else is
+  needed, because a video is controlled by properties and actions.
+
 ## 3. The C ABI and the spec
 
 `spec/renderfi.rfspec` is the single source of truth. `cargo run -p rf-gen`
@@ -4879,7 +4965,8 @@ Flutter was not installed):
    scroll-driven animations, masks, `border-image` and more; the counts
    are in docs/parity.md); the CPU renderer as an opt-in feature (§10).
 
-**Next:** iOS and Android are on hold. Video, printing and the hard, rare
+**Next:** iOS and Android are on hold. Video has its first phase (§2.13).
+Printing and the hard, rare
 CSS (masonry, Indic shaping, upright CJK in vertical text) are open; the
 list is in ROADMAP.md. The items below are the older plan, kept for its
 reasons; most of it is done.

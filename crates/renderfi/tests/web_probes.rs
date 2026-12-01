@@ -22,6 +22,10 @@
 //!   argument).
 //! - `top 20 30 = #pic`: the topmost node at that point of the window is
 //!   the node or a node inside it (the paint order).
+//! - `hit 150 50 = .scrim`: the node a press at that point reaches
+//!   (`Ui::hit_test`: the pointer, with `pointer-events`, `inert` and the
+//!   focus scopes) is the node or a node inside it; `hit 150 50 = none`:
+//!   no node takes it.
 //!
 //! Values: `x y w h right bottom mid` (the layout box; `mid` is the
 //! middle in x), `sx sy sw sh smid` (the box of the dump; `smid` is its middle in x), `lines` (lines of
@@ -333,6 +337,49 @@ const PROBES: &[Probe] = &[
     // text, <br> and text in a grid or flex box are one anonymous item with two lines (Chromium: lines
     // at y 42 and 60 in the 120 px box); in a span the <br> breaks the line too (gap 131)
     probe("grid-br-text.rfml", 300.0, 700.0, &["#a lines = 2", "#bs lines = 2", "#c lines = 2", "#d lines = 2", "#es lines = 2", "#f lines = 2", "#bs mid = 80", "#bs h > 40", "#bs y > 140", "#bs bottom < 220", "#es h = #bs h"]),
+    // three bubbles cut out of a rect by a mask (Chromium's pixels: white
+    // in the front bubble, the page's blue outside the bubbles)
+    probe("kindmark.rfml", 300.0, 170.0, KINDMARK),
+    // the same with the mask's id and the rect's mask attribute written by
+    // expressions (gap 110)
+    probe("svg-bound-id.rfml", 300.0, 170.0, KINDMARK),
+    // a grid span in a span that is a flex item: a block box of the item,
+    // as wide as it (gap 111; Chromium 277 in all three rows)
+    probe("grid-in-flex-item-span.rfml", 412.0, 400.0, &["#g1 w = 277", "#g2 w = 277", "#g3 w = 277", "#g1 x = 0", "#l1 h = #g1 h", "#l2 h = #g2 h", "#g1 y = #l1 y", "#g2 y = #l2 y"]),
+    // the same for a flex span in a flex item span, a grid or flex span in a
+    // grid item span, and in a flex row item with a width (Chromium)
+    probe(
+        "box-span-in-item-span.rfml",
+        412.0,
+        400.0,
+        &["#l1 rect = 0 0 277 20", "#f1 rect = 0 0 277 20", "#l2 rect = 0 24 277 26", "#g2 rect = 3 27 271 20", "#l3 rect = 0 60 130 20", "#g3 rect = 0 60 130 20", "#l4 rect = 136 60 130 20", "#f4 rect = 136 60 130 20", "#l5 rect = 0 90 200 20", "#g5 rect = 0 90 200 20"],
+    ),
+    // (the probe scroll-shrink-fixed.rs of gap 112 scrolls and presses: it
+    // is a test of its own, tests/scroll_clamp.rs)
+    // an inline-flex or inline-grid box whose first child is a <show> that
+    // shows nothing: its baseline is its first item's, as with no show
+    // (gap 120; Chromium: each row as the row below it, 30 px up)
+    probe(
+        "inline-flex-show.rfml",
+        412.0,
+        400.0,
+        &["#b1 y = #b2 y - 30", "#f1 y = #f2 y - 30", "#f1 h = #f2 h", "#f1 w = #f2 w", "#b3 y = #b4 y - 30", "#f3 y = #f4 y - 30", "#f3 h = #f4 h", "#f3 w = #f4 w"],
+    ),
+    // a path's `d` and an svg's `viewBox` bound to data: three black squares
+    // in each box, as when written (gaps 170, 171; Chromium)
+    probe("svg-bound-path.rfml", 400.0, 140.0, SQUARES).with(qr),
+    // an empty span in a flex row with align-items: baseline: its bottom on
+    // the words' baseline (gap 172; Chromium #dots [62.4 31 155x2], the
+    // words at y 16; the exact baseline: tests/show_items.rs)
+    probe("flex-baseline-empty.rfml", 300.0, 80.0, &["#dots h = 2", "#dots y > #a y + 10", "#dots bottom < #a bottom", "#a y = 16", "#b y = 16"]),
+    // grid tracks that are calc() with a var(), also minmax() and repeat() with math (gap 191): columns 24, 32, 116, 96, 48
+    probe("grid-track-calc.rfml", 316.0, 60.0, &["no warnings", "#bar x = 172", "#bar w = 96", "#bar right = 268"]),
+    // -webkit-box-decoration-break is box-decoration-break: no warning, each line box has its own padding (gap 190)
+    probe("webkit-box-decoration-break.rfml", 300.0, 200.0, &["no warnings"]),
+    // `aria-modal` on a drawer's panel does not hold the pointer: a press
+    // on the scrim beside the panel reaches the scrim (gap 181; Chromium,
+    // document.elementFromPoint)
+    probe("aria-modal-scrim.rfml", 300.0, 300.0, &["hit 150 50 = .scrim", "hit 150 250 = .ok"]),
     // a span made a centred fit-content block (display: block; width: fit-content; margin: 0 auto) in a
     // bare <show> between blocks is a block of its own, in the middle (Chromium: x 109.6, 80.7 wide in the
     // 300 px box, right under the heading, the list 24 px under it; gap 150)
@@ -344,6 +391,21 @@ const PROBES: &[Probe] = &[
     // in a line (Chromium: #a, #b, #c 200 x 40; gap 200)
     probe("hidden-input.rfml", 300.0, 400.0, &["#a h = 40", "#b h = 40", "#c h = 40", "#boxA y = #a y", "#boxB y = #b y", "#d h = 40", "#e h = #f h", "#e2 x = #f2 x", "#e2 y = #e1 y", "#g1 w > 10"]),
 ];
+
+/// The pixels of svg-bound-path.rfml (Chromium): in each box the square at
+/// the top left and the one in the middle are black, between them white.
+const SQUARES: &[&str] = &["no warnings", "pixel 50 50 = 0x000000", "pixel 80 50 = 0xffffff", "pixel 70 70 = 0x000000", "pixel 180 50 = 0x000000", "pixel 210 50 = 0xffffff", "pixel 200 70 = 0x000000", "pixel 310 50 = 0x000000", "pixel 340 50 = 0xffffff", "pixel 330 70 = 0x000000"];
+
+/// The data of svg-bound-path.rfml: the path of the squares and the viewBox.
+fn qr(ui: &mut Ui) {
+    ui.set_data("d", "M1 1h2v2h-2zM5 1h2v2h-2zM3 3h2v2h-2z");
+    ui.set_data("vb", "0 0 8 6");
+}
+
+/// The pixels of the KindMark probes (Chromium, 300 x 170). The marks with
+/// the same mask id (3 and 4) are checked away from the count: Chromium
+/// takes the first mask of the page for both.
+const KINDMARK: &[&str] = &["no warnings", "pixel 17 52 = 0xffffff", "pixel 18 52 = 0xffffff", "pixel 23 52 = 0xffffff", "pixel 36 141 = 0xffffff", "pixel 37 139 = 0xffffff", "pixel 36 138 = 0xffffff", "pixel 14 22 = 0xffffff", "pixel 25 25 = 0x2a2acc", "pixel 10 12 = 0x2a2acc", "pixel 27 55 = 0x2a2acc", "pixel 11 44 = 0x2a2acc", "pixel 14 111 = 0xff66cc", "pixel 25 115 = 0x2a2acc", "pixel 48 146 = 0x2a2acc", "pixel 36 133 = 0x2a2acc"];
 
 /// The page of a probe, laid out, its pictures loaded.
 fn load(p: &Probe) -> Ui {
@@ -482,6 +544,23 @@ fn check(ui: &mut Ui, line: &str, size: (f32, f32)) -> Result<(), String> {
             }
             let got = got.map_or("nothing".to_string(), |n| format!("{n:?} ({:?})", ui.get(n, "class").ok()));
             Err(format!("the topmost node at {x}, {y} is {got}"))
+        }
+        ["hit", x, y, "=", sel] => {
+            let (x, y) = (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap());
+            let hit = ui.hit_test(x, y);
+            let want = if sel == "none" { None } else { Some(node(ui, sel)?) };
+            let mut at = hit;
+            while let (Some(n), Some(w)) = (at, want) {
+                if n == w {
+                    return Ok(());
+                }
+                at = ui.context().node(n).and_then(|n| n.parent);
+            }
+            if want.is_none() && hit.is_none() {
+                return Ok(());
+            }
+            let got = hit.map_or("nothing".to_string(), |n| format!("{n:?} ({:?})", ui.get(n, "class").ok()));
+            Err(format!("a press at {x}, {y} reaches {got}"))
         }
         [sel, kind @ ("rect" | "screen"), "=", ..] => {
             let want: Vec<f32> = words[3..].iter().map(|v| v.parse().unwrap()).collect();
