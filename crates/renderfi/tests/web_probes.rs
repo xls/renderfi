@@ -453,6 +453,9 @@ const PROBES: &[Probe] = &[
     // gap 320: the style attribute's border-color over a sheet's `border: 2px solid`, which a
     // `border-top` rule elsewhere made the engine split into sides (Chromium: #a draws nothing)
     probe("320-inline-border-color-lost.rfml", 140.0, 80.0, &["pixel 32 9 = 0x000000", "pixel 96 9 = 0xff0000"]),
+    // gap 363: a select with padding is as tall as an input with the same rule: its line,
+    // the padding and the border (Chromium: 43 for both with Arial)
+    probe("363-select-padding-height.rfml", 300.0, 200.0, &["#a h = #b h", "#c h = #b h", "#a w = 200", "#a h > 40"]),
 ];
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at
@@ -484,6 +487,9 @@ fn load(p: &Probe) -> Ui {
     ui.set_root(root).unwrap();
     let (w, h) = p.size;
     ui.set_time(0.0);
+    ui.update(w, h);
+    // the widgets make their parts (a select's text), as in an app
+    let _widgets = rf_widgets::Widgets::new(&mut ui).unwrap();
     ui.update(w, h);
     // pictures decode on worker threads: frames until all are in (5 s at most)
     for _ in 0..5000 {

@@ -413,7 +413,8 @@ fn boxes_under(t: &Test, id: &str) -> Vec<(String, f32, f32, f32, f32)> {
 /// On a page of the HTML preset with no reset, HTML elements are content
 /// boxes as in a browser, but the widgets keep their own boxes: a select
 /// and a checkbox are border boxes (as in Chromium), and the parts of a
-/// select, a combo-box and a date picker are as before.
+/// select, a combo-box and a date picker are as before (a select is at
+/// least its line and border high, as in Chromium).
 #[test]
 fn widgets_on_a_page_keep_their_boxes() {
     let t = Test::open(
@@ -431,11 +432,12 @@ fn widgets_on_a_page_keep_their_boxes() {
     assert_eq!(format!("{:?}", boxes_under(&t, "d")), r#"[("div", 0.0, 0.0, 242.0, 42.0)]"#, "a div is a content box");
     // (the boxes before the preset had browser box-sizing)
     let before = [
-        ("sel", r#"[("select", 0.0, 57.0, 200.0, 42.0), ("select-text", 21.0, 67.0, 138.0, 22.0), ("svg", 163.0, 70.0, 16.0, 16.0), ("option", 0.0, 57.0, 0.0, 0.0), ("option", 0.0, 57.0, 0.0, 0.0)]"#),
-        ("plain", r#"[("select", 204.0, 67.0, 81.359375, 22.0), ("select-text", 213.0, 67.0, 47.359375, 22.0), ("svg", 264.35938, 70.0, 16.0, 16.0), ("option", 204.0, 67.0, 0.0, 0.0), ("option", 204.0, 67.0, 0.0, 0.0)]"#),
+        // (a select with padding is its line, the padding and the border high, as in Chromium)
+        ("sel", r#"[("select", 0.0, 46.0, 200.0, 64.0), ("select-text", 21.0, 67.0, 138.0, 22.0), ("svg", 163.0, 70.0, 16.0, 16.0), ("option", 0.0, 46.0, 0.0, 0.0), ("option", 0.0, 46.0, 0.0, 0.0)]"#),
+        ("plain", r#"[("select", 204.0, 66.0, 81.359375, 24.0), ("select-text", 213.0, 67.0, 47.359375, 22.0), ("svg", 264.35938, 70.0, 16.0, 16.0), ("option", 204.0, 66.0, 0.0, 0.0), ("option", 204.0, 66.0, 0.0, 0.0)]"#),
         ("cb", r#"[("checkbox", 290.0, 42.0, 200.0, 42.0), ("check-box", 311.0, 56.0, 14.0, 14.0), ("svg", 310.0, 55.0, 16.0, 16.0), ("check-label", 290.0, 42.0, 0.0, 0.0)]"#),
         ("combo", r#"[("combo-box", 494.0, 62.0, 194.0, 22.0), ("combo-input", 495.0, 62.0, 172.0, 22.0), ("combo-arrow", 667.0, 64.0, 18.0, 18.0), ("option", 494.0, 62.0, 0.0, 0.0)]"#),
-        ("date", r#"[("date-picker", 0.0, 99.0, 154.0, 22.0), ("date-input", 1.0, 101.5, 132.0, 17.0), ("date-button", 133.0, 101.0, 18.0, 18.0)]"#),
+        ("date", r#"[("date-picker", 0.0, 110.0, 154.0, 22.0), ("date-input", 1.0, 112.5, 132.0, 17.0), ("date-button", 133.0, 112.0, 18.0, 18.0)]"#),
     ];
     for (id, want) in before {
         assert_eq!(format!("{:?}", boxes_under(&t, id)), want, "#{id}");

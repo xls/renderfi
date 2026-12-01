@@ -154,7 +154,7 @@ toolbar-overflow:hover, toolbar-overflow.open, toolbar-overflow:focus { backgrou
 
 /* ---- select, text fields: dark wells that light up with the focus -------- */
 
-select { height: 28; padding: 0 8 0 11; gap: 6; border-radius: 7; border-width: 1; border-color: var(--button-line);
+select { min-height: 28; padding: 0 8 0 11; gap: 6; border-radius: 7; border-width: 1; border-color: var(--button-line);
          background-color: var(--button); color: var(--fg) }
 select:hover, select.open { background-color: var(--button-hover); border-color: var(--control-line) }
 select:focus { border-color: var(--button-line) }
