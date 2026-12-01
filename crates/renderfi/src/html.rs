@@ -146,6 +146,21 @@ const INLINE_TEXTS: &[&str] = &["a", "label", "button", "text"];
 pub(crate) const ANONYMOUS: &str = "anonymous-text";
 /// The type of a piece of loose text in an anonymous text.
 pub(crate) const ANONYMOUS_SPAN: &str = "anonymous-span";
+/// The element types of HTML whose box is the content box by default, as
+/// in browsers (`box-sizing: content-box`): every element but `button`,
+/// `select`, `meter`, `progress`, `table` and some `input` types (what
+/// Chromium's built-in sheet makes `border-box`). Only the types the
+/// preset makes itself get it: a widget of rf-widgets (`select`, `dialog`,
+/// a checkbox) keeps its box. Outside the preset every type is
+/// `border-box`.
+const CONTENT_BOX: &[&str] = &[
+    "fieldset", "legend", "output", "datalist", "details", "summary", "dialog", "picture", "source", "video", "audio", "noscript", "template", "base", "colgroup", "col", "track", "area", "optgroup", "slot", "iframe", "embed", "object",
+    "img",
+];
+/// The built-in types that are HTML elements too: on a page of the
+/// preset they are content boxes (widgets of rf-widgets that are made of
+/// an `input` give it `border-box` themselves).
+const CONTENT_BOX_BUILTIN: &[&str] = &["span", "b", "i", "code", "input", "textarea"];
 /// Rich text spans (`span`, `b`, `i` and `code` are built in).
 /// `ruby` has no ruby layout: its `rt` follows the base text in the line,
 /// and its `rp` (the parentheses for a browser without ruby) show.
@@ -231,6 +246,8 @@ impl Ui {
         if self.html.is_some() {
             return;
         }
+        // (the types made from here on are the preset's own)
+        let first_own = self.ctx.registry().len() as u32;
         let text = |name: &str| PropDesc::new(name, Kind::String, "");
         let block = [("display", Value::from("block"))];
         let add = |ui: &mut Ui, name: &str, base: &str, doc: &str, defaults: &[(&str, Value)], props: Vec<PropDesc>| {
@@ -345,12 +362,29 @@ impl Ui {
         if !had_widgets {
             styles.push_str(FIELD_STYLES);
         }
+        styles.push_str(&self.html_content_box(first_own));
         let (sheet, _) = rf_markup::parse_stylesheet_partial(&styles);
         self.sheets.insert(0, (SHEET.to_string(), Arc::new(sheet)));
         self.rebuild_style_index();
         // (the page is white, or the color of body: frame.rs, `Canvas`)
         let body = self.type_of("body");
         self.frame.set_canvas_body(body);
+    }
+
+    /// The rules of `box-sizing` of the preset's sheet: the HTML element
+    /// types the preset made (their ids are above `first_own`) and the
+    /// built-in HTML types are content boxes, as in browsers, and so are
+    /// `::before` and `::after`. In the preset's layer, so a rule of the
+    /// page (`*, *::before, *::after { box-sizing: border-box }`) wins.
+    fn html_content_box(&self, first_own: u32) -> String {
+        let own = |name: &str| name != "table" && self.type_of(name).is_some_and(|t| t.0 > first_own);
+        let names: Vec<&str> = BLOCKS.iter().chain(TEXTS).chain(SPANS).chain(CONTENT_BOX).copied().filter(|n| own(n)).chain(CONTENT_BOX_BUILTIN.iter().copied()).collect();
+        format!(
+            "\n@layer preset-html {{\n  {}, {}, {} {{ box-sizing: content-box }}\n  input[type=search] {{ box-sizing: border-box }}\n}}\n",
+            names.join(", "),
+            rf_markup::Generated::Before.tag(),
+            rf_markup::Generated::After.tag()
+        )
     }
 
     /// True when [`Ui::use_html_preset`] was called (or markup asked for it).
@@ -372,7 +406,10 @@ impl Ui {
         if self.type_of(tag).is_none() {
             let props = if control { ["max", "min", "low", "high", "optimum", "size"].iter().map(|n| PropDesc::new(n, Kind::String, "")).collect() } else { Vec::new() };
             let doc = if control { "HTML preset: a form control whose widget (rf-widgets) is not registered: inline, like a span, and shows nothing of the control." } else { "HTML preset: an element that HTML and the app do not define (HTMLUnknownElement): inline, like a span." };
-            let ty = self.ctx.add_type(tag, "span", doc, &[], props).ok()?;
+            // (a content box, as an element of HTML is: see `CONTENT_BOX`;
+            // the controls, `select`, `progress` and `meter`, are border boxes)
+            let defaults = if control { Vec::new() } else { vec![("box-sizing", Value::from("content-box"))] };
+            let ty = self.ctx.add_type(tag, "span", doc, &defaults, props).ok()?;
             if control
                 && let Some(h) = self.html.as_mut()
             {

@@ -202,6 +202,8 @@ pub trait BackendImpl {
     fn set_virtual_clock(&mut self, _interval: Duration) {}
     /// See `Platform::advance_clock`. Only the headless backend takes it.
     fn advance_clock(&mut self, _by: Duration) {}
+    /// See `Platform::set_display_silent`. Only the headless backend takes it.
+    fn set_display_silent(&mut self, _silent: bool) {}
     /// See `Platform::display_ticker`. Only the headless backend has one.
     fn display_ticker(&self) -> Option<Arc<dyn TickImpl>> {
         None

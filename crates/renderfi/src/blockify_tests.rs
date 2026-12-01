@@ -516,6 +516,7 @@ fn an_inline_flex_span_places_its_own_words() {
 const CHIPS: &str = r#"<link rel="preset" href="html">
 <body style="margin: 0; padding: 10px; font: 700 11px sans-serif">
   <style>
+    *, *::before, *::after { box-sizing: border-box }
     .col { display: flex; flex-direction: column; align-items: center; width: 300px; gap: 8px; padding: 8px 0 }
     .chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid #888; white-space: nowrap }
     .live::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor }

@@ -50,6 +50,15 @@
 //!   ([`DisplayClock::holds`]: a display link is not paused), and a
 //!   request that comes then is answered at once, for the display frame
 //!   that just started (it is counted: `FrameCounts::late_requests`).
+//! - **A late display does not stop the app.** The app waits for a frame
+//!   event only while the display owes it one. When the display does not
+//!   tell its frame in time (a frame callback that does not come), the
+//!   clock gives the frame event by itself ([`DisplayClock::deadline`]):
+//!   after [`late_wait`] the first time, so one lost frame event costs a
+//!   few display frames and not more. Each further frame event that the
+//!   clock has to give by itself waits twice as long, up to [`STALLED`]
+//!   (a hidden window gets no frame callbacks: it goes on slowly, and costs
+//!   little). The first frame the display tells again starts over.
 
 // The web backend uses a part of the clock: a browser tells no refresh rate.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -63,11 +72,19 @@ use crate::{FrameSource, FrameTime};
 /// The frame interval when the display's refresh rate is not known.
 pub const DEFAULT_FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 
-/// A display that says nothing for this long after a frame (a hidden
-/// window gets no frame callbacks) still gives a frame event: animations
-/// of a hidden window go on slowly, and a window system that never
-/// answers cannot stop the app.
+/// The longest wait for a display that says nothing after a frame (a
+/// hidden window gets no frame callbacks): it still gives a frame event
+/// after this time, so animations of a hidden window go on slowly, and a
+/// window system that never answers cannot stop the app. See
+/// [`late_wait`] for the first such wait.
 pub const STALLED: Duration = Duration::from_millis(250);
+
+/// How long the clock waits for the display to tell a frame that it owes,
+/// the first time (see the module text): three display frames, and at
+/// least 20 ms. Then the clock gives the frame event by itself.
+pub fn late_wait(interval: Duration) -> Duration {
+    (interval * 3).max(Duration::from_millis(20))
+}
 
 /// The frame interval of a screen with `hz` frames per second. Values
 /// that cannot be right (0 and 1 mean "default" on Windows) give 60 Hz.
@@ -170,6 +187,9 @@ pub struct DisplayClock {
     served_at: Option<Instant>,
     /// A display frame of the run found no request.
     missed: bool,
+    /// Frame events in a row that the clock gave by itself, because the
+    /// display did not tell its frame in time (see the module text).
+    silent: u32,
     counts: FrameCounts,
 }
 
@@ -177,7 +197,7 @@ impl DisplayClock {
     /// A clock that the display drives (`FrameSource::Display`), a timer
     /// (`FrameSource::Timer`) or a test (`FrameSource::Virtual`).
     pub fn new(interval: Duration, source: FrameSource) -> DisplayClock {
-        DisplayClock { interval: sane(interval), source, phase: None, variable: false, lead: sane(interval) / 2, frame: None, pending: None, reports: false, delay: Duration::ZERO, too_late: None, suspect: None, work: Duration::ZERO, in_time: 0, late: late_frames_allowed(), requested: false, in_flight: None, seq: 0, served_at: None, missed: false, counts: FrameCounts::default() }
+        DisplayClock { interval: sane(interval), source, phase: None, variable: false, lead: sane(interval) / 2, frame: None, pending: None, reports: false, delay: Duration::ZERO, too_late: None, suspect: None, work: Duration::ZERO, in_time: 0, late: late_frames_allowed(), requested: false, in_flight: None, seq: 0, served_at: None, missed: false, silent: 0, counts: FrameCounts::default() }
     }
 
     pub fn interval(&self) -> Duration {
@@ -302,6 +322,14 @@ impl DisplayClock {
     /// start: then [`DisplayClock::deadline`] says when to call
     /// [`DisplayClock::poll`] for it.
     pub fn display_frame(&mut self, now: Instant) -> Option<FrameTime> {
+        // the display tells its frames again
+        self.silent = 0;
+        self.next_frame(now)
+    }
+
+    /// A new display frame started (told by the display, or given by
+    /// the clock in its place): see [`DisplayClock::display_frame`].
+    fn next_frame(&mut self, now: Instant) -> Option<FrameTime> {
         self.in_flight = None;
         self.counts.display_frames = self.counts.display_frames.saturating_add(1);
         if !self.requested {
@@ -432,7 +460,15 @@ impl DisplayClock {
             return Some(start);
         }
         let shown = self.in_flight.filter(|_| self.requested)?;
-        Some(if self.is_timed() { self.frame_after(shown) } else { shown + STALLED.max(self.interval * 2) })
+        Some(if self.is_timed() { self.frame_after(shown) } else { shown + self.silent_wait() })
+    }
+
+    /// How long a display that owes a frame event may say nothing (see
+    /// the module text): [`late_wait`], twice as long for each frame event
+    /// in a row that the clock gave by itself, at most [`STALLED`].
+    fn silent_wait(&self) -> Duration {
+        let longest = STALLED.max(self.interval * 2);
+        late_wait(self.interval).saturating_mul(1 << self.silent.min(8)).min(longest)
     }
 
     /// Call when [`DisplayClock::deadline`] has passed (calling it earlier
@@ -451,7 +487,14 @@ impl DisplayClock {
             self.serve(now);
             return Some(time);
         }
-        if self.deadline().is_some_and(|d| now >= d) { self.display_frame(now) } else { None }
+        if !self.deadline().is_some_and(|d| now >= d) {
+            return None;
+        }
+        if !self.is_timed() {
+            // the display did not tell this frame: the clock stands in
+            self.silent = self.silent.saturating_add(1);
+        }
+        self.next_frame(now)
     }
 
     /// A timer (or a test's virtual time) drives the clock.
@@ -692,10 +735,32 @@ mod tests {
         let mut c = DisplayClock::new(I, FrameSource::Display);
         c.presented(t0);
         assert!(c.request(t0).is_none());
-        // a hidden window: no frame from the display
-        assert_eq!(c.deadline(), Some(t0 + STALLED));
-        assert!(c.poll(t0 + ms(100)).is_none());
-        assert!(c.poll(t0 + STALLED).is_some());
+        // a hidden window: no frame from the display. The first frame
+        // event comes after three display frames (a lost frame callback
+        // costs no more), each next one waits twice as long, up to STALLED.
+        let mut at = t0;
+        let mut waits = Vec::new();
+        for _ in 0..6 {
+            let due = c.deadline().expect("a frame is owed");
+            assert!(c.poll(due - Duration::from_micros(1)).is_none(), "not before its time");
+            assert!(c.poll(due).is_some(), "the clock gives the frame by itself");
+            waits.push(due - at);
+            // the app draws at once and asks for the next frame
+            at = due;
+            c.presented(at);
+            assert!(c.request(at).is_none());
+        }
+        assert_eq!(waits, [ms(30), ms(60), ms(120), ms(240), STALLED, STALLED]);
+        // the display tells a frame again: a later silence starts over
+        assert!(c.display_frame(at + ms(5)).is_some());
+        c.presented(at + ms(6));
+        assert!(c.request(at + ms(6)).is_none());
+        assert_eq!(c.deadline(), Some(at + ms(36)));
+        // a fast display: at least 20 ms
+        let mut fast = DisplayClock::new(Duration::from_micros(4167), FrameSource::Display);
+        fast.presented(t0);
+        assert!(fast.request(t0).is_none());
+        assert_eq!(fast.deadline(), Some(t0 + ms(20)));
     }
 
     #[test]

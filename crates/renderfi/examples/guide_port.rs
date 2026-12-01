@@ -146,7 +146,9 @@ pub fn main() {
     // the look: the card is centered, and the rules inside the component apply
     let rect = |h: &Harness, sel: &str| h.ui.layout(h.ui.select(sel).unwrap()[0]).unwrap().rect;
     let card = rect(&h, ".app");
-    assert_eq!((card.x, card.width), (52.0, 416.0), "max-width: 26rem; margin: 2rem auto");
+    // (app.css has no box-sizing reset: the card is a content box, as in the
+    // browser, 416 + 2 x 20 padding + 2 x 1 border, in a 520 px window)
+    assert_eq!((card.x, card.width), (31.0, 458.0), "max-width: 26rem; margin: 2rem auto");
     assert!(rect(&h, ".remove").x > card.x + card.width - 60.0, "the label grows, the remove button is at the right");
     h.png("port");
 }

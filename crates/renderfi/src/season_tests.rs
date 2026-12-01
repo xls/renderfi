@@ -317,7 +317,7 @@ const BLOCK_LINK: &str = r#"<link rel="preset" href="html"><body style="margin: 
     <p id="p" style="margin: 0"></p>
     <a id="words" style="display: block" href="x">Sign in</a>
   </div>
-  <style>.mk { position: relative; display: block; flex: 0 1 40% } .mk::after { content: ""; position: absolute; inset: calc(50% - 22px) 0 } .mk svg { display: block }</style>
+  <style>*, *::before, *::after { box-sizing: border-box } .mk { position: relative; display: block; flex: 0 1 40% } .mk::after { content: ""; position: absolute; inset: calc(50% - 22px) 0 } .mk svg { display: block }</style>
   <header style="display: flex; justify-content: space-between; width: 412px; padding: 4px 16px"><a id="flexmark" class="mk" href="x"><svg viewBox="0 0 319 52" width="100%"><path d="M0 0H319V52H0Z"/></svg></a></header>
 </body>"#;
 
@@ -1068,4 +1068,36 @@ fn justify_self_on_a_block_updates_like_a_full_build() {
         Box::new(|ui| ui.set_style(ui.find("p").unwrap(), "").unwrap()),
     ];
     steps_like_full_builds(BLOCK_JUSTIFY, 412.0, 900.0, &steps);
+}
+
+const MARGINS: &str = r##"<link rel="preset" href="html"><body style="margin: 0; font: 13px/1.3 sans-serif">
+  <p id="p" style="margin: 0"><a id="a" href="#" style="margin: 0 20px 0 30px; padding: 3px 4px; border: 1px solid">link</a>after</p>
+  <p id="q" style="margin: 0"><span id="plain">link</span></p>
+</body>"##;
+
+/// The box of an inline element is its border box (getBoundingClientRect):
+/// margins are outside it, padding and borders are in it, also above and
+/// below the font's area. Chromium: the b [0 0 12.41x15], 15 high for
+/// 13 px (its font is another one: the numbers are compared with those of
+/// a plain span).
+#[test]
+fn an_inline_box_is_its_border_box() {
+    let ui = load(MARGINS, 300.0, 200.0);
+    let (a, plain) = (rect(&ui, "a"), rect(&ui, "plain"));
+    assert!((a.2 - plain.2 - 10.0).abs() < 0.01, "text, padding and border: {a:?} {plain:?}");
+    assert_eq!(a.3, plain.3 + 8.0, "{a:?} {plain:?}");
+    assert_eq!(a.0, 30.0, "the margin on the left is outside: {a:?}");
+}
+
+/// A click in the margin of a link is not on the link; a click on its
+/// padding is.
+#[test]
+fn a_click_in_the_margin_of_an_inline_box_misses_it() {
+    let ui = load(MARGINS, 300.0, 200.0);
+    let a = rect(&ui, "a");
+    let link = ui.find("a").unwrap();
+    let y = a.1 + a.3 * 0.5;
+    assert_eq!(ui.hit_test(a.0 + 6.0, y), Some(link), "in its padding");
+    assert_ne!(ui.hit_test(a.0 + a.2 + 8.0, y), Some(link), "in the margin on the right");
+    assert_ne!(ui.hit_test(a.0 - 8.0, y), Some(link), "in the margin on the left");
 }

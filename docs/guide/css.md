@@ -5,7 +5,7 @@ Bad input never crashes: a bad rule is skipped and reported, a bad value is repo
 
 The differences from the web that matter most:
 
-- Sizes are border-box unless `box-sizing: content-box` says otherwise ([sizes](#sizes)).
+- Sizes are border-box unless `box-sizing: content-box` says otherwise ([sizes](#sizes)); the HTML elements of the HTML preset are content boxes, as in a browser.
 - The default `display` is `flex` (a row). The [HTML preset](porting-from-the-web.md) gives `div`, `p` and the other HTML names their HTML defaults.
 - No tables and no floats: Grid and Flex ([what is not supported](#what-is-not-supported)).
 - `z-index` works on every node ([position and stacking](#position-and-stacking)).
@@ -613,7 +613,7 @@ The host sets the values with `ui.set_css_env(CssEnv { safe_area, titlebar_area 
 `line-height: 1.4` is a multiple of the font size; `line-height: 20px` is 20 pixels.
 
 Sizes are **border-box** by default: `width`, `min-*`, `max-*` and `flex-basis` include padding and border, as if every sheet began with `* { box-sizing: border-box }`.
-This is not the web's default (`content-box`), but it is what nearly every web page sets; the HTML preset keeps it too. See [Sizes](#sizes) for `box-sizing: content-box`.
+This is not the web's default (`content-box`), but it is what nearly every web page sets. The HTML elements of the HTML preset have the browser's default instead ([box-sizing](porting-from-the-web.md#box-sizing)). See [Sizes](#sizes) for `box-sizing: content-box`.
 The root fills the window unless it is sized.
 
 ```css
@@ -1260,7 +1260,7 @@ Cards whose title, text and buttons line up across a row, with subgrid rows:
 .panel { interpolate-size: allow-keywords; height: calc-size(auto, size); transition: height 0.2s }
 ```
 
-`box-sizing: content-box` makes `width`, `height`, their `min-` and `max-` forms and `flex-basis` the size of the content box: padding and border come on top. The default is `border-box` (see [Value forms](#value-forms)).
+`box-sizing: content-box` makes `width`, `height`, their `min-` and `max-` forms and `flex-basis` the size of the content box: padding and border come on top. The default is `border-box` (see [Value forms](#value-forms)); on a page of the HTML preset the HTML elements are `content-box`, as in a browser ([box-sizing](porting-from-the-web.md#box-sizing)).
 
 `aspect-ratio: 16 / 9` (or one number, width divided by height) gives the other size of a box that has one size set and the other `auto`. It works in flex, block and grid layout and for absolute boxes, and stays inside `min-` and `max-` sizes. The ratio is that of the border box, also with `content-box`. An `image` or `svg` keeps the ratio of its picture unless the property is set.
 
@@ -2624,6 +2624,83 @@ A keyframe that is left out (no `from`, say) is the value under the animation. V
 @keyframes nudge { from, to { transform: translateX(8px) } }
 @keyframes spin { to { rotate: 360deg } }
 .icon { transform: scale(1.2); animation: nudge 300ms, spin 2s linear infinite; animation-composition: add }
+```
+
+### Animation and transition events
+
+The web's events of CSS animations and transitions are handler properties, as `on-click` is. The UI sends them: no timer and no duration in code.
+
+| attribute | event | sent when |
+|---|---|---|
+| `on-animationstart` | `animationstart` | a keyframe animation leaves its delay (at once with no delay) |
+| `on-animationiteration` | `animationiteration` | a keyframe animation begins its next iteration (not after the last one) |
+| `on-animationend` | `animationend` | a keyframe animation ends, also with `forwards` |
+| `on-animationcancel` | `animationcancel` | a keyframe animation stops before its end: its name left `animation` (a class went away), or the node or a node above it got `display: none` |
+| `on-transitionrun` | `transitionrun` | a transition is made, before its delay |
+| `on-transitionstart` | `transitionstart` | a transition leaves its delay |
+| `on-transitionend` | `transitionend` | a transition ends |
+| `on-transitioncancel` | `transitioncancel` | a transition stops before its end: a new value starts another one, the node or a node above it got `display: none`, or the property left `transition` |
+
+- The event bubbles, as on the web: the nearest node at or above the one that animates with a handler of that kind gets it, as with `on-click`. React's `onAnimationEnd` on a parent also hears its children; check the name (or the target) when that matters.
+- A handler in braces runs in the same update and reads the event as `event`: `event.type`, `event.animationName` (for a transition `event.propertyName`), `event.elapsedTime` (seconds, the delay not counted, as on the web) and `event.pseudoElement` (`"::before"`, `"::after"` or `""`). What it writes shows in the same frame.
+- A named handler is an action, taken with `ui.take_actions()` after `ui.update`: `event` is the event name, `payload` the animation name or the property name, `dx` the elapsed time, `node` the node with the handler and `target` the node that animated (a `::before` or `::after` node is a node of its own). C and the bindings get `RF_ACTION_ANIMATION_END` and the others. The app gets the action after the update of the frame. A change that the app makes then (a removed node, a new class) shows in the next frame. React on the web also unmounts after the event. In a test, run one more frame after `advance()` before you check. A handler in braces runs in the same update, and its change shows in that frame.
+- As on the web, `display: none` cancels the keyframe animations of the node and of the nodes inside it, and they start from the beginning when it shows again. A node that is removed sends nothing.
+- A jump of the clock over several iterations sends one `animationiteration`, as on the web. Animations on a scroll or view timeline send no events.
+- Events are made only while some node has a handler of that kind, for the animations and transitions that start from then on. With no handler nothing is watched and nothing is made. With handlers, the events come from the clocks of the animations, not from their styles: a node that is out of view and not styled still sends its end on time (`ui.next_frame_in()` says when).
+
+The sheet of a React port, which mounts, plays `sheetIn`, is `--entered` on its end, gets `--leaving` on close and unmounts on the end of `sheetOut`:
+
+```rust
+// from: crates/renderfi/examples/guide_motion_events.rs#motion-sheet
+/// A sheet that slides in and out, as React ports write it with
+/// `onAnimationEnd`: the CSS says how long, the code has no timer.
+const SHEET: &str = r##"
+<box class="app">
+  <style>
+    @keyframes sheetIn { from { transform: translateY(100%) } to { transform: translateY(0) } }
+    @keyframes sheetOut { from { transform: translateY(0) } to { transform: translateY(100%) } }
+    .sheet { height: 160; padding: 12; background-color: var(--panel); animation: sheetIn 0.3s ease-out }
+    .sheet--entered { box-shadow: 0 -4px 16px #00000080 }
+    .sheet--leaving { animation: sheetOut 0.2s ease-in forwards }
+  </style>
+  <button id="open" on-click={sheet.phase = "enter"}><text>Open</text></button>
+  <show when={sheet.phase != null}>
+    <box id="sheet"
+         class={["sheet", sheet.phase == "entered" && "sheet--entered", sheet.phase == "leaving" && "sheet--leaving"]}
+         on-animationend={sheet.phase = event.animationName == "sheetIn" ? "entered" : null}>
+      <button id="close" on-click={sheet.phase = "leaving"}><text>Close</text></button>
+    </box>
+  </show>
+</box>"##;
+```
+
+A named handler on a list hears the end of each toast in it:
+
+```rust
+// from: crates/renderfi/examples/guide_motion_events.rs#motion-toast-markup
+const TOAST: &str = r##"
+<box class="app">
+  <style>
+    @keyframes toastOut { to { opacity: 0 } }
+    .toast { padding: 8; background-color: var(--panel); animation: toastOut 0.4s ease-in 2s forwards }
+  </style>
+  <box id="list" on-animationend="toast.gone">
+    <box class="toast"><text>Saved</text></box>
+  </box>
+</box>"##;
+```
+
+```rust
+// from: crates/renderfi/examples/guide_motion_events.rs#motion-toast-action
+/// A named handler: the action carries the event. `payload` is the
+/// animation name (the property name for a transition), `dx` the elapsed
+/// time in seconds, `target` the node that animated. The handler is on the
+/// list: the event of each toast bubbles up to it.
+pub fn on_action(ui: &mut Ui, a: &Action) {
+    if a.event == "animationend" && &*a.name == "toast.gone" && a.payload.as_str() == Some("toastOut") {
+        let _ = ui.remove(a.target);
+    }
+}
 ```
 
 ### View transitions

@@ -773,6 +773,8 @@ impl PropertyGrid {
                 FieldKind::Color => cells.push(add(ui, "color-picker")?),
                 FieldKind::Text | FieldKind::Path => {
                     let e = add(ui, "input")?;
+                    // (also on a page of the HTML preset, whose `input` is a content box)
+                    ui.set_style(e, "box-sizing: border-box")?;
                     ui.set(e, atoms::CLASS, "prop-input")?;
                     if f.read_only {
                         ui.set(e, n.readonly, true)?;

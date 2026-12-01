@@ -145,8 +145,9 @@ fn every_element_of_html_loads() {
     // an element HTML does not know is inline, in the paragraph's text
     let x = id(&ui, "x-name");
     assert!(ui.layout(x).unwrap().is_span, "x-name is a span");
-    // an iframe is an empty box of 300 x 150 (a 2px border inside: border-box)
-    assert_eq!((rect(&ui, "iframe").width, rect(&ui, "iframe").height), (300.0, 150.0));
+    // an iframe is an empty box of 300 x 150 with a 2px border around it
+    // (a content box, as in a browser)
+    assert_eq!((rect(&ui, "iframe").width, rect(&ui, "iframe").height), (304.0, 154.0));
 }
 
 /// An unknown element in a page of RFML (no preset) is still an error:

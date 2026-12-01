@@ -303,6 +303,7 @@ An `on-*` attribute with one assignment in braces writes a signal. No action goe
 - It is one assignment: `path = expression`. For more than that, name an action (`on-click="file.save"`) and do the work in code.
 - `on-click={item.action}` (no `=`) is a binding: the name of the action comes from a signal.
 - A handler in a row can write the row: `on-click={item.done = !item.done}`.
+- A handler of an animation or transition event reads the event as `event`, as an inline handler of the web does: `on-animationend={sheet.phase = event.animationName == "sheetIn" ? "entered" : null}` ([animation and transition events](css.md#animation-and-transition-events)).
 
 ## State of a component
 

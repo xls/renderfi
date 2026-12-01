@@ -265,6 +265,8 @@ loop {
 
 Widgets and other code around the UI go into a `WindowUi` (see `apps/skins` and `apps/showcase`). Write the loop by hand only when the app does something between the steps, as the modeler does with its 3D views.
 
+Work of the app between the events and `win.draw()` is fine: answers of worker threads (a `Waker` ended the wait), timers of the app. A change made there starts transitions and animations as input does. Call `win.draw()` in every turn, also in a turn with no event: the frame clock decides in it whether a frame is due, and asks the display for the next one while something moves. Then the loop needs no timer of its own for motion: `win.timeout()` and the display's frame events wake it (`crates/rf-app/tests/custom_loop.rs` checks a loop of this shape: an animation that a data change starts plays at the display's rate with no input, and an idle window sleeps).
+
 ## The platform window
 
 `rf-platform` opens windows and delivers events. It has no dependencies outside this repository. Native libraries (libwayland, libX11, libxkbcommon) are loaded at run time, so a binary still starts without them.
@@ -530,6 +532,7 @@ loop {
 | the request comes first | while an animation runs, `end` asks for the next display frame right after the frame, and the platform also takes a shown frame as that request. So every display frame finds a request, and a request that is a little late never halves the frame rate. A timeout of the UI (`Ui::next_frame_in`) that ends within one display frame is not a timer: it waits for the next display frame |
 | a short grace | a display frame that finds no request during an animation does not stop the display's events at once: for three display frames (at least 50 ms) a request is answered at once. Then the window is idle |
 | idle is idle | nothing animates: no frame events, no timer, no wake-ups |
+| a late display does not stop the loop | the loop waits for a frame event only while the display owes one. When the display does not tell its frame in time (a lost frame callback), the platform gives the frame event by itself: after three display frames (at least 20 ms) the first time, then twice as long each time, up to a quarter second (a hidden window gets no frame callbacks: it goes on slowly and costs little). The first frame that the display tells again starts over. So an animation never waits for input |
 | frames start late | where the window system reports shown frames (Wayland), a frame starts as late as it still gets into its display frame, so its input is as new as it can be |
 
 `clock.stats()` has the numbers: frames, missed frames, the interval, the latency from input to the screen. With `RF_SHOW_FPS=1` every window shows them in a small line in its corner. The rate is measured over the frames that come one after the other, and only once they span a quarter second (`rf_app::frame_rate`: two frames close together after a pause are no rate); half a second after the last frame the line says `idle (no frames needed)` (an `AppWindow` draws one frame for that; a loop of its own shows it with its next frame). In the profiler they are the lane "frame clock" and the counters `frame interval ms`, `frame work ms`, `frame slack ms`, `input latency ms`, `present error ms` (shown minus predicted) and `frames missed`.

@@ -304,6 +304,14 @@ fn box_edges(style: &Style, base_w: Option<f32>) -> Bx {
     Bx { pad, bor, pb }
 }
 
+impl Style {
+    /// The padding and the border of each axis together, with percentages
+    /// of `base_w` (the width of the containing block).
+    pub fn padding_border(&self, base_w: Option<f32>) -> Size<f32> {
+        box_edges(self, base_w).pb
+    }
+}
+
 /// Margins resolved against the containing block width (CSS). Auto margins
 /// are 0 in `v` and flagged in `auto`.
 #[derive(Clone, Copy)]

@@ -556,7 +556,9 @@ impl<U: WindowUi> AppWindow<U> {
     /// of an animated image or a waiting scroll snap, or what the UI's
     /// surroundings need (`WindowUi::timeout`), else `None` (until an
     /// event). Running animations need no timer: the display's frame
-    /// events wake the loop ([`FrameClock`]).
+    /// events wake the loop ([`FrameClock`]), and a frame event that the
+    /// display does not send in time is given by the platform itself, a
+    /// few display frames late (`rf_platform::Window::request_frame`).
     pub fn timeout(&self) -> Option<std::time::Duration> {
         if !self.life.shown() {
             // no frames while hidden; the app's own timers slow down to

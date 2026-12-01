@@ -647,6 +647,7 @@ fn a_bound_boolean_matches_attribute_selectors_as_on_the_web() {
         .load_markup(
             r#"<link rel="preset" href="html">
 <style>
+  *, *::before, *::after { box-sizing: border-box }
   .t { display: block; width: 10px; height: 10px }
   .t[aria-selected="true"] { width: 21px }
   .t[aria-selected="false"] { width: 22px }

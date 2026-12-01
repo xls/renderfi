@@ -1071,7 +1071,11 @@ change, made the form be scanned again).
 - Flexbox follows CSS Flexible Box Layout Level 1, with **border-box sizing
   everywhere**: `width`, `min-*`, `max-*` and `flex-basis` include padding and
   border, as if every stylesheet began with `* { box-sizing: border-box }`.
-  Yoga and Taffy do the same.
+  Yoga and Taffy do the same. The HTML preset is the one exception: its
+  sheet gives the HTML element types the browser's default (`content-box`,
+  and `border-box` where Chromium's sheet has it), so a page without a
+  reset has the boxes it has in a browser (2026-12-01). renderfi's own
+  types, widget parts and native widgets stay border-box there too.
 - The window root fills the viewport unless it is sized explicitly (like
   `html, body { height: 100% }`).
 - `display: block` is HTML normal flow for block boxes: they stack, fill
@@ -1679,8 +1683,9 @@ without old quirks such as floats or table layout.
   left | right`, the `dir` attribute and the four `-inline-start` /
   `-inline-end` margins and paddings (§2.5, §5.4).
 - **Planned:** CSS Nesting; per-side borders (the effects work).
-- **Deviation:** border-box sizing by default (§2.5); `box-sizing:
-  content-box` asks for the web's default.
+- **Deviation:** border-box sizing by default (§2.5), except for the HTML
+  elements of the HTML preset; `box-sizing: content-box` asks for the
+  web's default.
 
 #### 2.6.1 The web layer (2026-11-27)
 
