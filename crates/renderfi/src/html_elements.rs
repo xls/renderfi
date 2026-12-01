@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 /// Attributes every node of an HTML page keeps as text (see
 /// `Context::allow_free_attribute`), besides `data-*` and `aria-*`.
-const FREE: &[&str] = &["title", "hidden", "name", "value", "type", "autocomplete", "inputmode", "enterkeyhint", "spellcheck", "translate", "form", "list", "accept", "multiple", "loading", "decoding", "crossorigin", "referrerpolicy", "rel", "download", "datetime", "cite", "tabindex", "autofocus"];
+const FREE: &[&str] = &["title", "hidden", "name", "value", "type", "autocomplete", "inputmode", "enterkeyhint", "spellcheck", "translate", "form", "list", "accept", "multiple", "loading", "decoding", "crossorigin", "referrerpolicy", "rel", "download", "datetime", "cite", "tabindex", "autofocus", "autocapitalize", "autocorrect", "writingsuggestions", "virtualkeyboardpolicy", "dirname"];
 
 /// The image formats the image decoders read (`<source type>`).
 const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp", "image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon"];
@@ -290,14 +290,14 @@ impl Ui {
         if !html {
             return None;
         }
+        // an input that is a widget (see `html_type`), not a text field
+        let widget = tag == "input" && !self.is_type(node, atoms::INPUT);
         let v = match &a.value {
             AttrValue::String(s) => s.clone(),
             AttrValue::Flag => String::new(),
-            AttrValue::Binding(_) => return None,
+            AttrValue::Binding(_) => return self.html_bound_attr(node, tag, a, widget),
         };
         let flag = matches!(a.value, AttrValue::Flag);
-        // an input that is a widget (see `html_type`), not a text field
-        let widget = tag == "input" && !self.is_type(node, atoms::INPUT);
         match (tag, name) {
             ("input", "type") if widget => Some(Ok(())), // (made as its widget by `html_type`)
             // (kept as written too, for `input[type=search]` rules)
@@ -308,6 +308,8 @@ impl Ui {
             // a text field's value is its text (a widget's `value` is its
             // own; a checkbox keeps it as text, for the form's data)
             ("input" | "textarea", "value") if !widget => set(self, "text", Value::from(v)),
+            // (`text` of a date, time, color, number or range input is its value)
+            ("input", "text") if widget && has(self, "value") => set(self, "value", Value::from(v)),
             ("input", "list") => {
                 if widget {
                     // the options come from the datalist when the page is built
@@ -384,6 +386,43 @@ impl Ui {
             }
             (_, "hidden") if !has(self, "hidden") => Some(self.ctx.set(node, "hidden", if flag { "" } else { v.as_str() }).map_err(|e| e.to_string())),
             _ => None,
+        }
+    }
+
+    /// A bound attribute (`maxlength={n}`, `value={bind name}`) that HTML
+    /// names another way: it is bound to the same property as the
+    /// attribute written as text (see `html_attr`). None: bound as named.
+    fn html_bound_attr(&mut self, node: NodeId, tag: &str, a: &Attr, widget: bool) -> Option<Result<(), String>> {
+        let has = |ui: &Ui, prop: &str| ui.ctx.type_info(node).is_some_and(|t| t.property(ui.ctx.intern(prop)).is_some());
+        let prop = match (tag, a.name.as_str()) {
+            // (a widget has no text limits, as when written as text)
+            ("input", "maxlength" | "minlength") if widget => return Some(Ok(())),
+            ("input" | "textarea", "maxlength") => "max-length",
+            ("input" | "textarea", "minlength") => "min-length",
+            ("input" | "textarea", "value") if !widget => "text",
+            // a date, time, color, number or range input: its widget's
+            // value (React writes `value={day}`; `text={bind day}` works too)
+            ("input", "text" | "value") if widget && has(self, "value") => "value",
+            _ => return None,
+        };
+        let renamed = Attr { name: prop.to_string(), ..a.clone() };
+        let r = self.apply_attr(node, &renamed).map_err(|e| e.to_string());
+        if widget {
+            self.web_value(node);
+        }
+        Some(r)
+    }
+
+    /// A signal bound both ways to the value of an input that is a widget
+    /// holds the value as the web writes it: a color as `#rrggbb` text,
+    /// not a color (the widget's value). Then a two-way binding keeps it
+    /// text (see `Ui::sync_two_way`).
+    fn web_value(&mut self, node: NodeId) {
+        let value = self.ctx.intern("value");
+        let Some(s) = self.signals.two_way_signal(node, value) else { return };
+        if let v @ Value::Color(_) = self.signals.value(s) {
+            let text = crate::expr::text(v);
+            self.signals.write(s, Value::from(text));
         }
     }
 
@@ -476,6 +515,14 @@ impl Ui {
                     && let Some(p) = text_type(&t).filter(|p| !p.is_empty())
                 {
                     let _ = self.ctx.set(node, "pattern", p);
+                }
+            }
+            // HTML's default size of a textarea: 20 characters by 2 lines
+            "textarea" => {
+                for (p, n) in [(atoms::ROWS, 2), (atoms::COLS, 20)] {
+                    if self.ctx.get_set(node, p).is_none() {
+                        let _ = self.ctx.set(node, p, Value::Int(n));
+                    }
                 }
             }
             "iframe" | "embed" => self.frame.warn(format!("<{tag}> is an empty box: renderfi shows no other documents or plug-ins. Load another document as a sandboxed document into a box (Ui::load_document; guide page 'Assets', 'Loading remote UI safely')")),

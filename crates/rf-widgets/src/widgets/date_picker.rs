@@ -5,8 +5,9 @@
 //! ```
 //!
 //! The value is an ISO 8601 date (`YYYY-MM-DD`), or empty. Type a date in
-//! the field (Enter or leaving the field keeps it; text that is not a date
-//! in range goes back), or click the calendar button (or press Down) for
+//! the field (a whole date in range is the value at once; Enter or leaving
+//! the field keeps what is typed; text that is not a date in range goes
+//! back), or click the calendar button (or press Down) for
 //! the calendar: a month grid that starts on `week-start`, with today,
 //! the chosen day, and days outside `min` and `max` disabled.
 //!
@@ -93,11 +94,13 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, picker: NodeId) -> Result<(), Error> 
     }
     let input = parts::part(ui, picker, 0)?;
     crate::tree::copy_props(ui, picker, input, &[(n.placeholder, atoms::PLACEHOLDER)])?;
-    if ui.editing() != Some(input) {
-        let v = string(ui, picker, n.value);
-        if string(ui, input, atoms::TEXT) != v {
-            ui.set(input, atoms::TEXT, v)?;
-        }
+    // (while the field is typed in, a draft that is not a whole date
+    // stays; a whole date gives way to a new value, from a bound signal)
+    let typed = string(ui, input, atoms::TEXT);
+    let draft = ui.editing() == Some(input) && Date::parse(&typed).is_none_or(|d| d.to_string() != typed.trim());
+    let v = string(ui, picker, n.value);
+    if !draft && typed != v {
+        ui.set(input, atoms::TEXT, v)?;
     }
     Ok(())
 }
@@ -335,12 +338,26 @@ impl Widgets {
         }
     }
 
-    /// Typing in the field ("change": keep it when the field loses the
-    /// focus) or Enter ("submit": keep it now).
+    /// Typing in the field ("change") or Enter ("submit": keep it now).
+    /// While typing, a whole date in range (`YYYY-MM-DD`) is the value at
+    /// once, as in a browser's date input, and the field keeps what is
+    /// typed; other text is kept or put back when the field loses the focus.
     pub(crate) fn date_typed(&mut self, ui: &mut Ui, input: NodeId, submit: bool) -> Result<(), Error> {
         let Some(picker) = parent(ui, input) else { return Ok(()) };
         self.field = Some(picker);
-        if submit { self.date_commit(ui, picker) } else { Ok(()) }
+        if submit {
+            return self.date_commit(ui, picker);
+        }
+        let typed = string(ui, input, atoms::TEXT);
+        let (min, max) = (self.date_prop(ui, picker, self.n.min), self.date_prop(ui, picker, self.n.max));
+        let whole = Date::parse(&typed).filter(|d| d.to_string() == typed.trim() && min.is_none_or(|m| *d >= m) && max.is_none_or(|m| *d <= m));
+        if let Some(d) = whole
+            && string(ui, picker, self.n.value) != d.to_string()
+        {
+            ui.set(picker, self.n.value, d.to_string())?;
+            self.emit_change(ui, picker);
+        }
+        Ok(())
     }
 
     /// Keys while the field is typed in: Down opens the calendar.

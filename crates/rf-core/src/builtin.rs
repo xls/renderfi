@@ -770,6 +770,8 @@ pub const ATOMS: &[&str] = &[
     "submit",
     "textarea",
     "tab-inserts",
+    "rows",
+    "cols",
     "resizes",
     "axis",
     "horizontal",
@@ -1574,42 +1576,44 @@ pub mod atoms {
     pub const SUBMIT: Atom = Atom(761);
     pub const TEXTAREA: Atom = Atom(762);
     pub const TAB_INSERTS: Atom = Atom(763);
-    pub const RESIZES: Atom = Atom(764);
-    pub const AXIS: Atom = Atom(765);
-    pub const HORIZONTAL: Atom = Atom(766);
-    pub const VERTICAL: Atom = Atom(767);
-    pub const INVERT: Atom = Atom(768);
-    pub const SPAN: Atom = Atom(769);
-    pub const B: Atom = Atom(770);
-    pub const CODE: Atom = Atom(771);
-    pub const I: Atom = Atom(772);
-    pub const REPEAT: Atom = Atom(773);
-    pub const ITEM_SIZE: Atom = Atom(774);
-    pub const VIRTUAL: Atom = Atom(775);
-    pub const ESTIMATE_SIZE: Atom = Atom(776);
-    pub const LANES: Atom = Atom(777);
-    pub const LANE_SIZE: Atom = Atom(778);
-    pub const OVERSCAN: Atom = Atom(779);
-    pub const KEEP_ROWS: Atom = Atom(780);
-    pub const STICKY_FIELD: Atom = Atom(781);
-    pub const STICK_TO_END: Atom = Atom(782);
-    pub const THRESHOLD: Atom = Atom(783);
-    pub const ON_END_REACHED: Atom = Atom(784);
-    pub const ON_START_REACHED: Atom = Atom(785);
-    pub const ON_RANGE: Atom = Atom(786);
-    pub const END_REACHED: Atom = Atom(787);
-    pub const START_REACHED: Atom = Atom(788);
-    pub const RANGE: Atom = Atom(789);
-    pub const SHOW: Atom = Atom(790);
-    pub const WHEN: Atom = Atom(791);
-    pub const FIT: Atom = Atom(792);
-    pub const PLAYING: Atom = Atom(793);
-    pub const LOADING: Atom = Atom(794);
-    pub const EAGER: Atom = Atom(795);
-    pub const LAZY: Atom = Atom(796);
-    pub const INCLUDE: Atom = Atom(797);
-    pub const CANVAS: Atom = Atom(798);
-    pub const CURRENTCOLOR: Atom = Atom(799);
+    pub const ROWS: Atom = Atom(764);
+    pub const COLS: Atom = Atom(765);
+    pub const RESIZES: Atom = Atom(766);
+    pub const AXIS: Atom = Atom(767);
+    pub const HORIZONTAL: Atom = Atom(768);
+    pub const VERTICAL: Atom = Atom(769);
+    pub const INVERT: Atom = Atom(770);
+    pub const SPAN: Atom = Atom(771);
+    pub const B: Atom = Atom(772);
+    pub const CODE: Atom = Atom(773);
+    pub const I: Atom = Atom(774);
+    pub const REPEAT: Atom = Atom(775);
+    pub const ITEM_SIZE: Atom = Atom(776);
+    pub const VIRTUAL: Atom = Atom(777);
+    pub const ESTIMATE_SIZE: Atom = Atom(778);
+    pub const LANES: Atom = Atom(779);
+    pub const LANE_SIZE: Atom = Atom(780);
+    pub const OVERSCAN: Atom = Atom(781);
+    pub const KEEP_ROWS: Atom = Atom(782);
+    pub const STICKY_FIELD: Atom = Atom(783);
+    pub const STICK_TO_END: Atom = Atom(784);
+    pub const THRESHOLD: Atom = Atom(785);
+    pub const ON_END_REACHED: Atom = Atom(786);
+    pub const ON_START_REACHED: Atom = Atom(787);
+    pub const ON_RANGE: Atom = Atom(788);
+    pub const END_REACHED: Atom = Atom(789);
+    pub const START_REACHED: Atom = Atom(790);
+    pub const RANGE: Atom = Atom(791);
+    pub const SHOW: Atom = Atom(792);
+    pub const WHEN: Atom = Atom(793);
+    pub const FIT: Atom = Atom(794);
+    pub const PLAYING: Atom = Atom(795);
+    pub const LOADING: Atom = Atom(796);
+    pub const EAGER: Atom = Atom(797);
+    pub const LAZY: Atom = Atom(798);
+    pub const INCLUDE: Atom = Atom(799);
+    pub const CANVAS: Atom = Atom(800);
+    pub const CURRENTCOLOR: Atom = Atom(801);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -2145,7 +2149,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "password", kind: PropKind::Bool, default: "false", flags: flags::LAYOUT, category: "", doc: "Shows every character as a dot, for passwords. The text itself is unchanged; selected_text gives nothing, so it cannot be copied, and the accessible value is dots too." },
             BuiltinProp { name: "required", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "Form validation: the text must not be empty." },
             BuiltinProp { name: "min-length", kind: PropKind::Int, default: "0", flags: 0, category: "", doc: "Form validation: at least this many characters (when not empty)." },
-            BuiltinProp { name: "max-length", kind: PropKind::Int, default: "0", flags: 0, category: "", doc: "Form validation: at most this many characters. 0: no limit. Typing more is not blocked." },
+            BuiltinProp { name: "max-length", kind: PropKind::Int, default: "0", flags: 0, category: "", doc: "At most this many characters (UTF-16 units, as HTML's maxlength): typing and pasting stop there, and form validation checks it. Text set by code is not cut. 0: no limit." },
             BuiltinProp { name: "pattern", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the whole text must match this pattern (a small regex subset, see the guide)." },
             BuiltinProp { name: "min", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the text must be a number, at least this one. Empty: no limit." },
             BuiltinProp { name: "max", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: the text must be a number, at most this one. Empty: no limit." },
@@ -2161,10 +2165,12 @@ pub static TYPES: &[BuiltinType] = &[
     BuiltinType {
         name: "textarea",
         base: Some("input"),
-        doc: "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS.",
+        doc: "A multi-line text field. Enter makes a new line; lines wrap to the width (white-space: nowrap or pre keeps each line on one line) and the text scrolls to keep the caret in view. It does not grow with its text: size it with CSS, or with rows and cols.",
         props: &[
             BuiltinProp { name: "overflow", kind: PropKind::Enum(&["visible", "hidden", "scroll", "auto", "clip"]), default: "scroll", flags: flags::LAYOUT | flags::PAINT, category: "", doc: "Scrolls by default." },
             BuiltinProp { name: "tab-inserts", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "Tab types a tab character instead of moving the focus (Escape, then Tab, still leaves)." },
+            BuiltinProp { name: "rows", kind: PropKind::Int, default: "0", flags: flags::LAYOUT, category: "", doc: "How many lines tall the textarea is when CSS sets no height (HTML's rows; the HTML preset gives 2): that many line heights. 0: three lines." },
+            BuiltinProp { name: "cols", kind: PropKind::Int, default: "0", flags: flags::LAYOUT, category: "", doc: "How many characters wide the textarea is when CSS sets no width (HTML's cols; the HTML preset gives 20): that many times the width of '0' in its font, plus the room a browser keeps for a scroll bar (15 px, 10 px with scrollbar-width: thin, none without a scroll bar). 0: 10 em." },
             BuiltinProp { name: "overflow-wrap", kind: PropKind::Enum(&["normal", "break-word", "anywhere"]), default: "break-word", flags: flags::LAYOUT | flags::INHERITED, category: "", doc: "A word wider than the line is cut at its end, as in a browser's textarea." },
         ],
         events: &[

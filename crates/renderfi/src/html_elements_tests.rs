@@ -808,3 +808,123 @@ fn focus_from_code_follows_the_last_input() {
     ui.focus(Some(o));
     assert!(ring(&mut ui, "other"));
 }
+
+/// `rows` and `cols` of a textarea are its size when CSS gives none, as
+/// in Chromium: rows line heights, cols times the width of a character
+/// plus the room of a classic scroll bar (15 px; thin 10 px; none without
+/// a scroll bar). CSS wins; HTML's default is 2 rows of 20 characters.
+#[test]
+fn textarea_rows_and_cols_are_its_size() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_data("n", 3);
+    let root = ui
+        .load_markup(
+            r#"<link rel="preset" href="html">
+<body style="margin: 0; padding: 10px; font: 16px sans-serif">
+  <textarea id="t6" rows="6" style="width: 300px"></textarea>
+  <textarea id="t2" style="width: 300px"></textarea>
+  <textarea id="plain"></textarea>
+  <textarea id="one" rows="1" cols="40"></textarea>
+  <textarea id="e" style="font: 20px monospace; line-height: 30px; padding: 0; border: 0" rows="3" cols="10"></textarea>
+  <textarea id="hidden" style="font: 20px monospace; line-height: 30px; padding: 0; border: 0; overflow: hidden" rows="3" cols="10"></textarea>
+  <textarea id="thin" style="font: 20px monospace; line-height: 30px; padding: 0; border: 0; scrollbar-width: thin" rows="3" cols="10"></textarea>
+  <textarea id="css" style="width: 100px; height: 50px" rows="9" cols="50"></textarea>
+  <textarea id="bound" style="font: 20px monospace; line-height: 30px; padding: 0; border: 0" rows={n} cols={n * 2}></textarea>
+</body>"#,
+        )
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(800.0, 900.0);
+    assert!(ui.take_warnings().is_empty(), "rows and cols are known");
+    let r = |n: &str| rect(&ui, n);
+    // (Chromium: a content box with 2 px padding and a 1 px border)
+    assert_eq!(r("t6").width, 306.0);
+    // six lines are four lines taller than two
+    let line = (r("t2").height - 6.0) / 2.0;
+    assert!(line > 10.0, "a line of 13.33 px text: {line}");
+    assert!((r("t6").height - r("t2").height - 4.0 * line).abs() < 0.01, "{:?} {:?}", r("t6"), r("t2"));
+    assert!((r("one").height - (line + 6.0)).abs() < 0.01);
+    assert_eq!(r("plain").height, r("t2").height);
+    // cols: 20 by default, here 40: twice the characters, the same scroll bar
+    let ch = (r("one").width - r("plain").width) / 20.0;
+    assert!((r("plain").width - (20.0 * ch + 15.0 + 6.0)).abs() < 0.01, "{:?} ch {ch}", r("plain"));
+    // a fixed line height: Chromium's numbers (135 x 90 with a 12 px monospace character)
+    let ch20 = (r("e").width - 15.0) / 10.0;
+    assert_eq!(ch20, ch20.round(), "a whole pixel per character");
+    assert_eq!(r("e").height, 90.0);
+    assert_eq!(r("hidden").width, r("e").width - 15.0);
+    assert_eq!(r("thin").width, r("e").width - 5.0);
+    assert_eq!((r("css").width, r("css").height), (106.0, 56.0));
+    // bound: rows={n} cols={n * 2}
+    assert_eq!((r("bound").width, r("bound").height), (6.0 * ch20 + 15.0, 90.0));
+    ui.set_data("n", 5);
+    ui.update(800.0, 900.0);
+    let r = |n: &str| rect(&ui, n);
+    assert_eq!((r("bound").width, r("bound").height), (10.0 * ch20 + 15.0, 150.0));
+}
+
+/// A bound `maxlength` is the same limit as a written one, and typing
+/// stops at it, as in a browser (text set by code is not cut). The web
+/// input attributes for soft keyboards give no warning.
+#[test]
+fn maxlength_written_or_bound_stops_typing() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_data("short", true);
+    ui.set_data("name", "");
+    let root = ui
+        .load_markup(
+            r#"<link rel="preset" href="html">
+<body>
+  <input id="i" maxlength="4">
+  <input id="i2" maxlength={short ? "4" : "12"} minlength={short ? 2 : 3}>
+  <input id="v" value={bind name} maxlength="3">
+  <textarea id="t" maxlength={short ? "4" : "12"}></textarea>
+  <input id="hints" autocapitalize="none" autocorrect="off" autocomplete="one-time-code" inputmode="numeric" enterkeyhint="next" spellcheck="false" writingsuggestions="false" virtualkeyboardpolicy="manual" dirname="dir">
+  <input id="bound-hints" autocapitalize={short ? "none" : "words"} autocorrect={short ? "off" : "on"} spellcheck={short}>
+</body>"#,
+        )
+        .unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 400.0);
+    assert!(ui.take_warnings().is_empty(), "{:?}", ui.take_warnings());
+    for n in ["i", "i2", "t"] {
+        assert_eq!(ui.get(id(&ui, n), "max-length").unwrap(), Value::Int(4), "{n}");
+    }
+    assert_eq!(ui.get(id(&ui, "i2"), "min-length").unwrap(), Value::Int(2));
+    assert_eq!(ui.get(id(&ui, "hints"), "autocapitalize").unwrap(), Value::from("none"));
+    let typed = |ui: &mut Ui, n: &str, s: &str| {
+        let f = id(ui, n);
+        ui.start_edit(f);
+        // (the caret at the end)
+        let end = ui.get(f, "text").ok().and_then(|t| t.as_str().map(str::len)).unwrap_or(0);
+        ui.select_text(f, end, end);
+        for c in s.chars() {
+            ui.insert_text(&c.to_string());
+        }
+        ui.update(600.0, 400.0);
+        ui.get(f, "text").unwrap()
+    };
+    assert_eq!(typed(&mut ui, "i", "123456"), Value::from("1234"));
+    assert_eq!(typed(&mut ui, "i2", "123456"), Value::from("1234"));
+    // a paste is cut at the limit, and a selection makes room
+    let f = id(&ui, "t");
+    ui.start_edit(f);
+    ui.insert_text("ab\ncdef");
+    ui.update(600.0, 400.0);
+    assert_eq!(ui.get(f, "text").unwrap(), Value::from("ab\nc"));
+    ui.select_text(f, 0, 2);
+    ui.insert_text("xyz");
+    ui.update(600.0, 400.0);
+    assert_eq!(ui.get(f, "text").unwrap(), Value::from("xy\nc"));
+    // the bound limit follows its signal
+    ui.set_data("short", false);
+    ui.update(600.0, 400.0);
+    assert_eq!(typed(&mut ui, "i2", "56789"), Value::from("123456789"));
+    // value={bind name} is the text, both ways; code may set a longer text
+    assert_eq!(typed(&mut ui, "v", "abcd"), Value::from("abc"));
+    assert_eq!(ui.data("name"), Some(&Value::from("abc")));
+    ui.set_data("name", "longer");
+    ui.update(600.0, 400.0);
+    assert_eq!(ui.get(id(&ui, "v"), "text").unwrap(), Value::from("longer"));
+    assert_eq!(typed(&mut ui, "v", "x"), Value::from("longer"));
+}
