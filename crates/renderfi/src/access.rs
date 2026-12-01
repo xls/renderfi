@@ -496,9 +496,9 @@ impl Ui {
         let mut parts: Vec<String> = Vec::new();
         let mut stack = vec![node];
         while let Some(n) = stack.pop() {
-            if let Some(l) = self.layout(n)
-                && l.style.layout.display == rf_layout::Display::None
-            {
+            // (a node that is not placed has its style still: a hidden
+            // span in a line is no piece, and has no place)
+            if self.frame.computed_style(n).is_some_and(|s| s.layout.display == rf_layout::Display::None) {
                 continue;
             }
             // a generated node with an alternative text (`content: url(x) / "alt"`) says that

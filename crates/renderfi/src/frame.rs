@@ -3498,7 +3498,10 @@ fn add_pieces<'a>(
     for &c in children {
         let style = styles(c);
         if !flows(ctx, c, types, style.map_or((false, false, false), |s| (s.inline, s.atomic, s.contents))) {
-            if boxes {
+            // (on a web page a box with `display: none` is not in the line:
+            // no room, no line of its own, no strut; gap 200. Elsewhere a
+            // marker with `content: none` stays a box of no size.)
+            if boxes && (style.is_some() || types.anonymous.is_none()) {
                 // (a ::before node stands before the text of the node it is in)
                 let first = types.before.is_some() && ctx.node(c).map(|n| n.ty) == types.before;
                 // (a flex or grid box starts a line and ends one, as a block does)

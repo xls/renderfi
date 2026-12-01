@@ -2365,3 +2365,5 @@ fn sized_by_style(style: &rf_layout::Style) -> bool {
 mod template_equivalence_tests;
 #[cfg(test)]
 mod block_in_line_tests;
+#[cfg(test)]
+mod hidden_in_line_tests;

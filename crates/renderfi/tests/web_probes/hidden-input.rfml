@@ -1,0 +1,14 @@
+<link rel="preset" href="html">
+<html>
+<body style="margin: 0; background: black; color: white; font: 16px sans-serif">
+  <div id="a" style="width: 200px; background: #222"><input type="file" accept="image/*" hidden><div id="boxA" style="height: 40px; background: red"></div></div>
+  <div id="b" style="width: 200px; background: #222"><input type="text" hidden><div id="boxB" style="height: 40px; background: lime"></div></div>
+  <div id="c" style="width: 200px; background: #222"><span hidden>gone</span><div id="boxC" style="height: 40px; background: blue"></div></div>
+  <!-- renderfi's own checks: hidden="until-found" hides too; a hidden input in a line takes no room;
+       the page's CSS can show a hidden element -->
+  <div id="d" style="width: 200px"><span hidden="until-found">gone</span><div style="height: 40px"></div></div>
+  <div id="e" style="width: 200px"><span id="e1">ab</span> <input type="text" hidden><input type="file" hidden> <span id="e2">cd</span></div>
+  <div id="f" style="width: 200px"><span id="f1">ab</span> <span id="f2">cd</span></div>
+  <div id="g" style="width: 200px"><span id="g1" hidden style="display: inline">shown</span></div>
+</body>
+</html>

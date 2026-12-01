@@ -340,6 +340,9 @@ const PROBES: &[Probe] = &[
     // an inline span that starts with an inline svg has the svg in its box, and the text before it does
     // not take the svg's room (Chromium: .c x 23.25, 45.4 wide: the svg 12, its margin 4 and the words; gap 151)
     probe("inline-span-leading-svg.rfml", 300.0, 100.0, &["#c x > #s sx - 0.5", "#c x < #s sx + 0.5", "top 27 7 = #c", "#c w = #ref w + 16", "#c right = #d right"]),
+    // an element with `hidden` (an input that is a widget too) is display: none: no line, no strut, no room
+    // in a line (Chromium: #a, #b, #c 200 x 40; gap 200)
+    probe("hidden-input.rfml", 300.0, 400.0, &["#a h = 40", "#b h = 40", "#c h = 40", "#boxA y = #a y", "#boxB y = #b y", "#d h = 40", "#e h = #f h", "#e2 x = #f2 x", "#e2 y = #e1 y", "#g1 w > 10"]),
 ];
 
 /// The page of a probe, laid out, its pictures loaded.
