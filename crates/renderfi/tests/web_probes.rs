@@ -317,7 +317,18 @@ const PROBES: &[Probe] = &[
     // a date input bound with text={bind d} or value={bind d}: the date-picker takes it
     // (typing and picking: rf-widgets/tests/html.rs)
     probe("date-input-bind.rfml", 412.0, 300.0, &["no warnings", "#d w = 200", "#d2 w = 200"]).with(dates),
+    // three bubbles cut out of a rect by a mask (Chromium's pixels: white
+    // in the front bubble, the page's blue outside the bubbles)
+    probe("kindmark.rfml", 300.0, 170.0, KINDMARK),
+    // the same with the mask's id and the rect's mask attribute written by
+    // expressions (gap 110)
+    probe("svg-bound-id.rfml", 300.0, 170.0, KINDMARK),
 ];
+
+/// The pixels of the KindMark probes (Chromium, 300 x 170). The marks with
+/// the same mask id (3 and 4) are checked away from the count: Chromium
+/// takes the first mask of the page for both.
+const KINDMARK: &[&str] = &["no warnings", "pixel 17 52 = 0xffffff", "pixel 18 52 = 0xffffff", "pixel 23 52 = 0xffffff", "pixel 36 141 = 0xffffff", "pixel 37 139 = 0xffffff", "pixel 36 138 = 0xffffff", "pixel 14 22 = 0xffffff", "pixel 25 25 = 0x2a2acc", "pixel 10 12 = 0x2a2acc", "pixel 27 55 = 0x2a2acc", "pixel 11 44 = 0x2a2acc", "pixel 14 111 = 0xff66cc", "pixel 25 115 = 0x2a2acc", "pixel 48 146 = 0x2a2acc", "pixel 36 133 = 0x2a2acc"];
 
 /// The page of a probe, laid out, its pictures loaded.
 fn load(p: &Probe) -> Ui {
