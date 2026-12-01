@@ -134,7 +134,9 @@ impl Element for El<'_> {
             Some(p) => &self.t.nodes[p].children,
             None => &self.t.roots,
         };
-        (sibs.iter().position(|&s| s == self.i).unwrap_or(0), sibs.len())
+        // (as the trait asks: `::before` and `::after` nodes are no siblings)
+        let el = |s: &&usize| !matches!(self.t.nodes[**s].tag.as_str(), "pseudo-before" | "pseudo-after");
+        (sibs.iter().filter(el).position(|&s| s == self.i).unwrap_or(0), sibs.iter().filter(el).count())
     }
     fn prev_sibling(&self) -> Option<Self> {
         let (sibs, i) = self.siblings();

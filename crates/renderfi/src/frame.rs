@@ -4457,6 +4457,11 @@ impl Element for El<'_> {
     fn next_sibling(&self) -> Option<Self> {
         self.seen_sibling(1)
     }
+    /// A `::before` or `::after` node, or a piece of one (the span, image
+    /// or box of a `content` with pictures): no element for selectors.
+    fn is_pseudo_element(&self) -> bool {
+        self.env.generated != 0 && (self.is_generated(self.id) || self.node().parent.is_some_and(|p| self.is_generated(p)))
+    }
     fn first_child(&self) -> Option<Self> {
         if let Some(seen) = self.seen_children(self.id) {
             return seen.first().map(|&c| El { id: c, ..*self });
