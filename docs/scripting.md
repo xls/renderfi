@@ -57,7 +57,7 @@ These hold today; keep them true when adding features.
    components (a template, typed props, slots, scoped style, actions);
    `rfEnumerateComponents` lists them and their props are plain
    properties. A script gives a component code by deriving it from a type
-   it registered with `rfRegisterType` (`<component base="my-widget">`),
+   it registered with `rfRegisterType` (`<component scoped base="my-widget">`),
    or by reacting to its actions. No script component model is needed:
    every host shares the same components (docs/guide/components.md).
 

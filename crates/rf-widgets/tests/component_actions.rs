@@ -8,7 +8,7 @@ use renderfi::{Action, Input, Modifiers, PointerButton};
 
 const PAGE: &str = r#"
 <box id="root" style="width: 400; height: 200">
-  <component name="pick" actions="toggle">
+  <component name="pick" scoped actions="toggle">
     <checkbox part="box" on-change="@toggle">Pick</checkbox>
   </component>
   <pick id="p" on-toggle="picked"/>

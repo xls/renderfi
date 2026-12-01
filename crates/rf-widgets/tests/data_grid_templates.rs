@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 const MARKUP: &str = r#"<box style="flex-direction: column; width: 800; height: 600">
-  <component name="task-progress" props="value:float done:bool" style="flex-direction: row; align-items: center; gap: 4; padding: 0 6">
+  <component name="task-progress" scoped props="value:float done:bool" style="flex-direction: row; align-items: center; gap: 4; padding: 0 6">
     <progress value="{value}" max="100" style="flex-grow: 1; height: 6"/>
   </component>
   <data-grid id="grid" row-height="24" on-change="edit" on-select="select" on-sort="sort" on-clipboard="clip" style="flex-grow: 1"/>
@@ -354,7 +354,7 @@ fn rows_of_their_own_heights_hold_their_cells() {
 
 
 const PICTURE: &str = r#"<box style="flex-direction: column; width: 800; height: 600; padding: 10">
-  <component name="task-progress" props="value:float" style="flex-direction: row; align-items: center; gap: 6">
+  <component name="task-progress" scoped props="value:float" style="flex-direction: row; align-items: center; gap: 6">
     <style scoped>
       progress { height: 6; border-radius: 3; flex-grow: 1; background-color: var(--line, #3a3d44) }
       .pct { width: 34; font-size: 12 }

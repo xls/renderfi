@@ -1781,6 +1781,17 @@ renderfi.
   nothing above a fixed node.
   **`position: sticky`** stays in the flow and is shifted only when drawn,
   so scrolling lays out nothing.
+- **The containing block on a web page** (`renderfi/src/containing.rs`,
+  2026-12-01). rf-layout places an absolute box against its parent: in
+  renderfi markup every box is a containing block. On a web page (the HTML
+  preset) an HTML element without a `position` is not one. The style pass
+  keeps the absolute nodes of such a page that have an inset; after the
+  places of all boxes are known, one pass places each whose parent is not
+  its containing block again against the nearest positioned ancestor (an
+  axis without insets keeps rf-layout's static position; both insets and
+  an `auto` size lay the box out again at the new size). Its local box is
+  changed, as the anchor pass does. Cost: nothing without such nodes;
+  with them, a walk up the tree per node and update that lays out.
 - **Anchor positioning** (`renderfi/src/anchor_pos.rs`, 2026-11-30). The
   values (`anchor()`, `anchor-size()`, `position-area`, fallbacks) are
   kept beside the style (`rf_core::anchoring::AnchorStyle`); the layout
@@ -2064,7 +2075,17 @@ Guide: `docs/guide/widgets.md`, "Composite widgets".
 
 ### 2.8.1 Markup components (`renderfi/src/component.rs`)
 
-`<component name="card" props="title count:int=0" actions="visit">` with
+There are two kinds. A `<component>` with no node of its own is the
+default (`renderfi/src/open_component.rs`): a use is replaced by the nodes
+of its template when the document is put together, with the props as the
+caller's expressions. The tree is the tree of the markup written out, so
+the page's CSS styles the inside, as for a React component. The design,
+the decisions and what was built are in
+[design/components-unscoped.md](design/components-unscoped.md). The rest of
+this part is about the other kind, `<component scoped>`: a node type with
+a style scope.
+
+`<component name="card" scoped props="title count:int=0" actions="visit">` with
 a template, used as `<card title="Mars">...</card>`. Guide:
 `docs/guide/components.md`.
 

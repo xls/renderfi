@@ -338,7 +338,7 @@ fn a_markup_component_gets_composite_behavior() {
     rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     let types = ui
         .load_components(
-            r#"<component name="stepper" props="value:float=0 label" actions="change" role="spinbutton" style="flex-direction: row">
+            r#"<component name="stepper" scoped props="value:float=0 label" actions="change" role="spinbutton" style="flex-direction: row">
                  <text class="label">{label}</text>
                  <text class="value" part="value" style="width: 40">{value}</text>
                  <box class="plus" on-click="widget:stepper-plus" style="width: 20; height: 20"/>

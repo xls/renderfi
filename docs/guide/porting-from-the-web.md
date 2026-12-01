@@ -162,8 +162,9 @@ In HTML text can stand anywhere. In renderfi text is in text nodes. The preset c
 - A value that comes in while the page runs (`Hello {user.name}`, `<text>{x}</text>`, the text of a row) has its spaces collapsed as text written in the page: a run of spaces is one space, and a space at the start or the end of a line shows nothing.
 - A bare `<show>` or `<repeat>` (no class, id or style) stands for what it shows: its rows are part of the line around it (`<div>Total: <repeat each={parts}><b>{item.n}</b> </repeat></div>` is one line), and when it shows nothing it is nothing (no line, the margins around it collapse, no grid cell). Loose text in a `<repeat>` is part of each row.
 - In a flex or grid container the anonymous text has no box (CSS blockification): each inline element is an item with its own box, and loose text is an item of its own. Texts side by side (loose text, `<text>`, values) are one item when no element is among them: `<div style="display: flex; gap: 20px"><text>+</text><text>{n}</text></div>` has one item, with no gap inside. A button is not such a container for its text while its display is its own: its text and spans flow in one line, as in a browser (`<button><b>#41</b> <span>Ada</span></button>` shows `#41 Ada`). So `width`, `height`, `margin`, `padding`, `flex`, `align-self` and grid placement work on a `span` there: `<div style="display: flex"><span style="flex: 1">a@b.c</span><button>Change</button></div>`. A text node with `display: flex` or `grid` set (a `label` or a link, say) does the same with its children: `<label style="display: grid; grid-template-columns: repeat(6, 1fr)">` with six spans has six grid items. A span among boxes (in a box, or in a `<show>` in one) is a text node of its own. A span that holds only white space there is left out, as CSS leaves out white space between items. When the container changes its `display`, its children follow.
-- In a block, a span with `position: absolute` or `fixed`, or with `display: flex`, `grid` or `block`, is blockified too when it is not in a line with words (`<div class="card"><span class="corner">Season 7</span><div>...</div></div>`): it is a box of the block. A positioned one is out of the flow, as wide as its text, and placed against the block with `top`, `left`, `right` and `bottom`; a flex span lays out its children as items; a span made a block (`<span class="pic" style="position: relative; display: block"><span class="time" style="position: absolute; top: 0">9:30pm</span></span>`) is a block container: an absolute span in it is placed against it. In a line with words a positioned span takes no room in the line: its place there is its static position, and its insets place it against the box of the line (the block for loose text).
-- A span with `display: flex` or `grid` in a text (`<p><span style="display: flex; justify-content: space-between">...`) is a box on a line of its own, as wide as the line (or its `width`), and its children are its items. An absolute span with `inset: 0` in a text fills the box it is placed against.
+- In a block, a span with `position: absolute` or `fixed`, or with `display: flex`, `grid` or `block`, is blockified too when it is not in a line with words (`<div class="card"><span class="corner">Season 7</span><div>...</div></div>`): it is a box of the block. A positioned one is out of the flow, as wide as its text, and placed against its containing block with `top`, `left`, `right` and `bottom`; a flex span lays out its children as items; a span made a block (`<span class="pic" style="position: relative; display: block"><span class="time" style="position: absolute; top: 0">9:30pm</span></span>`) is a block container: an absolute span in it is placed against it. In a line with words a positioned span takes no room in the line: its place there is its static position, and its insets place it against its containing block.
+- An absolute box is placed against its containing block, as on the web: the nearest ancestor with a `position` other than `static` (or a `transform`), not its parent when that is an element without a `position` (a flex row, a `div`). An axis without insets keeps the static position. See [Position and stacking](css.md#position-and-stacking).
+- A span with `display: flex` or `grid` in a text (`<p><span style="display: flex; justify-content: space-between">...`) is a box on a line of its own, as wide as the line (or its `width`), also when the text does not wrap (`white-space: nowrap`), and its children are its items. A span with `display: block` there is as wide as the line too. An absolute span with `inset: 0` in a text fills the box it is placed against.
 - A span with `display: inline-block`, `inline-flex` or `inline-grid` in a line is one box in that line, like a picture: it is laid out on its own (as wide as its content, or its `width`), sits on the baseline (its last line's baseline) and does not break (`in <span style="display: inline-block; width: .68em">4</span> days`).
 - A button, a field, a select or a picture is a box in a line also without words: alone in a block it sits at the start and is as wide as it wants (not as wide as the block), and buttons side by side share the line.
 - A span with `display: block` (or `flow-root`, `list-item`) in a line with words starts a new line and ends one, as a `<br>` does: `<h1>Call tonight. <em style="display: block">Who knew?</em></h1>` has two lines. These breaks are forced, so the max-content width is the widest of the lines: in a centered flex column the `h1` is as wide as its widest line. The span has no box of its own (a background on it is drawn behind its text only).
@@ -199,6 +200,46 @@ For big or editable tables use the data-grid widget ([data-grid.md](data-grid.md
 Each `li` has `display: list-item` (any node can have it), so it gets a first child of type `li-marker` that shows the bullet or the number. It is made and kept right after an update in which a list item was styled or the counters changed. Nested `ul` lists get `circle`, then `square`, as in browsers.
 Style it with `li::marker` (as on the web) or the selector `li-marker`. `list-style: none` on the list or the item removes it; `list-style-position: inside` puts it in the item's first text. See [Display and lists](css.md#display-and-lists).
 Because the marker is a child, `li > :first-child` is the marker.
+
+## Components
+
+A React component becomes a `<component>`: one file for each component, with the JSX as the template. A use makes no node. The nodes of the template take the place of the use. Thus the CSS of the web app styles the inside as it does in the browser, and the web's CSS files stay as they are.
+
+```html
+<link rel="preset" href="html">
+<body>
+  <component name="answer-row" props="answer:record" actions="pick">
+    <li class={["ans", answer.right && "ans--right"]}>
+      <button class="ans-tap" on-click="@pick"><span class="ans-word">{answer.text}</span><span class="peek">{answer.share}%</span></button>
+    </li>
+  </component>
+  <style>
+    .ans-tap > :not(.peek) { position: relative }
+    .quiz > .ans:first-child { margin-top: 0 }
+  </style>
+  <ul class="quiz">
+    <repeat each={answers}><answer-row answer={item} on-pick={"quiz.pick:" + item.id}/></repeat>
+  </ul>
+</body>
+```
+
+| React | renderfi |
+|---|---|
+| `function AnswerRow({ answer, onPick })` | `<component name="answer-row" props="answer:record" actions="pick">` |
+| a prop that is a text, a number or a flag | a prop with a kind: `size:int=40`, `tall:bool` |
+| a prop that is an object or a row | a `record` prop. The use gives a path: `answer={item}` |
+| a prop that is an array | a `list` prop, for `<repeat each={rows}>` |
+| `className`, `style` and `...rest` on the root | nothing to write: these attributes of a use go to the root element |
+| `children` | `<slot/>` |
+| a prop that holds JSX | `<slot name="head"/>`, and the child of the use has `slot="head"` |
+| `{head && <div className="top">{head}</div>}` | `<show when={slots.head}><div class="top"><slot name="head"/></div></show>` |
+| a callback prop (`onPick`) | an action: `actions="pick"`, `on-click="@pick"` in the template, `on-pick=...` at the use |
+| `value` with `onChange` | a `bind` prop: `props="value:bind"`, `value={bind form.name}` |
+| a component that renders itself (a tree, replies) | the component uses itself in a `<repeat>` or a `<show>` |
+| a web component with a shadow root | a `scoped` component |
+| CSS modules, styled-components | a `<component>`. Keep the unique class names in the page's CSS. If short names must stay and they clash, use `scoped` |
+
+The rules are in [components.md](components.md). The work on the state of a component is in [state.md](state.md).
 
 ## The look of a browser
 

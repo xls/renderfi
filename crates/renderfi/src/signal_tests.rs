@@ -213,7 +213,7 @@ fn expressions_in_attributes_and_text() {
 #[test]
 fn custom_properties_on_a_node_and_bound_to_signals() {
     let mut ui = Ui::with_threads(1);
-    ui.load_components(r#"<component name="meter-bar" props="level:int=0"><style scoped>.fill { height: 4; width: var(--w); flex-shrink: 0 }</style><box class="fill" --w="{level}px"/></component>"#).unwrap();
+    ui.load_components(r#"<component name="meter-bar" scoped props="level:int=0"><style scoped>.fill { height: 4; width: var(--w); flex-shrink: 0 }</style><box class="fill" --w="{level}px"/></component>"#).unwrap();
     load(
         &mut ui,
         r#"<box width="400" style="flex-direction: column">
@@ -415,14 +415,14 @@ fn lists_rows_and_list_functions() {
 // ---- components: props in expressions, state, bind props, handlers ----------------
 
 const DISCLOSURE: &str = r#"
-<component name="disclosure" props="title" state="open:bool=false">
+<component name="disclosure" scoped props="title" state="open:bool=false">
   <box id="head" class="head" width="100" height="20" on-click={open = !open}>
     <text class="mark">{open ? "v" : ">"}</text>
     <text class="title">{title}</text>
   </box>
   <show when={open}><slot/></show>
 </component>
-<component name="stepper" props="value:bind step:int=1">
+<component name="stepper" scoped props="value:bind step:int=1">
   <box class="minus" width="20" height="20" on-click={value = value - step}/>
   <text class="value">{value} (step {step})</text>
   <box class="plus" width="20" height="20" on-click={value = value + step}/>
@@ -505,7 +505,7 @@ fn bind_props_write_the_signal_of_the_outside() {
     ui.update(400.0, 300.0);
     assert_eq!(value(&ui), "13 (step 2)");
     // a prop cannot be written by a handler
-    let e = ui.load_components(r#"<component name="bad" props="n:int=0"><box on-click={n = n + 1}/></component>"#).unwrap_err();
+    let e = ui.load_components(r#"<component name="bad" scoped props="n:int=0"><box on-click={n = n + 1}/></component>"#).unwrap_err();
     assert!(e[0].message.contains("'n' is a prop"), "{}", e[0].message);
 }
 

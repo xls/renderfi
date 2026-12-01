@@ -827,6 +827,13 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
     if name == "-webkit-box-orient" {
         return Expanded::Yes;
     }
+    // `-webkit-user-drag: none` keeps a browser from lifting a picture or a
+    // link on a desktop drag. renderfi starts a drag only on a node that is
+    // `draggable` (or has on-drag), so pictures and links never lift: the
+    // declaration has nothing to do
+    if name == "-webkit-user-drag" {
+        return Expanded::Yes;
+    }
     if name == "display" && value.contains(char::is_whitespace) {
         return match display_pair(value) {
             Some(v) => {
@@ -1799,6 +1806,7 @@ mod tests {
         assert_eq!(ex("display", "list-item block"), "display: list-item");
         assert_eq!(ex("display", "inline flow-root"), "display: inline-block");
         assert_eq!(ex("-webkit-box-orient", "vertical"), "");
+        assert_eq!(ex("-webkit-user-drag", "none"), "");
         assert_eq!(ex("margin", "inherit"), "margin-top: inherit; margin-right: inherit; margin-bottom: inherit; margin-left: inherit");
     }
 

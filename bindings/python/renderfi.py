@@ -5270,7 +5270,7 @@ class UiAssets:
         return _ok(lib, ui.handle, lib.rfSetAssetDirectory(ui.handle, path_[0], path_[1]), "rfSetAssetDirectory")
 
     def load_components(self, source):
-        """Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. Each becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template. (rfLoadComponents)"""
+        """Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. A <component scoped> becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. A <component> without scoped has no node of its own: markup uses it by name (also the markup given to rfLoadMarkup), and the nodes of its template take the place of each use; it is no node type and is not in the result of rfEnumerateComponents. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template. (rfLoadComponents)"""
         ui = self._ui
         lib = ui.lib
         source_ = utf8(source)

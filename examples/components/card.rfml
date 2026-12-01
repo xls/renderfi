@@ -2,7 +2,7 @@
      Props are attributes of <card>; {prop} shows one inside the template.
      The children written inside <card> go to the slots: the default slot,
      or <slot name="actions"> for children with slot="actions". -->
-<component name="card" props="title image subtitle='' moons:int=0" actions="visit" role="group">
+<component name="card" scoped props="title image subtitle='' moons:int=0" actions="visit" role="group">
   <style scoped>
     :host { flex-direction: column; gap: 6; padding: 12; border-radius: 10; width: 180;
             background-color: var(--card, #2a2d34); border-width: 1; border-color: #3a3f48 }

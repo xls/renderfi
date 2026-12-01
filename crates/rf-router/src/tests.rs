@@ -12,7 +12,7 @@ use std::rc::Rc;
 /// for every other path.
 const APP: &str = r##"
 <box id="app" style="flex-direction: column">
-  <component name="user-page" props="id">
+  <component name="user-page" scoped props="id">
     <text class="title" role="heading">User {id}</text>
     <outlet/>
   </component>

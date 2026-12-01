@@ -1,5 +1,5 @@
 <box class="demo a-state">
-  <component name="state-more" props="title" state="open:bool=false">
+  <component name="state-more" scoped props="title" state="open:bool=false">
     <box class="more-head" on-click={open = !open}>
       <text class="mark">{open ? "▾" : "▸"}</text>
       <text>{title}</text>

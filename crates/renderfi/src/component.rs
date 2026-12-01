@@ -1,7 +1,7 @@
 //! Markup components: a node type made in markup.
 //!
 //! ```html
-//! <component name="card" props="title image subtitle='' count:int=0" actions="visit" role="group">
+//! <component name="card" scoped props="title image subtitle='' count:int=0" actions="visit" role="group">
 //!   <style scoped> :host { padding: 12 } .title { font-weight: bold } </style>
 //!   <image src="{image}"/>
 //!   <text class="title">{title}</text>
@@ -186,12 +186,33 @@ pub(crate) struct Components {
     /// `value={bind path}` on a component node, for its prop of kind
     /// `bind`: (node, prop name) -> the signal. Read when the instance is made.
     bind_args: FastMap<(NodeId, Atom), Sid>,
+    /// The components with no node of their own, by name (open_component.rs).
+    pub(crate) open: HashMap<String, Arc<crate::open_component::OpenDef>>,
+    /// The top nodes built for a use of such a component: node -> the use.
+    /// The content of a slot is a top node of the place of the use (None:
+    /// the page).
+    pub(crate) sites: FastMap<NodeId, Option<Arc<rf_markup::Site>>>,
+    /// A component uses itself: templates put such uses in place when
+    /// they are built (`Ui::lazy_template`), and keep the documents here.
+    pub(crate) lazy: bool,
+    pub(crate) lazy_docs: HashMap<(usize, usize), (Arc<Document>, Vec<usize>)>,
+    /// The documents the keys of `lazy_docs` name (kept: a key is an address).
+    pub(crate) lazy_keys: Vec<Arc<Document>>,
+    /// Folders of `<link rel="components" href="parts/"/>`, and the tags
+    /// that were looked up there and are no component.
+    pub(crate) dirs: Vec<String>,
+    pub(crate) not_in_dirs: std::collections::HashSet<String>,
 }
 
 impl Components {
     /// Is `ty` a component whose template is known?
     pub(crate) fn is_defined(&self, ty: TypeId) -> bool {
         cfg!(feature = "components") && !self.defs.is_empty() && self.defs.contains_key(&ty)
+    }
+
+    /// The component with no node of its own named `tag`.
+    pub(crate) fn open(&self, tag: &str) -> Option<&Arc<crate::open_component::OpenDef>> {
+        if !cfg!(feature = "components") || self.open.is_empty() { None } else { self.open.get(tag) }
     }
 
     /// Is `ty` named by a `<link rel="component">` whose file is still loading?
@@ -206,15 +227,29 @@ impl Components {
 }
 
 /// A prop of a `<component props="...">` list.
-struct PropSpec {
+pub(crate) struct PropSpec {
     /// `name:bind`: a signal of the outside, not a property.
-    bind: bool,
-    name: String,
+    pub bind: bool,
+    pub name: String,
     /// None: a string, or the kind of the base type's property of that name.
     /// An enum is `Kind::Enum` with no atoms; its words are in `words`.
-    kind: Option<Kind>,
-    words: Vec<String>,
-    default: Option<String>,
+    pub kind: Option<Kind>,
+    pub words: Vec<String>,
+    pub default: Option<String>,
+    /// `name:record` and `name:list`: the prop takes a path (a component
+    /// with no node only).
+    pub shape: Shape,
+}
+
+/// What a prop holds: a value, or a path whose fields or rows the
+/// template reads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Shape {
+    Value,
+    /// `user:record`: `{user.name}` reads a field.
+    Record,
+    /// `rows:list`: `<repeat each={rows}>`, `len(rows)`.
+    List,
 }
 
 /// What `<component>` says, before anything is registered.
@@ -240,17 +275,32 @@ struct Spec {
     scripts: Vec<crate::script::Pending>,
 }
 
+/// Has the `<component>` at `c` the word `scoped`: a node type with a
+/// style scope of its own? Without it a component has no node of its own.
+fn is_scoped(doc: &Document, c: usize) -> bool {
+    matches!(&doc.nodes[c].kind, NodeKind::Element { attrs, .. } if attrs.iter().any(|a| a.name == "scoped" && !matches!(&a.value, AttrValue::String(v) if v == "false")))
+}
+
+/// The text of attribute `name` of markup node `i`.
+fn attr_text(doc: &Document, i: usize, name: &str) -> Option<String> {
+    let NodeKind::Element { attrs, .. } = &doc.nodes[i].kind else { return None };
+    attrs.iter().find(|a| a.name == name).and_then(|a| match &a.value {
+        AttrValue::String(s) => Some(s.trim().to_string()),
+        _ => None,
+    })
+}
+
 fn diag(pos: Pos, message: impl Into<String>) -> Diagnostic {
     Diagnostic { pos, message: message.into() }
 }
 
-fn valid_name(s: &str) -> bool {
+pub(crate) fn valid_name(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// A component name: a name, or a package name and a name joined by one
 /// `:` (`mylib:card`), so that the types of two packages do not collide.
-fn valid_type_name(s: &str) -> bool {
+pub(crate) fn valid_type_name(s: &str) -> bool {
     match s.split_once(':') {
         Some((package, name)) => valid_name(package) && valid_name(name),
         None => valid_name(s),
@@ -291,7 +341,7 @@ fn pieces(s: &str, props: &[PropSpec]) -> Option<Vec<Piece>> {
 }
 
 /// Split `props="title count:int=0 label='a b'"` into specs.
-fn parse_props(src: &str, pos: Pos, errors: &mut Vec<Diagnostic>) -> Vec<PropSpec> {
+pub(crate) fn parse_props(src: &str, pos: Pos, errors: &mut Vec<Diagnostic>) -> Vec<PropSpec> {
     let mut tokens = Vec::new();
     let mut cur = String::new();
     let mut quote = None;
@@ -341,10 +391,10 @@ fn parse_props(src: &str, pos: Pos, errors: &mut Vec<Diagnostic>) -> Vec<PropSpe
             Some("color") => Some(Kind::Color),
             Some("length") => Some(Kind::Length),
             Some("edges") => Some(Kind::Edges),
-            Some("bind") => None,
+            Some("bind" | "record" | "list") => None,
             Some(k) if k.starts_with("enum(") && k.ends_with(')') => Some(Kind::Enum(Vec::new())),
             Some(k) => {
-                errors.push(diag(pos, format!("props: {name}: unknown kind '{k}'; use string, int, float, bool, color, length, edges, enum(a|b) or bind")));
+                errors.push(diag(pos, format!("props: {name}: unknown kind '{k}'; use string, int, float, bool, color, length, edges, enum(a|b), bind, record or list")));
                 continue;
             }
         };
@@ -362,7 +412,16 @@ fn parse_props(src: &str, pos: Pos, errors: &mut Vec<Diagnostic>) -> Vec<PropSpe
             errors.push(diag(pos, format!("props: {name}: a bind prop has no default; it is the signal that the instance names with {name}={{bind path}}")));
             continue;
         }
-        out.push(PropSpec { bind, name, kind, default, words });
+        let shape = match head.split_once(':').map(|(_, k)| k.trim()) {
+            Some("record") => Shape::Record,
+            Some("list") => Shape::List,
+            _ => Shape::Value,
+        };
+        if shape != Shape::Value && default.is_some() {
+            errors.push(diag(pos, format!("props: {name}: a record or list prop has no default; the place that uses the component gives a path: {name}={{item}}")));
+            continue;
+        }
+        out.push(PropSpec { bind, name, kind, default, words, shape });
     }
     if out.len() > 64 {
         errors.push(diag(pos, "a component has at most 64 props"));
@@ -466,8 +525,11 @@ impl Ui {
             }
             d
         };
-        let options = rf_markup::ParseOptions { values: Some(crate::custom::fits), ..Default::default() };
+        let options = rf_markup::ParseOptions { values: Some(crate::custom::fits), html: self.html_preset(), defer_flow: true, ..Default::default() };
         let mut doc = rf_markup::parse_document_with(src, options).map_err(in_file)?;
+        if doc.html {
+            self.use_html_preset();
+        }
         let types = self.take_components(&mut doc, file).map_err(in_file)?;
         if let Some(s) = doc.scripts.first() {
             // (the components are defined; the file as a whole is refused)
@@ -553,6 +615,15 @@ impl Ui {
             for d in diags {
                 self.assets_warn(format!("{path}:{}: {}", d.pos, d.message.trim_start_matches(&format!("{path}: "))));
             }
+            return;
+        }
+        // a component with no node of its own is a part of the pages that
+        // use it: the pages that came from files are built again
+        if self.components.open.values().any(|d| d.file.as_deref() == Some(path)) {
+            let roots: Vec<NodeId> = self.assets.markup.keys().copied().collect();
+            for root in roots {
+                self.reload_markup_file(root);
+            }
         }
     }
 
@@ -576,9 +647,76 @@ impl Ui {
                 self.assets_warn(crate::assets::at(file, link.pos, format!("<link rel=\"component\">: {e}")));
             }
         }
+        for (href, pos) in std::mem::take(&mut doc.component_dirs) {
+            match crate::assets::resolve(file, &href) {
+                Ok(p) => {
+                    let dir = if p.ends_with('/') { p } else { format!("{p}/") };
+                    if !self.components.dirs.contains(&dir) {
+                        self.components.dirs.push(dir);
+                        self.components.not_in_dirs.clear();
+                    }
+                }
+                Err(e) => self.assets_warn(crate::assets::at(file, pos, format!("<link rel=\"components\">: {e}"))),
+            }
+        }
         let comps: Vec<usize> = (0..doc.nodes.len()).filter(|&i| doc.nodes[i].tag() == Some("component")).collect();
+        // the components with no node of their own (open_component.rs):
+        // defined first, so the rest of the document can use them
+        let open: Vec<usize> = comps.iter().copied().filter(|&c| !is_scoped(doc, c)).collect();
+        if doc.deferred {
+            // HTML: the spaces at the edges of the elements that are real
+            // elements collapse now; around a component with no node they
+            // wait until its content is in its place (assets/refs.rs)
+            self.look_up_tags(doc, file);
+            let names: std::collections::HashSet<String> = open.iter().filter_map(|&c| attr_text(doc, c, "name")).collect();
+            let components = &self.components;
+            rf_markup::finish_flow(doc, &|tag| matches!(tag, "component" | "slot") || names.contains(tag) || components.open(tag).is_some());
+        }
         if comps.is_empty() {
             return Ok(Vec::new());
+        }
+        for &c in &open {
+            match doc.nodes[c].parent {
+                Some(p) => doc.nodes[p].children.retain(|&x| x != c),
+                None => doc.roots.retain(|&x| x != c),
+            }
+        }
+        let mut open_defs = Vec::new();
+        for &c in &open {
+            if doc.nodes[c].parent.is_some_and(|p| comps.iter().any(|&o| o != c && inside(doc, p, o))) {
+                errors.push(diag(doc.nodes[c].pos, "a <component> cannot be inside another <component>; put it next to it"));
+                continue;
+            }
+            if let Some(s) = doc.scripts.iter().find(|s| s.component == Some(c)) {
+                errors.push(diag(s.tag_pos, "a <script> in a component with no node of its own is not built yet; add scoped to the <component>, or handle its actions in the app"));
+            }
+            open_defs.extend(self.read_open(doc, c, file, &mut errors));
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        doc.scripts.retain(|s| !s.component.is_some_and(|c| open.contains(&c)));
+        let changed = !open_defs.is_empty();
+        for def in open_defs {
+            self.components.open.insert(def.name.clone(), Arc::new(def));
+        }
+        if changed {
+            self.components.lazy_docs.clear();
+            self.components.lazy_keys.clear();
+        }
+        let comps: Vec<usize> = comps.into_iter().filter(|c| !open.contains(c)).collect();
+        if comps.is_empty() {
+            return Ok(Vec::new());
+        }
+        if doc.deferred {
+            // (the templates of the scoped components: a block each, and
+            // a slot is a part of the line, as before)
+            let components = &self.components;
+            rf_markup::finish_flow(doc, &|tag| components.open(tag).is_some());
+        }
+        // the template of a scoped component can use them
+        for &c in &comps {
+            self.expand_in_place(doc, c, file, &mut errors);
         }
         // out of the tree: what is left builds as if they were not there
         for &c in &comps {
@@ -696,9 +834,16 @@ impl Ui {
             };
             match (a.name.as_str(), text) {
                 ("name", Some(n)) => name = n.trim().to_string(),
+                // (the kind: a node type with a style scope; see `is_scoped`)
+                ("scoped", None) => {}
                 ("base", Some(b)) => base = b.trim().to_string(),
                 ("doc", Some(d)) => doc_text = d.to_string(),
-                ("props", Some(p)) => props = parse_props(p, a.pos, errors),
+                ("props", Some(p)) => {
+                    props = parse_props(p, a.pos, errors);
+                    if let Some(p) = props.iter().find(|p| p.shape != Shape::Value) {
+                        errors.push(diag(a.pos, format!("props: {}: record and list props are for a component with no node of its own (a <component> without scoped); a scoped component gets values", p.name)));
+                    }
+                }
                 ("state", Some(p)) => {
                     state = parse_props(p, a.pos, errors);
                     for s in &state {
@@ -741,7 +886,7 @@ impl Ui {
         let locals: Vec<(String, bool)> = spec.props.iter().map(|p| (p.name.clone(), p.bind)).chain(spec.state.iter().map(|s| (s.name.clone(), true))).collect();
         let is_local = |n: &str| locals.iter().any(|(l, _)| l == n.split('.').next().unwrap_or(n));
         // the props that the fast `{prop}` pieces can show
-        let plain: Vec<PropSpec> = spec.props.iter().filter(|p| !p.bind).map(|p| PropSpec { bind: false, name: p.name.clone(), kind: p.kind.clone(), words: Vec::new(), default: None }).collect();
+        let plain: Vec<PropSpec> = spec.props.iter().filter(|p| !p.bind).map(|p| PropSpec { bind: false, name: p.name.clone(), kind: p.kind.clone(), words: Vec::new(), default: None, shape: Shape::Value }).collect();
         let plain_index = |name: &str| plain.iter().position(|p| p.name == name);
         spec.sheets = doc.scoped.iter().filter(|&&(_, owner)| owner == c).map(|&(s, _)| s).collect();
         // the template
@@ -866,7 +1011,7 @@ impl Ui {
             && !self.components.is_defined(ty)
             && !self.components.is_waiting(ty)
         {
-            return Err(format!("<component name=\"{}\">: there is a type of that name already", s.name));
+            return Err(format!("<component name=\"{}\" scoped>: there is a type of that name already", s.name));
         }
         let base_ty = self.ctx.registry().find(self.ctx.intern(&s.base)).ok_or_else(|| format!("<component base=\"{}\">: no such type", s.base))?;
         if self.components.is_defined(base_ty) || self.ctx.registry().find(name_atom).is_some_and(|t| self.ctx.registry().is_a(base_ty, t)) {
@@ -916,12 +1061,12 @@ impl Ui {
         let events = s.actions.iter().map(|a| rf_core::EventDesc { name: a.clone(), handler: format!("on-{a}"), payload: None, doc: format!("Sent by the {} component.", s.name) }).collect();
         let ty = self.ctx.add_type_with_events(&s.name, &s.base, &doc, &refs, descs, events).map_err(|e| match e {
             Error::UnknownProperty { name, nearest, .. } => format!(
-                "<component name=\"{}\">: the attribute '{name}' is not a property of {}{} (attributes other than name, base, doc, props and actions are defaults of the base type's properties)",
+                "<component name=\"{}\" scoped>: the attribute '{name}' is not a property of {}{} (attributes other than name, base, doc, props and actions are defaults of the base type's properties)",
                 s.name,
                 s.base,
                 nearest.map(|n| format!("; did you mean '{n}'?")).unwrap_or_default()
             ),
-            e => format!("<component name=\"{}\">: {e}", s.name),
+            e => format!("<component name=\"{}\" scoped>: {e}", s.name),
         })?;
         self.ctx.set_component_type(ty, true);
         self.native.get_mut().types_changed();
@@ -991,7 +1136,7 @@ impl Ui {
             let free = attr.as_deref().is_some_and(|a| a == "style" || a.starts_with("--"));
             if !free && self.ctx.type_info(n).and_then(|t| t.property(prop)).is_none() {
                 let tag = self.ctx.type_info(n).and_then(|t| self.ctx.atom_name(t.name)).unwrap_or_default();
-                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\">: <{tag}> has no attribute '{}'", s.name, attr.as_deref().unwrap_or("text")))]);
+                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\" scoped>: <{tag}> has no attribute '{}'", s.name, attr.as_deref().unwrap_or("text")))]);
             }
             let mask = p.iter().fold(0u64, |m, x| if let Piece::Prop(i) = x { m | 1 << i } else { m });
             def.bindings.push(PBinding { node: pn, prop, pieces: p.clone().into(), mask });
@@ -1016,7 +1161,7 @@ impl Ui {
             let free = attr.as_deref().is_some_and(|a| a == "style" || a.starts_with("--"));
             if !nested_bind && !free && self.ctx.type_info(n).and_then(|t| t.property(prop)).is_none() {
                 let tag = self.ctx.type_info(n).and_then(|t| self.ctx.atom_name(t.name)).unwrap_or_default();
-                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\">: <{tag}> has no attribute '{}'", s.name, attr.as_deref().unwrap_or("text")))]);
+                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\" scoped>: <{tag}> has no attribute '{}'", s.name, attr.as_deref().unwrap_or("text")))]);
             }
             def.exprs.push(PExpr { node: pn, prop, source: source.as_str().into(), text: attr.is_none() });
         }
@@ -1025,7 +1170,7 @@ impl Ui {
                 def.slot_parents.push(i as u32);
             }
             if pn.ty == ty {
-                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\"> uses itself", s.name))]);
+                return Err(vec![diag(Pos::default(), format!("<component name=\"{}\" scoped> uses itself", s.name))]);
             }
             if self.components.is_defined(pn.ty) || self.components.is_waiting(pn.ty) {
                 def.nested.push(i as u32);

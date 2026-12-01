@@ -9,13 +9,13 @@ The port was not compared with a real browser. The expected values below come fr
 | item | port as | status |
 |---|---|---|
 | screen: the task list | one markup file with the HTML preset | done |
-| component TaskItem | `<component name="task-item">`; `done` is a prop of kind `bind` | done |
+| component TaskItem | `<component name="task-item">` with no node of its own; `task` is a prop of kind `record` | done |
 | state: tasks, draft | the signals `tasks` (a list) and `draft`; the count is an expression | done |
 | `useEffect` that saves | a watch on the signals below `tasks` | done |
 | `localStorage` "tasks" | text for `rf_net::Storage` (`to_text`, `from_text`) | done |
 | CSS: variables, flex, `rem`, `color-mix()`, `transition`, `@media` | the web's file, as it is | done |
-| CSS: rules that reach inside TaskItem | moved to the component's scoped style | done (by design) |
+| CSS: rules that reach inside TaskItem | the web's file, as it is | done |
 
-## Not a gap: rules from outside stop at a component
+## Not a gap: rules from outside style the inside of a component
 
-`.task label`, `.task.done .title` and `.remove` of `web/app.css` did not style the inside of `task-item`. That is the rule of components (scoped both ways, like a shadow root). The port has these rules as the component's `<style scoped>`, with `:host(.done)` for the state.
+`.task label`, `.task.done .title` and `.remove` of `web/app.css` style the inside of `task-item`, as in the browser. The component has no node of its own: each row of the list is the `<li class="task">` of its template. (A `scoped` component stops rules from outside, like a shadow root. This port does not need one.)

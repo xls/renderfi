@@ -1357,6 +1357,7 @@ A change in one child balances the columns of the whole box again; the cost is a
 ### Position and stacking
 
 `position: absolute` takes a node out of the flow and places it with `left`, `top`, `right` and `bottom` against its parent's padding box (any parent, positioned or not).
+On a web page (the HTML preset) it is placed as on the web: against its containing block, the padding box of the nearest ancestor with a `position` other than `static` (or a `transform`), else the root. An HTML element without a `position` (a `div`, a `span` that is a flex row) is not one; a box of renderfi markup (`box`) always is. On an axis with no distance it keeps its static position, where its parent's flow puts it. With both distances on an axis and an `auto` size it fills the containing block less them.
 `relative` and `static` are the same here: the node is in the flow, and the four distances do nothing.
 
 `position: fixed` places the node against the window: it does not scroll, and no node above it clips it. This holds inside a widget that places its children too.
