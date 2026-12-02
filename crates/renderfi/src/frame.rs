@@ -1395,6 +1395,10 @@ pub(crate) struct FrameState {
     /// border images) and that are not registered: (node, name). The Ui
     /// loads them from its assets after the update (assets/mod.rs).
     pub(crate) css_missing: Vec<(NodeId, String)>,
+    /// Every picture name a `url()` of a style used (backgrounds, masks,
+    /// borders): taking such a picture away styles the nodes again, so
+    /// that they load it anew (`Ui::remove_image`).
+    pub(crate) css_names: HashSet<String>,
     /// `image` nodes with a `src` (shown or still missing). The image
     /// cache looks at where they are on screen (image_cache.rs). Destroyed
     /// nodes stay until it sees they have no layout.
@@ -8796,8 +8800,11 @@ impl FrameState {
         // nodes with backgrounds or effects get here, and only when styled)
         if cs.paint.deco.is_some() || cs.paint.effects.is_some() {
             let known = crate::vectors::Pictures { pixels: pass.inputs.images, vectors: pass.inputs.vectors };
-            let missing = &mut self.css_missing;
+            let (missing, names) = (&mut self.css_missing, &mut self.css_names);
             crate::deco::css_urls(&cs.paint, self.pixel_scale, &mut |name| {
+                if !names.contains(name) {
+                    names.insert(name.to_string());
+                }
                 if !known.has(name) {
                     missing.push((id, name.to_string()));
                 }

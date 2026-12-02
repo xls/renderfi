@@ -1433,10 +1433,25 @@ impl Ui {
             self.assets.registered += 1;
         }
         if size_changed {
-            self.frame.invalidate(); // the natural size may change the layout
+            // the natural size may change the layout of the nodes that show it
+            self.image_changed(name);
         } else {
             self.frame.repaint_outside();
         }
+    }
+
+    /// The picture `name` is new, has another size or is gone: the nodes
+    /// that show it are laid out again (they may take their size from it),
+    /// and a node whose style uses it in a `url()` is styled again. The
+    /// rest of the page keeps its styles and boxes.
+    fn image_changed(&mut self, name: &str) {
+        for n in self.nodes_showing(name) {
+            self.frame.invalidate_layout_of(n);
+        }
+        if self.frame.css_names.contains(name) {
+            self.frame.invalidate_style();
+        }
+        self.frame.repaint_outside();
     }
 
     /// Put pixels that stand for a picture of size `natural` under a name
@@ -1517,10 +1532,15 @@ impl Ui {
         self.images.get(name).map(|i| (i.width, i.height))
     }
 
+    /// Take the picture `name` away: its pixels, and the image cache's
+    /// entry. Only the nodes that show it are laid out again; nothing when
+    /// no node shows it. A node that still shows it asks for it again
+    /// (from the assets). To free only the decoded pixels and keep the
+    /// picture, see [`Ui::drop_decoded_images`].
     pub fn remove_image(&mut self, name: &str) {
         self.loader.forget(name);
         if self.images.remove(name).is_some() {
-            self.frame.invalidate();
+            self.image_changed(name);
         }
     }
 
