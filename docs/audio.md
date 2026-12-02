@@ -39,7 +39,7 @@ lives in one module per OS behind one `cfg`, as in `rf-platform`
 | WASAPI | Windows | COM by hand; shared mode and exclusive mode | Type-checked and linted for `x86_64-pc-windows-msvc`. Not run on Windows yet. |
 | CoreAudio | macOS | AUHAL (the HAL output unit) and the default output unit; public APIs only, safe in the App Store sandbox | Type-checked and linted for both Apple targets. Not run on a Mac yet. |
 | CoreAudio | iOS | The RemoteIO unit; the rate, the buffer and the category come from `AVAudioSession`. One default output and one default input (the route the system picks). The stream code is shared with macOS | Unit-tested logic (category, buffer duration, route changes) on every OS; linted for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, linked for the simulator. Not run on a device yet. |
-| AAudio | Android | `libaaudio.so` of the NDK, linked (API 26 functions only; the apps need API 30). Low-latency streams of `f32`, one default output and one default input (the route the system picks), as on iOS. A stream whose device goes away is opened again on the new route | Unit-tested logic (buffer sizes, frame times, xruns, what to do after an error, the reopen tries) on every OS; linted for `aarch64-linux-android`, linked into the mixer's APK. Not run on a device or an emulator yet. |
+| AAudio | Android | `libaaudio.so` of the NDK, linked (API 26 functions, and the usage and content type of API 28; the apps need API 30). Low-latency streams of `f32`, one default output and one default input (the route the system picks), as on iOS. A stream whose device goes away is opened again on the new route | Unit-tested logic (buffer sizes, frame times, xruns, what to do after an error, the reopen tries) on every OS; linted for `aarch64-linux-android`, linked into the mixer's APK. Not run on a device or an emulator yet. |
 | Null | every OS | A clock in the program | Tested. All tests use it. |
 
 `Host::new()` picks the best host that works: PipeWire, then ALSA on Linux,
@@ -63,6 +63,29 @@ integers). `StreamInfo` reports the rate, the buffer size, the largest
 callback and the latency in frames (from the callback to the speaker,
 including the device's delay where the host reports it).
 
+### Sounds of a UI: the audio category
+
+`StreamConfig::category` says what kind of sound an output stream plays.
+It matters on iOS and Android; desktop systems ignore it.
+
+| `AudioCategory` | iOS (`AVAudioSession`) | Android (AAudio) | Use it for |
+|---|---|---|---|
+| `Playback` (the default) | `Playback`: plays with the silent switch on, stops the music of other apps | usage `MEDIA`, content `MUSIC` | music, a podcast, the sound of a video |
+| `Ambient` | `Ambient`: mixes with the music of other apps; the silent switch and the screen lock mute it | usage `ASSISTANCE_SONIFICATION`, content `SONIFICATION` | the sounds of a UI: taps, clicks, a short tune when a task worked |
+| `SoloAmbient` | `SoloAmbient`: as `Ambient`, but the music of other apps stops | as `Ambient` | a game's sound that the silent switch mutes |
+
+For the sounds of a UI, use `Ambient`. A web page's sounds behave this
+way in Safari, so a port of a web app sounds the same:
+
+```rust
+let config = StreamConfig { category: AudioCategory::Ambient, ..Default::default() };
+```
+
+On iOS the category belongs to the whole app. The strongest one of the
+open streams wins (`Ambient`, `SoloAmbient`, `Playback`, then
+`PlayAndRecord` once an input stream opens), and it does not get weaker
+while streams are open.
+
 ### Device changes
 
 `Host::events()` returns `DevicesChanged`, `DefaultChanged(direction)` and
@@ -81,8 +104,9 @@ host calls after it adds an event, so the app's loop can wake up.
   with `Busy` (a call goes on), try again at the next `DevicesChanged`,
   which comes when an interruption ends. iOS does not always say that an
   interruption ended (not after a suspension).
-  The session's category is set when the first stream opens (`Playback`,
-  or `PlayAndRecord` once an input opens), and the session is made
+  The session's category is set when the first stream opens (the stream's
+  `StreamConfig::category`, `Playback` by default, or `PlayAndRecord`
+  once an input opens), and the session is made
   inactive when the last stream closes. To record, the app's Info.plist
   needs `NSMicrophoneUsageDescription`.
 - AAudio on Android has no device events in the NDK (before API 37).

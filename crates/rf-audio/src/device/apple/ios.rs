@@ -8,8 +8,10 @@
 //!   session has an input), named after the ports of the current route.
 //!   A stream follows the route by itself.
 //! - **The session.** It is one per process. The first stream that opens
-//!   sets the category (`Playback`; `PlayAndRecord` with
-//!   `DefaultToSpeaker` and `AllowBluetoothA2DP` once an input opens), its
+//!   sets the category (the one of `StreamConfig::category`: `Playback`
+//!   by default, `Ambient` or `SoloAmbient`; a stronger one of a later
+//!   stream replaces it; `PlayAndRecord` with `DefaultToSpeaker` and
+//!   `AllowBluetoothA2DP` once an input opens), its
 //!   preferred rate and IO buffer duration, and makes the session active.
 //!   Later streams take the rate and buffer that are set. When the last
 //!   stream closes, the session is made inactive, so other apps may play
@@ -38,9 +40,9 @@
 //! Open work: streams are not restarted by themselves after an
 //! interruption, and the end of an interruption is not always sent; an
 //! output and an input stream are two RemoteIO units (a
-//! single duplex unit may be needed on some devices); the category cannot
-//! be chosen by the app (`Ambient`, mixing with other apps); not run on a
-//! device yet.
+//! single duplex unit may be needed on some devices); with an input open,
+//! `PlayAndRecord` stops the audio of other apps also for `Ambient`
+//! streams; not run on a device yet.
 
 use super::ffi::*;
 use super::logic::{Category, INPUT_ID, OUTPUT_ID, buffer_seconds, device_id, route_change_events, scale_frames, seconds_to_frames, seconds_to_ns};
@@ -115,6 +117,8 @@ fn set_category(session: Id, c: Category) -> Result<(), Error> {
     // SAFETY: the values of `NSString *const` globals of AVFAudio.
     let name = unsafe {
         match c {
+            Category::Ambient => AVAudioSessionCategoryAmbient,
+            Category::SoloAmbient => AVAudioSessionCategorySoloAmbient,
             Category::Playback => AVAudioSessionCategoryPlayback,
             Category::PlayAndRecord => AVAudioSessionCategoryPlayAndRecord,
         }
@@ -227,7 +231,7 @@ impl Hold {
         let session = shared()?;
         let (to_set, first) = {
             let s = lock(&SESSION);
-            (Category::to_set(s.inputs + (direction == Direction::Input) as usize, s.category), s.outputs + s.inputs == 0)
+            (Category::to_set(s.inputs + (direction == Direction::Input) as usize, s.category, Category::of(config.category)), s.outputs + s.inputs == 0)
         };
         if let Some(c) = to_set {
             set_category(session, c)?;

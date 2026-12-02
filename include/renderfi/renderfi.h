@@ -3402,6 +3402,7 @@ typedef RfResult (RF_CALL *PFN_rfSetStylesheetFile)(RfContext context, const cha
 typedef RfResult (RF_CALL *PFN_rfLoadLanguageFile)(RfContext context, const char* code, size_t codeLength, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfAssetsPending)(RfContext context, uint32_t* pCount);
 typedef RfResult (RF_CALL *PFN_rfSetImageBudget)(RfContext context, uint64_t bytes);
+typedef RfResult (RF_CALL *PFN_rfWarmImage)(RfContext context, const char* src, size_t srcLength, float width, float height);
 typedef RfResult (RF_CALL *PFN_rfGetImageStats)(RfContext context, uint64_t* pBytes, uint64_t* pPeakBytes, uint64_t* pDecodes, uint64_t* pEvictions);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfSetImage)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
@@ -3533,6 +3534,7 @@ typedef RfResult (RF_CALL *PFN_rfFocusWindow)(RfWindow window);
 typedef RfResult (RF_CALL *PFN_rfSetWindowFullscreen)(RfWindow window, RfBool32 fullscreen);
 typedef RfResult (RF_CALL *PFN_rfSetWindowMaximized)(RfWindow window, RfBool32 maximized);
 typedef RfResult (RF_CALL *PFN_rfPlayHaptic)(RfApp app, RfHaptic haptic);
+typedef RfResult (RF_CALL *PFN_rfPrepareHaptic)(RfApp app, RfHaptic haptic);
 typedef RfResult (RF_CALL *PFN_rfSetPreventQuit)(RfApp app, RfBool32 prevent);
 typedef RfResult (RF_CALL *PFN_rfOpenSavedState)(RfApp app, const RfSavedStateInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfGetSavedValue)(RfApp app, const char* key, size_t keyLength, const char** pValue, size_t* pLength);
@@ -4155,6 +4157,12 @@ RF_API RfResult RF_CALL rfAssetsPending(RfContext context, uint32_t* pCount);
 
 /* The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back. [thread: owner] */
 RF_API RfResult RF_CALL rfSetImageBudget(RfContext context, uint64_t bytes);
+
+/* Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why. [thread: owner]
+ * src (in, len=srcLength)
+ * width (in): The width the picture will be shown at, in CSS pixels. 0 for both sides: decode it at its full size; 0 for one side: it follows the picture.
+ */
+RF_API RfResult RF_CALL rfWarmImage(RfContext context, const char* src, size_t srcLength, float width, float height);
 
 /* Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL. [thread: owner, read]
  * pBytes (out)
@@ -4794,6 +4802,9 @@ RF_API RfResult RF_CALL rfSetWindowMaximized(RfWindow window, RfBool32 maximized
 
 /* Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see. [thread: owner] [may return RF_EMPTY] */
 RF_API RfResult RF_CALL rfPlayHaptic(RfApp app, RfHaptic haptic);
+
+/* Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS). [thread: owner] [may return RF_EMPTY] */
+RF_API RfResult RF_CALL rfPrepareHaptic(RfApp app, RfHaptic haptic);
 
 /* The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user. [thread: owner] */
 RF_API RfResult RF_CALL rfSetPreventQuit(RfApp app, RfBool32 prevent);

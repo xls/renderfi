@@ -117,7 +117,7 @@ pub fn install(ui: &mut Ui) -> Result<Video, Error> {
         flag("muted", "No sound. Phase 1 has no sound either way."),
         flag("controls", "Kept; no controls are drawn yet."),
         flag("playsinline", "Kept; a video is always inline."),
-        text("preload", "'none': the video is opened only when it plays."),
+        text("preload", "'none': the video is opened only when it plays. 'metadata': it is opened and its first frame is decoded. 'auto' (the default): up to a second of frames is decoded and held, so it starts with no wait."),
         prop("paused", Kind::Bool, true).with_doc("True: the video does not play. Set it to false to play, to true to pause."),
         prop("current-time", Kind::Float, 0.0).with_doc("The position in seconds. The player writes it with each timeupdate; set it to seek."),
         prop("playback-rate", Kind::Float, 1.0).with_doc("The speed: 1 is normal, 2 is double, 0 holds the picture."),
@@ -200,6 +200,10 @@ pub struct VideoState {
     /// (the UI was slower than the video).
     pub frames_shown: u64,
     pub frames_dropped: u64,
+    /// Decoded frames that wait to be shown: before the video plays, one
+    /// with `preload="metadata"`, up to a second of frames with
+    /// `preload="auto"` (the default).
+    pub buffered: usize,
 }
 
 /// Do a command on the video `node` and tell its state at the UI's clock.

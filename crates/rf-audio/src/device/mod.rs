@@ -156,6 +156,41 @@ pub struct StreamConfig {
     pub exclusive: bool,
     /// The stream's name in the system's mixer ("renderfi" when empty).
     pub name: String,
+    /// What kind of sound an output stream plays: how it lives with the
+    /// sound of other apps and with the silent switch (iOS, Android).
+    /// Desktop systems ignore it. Input streams ignore it.
+    pub category: AudioCategory,
+}
+
+/// What kind of sound an output stream plays, for the phone systems
+/// ([`StreamConfig::category`]). Desktop systems ignore it.
+///
+/// For the sounds of a UI (taps, clicks, a short tune when a task
+/// worked) use [`AudioCategory::Ambient`]: the user's music goes on, and
+/// the silent switch mutes them, as it mutes the sounds of a web page in
+/// Safari. Use [`AudioCategory::Playback`] for what the user came to hear
+/// (music, a podcast, the sound of a video).
+///
+/// On iOS the category belongs to the whole app (one `AVAudioSession`).
+/// The strongest category of the open streams wins, in this order:
+/// `Ambient`, `SoloAmbient`, `Playback`, then `PlayAndRecord` once an
+/// input stream opens. While streams are open the category only grows;
+/// when the last stream closes, it is set again by the next one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AudioCategory {
+    /// The app's main sound. iOS: `AVAudioSessionCategoryPlayback`
+    /// (plays with the silent switch on, stops the audio of other apps).
+    /// Android: the usage `MEDIA` and the content type `MUSIC`.
+    #[default]
+    Playback,
+    /// Sounds that go with the UI. iOS: `AVAudioSessionCategoryAmbient`
+    /// (mixes with the audio of other apps; the silent switch and the
+    /// screen lock mute it). Android: the usage `ASSISTANCE_SONIFICATION`
+    /// and the content type `SONIFICATION`.
+    Ambient,
+    /// As [`AudioCategory::Ambient`], but the audio of other apps stops.
+    /// iOS: `AVAudioSessionCategorySoloAmbient`. Android: as `Ambient`.
+    SoloAmbient,
 }
 
 impl StreamConfig {
