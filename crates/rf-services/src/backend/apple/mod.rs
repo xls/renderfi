@@ -40,6 +40,8 @@
 
 #[cfg(target_os = "macos")]
 mod dialog;
+#[cfg(feature = "credentials")]
+pub(crate) mod keychain;
 mod notify;
 #[cfg(target_os = "ios")]
 mod picker;

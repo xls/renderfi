@@ -20,6 +20,8 @@
 //! and the UI thread only puts commands in the queue.
 
 pub(crate) mod register;
+#[cfg(feature = "credentials")]
+pub(crate) mod secret;
 
 use super::{Backend, DialogKind};
 use crate::{FileDialog, Handle, Notification, Options, ParentWindow, RequestId, path_from_file_url};

@@ -24,17 +24,19 @@ use crate::{Error, FileDialog, Handle, Notification, Options, Registration, Requ
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "linux")]
-mod linux;
+pub(crate) mod linux;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-mod apple; // macOS and iOS: notifications shared, dialogs and opening per OS
+pub(crate) mod apple; // macOS and iOS: notifications shared, dialogs and opening per OS
 #[cfg(unix)]
 mod unix_instance;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod web;
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(all(target_os = "android", feature = "credentials"))]
+pub(crate) mod android_secrets;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DialogKind {

@@ -72,12 +72,16 @@
 //! ```
 
 mod backend;
+#[cfg(feature = "credentials")]
+pub mod credentials;
 mod instance;
 mod register;
+mod secret;
 mod uri;
 
 pub use instance::{Claim, Launch};
 pub use register::{FileType, Registration, register, unregister};
+pub use secret::{MemoryStore, Secret, SecretStore};
 pub use uri::{file_url, path_from_file_url, scheme};
 
 use std::fmt;

@@ -563,6 +563,7 @@ dependencies = [
  "rf-dbus",
  "rf-jni",
  "rf-objc",
+ "rf-syslib",
 ]
 
 [[package]]
