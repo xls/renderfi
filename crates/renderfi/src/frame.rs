@@ -1599,6 +1599,10 @@ pub(crate) struct FrameState {
     /// rules get other numbers) and when every node is styled again.
     sheet_cache: FastMap<u64, Vec<Arc<Sheet>>>,
     sheet_cache_len: usize,
+    /// The sheets with values read from the nodes above (`inherit`), by
+    /// their rules, with what they read (`make_sheet`). Counted in
+    /// `sheet_cache_len`, emptied with `sheet_cache`.
+    inherit_sheets: FastMap<u64, Vec<InheritSheet>>,
     /// The last style made per node type and sheet (`share_style`).
     style_cache: FastMap<(TypeId, usize), Arc<ComputedStyle>>,
     /// The stable rules matched per chain of alike ancestors (see
@@ -2010,8 +2014,15 @@ impl ComputeCache {
     }
 }
 
-/// Sheets kept per kind of node for the nodes under other variables
-/// (`FrameState::make_sheet`).
+/// A sheet with values that `inherit` read from the nodes above, and
+/// what each read: the property and its value there.
+struct InheritSheet {
+    sheet: Arc<Sheet>,
+    reads: Box<[(Atom, Option<Value>)]>,
+}
+
+/// Sheets kept per kind of node for the nodes under other variables or
+/// with other values above (`FrameState::make_sheet`).
 const FREE_SHEETS: usize = 8;
 /// Shared sheets are dropped when there are more than this (and the nodes
 /// keep theirs).
@@ -6587,6 +6598,7 @@ impl FrameState {
         // (the rules have new numbers)
         self.names_in_use.forget();
         self.sheet_cache.clear();
+        self.inherit_sheets.clear();
         self.sheet_cache_len = 0;
         self.memo.clear();
         self.computed.clear();
@@ -7029,6 +7041,7 @@ impl FrameState {
         self.child_vars.clear();
         self.sheets.clear();
         self.sheet_cache.clear();
+        self.inherit_sheets.clear();
         self.sheet_cache_len = 0;
         self.memo.clear();
         self.computed.clear();
@@ -8146,6 +8159,16 @@ impl FrameState {
             }
             return sheet;
         }
+        // Else a sheet with values read from the nodes above (`font:
+        // inherit` on every button of a web page), made for a node that
+        // read the same values there.
+        if let Some(found) = self.inherit_sheets.get(&free_key).and_then(|list| list.iter().find(|e| free(&&e.sheet) && e.reads.iter().all(|(prop, value)| self.inherit_value(ctx, node, *prop) == *value))) {
+            let sheet = found.sheet.clone();
+            let props: Box<[Atom]> = found.reads.iter().map(|r| r.0).collect();
+            pass.rules = matched;
+            self.inheriting.insert(node, Some(props));
+            return sheet;
+        }
         self.totals.sheets += 1;
         let (own_vars, important, vals, inherits) = match &press {
             None => {
@@ -8157,6 +8180,9 @@ impl FrameState {
             Some(own) => self.cascade_values(ctx, index, &matched, own, parent_vars, node, ty, &mut pass.warnings, &mut Vec::new()),
         };
         let reads_above = inherits.reads();
+        // (what each `inherit` read, for the next node like this one; not
+        // with a value of the tree, `attr()`: that is this node's alone)
+        let read: Option<Box<[(Atom, Option<Value>)]>> = (reads_above && !inherits.any).then(|| inherits.props.iter().map(|&prop| (prop, self.inherit_value(ctx, node, prop))).collect());
         if reads_above {
             self.inheriting.insert(node, (!inherits.any).then(|| inherits.props.into_boxed_slice()));
         } else if !self.inheriting.is_empty() {
@@ -8167,12 +8193,20 @@ impl FrameState {
         let reads = index.var_reads(&matched, press.as_deref().unwrap_or(&[]));
         let sheet = Arc::new(Sheet { rules: matched.as_slice().into(), reads, ty, values: vals.into(), important, parent_vars: parent_vars.clone(), vars, own: press });
         pass.rules = matched;
-        // (a value read from a node above is this node's alone)
-        if !reads_above {
-            if self.sheet_cache_len >= SHEET_CACHE_MAX {
-                self.sheet_cache.clear();
-                self.sheet_cache_len = 0;
+        if self.sheet_cache_len >= SHEET_CACHE_MAX {
+            self.sheet_cache.clear();
+            self.inherit_sheets.clear();
+            self.sheet_cache_len = 0;
+        }
+        // (a sheet with a value read from a node above: kept with what it read)
+        if let Some(reads) = read {
+            let list = self.inherit_sheets.entry(free_key).or_default();
+            if list.len() < FREE_SHEETS {
+                list.push(InheritSheet { sheet: sheet.clone(), reads });
+                self.sheet_cache_len += 1;
             }
+        }
+        if !reads_above {
             self.sheet_cache.entry(key).or_default().push(sheet.clone());
             self.sheet_cache_len += 1;
             // (a few per kind of node: a value that each row sets anew fills no list)
@@ -8665,10 +8699,22 @@ impl FrameState {
             // what the nearest node above declares, read again here
             _ => {
                 inherits.props.push(prop);
-                let Some(parent) = ctx.node(node)?.parent else { return initial() };
-                self.declared_above(ctx, parent, prop, inherited).or_else(initial)
+                self.inherit_value(ctx, node, prop)
             }
         }
+    }
+
+    /// What `prop: inherit` gives `node`: what the nearest node above
+    /// declares, else the initial value.
+    fn inherit_value(&self, ctx: &Context, node: NodeId, prop: Atom) -> Option<Value> {
+        let info = ctx.type_info(node)?.property(prop)?;
+        let inherited = info.flags & rf_core::flags::INHERITED != 0;
+        let initial = || {
+            let base = ctx.registry().node_type().and_then(|t| ctx.registry().get(t)).and_then(|t| t.property(prop));
+            Some(base.unwrap_or(info).default.clone())
+        };
+        let Some(parent) = ctx.node(node)?.parent else { return initial() };
+        self.declared_above(ctx, parent, prop, inherited).or_else(initial)
     }
 
     /// The value `node` declares for `prop` (set on it, from the sheets, or
@@ -9974,6 +10020,7 @@ impl FrameState {
             // (a type may have been made again with other defaults)
             self.type_defaults.clear();
             self.sheet_cache.clear();
+            self.inherit_sheets.clear();
             self.sheet_cache_len = 0;
             self.memo.clear();
             self.computed.clear();
