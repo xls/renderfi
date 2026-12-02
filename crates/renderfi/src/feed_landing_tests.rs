@@ -49,9 +49,13 @@ fn new_rows_cost_the_same_at_the_end_of_a_long_list() {
     assert_eq!(nodes, long_nodes, "the same rows land");
     // (the `::before` and `::after` nodes of the new rows are made before the styles)
     assert_eq!(short.updates, 1, "one round of style and layout");
-    // the new nodes are styled, and the row that was the last one
-    assert!(short.styled <= nodes + NEW as u64, "{} nodes styled for {nodes} new nodes", short.styled);
-    assert_eq!(short.matched, nodes, "only the new nodes are matched");
+    // the new nodes are styled, and the row that was the last one. (A
+    // `span` that holds a block is styled a second time, from the rules
+    // it matched, and then the block and what is in it: four nodes. Not
+    // the span with all in it, and then the block with all in it again.)
+    assert!(short.styled <= nodes + 5 * NEW as u64, "{} nodes styled for {nodes} new nodes", short.styled);
+    // (and the block in a `span`, with what is in it, a second time)
+    assert!(short.matched <= nodes + 4 * NEW as u64, "{} nodes matched for {nodes} new nodes", short.matched);
     // (the rows differ in `data-reel` and `aria-label`, which rules ask
     // for: the match memo takes them as alike. The last row is not as
     // the others: the rules ask for `:last-child`.)

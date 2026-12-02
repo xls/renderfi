@@ -9756,7 +9756,9 @@ impl FrameState {
             && (ps.layout.display == L::Display::Contents) != self.layout_style(id).is_some_and(blockified_box)
             && (ps.layout.display == L::Display::Contents) != self.anonymous_without_box(ctx, pass.types, p)
         {
-            self.style_dirty.insert(p);
+            // (its own style, from the rules it matched: the nodes below
+            // follow when it lays them out another way, see `flips`)
+            self.own_dirty.push(p);
         }
         // a child of a span that is a block box now, or no longer: the span
         // may be a block container, or no longer (`span_holds_blocks`).
@@ -9772,7 +9774,7 @@ impl FrameState {
             && (was_box || span_made_block(ps) || self.layout_style(id).is_some_and(blockified_box))
             && span_made_block(ps) != self.span_holds_blocks(ctx, pass.types, p)
         {
-            self.style_dirty.insert(p);
+            self.own_dirty.push(p);
         }
         // a transform came or went: the fixed nodes below have another
         // containing block (styled again in this update)

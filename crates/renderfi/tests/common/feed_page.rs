@@ -3,6 +3,8 @@
 //! styles, `::before` and `::after`, positioned boxes, and the stylesheet
 //! of an app (many rules for other screens, `:has()` rules, sibling
 //! rules). A page of new rows lands with one `splice_list` at the end.
+//! A card has a `span` that holds a block (the note): such a span is a
+//! block container, which is known only when its child is styled.
 //!
 //! Shared by `src/feed_landing_tests.rs` (counts of the style work) and
 //! `tests/feed_landing.rs` (allocations). The file that includes it has
@@ -109,6 +111,7 @@ pub fn page() -> String {
             <span class="read">Read the story</span>
           </span>
         </button>
+        <span><div class="note"><b>{item.show}</b><i>said</i><span>{item.age}</span></div></span>
         <span class="counts">
           <button type="button" class={["count like", item.liked && "like--on"]} aria-pressed={item.liked ? "true" : "false"}><b>{item.likes}</b></button>
           <show when={item.talk}><button type="button" class="count comment"><span>{item.comments}</span></button></show>
