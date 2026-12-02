@@ -372,6 +372,10 @@ unsafe impl rf_render::gpu::Device for D3d12Device {
         &self.gpu.device_name
     }
 
+    fn memory(&self) -> Option<u64> {
+        self.gpu.memory_budget()
+    }
+
     fn lcd(&self) -> bool {
         self.lcd
     }
