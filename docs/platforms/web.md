@@ -149,7 +149,7 @@ Three more things differ from native code:
 | Cursor | the CSS `cursor` of the canvas |
 | Clipboard | text: `navigator.clipboard`; Ctrl+V uses the `paste` event (no permission question) |
 | Drops | text, and files as `blob:` URLs in a `text/uri-list` (the name after `#`); a `drop-accept="files"` target gets these URLs as its paths |
-| File dialogs | rf-services: an open dialog is the page's file picker (`<input type="file">`), its files come as the same `blob:` URLs; a save dialog answers at once with the suggested name and `rf_services::write_file` downloads the bytes; no folders, no notifications |
+| File dialogs | rf-services: an open dialog is the page's file picker (`<input type="file">`), its files come as the same `blob:` URLs; a save dialog answers at once with the suggested name and `rf_services::write_file` downloads the bytes; no folders, no notifications. Sharing (`Services::share`) is `navigator.share` where the browser has it (`rf_services::can_share()`), with the `blob:` files of the picker as `File`s; call it while a click or a key is handled; a cancel is `Failed` |
 | Appearance | `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, and the pointing devices: the page's own `(pointer)`, `(hover)`, `(any-pointer)` and `(any-hover)`, with change listeners, are what the UI's `@media` sees (a phone: `(pointer: coarse)` and `(hover: none)`) |
 | Frame clock | `requestAnimationFrame`; an idle page asks for no frames |
 | Assets | a bundle in the program (`rf_bundle`), or `fetch`: `ui.set_assets(HttpAssets::new())` loads paths relative to the page, `ui.set_url_source(HttpAssets::new())` loads URLs |

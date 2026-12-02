@@ -937,12 +937,13 @@ it at the moment of the change. C: `rfPlayHaptic(app, RF_HAPTIC_SELECTION)`
 
 ## Desktop services
 
-`rf-services` gives apps the system's file dialogs, notifications, single instance, URL schemes and "open with the default app". It has one async API: a call starts the work and returns a `RequestId`, and the answer comes later as an `Event` from `services.take_events()`. Nothing blocks the UI thread, and nothing runs until a service is first used.
+`rf-services` gives apps the system's file dialogs, notifications, single instance, URL schemes, "open with the default app" and the share sheet. It has one async API: a call starts the work and returns a `RequestId`, and the answer comes later as an `Event` from `services.take_events()`. Nothing blocks the UI thread, and nothing runs until a service is first used.
 
 - `rf_app::services(&platform, Options::new(app_id, name))` makes the services and connects their answers to the platform `Waker`, so a sleeping `wait_events` wakes up. Handle `services.take_events()` in each turn of the loop.
 - **File dialogs**: `services.open_files(&dialog)`, `save_file`, `choose_folder`. A `FileDialog` has a title, filters (`.filter("Images", &["*.png", "*.jpg"])`), a start folder, a suggested name (save), `multiple()` and a parent window (`rf_app::parent_window(&window)`: on Linux it is `window.export_handle()`, `x11:<id>` or on Wayland a `wayland:<handle>` exported through xdg-foreign, so the dialog sits on your window). The answer is `Event::Files { request, paths }`; `paths` is empty when the user cancelled.
 - **Notifications**: `services.notify(&Notification::new(title, body).icon(name).action(id, label))`. A click gives `Event::NotificationAction` with the action `"default"`, a button gives its id; `Event::NotificationClosed` when it goes. `services.close_notification(id)` takes it away.
 - **Open a URL or file** with the default app: `services.open_url(url)`, `services.open_path(path)`. Only the schemes in `Options::allowed_schemes` are opened (`http`, `https`, `mailto` and `file` by default); others fail at once.
+- **Share** text, a link or files with another app (the web's `navigator.share`): `services.share(&Share::new().title(t).text(x).url(u).file(path))`. The answer is `Event::Shared` when the system's share sheet was shown; it does not say whether the user shared, because Android's chooser does not tell. Only iOS, Android and browsers with `navigator.share` have a share sheet: `rf_services::can_share()` says so, and elsewhere the answer is `Event::Failed`. On the web a cancel is `Event::Failed` too. In C: `rfShare` with an `RfShareInfo` (the files one per line), answered by `RF_APP_EVENT_SHARED`, and `rfCanShare`.
 
 ```rust
 // from: crates/rf-services/examples/services.rs#services
@@ -999,6 +1000,22 @@ impl Notes {
 }
 ```
 
+A share menu item shows only where the system can share:
+
+```rust
+// from: crates/rf-services/examples/services.rs#share
+/// Share…: the note as a file, with its name as the text. Where the system
+/// has no share sheet (the desktop), the app hides the menu item.
+pub fn share_note(services: &mut Services, path: &Path) -> Option<RequestId> {
+    if !rf_services::can_share() {
+        return None;
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    // the answer: Event::Shared when the sheet was shown, or Event::Failed
+    Some(services.share(&Share::new().title("A note").text(&name).file(path)))
+}
+```
+
 **Single instance.** Call `services.single_instance()` first thing in `main`, before opening a window. The first instance gets `Claim::Primary(launch)` with its own arguments. A later launch gets `Claim::Forwarded`: its arguments and working folder went to the first instance, which receives them as `Event::Launch`, and it should exit. Make the services before the platform, and connect them later with `rf_app::wake_services(&mut services, &platform)`.
 
 ```rust
@@ -1040,6 +1057,16 @@ impl Notes {
 | notifications | `org.freedesktop.Notifications` (the portal in Flatpak) | tray balloon, no buttons | `UNUserNotificationCenter` (needs an app bundle) |
 | single instance | unix socket in `$XDG_RUNTIME_DIR` | named mutex and pipe | the bundle; the unix socket outside one |
 | open a URL | portal `OpenURI`, else `xdg-open` | `ShellExecuteW` | `NSWorkspace` |
+| share | no | no | no |
+
+| | iOS | Android | the web |
+|---|---|---|---|
+| open dialog | the document picker; the files come as copies | the system's document picker (`ACTION_OPEN_DOCUMENT`); the files come as copies in the app's cache | `<input type="file">`; `blob:` URLs |
+| save dialog | none: a path in the app's Documents folder | none: a path in the app's Documents folder (`$HOME/Documents`) | none: `rf_services::write_file` downloads |
+| choose a folder | the document picker | fails: Android gives a `content://` tree, not a path | fails |
+| notifications | `UNUserNotificationCenter` | `NotificationManager`; Android 13 and later asks for the permission at the first one | fail |
+| open a URL | `UIApplication` | `ACTION_VIEW`; a file of the app as a `content://` URL of its own provider (only files in the app's folders, no folders) | a new tab |
+| share | `UIActivityViewController` (a popover on an iPad) | `ACTION_SEND` through the chooser; files of the app's folders | `navigator.share` |
 
 The modeler uses it: File > Open… and File > Save show the system's dialogs, and a notification after saving has a button that opens the folder.
 

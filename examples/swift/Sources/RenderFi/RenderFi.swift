@@ -151,6 +151,7 @@ public enum StructureType: Int32 {
     case terminalInfo = 97
     case terminalFindInfo = 98
     case measureTextInfo = 99
+    case shareInfo = 100
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -984,10 +985,12 @@ public enum AppEventType: Int32 {
     case clipboardText = 8
     /// request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled.
     case filesChosen = 9
-    /// request, text: a file dialog or rfOpenUrl failed, and why.
+    /// request, text: a file dialog, rfOpenUrl or rfShare failed, and why.
     case requestFailed = 10
     /// window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle).
     case lifecycle = 11
+    /// request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED.
+    case shared = 12
     /// The C value, for the C functions.
     public var c: RfAppEventType { RfAppEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -2711,6 +2714,26 @@ public struct ToolsInfo {
         self.flags = flags
         self.`protocol` = `protocol`
         self.appName = appName
+    }
+}
+
+/// Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty. (the Swift form of RfShareInfo: sType is set by the functions that take it)
+public struct ShareInfo {
+    public var pNext: UnsafeRawPointer?
+    /// A title or subject. iOS does not show it.
+    public var title: String
+    public var text: String
+    /// A link. Android sends it as text, after text on a line of its own.
+    public var url: String
+    /// Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs).
+    public var files: String
+
+    public init(pNext: UnsafeRawPointer? = nil, title: String = "", text: String = "", url: String = "", files: String = "") {
+        self.pNext = pNext
+        self.title = title
+        self.text = text
+        self.url = url
+        self.files = files
     }
 }
 
@@ -5783,6 +5806,41 @@ public final class App {
         return pRequest_
     }
 
+    /// Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id.
+    public func share(_ pInfo: ShareInfo) throws -> UInt64 {
+        var pInfo_ = RfShareInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_title_ = copyString(pInfo.title)
+        defer { pInfo_title_.0.deallocate() }
+        pInfo_.title = UnsafePointer(pInfo_title_.0)
+        pInfo_.titleLength = pInfo_title_.1
+        let pInfo_text_ = copyString(pInfo.text)
+        defer { pInfo_text_.0.deallocate() }
+        pInfo_.text = UnsafePointer(pInfo_text_.0)
+        pInfo_.textLength = pInfo_text_.1
+        let pInfo_url_ = copyString(pInfo.url)
+        defer { pInfo_url_.0.deallocate() }
+        pInfo_.url = UnsafePointer(pInfo_url_.0)
+        pInfo_.urlLength = pInfo_url_.1
+        let pInfo_files_ = copyString(pInfo.files)
+        defer { pInfo_files_.0.deallocate() }
+        pInfo_.files = UnsafePointer(pInfo_files_.0)
+        pInfo_.filesLength = pInfo_files_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_SHARE_INFO
+        var pRequest_ = UInt64()
+        let res__ = try check(rfShare(handle, &pInfo_, &pRequest_), "rfShare")
+        _ = res__
+        return pRequest_
+    }
+
+    /// Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. Waits for the RF_APP_EVENT_SHARED event that answers it (RfAppEvent.type).
+    @available(macOS 10.15, iOS 13.0, *)
+    public func shareAsync(_ pInfo: ShareInfo) async throws -> AppEventAnswer {
+        let r = try share(pInfo)
+        _ = r
+        return try await pending.wait(done: Int32(truncatingIfNeeded: RF_APP_EVENT_SHARED.rawValue), fail: Int32(truncatingIfNeeded: RF_APP_EVENT_REQUEST_FAILED.rawValue), key: keyBytes(r)) { keyBytes($0.request) }
+    }
+
     /// For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the developer tools), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).
     @discardableResult public func pollEvents(_ timeoutNs: UInt64) throws -> Int32 {
         let res__ = try check(rfPollEvents(handle, timeoutNs), "rfPollEvents")
@@ -6346,6 +6404,12 @@ public enum Library {
         let res__ = try RenderFi.check(nil, rfEnumerateExtensions(&pCount_, &buf__), "rfEnumerateExtensions")
         _ = res__
         return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// 1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share.
+    public static func canShare() -> RfBool32 {
+        let val__ = rfCanShare()
+        return val__
     }
 
 }

@@ -148,13 +148,20 @@ cat > "$work/AndroidManifest.xml" <<EOF
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- rf-services' notifications (Android 13+ asks the user at the first one) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- usesCleartextTraffic: http:// works, as on the other systems
          (rf-net sends it through Java, which refuses it by default) -->
     <application android:label="$name" android:hasCode="true" android:extractNativeLibs="false"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- the app's files for other apps, as content:// URLs with a grant
+             (opening and sharing a file: crates/rf-platform/android/com/renderfi/Files.java) -->
+        <provider android:name="com.renderfi.Files" android:authorities="$app_id.files"
+            android:exported="false" android:grantUriPermissions="true"/>
         <!-- one activity for the app's whole life: no new one on a turn,
-             a size change or a dark mode switch (the app gets Resized) -->
+             a size change or a dark mode switch (the app gets Resized);
+             singleTask: a click on a notification comes to onNewIntent -->
         <activity android:name="com.renderfi.RenderfiActivity" android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale"

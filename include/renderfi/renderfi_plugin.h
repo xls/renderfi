@@ -285,6 +285,8 @@ typedef struct RfPluginApi {
     PFN_rfRequestClipboardText rfRequestClipboardText;
     PFN_rfShowFileDialog rfShowFileDialog;
     PFN_rfOpenUrl rfOpenUrl;
+    PFN_rfShare rfShare;
+    PFN_rfCanShare rfCanShare;
     PFN_rfNextAppEvent rfNextAppEvent;
     PFN_rfRun rfRun;
     PFN_rfPollEvents rfPollEvents;
@@ -675,6 +677,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfRequestClipboardText = (PFN_rfRequestClipboardText)pContext->getProcAddress("rfRequestClipboardText", 22);
     rf_plugin_api.rfShowFileDialog = (PFN_rfShowFileDialog)pContext->getProcAddress("rfShowFileDialog", 16);
     rf_plugin_api.rfOpenUrl = (PFN_rfOpenUrl)pContext->getProcAddress("rfOpenUrl", 9);
+    rf_plugin_api.rfShare = (PFN_rfShare)pContext->getProcAddress("rfShare", 7);
+    rf_plugin_api.rfCanShare = (PFN_rfCanShare)pContext->getProcAddress("rfCanShare", 10);
     rf_plugin_api.rfNextAppEvent = (PFN_rfNextAppEvent)pContext->getProcAddress("rfNextAppEvent", 14);
     rf_plugin_api.rfRun = (PFN_rfRun)pContext->getProcAddress("rfRun", 5);
     rf_plugin_api.rfPollEvents = (PFN_rfPollEvents)pContext->getProcAddress("rfPollEvents", 12);
@@ -1057,6 +1061,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfRequestClipboardText rf_plugin_api.rfRequestClipboardText
 #define rfShowFileDialog rf_plugin_api.rfShowFileDialog
 #define rfOpenUrl rf_plugin_api.rfOpenUrl
+#define rfShare rf_plugin_api.rfShare
+#define rfCanShare rf_plugin_api.rfCanShare
 #define rfNextAppEvent rf_plugin_api.rfNextAppEvent
 #define rfRun rf_plugin_api.rfRun
 #define rfPollEvents rf_plugin_api.rfPollEvents

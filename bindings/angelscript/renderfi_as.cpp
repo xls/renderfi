@@ -2222,6 +2222,33 @@ struct M_RfToolsInfo {
     m.appName.assign(c.appName ? c.appName : "", c.appName ? c.appNameLength : 0);
 }
 
+// Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty.
+struct M_RfShareInfo {
+    std::string title;
+    std::string text;
+    std::string url;
+    std::string files;
+};
+[[maybe_unused]] inline void toC(const M_RfShareInfo& m, RfShareInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_SHARE_INFO;
+    c.pNext = nullptr;
+    c.title = m.title.data();
+    c.titleLength = m.title.size();
+    c.text = m.text.data();
+    c.textLength = m.text.size();
+    c.url = m.url.data();
+    c.urlLength = m.url.size();
+    c.files = m.files.data();
+    c.filesLength = m.files.size();
+}
+[[maybe_unused]] inline void fromC(const RfShareInfo& c, M_RfShareInfo& m) {
+    m.title.assign(c.title ? c.title : "", c.title ? c.titleLength : 0);
+    m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+    m.url.assign(c.url ? c.url : "", c.url ? c.urlLength : 0);
+    m.files.assign(c.files ? c.files : "", c.files ? c.filesLength : 0);
+}
+
 // A place in a code editor's text: line (from 0) and byte column.
 struct M_RfCodePosition {
     uint32_t line{};
@@ -7017,6 +7044,22 @@ void g_rfOpenUrl(asIScriptGeneric* gen) {
     gen->SetReturnQWord((asQWORD)(o3));
 }
 
+void g_rfShare(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    Scratch s;
+    RfShareInfo c0{};
+    toC(*static_cast<const M_RfShareInfo*>(gen->GetArgAddress(0)), c0, s);
+    uint64_t o2{};
+    RfResult r = rfShare(self, &c0, &o2);
+    if (r < 0) { fail("rfShare", r); return; }
+    gen->SetReturnQWord((asQWORD)(o2));
+}
+
+void g_rfCanShare(asIScriptGeneric* gen) {
+    RfBool32 rv = rfCanShare();
+    gen->SetReturnByte((rv) ? 1 : 0);
+}
+
 void g_rfRenderWindow(asIScriptGeneric* gen) {
     RfWindow self = static_cast<RfWindow>(gen->GetObject());
     RfResult r = rfRenderWindow(self);
@@ -8722,6 +8765,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_TERMINAL_INFO", 97},
         {"StructureType", "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO", 98},
         {"StructureType", "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO", 99},
+        {"StructureType", "RF_STRUCTURE_TYPE_SHARE_INFO", 100},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -8988,6 +9032,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEventType", "RF_APP_EVENT_FILES_CHOSEN", 9},
         {"AppEventType", "RF_APP_EVENT_REQUEST_FAILED", 10},
         {"AppEventType", "RF_APP_EVENT_LIFECYCLE", 11},
+        {"AppEventType", "RF_APP_EVENT_SHARED", 12},
         {"Lifecycle", "RF_LIFECYCLE_SHOWN", 0},
         {"Lifecycle", "RF_LIFECYCLE_HIDDEN", 1},
         {"Lifecycle", "RF_LIFECYCLE_FREEZE", 2},
@@ -9570,6 +9615,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TreeEvent", (int)sizeof(M_RfTreeEvent), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTreeEvent>()},
         {"PropertyEvent", (int)sizeof(M_RfPropertyEvent), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyEvent>()},
         {"ToolsInfo", (int)sizeof(M_RfToolsInfo), asOBJ_VALUE | asGetTypeTraits<M_RfToolsInfo>()},
+        {"ShareInfo", (int)sizeof(M_RfShareInfo), asOBJ_VALUE | asGetTypeTraits<M_RfShareInfo>()},
         {"CodePosition", (int)sizeof(M_RfCodePosition), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCodePosition>()},
         {"CodeDiagnostic", (int)sizeof(M_RfCodeDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfCodeDiagnostic>()},
         {"CodeMarker", (int)sizeof(M_RfCodeMarker), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCodeMarker>()},
@@ -9807,6 +9853,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ToolsInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfToolsInfo>},
         {"ToolsInfo", asBEHAVE_CONSTRUCT, "void f(const ToolsInfo &in other)", valueCopy<M_RfToolsInfo>},
         {"ToolsInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfToolsInfo>},
+        {"ShareInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfShareInfo>},
+        {"ShareInfo", asBEHAVE_CONSTRUCT, "void f(const ShareInfo &in other)", valueCopy<M_RfShareInfo>},
+        {"ShareInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfShareInfo>},
         {"CodePosition", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodePosition>},
         {"CodePosition", asBEHAVE_CONSTRUCT, "void f(uint line, uint column)", ctor_RfCodePosition_fields},
         {"CodeDiagnostic", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodeDiagnostic>},
@@ -10366,6 +10415,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ToolsInfo", "ToolFlags flags", asOFFSET(M_RfToolsInfo, flags)},
         {"ToolsInfo", "InspectProtocol protocol", asOFFSET(M_RfToolsInfo, protocol)},
         {"ToolsInfo", "string appName", asOFFSET(M_RfToolsInfo, appName)},
+        {"ShareInfo", "string title", asOFFSET(M_RfShareInfo, title)},
+        {"ShareInfo", "string text", asOFFSET(M_RfShareInfo, text)},
+        {"ShareInfo", "string url", asOFFSET(M_RfShareInfo, url)},
+        {"ShareInfo", "string files", asOFFSET(M_RfShareInfo, files)},
         {"CodePosition", "uint line", asOFFSET(M_RfCodePosition, line)},
         {"CodePosition", "uint column", asOFFSET(M_RfCodePosition, column)},
         {"CodeDiagnostic", "CodePosition start", asOFFSET(M_RfCodeDiagnostic, start)},
@@ -10750,6 +10803,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TerminalFindInfo", nullptr, "TerminalFindInfo &opAssign(const TerminalFindInfo &in other)", valueAssign<M_RfTerminalFindInfo>, 0},
         {"PropertyEvent", nullptr, "PropertyEvent &opAssign(const PropertyEvent &in other)", valueAssign<M_RfPropertyEvent>, 0},
         {"ToolsInfo", nullptr, "ToolsInfo &opAssign(const ToolsInfo &in other)", valueAssign<M_RfToolsInfo>, 0},
+        {"ShareInfo", nullptr, "ShareInfo &opAssign(const ShareInfo &in other)", valueAssign<M_RfShareInfo>, 0},
         {"CodeDiagnostic", nullptr, "CodeDiagnostic &opAssign(const CodeDiagnostic &in other)", valueAssign<M_RfCodeDiagnostic>, 0},
         {"CodeTextEdit", nullptr, "CodeTextEdit &opAssign(const CodeTextEdit &in other)", valueAssign<M_RfCodeTextEdit>, 0},
         {"CodeEvent", nullptr, "CodeEvent &opAssign(const CodeEvent &in other)", valueAssign<M_RfCodeEvent>, 0},
@@ -11089,6 +11143,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Window", nullptr, "void requestClipboardText()", g_rfRequestClipboardText, 0},
         {"App", nullptr, "uint64 showFileDialog(const FileDialogInfo &in info)", g_rfShowFileDialog, 0},
         {"App", nullptr, "uint64 openUrl(const string &in url)", g_rfOpenUrl, 0},
+        {"App", nullptr, "uint64 share(const ShareInfo &in info)", g_rfShare, 0},
+        {nullptr, "library", "bool canShare()", g_rfCanShare, 0},
         {"Window", nullptr, "bool render()", g_rfRenderWindow, 0},
         {"App", nullptr, "void wake()", g_rfWakeApp, 0},
         {"App", nullptr, "void quit()", g_rfQuit, 0},
@@ -11646,6 +11702,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfToolsInfo & value, Hol
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfShareInfo & value, Holder& holder) {
+    M_RfShareInfo* m = new M_RfShareInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfShareInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 int setArg(asIScriptContext* context, asUINT arg, const RfCodePosition & value, Holder& holder) {
     M_RfCodePosition* m = new M_RfCodePosition();
     fromC(value, *m);
@@ -12109,6 +12172,7 @@ const DocEntry kDocs[] = {
     {"App::saveState", "Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why)."},
     {"App::setPreventQuit", "The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user."},
     {"App::setSavedValue", "Keep a value in the saved state (written with the autosave, or by rfSaveState). RF_ERROR_INVALID_ARGUMENT when no saved state is open."},
+    {"App::share", "Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id."},
     {"App::showFileDialog", "Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id."},
     {"App::wake", "Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer)."},
     {"AppCreateInfo", "Parameters for rfCreateApp."},
@@ -12119,7 +12183,7 @@ const DocEntry kDocs[] = {
     {"AppEvent", "Something that happened to the app or a window. Fields not used by the type are 0."},
     {"AppEvent::accentColor", "Straight alpha 0xAARRGGBB; 0 when the system has none."},
     {"AppEvent::lifecycle", "RF_APP_EVENT_LIFECYCLE: what happened."},
-    {"AppEvent::request", "The id rfShowFileDialog or rfOpenUrl gave."},
+    {"AppEvent::request", "The id rfShowFileDialog, rfOpenUrl or rfShare gave."},
     {"AppEvent::text", "UTF-8, valid until the next rfNextAppEvent."},
     {"AppEventType", "What an RfAppEvent says."},
     {"BeforeInput", "An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn."},
@@ -12755,9 +12819,10 @@ const DocEntry kDocs[] = {
     {"RF_APP_EVENT_LIFECYCLE", "window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle)."},
     {"RF_APP_EVENT_OPEN_URLS", "text: URLs the system asks the app to open (files as file://), one per line."},
     {"RF_APP_EVENT_REOPEN", "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."},
-    {"RF_APP_EVENT_REQUEST_FAILED", "request, text: a file dialog or rfOpenUrl failed, and why."},
+    {"RF_APP_EVENT_REQUEST_FAILED", "request, text: a file dialog, rfOpenUrl or rfShare failed, and why."},
     {"RF_APP_EVENT_RESIZED", "window, width, height, scale: the window got a new size."},
     {"RF_APP_EVENT_SCALE_CHANGED", "window, scale: the window moved to a screen with another scale (RESIZED comes too)."},
+    {"RF_APP_EVENT_SHARED", "request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED."},
     {"RF_APP_HEADLESS_BIT", "Invisible windows that only get the events you inject (tests, CI): the headless backend and the CPU renderer. RF_PLATFORM=headless does the same."},
     {"RF_CANCEL_REASON_CANCELLED", "rfCancel (an AbortError on the web)."},
     {"RF_CANCEL_REASON_GONE", "Its node was destroyed (the screen or the route went away)."},
@@ -13429,6 +13494,10 @@ const DocEntry kDocs[] = {
     {"Shade", "How a draw is lit."},
     {"ShapedGlyph", "One glyph of a shaped run (RfTextShapeFn)."},
     {"ShapedGlyph::count", "How many characters of the run it stands for: 1, more for a ligature."},
+    {"ShareInfo", "Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty."},
+    {"ShareInfo::files", "Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs)."},
+    {"ShareInfo::title", "A title or subject. iOS does not show it."},
+    {"ShareInfo::url", "A link. Android sends it as text, after text on a line of its own."},
     {"SignalChange", "A change that a watch heard: the signal and its value now."},
     {"SignalChange::list", "1: the signal is a list, and its rows changed."},
     {"SignalChange::path", "The path of the signal; for an expression watch, the expression."},
@@ -13891,6 +13960,7 @@ const DocEntry kDocs[] = {
     {"WindowState::transparent", "The window system shows the desktop through the clear parts: transparent was asked for and the system can do it (X11 needs a compositing manager)."},
     {"WindowState::width", "Logical size."},
     {"WindowState::x", "Where the window is, in the window system's units (see rfSetWindowPosition)."},
+    {"library::canShare", "1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share."},
     {"library::enumerateExtensions", "The extensions this library has. Two-call idiom. There are none yet: the count is 0."},
     {"library::getApiVersion", "Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works."},
     {"library::getFeatures", "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."},

@@ -343,6 +343,49 @@ fn app_functions_check_their_arguments_and_threads() {
     }
 }
 
+#[test]
+fn rf_share_checks_its_arguments_and_answers_with_an_app_event() {
+    unsafe {
+        let app = app();
+        let mut request = 0u64;
+        let (t, n) = s("Look at this");
+        let mut info = RfShareInfo {
+            sType: RF_STRUCTURE_TYPE_SHARE_INFO,
+            pNext: std::ptr::null(),
+            title: std::ptr::null(),
+            titleLength: 0,
+            text: t,
+            textLength: n,
+            url: std::ptr::null(),
+            urlLength: 0,
+            files: std::ptr::null(),
+            filesLength: 0,
+        };
+        assert_eq!(rfShare(app, std::ptr::null(), &mut request), RF_ERROR_INVALID_ARGUMENT, "no info");
+        assert_eq!(rfShare(app, &info, std::ptr::null_mut()), RF_ERROR_INVALID_ARGUMENT, "no pRequest");
+        assert_eq!(rfShare(std::ptr::null_mut(), &info, &mut request), RF_ERROR_INVALID_HANDLE);
+        info.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO;
+        assert_eq!(rfShare(app, &info, &mut request), RF_ERROR_INVALID_ARGUMENT, "the wrong sType");
+        info.sType = RF_STRUCTURE_TYPE_SHARE_INFO;
+        let bad = [0xffu8, 0xfe];
+        (info.url, info.urlLength) = (bad.as_ptr() as *const c_char, bad.len());
+        assert_eq!(rfShare(app, &info, &mut request), RF_ERROR_INVALID_ARGUMENT, "not UTF-8");
+        (info.url, info.urlLength) = s("https://example.org");
+
+        // the desktop has no share sheet: the answer is a failure, with the request id
+        assert_eq!(rfShare(app, &info, &mut request), RF_SUCCESS);
+        assert_ne!(request, 0);
+        rfPollEvents(app, 0);
+        let mut e: RfAppEvent = std::mem::zeroed();
+        assert_eq!(rfNextAppEvent(app, &mut e), RF_SUCCESS);
+        if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+            assert_eq!(rfCanShare(), 0);
+            assert_eq!((e.r#type, e.request), (RF_APP_EVENT_REQUEST_FAILED, request));
+        }
+        rfDestroyApp(app);
+    }
+}
+
 /// examples/c/window.c, built with the system C compiler against the static
 /// library, runs on the headless backend until RF_AUTOCLOSE_MS. Skipped
 /// without a compiler or without the static library (a debug build).

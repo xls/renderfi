@@ -49,7 +49,7 @@
 use crate::generated::*;
 use crate::defer::{self, Dead};
 use crate::native::Busy;
-use crate::{CContext, after_update, before_update, ctx_ref, fail, guard, str_arg, ui_input, version_supported, version_text};
+use crate::{CContext, after_update, before_update, ctx_ref, fail, guard, guard_or, str_arg, ui_input, version_supported, version_text};
 use renderfi::{Action, Input, Ui};
 use rf_app::{AppWindow, Renderer, WindowUi, rf_access, rf_services};
 use rf_platform as pf;
@@ -952,6 +952,39 @@ pub unsafe extern "C" fn rfOpenUrl(app: RfApp, url: *const c_char, urlLength: us
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfShare(app: RfApp, pInfo: *const RfShareInfo, pRequest: *mut u64) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let Some(info) = (unsafe { pInfo.as_ref() }) else { return crate::null_arg("pInfo") };
+        if pRequest.is_null() {
+            return crate::null_arg("pRequest");
+        }
+        if info.sType != RF_STRUCTURE_TYPE_SHARE_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfShare: sType must be RF_STRUCTURE_TYPE_SHARE_INFO");
+        }
+        let texts = [(info.title, info.titleLength), (info.text, info.textLength), (info.url, info.urlLength), (info.files, info.filesLength)];
+        let Some([title, text, url, files]) = texts.map(|(p, n)| text_of(p, n)).into_iter().collect::<Option<Vec<_>>>().and_then(|v| <[String; 4]>::try_from(v).ok()) else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfShare: the strings must be UTF-8");
+        };
+        let mut share = rf_services::Share::new().title(&title).text(&text).url(&url);
+        for f in files.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            share = share.file(f);
+        }
+        let id = a.st().services.share(&share);
+        unsafe { *pRequest = id.0 };
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rfCanShare() -> RfBool32 {
+    guard_or(0, || rf_services::can_share() as RfBool32)
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfNextAppEvent(app: RfApp, pEvent: *mut RfAppEvent) -> RfResult {
     guard(|| {
         let a = match unsafe { app_ref(app) } {
@@ -1022,6 +1055,7 @@ fn pump(a: &CApp, limit: Option<Duration>) {
                 AppEvent { request: request.0, ..AppEvent::new(RF_APP_EVENT_FILES_CHOSEN, std::ptr::null_mut()) }.text(text)
             }
             rf_services::Event::Failed { request, error } => AppEvent { request: request.0, ..AppEvent::new(RF_APP_EVENT_REQUEST_FAILED, std::ptr::null_mut()) }.text(error),
+            rf_services::Event::Shared { request } => AppEvent { request: request.0, ..AppEvent::new(RF_APP_EVENT_SHARED, std::ptr::null_mut()) },
             rf_services::Event::Launch(l) if !l.urls.is_empty() => AppEvent::new(RF_APP_EVENT_OPEN_URLS, std::ptr::null_mut()).text(l.urls.join("\n")),
             rf_services::Event::Reopen => AppEvent::new(RF_APP_EVENT_REOPEN, std::ptr::null_mut()),
             _ => continue,
