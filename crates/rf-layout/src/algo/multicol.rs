@@ -464,7 +464,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 out.size.height = h;
                 out.content.height = (h - top).max(0.0);
             }
-            self.place(p.node, x, y, out, (p.right, 0.0), ext);
+            self.place(p.node, x, y, out, Some((p.right, 0.0)), ext);
         }
     }
 }

@@ -6305,6 +6305,17 @@ impl L::LayoutTree for &Adapter<'_> {
         is_kind(self.ctx, node, self.svg_type) || is_kind(self.ctx, node, self.image_type) || is_kind(self.ctx, node, self.ctx.registry().find(atoms::CANVAS)) || is_kind(self.ctx, node, self.types.input) || is_kind(self.ctx, node, self.types.select)
     }
 
+    /// The matrix the node is drawn with (as `space3d::transform_box`):
+    /// the layout counts the node where it is drawn in the scroll size
+    /// of a scroll container (gap 531). Not the matrix a widget that
+    /// places its children gives them.
+    fn transform(&self, node: NodeId, rect: L::Rect) -> Option<[f32; 16]> {
+        let cs = self.computed(node)?;
+        let t = cs.paint.transform.as_deref().filter(|t| t.moves())?;
+        let r = if t.content_box { content_box(Rect::new(rect.x, rect.y, rect.width, rect.height), &cs.layout) } else { Rect::new(rect.x, rect.y, rect.width, rect.height) };
+        Some(t.matrix3d([r.x, r.y, r.width, r.height]))
+    }
+
     /// Start-aligned plain text with nothing rare in it: wrapped at the
     /// width of its longest line it keeps its lines (the text cache even
     /// gives back the layout made without a wrap width).
@@ -9597,6 +9608,17 @@ impl FrameState {
                 l.pointer = pointer;
                 l.edges = edges;
                 (l.inert, l.modal, l.aria_modal) = (inert, modal, aria_modal);
+                // The layout counts a node with a transform where it is
+                // drawn, in the scroll size of a scroll container above
+                // (gap 531): a transform that changed once, or that stops
+                // moving, lays out the parent again (it places the node).
+                // A transform that moves frame after frame does not.
+                if !transform_animating
+                    && (l.transform_animating || (!equal && l.style.paint.transform != cs.paint.transform))
+                    && let Some(parent) = ctx.node(id).and_then(|n| n.parent)
+                {
+                    self.layout_dirty.push(parent);
+                }
                 l.transform_animating = transform_animating;
                 l.layout_animating = layout_animating;
                 if l.hidden != hidden && !starting {
@@ -10072,6 +10094,10 @@ impl FrameState {
             });
             for node in rested {
                 self.touch(ctx, node, false);
+                // where it rests counts in the scroll size above (gap 531)
+                if let Some(parent) = ctx.node(node).and_then(|n| n.parent) {
+                    self.layout_dirty.push(parent);
+                }
             }
         }
         let cap = ctx.tree().capacity();

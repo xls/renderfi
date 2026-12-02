@@ -1,0 +1,46 @@
+<!-- Gap 531: what goes into the scroll size of a scroll container (CSS Overflow 3, "scrollable overflow"; the
+     values are those of Chromium). Each scroller is 200 x 100, with no border.
+     #absend (padding 10px): an absolute box at left 250px, top 150px, 50 x 50, with margins of 40px on the
+       right and the bottom. Its border box ends at 300 and 200 from the padding box: no padding after it, and
+       its end margins do not count. Chromium: scrollWidth 300, scrollHeight 200. (renderfi before: 350, 250.)
+     #flowpad (padding 10px): an in-flow box 300 x 200: the padding goes after it. Chromium: 320, 220.
+     #inflowx (padding 10px): an in-flow box 150 x 20 moved by `translateX(100px)`. It counts where it is drawn
+       (it ends at 260), and where the layout put it, with the padding after that (as `position: relative` in
+       the test scrollable-overflow-padding.html of the WPT): 260.
+     #clip: an in-flow box 100 x 50 with `overflow: hidden` that holds a box 500 px wide; #clip2 the same with
+       `overflow: clip`. The clipped content does not count: 200 (the client width), 100.
+     #fixed: a `position: fixed` box at left 1000px: it does not scroll with the scroller and does not count:
+       200, 100.
+     #vis: a box 500 x 300 with `visibility: hidden` counts: 500, 300.
+     #rot: an absolute box 300 x 20 at the corner, turned by 90deg around its middle (150, 10): x 140 to 160,
+       y -140 to 160. Chromium: 200, 160. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<style>
+  .s { position: relative; width: 200px; height: 100px; overflow: auto; margin-bottom: 8px }
+</style>
+<div id="absend" class="s" style="padding: 10px; box-sizing: border-box">
+  <div style="position: absolute; left: 250px; top: 150px; width: 50px; height: 50px; margin: 0 40px 40px 0"></div>
+</div>
+<div id="flowpad" class="s" style="padding: 10px; box-sizing: border-box">
+  <div style="width: 300px; height: 200px"></div>
+</div>
+<div id="inflowx" class="s" style="padding: 10px; box-sizing: border-box">
+  <div style="width: 150px; height: 20px; transform: translateX(100px)"></div>
+</div>
+<div id="clip" class="s">
+  <div style="width: 100px; height: 50px; overflow: hidden"><div style="width: 500px; height: 300px"></div></div>
+</div>
+<div id="clip2" class="s">
+  <div style="width: 100px; height: 50px; overflow: clip"><div style="width: 500px; height: 300px"></div></div>
+</div>
+<div id="fixed" class="s">
+  <div style="position: fixed; left: 1000px; top: 1000px; width: 50px; height: 50px"></div>
+</div>
+<div id="vis" class="s">
+  <div style="visibility: hidden; width: 500px; height: 300px"></div>
+</div>
+<div id="rot" class="s">
+  <div style="position: absolute; left: 0; top: 0; width: 300px; height: 20px; transform: rotate(90deg)"></div>
+</div>
+</body>

@@ -30,7 +30,8 @@
 //! Values: `x y w h right bottom mid` (the layout box; `mid` is the
 //! middle in x), `sx sy sw sh smid` (the box of the dump; `smid` is its middle in x), `lines` (lines of
 //! text; of a box with no text of its own: of the texts in it), `twide`
-//! (the width of its widest line), `color` (the text color, 0xRRGGBB).
+//! (the width of its widest line), `color` (the text color, 0xRRGGBB),
+//! `scrollw scrollh` (the scroll size, as `scrollWidth` and `scrollHeight`).
 //!
 //! A probe may run a step after the page is laid out (`.then`): input, as
 //! a user gives it, and what the app does with the actions.
@@ -535,6 +536,33 @@ const PROBES: &[Probe] = &[
     // [0 16 140x92], #cta at y 88; the height of the last line depends on the font: renderfi's is 2 px
     // deeper under the baseline)
     probe("400-inline-after-blocks-wraps-them.rfml", 300.0, 200.0, &["#a x = 0", "#a y = 16", "#a w = 140", "#a h > 91.9", "#a h < 95", "#cta y = 88", "#cta h = 20"]).with(story_rows),
+    // a box moved by a transform counts where it is drawn in the scroll width (gap 531; Chromium: #page
+    // scrollWidth 400, scrollHeight 2040)
+    probe("531-transform-in-scroll-width.rfml", 400.0, 400.0, &["#page scrollw = 400", "#page scrollh = 2040", "#hit sx = 353.5"]),
+    // what else goes into the scroll size (gap 531; the values of Chromium, see the file)
+    probe(
+        "531-scrollable-overflow-parts.rfml",
+        400.0,
+        900.0,
+        &[
+            "#absend scrollw = 300",
+            "#absend scrollh = 200",
+            "#flowpad scrollw = 320",
+            "#flowpad scrollh = 220",
+            "#inflowx scrollw = 260",
+            "#inflowx scrollh = 100",
+            "#clip scrollw = 200",
+            "#clip scrollh = 100",
+            "#clip2 scrollw = 200",
+            "#clip2 scrollh = 100",
+            "#fixed scrollw = 200",
+            "#fixed scrollh = 100",
+            "#vis scrollw = 500",
+            "#vis scrollh = 300",
+            "#rot scrollw = 200",
+            "#rot scrollh = 160",
+        ],
+    ),
 ];
 
 /// The data of the probe of gap 380 (`--set n=6`).
@@ -648,6 +676,10 @@ fn value(ui: &Ui, sel: &str, prop: &str) -> Result<f32, String> {
         "twide" => lines.ok_or_else(|| format!("{sel} has no text"))?.iter().map(|l| l.0).fold(0.0, f32::max),
         // 0xRRGGBB, exact in an f32 (the alpha is left out)
         "color" => (l.style.text.color & 0xff_ffff) as f32,
+        // the scroll size, as `scrollWidth` and `scrollHeight` (what the
+        // box scrolls over, and at least its padding box)
+        "scrollw" => l.content_size.0.max(r.width - l.style.layout.border.left - l.style.layout.border.right),
+        "scrollh" => l.content_size.1.max(r.height - l.style.layout.border.top - l.style.layout.border.bottom),
         _ => return Err(format!("unknown value {prop:?}")),
     })
 }

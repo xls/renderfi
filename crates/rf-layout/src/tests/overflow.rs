@@ -76,3 +76,38 @@ fn what_sticks_out_follows_a_change_below_a_relayout_boundary() {
         }
     }
 }
+
+#[test]
+fn the_end_padding_goes_after_the_in_flow_content_only() {
+    // CSS Overflow 3, as Chromium (gap 531): a scroll container 200 x 100
+    // with a padding of 10. An absolute child at 250, 150 (from the padding
+    // box), 50 x 50, with end margins of 40: its border box ends at 300 and
+    // 200; no padding after it, its margins do not count.
+    let abs = Style {
+        position: Position::Absolute,
+        inset: Edges { left: Px(250.0), top: Px(150.0), right: Auto, bottom: Auto },
+        margin: Edges { left: Px(0.0), top: Px(0.0), right: Px(40.0), bottom: Px(40.0) },
+        ..sized(50.0, 50.0)
+    };
+    let view = |t: &mut Tree, kids: &[usize]| t.node(Style { overflow: Overflow::Scroll, padding: Edges::all(Px(10.0)), ..sized(200.0, 100.0) }, kids);
+    let mut t = Tree::default();
+    let a = t.leaf(abs.clone());
+    let v = view(&mut t, &[a]);
+    t.run(v, Definite(400.0), Definite(400.0));
+    assert_eq!(t.layout(v).content_size, Size { width: 300.0, height: 200.0 });
+    // an in-flow child: the padding goes after its margin box
+    let mut t = Tree::default();
+    let c = t.leaf(Style { margin: Edges { left: Px(0.0), top: Px(0.0), right: Px(5.0), bottom: Px(5.0) }, flex_shrink: 0.0, ..sized(300.0, 200.0) });
+    let v = view(&mut t, &[c]);
+    t.run(v, Definite(400.0), Definite(400.0));
+    assert_eq!(t.layout(v).content_size, Size { width: 325.0, height: 225.0 });
+    // an absolute child in a box that does not clip: what sticks out of
+    // the box keeps its whole extent (the box's own padding is not lost)
+    let mut t = Tree::default();
+    let a = t.leaf(Style { inset: Edges { left: Px(280.0), top: Px(0.0), right: Auto, bottom: Auto }, ..abs });
+    let holder = t.node(Style { position: Position::Relative, padding: Edges::all(Px(7.0)), ..sized(100.0, 20.0) }, &[a]);
+    let v = view(&mut t, &[holder]);
+    t.run(v, Definite(400.0), Definite(400.0));
+    // 10 + 280 + 50, and the padding after the in-flow box it is in
+    assert_eq!(t.layout(v).content_size.width, 350.0);
+}
