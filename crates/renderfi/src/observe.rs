@@ -256,7 +256,8 @@ struct Intersect {
     /// nodes were last filed under their parents: a layout with the same
     /// tree files none.
     filed: u64,
-    /// A node is new: look at all of them.
+    /// A node is new (it has no entry yet): its parent is in `hot`, and
+    /// the nodes are filed under their parents again.
     fresh: bool,
 }
 
@@ -1008,11 +1009,12 @@ impl Ui {
         // The parents to look at. With the window as the root: those near
         // the view (a walk down the tree that leaves out what draws far
         // from it, `FrameState::near_nodes`), and those with a node that
-        // was in view or past a threshold (it may have left). The others
-        // stay out of view: nothing to tell. A feed of cards with an
-        // observed picture each costs the cards near the view.
+        // was in view or past a threshold (it may have left) or with a
+        // new node (`hot`). The others stay out of view: nothing to tell.
+        // A feed of cards with an observed picture each costs the cards
+        // near the view, and a page of new cards costs the new ones.
         let near = match (root, view) {
-            (None, Some(v)) if !fresh => {
+            (None, Some(v)) => {
                 let mut found = Vec::new();
                 let want = |n: NodeId| parents.contains_key(&n);
                 self.frame.near_nodes(&self.ctx, &self.input.scroll, v, &|size| resolve_margin(&scroll_margin, size), &want, &mut found).then_some(found)
@@ -1072,7 +1074,9 @@ impl Ui {
                     Inside::All => false,
                     Inside::Clip { clip, off, origin } => far(group.0, *origin, *off, *clip),
                 };
-                if away && group.1 == 0 && !fresh {
+                // (a group with a new node counts it as one to look at:
+                // it gets its first entry wherever it is)
+                if away && group.1 == 0 {
                     skipped += 1;
                     continue;
                 }

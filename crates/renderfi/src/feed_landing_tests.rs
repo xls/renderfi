@@ -133,6 +133,24 @@ fn land_with_generated(extra: &str) -> u64 {
     rounds
 }
 
+/// The rows are watched (`on-intersect`). New rows get their first entry;
+/// the rows that were there, far above the view, are not looked at.
+#[test]
+fn watched_rows_that_land_cost_the_new_ones() {
+    let looked = |len: usize| {
+        let mut ui = feed_page::feed(len);
+        let before = ui.observer_stats();
+        feed_page::land(&mut ui, len, NEW);
+        let now = ui.observer_stats();
+        assert_eq!(now.observed - before.observed, NEW);
+        assert_eq!(now.entries - before.entries, NEW as u64, "each new row is told once");
+        now.checked - before.checked
+    };
+    let (short, long) = (looked(12), looked(96));
+    assert!(short <= 2 * NEW as u64, "{short} nodes measured for {NEW} new rows");
+    assert_eq!(short, long, "the rows that were there are not measured again");
+}
+
 /// `Ui::frame_work` has all updates of a frame; `Ui::stats` only the last.
 #[test]
 fn the_work_of_a_frame_is_the_sum_of_its_updates() {
