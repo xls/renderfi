@@ -203,7 +203,7 @@ fn a_remote_client_waits_for_the_parts_of_a_part_host() {
     let mut host = Host { node: ui.find("host").unwrap(), mute: [false, true, false] };
     let hid = host.node.0;
     let mut agent = Agent::new("parts-app");
-    let mut server = Server::start(ServerOptions { app: "parts-app".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: false }).unwrap();
+    let mut server = Server::start(ServerOptions { app: "parts-app".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: false, ..Default::default() }).unwrap();
     let endpoint = server.endpoint().clone();
     std::thread::scope(|s| {
         let client = s.spawn(move || {

@@ -10,6 +10,14 @@ use std::process::ExitCode;
 const HELP: &str = "rf-inspect: look into a running renderfi app and drive it
 
 usage: rf-inspect [--pid N | --app NAME] [--json] <command> [arguments]
+       rf-inspect --connect HOST:PORT [--code CODE] [--json] <command> [arguments]
+
+  --connect HOST:PORT           an app on another device (a phone): its remote listener,
+                                or a port forwarded to it over USB (127.0.0.1:47815).
+                                The app runs with RF_INSPECT=remote or RF_INSPECT=lan
+  --code CODE                   the pairing code that the app shows. Without it the tool
+                                asks; after one pairing it is not needed again while the
+                                app runs
 
   list                          the apps that can be inspected
   info                          app, mode, viewport, node count
@@ -58,6 +66,10 @@ usage: rf-inspect [--pid N | --app NAME] [--json] <command> [arguments]
                                 in editor mode 'edit save' writes it to the language file
   lang keys [search]            every key in every language; missing ones are marked
   lang use <code> | lang off    show another language, or none
+  profile [--frames N] [--seconds S] [--no-zones] [--save file.rftrace]
+                                record the app's trace for N frames (default 60; S seconds
+                                at most, default 10): frame times and the zones that take
+                                the most time. --save writes a capture that the profiler loads
   memory                        where the app's memory goes: bytes, peak and change per
                                 category, the heap when counted, leak hints
   memory snapshot               take a snapshot (the app keeps the latest 16)
@@ -621,6 +633,103 @@ impl Cli {
         })
     }
 
+    /// Record the app's trace over the protocol (`Profiler.enable`) and
+    /// say where the time goes.
+    fn profile(&mut self, args: &[String]) -> Out {
+        use rf_util::time::Instant;
+        use std::time::Duration;
+        let (mut frames, mut seconds, mut zones, mut save) = (60usize, 10.0f64, true, None);
+        let mut rest = args.iter();
+        while let Some(a) = rest.next() {
+            let mut number = |what: &str| rest.next().and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0).ok_or_else(|| format!("profile: {what} wants a number above 0"));
+            match a.as_str() {
+                "--frames" => frames = number("--frames")? as usize,
+                "--seconds" => seconds = number("--seconds")?,
+                "--no-zones" => zones = false,
+                "--save" => save = Some(rest.next().ok_or("profile: --save wants a file name")?.clone()),
+                other => return Err(format!("profile: no option '{other}' (see rf-inspect --help)")),
+            }
+        }
+        self.client.events.clear();
+        self.client.call("Profiler.enable", Json::obj([("interval", Json::Int(50)), ("zones", zones.into())]))?;
+        let mut viewer = rf_trace::Collector::remote(3600.0);
+        let deadline = Instant::now() + Duration::from_secs_f64(seconds);
+        let mut dropped = 0;
+        let mut broken = None;
+        while viewer.capture().frames.len() < frames && Instant::now() < deadline {
+            let Some(event) = self.client.next_event(Duration::from_millis(100))? else { continue };
+            if event.get("method").as_str() != Some("Profiler.data") {
+                continue;
+            }
+            let p = event.get("params");
+            let names: Vec<&str> = p.get("names").items().iter().filter_map(Json::as_str).collect();
+            let data = p.get("data").as_str().and_then(rf_inspect::base64_decode).unwrap_or_default();
+            dropped += p.get("dropped").as_u64().unwrap_or(0);
+            if let Err(e) = viewer.feed(p.get("firstName").as_u64().unwrap_or(1) as u32, &names, &data) {
+                broken = Some(e.to_string());
+                break;
+            }
+        }
+        let _ = self.client.call("Profiler.disable", Json::Null);
+        if let Some(e) = broken {
+            return Err(e);
+        }
+        viewer.add_lost(dropped);
+        let c = viewer.capture();
+        if let Some(path) = &save {
+            c.save(path).map_err(|e| format!("{path}: {e}"))?;
+        }
+        // the frames, in milliseconds
+        let ms = |ns: u64| ns as f64 / 1e6;
+        let times: Vec<f64> = c.frames.iter().take(frames).map(|f| ms(f.end - f.start)).collect();
+        // the zones by name, over every lane: (name, count, total, longest)
+        let mut by_name: Vec<(u32, u64, u64, u64)> = Vec::new();
+        for zone in c.threads.iter().flat_map(|t| &t.rows).flatten() {
+            match by_name.iter_mut().find(|z| z.0 == zone.name) {
+                Some(z) => *z = (z.0, z.1 + 1, z.2 + zone.duration(), z.3.max(zone.duration())),
+                None => by_name.push((zone.name, 1, zone.duration(), zone.duration())),
+            }
+        }
+        by_name.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+        if self.json {
+            let zones = by_name.iter().map(|z| Json::obj([("name", c.name(z.0).into()), ("count", z.1.into()), ("totalMs", ms(z.2).into()), ("maxMs", ms(z.3).into())]));
+            let counters = c.counters.iter().map(|t| Json::obj([("name", c.name(t.name).into()), ("samples", (t.samples.len() as u64).into()), ("last", t.samples.back().map_or(Json::Null, |s| s.1.into()))]));
+            let lanes = c.threads.iter().map(|t| Json::obj([("name", t.name.as_str().into()), ("zones", (t.rows.iter().map(|r| r.len()).sum::<usize>() as u64).into())]));
+            return Ok(Json::obj([("frames", Json::arr(times.iter().copied())), ("zones", Json::arr(zones)), ("counters", Json::arr(counters)), ("lanes", Json::arr(lanes)), ("lost", c.lost.into()), ("saved", save.map_or(Json::Null, Json::Str))]).pretty());
+        }
+        let mut out = Vec::new();
+        if times.is_empty() {
+            out.push(format!("no frame in {seconds} seconds: the app is idle (it draws only when something changes)"));
+        } else {
+            let mut sorted = times.clone();
+            sorted.sort_by(f64::total_cmp);
+            let mean = times.iter().sum::<f64>() / times.len() as f64;
+            let slowest = times.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).expect("a frame");
+            out.push(format!("{} frames: mean {mean:.2} ms ({:.0} fps), median {:.2} ms, slowest {:.2} ms (frame {})", times.len(), 1000.0 / mean.max(1e-6), sorted[sorted.len() / 2], slowest.1, slowest.0));
+            if times.len() < frames {
+                out.push(format!("(the app drew {} frames in {seconds} seconds, not {frames}: it draws only when something changes)", times.len()));
+            }
+        }
+        if !by_name.is_empty() {
+            out.push(format!("{:>10} {:>8} {:>10} {:>10}  zone", "total ms", "count", "mean ms", "max ms"));
+            for z in by_name.iter().take(20) {
+                out.push(format!("{:>10.2} {:>8} {:>10.3} {:>10.3}  {}", ms(z.2), z.1, ms(z.2) / z.1 as f64, ms(z.3), c.name(z.0)));
+            }
+        }
+        for track in &c.counters {
+            if let Some((_, last)) = track.samples.back() {
+                out.push(format!("counter {}: {last} ({} samples)", c.name(track.name), track.samples.len()));
+            }
+        }
+        if c.lost > 0 {
+            out.push(format!("{} records were lost (the app's ring was full, or the connection was slow)", c.lost));
+        }
+        if let Some(path) = save {
+            out.push(format!("saved {path}: load it in the profiler (Load)"));
+        }
+        Ok(out.join("\n"))
+    }
+
     fn run(&mut self, command: &str, args: &[String]) -> Out {
         if command == "edit" {
             return self.edit(args);
@@ -633,6 +742,7 @@ impl Cli {
             "log" => return self.log(args),
             "eval" => return self.eval(args),
             "memory" => return self.memory(args),
+            "profile" => return self.profile(args),
             _ => {}
         }
         let none = Json::Null;
@@ -882,6 +992,7 @@ fn pick(apps: Vec<Endpoint>, pid: Option<u32>, app: Option<&str>) -> Result<Endp
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let (mut pid, mut app, mut json) = (None, None, false);
+    let (mut connect, mut code) = (None, None);
     // options come before the command
     while args.first().is_some_and(|a| a.starts_with("--")) {
         let option = args.remove(0);
@@ -894,6 +1005,8 @@ fn main() -> ExitCode {
             "--json" => json = true,
             "--pid" => pid = value(&mut args).and_then(|v| v.parse().ok()),
             "--app" => app = value(&mut args),
+            "--connect" => connect = value(&mut args),
+            "--code" => code = value(&mut args),
             other => {
                 eprintln!("rf-inspect: no option '{other}' (see --help)");
                 return ExitCode::from(2);
@@ -907,6 +1020,11 @@ fn main() -> ExitCode {
     if command == "help" {
         println!("{HELP}");
         return ExitCode::SUCCESS;
+    }
+    if let Some(address) = &connect {
+        // an app on another device: pair with the code it shows (or the session kept from before)
+        let result = Client::connect_device(address, code.as_deref(), &mut ask_code).and_then(|(client, _)| Cli { client, json }.run(&command, &args[1..]));
+        return finish(result);
     }
     let apps = rf_inspect::list(&rf_inspect::dir());
     if command == "list" {
@@ -925,6 +1043,11 @@ fn main() -> ExitCode {
         let (client, _) = Client::connect(&endpoint)?;
         Cli { client, json }.run(&command, &args[1..])
     });
+    finish(result)
+}
+
+/// Print what a command gave, or why it failed.
+fn finish(result: Out) -> ExitCode {
     match result {
         Ok(text) => {
             println!("{}", text.trim_end());
@@ -935,4 +1058,18 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Ask the person at the terminal for the pairing code the app shows.
+/// `None` when nobody is there to ask (a script: it gives `--code`).
+fn ask_code() -> Option<String> {
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return None;
+    }
+    eprint!("pairing code (the app shows it): ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).ok()?;
+    Some(line.trim().to_string()).filter(|code| !code.is_empty())
 }

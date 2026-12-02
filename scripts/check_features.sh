@@ -55,11 +55,11 @@ check_crate rf-intl locales
 check_crate rf-widgets basic tree-view data-grid property-grid dock pickers code-editor skins autofill
 check_crate rf-services autofill
 check_crate rf-access bridge
-check_crate rf-app cpu-renderer tools accessibility
+check_crate rf-app cpu-renderer tools accessibility remote-inspect
 check_crate rf-testkit cpu-renderer
-check_crate rf-inspect agent cpu-renderer
+check_crate rf-inspect agent cpu-renderer remote
 check_crate modeler cpu-renderer
-check_crate rf-capi cpu-renderer widgets code-editor node-graph lsp tools accessibility images font-sans store net router intl
+check_crate rf-capi cpu-renderer widgets code-editor node-graph lsp tools accessibility images font-sans store net router intl remote-inspect
 check_crate rf-store ui widgets charts sqlite
 check_crate rf-terminal
 check_crate rf-video gstreamer

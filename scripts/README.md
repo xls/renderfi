@@ -48,6 +48,7 @@ That changes no setting. The scripts need no administrator rights.
 | `web_env.sh` | `web_env.ps1` | `web_env.cmd` | Finds the Rust toolchain for the web and sets `PATH`, `RUSTC` and `WEB_TARGET` in the session that runs it. The other web scripts use it. |
 | `check_web.sh` | `check_web.ps1` | `check_web.cmd` | `cargo check` (or `clippy`) of the web build. |
 | `check_android.sh` | `check_android.ps1` | `check_android.cmd` | `cargo check` (or `clippy`) of the Android code, without the NDK. |
+| `remote_android.sh` | `remote_android.ps1` | `remote_android.cmd` | Forwards the remote inspection port of an app on an Android device over USB (`adb forward`), so that `rf-inspect-ui --connect 127.0.0.1:47815` and `rf-inspect --connect` reach it. `--start ID` starts the app with `RF_INSPECT=remote`, `--code` prints the pairing code from its log, `--remove` takes the forward away. See docs/guide/inspecting.md, "Remote devices". |
 | `test_web.sh` | `test_web.ps1` | `test_web.cmd` | Builds the web apps and tests them with Node or Deno, without a browser. |
 | `test_web_browser.sh` | `test_web_browser.ps1` | `test_web_browser.cmd` | Builds the modeler for the web and tests File > Open, drops and Save in a headless Chromium (Deno drives it). Skipped without Deno or Chromium. |
 | `check_features.sh` | `check_features.ps1` | `check_features.cmd` | Checks the combinations of Cargo features; `size` and `size-only` make the size table. |
@@ -69,6 +70,7 @@ Not for Windows (no twins):
 |---|---|
 | `build_swift_example.sh` | The Swift example is for macOS and Linux. |
 | `compile_metal_shaders.sh` | Metal is on macOS only. |
+| `remote_ios.sh` | Forwards the remote inspection port of an app on an iPhone or iPad over USB (`iproxy` of libimobiledevice), for `rf-inspect-ui --connect 127.0.0.1:47815`. iOS apps are run from a Mac only. |
 | `build_ios.sh` | Builds an app for iOS as an `.app` bundle, signs it and runs it in a simulator or on a device (docs/platforms/ios.md). iOS apps are built on a Mac only. |
 | `cargo_bin.py` | A helper of `build_ios.sh` and `build_android.sh` (it finds the package of a name in `cargo metadata`); Python runs on every system. |
 | `sign_bundle.sh` | It only runs the `rf-bundle` tool. On Windows run the tool: `cargo run -q --release -p rf-bundle -- keygen -o mykey`, `... -- sign ui.rfb --key mykey.key`, `... -- verify ui.rfb --pub mykey.pub`. |

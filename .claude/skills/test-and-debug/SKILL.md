@@ -117,6 +117,8 @@ The counters of textures and pictures (GPU renderers). An app reads the same num
 
 In a healthy scroll `pictures made again` and `picture pages cleared` stay 0 or rare, and `pictures waiting` goes back to 0 in a few frames. Numbers above 0 in every frame: the picture budget is too small (`BuilderOptions::picture_budget`). `RF_RENDER_LOG=1` prints the budget and a line for each frame that made a picture again.
 
+From a terminal, `rf-inspect profile --frames 120` prints the frame times and the zones that take the most time of an app that serves the protocol; `--save app.rftrace` writes a capture that the viewer loads. For an app on a phone, the same viewer and the same command run on the desktop (`rf-inspect-ui --connect`, `rf-inspect --connect`): read "Remote devices" in [inspecting.md](../../../docs/guide/inspecting.md#remote-devices).
+
 `RF_SHOW_FPS=1` prints frames, missed frames and input to screen time once a second. `RF_STARTUP_TRACE=1` prints where the time to the first frame went. `RF_MEMORY_LOG=1` prints the memory use ([memory.md](../../../docs/guide/memory.md)). The table of symptoms is "Motion stutters, or input feels late" in [troubleshooting.md](../../../docs/guide/troubleshooting.md#motion-stutters-or-input-feels-late).
 
 ## The inspector

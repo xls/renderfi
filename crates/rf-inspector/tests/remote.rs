@@ -31,7 +31,7 @@ fn run_app(dir: std::path::PathBuf, stop: Arc<AtomicBool>, actions: Arc<Mutex<Ve
     let mut ui = TestApp::widgets_ui();
     ui.set_mode(Mode::Debug);
     let mut app = TestApp::with_widgets(ui, MARKUP, APP_SIZE);
-    let options = ServerOptions { app: "remote-test".into(), mode: "debug".into(), dir: Some(dir), tcp: false };
+    let options = ServerOptions { app: "remote-test".into(), mode: "debug".into(), dir: Some(dir), tcp: false, ..Default::default() };
     let mut agent = Agent::new(&options.app);
     let mut server = Server::start(options).expect("the server starts");
     while !stop.load(Ordering::Acquire) {
