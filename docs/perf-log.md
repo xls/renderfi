@@ -1466,6 +1466,147 @@ Not done:
   away. `Vars` is a public type with about 100 users, so it waits.
 - The books with a running transition are styled in each frame of it.
 
+### 15. A long page of pictures: a scroll frame costs what is in view (2026-12-02)
+
+The demo app of renderfi is fast on an iPhone. A large React port is
+slow: the News page of the Litty app, which is long and has many
+pictures. It gets slower with each card. So the cost of a scroll frame
+grew with the length of the page.
+
+The bench is `cargo run --release -p renderfi --example scale_bench`. It
+makes a news feed of the HTML preset at 390 x 844 CSS px. A CSS px is 3
+device px (2 with `RF_SCALE_DENSITY=2`). The feed has N cards, from 10 to
+400. Each card is a rounded box with `overflow: hidden`. It holds an
+`<img>` with `object-fit: cover` (a JPEG of 480 x 320, one file per
+card). It also holds a positioned badge with a `z-index`, a title, a deck
+of two lines and a chip. The feed is a scroll container. With
+`RF_SCALE_DOC=1` the document scrolls, under a sticky top bar and a fixed
+tab bar. A finger flings the feed at 120 Hz. The bench prints, per frame,
+the update and its parts, the display list, the GPU build and counted
+work.
+
+The table is for the scroll container at 3 device px per CSS px. Times
+are in µs, the median of 480 frames. The machine was loaded. Counts are
+per frame. "Before" is ef6f52d7.
+
+| N | update before | now | list before | now | painted before | now | commands before | now | allocations before | now |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 6 | 3 | 9 | 6 | 106 | 42 | 111 | 46 | 110 | 38 |
+| 50 | 22 | 3 | 33 | 8 | 426 | 42 | 431 | 46 | 440 | 42 |
+| 100 | 41 | 4 | 62 | 11 | 826 | 42 | 831 | 46 | 841 | 43 |
+| 200 | 83 | 4 | 125 | 18 | 1,626 | 42 | 1,631 | 46 | 1,642 | 45 |
+| 400 | 182 | 4 | 279 | 29 | 3,226 | 42 | 3,231 | 46 | 3,244 | 48 |
+
+- The GPU build took 23 to 88 µs before. Now it takes 21 µs for every N.
+- For N = 200 the 95th percentile of the update was 87 µs. Now it is 6 µs.
+  The worst frames (about 200 µs) are the ones in which decoded pictures
+  arrive.
+- With the document as the scroller the result is the same. For N = 400
+  the update was 151 µs and is 5 µs. The nodes painted were 3,230 and are
+  50.
+- At 2 device px per CSS px the counts are the same.
+
+Memory: a picture is 600 KB decoded (480 x 320 x 4), in one CPU copy.
+Before, every picture below the view counted as "near" (see below). So all
+of them were decoded. With 400 cards the cache went to 238 MB, over its
+budget of 128 MB. Now about 14 pictures are decoded at a time (8.4 MB).
+The peak while the feed is flung through is 68 MB. A picture out of use
+for 10 s (2 s on a phone) is dropped.
+
+The port was measured headless with its own `cargo perf`, on a copy of
+it: 393 x 852 at 3x, the mock backend. The numbers are ms per frame, the
+median.
+
+| Run | Before | Now |
+|---|---|---|
+| News, as the app is (it makes its feed again in every frame) | 17.6 | 14.4 |
+| News, with that loop of the app taken out | 11.7 | 5.6 to 6.2 |
+| News: the display list | 2.7 | 0.8 |
+| News: nodes painted per scroll frame | 9,294 | 1,121 |
+| scale-10, 50, 100, 200 (cards with the app's `<pic>`) | 0.17, 0.25, 0.66, 1.02 | 0.18, 0.24, 0.42, 0.73 |
+
+What was found, and what was done (in `crates/renderfi/src/`):
+
+- **The image cache placed every picture in every scroll frame.** This is
+  `image_cache_pass` in `image_cache.rs`, which used
+  `FrameState::screen_boxes`. For each `image` node it walked to the root,
+  with 8 allocations, also for the nodes far away. That was 238 µs per
+  frame for 400 pictures. Now a walk goes down the tree only into what
+  draws near the view (`FrameState::near_images`). It uses the ink bounds
+  that the display list culls with. It follows 2D transforms. The nodes
+  below a 3D transform or a fixed, sticky or lifted box are placed one by
+  one (`image_boxes`). So are the nodes laid out since the last pass.
+- **Every picture below the view was "near".** A card that clips
+  (`overflow: hidden`) made the view of its picture empty. The distance to
+  an empty view was 0. Now a picture is near if it is in the room
+  around each box that clips it and around the window (`ImageSeen`).
+- **The display list walked to every box with a `z-index` in every
+  frame.** Such a box is drawn from the layer of its stacking context,
+  through the nodes between. Nothing was culled on that way. The nodes
+  above such a box (`lift_path`) were never culled either. Now the walk
+  toward it carries the clip. A box whose way is all outside the clip is
+  not entered (`lifted_far`, one step per card). The nodes of `lift_path`
+  are culled like the rest. The hit test prunes with the same bounds.
+- **A box moved by a transform made its whole subtree "draw anywhere"**
+  (`ink_of`). A card with a slide track (`transform: translateX(...)`) was
+  never culled. Now a plain 2D transform at rest turns the bounds
+  (`turn_of`).
+- **Nothing was culled below a transform or inside a layer.** Below a 2D
+  transform, the clip is now turned into the node's coordinates. A layer
+  (`will-change`, a fade, `isolation`) now records the part of its subtree
+  near the view: the view grown by its size. If the view leaves that part,
+  the layer records again (`Chunk::view`). A layer that fits in that part
+  keeps all of it.
+- **Scroll offsets were painted between device pixels.** Each fling frame
+  moved every box by a part of a pixel, so kept pieces and layers were made
+  again. The display list now paints a scroll offset on the device pixel
+  grid, as browsers do (`on_grid`).
+- **The layers were made again whenever one node was styled.**
+  `build_layers` walks to the root and sorts, for every lifted node. Now it
+  runs only after a change of the tree, the lifted nodes, the top layer,
+  the styles on `lift_path` or the layout (`layers_wanted`).
+- **The intersection observers walked to the root for the parent of each
+  observed node** (`observer_view` in `observe.rs`). Now the steps are kept
+  per node for the pass. With the window as the root, the pass looks
+  at two kinds of parents only. These are the parents near the view
+  (`near_nodes`) and the parents with a node in view. A scroll frame no
+  longer runs the resize observers: a move of the view changes no size.
+- **Animated images looked at every node of the page in each frame**
+  (`playing_images`). Now they look only at the nodes that show pixels.
+- **`FrameStats` kept the times of the last update that did work** in an
+  update that did nothing. The "style" time of a scroll frame was an old
+  one.
+- Gap 521: two scroll nodes that moved together gave the same view key
+  again. The key was a sum of products of their offsets. Now each offset is mixed with
+  its node first.
+- Gap 520: pictures out of use now go after `set_image_unused_time` (10 s,
+  2 s on a phone). `drop_unused_images` and `drop_decoded_images` drop
+  decoded pixels at once. On a phone the budget is 1/64 of the device's
+  memory, from 32 to 96 MiB (`rf_util::mem::physical_memory`).
+- Gap 522: `remove_image` styled and laid out the whole page. So did a
+  picture of a new size. Now only the nodes that show it are laid out. A
+  node whose style uses it in a `url()` is styled again.
+
+`crates/renderfi/tests/scroll_scale.rs` keeps this with counts. It makes a
+feed of 40 cards and one of 320: in a scroll container, below a
+transform, in a layer, and with the document as the scroller. Per scroll
+frame, the nodes painted, the commands and the pictures that the image
+cache placed must be the same for both. No node is styled or laid
+out.
+
+Not done:
+
+- In the port's News one node is styled per scroll frame. The pointer of
+  the bench stays at the middle of the screen, so `:hover` moves from card
+  to card. The style pass then costs about 0.5 ms (4,700 nodes), most of it
+  outside the cascade. That part is left to the work on the style system.
+- The port makes the rows of its feed again in every frame (`make_parts`,
+  because a status of its data layer changes in each frame). That is 7 ms
+  of the 14 ms, in the port.
+- With the window as the root, the parents of observed nodes are still
+  listed once per pass (a few ns each). The lifted nodes of a layer are
+  tested one by one (`lifted_far`, about 60 ns each).
+
 ## Tried, and what came of it
 
 | What | Result |
