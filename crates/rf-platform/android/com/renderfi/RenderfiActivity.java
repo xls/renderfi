@@ -113,6 +113,18 @@ public class RenderfiActivity extends NativeActivity {
         f.delete();
     }
 
+    // --- the window's size ---
+
+    /** The surface's new size comes here first (a turn of the device),
+     *  before NativeActivity tells native code it changed: native code
+     *  draws the frame Android waits for at the right size. (The window's
+     *  own size query gives the size of the swapchain's buffers.) */
+    @Override
+    public void surfaceChanged(android.view.SurfaceHolder holder, int format, int width, int height) {
+        nativeSurfaceSize(width, height);
+        super.surfaceChanged(holder, format, width, height);
+    }
+
     // --- immersive mode ---
 
     /** Hides the status bar and the navigation bar, or shows them again.
@@ -613,6 +625,7 @@ public class RenderfiActivity extends NativeActivity {
     // --- answers to native code (registered by rf-platform and rf-jni) ---
 
     private static native void nativeInsets(int top, int right, int bottom, int left, int keyboard);
+    private static native void nativeSurfaceSize(int width, int height);
     private static native void nativeText(String text);
     private static native void nativePreedit(String text);
     private static native void nativeKey(int keyCode);

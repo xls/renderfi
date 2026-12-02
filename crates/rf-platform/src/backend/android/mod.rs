@@ -72,6 +72,9 @@ enum Note {
     Insets([i32; 5]),
     /// Text the keyboard typed.
     Text(String),
+    /// The surface's size in pixels, from `surfaceChanged`: it comes before
+    /// `WindowResized` and `RedrawNeeded` (`RenderfiActivity.nativeSurfaceSize`).
+    SurfaceSize(i32, i32),
     /// The keyboard's composing text (empty: none).
     Preedit(String),
     /// A key the keyboard sent (an Android key code: delete, Enter).
@@ -232,11 +235,15 @@ unsafe fn register_natives(env: *mut c_void, activity: *mut c_void) {
     unsafe extern "C" fn key(_env: *mut c_void, _class: *mut c_void, code: i32) {
         note(Note::Key(code));
     }
+    unsafe extern "C" fn surface_size(_env: *mut c_void, _class: *mut c_void, width: i32, height: i32) {
+        note(Note::SurfaceSize(width, height));
+    }
     let natives = [
         Native { name: c"nativeInsets", signature: c"(IIIII)V", function: insets as *mut c_void },
         Native { name: c"nativeText", signature: c"(Ljava/lang/String;)V", function: text as *mut c_void },
         Native { name: c"nativePreedit", signature: c"(Ljava/lang/String;)V", function: preedit as *mut c_void },
         Native { name: c"nativeKey", signature: c"(I)V", function: key as *mut c_void },
+        Native { name: c"nativeSurfaceSize", signature: c"(II)V", function: surface_size as *mut c_void },
     ];
     // SAFETY: the env of this thread and the live activity's class.
     unsafe {
@@ -445,6 +452,8 @@ struct Shared {
     serial: Cell<u32>,
     /// The last content rect (for a window made after it came).
     content: Cell<Option<ARect>>,
+    /// The surface's last size from `surfaceChanged`, in pixels.
+    surface_size: Cell<Option<(u32, u32)>>,
     /// `on_redraw_needed` waits for the next frame (`RedrawNeeded`).
     redraw_wait: Cell<bool>,
     /// Since when (the platform log says how long the redraw took).
@@ -578,6 +587,11 @@ impl Shared {
                 Note::Focus(focused) => {
                     for w in self.windows.borrow().iter() {
                         self.push(Event::Focused { window: w.id, focused });
+                    }
+                }
+                Note::SurfaceSize(w, h) => {
+                    if w > 0 && h > 0 {
+                        self.surface_size.set(Some((w as u32, h as u32)));
                     }
                 }
                 Note::ContentRect(r) => {
@@ -861,14 +875,17 @@ impl WindowState {
             return;
         }
         let scale = self.shared.scale.get();
-        // The size of the window: the activity's view (the content rect,
-        // from (0, 0)). `ANativeWindow_getWidth` gives the size of the
-        // buffers instead, and while a Vulkan swapchain is connected those
-        // keep the old size after a turn of the device: the system then
-        // stretches the old frame. It is the size only before the first
-        // content rect.
-        let (pw, ph) = match self.content.get() {
-            Some(r) if r.right > 0 && r.bottom > 0 => (r.right as u32, r.bottom as u32),
+        // The size of the window: the surface's (from surfaceChanged), else
+        // the activity's view (the content rect, from (0, 0)).
+        // `ANativeWindow_getWidth` gives the size of the buffers instead,
+        // and while a Vulkan swapchain is connected those keep the old size
+        // after a turn of the device: the system then stretches the old
+        // frame. It is the size only before the first of the others.
+        let (pw, ph) = match (self.shared.surface_size.get(), self.content.get()) {
+            // the surface's size from surfaceChanged: on time for the
+            // redraw after a turn (the content rect comes later)
+            (Some(size), _) => size,
+            (None, Some(r)) if r.right > 0 && r.bottom > 0 => (r.right as u32, r.bottom as u32),
             // SAFETY: the live window (acquired).
             _ => unsafe { (ANativeWindow_getWidth(native as *mut ANativeWindow).max(1) as u32, ANativeWindow_getHeight(native as *mut ANativeWindow).max(1) as u32) },
         };
@@ -974,6 +991,7 @@ impl AndroidBackend {
             window: Cell::new(0),
             serial: Cell::new(0),
             content: Cell::new(None),
+            surface_size: Cell::new(None),
             redraw_wait: Cell::new(false),
             redraw_since: Cell::new(None),
             scale: Cell::new(1.0),
