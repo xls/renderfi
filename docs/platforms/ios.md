@@ -97,7 +97,7 @@ other systems `launch` just calls `main`.
 | Mouse, touchpad | On an iPad: buttons and moves as mouse events |
 | Keys | Hardware keyboards: every key as `Event::Key` (the USB HID code; `keycode::hid_key`), with Shift, Control, Option and Command |
 | Text | The keyboard on the screen while a field takes text (`UIKeyInput`): typed text, dictation, the suggestion bar; Return is Enter, delete is Backspace |
-| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the keyboard, the Return key's label, capitals, corrections, a secure field and autofill (passwords, one-time codes, addresses); see [app-loop.md](../guide/app-loop.md#input-methods-ime) |
+| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the keyboard, the Return key's label, capitals, corrections, a secure field and autofill (passwords, one-time codes, the contact card, addresses, cards): `autocomplete` becomes the field's `UITextContentType`, looked up by name, so the iOS 17 types (cards, birthdays) are nothing on an older iOS; every field name and its type is in [autofill.md](../guide/autofill.md#the-field-names-on-ios-and-android); see [app-loop.md](../guide/app-loop.md#input-methods-ime) |
 | Keyboard frame | `Window::keyboard_rect`: the part the keyboard covers (CSS `env(keyboard-inset-*)`) |
 | Frame clock | `CADisplayLink`, at the screen's rate (120 Hz with ProMotion); it pauses when the app is idle |
 | Appearance | Dark mode, the tint colour as the accent, reduced motion, more contrast (darker system colours); a change redraws |

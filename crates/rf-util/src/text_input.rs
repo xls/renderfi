@@ -76,10 +76,11 @@ pub struct TextInputHints {
     pub secure: bool,
     /// A text area: Enter makes a new line.
     pub multiline: bool,
-    /// What the field holds, for the system's autofill: the last token of
+    /// What the field holds, for the system's autofill: the field name of
     /// HTML `autocomplete` (`username`, `current-password`,
     /// `new-password`, `one-time-code`, `email`, `tel`, `name`,
-    /// `postal-code`, ...). Empty: nothing to fill in.
+    /// `postal-code`, ...; see [`crate::autofill`]). Empty: nothing to
+    /// fill in (also for `off` and for names HTML does not know).
     pub autofill: String,
 }
 
@@ -139,10 +140,11 @@ impl TextInputHints {
             (_, Some("false")) => false,
             _ => !not_words,
         };
-        // `autocomplete="shipping postal-code"`: the field is the last token
-        let autofill = match lower("autocomplete").as_deref() {
-            Some("on" | "off" | "") | None => String::new(),
-            Some(v) => v.split_whitespace().last().unwrap_or_default().to_string(),
+        // `autocomplete="shipping postal-code"`: the field name (see
+        // `autofill::parse`); a name HTML does not know is nothing
+        let autofill = match attr("autocomplete").map(crate::autofill::parse) {
+            Some(crate::autofill::Autocomplete::Field(d)) => d.field.token.to_string(),
+            _ => String::new(),
         };
         TextInputHints { keyboard, enter, capitalize, autocorrect, secure, multiline, autofill }
     }
@@ -203,9 +205,12 @@ mod tests {
     }
 
     #[test]
-    fn autofill_is_the_last_token_of_autocomplete() {
+    fn autofill_is_the_field_name_of_autocomplete() {
         assert_eq!(hints(&[("autocomplete", "one-time-code")]).autofill, "one-time-code");
         assert_eq!(hints(&[("autocomplete", "shipping Postal-Code")]).autofill, "postal-code");
         assert_eq!(hints(&[("autocomplete", "off")]).autofill, "");
+        assert_eq!(hints(&[("autocomplete", "username webauthn")]).autofill, "username");
+        assert_eq!(hints(&[("autocomplete", "section-a billing work tel")]).autofill, "tel");
+        assert_eq!(hints(&[("autocomplete", "zip")]).autofill, "");
     }
 }

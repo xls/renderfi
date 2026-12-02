@@ -455,37 +455,32 @@ extern "C" fn secure_entry(this: Id, _cmd: Sel) -> Bool {
 }
 
 /// HTML `autocomplete` as UIKit's content type, for autofill (passwords,
-/// one-time codes from messages, addresses). Nil: nothing to fill in.
+/// one-time codes from messages, names, addresses, cards, birthdays). The
+/// table is `rf_util::autofill::FIELDS`; the constant is looked up by its
+/// symbol, so a constant of a newer iOS (the card and birthday ones came
+/// in iOS 17) is nil on an older one instead of a failed launch. Nil:
+/// nothing to fill in.
 extern "C" fn content_type(this: Id, _cmd: Sel) -> Id {
-    let h = hints(this);
-    // SAFETY: UIKit's constants are live NSStrings.
+    match rf_util::autofill::ios_content_type(&hints(this)) {
+        Some(symbol) => content_type_constant(symbol),
+        None => NIL,
+    }
+}
+
+/// The `NSString` in UIKit's constant named `symbol` (`UITextContentTypeName`),
+/// or nil when this iOS has none.
+fn content_type_constant(symbol: &str) -> Id {
+    unsafe extern "C" {
+        fn dlsym(handle: *mut std::ffi::c_void, symbol: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+    }
+    /// `RTLD_DEFAULT` on Apple's systems: every loaded image.
+    const RTLD_DEFAULT: *mut std::ffi::c_void = -2isize as *mut std::ffi::c_void;
+    let Ok(name) = std::ffi::CString::new(symbol) else { return NIL };
+    // SAFETY: dlsym with a valid C string; the symbol is a global
+    // `NSString *const` of UIKit, which lives as long as the process.
     unsafe {
-        match h.autofill.as_str() {
-            "username" => UITextContentTypeUsername,
-            "current-password" => UITextContentTypePassword,
-            "new-password" => UITextContentTypeNewPassword,
-            "one-time-code" => UITextContentTypeOneTimeCode,
-            "email" => UITextContentTypeEmailAddress,
-            "tel" => UITextContentTypeTelephoneNumber,
-            "name" => UITextContentTypeName,
-            "given-name" => UITextContentTypeGivenName,
-            "family-name" => UITextContentTypeFamilyName,
-            "nickname" => UITextContentTypeNickname,
-            "organization" => UITextContentTypeOrganizationName,
-            "organization-title" => UITextContentTypeJobTitle,
-            "street-address" => UITextContentTypeFullStreetAddress,
-            "address-line1" => UITextContentTypeStreetAddressLine1,
-            "address-line2" => UITextContentTypeStreetAddressLine2,
-            "address-level2" => UITextContentTypeAddressCity,
-            "address-level1" => UITextContentTypeAddressState,
-            "postal-code" => UITextContentTypePostalCode,
-            "country-name" => UITextContentTypeCountryName,
-            "url" => UITextContentTypeURL,
-            "cc-number" => UITextContentTypeCreditCardNumber,
-            // a password field without autocomplete: still a password
-            _ if h.secure => UITextContentTypePassword,
-            _ => NIL,
-        }
+        let p = dlsym(RTLD_DEFAULT, name.as_ptr()) as *const Id;
+        if p.is_null() { NIL } else { *p }
     }
 }
 

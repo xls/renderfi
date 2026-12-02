@@ -94,7 +94,7 @@ running and gets a new window surface.
 | Touch | Fingers as `Event::Pointer` (kind `Touch`, one id per finger), a stylus as `Pen`, a mouse as mouse events. Two fingers over a node with `on-pinch` pinch it (the modeler's 3D views zoom) |
 | Keys | Hardware keys as `Event::Key` (`keycode::android_key`), with Shift, Control, Alt and Meta |
 | Text | The keyboard on the screen while a field takes text: a hidden view with an `InputConnection` gives typed text, the composing text (the pre-edit), deletes and the action key |
-| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the input type, the action key, capitals, suggestions, a password field and autofill |
+| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the input type, the action key, capitals, suggestions, a password field and autofill: `autocomplete` becomes the view's autofill hint (`View.AUTOFILL_HINT_*`, else androidx's `HintConstants`: `postalCode`, `smsOTPCode`, `birthDateFull`...); every field name and its hint is in [autofill.md](../guide/autofill.md#the-field-names-on-ios-and-android) |
 | Keyboard frame | `Window::keyboard_rect` from the IME inset (`env(keyboard-inset-*)`) |
 | Frame clock | `AChoreographer`, at the display's rate; it stops when the app is idle |
 | Appearance | Dark mode from the configuration; a change redraws |

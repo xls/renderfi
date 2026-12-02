@@ -247,9 +247,14 @@ public class RenderfiActivity extends NativeActivity {
                 default: if (!multiline && keyboard != 1) info.imeOptions |= EditorInfo.IME_ACTION_DONE; break;
             }
             info.imeOptions |= EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+            // the hint is already Android's (rf_util::autofill::android_hint);
+            // a field without one takes away the hint of the field before
             if (!autofill.isEmpty()) {
                 setAutofillHints(autofill);
                 setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
+            } else {
+                setAutofillHints((String[]) null);
+                setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
             }
             return new Connection(this);
         }

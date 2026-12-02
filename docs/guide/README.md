@@ -214,6 +214,7 @@ Short pages for one task each, step by step, with one tested example. Each has "
 | [showcase.md](showcase.md) | the showcase app: every CSS animation, transition and effect, live, with its CSS to edit; how to add a demo |
 | [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media` and `matchMedia`, Grid and subgrid, anchor positioning, writing modes, transitions, keyframes, scroll-driven animations, and what is not supported |
 | [porting-from-the-web.md](porting-from-the-web.md) | the HTML preset (`div`, `p`, `h1`, `a`, `ul`, `table` as elements), a web page and its renderfi version side by side, what differs from a browser |
+| [autofill.md](autofill.md) | HTML `autocomplete`: what each field name becomes on iOS and Android, the desktop store that remembers what the user typed, `:autofill`, the macOS contact card |
 | [state.md](state.md) | state with signals: expressions in markup, computed signals, two-way `bind`, `<show>`, lists and list functions, state of components, handlers that write, watches for work outside the UI, threads, and how to see who reads what |
 | [components.md](components.md) | reusable markup components: `<component>`, props, `{prop}` bindings, slots, scoped style, `::part`, actions, files and hot reload |
 | [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, the `property-grid` inspector, and docking |
