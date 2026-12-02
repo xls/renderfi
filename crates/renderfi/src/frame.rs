@@ -2128,6 +2128,8 @@ struct StylePass<'a, 'i> {
     /// Scratch for the cascade.
     decls: Vec<rf_markup::Won<'a>>,
     rules: Vec<(u64, u32)>,
+    /// A list for the rules that can match a node (`match_rules`), used again.
+    candidates: Vec<u32>,
     warnings: Vec<String>,
     /// The styled nodes with the style each had before (None: a new node).
     /// The styled nodes, and whether a layout made with the style each had
@@ -8084,30 +8086,61 @@ impl FrameState {
                 false => NO_CHAIN,
             };
             pass.last_chain = (node, chain);
-            match pass.memo.get(chain) {
-                Some(rules) => {
+            // (the other rules: only those that can match a node of this chain)
+            let mut candidates = std::mem::take(&mut pass.candidates);
+            let known = match pass.memo.get(chain) {
+                Some((rules, can_match)) => {
                     pass.memo_hits += 1;
                     matched.clear();
                     matched.extend_from_slice(rules);
+                    candidates.clear();
+                    candidates.extend_from_slice(can_match);
                     #[cfg(test)]
                     {
+                        // (the rules asked for this check do not count)
+                        let counted = self.names_in_use.tests.get();
                         let mut fresh = Vec::new();
                         index.matching_stable_into(el, pass.viewport, filter, &mut fresh);
-                        if fresh != *matched {
-                            panic!("match memo: another result for node {node:?} chain {chain}: fresh {fresh:?} kept {matched:?}\n now: {}\n kept: {}", describe_chain(el), pass.memo.origin(chain));
+                        let mut fresh_candidates = Vec::new();
+                        index.volatile_candidates(el, filter, &mut fresh_candidates);
+                        self.names_in_use.tests.set(counted);
+                        if fresh != *matched || fresh_candidates != candidates {
+                            panic!("match memo: another result for node {node:?} chain {chain}: fresh {fresh:?} {fresh_candidates:?} kept {matched:?} {candidates:?}\n now: {}\n kept: {}", describe_chain(el), pass.memo.origin(chain));
                         }
                     }
+                    true
                 }
                 None => {
                     index.matching_stable_into(el, pass.viewport, filter, matched);
                     if chain != NO_CHAIN {
-                        pass.memo.put(chain, matched);
+                        index.volatile_candidates(el, filter, &mut candidates);
+                        pass.memo.put(chain, matched, &candidates);
                         #[cfg(test)]
                         pass.memo.note_origin(chain, describe_chain(el));
                     }
+                    chain != NO_CHAIN
                 }
+            };
+            match known {
+                true => {
+                    // (tests: the candidates leave out no rule that matches)
+                    #[cfg(test)]
+                    let all = {
+                        let counted = self.names_in_use.tests.get();
+                        let mut all = matched.clone();
+                        index.add_volatile(el, pass.viewport, filter, &mut all);
+                        self.names_in_use.tests.set(counted);
+                        all
+                    };
+                    index.add_candidates(el, pass.viewport, filter, &candidates, matched);
+                    #[cfg(test)]
+                    if all != *matched {
+                        panic!("match memo: the candidates of node {node:?} chain {chain} leave out a rule: all {all:?} with candidates {matched:?}\n now: {}", describe_chain(el));
+                    }
+                }
+                false => index.add_volatile(el, pass.viewport, filter, matched),
             }
-            index.add_volatile(el, pass.viewport, filter, matched);
+            pass.candidates = candidates;
         }
         // (selectors match no anonymous text)
         if el.is_anonymous(node) {
@@ -10111,6 +10144,7 @@ impl FrameState {
             base: 0,
             decls: Vec::new(),
             rules: Vec::new(),
+            candidates: Vec::new(),
             warnings: Vec::new(),
             restyled: Vec::new(),
             any_running: false,

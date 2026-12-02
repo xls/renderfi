@@ -8,7 +8,11 @@
 //! component. This memo gives such a chain of ancestors a number and
 //! keeps the stable rules per number, so they are matched once per
 //! chain, not once per node. The other rules (they look at siblings,
-//! children, sizes or text) are still matched for every node.
+//! children, sizes or text) are matched for every node, but only those
+//! that can match it: of a rule like `.list:has(.on) > .row` the part
+//! without the `:has()` is as stable as a stable rule, and a node that
+//! does not match that part does not match the rule. Which of these
+//! rules can match is kept per chain too (the candidates).
 //!
 //! The keys are exact: two nodes share a result only when what the
 //! selectors can read of them and of their ancestors is equal. Hashes
@@ -36,6 +40,9 @@ const MAX_CHAINS: usize = 1 << 16;
 /// The stable rules that match a node: cascade key and rule number, in
 /// cascade order (as `StyleIndex::matching_stable_into` gives them).
 type Rules = Box<[(u64, u32)]>;
+/// What is kept for a chain: its stable rules, and the other rules that
+/// can match it (`StyleIndex::volatile_candidates`).
+type Kept = (Rules, Box<[u32]>);
 
 /// What the stable selectors can read of one node (not of its ancestors).
 #[derive(PartialEq)]
@@ -80,8 +87,8 @@ pub(crate) struct MatchMemo {
     key_count: u32,
     /// (parent's chain, own key) -> chain number.
     chains: FastMap<(u32, u32), u32>,
-    /// The stable rules per chain (at chain number - 1).
-    rules: Vec<Option<Rules>>,
+    /// The stable rules and the candidates per chain (at chain number - 1).
+    rules: Vec<Option<Kept>>,
     /// (tests) What each kept result was matched for.
     #[cfg(test)]
     origins: FastMap<u32, String>,
@@ -153,15 +160,15 @@ impl MatchMemo {
         id
     }
 
-    /// The stable rules kept for `chain`.
-    pub(crate) fn get(&self, chain: u32) -> Option<&[(u64, u32)]> {
-        self.rules.get((chain as usize).wrapping_sub(1))?.as_deref()
+    /// The stable rules kept for `chain`, and the other rules that can match it.
+    pub(crate) fn get(&self, chain: u32) -> Option<(&[(u64, u32)], &[u32])> {
+        self.rules.get((chain as usize).wrapping_sub(1))?.as_ref().map(|(rules, candidates)| (&**rules, &**candidates))
     }
 
-    /// Keep the stable rules of `chain`.
-    pub(crate) fn put(&mut self, chain: u32, rules: &[(u64, u32)]) {
+    /// Keep the stable rules of `chain` and the other rules that can match it.
+    pub(crate) fn put(&mut self, chain: u32, rules: &[(u64, u32)], candidates: &[u32]) {
         if let Some(slot) = self.rules.get_mut((chain as usize).wrapping_sub(1)) {
-            *slot = Some(rules.into());
+            *slot = Some((rules.into(), candidates.into()));
         }
     }
 

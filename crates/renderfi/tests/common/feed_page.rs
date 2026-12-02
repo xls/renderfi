@@ -55,6 +55,10 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0 
 .like--on { color: #c33 }
 .send { margin-left: auto }
 .feed:has(.reel-open) .reel { opacity: 0.5 }
+:root:has(.feed) { min-width: 0 }
+.page:has(.feed) > :not([data-section]) { min-width: 0 }
+.reel:has(.cover:first-child) :is(.reel-stage, .words, .counts) { min-height: 0 }
+.reel-stage:has(> .cover:not([inert]) .byline) .open { min-width: 0 }
 [data-reel] { min-width: 0 }
 [aria-label] { min-height: 0 }
 button[type="button"] { cursor: pointer }

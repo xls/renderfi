@@ -15,8 +15,11 @@ mod feed_page;
 /// The rows that land.
 const NEW: usize = 5;
 /// Rules asked per new node (`Totals::rule_tests`). The sheets of the
-/// page have 600 rules for other screens and 120 `:has()` rules.
-const RULE_TESTS: u64 = 30;
+/// page have 600 rules for other screens and 120 `:has()` rules, and
+/// `:has()` rules that are filed under no class (`:root:has(.feed)`,
+/// `.page:has(.feed) > :not([data-section])`): those are asked only of
+/// the nodes that the part without the `:has()` fits.
+const RULE_TESTS: u64 = 16;
 
 /// What the frame of a landing did: the counts, and the nodes that came.
 fn landing(len: usize) -> (Totals, u64) {
