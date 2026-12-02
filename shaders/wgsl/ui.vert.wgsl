@@ -62,6 +62,7 @@ struct Varyings {
 }
 
 const KIND_RECT: u32 = 0u;
+const KIND_SHADOW: u32 = 3u; // a blurred rounded box
 const KIND_LAYER: u32 = 6u; // an effect instance (and KIND_BLUR = 7): see ui.frag
 const KIND_LINE: u32 = 10u; // a piece of a stroke: see rf-render/src/lines.rs
 const KIND_LOCAL: u32 = 0x100u; // the instance is in local pixels
@@ -157,7 +158,28 @@ fn main(in: Instance) -> Varyings {
         // A rectangle can cover part of a pixel whose center is outside it, so
         // its quad grows by half a pixel (so does a layer's). Sprites sit on whole pixels.
         let grow: f32 = select(0.0, 0.5, (kind == KIND_RECT || kind == KIND_LAYER));
-        pos = mix(in.in_rect.xy - grow, in.in_rect.zw + grow, corner);
+        var quad: vec4f = vec4f(in.in_rect.xy - grow, in.in_rect.zw + grow);
+        if (kind == KIND_SHADOW && in.in_uv.x != 0u) {
+            // A shadow under an opaque box is four strips around a hole
+            // (rf-render/src/gpu/boxes.rs, `push_shadow`). The hole is this
+            // far from the left and top edge (`in_uv`: 14 bits and 16 bits)
+            // and from the right and bottom edge (`in_border`, 16 bits each).
+            // The two top bits of `in_uv.x` say which strip this is.
+            let b: vec4f = floor(in.in_border.bgra * 255.0 + 0.5);
+            let hole_min: vec2f = in.in_rect.xy + vec2f(f32(in.in_uv.x & 0x3FFFu), f32(in.in_uv.y));
+            let hole_max: vec2f = in.in_rect.zw - vec2f(b.g * 256.0 + b.b, b.a * 256.0 + b.r);
+            let strip: u32 = in.in_uv.x >> 14u;
+            if (strip == 0u) {
+                quad.w = hole_min.y; // above the hole
+            } else if (strip == 1u) {
+                quad.y = hole_max.y; // below it
+            } else if (strip == 2u) {
+                quad = vec4f(in.in_rect.x, hole_min.y, hole_min.x, hole_max.y); // left of it
+            } else {
+                quad = vec4f(hole_max.x, hole_min.y, in.in_rect.z, hole_max.y); // right of it
+            }
+        }
+        pos = mix(quad.xy, quad.zw, corner);
     } else {
         // Move the corner with the transform, then push every edge out by one
         // pixel: soft edges and filtered sprites reach past the shape.

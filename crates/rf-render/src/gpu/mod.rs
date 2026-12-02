@@ -570,6 +570,10 @@ pub struct Builder {
     /// Strokes of one color are drawn as line pieces (`line.rs`). On by
     /// default; `RF_GPU_LINES=0` draws them into the atlas as before.
     lines: bool,
+    /// A shadow under its box is drawn as strips around a hole (`boxes.rs`,
+    /// `push_shadow`). On by default; `RF_GPU_SHADOW_HOLES=0` draws the
+    /// whole quad as before (to compare the two).
+    shadow_holes: bool,
     /// The color the next target is cleared to (`Builder::set_clear`).
     clear: u32,
     /// The render targets this frame shows (see `target.rs`).
@@ -629,6 +633,7 @@ impl Builder {
             render_log: rf_util::env::on("RF_RENDER_LOG"),
             lcd: false,
             lines: rf_util::env::flag("RF_GPU_LINES") != Some(false),
+            shadow_holes: rf_util::env::flag("RF_GPU_SHADOW_HOLES") != Some(false),
             clear: 0,
             targets: Vec::new(),
             targets_minified: Vec::new(),
@@ -1033,18 +1038,11 @@ impl Builder {
                     let sigma = crate::shadow::sigma(*blur * scale);
                     let reach = crate::shadow::reach(sigma);
                     let r = device_rect(rect, off, scale);
-                    self.push(
-                        Instance {
-                            rect: [r[0] - reach, r[1] - reach, r[2] + reach, r[3] + reach],
-                            radius: clamp_radius(rect, *radius) * scale,
-                            border_width: sigma,
-                            color0: *color,
-                            color1: *color,
-                            kind: KIND_SHADOW | local,
-                            ..Instance::default()
-                        },
-                        None,
-                    );
+                    let quad = [r[0] - reach, r[1] - reach, r[2] + reach, r[3] + reach];
+                    let instance = Instance { rect: quad, radius: clamp_radius(rect, *radius) * scale, border_width: sigma, color0: *color, color1: *color, kind: KIND_SHADOW | local, ..Instance::default() };
+                    // under an opaque box: only the part around the box is drawn
+                    let hole = if local == 0 && self.shadow_holes { boxes::hole_under(rest.as_slice(), off, scale, &quad, &self.clips[group]) } else { None };
+                    self.push_shadow(instance, hole);
                 }
             }
         }

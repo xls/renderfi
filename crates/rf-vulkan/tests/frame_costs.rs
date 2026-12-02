@@ -10,8 +10,10 @@
 //! cargo test --release -p rf-vulkan --test frame_costs -- --ignored --nocapture
 //! ```
 //!
-//! `RF_COSTS=feed,glass` runs only the pages named. `RF_DEVICE_PROFILE=low`
-//! shows what the low profile changes.
+//! `RF_COSTS=feed,glass` runs only the pages named. `RF_COSTS_COMPARE=now,whole-shadows`
+//! measures variants of the renderer in turns (see `setup`), `RF_COSTS_ROUNDS=5`
+//! as many times, and prints the best time of each: use it on a machine
+//! that does other work. `RF_COSTS_OUT=folder` writes a picture of each page.
 
 use renderfi::Ui;
 use rf_render::gpu::RenderStats;
@@ -150,8 +152,8 @@ fn frame(ui: &mut Ui, scroll: renderfi::NodeId, gpu: &mut VulkanRenderer, at: f3
 /// Scroll the page for `FRAMES` frames (7.3 logical pixels a frame, down
 /// and back) and measure. `full`: every frame is built and drawn in full
 /// (nothing is kept from the frame before).
-fn measure(scene: &Scene, full: bool) -> Option<Costs> {
-    let mut gpu = match VulkanRenderer::new(&VulkanOptions::default()) {
+fn measure(scene: &Scene, full: bool, variant: &str) -> Option<Costs> {
+    let mut gpu = match VulkanRenderer::new(&options(variant)) {
         Ok(gpu) => gpu,
         Err(e) => {
             eprintln!("SKIPPED: no Vulkan device ({e})");
@@ -161,6 +163,7 @@ fn measure(scene: &Scene, full: bool) -> Option<Costs> {
     if full {
         gpu.set_keep(false);
     }
+    setup(variant, &mut gpu);
     let (mut ui, scroll) = ui_of(scene);
     let at = |n: usize| {
         let n = n % 160;
@@ -238,6 +241,9 @@ fn measure(scene: &Scene, full: bool) -> Option<Costs> {
 #[ignore = "a measurement"]
 fn frame_costs() {
     let only = std::env::var("RF_COSTS").ok();
+    let compare = std::env::var("RF_COSTS_COMPARE").unwrap_or_else(|_| "now".to_string());
+    let variants: Vec<&str> = compare.split(',').collect();
+    let rounds: usize = std::env::var("RF_COSTS_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(1);
     println!("\nFrame costs, {} x {} px ({} px per pixel)", SIZE.0 * SCALE, SIZE.1 * SCALE, SCALE);
     println!("each page scrolls 7.3 px a frame; numbers are per frame (counts: mean, times: median, in µs)\n");
     for scene in scenes() {
@@ -246,12 +252,41 @@ fn frame_costs() {
         }
         println!("{}: {}", scene.name, scene.what);
         for (label, full) in [("scroll", false), ("in full", true)] {
-            let Some(c) = measure(&scene, full) else { return };
-            let s = &c.stats;
-            println!(
-                "  {label:>8}: draws {:>3}  passes {:>3}  pipelines {:>3}  textures {:>3}  copies {:>2}  batches {:>3}  instances {:>5}  written {:>7} B  overdraw {:.2}  pool passes {:.2} screens  layers {:.0} MB | build {:>5.0}  record {:>4.0}  frame {:>5.0}  GPU {:>5.0}",
-                s.draw_calls, s.render_passes, s.pipeline_switches, s.texture_binds, s.layer_copies, c.batches, s.instances, s.buffer_bytes, c.overdraw, c.pass_pixels, c.layer_mb, c.build, c.record, c.wall, c.gpu
-            );
+            // The variants take turns, `rounds` times, and the best time of
+            // each counts: other work on the machine comes and goes.
+            let mut best: Vec<Option<Costs>> = variants.iter().map(|_| None).collect();
+            for _ in 0..rounds {
+                for (variant, best) in variants.iter().zip(&mut best) {
+                    let Some(c) = measure(&scene, full, variant) else { return };
+                    *best = Some(match best.take() {
+                        Some(b) => Costs { build: b.build.min(c.build), record: b.record.min(c.record), wall: b.wall.min(c.wall), gpu: b.gpu.min(c.gpu), ..c },
+                        None => c,
+                    });
+                }
+            }
+            for (variant, c) in variants.iter().zip(best) {
+                let c = c.expect("measured");
+                let s = &c.stats;
+                println!(
+                    "  {label:>8} {variant:>14}: draws {:>3}  passes {:>3}  pipelines {:>3}  textures {:>3}  copies {:>2}  batches {:>3}  instances {:>5}  written {:>7} B  overdraw {:.2}  pool passes {:.2} screens  layers {:.0} MB | build {:>5.0}  record {:>4.0}  frame {:>5.0}  GPU {:>5.0}",
+                    s.draw_calls, s.render_passes, s.pipeline_switches, s.texture_binds, s.layer_copies, c.batches, s.instances, s.buffer_bytes, c.overdraw, c.pass_pixels, c.layer_mb, c.build, c.record, c.wall, c.gpu
+                );
+            }
         }
+    }
+}
+
+/// The renderer options of a variant (`RF_COSTS_COMPARE`).
+fn options(_variant: &str) -> VulkanOptions {
+    VulkanOptions::default()
+}
+
+/// What a variant sets on the renderer. `now` is the renderer as it is.
+fn setup(variant: &str, gpu: &mut VulkanRenderer) {
+    match variant {
+        "now" => {}
+        // a shadow under its box as one quad (as before the strips)
+        "whole-shadows" => gpu.set_shadow_holes(false),
+        other => panic!("RF_COSTS_COMPARE: no variant named {other}"),
     }
 }

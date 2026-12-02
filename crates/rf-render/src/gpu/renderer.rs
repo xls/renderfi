@@ -210,6 +210,14 @@ impl<D: Device> GpuRenderer<D> {
         self.kept.forget();
     }
 
+    /// Draw a shadow under its box as strips around a hole (on by
+    /// default) or as one quad. The picture is the same; this is for
+    /// comparing the two (`Builder::set_shadow_holes`).
+    pub fn set_shadow_holes(&mut self, on: bool) {
+        self.builder.set_shadow_holes(on);
+        self.kept.forget();
+    }
+
     /// The device, for what only its API has.
     pub fn device(&self) -> &D {
         &self.device

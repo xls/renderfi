@@ -1051,3 +1051,68 @@ fn hyphens_and_text_box_on_the_cpu_and_the_gpu() {
         }
     }
 }
+
+/// A shadow under an opaque box is drawn as four strips around a hole
+/// (`rf-render/src/gpu/boxes.rs`, `push_shadow`), and a shadow that is cut
+/// out under its box too. The picture is the same to the bit as with the
+/// whole quad: at places between pixels, with an offset, with round
+/// corners, with borders, and when the box does not hide the shadow.
+#[test]
+fn a_shadow_drawn_around_its_box_is_the_same_picture() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, _) = fonts();
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 900.0, 700.0), 0.0, Fill::Solid(0xFFE8_E4DA));
+    let mut at = 0;
+    let mut place = |w: f32, h: f32| {
+        let (x, y) = (20.3 + (at % 3) as f32 * 295.7, 24.6 + (at / 3) as f32 * 222.2);
+        at += 1;
+        Rect::new(x, y, w, h)
+    };
+    // plain shadows under opaque boxes: no offset, an offset, a large blur
+    for (radius, dx, dy, blur, fill) in [
+        (0.0, 0.0, 0.0, 12.0, Fill::Solid(0xFF20_4060)),
+        (18.0, 6.0, 9.0, 8.0, Fill::Solid(0xFFFF_FFFF)),
+        (40.0, -30.0, 14.0, 30.0, Fill::VerticalGradient(0xFF80_2020, 0xFF20_2080)),
+        // the box can be seen through: the whole shadow shows
+        (12.0, 4.0, 4.0, 10.0, Fill::Solid(0x8020_4060)),
+    ] {
+        let r = place(250.0, 170.0);
+        dl.shadow(Rect::new(r.x + dx, r.y + dy, r.width, r.height), radius, blur, 0xC000_0000);
+        dl.rect(r, radius, fill);
+    }
+    // two shadows under one box, and a border on it
+    let r = place(250.0, 170.0);
+    dl.shadow(Rect::new(r.x, r.y + 12.0, r.width, r.height), 16.0, 24.0, 0x8000_0080);
+    dl.shadow(Rect::new(r.x, r.y + 2.0, r.width, r.height), 16.0, 3.0, 0xA000_0000);
+    dl.rect(r, 16.0, Fill::Solid(0xFFF8_F8F8));
+    dl.border(r, 16.0, 3.0, 0x80FF_0000);
+    // under a styled box with a radius per corner and a border
+    let r = place(250.0, 170.0);
+    dl.shadow(Rect::new(r.x + 3.0, r.y + 5.0, r.width, r.height), 10.0, 14.0, 0xB000_0000);
+    dl.styled_box(StyledBox { radii: mixed_radii(), fill: BoxFill::Solid(0xFF30_7050), border: [BorderSide { width: 4.0, color: 0xFF10_1010, style: BorderStyle::Solid }; 4], ..StyledBox::new(r) });
+    // cut out under its box (the box is see-through), with a spread and an offset
+    let r = place(250.0, 170.0);
+    dl.box_shadow(BoxShadow::outer(r, mixed_radii(), 5.0, 8.0, 16.0, 4.0, 0xC000_0000));
+    dl.rect(r, 0.0, Fill::Solid(0x4000_80FF));
+    let r = place(250.0, 170.0);
+    dl.box_shadow(BoxShadow::outer(r, Radii::uniform(24.0), 0.0, 0.0, 20.0, 0.0, 0xFF00_0000));
+    // inside a clip that cuts the shadow and the box
+    let r = place(250.0, 170.0);
+    dl.push_clip(Rect::new(r.x + 40.0, r.y - 20.0, 150.0, 120.0), 20.0);
+    dl.shadow(r, 8.0, 10.0, 0xC000_0000);
+    dl.rect(r, 8.0, Fill::Solid(0xFFFF_E0A0));
+    dl.pop_clip();
+    for scale in [1.0, 1.5, 3.0] {
+        let (w, h) = ((900.0 * scale) as u32, (700.0 * scale) as u32);
+        gpu.set_shadow_holes(false);
+        let whole = gpu.render_to_surface(&dl, &fonts, w, h, scale, 0xFF00_0000).unwrap();
+        let (quads, before) = (gpu.stats().build.instances, gpu.coverage().frame_pixels);
+        gpu.set_shadow_holes(true);
+        let strips = gpu.render_to_surface(&dl, &fonts, w, h, scale, 0xFF00_0000).unwrap();
+        assert!(gpu.stats().build.instances > quads, "scale {scale}: no shadow was drawn as strips");
+        assert!(gpu.coverage().frame_pixels < before, "scale {scale}: the strips cover fewer pixels");
+        let differ: Vec<(u32, u32)> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| whole.pixel(x, y) != strips.pixel(x, y)).collect();
+        assert!(differ.is_empty(), "scale {scale}: {} pixels differ between a shadow as one quad and as strips, the first at {:?}, the last at {:?}", differ.len(), differ[0], differ[differ.len() - 1]);
+    }
+}

@@ -40,7 +40,11 @@ impl Builder {
             for batch in &frame.batches[first as usize..(first + count) as usize] {
                 for i in &frame.instances[batch.first as usize..(batch.first + batch.count) as usize] {
                     let Some(clip) = frame.clips.get(i.clip as usize) else { continue };
-                    let r = if i.kind & super::KIND_LOCAL == 0 { i.rect } else { device_box(&i.rect, clip) };
+                    let r = match i.kind {
+                        super::KIND_SHADOW => super::boxes::shadow_quad(i),
+                        kind if kind & super::KIND_LOCAL == 0 => i.rect,
+                        _ => device_box(&i.rect, clip),
+                    };
                     let b = &clip.bounds;
                     let w = r[2].min(b[2]).min(size[0] as f32) - r[0].max(b[0]).max(0.0);
                     let h = r[3].min(b[3]).min(size[1] as f32) - r[1].max(b[1]).max(0.0);
