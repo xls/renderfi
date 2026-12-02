@@ -89,7 +89,7 @@ fn land_with_generated(extra: &str) -> u64 {
         {extra}</style>"
     );
     let page = format!("<link rel=\"preset\" href=\"html\">{css}<div class=\"list\" style=\"width: 300px\"><repeat each={{rows}}><div id={{item.id}} class={{[\"r\", item.on && \"on\", item.c && \"c\", item.v && \"v\", item.q && \"q\"]}} data-x={{item.x}}><show when={{item.full}}><span>{{item.x}}</span></show></div></repeat></div>");
-    let row = |i: usize| Row::new(format!("k{i}")).with("id", format!("r{i}")).with("on", i % 2 == 0).with("c", i % 3 == 0).with("v", i % 3 == 1).with("q", i % 3 == 2).with("full", i % 4 != 3).with("x", format!("x{i}"));
+    let row = |i: usize| Row::new(format!("k{i}")).with("id", format!("r{i}")).with("on", i.is_multiple_of(2)).with("c", i.is_multiple_of(3)).with("v", i % 3 == 1).with("q", i % 3 == 2).with("full", i % 4 != 3).with("x", format!("x{i}"));
     let mut ui = Ui::with_threads(1);
     ui.set_list("rows", (0..2).map(row).collect());
     let root = ui.load_markup(&page).unwrap_or_else(|e| panic!("{e:#?}"));
@@ -101,10 +101,10 @@ fn land_with_generated(extra: &str) -> u64 {
     ui.splice_list("rows", 2, 0, (2..8).map(row).collect());
     ui.needs_render(400.0, 300.0);
     let rounds = ui.frame.totals.updates - before;
-    for i in 0..8 {
+    for i in 0..8usize {
         let sel = format!("#r{i}");
         let mut want_before = if i == 0 { "a" } else { "+" }.to_string();
-        if extra.contains(".c::before") && i % 3 == 0 {
+        if extra.contains(".c::before") && i.is_multiple_of(3) {
             want_before = format!("{}", i / 3 + 1);
         }
         if extra.contains(".v::before") && i % 3 == 1 {
@@ -114,7 +114,7 @@ fn land_with_generated(extra: &str) -> u64 {
             want_before = "q".into();
         }
         assert_eq!(generated_text(&ui, &sel, 0), Some(want_before), "the ::before of row {i} with {extra:?}");
-        let want_after = if i % 4 == 3 { Some("e".to_string()) } else if i % 2 == 0 { Some(format!("x{i}")) } else { None };
+        let want_after = if i % 4 == 3 { Some("e".to_string()) } else if i.is_multiple_of(2) { Some(format!("x{i}")) } else { None };
         assert_eq!(generated_text(&ui, &sel, 1), want_after, "the ::after of row {i} with {extra:?}");
     }
     rounds

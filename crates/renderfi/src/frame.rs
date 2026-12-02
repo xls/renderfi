@@ -2018,8 +2018,11 @@ impl ComputeCache {
 /// what each read: the property and its value there.
 struct InheritSheet {
     sheet: Arc<Sheet>,
-    reads: Box<[(Atom, Option<Value>)]>,
+    reads: InheritReads,
 }
+
+/// What each `inherit` of a sheet read: the property and its value above.
+type InheritReads = Box<[(Atom, Option<Value>)]>;
 
 /// Sheets kept per kind of node for the nodes under other variables or
 /// with other values above (`FrameState::make_sheet`).
@@ -8182,7 +8185,7 @@ impl FrameState {
         let reads_above = inherits.reads();
         // (what each `inherit` read, for the next node like this one; not
         // with a value of the tree, `attr()`: that is this node's alone)
-        let read: Option<Box<[(Atom, Option<Value>)]>> = (reads_above && !inherits.any).then(|| inherits.props.iter().map(|&prop| (prop, self.inherit_value(ctx, node, prop))).collect());
+        let read: Option<InheritReads> = (reads_above && !inherits.any).then(|| inherits.props.iter().map(|&prop| (prop, self.inherit_value(ctx, node, prop))).collect());
         if reads_above {
             self.inheriting.insert(node, (!inherits.any).then(|| inherits.props.into_boxed_slice()));
         } else if !self.inheriting.is_empty() {

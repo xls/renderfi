@@ -174,7 +174,6 @@ impl Ui {
         }
     }
 
-
     /// Give the nodes styled in the last update the generated children
     /// their rules ask for. True when one was made, changed or removed.
     pub(crate) fn sync_generated(&mut self) -> bool {
