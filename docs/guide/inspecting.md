@@ -301,7 +301,7 @@ An app on a phone or a tablet (iOS, Android) can be profiled and inspected from 
 - `RF_INSPECT_PORT=47815` is the port (default 47815).
 - `RF_INSPECT=0`, `Protocol::Off` and a UI without the tools keep it shut.
 
-A debug app with no `RF_INSPECT` opens no network port. The listener binds one address, never all of them.
+A debug app without `remote` or `lan` in `RF_INSPECT` has no remote listener. The listener binds one address, never all of them.
 
 The feature is the app's yes for release builds: with it `RF_INSPECT=remote` is enough, and no `Protocol::LocalOnlyInRelease` is needed (that one is about the local socket). So turn the feature on only in builds for a test phone:
 
@@ -353,11 +353,14 @@ The code is never sent. Both sides prove that they know it:
 ### Android: over USB
 
 ```sh
-RF_INSPECT=remote scripts/build_android.sh showcase --device --run   # build, install, start with the listener
-scripts/remote_android.sh                                             # adb forward tcp:47815 tcp:47815
-rf-inspect-ui --connect 127.0.0.1:47815                               # asks for the code on the phone
+# build, install and start with the listener (the script builds a release build: it needs the feature)
+RF_INSPECT=remote scripts/build_android.sh showcase --device --run --features rf-app/remote-inspect
+scripts/remote_android.sh --code            # adb forward tcp:47815 tcp:47815, and the pairing code from the log
+rf-inspect-ui --connect 127.0.0.1:47815     # asks for the code
 rf-inspect --connect 127.0.0.1:47815 profile --frames 120
 ```
+
+`scripts/build_android.sh` and `scripts/build_ios.sh` build with the `release` profile, so the listener needs `--features rf-app/remote-inspect` there (or `--profile dev` for a debug build, which has it). Without one of the two the app starts, and the log has no line about remote inspection.
 
 `scripts/remote_android.sh --start com.renderfi.showcase` also starts an installed app with `RF_INSPECT=remote` (the script puts the variable into the system property `debug.renderfi.env`, which rf-platform reads at the start) and prints the pairing code from the app's log. `--code` prints the code of an app that runs, `--serial` picks a device, `--port` and `--local` name other ports, `--remove` takes the forward away. Windows: `scripts\remote_android.cmd`, `scripts\remote_android.ps1`.
 
@@ -366,7 +369,7 @@ The emulator works the same way. The manifest needs `INTERNET` (the one `build_a
 ### iOS: over USB
 
 ```sh
-RF_INSPECT=remote scripts/build_ios.sh showcase --device --run
+RF_INSPECT=remote scripts/build_ios.sh showcase --device --run --features rf-app/remote-inspect
 scripts/remote_ios.sh                        # iproxy 47815:47815 (libimobiledevice), runs until Ctrl+C
 rf-inspect-ui --connect 127.0.0.1:47815
 ```
@@ -376,7 +379,7 @@ rf-inspect-ui --connect 127.0.0.1:47815
 ### Over Wi-Fi
 
 ```sh
-RF_INSPECT=lan scripts/build_android.sh showcase --device --run
+RF_INSPECT=lan scripts/build_android.sh showcase --device --run --features rf-app/remote-inspect
 rf-inspect-ui --connect 192.168.1.20:47815   # the address is in the banner and in the log
 ```
 
@@ -754,7 +757,7 @@ The same things are methods of `Ui`, and the protocol's agent can be called in t
 
 ## Problems
 
-- **`rf-inspect-ui --connect 127.0.0.1:47815` cannot connect.** The app does not listen: start it with `RF_INSPECT=remote` (a debug build, or one with the feature `remote-inspect`); its log then has the line `inspect: remote inspection on ...`. Or the port is not forwarded: `scripts/remote_android.sh`, `scripts/remote_ios.sh`. `inspect: no remote listener (...)` in the log says why the app could not listen (the port is taken: `RF_INSPECT_PORT`).
+- **`rf-inspect-ui --connect 127.0.0.1:47815` cannot connect.** The app does not listen: start it with `RF_INSPECT=remote`, in a debug build or one with the feature `remote-inspect` (the build scripts for phones make release builds: add `--features rf-app/remote-inspect`). Its log then has the line `inspect: remote inspection on ...`. Or the port is not forwarded: `scripts/remote_android.sh`, `scripts/remote_ios.sh`. `inspect: no remote listener (...)` in the log says why the app could not listen (the port is taken: `RF_INSPECT_PORT`).
 - **"wrong pairing code", then "too many wrong pairing codes".** The code changes after each pairing and after five wrong tries: read it again from the banner. After five wrong tries nobody pairs for 30 seconds.
 - **`rf-inspect list` shows nothing.** The app runs in release mode: start it with `RF_MODE=debug` or `RF_INSPECT=1`. A release build also needs `Protocol::LocalOnlyInRelease` in its code (the modeler and vterm: start them with `--inspect`). Or the app has no tools: start it with `RF_TOOLS=1`, or add `rf_app::tools::install(&mut ui)`.
 - **No file and line in Styles.** Source positions are kept only in debug and editor mode, and only for markup and CSS loaded after the mode was set. Rules given in code as text have a line and the stylesheet's name, but no file.

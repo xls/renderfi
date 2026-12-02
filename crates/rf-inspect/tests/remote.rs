@@ -260,6 +260,12 @@ fn a_tool_keeps_the_session_and_asks_for_the_code_once() {
         assert_eq!(info.get("app").as_str(), Some("remote-test"));
         assert!(c.call("Inspector.getInfo", Json::Null).is_ok());
         drop(c);
+        // the code of the first pairing again (a script that always gives
+        // --code): it works no more, but the kept session comes first, so
+        // this is no wrong try
+        let (c, _) = Client::connect_device(&address, Some(&p.code), &mut || None).expect("the session, not the old code");
+        drop(c);
+        assert_eq!(shown(pairing).locked, None);
         // a session the app does not know (the app started again): the tool asks again and keeps the new one
         std::fs::write(&file, format!(r#"{{"{address}":"000102030405060708090a0b0c0d0e0f"}}"#)).unwrap();
         let mut asked = 0;

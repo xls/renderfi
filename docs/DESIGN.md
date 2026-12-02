@@ -4986,7 +4986,12 @@ feature and `RF_INSPECT`. It is never in a shipped release by default.
   `remote-inspect` turns it on for release builds. At run time it needs
   `RF_INSPECT=remote` or `lan` as well. A release build without the
   feature has no such code: the slim builds and the size limits do not
-  change.
+  change. Measured (2026-12-02): the modeler's release binary is 46 KiB
+  larger with the feature. Run for real on the desktop: the release
+  modeler on the headless platform with `RF_INSPECT=remote` opens
+  nothing without the feature; with it, `rf-inspect --connect` is
+  refused with a wrong code, pairs with the code of the log, and
+  `profile` reads the trace over the kept session.
 - **The banner.** rf-app shows the address and the code in a small
   overlay UI of its own (an add-in, as the tools) while no remote client
   is attached, and writes them to the platform log.

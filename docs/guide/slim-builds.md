@@ -259,12 +259,14 @@ widgets use the same ones.
 |---|---|---|
 | rf-app | `cpu-renderer` | off by default: the CPU renderer as the fallback of windows (renderfi's `cpu-renderer`), and the inspector's screenshots |
 | rf-app | `tools` | the profiler, the inspector, the layout editor, the inspection protocol (`rf_app::tools`) and the frame rate line (`RF_SHOW_FPS`) |
+| rf-app | `remote-inspect` | off by default: the remote listener of the inspection protocol in a **release** build, for an app on a test phone ([inspecting.md](inspecting.md#remote-devices)). A debug build has it without the feature; a release build without it has no such code. Never turn it on for what you ship |
 | rf-app | `accessibility` | the screen reader bridge of the OS (rf-access); without it `accessibility()` gives a bridge that does nothing |
 | rf-image | one per decoder | as renderfi's image features (renderfi forwards them) |
 | rf-text | `bidi`, `color-emoji`, `system-fonts` | as renderfi's (renderfi forwards them) |
 | rf-render | `cpu-renderer` | as renderfi's (renderfi forwards it); off by default |
 | rf-testkit | `cpu-renderer` | on by default: screenshots and golden pictures. Without it (`default-features = false`) the driver, the locators, text goldens and the input recorder stay, and the crate builds for the web |
 | rf-inspect | `cpu-renderer` | the pictures of the inspection protocol (rf-app's `cpu-renderer` turns it on) |
+| rf-inspect | `remote` | off by default: the remote listener and its pairing code in a release build (rf-app's `remote-inspect` turns it on) |
 | rf-access | `bridge` | the OS bridge itself |
 | rf-store | `ui`, `widgets`, `charts`, `sqlite` | views for `<repeat>` lists, the data grid and the tree view, chart series; the SQLite backend (opened at run time). All are defaults; with none, rf-store needs only rf-core |
 
@@ -272,7 +274,7 @@ widgets use the same ones.
 
 The C library has the same names: `cpu-renderer` (off by default: add
 `--features cpu-renderer`), `widgets`,
-`code-editor`, `lsp`, `tools`, `accessibility`, `sandbox`, `components`,
+`code-editor`, `lsp`, `tools`, `remote-inspect` (off by default), `accessibility`, `sandbox`, `components`,
 and renderfi's features, and `store` (the local database rf-store, the
 `rfCreateStore` functions; see [data-store.md](data-store.md)). `code-editor` also has the glue between an editor and the editor help of script hosts (`rfCodeEditorAttachScript`, rf-complete), and `tools` has the checklist of native widgets (`rfCheckNativeWidgets`, rf-contract). Without `cpu-renderer`, `rfRenderToImage` returns
 `RF_ERROR_FEATURE_NOT_PRESENT`, so does `rfCreateApp` with

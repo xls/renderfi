@@ -20,7 +20,9 @@
 #                 RF_INSPECT=remote (and the port) in debug.renderfi.env,
 #                 the system property that rf-platform reads at the start.
 #                 The app must be a debug build, or built with rf-app's
-#                 feature remote-inspect
+#                 feature remote-inspect (scripts/build_android.sh <app>
+#                 --device --features rf-app/remote-inspect, on a Mac or
+#                 on Linux)
 #   --code        print the line of the app's log with the pairing code
 #   --remove      take the forward away and end
 #   --help        this text
@@ -64,7 +66,7 @@ while ($i -lt $argv.Count) {
     elseif ($a -eq "--code") { $code = $true }
     elseif ($a -eq "--remove") { $remove = $true }
     elseif ($a -eq "--help") {
-        Get-Content $PSCommandPath | Select-Object -First 33 | ForEach-Object { $_ -replace "^# ?", "" }
+        Get-Content $PSCommandPath | Select-Object -First 35 | ForEach-Object { $_ -replace "^# ?", "" }
         exit 0
     }
     else {

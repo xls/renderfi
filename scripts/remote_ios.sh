@@ -4,7 +4,8 @@
 # talks to the usbmuxd of macOS). It runs until Ctrl+C. See
 # docs/guide/inspecting.md, "Remote devices".
 #
-#   RF_INSPECT=remote scripts/build_ios.sh showcase --device --run   # the app, with the listener
+#   # the app, with the listener (build_ios.sh makes a release build: it needs the feature)
+#   RF_INSPECT=remote scripts/build_ios.sh showcase --device --run --features rf-app/remote-inspect
 #   scripts/remote_ios.sh                                            # iproxy 47815:47815
 #
 # Then, in another terminal:
@@ -29,7 +30,7 @@ while [ $# -gt 0 ]; do
         --port) port="$2"; shift ;;
         --local) local_port="$2"; shift ;;
         --udid) udid="$2"; shift ;;
-        --help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "remote_ios: no option '$1' (see --help)" >&2; exit 2 ;;
     esac
     shift

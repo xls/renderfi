@@ -19,8 +19,9 @@
 #                 RF_INSPECT=remote (and the port) in debug.renderfi.env,
 #                 the system property that rf-platform reads at the start.
 #                 The app must be a debug build, or built with rf-app's
-#                 feature remote-inspect: scripts/build_android.sh builds
-#                 and installs it
+#                 feature remote-inspect: scripts/build_android.sh <app>
+#                 --device --features rf-app/remote-inspect builds and
+#                 installs it
 #   --code        print the line of the app's log with the pairing code
 #   --remove      take the forward away and end
 #
@@ -43,7 +44,7 @@ while [ $# -gt 0 ]; do
         --start) start="$2"; shift ;;
         --code) code=1 ;;
         --remove) remove=1 ;;
-        --help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "remote_android: no option '$1' (see --help)" >&2; exit 2 ;;
     esac
     shift

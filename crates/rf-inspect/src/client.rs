@@ -146,14 +146,14 @@ impl Client {
     /// [`Client::connect_remote`] for a tool: it keeps the session token
     /// of a pairing in the inspection folder (`remote-sessions.json`, for
     /// the user only) and uses it the next time, so the code is typed
-    /// once per run of the app. `code`: the pairing code when the user
-    /// gave it already; else `ask` is called when a code is needed (it
-    /// returns `None` to give up).
+    /// once per run of the app. The kept session comes first, also when a
+    /// code is given: a code works once, so the code of an earlier command
+    /// (a script, the shell's history) would be a wrong try. `code`: the
+    /// pairing code when the user gave it already; else `ask` is called
+    /// when a code is needed (it returns `None` to give up).
     pub fn connect_device(address: &str, code: Option<&str>, ask: &mut dyn FnMut() -> Option<String>) -> Result<(Client, Json), String> {
         let dir = crate::endpoint::dir();
-        if code.is_none()
-            && let Some(token) = sessions::load(&dir, address)
-        {
+        if let Some(token) = sessions::load(&dir, address) {
             match Client::connect_remote(address, &Auth::Session(&token)) {
                 Ok((client, info, _)) => return Ok((client, info)),
                 // the app started again, or the token is not its own: pair anew

@@ -29,6 +29,11 @@
 //!   answered on the UI thread in [`Server::serve`], between frames.
 //! - [`Client`], [`Endpoint`], [`list`]: for tools. They need no UI code:
 //!   build the crate without its default features.
+//! - The profiler stream: `Profiler.enable` sends the app's trace records
+//!   (rf-trace) to a connection as `Profiler.data` events, with a rate and
+//!   a ring with a byte limit on the app's side. `rf_trace::Collector::remote`
+//!   reads them.
+//! - [`pair`] and [`Remote`]: an app on another device (a phone). See below.
 //!
 //! # Finding an app, and who may connect
 //!
@@ -58,6 +63,20 @@
 //! - Whoever has the token can read the UI and click and type in it. That
 //!   is what the protocol is for: do not turn it on where others on the
 //!   same account are not trusted.
+//!
+//! # An app on another device
+//!
+//! The one way in from another computer is the **remote listener**
+//! ([`ServerOptions::remote`]): TCP on one address of the device, its own
+//! 127.0.0.1 for a port forwarded over USB ([`Remote::usb`]) or one
+//! address of the local network. It is compiled only in debug builds and
+//! with the feature `remote` ([`REMOTE_BUILT`]); a release build without
+//! the feature has no such code. A client attaches there with a proof of
+//! the pairing code the app shows ([`Server::pairing`], [`pair`],
+//! [`Client::connect_remote`], [`Client::connect_device`]), never with
+//! the token of the endpoint file. The traffic is not encrypted: the
+//! module text of [`pair`] says what that means. Guide:
+//! docs/guide/inspecting.md, "Remote devices".
 
 mod client;
 mod endpoint;

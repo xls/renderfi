@@ -113,12 +113,13 @@ running and gets a new window surface.
 The profiler and the inspector of the desktop (`rf-inspect-ui`, `rf-inspect`) work on an app on the phone or in the emulator, over USB:
 
 ```sh
-RF_INSPECT=remote scripts/build_android.sh showcase --device --run   # the app listens on its own 127.0.0.1:47815
-scripts/remote_android.sh --code                                      # adb forward, and the pairing code from the log
+# the app listens on its own 127.0.0.1:47815 (a release build needs the feature)
+RF_INSPECT=remote scripts/build_android.sh showcase --device --run --features rf-app/remote-inspect
+scripts/remote_android.sh --code            # adb forward, and the pairing code from the log
 cargo run --release -p rf-inspect-ui -- --connect 127.0.0.1:47815 --profiler
 ```
 
-The app shows the pairing code in a banner at the top. A debug build has the listener; a release build only with rf-app's feature `remote-inspect`. `RF_INSPECT=lan` listens on the Wi-Fi address (the manifest has `INTERNET`; the traffic is not encrypted). The inspector's picture of the app needs the `cpu-renderer` feature in the phone's build; the panel and the profiler work without it. See [Remote devices](../guide/inspecting.md#remote-devices). Not run on a phone yet.
+The app shows the pairing code in a banner at the top. A debug build (`--profile dev`) has the listener; a release build, which the script makes, only with rf-app's feature `remote-inspect`. `RF_INSPECT=lan` listens on the Wi-Fi address (the manifest has `INTERNET`; the traffic is not encrypted). The inspector's picture of the app needs the `cpu-renderer` feature in the phone's build; the panel and the profiler work without it. See [Remote devices](../guide/inspecting.md#remote-devices). Not run on a phone yet.
 
 ## Not done yet
 

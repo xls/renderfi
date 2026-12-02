@@ -101,10 +101,13 @@ impl Default for Tools {
     }
 }
 
-/// When the socket of the inspection protocol opens. See the module text.
+/// When the local socket of the inspection protocol opens. See the module
+/// text. (The remote listener for an app on a phone has its own rule: the
+/// build must have it, a debug build or the feature `remote-inspect`, and
+/// `RF_INSPECT` must ask for it. [`Protocol::Off`] keeps that shut too.)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Protocol {
-    /// Never.
+    /// Never, and no remote listener either.
     Off,
     /// In a debug build, in debug and editor mode or when `RF_INSPECT` is
     /// set. Local only.
