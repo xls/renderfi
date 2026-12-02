@@ -459,6 +459,7 @@ fn removing_a_picture_touches_only_its_nodes() {
     let r = ui.layout(a).unwrap().rect;
     assert_eq!((r.width, r.height), (8.0, 6.0));
     ui.take_warnings();
+}
 
 /// A UI with the fake pictures `w/0.fake` to `w/{count - 1}.fake` (20 x 20
 /// pixels) and a page that shows `w/1.fake` once `step` is 2 (the web's
