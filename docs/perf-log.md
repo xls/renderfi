@@ -1466,6 +1466,190 @@ Not done:
   away. `Vars` is a public type with about 100 users, so it waits.
 - The books with a running transition are styled in each frame of it.
 
+### 15. A large ported page: small changes that styled the whole page (2026-12-03)
+
+Commits: "Style: a small change on a large ported page no longer styles
+the page again", "Scroll: the moves of a touch or touchpad gesture ...",
+"Style: a rule that needs a name no node has is not tested", "Generated
+content follows a counter that changed in an earlier round".
+
+A port of a React app (the Litty app) has performance runs of its own.
+Its News page is a feed of 4,700 nodes. Its sheets are those of the web
+app, with rules for every screen. The runs showed frames of 160 to
+230 ms where the user did a small thing. A drawer opened. Ten stories
+landed. A page scrolled after the app wrote one value. In each of these
+frames the whole page was styled again, up to three times.
+
+The runs are the port's own: `cargo perf drawer`, `play`, `contest` and
+`news`. The app runs headless at 393 x 852 with three device pixels per
+pixel. It uses the mock backend and a frame clock of 120 Hz. Each frame
+has its trace zones and its `FrameStats`. The runs were made in a copy
+of the port that builds against this tree. They are not in this
+repository.
+
+"Before" is e4860549. The machine was loaded while the "now" runs were
+made (load average 9 to 11). So the times of a whole run tell less than
+the counts and the allocations. Those do not depend on the load.
+
+The frame that was the slowest of each run:
+
+| Run, frame | Before | Now |
+|---|---|---|
+| `drawer`: the drawer opens (4,648 nodes) | 233 ms. `ui.style` 209 ms in passes that styled 4,644, 4,641 and 4,644 nodes. 666,074 allocations | 15.5 ms. `ui.style` 6.7 ms. 50 nodes styled. 99,665 allocations |
+| `news`: ten stories land (4,718 nodes) | 161 ms. `ui.style` 135 ms in two passes over all nodes. 475,434 allocations | 19.6 ms. `ui.style` 7.3 ms. 129 nodes styled. 82,235 allocations |
+| `contest`: the contest opens (2,309 nodes) | 220 ms. `ui.style` 186 ms. The page was styled three times (2,298, 2,306 and 2,181 nodes). 680,835 allocations | 32 ms. `ui.style` 20 ms. The new nodes are styled once. 162,493 allocations |
+| `play`: a scroll frame after an app write (2,024 nodes) | 42 ms. `ui.style` 38 ms. 2,022 nodes styled. 147,124 allocations | 12.7 ms. `ui.style` 7.9 ms. 70 nodes styled. 44,005 allocations |
+
+The runs as a whole. The frame time is the work of the UI thread without
+the CPU raster.
+
+| Run | Before: median, 95%, worst (ms) | Now | `ui.style` of all frames, before and now (ms) |
+|---|---|---|---|
+| `drawer` (360 frames) | 3.47, 4.21, 232.7 | 3.88, 4.93, 15.5 | 387, 198 |
+| `play` (176 frames) | 2.43, 3.88, 42.4 | 2.76, 4.88, 12.7 | 75, 42 |
+| `contest` (643 frames) | 2.68, 4.48, 220.4 | 2.36, 3.38, 32.1 | 616, 333 |
+| `news` (1,493 frames) | 4.29, 6.46, 160.9 | 4.46, 6.56, 19.6 | 1,089, 911 |
+
+The medians follow the load of the machine more than the change: most
+frames of a run style one node. An earlier run of the same code on a
+quieter machine gave a median of 1.98 ms for `play`.
+
+One scroll event on News took 0.29 ms of input before and takes 0.014 ms
+now.
+
+`crates/renderfi/tests/drawer_budget.rs` keeps it, with counts. The page
+is a feed of 150 stories in the HTML preset (3,324 nodes). Its sheets
+have the same kinds of rules.
+
+- The drawer opens with 43 nodes styled and closes with 5.
+- Ten new stories style 223 nodes (22 a story).
+- An icon that arrives under a new name styles the 300 nodes that asked
+  for it. It matches no selector.
+
+Each case compares the page with the same page made from nothing.
+`invalidation_tests::one_update_has_one_style_pass` counts the style
+passes of an update.
+
+What was found, and what was done:
+
+- **A picture under a new name styled and laid out every node** (old).
+  `Ui::add_vector` and `Ui::store_image` called
+  `FrameState::invalidate`, because the natural size of a picture can
+  change a layout. A drawer has icons the page did not show yet. Their
+  SVG files load in the update that first lays the drawer out. So that
+  update styled all nodes once more. The contest's first frame did it
+  twice: once for file icons, once for `data:` URLs. Now the frame keeps
+  which nodes asked for a name and did not get a picture
+  (`FrameState::waiting`). The name can be a `src`, an `icon`, a
+  `placeholder` or a `url()` of a style. When the picture arrives, only
+  these nodes get their own style again, with the rules they matched,
+  and a layout (`FrameState::picture_arrived`). A picture that replaces
+  another one of the same name still styles every node. The file of an
+  icon that several new nodes show was read and parsed once for each of
+  them. Now it is read once.
+- **A rule for `::before` or `::after` was "not followed"** (old). A
+  change left of such a rule restyled the element, its subtree and the
+  later siblings with their subtrees. The port has
+  `html:has(.sheet-backdrop:not(.sheet-backdrop--leaving)) .chrome--global::before`.
+  A drawer that came or went restyled the subtree of `html`. A hover on
+  `.btn:hover::before` did the same below the button. Now the rule is
+  followed as any other rule. The generated nodes of the elements it
+  marks are matched again (`Invalidation::generated`).
+- **All rules with `:first-child`, `:nth-child()`, `+` or `~` were one
+  set** (old). After a child list change the frame asked what the rules
+  with a `+` or `~` can restyle. The answer was the union over all
+  sheets. `.pinned > * + *` means any next sibling.
+  `.chrome-bare ~ .phone-body .sheet-backdrop` means a class far below a
+  later sibling. Together they gave "any node at any depth below any
+  later sibling". A child of a `<show>` or a `<repeat>` that came or
+  went also restyled every child the parent shows, with its subtree. The
+  drawer is in a `<show>` next to the page. Now each compound is kept
+  apart (`PlaceRule` and `SiblingRule` in rf-markup).
+  - A place rule has the selector up to its compound.
+    `.np-reel .np-post-page:first-child` asks only children that are a
+    `.np-post-page` below a `.np-reel`.
+  - A sibling rule has the element left of the combinator. If the child
+    that came or went cannot be that element, a `~` restyles nothing.
+  - A child that became first or last restyles what the rule reaches
+    from it, not its subtree.
+  - After a child of a `<show>` went, the children before the `<show>`
+    keep their places.
+- **`html.sheet-open { overflow: hidden }` matched the page again**
+  (old). If the root has no overflow of its own, the overflow of `body`
+  goes to the root (`canvas_style`). If the root gets one, `body` has
+  its overflow back. Each time, `body` was put on the list of nodes to
+  match again with all below. Now it gets its own style only, from the
+  rules it matched.
+- **A node with `font: inherit` was matched without the ancestor
+  filter** (new with section 14). Such a node can be styled again with
+  no change that a selector sees. It now makes its sheet from the rules
+  it matched. An icon arrived for 255 buttons of the feed, and their
+  styles took 20 ms that way.
+- **`:has(.x)` walked the page for every test** (old). The port has
+  `:root:has(.pillnav)`, `html:has(.bottomnav-shell)` and
+  `.screen-scroll :has(.empty-wrap--page)`. Each test walked all nodes
+  below the element: 0.5 ms on the root. The last rule is tried on every
+  node. Now the style pass knows which tags, ids, classes and attributes
+  the tree has (`NamesInUse`). It uses two bits a name. The first
+  `:has()` that asks makes it. A change of the tree drops it. A `:has()`
+  whose argument needs a name that no node has is false with no walk
+  (`Element::document_may_have`). The walk that is left is one loop over
+  the nodes (`Element::any_below`), not a walk with `first_child` and
+  `next_sibling`.
+- **Most rules of a large app are for other screens.** A rule can need a
+  name that no node of the page has: `.offline-banner svg`,
+  `html[data-preview] body *`, `.rail--arrive ~ :not(.slot)`. Such a
+  rule was tried on each `svg` and each `*`. Now each rule is asked once
+  per tree whether the names it needs are there (`Entry::needs`,
+  `Element::rule_states`). A rule that cannot match is passed over.
+- **Nodes that ask for their style once more were styled in a second
+  round of the update** (old). An anonymous text that got a box does
+  this, and the children of a node that lays them out another way. Each
+  round was a style pass, a layout and a text pass. Now these nodes are
+  styled in the same pass (`STYLE_ROUNDS`). One update has one style
+  pass and one layout for them. A container query still needs the sizes
+  of the layout before it can style again.
+- **The content of a `::before` did not follow a counter that changed in
+  an earlier round of the update** (old, found by the random tests). A
+  walk of the counters lists the nodes whose counters or quote depth
+  changed. A list marker that changes makes the update run again, with a
+  new walk and a new list, before the generated content is looked at. So
+  the first list was lost. The rules for `::before` restyled so much
+  that nobody saw it. The list for the generated content is kept now
+  until it is used (`Counters::for_generated`).
+- **A scroll event did a hit test of the page** (old). A touch or
+  touchpad gesture can hold a scroll container. Its moves now start from
+  the node the gesture began on (`Physics::latched_from`). The zone
+  `widgets.input` that showed this cost is around the core's
+  `Ui::input`. rf-widgets itself does nothing for a scroll event.
+
+Not done:
+
+- `Ui::update` still calls itself after the phases that need the layout.
+  These are the pictures that new nodes ask for, the `::before` and
+  `::after` nodes of the styled nodes, and a focus scope that opened.
+  Each of these styles only what changed. For the drawer that opens,
+  that is 6, 18 and 14 nodes.
+- A `:has()` on the root whose argument is there walks until it finds
+  it. On the loaded machine that was 0.5 ms for each such rule in a pass
+  that matches the root. The port has three rules with
+  `html:has(.bottomnav-shell)`.
+- The cost of a full style of a page (the first build of News, a theme
+  switch) was not measured apart. Matching is most of it. The rules for
+  other screens are passed over now, so it is less than before.
+- A node with custom properties of its own still copies the map of its
+  parent's variables (section 14).
+- The random tests with 1,500 cases fail on master and on this branch,
+  at other cases: the box of a piece inside a text differs between an
+  update and a full layout. The styles are the same. This is the fault
+  that section 11 names. With the default 150 cases and the seeds 1 to
+  8, this branch fails nowhere that master does not.
+- A frame can style one node (an animation that runs) and lay out
+  nothing. It still walks the lists of all nodes after the style walk
+  (`resolve_offsets`, `lift_positioned`, `build_layers` in
+  `FrameState::update_once`). That is 0.5 ms of the 0.7 ms of `ui.style`
+  in a scroll frame of News. It is counted in the zone `ui.style`.
+
 ## Tried, and what came of it
 
 | What | Result |
