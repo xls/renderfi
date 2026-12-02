@@ -210,6 +210,9 @@ pub(crate) struct Cache {
     /// Pictures that left the screen and its margin (or were decoded far
     /// from it), and when: looked at again when their time is up.
     left: std::collections::VecDeque<(String, f64)>,
+    /// Pictures the app keeps in use (`Ui::keep_image`), with their hold
+    /// count: the time out of use does not drop them.
+    kept: HashMap<String, u32>,
     /// The image nodes of the frame (`FrameState::image_nodes`), sorted.
     nodes: Vec<NodeId>,
     pub(crate) stats: ImageStats,
@@ -232,6 +235,7 @@ impl Default for Cache {
             near: Default::default(),
             unused_after: Some(if PHONE { 2.0 } else { 10.0 }),
             left: Default::default(),
+            kept: HashMap::new(),
             nodes: Vec::new(),
             stats: ImageStats::default(),
             slice: std::time::Duration::from_millis(6),
@@ -347,12 +351,51 @@ impl Ui {
         self.loader.cache.unused_after = seconds.map(|s| s.max(0.0));
     }
 
+    /// Keep the picture `src` in use while no node shows it (a picture
+    /// warmed with `warm_image` for a box that comes later). A kept
+    /// picture is not dropped by the time out of use
+    /// (`set_image_unused_time`, `drop_unused_images`). Over the budget it
+    /// is still dropped, after all pictures that are not kept, with a line
+    /// in the log; it then waits for a node or for `warm_image` to decode
+    /// it again. Each call adds a hold; `release_image` takes one away.
+    /// The hold is by name: it may come before the picture loads, and it
+    /// stays when the picture is removed and loaded again. It does not
+    /// load the picture: call `warm_image` for that.
+    pub fn keep_image(&mut self, src: &str) {
+        *self.loader.cache.kept.entry(src.to_string()).or_insert(0) += 1;
+    }
+
+    /// Take away one hold of `keep_image`. After the last one the picture
+    /// is out of use from now, unless a node shows it: the time out of use
+    /// drops it later. Returns false when `src` had no hold.
+    pub fn release_image(&mut self, src: &str) -> bool {
+        let c = &mut self.loader.cache;
+        let Some(n) = c.kept.get_mut(src) else { return false };
+        *n -= 1;
+        if *n > 0 {
+            return true;
+        }
+        c.kept.remove(src);
+        if c.unused_after.is_some() && !c.near.contains(src) && c.entries.get(src).is_some_and(|e| matches!(e.have, Have::Full(..))) {
+            let now = self.now();
+            let c = &mut self.loader.cache;
+            if let Some(e) = c.entries.get_mut(src) {
+                // (out of use from the release, not from when it was decoded)
+                e.near_at = e.near_at.max(now);
+            }
+            c.left.push_back((src.to_string(), now));
+        }
+        true
+    }
+
     /// Drop now every decoded picture that no node showed on screen or
     /// near it in the last update (what `set_image_unused_time` drops,
-    /// without waiting). Returns the bytes freed.
+    /// without waiting). Kept pictures (`keep_image`) stay. Returns the
+    /// bytes freed.
     pub fn drop_unused_images(&mut self) -> usize {
-        let pass = self.loader.cache.pass;
-        let names: Vec<String> = self.loader.cache.entries.iter().filter(|(_, e)| matches!(e.have, Have::Full(..)) && e.seen < pass).map(|(n, _)| n.clone()).collect();
+        let c = &self.loader.cache;
+        let pass = c.pass;
+        let names: Vec<String> = c.entries.iter().filter(|(n, e)| matches!(e.have, Have::Full(..)) && e.seen < pass && !c.kept.contains_key(n.as_str())).map(|(n, _)| n.clone()).collect();
         self.drop_decoded(names.iter().map(String::as_str))
     }
 
@@ -598,11 +641,13 @@ impl Ui {
                 break;
             }
             let (name, _) = c.left.pop_front().expect("there is one");
-            // (still decoded, not near in the last pass, nor since it left)
+            // (still decoded, not near in the last pass, nor since it
+            // left, and not kept; `release_image` puts it back here)
             if let Some(e) = c.entries.get(&name)
                 && matches!(e.have, Have::Full(..))
                 && e.seen != pass
                 && now >= e.near_at + after
+                && !c.kept.contains_key(&name)
             {
                 drop.push(name);
             }
@@ -797,24 +842,30 @@ impl Ui {
     /// Drop pictures, longest off screen first, until the cache is within
     /// its budget. Pictures seen in pass `pass` (on screen or near) stay.
     /// Pictures never seen on screen or near it (`Ui::warm_image`) go
-    /// first.
+    /// first; kept pictures (`Ui::keep_image`) go last, with a line in the
+    /// log.
     fn evict_images(&mut self, pass: u64) {
         let c = &mut self.loader.cache;
         if c.stats.bytes <= c.budget {
             return;
         }
-        let mut old: Vec<(u64, &str, usize)> = c.entries.iter().filter(|(_, e)| matches!(e.have, Have::Full(..)) && (e.seen < pass || e.seen == 0)).map(|(n, e)| (e.seen, n.as_str(), e.bytes)).collect();
+        let kept = &c.kept;
+        let mut old: Vec<((bool, u64), &str, usize)> = c.entries.iter().filter(|(_, e)| matches!(e.have, Have::Full(..)) && (e.seen < pass || e.seen == 0)).map(|(n, e)| ((kept.contains_key(n.as_str()), e.seen), n.as_str(), e.bytes)).collect();
         old.sort_unstable_by_key(|o| o.0);
         let mut drop = Vec::new();
         let mut bytes = c.stats.bytes;
-        for (_, name, size) in old {
+        for ((is_kept, _), name, size) in old {
             if bytes <= c.budget {
                 break;
             }
             bytes -= size;
-            drop.push(name.to_string());
+            drop.push((name.to_string(), is_kept));
         }
-        for name in drop {
+        let budget = c.budget;
+        for (name, is_kept) in drop {
+            if is_kept {
+                self.frame.warn(format!("image '{name}': kept (keep_image), but dropped: the image cache is over its budget of {} MiB", budget >> 20));
+            }
             self.evict_image(&name);
         }
         // nodes that still show :loading for a dropped picture keep it

@@ -1808,6 +1808,18 @@ fn rfWarmImage -> RfResult thread=owner group=ui.assets "Fetch and decode a pict
   in float height ""
 end
 
+fn rfKeepImage -> RfResult thread=owner group=ui.assets "Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src."
+  in RfContext context ""
+  in const char* src len=srcLength ""
+  in size_t srcLength ""
+end
+
+fn rfReleaseImage -> RfResult thread=owner group=ui.assets "Take away one hold of rfKeepImage. After the last one the picture is out of use from now, unless a node shows it. RF_ERROR_INVALID_ARGUMENT when src has no hold."
+  in RfContext context ""
+  in const char* src len=srcLength ""
+  in size_t srcLength ""
+end
+
 fn rfGetImageStats -> RfResult thread=owner read group=ui.assets "Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL."
   in RfContext context ""
   out uint64_t* pBytes ""

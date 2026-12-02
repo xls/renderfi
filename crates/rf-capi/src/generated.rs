@@ -945,6 +945,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfAssetsPending = rfAssetsPending;
         const _: $crate::generated::PFN_rfSetImageBudget = rfSetImageBudget;
         const _: $crate::generated::PFN_rfWarmImage = rfWarmImage;
+        const _: $crate::generated::PFN_rfKeepImage = rfKeepImage;
+        const _: $crate::generated::PFN_rfReleaseImage = rfReleaseImage;
         const _: $crate::generated::PFN_rfGetImageStats = rfGetImageStats;
         const _: $crate::generated::PFN_rfAddSvg = rfAddSvg;
         const _: $crate::generated::PFN_rfSetImage = rfSetImage;
@@ -1413,6 +1415,7 @@ macro_rules! rf_proc_table {
             ("rfInstallPlugin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfInstallPlugin, unsafe extern "C" fn()>(rfInstallPlugin) })),
             ("rfInstallTools", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfInstallTools, unsafe extern "C" fn()>(rfInstallTools) })),
             ("rfIntern", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfIntern, unsafe extern "C" fn()>(rfIntern) })),
+            ("rfKeepImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfKeepImage, unsafe extern "C" fn()>(rfKeepImage) })),
             ("rfLanguageServerConfigure", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLanguageServerConfigure, unsafe extern "C" fn()>(rfLanguageServerConfigure) })),
             ("rfLanguageServerSetWakeCallback", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfLanguageServerSetWakeCallback, unsafe extern "C" fn()>(rfLanguageServerSetWakeCallback) })),
             ("rfListCredentials", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfListCredentials, unsafe extern "C" fn()>(rfListCredentials) })),
@@ -1466,6 +1469,7 @@ macro_rules! rf_proc_table {
             ("rfRegisterFunction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRegisterFunction, unsafe extern "C" fn()>(rfRegisterFunction) })),
             ("rfRegisterScriptHost", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRegisterScriptHost, unsafe extern "C" fn()>(rfRegisterScriptHost) })),
             ("rfRegisterType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRegisterType, unsafe extern "C" fn()>(rfRegisterType) })),
+            ("rfReleaseImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReleaseImage, unsafe extern "C" fn()>(rfReleaseImage) })),
             ("rfReloadPlugin", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReloadPlugin, unsafe extern "C" fn()>(rfReloadPlugin) })),
             ("rfReloadScript", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfReloadScript, unsafe extern "C" fn()>(rfReloadScript) })),
             ("rfRemoveCredential", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfRemoveCredential, unsafe extern "C" fn()>(rfRemoveCredential) })),
@@ -1737,6 +1741,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfAssetsPending", "owner"),
     ("rfSetImageBudget", "owner"),
     ("rfWarmImage", "owner"),
+    ("rfKeepImage", "owner"),
+    ("rfReleaseImage", "owner"),
     ("rfGetImageStats", "owner"),
     ("rfAddSvg", "owner"),
     ("rfSetImage", "owner"),

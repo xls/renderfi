@@ -297,6 +297,7 @@ Settings and counters:
 | `ui.set_image_time_slice(d)` | the time per `update` for decodes without threads (6 ms) |
 | `ui.image_stats()` | bytes now and at most, pictures decoded, decodes and their time, evictions, cancelled, queued and held decodes. Plain numbers, cheap to read each frame (for the profiler or a status bar). C: `rfGetImageStats`, `rfSetImageBudget` |
 | `ui.warm_image(src, size)` | fetch and decode a picture that no node shows yet (see below). C: `rfWarmImage` |
+| `ui.keep_image(src)`, `ui.release_image(src)` | keep a picture in use while no node shows it: its time out of use does not drop it (see below). C: `rfKeepImage`, `rfReleaseImage` |
 
 ### Pictures ahead of time: `warm_image`
 
@@ -325,6 +326,17 @@ it larger decodes it again at its size.
 
 Scripts and other languages call `rfWarmImage(context, src, width,
 height)` (0 x 0: the full picture).
+
+A warmed picture that no node shows is out of use. After the time out of
+use (`set_image_unused_time`, 2 s on a phone) it is dropped, and a node
+that comes later decodes it again. To keep it for a box that comes later
+(the photo of a step the user has not reached), hold it:
+`ui.keep_image(src)`. Each call adds a hold, and `ui.release_image(src)`
+takes one away. A kept picture is never dropped by the time out of use.
+Over the budget it is still dropped, after every picture that is not
+kept, with a line in the log. `keep_image` does not load the picture:
+call `warm_image` for that. After the last release the picture is out of
+use from that moment.
 
 `ui.assets_pending()` and `ui.images_loading()` do not count the held pictures far from the screen, so "wait until everything is loaded" ends when the screen is complete.
 

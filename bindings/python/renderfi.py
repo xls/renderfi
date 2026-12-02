@@ -3513,6 +3513,8 @@ _SIGNATURES = {
     "rfAssetsPending": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32)]),
     "rfSetImageBudget": (RfResult, [RfContext, ctypes.c_uint64]),
     "rfWarmImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_float, ctypes.c_float]),
+    "rfKeepImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfReleaseImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfGetImageStats": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64)]),
     "rfAddSvg": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_size_t]),
@@ -5404,6 +5406,20 @@ class UiAssets:
         lib = ui.lib
         src_ = utf8(src)
         return _ok(lib, ui.handle, lib.rfWarmImage(ui.handle, src_[0], src_[1], width, height), "rfWarmImage")
+
+    def keep_image(self, src):
+        """Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src. (rfKeepImage)"""
+        ui = self._ui
+        lib = ui.lib
+        src_ = utf8(src)
+        return _ok(lib, ui.handle, lib.rfKeepImage(ui.handle, src_[0], src_[1]), "rfKeepImage")
+
+    def release_image(self, src):
+        """Take away one hold of rfKeepImage. After the last one the picture is out of use from now, unless a node shows it. RF_ERROR_INVALID_ARGUMENT when src has no hold. (rfReleaseImage)"""
+        ui = self._ui
+        lib = ui.lib
+        src_ = utf8(src)
+        return _ok(lib, ui.handle, lib.rfReleaseImage(ui.handle, src_[0], src_[1]), "rfReleaseImage")
 
     def add_svg(self, name, source):
         """Register an SVG under a name for <svg src='name'/>. (rfAddSvg)"""

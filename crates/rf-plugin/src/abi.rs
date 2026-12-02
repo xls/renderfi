@@ -4713,6 +4713,8 @@ pub type PFN_rfLoadLanguageFile = unsafe extern "C" fn(RfContext, *const c_char,
 pub type PFN_rfAssetsPending = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
 pub type PFN_rfSetImageBudget = unsafe extern "C" fn(RfContext, u64) -> RfResult;
 pub type PFN_rfWarmImage = unsafe extern "C" fn(RfContext, *const c_char, usize, f32, f32) -> RfResult;
+pub type PFN_rfKeepImage = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfReleaseImage = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
 pub type PFN_rfGetImageStats = unsafe extern "C" fn(RfContext, *mut u64, *mut u64, *mut u64, *mut u64) -> RfResult;
 pub type PFN_rfAddSvg = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetImage = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32, *const u32, usize) -> RfResult;
@@ -5105,6 +5107,8 @@ pub struct Api {
     pub rfAssetsPending: PFN_rfAssetsPending,
     pub rfSetImageBudget: PFN_rfSetImageBudget,
     pub rfWarmImage: PFN_rfWarmImage,
+    pub rfKeepImage: PFN_rfKeepImage,
+    pub rfReleaseImage: PFN_rfReleaseImage,
     pub rfGetImageStats: PFN_rfGetImageStats,
     pub rfAddSvg: PFN_rfAddSvg,
     pub rfSetImage: PFN_rfSetImage,
@@ -5507,6 +5511,8 @@ impl Api {
             rfAssetsPending: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfAssetsPending>(f("rfAssetsPending")?) },
             rfSetImageBudget: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetImageBudget>(f("rfSetImageBudget")?) },
             rfWarmImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfWarmImage>(f("rfWarmImage")?) },
+            rfKeepImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfKeepImage>(f("rfKeepImage")?) },
+            rfReleaseImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfReleaseImage>(f("rfReleaseImage")?) },
             rfGetImageStats: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetImageStats>(f("rfGetImageStats")?) },
             rfAddSvg: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfAddSvg>(f("rfAddSvg")?) },
             rfSetImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetImage>(f("rfSetImage")?) },

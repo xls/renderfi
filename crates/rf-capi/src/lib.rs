@@ -1785,6 +1785,34 @@ pub unsafe extern "C" fn rfWarmImage(context: RfContext, src: *const c_char, src
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfKeepImage(context: RfContext, src: *const c_char, srcLength: usize) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(src) = (unsafe { str_arg(src, srcLength) }) else { return crate::bad_text("src") };
+        if src.is_empty() {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfKeepImage: an empty src");
+        }
+        ui.keep_image(src);
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfReleaseImage(context: RfContext, src: *const c_char, srcLength: usize) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(src) = (unsafe { str_arg(src, srcLength) }) else { return crate::bad_text("src") };
+        if ui.release_image(src) { RF_SUCCESS } else { fail(RF_ERROR_INVALID_ARGUMENT, format!("rfReleaseImage: '{src}' has no hold (rfKeepImage)")) }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetImageStats(context: RfContext, pBytes: *mut u64, pPeakBytes: *mut u64, pDecodes: *mut u64, pEvictions: *mut u64) -> RfResult {
     guard(|| {
         let (_, ui) = match unsafe { owner_ui(context) } {

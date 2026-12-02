@@ -3437,6 +3437,8 @@ typedef RfResult (RF_CALL *PFN_rfLoadLanguageFile)(RfContext context, const char
 typedef RfResult (RF_CALL *PFN_rfAssetsPending)(RfContext context, uint32_t* pCount);
 typedef RfResult (RF_CALL *PFN_rfSetImageBudget)(RfContext context, uint64_t bytes);
 typedef RfResult (RF_CALL *PFN_rfWarmImage)(RfContext context, const char* src, size_t srcLength, float width, float height);
+typedef RfResult (RF_CALL *PFN_rfKeepImage)(RfContext context, const char* src, size_t srcLength);
+typedef RfResult (RF_CALL *PFN_rfReleaseImage)(RfContext context, const char* src, size_t srcLength);
 typedef RfResult (RF_CALL *PFN_rfGetImageStats)(RfContext context, uint64_t* pBytes, uint64_t* pPeakBytes, uint64_t* pDecodes, uint64_t* pEvictions);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfSetImage)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
@@ -4203,6 +4205,16 @@ RF_API RfResult RF_CALL rfSetImageBudget(RfContext context, uint64_t bytes);
  * width (in): The width the picture will be shown at, in CSS pixels. 0 for both sides: decode it at its full size; 0 for one side: it follows the picture.
  */
 RF_API RfResult RF_CALL rfWarmImage(RfContext context, const char* src, size_t srcLength, float width, float height);
+
+/* Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src. [thread: owner]
+ * src (in, len=srcLength)
+ */
+RF_API RfResult RF_CALL rfKeepImage(RfContext context, const char* src, size_t srcLength);
+
+/* Take away one hold of rfKeepImage. After the last one the picture is out of use from now, unless a node shows it. RF_ERROR_INVALID_ARGUMENT when src has no hold. [thread: owner]
+ * src (in, len=srcLength)
+ */
+RF_API RfResult RF_CALL rfReleaseImage(RfContext context, const char* src, size_t srcLength);
 
 /* Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL. [thread: owner, read]
  * pBytes (out)

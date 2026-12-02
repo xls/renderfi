@@ -67,6 +67,13 @@ fn a_picture_that_cannot_be_warmed_says_why() {
         assert_eq!(rfSetAssetDirectory(ctx, d.as_ptr() as *const c_char, d.len()), RF_SUCCESS);
         assert_eq!(rfWarmImage(ctx, "a.png".as_ptr() as *const c_char, 5, 300.0, 200.0), RF_SUCCESS);
         expect(ctx, warm("b.png"), RF_ERROR_IO, &["b.png: not found in the assets"]);
+        // a hold: kept, released once, and a second release says why
+        let keep = |src: &str| rfKeepImage(ctx, src.as_ptr() as *const c_char, src.len());
+        let release = |src: &str| rfReleaseImage(ctx, src.as_ptr() as *const c_char, src.len());
+        expect(ctx, keep(""), RF_ERROR_INVALID_ARGUMENT, &["rfKeepImage", "empty src"]);
+        assert_eq!(keep("a.png"), RF_SUCCESS);
+        assert_eq!(release("a.png"), RF_SUCCESS);
+        expect(ctx, release("a.png"), RF_ERROR_INVALID_ARGUMENT, &["rfReleaseImage", "no hold"]);
         rfDestroyContext(ctx);
         std::fs::remove_dir_all(dir).ok();
     }

@@ -3702,6 +3702,20 @@ public struct UiAssets {
         return res__
     }
 
+    /// Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src.
+    @discardableResult public func keepImage(_ src: String) throws -> Int32 {
+        let src_ = Array(src.utf8CString)
+        let res__ = try ui.check(rfKeepImage(ui.handle, src_, src_.count - 1), "rfKeepImage")
+        return res__
+    }
+
+    /// Take away one hold of rfKeepImage. After the last one the picture is out of use from now, unless a node shows it. RF_ERROR_INVALID_ARGUMENT when src has no hold.
+    @discardableResult public func releaseImage(_ src: String) throws -> Int32 {
+        let src_ = Array(src.utf8CString)
+        let res__ = try ui.check(rfReleaseImage(ui.handle, src_, src_.count - 1), "rfReleaseImage")
+        return res__
+    }
+
     // rfGetImageStats: not wrapped by the rules, call the C function.
     /// Register an SVG under a name for <svg src='name'/>.
     @discardableResult public func addSvg(_ name: String, _ source: String) throws -> Int32 {

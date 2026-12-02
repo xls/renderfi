@@ -557,6 +557,56 @@ fn warming_many_pictures_keeps_to_the_cache_budget() {
     assert!(ui.image_pixel_size("w/7.fake").is_some_and(|(w, _)| w < 20), "a warmed one is a preview now");
 }
 
+/// A warmed picture that the app keeps (`keep_image`) is not dropped by
+/// the time out of use; after `release_image` it is. Over the budget a
+/// kept picture goes last, after every picture that is not kept.
+#[test]
+fn a_kept_picture_stays_until_it_is_released() {
+    let (mut ui, log) = warm_page(4, 0);
+    ui.set_time(0.0);
+    ui.set_image_unused_time(Some(1.0));
+    ui.keep_image("w/0.fake");
+    ui.keep_image("w/0.fake");
+    for n in 0..2 {
+        ui.warm_image(&format!("w/{n}.fake"), None).unwrap();
+    }
+    until(&mut ui, |ui| ui.image_size("w/0.fake").is_some() && ui.image_size("w/1.fake").is_some());
+    ui.set_time(5.0);
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.image_pixel_size("w/1.fake"), Some((8, 8)), "not kept: dropped after its time out of use");
+    assert_eq!(ui.image_pixel_size("w/0.fake"), Some((20, 20)), "kept");
+    assert_eq!(ui.drop_unused_images(), 0, "a kept picture is in use");
+    // one hold of two: still kept
+    assert!(ui.release_image("w/0.fake"));
+    ui.set_time(10.0);
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.image_pixel_size("w/0.fake"), Some((20, 20)));
+    // the last hold: out of use from now, dropped after its time
+    assert!(ui.release_image("w/0.fake"));
+    assert!(!ui.release_image("w/0.fake"), "no hold left");
+    ui.set_time(10.5);
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.image_pixel_size("w/0.fake"), Some((20, 20)), "not yet");
+    ui.set_time(11.5);
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.image_pixel_size("w/0.fake"), Some((8, 8)), "dropped");
+    // over the budget: the ones not kept go first, a kept one last, with a warning
+    ui.set_image_unused_time(None);
+    ui.keep_image("w/2.fake");
+    for n in 2..4 {
+        ui.warm_image(&format!("w/{n}.fake"), None).unwrap();
+    }
+    until(&mut ui, |ui| ui.image_pixel_size("w/2.fake") == Some((20, 20)) && ui.image_pixel_size("w/3.fake") == Some((20, 20)));
+    ui.take_warnings();
+    ui.set_image_budget(1600);
+    assert_eq!(ui.image_pixel_size("w/3.fake"), Some((8, 8)), "not kept: first");
+    assert_eq!(ui.image_pixel_size("w/2.fake"), Some((20, 20)), "kept: fits the budget");
+    ui.set_image_budget(0);
+    assert_eq!(ui.image_pixel_size("w/2.fake"), Some((8, 8)), "kept, but over the budget");
+    assert!(ui.take_warnings().iter().any(|w| w.contains("w/2.fake") && w.contains("keep_image")));
+    assert_eq!(order(&log).len(), 4, "each decoded once");
+}
+
 /// Gap 522, with a render target: a node whose picture is taken away
 /// (`destroy_target` calls `remove_image`) draws nothing in the next frame,
 /// also when its box keeps its size. A GPU backend made the target again
