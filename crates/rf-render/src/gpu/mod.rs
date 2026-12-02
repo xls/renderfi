@@ -138,6 +138,8 @@
 mod atlas;
 mod backend;
 mod boxes;
+mod coverage;
+mod counter;
 mod line;
 mod device;
 mod keep;
@@ -150,6 +152,8 @@ mod target;
 pub use atlas::{Atlas, Page, PageFormat, Pool, Region};
 pub use sprites::PictureCounts;
 pub use backend::RenderStats;
+pub use coverage::Coverage;
+pub use counter::{FrameCounter, StepCounts, count_steps};
 pub use backend::{
     Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, PresentMode, clear_color, draw_count, draws,
     mipmap_quads, pipelines_needed, plan_uploads, read_back,

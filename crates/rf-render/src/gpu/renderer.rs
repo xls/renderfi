@@ -116,6 +116,27 @@ impl Kept {
     }
 }
 
+/// What the commands of a frame were (`GpuRenderer::record_commands`).
+struct Recorded {
+    /// Bytes of atlas texels uploaded.
+    atlas_bytes: usize,
+    /// Render targets filled.
+    target_fills: usize,
+    /// Bytes of instances and clips written.
+    written: usize,
+    counts: Counts,
+}
+
+/// The calls of a frame's steps: see `FrameStats` for each.
+#[derive(Default)]
+struct Counts {
+    draws: usize,
+    passes: usize,
+    pipelines: usize,
+    textures: usize,
+    copies: usize,
+}
+
 /// The union of two ranges (`start..end`; empty when `start >= end`).
 fn join(a: (u32, u32), b: (u32, u32)) -> (u32, u32) {
     (a.0.min(b.0), a.1.max(b.1))
@@ -225,6 +246,13 @@ impl<D: Device> GpuRenderer<D> {
     /// of the atlas, the pixels drawn. Read it after each frame.
     pub fn render_stats(&self) -> super::RenderStats {
         self.stats.render()
+    }
+
+    /// How many pixels the quads of the last frame cover (overdraw). A
+    /// measurement that reads every instance: for a test or a tool, not
+    /// for every frame.
+    pub fn coverage(&self) -> super::Coverage {
+        self.builder.coverage()
     }
 
     /// The CPU-side numbers of the last frame.
@@ -633,9 +661,16 @@ impl<D: Device> GpuRenderer<D> {
         }
         self.device.begin_commands(slot)?;
         match self.record_commands(slot, target, clear, &pipelines, shows_targets, reads_targets, damage.as_deref()) {
-            Ok((atlas_bytes, target_fills, written, draws)) => {
+            Ok(Recorded { atlas_bytes, target_fills, written, counts }) => {
                 self.stats = FrameStats::recorded(build, &self.builder.frame(), atlas_bytes, target_fills, t0);
-                (self.stats.bytes_written, self.stats.draws_recorded) = (written, draws);
+                (self.stats.bytes_written, self.stats.draws_recorded) = (written, counts.draws);
+                (self.stats.passes, self.stats.pipeline_binds, self.stats.texture_binds, self.stats.copies) = (counts.passes + target_fills, counts.pipelines, counts.textures, counts.copies);
+                rf_trace::counter!("draw calls recorded", counts.draws);
+                rf_trace::counter!("render passes", self.stats.passes);
+                rf_trace::counter!("pipeline switches", counts.pipelines);
+                rf_trace::counter!("texture binds", counts.textures);
+                rf_trace::counter!("layer copies", counts.copies);
+                rf_trace::counter!("buffer bytes written", written);
                 self.stats.atlas_uploads = if atlas_bytes > 0 { self.uploads.len() } else { 0 };
                 self.stats.drawn_pixels = match &damage {
                     Some(rects) => rects.iter().map(PixelRect::area).sum(),
@@ -695,9 +730,7 @@ impl<D: Device> GpuRenderer<D> {
     }
 
     /// The commands of a frame. `damage`: the boxes of the frame's target
-    /// to draw (`None`: all of it). Returns the atlas bytes uploaded, the
-    /// number of render targets filled, the bytes of instances and clips
-    /// written, and the draw calls.
+    /// to draw (`None`: all of it).
     #[allow(clippy::too_many_arguments)]
     fn record_commands(
         &mut self,
@@ -708,7 +741,7 @@ impl<D: Device> GpuRenderer<D> {
         shows_targets: bool,
         reads_targets: bool,
         damage: Option<&[PixelRect]>,
-    ) -> Result<(usize, usize, usize, usize), D::Error> {
+    ) -> Result<Recorded, D::Error> {
         self.device.zone_begin(slot, rf_trace::site!("gpu.upload"));
         let atlas_bytes = self.upload_atlas(slot);
         self.device.zone_end(slot);
@@ -734,7 +767,7 @@ impl<D: Device> GpuRenderer<D> {
                 instances.len() + clips.len()
             }
         };
-        let mut draw_calls = 0;
+        let mut counts = Counts::default();
         let empty = [device.empty_binding(0), device.empty_binding(1)];
         let (pages, layers, frame_bindings) = (&self.pages, &mut self.layers, &self.frame_bindings);
         // the overlay's draws come last: a tool's GPU time
@@ -748,6 +781,7 @@ impl<D: Device> GpuRenderer<D> {
                 Step::Copy { from, to, rect, at } => {
                     if let Some((from, to)) = layers.pair(from as usize, to as usize) {
                         device.copy(slot, from, to, rect, at);
+                        counts.copies += 1;
                     }
                     continue;
                 }
@@ -774,6 +808,7 @@ impl<D: Device> GpuRenderer<D> {
             if !device.begin_pass(slot, index, pass, if parts.is_some() { None } else { cleared }, size)? {
                 continue;
             }
+            counts.passes += 1;
             let batches = &frame.batches[first as usize..(first + count) as usize];
             // What is bound now: the pipeline, the mask and the color
             // texture. A texture cannot be bound while it is drawn into,
@@ -795,6 +830,7 @@ impl<D: Device> GpuRenderer<D> {
                     }
                     if bound_pipeline.replace(draw.pipeline) != Some(draw.pipeline) {
                         device.set_pipeline(slot, pipelines[draw.pipeline as usize]);
+                        counts.pipelines += 1;
                     }
                     for (index, page) in [draw.mask, draw.color].into_iter().enumerate() {
                         let binding = match page {
@@ -806,10 +842,11 @@ impl<D: Device> GpuRenderer<D> {
                         if bound[index] != Some(binding) {
                             device.bind(slot, index, binding);
                             bound[index] = Some(binding);
+                            counts.textures += 1;
                         }
                     }
                     device.draw(slot, draw.first, draw.count);
-                    draw_calls += 1;
+                    counts.draws += 1;
                 }
                 if overlay_open {
                     device.zone_end(slot);
@@ -818,7 +855,7 @@ impl<D: Device> GpuRenderer<D> {
             device.end_pass(slot);
         }
         device.zone_end(slot);
-        Ok((atlas_bytes, target_fills, written, draw_calls))
+        Ok(Recorded { atlas_bytes, target_fills, written, counts })
     }
 
     /// Make the pool textures the frame needs (`Frame::layers`) and free
