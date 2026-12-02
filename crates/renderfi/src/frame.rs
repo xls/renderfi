@@ -7239,13 +7239,31 @@ impl FrameState {
         }
     }
 
-    /// The names of the types and atoms by number; made again only when
-    /// there is a new type or atom.
+    /// The names of the types and atoms by number. New atoms are added
+    /// to the list (new rows of a list bring new names: the list of
+    /// thousands of atoms is not made again for them); a new type makes
+    /// the tables again.
     pub(crate) fn names(&self, ctx: &Context) -> Arc<Names> {
         let key = (ctx.registry().len(), ctx.atom_count());
         let mut slot = self.name_tables.borrow_mut();
-        match &*slot {
+        match &mut *slot {
             Some(n) if n.key == key => n.clone(),
+            // (only new atoms; in place when no one else holds the tables)
+            Some(n) if n.key.0 == key.0 => {
+                let mut atoms = match Arc::get_mut(n) {
+                    Some(own) => std::mem::take(&mut own.atoms),
+                    None => n.atoms.clone(),
+                };
+                ctx.more_atom_names(&mut atoms);
+                let types = match Arc::get_mut(n) {
+                    Some(own) => std::mem::take(&mut own.types),
+                    None => n.types.clone(),
+                };
+                // (atoms made by another thread since `key` was read: the key says what is in the list)
+                let key = (key.0, atoms.len());
+                *n = Arc::new(Names { types, atoms, key });
+                n.clone()
+            }
             _ => {
                 let n = Arc::new(Names { types: type_names(ctx), atoms: ctx.atom_names(), key });
                 *slot = Some(n.clone());

@@ -151,6 +151,29 @@ fn watched_rows_that_land_cost_the_new_ones() {
     assert_eq!(short, long, "the rows that were there are not measured again");
 }
 
+/// New rows bring new names (the atoms of ids and attributes). The
+/// tables of names for selectors get the new ones added: a `select`
+/// after the landing finds a node by a name that is new, and one before
+/// it by an old one.
+#[test]
+fn select_knows_the_names_that_came_with_new_rows() {
+    let mut ui = feed_page::feed(12);
+    assert_eq!(ui.select(".reel").unwrap().len(), 12);
+    let tables = ui.frame.names(&ui.ctx);
+    let atoms = tables.atoms.len();
+    drop(tables);
+    feed_page::land(&mut ui, 12, NEW);
+    let stage = ui.select(".reel-stage").unwrap()[14];
+    ui.set(stage, "data-fresh-name", "yes").unwrap();
+    ui.set(stage, "class", "reel-stage a-class-never-seen").unwrap();
+    assert_eq!(ui.select("[data-fresh-name=yes]").unwrap(), [stage]);
+    assert_eq!(ui.select(".a-class-never-seen").unwrap(), [stage]);
+    assert_eq!(ui.select(".reel").unwrap().len(), 12 + NEW);
+    let tables = ui.frame.names(&ui.ctx);
+    assert!(tables.atoms.len() > atoms && tables.atoms.len() == ui.ctx.atom_count());
+    assert_eq!(tables.atoms, ui.ctx.atom_names(), "the list that grew is the list made anew");
+}
+
 /// `Ui::frame_work` has all updates of a frame; `Ui::stats` only the last.
 #[test]
 fn the_work_of_a_frame_is_the_sum_of_its_updates() {
