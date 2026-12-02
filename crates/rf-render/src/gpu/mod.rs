@@ -583,6 +583,10 @@ pub struct Builder {
     /// A rectangle that covers the target is the clear color (see
     /// [`Background`]). On by default; `RF_GPU_BACKGROUND=0` draws it.
     background_clears: bool,
+    /// Passes that can be one are one (`layers.rs`: what follows the last
+    /// backdrop goes straight into the frame, and backdrops that do not
+    /// touch share a cut). On by default; `RF_GPU_MERGE_PASSES=0`: as before.
+    merge_passes: bool,
     background: Option<Background>,
     /// The color the next target is cleared to (`Builder::set_clear`).
     clear: u32,
@@ -645,6 +649,7 @@ impl Builder {
             lines: rf_util::env::flag("RF_GPU_LINES") != Some(false),
             shadow_holes: rf_util::env::flag("RF_GPU_SHADOW_HOLES") != Some(false),
             background_clears: rf_util::env::flag("RF_GPU_BACKGROUND") != Some(false),
+            merge_passes: rf_util::env::flag("RF_GPU_MERGE_PASSES") != Some(false),
             background: None,
             clear: 0,
             targets: Vec::new(),

@@ -174,21 +174,21 @@ fn backdrops_and_blend_modes_cut_the_pass_and_copy_what_is_below() {
     let mut b = Builder::new(BuilderOptions::default());
     let f = b.build(&dl, &FontCollection::new(), 300, 200, 1.0);
     let targets = check_steps(&f);
-    // the frame so far into a pool texture, the copy, the frame goes on, the pool texture to the target
+    // the frame so far into a pool texture, the copy, then into the target: the pool texture, and the frame goes on
     let root = targets[0].expect("the top-level pass moved into a pool texture");
-    assert_eq!(targets, [Some(root), Some(root), None]);
+    assert_eq!(targets, [Some(root), None]);
     assert_eq!(f.layers[root as usize], LayerTexture { width: 320, height: 256 });
     let Step::Copy { from, to, rect, at } = f.steps[1] else { panic!("{:?}", f.steps) };
     assert_eq!((from, rect, at), (root, [20, 20, 121, 80], [0, 0]));
     let (Step::Draw { clear: first, .. }, Step::Draw { clear: second, first: batch, .. }) = (f.steps[0], f.steps[2]) else { panic!() };
-    assert_eq!((first, second), (Clear::Frame, Clear::Load));
-    let glass = &f.batches[batch as usize];
+    assert_eq!((first, second), (Clear::Frame, Clear::Frame));
+    // the first batch copies the pool texture to the target with the blend off
+    let copy = &f.batches[batch as usize];
+    assert_eq!((copy.count, copy.effect, PageRef::of(copy.color_page)), (1, Effect::Replace, PageRef::Layer(root as usize)));
+    let glass = &f.batches[batch as usize + 1];
     assert_eq!((glass.effect, PageRef::of(glass.color_page), PageRef::of(glass.mask_page)), (Effect::Replace, PageRef::Layer(to as usize), PageRef::Layer(to as usize)));
     let i = f.instances[glass.first as usize];
     assert_eq!((i.rect, i.radius, i.uv[1]), ([20.5, 20.0, 120.5, 80.0], 8.0, FLAG_REPLACE | FLAG_DEVICE | FLAG_CLAMP | FLAG_MATRIX));
-    // the last step copies the pool texture to the target with the blend off
-    let Step::Draw { first, count, .. } = f.steps[3] else { panic!() };
-    assert_eq!((count, f.batches[first as usize].effect, PageRef::of(f.batches[first as usize].color_page)), (1, Effect::Replace, PageRef::Layer(root as usize)));
 
     // a blend mode: the layer, then the same cut and copy; the mode is in the flags
     let mut dl = DisplayList::new();
@@ -311,7 +311,8 @@ fn a_kept_backdrop_is_filtered_again_only_when_something_behind_it_changed() {
     let (a, b) = (0xFFD0_3020, 0xFF20_D030);
     let mut builder = Builder::new(BuilderOptions::default());
     // sigma 6: the picture is halved once, blurred across and down
-    let again = (1, 3, 7);
+    // (the page, the copy, three passes of the filter, the step into the target)
+    let again = (1, 3, 6);
     let kept = (0, 0, 1);
     let mut build = |list: &DisplayList| {
         let f = builder.build(list, &none, 400, 300, 1.0);
@@ -330,15 +331,15 @@ fn a_kept_backdrop_is_filtered_again_only_when_something_behind_it_changed() {
     // a change of what is drawn over the backdrop
     assert_eq!(build(&glass_frame(b, b, b, 6.0, Some(7))).0, kept);
     // a change of the filter
-    assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, (1, 2, 6));
+    assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, (1, 2, 5));
     assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, kept);
     // without a key it is filtered in every frame
-    assert_eq!(build(&glass_frame(b, b, b, 3.0, None)).0, (1, 2, 6));
-    assert_eq!(build(&glass_frame(b, b, b, 3.0, None)).0, (1, 2, 6));
+    assert_eq!(build(&glass_frame(b, b, b, 3.0, None)).0, (1, 2, 5));
+    assert_eq!(build(&glass_frame(b, b, b, 3.0, None)).0, (1, 2, 5));
     // a frame without the backdrop in between: the picture is not good any more
-    assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, (1, 2, 6));
+    assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, (1, 2, 5));
     assert_eq!(build(&DisplayList::new()).0, kept);
-    assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, (1, 2, 6));
+    assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, (1, 2, 5));
     assert_eq!(build(&glass_frame(b, b, b, 3.0, Some(7))).0, kept);
 }
 

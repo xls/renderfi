@@ -226,6 +226,14 @@ impl<D: Device> GpuRenderer<D> {
         self.kept.forget();
     }
 
+    /// Make one pass of passes that can be one (on by default), or keep
+    /// them apart. The picture is the same; this is for comparing the two
+    /// (`Builder::set_merge_passes`).
+    pub fn set_merge_passes(&mut self, on: bool) {
+        self.builder.set_merge_passes(on);
+        self.kept.forget();
+    }
+
     /// The device, for what only its API has.
     pub fn device(&self) -> &D {
         &self.device

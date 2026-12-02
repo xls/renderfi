@@ -937,3 +937,67 @@ fn a_rounded_clip_cuts_the_layers_inside_it() {
         }
     }
 }
+
+/// Passes that can be one are one (`rf-render/src/gpu/layers.rs`): what a
+/// page draws after its last backdrop goes straight into the frame, and
+/// two backdrops that do not touch share one cut of the page. The picture
+/// is the same to the bit as with a pass for each, and the frame has
+/// fewer passes.
+#[test]
+fn merged_passes_are_the_same_picture() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let (w, h) = (300.0f32, 400.0f32);
+    let blur = || filter([FilterOp::Blur(5.0)]);
+    let content = |dl: &mut DisplayList| {
+        dl.rect(Rect::new(0.0, 0.0, w, h), 0.0, Fill::Solid(0xFF18_2030));
+        for i in 0..24 {
+            let (x, y) = ((i % 4) as f32 * 76.0 + 4.5, (i / 4) as f32 * 68.0 + 3.0);
+            dl.rect(Rect::new(x, y, 64.0, 56.0), 9.0, Fill::Solid(0xFF00_0000 | (i * 0x0B_2545 + 0x40_80C0) & 0xFF_FFFF));
+        }
+    };
+    let bar = |dl: &mut DisplayList, y: f32, label: &str| {
+        let r = Rect::new(0.0, y, w, 48.0);
+        dl.backdrop(r, Radii::ZERO, blur(), None);
+        dl.rect(r, 0.0, Fill::Solid(0x6020_2830));
+        dl.glyphs(0xFFFF_FFFF, text(&fonts, font, label, 12.0, y + 30.0, 18.0));
+    };
+    // (the list, the passes a pass for each has more than the merged frame)
+    let mut cases: Vec<(&str, DisplayList, usize)> = Vec::new();
+    // two bars that do not touch, with text on them: one cut for both, and
+    // the second bar and its text go into the frame
+    let mut dl = DisplayList::new();
+    content(&mut dl);
+    bar(&mut dl, 0.0, "Top");
+    bar(&mut dl, h - 48.0, "Bottom");
+    cases.push(("two bars", dl, 2));
+    // the second bar lies on the first: it needs the first bar's pixels
+    let mut dl = DisplayList::new();
+    content(&mut dl);
+    bar(&mut dl, 0.0, "Top");
+    bar(&mut dl, 30.0, "Over it");
+    dl.rect(Rect::new(100.0, 150.0, 90.0, 90.0), 20.0, Fill::Solid(0xC0FF_FFFF));
+    cases.push(("bars that touch", dl, 1));
+    // a blend mode after a backdrop, away from it, and shapes after both
+    let mut dl = DisplayList::new();
+    content(&mut dl);
+    bar(&mut dl, 0.0, "Top");
+    dl.push_layer(Layer { blend: BlendMode::Multiply, ..Layer::new(Rect::new(40.0, 200.0, 200.0, 120.0)) });
+    dl.rect(Rect::new(40.0, 200.0, 200.0, 120.0), 30.0, Fill::Solid(0xFFFF_C040));
+    dl.pop_layer();
+    dl.rect(Rect::new(10.0, 340.0, 280.0, 40.0), 8.0, Fill::Solid(0x80FF_FFFF));
+    cases.push(("a backdrop and a blend mode", dl, 2));
+    for (name, dl, fewer) in &cases {
+        for scale in [1.0f32, 2.0] {
+            let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+            gpu.set_merge_passes(false);
+            let apart = gpu.render_to_surface(dl, &fonts, pw, ph, scale, CLEAR).unwrap();
+            let passes = gpu.render_stats().render_passes;
+            gpu.set_merge_passes(true);
+            let merged = gpu.render_to_surface(dl, &fonts, pw, ph, scale, CLEAR).unwrap();
+            assert_eq!(gpu.render_stats().render_passes + fewer, passes, "{name} at {scale}");
+            let differ = (0..ph).flat_map(|y| (0..pw).map(move |x| (x, y))).filter(|&(x, y)| apart.pixel(x, y) != merged.pixel(x, y)).count();
+            assert_eq!(differ, 0, "{name} at {scale}: pixels differ between merged passes and a pass for each");
+        }
+    }
+}

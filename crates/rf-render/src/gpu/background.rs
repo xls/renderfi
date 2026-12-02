@@ -46,6 +46,13 @@ impl Builder {
         self.background_clears = on;
     }
 
+    /// Make one pass of passes that can be one (on by default; see
+    /// `layers.rs`), or keep them apart (`false`). The picture is the
+    /// same; this is for comparing the two.
+    pub fn set_merge_passes(&mut self, on: bool) {
+        self.merge_passes = on;
+    }
+
     /// The background of the frame just built, if it has one: the first
     /// instance of the first step that clears to the frame's color is a
     /// plain opaque rectangle of one color, with no transform and no
