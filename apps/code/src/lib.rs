@@ -89,7 +89,7 @@ impl rf_app::App for App {
         };
         // the developer tools: Ctrl+Shift+P profiler, Ctrl+Shift+I inspector
         rf_app::tools::install(&mut ui);
-        let desc = pf::WindowDesc { title: "renderfi code".into(), width: 1200, height: 760, app_id: "renderfi.code".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "renderfi code".into(), width: 1200, height: 760, app_id: "renderfi.code".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let win = AppWindow::open(platform, &desc, ui, None)?;
         println!("window system: {:?}, renderer: {}", platform.backend(), win.renderer.name());
         let access = rf_app::accessibility(platform, &desc.title);

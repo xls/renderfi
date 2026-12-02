@@ -33,6 +33,8 @@ struct Reference {
     ui: Ui,
     hello: Hello,
     builder: Builder,
+    // (the pictures are drawn with rf-vulkan: Linux only)
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pixels: Option<std::path::PathBuf>,
     #[cfg(target_os = "linux")]
     vulkan: Option<rf_vulkan::VulkanRenderer>,

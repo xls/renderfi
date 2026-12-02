@@ -69,6 +69,7 @@ fn window_info(ctx: RfContext, title: &str) -> RfWindowCreateInfo {
         parent: std::ptr::null_mut(),
         anchor: RfRect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
         grab: 0,
+        fullscreen: 0,
         stateKey: std::ptr::null(),
         stateKeyLength: 0,
     }
@@ -99,7 +100,7 @@ unsafe fn actions(ctx: RfContext) -> Vec<(String, RfActionEvent)> {
     let mut out = Vec::new();
     let mut a: RfAction = unsafe { std::mem::zeroed() };
     while unsafe { rfNextAction(ctx, &mut a) } == RF_SUCCESS {
-        let name = unsafe { std::slice::from_raw_parts(a.name as *const u8, a.nameLength) };
+        let name = unsafe { std::slice::from_raw_parts(a.name.cast::<u8>(), a.nameLength) };
         out.push((String::from_utf8_lossy(name).into_owned(), a.event));
     }
     out
@@ -109,7 +110,7 @@ unsafe fn app_events(app: RfApp) -> Vec<(RfAppEventType, String)> {
     let mut out = Vec::new();
     let mut e: RfAppEvent = unsafe { std::mem::zeroed() };
     while unsafe { rfNextAppEvent(app, &mut e) } == RF_SUCCESS {
-        let text = if e.text.is_null() { String::new() } else { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(e.text as *const u8, e.textLength) }).into_owned() };
+        let text = if e.text.is_null() { String::new() } else { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(e.text.cast::<u8>(), e.textLength) }).into_owned() };
         out.push((e.r#type, text));
     }
     out
@@ -342,6 +343,49 @@ fn app_functions_check_their_arguments_and_threads() {
     }
 }
 
+#[test]
+fn rf_share_checks_its_arguments_and_answers_with_an_app_event() {
+    unsafe {
+        let app = app();
+        let mut request = 0u64;
+        let (t, n) = s("Look at this");
+        let mut info = RfShareInfo {
+            sType: RF_STRUCTURE_TYPE_SHARE_INFO,
+            pNext: std::ptr::null(),
+            title: std::ptr::null(),
+            titleLength: 0,
+            text: t,
+            textLength: n,
+            url: std::ptr::null(),
+            urlLength: 0,
+            files: std::ptr::null(),
+            filesLength: 0,
+        };
+        assert_eq!(rfShare(app, std::ptr::null(), &mut request), RF_ERROR_INVALID_ARGUMENT, "no info");
+        assert_eq!(rfShare(app, &info, std::ptr::null_mut()), RF_ERROR_INVALID_ARGUMENT, "no pRequest");
+        assert_eq!(rfShare(std::ptr::null_mut(), &info, &mut request), RF_ERROR_INVALID_HANDLE);
+        info.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO;
+        assert_eq!(rfShare(app, &info, &mut request), RF_ERROR_INVALID_ARGUMENT, "the wrong sType");
+        info.sType = RF_STRUCTURE_TYPE_SHARE_INFO;
+        let bad = [0xffu8, 0xfe];
+        (info.url, info.urlLength) = (bad.as_ptr() as *const c_char, bad.len());
+        assert_eq!(rfShare(app, &info, &mut request), RF_ERROR_INVALID_ARGUMENT, "not UTF-8");
+        (info.url, info.urlLength) = s("https://example.org");
+
+        // the desktop has no share sheet: the answer is a failure, with the request id
+        assert_eq!(rfShare(app, &info, &mut request), RF_SUCCESS);
+        assert_ne!(request, 0);
+        rfPollEvents(app, 0);
+        let mut e: RfAppEvent = std::mem::zeroed();
+        assert_eq!(rfNextAppEvent(app, &mut e), RF_SUCCESS);
+        if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+            assert_eq!(rfCanShare(), 0);
+            assert_eq!((e.r#type, e.request), (RF_APP_EVENT_REQUEST_FAILED, request));
+        }
+        rfDestroyApp(app);
+    }
+}
+
 /// examples/c/window.c, built with the system C compiler against the static
 /// library, runs on the headless backend until RF_AUTOCLOSE_MS. Skipped
 /// without a compiler or without the static library (a debug build).
@@ -501,7 +545,7 @@ fn windows_with_a_state_key_come_back_where_they_were() {
         assert_eq!(rfGetSavedValue(app, key, keyn, &mut p, &mut n), RF_EMPTY, "window places are under window.<key>");
         let (wk, wkn) = s("window.main");
         assert_eq!(rfGetSavedValue(app, wk, wkn, &mut p, &mut n), RF_SUCCESS);
-        let text = String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, n)).into_owned();
+        let text = String::from_utf8_lossy(std::slice::from_raw_parts(p.cast::<u8>(), n)).into_owned();
         assert_eq!(text, "500x400 at 2100,50 maximized on right");
         rfDestroyWindow(win);
         rfDestroyContext(ctx);
@@ -523,7 +567,7 @@ fn windows_with_a_state_key_come_back_where_they_were() {
         let (k, kn) = s("dock.main");
         let (mut p, mut n) = (std::ptr::null(), 0);
         assert_eq!(rfGetSavedValue(app, k, kn, &mut p, &mut n), RF_SUCCESS);
-        assert_eq!(std::slice::from_raw_parts(p as *const u8, n), b"row([a] [b])");
+        assert_eq!(std::slice::from_raw_parts(p.cast::<u8>(), n), b"row([a] [b])");
         rfDestroyWindow(win);
         rfDestroyContext(ctx);
         rfDestroyApp(app);

@@ -48,13 +48,13 @@ unsafe fn get(ctx: RfContext, node: RfNode, prop: &str) -> RfValue {
 
 unsafe fn get_string(ctx: RfContext, node: RfNode, prop: &str) -> String {
     let v = unsafe { get(ctx, node, prop) };
-    String::from_utf8(unsafe { std::slice::from_raw_parts(v.string as *const u8, v.stringLength) }.to_vec()).unwrap()
+    String::from_utf8(unsafe { std::slice::from_raw_parts(v.string.cast::<u8>(), v.stringLength) }.to_vec()).unwrap()
 }
 
 unsafe fn last_error(ctx: RfContext) -> String {
     let (mut p, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
     unsafe { rfGetLastError(ctx, &mut p, &mut n) };
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).into_owned()
+    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }).into_owned()
 }
 
 unsafe fn children(ctx: RfContext, node: RfNode) -> u32 {

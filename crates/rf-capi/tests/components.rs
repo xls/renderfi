@@ -14,7 +14,7 @@ const CARD: &str = r#"<component name="card" scoped props="title count:int=0" ac
 unsafe fn text_of(ctx: RfContext, node: RfNode) -> String {
     let (mut p, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
     assert_eq!(unsafe { rfGetText(ctx, node, &mut p, &mut n) }, RF_SUCCESS);
-    String::from_utf8(unsafe { std::slice::from_raw_parts(p as *const u8, n) }.to_vec()).unwrap()
+    String::from_utf8(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }.to_vec()).unwrap()
 }
 
 fn string(s: &str) -> RfValue {
@@ -63,7 +63,7 @@ fn components_from_c() {
         assert_eq!(text_of(ctx, title), "Venus (3)");
         let mut v: RfValue = std::mem::zeroed();
         assert_eq!(rfGetProperty(ctx, card, prop, &mut v), RF_SUCCESS);
-        assert_eq!(std::slice::from_raw_parts(v.string as *const u8, v.stringLength), b"Venus");
+        assert_eq!(std::slice::from_raw_parts(v.string.cast::<u8>(), v.stringLength), b"Venus");
         rfDestroyContext(ctx);
     }
 }

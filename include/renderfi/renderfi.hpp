@@ -83,6 +83,7 @@ template <> inline RfTerminalInfo init<RfTerminalInfo>() { RfTerminalInfo v{}; v
 template <> inline RfTerminalFindInfo init<RfTerminalFindInfo>() { RfTerminalFindInfo v{}; v.sType = RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO; return v; }
 template <> inline RfPropertyEvent init<RfPropertyEvent>() { RfPropertyEvent v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT; return v; }
 template <> inline RfToolsInfo init<RfToolsInfo>() { RfToolsInfo v{}; v.sType = RF_STRUCTURE_TYPE_TOOLS_INFO; return v; }
+template <> inline RfShareInfo init<RfShareInfo>() { RfShareInfo v{}; v.sType = RF_STRUCTURE_TYPE_SHARE_INFO; return v; }
 template <> inline RfCodeDiagnostic init<RfCodeDiagnostic>() { RfCodeDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC; return v; }
 template <> inline RfCodeMarker init<RfCodeMarker>() { RfCodeMarker v{}; v.sType = RF_STRUCTURE_TYPE_CODE_MARKER; return v; }
 template <> inline RfCodeEvent init<RfCodeEvent>() { RfCodeEvent v{}; v.sType = RF_STRUCTURE_TYPE_CODE_EVENT; return v; }
@@ -271,6 +272,10 @@ struct CssEnvInfo {
     /// True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback.
     RfBool32 hasTitlebarArea{};
     RfRect titlebarArea{};
+    /// True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0.
+    RfBool32 hasKeyboardArea{};
+    /// Logical pixels, from the window's top-left corner.
+    RfRect keyboardArea{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfCssEnvInfo c() const {
         RfCssEnvInfo v{};
@@ -282,6 +287,8 @@ struct CssEnvInfo {
         v.safeAreaInsetLeft = safeAreaInsetLeft;
         v.hasTitlebarArea = hasTitlebarArea;
         v.titlebarArea = titlebarArea;
+        v.hasKeyboardArea = hasKeyboardArea;
+        v.keyboardArea = keyboardArea;
         return v;
     }
     operator RfCssEnvInfo() const { return c(); }
@@ -1574,6 +1581,8 @@ struct WindowCreateInfo {
     RfRect anchor{};
     /// Popups: take the keyboard and the pointer while open (menus).
     RfBool32 grab{};
+    /// The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it.
+    RfBool32 fullscreen{};
     /// With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept.
     std::string_view stateKey{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
@@ -1596,6 +1605,7 @@ struct WindowCreateInfo {
         v.parent = parent;
         v.anchor = anchor;
         v.grab = grab;
+        v.fullscreen = fullscreen;
         v.stateKey = stateKey.data(); v.stateKeyLength = stateKey.size();
         return v;
     }
@@ -1672,7 +1682,7 @@ struct AppEvent {
     RfBool32 highContrast{};
     /// Straight alpha 0xAARRGGBB; 0 when the system has none.
     uint32_t accentColor{};
-    /// The id rfShowFileDialog or rfOpenUrl gave.
+    /// The id rfShowFileDialog, rfOpenUrl or rfShare gave.
     uint64_t request{};
     /// UTF-8, valid until the next rfNextAppEvent.
     std::string_view text{};
@@ -1949,6 +1959,32 @@ struct ToolsInfo {
         return v;
     }
     operator RfToolsInfo() const { return c(); }
+};
+
+/// Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty.
+/// The C++ form of RfShareInfo: `c()` gives the C struct.
+struct ShareInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SHARE_INFO;
+    const void* pNext = nullptr;
+    /// A title or subject. iOS does not show it.
+    std::string_view title{};
+    std::string_view text{};
+    /// A link. Android sends it as text, after text on a line of its own.
+    std::string_view url{};
+    /// Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs).
+    std::string_view files{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfShareInfo c() const {
+        RfShareInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.title = title.data(); v.titleLength = title.size();
+        v.text = text.data(); v.textLength = text.size();
+        v.url = url.data(); v.urlLength = url.size();
+        v.files = files.data(); v.filesLength = files.size();
+        return v;
+    }
+    operator RfShareInfo() const { return c(); }
 };
 
 /// A problem in the text: a squiggly line with a message on hover.
@@ -4870,7 +4906,7 @@ public:
     /// Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why.
     RfResult setMediaSignal(const RfMediaSignalInfo* pInfo) const { return check(ctx_, rfSetMediaSignal(ctx_, pInfo), "rfSetMediaSignal"); }
     RfResult setMediaSignal(const rf::MediaSignalInfo& pInfo) const { RfMediaSignalInfo pInfo_ = pInfo.c(); return setMediaSignal(&pInfo_); }
-    /// Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
+    /// Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
     RfResult setCssEnv(const RfCssEnvInfo* pInfo) const { return check(ctx_, rfSetCssEnv(ctx_, pInfo), "rfSetCssEnv"); }
     RfResult setCssEnv(const rf::CssEnvInfo& pInfo) const { RfCssEnvInfo pInfo_ = pInfo.c(); return setCssEnv(&pInfo_); }
     /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
@@ -5331,6 +5367,8 @@ public:
     /// Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing. [The result is owned by the caller: free it with rfDestroyWindow.]
     Window createWindow(const RfWindowCreateInfo* pCreateInfo) { RfWindow pWindow{}; check(nullptr, rfCreateWindow(h_, pCreateInfo, &pWindow), "rfCreateWindow"); return Window(pWindow); }
     Window createWindow(const rf::WindowCreateInfo& pCreateInfo) { RfWindowCreateInfo pCreateInfo_ = pCreateInfo.c(); return createWindow(&pCreateInfo_); }
+    /// Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
+    RfResult playHaptic(RfHaptic haptic) { return check(nullptr, rfPlayHaptic(h_, haptic), "rfPlayHaptic"); }
     /// The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
     RfResult setPreventQuit(RfBool32 prevent) { return check(nullptr, rfSetPreventQuit(h_, prevent), "rfSetPreventQuit"); }
     /// Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state.
@@ -5347,6 +5385,9 @@ public:
     uint64_t showFileDialog(const rf::FileDialogInfo& pInfo) { RfFileDialogInfo pInfo_ = pInfo.c(); return showFileDialog(&pInfo_); }
     /// Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED.
     uint64_t openUrl(std::string_view url) { uint64_t pRequest{}; check(nullptr, rfOpenUrl(h_, url.data(), url.size(), &pRequest), "rfOpenUrl"); return pRequest; }
+    /// Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id.
+    uint64_t share(const RfShareInfo* pInfo) { uint64_t pRequest{}; check(nullptr, rfShare(h_, pInfo, &pRequest), "rfShare"); return pRequest; }
+    uint64_t share(const rf::ShareInfo& pInfo) { RfShareInfo pInfo_ = pInfo.c(); return share(&pInfo_); }
     /// Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped. [The result is valid until the next call of this function.]
     std::optional<RfAppEvent> nextEvent() { RfAppEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_APP_EVENT; if (check(nullptr, rfNextAppEvent(h_, &pEvent), "rfNextAppEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
     /// Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the developer tools wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame.
@@ -5800,6 +5841,11 @@ public:
         uint64_t pRequest{}; check(nullptr, rfShowFileDialog(app, pInfo, &pRequest), "rfShowFileDialog");
         return wait<RfAppEvent, AppEventAnswer>(appevent_, RF_APP_EVENT_FILES_CHOSEN, RF_APP_EVENT_REQUEST_FAILED, keyBytes(pRequest), [](const RfAppEvent& e) { return keyBytes(e.request); });
     }
+    /// Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. The future completes with the RF_APP_EVENT_SHARED event (rf::Error for RF_APP_EVENT_REQUEST_FAILED).
+    std::future<AppEventAnswer> share(RfApp app, const RfShareInfo* pInfo) {
+        uint64_t pRequest{}; check(nullptr, rfShare(app, pInfo, &pRequest), "rfShare");
+        return wait<RfAppEvent, AppEventAnswer>(appevent_, RF_APP_EVENT_SHARED, RF_APP_EVENT_REQUEST_FAILED, keyBytes(pRequest), [](const RfAppEvent& e) { return keyBytes(e.request); });
+    }
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. The future completes with the RF_ACTION_TIMER event.
     std::future<ActionAnswer> setTimer(RfContext context, std::string_view name, uint32_t intervalMs, RfBool32 repeat) {
         check(context, rfSetTimer(context, name.data(), name.size(), intervalMs, repeat), "rfSetTimer");
@@ -5865,6 +5911,8 @@ inline RfVoidFunction getProcAddress(std::string_view name) { return rfGetProcAd
 inline RfFeatureFlags getFeatures() { RfFeatureFlags pFeatures{}; check(nullptr, rfGetFeatures(&pFeatures), "rfGetFeatures"); return pFeatures; }
 /// The extensions this library has. Two-call idiom. There are none yet: the count is 0. [The result is valid as long as the process.]
 inline std::vector<RfExtensionProperties> enumerateExtensions() { uint32_t pCount = 0; check(nullptr, rfEnumerateExtensions(&pCount, nullptr), "rfEnumerateExtensions"); std::vector<RfExtensionProperties> out(pCount); check(nullptr, rfEnumerateExtensions(&pCount, out.data()), "rfEnumerateExtensions"); out.resize(pCount); return out; }
+/// 1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share.
+inline RfBool32 canShare() { return rfCanShare(); }
 
 } // namespace library
 

@@ -1,0 +1,12 @@
+<!-- Gap 380 (2026-12-01, inbox/Tonight pass): a bound text (`{n}`) in an SVG <text> is not filled in: it is drawn as the
+     letters "{n}" (in the app, inside a mask, the number is missing). The web's KindMark (ui/KindMark.tsx)
+     cuts the number of questions out of its bubble with a <text> in a <mask>; the port binds the number
+     (ui/screens/tonight.rfml, `{item.questions}`).
+     Run: cargo run --release --example probe -- probes/380-svg-text-bound.rfml --set n=6
+     Chromium (380-svg-text-bound.html, the 6 written in): both squares have a pink "6" cut out of them.
+     renderfi: the left one (a static "6") has it; the right one has "{n}" cut out of it. -->
+<link rel="preset" href="html">
+<body style="margin: 0; background: #ed9ee5; color: #000">
+<svg width="80" height="80" viewBox="0 0 640 640"><mask id="a" maskUnits="userSpaceOnUse" x="0" y="0" width="640" height="640"><rect x="0" y="0" width="640" height="640" fill="#fff"/><text x="320" y="420" text-anchor="middle" font-weight="900" font-size="400" fill="#000">6</text></mask><rect x="0" y="0" width="640" height="640" fill="currentColor" mask="url(#a)"/></svg>
+<svg width="80" height="80" viewBox="0 0 640 640"><mask id="b" maskUnits="userSpaceOnUse" x="0" y="0" width="640" height="640"><rect x="0" y="0" width="640" height="640" fill="#fff"/><text x="320" y="420" text-anchor="middle" font-weight="900" font-size="400" fill="#000">{n}</text></mask><rect x="0" y="0" width="640" height="640" fill="currentColor" mask="url(#b)"/></svg>
+</body>

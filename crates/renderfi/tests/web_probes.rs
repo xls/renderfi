@@ -494,6 +494,14 @@ const PROBES: &[Probe] = &[
     // `; ` and no warning (the port's ui/parts/pic.rfml with
     // style={item.art}; as the same spans written out in Chromium)
     probe("component-style-merge.rfml", 300.0, 200.0, &[".a color = 16711680", ".b color = 255", ".c color = 16711680", ".d color = 255", ".c h > .a h + 3", ".d h = .c h", ".b h = .a h"]).with(chip_styles),
+    // a bound text in an svg <text> is drawn with its value (gap 380; Chromium,
+    // the 6 written in: both squares have a pink 6 cut out of them; the
+    // second square is at x 84, after the space between the two)
+    probe("380-svg-text-bound.rfml", 200.0, 100.0, &["no warnings", "pixel 5 5 = 0x000000", "pixel 89 5 = 0x000000", "pixel 29 40 = 0xed9ee5", "pixel 113 40 = 0xed9ee5", "pixel 40 30 = 0xed9ee5", "pixel 124 30 = 0xed9ee5"]).with(n_is_6),
+    // the color attribute of an svg loses to any rule, as a presentation
+    // attribute (gap 322; Chromium: #a rgb(255, 255, 255) from the rule,
+    // #b rgb(120, 120, 120) from the attribute)
+    probe("322-svg-color-attribute-beats-css.rfml", 60.0, 60.0, &["#a color = 16777215", "#b color = 7895160", "pixel 9 9 = 0xffffff", "pixel 9 27 = 0x787878"]),
     // an empty text (a bound value that is "") in an inline-flex box is no item: no gap after it (gap 321;
     // Chromium: #a 40 x 20, as #b with no text)
     probe("321-empty-text-flex-item.rfml", 300.0, 80.0, &["#a w = 40", "#a h = 20", "#b w = 40"]),
@@ -504,6 +512,11 @@ const PROBES: &[Probe] = &[
     // the three chips are white over the grey blocks)
     probe("361-show-after-block-hides-line.rfml", 300.0, 330.0, &["pixel 20 20 = 0xffffff", "pixel 20 128 = 0xffffff", "pixel 20 236 = 0xffffff", "pixel 150 60 = 0x333333"]),
 ];
+
+/// The data of the probe of gap 380 (`--set n=6`).
+fn n_is_6(ui: &mut Ui) {
+    ui.set_data("n", 6);
+}
 
 /// The pixels of svg-bound-path.rfml (Chromium): in each box the square at
 /// the top left and the one in the middle are black, between them white.

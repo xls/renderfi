@@ -130,6 +130,7 @@ pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedSt
 pub use rf_core::Mode;
 pub use rf_util::cancel::{CancelReason, CancelToken};
 pub use rf_util::promise::Promise;
+pub use rf_util::{Capitalize, EnterKey, Keyboard, TextInputHints};
 pub use rf_markup::{ColorScheme, Contrast, Pointer, PointerDevices};
 pub use rf_markup::{AttrSpan, DeclSpan, NodeSpan, Pos, RuleSpan, Span};
 pub use clipboard::{ClipboardRequest, EditCommand, EditKeys};
@@ -477,6 +478,12 @@ impl Ui {
         };
         // `:state(name)` reads the words of `states` (see `set_custom_state`)
         ui.ctx.allow_free_attribute("states");
+        // what the keyboard on the screen should be like for a field (the
+        // HTML attributes; `Ui::text_input_hints` reads them), on every
+        // node in plain RFML too
+        for name in edit::KEYBOARD_ATTRIBUTES {
+            ui.ctx.allow_free_attribute(name);
+        }
         ui.load_default_fonts();
         ui
     }
@@ -2216,6 +2223,8 @@ mod structural_tests;
 #[cfg(test)]
 mod html_elements_tests;
 #[cfg(test)]
+mod text_input_hints_tests;
+#[cfg(test)]
 mod html_all_elements_tests;
 #[cfg(test)]
 mod fontvariant_tests;
@@ -2229,6 +2238,10 @@ mod first_line_tests;
 mod skip_ink_tests;
 #[cfg(test)]
 mod svg_css_tests;
+#[cfg(test)]
+mod svg_text_bound_tests;
+#[cfg(test)]
+mod svg_presentation_tests;
 #[cfg(test)]
 mod svg_paint_tests;
 #[cfg(test)]

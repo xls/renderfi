@@ -4,7 +4,7 @@
 //! code without OS calls, so it can be tested.
 
 // The web backend has no popups.
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#![cfg_attr(any(target_arch = "wasm32", target_os = "ios", target_os = "android"), allow(dead_code))]
 
 use crate::WindowId;
 

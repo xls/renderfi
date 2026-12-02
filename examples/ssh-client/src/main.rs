@@ -50,7 +50,7 @@ impl rf_app::App for App {
         let bridge = Bridge::new(page.term, move |c| {
             let _ = commands.send(c);
         });
-        let desc = pf::WindowDesc { title: "SSH".into(), width: 980, height: 620, app_id: "renderfi.ssh-client".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "SSH".into(), width: 980, height: 620, app_id: "renderfi.ssh-client".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let mut win = AppWindow::open(platform, &desc, ui, None)?;
         win.window.set_ime_allowed(true);
         self.win = Some(win);

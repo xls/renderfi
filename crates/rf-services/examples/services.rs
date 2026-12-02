@@ -1,5 +1,5 @@
 //! Desktop services in an app: a file dialog, a notification with a
-//! button, opening a folder, single instance and URL schemes.
+//! button, opening a folder, sharing, single instance and URL schemes.
 //!
 //!   cargo run -p rf-services --example services -- [--register | --unregister]
 //!
@@ -7,8 +7,8 @@
 //! tests (tests/linux.rs) run the same `Notes` code against fake services
 //! on a private bus.
 
-use rf_services::{Claim, Event, FileDialog, FileType, Launch, Notification, Options, Registration, RequestId, Services};
-use std::path::PathBuf;
+use rf_services::{Claim, Event, FileDialog, FileType, Launch, Notification, Options, Registration, RequestId, Services, Share};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 // region: services
@@ -65,6 +65,19 @@ impl Notes {
 }
 // endregion
 
+// region: share
+/// Share…: the note as a file, with its name as the text. Where the system
+/// has no share sheet (the desktop), the app hides the menu item.
+pub fn share_note(services: &mut Services, path: &Path) -> Option<RequestId> {
+    if !rf_services::can_share() {
+        return None;
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    // the answer: Event::Shared when the sheet was shown, or Event::Failed
+    Some(services.share(&Share::new().title("A note").text(&name).file(path)))
+}
+// endregion
+
 fn main() {
     // region: single-instance
     let mut options = Options::new("org.example.Notes", "Notes");
@@ -107,6 +120,7 @@ fn main() {
         if notes.events() && !notes.opened.is_empty() {
             println!("opened: {:?}", notes.opened);
             let path = PathBuf::from(notes.opened.remove(0));
+            share_note(&mut notes.services, &path);
             notes.saved(path);
         }
     }

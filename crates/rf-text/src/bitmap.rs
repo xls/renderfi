@@ -161,6 +161,29 @@ fn sbix_strikes(sbix: &[u8]) -> usize {
     (u32_at(sbix, 4).unwrap_or(0) as usize).min(MAX_STRIKES)
 }
 
+/// False when the bitmaps of an `sbix` table are in a format this crate
+/// does not decode: the glyphs it has are not PNG (iOS's Apple Color Emoji
+/// keeps them as `emjc`, a format of its own). The first glyphs with data
+/// in the first strike decide; a table without any says true.
+pub(crate) fn sbix_drawable(sbix: &[u8], num_glyphs: u16) -> bool {
+    if sbix_strikes(sbix) == 0 {
+        return true;
+    }
+    let mut seen = 0;
+    for glyph in 0..num_glyphs {
+        if let Some((_, _, kind, _)) = sbix_data(sbix, 0, glyph, num_glyphs) {
+            if &kind == b"png " {
+                return true;
+            }
+            seen += 1;
+            if seen == 32 {
+                return false;
+            }
+        }
+    }
+    seen == 0
+}
+
 pub(crate) fn sbix_has(sbix: &[u8], glyph: u16, num_glyphs: u16) -> bool {
     (0..sbix_strikes(sbix)).any(|s| sbix_data(sbix, s, glyph, num_glyphs).is_some_and(|d| &d.2 == b"png "))
 }
@@ -213,5 +236,45 @@ mod tests {
         assert_eq!(pick(&[20, 32], 500.0), Some(32), "nothing is large enough: the largest");
         assert_eq!(pick(&[0, 109], 12.0), Some(109));
         assert_eq!(pick(&[], 12.0), None);
+    }
+}
+
+#[cfg(test)]
+mod sbix_format_tests {
+    use super::sbix_drawable;
+
+    /// An `sbix` table with one strike and one record per glyph of `kinds`
+    /// (an empty kind: no data for that glyph).
+    fn sbix(kinds: &[&[u8; 4]]) -> Vec<u8> {
+        let n = kinds.len();
+        let mut t = vec![0, 1, 0, 1, 0, 0, 0, 1];
+        t.extend(12u32.to_be_bytes()); // the strike's offset
+        let strike = t.len();
+        t.extend([0, 20, 0, 72]); // ppem, ppi
+        let records = 4 + 4 * (n + 1);
+        let mut at = records;
+        let mut data = Vec::new();
+        for k in kinds {
+            t.extend((at as u32).to_be_bytes());
+            if k != &b"    " {
+                data.extend([0, 0, 0, 0]);
+                data.extend(*k);
+                data.extend([1, 2, 3]);
+                at += 11;
+            }
+        }
+        t.extend((at as u32).to_be_bytes());
+        t.extend(data);
+        assert_eq!(t.len(), strike + at);
+        t
+    }
+
+    #[test]
+    fn png_bitmaps_are_drawable_and_emjc_ones_are_not() {
+        assert!(sbix_drawable(&sbix(&[b"    ", b"png "]), 2));
+        assert!(sbix_drawable(&sbix(&[b"emjc", b"png "]), 2), "one PNG is enough");
+        assert!(!sbix_drawable(&sbix(&[b"emjc", b"    ", b"emjc"]), 3));
+        // no data at all: nothing speaks against it
+        assert!(sbix_drawable(&sbix(&[b"    ", b"    "]), 2));
     }
 }

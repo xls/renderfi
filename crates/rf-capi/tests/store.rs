@@ -55,7 +55,7 @@ unsafe fn text_of(q: RfStoreQuery, row: u32, name: &str) -> String {
     let mut v: RfValue = unsafe { std::mem::zeroed() };
     let (p, l) = s(name);
     assert_eq!(unsafe { rfGetStoreValue(q, row, p, l, &mut v) }, RF_SUCCESS);
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(v.string as *const u8, v.stringLength) }).into_owned()
+    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(v.string.cast::<u8>(), v.stringLength) }).into_owned()
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn a_store_from_c() {
         let content = |ctx: RfContext| {
             let (mut p, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
             assert_eq!(rfGetTextContent(ctx, root, &mut p, &mut n), RF_SUCCESS);
-            String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, n)).into_owned()
+            String::from_utf8_lossy(std::slice::from_raw_parts(p.cast::<u8>(), n)).into_owned()
         };
         assert_eq!(content(ctx), "first a b");
         let c = [field("title", value_str("renamed"))];

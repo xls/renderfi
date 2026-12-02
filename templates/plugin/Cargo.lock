@@ -190,6 +190,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rf-jni"
+version = "0.1.0"
+
+[[package]]
 name = "rf-layout"
 version = "0.1.0"
 
@@ -256,6 +260,7 @@ name = "rf-platform"
 version = "0.1.0"
 dependencies = [
  "rf-dbus",
+ "rf-jni",
  "rf-objc",
  "rf-syslib",
  "rf-trace",
@@ -309,6 +314,7 @@ name = "rf-services"
 version = "0.1.0"
 dependencies = [
  "rf-dbus",
+ "rf-jni",
  "rf-objc",
 ]
 

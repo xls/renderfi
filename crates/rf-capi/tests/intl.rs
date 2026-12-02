@@ -43,13 +43,13 @@ fn format(ctx: RfContext, i: &RfFormatInfo) -> Result<String, String> {
     if r != RF_SUCCESS {
         return Err(last_error());
     }
-    Ok(String::from_utf8(unsafe { std::slice::from_raw_parts(p as *const u8, n) }.to_vec()).unwrap())
+    Ok(String::from_utf8(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }.to_vec()).unwrap())
 }
 
 fn last_error() -> String {
     let (mut p, mut n) = (std::ptr::null(), 0usize);
     unsafe { rfGetLastError(std::ptr::null_mut(), &mut p, &mut n) };
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).into_owned()
+    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }).into_owned()
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn the_context_locale_follows_rf_set_locale() {
     assert_eq!(unsafe { rfUpdate(ctx, 300.0, 100.0) }, RF_SUCCESS);
     let (mut p, mut n) = (std::ptr::null(), 0usize);
     assert_eq!(unsafe { rfDumpTree(ctx, &mut p, &mut n) }, RF_SUCCESS);
-    let tree = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).into_owned();
+    let tree = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }).into_owned();
     assert!(tree.contains(r"50\u{a0}% fr-FR"), "{tree}");
     unsafe { rfDestroyContext(ctx) };
 }

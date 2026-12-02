@@ -1,0 +1,15 @@
+<!-- Gap 322: the `color` attribute of an <svg> beats a stylesheet rule. In SVG `color` is a presentation
+     attribute: it counts as an author rule of specificity 0, placed before every sheet, so any rule wins.
+     The web's icons (lucide) carry `color="rgb(var(--text2))"`, and `.chrome--night .back-btn svg { color:
+     var(--night-ink) }` (ui/base.css) makes the back arrow white on a season's coloured bar.
+     Chromium (the same markup with an inline rect filled currentColor), getComputedStyle: #a rgb(255, 255, 255)
+     (the rule), #b rgb(120, 120, 120) (the attribute). renderfi (examples/probe --size 60x60): the tree gives both color=#787878ff
+     (the attribute wins; with the icon drawn, the brightest red of both is 136).
+     The port writes the arrow's grey as a rule in ui/port.css instead (the shell's back button).
+     Here the icon file is an inline svg with a rect filled currentColor, as Chromium was measured. -->
+<link rel="preset" href="html">
+<style> .n svg { color: #fff } </style>
+<body style="margin: 0; background: #840; color: #000">
+  <div class="n"><svg id="a" class="icon" viewBox="0 0 18 18" width="18" height="18" color="rgb(120 120 120)"><rect width="18" height="18" fill="currentColor"/></svg></div>
+  <div><svg id="b" class="icon" viewBox="0 0 18 18" width="18" height="18" color="rgb(120 120 120)"><rect width="18" height="18" fill="currentColor"/></svg></div>
+</body>

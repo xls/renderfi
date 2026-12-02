@@ -119,6 +119,10 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     let editing = ui.has_class(field, "editing");
     parts::show(ui, label, has_label && !editing)?;
     set_readonly(ui, n, field)?;
+    // the keyboard on the screen: digits and the decimal separator, unless
+    // the page asked for another (`inputmode` on the field)
+    let editor = parts::part(ui, field, EDITOR)?;
+    super::shared::keyboard_hint(ui, field, editor, "inputmode", "decimal")?;
     let text = format_number_in(&ui.locale(), number(ui, field, n.value), precision(ui, n, field), &string(ui, field, n.unit));
     ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text.as_str())?;
     ui.set(field, atoms::VALUE_TEXT, text)

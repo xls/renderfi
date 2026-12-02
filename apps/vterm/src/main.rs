@@ -145,7 +145,7 @@ impl rf_app::App for App {
         let protocol = if inspect { rf_app::tools::Protocol::LocalOnlyInRelease } else { rf_app::tools::Protocol::LocalOnly };
         rf_app::tools::install_with(&mut ui, rf_app::tools::Tools { protocol, ..Default::default() });
         rf_app::tools::set_app_name(&mut ui, "vterm");
-        let desc = pf::WindowDesc { title: "vterm".into(), width: 900, height: 560, app_id: "renderfi.vterm".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "vterm".into(), width: 900, height: 560, app_id: "renderfi.vterm".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let mut win = AppWindow::open(platform, &desc, ui, None)?;
         // typed text goes to the shell, so input methods (CJK) are always on
         win.window.set_ime_allowed(true);

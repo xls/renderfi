@@ -151,6 +151,7 @@ public enum StructureType: Int32 {
     case terminalInfo = 97
     case terminalFindInfo = 98
     case measureTextInfo = 99
+    case shareInfo = 100
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -984,10 +985,12 @@ public enum AppEventType: Int32 {
     case clipboardText = 8
     /// request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled.
     case filesChosen = 9
-    /// request, text: a file dialog or rfOpenUrl failed, and why.
+    /// request, text: a file dialog, rfOpenUrl or rfShare failed, and why.
     case requestFailed = 10
     /// window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle).
     case lifecycle = 11
+    /// request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED.
+    case shared = 12
     /// The C value, for the C functions.
     public var c: RfAppEventType { RfAppEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1221,6 +1224,32 @@ public enum InspectProtocol: Int32 {
     public var c: RfInspectProtocol { RfInspectProtocol(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfInspectProtocol) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest.
+public enum Haptic: Int32 {
+    /// The selection moved to another value: a picker turned, a slider went a step, a toggle switched.
+    case selection = 0
+    /// A light tap: something small snapped into place.
+    case light = 1
+    /// A medium tap.
+    case medium = 2
+    /// A heavy tap: something large landed.
+    case heavy = 3
+    /// A soft, damped tap.
+    case soft = 4
+    /// A hard, short tap.
+    case rigid = 5
+    /// A task worked.
+    case success = 6
+    /// A task needs attention.
+    case warning = 7
+    /// A task failed.
+    case error = 8
+    /// The C value, for the C functions.
+    public var c: RfHaptic { RfHaptic(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfHaptic) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// How bad a diagnostic is.
@@ -2688,6 +2717,26 @@ public struct ToolsInfo {
     }
 }
 
+/// Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty. (the Swift form of RfShareInfo: sType is set by the functions that take it)
+public struct ShareInfo {
+    public var pNext: UnsafeRawPointer?
+    /// A title or subject. iOS does not show it.
+    public var title: String
+    public var text: String
+    /// A link. Android sends it as text, after text on a line of its own.
+    public var url: String
+    /// Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs).
+    public var files: String
+
+    public init(pNext: UnsafeRawPointer? = nil, title: String = "", text: String = "", url: String = "", files: String = "") {
+        self.pNext = pNext
+        self.title = title
+        self.text = text
+        self.url = url
+        self.files = files
+    }
+}
+
 /// An error or warning about app or plugin code. The library makes them (rfWidgetFail, time budgets) and hosts add their own (rfReportDiagnostic); the app reads them with rfNextDiagnostic. (the Swift form of RfDiagnostic: sType is set by the functions that take it)
 public struct Diagnostic {
     public var pNext: UnsafeRawPointer?
@@ -3495,7 +3544,7 @@ public struct UiStyles {
         return res__
     }
 
-    /// Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
+    /// Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
     @discardableResult public func setCssEnv(_ pInfo: RfCssEnvInfo) throws -> Int32 {
         var pInfo_ = pInfo
         pInfo_.sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO
@@ -5653,6 +5702,12 @@ public final class App {
     }
 
     // rfCreateWindow: not wrapped by the rules, call the C function.
+    /// Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
+    @discardableResult public func playHaptic(_ haptic: Haptic) throws -> Int32 {
+        let res__ = try check(rfPlayHaptic(handle, haptic.c), "rfPlayHaptic")
+        return res__
+    }
+
     /// The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
     @discardableResult public func setPreventQuit(_ prevent: RfBool32) throws -> Int32 {
         let res__ = try check(rfSetPreventQuit(handle, prevent), "rfSetPreventQuit")
@@ -5749,6 +5804,41 @@ public final class App {
         let res__ = try check(rfOpenUrl(handle, url_, url_.count - 1, &pRequest_), "rfOpenUrl")
         _ = res__
         return pRequest_
+    }
+
+    /// Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id.
+    public func share(_ pInfo: ShareInfo) throws -> UInt64 {
+        var pInfo_ = RfShareInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_title_ = copyString(pInfo.title)
+        defer { pInfo_title_.0.deallocate() }
+        pInfo_.title = UnsafePointer(pInfo_title_.0)
+        pInfo_.titleLength = pInfo_title_.1
+        let pInfo_text_ = copyString(pInfo.text)
+        defer { pInfo_text_.0.deallocate() }
+        pInfo_.text = UnsafePointer(pInfo_text_.0)
+        pInfo_.textLength = pInfo_text_.1
+        let pInfo_url_ = copyString(pInfo.url)
+        defer { pInfo_url_.0.deallocate() }
+        pInfo_.url = UnsafePointer(pInfo_url_.0)
+        pInfo_.urlLength = pInfo_url_.1
+        let pInfo_files_ = copyString(pInfo.files)
+        defer { pInfo_files_.0.deallocate() }
+        pInfo_.files = UnsafePointer(pInfo_files_.0)
+        pInfo_.filesLength = pInfo_files_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_SHARE_INFO
+        var pRequest_ = UInt64()
+        let res__ = try check(rfShare(handle, &pInfo_, &pRequest_), "rfShare")
+        _ = res__
+        return pRequest_
+    }
+
+    /// Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. Waits for the RF_APP_EVENT_SHARED event that answers it (RfAppEvent.type).
+    @available(macOS 10.15, iOS 13.0, *)
+    public func shareAsync(_ pInfo: ShareInfo) async throws -> AppEventAnswer {
+        let r = try share(pInfo)
+        _ = r
+        return try await pending.wait(done: Int32(truncatingIfNeeded: RF_APP_EVENT_SHARED.rawValue), fail: Int32(truncatingIfNeeded: RF_APP_EVENT_REQUEST_FAILED.rawValue), key: keyBytes(r)) { keyBytes($0.request) }
     }
 
     /// For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the developer tools), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).
@@ -6314,6 +6404,12 @@ public enum Library {
         let res__ = try RenderFi.check(nil, rfEnumerateExtensions(&pCount_, &buf__), "rfEnumerateExtensions")
         _ = res__
         return Array(buf__.prefix(Int(pCount_)))
+    }
+
+    /// 1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share.
+    public static func canShare() -> RfBool32 {
+        let val__ = rfCanShare()
+        return val__
     }
 
 }

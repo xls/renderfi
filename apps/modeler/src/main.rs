@@ -149,7 +149,7 @@ struct Running {
 
 impl rf_app::App for ModelerApp {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
-        let desc = pf::WindowDesc { title: "renderfi Modeler".into(), width: 1600, height: 1000, app_id: "renderfi.modeler".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "renderfi Modeler".into(), width: 1600, height: 1000, app_id: "renderfi.modeler".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let window = platform.create_window(&desc)?;
         let mut renderer = Renderer::new(&window);
         println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());
@@ -311,6 +311,15 @@ impl rf_app::App for ModelerApp {
                     app.history.seal(); // a new press, a new undo step
                 }
                 input(ui, widgets, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
+            }
+            // fingers and pens (a touch screen: iOS, a phone's browser, a
+            // tablet): the UI makes taps into clicks and drags into scrolls
+            // or drags of the widget under them (a 3D view orbits)
+            e @ pf::Event::Pointer { phase, .. } => {
+                if phase == pf::PointerPhase::Down {
+                    app.history.seal(); // a new touch, a new undo step
+                }
+                rf_app::map_event(&e).map(|i| input(ui, widgets, i)).unwrap_or_default()
             }
             // two fingers on a touchpad over a 3D view turn its camera
             // (Shift: pan is the mouse's job; Ctrl: zoom), a pinch zooms
@@ -590,6 +599,9 @@ struct App {
     pointer: (f32, f32),
     /// The view that menu commands go to (the last one clicked).
     active_view: Option<NodeId>,
+    /// The scale of the pinch of two fingers on a 3D view, as far as the
+    /// view zoomed already (`view.pinch`).
+    pinch_scale: f32,
     /// Which views are shown, and where (View > Layout, Ctrl+Space).
     layouts: layouts::Layouts,
     /// The view in fly mode, and a pointer lock to ask the window for.
@@ -667,6 +679,7 @@ impl App {
             show_materials: false,
             pointer: (0.0, 0.0),
             active_view,
+            pinch_scale: 1.0,
             layouts: layouts::Layouts::default(),
             fly: None,
             want_lock: None,
@@ -1057,6 +1070,22 @@ impl App {
         }
         if name == "props" {
             self.properties(ui, widgets);
+            return;
+        }
+        // two fingers on a touch screen over a 3D view (its on-pinch): it
+        // zooms by the change of the scale since the last step, as with a
+        // pinch on a touchpad
+        if name == "view.pinch" {
+            match a.event {
+                "pinch-start" => self.pinch_scale = 1.0,
+                "pinch" => {
+                    let total = a.payload.as_f32().unwrap_or(1.0);
+                    let delta = if self.pinch_scale > 0.0 { total / self.pinch_scale - 1.0 } else { 0.0 };
+                    self.pinch_scale = total;
+                    self.with_view(ui, Some(a.node), |v, cx| v.pinch(cx, delta));
+                }
+                _ => {}
+            }
             return;
         }
         // what a 3D view sent

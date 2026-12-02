@@ -19,6 +19,8 @@ pub mod mock;
 
 #[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
 mod curl;
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_vendor = "apple")]
 mod apple;
 #[cfg(windows)]
@@ -140,8 +142,10 @@ pub fn system() -> Result<Arc<dyn Transport>, String> {
     return Ok(Arc::new(apple::Foundation::new()));
     #[cfg(windows)]
     return Ok(Arc::new(winhttp::WinHttp));
+    #[cfg(target_os = "android")]
+    return Ok(Arc::new(android::Java));
     #[allow(unreachable_code)]
-    Err(if cfg!(target_arch = "wasm32") { "the web has no transport: the browser does the work".into() } else { "this system has no HTTP stack for rf-net yet (Android: later)".into() })
+    Err(if cfg!(target_arch = "wasm32") { "the web has no transport: the browser does the work".into() } else { "this system has no HTTP stack for rf-net yet".into() })
 }
 
 /// `Sec-WebSocket-Accept` for a client's `Sec-WebSocket-Key` (RFC 6455):
@@ -160,6 +164,18 @@ pub(crate) fn time_left(deadline: Option<Instant>) -> Result<Option<Duration>, E
             _ => Err(Error::Timeout),
         },
     }
+}
+
+/// For stacks that cannot say which address they connect to (Foundation,
+/// Java's `HttpURLConnection`): look the host up and check every address.
+#[allow(dead_code)] // not every stack uses it
+pub(crate) fn check_before(url: &str, check: &mut dyn FnMut(IpAddr) -> Result<(), Error>) -> Result<(), Error> {
+    use std::net::ToSocketAddrs;
+    let u = rf_http::parse_url(url)?;
+    for a in (u.host, u.port).to_socket_addrs().map_err(|e| Error::Io(format!("cannot resolve {}: {e}", u.host)))? {
+        check(a.ip())?;
+    }
+    Ok(())
 }
 
 /// The URL of the HTTP request that opens a WebSocket: `ws` -> `http`,

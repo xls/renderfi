@@ -16,7 +16,7 @@ fn s(text: &str) -> (*const c_char, usize) {
 }
 
 unsafe fn text<'a>(p: *const c_char, n: usize) -> &'a str {
-    if p.is_null() { "" } else { std::str::from_utf8(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).unwrap() }
+    if p.is_null() { "" } else { std::str::from_utf8(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }).unwrap() }
 }
 
 unsafe fn context() -> RfContext {

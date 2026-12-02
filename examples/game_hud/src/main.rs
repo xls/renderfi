@@ -162,7 +162,7 @@ impl App {
 
 impl rf_app::App for App {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
-        let desc = pf::WindowDesc { title: "Game HUD".into(), width: 1280, height: 720, app_id: "renderfi.game-hud".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "Game HUD".into(), width: 1280, height: 720, app_id: "renderfi.game-hud".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let window = platform.create_window(&desc)?;
         let renderer = rf_app::Renderer::new(&window);
         eprintln!("game-hud: {}", renderer.name());
@@ -196,6 +196,15 @@ impl rf_app::App for App {
             pf::Event::PointerButton { button: pf::MouseButton::Left, pressed, x, y, .. } => {
                 game.mouse = (*x, *y);
                 game.button(*pressed);
+            }
+            // a finger (a touch screen) aims and fires like the mouse
+            pf::Event::Pointer { x, y, phase, kind: pf::PointerKind::Touch, .. } => {
+                game.mouse = (*x, *y);
+                match phase {
+                    pf::PointerPhase::Down => game.button(true),
+                    pf::PointerPhase::Up | pf::PointerPhase::Cancelled => game.button(false),
+                    _ => {}
+                }
             }
             _ => {}
         }

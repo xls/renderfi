@@ -1,11 +1,14 @@
 #!/bin/sh
-# Type-check the macOS code from a machine that is not a Mac (no linker, no
-# SDK). Nothing is linked or run: RF_CHECK_ONLY=1 skips the C build of fatmap.
+# Type-check the macOS and iOS code from a machine that is not a Mac (no
+# linker, no SDK). Nothing is linked or run: RF_CHECK_ONLY=1 skips the C
+# build of fatmap.
 #
 #   scripts/check-apple.sh            check
 #   scripts/check-apple.sh clippy     clippy
 #
 # Needs the Rust targets: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+# For iOS also aarch64-apple-ios and aarch64-apple-ios-sim; the iOS part is
+# skipped (with a note) when they are missing.
 # RF_TOOLCHAIN_BIN: the bin folder of a rustup toolchain that has them, when
 # the cargo on PATH does not.
 set -e
@@ -27,4 +30,15 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     "$cargo" "$cmd" --target "$target" \
         -p rf-objc -p rf-metal -p rf-services -p rf-http -p rf-net -p net-demo -p rf-platform -p rf-access -p rf-term -p rf-terminal -p terminal-demo -p rf-app -p renderfi -p rf-widgets \
         -p modeler -p vterm -p multiwindow -p rf-lsp -p code -p skins -p showcase -p rf-capi -p rf-audio -p mixer -p rf-video
+done
+# iOS: the device and the simulator (the UIKit backend, Metal, audio, the apps of rf_app::run)
+for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+    if ! rustup target list --installed 2>/dev/null | grep -qx "$target"; then
+        echo "== skip $target (rustup target add $target)"
+        continue
+    fi
+    echo "== $cmd $target"
+    "$cargo" "$cmd" --target "$target" \
+        -p rf-objc -p rf-metal -p rf-http -p rf-net -p rf-platform -p rf-app -p renderfi -p rf-widgets \
+        -p rf-capi -p rf-audio -p mixer -p showcase -p modeler -p web-3d -p web-hello -p game-hud
 done

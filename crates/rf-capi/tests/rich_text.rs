@@ -29,7 +29,7 @@ fn markup(ctx: RfContext, n: RfNode) -> String {
     let prop = "markup";
     let atom = unsafe { rfIntern(ctx, prop.as_ptr() as *const c_char, prop.len()) };
     assert_eq!(unsafe { rfGetProperty(ctx, n, atom, &mut v) }, RF_SUCCESS);
-    unsafe { std::str::from_utf8(std::slice::from_raw_parts(v.string as *const u8, v.stringLength)).unwrap().to_string() }
+    unsafe { std::str::from_utf8(std::slice::from_raw_parts(v.string.cast::<u8>(), v.stringLength)).unwrap().to_string() }
 }
 
 fn events(ctx: RfContext) -> Vec<RfActionEvent> {

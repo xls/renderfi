@@ -521,8 +521,8 @@ pub fn font_dirs() -> Vec<PathBuf> {
     os::font_dirs()
 }
 
-/// Where the cache file lives: `$XDG_CACHE_HOME/renderfi/fonts-v1.bin`,
-/// else `~/.cache/renderfi/fonts-v1.bin`. `None` when there is no home.
+/// Where the cache file lives: `$XDG_CACHE_HOME/renderfi/fonts-v2.bin`,
+/// else `~/.cache/renderfi/fonts-v2.bin`. `None` when there is no home.
 pub fn cache_path() -> Option<PathBuf> {
     os::cache_path()
 }

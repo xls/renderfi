@@ -9,7 +9,13 @@
 use net_demo::{App, server::Server};
 use rf_platform as pf;
 
+/// On iOS UIKit starts first and then runs the app's code
+/// (`rf_platform::launch`); elsewhere this just calls it.
 fn main() {
+    pf::launch(app_main);
+}
+
+fn app_main() {
     let server = Server::start();
     println!("local server on {}", server.url("/"));
     match rf_net::system_name() {

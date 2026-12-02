@@ -24,7 +24,7 @@ pub(crate) fn maybe_panic() {
 fn last_error(ctx: RfContext) -> String {
     let (mut p, mut n) = (std::ptr::null(), 0usize);
     assert_eq!(unsafe { rfGetLastError(ctx, &mut p, &mut n) }, RF_SUCCESS);
-    unsafe { std::str::from_utf8(std::slice::from_raw_parts(p as *const u8, n)).unwrap().to_string() }
+    unsafe { std::str::from_utf8(std::slice::from_raw_parts(p.cast::<u8>(), n)).unwrap().to_string() }
 }
 
 fn new_context() -> RfContext {

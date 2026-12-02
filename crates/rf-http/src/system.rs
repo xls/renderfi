@@ -18,17 +18,18 @@ mod imp;
 #[path = "windows.rs"]
 mod imp;
 
+#[cfg(target_os = "android")]
+#[path = "android.rs"]
+mod imp;
+
 pub use imp::{get, name};
 
 /// Targets without a stack.
-#[cfg(not(any(rf_curl, target_vendor = "apple", windows)))]
+#[cfg(not(any(rf_curl, target_vendor = "apple", windows, target_os = "android")))]
 mod imp {
     use crate::{Error, Request, Response};
     use rf_util::time::Instant;
 
-    #[cfg(target_os = "android")]
-    const WHY: &str = "https on Android: use an app fetcher for now (JNI HttpURLConnection later)";
-    #[cfg(not(target_os = "android"))]
     const WHY: &str = "https needs libcurl, and this build has none (feature no-curl, or no curl feature)";
 
     pub fn get(_: &Request, _: &str, _: u32, _: Instant) -> Result<Response, Error> {

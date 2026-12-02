@@ -150,6 +150,7 @@ pub struct Gpu {
     // extension tables: `None` when the extension is not there
     pub surface_fns: Option<SurfaceFunctions>,
     pub wayland_fns: Option<WaylandSurfaceFunctions>,
+    pub android_fns: Option<AndroidSurfaceFunctions>,
     pub xlib_fns: Option<XlibSurfaceFunctions>,
     pub win32_fns: Option<Win32SurfaceFunctions>,
     pub swapchain_fns: Option<SwapchainFunctions>,
@@ -199,7 +200,7 @@ impl Gpu {
             enumerate("vkEnumerateInstanceExtensionProperties", |n, p| unsafe { (global.vkEnumerateInstanceExtensionProperties)(null(), n, p) })?;
         let has = |list: &[VkExtensionProperties], name: &CStr| list.iter().any(|e| name_of(&e.extensionName) == name);
         let wanted =
-            [VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME];
+            [VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME];
         let mut extensions: Vec<&CStr> = wanted.into_iter().filter(|name| has(&available, name)).collect();
         // How an image of the old size is shown while the window grows
         // (present scaling, see swapchain.rs): needs both of these.
@@ -250,6 +251,7 @@ impl Gpu {
             fns: DeviceFunctions::load(load_instance).map_err(Error::MissingFunction)?,
             surface_fns: enabled(VK_KHR_SURFACE_EXTENSION_NAME).then(|| SurfaceFunctions::load(load_instance).ok()).flatten(),
             wayland_fns: enabled(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME).then(|| WaylandSurfaceFunctions::load(load_instance).ok()).flatten(),
+            android_fns: enabled(VK_KHR_ANDROID_SURFACE_EXTENSION_NAME).then(|| AndroidSurfaceFunctions::load(load_instance).ok()).flatten(),
             xlib_fns: enabled(VK_KHR_XLIB_SURFACE_EXTENSION_NAME).then(|| XlibSurfaceFunctions::load(load_instance).ok()).flatten(),
             win32_fns: enabled(VK_KHR_WIN32_SURFACE_EXTENSION_NAME).then(|| Win32SurfaceFunctions::load(load_instance).ok()).flatten(),
             swapchain_fns: None,

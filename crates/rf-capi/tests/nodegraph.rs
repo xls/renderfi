@@ -107,8 +107,8 @@ fn a_node_graph_from_c() {
         }
         let mut names = Vec::new();
         while rfNextAction(ctx, &mut action) == RF_SUCCESS {
-            let name = String::from_utf8_lossy(std::slice::from_raw_parts(action.name as *const u8, action.nameLength)).into_owned();
-            let payload = String::from_utf8_lossy(std::slice::from_raw_parts(action.payload.string as *const u8, action.payload.stringLength)).into_owned();
+            let name = String::from_utf8_lossy(std::slice::from_raw_parts(action.name.cast::<u8>(), action.nameLength)).into_owned();
+            let payload = String::from_utf8_lossy(std::slice::from_raw_parts(action.payload.string.cast::<u8>(), action.payload.stringLength)).into_owned();
             names.push(format!("{name} {payload}"));
         }
         assert_eq!(names, vec!["graph.connect a.out->b.in"]);

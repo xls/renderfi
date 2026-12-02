@@ -64,6 +64,14 @@ impl FileFaces {
 
         let Style { weight, width, italic, monospace } = style(data, &dir);
         let color = [b"COLR", b"CBDT", b"sbix", b"SVG "].iter().any(|tag| dir.find(data, tag).is_some());
+        // colour bitmaps this crate cannot decode (iOS's emoji font): the
+        // face is left out, so its characters go to the next face or to
+        // the cluster fallback (which draws them with the system)
+        if let Some(sbix) = dir.find(data, b"sbix")
+            && !crate::bitmap::sbix_drawable(sbix.get(data), num_glyphs)
+        {
+            return None;
+        }
 
         let cov = match dir.find(data, b"cmap").and_then(|t| font::select_cmap(data, t)) {
             Some(cmap) => {

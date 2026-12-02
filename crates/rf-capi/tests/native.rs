@@ -148,7 +148,7 @@ unsafe extern "C" fn event(instance: *mut c_void, widget: RfWidget, e: *const Rf
             (e.key == RF_KEY_CHARACTER) as RfBool32
         }
         RF_WIDGET_EVENT_TEXT => {
-            let t = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(e.text as *const u8, e.textLength)) };
+            let t = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(e.text.cast::<u8>(), e.textLength)) };
             l.lines.push(format!("text {t}"));
             1
         }
@@ -157,7 +157,7 @@ unsafe extern "C" fn event(instance: *mut c_void, widget: RfWidget, e: *const Rf
             0
         }
         RF_WIDGET_EVENT_ACCESS_ACTION => {
-            let t = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(e.text as *const u8, e.textLength)) };
+            let t = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(e.text.cast::<u8>(), e.textLength)) };
             l.lines.push(format!("access {} {t}", e.accessId));
             1
         }
@@ -279,7 +279,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
         let mut text = std::ptr::null();
         let mut len = 0usize;
         assert_eq!(rfDumpTree(ctx, &mut text, &mut len), RF_SUCCESS);
-        let dump = std::str::from_utf8(std::slice::from_raw_parts(text as *const u8, len)).unwrap().to_string();
+        let dump = std::str::from_utf8(std::slice::from_raw_parts(text.cast::<u8>(), len)).unwrap().to_string();
         assert!(dump.contains("meter #m [10 10 200x30]"), "{dump}");
         let dir = std::env::temp_dir().join("renderfi-capi-native-test.png");
         let path = dir.to_str().unwrap();
@@ -293,7 +293,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
 
         // accessibility: the widget's own node inside the node's group
         assert_eq!(rfDumpAccessibility(ctx, &mut text, &mut len), RF_SUCCESS);
-        let dump = std::str::from_utf8(std::slice::from_raw_parts(text as *const u8, len)).unwrap().to_string();
+        let dump = std::str::from_utf8(std::slice::from_raw_parts(text.cast::<u8>(), len)).unwrap().to_string();
         assert!(dump.contains("meter \"Level\" value=\"50%\" [10 10 200x30] (increment)"), "{dump}");
 
         // a press at local (150, 5): events are local, the action comes out
@@ -310,9 +310,9 @@ fn a_c_widget_measures_paints_and_handles_input() {
         let mut a: RfAction = std::mem::zeroed();
         while rfNextAction(ctx, &mut a) == RF_SUCCESS {
             if a.event == RF_ACTION_EMIT {
-                let name = std::str::from_utf8(std::slice::from_raw_parts(a.name as *const u8, a.nameLength)).unwrap();
+                let name = std::str::from_utf8(std::slice::from_raw_parts(a.name.cast::<u8>(), a.nameLength)).unwrap();
                 assert_eq!(a.payload.r#type, RF_VALUE_TYPE_STRING);
-                let payload = std::str::from_utf8(std::slice::from_raw_parts(a.payload.string as *const u8, a.payload.stringLength)).unwrap();
+                let payload = std::str::from_utf8(std::slice::from_raw_parts(a.payload.string.cast::<u8>(), a.payload.stringLength)).unwrap();
                 actions.push(format!("{name} {payload}"));
             }
         }
@@ -431,7 +431,7 @@ unsafe extern "C" fn levels_inspect(instance: *mut c_void, widget: RfWidget, b: 
 
 unsafe extern "C" fn levels_set_region(instance: *mut c_void, widget: RfWidget, path: *const c_char, pathLength: usize, name: *const c_char, nameLength: usize, pValue: *const RfValue) -> RfResult {
     let l = unsafe { levels(instance) };
-    let text = |p: *const c_char, n: usize| unsafe { std::str::from_utf8(std::slice::from_raw_parts(p as *const u8, n)).unwrap().to_string() };
+    let text = |p: *const c_char, n: usize| unsafe { std::str::from_utf8(std::slice::from_raw_parts(p.cast::<u8>(), n)).unwrap().to_string() };
     let (path, name, v) = (text(path, pathLength), text(name, nameLength), unsafe { &*pValue });
     let row: usize = path.strip_prefix("row:").and_then(|r| r.parse().ok()).unwrap();
     let shown = if v.r#type == RF_VALUE_TYPE_FLOAT { v.number[0].to_string() } else { text(v.string, v.stringLength) };
@@ -454,13 +454,13 @@ unsafe extern "C" fn levels_set_region(instance: *mut c_void, widget: RfWidget, 
 unsafe fn dump_parts(ctx: RfContext, node: RfNode) -> (RfResult, String) {
     let (mut text, mut len) = (std::ptr::null(), 0usize);
     let r = unsafe { rfDumpRegions(ctx, node, &mut text, &mut len) };
-    (r, if len == 0 { String::new() } else { unsafe { std::str::from_utf8(std::slice::from_raw_parts(text as *const u8, len)).unwrap().to_string() } })
+    (r, if len == 0 { String::new() } else { unsafe { std::str::from_utf8(std::slice::from_raw_parts(text.cast::<u8>(), len)).unwrap().to_string() } })
 }
 
 unsafe fn last_error(ctx: RfContext) -> String {
     let (mut p, mut n) = (std::ptr::null(), 0usize);
     unsafe { rfGetLastError(ctx, &mut p, &mut n) };
-    unsafe { std::str::from_utf8(std::slice::from_raw_parts(p as *const u8, n)).unwrap().to_string() }
+    unsafe { std::str::from_utf8(std::slice::from_raw_parts(p.cast::<u8>(), n)).unwrap().to_string() }
 }
 
 unsafe fn register(ctx: RfContext, name: &str, table: &RfNativeWidgetInfo) {

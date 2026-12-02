@@ -17,7 +17,7 @@ unsafe fn actions(ctx: RfContext) -> Vec<(RfActionEvent, String, f32, Option<f64
     let mut out = Vec::new();
     let mut a: RfAction = unsafe { std::mem::zeroed() };
     while unsafe { rfNextAction(ctx, &mut a) } == RF_SUCCESS {
-        let name = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(a.name as *const u8, a.nameLength) }).into_owned();
+        let name = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(a.name.cast::<u8>(), a.nameLength) }).into_owned();
         let payload = (a.payload.r#type == RF_VALUE_TYPE_FLOAT).then(|| a.payload.number[0]);
         out.push((a.event, name, a.vx, payload));
     }

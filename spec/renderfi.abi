@@ -135,6 +135,7 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_TERMINAL_INFO 97
   RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO 98
   RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO 99
+  RF_STRUCTURE_TYPE_SHARE_INFO 100
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -397,7 +398,7 @@ struct RfScrollToInfo size=40 align=8
   setX offset=24 size=4
   setY offset=28 size=4
   behavior offset=32 size=4
-struct RfCssEnvInfo size=56 align=8
+struct RfCssEnvInfo size=72 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   safeAreaInsetTop offset=16 size=4
@@ -406,6 +407,8 @@ struct RfCssEnvInfo size=56 align=8
   safeAreaInsetLeft offset=28 size=4
   hasTitlebarArea offset=32 size=4
   titlebarArea offset=36 size=16
+  hasKeyboardArea offset=52 size=4
+  keyboardArea offset=56 size=16
 struct RfScrollToIndexInfo size=32 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -1189,6 +1192,7 @@ struct RfWindowCreateInfo size=128 align=8
   parent offset=80 size=8
   anchor offset=88 size=16
   grab offset=104 size=4
+  fullscreen offset=108 size=4
   stateKey offset=112 size=8
   stateKeyLength offset=120 size=8
 struct RfWindowState size=72 align=8
@@ -1221,6 +1225,7 @@ enum RfAppEventType
   RF_APP_EVENT_FILES_CHOSEN 9
   RF_APP_EVENT_REQUEST_FAILED 10
   RF_APP_EVENT_LIFECYCLE 11
+  RF_APP_EVENT_SHARED 12
 enum RfLifecycle
   RF_LIFECYCLE_SHOWN 0
   RF_LIFECYCLE_HIDDEN 1
@@ -1458,6 +1463,17 @@ fn rfSetWindowVisible(RfWindow, RfBool32) -> RfResult
 fn rfFocusWindow(RfWindow) -> RfResult
 fn rfSetWindowFullscreen(RfWindow, RfBool32) -> RfResult
 fn rfSetWindowMaximized(RfWindow, RfBool32) -> RfResult
+enum RfHaptic
+  RF_HAPTIC_SELECTION 0
+  RF_HAPTIC_LIGHT 1
+  RF_HAPTIC_MEDIUM 2
+  RF_HAPTIC_HEAVY 3
+  RF_HAPTIC_SOFT 4
+  RF_HAPTIC_RIGID 5
+  RF_HAPTIC_SUCCESS 6
+  RF_HAPTIC_WARNING 7
+  RF_HAPTIC_ERROR 8
+fn rfPlayHaptic(RfApp, RfHaptic) -> RfResult
 fn rfSetPreventQuit(RfApp, RfBool32) -> RfResult
 fn rfOpenSavedState(RfApp, const RfSavedStateInfo*) -> RfResult
 fn rfGetSavedValue(RfApp, const char*, size_t, const char**, size_t*) -> RfResult
@@ -1468,6 +1484,19 @@ fn rfSetClipboardText(RfWindow, const char*, size_t) -> RfResult
 fn rfRequestClipboardText(RfWindow) -> RfResult
 fn rfShowFileDialog(RfApp, const RfFileDialogInfo*, uint64_t*) -> RfResult
 fn rfOpenUrl(RfApp, const char*, size_t, uint64_t*) -> RfResult
+struct RfShareInfo size=80 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  title offset=16 size=8
+  titleLength offset=24 size=8
+  text offset=32 size=8
+  textLength offset=40 size=8
+  url offset=48 size=8
+  urlLength offset=56 size=8
+  files offset=64 size=8
+  filesLength offset=72 size=8
+fn rfShare(RfApp, const RfShareInfo*, uint64_t*) -> RfResult
+fn rfCanShare() -> RfBool32
 fn rfNextAppEvent(RfApp, RfAppEvent*) -> RfResult
 fn rfRun(RfApp, RfFrameFn, void*) -> RfResult
 fn rfPollEvents(RfApp, uint64_t) -> RfResult

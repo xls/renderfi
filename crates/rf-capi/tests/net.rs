@@ -85,12 +85,12 @@ fn fetch_socket_and_storage() {
         assert_eq!(rfStorageSetItem(ctx, k.as_ptr() as *const c_char, k.len(), v.as_ptr() as *const c_char, v.len()), RF_SUCCESS);
         let (mut p, mut n) = (std::ptr::null(), 0);
         assert_eq!(rfStorageGetItem(ctx, k.as_ptr() as *const c_char, k.len(), &mut p, &mut n), RF_SUCCESS);
-        assert_eq!(bytes(p as *const u8, n), b"dark");
+        assert_eq!(bytes(p.cast::<u8>(), n), b"dark");
         let mut count = 0;
         assert_eq!(rfStorageGetCount(ctx, &mut count), RF_SUCCESS);
         assert_eq!(count, 1);
         assert_eq!(rfStorageGetKey(ctx, 0, &mut p, &mut n), RF_SUCCESS);
-        assert_eq!(bytes(p as *const u8, n), b"theme");
+        assert_eq!(bytes(p.cast::<u8>(), n), b"theme");
         assert_eq!(rfStorageGetKey(ctx, 1, &mut p, &mut n), RF_EMPTY);
         assert_eq!(rfStorageRemoveItem(ctx, k.as_ptr() as *const c_char, k.len()), RF_SUCCESS);
         assert_eq!(rfStorageGetItem(ctx, k.as_ptr() as *const c_char, k.len(), &mut p, &mut n), RF_EMPTY);
@@ -122,7 +122,7 @@ fn fetch_socket_and_storage() {
         let name = "content-TYPE";
         let (mut v, mut vn) = (std::ptr::null(), 0);
         assert_eq!(rfFetchGetHeader(ctx, f, name.as_ptr() as *const c_char, name.len(), &mut v, &mut vn), RF_SUCCESS);
-        assert_eq!(bytes(v as *const u8, vn), b"application/json");
+        assert_eq!(bytes(v.cast::<u8>(), vn), b"application/json");
         let mut state: RfFetchEvent = std::mem::zeroed();
         assert_eq!(rfFetchGetState(ctx, f, &mut state), RF_SUCCESS);
         assert_eq!((state.r#type, state.status), (RF_FETCH_EVENT_DONE, 200));
@@ -130,7 +130,7 @@ fn fetch_socket_and_storage() {
         let mut a: RfAction = std::mem::zeroed();
         let mut actions = 0;
         while rfNextAction(ctx, &mut a) == RF_SUCCESS {
-            assert_eq!((a.event, bytes(a.name as *const u8, a.nameLength)), (RF_ACTION_NET, &b"items.loaded"[..]));
+            assert_eq!((a.event, bytes(a.name.cast::<u8>(), a.nameLength)), (RF_ACTION_NET, &b"items.loaded"[..]));
             assert_eq!(a.payload.integer as u64, f);
             actions += 1;
         }
@@ -175,7 +175,7 @@ fn fetch_socket_and_storage() {
             pump(ctx, "socket events", || {
                 let mut e: RfSocketEvent = std::mem::zeroed();
                 while rfSocketNextEvent(ctx, sock, &mut e) == RF_SUCCESS {
-                    texts.push((e.r#type, String::from_utf8_lossy(bytes(e.text as *const u8, e.textLength)).into_owned(), e.code));
+                    texts.push((e.r#type, String::from_utf8_lossy(bytes(e.text.cast::<u8>(), e.textLength)).into_owned(), e.code));
                 }
                 texts.len() >= want
             });

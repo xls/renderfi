@@ -3,7 +3,7 @@
 //!
 //! Apps name formats by MIME type; macOS names them by pasteboard type
 //! (a UTI such as `public.utf8-plain-text`). The known pairs are in
-//! [`type_for`] and [`mime_for`]. Other MIME types are used as the
+//! `backend/apple.rs` (`uti_for`, `mime_for`, shared with iOS). Other MIME types are used as the
 //! pasteboard type as they are, so two renderfi apps can exchange their
 //! own formats.
 //!
@@ -15,6 +15,7 @@ use std::ffi::c_void;
 use rf_objc::{Bool, Id, NSUInteger, Obj, array_items, class, msg, ns_array, nsstring, string_from, url_path};
 
 use super::ffi::*;
+use crate::backend::apple::{mime_for, uti_for};
 use crate::backend::clipboard::{self, Answer, Want};
 use crate::{Event, MimeData, Selection, WindowId, mime, same_mime};
 
@@ -28,36 +29,8 @@ pub unsafe fn general() -> Id {
 }
 
 /// The pasteboard type (an `NSString`) for a MIME type.
-unsafe fn type_for(mime_type: &str) -> Obj {
-    // SAFETY: the constants are live NSStrings of AppKit.
-    unsafe {
-        let known = if same_mime(mime_type, mime::TEXT) {
-            NSPasteboardTypeString
-        } else if same_mime(mime_type, mime::HTML) {
-            NSPasteboardTypeHTML
-        } else if same_mime(mime_type, mime::PNG) {
-            NSPasteboardTypePNG
-        } else if same_mime(mime_type, mime::URI_LIST) {
-            NSPasteboardTypeFileURL
-        } else {
-            return nsstring(mime_type);
-        };
-        Obj::retained(known).expect("AppKit's pasteboard type names exist")
-    }
-}
-
-/// The MIME type for a pasteboard type. `None` for types we do not read.
-fn mime_for(pasteboard_type: &str) -> Option<&str> {
-    Some(match pasteboard_type {
-        "public.utf8-plain-text" => mime::TEXT,
-        "public.html" => mime::HTML,
-        // Most Mac apps copy images as TIFF; we hand them out as PNG.
-        "public.png" | "public.tiff" => mime::PNG,
-        "public.file-url" | "public.url" => mime::URI_LIST,
-        // A MIME type written by a renderfi app.
-        other if other.contains('/') => other,
-        _ => return None,
-    })
+fn type_for(mime_type: &str) -> Obj {
+    nsstring(uti_for(mime_type))
 }
 
 /// The MIME types a pasteboard offers, each once.

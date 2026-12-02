@@ -33,7 +33,7 @@ unsafe fn render(ctx: RfContext, i: &RfRenderToImageInfo) -> Result<Vec<u8>, RfR
 fn last_error(ctx: RfContext) -> String {
     let (mut p, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
     unsafe { rfGetLastError(ctx, &mut p, &mut n) };
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).into_owned()
+    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }).into_owned()
 }
 
 #[test]

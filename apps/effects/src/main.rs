@@ -34,7 +34,13 @@ use rf_platform as pf;
 use std::time::Duration;
 use renderfi::time::Instant;
 
+/// On iOS UIKit starts first and then runs the app's code
+/// (`rf_platform::launch`); elsewhere this just calls it.
 fn main() {
+    pf::launch(app_main);
+}
+
+fn app_main() {
     let mut platform = match pf::Platform::new() {
         Ok(p) => p,
         Err(e) => {
@@ -43,7 +49,7 @@ fn main() {
         }
     };
     let (width, height) = demo::SIZE;
-    let desc = pf::WindowDesc { title: "renderfi Effects".into(), width: width as u32, height: height as u32, app_id: "renderfi.effects".into(), ..Default::default() };
+    let desc = pf::WindowDesc { title: "renderfi Effects".into(), width: width as u32, height: height as u32, app_id: "renderfi.effects".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
     let mut window = platform.create_window(&desc).expect("create window");
     // declared after the window, so it is dropped (and its surface freed) first
     let mut renderer = Renderer::new(&window);

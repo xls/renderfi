@@ -22,6 +22,10 @@
 #
 # Then: python scripts\serve_web.py out\web\<package>
 #
+# It builds the project of the folder it runs in: the renderfi workspace,
+# or an app's own project (run renderfi's script from the app's folder;
+# out\web goes there). A project without a `web` profile gets `release`.
+#
 # More arguments go to cargo (`--no-default-features`, `--features x`), and
 # RF_WEB_NAME names the folder under out\web when it is not the package's
 # name (two builds of one package).
@@ -34,7 +38,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "win_common.ps1")
 
+# renderfi: the loader, the page and the helpers. The build is of the
+# project of the folder the script runs in (the renderfi workspace or an
+# app's own project), and out\web goes there.
 $root = Split-Path -Parent $PSScriptRoot
+$here = (Get-Location).Path
 $argv = @(Get-ArgList $args)
 if ($argv.Count -eq 0 -or -not $argv[0]) {
     Write-Err "usage: scripts\build_web.ps1 <package> [binary] [cargo arguments]"
@@ -47,11 +55,16 @@ $rest = @()
 if ($argv.Count -gt 2) { $rest = @($argv[2..($argv.Count - 1)]) }
 $name = $package
 if ($env:RF_WEB_NAME) { $name = $env:RF_WEB_NAME }
-$profile_name = "web"
-if ($env:RF_WEB_PROFILE) { $profile_name = $env:RF_WEB_PROFILE }
-
-Push-Location $root
+Push-Location $here
 try {
+    # the `web` profile is renderfi's (Cargo.toml); another project may have none
+    $root_manifest = (Invoke-Quiet cargo @("locate-project", "--workspace", "--message-format", "plain")) -join ""
+    $profile_name = "release"
+    if ($env:RF_WEB_PROFILE) {
+        $profile_name = $env:RF_WEB_PROFILE
+    } elseif (Select-String -Quiet -Pattern '^\[profile\.web\]' -Path $root_manifest) {
+        $profile_name = "web"
+    }
     & (Join-Path $PSScriptRoot "web_env.ps1")
     if ($LASTEXITCODE -ne 0) { exit 1 }
     $web_target = $env:WEB_TARGET
@@ -59,7 +72,8 @@ try {
     Invoke-Tool cargo (@("build", "--profile", $profile_name, "--target", $web_target, "-p", $package, "--bin", $binary) + $rest)
 
     # (the folder of a profile has the profile's name; `dev` is in `debug`)
-    $target_dir = "target"
+    $meta = (Invoke-Quiet cargo @("metadata", "--no-deps", "--format-version", "1")) -join "`n"
+    $target_dir = ($meta | ConvertFrom-Json).target_directory
     if ($env:CARGO_TARGET_DIR) { $target_dir = $env:CARGO_TARGET_DIR }
     $profile_dir = $profile_name
     if ($profile_name -eq "dev") { $profile_dir = "debug" }
@@ -84,11 +98,11 @@ try {
         Copy-Item -Force $built "$out\app.wasm"
         Write-Output "build_web: wasm-opt is not installed (the file stays as rustc made it)"
     }
-    Copy-Item -Force "web\renderfi.js" "$out\renderfi.js"
+    Copy-Item -Force (Join-Path $root "web\renderfi.js") "$out\renderfi.js"
     # (.NET reads and writes UTF-8 without a mark at the start; it needs full paths)
     $page = [IO.File]::ReadAllText((Join-Path $root "web\index.html"))
     $page = $page.Replace("<title>renderfi</title>", "<title>$name</title>")
-    [IO.File]::WriteAllText((Join-Path $root "$out\index.html"), $page)
+    [IO.File]::WriteAllText((Join-Path $here "$out\index.html"), $page)
 
     # the package's folder, from Cargo
     $json = (Invoke-Quiet cargo @("metadata", "--no-deps", "--format-version", "1")) -join "`n"
@@ -123,9 +137,9 @@ try {
         $list += "<li><a href=`"$app/`">$app</a></li>`n"
     }
     $list += "</ul>`n"
-    [IO.File]::WriteAllText((Join-Path $root "out\web\index.html"), $list)
+    [IO.File]::WriteAllText((Join-Path $here "out\web\index.html"), $list)
 
-    $wasm = Join-Path $root "$out\app.wasm"
+    $wasm = Join-Path $here "$out\app.wasm"
     $raw = (Get-Item $wasm).Length
     $memory = New-Object IO.MemoryStream
     $gzip = New-Object IO.Compression.GZipStream($memory, [IO.Compression.CompressionLevel]::Optimal, $true)
@@ -134,7 +148,7 @@ try {
     $gzip.Dispose()
     $zipped = $memory.Length
     Write-Output "build_web: $out\app.wasm: $raw bytes, $zipped bytes gzipped"
-    Write-Output "build_web: python scripts\serve_web.py $out   # then open http://localhost:8000/"
+    Write-Output "build_web: python $root\scripts\serve_web.py $out   # then open http://localhost:8000/"
 } finally {
     Pop-Location
 }

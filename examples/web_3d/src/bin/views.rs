@@ -21,7 +21,7 @@ struct App {
 impl rf_app::App for App {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
         let (width, height) = web_3d::pipeline::SIZE;
-        let desc = pf::WindowDesc { title: "renderfi 3D views".into(), width, height, app_id: "renderfi.web-3d-views".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "renderfi 3D views".into(), width, height, app_id: "renderfi.web-3d-views".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let mut window = AppWindow::open(platform, &desc, web_3d::pipeline::ui(), None)?;
         // the scenes go to the GPU renderer once; the CPU renderer has no
         // render targets and shows the views empty

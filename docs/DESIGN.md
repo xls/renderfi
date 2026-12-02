@@ -507,7 +507,7 @@ crate (the core does not know it).
     exponential decay, `to - v * tau * e^(-t / tau)` with tau 0.35 s, so
     it travels `v * tau`. A touch stops it. With macOS momentum the system
     flings, renderfi follows its deltas.
-  - Rubber band (`ScrollConfig::rubber_band`, on by default on macOS): past
+  - Rubber band (`ScrollConfig::rubber_band`, on by default on macOS and iOS): past
     an edge a touchpad pulls with growing resistance, at most 40% of the
     view; letting go, a critically damped spring brings it back. A fling
     that hits an edge bounces on the same spring (its speed is capped so
@@ -3656,7 +3656,7 @@ Latin, Cyrillic, Greek and CJK get stem fitting but no shared heights (the
   `~/.local/share/fonts`, `~/.fonts`, plus `<dir>` entries of fontconfig's
   files). Per face: family, weight, width, italic, monospace, colour, and
   the cmap coverage as ranges. A cache file
-  (`$XDG_CACHE_HOME/renderfi/fonts-v1.bin`) keyed by path, size and mtime
+  (`$XDG_CACHE_HOME/renderfi/fonts-v2.bin`) keyed by path, size and mtime
   makes the next start a directory walk. The OS parts are in `system/os.rs`
   (Windows and macOS list their font folders; DirectWrite and CoreText are
   TODO).
@@ -4291,18 +4291,22 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   no per-frame work.
 - **Network.** rf-http: plain HTTP over `TcpStream` everywhere; HTTPS
   through the OS stack (libcurl via rf-syslib on Linux, NSURLSession on
-  Apple, WinHTTP on Windows; Apple and Windows untested so far; Android:
-  later, through JNI). Apps with their own TLS plug in an async source.
+  Apple, WinHTTP on Windows, Java's `HttpURLConnection` on Android through
+  JNI (`rf_http::android_sys`, the Java side `com.renderfi.Net`); Apple,
+  Windows and Android untested so far). Apps with their own TLS plug in an
+  async source.
 - **rf-net (optional, not in the core).** The network layer an app ported
   from the web needs: fetch-style HTTP, WebSockets, Server-Sent Events and
   a small `localStorage` (guide: networking.md). It shares rf-http's OS
-  tables (`rf_http::curl_sys`, `rf_http::winhttp_sys`, so libcurl is opened
-  once) and adds NSURLSession, the browser's `fetch` and `WebSocket`, and a
-  mock. A transport does one exchange and nothing else; the client does
+  tables (`rf_http::curl_sys`, `rf_http::winhttp_sys`,
+  `rf_http::android_sys`, so libcurl is opened once) and adds NSURLSession,
+  the browser's `fetch` and `WebSocket`, and a mock. A transport does one exchange and nothing else; the client does
   redirects, cookies (a jar per client) and the `Check` of every URL, so
   they behave the same on every stack. libcurl has no WebSocket API before
   7.86 (and distributions build it without), so on Linux its connect-only
-  mode carries rf-net's own framing (RFC 6455). Async without a runtime:
+  mode carries rf-net's own framing (RFC 6455). Android has no WebSocket
+  client in Java: there a Java `Socket` (`SSLSocket` for wss) carries the
+  same framing. Async without a runtime:
   a request is a `Future` fed by a worker thread (a few threads of
   `rf_util::pool`; streams get their own), and `UiExecutor` runs tasks on
   the UI thread when the platform's wake says one can go on. The C API

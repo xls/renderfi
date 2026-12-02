@@ -1,6 +1,18 @@
-//! macOS: AppKit panels, UserNotifications and NSWorkspace, through the
-//! Objective-C runtime (the shared `rf-objc` crate). Public APIs only, App Store and
-//! sandbox safe.
+//! macOS and iOS, through the Objective-C runtime (the shared `rf-objc`
+//! crate). Public APIs only, App Store and sandbox safe. Notifications
+//! (`notify.rs`, UserNotifications) are the same on both; dialogs and
+//! opening URLs are per OS:
+//!
+//! - iOS (`picker.rs`): `UIDocumentPickerViewController` to open files
+//!   (copies the app may read) and folders; a save dialog gives a path in
+//!   the app's Documents folder at once (iOS has no save panel); with
+//!   `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace` in the
+//!   Info.plist the Files app shows that folder. `-[UIApplication
+//!   openURL:options:completionHandler:]` opens URLs.
+//!   `UIActivityViewController` shares (the only Apple backend that does:
+//!   macOS answers `Failed`).
+//!
+//! macOS:
 //!
 //! - Dialogs: `NSOpenPanel` / `NSSavePanel`, as a sheet on the parent
 //!   window (`beginSheetModalForWindow:completionHandler:`) or as their own
@@ -26,10 +38,15 @@
 //! Everything AppKit runs on the main thread (`rf_objc::on_main`), so the
 //! calls work from any thread.
 
+#[cfg(target_os = "macos")]
 mod dialog;
 mod notify;
+#[cfg(target_os = "ios")]
+mod picker;
 
-use rf_objc::{Id, class, msg, nsstring};
+use rf_objc::{Id, nsstring};
+#[cfg(target_os = "macos")]
+use rf_objc::{class, msg};
 
 /// An `NSString` to pass as an argument: it lives until the current
 /// autorelease pool ends (`rf_objc::on_main` opens one).
@@ -38,25 +55,33 @@ fn ns(s: &str) -> Id {
 }
 
 use super::{Backend, DialogKind};
-use crate::{Event, FileDialog, Handle, Notification, Options, RequestId};
+use crate::{FileDialog, Handle, Notification, Options, RequestId};
+#[cfg(target_os = "ios")]
+use crate::Share;
+#[cfg(target_os = "macos")]
+use crate::Event;
 
-pub(crate) struct MacOs {
+pub(crate) struct Apple {
     handle: Handle,
 }
 
-impl MacOs {
-    pub(crate) fn new(_options: &Options, handle: Handle) -> MacOs {
-        MacOs { handle }
+impl Apple {
+    pub(crate) fn new(_options: &Options, handle: Handle) -> Apple {
+        Apple { handle }
     }
 }
 
+#[cfg(target_os = "macos")]
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
 
-impl Backend for MacOs {
+impl Backend for Apple {
     fn dialog(&mut self, id: RequestId, kind: DialogKind, d: &FileDialog) {
         let (d, handle) = (d.clone(), self.handle.clone());
+        #[cfg(target_os = "macos")]
         rf_objc::on_main(move || dialog::show(id, kind, &d, handle));
+        #[cfg(target_os = "ios")]
+        rf_objc::on_main(move || picker::show(id, kind, &d, handle));
     }
 
     fn notify(&mut self, id: RequestId, n: &Notification) {
@@ -69,6 +94,19 @@ impl Backend for MacOs {
         rf_objc::on_main(move || notify::close(id, handle));
     }
 
+    #[cfg(target_os = "ios")]
+    fn open(&mut self, id: RequestId, url: &str) {
+        let (url, handle) = (url.to_string(), self.handle.clone());
+        rf_objc::on_main(move || picker::open(id, &url, handle));
+    }
+
+    #[cfg(target_os = "ios")]
+    fn share(&mut self, id: RequestId, s: &Share, _: &Handle) {
+        let (s, handle) = (s.clone(), self.handle.clone());
+        rf_objc::on_main(move || picker::share(id, &s, handle));
+    }
+
+    #[cfg(target_os = "macos")]
     fn open(&mut self, id: RequestId, url: &str) {
         let (url, handle) = (url.to_string(), self.handle.clone());
         rf_objc::on_main(move || {

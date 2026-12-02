@@ -212,7 +212,7 @@ fn the_checklist_runs_from_c() {
         assert_eq!(unsafe { rfCheckNativeWidgets(app.0, &info, &mut count, std::ptr::null_mut()) }, RF_SUCCESS);
         let mut out: Vec<RfWidgetProblem> = (0..count).map(|_| unsafe { std::mem::zeroed() }).collect();
         assert_eq!(unsafe { rfCheckNativeWidgets(app.0, &info, &mut count, out.as_mut_ptr()) }, RF_SUCCESS);
-        let s = |p: *const c_char, n: usize| String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).into_owned();
+        let s = |p: *const c_char, n: usize| String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }).into_owned();
         out.iter().map(|p| (s(p.r#type, p.typeLength), p.rule, s(p.message, p.messageLength))).collect()
     };
     assert_eq!(run(std::ptr::null_mut(), "c-chip"), [], "the chip keeps every rule");
