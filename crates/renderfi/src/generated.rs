@@ -121,11 +121,14 @@ impl Ui {
     pub(crate) fn sync_generated(&mut self) -> bool {
         let mut styled = std::mem::take(&mut self.frame.styled_nodes);
         let base = self.frame.generated;
-        if (styled.is_empty() && self.counters.changed.is_empty()) || base == 0 {
+        // (every user whose counters changed since the last look: also in
+        // a round of the update that ran before this one)
+        let counted = std::mem::take(&mut self.counters.for_generated);
+        if (styled.is_empty() && counted.is_empty()) || base == 0 {
             return false;
         }
         // the nodes whose counters changed show them again (counters.rs)
-        for &n in &self.counters.changed {
+        for &n in &counted {
             match self.ctx.node(n) {
                 Some(node) if node.ty.0.wrapping_sub(base) < 2 => styled.extend(node.parent),
                 Some(_) => styled.push(n),

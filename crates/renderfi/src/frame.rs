@@ -9541,7 +9541,7 @@ impl FrameState {
         }
         self.media = media;
         // (the names in use are found again after a change of the tree)
-        if all || !ctx.tree().changed().is_empty() {
+        if all || !ctx.tree().changed().is_empty() || !ctx.tree().selector_changes().is_empty() {
             self.names_in_use.forget();
         }
         let dirty = std::mem::take(&mut self.style_dirty);

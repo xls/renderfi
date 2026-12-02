@@ -56,6 +56,12 @@ pub(crate) struct Counters {
     dirty: bool,
     /// The users whose counters changed in the last walk.
     pub changed: Vec<NodeId>,
+    /// The users whose counters changed since `Ui::sync_generated` last
+    /// looked: their generated content is made again there. Kept apart
+    /// from `changed`: a list marker that changes makes the update run
+    /// again, with another walk, before the generated content is looked
+    /// at.
+    pub for_generated: Vec<NodeId>,
     /// The generated nodes with quote keywords: what each does to the
     /// quote depth (see `rf_markup::Content::quote_steps`).
     quotes: FastMap<NodeId, Vec<i8>>,
@@ -233,6 +239,7 @@ impl Ui {
             if self.counters.at.get(&n).is_none_or(|old| **old != snap) {
                 self.counters.at.insert(n, Arc::new(snap));
                 self.counters.changed.push(n);
+                self.counters.for_generated.push(n);
             }
         }
     }
