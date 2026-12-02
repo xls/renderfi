@@ -41,6 +41,20 @@
 //!   app must say so in code with [`Protocol::LocalOnlyInRelease`], for
 //!   example behind a command line flag of its own.
 //!
+//! **Remote devices.** An app on a phone is inspected and profiled from
+//! the desktop (`rf-inspect-ui --connect`, `rf-inspect --connect`). With
+//! `RF_INSPECT=remote` the protocol also listens on the device's own
+//! 127.0.0.1 (for a port forwarded over USB), with `RF_INSPECT=lan` on its
+//! address in the local network; `RF_INSPECT_PORT` is the port. A client
+//! there attaches with the **pairing code** that the app shows in a small
+//! banner and in the log ([`pairing`]). The listener is in debug builds
+//! and in builds with the feature `remote-inspect`; any other release
+//! build has no such code, whatever the environment says
+//! (`rf_inspect::REMOTE_BUILT`). The feature is the app's yes for release
+//! builds: with it the remote listener needs no
+//! [`Protocol::LocalOnlyInRelease`], only the variable. See
+//! docs/guide/inspecting.md, "Remote devices".
+//!
 //! **Measurement.** A tool over the app or in its own window is a UI of
 //! its own: its style, layout, drawing and present run on the tool's trace
 //! lane ("profiler", "inspector"), with no frame mark; its GPU time goes to
@@ -56,7 +70,8 @@ use rf_platform as pf;
 use rf_profiler::Profiler;
 use rf_tool::{Mode, Tool};
 use rf_util::time::Instant;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Duration;
 
 /// A tool's own UI, drawn over the app's ([`Renderer::draw_frame`]).
@@ -111,6 +126,7 @@ pub fn install(ui: &mut Ui) {
 /// of the ones it has.
 pub fn install_with(ui: &mut Ui, tools: Tools) {
     crate::remove_add_in::<InspectorTool>(ui);
+    crate::remove_add_in::<PairingBanner>(ui);
     crate::remove_add_in::<ProfilerTool>(ui);
     // (the inspector first: while it picks, the pointer is its own; the
     // profiler is drawn last, with the newest numbers on top)
@@ -124,8 +140,13 @@ pub fn install_with(ui: &mut Ui, tools: Tools) {
             options.edit_hotkey = None;
             options.edit_at_start = false;
         }
-        let inspector = InspectorTool { tool: ToolAddIn::new(Inspector::with_options(options)), protocol: tools.protocol, server: None, server_decided: false };
+        let banner = Rc::new(RefCell::new(String::new()));
+        let inspector = InspectorTool { tool: ToolAddIn::new(Inspector::with_options(options)), protocol: tools.protocol, server: None, server_decided: false, banner: banner.clone(), told: String::new() };
         crate::add_in(ui, inspector);
+        // the banner with the pairing code, only when a remote listener can come
+        if tools.protocol != Protocol::Off && remote_options(&rf_inspector::InspectEnv::read()).is_some() {
+            crate::add_in(ui, PairingBanner { line: banner, shown: String::new(), own: None, lane: std::sync::Mutex::new(rf_trace::Lane::new("pairing banner", rf_trace::LaneKind::Tool)) });
+        }
     }
     if tools.profiler {
         match Profiler::new(ui) {
@@ -166,9 +187,48 @@ pub fn is_editing(ui: &mut Ui) -> bool {
     with_inspector(ui, |i, _| i.tool.tool.is_editing()).unwrap_or(false)
 }
 
-/// Where the inspection protocol listens, when it is on.
+/// Where the inspection protocol listens on this computer (its local
+/// socket), when that is on.
 pub fn endpoint(ui: &mut Ui) -> Option<rf_inspect::Endpoint> {
     with_inspector(ui, |i, _| i.endpoint().cloned()).flatten()
+}
+
+/// The remote listener, when it is on (`RF_INSPECT=remote` or `lan`, see
+/// the module text): its address, the pairing code a new client needs,
+/// and how many remote clients are attached. The app shows the same in
+/// its banner and its log; an app with a debug menu of its own can show
+/// it there.
+pub fn pairing(ui: &mut Ui) -> Option<rf_inspect::Pairing> {
+    with_inspector(ui, |i, _| i.pairing()).flatten()
+}
+
+/// The remote listener that the environment asks for, when this build has
+/// one: `RF_INSPECT=remote` (the device's own 127.0.0.1, for a forwarded
+/// USB port) or `lan` (one address of the local network: `RF_INSPECT_BIND`,
+/// else the address of the default route). `RF_INSPECT_PORT` is the port.
+fn remote_options(env: &rf_inspector::InspectEnv) -> Option<rf_inspect::Remote> {
+    if !rf_inspect::REMOTE_BUILT || env.off || !(env.remote || env.lan) {
+        return None;
+    }
+    let port = rf_util::env::number::<u16>("RF_INSPECT_PORT").unwrap_or(rf_inspect::pair::REMOTE_PORT);
+    if !env.lan {
+        return Some(rf_inspect::Remote::usb(port));
+    }
+    let named = rf_util::env::text("RF_INSPECT_BIND");
+    let bind = match &named {
+        Some(text) => text.parse().ok(),
+        None => rf_inspect::Remote::lan_address(),
+    };
+    match bind {
+        Some(bind) => Some(rf_inspect::Remote { bind, port }),
+        None => {
+            match named {
+                Some(text) => note!("inspect: RF_INSPECT_BIND={text} is not an address; the remote listener is on 127.0.0.1 only"),
+                None => note!("inspect: this device has no network address; the remote listener is on 127.0.0.1 only"),
+            }
+            Some(rf_inspect::Remote::usb(port))
+        }
+    }
 }
 
 // ---- no line at all: the environment -------------------------------------
@@ -364,12 +424,17 @@ pub struct InspectorTool {
     server: Option<rf_inspect::Server>,
     /// The server was started, or it was decided not to.
     server_decided: bool,
+    /// The line of the pairing banner ([`PairingBanner`] shows it).
+    banner: Rc<RefCell<String>>,
+    /// The pairing code that was written to the log last.
+    told: String,
 }
 
 impl InspectorTool {
     /// Where the inspection protocol listens, when it is on.
     pub fn endpoint(&self) -> Option<&rf_inspect::Endpoint> {
-        self.server.as_ref().map(|s| s.endpoint())
+        // (a server with the remote listener alone has no endpoint file)
+        self.server.as_ref().filter(|s| s.has_local()).map(|s| s.endpoint())
     }
 
     /// The inspector's own window, while it is open.
@@ -377,35 +442,72 @@ impl InspectorTool {
         self.tool.window()
     }
 
-    /// Start the protocol's socket when it should be on (see the module
-    /// text). `RF_INSPECT=tcp` listens on TCP.
+    /// The remote listener, when it is on: see [`pairing`].
+    pub fn pairing(&self) -> Option<rf_inspect::Pairing> {
+        self.server.as_ref().and_then(|s| s.pairing())
+    }
+
+    /// Start the protocol's sockets when they should be on (see the module
+    /// text). `RF_INSPECT=tcp` listens on TCP; `remote` and `lan` add the
+    /// remote listener.
     fn start_server(&mut self, cx: &mut FrameContext) {
         self.server_decided = true;
-        let allowed = match self.protocol {
+        let env = rf_inspector::InspectEnv::read();
+        if self.protocol == Protocol::Off || env.off {
+            return;
+        }
+        let local_allowed = match self.protocol {
             Protocol::Off => false,
             Protocol::LocalOnly => cfg!(debug_assertions),
             Protocol::LocalOnlyInRelease => true,
         };
-        if !allowed {
-            return;
-        }
-        let env = rf_inspector::InspectEnv::read();
         let (debug, mode) = (cx.ui.is_debug(), cx.ui.mode().name().to_string());
         let Some(platform) = cx.platform() else { return };
-        let on = !env.off && (env.asked || (debug && platform.backend() != pf::Backend::Headless));
-        if !on {
+        let local = local_allowed && (env.asked || (debug && platform.backend() != pf::Backend::Headless));
+        // (a build without the remote listener gives none here, whatever the variable says)
+        let remote = remote_options(&env);
+        if !local && remote.is_none() {
             return;
         }
-        let options = rf_inspect::ServerOptions { app: self.tool.tool.agent.app.clone(), mode, dir: None, tcp: env.tcp };
+        let options = rf_inspect::ServerOptions { app: self.tool.tool.agent.app.clone(), mode, dir: None, tcp: env.tcp, remote, no_local: !local };
         match rf_inspect::Server::start(options) {
             Ok(server) => {
                 let waker = platform.waker();
                 server.set_waker(move || waker.wake());
-                let e = server.endpoint();
-                note!("inspect: {} (pid {}) can be inspected: rf-inspect --pid {} tree", e.app, e.pid, e.pid);
+                if server.has_local() {
+                    let e = server.endpoint();
+                    note!("inspect: {} (pid {}) can be inspected: rf-inspect --pid {} tree", e.app, e.pid, e.pid);
+                }
+                if let Some(why) = server.remote_error() {
+                    note!("inspect: no remote listener ({why})");
+                }
                 self.server = Some(server);
             }
             Err(e) => note!("inspect: the inspection protocol is off ({e})"),
+        }
+    }
+
+    /// The pairing banner's line follows the remote listener: the address
+    /// and the code while no remote client is attached, nothing while one
+    /// is. A new code also goes to the log.
+    fn follow_pairing(&mut self) {
+        let Some(p) = self.pairing() else { return };
+        let line = if p.clients > 0 {
+            String::new()
+        } else if p.locked.is_some() {
+            format!("Remote inspection  {}  too many wrong codes: wait", p.address)
+        } else {
+            format!("Remote inspection  {}  code {}", p.address, rf_inspect::pair::code_text(&p.code))
+        };
+        if self.told != p.code {
+            note!("inspect: remote inspection on {}, pairing code {}", p.address, rf_inspect::pair::code_text(&p.code));
+            if !p.address.ip().is_loopback() {
+                note!("inspect: the connection is not encrypted: use it on a network you trust, or use USB (RF_INSPECT=remote)");
+            }
+            self.told = p.code;
+        }
+        if *self.banner.borrow() != line {
+            *self.banner.borrow_mut() = line;
         }
     }
 
@@ -461,14 +563,82 @@ impl AddIn for InspectorTool {
             self.start_server(cx);
         }
         self.serve(cx);
+        self.follow_pairing();
         self.tool.frame(cx)
     }
     fn timeout(&self, ui: &Ui) -> Option<Duration> {
         let server = self.server.as_ref().and_then(|s| if self.tool.tool.agent.has_inputs() { Some(Duration::ZERO) } else { s.timeout() });
-        [self.tool.timeout(ui), server].into_iter().flatten().min()
+        // (a lock of the pairing ends by itself: the banner must follow)
+        let lock = self.pairing().and_then(|p| p.locked);
+        [self.tool.timeout(ui), server, lock].into_iter().flatten().min()
     }
     fn overlay(&mut self) -> Option<OverlayFrame<'_>> {
         self.tool.overlay()
+    }
+}
+
+// ---- the pairing banner ------------------------------------------------------
+
+const BANNER: &str = r##"<box style="flex-direction: column; align-items: center; padding: 56 8 8 8; width: 100%; height: 100%">
+  <box style="padding: 4 12; border-radius: 8; background-color: #000000d8">
+    <text id="pairing" style="color: #ffd866; font-size: 13">-</text>
+  </box>
+</box>"##;
+
+/// The small banner at the top of the app's window that shows the remote
+/// listener's address and its pairing code while no remote client is
+/// attached. It is a UI of its own, drawn over the app, and it takes no
+/// input. It is only installed when the environment asks for a remote
+/// listener and the build has one.
+pub struct PairingBanner {
+    /// The line to show, as the inspector add-in sets it ("": none).
+    line: Rc<RefCell<String>>,
+    /// The line on show.
+    shown: String,
+    own: Option<(Ui, renderfi::NodeId)>,
+    lane: std::sync::Mutex<rf_trace::Lane>,
+}
+
+impl PairingBanner {
+    /// The line on show ("" while the banner is hidden).
+    pub fn text(&self) -> &str {
+        &self.shown
+    }
+}
+
+impl AddIn for PairingBanner {
+    fn name(&self) -> &str {
+        "pairing banner"
+    }
+
+    fn frame(&mut self, cx: &mut FrameContext) -> bool {
+        if *self.line.borrow() == self.shown {
+            return false;
+        }
+        self.shown.clone_from(&self.line.borrow());
+        if self.own.is_none() && !self.shown.is_empty() {
+            let mut ui = rf_tool::own_ui(cx.ui);
+            self.own = ui.load_markup(BANNER).ok().and_then(|root| {
+                ui.set_root(root).ok()?;
+                let text = ui.find("pairing")?;
+                Some((ui, text))
+            });
+        }
+        if let Some((ui, text)) = &mut self.own {
+            if ui.fonts().len() != cx.ui.fonts().len() {
+                rf_tool::share_fonts(ui, cx.ui);
+            }
+            let _ = ui.set(*text, "text", self.shown.as_str());
+        }
+        true
+    }
+
+    fn overlay(&mut self) -> Option<OverlayFrame<'_>> {
+        if self.shown.is_empty() {
+            return None;
+        }
+        let (ui, _) = self.own.as_mut()?;
+        Some(OverlayFrame { ui, lane: self.lane.lock().unwrap_or_else(|e| e.into_inner()) })
     }
 }
 
