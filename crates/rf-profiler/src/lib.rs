@@ -422,6 +422,8 @@ struct View {
     pane: Pane,
     /// The "Pause over" field must show the limit again (it was set in code).
     spike_changed: bool,
+    /// The records come from another process ([`Profiler::set_remote`]).
+    remote: bool,
 }
 
 impl Profiler {
@@ -457,6 +459,7 @@ impl Profiler {
             memory_request: None,
             pane: Pane::Counters,
             spike_changed: false,
+            remote: false,
         };
         Ok(Profiler { own: None, view })
     }
@@ -586,9 +589,13 @@ impl Profiler {
         view.place.window_redraw = true;
         if !view.place.open {
             view.place.open = true;
-            if !rf_trace::enabled() {
-                // nothing was recorded while closed: start a new picture
-                view.shared.model().collector.clear();
+            if !view.remote {
+                if !rf_trace::enabled() {
+                    // nothing was recorded while closed: start a new picture
+                    view.shared.model().collector.clear();
+                }
+                // (also when somebody else keeps tracing on now, `rf_trace::hold`:
+                // the viewer wants the records until it closes)
                 rf_trace::set_enabled(true);
             }
             view.seen = u64::MAX;
@@ -842,6 +849,48 @@ impl Profiler {
     /// starts a new live picture.
     pub fn set_paused(&mut self, paused: bool) {
         self.view.set_paused(paused);
+    }
+
+    /// Show the trace of **another process** (an app on a phone, over the
+    /// inspection protocol's `Profiler.data` events) in place of this
+    /// process's own. Call it before the viewer opens, then give it the
+    /// packets with [`Profiler::feed`]. Everything else is the same viewer:
+    /// frame gaps, bars, the flame chart, the zone table, counters, pause,
+    /// save and export.
+    ///
+    /// A remote viewer never turns the tracing of its own process on, and
+    /// it does not sample memory: its memory pane stays empty (the memory
+    /// would be the viewer's, not the app's).
+    pub fn set_remote(&mut self, remote: bool) {
+        if remote == self.view.remote {
+            return;
+        }
+        self.view.remote = remote;
+        let mut m = self.view.shared.model();
+        let keep = m.collector.keep_seconds();
+        m.collector = if remote { rf_trace::Collector::remote(keep) } else { rf_trace::Collector::new(keep) };
+        m.history.clear();
+        m.touch();
+        drop(m);
+        if self.view.place.open || self.view.options.background {
+            rf_trace::set_enabled(!remote);
+        }
+    }
+
+    /// True after [`Profiler::set_remote`].
+    pub fn is_remote(&self) -> bool {
+        self.view.remote
+    }
+
+    /// Records of the other process ([`Profiler::set_remote`]): the
+    /// `firstName`, `names` and `data` (decoded from base64) of one
+    /// `Profiler.data` event, and its `dropped` count, which shows with
+    /// the lost records in the toolbar. Returns the number of records. A
+    /// broken packet is an error; the viewer keeps what it has.
+    pub fn feed<S: AsRef<str>>(&mut self, first_name: u32, names: &[S], data: &[u8], dropped: u64) -> std::io::Result<usize> {
+        let mut m = self.view.shared.model();
+        m.collector.add_lost(dropped);
+        m.collector.feed(first_name, names, data)
     }
 
     /// Show a capture (a loaded file, a capture made by hand). The viewer is paused.
@@ -1136,7 +1185,7 @@ impl View {
             self.paused = false;
             self.shared.model().unfreeze();
         }
-        if !self.options.background {
+        if !self.options.background && !self.remote {
             rf_trace::set_enabled(false);
         }
     }
@@ -1149,6 +1198,11 @@ impl View {
     /// Sample the app's memory (twice a second), and do the memory
     /// buttons that need the app.
     fn memory(&mut self, app: &Ui, now: f64) {
+        if self.remote {
+            // (the memory here is the viewer's own, not the app's)
+            self.memory_request = None;
+            return;
+        }
         let request = self.memory_request.take();
         let mut m = self.shared.model();
         let due = !self.paused && (now - m.memory.sampled >= memory::SAMPLE_EVERY || now < m.memory.sampled);
@@ -1407,9 +1461,10 @@ impl View {
             let capture = m.collector.capture().clone();
             m.freeze(capture);
         } else {
-            m.collector.skip(); // what the app did while paused is not shown
             // (the first frame after it began before the pause: not a gap of the app)
-            m.history.skip_before(rf_trace::now_ns());
+            let now = m.collector.now_ns();
+            m.collector.skip(); // what the app did while paused is not shown
+            m.history.skip_before(now);
             m.unfreeze();
         }
     }
