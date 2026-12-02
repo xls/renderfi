@@ -23,6 +23,7 @@ pub const P_HELP_TEXT: i32 = 30013;
 pub const P_IS_CONTROL_ELEMENT: i32 = 30016;
 pub const P_IS_CONTENT_ELEMENT: i32 = 30017;
 pub const P_LABELED_BY: i32 = 30018;
+pub const P_IS_PASSWORD: i32 = 30019;
 pub const P_IS_OFFSCREEN: i32 = 30022;
 pub const P_ORIENTATION: i32 = 30023;
 pub const P_FRAMEWORK_ID: i32 = 30024;
@@ -312,7 +313,7 @@ pub(crate) fn value_text(item: &Item) -> Option<&str> {
 
 /// Can the Value pattern set the text?
 fn value_writable(item: &Item) -> bool {
-    item.is_text_field() && !item.disabled
+    item.writable()
 }
 
 pub(crate) fn toggle_state(item: &Item) -> i32 {
@@ -417,6 +418,9 @@ pub(crate) fn property<'a>(snap: &'a Snapshot, item: &'a Item, prop: i32) -> Val
             Some((at, n)) => Val::I32(if prop == P_POSITION_IN_SET { at } else { n }),
             None => Val::Empty,
         },
+        // a password field: its Value is mask dots, and password
+        // managers look for it
+        P_IS_PASSWORD => Val::Bool(item.protected),
         P_LABELED_BY => related(RelationKind::LabelledBy).and_then(|v| v.first().copied()).map_or(Val::Empty, Val::Element),
         P_DESCRIBED_BY => related(RelationKind::DescribedBy).map_or(Val::Empty, Val::Elements),
         P_CONTROLLER_FOR => related(RelationKind::ControllerFor).map_or(Val::Empty, Val::Elements),
@@ -663,6 +667,7 @@ pub(crate) fn events(old: &Snapshot, new: &Snapshot, changes: &[Change]) -> Vec<
             Change::Name(id) => prop(*id, P_NAME),
             Change::Description(id) => prop(*id, P_HELP_TEXT),
             Change::Role(id) => {
+                prop(*id, P_IS_PASSWORD);
                 prop(*id, P_CONTROL_TYPE);
                 prop(*id, P_LOCALIZED_CONTROL_TYPE);
             }
@@ -743,6 +748,8 @@ mod tests {
             expanded: None,
             selected: false,
             multiline: false,
+            protected: false,
+            readonly: false,
             level: 0,
             set_size: 0,
             pos_in_set: 0,
@@ -948,5 +955,34 @@ mod tests {
         assert!(ev.contains(&UiaEvent::ChildrenInvalidated(Some(id(1)))));
         assert!(ev.contains(&UiaEvent::Notify { id: id(2), text: "Saved".into(), assertive: true }));
         assert_eq!(property(&new, new.get(id(2)).unwrap(), P_LIVE_SETTING), Val::I32(LIVE_ASSERTIVE));
+    }
+
+    /// A login form as a password manager finds it: two edits, the
+    /// second with IsPassword, both with a Value pattern that takes text;
+    /// the password's Value is mask dots. A readonly field cannot be set.
+    #[test]
+    fn password_fields() {
+        let mut user = item(2, Some(1), &[], "textbox");
+        (user.name, user.value, user.actions) = ("User name".into(), Some("ada".into()), vec!["edit"]);
+        let mut pass = item(3, Some(1), &[], "textbox");
+        (pass.name, pass.value, pass.actions, pass.protected) = ("Password".into(), Some("\u{2022}\u{2022}\u{2022}".into()), vec!["edit"], true);
+        let mut code = item(4, Some(1), &[], "textbox");
+        (code.value, code.actions, code.readonly) = (Some("1234".into()), vec!["edit"], true);
+        let s = snap(vec![item(1, None, &[2, 3, 4], "group"), user, pass, code]);
+        let p = |n, prop| property(&s, s.get(id(n)).unwrap(), prop);
+        assert_eq!(control_type(s.get(id(3)).unwrap()), (EDIT, "edit"));
+        assert_eq!((p(2, P_IS_PASSWORD), p(3, P_IS_PASSWORD)), (Val::Bool(false), Val::Bool(true)));
+        assert_eq!(p(2, P_VALUE_VALUE), Val::Str("ada".into()));
+        assert_eq!(p(3, P_VALUE_VALUE), Val::Str("\u{2022}\u{2022}\u{2022}".into()));
+        assert_eq!((p(3, P_VALUE_IS_READ_ONLY), p(4, P_VALUE_IS_READ_ONLY)), (Val::Bool(false), Val::Bool(true)));
+        assert!(supports(&s, s.get(id(3)).unwrap(), Pattern::Value));
+        assert_eq!(set_value(s.get(id(3)).unwrap(), "s3cret"), Some(Request::SetText(id(3), "s3cret".into())));
+        assert_eq!(set_value(s.get(id(4)).unwrap(), "9"), None, "readonly");
+
+        // a field that becomes a password says so
+        let mut shown = s.clone();
+        shown.items.iter_mut().find(|i| i.id == id(3)).unwrap().protected = false;
+        let events = events(&shown, &s, &crate::diff(&shown, &s));
+        assert!(events.iter().any(|e| matches!(e, UiaEvent::Property { prop: P_IS_PASSWORD, new: Val::Bool(true), .. })), "{events:?}");
     }
 }

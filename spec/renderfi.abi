@@ -136,6 +136,7 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO 98
   RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO 99
   RF_STRUCTURE_TYPE_SHARE_INFO 100
+  RF_STRUCTURE_TYPE_CREDENTIAL_INFO 101
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -925,6 +926,7 @@ fn rfSetStylesheetFile(RfContext, const char*, size_t, const char*, size_t) -> R
 fn rfLoadLanguageFile(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfAssetsPending(RfContext, uint32_t*) -> RfResult
 fn rfSetImageBudget(RfContext, uint64_t) -> RfResult
+fn rfWarmImage(RfContext, const char*, size_t, float, float) -> RfResult
 fn rfGetImageStats(RfContext, uint64_t*, uint64_t*, uint64_t*, uint64_t*) -> RfResult
 fn rfAddSvg(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfSetImage(RfContext, const char*, size_t, uint32_t, uint32_t, const uint32_t*, size_t) -> RfResult
@@ -1226,6 +1228,7 @@ enum RfAppEventType
   RF_APP_EVENT_REQUEST_FAILED 10
   RF_APP_EVENT_LIFECYCLE 11
   RF_APP_EVENT_SHARED 12
+  RF_APP_EVENT_PASSWORD_CHOSEN 13
 enum RfLifecycle
   RF_LIFECYCLE_SHOWN 0
   RF_LIFECYCLE_HIDDEN 1
@@ -1235,7 +1238,7 @@ enum RfLifecycle
   RF_LIFECYCLE_QUIT_REQUESTED 5
   RF_LIFECYCLE_ONLINE 6
   RF_LIFECYCLE_OFFLINE 7
-struct RfAppEvent size=104 align=8
+struct RfAppEvent size=120 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   type offset=16 size=4
@@ -1254,6 +1257,8 @@ struct RfAppEvent size=104 align=8
   text offset=80 size=8
   textLength offset=88 size=8
   lifecycle offset=96 size=4
+  secret offset=104 size=8
+  secretLength offset=112 size=8
 struct RfSavedStateInfo size=56 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -1474,6 +1479,7 @@ enum RfHaptic
   RF_HAPTIC_WARNING 7
   RF_HAPTIC_ERROR 8
 fn rfPlayHaptic(RfApp, RfHaptic) -> RfResult
+fn rfPrepareHaptic(RfApp, RfHaptic) -> RfResult
 fn rfSetPreventQuit(RfApp, RfBool32) -> RfResult
 fn rfOpenSavedState(RfApp, const RfSavedStateInfo*) -> RfResult
 fn rfGetSavedValue(RfApp, const char*, size_t, const char**, size_t*) -> RfResult
@@ -1497,6 +1503,31 @@ struct RfShareInfo size=80 align=8
   filesLength offset=72 size=8
 fn rfShare(RfApp, const RfShareInfo*, uint64_t*) -> RfResult
 fn rfCanShare() -> RfBool32
+fn rfRequestPassword(RfApp, RfWindow, uint64_t*) -> RfResult
+fn rfCanRequestPassword() -> RfBool32
+enum RfCredentialStore
+  RF_CREDENTIAL_STORE_SYSTEM 0
+  RF_CREDENTIAL_STORE_MEMORY 1
+enum RfCredentialKind
+  RF_CREDENTIAL_KIND_APP 0
+  RF_CREDENTIAL_KIND_WEB 1
+struct RfCredentialInfo size=88 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  store offset=16 size=4
+  kind offset=20 size=4
+  service offset=24 size=8
+  serviceLength offset=32 size=8
+  account offset=40 size=8
+  accountLength offset=48 size=8
+  label offset=56 size=8
+  labelLength offset=64 size=8
+  accessGroup offset=72 size=8
+  accessGroupLength offset=80 size=8
+fn rfSetCredential(const RfCredentialInfo*, const uint8_t*, size_t) -> RfResult
+fn rfGetCredential(const RfCredentialInfo*, const uint8_t**, size_t*) -> RfResult
+fn rfRemoveCredential(const RfCredentialInfo*) -> RfResult
+fn rfListCredentials(const RfCredentialInfo*, const char**, size_t*) -> RfResult
 fn rfNextAppEvent(RfApp, RfAppEvent*) -> RfResult
 fn rfRun(RfApp, RfFrameFn, void*) -> RfResult
 fn rfPollEvents(RfApp, uint64_t) -> RfResult

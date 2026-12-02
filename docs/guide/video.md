@@ -114,7 +114,7 @@ The attributes are HTML's.
 | `loop` | start again at the end, without a gap and without `ended` |
 | `muted` | kept; phase 1 has no sound either way |
 | `controls` | kept; no controls are drawn yet. Build them from buttons and the properties below |
-| `preload` | `none`: the file is opened only when the video plays |
+| `preload` | how much is decoded before the video plays. `none`: the file is opened only when the video plays. `metadata`: it is opened, and its size, length and first frame are there (`ready-state` 4, as browsers show). `auto` (also an empty or no `preload`): up to a second of frames is decoded and held (at most 8 MiB of pixels), so the video starts with no wait. `VideoState::buffered` counts the held frames. A remote file is not fetched ahead: its decoder (GStreamer) buffers it in its own way. To hold a whole clip in memory, fetch it and give it with `Video::add_source` |
 | `playsinline` | kept (a video is always inline) |
 | `width`, `height` | the size, as hints that CSS wins over (HTML preset) |
 

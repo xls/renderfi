@@ -178,6 +178,27 @@ impl Gpu {
         gauge.get_or_insert_with(|| rf_util::mem::Gauge::new(&ALLOCATED)).set(bytes, 1);
     }
 
+    /// The bytes of GPU memory the app can use before the system gets
+    /// slow or stops it: `recommendedMaxWorkingSetSize` (macOS, and iOS
+    /// from version 16), else the memory of the machine (on Apple's own
+    /// chips the GPU shares it).
+    pub fn memory_size(&self) -> Option<u64> {
+        unsafe {
+            if rf_objc::responds_to(self.device.id(), rf_objc::sel!("recommendedMaxWorkingSetSize")) {
+                let bytes = msg![u64: self.device.id(), "recommendedMaxWorkingSetSize"];
+                if bytes > 0 {
+                    return Some(bytes);
+                }
+            }
+            let info = msg![Id: class!("NSProcessInfo"), "processInfo"];
+            if info.is_null() {
+                return None;
+            }
+            let bytes = msg![u64: info, "physicalMemory"];
+            (bytes > 0).then_some(bytes)
+        }
+    }
+
     /// The system's default GPU and a command queue. Needs no window.
     pub fn new() -> Result<Gpu, Error> {
         unsafe {

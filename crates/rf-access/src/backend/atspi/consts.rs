@@ -20,6 +20,7 @@ pub const ROLE_MENU_ITEM: u32 = 35;
 pub const ROLE_PAGE_TAB: u32 = 37;
 pub const ROLE_PAGE_TAB_LIST: u32 = 38;
 pub const ROLE_PANEL: u32 = 39;
+pub const ROLE_PASSWORD_TEXT: u32 = 40;
 pub const ROLE_PROGRESS_BAR: u32 = 42;
 pub const ROLE_PUSH_BUTTON: u32 = 43;
 pub const ROLE_RADIO_BUTTON: u32 = 44;
@@ -55,6 +56,7 @@ pub fn role(item: &Item) -> u32 {
         "button" => ROLE_PUSH_BUTTON,
         "text" => ROLE_LABEL,
         "heading" => ROLE_HEADING,
+        "textbox" | "searchbox" if item.protected => ROLE_PASSWORD_TEXT,
         "textbox" if item.multiline => ROLE_TEXT,
         "textbox" | "searchbox" => ROLE_ENTRY,
         "checkbox" => ROLE_CHECK_BOX,
@@ -118,6 +120,7 @@ pub fn role_name(role: u32) -> &'static str {
         ROLE_PAGE_TAB => "page tab",
         ROLE_PAGE_TAB_LIST => "page tab list",
         ROLE_PANEL => "panel",
+        ROLE_PASSWORD_TEXT => "password text",
         ROLE_PUSH_BUTTON => "push button",
         ROLE_PROGRESS_BAR => "progress bar",
         ROLE_RADIO_BUTTON => "radio button",
@@ -218,7 +221,7 @@ pub fn states(item: &Item) -> u64 {
     }
     if item.is_text_field() {
         s |= bit(SELECTABLE_TEXT) | if item.multiline { bit(MULTI_LINE) } else { bit(SINGLE_LINE) };
-        if !item.disabled {
+        if item.writable() {
             s |= bit(EDITABLE);
         }
     }

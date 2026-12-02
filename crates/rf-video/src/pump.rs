@@ -4,6 +4,11 @@
 //! player takes one. So the work follows the playback: a paused or hidden
 //! video, whose player takes no frames, decodes nothing.
 //!
+//! - **`preload`** sets how far ahead the queue goes before the video
+//!   plays ([`Preload`]): `metadata` decodes the first frame only, `auto`
+//!   up to a second of frames (at most [`AUTO_BYTES`]), held until the
+//!   video plays, so it starts with no wait. Playing makes it at least
+//!   [`QUEUE`].
 //! - A **seek** bumps a generation number and empties the queue. A frame
 //!   that was being decoded for the old position is dropped when it comes.
 //! - With **loop** the pump goes back to the start by itself at the end
@@ -19,8 +24,51 @@ use crate::decoder::{Decoder, Frame, Provider, Source, StreamInfo};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-/// How many decoded frames wait for the player.
+/// How many decoded frames wait for the player while it plays.
 pub(crate) const QUEUE: usize = 3;
+/// `preload="auto"`: the most bytes of frames held ahead (and a second of
+/// frames at most).
+pub(crate) const AUTO_BYTES: usize = 8 << 20;
+/// `preload="auto"`: the most frames held ahead.
+const AUTO_FRAMES: usize = 60;
+
+/// What the `preload` attribute asks for before the video plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Preload {
+    /// Open the file only when the video plays.
+    None,
+    /// Open it and decode the first frame (the size, the length and the
+    /// first picture, as browsers show).
+    Metadata,
+    /// Open it and decode up to a second of frames ahead, held until the
+    /// video plays. Also an empty or unknown value, as in HTML.
+    #[default]
+    Auto,
+}
+
+impl Preload {
+    pub fn parse(value: &str) -> Preload {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "none" => Preload::None,
+            "metadata" => Preload::Metadata,
+            _ => Preload::Auto,
+        }
+    }
+
+    /// The frames the queue holds before the video plays, once its size
+    /// and rate are known (`None`: before that).
+    fn ahead(self, info: Option<&StreamInfo>) -> usize {
+        match (self, info) {
+            (Preload::Metadata, _) => 1,
+            (Preload::Auto, Some(i)) => {
+                let second = if i.frame_rate > 0.0 { i.frame_rate.ceil() as usize } else { 30 };
+                let bytes = (i.width as usize * i.height as usize * 4).max(1);
+                second.min(AUTO_BYTES / bytes).clamp(QUEUE, AUTO_FRAMES)
+            }
+            _ => QUEUE,
+        }
+    }
+}
 
 /// A decoded frame in the queue.
 pub(crate) struct Queued {
@@ -47,12 +95,15 @@ struct State {
     error: Option<String>,
     /// The player is gone.
     stop: bool,
+    /// The decoder stops when the queue has this many frames.
+    ahead: usize,
 }
 
 /// The decoder's side.
 struct Core {
     /// Before the first step: what to open.
     open: Option<(Vec<Arc<dyn Provider>>, Source)>,
+    preload: Preload,
     decoder: Option<Box<dyn Decoder>>,
     generation: u64,
     epoch: u64,
@@ -93,6 +144,8 @@ fn step<'a>(core: &mut Core, lock: &'a Mutex<State>, mut st: MutexGuard<'a, Stat
         st.opened = Some(match result {
             Ok((d, id)) => {
                 let info = d.info();
+                // (the player may have asked for more already: it plays)
+                st.ahead = st.ahead.max(core.preload.ahead(Some(&info)));
                 core.decoder = Some(d);
                 Ok((info, id))
             }
@@ -119,7 +172,10 @@ fn step<'a>(core: &mut Core, lock: &'a Mutex<State>, mut st: MutexGuard<'a, Stat
     }
     // (at the end, a loop goes on only when the last round had frames:
     // a decoder that gives none after a seek must not spin)
-    if st.eos && !(st.looping && core.since_start > 0) || st.queue.len() >= QUEUE {
+    // (`preload="metadata"` before the video plays: one frame after the
+    // start or a seek, not one more for each frame the player takes)
+    let held = st.queue.len() >= st.ahead || (st.ahead == 1 && core.since_start > 0);
+    if st.eos && !(st.looping && core.since_start > 0) || held {
         return (Step::Idle, st);
     }
     let again = std::mem::take(&mut st.eos);
@@ -168,11 +224,13 @@ pub(crate) struct Pump {
 }
 
 impl Pump {
-    /// Open `source` with the first of `providers` that takes it. With
-    /// `threaded` the decoder runs on a thread of its own.
-    pub fn open(providers: Vec<Arc<dyn Provider>>, source: Source, threaded: bool) -> Pump {
-        let shared = Arc::new(Shared { state: Mutex::new(State::default()), wake: Condvar::new() });
-        let mut core = Core { open: Some((providers, source)), decoder: None, generation: 0, epoch: 0, since_start: 0 };
+    /// Open `source` with the first of `providers` that takes it, and
+    /// decode as far ahead as `preload` says. With `threaded` the decoder
+    /// runs on a thread of its own.
+    pub fn open(providers: Vec<Arc<dyn Provider>>, source: Source, threaded: bool, preload: Preload) -> Pump {
+        let state = State { ahead: preload.ahead(None), ..State::default() };
+        let shared = Arc::new(Shared { state: Mutex::new(state), wake: Condvar::new() });
+        let mut core = Core { open: Some((providers, source)), preload, decoder: None, generation: 0, epoch: 0, since_start: 0 };
         if threaded && cfg!(not(target_arch = "wasm32")) {
             let theirs = Arc::clone(&shared);
             let spawned = std::thread::Builder::new().name("rf-video".into()).spawn(move || {
@@ -266,6 +324,26 @@ impl Pump {
         self.shared.wake.notify_one();
     }
 
+    /// Decode at least `frames` ahead from now on (the video plays).
+    pub fn ahead_at_least(&mut self, frames: usize) {
+        let mut st = self.lock();
+        if st.ahead < frames {
+            st.ahead = frames;
+            drop(st);
+            self.shared.wake.notify_one();
+        }
+    }
+
+    /// The decoded frames that wait in the queue.
+    pub fn queued(&mut self) -> usize {
+        self.work().queue.len()
+    }
+
+    /// The most frames the queue holds now (without doing any work).
+    pub fn ahead(&self) -> usize {
+        self.lock().ahead
+    }
+
     /// Start again at the end, or stop there.
     pub fn set_looping(&mut self, looping: bool) {
         self.lock().looping = looping;
@@ -308,7 +386,7 @@ mod tests {
     }
 
     fn pump(frames: u32, threaded: bool) -> Pump {
-        Pump::open(vec![Arc::new(AviProvider)], clip(frames), threaded)
+        Pump::open(vec![Arc::new(AviProvider)], clip(frames), threaded, Preload::None)
     }
 
     /// The numbers of the frames that come, until `count` came or the end.
@@ -346,6 +424,30 @@ mod tests {
         assert_eq!(p.lock().queue.len(), QUEUE, "the decoder stops when the queue is full");
         p.seek(0.5);
         assert_eq!(take(&mut p, 99), [(0, 5), (0, 6), (0, 7)]);
+    }
+
+    #[test]
+    fn preload_sets_how_far_ahead_the_queue_goes() {
+        let open = |preload| Pump::open(vec![Arc::new(AviProvider)], clip(40), false, preload);
+        // metadata: the first frame only, until the video plays
+        let mut p = open(Preload::Metadata);
+        assert_eq!(p.queued(), 1);
+        let first = p.pop().unwrap();
+        assert_eq!((first.frame.pixels[0] & 0xFF, p.queued()), (0, 0), "no frame follows the first");
+        p.ahead_at_least(QUEUE);
+        assert_eq!(p.queued(), QUEUE);
+        // auto: a second of frames (10 frames at 10 per second)
+        let mut p = open(Preload::Auto);
+        assert_eq!((p.queued(), p.ahead()), (10, 10));
+        assert_eq!(take(&mut p, 99).len(), 40, "all frames come, in order");
+        // the limits: at least the queue of a playing video, at most AUTO_BYTES
+        let info = |width, height, frame_rate| StreamInfo { width, height, duration: 1.0, frame_rate };
+        assert_eq!(Preload::Auto.ahead(Some(&info(4, 2, 1.0))), QUEUE);
+        assert_eq!(Preload::Auto.ahead(Some(&info(640, 360, 30.0))), AUTO_BYTES / (640 * 360 * 4), "9 frames of 640 x 360");
+        assert_eq!(Preload::Auto.ahead(Some(&info(1920, 1080, 30.0))), QUEUE, "a large picture: the queue of a playing video");
+        assert_eq!(Preload::Auto.ahead(Some(&info(4, 2, 0.0))), 30, "an unknown rate: 30 frames");
+        assert_eq!(Preload::Auto.ahead(Some(&info(4, 2, 240.0))), AUTO_FRAMES);
+        assert_eq!([Preload::parse("none"), Preload::parse(" Metadata "), Preload::parse(""), Preload::parse("auto")], [Preload::None, Preload::Metadata, Preload::Auto, Preload::Auto]);
     }
 
     #[test]
@@ -402,7 +504,7 @@ mod tests {
 
     #[test]
     fn a_loop_whose_next_round_has_no_frames_ends_and_does_not_spin() {
-        let mut p = Pump::open(vec![Arc::new(DryProvider)], Source::Url("dry://".into()), false);
+        let mut p = Pump::open(vec![Arc::new(DryProvider)], Source::Url("dry://".into()), false, Preload::None);
         p.set_looping(true);
         assert_eq!(take(&mut p, 99), [(0, 0), (0, 1)]);
         assert!(p.ended());
@@ -411,7 +513,7 @@ mod tests {
 
     #[test]
     fn a_source_no_provider_takes_is_an_error() {
-        let mut p = Pump::open(vec![Arc::new(AviProvider)], Source::Bytes(b"nothing".to_vec().into()), false);
+        let mut p = Pump::open(vec![Arc::new(AviProvider)], Source::Bytes(b"nothing".to_vec().into()), false, Preload::None);
         let why = p.opened().unwrap().unwrap_err();
         assert!(why.contains("no decoder") && why.contains("avi"), "{why}");
         assert_eq!(p.head(), None);

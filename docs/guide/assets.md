@@ -254,7 +254,7 @@ A photo grid needs no special widget. Put plain `image` nodes in any layout (a `
 
 - **Decode at the shown size.** After each layout the cache looks at where each `image` node is on screen and asks for its picture at the node's size in device pixels (rounded up in steps of about 1/8, so a small change of size does not decode again). JPEG files decode at 1/2, 1/4 or 1/8 of their size directly in the inverse DCT, which is much faster and takes less memory. Other formats decode in full on the worker and are then scaled down there with a good filter. The picture keeps its natural size for layout (`ui.image_size`), so a smaller copy never changes the layout; `ui.image_pixel_size` tells the size of the pixels kept. A node that grows asks for a larger copy. A node with only one side set (`width: 96`, the height from the picture) gets the size that side asks for; a node with no size at all gets the full picture.
 - **Visible first.** Decodes run on worker threads in priority order: pictures on screen first (top rows first), then pictures near the view (one view size around it, `ui.set_image_prefetch(screens)`), then the rest. "The rest" waits while the cache is half full. When pictures scroll away before their decode starts, their decodes go to the back of the queue; when their nodes are gone (a virtual list removed the row, the `src` changed), the decodes are cancelled. The UI thread never decodes.
-- **A memory budget.** The decoded pixels count against a budget (`ui.set_image_budget(bytes)`). By default it is 128 MiB on a desktop, and on a phone 1/64 of the device's memory, from 32 to 96 MiB. Over it, the pictures that were off screen the longest are dropped first. Pictures on screen or near it are never dropped. A dropped picture leaves a tiny preview (8 pixels on its longest side, `ui.set_image_preview_size`), drawn blurred at the node's size, and decodes again when it comes back. GPU backends keep copies only of what they draw: pictures may use half of the atlas budget, and a new picture reuses the atlas page drawn least recently.
+- **A memory budget.** The decoded pixels count against a budget (`ui.set_image_budget(bytes)`). By default it is 128 MiB on a desktop, and on a phone 1/64 of the device's memory, from 32 to 96 MiB. Over it, the pictures that were off screen the longest are dropped first. Pictures on screen or near it are never dropped. A dropped picture leaves a tiny preview (8 pixels on its longest side, `ui.set_image_preview_size`), drawn blurred at the node's size, and decodes again when it comes back. GPU backends keep copies only of what they draw, and make no copy of a picture that is out of sight. The copies have a budget of their own (`BuilderOptions::picture_budget`: by default a sixteenth of the GPU's memory, from 64 MB to 512 MB). Over it, a new picture reuses the atlas page drawn least recently, never a page that the frame on screen uses. The counters that show a budget that is too small are in [troubleshooting.md](troubleshooting.md#the-counters-of-textures-and-pictures).
 - **Pictures out of use go.** A decoded picture that no node shows on screen or near it for a while is dropped too, under the budget: 10 seconds on a desktop, 2 on a phone (`ui.set_image_unused_time(Some(seconds))`; `None` keeps pictures until the budget is full). A picture whose node took another `src`, or was destroyed, goes the same way. The drop happens in an update. `ui.drop_unused_images()` drops them now, and `ui.drop_decoded_images(&[name])` drops the pixels of the pictures named (the picture stays known and decodes again when a node shows it). `ui.remove_image(name)` forgets a picture: only the nodes that show it are laid out again.
 - **Loading state in CSS.** A node waiting for its picture matches `:loading`, also while it shows the preview of a dropped picture. A picture that could not be loaded gives `:broken` (and the node's `on-error` action).
 
@@ -296,6 +296,35 @@ Settings and counters:
 | `ui.set_image_threads(n)` | decode threads (the cores, at most 4). 0: decodes run in `update`, a slice of time per frame |
 | `ui.set_image_time_slice(d)` | the time per `update` for decodes without threads (6 ms) |
 | `ui.image_stats()` | bytes now and at most, pictures decoded, decodes and their time, evictions, cancelled, queued and held decodes. Plain numbers, cheap to read each frame (for the profiler or a status bar). C: `rfGetImageStats`, `rfSetImageBudget` |
+| `ui.warm_image(src, size)` | fetch and decode a picture that no node shows yet (see below). C: `rfWarmImage` |
+
+### Pictures ahead of time: `warm_image`
+
+A file is fetched only while a node wants its `src`. A web app gets the
+picture of its next step ready with `new Image().src = url`; in renderfi
+that is `ui.warm_image(src, size)`. For example, when the next step
+shows a picture at 300 x 200, call
+`ui.warm_image("https://example.com/b.png", Some((300.0, 200.0)))` while
+the user is on this step.
+
+When a node with that `src` comes later, it shows the picture in its
+first frame, with no `:loading` and no second fetch. `size` is the size it
+will show at, in CSS pixels (`None`: the full picture). A node that shows
+it larger decodes it again at its size.
+
+- It has the lowest priority of the cache: the decode waits while the
+  cache is half full, and over the budget a warmed picture that no node
+  showed is dropped first (it leaves its preview, as any dropped picture).
+- Nothing goes to the GPU before a node draws it.
+- A picture that is there or loading already is left as it is; one that
+  was dropped is decoded again. `ui.remove_image(src)` forgets it, and
+  `ui.image_size(src)` tells when it is there.
+- It returns an error for an SVG file or a `data:` URL (they load at once
+  when a node shows them), when there is no source for the file, and for
+  a file that is not in the assets.
+
+Scripts and other languages call `rfWarmImage(context, src, width,
+height)` (0 x 0: the full picture).
 
 `ui.assets_pending()` and `ui.images_loading()` do not count the held pictures far from the screen, so "wait until everything is loaded" ends when the screen is complete.
 

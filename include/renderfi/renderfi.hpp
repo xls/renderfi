@@ -84,6 +84,7 @@ template <> inline RfTerminalFindInfo init<RfTerminalFindInfo>() { RfTerminalFin
 template <> inline RfPropertyEvent init<RfPropertyEvent>() { RfPropertyEvent v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT; return v; }
 template <> inline RfToolsInfo init<RfToolsInfo>() { RfToolsInfo v{}; v.sType = RF_STRUCTURE_TYPE_TOOLS_INFO; return v; }
 template <> inline RfShareInfo init<RfShareInfo>() { RfShareInfo v{}; v.sType = RF_STRUCTURE_TYPE_SHARE_INFO; return v; }
+template <> inline RfCredentialInfo init<RfCredentialInfo>() { RfCredentialInfo v{}; v.sType = RF_STRUCTURE_TYPE_CREDENTIAL_INFO; return v; }
 template <> inline RfCodeDiagnostic init<RfCodeDiagnostic>() { RfCodeDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC; return v; }
 template <> inline RfCodeMarker init<RfCodeMarker>() { RfCodeMarker v{}; v.sType = RF_STRUCTURE_TYPE_CODE_MARKER; return v; }
 template <> inline RfCodeEvent init<RfCodeEvent>() { RfCodeEvent v{}; v.sType = RF_STRUCTURE_TYPE_CODE_EVENT; return v; }
@@ -1682,12 +1683,14 @@ struct AppEvent {
     RfBool32 highContrast{};
     /// Straight alpha 0xAARRGGBB; 0 when the system has none.
     uint32_t accentColor{};
-    /// The id rfShowFileDialog, rfOpenUrl or rfShare gave.
+    /// The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave.
     uint64_t request{};
     /// UTF-8, valid until the next rfNextAppEvent.
     std::string_view text{};
     /// RF_APP_EVENT_LIFECYCLE: what happened.
     RfLifecycle lifecycle{};
+    /// RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed.
+    std::string_view secret{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfAppEvent c() const {
         RfAppEvent v{};
@@ -1708,6 +1711,7 @@ struct AppEvent {
         v.request = request;
         v.text = text.data(); v.textLength = text.size();
         v.lifecycle = lifecycle;
+        v.secret = secret.data(); v.secretLength = secret.size();
         return v;
     }
     operator RfAppEvent() const { return c(); }
@@ -1985,6 +1989,37 @@ struct ShareInfo {
         return v;
     }
     operator RfShareInfo() const { return c(); }
+};
+
+/// Names a secret for the credential functions. Strings are UTF-8 without NUL characters.
+/// The C++ form of RfCredentialInfo: `c()` gives the C struct.
+struct CredentialInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_CREDENTIAL_INFO;
+    const void* pNext = nullptr;
+    RfCredentialStore store{};
+    RfCredentialKind kind{};
+    /// What the secret is for: the app's id ('org.example.Notes'), a part of it, or a domain for RF_CREDENTIAL_KIND_WEB. Not empty.
+    std::string_view service{};
+    /// The user name, or a name of the app's own. rfListCredentials ignores it.
+    std::string_view account{};
+    /// rfSetCredential: what the system's password manager shows. Empty: the service.
+    std::string_view label{};
+    /// macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it.
+    std::string_view accessGroup{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfCredentialInfo c() const {
+        RfCredentialInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.store = store;
+        v.kind = kind;
+        v.service = service.data(); v.serviceLength = service.size();
+        v.account = account.data(); v.accountLength = account.size();
+        v.label = label.data(); v.labelLength = label.size();
+        v.accessGroup = accessGroup.data(); v.accessGroupLength = accessGroup.size();
+        return v;
+    }
+    operator RfCredentialInfo() const { return c(); }
 };
 
 /// A problem in the text: a squiggly line with a message on hover.
@@ -4870,6 +4905,8 @@ public:
     uint32_t pending() const { uint32_t pCount{}; check(ctx_, rfAssetsPending(ctx_, &pCount), "rfAssetsPending"); return pCount; }
     /// The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back.
     RfResult setImageBudget(uint64_t bytes) const { return check(ctx_, rfSetImageBudget(ctx_, bytes), "rfSetImageBudget"); }
+    /// Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why.
+    RfResult warmImage(std::string_view src, float width, float height) const { return check(ctx_, rfWarmImage(ctx_, src.data(), src.size(), width, height), "rfWarmImage"); }
     /// Register an SVG under a name for <svg src='name'/>.
     RfResult addSvg(std::string_view name, std::string_view source) const { return check(ctx_, rfAddSvg(ctx_, name.data(), name.size(), source.data(), source.size()), "rfAddSvg"); }
     /// Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only.
@@ -5369,6 +5406,8 @@ public:
     Window createWindow(const rf::WindowCreateInfo& pCreateInfo) { RfWindowCreateInfo pCreateInfo_ = pCreateInfo.c(); return createWindow(&pCreateInfo_); }
     /// Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
     RfResult playHaptic(RfHaptic haptic) { return check(nullptr, rfPlayHaptic(h_, haptic), "rfPlayHaptic"); }
+    /// Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS).
+    RfResult prepareHaptic(RfHaptic haptic) { return check(nullptr, rfPrepareHaptic(h_, haptic), "rfPrepareHaptic"); }
     /// The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
     RfResult setPreventQuit(RfBool32 prevent) { return check(nullptr, rfSetPreventQuit(h_, prevent), "rfSetPreventQuit"); }
     /// Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state.
@@ -5388,6 +5427,8 @@ public:
     /// Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id.
     uint64_t share(const RfShareInfo* pInfo) { uint64_t pRequest{}; check(nullptr, rfShare(h_, pInfo, &pRequest), "rfShare"); return pRequest; }
     uint64_t share(const rf::ShareInfo& pInfo) { RfShareInfo pInfo_ = pInfo.c(); return share(&pInfo_); }
+    /// Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes.
+    uint64_t requestPassword(RfWindow window) { uint64_t pRequest{}; check(nullptr, rfRequestPassword(h_, window, &pRequest), "rfRequestPassword"); return pRequest; }
     /// Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped. [The result is valid until the next call of this function.]
     std::optional<RfAppEvent> nextEvent() { RfAppEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_APP_EVENT; if (check(nullptr, rfNextAppEvent(h_, &pEvent), "rfNextAppEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
     /// Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the developer tools wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame.
@@ -5781,10 +5822,12 @@ inline std::string keyBytes(const char* s, size_t n) { return std::string(s ? s 
 struct AppEventAnswer {
     RfAppEvent event{};
     std::string text;
+    std::string secret;
     static AppEventAnswer of(const RfAppEvent& e) {
         AppEventAnswer a;
         a.event = e;
         a.text = keyBytes(e.text, e.textLength);
+        a.secret = keyBytes(e.secret, e.secretLength);
         return a;
     }
 };
@@ -5845,6 +5888,11 @@ public:
     std::future<AppEventAnswer> share(RfApp app, const RfShareInfo* pInfo) {
         uint64_t pRequest{}; check(nullptr, rfShare(app, pInfo, &pRequest), "rfShare");
         return wait<RfAppEvent, AppEventAnswer>(appevent_, RF_APP_EVENT_SHARED, RF_APP_EVENT_REQUEST_FAILED, keyBytes(pRequest), [](const RfAppEvent& e) { return keyBytes(e.request); });
+    }
+    /// Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The future completes with the RF_APP_EVENT_PASSWORD_CHOSEN event (rf::Error for RF_APP_EVENT_REQUEST_FAILED).
+    std::future<AppEventAnswer> requestPassword(RfApp app, RfWindow window) {
+        uint64_t pRequest{}; check(nullptr, rfRequestPassword(app, window, &pRequest), "rfRequestPassword");
+        return wait<RfAppEvent, AppEventAnswer>(appevent_, RF_APP_EVENT_PASSWORD_CHOSEN, RF_APP_EVENT_REQUEST_FAILED, keyBytes(pRequest), [](const RfAppEvent& e) { return keyBytes(e.request); });
     }
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. The future completes with the RF_ACTION_TIMER event.
     std::future<ActionAnswer> setTimer(RfContext context, std::string_view name, uint32_t intervalMs, RfBool32 repeat) {
@@ -5913,8 +5961,28 @@ inline RfFeatureFlags getFeatures() { RfFeatureFlags pFeatures{}; check(nullptr,
 inline std::vector<RfExtensionProperties> enumerateExtensions() { uint32_t pCount = 0; check(nullptr, rfEnumerateExtensions(&pCount, nullptr), "rfEnumerateExtensions"); std::vector<RfExtensionProperties> out(pCount); check(nullptr, rfEnumerateExtensions(&pCount, out.data()), "rfEnumerateExtensions"); out.resize(pCount); return out; }
 /// 1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share.
 inline RfBool32 canShare() { return rfCanShare(); }
+/// 1 when this system has a password picker for rfRequestPassword: macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app).
+inline RfBool32 canRequestPassword() { return rfCanRequestPassword(); }
 
 } // namespace library
+
+/// The app's own logins and small secrets in the system's store: the Keychain, the Credential Manager, the Secret Service, the Android Keystore.
+namespace credentials {
+
+/// Keep a secret (a password, a token) for the service and account of pInfo, in place of the one kept before. It waits for the store (another process; the user may have to unlock the keyring): call it off the UI thread when that matters. RF_ERROR_IO when the store cannot be used (rfGetLastError says why).
+inline RfResult set(const RfCredentialInfo* pInfo, const uint8_t* pSecret, size_t secretLength) { return check(nullptr, rfSetCredential(pInfo, pSecret, secretLength), "rfSetCredential"); }
+inline RfResult set(const rf::CredentialInfo& pInfo, const uint8_t* pSecret, size_t secretLength) { RfCredentialInfo pInfo_ = pInfo.c(); return set(&pInfo_, pSecret, secretLength); }
+/// The secret of the service and account of pInfo. RF_EMPTY when there is none. Valid until the next rfGetCredential on this thread, then overwritten with zeros. RF_ERROR_IO when the store cannot be used. [The result is valid until the next call of this function.]
+inline RfResult get(const RfCredentialInfo* pInfo, const uint8_t** ppSecret, size_t* pSecretLength) { return check(nullptr, rfGetCredential(pInfo, ppSecret, pSecretLength), "rfGetCredential"); }
+inline RfResult get(const rf::CredentialInfo& pInfo, const uint8_t** ppSecret, size_t* pSecretLength) { RfCredentialInfo pInfo_ = pInfo.c(); return get(&pInfo_, ppSecret, pSecretLength); }
+/// Remove the secret of the service and account of pInfo. RF_EMPTY when there was none. RF_ERROR_IO when the store cannot be used.
+inline RfResult remove(const RfCredentialInfo* pInfo) { return check(nullptr, rfRemoveCredential(pInfo), "rfRemoveCredential"); }
+inline RfResult remove(const rf::CredentialInfo& pInfo) { RfCredentialInfo pInfo_ = pInfo.c(); return remove(&pInfo_); }
+/// The accounts that have a secret for the service of pInfo, sorted, one per line (empty when there are none). It never asks the user to unlock anything on Linux. Valid until the next rfListCredentials on this thread. RF_ERROR_IO when the store cannot be used. [The result is valid until the next call of this function.]
+inline std::string_view list(const RfCredentialInfo* pInfo) { const char* pAccounts = nullptr; size_t pAccountsLength = 0; check(nullptr, rfListCredentials(pInfo, &pAccounts, &pAccountsLength), "rfListCredentials"); return std::string_view(pAccounts, pAccountsLength); }
+inline std::string_view list(const rf::CredentialInfo& pInfo) { RfCredentialInfo pInfo_ = pInfo.c(); return list(&pInfo_); }
+
+} // namespace credentials
 
 /// The profiler: zones, counters and frame marks.
 namespace trace {

@@ -224,6 +224,7 @@ pub const RF_STRUCTURE_TYPE_TERMINAL_INFO: RfStructureType = 97;
 pub const RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO: RfStructureType = 98;
 pub const RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO: RfStructureType = 99;
 pub const RF_STRUCTURE_TYPE_SHARE_INFO: RfStructureType = 100;
+pub const RF_STRUCTURE_TYPE_CREDENTIAL_INFO: RfStructureType = 101;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -2018,12 +2019,14 @@ pub const RF_APP_EVENT_REOPEN: RfAppEventType = 7;
 pub const RF_APP_EVENT_CLIPBOARD_TEXT: RfAppEventType = 8;
 /// request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled.
 pub const RF_APP_EVENT_FILES_CHOSEN: RfAppEventType = 9;
-/// request, text: a file dialog, rfOpenUrl or rfShare failed, and why.
+/// request, text: a file dialog, rfOpenUrl, rfShare or rfRequestPassword failed, and why.
 pub const RF_APP_EVENT_REQUEST_FAILED: RfAppEventType = 10;
 /// window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle).
 pub const RF_APP_EVENT_LIFECYCLE: RfAppEventType = 11;
 /// request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED.
 pub const RF_APP_EVENT_SHARED: RfAppEventType = 12;
+/// request, text, secret: the system's password picker of rfRequestPassword closed. text is the account (the user name), secret the password; both are empty when the user cancelled or had no saved password.
+pub const RF_APP_EVENT_PASSWORD_CHOSEN: RfAppEventType = 13;
 
 /// What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.
 pub type RfLifecycle = i32;
@@ -2063,13 +2066,16 @@ pub struct RfAppEvent {
     pub highContrast: RfBool32,
     /// Straight alpha 0xAARRGGBB; 0 when the system has none.
     pub accentColor: u32,
-    /// The id rfShowFileDialog, rfOpenUrl or rfShare gave.
+    /// The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave.
     pub request: u64,
     /// UTF-8, valid until the next rfNextAppEvent.
     pub text: *const c_char,
     pub textLength: usize,
     /// RF_APP_EVENT_LIFECYCLE: what happened.
     pub lifecycle: RfLifecycle,
+    /// RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed.
+    pub secret: *const c_char,
+    pub secretLength: usize,
 }
 
 /// Parameters for rfOpenSavedState.
@@ -2428,6 +2434,42 @@ pub struct RfShareInfo {
     /// Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs).
     pub files: *const c_char,
     pub filesLength: usize,
+}
+
+/// Where the credential functions keep secrets.
+pub type RfCredentialStore = i32;
+/// The system's store: the Keychain (macOS, iOS), the Credential Manager (Windows; at most 2560 bytes of secret), the Secret Service through libsecret (Linux; without it RF_ERROR_IO, never a plain file), an AES key of the Android Keystore that seals files in the app's own folder (Android). The web has none: RF_ERROR_IO.
+pub const RF_CREDENTIAL_STORE_SYSTEM: RfCredentialStore = 0;
+/// A store in this process, shared by all threads and lost when the process ends: for tests, and for systems without a store.
+pub const RF_CREDENTIAL_STORE_MEMORY: RfCredentialStore = 1;
+
+/// What kind of secret, where the system makes a difference (the Keychain of macOS and iOS); elsewhere both are the same.
+pub type RfCredentialKind = i32;
+/// A secret of the app: a token, a key, a login of the app's own server. Apple: a generic password.
+pub const RF_CREDENTIAL_KIND_APP: RfCredentialKind = 0;
+/// A login of a website: service is its domain ('example.com'). Apple: an internet password of that server, which the Passwords app and Safari show and fill too.
+pub const RF_CREDENTIAL_KIND_WEB: RfCredentialKind = 1;
+
+/// Names a secret for the credential functions. Strings are UTF-8 without NUL characters.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfCredentialInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub store: RfCredentialStore,
+    pub kind: RfCredentialKind,
+    /// What the secret is for: the app's id ('org.example.Notes'), a part of it, or a domain for RF_CREDENTIAL_KIND_WEB. Not empty.
+    pub service: *const c_char,
+    pub serviceLength: usize,
+    /// The user name, or a name of the app's own. rfListCredentials ignores it.
+    pub account: *const c_char,
+    pub accountLength: usize,
+    /// rfSetCredential: what the system's password manager shows. Empty: the service.
+    pub label: *const c_char,
+    pub labelLength: usize,
+    /// macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it.
+    pub accessGroup: *const c_char,
+    pub accessGroupLength: usize,
 }
 
 /// How bad a diagnostic is.
@@ -4670,6 +4712,7 @@ pub type PFN_rfSetStylesheetFile = unsafe extern "C" fn(RfContext, *const c_char
 pub type PFN_rfLoadLanguageFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfAssetsPending = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
 pub type PFN_rfSetImageBudget = unsafe extern "C" fn(RfContext, u64) -> RfResult;
+pub type PFN_rfWarmImage = unsafe extern "C" fn(RfContext, *const c_char, usize, f32, f32) -> RfResult;
 pub type PFN_rfGetImageStats = unsafe extern "C" fn(RfContext, *mut u64, *mut u64, *mut u64, *mut u64) -> RfResult;
 pub type PFN_rfAddSvg = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetImage = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32, *const u32, usize) -> RfResult;
@@ -4801,6 +4844,7 @@ pub type PFN_rfFocusWindow = unsafe extern "C" fn(RfWindow) -> RfResult;
 pub type PFN_rfSetWindowFullscreen = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfSetWindowMaximized = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfPlayHaptic = unsafe extern "C" fn(RfApp, RfHaptic) -> RfResult;
+pub type PFN_rfPrepareHaptic = unsafe extern "C" fn(RfApp, RfHaptic) -> RfResult;
 pub type PFN_rfSetPreventQuit = unsafe extern "C" fn(RfApp, RfBool32) -> RfResult;
 pub type PFN_rfOpenSavedState = unsafe extern "C" fn(RfApp, *const RfSavedStateInfo) -> RfResult;
 pub type PFN_rfGetSavedValue = unsafe extern "C" fn(RfApp, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
@@ -4813,6 +4857,12 @@ pub type PFN_rfShowFileDialog = unsafe extern "C" fn(RfApp, *const RfFileDialogI
 pub type PFN_rfOpenUrl = unsafe extern "C" fn(RfApp, *const c_char, usize, *mut u64) -> RfResult;
 pub type PFN_rfShare = unsafe extern "C" fn(RfApp, *const RfShareInfo, *mut u64) -> RfResult;
 pub type PFN_rfCanShare = unsafe extern "C" fn() -> RfBool32;
+pub type PFN_rfRequestPassword = unsafe extern "C" fn(RfApp, RfWindow, *mut u64) -> RfResult;
+pub type PFN_rfCanRequestPassword = unsafe extern "C" fn() -> RfBool32;
+pub type PFN_rfSetCredential = unsafe extern "C" fn(*const RfCredentialInfo, *const u8, usize) -> RfResult;
+pub type PFN_rfGetCredential = unsafe extern "C" fn(*const RfCredentialInfo, *mut *const u8, *mut usize) -> RfResult;
+pub type PFN_rfRemoveCredential = unsafe extern "C" fn(*const RfCredentialInfo) -> RfResult;
+pub type PFN_rfListCredentials = unsafe extern "C" fn(*const RfCredentialInfo, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfNextAppEvent = unsafe extern "C" fn(RfApp, *mut RfAppEvent) -> RfResult;
 pub type PFN_rfRun = unsafe extern "C" fn(RfApp, RfFrameFn, *mut c_void) -> RfResult;
 pub type PFN_rfPollEvents = unsafe extern "C" fn(RfApp, u64) -> RfResult;
@@ -5054,6 +5104,7 @@ pub struct Api {
     pub rfLoadLanguageFile: PFN_rfLoadLanguageFile,
     pub rfAssetsPending: PFN_rfAssetsPending,
     pub rfSetImageBudget: PFN_rfSetImageBudget,
+    pub rfWarmImage: PFN_rfWarmImage,
     pub rfGetImageStats: PFN_rfGetImageStats,
     pub rfAddSvg: PFN_rfAddSvg,
     pub rfSetImage: PFN_rfSetImage,
@@ -5185,6 +5236,7 @@ pub struct Api {
     pub rfSetWindowFullscreen: PFN_rfSetWindowFullscreen,
     pub rfSetWindowMaximized: PFN_rfSetWindowMaximized,
     pub rfPlayHaptic: PFN_rfPlayHaptic,
+    pub rfPrepareHaptic: PFN_rfPrepareHaptic,
     pub rfSetPreventQuit: PFN_rfSetPreventQuit,
     pub rfOpenSavedState: PFN_rfOpenSavedState,
     pub rfGetSavedValue: PFN_rfGetSavedValue,
@@ -5197,6 +5249,12 @@ pub struct Api {
     pub rfOpenUrl: PFN_rfOpenUrl,
     pub rfShare: PFN_rfShare,
     pub rfCanShare: PFN_rfCanShare,
+    pub rfRequestPassword: PFN_rfRequestPassword,
+    pub rfCanRequestPassword: PFN_rfCanRequestPassword,
+    pub rfSetCredential: PFN_rfSetCredential,
+    pub rfGetCredential: PFN_rfGetCredential,
+    pub rfRemoveCredential: PFN_rfRemoveCredential,
+    pub rfListCredentials: PFN_rfListCredentials,
     pub rfNextAppEvent: PFN_rfNextAppEvent,
     pub rfRun: PFN_rfRun,
     pub rfPollEvents: PFN_rfPollEvents,
@@ -5448,6 +5506,7 @@ impl Api {
             rfLoadLanguageFile: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfLoadLanguageFile>(f("rfLoadLanguageFile")?) },
             rfAssetsPending: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfAssetsPending>(f("rfAssetsPending")?) },
             rfSetImageBudget: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetImageBudget>(f("rfSetImageBudget")?) },
+            rfWarmImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfWarmImage>(f("rfWarmImage")?) },
             rfGetImageStats: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetImageStats>(f("rfGetImageStats")?) },
             rfAddSvg: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfAddSvg>(f("rfAddSvg")?) },
             rfSetImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetImage>(f("rfSetImage")?) },
@@ -5579,6 +5638,7 @@ impl Api {
             rfSetWindowFullscreen: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowFullscreen>(f("rfSetWindowFullscreen")?) },
             rfSetWindowMaximized: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowMaximized>(f("rfSetWindowMaximized")?) },
             rfPlayHaptic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPlayHaptic>(f("rfPlayHaptic")?) },
+            rfPrepareHaptic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPrepareHaptic>(f("rfPrepareHaptic")?) },
             rfSetPreventQuit: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPreventQuit>(f("rfSetPreventQuit")?) },
             rfOpenSavedState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfOpenSavedState>(f("rfOpenSavedState")?) },
             rfGetSavedValue: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetSavedValue>(f("rfGetSavedValue")?) },
@@ -5591,6 +5651,12 @@ impl Api {
             rfOpenUrl: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfOpenUrl>(f("rfOpenUrl")?) },
             rfShare: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfShare>(f("rfShare")?) },
             rfCanShare: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCanShare>(f("rfCanShare")?) },
+            rfRequestPassword: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRequestPassword>(f("rfRequestPassword")?) },
+            rfCanRequestPassword: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCanRequestPassword>(f("rfCanRequestPassword")?) },
+            rfSetCredential: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetCredential>(f("rfSetCredential")?) },
+            rfGetCredential: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetCredential>(f("rfGetCredential")?) },
+            rfRemoveCredential: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRemoveCredential>(f("rfRemoveCredential")?) },
+            rfListCredentials: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfListCredentials>(f("rfListCredentials")?) },
             rfNextAppEvent: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNextAppEvent>(f("rfNextAppEvent")?) },
             rfRun: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRun>(f("rfRun")?) },
             rfPollEvents: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPollEvents>(f("rfPollEvents")?) },

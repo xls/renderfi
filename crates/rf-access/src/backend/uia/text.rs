@@ -249,7 +249,7 @@ unsafe extern "system" fn get_attribute_value(this: P, attr: i32, out: *mut Vari
     // SAFETY: UIA passes our object and a valid out pointer. Attributes we
     // do not know answer UIA's "not supported" object.
     unsafe {
-        let r = tr(this).with(|_, t, _| Ok((attr == ATTR_IS_READ_ONLY).then(|| !(t.item.is_text_field() && !t.item.disabled))));
+        let r = tr(this).with(|_, t, _| Ok((attr == ATTR_IS_READ_ONLY).then(|| !t.item.writable())));
         let v = match r {
             Ok(Some(read_only)) => Variant::bool(read_only),
             Ok(None) => {

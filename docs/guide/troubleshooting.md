@@ -332,6 +332,27 @@ rf_app::tools::install(&mut ui);
 - The **flame chart** shows what that frame did, per thread and on the GPU. Ctrl+wheel zooms at the pointer, a drag pans. The engine's phases are there already: `ui.style`, `ui.layout`, `ui.text`, `ui.display_list`, `gpu.build`, `vk.record`, `gpu.ui_pass`...
 - The **zone table** adds up the zones by name. Sort by "Self" to see where the time really goes.
 - The **counters** show nodes, restyled nodes, new boxes, relayouts, draw calls, instances, glyphs and upload bytes over time; hover a graph for its value and time. A relayout in every frame, or sprites drawn in every frame, is worth a look.
+
+#### The counters of textures and pictures
+
+A GPU renderer counts what each frame cost in textures. The profiler shows the counters. An app (a speed test on a device) reads the same numbers after each frame with `GpuRenderer::render_stats()`, which gives a `rf_render::gpu::RenderStats` (from rf-app: `window.renderer.gpu()`). The names are stable.
+
+| counter in the profiler | field of `RenderStats` | what it counts, per frame |
+|---|---|---|
+| `atlas uploads` | `uploads` | regions of atlas pages copied to the GPU |
+| `atlas bytes` | `upload_bytes` | the bytes of those regions |
+| `pictures made` | `pictures_made` | pictures scaled and copied into the atlas |
+| `pictures made again` | `pictures_made_again` | of those, the ones the atlas had before and dropped |
+| `pictures waiting` | `pictures_waiting` | new pictures left out of the frame (over the upload budget) whose place showed nothing |
+| `pictures stood in` | `pictures_stood_in` | new pictures left out of the frame, with a kept copy at another size drawn in their place |
+| `picture pages cleared` | `pages_cleared` | atlas pages of pictures cleared for new pictures, or given up |
+| `picture bytes cleared` | `bytes_cleared` | the bytes of those pages |
+| `atlas pages` | `atlas_pages` | atlas pages now (glyphs, paths, pictures) |
+| `atlas size` | `atlas_bytes` | their bytes now; the CPU and the GPU each hold them |
+| `picture bytes` | `picture_bytes` | the bytes of the pages of pictures now (`picture_budget` is what they may take) |
+| `drawn pixels` | `drawn_pixels` | pixels of the target drawn again (all of them unless the renderer kept the picture of the frame before) |
+
+A healthy scroll makes each picture once, as it comes into view: `pictures made again` and `picture pages cleared` are 0 or rare, and `pictures waiting` goes back to 0 in a few frames. Numbers above 0 in every frame say that the pictures on screen and near it do not fit the picture budget (`BuilderOptions::picture_budget`; by default a sixteenth of the GPU's memory, from 64 MB to 512 MB). `RF_RENDER_LOG=1` prints the budget at the start and a line for each frame that made a picture again or cleared a page.
 - Add your own code: `rf_trace::zone!("scene.update");` times the rest of the scope, `rf_trace::counter!("entities", n)` records a number. Both cost nothing while the profiler is closed.
 - **Export JSON** writes Chrome trace events: open the file in [ui.perfetto.dev](https://ui.perfetto.dev). Save and Load keep a capture for later. With `rf_app::ProfilerFiles` they use the desktop's file dialogs.
 - Without rf-app, use `rf_profiler::Profiler` itself: call `rf_trace::frame_mark()` after you present a frame, give `profiler.event` each `Input`, and draw `profiler.overlay()` over your frame (its own window needs a window of yours: `window_event` and `window_frame`).

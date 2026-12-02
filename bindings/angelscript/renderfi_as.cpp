@@ -1920,6 +1920,7 @@ struct M_RfAppEvent {
     uint64_t request{};
     std::string text;
     RfLifecycle lifecycle{};
+    std::string secret;
 };
 [[maybe_unused]] inline void toC(const M_RfAppEvent& m, RfAppEvent& c, Scratch& s) {
     (void)s;
@@ -1941,6 +1942,8 @@ struct M_RfAppEvent {
     c.text = m.text.data();
     c.textLength = m.text.size();
     c.lifecycle = m.lifecycle;
+    c.secret = m.secret.data();
+    c.secretLength = m.secret.size();
 }
 [[maybe_unused]] inline void fromC(const RfAppEvent& c, M_RfAppEvent& m) {
     m.type = c.type;
@@ -1958,6 +1961,7 @@ struct M_RfAppEvent {
     m.request = (uint64_t)(c.request);
     m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
     m.lifecycle = c.lifecycle;
+    m.secret.assign(c.secret ? c.secret : "", c.secret ? c.secretLength : 0);
 }
 
 // Parameters for rfOpenSavedState.
@@ -2247,6 +2251,39 @@ struct M_RfShareInfo {
     m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
     m.url.assign(c.url ? c.url : "", c.url ? c.urlLength : 0);
     m.files.assign(c.files ? c.files : "", c.files ? c.filesLength : 0);
+}
+
+// Names a secret for the credential functions. Strings are UTF-8 without NUL characters.
+struct M_RfCredentialInfo {
+    RfCredentialStore store{};
+    RfCredentialKind kind{};
+    std::string service;
+    std::string account;
+    std::string label;
+    std::string accessGroup;
+};
+[[maybe_unused]] inline void toC(const M_RfCredentialInfo& m, RfCredentialInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_CREDENTIAL_INFO;
+    c.pNext = nullptr;
+    c.store = m.store;
+    c.kind = m.kind;
+    c.service = m.service.data();
+    c.serviceLength = m.service.size();
+    c.account = m.account.data();
+    c.accountLength = m.account.size();
+    c.label = m.label.data();
+    c.labelLength = m.label.size();
+    c.accessGroup = m.accessGroup.data();
+    c.accessGroupLength = m.accessGroup.size();
+}
+[[maybe_unused]] inline void fromC(const RfCredentialInfo& c, M_RfCredentialInfo& m) {
+    m.store = c.store;
+    m.kind = c.kind;
+    m.service.assign(c.service ? c.service : "", c.service ? c.serviceLength : 0);
+    m.account.assign(c.account ? c.account : "", c.account ? c.accountLength : 0);
+    m.label.assign(c.label ? c.label : "", c.label ? c.labelLength : 0);
+    m.accessGroup.assign(c.accessGroup ? c.accessGroup : "", c.accessGroup ? c.accessGroupLength : 0);
 }
 
 // A place in a code editor's text: line (from 0) and byte column.
@@ -5677,6 +5714,15 @@ void g_rfSetImageBudget(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetImageBudget", r); return; }
 }
 
+void g_rfWarmImage(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    float v1 = (float)gen->GetArgFloat(1);
+    float v2 = (float)gen->GetArgFloat(2);
+    RfResult r = rfWarmImage(self, a0.data(), a0.size(), v1, v2);
+    if (r < 0) { fail("rfWarmImage", r); return; }
+}
+
 void g_rfGetImageStats(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     uint64_t o1{};
@@ -6963,6 +7009,14 @@ void g_rfPlayHaptic(asIScriptGeneric* gen) {
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
+void g_rfPrepareHaptic(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    RfHaptic v0 = (RfHaptic)(int32_t)gen->GetArgDWord(0);
+    RfResult r = rfPrepareHaptic(self, v0);
+    if (r < 0) { fail("rfPrepareHaptic", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfSetPreventQuit(asIScriptGeneric* gen) {
     RfApp self = static_cast<RfApp>(gen->GetObject());
     RfBool32 v0 = (RfBool32)(gen->GetArgByte(0) != 0);
@@ -7058,6 +7112,67 @@ void g_rfShare(asIScriptGeneric* gen) {
 void g_rfCanShare(asIScriptGeneric* gen) {
     RfBool32 rv = rfCanShare();
     gen->SetReturnByte((rv) ? 1 : 0);
+}
+
+void g_rfRequestPassword(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    RfWindow v0 = static_cast<RfWindow>(gen->GetArgObject(0));
+    uint64_t o2{};
+    RfResult r = rfRequestPassword(self, v0, &o2);
+    if (r < 0) { fail("rfRequestPassword", r); return; }
+    gen->SetReturnQWord((asQWORD)(o2));
+}
+
+void g_rfCanRequestPassword(asIScriptGeneric* gen) {
+    RfBool32 rv = rfCanRequestPassword();
+    gen->SetReturnByte((rv) ? 1 : 0);
+}
+
+void g_rfSetCredential(asIScriptGeneric* gen) {
+    Scratch s;
+    RfCredentialInfo c0{};
+    toC(*static_cast<const M_RfCredentialInfo*>(gen->GetArgAddress(0)), c0, s);
+    CScriptArray* a1 = static_cast<CScriptArray*>(gen->GetArgObject(1));
+    asUINT na1 = a1 ? a1->GetSize() : 0;
+    uint8_t* ca1 = s.alloc<uint8_t>(na1);
+    for (asUINT i = 0; i < na1; i++) ca1[i] = (uint8_t)(*static_cast<const uint8_t*>(a1->At(i)));
+    RfResult r = rfSetCredential(&c0, ca1, (size_t)na1);
+    if (r < 0) { fail("rfSetCredential", r); return; }
+}
+
+void g_rfGetCredential(asIScriptGeneric* gen) {
+    Scratch s;
+    RfCredentialInfo c0{};
+    toC(*static_cast<const M_RfCredentialInfo*>(gen->GetArgAddress(0)), c0, s);
+    const uint8_t* o1 = nullptr;
+    size_t o1n = 0;
+    RfResult r = rfGetCredential(&c0, &o1, &o1n);
+    if (r < 0) { fail("rfGetCredential", r); return; }
+    CScriptArray* ao1 = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"), (asUINT)(o1n));
+    for (asUINT i = 0; i < (asUINT)(o1n); i++) *static_cast<uint8_t*>(ao1->At(i)) = (uint8_t)(o1[i]);
+    *static_cast<CScriptArray**>(gen->GetArgAddress(1)) = ao1;
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfRemoveCredential(asIScriptGeneric* gen) {
+    Scratch s;
+    RfCredentialInfo c0{};
+    toC(*static_cast<const M_RfCredentialInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfRemoveCredential(&c0);
+    if (r < 0) { fail("rfRemoveCredential", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
+void g_rfListCredentials(asIScriptGeneric* gen) {
+    Scratch s;
+    RfCredentialInfo c0{};
+    toC(*static_cast<const M_RfCredentialInfo*>(gen->GetArgAddress(0)), c0, s);
+    const char* o1 = nullptr;
+    size_t o1n = 0;
+    RfResult r = rfListCredentials(&c0, &o1, &o1n);
+    if (r < 0) { fail("rfListCredentials", r); return; }
+    std::string rv = std::string(o1 ? o1 : "", o1 ? o1n : 0);
+    gen->SetReturnObject(&rv);
 }
 
 void g_rfRenderWindow(asIScriptGeneric* gen) {
@@ -8602,6 +8717,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "ToastKind",
         "InspectProtocol",
         "Haptic",
+        "CredentialStore",
+        "CredentialKind",
         "CodeSeverity",
         "CodeMarkerKind",
         "CodeEventType",
@@ -8766,6 +8883,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO", 98},
         {"StructureType", "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO", 99},
         {"StructureType", "RF_STRUCTURE_TYPE_SHARE_INFO", 100},
+        {"StructureType", "RF_STRUCTURE_TYPE_CREDENTIAL_INFO", 101},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -9033,6 +9151,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEventType", "RF_APP_EVENT_REQUEST_FAILED", 10},
         {"AppEventType", "RF_APP_EVENT_LIFECYCLE", 11},
         {"AppEventType", "RF_APP_EVENT_SHARED", 12},
+        {"AppEventType", "RF_APP_EVENT_PASSWORD_CHOSEN", 13},
         {"Lifecycle", "RF_LIFECYCLE_SHOWN", 0},
         {"Lifecycle", "RF_LIFECYCLE_HIDDEN", 1},
         {"Lifecycle", "RF_LIFECYCLE_FREEZE", 2},
@@ -9100,6 +9219,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Haptic", "RF_HAPTIC_SUCCESS", 6},
         {"Haptic", "RF_HAPTIC_WARNING", 7},
         {"Haptic", "RF_HAPTIC_ERROR", 8},
+        {"CredentialStore", "RF_CREDENTIAL_STORE_SYSTEM", 0},
+        {"CredentialStore", "RF_CREDENTIAL_STORE_MEMORY", 1},
+        {"CredentialKind", "RF_CREDENTIAL_KIND_APP", 0},
+        {"CredentialKind", "RF_CREDENTIAL_KIND_WEB", 1},
         {"CodeSeverity", "RF_CODE_SEVERITY_ERROR", 0},
         {"CodeSeverity", "RF_CODE_SEVERITY_WARNING", 1},
         {"CodeSeverity", "RF_CODE_SEVERITY_INFO", 2},
@@ -9616,6 +9739,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"PropertyEvent", (int)sizeof(M_RfPropertyEvent), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyEvent>()},
         {"ToolsInfo", (int)sizeof(M_RfToolsInfo), asOBJ_VALUE | asGetTypeTraits<M_RfToolsInfo>()},
         {"ShareInfo", (int)sizeof(M_RfShareInfo), asOBJ_VALUE | asGetTypeTraits<M_RfShareInfo>()},
+        {"CredentialInfo", (int)sizeof(M_RfCredentialInfo), asOBJ_VALUE | asGetTypeTraits<M_RfCredentialInfo>()},
         {"CodePosition", (int)sizeof(M_RfCodePosition), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCodePosition>()},
         {"CodeDiagnostic", (int)sizeof(M_RfCodeDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfCodeDiagnostic>()},
         {"CodeMarker", (int)sizeof(M_RfCodeMarker), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCodeMarker>()},
@@ -9856,6 +9980,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ShareInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfShareInfo>},
         {"ShareInfo", asBEHAVE_CONSTRUCT, "void f(const ShareInfo &in other)", valueCopy<M_RfShareInfo>},
         {"ShareInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfShareInfo>},
+        {"CredentialInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCredentialInfo>},
+        {"CredentialInfo", asBEHAVE_CONSTRUCT, "void f(const CredentialInfo &in other)", valueCopy<M_RfCredentialInfo>},
+        {"CredentialInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfCredentialInfo>},
         {"CodePosition", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodePosition>},
         {"CodePosition", asBEHAVE_CONSTRUCT, "void f(uint line, uint column)", ctor_RfCodePosition_fields},
         {"CodeDiagnostic", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodeDiagnostic>},
@@ -10367,6 +10494,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEvent", "uint64 request", asOFFSET(M_RfAppEvent, request)},
         {"AppEvent", "string text", asOFFSET(M_RfAppEvent, text)},
         {"AppEvent", "Lifecycle lifecycle", asOFFSET(M_RfAppEvent, lifecycle)},
+        {"AppEvent", "string secret", asOFFSET(M_RfAppEvent, secret)},
         {"SavedStateInfo", "string folder", asOFFSET(M_RfSavedStateInfo, folder)},
         {"SavedStateInfo", "string path", asOFFSET(M_RfSavedStateInfo, path)},
         {"SavedStateInfo", "uint autosaveMs", asOFFSET(M_RfSavedStateInfo, autosaveMs)},
@@ -10419,6 +10547,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ShareInfo", "string text", asOFFSET(M_RfShareInfo, text)},
         {"ShareInfo", "string url", asOFFSET(M_RfShareInfo, url)},
         {"ShareInfo", "string files", asOFFSET(M_RfShareInfo, files)},
+        {"CredentialInfo", "CredentialStore store", asOFFSET(M_RfCredentialInfo, store)},
+        {"CredentialInfo", "CredentialKind kind", asOFFSET(M_RfCredentialInfo, kind)},
+        {"CredentialInfo", "string service", asOFFSET(M_RfCredentialInfo, service)},
+        {"CredentialInfo", "string account", asOFFSET(M_RfCredentialInfo, account)},
+        {"CredentialInfo", "string label", asOFFSET(M_RfCredentialInfo, label)},
+        {"CredentialInfo", "string accessGroup", asOFFSET(M_RfCredentialInfo, accessGroup)},
         {"CodePosition", "uint line", asOFFSET(M_RfCodePosition, line)},
         {"CodePosition", "uint column", asOFFSET(M_RfCodePosition, column)},
         {"CodeDiagnostic", "CodePosition start", asOFFSET(M_RfCodeDiagnostic, start)},
@@ -10804,6 +10938,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"PropertyEvent", nullptr, "PropertyEvent &opAssign(const PropertyEvent &in other)", valueAssign<M_RfPropertyEvent>, 0},
         {"ToolsInfo", nullptr, "ToolsInfo &opAssign(const ToolsInfo &in other)", valueAssign<M_RfToolsInfo>, 0},
         {"ShareInfo", nullptr, "ShareInfo &opAssign(const ShareInfo &in other)", valueAssign<M_RfShareInfo>, 0},
+        {"CredentialInfo", nullptr, "CredentialInfo &opAssign(const CredentialInfo &in other)", valueAssign<M_RfCredentialInfo>, 0},
         {"CodeDiagnostic", nullptr, "CodeDiagnostic &opAssign(const CodeDiagnostic &in other)", valueAssign<M_RfCodeDiagnostic>, 0},
         {"CodeTextEdit", nullptr, "CodeTextEdit &opAssign(const CodeTextEdit &in other)", valueAssign<M_RfCodeTextEdit>, 0},
         {"CodeEvent", nullptr, "CodeEvent &opAssign(const CodeEvent &in other)", valueAssign<M_RfCodeEvent>, 0},
@@ -11004,6 +11139,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"UiLocale", nullptr, "void loadLanguageFile(const string &in code, const string &in path)", g_rfLoadLanguageFile, 0},
         {"UiAssets", nullptr, "uint pending()", g_rfAssetsPending, 0},
         {"UiAssets", nullptr, "void setImageBudget(uint64 bytes)", g_rfSetImageBudget, 0},
+        {"UiAssets", nullptr, "void warmImage(const string &in src, float width, float height)", g_rfWarmImage, 0},
         {"UiAssets", nullptr, "void getImageStats(uint64 &out bytes, uint64 &out peakBytes, uint64 &out decodes, uint64 &out evictions)", g_rfGetImageStats, 0},
         {"UiAssets", nullptr, "void addSvg(const string &in name, const string &in source)", g_rfAddSvg, 0},
         {"UiAssets", nullptr, "void setImage(const string &in name, uint width, uint height, const array<uint>@+ pixels)", g_rfSetImage, 0},
@@ -11133,6 +11269,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Window", nullptr, "void setFullscreen(bool fullscreen)", g_rfSetWindowFullscreen, 0},
         {"Window", nullptr, "void setMaximized(bool maximized)", g_rfSetWindowMaximized, 0},
         {"App", nullptr, "bool playHaptic(Haptic haptic)", g_rfPlayHaptic, 0},
+        {"App", nullptr, "bool prepareHaptic(Haptic haptic)", g_rfPrepareHaptic, 0},
         {"App", nullptr, "void setPreventQuit(bool prevent)", g_rfSetPreventQuit, 0},
         {"App", nullptr, "void openSavedState(const SavedStateInfo &in info)", g_rfOpenSavedState, 0},
         {"App", nullptr, "string getSavedValue(const string &in key)", g_rfGetSavedValue, 0},
@@ -11145,6 +11282,12 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"App", nullptr, "uint64 openUrl(const string &in url)", g_rfOpenUrl, 0},
         {"App", nullptr, "uint64 share(const ShareInfo &in info)", g_rfShare, 0},
         {nullptr, "library", "bool canShare()", g_rfCanShare, 0},
+        {"App", nullptr, "uint64 requestPassword(Window@ window)", g_rfRequestPassword, 0},
+        {nullptr, "library", "bool canRequestPassword()", g_rfCanRequestPassword, 0},
+        {nullptr, "credentials", "void set(const CredentialInfo &in info, const array<uint8>@+ secret)", g_rfSetCredential, 0},
+        {nullptr, "credentials", "bool get(const CredentialInfo &in info, array<uint8>@ &out ppSecret)", g_rfGetCredential, 0},
+        {nullptr, "credentials", "bool remove(const CredentialInfo &in info)", g_rfRemoveCredential, 0},
+        {nullptr, "credentials", "string list(const CredentialInfo &in info)", g_rfListCredentials, 0},
         {"Window", nullptr, "bool render()", g_rfRenderWindow, 0},
         {"App", nullptr, "void wake()", g_rfWakeApp, 0},
         {"App", nullptr, "void quit()", g_rfQuit, 0},
@@ -11709,6 +11852,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfShareInfo & value, Hol
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfCredentialInfo & value, Holder& holder) {
+    M_RfCredentialInfo* m = new M_RfCredentialInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfCredentialInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 int setArg(asIScriptContext* context, asUINT arg, const RfCodePosition & value, Holder& holder) {
     M_RfCodePosition* m = new M_RfCodePosition();
     fromC(value, *m);
@@ -12168,7 +12318,9 @@ const DocEntry kDocs[] = {
     {"App::openSavedState", "Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state."},
     {"App::openUrl", "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED."},
     {"App::playHaptic", "Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see."},
+    {"App::prepareHaptic", "Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS)."},
     {"App::quit", "End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread."},
+    {"App::requestPassword", "Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes."},
     {"App::saveState", "Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why)."},
     {"App::setPreventQuit", "The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user."},
     {"App::setSavedValue", "Keep a value in the saved state (written with the autosave, or by rfSaveState). RF_ERROR_INVALID_ARGUMENT when no saved state is open."},
@@ -12183,7 +12335,8 @@ const DocEntry kDocs[] = {
     {"AppEvent", "Something that happened to the app or a window. Fields not used by the type are 0."},
     {"AppEvent::accentColor", "Straight alpha 0xAARRGGBB; 0 when the system has none."},
     {"AppEvent::lifecycle", "RF_APP_EVENT_LIFECYCLE: what happened."},
-    {"AppEvent::request", "The id rfShowFileDialog, rfOpenUrl or rfShare gave."},
+    {"AppEvent::request", "The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave."},
+    {"AppEvent::secret", "RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed."},
     {"AppEvent::text", "UTF-8, valid until the next rfNextAppEvent."},
     {"AppEventType", "What an RfAppEvent says."},
     {"BeforeInput", "An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn."},
@@ -12296,6 +12449,13 @@ const DocEntry kDocs[] = {
     {"ContextCreateInfo::apiVersion", "RF_MAKE_API_VERSION of the API the caller was written against."},
     {"ContextCreateInfo::loadDefaultFonts", "Load the bundled Noto Sans fonts."},
     {"ContextCreateInfo::workerThreads", "Render worker threads: 0 = one per CPU core, 1 = render on the calling thread."},
+    {"CredentialInfo", "Names a secret for the credential functions. Strings are UTF-8 without NUL characters."},
+    {"CredentialInfo::accessGroup", "macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it."},
+    {"CredentialInfo::account", "The user name, or a name of the app's own. rfListCredentials ignores it."},
+    {"CredentialInfo::label", "rfSetCredential: what the system's password manager shows. Empty: the service."},
+    {"CredentialInfo::service", "What the secret is for: the app's id ('org.example.Notes'), a part of it, or a domain for RF_CREDENTIAL_KIND_WEB. Not empty."},
+    {"CredentialKind", "What kind of secret, where the system makes a difference (the Keychain of macOS and iOS); elsewhere both are the same."},
+    {"CredentialStore", "Where the credential functions keep secrets."},
     {"CssEnvInfo", "What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports."},
     {"CssEnvInfo::hasKeyboardArea", "True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0."},
     {"CssEnvInfo::hasTitlebarArea", "True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback."},
@@ -12818,8 +12978,9 @@ const DocEntry kDocs[] = {
     {"RF_APP_EVENT_FOCUS_CHANGED", "window, focused: it got or lost the keyboard."},
     {"RF_APP_EVENT_LIFECYCLE", "window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle)."},
     {"RF_APP_EVENT_OPEN_URLS", "text: URLs the system asks the app to open (files as file://), one per line."},
+    {"RF_APP_EVENT_PASSWORD_CHOSEN", "request, text, secret: the system's password picker of rfRequestPassword closed. text is the account (the user name), secret the password; both are empty when the user cancelled or had no saved password."},
     {"RF_APP_EVENT_REOPEN", "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."},
-    {"RF_APP_EVENT_REQUEST_FAILED", "request, text: a file dialog, rfOpenUrl or rfShare failed, and why."},
+    {"RF_APP_EVENT_REQUEST_FAILED", "request, text: a file dialog, rfOpenUrl, rfShare or rfRequestPassword failed, and why."},
     {"RF_APP_EVENT_RESIZED", "window, width, height, scale: the window got a new size."},
     {"RF_APP_EVENT_SCALE_CHANGED", "window, scale: the window moved to a screen with another scale (RESIZED comes too)."},
     {"RF_APP_EVENT_SHARED", "request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED."},
@@ -12867,6 +13028,10 @@ const DocEntry kDocs[] = {
     {"RF_COMMAND_SET_PROPERTY", "Set the property `name` of `node` to `value`; a NULL-typed value resets it."},
     {"RF_COMMAND_SET_ROOT", "Make `node` the root."},
     {"RF_COMMAND_SET_STYLE", "Set the CSS declarations in `value` (a STRING) on `node`, as rfSetStyle does. Off the owner thread `node` must be nodeRef (a node made by this batch), else the batch is refused with RF_ERROR_WRONG_THREAD."},
+    {"RF_CREDENTIAL_KIND_APP", "A secret of the app: a token, a key, a login of the app's own server. Apple: a generic password."},
+    {"RF_CREDENTIAL_KIND_WEB", "A login of a website: service is its domain ('example.com'). Apple: an internet password of that server, which the Passwords app and Safari show and fill too."},
+    {"RF_CREDENTIAL_STORE_MEMORY", "A store in this process, shared by all threads and lost when the process ends: for tests, and for systems without a store."},
+    {"RF_CREDENTIAL_STORE_SYSTEM", "The system's store: the Keychain (macOS, iOS), the Credential Manager (Windows; at most 2560 bytes of secret), the Secret Service through libsecret (Linux; without it RF_ERROR_IO, never a plain file), an AES key of the Android Keystore that seals files in the app's own folder (Android). The web has none: RF_ERROR_IO."},
     {"RF_CULL_FRONT", "With inflate and one color: an outline around a mesh."},
     {"RF_DOCK_ZONE_CENTER", "A new tab in the area."},
     {"RF_DOCK_ZONE_LEFT", "A new area left of the target; the target keeps the other half."},
@@ -13689,6 +13854,7 @@ const DocEntry kDocs[] = {
     {"UiAssets::setDrawing", "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout."},
     {"UiAssets::setImage", "Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only."},
     {"UiAssets::setImageBudget", "The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back."},
+    {"UiAssets::warmImage", "Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why."},
     {"UiData", "Data the markup shows (signals), watches and live store queries."},
     {"UiData::bindStoreQuery", "Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed."},
     {"UiData::createWatch", "Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse."},
@@ -13960,6 +14126,11 @@ const DocEntry kDocs[] = {
     {"WindowState::transparent", "The window system shows the desktop through the clear parts: transparent was asked for and the system can do it (X11 needs a compositing manager)."},
     {"WindowState::width", "Logical size."},
     {"WindowState::x", "Where the window is, in the window system's units (see rfSetWindowPosition)."},
+    {"credentials::get", "The secret of the service and account of pInfo. RF_EMPTY when there is none. Valid until the next rfGetCredential on this thread, then overwritten with zeros. RF_ERROR_IO when the store cannot be used."},
+    {"credentials::list", "The accounts that have a secret for the service of pInfo, sorted, one per line (empty when there are none). It never asks the user to unlock anything on Linux. Valid until the next rfListCredentials on this thread. RF_ERROR_IO when the store cannot be used."},
+    {"credentials::remove", "Remove the secret of the service and account of pInfo. RF_EMPTY when there was none. RF_ERROR_IO when the store cannot be used."},
+    {"credentials::set", "Keep a secret (a password, a token) for the service and account of pInfo, in place of the one kept before. It waits for the store (another process; the user may have to unlock the keyring): call it off the UI thread when that matters. RF_ERROR_IO when the store cannot be used (rfGetLastError says why)."},
+    {"library::canRequestPassword", "1 when this system has a password picker for rfRequestPassword: macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app)."},
     {"library::canShare", "1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share."},
     {"library::enumerateExtensions", "The extensions this library has. Two-call idiom. There are none yet: the count is 0."},
     {"library::getApiVersion", "Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works."},

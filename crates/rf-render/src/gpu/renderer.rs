@@ -146,9 +146,24 @@ impl<D: Device> GpuRenderer<D> {
     }
 
     fn with_device(device: D, options: &D::Options) -> Self {
+        // the room for pictures: from the GPU's memory, unless the app set it
+        let mut builder = D::builder_options(options);
+        if builder.picture_budget.is_none() {
+            builder.picture_budget = device.memory().map(super::picture_budget_for);
+        }
+        if rf_util::env::on("RF_RENDER_LOG") {
+            let mb = |bytes: usize| bytes >> 20;
+            eprintln!(
+                "[gpu] {}: memory {}, picture budget {} MB, pages of {} px",
+                device.name(),
+                device.memory().map_or("not known".to_string(), |m| format!("{} MB", m >> 20)),
+                mb(builder.picture_budget.unwrap_or(super::PICTURE_BUDGET)),
+                builder.page_size
+            );
+        }
         GpuRenderer {
             device,
-            builder: Builder::new(D::builder_options(options)),
+            builder: Builder::new(builder),
             ring: FrameRing::default(),
             uploads: Vec::new(),
             pages: Vec::new(),
@@ -203,6 +218,13 @@ impl<D: Device> GpuRenderer<D> {
     /// Numbers of the last frame.
     pub fn stats(&self) -> FrameStats {
         self.stats
+    }
+
+    /// What the last frame cost in textures and pixels: uploads, pictures
+    /// made and made again, pictures that waited, pages cleared, the size
+    /// of the atlas, the pixels drawn. Read it after each frame.
+    pub fn render_stats(&self) -> super::RenderStats {
+        self.stats.render()
     }
 
     /// The CPU-side numbers of the last frame.
@@ -614,10 +636,13 @@ impl<D: Device> GpuRenderer<D> {
             Ok((atlas_bytes, target_fills, written, draws)) => {
                 self.stats = FrameStats::recorded(build, &self.builder.frame(), atlas_bytes, target_fills, t0);
                 (self.stats.bytes_written, self.stats.draws_recorded) = (written, draws);
+                self.stats.atlas_uploads = if atlas_bytes > 0 { self.uploads.len() } else { 0 };
                 self.stats.drawn_pixels = match &damage {
                     Some(rects) => rects.iter().map(PixelRect::area).sum(),
                     None => width as u64 * height as u64,
                 };
+                rf_trace::counter!("atlas uploads", self.stats.atlas_uploads);
+                rf_trace::counter!("drawn pixels", self.stats.drawn_pixels);
                 if rf_util::mem::watched() {
                     self.device.report_memory();
                 }

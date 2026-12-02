@@ -16,7 +16,7 @@ declare namespace rf {
     type Result = "success" | "incomplete" | "queued" | "empty" | "errorInvalidArgument" | "errorInvalidHandle" | "errorWrongThread" | "errorUnknownType" | "errorUnknownProperty" | "errorTypeMismatch" | "errorIncompatibleVersion" | "errorIo" | "errorCycle" | "errorReadOnly" | "errorInternal" | "errorParse" | "errorBusy" | "errorFeatureNotPresent";
 
     /** Identifies extensible structs (sType). */
-    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo" | "terminalInfo" | "terminalFindInfo" | "measureTextInfo" | "shareInfo";
+    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo" | "terminalInfo" | "terminalFindInfo" | "measureTextInfo" | "shareInfo" | "credentialInfo";
 
     /** Kind of an RfInputEvent. */
     type InputType = "pointerMove" | "pointerDown" | "pointerUp" | "pointerLeave" | "wheel" | "keyDown" | "keyUp" | "text" | "imePreedit" | "dropEnter" | "dropMove" | "dropLeave" | "drop" | "pointerCancel" | "scrollWheel" | "scrollTouch" | "scrollBegin" | "scrollEnd" | "momentumBegin" | "momentumEnd" | "pinchBegin" | "pinch" | "pinchEnd";
@@ -132,7 +132,7 @@ declare namespace rf {
     type WindowMaterial = "none" | "blur" | "mica" | "acrylic" | "vibrancy";
 
     /** What an RfAppEvent says. */
-    type AppEventType = "closeRequested" | "resized" | "scaleChanged" | "focusChanged" | "appearanceChanged" | "fileDrop" | "openUrls" | "reopen" | "clipboardText" | "filesChosen" | "requestFailed" | "lifecycle" | "shared";
+    type AppEventType = "closeRequested" | "resized" | "scaleChanged" | "focusChanged" | "appearanceChanged" | "fileDrop" | "openUrls" | "reopen" | "clipboardText" | "filesChosen" | "requestFailed" | "lifecycle" | "shared" | "passwordChosen";
 
     /** What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app. */
     type Lifecycle = "shown" | "hidden" | "freeze" | "resume" | "lowMemory" | "quitRequested" | "online" | "offline";
@@ -183,6 +183,12 @@ declare namespace rf {
 
     /** A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest. */
     type Haptic = "selection" | "light" | "medium" | "heavy" | "soft" | "rigid" | "success" | "warning" | "error";
+
+    /** Where the credential functions keep secrets. */
+    type CredentialStore = "system" | "memory";
+
+    /** What kind of secret, where the system makes a difference (the Keychain of macOS and iOS); elsewhere both are the same. */
+    type CredentialKind = "app" | "web";
 
     /** How bad a diagnostic is. */
     type CodeSeverity = "error" | "warning" | "info" | "hint";
@@ -1079,12 +1085,14 @@ declare namespace rf {
         highContrast: boolean;
         /** Straight alpha 0xAARRGGBB; 0 when the system has none. */
         accentColor: number;
-        /** The id rfShowFileDialog, rfOpenUrl or rfShare gave. */
+        /** The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave. */
         request: number;
         /** UTF-8, valid until the next rfNextAppEvent. */
         text: string;
         /** RF_APP_EVENT_LIFECYCLE: what happened. */
         lifecycle: Lifecycle;
+        /** RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed. */
+        secret: string;
     }
 
     /** Parameters for rfOpenSavedState. */
@@ -1218,6 +1226,20 @@ declare namespace rf {
         url: string;
         /** Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs). */
         files: string;
+    }
+
+    /** Names a secret for the credential functions. Strings are UTF-8 without NUL characters. */
+    interface CredentialInfo {
+        store: CredentialStore;
+        kind: CredentialKind;
+        /** What the secret is for: the app's id ('org.example.Notes'), a part of it, or a domain for RF_CREDENTIAL_KIND_WEB. Not empty. */
+        service: string;
+        /** The user name, or a name of the app's own. rfListCredentials ignores it. */
+        account: string;
+        /** rfSetCredential: what the system's password manager shows. Empty: the service. */
+        label: string;
+        /** macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it. */
+        accessGroup: string;
     }
 
     /** A place in a code editor's text: line (from 0) and byte column. */
@@ -2259,6 +2281,8 @@ declare namespace rf {
         pending(): number;
         /** The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back. */
         setImageBudget(bytes: number): void;
+        /** Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why. */
+        warmImage(src: string, width: number, height: number): void;
         /** Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL. */
         getImageStats(): { bytes: number; peakBytes: number; decodes: number; evictions: number };
         /** Register an SVG under a name for <svg src='name'/>. */
@@ -2788,6 +2812,8 @@ declare namespace rf {
     interface App {
         /** Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see. */
         playHaptic(haptic: Haptic): boolean;
+        /** Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS). */
+        prepareHaptic(haptic: Haptic): boolean;
         /** The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user. */
         setPreventQuit(prevent: boolean): void;
         /** Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state. */
@@ -2804,6 +2830,8 @@ declare namespace rf {
         openUrl(url: string): number;
         /** Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. */
         share(info: Init<ShareInfo>): number;
+        /** Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. */
+        requestPassword(window?: Window): number;
         /** Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer). */
         wake(): void;
         /** End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread. */
@@ -2814,6 +2842,8 @@ declare namespace rf {
         openUrlAsync(url: string): Promise<AppEvent>;
         /** Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. The Promise form: it resolves with the AppEvent of the answer (the host gives them to rfqjs::onAppEvent). */
         shareAsync(info: Init<ShareInfo>): Promise<AppEvent>;
+        /** Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The Promise form: it resolves with the AppEvent of the answer (the host gives them to rfqjs::onAppEvent). */
+        requestPasswordAsync(window?: Window): Promise<AppEvent>;
     }
 
     /** A native window: size, place, title, fullscreen, the clipboard. */
@@ -3017,6 +3047,20 @@ declare namespace rf {
         enumerateExtensions(): ExtensionProperties[];
         /** 1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share. */
         canShare(): boolean;
+        /** 1 when this system has a password picker for rfRequestPassword: macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app). */
+        canRequestPassword(): boolean;
+    }
+
+    /** The app's own logins and small secrets in the system's store: the Keychain, the Credential Manager, the Secret Service, the Android Keystore. */
+    interface Credentials {
+        /** Keep a secret (a password, a token) for the service and account of pInfo, in place of the one kept before. It waits for the store (another process; the user may have to unlock the keyring): call it off the UI thread when that matters. RF_ERROR_IO when the store cannot be used (rfGetLastError says why). */
+        set(info: Init<CredentialInfo>, secret: number[]): void;
+        /** The secret of the service and account of pInfo. RF_EMPTY when there is none. Valid until the next rfGetCredential on this thread, then overwritten with zeros. RF_ERROR_IO when the store cannot be used. */
+        get(info: Init<CredentialInfo>): ArrayBuffer | undefined;
+        /** Remove the secret of the service and account of pInfo. RF_EMPTY when there was none. RF_ERROR_IO when the store cannot be used. */
+        remove(info: Init<CredentialInfo>): boolean;
+        /** The accounts that have a secret for the service of pInfo, sorted, one per line (empty when there are none). It never asks the user to unlock anything on Linux. Valid until the next rfListCredentials on this thread. RF_ERROR_IO when the store cannot be used. */
+        list(info: Init<CredentialInfo>): string;
     }
 
     /** The profiler: zones, counters and frame marks. */
@@ -3039,6 +3083,8 @@ declare namespace rf {
 
     /** The library itself: its version, its parts and its extensions. */
     const library: Library;
+    /** The app's own logins and small secrets in the system's store: the Keychain, the Credential Manager, the Secret Service, the Android Keystore. */
+    const credentials: Credentials;
     /** The profiler: zones, counters and frame marks. */
     const trace: Trace;
 }

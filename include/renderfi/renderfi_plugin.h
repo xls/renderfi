@@ -144,6 +144,7 @@ typedef struct RfPluginApi {
     PFN_rfLoadLanguageFile rfLoadLanguageFile;
     PFN_rfAssetsPending rfAssetsPending;
     PFN_rfSetImageBudget rfSetImageBudget;
+    PFN_rfWarmImage rfWarmImage;
     PFN_rfGetImageStats rfGetImageStats;
     PFN_rfAddSvg rfAddSvg;
     PFN_rfSetImage rfSetImage;
@@ -275,6 +276,7 @@ typedef struct RfPluginApi {
     PFN_rfSetWindowFullscreen rfSetWindowFullscreen;
     PFN_rfSetWindowMaximized rfSetWindowMaximized;
     PFN_rfPlayHaptic rfPlayHaptic;
+    PFN_rfPrepareHaptic rfPrepareHaptic;
     PFN_rfSetPreventQuit rfSetPreventQuit;
     PFN_rfOpenSavedState rfOpenSavedState;
     PFN_rfGetSavedValue rfGetSavedValue;
@@ -287,6 +289,12 @@ typedef struct RfPluginApi {
     PFN_rfOpenUrl rfOpenUrl;
     PFN_rfShare rfShare;
     PFN_rfCanShare rfCanShare;
+    PFN_rfRequestPassword rfRequestPassword;
+    PFN_rfCanRequestPassword rfCanRequestPassword;
+    PFN_rfSetCredential rfSetCredential;
+    PFN_rfGetCredential rfGetCredential;
+    PFN_rfRemoveCredential rfRemoveCredential;
+    PFN_rfListCredentials rfListCredentials;
     PFN_rfNextAppEvent rfNextAppEvent;
     PFN_rfRun rfRun;
     PFN_rfPollEvents rfPollEvents;
@@ -536,6 +544,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfLoadLanguageFile = (PFN_rfLoadLanguageFile)pContext->getProcAddress("rfLoadLanguageFile", 18);
     rf_plugin_api.rfAssetsPending = (PFN_rfAssetsPending)pContext->getProcAddress("rfAssetsPending", 15);
     rf_plugin_api.rfSetImageBudget = (PFN_rfSetImageBudget)pContext->getProcAddress("rfSetImageBudget", 16);
+    rf_plugin_api.rfWarmImage = (PFN_rfWarmImage)pContext->getProcAddress("rfWarmImage", 11);
     rf_plugin_api.rfGetImageStats = (PFN_rfGetImageStats)pContext->getProcAddress("rfGetImageStats", 15);
     rf_plugin_api.rfAddSvg = (PFN_rfAddSvg)pContext->getProcAddress("rfAddSvg", 8);
     rf_plugin_api.rfSetImage = (PFN_rfSetImage)pContext->getProcAddress("rfSetImage", 10);
@@ -667,6 +676,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfSetWindowFullscreen = (PFN_rfSetWindowFullscreen)pContext->getProcAddress("rfSetWindowFullscreen", 21);
     rf_plugin_api.rfSetWindowMaximized = (PFN_rfSetWindowMaximized)pContext->getProcAddress("rfSetWindowMaximized", 20);
     rf_plugin_api.rfPlayHaptic = (PFN_rfPlayHaptic)pContext->getProcAddress("rfPlayHaptic", 12);
+    rf_plugin_api.rfPrepareHaptic = (PFN_rfPrepareHaptic)pContext->getProcAddress("rfPrepareHaptic", 15);
     rf_plugin_api.rfSetPreventQuit = (PFN_rfSetPreventQuit)pContext->getProcAddress("rfSetPreventQuit", 16);
     rf_plugin_api.rfOpenSavedState = (PFN_rfOpenSavedState)pContext->getProcAddress("rfOpenSavedState", 16);
     rf_plugin_api.rfGetSavedValue = (PFN_rfGetSavedValue)pContext->getProcAddress("rfGetSavedValue", 15);
@@ -679,6 +689,12 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfOpenUrl = (PFN_rfOpenUrl)pContext->getProcAddress("rfOpenUrl", 9);
     rf_plugin_api.rfShare = (PFN_rfShare)pContext->getProcAddress("rfShare", 7);
     rf_plugin_api.rfCanShare = (PFN_rfCanShare)pContext->getProcAddress("rfCanShare", 10);
+    rf_plugin_api.rfRequestPassword = (PFN_rfRequestPassword)pContext->getProcAddress("rfRequestPassword", 17);
+    rf_plugin_api.rfCanRequestPassword = (PFN_rfCanRequestPassword)pContext->getProcAddress("rfCanRequestPassword", 20);
+    rf_plugin_api.rfSetCredential = (PFN_rfSetCredential)pContext->getProcAddress("rfSetCredential", 15);
+    rf_plugin_api.rfGetCredential = (PFN_rfGetCredential)pContext->getProcAddress("rfGetCredential", 15);
+    rf_plugin_api.rfRemoveCredential = (PFN_rfRemoveCredential)pContext->getProcAddress("rfRemoveCredential", 18);
+    rf_plugin_api.rfListCredentials = (PFN_rfListCredentials)pContext->getProcAddress("rfListCredentials", 17);
     rf_plugin_api.rfNextAppEvent = (PFN_rfNextAppEvent)pContext->getProcAddress("rfNextAppEvent", 14);
     rf_plugin_api.rfRun = (PFN_rfRun)pContext->getProcAddress("rfRun", 5);
     rf_plugin_api.rfPollEvents = (PFN_rfPollEvents)pContext->getProcAddress("rfPollEvents", 12);
@@ -920,6 +936,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfLoadLanguageFile rf_plugin_api.rfLoadLanguageFile
 #define rfAssetsPending rf_plugin_api.rfAssetsPending
 #define rfSetImageBudget rf_plugin_api.rfSetImageBudget
+#define rfWarmImage rf_plugin_api.rfWarmImage
 #define rfGetImageStats rf_plugin_api.rfGetImageStats
 #define rfAddSvg rf_plugin_api.rfAddSvg
 #define rfSetImage rf_plugin_api.rfSetImage
@@ -1051,6 +1068,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfSetWindowFullscreen rf_plugin_api.rfSetWindowFullscreen
 #define rfSetWindowMaximized rf_plugin_api.rfSetWindowMaximized
 #define rfPlayHaptic rf_plugin_api.rfPlayHaptic
+#define rfPrepareHaptic rf_plugin_api.rfPrepareHaptic
 #define rfSetPreventQuit rf_plugin_api.rfSetPreventQuit
 #define rfOpenSavedState rf_plugin_api.rfOpenSavedState
 #define rfGetSavedValue rf_plugin_api.rfGetSavedValue
@@ -1063,6 +1081,12 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfOpenUrl rf_plugin_api.rfOpenUrl
 #define rfShare rf_plugin_api.rfShare
 #define rfCanShare rf_plugin_api.rfCanShare
+#define rfRequestPassword rf_plugin_api.rfRequestPassword
+#define rfCanRequestPassword rf_plugin_api.rfCanRequestPassword
+#define rfSetCredential rf_plugin_api.rfSetCredential
+#define rfGetCredential rf_plugin_api.rfGetCredential
+#define rfRemoveCredential rf_plugin_api.rfRemoveCredential
+#define rfListCredentials rf_plugin_api.rfListCredentials
 #define rfNextAppEvent rf_plugin_api.rfNextAppEvent
 #define rfRun rf_plugin_api.rfRun
 #define rfPollEvents rf_plugin_api.rfPollEvents

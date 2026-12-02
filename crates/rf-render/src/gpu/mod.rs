@@ -147,7 +147,9 @@ mod space3d;
 mod sprites;
 mod target;
 
-pub use atlas::{Atlas, Page, PageFormat, Region};
+pub use atlas::{Atlas, Page, PageFormat, Pool, Region};
+pub use sprites::PictureCounts;
+pub use backend::RenderStats;
 pub use backend::{
     Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, PresentMode, clear_color, draw_count, draws,
     mipmap_quads, pipelines_needed, plan_uploads, read_back,
@@ -418,12 +420,21 @@ const _: () = assert!(size_of::<Instance>() == 48 && size_of::<Clip>() == 128);
 pub struct BuilderOptions {
     /// Width and height of an atlas page in texels.
     pub page_size: u32,
-    /// When the atlas pages use more CPU bytes than this at the start of a
-    /// frame, all sprites are dropped and drawn again as needed. Pictures
-    /// (`Cmd::Image`) have half of it: past that, a new picture takes the
-    /// page drawn least recently instead (`Sprites::set_image_budget`), so
-    /// scrolling through many photos does not reset the atlas.
+    /// When the atlas pages of glyphs and paths use more CPU bytes than
+    /// this at the start of a frame, these sprites are dropped and drawn
+    /// again as needed. The pictures stay: they have a budget of their own.
     pub atlas_budget: usize,
+    /// The bytes of atlas pages that pictures (`Cmd::Image`) may take.
+    /// Past it, a new picture takes the page drawn least recently
+    /// (`Sprites::set_image_budget`), so a scroll through many photos
+    /// needs few pages. The pictures of one screen may need more: then the
+    /// pages grow past the budget (a page that this frame or the frame
+    /// before drew from is never taken), and they are given up again when
+    /// they were not drawn for a while. A budget that is too small shows
+    /// in [`BuildStats::pictures`]. `None` (the default): from the memory
+    /// of the GPU ([`picture_budget_for`]), or [`PICTURE_BUDGET`] when it
+    /// is not known.
+    pub picture_budget: Option<usize>,
     /// The time new still pictures may take per frame (scaled and copied
     /// into the atlas for the upload); the ones after it come in later
     /// frames ([`BuildStats::images_waiting`]). `None`: no limit (the
@@ -441,8 +452,21 @@ pub struct BuilderOptions {
 
 impl Default for BuilderOptions {
     fn default() -> Self {
-        BuilderOptions { page_size: 2048, atlas_budget: 64 << 20, upload_budget: None, layer_budget: 256 << 20 }
+        BuilderOptions { page_size: 2048, atlas_budget: 64 << 20, picture_budget: None, upload_budget: None, layer_budget: 256 << 20 }
     }
+}
+
+/// The picture budget of a builder that does not know the GPU's memory
+/// ([`BuilderOptions::picture_budget`]).
+pub const PICTURE_BUDGET: usize = 128 << 20;
+
+/// The picture budget for a GPU that says `memory` bytes are there for the
+/// app (the working set Metal recommends, the memory of a video card, the
+/// budget of the adapter): a sixteenth of it, from 64 MB to 512 MB. The
+/// atlas keeps the pixels a second time on the CPU, so the pictures take
+/// up to an eighth of that memory in all.
+pub fn picture_budget_for(memory: u64) -> usize {
+    (memory / 16).clamp(64 << 20, 512 << 20) as usize
 }
 
 /// Glyphs in a list, with the lists nested in it.
@@ -471,11 +495,26 @@ pub struct BuildStats {
     /// Glyphs among `sprites_drawn`, and the time to draw them.
     pub glyphs_drawn: usize,
     pub glyph_micros: u128,
-    /// Times the atlas was dropped because it was over budget.
+    /// Times the glyphs and paths of the atlas were dropped because they
+    /// were over budget ([`BuilderOptions::atlas_budget`]).
     pub atlas_resets: usize,
     /// New pictures left out of the frame: over
     /// [`BuilderOptions::upload_budget`]. Draw another frame for them.
     pub images_waiting: usize,
+    /// What the atlas did with pictures, counted from the start: pictures
+    /// made and made again, pages cleared. Numbers that grow in every
+    /// frame of a scroll say that the picture budget is too small
+    /// ([`BuilderOptions::picture_budget`]).
+    pub pictures: PictureCounts,
+    /// The same for this frame only.
+    pub frame_pictures: PictureCounts,
+    /// Bytes of the atlas pages of pictures, and the budget they have.
+    pub picture_bytes: usize,
+    pub picture_budget: usize,
+    /// All atlas pages (glyphs, paths, pictures) and their bytes on the
+    /// CPU; the GPU holds the same bytes in textures.
+    pub atlas_pages: usize,
+    pub atlas_size: usize,
     /// Bytes of the layer pictures kept for later frames
     /// ([`BuilderOptions::layer_budget`]), and how many layers keep one.
     pub layer_bytes: usize,
@@ -518,6 +557,10 @@ pub struct Builder {
     /// layer it draws, in whole pixels): a picture's place in the frame,
     /// for `Sprites::image`.
     picture_origin: [i32; 2],
+    /// `Cmd::Image::key` of the picture being drawn.
+    picture_key: u64,
+    /// `RF_RENDER_LOG=1`.
+    render_log: bool,
     /// The backend can draw `KIND_LCD` into the next target.
     lcd: bool,
     /// Strokes of one color are drawn as line pieces (`line.rs`). On by
@@ -566,7 +609,7 @@ impl Builder {
                 // pictures may use half of the atlas; the least recently
                 // drawn page makes room for new ones before a full reset
                 let mut s = Sprites::new(options.page_size);
-                s.set_image_budget(options.atlas_budget / 2);
+                s.set_image_budget(options.picture_budget.unwrap_or(PICTURE_BUDGET));
                 s.set_upload_budget(options.upload_budget);
                 s
             },
@@ -578,6 +621,8 @@ impl Builder {
             path_sprites: Vec::new(),
             image_tiles: Vec::new(),
             picture_origin: [0, 0],
+            picture_key: 0,
+            render_log: rf_util::env::on("RF_RENDER_LOG"),
             lcd: false,
             lines: rf_util::env::flag("RF_GPU_LINES") != Some(false),
             clear: 0,
@@ -666,9 +711,10 @@ impl Builder {
     pub fn build_with_overlay(&mut self, list: &DisplayList, overlay: Option<&mut crate::Overlay>, fonts: &FontCollection, width: u32, height: u32, scale: f32) -> Frame<'_> {
         let t0 = rf_util::time::Instant::now();
         rf_trace::zone!("gpu.build");
-        if self.sprites.atlas().bytes() > self.options.atlas_budget {
-            // Simple eviction: start over. This frame draws what it needs again.
-            self.sprites.reset();
+        if self.sprites.sprite_bytes() > self.options.atlas_budget {
+            // Simple eviction: start over. This frame draws the glyphs and
+            // paths it needs again. (The pictures stay, see `reset_sprites`.)
+            self.sprites.reset_sprites();
             self.stats.atlas_resets += 1;
         }
         if rf_util::mem::watched() {
@@ -722,6 +768,7 @@ impl Builder {
         self.finish_passes();
         self.keep_end();
         let (glyphs_drawn, glyph_micros) = self.sprites.take_glyphs_drawn();
+        let before = self.stats.pictures;
         self.stats = BuildStats {
             glyphs_drawn,
             glyph_micros,
@@ -733,6 +780,12 @@ impl Builder {
             sprites_drawn: self.sprites.take_drawn(),
             atlas_resets: self.stats.atlas_resets,
             images_waiting: self.sprites.take_waiting(),
+            pictures: self.sprites.picture_counts(),
+            frame_pictures: self.sprites.picture_counts().since(&before),
+            atlas_pages: self.sprites.atlas().pages().iter().filter(|p| !p.pixels().is_empty()).count(),
+            atlas_size: self.sprites.atlas().bytes(),
+            picture_bytes: self.sprites.atlas().pool_bytes(atlas::Pool::Images),
+            picture_budget: self.sprites.image_budget(),
             layer_bytes: self.fx.kept_bytes(),
             layers_kept: self.fx.kept_layers(),
             layers_drawn: self.fx.layers_drawn,
@@ -744,9 +797,30 @@ impl Builder {
             micros: t0.elapsed().as_micros(),
         };
         rf_trace::counter!("sprites drawn", self.stats.sprites_drawn);
+        self.count_pictures();
         rf_trace::counter!("layers drawn", self.stats.layers_drawn);
         rf_trace::counter!("effect passes", self.stats.effect_passes);
         self.frame()
+    }
+
+    /// What this frame did with pictures, for the profiler (the names
+    /// are those of [`RenderStats`]); with `RF_RENDER_LOG=1` a line for
+    /// each frame that made a picture again or cleared a page (a picture
+    /// budget that is too small).
+    fn count_pictures(&self) {
+        let (s, f) = (&self.stats, &self.stats.frame_pictures);
+        rf_trace::counter!("pictures made", f.made);
+        rf_trace::counter!("pictures made again", f.made_again);
+        rf_trace::counter!("pictures waiting", f.waited);
+        rf_trace::counter!("pictures stood in", f.stood_in);
+        rf_trace::counter!("picture pages cleared", f.pages_cleared);
+        rf_trace::counter!("picture bytes cleared", f.bytes_cleared);
+        rf_trace::counter!("picture bytes", s.picture_bytes);
+        rf_trace::counter!("atlas pages", s.atlas_pages);
+        rf_trace::counter!("atlas size", s.atlas_size);
+        if (f.made_again != 0 || f.pages_cleared != 0) && self.render_log {
+            eprintln!("[gpu] pictures: {} made again, {} pages cleared ({} pictures dropped), {} of {} MB", f.made_again, f.pages_cleared, f.dropped, s.picture_bytes >> 20, s.picture_budget >> 20);
+        }
     }
 
     /// Add the instances of `cmds`, moved by `self.offset` (logical pixels).
@@ -915,25 +989,34 @@ impl Builder {
                     }
                     self.path_sprites = sprites;
                 }
-                Cmd::Image { rect, image, opacity, sampling } => {
+                Cmd::Image { rect, image, opacity, sampling, key } => {
                     // whole pixels: the shader copies texels 1:1. A transform that
                     // only scales and moves, and stays, is applied here: scaled
                     // once, sharp. (One that animates would scale the image
                     // again in every frame.)
                     let clip = &self.clips[group];
                     let mut r = device_rect(rect, off, scale);
+                    // A picture out of sight is not made (scaled, copied into
+                    // the atlas, uploaded): a list may hold all pictures of a
+                    // long page, where a UI does not leave out what its clips
+                    // hide (below a transform, in a layer).
+                    if image.target_name().is_none() && out_of_sight(&r, clip) {
+                        continue;
+                    }
                     let mut local = local;
                     if space == Space::Fixed && is_axis_aligned(&clip.matrix()) {
                         (r, local) = (device_box(&r, clip), 0);
                     }
-                    let r = r.map(f32::round);
                     let tint = crate::with_opacity(UNTINTED, *opacity);
                     if image.target_name().is_some() {
-                        self.push_target(image, r, local, tint);
+                        // (as `target::shown_size` says: the app drew it this large)
+                        self.push_target(image, r.map(f32::round), local, tint);
                         continue;
                     }
+                    let r = r.map(f32::round);
                     let (w, h) = ((r[2] - r[0]) as u32, (r[3] - r[1]) as u32);
                     let nearest = *sampling == crate::Sampling::Nearest;
+                    self.picture_key = *key;
                     if local == 0 {
                         self.push_image(image, [r[0] as i32, r[1] as i32], w, h, 0, tint, nearest);
                     } else {
@@ -1025,7 +1108,10 @@ impl Builder {
     fn push_image(&mut self, image: &crate::Image, at: [i32; 2], width: u32, height: u32, local: u32, tint: u32, nearest: bool) {
         let mut tiles = std::mem::take(&mut self.image_tiles);
         tiles.clear();
-        let place = [at[0] + self.picture_origin[0], at[1] + self.picture_origin[1]];
+        let place = match self.picture_key {
+            0 => sprites::Place::At([at[0] + self.picture_origin[0], at[1] + self.picture_origin[1], width as i32, height as i32]),
+            key => sprites::Place::Key(key),
+        };
         if let Some((w, h)) = self.sprites.image(image, place, width, height, nearest, &mut tiles) {
             // a copy at another size stands in while this one waits: scaled to the box
             self.push_device_transform(&[width as f32 / w as f32, 0.0, 0.0, height as f32 / h as f32, at[0] as f32, at[1] as f32], false);
@@ -1295,6 +1381,15 @@ fn bounding_box(r: &[f32; 4], t: &Transform) -> [f32; 4] {
     b
 }
 
+/// True when no pixel of `r` (local pixels of `clip`) can show: it is
+/// outside the clip, with room for a soft edge.
+fn out_of_sight(r: &[f32; 4], clip: &Clip) -> bool {
+    let room = if clip.transformed == 0.0 { keep::MARGIN } else { keep::LOCAL_MARGIN };
+    let (d, b) = (device_box(r, clip), &clip.bounds);
+    // (an empty clip shows nothing; a box that is not a number is drawn)
+    b[0] >= b[2] || b[1] >= b[3] || d[0] - room >= b[2] || d[2] + room <= b[0] || d[1] - room >= b[3] || d[3] + room <= b[1]
+}
+
 /// A rectangle in the local pixels of `clip`, in device pixels (its bounding box).
 fn device_box(r: &[f32; 4], clip: &Clip) -> [f32; 4] {
     if clip.transformed == 0.0 {
@@ -1344,6 +1439,8 @@ pub trait Renderer {
 
 #[cfg(test)]
 mod box_tests;
+#[cfg(test)]
+mod feed_tests;
 #[cfg(test)]
 mod keep_tests;
 #[cfg(test)]

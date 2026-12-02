@@ -382,7 +382,13 @@ pub enum Cmd {
     /// An image shown smaller than it is, is read from smaller copies of
     /// itself (mipmaps), so it does not flicker. `sampling` says how it is
     /// scaled (CSS `image-rendering`).
-    Image { rect: Rect, image: Arc<Image>, opacity: f32, sampling: Sampling },
+    ///
+    /// `key` names the thing that shows the image (a node of a UI; 0: no
+    /// name). It changes no pixel. A GPU renderer that spreads new
+    /// pictures over frames uses it to see that a new picture takes the
+    /// place of another one (a new `src`), wherever the thing scrolled to:
+    /// such a picture comes at once.
+    Image { rect: Rect, image: Arc<Image>, opacity: f32, sampling: Sampling, key: u64 },
     /// A blurred rounded-box shadow (CSS box-shadow). `rect` is the shadow's
     /// box (offset and spread applied); the blur reaches outside it.
     Shadow { rect: Rect, radius: f32, blur: f32, color: u32 },
@@ -564,8 +570,13 @@ impl DisplayList {
     }
     /// [`DisplayList::image_with_opacity`], scaled as `sampling` says.
     pub fn image_sampled(&mut self, rect: Rect, image: Arc<Image>, opacity: f32, sampling: Sampling) {
+        self.image_keyed(rect, image, opacity, sampling, 0);
+    }
+    /// [`DisplayList::image_sampled`] with the name of the thing that
+    /// shows the image (`Cmd::Image::key`).
+    pub fn image_keyed(&mut self, rect: Rect, image: Arc<Image>, opacity: f32, sampling: Sampling, key: u64) {
         if !rect.is_empty() && image.width > 0 && image.height > 0 && opacity > 0.0 {
-            self.cmds.push(Cmd::Image { rect, image, opacity: opacity.min(1.0), sampling });
+            self.cmds.push(Cmd::Image { rect, image, opacity: opacity.min(1.0), sampling, key });
         }
     }
     pub fn shadow(&mut self, rect: Rect, radius: f32, blur: f32, color: u32) {

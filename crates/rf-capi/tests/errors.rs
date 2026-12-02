@@ -52,6 +52,27 @@ unsafe fn expect(ctx: RfContext, got: RfResult, code: RfResult, words: &[&str]) 
 }
 
 #[test]
+fn a_picture_that_cannot_be_warmed_says_why() {
+    unsafe {
+        let ctx = context();
+        let warm = |src: &str| rfWarmImage(ctx, src.as_ptr() as *const c_char, src.len(), 0.0, 0.0);
+        expect(ctx, warm(""), RF_ERROR_INVALID_ARGUMENT, &["rfWarmImage", "empty src"]);
+        expect(ctx, warm("photos/a.png"), RF_ERROR_IO, &["no source for 'photos/a.png'"]);
+        expect(ctx, warm("icons/a.svg"), RF_ERROR_IO, &["not a picture file"]);
+        // a folder of assets: a file that is there warms, one that is not says so
+        let dir = std::env::temp_dir().join(format!("renderfi-capi-warm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.png"), b"not decoded before a node or a worker asks").unwrap();
+        let d = dir.to_str().unwrap();
+        assert_eq!(rfSetAssetDirectory(ctx, d.as_ptr() as *const c_char, d.len()), RF_SUCCESS);
+        assert_eq!(rfWarmImage(ctx, "a.png".as_ptr() as *const c_char, 5, 300.0, 200.0), RF_SUCCESS);
+        expect(ctx, warm("b.png"), RF_ERROR_IO, &["b.png: not found in the assets"]);
+        rfDestroyContext(ctx);
+        std::fs::remove_dir_all(dir).ok();
+    }
+}
+
+#[test]
 fn an_unknown_property_names_the_type_the_property_and_the_closest_name() {
     unsafe {
         let ctx = context();

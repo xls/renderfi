@@ -116,11 +116,14 @@ struct AppEvent {
     request: u64,
     text: String,
     lifecycle: RfLifecycle,
+    /// RF_APP_EVENT_PASSWORD_CHOSEN: the password (zeroed when the event
+    /// is dropped).
+    secret: rf_services::Secret,
 }
 
 impl AppEvent {
     fn new(ty: RfAppEventType, window: RfWindow) -> AppEvent {
-        AppEvent { ty, window, size: (0, 0), scale: 0.0, pos: (0.0, 0.0), focused: false, appearance: pf::Appearance::default(), request: 0, text: String::new(), lifecycle: 0 }
+        AppEvent { ty, window, size: (0, 0), scale: 0.0, pos: (0.0, 0.0), focused: false, appearance: pf::Appearance::default(), request: 0, text: String::new(), lifecycle: 0, secret: rf_services::Secret::default() }
     }
     fn text(mut self, text: String) -> AppEvent {
         self.text = text;
@@ -985,6 +988,32 @@ pub extern "C" fn rfCanShare() -> RfBool32 {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfRequestPassword(app: RfApp, window: RfWindow, pRequest: *mut u64) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        if pRequest.is_null() {
+            return crate::null_arg("pRequest");
+        }
+        // SAFETY: a window handle or NULL.
+        let parent = match unsafe { (window as *const CWindow).as_ref() }.filter(|w| w.magic == WINDOW_MAGIC).and_then(|w| w.win.as_ref()) {
+            Some(aw) => rf_app::parent_window(&aw.window),
+            None => rf_services::ParentWindow::None,
+        };
+        let id = a.st().services.pick_password(parent);
+        unsafe { *pRequest = id.0 };
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rfCanRequestPassword() -> RfBool32 {
+    guard_or(0, || rf_services::can_pick_password() as RfBool32)
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfNextAppEvent(app: RfApp, pEvent: *mut RfAppEvent) -> RfResult {
     guard(|| {
         let a = match unsafe { app_ref(app) } {
@@ -1013,8 +1042,10 @@ pub unsafe extern "C" fn rfNextAppEvent(app: RfApp, pEvent: *mut RfAppEvent) -> 
             text: if e.text.is_empty() { std::ptr::null() } else { e.text.as_ptr() as *const c_char },
             textLength: e.text.len(),
             lifecycle: e.lifecycle,
+            secret: if e.secret.is_empty() { std::ptr::null() } else { e.secret.bytes().as_ptr() as *const c_char },
+            secretLength: e.secret.bytes().len(),
         };
-        st.last_event = Some(e); // keeps the text alive
+        st.last_event = Some(e); // keeps the text alive (and zeroes the secret of the one before)
         RF_SUCCESS
     })
 }
@@ -1056,6 +1087,7 @@ fn pump(a: &CApp, limit: Option<Duration>) {
             }
             rf_services::Event::Failed { request, error } => AppEvent { request: request.0, ..AppEvent::new(RF_APP_EVENT_REQUEST_FAILED, std::ptr::null_mut()) }.text(error),
             rf_services::Event::Shared { request } => AppEvent { request: request.0, ..AppEvent::new(RF_APP_EVENT_SHARED, std::ptr::null_mut()) },
+            rf_services::Event::Password { request, account, password } => AppEvent { request: request.0, secret: password, ..AppEvent::new(RF_APP_EVENT_PASSWORD_CHOSEN, std::ptr::null_mut()) }.text(account),
             rf_services::Event::Launch(l) if !l.urls.is_empty() => AppEvent::new(RF_APP_EVENT_OPEN_URLS, std::ptr::null_mut()).text(l.urls.join("\n")),
             rf_services::Event::Reopen => AppEvent::new(RF_APP_EVENT_REOPEN, std::ptr::null_mut()),
             _ => continue,
@@ -1386,28 +1418,44 @@ pub unsafe extern "C" fn rfSetWindowMaximized(window: RfWindow, maximized: RfBoo
     })
 }
 
+/// The platform's haptic of an `RfHaptic`, or `None` for another value.
+fn haptic_of(haptic: RfHaptic) -> Option<pf::Haptic> {
+    use pf::Haptic as H;
+    Some(match haptic {
+        RF_HAPTIC_SELECTION => H::Selection,
+        RF_HAPTIC_LIGHT => H::Light,
+        RF_HAPTIC_MEDIUM => H::Medium,
+        RF_HAPTIC_HEAVY => H::Heavy,
+        RF_HAPTIC_SOFT => H::Soft,
+        RF_HAPTIC_RIGID => H::Rigid,
+        RF_HAPTIC_SUCCESS => H::Success,
+        RF_HAPTIC_WARNING => H::Warning,
+        RF_HAPTIC_ERROR => H::Error,
+        _ => return None,
+    })
+}
+
+/// `rfPlayHaptic` (`prepare` false) and `rfPrepareHaptic` (true).
+fn do_haptic(app: RfApp, haptic: RfHaptic, prepare: bool) -> RfResult {
+    let name = if prepare { "rfPrepareHaptic" } else { "rfPlayHaptic" };
+    let a = match unsafe { app_ref(app) } {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let Some(h) = haptic_of(haptic) else { return fail(RF_ERROR_INVALID_ARGUMENT, format!("{name}: {haptic} is not an RfHaptic")) };
+    let st = a.st();
+    let done = if prepare { st.platform.prepare_haptic(h) } else { st.platform.haptic(h) };
+    if done { RF_SUCCESS } else { RF_EMPTY }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfPlayHaptic(app: RfApp, haptic: RfHaptic) -> RfResult {
-    guard(|| {
-        use pf::Haptic as H;
-        let a = match unsafe { app_ref(app) } {
-            Ok(a) => a,
-            Err(r) => return r,
-        };
-        let h = match haptic {
-            RF_HAPTIC_SELECTION => H::Selection,
-            RF_HAPTIC_LIGHT => H::Light,
-            RF_HAPTIC_MEDIUM => H::Medium,
-            RF_HAPTIC_HEAVY => H::Heavy,
-            RF_HAPTIC_SOFT => H::Soft,
-            RF_HAPTIC_RIGID => H::Rigid,
-            RF_HAPTIC_SUCCESS => H::Success,
-            RF_HAPTIC_WARNING => H::Warning,
-            RF_HAPTIC_ERROR => H::Error,
-            other => return fail(RF_ERROR_INVALID_ARGUMENT, format!("rfPlayHaptic: {other} is not an RfHaptic")),
-        };
-        if a.st().platform.haptic(h) { RF_SUCCESS } else { RF_EMPTY }
-    })
+    guard(|| do_haptic(app, haptic, false))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfPrepareHaptic(app: RfApp, haptic: RfHaptic) -> RfResult {
+    guard(|| do_haptic(app, haptic, true))
 }
 
 #[unsafe(no_mangle)]

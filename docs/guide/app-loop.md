@@ -910,6 +910,14 @@ it at the moment of the change. C: `rfPlayHaptic(app, RF_HAPTIC_SELECTION)`
 (`RF_EMPTY` without haptics). The headless platform records the calls
 (`platform.haptic_calls()`), for tests.
 
+On iOS the first haptic of a kind can come late: the taptic engine must
+wake first. `platform.prepare_haptic(Haptic::Selection)` wakes it for a few
+seconds and keeps the generator of that kind. Call it a moment before the
+haptic may play: when a picker opens, when a question shows. It is cheap,
+and a second call does no harm. It returns false on other systems, which
+have nothing to get ready. C: `rfPrepareHaptic(app, RF_HAPTIC_SELECTION)`
+(`RF_EMPTY` there).
+
 ## Screen readers
 
 `rf_app::accessibility(&platform, name)` connects the accessibility tree to the screen reader of the OS:
@@ -928,6 +936,7 @@ it at the moment of the change. C: `rfPlayHaptic(app, RF_HAPTIC_SELECTION)`
 - **Live regions.** A node with the role `status` or `log` is read out when its text changes, after what the screen reader is saying; `alert` cuts in. Toasts of rf-widgets are `status` (`alert` for warnings and errors), so "File saved" is said without moving the focus.
 - What a screen reader can ask for: open and close (a tree item, a combo box), step a slider or number field up and down (as the arrow keys), scroll a node into view, press and toggle (`Ui::activate(node)` is that click: the node gets the focus and its `on-click` action comes back), focus, set a field's text, move the caret or the selection (`Ui::select_text`), insert and delete text, set a slider's or number field's value (an action with the event `set-value` for the node's `on-key` handler: rf-widgets sets the value and sends `on-change`), and copy, cut and paste. Copy, cut and paste come as an action named `rf_access::CLIPBOARD` (event `copy`, `cut` or `paste`) with the text already selected; `AppWindow::access_actions` does them through the window's clipboard. With a loop of your own, `rf_app::clipboard_actions(&mut ui, actions)` does them (then `clipboard.serve`).
 - What the screen reader gets comes from the same tree as `ui.dump_accessibility()`: roles, `label`, `value-text`, `checked`, `expanded`, `selected`, `level`, relations (`labelled-by`, `described-by`, `controls`, and radio groups), tables (`row-count`, `col-count`, `row-index`, `col-index`), and the `on-click` handlers as actions. So the markup rules in [accessibility attributes](markup.md#accessibility-attributes) are all you need. The data grid and the tree-view with columns are tables; a node with the role `terminal` is a text with a caret (vterm).
+- **Text fields and password managers.** A text field (`input`, `textarea`) gives its role, its name (its `label`, a `<label for>`, or the text just before it), its text as the value, whether it can be changed (not `disabled`, not `readonly`) and a way to set its text: the Value pattern on Windows, EditableText on Linux, `setAccessibilityValue` on macOS. A field with `password` (`<input type="password">`) is a password field there: UI Automation's `IsPassword`, the AT-SPI role `password text`, the AX subrole `AXSecureTextField`, and an `<input type="password">` in the web copy. Its value is one dot per character, never the text, and it cannot be copied or cut through accessibility. This is how password managers that fill other apps (1Password, Bitwarden, KeePassXC's auto-type) find the fields. A text set this way works as a paste over the whole text: the field's `on-change` action comes as for typing, `max-length` and `readonly` hold, and one undo takes it back.
 - Text: each character has its box from the glyphs, lines are the lines as drawn (also where text wraps), and the screen reader can ask which character is at a point.
 - Positions: on X11 they are screen positions (in device pixels). Wayland does not tell a window where it is, so there they are relative to the window.
 - During animations (frames without input) at most `Options::snapshots_per_second` trees go out (10 by default); after input the next one goes at once.
@@ -944,6 +953,7 @@ it at the moment of the change. C: `rfPlayHaptic(app, RF_HAPTIC_SELECTION)`
 - **Notifications**: `services.notify(&Notification::new(title, body).icon(name).action(id, label))`. A click gives `Event::NotificationAction` with the action `"default"`, a button gives its id; `Event::NotificationClosed` when it goes. `services.close_notification(id)` takes it away.
 - **Open a URL or file** with the default app: `services.open_url(url)`, `services.open_path(path)`. Only the schemes in `Options::allowed_schemes` are opened (`http`, `https`, `mailto` and `file` by default); others fail at once.
 - **Share** text, a link or files with another app (the web's `navigator.share`): `services.share(&Share::new().title(t).text(x).url(u).file(path))`. The answer is `Event::Shared` when the system's share sheet was shown; it does not say whether the user shared, because Android's chooser does not tell. Only iOS, Android and browsers with `navigator.share` have a share sheet: `rf_services::can_share()` says so, and elsewhere the answer is `Event::Failed`. On the web a cancel is `Event::Failed` too. In C: `rfShare` with an `RfShareInfo` (the files one per line), answered by `RF_APP_EVENT_SHARED`, and `rfCanShare`.
+- **Logins and secrets** (the feature `credentials`): `credentials::SystemStore` keeps the app's logins and tokens in the system's store, and `services.pick_password(parent)` shows the system's password picker; the answer is `Event::Password`. See [credentials.md](credentials.md).
 
 ```rust
 // from: crates/rf-services/examples/services.rs#services

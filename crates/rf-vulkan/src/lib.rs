@@ -604,6 +604,10 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
         &self.gpu.device_name
     }
 
+    fn memory(&self) -> Option<u64> {
+        self.gpu.memory_size()
+    }
+
     fn lcd(&self) -> bool {
         self.gpu.dual_source
     }

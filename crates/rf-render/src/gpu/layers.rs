@@ -327,6 +327,11 @@ struct Cached {
     result: Pic,
     matrix: Option<ColorMatrix>,
     used: u64,
+    /// The atlas pages of the pictures in the content. While the layer is
+    /// shown from its texture they count as drawn, so they are not cleared
+    /// for other pictures: the frame that draws the content again finds
+    /// its pictures, and none has to wait for an upload.
+    pages: Vec<u32>,
 }
 
 impl Cached {
@@ -861,6 +866,17 @@ impl Builder {
         let ops: &[FilterOp] = layer.filter.as_deref().unwrap_or(&[]);
         let bounds = [(b.x + off.0) * s, (b.y + off.1) * s, (b.x + off.0 + b.width) * s, (b.y + off.1 + b.height) * s];
         let cut = flat.then_some(clip.bounds);
+        // Inside a transform the picture is not cut to the clip. A layer
+        // that is all out of sight (a card far down a page that is scaled)
+        // is not drawn at all.
+        if !flat {
+            let reach = filter_reach(ops, s) as f32;
+            let k = scale / s;
+            let seen = [(bounds[0] - reach) * k, (bounds[1] - reach) * k, (bounds[2] + reach) * k, (bounds[3] + reach) * k];
+            if super::out_of_sight(&seen, &clip) {
+                return true;
+            }
+        }
         // Through a transform that animates or has a perspective, the
         // picture is read with filtering and lands on no pixel grid: its
         // grid starts at the layer's corner. So a layer that moves (a
@@ -916,14 +932,18 @@ impl Builder {
             c.used = frame;
             (pic, pending, mask) = (c.result, c.matrix, c.mask);
             self.fx.layers_reused += 1;
+            self.sprites.touch_pages(&c.pages);
         } else {
             let content_slot;
+            let mut pages = Vec::new();
             if let Some(i) = kept {
                 // the filter changed: run it again on the kept content
                 let c = &mut self.fx.cache[i];
                 c.used = frame;
                 (content_slot, mask) = (c.content, c.mask);
                 self.fx.layers_reused += 1;
+                pages = std::mem::take(&mut c.pages);
+                self.sprites.touch_pages(&pages);
                 if c.result.slot != c.content {
                     let old = c.result.slot;
                     self.fx.pool.forget(old);
@@ -933,20 +953,31 @@ impl Builder {
                 self.fx.layers_drawn += 1;
                 let passing = self.sprites.passing();
                 let offset = (off.0 - origin.0 / s, off.1 - origin.1 / s);
+                let noted = cache.map(|_| self.sprites.atlas_mut().note_pages());
                 self.open_pass(slot);
                 self.walk_inside(content, offset, origin, size, fonts, s);
                 self.close_pass();
                 content_slot = slot;
                 mask = match &layer.mask {
                     None => None,
-                    Some(list) => {
-                        let Some(slot) = self.fx.pool.acquire(size[0], size[1]) else { return false };
-                        self.open_pass(slot);
-                        self.walk_inside(&list.cmds, offset, origin, size, fonts, s);
-                        self.close_pass();
-                        Some(slot)
-                    }
+                    Some(list) => match self.fx.pool.acquire(size[0], size[1]) {
+                        Some(slot) => {
+                            self.open_pass(slot);
+                            self.walk_inside(&list.cmds, offset, origin, size, fonts, s);
+                            self.close_pass();
+                            Some(slot)
+                        }
+                        None => {
+                            if let Some(mark) = noted {
+                                self.sprites.atlas_mut().noted_pages(mark);
+                            }
+                            return false;
+                        }
+                    },
                 };
+                if let Some(mark) = noted {
+                    pages = self.sprites.atlas_mut().noted_pages(mark);
+                }
                 // a picture inside waited for its upload (or is drawn for
                 // this frame only): the content is not kept, so a later
                 // frame draws it again with the picture
@@ -961,7 +992,7 @@ impl Builder {
             };
             (pic, pending) = filtered;
             if let Some((key, version)) = cache {
-                let entry = Cached { key, version, geometry, content: content_slot, mask, filter: layer.filter.clone(), result: pic, matrix: pending, used: frame };
+                let entry = Cached { key, version, geometry, content: content_slot, mask, filter: layer.filter.clone(), result: pic, matrix: pending, used: frame, pages };
                 entry.slots().for_each(|s| self.fx.pool.keep(s));
                 match kept {
                     Some(i) => self.fx.cache[i] = entry,

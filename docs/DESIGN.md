@@ -811,6 +811,20 @@ and opening URLs and files with the default app.
   bundle's `Info.plist` on macOS.
 - **Safety.** `open_url` only opens the schemes the app allows (`http`,
   `https`, `mailto`, `file` by default).
+- **Secrets.** `SecretStore` (set, get, delete, list by service and
+  account) is the one interface for secrets; the autofill store and the
+  app's own code take a `&dyn SecretStore`, and tests give them a
+  `MemoryStore`. The system's store (`credentials::SystemStore`) and the
+  password picker are behind the feature `credentials`, so a Rust app
+  without them does not grow. Each OS uses its own store, never a plain
+  file: the Keychain, the Credential Manager, the Secret Service through
+  libsecret loaded at run time (an error without it), and on Android a
+  keystore key that seals files (Android has no store that apps can list
+  and read back). Store calls are synchronous: they are short, and an
+  async API would add a thread to every backend. The C library always has
+  them: `RfFeatureFlags` has no bit left, and the code is small. The
+  picker is async like the other services (`Event::Password`). Guide:
+  `docs/guide/credentials.md`.
 - **Tests** run on a private `dbus-daemon` with fake portal and
   notification services written in the test, single instance in a
   temporary runtime folder, registration into temporary XDG folders.
@@ -2555,6 +2569,10 @@ placeholder that shows the poster. Phase 1 plays pictures only (no sound).
   frames of the old position are dropped. With `loop` the worker starts
   again at the end by itself, so a loop has no gap. Without threads (the
   web, tests that want exact frames) the same pump runs inside the tick.
+  Before the video plays, `preload` sets the queue: `metadata` decodes
+  the first frame only, `auto` (the default) up to a second of frames
+  (at most 8 MiB), so a clip that is held starts with no wait; playing
+  makes it at least 3.
 - **Wake-ups follow the video.** A playing video sets one timer
   (`WidgetCx::request_tick_at`) for the time its next frame is due, so
   the loop wakes 24 times a second for a 24 fps video, not at the rate

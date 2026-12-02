@@ -142,6 +142,7 @@ int setArg(asIScriptContext* context, asUINT arg, const RfTreeEvent& value, Hold
 int setArg(asIScriptContext* context, asUINT arg, const RfPropertyEvent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfToolsInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfShareInfo& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfCredentialInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfCodePosition& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfCodeDiagnostic& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfCodeMarker& value, Holder& holder);

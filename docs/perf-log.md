@@ -1667,3 +1667,30 @@ Not done, and why:
 
 - A list function reads the whole list, not one field of it: a change of a field that the function does not name runs it again (the last row of the table costs the same for `title`). The result is the same, so no property is set. Following single fields needs a reader list per field of a list; it waits for a case that needs it.
 - A property in a hidden subtree (`display: none`) is still set. The pipeline skips its layout and paint, as for every hidden node. What is not built (rows of a virtual list out of view, the children of a false `<show>`) has no readers.
+
+## A feed of pictures that scrolls: the atlas and its budget (2026-12-02)
+
+`cargo test --release -p rf-vulkan --test feed feed_scroll_costs -- --ignored --nocapture`: 60 pictures of 480 x 270 px in cards of 748 x 422 px, a view of 780 x 1688 px (a phone at two pixels per pixel), text in each card, a small picture that changes in every frame. The feed scrolls down (11.3 px a frame) and back up (41.7 px a frame), twice. The second page is the same under `transform: scale(0.9)`: below a transform the UI records every card of the page in every frame, so the display list holds all 60 pictures and 60 layers.
+
+| The scaled page, second pass down (1110 frames) | Before | After |
+|---|---|---|
+| Frames with an empty card | 415 | 0 |
+| Atlas resets (whole run) | 955 | 0 |
+| Sprites made (pictures, glyphs) | 111,840 | 1,110 |
+| Bytes uploaded | 19,780 MB | 0.5 MB |
+| Most bytes uploaded in a frame | 44.2 MB | 1.1 MB (first pass) |
+| Build, median / 95% / worst | 20.6 / 49.4 / 72.2 ms | 0.01 / 0.02 / 0.04 ms |
+| GPU frame with read back, median / 95% / worst | 23.9 / 54.6 / 77.1 ms | 0.47 / 0.58 / 1.22 ms |
+
+| The plain page, way back up (301 frames) | Before | After |
+|---|---|---|
+| Pictures made again | 48 | 0 |
+| Bytes uploaded | 58.1 MB | 0.2 MB |
+| GPU frame with read back, median / 95% / worst | 0.59 / 2.81 / 3.74 ms | 0.54 / 0.65 / 0.93 ms |
+
+What changed:
+
+- The atlas of glyphs and paths is made new when it is over its budget. Before, the pictures counted for that budget (64 MB for all) and went with it: with more than 64 MB of pictures in a list, every frame started from an empty atlas, made as many pictures as 2 ms allow and left the others empty.
+- Pictures have a budget of their own, from the GPU's memory (a sixteenth, 64 MB to 512 MB). A page that this frame or the frame before drew from is never cleared: the pages grow past the budget, and are given up when they were not drawn for ten seconds.
+- A picture or a layer that is out of sight is not made.
+- A picture that a frame showed a moment ago never waits for the upload budget. A new picture at a place (a node) that showed another picture never waits.

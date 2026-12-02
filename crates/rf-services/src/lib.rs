@@ -15,6 +15,14 @@
 //! - **Share** text, a link or files with another app through the system's
 //!   share sheet (the web's `navigator.share`): [`Services::share`]. Only
 //!   iOS, Android and some browsers have one: [`can_share`].
+//! - **Secrets**: [`SecretStore`], kept in memory ([`MemoryStore`]) or,
+//!   with the feature `credentials`, in the system's store
+//!   (`credentials::SystemStore`: the Keychain, the Credential Manager,
+//!   the Secret Service, the Android Keystore).
+//! - **The system's password picker** (feature `credentials`): the user
+//!   picks a saved login of the app's associated domain,
+//!   [`Services::pick_password`]. Apple systems and Android have one:
+//!   [`can_pick_password`].
 //!
 //! # One async API
 //!
@@ -72,12 +80,16 @@
 //! ```
 
 mod backend;
+#[cfg(feature = "credentials")]
+pub mod credentials;
 mod instance;
 mod register;
+mod secret;
 mod uri;
 
 pub use instance::{Claim, Launch};
 pub use register::{FileType, Registration, register, unregister};
+pub use secret::{MemoryStore, Secret, SecretStore, wipe};
 pub use uri::{file_url, path_from_file_url, scheme};
 
 use std::fmt;
@@ -283,6 +295,14 @@ pub fn can_share() -> bool {
     backend::can_share()
 }
 
+/// True when this system has a password picker for
+/// [`Services::pick_password`]: macOS 10.15 and iOS 13 or later, Android
+/// 14 or later (or with androidx.credentials in the app), and only with
+/// the feature `credentials`. Elsewhere a pick fails.
+pub fn can_pick_password() -> bool {
+    backend::can_pick_password()
+}
+
 /// What comes back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -301,6 +321,10 @@ pub enum Event {
     /// The notification went away (closed by the user, timed out, or
     /// [`Services::close_notification`]). Not every system says so.
     NotificationClosed { request: RequestId },
+    /// The system's password picker closed ([`Services::pick_password`]):
+    /// the login the user picked, or an empty account and password when
+    /// the user cancelled (or had no saved password to pick).
+    Password { request: RequestId, account: String, password: Secret },
     /// A request failed.
     Failed { request: RequestId, error: String },
     /// The app was launched again (single instance), or the OS asked it to
@@ -507,6 +531,25 @@ impl Services {
         id
     }
 
+    /// Shows the system's password picker: the user picks a saved login
+    /// of the app's associated domains (the Associated Domains entitlement
+    /// on Apple systems, Digital Asset Links on Android; see
+    /// docs/guide/credentials.md). The answer is [`Event::Password`] or
+    /// [`Event::Failed`]. Without a picker ([`can_pick_password`]) it
+    /// fails at once. `parent`: macOS shows the sheet on that window
+    /// (else on the key window).
+    pub fn pick_password(&mut self, parent: ParentWindow) -> RequestId {
+        let id = self.next_id();
+        if !can_pick_password() {
+            // no backend is started for it
+            self.handle.failed(id, "the system's password picker is not available on this system");
+            return id;
+        }
+        let handle = self.handle.clone();
+        self.backend().pick_password(id, parent, &handle);
+        id
+    }
+
     /// Makes this the only running instance of the app (by
     /// [`Options::app_id`]). Call it at the start, before opening a window.
     ///
@@ -574,6 +617,17 @@ mod tests {
         if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
             assert!(!can_share());
             assert_eq!(services.take_events(), [Event::Failed { request: id, error: "sharing is not supported on this system".into() }]);
+            assert!(services.backend.is_none(), "nothing was started");
+        }
+    }
+
+    #[test]
+    fn the_password_picker_fails_at_once_on_desktops_without_one() {
+        let mut services = Services::new(Options::default());
+        let id = services.pick_password(ParentWindow::None);
+        if cfg!(any(target_os = "linux", windows)) || cfg!(not(feature = "credentials")) {
+            assert!(!can_pick_password());
+            assert_eq!(services.take_events(), [Event::Failed { request: id, error: "the system's password picker is not available on this system".into() }]);
             assert!(services.backend.is_none(), "nothing was started");
         }
     }

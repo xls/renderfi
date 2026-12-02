@@ -139,6 +139,7 @@ group inspect handle=RfInspectBuilder words=Inspect "Builds the parts of a nativ
 group store handle=RfStore words=Store "A store of collections, saved to a file."
 group storeQuery handle=RfStoreQuery words=StoreQuery,Store "A live query of a store."
 group library "The library itself: its version, its parts and its extensions."
+group credentials words=Credentials,Credential "The app's own logins and small secrets in the system's store: the Keychain, the Credential Manager, the Secret Service, the Android Keystore."
 group trace words=Trace "The profiler: zones, counters and frame marks."
 
 typedef RfBool32 uint32_t "0 = false, 1 = true"
@@ -278,6 +279,7 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO 98 ""
   RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO 99 ""
   RF_STRUCTURE_TYPE_SHARE_INFO 100 ""
+  RF_STRUCTURE_TYPE_CREDENTIAL_INFO 101 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -1798,6 +1800,14 @@ fn rfSetImageBudget -> RfResult thread=owner group=ui.assets "The most bytes of 
   in uint64_t bytes ""
 end
 
+fn rfWarmImage -> RfResult thread=owner group=ui.assets "Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why."
+  in RfContext context ""
+  in const char* src len=srcLength ""
+  in size_t srcLength ""
+  in float width "The width the picture will be shown at, in CSS pixels. 0 for both sides: decode it at its full size; 0 for one side: it follows the picture."
+  in float height ""
+end
+
 fn rfGetImageStats -> RfResult thread=owner read group=ui.assets "Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL."
   in RfContext context ""
   out uint64_t* pBytes ""
@@ -2593,9 +2603,10 @@ enum RfAppEventType int32_t "What an RfAppEvent says."
   RF_APP_EVENT_REOPEN 7 "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."
   RF_APP_EVENT_CLIPBOARD_TEXT 8 "window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text)."
   RF_APP_EVENT_FILES_CHOSEN 9 "request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled."
-  RF_APP_EVENT_REQUEST_FAILED 10 "request, text: a file dialog, rfOpenUrl or rfShare failed, and why."
+  RF_APP_EVENT_REQUEST_FAILED 10 "request, text: a file dialog, rfOpenUrl, rfShare or rfRequestPassword failed, and why."
   RF_APP_EVENT_LIFECYCLE 11 "window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle)."
   RF_APP_EVENT_SHARED 12 "request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED."
+  RF_APP_EVENT_PASSWORD_CHOSEN 13 "request, text, secret: the system's password picker of rfRequestPassword closed. text is the account (the user name), secret the password; both are empty when the user cancelled or had no saved password."
 end
 
 enum RfLifecycle int32_t "What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app."
@@ -2624,10 +2635,12 @@ struct RfAppEvent stype=RF_STRUCTURE_TYPE_APP_EVENT "Something that happened to 
   RfBool32 reducedMotion ""
   RfBool32 highContrast ""
   uint32_t accentColor "Straight alpha 0xAARRGGBB; 0 when the system has none."
-  uint64_t request "The id rfShowFileDialog, rfOpenUrl or rfShare gave."
+  uint64_t request "The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave."
   const char* text "UTF-8, valid until the next rfNextAppEvent."
   size_t textLength ""
   RfLifecycle lifecycle "RF_APP_EVENT_LIFECYCLE: what happened."
+  const char* secret "RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed."
+  size_t secretLength ""
 end
 
 struct RfSavedStateInfo stype=RF_STRUCTURE_TYPE_SAVED_STATE_INFO "Parameters for rfOpenSavedState."
@@ -3204,6 +3217,11 @@ fn rfPlayHaptic -> RfResult thread=owner empty group=app "Play a haptic on the d
   in RfHaptic haptic ""
 end
 
+fn rfPrepareHaptic -> RfResult thread=owner empty group=app "Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS)."
+  in RfApp app ""
+  in RfHaptic haptic ""
+end
+
 fn rfSetPreventQuit -> RfResult thread=owner group=app "The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user."
   in RfApp app ""
   in RfBool32 prevent ""
@@ -3282,6 +3300,62 @@ fn rfShare -> RfResult thread=owner async=app-event done=RF_APP_EVENT_SHARED fai
 end
 
 fn rfCanShare -> RfBool32 thread=free read group=library "1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share."
+end
+
+fn rfRequestPassword -> RfResult thread=owner async=app-event done=RF_APP_EVENT_PASSWORD_CHOSEN fail=RF_APP_EVENT_REQUEST_FAILED key=pRequest:request group=app "Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes."
+  in RfApp app ""
+  in RfWindow window optional "macOS: the sheet shows on this window; NULL: on the key window. Other systems ignore it."
+  out uint64_t* pRequest ""
+end
+
+fn rfCanRequestPassword -> RfBool32 thread=free read group=library "1 when this system has a password picker for rfRequestPassword: macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app)."
+end
+
+enum RfCredentialStore int32_t "Where the credential functions keep secrets."
+  RF_CREDENTIAL_STORE_SYSTEM 0 "The system's store: the Keychain (macOS, iOS), the Credential Manager (Windows; at most 2560 bytes of secret), the Secret Service through libsecret (Linux; without it RF_ERROR_IO, never a plain file), an AES key of the Android Keystore that seals files in the app's own folder (Android). The web has none: RF_ERROR_IO."
+  RF_CREDENTIAL_STORE_MEMORY 1 "A store in this process, shared by all threads and lost when the process ends: for tests, and for systems without a store."
+end
+
+enum RfCredentialKind int32_t "What kind of secret, where the system makes a difference (the Keychain of macOS and iOS); elsewhere both are the same."
+  RF_CREDENTIAL_KIND_APP 0 "A secret of the app: a token, a key, a login of the app's own server. Apple: a generic password."
+  RF_CREDENTIAL_KIND_WEB 1 "A login of a website: service is its domain ('example.com'). Apple: an internet password of that server, which the Passwords app and Safari show and fill too."
+end
+
+struct RfCredentialInfo stype=RF_STRUCTURE_TYPE_CREDENTIAL_INFO "Names a secret for the credential functions. Strings are UTF-8 without NUL characters."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfCredentialStore store ""
+  RfCredentialKind kind ""
+  const char* service "What the secret is for: the app's id ('org.example.Notes'), a part of it, or a domain for RF_CREDENTIAL_KIND_WEB. Not empty."
+  size_t serviceLength ""
+  const char* account "The user name, or a name of the app's own. rfListCredentials ignores it."
+  size_t accountLength ""
+  const char* label "rfSetCredential: what the system's password manager shows. Empty: the service."
+  size_t labelLength ""
+  const char* accessGroup "macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it."
+  size_t accessGroupLength ""
+end
+
+fn rfSetCredential -> RfResult thread=free group=credentials "Keep a secret (a password, a token) for the service and account of pInfo, in place of the one kept before. It waits for the store (another process; the user may have to unlock the keyring): call it off the UI thread when that matters. RF_ERROR_IO when the store cannot be used (rfGetLastError says why)."
+  in const RfCredentialInfo* pInfo ""
+  in const uint8_t* pSecret len=secretLength "The secret; a password as UTF-8."
+  in size_t secretLength ""
+end
+
+fn rfGetCredential -> RfResult thread=free read empty group=credentials "The secret of the service and account of pInfo. RF_EMPTY when there is none. Valid until the next rfGetCredential on this thread, then overwritten with zeros. RF_ERROR_IO when the store cannot be used."
+  in const RfCredentialInfo* pInfo ""
+  out const uint8_t** ppSecret len=pSecretLength life=next ""
+  out size_t* pSecretLength ""
+end
+
+fn rfRemoveCredential -> RfResult thread=free empty group=credentials "Remove the secret of the service and account of pInfo. RF_EMPTY when there was none. RF_ERROR_IO when the store cannot be used."
+  in const RfCredentialInfo* pInfo ""
+end
+
+fn rfListCredentials -> RfResult thread=free read group=credentials "The accounts that have a secret for the service of pInfo, sorted, one per line (empty when there are none). It never asks the user to unlock anything on Linux. Valid until the next rfListCredentials on this thread. RF_ERROR_IO when the store cannot be used."
+  in const RfCredentialInfo* pInfo ""
+  out const char** pAccounts len=pAccountsLength life=next ""
+  out size_t* pAccountsLength ""
 end
 
 fn rfNextAppEvent -> RfResult thread=owner empty group=app "Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped."

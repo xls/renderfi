@@ -14,6 +14,7 @@
 mod app;
 mod batch;
 mod create;
+mod credentials;
 #[cfg(feature = "code-editor")]
 mod code;
 #[cfg(feature = "tools")]
@@ -1765,6 +1766,25 @@ pub unsafe extern "C" fn rfSetImageBudget(context: RfContext, bytes: u64) -> RfR
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfWarmImage(context: RfContext, src: *const c_char, srcLength: usize, width: f32, height: f32) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(src) = (unsafe { str_arg(src, srcLength) }) else { return crate::bad_text("src") };
+        if src.is_empty() {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfWarmImage: an empty src");
+        }
+        let size = (width > 0.0 || height > 0.0).then_some((width.max(0.0), height.max(0.0)));
+        match ui.warm_image(src, size) {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => fail(RF_ERROR_IO, e),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfGetImageStats(context: RfContext, pBytes: *mut u64, pPeakBytes: *mut u64, pDecodes: *mut u64, pEvictions: *mut u64) -> RfResult {
     guard(|| {
         let (_, ui) = match unsafe { owner_ui(context) } {
@@ -2982,6 +3002,7 @@ pub use batch::*;
 #[cfg(feature = "tools")]
 pub use check::*;
 pub use create::*;
+pub use credentials::{rfGetCredential, rfListCredentials, rfRemoveCredential, rfSetCredential};
 pub use lifecycle::*;
 #[cfg(feature = "code-editor")]
 pub use code::*;

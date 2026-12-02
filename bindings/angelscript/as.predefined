@@ -127,6 +127,7 @@ enum StructureType {
     RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98,
     RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99,
     RF_STRUCTURE_TYPE_SHARE_INFO = 100,
+    RF_STRUCTURE_TYPE_CREDENTIAL_INFO = 101,
 }
 
 // Kind of an RfInputEvent.
@@ -506,6 +507,7 @@ enum AppEventType {
     RF_APP_EVENT_REQUEST_FAILED = 10,
     RF_APP_EVENT_LIFECYCLE = 11,
     RF_APP_EVENT_SHARED = 12,
+    RF_APP_EVENT_PASSWORD_CHOSEN = 13,
 }
 
 // What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.
@@ -629,6 +631,18 @@ enum Haptic {
     RF_HAPTIC_SUCCESS = 6,
     RF_HAPTIC_WARNING = 7,
     RF_HAPTIC_ERROR = 8,
+}
+
+// Where the credential functions keep secrets.
+enum CredentialStore {
+    RF_CREDENTIAL_STORE_SYSTEM = 0,
+    RF_CREDENTIAL_STORE_MEMORY = 1,
+}
+
+// What kind of secret, where the system makes a difference (the Keychain of macOS and iOS); elsewhere both are the same.
+enum CredentialKind {
+    RF_CREDENTIAL_KIND_APP = 0,
+    RF_CREDENTIAL_KIND_WEB = 1,
 }
 
 // How bad a diagnostic is.
@@ -1425,6 +1439,8 @@ class AccessBuilder {
 class App {
     // Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
     bool playHaptic(Haptic haptic);
+    // Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS).
+    bool prepareHaptic(Haptic haptic);
     // The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
     void setPreventQuit(bool prevent);
     // Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state.
@@ -1441,6 +1457,8 @@ class App {
     uint64 openUrl(const string &in url);
     // Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id.
     uint64 share(const ShareInfo &in info);
+    // Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes.
+    uint64 requestPassword(Window@ window);
     // Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer).
     void wake();
     // End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread.
@@ -1612,6 +1630,8 @@ class UiAssets {
     uint pending();
     // The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back.
     void setImageBudget(uint64 bytes);
+    // Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why.
+    void warmImage(const string &in src, float width, float height);
     // Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL.
     void getImageStats(uint64 &out bytes, uint64 &out peakBytes, uint64 &out decodes, uint64 &out evictions);
     // Register an SVG under a name for <svg src='name'/>.
@@ -2912,12 +2932,14 @@ class AppEvent {
     bool highContrast;
     // Straight alpha 0xAARRGGBB; 0 when the system has none.
     uint accentColor;
-    // The id rfShowFileDialog, rfOpenUrl or rfShare gave.
+    // The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave.
     uint64 request;
     // UTF-8, valid until the next rfNextAppEvent.
     string text;
     // RF_APP_EVENT_LIFECYCLE: what happened.
     Lifecycle lifecycle;
+    // RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed.
+    string secret;
     AppEvent();
     AppEvent(const AppEvent &in other);
     AppEvent &opAssign(const AppEvent &in other);
@@ -3077,6 +3099,23 @@ class ShareInfo {
     ShareInfo();
     ShareInfo(const ShareInfo &in other);
     ShareInfo &opAssign(const ShareInfo &in other);
+}
+
+// Names a secret for the credential functions. Strings are UTF-8 without NUL characters.
+class CredentialInfo {
+    CredentialStore store;
+    CredentialKind kind;
+    // What the secret is for: the app's id ('org.example.Notes'), a part of it, or a domain for RF_CREDENTIAL_KIND_WEB. Not empty.
+    string service;
+    // The user name, or a name of the app's own. rfListCredentials ignores it.
+    string account;
+    // rfSetCredential: what the system's password manager shows. Empty: the service.
+    string label;
+    // macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it.
+    string accessGroup;
+    CredentialInfo();
+    CredentialInfo(const CredentialInfo &in other);
+    CredentialInfo &opAssign(const CredentialInfo &in other);
 }
 
 // A place in a code editor's text: line (from 0) and byte column.
@@ -4314,6 +4353,8 @@ namespace library {
     array<ExtensionProperties>@ enumerateExtensions();
     // 1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share.
     bool canShare();
+    // 1 when this system has a password picker for rfRequestPassword: macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app).
+    bool canRequestPassword();
 }
 
 namespace trace {
@@ -4331,4 +4372,15 @@ namespace trace {
     void frameMark();
     // Write what was recorded to a file: Chrome trace event JSON (open it in Perfetto or chrome://tracing) when the path ends in .json, else a binary capture the renderfi profiler loads.
     void save(const string &in path);
+}
+
+namespace credentials {
+    // Keep a secret (a password, a token) for the service and account of pInfo, in place of the one kept before. It waits for the store (another process; the user may have to unlock the keyring): call it off the UI thread when that matters. RF_ERROR_IO when the store cannot be used (rfGetLastError says why).
+    void set(const CredentialInfo &in info, const array<uint8>@+ secret);
+    // The secret of the service and account of pInfo. RF_EMPTY when there is none. Valid until the next rfGetCredential on this thread, then overwritten with zeros. RF_ERROR_IO when the store cannot be used.
+    bool get(const CredentialInfo &in info, array<uint8>@ &out ppSecret);
+    // Remove the secret of the service and account of pInfo. RF_EMPTY when there was none. RF_ERROR_IO when the store cannot be used.
+    bool remove(const CredentialInfo &in info);
+    // The accounts that have a secret for the service of pInfo, sorted, one per line (empty when there are none). It never asks the user to unlock anything on Linux. Valid until the next rfListCredentials on this thread. RF_ERROR_IO when the store cannot be used.
+    string list(const CredentialInfo &in info);
 }

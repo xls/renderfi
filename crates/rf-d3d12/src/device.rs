@@ -210,6 +210,15 @@ impl Gpu {
         })
     }
 
+    /// The bytes of the GPU's own memory that Windows lets this process
+    /// use now (`QueryVideoMemoryInfo`, the budget of the local group).
+    pub fn memory_budget(&self) -> Option<u64> {
+        let adapter = self.adapter.as_ref()?;
+        let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+        let hr = unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) };
+        (succeeded(hr) && info.Budget > 0).then_some(info.Budget)
+    }
+
     /// Set the memory counters from the adapter (once someone looks at memory).
     pub fn report_memory(&self) {
         let Some(adapter) = &self.adapter else { return };
