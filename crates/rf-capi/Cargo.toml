@@ -100,6 +100,10 @@ rf-net = { path = "../rf-net", optional = true }
 rf-router = { path = "../rf-router", optional = true }
 rf-intl = { path = "../rf-intl", optional = true }
 rf-app = { path = "../rf-app", default-features = false }
+# the credential functions (rfSetCredential...) and the password picker
+# (rfRequestPassword) are in every build of the C library: RfFeatureFlags
+# has no bit left for them, and they are small
+rf-services = { path = "../rf-services", features = ["credentials"] }
 rf-platform = { path = "../rf-platform" }
 rf-render = { path = "../rf-render", default-features = false }
 # undo and redo (rfUndo*): public API only, no other dependencies

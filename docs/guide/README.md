@@ -231,6 +231,7 @@ Short pages for one task each, step by step, with one tested example. Each has "
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
 | [navigation.md](navigation.md) | `rf-router`: routes in markup (nested, index, redirects, not found, lazy pages), params and the query as data paths, links, back and forward, scroll and focus per entry, deep links, the browser's History API; porting React Router |
 | [async.md](async.md) | cancel tokens (`AbortController`), promises, work owned by a node or a route, cancel groups and awaitable requests from C, Python, C++ and Swift; porting `useEffect` fetches and React Query |
+| [credentials.md](credentials.md) | logins and secrets: the system's store (Keychain, Credential Manager, Secret Service, Android Keystore), the system's password picker and the website setup it needs (Associated Domains, Digital Asset Links), password managers that fill renderfi's fields |
 | [networking.md](networking.md) | `rf-net`: fetch and axios, WebSockets, Server-Sent Events and `localStorage` for ported web apps, through the OS network stacks; the UI executor; tests with a mock; the C API |
 | [assets.md](assets.md) | files: one binary with its markup, CSS, languages and images inside, `<link>`, `<include>`, `@import`, the network, loading remote UI safely (documents with a policy), hot reload |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |

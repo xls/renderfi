@@ -118,12 +118,13 @@ The mark `group=<path>` in the spec gives the object of each function. rf-gen ch
 | `node.nodeGraph` | `node.nodeGraph` | the view of a node-graph | `setView`, `getView`, `convertPoint` |
 | `node.terminal` | `node.terminal` | a terminal: the bytes of the app's transport, its size, its screen ([terminal.md](terminal.md)) | `write`, `sendInput`, `answerClipboard`, `getInfo`, `getText`, `find` |
 | `node.controls` | `node.controls` | context menus, toasts, drawers | `openContextMenu`, `dismissToast`, `setDrawerOpen` |
-| `app` | `App` | the running app: the loop, windows, file dialogs, URLs, quitting, the saved state | `createWindow`, `run`, `pollEvents`, `nextEvent`, `quit`, `setPreventQuit`, `openSavedState`, `getSavedValue`, `setSavedValue`, `saveState` |
+| `app` | `App` | the running app: the loop, windows, file dialogs, URLs, sharing, the password picker, quitting, the saved state | `createWindow`, `run`, `pollEvents`, `nextEvent`, `quit`, `setPreventQuit`, `openSavedState`, `getSavedValue`, `setSavedValue`, `saveState` |
 | `window` | `Window` | a native window: size, place, title, the clipboard | `getState`, `setTitle`, `setSize`, `setMaximized`, `setFullscreen`, `setClipboardText` |
 | `widget`, `children`, `textLayout`, `painter`, `access`, `inspect` | `Widget`, `Children`, `TextLayout`, `Painter`, `AccessBuilder`, `InspectBuilder` | what a native widget gets in its callbacks | `widget.requestRepaint`, `painter.rect`, `children.place` |
 | `store`, `storeQuery` | `Store`, `StoreQuery` | a store of collections and its live queries | `write`, `apply`, `createQuery`, `getValue` |
 | `library` | `rf::library`, `Library`, `library::` | the library: version, parts, extensions | `getApiVersion`, `getFeatures`, `getProcAddress` |
 | `trace` | `rf::trace`, `Trace`, `trace::` | the profiler: zones, counters, frame marks | `begin`, `end`, `counter`, `frameMark`, `save` |
+| `credentials` | `rf::credentials`, `Credentials`, `credentials::` | the app's own logins and small secrets in the system's store ([credentials.md](credentials.md)) | `set`, `get`, `remove`, `list` |
 
 The same call in each language:
 

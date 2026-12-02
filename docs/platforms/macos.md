@@ -101,6 +101,7 @@ so no Apple compiler or SDK is needed. This checks types only.
 | Appearance | `Platform::appearance()`: dark mode, accent colour, reduced motion, more contrast; windows redraw when one changes |
 | Subpixel | `Subpixel::None`: macOS draws text in gray levels |
 | App requests | `Platform::set_app_handler`: files and links the user opens with the running app (`application:openURLs:`) and clicks on the Dock icon; `rf_app::wake_services` hands them to rf-services as `Event::Launch` and `Event::Reopen` |
+| Logins and secrets | rf-services' `credentials::SystemStore`: the Keychain (the login keychain, or the data protection keychain with an access group; a program that is not signed works without one). The password picker (`Services::pick_password`, C `rfRequestPassword`): `ASAuthorizationController`, which needs a signed app with the Associated Domains entitlement. See [credentials.md](../guide/credentials.md) |
 | Terminal | `rf-term`'s pty (the same calls as on Linux, with the macOS numbers); the shell is a login shell |
 
 #### Keys and shortcuts

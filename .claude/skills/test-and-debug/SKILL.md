@@ -98,6 +98,25 @@ Start an app with `RF_PROFILE=open` (or `RF_TOOLS=1` and Ctrl+Shift+P). The view
 | zone table | the zones added up by name. Sort by "Self" |
 | counters | `frame work ms`, `frame slack ms`, `present error ms`, `input latency ms` |
 
+The counters of textures and pictures (GPU renderers). An app reads the same numbers after each frame: `GpuRenderer::render_stats()` gives a `rf_render::gpu::RenderStats`. The names are stable.
+
+| counter in the profiler | field of `RenderStats` | what it counts, per frame |
+|---|---|---|
+| `atlas uploads` | `uploads` | regions of atlas pages copied to the GPU |
+| `atlas bytes` | `upload_bytes` | the bytes of those regions |
+| `pictures made` | `pictures_made` | pictures scaled and copied into the atlas |
+| `pictures made again` | `pictures_made_again` | of those, the ones the atlas had before and dropped |
+| `pictures waiting` | `pictures_waiting` | new pictures left out of the frame (over the upload budget) whose place showed nothing |
+| `pictures stood in` | `pictures_stood_in` | new pictures left out of the frame, with a kept copy at another size drawn in their place |
+| `picture pages cleared` | `pages_cleared` | atlas pages of pictures cleared for new pictures, or given up |
+| `picture bytes cleared` | `bytes_cleared` | the bytes of those pages |
+| `atlas pages` | `atlas_pages` | atlas pages now (glyphs, paths, pictures) |
+| `atlas size` | `atlas_bytes` | their bytes now; the CPU and the GPU each hold them |
+| `picture bytes` | `picture_bytes` | the bytes of the pages of pictures now (`picture_budget` is what they may take) |
+| `drawn pixels` | `drawn_pixels` | pixels of the target drawn again (all of them unless the renderer kept the picture of the frame before) |
+
+In a healthy scroll `pictures made again` and `picture pages cleared` stay 0 or rare, and `pictures waiting` goes back to 0 in a few frames. Numbers above 0 in every frame: the picture budget is too small (`BuilderOptions::picture_budget`). `RF_RENDER_LOG=1` prints the budget and a line for each frame that made a picture again.
+
 From a terminal, `rf-inspect profile --frames 120` prints the frame times and the zones that take the most time of an app that serves the protocol; `--save app.rftrace` writes a capture that the viewer loads. For an app on a phone, the same viewer and the same command run on the desktop (`rf-inspect-ui --connect`, `rf-inspect --connect`): read "Remote devices" in [inspecting.md](../../../docs/guide/inspecting.md#remote-devices).
 
 `RF_SHOW_FPS=1` prints frames, missed frames and input to screen time once a second. `RF_STARTUP_TRACE=1` prints where the time to the first frame went. `RF_MEMORY_LOG=1` prints the memory use ([memory.md](../../../docs/guide/memory.md)). The table of symptoms is "Motion stutters, or input feels late" in [troubleshooting.md](../../../docs/guide/troubleshooting.md#motion-stutters-or-input-feels-late).
@@ -124,6 +143,7 @@ All of these run without a window. Run them in release mode, before and after a 
 | `parallax_scroll_costs` | the showcase's 3D Parallax demo on Vulkan at 1280x800: at rest, while a wheel scrolls the stage, while the pointer moves, while the app replaces a drawing in every frame; CPU parts, GPU build, record and wait, layers drawn and kept, effect passes, atlas bytes (`BENCH_SIZE=WxH`) | `cargo test --release -p showcase parallax_scroll_costs -- --ignored --nocapture` |
 | `hover_costs`, `hit_test_costs` | the showcase on Vulkan: the pointer down the demo list, into the card flip and the cube and out again (also mid-turn); per frame update, display list, GPU build, record and wait (median, 95%, worst), the work counters, layers drawn and kept. `hit_test_costs`: one pointer move over the 3D scenes and the list | `cargo test --release -p showcase --test hover_costs -- --ignored --nocapture` |
 | `idle_audit` | every demo of the showcase at rest on the headless loop: the frames drawn in a second, with the nodes styled and laid out | `cargo test --release -p showcase --test idle_loop idle_audit -- --ignored --nocapture` |
+| `feed_scroll_costs` | a feed of 60 large pictures at the sizes of a phone (390 x 844 at two pixels per pixel) on Vulkan, scrolled down and back twice: once as a plain page, once scaled (the list then holds every card of the page); frames with an empty card, pictures made, bytes uploaded, time per frame | `cargo test --release -p rf-vulkan --test feed feed_scroll_costs -- --ignored --nocapture` |
 | `graph_editor_costs` | the modeler's graph editor with 190 curves (CesiumMan from fatmap's test data) on the GPU: frames at rest, pan, zoom, scrub, hover; CPU parts, instances, draw calls, atlas bytes | `cargo test --release -p modeler graph_editor_costs -- --ignored --nocapture` |
 | `memory_with_gltf` | the modeler with a glTF file open (Fox, CesiumMan, DamagedHelmet from fatmap's test data), off screen on the GPU: resident memory and `Ui::memory_usage` by category | `cargo test --release -p modeler memory_with_gltf -- --ignored --nocapture` |
 | `tests/memory.rs` of the showcase | the showcase in its real loop on the headless platform: the heap with every demo opened in turn, four rounds, allocations of the loop at rest | `cargo test --release -p showcase --test memory -- --nocapture` |

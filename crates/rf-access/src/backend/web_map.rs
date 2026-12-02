@@ -222,12 +222,18 @@ pub(crate) fn attrs(snap: &Snapshot, item: &Item) -> Vec<(&'static str, String)>
     if tag.is_field() {
         a.push(("value", item.value.clone().unwrap_or_default()));
     }
+    // a password field is a password input in the copy too, so the
+    // browser and its password manager treat it as one (its value is the
+    // mask dots; a fill comes back as `text`, a SetText)
+    if tag == Tag::Input && item.protected {
+        a.push(("type", "password".into()));
+    }
     if item.role == "terminal" {
         a.push(("aria-roledescription", "terminal".into()));
         a.push(("aria-multiline", word(true)));
     }
     // a field that takes no typing (a terminal reads only)
-    if (tag.is_field() || item.role == "terminal") && !item.disabled && !item.actions.contains(&"edit") {
+    if (tag.is_field() || item.role == "terminal") && !item.disabled && (item.readonly || !item.actions.contains(&"edit")) {
         a.push(("aria-readonly", word(true)));
     }
     if item.is_table() {
@@ -787,6 +793,8 @@ mod tests {
             expanded: None,
             selected: false,
             multiline: false,
+            protected: false,
+            readonly: false,
             level: 0,
             set_size: 0,
             pos_in_set: 0,
@@ -1186,5 +1194,23 @@ mod tests {
         assert_eq!(page.update(Update::Close(7)), vec![Op::Clear]);
         assert!(page.request("click rf2").is_none());
         assert_eq!(page.update(Update::Quit), vec![Op::Clear]);
+    }
+
+    /// A password field is a password input in the page's copy, so the
+    /// browser's password manager sees it; a readonly field is
+    /// aria-readonly.
+    #[test]
+    fn password_inputs() {
+        let mut pass = item(2, Some(1), "textbox", &[]);
+        (pass.value, pass.actions, pass.protected) = (Some("\u{2022}\u{2022}".into()), vec!["edit"], true);
+        let mut code = item(3, Some(1), "textbox", &[]);
+        (code.value, code.actions, code.readonly) = (Some("1".into()), vec!["edit"], true);
+        let s = snap(vec![item(1, None, "group", &[2, 3]), pass, code], None);
+        let a = attrs(&s, s.get(id(2)).unwrap());
+        assert_eq!(Tag::of(s.get(id(2)).unwrap()), Tag::Input);
+        assert_eq!(get(&a, "type"), Some("password"));
+        assert_eq!(get(&a, "value"), Some("\u{2022}\u{2022}"));
+        let c = attrs(&s, s.get(id(3)).unwrap());
+        assert_eq!((get(&c, "type"), get(&c, "aria-readonly")), (None, Some("true")));
     }
 }

@@ -383,6 +383,14 @@ impl Gpu {
         unsafe { (self.fns.vkDeviceWaitIdle)(self.device) };
     }
 
+    /// The bytes of the device's own memory heaps (on a GPU that shares
+    /// the system's memory: the part of it the driver gives to the GPU).
+    pub fn memory_size(&self) -> Option<u64> {
+        let heaps = &self.memory.memoryHeaps[..(self.memory.memoryHeapCount as usize).min(VK_MAX_MEMORY_HEAPS)];
+        let local: u64 = heaps.iter().filter(|h| h.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT != 0).map(|h| h.size).sum();
+        (local > 0).then_some(local)
+    }
+
     fn memory_type(&self, allowed_bits: u32, flags: VkFlags) -> Option<u32> {
         (0..self.memory.memoryTypeCount).find(|&i| allowed_bits & (1 << i) != 0 && self.memory.memoryTypes[i as usize].propertyFlags & flags == flags)
     }

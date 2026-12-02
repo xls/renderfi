@@ -689,6 +689,31 @@ impl Env {
         unsafe { self.func::<unsafe extern "C" fn(*mut c_void, JObject, i32, i32, *const u8)>(208)(self.0, array, 0, data.len() as i32, data.as_ptr()) }
     }
 
+    /// A new Java `byte[]` with a copy of `data` (a local reference).
+    pub fn bytes(&self, data: &[u8]) -> Result<JObject, Error> {
+        let a = self.byte_array(data.len())?;
+        // SAFETY: a new array of data.len() bytes.
+        unsafe { self.set_bytes(a, data) };
+        Ok(a)
+    }
+
+    /// All the bytes of the `byte[]` `array`; empty for null.
+    ///
+    /// # Safety
+    /// `array` is null or a live `byte[]`.
+    pub unsafe fn byte_vec(&self, array: JObject) -> Vec<u8> {
+        if array.is_null() {
+            return Vec::new();
+        }
+        // 171 GetArrayLength
+        // SAFETY: a slot of jni.h with its C type, on a live array.
+        let n = unsafe { self.func::<unsafe extern "C" fn(*mut c_void, JObject) -> i32>(171)(self.0, array) }.max(0) as usize;
+        let mut out = vec![0; n];
+        // SAFETY: the array has n bytes.
+        unsafe { self.get_bytes(array, &mut out) };
+        out
+    }
+
     /// Copies the start of the `byte[]` `array` into `out`.
     ///
     /// # Safety

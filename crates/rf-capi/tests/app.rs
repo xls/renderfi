@@ -401,6 +401,84 @@ fn rf_share_checks_its_arguments_and_answers_with_an_app_event() {
     }
 }
 
+#[test]
+fn rf_request_password_answers_with_an_app_event() {
+    unsafe {
+        let app = app();
+        let mut request = 0u64;
+        assert_eq!(rfRequestPassword(app, std::ptr::null_mut(), std::ptr::null_mut()), RF_ERROR_INVALID_ARGUMENT, "no pRequest");
+        assert_eq!(rfRequestPassword(std::ptr::null_mut(), std::ptr::null_mut(), &mut request), RF_ERROR_INVALID_HANDLE);
+        assert_eq!(rfRequestPassword(app, std::ptr::null_mut(), &mut request), RF_SUCCESS);
+        assert_ne!(request, 0);
+        // Linux and Windows have no password picker: a failure with the request id
+        if cfg!(any(target_os = "linux", windows)) {
+            assert_eq!(rfCanRequestPassword(), 0);
+            rfPollEvents(app, 0);
+            let mut e: RfAppEvent = std::mem::zeroed();
+            assert_eq!(rfNextAppEvent(app, &mut e), RF_SUCCESS);
+            assert_eq!((e.r#type, e.request, e.secretLength), (RF_APP_EVENT_REQUEST_FAILED, request, 0));
+        }
+        rfDestroyApp(app);
+    }
+}
+
+/// The credential functions on the memory store: the same calls as on the
+/// system's store, without touching it.
+#[test]
+fn credentials_are_set_read_listed_and_removed() {
+    unsafe {
+        let mut info = RfCredentialInfo {
+            sType: RF_STRUCTURE_TYPE_CREDENTIAL_INFO,
+            pNext: std::ptr::null(),
+            store: RF_CREDENTIAL_STORE_MEMORY,
+            kind: RF_CREDENTIAL_KIND_WEB,
+            service: std::ptr::null(),
+            serviceLength: 0,
+            account: std::ptr::null(),
+            accountLength: 0,
+            label: std::ptr::null(),
+            labelLength: 0,
+            accessGroup: std::ptr::null(),
+            accessGroupLength: 0,
+        };
+        let (mut secret, mut len) = (std::ptr::null::<u8>(), 0usize);
+        let (mut list, mut list_len) = (std::ptr::null::<c_char>(), 0usize);
+        let text = |p: *const c_char, n: usize| std::str::from_utf8(std::slice::from_raw_parts(p.cast::<u8>(), n)).unwrap().to_string();
+
+        assert_eq!(rfSetCredential(&info, b"x".as_ptr(), 1), RF_ERROR_INVALID_ARGUMENT, "no service");
+        assert_eq!(rfSetCredential(std::ptr::null(), b"x".as_ptr(), 1), RF_ERROR_INVALID_ARGUMENT, "no info");
+        (info.service, info.serviceLength) = s("example.com");
+        info.sType = RF_STRUCTURE_TYPE_SHARE_INFO;
+        assert_eq!(rfSetCredential(&info, b"x".as_ptr(), 1), RF_ERROR_INVALID_ARGUMENT, "the wrong sType");
+        info.sType = RF_STRUCTURE_TYPE_CREDENTIAL_INFO;
+        info.store = 7;
+        assert_eq!(rfSetCredential(&info, b"x".as_ptr(), 1), RF_ERROR_INVALID_ARGUMENT, "an unknown store");
+        info.store = RF_CREDENTIAL_STORE_MEMORY;
+
+        assert_eq!(rfListCredentials(&info, &mut list, &mut list_len), RF_SUCCESS);
+        assert_eq!(list_len, 0, "nothing yet");
+        (info.account, info.accountLength) = s("ada");
+        assert_eq!(rfGetCredential(&info, &mut secret, &mut len), RF_EMPTY);
+        assert_eq!(rfSetCredential(&info, b"hunter2".as_ptr(), 7), RF_SUCCESS);
+        (info.account, info.accountLength) = s("bob");
+        assert_eq!(rfSetCredential(&info, b"pw".as_ptr(), 2), RF_SUCCESS);
+        (info.account, info.accountLength) = s("ada");
+        assert_eq!(rfGetCredential(&info, &mut secret, &mut len), RF_SUCCESS);
+        assert_eq!(std::slice::from_raw_parts(secret, len), b"hunter2");
+        assert_eq!(rfListCredentials(&info, &mut list, &mut list_len), RF_SUCCESS);
+        assert_eq!(text(list, list_len), "ada\nbob");
+
+        assert_eq!(rfRemoveCredential(&info), RF_SUCCESS);
+        assert_eq!(rfRemoveCredential(&info), RF_EMPTY, "gone already");
+        assert_eq!(rfGetCredential(&info, &mut secret, &mut len), RF_EMPTY);
+        assert_eq!(len, 0);
+        assert_eq!(rfListCredentials(&info, &mut list, &mut list_len), RF_SUCCESS);
+        assert_eq!(text(list, list_len), "bob");
+        (info.account, info.accountLength) = s("bob");
+        assert_eq!(rfRemoveCredential(&info), RF_SUCCESS);
+    }
+}
+
 /// examples/c/window.c, built with the system C compiler against the static
 /// library, runs on the headless backend until RF_AUTOCLOSE_MS. Skipped
 /// without a compiler or without the static library (a debug build).
