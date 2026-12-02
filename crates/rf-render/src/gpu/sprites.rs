@@ -151,6 +151,14 @@ const SPARE_PAGE_FRAMES: u64 = 600;
 /// the time (`Sprites::still`).
 const STILL_FRAMES: u64 = 30;
 
+/// The pages of pictures may take the bytes of this many targets at
+/// least, whatever the budget (`Sprites::set_view_bytes`). A phone's
+/// screen of 1179 x 2556 pixels is 12 MB; photos as wide as the screen,
+/// in a feed that scrolls, took up to 67 MB of pages: three or four of
+/// them touch the view, each has tiles in pages it shares with others,
+/// and new ones are made before an old one can go.
+const NEAR_SCREENS: usize = 6;
+
 /// A page of pictures is at most this many texels wide and high (4 MB): a
 /// page is what is cleared for new pictures and what is uploaded at once.
 const PICTURE_PAGE: u32 = 1024;
@@ -359,6 +367,8 @@ pub struct Sprites {
     /// Bytes the image pages may take before the least recently drawn
     /// page is cleared for new pictures.
     image_budget: usize,
+    /// See `set_view_bytes`.
+    view_bytes: usize,
     /// Frames begun (`begin_frame`).
     frame: u64,
     /// The time new pictures may take per frame (`set_upload_budget`).
@@ -416,6 +426,7 @@ impl Sprites {
             dropped: rf_util::FastSet::default(),
             counts: PictureCounts::default(),
             image_budget: usize::MAX,
+            view_bytes: 0,
             frame: 0,
             upload_budget: None,
             upload_spent: std::time::Duration::ZERO,
@@ -484,8 +495,21 @@ impl Sprites {
         self.set_image_budget(self.image_budget);
     }
 
+    /// The bytes the pages of pictures may take: the budget that was set,
+    /// and at least the room for the pictures near the view
+    /// (`set_view_bytes`).
     pub fn image_budget(&self) -> usize {
-        self.image_budget
+        self.image_budget.max(NEAR_SCREENS * self.view_bytes)
+    }
+
+    /// The bytes of the target of the frames (four for each pixel). The
+    /// pages of pictures may take at least [`NEAR_SCREENS`] times as much:
+    /// the pictures in view, and those of the frame before, do not fit
+    /// in less (a page that one of them is in is never cleared), and a
+    /// smaller budget only means that every new picture looks for a page
+    /// to clear and finds none.
+    pub fn set_view_bytes(&mut self, bytes: usize) {
+        self.view_bytes = bytes;
     }
 
     /// The pictures of these atlas pages count as drawn in this frame (a
@@ -624,7 +648,7 @@ impl Sprites {
     /// while (the pages grew for a screen full of pictures, see
     /// `set_image_budget`).
     fn free_spare_pages(&mut self) {
-        while self.atlas.pool_bytes(Pool::Images) > self.image_budget
+        while self.atlas.pool_bytes(Pool::Images) > self.image_budget()
             && let Some(page) = self.atlas.least_used(Pool::Images, self.frame.saturating_sub(SPARE_PAGE_FRAMES))
         {
             self.counts.bytes_cleared += self.atlas.pages()[page as usize].pixels().len() as u64;
@@ -1031,7 +1055,7 @@ impl Sprites {
         // (a tile larger than a page of pictures gets a page of the atlas's size)
         let side = if width.max(height) <= self.atlas.picture_page() { self.atlas.picture_page() } else { self.atlas.page_size() } as usize;
         // Over the budget: the pages drawn least recently, until the tile has room
-        while self.atlas.pool_bytes(Pool::Images) + side * side * 4 > self.image_budget
+        while self.atlas.pool_bytes(Pool::Images) + side * side * 4 > self.image_budget()
             && let Some(page) = self.atlas.least_used(Pool::Images, self.frame.saturating_sub(1))
         {
             self.counts.bytes_cleared += self.atlas.pages()[page as usize].pixels().len() as u64;

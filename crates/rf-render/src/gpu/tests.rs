@@ -1194,3 +1194,27 @@ fn a_picture_that_changed_once_is_a_still_picture() {
         }
     }
 }
+
+/// The picture budget of a profile is at least the room for the pictures
+/// near the view: six times the bytes of the target. A budget that the
+/// app sets is taken as it is.
+#[test]
+fn the_picture_budget_has_room_for_the_pictures_near_the_view() {
+    let none = FontCollection::new();
+    let dl = DisplayList::new();
+    // a phone with little memory and many pixels: 1179 x 2556 is 12 MB
+    let mut low = Builder::new(BuilderOptions { profile: Some(DeviceProfile::Low), ..Default::default() });
+    if rf_util::env::number::<usize>("RF_PICTURE_BUDGET_MB").is_some() {
+        return; // (the environment sets the budget: nothing to test)
+    }
+    assert_eq!(low.settings().picture_budget, 48 << 20);
+    low.build(&dl, &none, 1179, 2556, 3.0);
+    assert_eq!(low.stats().picture_budget, 6 * 1179 * 2556 * 4);
+    // a smaller screen: the profile's budget
+    low.build(&dl, &none, 720, 1600, 2.0);
+    assert_eq!(low.stats().picture_budget, 48 << 20);
+    // the app's own budget
+    let mut own = Builder::new(BuilderOptions { picture_budget: Some(8 << 20), ..Default::default() });
+    own.build(&dl, &none, 1179, 2556, 3.0);
+    assert_eq!(own.stats().picture_budget, 8 << 20);
+}

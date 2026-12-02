@@ -449,7 +449,10 @@ pub struct BuilderOptions {
     /// pages grow past the budget (a page that this frame or the frame
     /// before drew from is never taken), and they are given up again when
     /// they were not drawn for a while. A budget that is too small shows
-    /// in [`BuildStats::pictures`]. `None` (the default): the profile's,
+    /// in [`BuildStats::pictures`]. A budget that comes from the profile
+    /// is never less than six times the bytes of the frame's target: the
+    /// pictures near the view need that much
+    /// ([`BuildStats::picture_budget`] says what is in use). `None` (the default): the profile's,
     /// from the memory of the GPU (`Normal`: [`picture_budget_for`], or
     /// [`PICTURE_BUDGET`] when the memory is not known).
     pub picture_budget: Option<usize>,
@@ -633,6 +636,10 @@ pub struct Builder {
     /// On by default; `RF_GPU_STRETCH_PICTURES=0`: scaled to the box on
     /// the CPU and kept that large, as before.
     stretch_pictures: bool,
+    /// The picture budget is the profile's: it is at least the room for
+    /// the pictures near the view (`Sprites::set_view_bytes`). A budget
+    /// that the app or the environment set is taken as it is.
+    near_room: bool,
     /// Of a large layer inside a transform only the part that can show is
     /// drawn (`layers.rs`, "Parts of large layers"). On by default;
     /// `RF_GPU_LAYER_PARTS=0`: all of it (up to 8192 pixels), as before.
@@ -712,6 +719,7 @@ impl Builder {
             background_clears: rf_util::env::flag("RF_GPU_BACKGROUND") != Some(false),
             merge_passes: rf_util::env::flag("RF_GPU_MERGE_PASSES") != Some(false),
             layer_sheets: rf_util::env::flag("RF_GPU_SHEETS") != Some(false),
+            near_room: options.picture_budget.is_none() && rf_util::env::number::<usize>("RF_PICTURE_BUDGET_MB").is_none(),
             layer_parts: rf_util::env::flag("RF_GPU_LAYER_PARTS") != Some(false),
             stretch_pictures: rf_util::env::flag("RF_GPU_STRETCH_PICTURES") != Some(false),
             background: None,
@@ -814,6 +822,10 @@ impl Builder {
             self.report_memory();
         }
         self.sprites.begin_frame();
+        // (the pictures near the view must fit the profile's picture budget)
+        if self.near_room {
+            self.sprites.set_view_bytes(width as usize * height as usize * 4);
+        }
         self.keep_begin(width, height, scale);
         self.instances.clear();
         self.batches.clear();
