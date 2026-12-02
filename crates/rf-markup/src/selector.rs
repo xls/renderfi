@@ -1046,6 +1046,18 @@ fn any_matches<E: Element>(list: &[Selector], el: E, scope: Option<u32>) -> bool
     list.iter().any(|s| !s.parts.is_empty() && match_from(s, s.parts.len() - 1, el, scope) == Match::Yes)
 }
 
+/// False when some compound of `sel` names a tag, an id or a class that
+/// no element of the document of `el` has: then nothing matches `sel`.
+/// (`:has(.empty)` on a page without such an element costs no walk.)
+fn may_be_there<E: Element>(sel: &Selector, el: E) -> bool {
+    use crate::Name;
+    sel.parts.iter().all(|c| {
+        c.id.as_ref().is_none_or(|id| el.document_may_have(Name::Id, id))
+            && c.classes.iter().all(|class| el.document_may_have(Name::Class, class))
+            && c.tag.as_ref().is_none_or(|tag| el.document_may_have(Name::Tag, tag))
+    })
+}
+
 /// Is there an element for `parts[idx..]` when `parts[idx]` stands to
 /// `from` as `how` says? Searches forward: below `from`, or after it.
 fn find_forward<E: Element>(sel: &Selector, idx: usize, from: E, how: Combinator, scope: Option<u32>) -> bool {
@@ -1058,7 +1070,7 @@ fn find_forward<E: Element>(sel: &Selector, idx: usize, from: E, how: Combinator
         Combinator::NextSibling => next_el(from).is_some_and(fits),
         Combinator::SubsequentSibling => std::iter::successors(next_el(from), |&x| next_el(x)).any(fits),
         Combinator::Child => std::iter::successors(first_el(from), |&x| next_el(x)).any(fits),
-        Combinator::Descendant => std::iter::successors(first_el(from), |&x| next_el(x)).any(|x| fits(x) || find_forward(sel, idx, x, Combinator::Descendant, scope)),
+        Combinator::Descendant => from.any_below(&mut |x| fits(x)),
     }
 }
 
@@ -1252,7 +1264,7 @@ fn pseudo_matches<E: Element>(p: &PseudoClass, el: E, scope: Option<u32>, st: u3
         PseudoClass::Nth(n) => nth_matches(n, el, scope),
         PseudoClass::Not(list) => !any_matches(list, el, scope),
         PseudoClass::Is(list) | PseudoClass::Where(list) => any_matches(list, el, scope),
-        PseudoClass::Has(list) => list.iter().any(|r| !r.selector.parts.is_empty() && find_forward(&r.selector, 0, el, r.first, scope)),
+        PseudoClass::Has(list) => list.iter().any(|r| !r.selector.parts.is_empty() && may_be_there(&r.selector, el) && find_forward(&r.selector, 0, el, r.first, scope)),
         PseudoClass::State(name) => el.attr("states").is_some_and(|s| s.split_ascii_whitespace().any(|w| w == name)),
         PseudoClass::InScope(s) => in_scope(s, el, scope),
     }

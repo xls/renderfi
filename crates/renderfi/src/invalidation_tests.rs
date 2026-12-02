@@ -102,12 +102,17 @@ fn a_new_child_restyles_the_children_that_became_first_or_last() {
     let (styled, _) = work(&mut ui);
     assert_eq!(styled, 3);
     assert_eq!(ui.layout(rows[2]).unwrap().style.layout.padding.top, rf_layout::Dimension::Px(0.0));
-    // a new first child: the old first row's subtree too (its label)
+    // a new first child: the label of the old first row, which the rule
+    // reaches from it (not the row's subtree)
+    let label = ui.context().node(rows[0]).unwrap().children[1];
+    assert_eq!(ui.layout(label).unwrap().style.text.color, 0xFFFF_0000);
     let first = ui.context_mut().create("tagged").unwrap();
     ui.insert_child(list, 0, first).unwrap();
     let (styled, _) = work(&mut ui);
-    // the list, the new row, the old first row and its 3 children and 1 grandchild
-    assert_eq!(styled, 7);
+    // the list, the new row, the old first row (its own style, not
+    // matched again) and that label
+    assert_eq!(styled, 4);
+    assert_ne!(ui.layout(label).unwrap().style.text.color, 0xFFFF_0000);
     assert_eq!(ui.layout(first).unwrap().style.layout.padding.top, rf_layout::Dimension::Px(0.0));
     // taking a row out: only the list, if no first or last child changed
     ui.destroy(rows[1]).unwrap();
@@ -389,4 +394,54 @@ fn a_scope_limit_that_comes_and_goes() {
     ui.remove_class(badge, "stop").unwrap();
     work(&mut ui);
     assert_eq!(ui.layout(inner).unwrap().style.text.color, 0xFFFF_0000);
+}
+
+/// A page of the HTML preset with a drawer in a `<show>`: buttons with
+/// spans and loose text, as a ported menu has them.
+const DRAWER: &str = r#"<!DOCTYPE html>
+<link rel="preset" href="html">
+<html><head><style>
+html.open { overflow: hidden }
+.row { display: flex; gap: 4px; width: 100% }
+.main { display: flex; flex-direction: column }
+.sub { font-size: 12px }
+</style></head><body><div id="page"><p>Some <b>words</b> and <span>more</span>.</p></div>
+<show when={open}><div class="sheet"><b>Menu</b> of the story
+  <button class="row"><span class="lead">x</span><span class="main"><span class="label">Hide</span><span class="sub">You see <i>fewer</i> like it</span></span></button>
+  <button class="row"><span class="lead">y</span><span class="main"><span class="label">More</span><span class="sub">Other things</span></span></button>
+</div></show></body></html>"#;
+
+#[test]
+fn one_update_has_one_style_pass() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_data("open", false);
+    let root = ui.load_markup(DRAWER).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    ui.update(400.0, 300.0);
+    let html = ui.select("html").unwrap()[0];
+    // The drawer opens, with a class on the root that takes the overflow
+    // of `body` away. Nodes ask for their style once more while they are
+    // styled (the body, the children of the buttons that are flex items
+    // now, the loose text): all in the one pass of this update, with one
+    // layout.
+    let passes = ui.frame.style_passes;
+    ui.set_class(html, "open", true).unwrap();
+    ui.set_data("open", true);
+    let s = ui.update(400.0, 300.0);
+    assert!(s.styled > 10, "the drawer is styled: {}", s.styled);
+    assert_eq!(ui.frame.style_passes - passes, 1, "one update, one style pass");
+    // an update with nothing to do has none
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.frame.style_passes - passes, 1);
+    // and the result is the page made from nothing
+    let mut fresh = Ui::with_threads(1);
+    fresh.set_data("open", true);
+    let root = fresh.load_markup(DRAWER).unwrap();
+    fresh.set_root(root).unwrap();
+    fresh.update(400.0, 300.0);
+    let html = fresh.select("html").unwrap()[0];
+    fresh.set_class(html, "open", true).unwrap();
+    fresh.update(400.0, 300.0);
+    assert_eq!(ui.dump_tree(), fresh.dump_tree());
 }

@@ -62,7 +62,7 @@ impl Ui {
     }
 
     fn match_any(&self, list: &[Selector], id: NodeId, types: &[std::sync::Arc<str>], names: &[std::sync::Arc<str>]) -> bool {
-        let el = El { ctx: &self.ctx, id, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, vars: &self.frame.vars, generated: self.frame.generated, starting: rf_core::NodeId::NULL } };
+        let el = El { ctx: &self.ctx, id, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, vars: &self.frame.vars, generated: self.frame.generated, starting: rf_core::NodeId::NULL, names: None } };
         list.iter().any(|s| rf_markup::matches(s, el))
     }
 
@@ -105,7 +105,7 @@ impl Ui {
         let index = self.style_index.as_ref()?;
         let tables = self.frame.names(&self.ctx);
         let (types, names) = (&tables.types, &tables.atoms);
-        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, vars: &self.frame.vars, generated: self.frame.generated, starting: rf_core::NodeId::NULL } };
+        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, vars: &self.frame.vars, generated: self.frame.generated, starting: rf_core::NodeId::NULL, names: None } };
         let parent = self.ctx.node(node)?.parent;
         // (the node's own variables count too: one set in its `style` is not
         // in the sheets, and a value of the sheets may read it)

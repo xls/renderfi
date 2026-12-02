@@ -3,7 +3,7 @@
 mod common;
 
 use common::Tree;
-use rf_markup::{AncestorFilter, Change, Invalidation, StyleIndex, Targets, parse_stylesheet, state};
+use rf_markup::{AncestorFilter, Change, Invalidation, Place, StyleIndex, Targets, parse_stylesheet, state};
 
 fn index(css: &str) -> StyleIndex {
     StyleIndex::new(&[parse_stylesheet(css).unwrap()])
@@ -103,10 +103,46 @@ fn a_state_counts_only_where_the_rest_of_its_compound_matches() {
 fn positions_restyle_the_children_that_became_first_or_last() {
     let (t, [_, main, ..]) = tree();
     assert!(inv(&index(".btn { color: red }"), &t, main, Change::Children).is_empty());
+    let own = Invalidation { own: true, ..Invalidation::default() };
+    // what a child at a place that changed restyles
+    let at = |i: &Invalidation, place: Place, el: usize| -> Vec<Invalidation> { i.places.iter().flat_map(|p| p.iter()).filter(|r| r.place == place).flat_map(|r| r.fitting(t.el(el))).cloned().collect() };
+    let (title, b1) = (main + 1, main + 2);
     let i = inv(&index(".btn:first-child { color: red }"), &t, main, Change::Children);
-    assert_eq!((i.first_child, i.last_child), (Some(false), None));
-    let i = inv(&index(".x:last-child .btn { color: red } .y:first-child { color: blue }"), &t, main, Change::Children);
-    assert_eq!((i.first_child, i.last_child), (Some(false), Some(true)), "below a last child: the subtrees");
+    assert_eq!(at(&i, Place::First, b1), vec![own.clone()], "the child itself");
+    assert!(at(&i, Place::First, title).is_empty(), "a child without the class keeps its style");
+    assert!(at(&i, Place::Last, b1).is_empty());
+    let i = inv(&index(".title:last-child .btn { color: red } .btn:first-child { color: blue }"), &t, main, Change::Children);
+    assert_eq!(at(&i, Place::First, b1), vec![own.clone()]);
+    let last = at(&i, Place::Last, title);
+    assert_eq!(last.len(), 1, "below a last child: the elements the rule reaches, not the subtree");
+    assert_eq!((last[0].own, last[0].subtree, classes(&last[0].descendants)), (false, false, vec!["btn".to_string()]));
+    // the compounds left of the place count: a child of another parent keeps its style
+    let i = inv(&index(".other > .btn:first-child { color: red } .panel > .btn:last-child { color: red }"), &t, main, Change::Children);
+    assert!(at(&i, Place::First, b1).is_empty(), "not below .other");
+    assert_eq!(at(&i, Place::Last, b1), vec![own.clone()]);
+    // `:nth-child()` counts from the start, `:nth-last-child()` from the end
+    let i = inv(&index(".btn:nth-child(2n) { color: red } .title:nth-last-child(2) { color: red }"), &t, main, Change::Children);
+    assert_eq!(at(&i, Place::FromStart, b1), vec![own.clone()]);
+    assert!(at(&i, Place::FromStart, title).is_empty());
+    assert_eq!(at(&i, Place::FromEnd, title), vec![own]);
+}
+
+#[test]
+fn a_rule_for_before_restyles_the_element_and_its_generated_nodes() {
+    let (t, [_, main, ..]) = tree();
+    // the subject: the element, with its `::before`
+    let i = inv(&index(".panel::before { content: 'x' }"), &t, main, Change::Class("panel"));
+    assert_eq!(i, Invalidation { own: true, generated: true, ..Invalidation::default() });
+    // above the subject: the elements below that can match, not the subtree
+    let i = inv(&index(".open .btn::after { content: 'x' }"), &t, main, Change::Class("open"));
+    assert_eq!((i.own, i.subtree, i.generated, classes(&i.descendants)), (false, false, true, vec!["btn".to_string()]));
+    // a `:has()` left of it: the same at its subject
+    let ix = index(".panel:has(.sheet) .btn::before { content: 'x' }");
+    let at = &ix.has_rules()[0].at_subject;
+    assert_eq!((at.subtree, at.generated, classes(&at.descendants)), (false, true, vec!["btn".to_string()]));
+    // a hover on the element
+    let i = inv(&index(".panel:hover::before { content: 'x' }"), &t, main, Change::State(state::HOVER));
+    assert_eq!(i, Invalidation { own: true, generated: true, ..Invalidation::default() });
 }
 
 #[test]
@@ -121,11 +157,10 @@ fn merging_adds_what_each_restyles() {
     let mut a = Invalidation { own: true, ..Invalidation::default() };
     let mut t = Targets { depth: 1, ..Targets::default() };
     t.classes.insert("x".into());
-    a.merge(&Invalidation { descendants: Some(t.clone()), first_child: Some(false), ..Invalidation::default() });
-    a.merge(&Invalidation { descendants: Some(Targets { any: true, depth: 3, ..Targets::default() }), first_child: Some(true), ..Invalidation::default() });
+    a.merge(&Invalidation { descendants: Some(t.clone()), ..Invalidation::default() });
+    a.merge(&Invalidation { descendants: Some(Targets { any: true, depth: 3, ..Targets::default() }), generated: true, ..Invalidation::default() });
     let d = a.descendants.unwrap();
-    assert!(a.own && d.any && d.classes.is_empty() && d.depth == 3);
-    assert_eq!((a.first_child, a.last_child), (Some(true), None));
+    assert!(a.own && a.generated && d.any && d.classes.is_empty() && d.depth == 3);
 }
 
 #[test]
@@ -295,12 +330,27 @@ fn a_child_list_change_reaches_the_siblings_after() {
     let children = |css: &str| inv(&index(css), &t, main, Change::Children);
     // `+`: the one sibling after a new or a removed `.a`
     let i = children(".a + .btn { color: red } .x { color: blue }");
-    assert_eq!((classes(&i.later_children), i.later_reach), (vec!["btn".to_string()], 1));
-    assert_eq!(children(".a + .b + .btn { color: red }").later_reach, 2);
+    let later = i.later.unwrap();
+    assert_eq!(later.len(), 1);
+    assert_eq!((later[0].next, later[0].reach, classes(&later[0].own), later[0].below.is_none()), (true, 1, vec!["btn".to_string()], true));
+    let reach = |css: &str| children(css).later.unwrap().iter().map(|r| r.reach).max();
+    assert_eq!(reach(".a + .b + .btn { color: red }"), Some(2));
     // `~`: every later sibling, and what the rest of the rule reaches below
     let i = children(".a ~ .b .c { color: red }");
-    assert_eq!((classes(&i.later_children), i.later_reach), (vec!["c".to_string()], u32::MAX));
-    assert_eq!(i.later_children.unwrap().depth, u32::MAX);
+    let later = i.later.unwrap();
+    assert_eq!((later[0].next, later[0].reach, later[0].own.is_none(), classes(&later[0].below)), (false, u32::MAX, true, vec!["c".to_string()]));
+    assert_eq!(later[0].below.as_ref().unwrap().depth, u32::MAX);
+    // only a child that can be the element left of the `~` changes them
+    let (title, b1) = (main + 1, main + 2);
+    let later = children(".title ~ .btn { color: red }").later.unwrap();
+    assert!(later[0].left_fits(t.el(title)) && !later[0].left_fits(t.el(b1)));
+    assert!(later[0].left_could_be("text", None, Some("x title"), &|_| false));
+    assert!(!later[0].left_could_be("text", None, Some("x"), &|_| true));
+    // one rule for any next sibling, one for a class below a later
+    // sibling: not every element below every later sibling
+    let later = children(".a + * { color: red } .b ~ .c .d { color: red }").later.unwrap();
+    assert_eq!(later.len(), 2);
+    assert!(later.iter().all(|r| r.own.as_ref().is_none_or(|t| t.depth == 0) && r.below.as_ref().is_none_or(|t| !t.any)));
     // no sibling combinator: nothing (also for a `::before` rule)
-    assert!(children(".a .b { color: red } .a > .b { color: red } .a::before { content: 'x' }").later_children.is_none());
+    assert!(children(".a .b { color: red } .a > .b { color: red } .a::before { content: 'x' }").later.is_none());
 }

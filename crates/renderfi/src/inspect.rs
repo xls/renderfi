@@ -473,7 +473,7 @@ impl Ui {
         let Some(index) = self.style_index.as_ref().filter(|_| !self.styles_stale) else { return Vec::new() };
         let tables = self.frame.names(&self.ctx);
         let (types, names) = (&tables.types, &tables.atoms);
-        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, vars: &self.frame.vars, generated: self.frame.generated, starting: rf_core::NodeId::NULL } };
+        let el = El { ctx: &self.ctx, id: node, env: &ElEnv { type_names: types, atom_names: names, states: &self.input.states, containers: &self.frame.containers, vars: &self.frame.vars, generated: self.frame.generated, starting: rf_core::NodeId::NULL, names: None } };
         index.matched_rules(el, self.viewport).iter().filter_map(|m| self.style_rule(m.sheet as usize, m.rule as usize, keep)).collect()
     }
 

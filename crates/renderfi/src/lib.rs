@@ -1407,9 +1407,17 @@ impl Ui {
     }
 
     pub(crate) fn add_vector(&mut self, name: &str, image: VectorImage) {
+        // A picture under a name that had none: only the nodes that asked
+        // for the name show something else. (An icon file that loads when
+        // a drawer opens does not style the page again.) A picture that
+        // replaces one: any node may show it.
+        let known = self.vectors.has(name);
         self.vectors.add(name, image);
         self.assets.registered += 1;
-        self.frame.invalidate();
+        match known {
+            true => self.frame.invalidate(),
+            false => self.frame.picture_arrived(&self.ctx, name),
+        }
     }
 
     // ---- images -----------------------------------------------------------
@@ -1429,10 +1437,15 @@ impl Ui {
             None => rf_render::Image::new(width, height, pixels),
         };
         let size_changed = self.images.get(name).is_none_or(|o| o.natural_size() != (width, height));
-        if self.images.insert(name.to_string(), std::sync::Arc::new(img)).is_none() {
+        // (pixels win over an SVG of the same name: then any node may show another picture)
+        let new = self.images.insert(name.to_string(), std::sync::Arc::new(img)).is_none();
+        if new {
             self.assets.registered += 1;
         }
-        if size_changed {
+        if new && !self.vectors.has(name) {
+            // a name that had no picture: only the nodes that asked for it
+            self.frame.picture_arrived(&self.ctx, name);
+        } else if size_changed {
             self.frame.invalidate(); // the natural size may change the layout
         } else {
             self.frame.repaint_outside();

@@ -1219,6 +1219,10 @@ impl Ui {
             self.loader.cache.manage(src, crate::image_cache::Origin::Fetch { path, check }, max_pixels);
             return false;
         }
+        // (the file of a node styled in the same pass: it is read and parsed once)
+        if doc.is_none() && self.assets.is_sync(&path) && self.vectors.has(src) {
+            return self.image_load_done(src, Ok(()), true);
+        }
         match self.assets.fetch_with(&path, Waiter::Svg(src.to_string()), check) {
             Got::Now(b) => {
                 let r = self.put_svg(src, &b);
@@ -1295,6 +1299,11 @@ impl Ui {
         let short: String = src.chars().take(40).collect();
         if self.assets.has_failed(None, src) {
             return false;
+        }
+        // (the same URL on a node styled in the same pass: it is decoded once)
+        if self.vectors.has(src) || self.images.contains_key(src) {
+            self.send_load_action(node, src, None);
+            return true;
         }
         let r = decode_data_url(src).and_then(|(media, bytes)| {
             if media == "image/svg+xml" || looks_like_svg(&bytes) {

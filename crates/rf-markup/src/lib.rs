@@ -41,7 +41,7 @@ pub use counters::{CounterOp, counter_text, marker_text, parse_counter_ops};
 
 pub use media::{ColorScheme, Contrast, Media, Pointer, PointerDevices};
 
-pub use invalidation::{AncestorFilter, Change, HasRule, Invalidation, Targets};
+pub use invalidation::{AncestorFilter, Change, HasRule, Invalidation, Place, PlaceRule, SiblingRule, Targets};
 
 pub use rf_util::{Material, MaterialQuery, Mode};
 
@@ -932,6 +932,15 @@ impl Selector {
     }
 }
 
+/// What a name is the name of ([`Element::document_may_have`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Name {
+    /// Tags match in any case.
+    Tag,
+    Id,
+    Class,
+}
+
 /// A complex selector. `parts[0]` is the leftmost compound; `combinators[i]`
 /// joins `parts[i]` and `parts[i + 1]`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1660,6 +1669,23 @@ pub trait Element: Copy {
     fn first_child(&self) -> Option<Self> {
         None
     }
+    /// True if `f` says true for an element below this one (the children
+    /// that selectors see, their children and so on; a `::before` or
+    /// `::after` node is none). `:has(.a)` asks for it. The default walks
+    /// with `first_child` and `next_sibling`; an engine can walk its tree
+    /// faster.
+    fn any_below(&self, f: &mut dyn FnMut(Self) -> bool) -> bool {
+        let next = |x: &Self| std::iter::successors(x.next_sibling(), |y| y.next_sibling()).find(|y| !y.is_pseudo_element());
+        let first = self.first_child().and_then(|c| if c.is_pseudo_element() { next(&c) } else { Some(c) });
+        let mut at = first;
+        while let Some(x) = at {
+            if f(x) || x.any_below(f) {
+                return true;
+            }
+            at = next(&x);
+        }
+        false
+    }
     /// The element holds text of its own (an engine where text is a
     /// property, not a child node): it is not `:empty`. Default: no.
     fn has_text(&self) -> bool {
@@ -1701,6 +1727,14 @@ pub trait Element: Copy {
     /// app's styles in. Default: false.
     fn outer_rules(&self) -> bool {
         false
+    }
+    /// False when no element of the document has the tag, the id or the
+    /// class `name` (see [`Name`]). `:has(.a)` is then false at once,
+    /// without a walk below the element. An engine that knows the names
+    /// in use answers; it may say true for a name no element has, never
+    /// false for one that is there. Default: true.
+    fn document_may_have(&self, _kind: Name, _name: &str) -> bool {
+        true
     }
     /// True when `attr("class")` lists exactly the classes `has_class`
     /// accepts (`None`: no class). The [`AncestorFilter`] needs it to know
@@ -1881,6 +1915,7 @@ pub struct MatchedRule {
 }
 
 impl StyleIndex {
+
     /// Index `sheets` (order matters: later sheets win ties) for release
     /// mode: see [`StyleIndex::for_mode`].
     pub fn new(sheets: &[Stylesheet]) -> StyleIndex {
