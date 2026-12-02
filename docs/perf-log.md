@@ -1796,6 +1796,331 @@ Not done:
   (0.5 ms of 0.7 ms in a scroll frame of News). Section 15 has that
   work: the layers are no longer made again for each styled node.
 
+### 17. The GPU's work for a ported app: passes, pages, pictures, kept layers (2026-12-03)
+
+Commits: "GPU: small layers that are not kept share sheets", "GPU: of a
+large layer inside a transform only the part that can show is drawn",
+"GPU: the glyphs and paths of a screen stay in one atlas page", "GPU:
+pictures in small tiles and small pages", "CPU renderer: the picture of
+a box shadow with a radius per corner or a cut is made from its
+borders".
+
+The port's runs (section 16) count the work of a GPU for each frame.
+They use `rf_render::gpu::FrameCounter`: the GPU builder with no GPU.
+The screen is 393 x 852 logical pixels with three device pixels per
+pixel. The counts showed six things. Each is a commit. The changes of
+the drawing have a switch that draws the old way. For each of them a
+shared GPU test draws both ways on a real GPU and compares every pixel.
+
+The runs were made in a copy of the port that builds against this tree.
+"Before" is 7316fc93.
+
+| Run | Number | Before | Now |
+|---|---|---|---|
+| `shows` | render passes a frame, median / most | 133 / 144 | 4 / 15 |
+| `season` | render passes a frame, median / most | 42 / 61 | 19 / 37 |
+| `season` | draw calls, median / 95% / most | 149 / 200 / 201 | 78 / 97 / 114 |
+| `inbox` on `low` | draw calls of a full frame | 101 | 11 |
+| `contest` | kept layers at most | 268 MB | 20 MB |
+| `contest` | render passes at most | 17 | 10 |
+| `shelf` | kept layers at most | 19.4 MB | 10.0 MB |
+| `scale-200` | bytes uploaded in the run | 8.2 GB | 3.3 GB |
+| `scale-200` | frames that upload more than 8 MB | 724 | 273 (with an upload budget: 0) |
+| `scale-200` on `low` | picture pages at most / the budget in use | 100.7 / 50 MB | 71.3 / 72 MB |
+| `shelf` (CPU renderer) | `cpu.shadow` a frame | 87 ms | 25 ms |
+| every run with few pictures | picture pages | 16.8 MB | 4.2 MB |
+
+#### Small layers share sheets
+
+The faces of the Shows page are an SVG. Each eye is a clip path around
+the pupil, and a white under a mask with a hole. Each of these is a
+layer of about 20 x 20 pixels, some inside others. Each layer had a pool
+texture and a render pass for its content, and one more for its mask.
+A phone's GPU loads and stores its tiles for each pass.
+
+Now a small layer that is not kept is drawn into a part of a **sheet**.
+A sheet is a pool texture of 1024 pixels across. All small layers of one
+depth of nesting share it, and all of them are one pass. A layer's
+content reads the layers inside it. A pass cannot read the texture it
+draws into. So there is a sheet for each depth. The small layers of a
+frame take as many passes as they are nested deep, whatever their
+number.
+
+- Which layers: no cache key (or one that is not kept), no blend mode, no
+  filter but one colour matrix, at most 512 pixels wide and high.
+- The pixels are the same to the bit. The instances of a layer in a
+  sheet are the ones it has in a texture of its own. The clip entry of
+  its content says where its part is (`Clip::cut`, the last two
+  numbers). The vertex shader adds that to the position. The fragment
+  shader takes it off the pixel it works with. The place is whole
+  pixels, so every number the shaders work with is the same. The
+  instance that reads a part adds the part's place to the texel it
+  reads, as a whole number.
+- The shaders have one more number that goes from the vertex shader to
+  the fragment shader. The plain pages (feed, text, settings, opacity)
+  take the same GPU time with the old and the new shaders, within the
+  noise of the machine.
+- `Builder::set_layer_sheets(false)` or `RF_GPU_SHEETS=0` gives every
+  layer its own texture again. The shared GPU test
+  `sheets_are_the_same_picture` draws four pages both ways at three
+  scales. The pages: faces, small layers of every kind, layers in
+  transforms and around backdrops and blend modes, and more layers than
+  a sheet holds.
+- More layers than the 256 pool textures lost their effect before. In
+  sheets they have room.
+
+`frame_costs` has a page of 90 faces. The numbers are from a Radeon
+8060S with Vulkan, at 1170 x 2532 pixels, both ways in turns in one
+process:
+
+| faces, scroll | a texture for each layer | sheets |
+|---|---|---|
+| render passes | 337 | 4 |
+| pipeline binds | 379 | 213 |
+| record | 478 µs | 59 µs |
+| frame (CPU) | 1806 µs | 553 µs |
+| GPU time | 1110 µs | 297 µs |
+
+The draw calls stay (441). The content of a layer is a draw call, and
+the instance that puts it down is one more. The instances of different
+layers are not next to each other in the instance buffer, so they do
+not join.
+
+Season still has 19 passes a frame. They are layers with a cache key
+that are larger than 512 pixels and change while the page scrolls. One
+is a header of 1179 x 285 pixels under a mask. The clip cuts it, so its
+size changes with every step of the scroll.
+
+#### Large layers, and layers that change in every frame
+
+The contest's intro has a burst of light that turns and fades behind the
+page. It is 2900 x 4200 logical pixels. Inside a transform a layer's
+picture is not cut to the clip. So at three pixels per pixel this layer
+was a picture of 8192 x 8192 pixels: 256 MB, all of the layer budget.
+Every other kept layer went to make room. Its content changed in every
+frame, so all 67 million pixels were drawn again in every frame. And
+the part past 8192 pixels did not show: the lower part of the screen
+had no light.
+
+- **Only the part that can show.** This is for a layer whose whole
+  picture has more than twice the pixels of the frame. It must be inside
+  a transform without perspective, and have no filter pass. Such a
+  layer gets a picture of the target's box seen through the transform.
+  The box grows in steps of 256 pixels from the layer's corner. So a
+  kept picture is used again while the transform moves a little. The
+  content is placed as for the whole picture and moved by whole pixels,
+  as in a sheet. The reader takes the part's place off the texel. So
+  the pixels that show are the same to the bit. The shared GPU test
+  `a_part_of_a_large_layer_is_the_same_picture` draws 12 pages both ways
+  (`Builder::set_layer_parts`, `RF_GPU_LAYER_PARTS=0`).
+- **A layer that changes in every frame is not kept.** This is for a
+  layer with a cache key whose version or size was another one in three
+  frames in a row. It is drawn like a layer without a key. It takes no
+  room in the budget, and a small one goes into a sheet. The first frame
+  that brings it unchanged keeps it again.
+
+Not done: a kept layer without a transform is cut to the clip. Its size
+changes with every step while it scrolls in or out of the view, and
+each step draws it again. Season has such a header.
+
+#### One page of glyphs and paths
+
+A draw call reads one atlas page of coverage and one of color. On `low`
+the inbox was 101 draw calls where `normal` had 11. The glyphs of its
+text were in two pages of coverage, and every change from one page to
+the other ended a draw call. The atlas budget of `low` (24 MB) made the
+atlas start over once. After that the atlas sat at the budget to the
+byte, with two pages of coverage, for good. `normal` had the same by
+chance on other pages: Season was 149 draw calls.
+
+- A page of kept sprites that is full grows. Its side doubles, up to
+  twice the page size (2048 to 4096). The regions stay where they are,
+  and the texture is made new. It grows while glyphs and paths stay
+  inside the atlas budget. Only then a second page comes.
+- A page of kept color sprites starts with half the side. It took 16 MB
+  from the first emoji on. Now it takes 4 MB.
+- Sometimes a second page is made after all. Then the glyphs and paths
+  are started over, and the next frame draws its sprites into one page.
+  This comes every 600 frames at most. It does not come for a screen
+  that needs two pages by itself.
+- The atlas budget of `low` is 40 MB: a page of coverage that grew
+  (16 MB), a page of color (16 MB) and a page of sprites that live for
+  one frame.
+- An upload was the box around all texels of a page that changed. Two
+  sprites far apart in a page of 4096 x 4096 made that 16 MB. A page
+  now keeps the regions that were written, up to 32 of them. Regions
+  next to each other in a row are one. Each region is uploaded alone.
+
+#### Pictures
+
+What the counts showed, and what the code did:
+
+1. **A page held one photo.** A picture was one tile, in a page of 2048
+   x 2048 (16.8 MB). A photo as wide as the screen (1179 pixels) never
+   shares a row of the page with a second one. Photos of 1179 x 663
+   were three in a page, taller ones one. The budget of 134 MB held 8
+   to 24 photos.
+2. **A small picture in a large box was kept as large as the box.** The
+   port shows a stand-in of 32 x 57 pixels in the box of a photo. Then
+   the photo comes in three sizes as they load: 240, 480 and 960 pixels
+   wide. Each was scaled to the box on the CPU and kept as 9.8 to
+   13.8 MB of atlas. So a card cost four uploads of that size, and
+   `scale-200` made 543 pictures for 200 cards.
+3. **A picture that got new pixels was uploaded twice.** An image whose
+   version changed went through the pages of one-frame sprites first,
+   all of it in one upload. The next frame put it into the kept pages.
+   That is right for a video. A photo that was decoded again is not one
+   (it scrolled away and came back).
+4. **A new picture was scaled and uploaded in one frame**: 8 to 14 MB,
+   in 724 frames of `scale-200`.
+
+What changed:
+
+- **Tiles.** A large picture is cut into tiles of at most 510 x 254
+  pixels, each with the texels of its neighbors. Two tiles fill a row of
+  a page, and all rows have one height, so pictures of any size fill
+  the pages. A page of pictures is 1024 x 1024 (4 MB). So a smaller
+  piece is cleared for new pictures, and a smaller piece is uploaded at
+  once. Twelve photos of 1179 x 663 take 10 pages (42 MB). They took 4
+  pages of 16.8 MB (67 MB). The tiles of a picture are drawn page by
+  page: a picture is a draw call for each page it is in. `scale-200`
+  had 2 to 4 draw calls a frame, and has 6 to 12 now. On the pixel grid
+  a tile is copied texel for pixel. Through a transform the tiles are
+  filtered across their shared edges. The shared GPU test
+  `pictures_in_tiles_are_the_same_picture` compares both ways to the bit
+  (`Builder::set_picture_tiles`, `RF_GPU_PICTURE_TILES=0`).
+- **A small picture in a large box stays small.** This is for a picture
+  shown at twice its size or more, in a box of more than 1 MB. It is
+  kept at its own size, with its edge texels once more around it. A
+  group of its own stretches it, with the filter that the scale on the
+  CPU has. This is the one change here that is not the same to the bit:
+  the picture is rounded once less. The shared GPU test is
+  `a_stretched_picture_is_the_scaled_picture`. It finds a difference of
+  one step of 255 at most, and of two steps in 2 pixels of 8 million.
+  The switch is `Builder::set_stretched_pictures`
+  (`RF_GPU_STRETCH_PICTURES=0`).
+- **A picture that changed once is a still picture.** An image that got
+  new pixels after it stayed the same for more than 30 frames is kept
+  at once.
+- **In parts.** This needs an upload budget (a window: rf-app sets
+  2 ms). A still picture of more than 1 MB is then made over some
+  frames, a row of tiles after the other. A frame makes at most 2 MB,
+  and always one row. Until the picture is whole, another copy is drawn
+  in its place. The first choice is a kept copy of the picture at
+  another size. The second is the picture its place showed before (the
+  stand-in). The third is a copy an eighth of the size, made at once.
+  The whole picture is the one that a build without a budget makes:
+  `a_picture_in_parts_ends_as_the_same_picture`.
+- **Room for the pictures near the view.** A page that this frame or
+  the frame before drew from is never cleared. So the pictures near the
+  view take their room whatever the budget is. A smaller budget only
+  makes every new picture look for a page to clear. The budget of a
+  profile is now at least six times the bytes of the target (72 MB for
+  1179 x 2556). A budget that the app sets is taken as it is.
+- A page that is cleared takes its pictures with it. Other pages then
+  hold tiles of pictures that are gone. A page with only such tiles is
+  free at once.
+
+The port's runs have no upload budget: they count like an offscreen
+render. The last column is the same run with the budget of a window
+(2 ms, a switch in the copy of the port).
+
+| `scale-200` (200 cards, down and back) | Before | Now | Now, with the upload budget |
+|---|---|---|---|
+| bytes uploaded in the run | 8.2 GB | 3.3 GB | 3.4 GB |
+| most bytes uploaded in a frame | 17.7 MB | 13.8 MB | 2.7 MB |
+| frames that upload more than 4 MB | 724 | 273 | 0 |
+| pictures made / made again | 543 / 181 | 542 / 177 | 544 / 177 |
+| frames with another copy in a picture's place | 0 | 0 | 1114 |
+| draw calls a frame, median / 95% / most | 2 / 3 / 4 | 6 / 9 / 12 | 6 / 9 / 12 |
+
+| `news` | Before | Now | Now, with the upload budget |
+|---|---|---|---|
+| bytes uploaded in the run | 603 MB | 397 MB | 402 MB |
+| most bytes uploaded in a frame | 8.3 MB | 8.4 MB | 5.0 MB |
+| frames that upload more than 4 MB | 43 | 30 | 1 |
+| pictures made / made again | 79 / 33 | 79 / 27 | 79 / 29 |
+
+| `low` | Before | Now |
+|---|---|---|
+| `scale-200`: picture pages at most / the budget in use | 100.7 / 50 MB | 71.3 / 72 MB |
+| `scale-10`: picture pages at most / the budget in use | 83.9 / 50 MB | 71.3 / 72 MB |
+| the pages that the pictures near the view need | 100.7 MB | 58.7 MB (67.1 MB with pictures made in parts) |
+| `news`: pictures made again | 37 of 79 | 36 of 79 |
+
+A scroll through 200 photos and back still makes the pictures of the
+way back again (177 of 542). 200 photos are 2 GB at this size,
+and no budget of a phone holds them. The change is in the cost of
+"again".
+
+Not done: the pages are cleared in the order in which they were drawn
+last. The builder sees only the pictures that are drawn, because a UI
+leaves out everything that is out of sight. In a scroll the picture
+drawn least recently is the one farthest away. So a distance from the
+view gives the same order. One more thing costs room. The tiles of a
+picture share pages with the tiles of other pictures, and a page with
+one tile of a picture in view stays. That is why 30 MB of pictures in
+view hold up to 59 MB of pages. With pictures that are made in parts
+they hold up to 67 MB.
+
+#### `low`
+
+- The atlas budget is 40 MB (above).
+- The pictures near the view: `scale-200` on `low` held 100.7 MB of
+  picture pages against a budget of 50 MB. In tiles, with stand-ins
+  kept small, the pictures near the view take 58.7 MB of pages. They
+  take 67.1 MB while pictures are made in parts. Both were measured
+  with a smaller budget. The budget in use is now 72 MB (six screens),
+  and the pages stay inside it: 71.3 MB at most, 71.3 MB with
+  the upload budget of a window. So `picture_density` stays off on
+  `low`. The pictures near
+  the view fit without it. And it costs GPU time in every frame: the
+  shader for transforms draws every pixel of a stretched photo.
+- The other counts of `low` are those of `normal` now. Season differs
+  by the order of the runs: the atlas holds the sprites of the screens
+  shown before.
+
+#### The CPU renderer: box shadows with a radius per corner or a cut
+
+The mobile GPU pass made the picture of a plain shadow from its border.
+Three kinds of box shadow still worked out the formula for every pixel,
+and the cut's coverage too: a shadow with a radius per corner, a shadow
+that is cut out under a box one can see through, and an inset shadow.
+`styled::box_shadow_alphas` gives the same numbers to the bit:
+
+- The rows between the corners and the blur of the top and bottom edges
+  are one row, copied. The cut must be the same in them.
+- Far inside the left and right edges the shadow of a row is one value.
+- The cut's coverage is exactly 0 outside its box, and exactly 1 inside
+  it between its corners. Between the columns of its corners it is one
+  number for a row.
+
+A test compares it with the formula at every pixel of eleven shadows.
+
+| picture of a box shadow | each pixel | now |
+|---|---|---|
+| a card one can see through, 1100 x 900 px, blur 24 | 48.2 ms | 4.8 ms |
+| a book cover of 240 x 340 px, blur 18, a radius per corner | 4.1 ms | 1.5 ms |
+| an inset shadow of 600 x 400 px, blur 30 | 9.4 ms | 1.3 ms |
+| a small box with a wide blur (80 x 80 px, blur 60) | 2.3 ms | 2.3 ms |
+
+The port's `shelf` run: `cpu.shadow` 87 ms a frame to 25 ms, the raster
+160 ms to 111 ms. The books move and grow in every frame, so every
+frame makes their shadows new. The rest of the cost is the rows within
+three sigma of the top and bottom edges: there every pixel is the
+formula. A blur of 24 px at three pixels per pixel is 216 such rows for
+each book.
+
+#### Found on the way, not done
+
+- **SVG filters have no cache key.** The drawer of the port has 27
+  passes in every frame. They are five layers with a blur or a drop
+  shadow. They come from SVG pictures: `rf-render/src/svg.rs` makes a
+  layer for a group with a filter, without a key. So each is drawn and
+  filtered again in every frame, also in a frame that changes nothing.
+- **A kept layer without a transform is cut to the clip** (above).
+- The draw calls of a page of small layers (above).
+
 ## Tried, and what came of it
 
 | What | Result |
