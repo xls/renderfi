@@ -176,7 +176,7 @@ mod tests {
             let time = |f: &dyn Fn() -> f32| {
                 let mut best = f64::MAX;
                 for _ in 0..7 {
-                    let t0 = std::time::Instant::now();
+                    let t0 = rf_util::time::Instant::now();
                     std::hint::black_box(f());
                     best = best.min(t0.elapsed().as_secs_f64() * 1e3);
                 }

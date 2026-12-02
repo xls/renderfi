@@ -85,7 +85,7 @@ fn scenes() -> Vec<Scene> {
     for g in 0..12 {
         settings += r#"<box class="group">"#;
         for r in 0..6 {
-            let color = 0x30_60_90 + (g * 6 + r) * 0x0A_11_07 & 0xFF_FFFF;
+            let color = (0x30_60_90 + (g * 6 + r) * 0x0A_11_07) & 0xFF_FFFF;
             let end = if r % 2 == 0 { r#"<box class="switch"><box class="knob"/></box>"#.to_string() } else { format!(r#"<text class="value">Value {r}</text>"#) };
             settings += &format!(r#"<box class="row"><box class="icon" style="background-color: #{color:06x}"/><text class="label">Setting {g}.{r}</text>{end}</box>"#);
         }
@@ -187,7 +187,7 @@ fn measure(scene: &Scene, full: bool, variant: &str) -> Option<Costs> {
     let mut sums = [0usize; 8];
     let (mut overdraw, mut pass_pixels) = (0.0, 0.0);
     for n in 0..FRAMES {
-        let t0 = std::time::Instant::now();
+        let t0 = rf_util::time::Instant::now();
         frame(&mut ui, scroll, &mut gpu, at(n));
         wall.push(t0.elapsed().as_secs_f64() * 1e6);
         let s = gpu.stats();
