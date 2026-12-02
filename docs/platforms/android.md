@@ -18,7 +18,8 @@ crates from crates.io, no Gradle. The renderer is Vulkan
   and two-finger pinches; the keyboard on the screen with its hints (the
   Search key, the number pad, no capitals); emoji; the safe area; turning
   the device; going to the home screen and back; immersive mode; sound
-  (the mixer: 48 kHz, no xruns).
+  (the mixer: 48 kHz, no xruns); the network (the REST client: its list,
+  a detail and the WebSocket feed, over its local server).
 - **Not run on a phone yet:** there is none to test with. The list at the
   end of this page is what to try on one.
 
@@ -90,6 +91,7 @@ running and gets a new window surface.
 | Fonts | The system's fonts in `/system/fonts` and `/product/fonts`; emoji from Noto Color Emoji (`CBDT`) |
 | GPU | Vulkan; the CPU renderer with the `cpu-renderer` feature (`ANativeWindow_lock`) |
 | Sound | rf-audio's AAudio host (`libaaudio.so`, API 26 functions only): one output and one input, the route the system picks; low latency, `f32`, the device's rate; AAudio's own real-time thread. When the device goes away (headphones out, Bluetooth) a watcher thread opens the stream again with the same format: `DevicesChanged` and `DefaultChanged`, else `StreamLost`. Recording needs `RECORD_AUDIO` (in the manifest); asking the user for it at run time is not done yet. `RF_AUDIO_LOG=1` shows what the host does |
+| Network | rf-net (`fetch`, WebSockets, event streams) and rf-http's HTTPS through Java's stack (`com.renderfi.Net`, `HttpURLConnection`; a TCP connection made TLS, with the host name checked, for `wss://`): Android gives native code no TLS. The blocking calls run on rf-net's threads, attached to the VM and detached when they end. The manifest has `INTERNET` and `usesCleartextTraffic` (so `http://` works as on the other systems; take it out for an app that talks only HTTPS). Methods: GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS, TRACE. See [networking.md](../guide/networking.md) |
 | Languages | The user's languages and regional format (`LocaleList`), read again when the configuration changes |
 
 ## Not done yet
