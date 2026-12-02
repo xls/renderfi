@@ -471,7 +471,8 @@ impl Shared {
             let scale = if density > 0 && density < 0xfffe { density as f32 / DENSITY_DEFAULT as f32 } else { 1.0 };
             self.scale.set(scale);
             let old = self.appearance.get();
-            let new = Appearance { dark, ..old };
+            let (accent, reduced_motion, high_contrast) = settings();
+            let new = Appearance { dark, accent, reduced_motion, high_contrast, ..old };
             if new != old {
                 self.appearance.set(new);
                 for w in self.windows.borrow().iter() {
@@ -501,6 +502,10 @@ impl Shared {
                     }
                 }
                 Note::WindowResized | Note::RedrawNeeded | Note::Configuration => {
+                    if n == Note::Configuration {
+                        // the languages or the regional format may be new
+                        crate::locale::changed();
+                    }
                     self.read_configuration();
                     for w in self.windows.borrow().iter() {
                         w.refresh_size(n == Note::RedrawNeeded);
@@ -759,6 +764,21 @@ impl Shared {
         let mods = Modifiers::default();
         self.push(Event::Key { window, key: key.clone(), pressed: true, repeat: false, mods });
         self.push(Event::Key { window, key, pressed: false, repeat: false, mods });
+    }
+}
+
+/// The appearance beyond dark mode (`RenderfiActivity.appearance`): the
+/// accent colour (Android 12 and later), reduced motion (the animations
+/// are off) and more contrast (Android 14 and later).
+fn settings() -> (Option<u32>, bool, bool) {
+    let r = rf_jni::call("appearance", "()[I", rf_jni::Ret::Object, &[], |env, v| match v {
+        // SAFETY: the method returns an int[4].
+        rf_jni::Value::Object(a) if !a.is_null() => unsafe { env.ints(a) },
+        _ => Vec::new(),
+    });
+    match r.as_deref() {
+        Ok([has_accent, accent, reduced, contrast]) => ((*has_accent != 0).then_some(*accent as u32), *reduced != 0, *contrast != 0),
+        _ => (None, false, false),
     }
 }
 
