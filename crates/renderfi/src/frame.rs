@@ -2054,11 +2054,13 @@ impl ComputeCache {
     }
 }
 
-/// A sheet with values that `inherit` read from the nodes above, and
-/// what each read: the property and its value there.
+/// A sheet with values that `inherit` read from the nodes above or that
+/// `attr()` read from the node, and what each read: the property and its
+/// value above, the attribute and its value on the node.
 struct InheritSheet {
     sheet: Arc<Sheet>,
     reads: InheritReads,
+    attrs: InheritReads,
 }
 
 /// What each `inherit` of a sheet read: the property and its value above.
@@ -2090,15 +2092,17 @@ impl NodeLayout {
 /// nodes above (`inherit`), or the tree (`attr()`, `sibling-index()`).
 #[derive(Default)]
 struct Reads {
-    /// The tree, or what can not be said.
+    /// The place among the siblings (`sibling-index()`), or what can not be said.
     any: bool,
     /// The properties whose value an `inherit` reads from above.
     props: Vec<Atom>,
+    /// The attributes of the node that an `attr()` reads, with their values.
+    attrs: Vec<(Atom, Option<Value>)>,
 }
 
 impl Reads {
     fn reads(&self) -> bool {
-        self.any || !self.props.is_empty()
+        self.any || !self.props.is_empty() || !self.attrs.is_empty()
     }
 }
 
@@ -8236,17 +8240,24 @@ impl FrameState {
             return sheet;
         }
         // Else a sheet with values read from the nodes above (`font:
-        // inherit` on every button of a web page), made for a node that
-        // read the same values there.
-        if let Some(found) = self.inherit_sheets.get(&free_key).and_then(|list| list.iter().find(|e| free(&&e.sheet) && e.reads.iter().all(|(prop, value)| self.inherit_value(ctx, node, *prop) == *value))) {
+        // inherit` on every button of a web page) or from the node's
+        // attributes (`attr()`: the `width` of every icon), made for a
+        // node that read the same values.
+        if let Some(found) = self.inherit_sheets.get(&free_key).and_then(|list| {
+            list.iter().find(|e| free(&&e.sheet) && e.attrs.iter().all(|(a, value)| ctx.get_set(node, *a) == value.as_ref()) && e.reads.iter().all(|(prop, value)| self.inherit_value(ctx, node, *prop) == *value))
+        }) {
             let sheet = found.sheet.clone();
             let props: Box<[Atom]> = found.reads.iter().map(|r| r.0).collect();
+            // (a change of one of the attributes styles the node again)
+            if !found.attrs.is_empty() {
+                self.tree_nodes.insert(node);
+            }
             pass.rules = matched;
             self.inheriting.insert(node, Some(props));
             return sheet;
         }
         self.totals.sheets += 1;
-        let (own_vars, important, vals, inherits) = match &press {
+        let (own_vars, important, vals, mut inherits) = match &press {
             None => {
                 let mut decls = std::mem::take(&mut pass.decls);
                 let out = self.cascade_values(ctx, index, &matched, &[], parent_vars, node, ty, &mut pass.warnings, &mut decls);
@@ -8256,9 +8267,11 @@ impl FrameState {
             Some(own) => self.cascade_values(ctx, index, &matched, own, parent_vars, node, ty, &mut pass.warnings, &mut Vec::new()),
         };
         let reads_above = inherits.reads();
-        // (what each `inherit` read, for the next node like this one; not
-        // with a value of the tree, `attr()`: that is this node's alone)
+        // (what each `inherit` and each `attr()` read, for the next node
+        // like this one; not with the place among the siblings,
+        // `sibling-index()`: that is this node's alone)
         let read: Option<InheritReads> = (reads_above && !inherits.any).then(|| inherits.props.iter().map(|&prop| (prop, self.inherit_value(ctx, node, prop))).collect());
+        let attrs: InheritReads = std::mem::take(&mut inherits.attrs).into_boxed_slice();
         if reads_above {
             self.inheriting.insert(node, (!inherits.any).then(|| inherits.props.into_boxed_slice()));
         } else if !self.inheriting.is_empty() {
@@ -8278,7 +8291,7 @@ impl FrameState {
         if let Some(reads) = read {
             let list = self.inherit_sheets.entry(free_key).or_default();
             if list.len() < FREE_SHEETS {
-                list.push(InheritSheet { sheet: sheet.clone(), reads });
+                list.push(InheritSheet { sheet: sheet.clone(), reads, attrs });
                 self.sheet_cache_len += 1;
             }
         }
@@ -8505,11 +8518,18 @@ impl FrameState {
         // `attr()`, `sibling-index()`, `sibling-count()`: the value is this
         // node's alone (`content` reads attr() of its own, generated.rs)
         let value = if name != "content" && crate::tree_values::uses_tree(&value) {
-            inherits.any = true;
             self.tree_nodes.insert(node);
+            let mut reads = crate::tree_values::TreeReads::default();
             let generated = self.generated;
             let counted = |c: NodeId| generated == 0 || ctx.node(c).is_none_or(|n| n.ty.0.wrapping_sub(generated) >= 2);
-            match crate::tree_values::substitute(ctx, node, &value, &counted) {
+            let put_in = crate::tree_values::substitute(ctx, node, &value, &counted, &mut reads);
+            inherits.any |= reads.siblings;
+            for r in reads.attrs {
+                if !inherits.attrs.iter().any(|a| a.0 == r.0) {
+                    inherits.attrs.push(r);
+                }
+            }
+            match put_in {
                 // a longhand of a shorthand that waited for them: split it now
                 Some(v) if v.starts_with('\u{1}') => match rf_markup::resolve_pending(name, &v) {
                     Some(v) => Cow::Owned(v),

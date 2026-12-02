@@ -42,7 +42,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0 
 .pic { position: absolute; inset: 0; background: #334 }
 .byline { display: flex; align-items: center; gap: 6px; font-size: 12px }
 .byline b { font-weight: 600; border-color: var(--tone) }
-.mark { position: relative; width: 20px; height: 20px; border-radius: 10px; background: #556 }
+.mark { position: relative; width: attr(data-size px, 20px); height: 20px; border-radius: 10px; background: #556 }
 .open { display: flex; text-align: left }
 .words { display: flex; flex-direction: column; gap: 4px }
 .date { font-size: 11px; opacity: 0.8 }
@@ -102,7 +102,7 @@ pub fn page() -> String {
     <show when={item.hasHero}>
       <div class="cover" --tone={item.bg} style={"background: " + item.bg + "; color: " + item.ink}>
         <div class="photo"><div class="pic" style="position: absolute; inset: 0px; width: 100%; height: 100%; border-radius: inherit; pointer-events: none"></div></div>
-        <div class="byline"><show when={item.hasPic}><span class="mark" style="flex: none; overflow: hidden"></span></show><span>{item.show}</span><b>{item.age}</b></div>
+        <div class="byline"><show when={item.hasPic}><span class="mark" data-size="20" style="flex: none; overflow: hidden"></span></show><span>{item.show}</span><b>{item.age}</b></div>
         <button type="button" class="open" aria-label={item.title}>
           <span class="words">
             <span class="date">{item.age}</span>

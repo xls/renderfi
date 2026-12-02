@@ -123,6 +123,54 @@ fn nodes_with_attr_do_not_share_a_style() {
     }
 }
 
+/// Alike nodes with the same value for the attribute that `attr()` reads
+/// take one sheet (the icons of a page, all with `width="24"`). A node
+/// whose attribute changes gets its own value; the others keep theirs.
+#[test]
+fn nodes_with_the_same_attr_share_a_sheet() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", ".r { width: attr(data-w px, 7px); height: 2; flex-shrink: 0 }").unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; align-items: flex-start").unwrap();
+    let rows: Vec<NodeId> = (0..60)
+        .map(|i| {
+            let r = ui.add(Some(root), "box", "").unwrap();
+            ui.set(r, "class", "r").unwrap();
+            // (every fourth row has no attribute: the fallback)
+            if i % 4 != 3 {
+                ui.set(r, "data-w", ((i % 4 + 1) * 10).to_string().as_str()).unwrap();
+            }
+            r
+        })
+        .collect();
+    ui.set_root(root).unwrap();
+    ui.update(400.0, 300.0);
+    let want = |i: usize| if i % 4 == 3 { 7.0 } else { ((i % 4 + 1) * 10) as f32 };
+    for (i, r) in rows.iter().enumerate() {
+        assert_eq!(ui.layout(*r).unwrap().rect.width, want(i), "row {i}");
+    }
+    // (the root, and one sheet for each of the four kinds of row)
+    assert!(ui.frame.totals.sheets <= 6, "{} sheets made for 60 rows of four kinds", ui.frame.totals.sheets);
+    // one row gets another value, one loses its attribute, one gets one
+    ui.set(rows[4], "data-w", "90").unwrap();
+    ui.set(rows[5], "data-w", false).unwrap();
+    ui.set(rows[7], "data-w", "30").unwrap();
+    ui.update(400.0, 300.0);
+    for (i, r) in rows.iter().enumerate() {
+        let w = match i {
+            4 => 90.0,
+            5 => 7.0,
+            7 => 30.0,
+            _ => want(i),
+        };
+        assert_eq!(ui.layout(*r).unwrap().rect.width, w, "row {i} after the changes");
+    }
+    // and back
+    ui.set(rows[4], "data-w", "10").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.layout(rows[4]).unwrap().rect.width, 10.0);
+    assert_eq!(ui.layout(rows[0]).unwrap().rect.width, 10.0);
+}
+
 /// attr(), sibling-index() and if() in a `style` attribute and in
 /// `set_style`, as in a sheet (they were refused there: the value was read
 /// at once, before the node's attributes and place were known).
