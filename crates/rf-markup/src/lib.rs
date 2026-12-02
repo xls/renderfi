@@ -2055,8 +2055,10 @@ impl StyleIndex {
         self.inner.reach
     }
 
-    /// True when some rule has `::before` or `::after`. Without one the
-    /// engine makes no generated nodes and never asks for their content.
+    /// True when some `::before` or `::after` rule sets `content`. Without
+    /// one the engine makes no generated nodes and never asks for their
+    /// content (a rule that only styles them, as the reset `*::before {
+    /// box-sizing: border-box }`, makes none).
     pub fn has_generated(&self) -> bool {
         self.inner.has_generated()
     }

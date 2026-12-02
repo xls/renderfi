@@ -777,6 +777,7 @@ impl Index {
             // selector that names an SVG element or `svg`; the others are
             // mostly for the nodes, and the svg node's own changes restyle it)
             let svg_only = decls.iter().any(|d| SVG_ONLY.contains(&d.name.as_str()));
+            let sets_content = decls.iter().any(|d| d.name == "content");
             for sel in rule.selectors.iter().filter(|s| paints && reaches_into_svg(s)) {
                 ix.shape_rules.add(sel.clone(), (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), r);
                 let own = svg_only || sel.parts.iter().any(|c| c.tag.as_deref().is_some_and(|t| t == "svg" || SVG_ELEMENTS.contains(&t)));
@@ -803,7 +804,11 @@ impl Index {
                 let b = if volatile { &mut ix.volatile } else { &mut ix.stable };
                 let bucket = if let Some(g) = last.generated {
                     // found by the tag of the generated node
-                    if g.makes_node() {
+                    // (Only a rule that sets `content` says whether there
+                    // is a node and what it shows: a reset like `*::before
+                    // { box-sizing: border-box }` is not asked for every
+                    // element, see `generated_content`.)
+                    if g.makes_node() && sets_content {
                         // (by the compound of the node it is made for)
                         let gb = &mut ix.generated[g as usize];
                         if let Some(id) = &last.id {

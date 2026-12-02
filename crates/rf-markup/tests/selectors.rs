@@ -318,6 +318,8 @@ fn before_and_after() {
     )
     .unwrap()]);
     assert!(ix.has_generated() && !StyleIndex::new(&[parse_stylesheet("item { v: 1 }").unwrap()]).has_generated());
+    // (a reset of a web page: no rule here says that there is a node, so no element is asked)
+    assert!(!StyleIndex::new(&[parse_stylesheet("*, *::before, item::after { v: 1 }").unwrap()]).has_generated(), "rules without content make no node");
     let cascaded = ix.cascade(t.el(g), (0.0, 0.0), &[], &Vars::new());
     assert_eq!(cascaded.declarations.iter().find(|d| d.0 == "v").unwrap().1, "high");
     assert!(ix.cascade(t.el(n[1]), (0.0, 0.0), &[], &Vars::new()).declarations.is_empty(), "the element itself takes nothing");
