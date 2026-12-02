@@ -35,9 +35,13 @@
 //!   `Handle::send(Event::Launch(..))`, and `applicationShouldHandleReopen:hasVisibleWindows:`
 //!   as `Event::Reopen`.
 //!
+//! - The contact card (feature `autofill`): see `contacts.rs`.
+//!
 //! Everything AppKit runs on the main thread (`rf_objc::on_main`), so the
 //! calls work from any thread.
 
+#[cfg(all(target_os = "macos", feature = "autofill"))]
+mod contacts;
 #[cfg(target_os = "macos")]
 mod dialog;
 mod notify;
@@ -104,6 +108,11 @@ impl Backend for Apple {
     fn share(&mut self, id: RequestId, s: &Share, _: &Handle) {
         let (s, handle) = (s.clone(), self.handle.clone());
         rf_objc::on_main(move || picker::share(id, &s, handle));
+    }
+
+    #[cfg(all(target_os = "macos", feature = "autofill"))]
+    fn me_card(&mut self, id: RequestId, _: &Handle) {
+        contacts::me_card(id, self.handle.clone());
     }
 
     #[cfg(target_os = "macos")]
