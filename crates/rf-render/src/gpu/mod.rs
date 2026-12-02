@@ -527,7 +527,8 @@ pub struct BuildStats {
     pub glyphs_drawn: usize,
     pub glyph_micros: u128,
     /// Times the glyphs and paths of the atlas were dropped because they
-    /// were over budget ([`BuilderOptions::atlas_budget`]).
+    /// were over budget ([`BuilderOptions::atlas_budget`]), or in two
+    /// pages where one is enough for a screen.
     pub atlas_resets: usize,
     /// New pictures left out of the frame: over
     /// [`BuilderOptions::upload_budget`]. Draw another frame for them.
@@ -673,6 +674,8 @@ impl Builder {
                 // pictures may use half of the atlas; the least recently
                 // drawn page makes room for new ones before a full reset
                 let mut s = Sprites::new(options.page_size);
+                // (a full page of glyphs or paths grows inside their budget)
+                s.atlas_mut().set_kept_limit(settings.atlas_budget);
                 s.set_image_budget(settings.picture_budget);
                 s.set_upload_budget(options.upload_budget);
                 s
@@ -781,9 +784,12 @@ impl Builder {
     pub fn build_with_overlay(&mut self, list: &DisplayList, overlay: Option<&mut crate::Overlay>, fonts: &FontCollection, width: u32, height: u32, scale: f32) -> Frame<'_> {
         let t0 = rf_util::time::Instant::now();
         rf_trace::zone!("gpu.build");
-        if self.sprites.sprite_bytes() > self.settings.atlas_budget {
+        // (in this order: `spread` also notes what the frame before needed)
+        if self.sprites.spread() || self.sprites.sprite_bytes() > self.settings.atlas_budget {
             // Simple eviction: start over. This frame draws the glyphs and
             // paths it needs again. (The pictures stay, see `reset_sprites`.)
+            // Also when the glyphs of old screens made a second page: see
+            // `Sprites::spread`.
             self.sprites.reset_sprites();
             self.stats.atlas_resets += 1;
         }

@@ -146,6 +146,10 @@ const SHOWN_FRAMES: u64 = 60;
 /// A page of pictures that is over the budget and was not drawn for this
 /// many frames (ten seconds) is given up (`Sprites::begin_frame`).
 const SPARE_PAGE_FRAMES: u64 = 600;
+/// The glyphs and paths are started over for being in two pages
+/// (`Sprites::spread`) no sooner than this many frames after they were
+/// started over the last time.
+const SPREAD_FRAMES: u64 = 600;
 
 /// Where a picture is drawn: what tells a picture that takes the place of
 /// another one (a new `src`) from a picture that is new on the screen.
@@ -276,6 +280,11 @@ pub struct Sprites {
     /// Counts the times regions of the atlas were given up: the sprites
     /// handed out before may be gone.
     generation: u64,
+    /// The frame before which the glyphs and paths were started over the
+    /// last time (0: never), and the pages of one format that the frame
+    /// right after it needed (0: not known yet). See `spread`.
+    started: u64,
+    fresh_pages: usize,
 }
 
 impl Sprites {
@@ -306,7 +315,26 @@ impl Sprites {
             waiting: 0,
             passing: 0,
             generation: 0,
+            started: 0,
+            fresh_pages: 0,
         }
+    }
+
+    /// True when the kept glyphs and paths should be started over
+    /// (`reset_sprites`) because they are in two pages of one format: a
+    /// draw call reads one page of each format, so text whose glyphs are
+    /// in two pages is a draw call for each change of page (`atlas.rs`,
+    /// "One page of glyphs and paths"). Only when the frame right after
+    /// the last start needed one page (else one screen needs two, and a
+    /// new start gains nothing), and not more often than every
+    /// [`SPREAD_FRAMES`] frames. Call it before `begin_frame`.
+    pub fn spread(&mut self) -> bool {
+        let pages = self.atlas.kept_pages();
+        // (the first frame after a start has just been built)
+        if self.frame == self.started + 1 {
+            self.fresh_pages = pages;
+        }
+        pages > 1 && self.fresh_pages == 1 && self.frame >= self.started + SPREAD_FRAMES
     }
 
     /// For memory reports: (glyph sprites, path sprites, image tiles) and
@@ -445,6 +473,7 @@ impl Sprites {
     pub fn reset_sprites(&mut self) {
         self.forget_sprites();
         self.atlas.free_all_but(Pool::Images);
+        (self.started, self.fresh_pages) = (self.frame, 0);
     }
 
     fn forget_sprites(&mut self) {

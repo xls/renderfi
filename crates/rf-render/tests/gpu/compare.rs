@@ -1107,3 +1107,34 @@ fn a_transparent_frame_is_premultiplied_and_has_no_lcd_text() {
         assert!(ink > 200, "{who}: the text shows ({ink} pixels)");
     }
 }
+
+/// An atlas page that is full grows (`rf-render/src/gpu/atlas.rs`): its
+/// texture is made new with the texels it had. The frame that makes it
+/// grow, and the frames after it, draw the glyphs of the old part and of
+/// the new part right.
+#[test]
+fn text_is_right_after_its_atlas_page_grew() {
+    let options = Options { builder: BuilderOptions { page_size: 128, ..Default::default() }, ..Default::default() };
+    let mut gpu = match Gpu::new(&options) {
+        Ok(gpu) => gpu,
+        Err(e) => return eprintln!("SKIPPED: no {} device ({e})", crate::backend::NAME),
+    };
+    let (fonts, font) = fonts();
+    let page = |lines: usize| {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 420.0, 300.0), 0.0, Fill::Solid(0xFF18_2030));
+        for line in 0..lines {
+            let s: String = "Atlas pages grow".chars().map(|c| if c == ' ' { ' ' } else { char::from_u32(c as u32 + line as u32 % 3).unwrap_or(c) }).collect();
+            dl.glyphs(0xFFFF_FFFF, text(&fonts, font, &s, 6.0, 30.0 + line as f32 * 34.0, 22.0 + line as f32 * 2.0));
+        }
+        dl
+    };
+    let limits = Limits { exact: 2, edge_fraction: 0.05, worst: 60 };
+    // more lines in every frame: new glyphs, and the page grows on the way
+    for lines in [1, 2, 3, 4, 4, 2] {
+        compare(&mut gpu, &format!("atlas-grows-{lines}"), &page(lines), &fonts, 420, 300, 1.0, limits);
+    }
+    // one page, larger than it started (coverage: 128 x 128 bytes; LCD text: a color page of 64 x 64 texels)
+    let s = gpu.stats().build;
+    assert!(s.atlas_pages == 1 && s.atlas_size >= 256 * 256, "{} pages, {} bytes", s.atlas_pages, s.atlas_size);
+}

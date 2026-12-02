@@ -43,7 +43,7 @@ fn each_profile_has_its_budgets() {
     assert_eq!(DeviceProfile::Low.settings(Some(64 * GB)).picture_budget, 96 * MB);
     assert_eq!(DeviceProfile::Normal.settings(Some(64 * GB)).picture_budget, 512 * MB);
     assert_eq!(DeviceProfile::Normal.settings(None).picture_budget, PICTURE_BUDGET);
-    assert_eq!((low.atlas_budget, normal.atlas_budget, high.atlas_budget), (24 * MB, 64 * MB, 128 * MB));
+    assert_eq!((low.atlas_budget, normal.atlas_budget, high.atlas_budget), (40 * MB, 64 * MB, 128 * MB));
     assert_eq!((low.layer_budget, normal.layer_budget, high.layer_budget), (48 * MB, 256 * MB, 512 * MB));
     // `Low` has 3D scenes without multisampling and a cap on animations;
     // the two knobs that change UI pixels are the same in every profile
@@ -69,7 +69,7 @@ fn the_options_of_the_app_go_before_the_profile() {
     let options = BuilderOptions { profile: Some(DeviceProfile::Low), picture_budget: Some(200 * MB), blur_sigma: Some(2.0), picture_density: Some(2.0), ..Default::default() };
     let s = ProfileSettings::resolve(&options, Some(8 * GB), Some(16 * GB));
     assert_eq!((s.profile, s.picture_budget, s.blur_sigma), (DeviceProfile::Low, 200 * MB, 2.0));
-    assert_eq!((s.atlas_budget, s.layer_budget, s.picture_density, s.scene_samples), (24 * MB, 48 * MB, 2.0, 1));
+    assert_eq!((s.atlas_budget, s.layer_budget, s.picture_density, s.scene_samples), (40 * MB, 48 * MB, 2.0, 1));
     // a builder has what was resolved
     let b = Builder::new(options);
     assert_eq!(b.settings().profile, DeviceProfile::Low);

@@ -289,8 +289,9 @@ fn an_atlas_over_budget_is_dropped_and_drawn_again() {
         frame(&mut b, "ABCDEFGH", size);
         size += 1.0;
     }
-    let pages = b.atlas().pages().len();
-    assert!(pages > 4);
+    // (the first page grew to twice its side, all of the budget; then a second page came)
+    let pages = b.atlas().pages();
+    assert!(pages.len() >= 2 && pages[0].size() == 128 && pages[1].size() == 64, "{} pages", pages.len());
     // the next frame starts over and draws only what it needs
     let s = frame(&mut b, "AB", 30.0);
     assert_eq!((s.atlas_resets, s.sprites_drawn, s.instances), (1, 2, 2));
@@ -863,4 +864,82 @@ fn a_path_squashed_to_nothing_draws_nothing() {
         }
     }
     assert!(out.iter().all(|(r, _)| r.width > 0 && r.height > 0), "only real sprites are drawn: {out:?}");
+}
+
+/// The glyphs of a page of text stay in one atlas page when the first one
+/// is full (it grows): the text is one batch. With glyphs in two pages
+/// every change from one page to the other starts a batch.
+#[test]
+fn text_past_one_atlas_page_is_still_one_batch() {
+    let (fonts, font) = fonts();
+    let page = |b: &mut Builder| {
+        let mut dl = DisplayList::new();
+        // glyphs of two sizes, the sizes mixed in every line
+        for line in 0..6 {
+            for (i, ch) in "ABCDEFGHIJKL".chars().enumerate() {
+                let size = 16.0 + ((i + line) % 2) as f32 * 4.0;
+                dl.glyphs(0xFFFF_FFFF, text(&fonts, font, &ch.to_string(), 4.0 + i as f32 * 40.0, 40.0 + line as f32 * 44.0, size));
+            }
+        }
+        let f = b.build(&dl, &fonts, 500, 300, 1.0);
+        (f.batches.iter().filter(|b| b.count > 0).count(), f.instances.len())
+    };
+    // pages of 64 x 64: the 24 glyphs need more than one
+    let mut grows = Builder::new(BuilderOptions { page_size: 64, atlas_budget: Some(1 << 20), ..Default::default() });
+    let (batches, instances) = page(&mut grows);
+    let pages = grows.atlas().pages();
+    assert_eq!((pages.len(), pages[0].size(), batches), (1, 128, 1));
+    // (a budget that lets no page grow: as before)
+    let mut plain = Builder::new(BuilderOptions { page_size: 64, atlas_budget: Some(64 * 64), ..Default::default() });
+    let (before, same) = page(&mut plain);
+    assert_eq!(instances, same);
+    assert!(plain.atlas().pages().len() >= 2 && before >= 5, "{before} batches with pages of one size");
+}
+
+/// Glyphs of old screens fill the page of coverage; when it cannot grow
+/// any more a second page is made, and the text of a screen is then in two
+/// pages. The glyphs and paths are started over for that (not more often
+/// than every 600 frames, and not when one screen needs two pages).
+#[test]
+fn glyphs_in_two_pages_are_started_over() {
+    let (fonts, font) = fonts();
+    let screen = |b: &mut Builder, s: &str, size: f32| {
+        let mut dl = DisplayList::new();
+        dl.glyphs(0xFFFF_FFFF, text(&fonts, font, s, 2.0, 60.0, size));
+        b.build(&dl, &fonts, 2000, 80, 1.0);
+        (b.stats().atlas_resets, b.atlas().kept_pages())
+    };
+    // (a budget that never makes the atlas start over by itself)
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: Some(1 << 20), ..Default::default() });
+    assert_eq!(screen(&mut b, "AB", 20.0), (0, 1));
+    // other screens: more glyphs than the page holds at twice its side
+    let mut size = 21.0;
+    while b.atlas().kept_pages() < 2 {
+        screen(&mut b, "ABCDEFGH", size);
+        size += 1.0;
+    }
+    // not right away: the last start (the first frame) is less than 600 frames ago
+    for _ in 0..590 - b.sprites.frame() {
+        assert_eq!(screen(&mut b, "AB", 20.0), (0, 2));
+    }
+    while b.sprites.frame() < 600 {
+        screen(&mut b, "AB", 20.0);
+    }
+    assert_eq!(screen(&mut b, "AB", 20.0), (1, 1), "started over: the screen's glyphs are in one page");
+    assert_eq!(screen(&mut b, "AB", 20.0), (1, 1));
+    // a screen that needs two pages by itself: a new start gains nothing
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: Some(1 << 20), ..Default::default() });
+    let many = |b: &mut Builder| {
+        let mut dl = DisplayList::new();
+        for (i, size) in [30.0, 34.0, 38.0, 42.0, 46.0, 50.0].into_iter().enumerate() {
+            dl.glyphs(0xFFFF_FFFF, text(&fonts, font, "ABCDEFGHIJ", 2.0, 60.0 + i as f32, size));
+        }
+        b.build(&dl, &fonts, 2000, 80, 1.0);
+        (b.stats().atlas_resets, b.atlas().kept_pages())
+    };
+    let first = many(&mut b);
+    assert!(first.1 >= 2, "{first:?}");
+    for _ in 0..620 {
+        assert_eq!(many(&mut b), first);
+    }
 }

@@ -69,9 +69,9 @@ pub struct GpuRenderer<D: Device> {
     ring: FrameRing,
     /// Scratch list: where the changed atlas regions go.
     uploads: Vec<PageUpload>,
-    /// The texture of each atlas page, by page index, and its format.
+    /// The texture of each atlas page, by page index, and its format and size.
     pages: Vec<D::Texture>,
-    page_formats: Vec<PageFormat>,
+    page_formats: Vec<(PageFormat, u32)>,
     /// `BuildStats::atlas_resets` at the last upload.
     atlas_resets: usize,
     /// The pool textures of effect layers.
@@ -941,7 +941,7 @@ impl<D: Device> GpuRenderer<D> {
             let index = upload.page;
             let page = &self.builder.atlas().pages()[index];
             let (format, size) = (page.format(), page.size());
-            if self.page_formats.get(index) == Some(&format) {
+            if self.page_formats.get(index) == Some(&(format, size)) {
                 continue;
             }
             if index >= self.pages.len() && self.pages.len() as u32 >= MAX_PAGE_TEXTURES {
@@ -949,16 +949,16 @@ impl<D: Device> GpuRenderer<D> {
             }
             let texture = self.device.create_page(format, size)?;
             if index < self.pages.len() {
-                // the page changed its format after an atlas reset
+                // the page changed its format after an atlas reset, or it grew
                 if !D::KEEPS_ALIVE {
                     self.device.wait_idle();
                 }
                 let old = std::mem::replace(&mut self.pages[index], texture);
                 self.device.destroy_texture(old);
-                self.page_formats[index] = format;
+                self.page_formats[index] = (format, size);
             } else {
                 self.pages.push(texture);
-                self.page_formats.push(format);
+                self.page_formats.push((format, size));
             }
         }
         let resets = self.builder.stats().atlas_resets;
