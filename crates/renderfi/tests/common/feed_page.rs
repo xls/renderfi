@@ -17,6 +17,8 @@ pub const H: f32 = 852.0;
 /// use, and `:has()` rules.
 const OTHER_RULES: usize = 300;
 const HAS_RULES: usize = 30;
+/// The parts of a row that are not shown.
+const KINDS: usize = 45;
 
 fn css() -> String {
     let mut s = String::from(
@@ -79,6 +81,15 @@ pub fn page() -> String {
         r#"</nav><div class="feed"><repeat each={feed.rows}>
 <article class="reel">
   <div class="reel-stage" data-reel={item.id} on-click={item.tap}>
+"#,
+    );
+    // (the kinds of card that no row of this feed is: a row of a real
+    // feed has many parts that it does not show)
+    for k in 0..KINDS {
+        s.push_str(&format!("<show when={{item.kind == \"kind-{k}\"}}><div class=\"kind kind-{k}\"><span class=\"kind-name\">Kind {k}</span><b>{{item.age}}</b><i>and its words</i></div></show>"));
+    }
+    s.push_str(
+        r#"
     <show when={item.hasHero}>
       <div class="cover" style={"background: " + item.bg + "; color: " + item.ink}>
         <div class="photo"><div class="pic" style="width: 100%; height: 100%"></div></div>
@@ -122,6 +133,7 @@ pub fn rows(from: usize, n: usize) -> Vec<Row> {
             let (flag, k) = (|on: bool| Value::Bool(on), i % 12);
             Row::new(format!("story-{i}"))
                 .with("id", format!("s{i}"))
+                .with("kind", "story")
                 .with("tap", format!("tap:{i}"))
                 .with("hasHero", flag(k % 4 != 3))
                 .with("hasPic", flag(k % 3 == 0))

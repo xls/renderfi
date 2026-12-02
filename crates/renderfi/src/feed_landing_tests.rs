@@ -16,7 +16,7 @@ mod feed_page;
 const NEW: usize = 5;
 /// Rules asked per new node (`Totals::rule_tests`). The sheets of the
 /// page have 600 rules for other screens and 120 `:has()` rules.
-const RULE_TESTS: u64 = 60;
+const RULE_TESTS: u64 = 30;
 
 /// What the frame of a landing did: the counts, and the nodes that came.
 fn landing(len: usize) -> (Totals, u64) {

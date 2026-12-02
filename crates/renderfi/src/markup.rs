@@ -211,7 +211,7 @@ impl Ui {
         let children: Vec<usize> = doc.nodes[i].children.clone();
         let host = self.template_host(doc, i);
         let (doc, children, lazy) = &self.lazy_template(doc, i, children);
-        let mut template = Template::new(doc, children.clone(), self.sandbox.building.map(|b| b.doc), host);
+        let mut template = Template::new(&mut self.data.parts, doc, children.clone(), self.sandbox.building.map(|b| b.doc), host);
         template.outer = self.data.outer_scope();
         let template = Arc::new(template);
         // (a component that uses itself: its template was checked once,
@@ -517,7 +517,7 @@ impl Ui {
             let children: Vec<usize> = mnode.children.clone();
             let host = self.template_host(doc, i);
             let (doc, children, lazy) = &self.lazy_template(doc, i, children);
-            let template = Arc::new(Template::new(doc, children.clone(), self.sandbox.building.map(|b| b.doc), host));
+            let template = Arc::new(Template::new(&mut self.data.parts, doc, children.clone(), self.sandbox.building.map(|b| b.doc), host));
             // (a component that uses itself is not built for the check: see `template_of`)
             let fresh = if *lazy { std::mem::take(&mut self.data.fresh) } else { self.data.fresh };
             self.add_show(node, template, errors);

@@ -48,15 +48,64 @@ impl Template {
     /// document: it gets a document with only its own nodes
     /// (`Document::subtrees`). A document with source positions is kept
     /// whole: the tools show its nodes by their place in it.
+    /// A template inside a template (a `<show>` in the rows of a list)
+    /// shares the document of the outer one, which lives as long as the
+    /// rows do. The small documents are kept in `parts`: the same markup
+    /// built again (the next row of a list) copies nothing.
     /// `host`: see [`Template::host`] ([`Ui::template_host`]).
-    pub fn new(doc: &Arc<Document>, children: Vec<usize>, sandbox: Option<NodeId>, host: Option<String>) -> Template {
-        if doc.spans.is_none() && doc.nodes.len() >= TEMPLATE_SAVES {
-            let (small, tops) = doc.subtrees(&children);
-            if small.nodes.len() + TEMPLATE_SAVES <= doc.nodes.len() && small.nodes.len() * 2 <= doc.nodes.len() {
-                return Template { doc: Arc::new(small), children: tops, sandbox, host, outer: None };
-            }
+    pub fn new(parts: &mut TemplateParts, doc: &Arc<Document>, children: Vec<usize>, sandbox: Option<NodeId>, host: Option<String>) -> Template {
+        if doc.spans.is_none() && !doc.part && doc.nodes.len() >= TEMPLATE_SAVES {
+            return match parts.of(doc, &children) {
+                Some((small, tops)) => Template { doc: small, children: tops, sandbox, host, outer: None },
+                None => Template { doc: doc.clone(), children, sandbox, host, outer: None },
+            };
         }
         Template { doc: doc.clone(), children, sandbox, host, outer: None }
+    }
+}
+
+/// The small documents of templates ([`Template::new`]), by the document
+/// they were cut from and the nodes they hold.
+#[derive(Default)]
+pub(crate) struct TemplateParts {
+    /// (address of the document, first node) -> the parts cut from there
+    made: rf_util::FastMap<(usize, usize), Vec<TemplatePart>>,
+    count: usize,
+    /// `made` is looked through for parts nobody uses when it holds this many.
+    room: usize,
+}
+
+struct TemplatePart {
+    /// The document it was cut from (while this lives, no other document
+    /// has its address).
+    from: std::sync::Weak<Document>,
+    children: Vec<usize>,
+    /// The small document and the places of `children` in it. None: the
+    /// template keeps the whole document (the part would save too little).
+    small: Option<(Arc<Document>, Vec<usize>)>,
+}
+
+impl TemplateParts {
+    fn of(&mut self, doc: &Arc<Document>, children: &[usize]) -> Option<(Arc<Document>, Vec<usize>)> {
+        let key = (Arc::as_ptr(doc) as usize, children.first().copied().unwrap_or(usize::MAX));
+        if let Some(p) = self.made.get(&key).and_then(|list| list.iter().find(|p| p.children == children && p.from.upgrade().is_some_and(|d| Arc::ptr_eq(&d, doc)))) {
+            return p.small.clone();
+        }
+        // (the parts of documents that are gone, and the ones no template
+        // holds: dropped when the map has doubled)
+        if self.count >= self.room {
+            self.made.retain(|_, list| {
+                list.retain(|p| p.from.strong_count() > 0 && p.small.as_ref().is_none_or(|s| Arc::strong_count(&s.0) > 1));
+                !list.is_empty()
+            });
+            self.count = self.made.values().map(Vec::len).sum();
+            self.room = (self.count * 2).max(64);
+        }
+        let (small, tops) = doc.subtrees(children);
+        let small = (small.nodes.len() + TEMPLATE_SAVES <= doc.nodes.len() && small.nodes.len() * 2 <= doc.nodes.len()).then(|| (Arc::new(small), tops));
+        self.made.entry(key).or_default().push(TemplatePart { from: Arc::downgrade(doc), children: children.to_vec(), small: small.clone() });
+        self.count += 1;
+        small
     }
 }
 
@@ -119,6 +168,11 @@ pub(crate) struct DataStore {
     templates: HashMap<NodeId, Arc<Template>>,
     /// `<show>` nodes of markup: their children as a template.
     shows: rf_util::FastMap<NodeId, Show>,
+    /// The small documents of the templates.
+    pub(crate) parts: TemplateParts,
+    /// `shows` is looked through for nodes that are gone when it holds
+    /// this many (`Ui::add_show`).
+    shows_room: usize,
     /// A `<show>` of markup whose attributes are being set: it gets its
     /// template when they are done.
     pub(crate) show_in_work: Option<NodeId>,
@@ -454,8 +508,13 @@ impl Ui {
 
     /// The children of the `<show>` node `node` are a template from now on.
     pub(crate) fn add_show(&mut self, node: NodeId, template: Arc<Template>, errors: &mut Vec<Diagnostic>) {
-        let ctx = &self.ctx;
-        self.data.shows.retain(|n, _| ctx.node(*n).is_some());
+        // (the shows of nodes that are gone are dropped when the map has
+        // doubled: a new show costs the same in a long list as in a short one)
+        if self.data.shows.len() >= self.data.shows_room {
+            let ctx = &self.ctx;
+            self.data.shows.retain(|n, _| ctx.node(*n).is_some());
+            self.data.shows_room = (self.data.shows.len() * 2).max(64);
+        }
         let scope = self.data.scope.clone();
         self.data.shows.insert(node, Show { template: template.clone(), scope: scope.clone(), built: Vec::new() });
         self.data.show_in_work = None;

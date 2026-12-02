@@ -386,6 +386,9 @@ pub struct Document {
     /// `<link rel="components" href="parts/"/>`: folders where a tag that
     /// is no type is looked up as `<folder>/<tag>.rfml`.
     pub component_dirs: Vec<(String, Pos)>,
+    /// The document is a part of another one ([`Document::subtrees`]): it
+    /// holds the nodes of a template and nothing else.
+    pub part: bool,
 }
 
 /// `<script type="text/angelscript">...</script>` or `<script type="..."
@@ -495,7 +498,7 @@ impl Document {
     /// the document it came from is not (the rows of a list). The new
     /// document has the nodes (in the same order, with their positions
     /// and files) and `html`; it has no sheets, scripts or spans, and the
-    /// nodes of `tops` have no parent.
+    /// nodes of `tops` have no parent. It is marked as a part (`part`).
     pub fn subtrees(&self, tops: &[usize]) -> (Document, Vec<usize>) {
         let mut kept: Vec<usize> = Vec::new();
         let mut stack: Vec<usize> = tops.to_vec();
@@ -507,7 +510,7 @@ impl Document {
         kept.dedup();
         // (the kept nodes are sorted: the new index is the place in the list)
         let place = |old: usize| kept.binary_search(&old).expect("a kept node");
-        let mut out = Document { html: self.html, sites: self.sites.clone(), deferred: self.deferred, ..Document::default() };
+        let mut out = Document { html: self.html, sites: self.sites.clone(), deferred: self.deferred, part: true, ..Document::default() };
         let mut file = None;
         for (new, &old) in kept.iter().enumerate() {
             let n = &self.nodes[old];
