@@ -157,6 +157,80 @@ pub fn watched() -> bool {
     WATCHED.load(Ordering::Relaxed)
 }
 
+// ---- the machine ------------------------------------------------------------------
+
+/// The memory of the device in bytes (RAM, not what is free), when the
+/// system says it: Linux and Android (`MemTotal` of `/proc/meminfo`),
+/// macOS and iOS (`hw.memsize`), Windows (`GlobalMemoryStatusEx`). `None`
+/// elsewhere (a web page cannot ask). Read once and kept. For a setting at
+/// start: the budget of a cache, the device profile of a GPU renderer.
+pub fn physical_memory() -> Option<u64> {
+    static BYTES: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(read_system_memory)
+}
+
+/// The number of `MemTotal:   16303428 kB` in the text of `/proc/meminfo`, in bytes.
+#[cfg(any(test, target_os = "linux", target_os = "android"))]
+fn meminfo_total(text: &str) -> Option<u64> {
+    let line = text.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
+    let kb: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
+    Some(kb * 1024)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn read_system_memory() -> Option<u64> {
+    meminfo_total(&std::fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+#[cfg(target_vendor = "apple")]
+fn read_system_memory() -> Option<u64> {
+    unsafe extern "C" {
+        fn sysctlbyname(name: *const std::ffi::c_char, old: *mut std::ffi::c_void, old_len: *mut usize, new: *mut std::ffi::c_void, new_len: usize) -> std::ffi::c_int;
+    }
+    let mut bytes = 0u64;
+    let mut len = size_of::<u64>();
+    // SAFETY: `hw.memsize` is a 64 bit number, and `len` says how much room there is.
+    let ok = unsafe { sysctlbyname(c"hw.memsize".as_ptr(), (&mut bytes as *mut u64).cast(), &mut len, std::ptr::null_mut(), 0) };
+    (ok == 0 && bytes > 0).then_some(bytes)
+}
+
+#[cfg(windows)]
+fn read_system_memory() -> Option<u64> {
+    /// `MEMORYSTATUSEX`.
+    #[repr(C)]
+    struct Status {
+        length: u32,
+        load: u32,
+        total_physical: u64,
+        rest: [u64; 6],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(status: *mut Status) -> i32;
+    }
+    let mut status = Status { length: size_of::<Status>() as u32, load: 0, total_physical: 0, rest: [0; 6] };
+    // SAFETY: the struct has the size it says.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+    (ok != 0 && status.total_physical > 0).then_some(status.total_physical)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple", windows)))]
+fn read_system_memory() -> Option<u64> {
+    None
+}
+
+#[cfg(test)]
+mod system_tests {
+    #[test]
+    fn the_memory_of_the_machine() {
+        assert_eq!(super::meminfo_total("MemFree: 1 kB\nMemTotal:       16303428 kB\n"), Some(16303428 * 1024));
+        assert_eq!(super::meminfo_total("MemTotal: many"), None);
+        if cfg!(any(target_os = "linux", windows, target_vendor = "apple")) {
+            assert!(super::physical_memory().is_some_and(|m| m > 64 << 20));
+        }
+    }
+}
+
 // ---- sizes ------------------------------------------------------------------------
 
 /// The bytes a vector holds (its capacity).

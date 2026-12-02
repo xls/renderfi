@@ -3689,7 +3689,7 @@ public struct UiAssets {
         return pCount_
     }
 
-    /// The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back.
+    /// The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back.
     @discardableResult public func setImageBudget(_ bytes: UInt64) throws -> Int32 {
         let res__ = try ui.check(rfSetImageBudget(ui.handle, bytes), "rfSetImageBudget")
         return res__

@@ -523,7 +523,16 @@ impl Gpu {
             check("vkCreateImage", unsafe { (f.vkCreateImage)(self.device, &info, null(), &mut img.image) })?;
             let mut req = VkMemoryRequirements::default();
             unsafe { (f.vkGetImageMemoryRequirements)(self.device, img.image, &mut req) };
-            img.memory = self.allocate(&req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, &IMAGES)?;
+            // An attachment that is never stored (the multisampled color and
+            // the depth of a 3D scene) needs no memory on a GPU that draws
+            // in tiles: ask for memory that is given only when it is used.
+            // GPUs without such memory (desktop ones) give the usual kind.
+            let (wanted, fallback) = if usage & VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT != 0 {
+                (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+            } else {
+                (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)
+            };
+            img.memory = self.allocate(&req, wanted, fallback, &IMAGES)?;
             check("vkBindImageMemory", unsafe { (f.vkBindImageMemory)(self.device, img.image, img.memory, 0) })?;
             img.view = self.create_view(img.image, format, VkImageSubresourceRange { aspectMask: aspect, ..COLOR_RANGE })?;
             Ok(())

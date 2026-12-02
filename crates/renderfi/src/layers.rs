@@ -56,6 +56,12 @@ pub(crate) struct Chunk {
     /// pixels, so the picture is recorded again (not while the node's
     /// transform animates: it would be recorded in every frame).
     pub phase: (f32, f32),
+    /// The part of the layer it holds, in its coordinates (x0 y0 x1 y1):
+    /// the view around it then, grown by its size on each side; all of
+    /// it (infinite) when the whole layer fit in that. A layer of a long
+    /// list (a feed in a box that fades or has `will-change`) records what
+    /// is near the view, and again when the view leaves that part.
+    pub view: [f32; 4],
 }
 
 /// What a mask list was made from: the same key gives the same mask.

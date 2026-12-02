@@ -80,6 +80,7 @@ struct Varyings {
 };
 
 constant uint KIND_RECT = 0u;
+constant uint KIND_SHADOW = 3u; // a blurred rounded box
 constant uint KIND_LAYER = 6u; // an effect instance (and KIND_BLUR = 7): see ui.frag
 constant uint KIND_LINE = 10u; // a piece of a stroke: see rf-render/src/lines.rs
 constant uint KIND_LOCAL = 0x100u; // the instance is in local pixels
@@ -181,7 +182,28 @@ vertex Varyings ui_vertex(
         // A rectangle can cover part of a pixel whose center is outside it, so
         // its quad grows by half a pixel (so does a layer's). Sprites sit on whole pixels.
         float grow = (kind == KIND_RECT || kind == KIND_LAYER) ? 0.5 : 0.0;
-        pos = mix(float4(in.rect).xy - grow, float4(in.rect).zw + grow, corner);
+        float4 quad = float4(float4(in.rect).xy - grow, float4(in.rect).zw + grow);
+        if (kind == KIND_SHADOW && uint2(ushort2(in.uv)).x != 0u) {
+            // A shadow under an opaque box is four strips around a hole
+            // (rf-render/src/gpu/boxes.rs, `push_shadow`). The hole is this
+            // far from the left and top edge (`in_uv`: 14 bits and 16 bits)
+            // and from the right and bottom edge (`in_border`, 16 bits each).
+            // The two top bits of `in_uv.x` say which strip this is.
+            float4 b = floor(unpack_unorm4x8_to_float(in.border_color).zyxw * 255.0 + 0.5);
+            float2 hole_min = float4(in.rect).xy + float2(float(uint2(ushort2(in.uv)).x & 0x3FFFu), float(uint2(ushort2(in.uv)).y));
+            float2 hole_max = float4(in.rect).zw - float2(b.g * 256.0 + b.b, b.a * 256.0 + b.r);
+            uint strip = uint2(ushort2(in.uv)).x >> 14u;
+            if (strip == 0u) {
+                quad.w = hole_min.y; // above the hole
+            } else if (strip == 1u) {
+                quad.y = hole_max.y; // below it
+            } else if (strip == 2u) {
+                quad = float4(float4(in.rect).x, hole_min.y, hole_min.x, hole_max.y); // left of it
+            } else {
+                quad = float4(hole_max.x, hole_min.y, float4(in.rect).z, hole_max.y); // right of it
+            }
+        }
+        pos = mix(quad.xy, quad.zw, corner);
     } else {
         // Move the corner with the transform, then push every edge out by one
         // pixel: soft edges and filtered sprites reach past the shape.
@@ -245,7 +267,6 @@ struct FragmentOut {
 };
 constant uint KIND_MASK = 1u;
 constant uint KIND_COLOR = 2u;
-constant uint KIND_SHADOW = 3u;
 constant uint KIND_TARGET = 4u; // a render target: u_color is its texture
 constant uint KIND_LCD = 5u; // LCD text: u_color holds a coverage per channel
 constant uint KIND_BLUR = 7u; // one pass of a Gaussian blur over a pool texture (EFFECTS only)

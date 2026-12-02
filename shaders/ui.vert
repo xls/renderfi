@@ -49,6 +49,7 @@ layout(location = 8) flat out uint v_kind;
 layout(location = 9) flat out ivec2 v_texel; // add the pixel position to get the texel
 
 const uint KIND_RECT = 0u;
+const uint KIND_SHADOW = 3u;          // a blurred rounded box
 const uint KIND_LAYER = 6u;           // an effect instance (and KIND_BLUR = 7): see ui.frag
 const uint KIND_LINE = 10u;           // a piece of a stroke: see rf-render/src/lines.rs
 const uint KIND_LOCAL = 0x100u;       // the instance is in local pixels
@@ -141,7 +142,28 @@ void main() {
         // A rectangle can cover part of a pixel whose center is outside it, so
         // its quad grows by half a pixel (so does a layer's). Sprites sit on whole pixels.
         float grow = (kind == KIND_RECT || kind == KIND_LAYER) ? 0.5 : 0.0;
-        pos = mix(in_rect.xy - grow, in_rect.zw + grow, corner);
+        vec4 quad = vec4(in_rect.xy - grow, in_rect.zw + grow);
+        if (kind == KIND_SHADOW && in_uv.x != 0u) {
+            // A shadow under an opaque box is four strips around a hole
+            // (rf-render/src/gpu/boxes.rs, `push_shadow`). The hole is this
+            // far from the left and top edge (`in_uv`: 14 bits and 16 bits)
+            // and from the right and bottom edge (`in_border`, 16 bits each).
+            // The two top bits of `in_uv.x` say which strip this is.
+            vec4 b = floor(in_border * 255.0 + 0.5);
+            vec2 hole_min = in_rect.xy + vec2(float(in_uv.x & 0x3FFFu), float(in_uv.y));
+            vec2 hole_max = in_rect.zw - vec2(b.g * 256.0 + b.b, b.a * 256.0 + b.r);
+            uint strip = in_uv.x >> 14u;
+            if (strip == 0u) {
+                quad.w = hole_min.y; // above the hole
+            } else if (strip == 1u) {
+                quad.y = hole_max.y; // below it
+            } else if (strip == 2u) {
+                quad = vec4(in_rect.x, hole_min.y, hole_min.x, hole_max.y); // left of it
+            } else {
+                quad = vec4(hole_max.x, hole_min.y, in_rect.z, hole_max.y); // right of it
+            }
+        }
+        pos = mix(quad.xy, quad.zw, corner);
     } else {
         // Move the corner with the transform, then push every edge out by one
         // pixel: soft edges and filtered sprites reach past the shape.

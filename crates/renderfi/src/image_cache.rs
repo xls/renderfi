@@ -69,6 +69,11 @@ pub struct ImageStats {
     pub queued: usize,
     pub held: usize,
     pub running: usize,
+    /// `image` nodes whose place on screen the cache worked out, added up
+    /// over all passes. A pass after a scroll looks at the nodes near the
+    /// view, not at every picture of the page: this grows with what is in
+    /// view, not with the length of the page.
+    pub placed: u64,
 }
 
 /// Where the cache gets a picture's file again (for a larger copy, or
@@ -104,6 +109,8 @@ pub(crate) struct Entry {
     preview: Option<Arc<rf_image::ImageBuf>>,
     /// The pass in which a node showed it on screen or near it.
     seen: u64,
+    /// The UI clock (`Ui::now`) at that pass.
+    near_at: f64,
     /// The pass in which some node showed it at all.
     alive: u64,
     /// The size and priority the latest pass asked for.
@@ -135,6 +142,32 @@ impl Entry {
         self.failed = true;
         self.warm = false;
         self.job_want = None;
+    }
+}
+
+/// A 64-bit mix (SplitMix64's last step): every bit of the input moves
+/// about half of the bits of the output.
+fn mix(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// A phone: a smaller budget, and pictures out of use go sooner.
+const PHONE: bool = cfg!(any(target_os = "ios", target_os = "android"));
+
+/// The budget of the image cache when the app sets none: 128 MiB on a
+/// desktop; on a phone 1/64 of the device's memory, from 32 to 96 MiB (a
+/// few screens of pictures: a screen of 1179 x 2556 pixels is 12 MB). The
+/// GPU keeps its own copies of what it draws on top of this.
+fn default_budget() -> usize {
+    const MIB: usize = 1 << 20;
+    if !PHONE {
+        return 128 * MIB;
+    }
+    match rf_util::mem::physical_memory() {
+        Some(bytes) => (bytes as usize / 64).clamp(32 * MIB, 96 * MIB),
+        None => 64 * MIB,
     }
 }
 
@@ -170,6 +203,13 @@ pub(crate) struct Cache {
     loading: HashMap<NodeId, String>,
     /// The pictures on screen or near it in the last pass.
     near: std::collections::HashSet<String>,
+    /// Decoded pictures that no node shows on screen or near it are
+    /// dropped after this many seconds (`set_image_unused_time`); `None`:
+    /// only over the budget.
+    unused_after: Option<f64>,
+    /// Pictures that left the screen and its margin (or were decoded far
+    /// from it), and when: looked at again when their time is up.
+    left: std::collections::VecDeque<(String, f64)>,
     /// The image nodes of the frame (`FrameState::image_nodes`), sorted.
     nodes: Vec<NodeId>,
     pub(crate) stats: ImageStats,
@@ -182,7 +222,7 @@ impl Default for Cache {
     fn default() -> Self {
         Cache {
             entries: HashMap::new(),
-            budget: 128 << 20,
+            budget: default_budget(),
             prefetch: 1.0,
             preview_size: 8,
             pass: 0,
@@ -190,6 +230,8 @@ impl Default for Cache {
             dirty: false,
             loading: HashMap::new(),
             near: Default::default(),
+            unused_after: Some(if PHONE { 2.0 } else { 10.0 }),
+            left: Default::default(),
             nodes: Vec::new(),
             stats: ImageStats::default(),
             slice: std::time::Duration::from_millis(6),
@@ -216,6 +258,7 @@ impl Cache {
             bytes: 0,
             preview: None,
             seen: 0,
+            near_at: 0.0,
             alive: 0,
             want: FULL,
             prio: HELD | DISTANCE,
@@ -275,8 +318,9 @@ impl Cache {
 
 /// Settings and counters.
 impl Ui {
-    /// The most bytes of decoded pixels the image cache keeps (128 MiB by
-    /// default; 4 bytes per pixel). Over it, pictures that were off screen
+    /// The most bytes of decoded pixels the image cache keeps (by default
+    /// 128 MiB on a desktop, 32 to 96 MiB on a phone: `default_budget`; 4
+    /// bytes per pixel). Over it, pictures that were off screen
     /// the longest are dropped (they leave a tiny preview) and decoded
     /// again when they come back. Pictures on screen or near it are never
     /// dropped, so a budget smaller than one screen of pictures is passed.
@@ -289,6 +333,50 @@ impl Ui {
     /// The image cache's budget in bytes.
     pub fn image_budget(&self) -> usize {
         self.loader.cache.budget
+    }
+
+    /// A decoded picture that no node has shown on screen or near it (see
+    /// `set_image_prefetch`) for `seconds` is dropped, also under the
+    /// budget: its tiny preview stays, and it is decoded again when it
+    /// comes back. A picture whose node took another `src`, or was
+    /// destroyed, goes the same way. 10 seconds by default on a desktop,
+    /// 2 on a phone; 0: at the next update; `None`: only over the budget.
+    /// The drop happens in an update: an app that draws no frame keeps
+    /// its pictures until the next one.
+    pub fn set_image_unused_time(&mut self, seconds: Option<f64>) {
+        self.loader.cache.unused_after = seconds.map(|s| s.max(0.0));
+    }
+
+    /// Drop now every decoded picture that no node showed on screen or
+    /// near it in the last update (what `set_image_unused_time` drops,
+    /// without waiting). Returns the bytes freed.
+    pub fn drop_unused_images(&mut self) -> usize {
+        let pass = self.loader.cache.pass;
+        let names: Vec<String> = self.loader.cache.entries.iter().filter(|(_, e)| matches!(e.have, Have::Full(..)) && e.seen < pass).map(|(n, _)| n.clone()).collect();
+        self.drop_decoded(names.iter().map(String::as_str))
+    }
+
+    /// Drop the decoded pixels of these pictures of the image cache: the
+    /// picture stays known (its size, its nodes, its file) with its tiny
+    /// preview, and is decoded again when a node shows it. A picture on
+    /// screen is decoded again at once. Names the cache does not manage
+    /// (pictures set with `set_image`) are left alone. Returns the bytes
+    /// freed. Unlike `remove_image`, nothing is laid out again.
+    pub fn drop_decoded_images(&mut self, names: &[&str]) -> usize {
+        self.drop_decoded(names.iter().copied())
+    }
+
+    fn drop_decoded<'a>(&mut self, names: impl Iterator<Item = &'a str>) -> usize {
+        let before = self.loader.cache.stats.bytes;
+        for name in names {
+            if self.loader.cache.entries.get(name).is_some_and(|e| matches!(e.have, Have::Full(..))) {
+                self.evict_image(name);
+            }
+        }
+        // (one on screen asks for its decode in the next pass)
+        self.loader.cache.dirty = true;
+        self.hold_far_decodes();
+        before - self.loader.cache.stats.bytes
     }
 
     /// How far around the window pictures count as near and are decoded
@@ -346,6 +434,8 @@ impl Ui {
             self.frame.image_touched.clear();
             return;
         }
+        let now = self.now();
+        self.drop_unused_due(now);
         let view = self.view_key();
         let changed = stats.relayout || (stats.styled > 0 && moved);
         let c = &mut self.loader.cache;
@@ -359,7 +449,7 @@ impl Ui {
         let pass = c.pass;
         // (before the first render the scale is not known: 1)
         let scale = if self.frame.pixel_scale > 0.0 { self.frame.pixel_scale } else { 1.0 };
-        let window = rf_render::Rect::new(0.0, 0.0, self.viewport.0, self.viewport.1);
+        let window = self.viewport;
         let prefetch = c.prefetch;
         // nodes laid out since the last pass may show another picture:
         // those are looked at even when they are far from the screen
@@ -367,12 +457,31 @@ impl Ui {
         // (sorted again only when the set changed; tree order is close to
         // the order of creation)
         let mut nodes = std::mem::take(&mut self.loader.cache.nodes);
-        if std::mem::take(&mut self.frame.image_nodes_changed) {
+        let nodes_changed = std::mem::take(&mut self.frame.image_nodes_changed);
+        if nodes_changed {
             nodes.clear();
             nodes.extend(self.frame.image_nodes.iter().copied());
             nodes.sort_unstable();
         }
-        let mut dead = Vec::new();
+        // nodes that lost their box (only a new layout or a new set takes it)
+        let dead: Vec<NodeId> = if stats.relayout || nodes_changed { nodes.iter().copied().filter(|&n| self.frame.layout(n).is_none()).collect() } else { Vec::new() };
+        // where the nodes are: a walk that costs what is near the view
+        // (`near_images`), then one at a time the nodes it does not place
+        // and the fresh ones; all one at a time where the walk is not known
+        let mut seen: Vec<(NodeId, rf_render::Rect, crate::frame::ImageSeen)> = Vec::new();
+        let mut slow = Vec::new();
+        if self.frame.near_images(&self.ctx, &self.input.scroll, window, prefetch, &mut slow, |id, r, s| seen.push((id, r, s))) {
+            if !fresh.is_empty() {
+                let met: std::collections::HashSet<NodeId> = seen.iter().map(|s| s.0).chain(slow.iter().copied()).collect();
+                slow.extend(fresh.iter().copied().filter(|n| !met.contains(n)));
+            }
+        } else {
+            slow = nodes.clone();
+        }
+        if !slow.is_empty() {
+            self.frame.image_boxes(&self.ctx, &self.input.scroll, slow.into_iter(), window, prefetch, |id, r, s| seen.push((id, r, s)));
+        }
+        self.loader.cache.stats.placed += seen.len() as u64;
         let mut asks: Vec<(NodeId, bool)> = Vec::new();
         let mut touched: Vec<String> = Vec::new();
         {
@@ -380,32 +489,16 @@ impl Ui {
             let entries = &mut self.loader.cache.entries;
             // per picture: the largest size and the best priority its nodes ask for
             let mut acc: HashMap<&str, ((u32, u32), u32)> = HashMap::new();
-            let src_of = |id: NodeId| -> Option<&str> { ctx.get_set(id, atoms::SRC).and_then(Value::as_str) };
-            let mut shown = 0usize;
-            self.frame.screen_boxes(ctx, &self.input.scroll, nodes.iter().copied(), |id, _, r, clip| {
-                shown += 1;
-                // the part of the window the node can show in (a scroll
-                // container's view); near: within `prefetch` of its sizes
-                let mut view = clip.intersect(&window);
-                if view.is_empty() {
-                    view = rf_render::Rect::new(view.x, view.y, 0.0, 0.0);
+            for &(id, r, s) in &seen {
+                if !s.near && !fresh.contains(&id) {
+                    continue;
                 }
-                let dx = (view.x - (r.x + r.width)).max(r.x - (view.x + view.width)).max(0.0);
-                let dy = (view.y - (r.y + r.height)).max(r.y - (view.y + view.height)).max(0.0);
-                // (a box with no size yet, inside the view, shows too)
-                let empty_box = r.width < 0.5 || r.height < 0.5;
-                let visible = !view.is_empty() && (!r.intersect(&view).is_empty() || (empty_box && dx <= 0.0 && dy <= 0.0));
-                let near = dx <= view.width.max(1.0) * prefetch && dy <= view.height.max(1.0) * prefetch;
-                if !near && !fresh.contains(&id) {
-                    return;
-                }
-                let Some(src) = src_of(id) else { return };
+                let Some(src) = ctx.get_set(id, atoms::SRC).and_then(Value::as_str) else { continue };
                 if !entries.contains_key(src) {
-                    return;
+                    continue;
                 }
-                let class = if visible { 0 } else if near { NEAR } else { HELD };
-                let order = if visible { (r.y - view.y).max(0.0) } else { dx + dy };
-                let prio = class | (order as u32).min(DISTANCE);
+                let class = if s.visible { 0 } else if s.near { NEAR } else { HELD };
+                let prio = class | (s.order as u32).min(DISTANCE);
                 // a side of 0 comes from the picture (`width: 60` and no
                 // height): the other side sets the size; no side: full size
                 let side = |v: f32| if v < 0.5 { 0 } else { bucket(v * scale) };
@@ -413,10 +506,7 @@ impl Ui {
                 let a = acc.entry(src).or_insert(((0, 0), u32::MAX));
                 a.0 = if want == FULL || a.0 == FULL { FULL } else { (a.0.0.max(want.0), a.0.1.max(want.1)) };
                 a.1 = a.1.min(prio);
-                asks.push((id, near));
-            });
-            if shown < nodes.len() {
-                dead = nodes.iter().copied().filter(|&n| self.frame.layout(n).is_none()).collect();
+                asks.push((id, s.near));
             }
             for (src, (want, prio)) in acc {
                 let Some(e) = entries.get_mut(src) else { continue };
@@ -425,6 +515,7 @@ impl Ui {
                 e.want = want;
                 if prio < HELD {
                     e.seen = pass;
+                    e.near_at = now;
                 }
                 touched.push(src.to_string());
             }
@@ -441,11 +532,16 @@ impl Ui {
         // and those that were near before, are looked at.
         let was_near = std::mem::take(&mut self.loader.cache.near);
         for name in &was_near {
-            if let Some(e) = self.loader.cache.entries.get_mut(name)
-                && e.seen != pass
-                && e.alive != pass
-                && e.job_want.is_some()
-            {
+            let Some(e) = self.loader.cache.entries.get_mut(name) else { continue };
+            if e.seen == pass {
+                continue;
+            }
+            // it left the screen and its margin: dropped when it stays away
+            if self.loader.cache.unused_after.is_some() {
+                self.loader.cache.left.push_back((name.clone(), now));
+            }
+            let Some(e) = self.loader.cache.entries.get_mut(name) else { continue };
+            if e.alive != pass && e.job_want.is_some() {
                 // it scrolled away before its decode ran: to the back of the queue
                 e.prio = HELD | DISTANCE;
                 self.loader.set_priority(name, HELD | DISTANCE);
@@ -479,19 +575,54 @@ impl Ui {
             self.loader.cache.loading.insert(id, src);
         }
         self.evict_images(pass);
+        self.drop_unused_due(now);
         self.hold_far_decodes();
         // idle workers look at the new priorities now
         self.loader.poke();
     }
 
+    /// Drop the decoded pictures whose time out of use is up
+    /// (`set_image_unused_time`): the ones that left the screen and its
+    /// margin that long ago and did not come back. Costs the pictures that
+    /// left, not all of them; nothing when none is due.
+    fn drop_unused_due(&mut self, now: f64) {
+        let c = &mut self.loader.cache;
+        let Some(after) = c.unused_after else {
+            c.left.clear();
+            return;
+        };
+        let pass = c.pass;
+        let mut drop = Vec::new();
+        while let Some((_, at)) = c.left.front() {
+            if now < at + after {
+                break;
+            }
+            let (name, _) = c.left.pop_front().expect("there is one");
+            // (still decoded, not near in the last pass, nor since it left)
+            if let Some(e) = c.entries.get(&name)
+                && matches!(e.have, Have::Full(..))
+                && e.seen != pass
+                && now >= e.near_at + after
+            {
+                drop.push(name);
+            }
+        }
+        for name in drop {
+            self.evict_image(&name);
+        }
+    }
+
     /// A number that changes when the window, the pixel scale or a scroll
-    /// offset changes.
+    /// offset changes. Each scroll offset is mixed with its node before
+    /// the sum (the map has no order), so offsets of two nodes that move
+    /// together do not cancel out (gap 521: html and body at 800, then
+    /// both at 1600, gave the same number with a plain product).
     pub(crate) fn view_key(&self) -> u64 {
-        let mut k = (self.viewport.0.to_bits() as u64) << 32 | self.viewport.1.to_bits() as u64;
-        k ^= (self.frame.pixel_scale.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut k = mix((self.viewport.0.to_bits() as u64) << 32 | self.viewport.1.to_bits() as u64);
+        k ^= mix(self.frame.pixel_scale.to_bits() as u64 ^ 0x9E37_79B9_7F4A_7C15);
         for (id, (x, y)) in &self.input.scroll {
-            let h = (id.index().unwrap_or(0) as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ ((x.to_bits() as u64) << 32 | y.to_bits() as u64);
-            k = k.wrapping_add(h.wrapping_mul(0x1656_67B1_9E37_79F9));
+            let at = (x.to_bits() as u64) << 32 | y.to_bits() as u64;
+            k = k.wrapping_add(mix(mix(id.index().unwrap_or(0) as u64 + 1) ^ at));
         }
         k
     }
@@ -628,6 +759,12 @@ impl Ui {
                 e.bytes = 0;
             }
         }
+        // (decoded while no node shows it near the screen: out of use from now)
+        if c.unused_after.is_some() && !c.near.contains(name) {
+            let now = self.now();
+            self.loader.cache.left.push_back((name.to_string(), now));
+        }
+        let c = &mut self.loader.cache;
         c.entries.insert(name.to_string(), e);
         c.dirty = true;
         self.cache_loaded(name);
@@ -735,6 +872,32 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Gap 521: two scroll nodes that move together to other offsets give
+    /// another key (html is node 1 and body node 4 in the port: 800 and
+    /// 1600 on both gave the same number before).
+    #[test]
+    fn the_view_key_follows_two_nodes_that_scroll_together() {
+        let mut ui = Ui::new();
+        let (html, body) = (NodeId::new(1, 0), NodeId::new(4, 0));
+        let mut keys = Vec::new();
+        for y in [0.0, 800.0, 1600.0, 2400.0, 3200.0] {
+            ui.input.scroll.insert(html, (0.0, y));
+            ui.input.scroll.insert(body, (0.0, y));
+            keys.push(ui.view_key());
+        }
+        for (i, a) in keys.iter().enumerate() {
+            assert!(keys[i + 1..].iter().all(|b| a != b), "two views have the same key: {keys:x?}");
+        }
+        // the same view, the same key; one node moved, another key
+        ui.input.scroll.insert(body, (0.0, 3200.0));
+        assert_eq!(ui.view_key(), keys[4]);
+        ui.input.scroll.insert(body, (0.0, 0.0));
+        assert_ne!(ui.view_key(), keys[4]);
+        // a node that was not there before counts too
+        ui.input.scroll.insert(NodeId::new(9, 0), (0.0, 0.0));
+        assert_ne!(ui.view_key(), keys[4]);
+    }
 
     #[test]
     fn buckets_round_up_in_steps() {

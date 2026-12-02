@@ -1447,12 +1447,37 @@ impl Ui {
         }
         if new && !self.vectors.has(name) {
             // a name that had no picture: only the nodes that asked for it
+            // (an image node shows the new picture also when its box keeps
+            // its size)
+            let image = self.images.get(name).cloned();
+            for n in self.nodes_showing(name) {
+                self.frame.set_shown_image(n, image.clone());
+            }
             self.frame.picture_arrived(&self.ctx, name);
         } else if size_changed {
-            self.frame.invalidate(); // the natural size may change the layout
+            // the natural size may change the layout of the nodes that show it
+            self.image_changed(name);
         } else {
             self.frame.repaint_outside();
         }
+    }
+
+    /// The picture `name` is new, has another size or is gone: the nodes
+    /// that show it are laid out again (they may take their size from it),
+    /// and a node whose style uses it in a `url()` is styled again. The
+    /// rest of the page keeps its styles and boxes.
+    fn image_changed(&mut self, name: &str) {
+        let image = self.images.get(name).cloned();
+        for n in self.nodes_showing(name) {
+            // (the node holds the picture it showed: it shows the new one,
+            // or none, also when its box keeps its size)
+            self.frame.set_shown_image(n, image.clone());
+            self.frame.invalidate_layout_of(n);
+        }
+        if self.frame.css_names.contains(name) {
+            self.frame.invalidate_style();
+        }
+        self.frame.repaint_outside();
     }
 
     /// Put pixels that stand for a picture of size `natural` under a name
@@ -1533,10 +1558,15 @@ impl Ui {
         self.images.get(name).map(|i| (i.width, i.height))
     }
 
+    /// Take the picture `name` away: its pixels, and the image cache's
+    /// entry. Only the nodes that show it are laid out again; nothing when
+    /// no node shows it. A node that still shows it asks for it again
+    /// (from the assets). To free only the decoded pixels and keep the
+    /// picture, see [`Ui::drop_decoded_images`].
     pub fn remove_image(&mut self, name: &str) {
         self.loader.forget(name);
         if self.images.remove(name).is_some() {
-            self.frame.invalidate();
+            self.image_changed(name);
         }
     }
 
@@ -1739,6 +1769,7 @@ impl Ui {
         }
         self.signal_reruns = 0;
         self.observers_frame_done(); // the loop rule starts again next frame
+        rf_trace::zone!(_after = "ui.after");
         // list items (markers.rs) and CSS counters follow the tree (counters.rs)
         self.markers_items();
         self.counters_pass();

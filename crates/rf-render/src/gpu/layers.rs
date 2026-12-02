@@ -23,6 +23,11 @@
 //!   frame's own target is never read. The first such command at the top
 //!   level sends the whole top-level pass into a pool texture, and one last
 //!   step copies that to the frame's target.
+//! - A cut is a pass over all of a pool texture, so there are as few as
+//!   can be. What the top level draws after its last cut goes into the
+//!   last step, over the copy, straight into the frame's target. And a
+//!   copy shares the cut before it when nothing drawn since can touch its
+//!   region (two bars of glass at the two ends of a page: one cut).
 //!
 //! The steps do what `crate::effect_cpu` does, pass for pass, so the GPU
 //! picture can be compared with the CPU one.
@@ -277,11 +282,14 @@ struct Pass {
     clear: Clear,
     /// Pool slots its batches read: free again when its step is in the list.
     holds: Vec<u32>,
+    /// A box around the effect instances drawn since the last cut (their
+    /// batches are not measured: `Batch::bounds`).
+    effects: [f32; 4],
 }
 
 impl Default for Pass {
     fn default() -> Self {
-        Pass { target: None, size: [0; 2], clear: Clear::Frame, holds: Vec::new() }
+        Pass { target: None, size: [0; 2], clear: Clear::Frame, holds: Vec::new(), effects: super::NOTHING }
     }
 }
 
@@ -443,7 +451,7 @@ impl Effects {
         self.steps.clear();
         self.pool.begin_frame();
         self.pass.holds.clear();
-        self.pass = Pass { target: None, size: [width, height], clear: Clear::Frame, holds: std::mem::take(&mut self.pass.holds) };
+        self.pass = Pass { target: None, size: [width, height], clear: Clear::Frame, holds: std::mem::take(&mut self.pass.holds), effects: super::NOTHING };
         self.spare.append(&mut self.outer);
         self.clip = None;
         self.frame_size = [width, height];
@@ -558,10 +566,13 @@ impl Builder {
         let first = fx.done.len() as u32;
         if fx.outer.is_empty() {
             fx.top_cuts.push(first);
+            // (the batches whose bounds a piece walk holds are in `done` now)
+            self.keep.reset.clear();
         }
         fx.done.extend_from_slice(&self.batches);
         fx.steps.push(Step::Draw { target: fx.pass.target, first, count: self.batches.len() as u32, clear: fx.pass.clear, size: fx.pass.size });
         fx.pass.clear = Clear::Load;
+        fx.pass.effects = super::NOTHING;
         for slot in fx.pass.holds.drain(..) {
             fx.pool.release(slot);
         }
@@ -579,18 +590,40 @@ impl Builder {
             return;
         }
         let base = self.fx.done.len();
-        self.overlay = self.overlay.map(|first| first + base);
-        self.cut();
-        let Some(slot) = self.fx.pass.target else { return };
+        let Some(slot) = self.fx.pass.target else {
+            self.overlay = self.overlay.map(|first| first + base);
+            self.cut();
+            return;
+        };
         // The top-level pass went into a pool texture: copy it to the frame's target.
         let [w, h] = self.fx.frame_size;
         let all = [0.0, 0.0, w as f32, h as f32];
-        let first = self.fx.done.len() as u32;
-        if let Some(param) = self.params([1.0, 1.0, 0.0, 0.0], all, [0.0; 4], [0.0; 4], None) {
+        let copy = self.params([1.0, 1.0, 0.0, 0.0], all, [0.0; 4], [0.0; 4], None).map(|param| {
             let instance = Instance { rect: all, color0: UNTINTED, kind: KIND_LAYER, uv: [param, 0], clip: self.effect_clip(), ..Instance::default() };
-            self.fx.done.push(Batch { first: self.instances.len() as u32, count: 1, mask_page: NO_PAGE, color_page: page(slot), transformed: false, lcd: false, effect: Effect::Replace, bounds: EVERYTHING });
+            let batch = Batch { first: self.instances.len() as u32, count: 1, mask_page: NO_PAGE, color_page: page(slot), transformed: false, lcd: false, effect: Effect::Replace, bounds: EVERYTHING };
             self.instances.push(instance);
+            batch
+        });
+        // What was drawn since the last cut (after the last backdrop) goes
+        // straight into the frame's target, over the copy: the same
+        // pixels, and one pass over the whole pool texture less. (Not
+        // when the copy cannot be made: then the old order holds.)
+        if let Some(copy) = copy.filter(|_| self.merge_passes) {
+            let first = self.fx.done.len() as u32;
+            self.fx.done.push(copy);
+            self.overlay = self.overlay.map(|at| at + base + 1);
+            self.fx.done.extend_from_slice(&self.batches);
+            let count = self.fx.done.len() as u32 - first;
+            self.fx.steps.push(Step::Draw { target: None, first, count, clear: Clear::Frame, size: [w, h] });
+            for slot in self.fx.pass.holds.drain(..) {
+                self.fx.pool.release(slot);
+            }
+            return;
         }
+        self.overlay = self.overlay.map(|first| first + base);
+        self.cut();
+        let first = self.fx.done.len() as u32;
+        self.fx.done.extend(copy);
         let count = self.fx.done.len() as u32 - first;
         self.fx.steps.push(Step::Draw { target: None, first, count, clear: Clear::Frame, size: [w, h] });
     }
@@ -600,6 +633,7 @@ impl Builder {
         let (mut pass, mut list) = self.fx.spare.pop().unwrap_or_default();
         pass.holds.clear();
         (pass.target, pass.size, pass.clear) = (Some(slot), self.fx.pool.size(slot), Clear::Transparent);
+        pass.effects = super::NOTHING;
         list.clear();
         list.push(Batch::empty(self.instances.len() as u32, false));
         let outer = (std::mem::replace(&mut self.fx.pass, pass), std::mem::replace(&mut self.batches, list));
@@ -669,6 +703,10 @@ impl Builder {
         let (clip, _) = self.top();
         let transformed = self.clips[clip].transformed != 0.0;
         let batch = Batch { first: self.instances.len() as u32, count: 1, mask_page, color_page, transformed, lcd: false, effect, bounds: EVERYTHING };
+        // (where it can draw, for `untouched_since_cut`)
+        let entry = &self.clips[clip];
+        let seen = if instance.kind & KIND_LOCAL == 0 { instance.rect } else { device_box(&instance.rect, entry) };
+        self.fx.pass.effects = super::grown(&self.fx.pass.effects, &super::intersect(&seen, &entry.bounds));
         match self.batches.last_mut() {
             Some(b) if b.count == 0 => *b = batch,
             _ => self.batches.push(batch),
@@ -711,7 +749,11 @@ impl Builder {
             return Some(pic);
         }
         let edge = if clamp { FLAG_CLAMP } else { 0 };
-        let levels = blur_levels(sigma);
+        // (a profile for small devices blurs a smaller picture: `ProfileSettings::blur_sigma`)
+        let mut levels = blur_levels(sigma);
+        while self.settings.blur_sigma < 4.0 && sigma / (1u32 << levels) as f32 > self.settings.blur_sigma && levels < 12 {
+            levels += 1;
+        }
         for _ in 0..levels {
             let (w, h) = (pic.width.div_ceil(2), pic.height.div_ceil(2));
             let out = self.fx.pool.acquire(w, h)?;
@@ -806,13 +848,43 @@ impl Builder {
         self.fx.pass.target
     }
 
-    /// Cut the open pass and copy `region` (pixels of the pass) into a new
-    /// pool texture.
+    /// True when nothing that the open pass got since its last cut can
+    /// touch a pixel of `region`: its batches (with the room of a soft
+    /// edge) and its effect instances.
+    fn untouched_since_cut(&self, region: [i32; 4]) -> bool {
+        let r = region.map(|v| v as f32);
+        let e = &self.fx.pass.effects;
+        let room = super::keep::LOCAL_MARGIN;
+        let effects_touch = e[0] - room < r[2] && r[0] < e[2] + room && e[1] - room < r[3] && r[1] < e[3] + room;
+        // (a batch of effect instances is not measured: `effects` has them)
+        if effects_touch {
+            return false;
+        }
+        // While a piece is walked (`keep.rs`), the bounds of its outer
+        // batches hold only its own part: the rest is in `keep.reset`.
+        let top = self.fx.top_level();
+        self.batches.iter().enumerate().all(|(i, b)| {
+            let mut whole = *b;
+            for (_, bounds) in self.keep.reset.iter().filter(|(at, _)| top && *at as usize == i) {
+                whole.bounds = super::grown(&whole.bounds, bounds);
+            }
+            b.count == 0 || b.bounds == EVERYTHING || !whole.touches(r)
+        })
+    }
+
+    /// Copy `region` (pixels of the open pass) into a new pool texture,
+    /// after a cut of the pass (or with the last cut: see below).
     fn copy_behind(&mut self, region: [i32; 4]) -> Option<Pic> {
         let from = self.pass_in_pool()?;
         let (w, h) = ((region[2] - region[0]) as u32, (region[3] - region[1]) as u32);
         let to = self.fx.pool.acquire(w, h)?;
-        self.cut();
+        // A cut is a pass over all of the pool texture. When nothing drawn
+        // since the last cut can touch the region, the texture still holds
+        // these pixels as they will be: this copy shares that cut. (Two
+        // bars of glass, at the top and at the bottom of a page.)
+        if !(self.merge_passes && self.fx.pass.clear == Clear::Load && self.untouched_since_cut(region)) {
+            self.cut();
+        }
         self.fx.steps.push(Step::Copy { from, to, rect: region.map(|v| v.max(0) as u32), at: [0, 0] });
         Some(Pic { slot: to, width: w, height: h, levels: 0, full: [w, h] })
     }
@@ -920,7 +992,7 @@ impl Builder {
         if cache.is_some() && kept.is_none() {
             let texture = size[0].max(1).next_multiple_of(64) as usize * size[1].max(1).next_multiple_of(64) as usize * 4;
             let textures = 1 + layer.mask.is_some() as usize + !ops.is_empty() as usize;
-            if !self.fx.make_room(texture * textures, self.options.layer_budget) {
+            if !self.fx.make_room(texture * textures, self.settings.layer_budget) {
                 cache = None;
             }
         }

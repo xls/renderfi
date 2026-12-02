@@ -116,6 +116,27 @@ impl Kept {
     }
 }
 
+/// What the commands of a frame were (`GpuRenderer::record_commands`).
+struct Recorded {
+    /// Bytes of atlas texels uploaded.
+    atlas_bytes: usize,
+    /// Render targets filled.
+    target_fills: usize,
+    /// Bytes of instances and clips written.
+    written: usize,
+    counts: Counts,
+}
+
+/// The calls of a frame's steps: see `FrameStats` for each.
+#[derive(Default)]
+struct Counts {
+    draws: usize,
+    passes: usize,
+    pipelines: usize,
+    textures: usize,
+    copies: usize,
+}
+
 /// The union of two ranges (`start..end`; empty when `start >= end`).
 fn join(a: (u32, u32), b: (u32, u32)) -> (u32, u32) {
     (a.0.min(b.0), a.1.max(b.1))
@@ -146,24 +167,19 @@ impl<D: Device> GpuRenderer<D> {
     }
 
     fn with_device(device: D, options: &D::Options) -> Self {
-        // the room for pictures: from the GPU's memory, unless the app set it
-        let mut builder = D::builder_options(options);
-        if builder.picture_budget.is_none() {
-            builder.picture_budget = device.memory().map(super::picture_budget_for);
-        }
+        // The device profile and its budgets: from the memory of the GPU
+        // and of the machine, unless the app or the environment set them.
+        let builder = D::builder_options(options);
+        let system = rf_util::mem::physical_memory();
+        let settings = super::ProfileSettings::resolve(&builder, device.memory(), system);
         if rf_util::env::on("RF_RENDER_LOG") {
-            let mb = |bytes: usize| bytes >> 20;
-            eprintln!(
-                "[gpu] {}: memory {}, picture budget {} MB, pages of {} px",
-                device.name(),
-                device.memory().map_or("not known".to_string(), |m| format!("{} MB", m >> 20)),
-                mb(builder.picture_budget.unwrap_or(super::PICTURE_BUDGET)),
-                builder.page_size
-            );
+            let mb = |bytes: Option<u64>| bytes.map_or("not known".to_string(), |m| format!("{} MB", m >> 20));
+            eprintln!("[gpu] {}: GPU memory {}, memory of the machine {}, pages of {} px", device.name(), mb(device.memory()), mb(system), builder.page_size);
+            eprintln!("[gpu] {}", settings.describe());
         }
         GpuRenderer {
             device,
-            builder: Builder::new(builder),
+            builder: Builder::with_settings(builder, settings),
             ring: FrameRing::default(),
             uploads: Vec::new(),
             pages: Vec::new(),
@@ -180,12 +196,48 @@ impl<D: Device> GpuRenderer<D> {
         }
     }
 
+    /// The device profile this renderer chose when it was made (see
+    /// `profile.rs` and docs/device-profiles.md).
+    pub fn device_profile(&self) -> super::DeviceProfile {
+        self.builder.settings().profile
+    }
+
+    /// The budgets and the quality this renderer works with: the
+    /// profile's, with what the app and the environment set.
+    pub fn profile_settings(&self) -> super::ProfileSettings {
+        self.builder.settings()
+    }
+
     /// Keep nothing from frame to frame (`false`): every frame is built,
     /// written and drawn in full. The pictures are the same either way;
     /// this is for comparing the two, and for finding out whether a wrong
     /// picture comes from something kept.
     pub fn set_keep(&mut self, on: bool) {
         self.builder.set_keep(on);
+        self.kept.forget();
+    }
+
+    /// Draw a shadow under its box as strips around a hole (on by
+    /// default) or as one quad. The picture is the same; this is for
+    /// comparing the two (`Builder::set_shadow_holes`).
+    pub fn set_shadow_holes(&mut self, on: bool) {
+        self.builder.set_shadow_holes(on);
+        self.kept.forget();
+    }
+
+    /// Draw a rectangle that covers the target as the clear color (on by
+    /// default), or as a rectangle. The picture is the same; this is for
+    /// comparing the two (`Builder::set_background_clears`).
+    pub fn set_background_clears(&mut self, on: bool) {
+        self.builder.set_background_clears(on);
+        self.kept.forget();
+    }
+
+    /// Make one pass of passes that can be one (on by default), or keep
+    /// them apart. The picture is the same; this is for comparing the two
+    /// (`Builder::set_merge_passes`).
+    pub fn set_merge_passes(&mut self, on: bool) {
+        self.builder.set_merge_passes(on);
         self.kept.forget();
     }
 
@@ -225,6 +277,13 @@ impl<D: Device> GpuRenderer<D> {
     /// of the atlas, the pixels drawn. Read it after each frame.
     pub fn render_stats(&self) -> super::RenderStats {
         self.stats.render()
+    }
+
+    /// How many pixels the quads of the last frame cover (overdraw). A
+    /// measurement that reads every instance: for a test or a tool, not
+    /// for every frame.
+    pub fn coverage(&self) -> super::Coverage {
+        self.builder.coverage()
     }
 
     /// The CPU-side numbers of the last frame.
@@ -505,7 +564,9 @@ impl<D: Device> GpuRenderer<D> {
     /// `Scene3d::samples`), depth tested, the same picture as
     /// `Soft3d::render`. Marks the target dirty. The texture may be made
     /// later (by `create_target` or by the first frame that shows it).
-    pub fn set_target_scene(&mut self, name: &str, scene: Scene3d) {
+    pub fn set_target_scene(&mut self, name: &str, mut scene: Scene3d) {
+        // (the profile of a small device has scenes without multisampling)
+        scene.samples = scene.samples.min(self.builder.settings().scene_samples);
         self.targets.set_fill(name, TargetFill::Scene(scene));
     }
 
@@ -633,9 +694,17 @@ impl<D: Device> GpuRenderer<D> {
         }
         self.device.begin_commands(slot)?;
         match self.record_commands(slot, target, clear, &pipelines, shows_targets, reads_targets, damage.as_deref()) {
-            Ok((atlas_bytes, target_fills, written, draws)) => {
+            Ok(Recorded { atlas_bytes, target_fills, written, counts }) => {
                 self.stats = FrameStats::recorded(build, &self.builder.frame(), atlas_bytes, target_fills, t0);
-                (self.stats.bytes_written, self.stats.draws_recorded) = (written, draws);
+                (self.stats.bytes_written, self.stats.draws_recorded) = (written, counts.draws);
+                (self.stats.passes, self.stats.pipeline_binds, self.stats.texture_binds, self.stats.copies) = (counts.passes + target_fills, counts.pipelines, counts.textures, counts.copies);
+                rf_trace::counter!("draw calls recorded", counts.draws);
+                rf_trace::counter!("render passes", self.stats.passes);
+                rf_trace::counter!("pipeline switches", counts.pipelines);
+                rf_trace::counter!("texture binds", counts.textures);
+                rf_trace::counter!("layer copies", counts.copies);
+                rf_trace::counter!("buffer bytes written", written);
+                rf_trace::counter!("layer bytes", build.layer_bytes);
                 self.stats.atlas_uploads = if atlas_bytes > 0 { self.uploads.len() } else { 0 };
                 self.stats.drawn_pixels = match &damage {
                     Some(rects) => rects.iter().map(PixelRect::area).sum(),
@@ -695,9 +764,7 @@ impl<D: Device> GpuRenderer<D> {
     }
 
     /// The commands of a frame. `damage`: the boxes of the frame's target
-    /// to draw (`None`: all of it). Returns the atlas bytes uploaded, the
-    /// number of render targets filled, the bytes of instances and clips
-    /// written, and the draw calls.
+    /// to draw (`None`: all of it).
     #[allow(clippy::too_many_arguments)]
     fn record_commands(
         &mut self,
@@ -708,7 +775,7 @@ impl<D: Device> GpuRenderer<D> {
         shows_targets: bool,
         reads_targets: bool,
         damage: Option<&[PixelRect]>,
-    ) -> Result<(usize, usize, usize, usize), D::Error> {
+    ) -> Result<Recorded, D::Error> {
         self.device.zone_begin(slot, rf_trace::site!("gpu.upload"));
         let atlas_bytes = self.upload_atlas(slot);
         self.device.zone_end(slot);
@@ -734,7 +801,7 @@ impl<D: Device> GpuRenderer<D> {
                 instances.len() + clips.len()
             }
         };
-        let mut draw_calls = 0;
+        let mut counts = Counts::default();
         let empty = [device.empty_binding(0), device.empty_binding(1)];
         let (pages, layers, frame_bindings) = (&self.pages, &mut self.layers, &self.frame_bindings);
         // the overlay's draws come last: a tool's GPU time
@@ -748,6 +815,7 @@ impl<D: Device> GpuRenderer<D> {
                 Step::Copy { from, to, rect, at } => {
                     if let Some((from, to)) = layers.pair(from as usize, to as usize) {
                         device.copy(slot, from, to, rect, at);
+                        counts.copies += 1;
                     }
                     continue;
                 }
@@ -770,10 +838,11 @@ impl<D: Device> GpuRenderer<D> {
             // the frame's own target, when only its damage is drawn: the
             // pass keeps the picture, and each box of damage is a part
             let parts = damage.filter(|_| to.is_none());
-            let cleared = clear_color(clear_to, clear);
+            let cleared = clear_color(clear_to, frame.background.map_or(clear, |b| b.color));
             if !device.begin_pass(slot, index, pass, if parts.is_some() { None } else { cleared }, size)? {
                 continue;
             }
+            counts.passes += 1;
             let batches = &frame.batches[first as usize..(first + count) as usize];
             // What is bound now: the pipeline, the mask and the color
             // texture. A texture cannot be bound while it is drawn into,
@@ -787,14 +856,20 @@ impl<D: Device> GpuRenderer<D> {
                     [r.x0, r.y0, r.x1, r.y1].map(|v| v as f32)
                 });
                 let mut overlay_open = false;
-                for batch in batches.iter().filter(|b| b.count > 0 && rect.is_none_or(|r| b.touches(r))) {
+                for (index, batch) in batches.iter().enumerate().filter(|(_, b)| b.count > 0 && rect.is_none_or(|r| b.touches(r))) {
                     let Some(draw) = draws(std::slice::from_ref(batch)).next() else { continue };
+                    // (the background is the clear color: its rectangle is left out)
+                    let (draw_first, draw_count) = super::Background::without(frame.background, first as usize + index, draw.first, draw.count);
+                    if draw_count == 0 {
+                        continue;
+                    }
                     if !overlay_open && overlay_first.is_some_and(|first| draw.first >= first) {
                         device.zone_begin_tool(slot, rf_trace::site!("gpu.overlay"));
                         overlay_open = true;
                     }
                     if bound_pipeline.replace(draw.pipeline) != Some(draw.pipeline) {
                         device.set_pipeline(slot, pipelines[draw.pipeline as usize]);
+                        counts.pipelines += 1;
                     }
                     for (index, page) in [draw.mask, draw.color].into_iter().enumerate() {
                         let binding = match page {
@@ -806,10 +881,11 @@ impl<D: Device> GpuRenderer<D> {
                         if bound[index] != Some(binding) {
                             device.bind(slot, index, binding);
                             bound[index] = Some(binding);
+                            counts.textures += 1;
                         }
                     }
-                    device.draw(slot, draw.first, draw.count);
-                    draw_calls += 1;
+                    device.draw(slot, draw_first, draw_count);
+                    counts.draws += 1;
                 }
                 if overlay_open {
                     device.zone_end(slot);
@@ -818,7 +894,7 @@ impl<D: Device> GpuRenderer<D> {
             device.end_pass(slot);
         }
         device.zone_end(slot);
-        Ok((atlas_bytes, target_fills, written, draw_calls))
+        Ok(Recorded { atlas_bytes, target_fills, written, counts })
     }
 
     /// Make the pool textures the frame needs (`Frame::layers`) and free

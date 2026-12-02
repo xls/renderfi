@@ -190,7 +190,7 @@ fn pictures_scrolled_out_and_back_in_are_kept_while_the_budget_has_room() {
 fn pictures_do_not_count_for_the_reset_of_the_atlas() {
     let feed = Feed::new((30.0, 30.0), 32.0, 1.0);
     // glyphs and paths may take one page; the pictures on screen take four
-    let mut b = Builder::new(BuilderOptions { page_size: PAGE, atlas_budget: PAGE_BYTES, picture_budget: Some(2 * PAGE_BYTES), upload_budget: Some(std::time::Duration::ZERO), ..Default::default() });
+    let mut b = Builder::new(BuilderOptions { page_size: PAGE, atlas_budget: Some(PAGE_BYTES), picture_budget: Some(2 * PAGE_BYTES), upload_budget: Some(std::time::Duration::ZERO), ..Default::default() });
     let run = scroll(&mut b, &feed, 1.5, 200);
     assert_eq!((run.resets, run.made), (0, run.entered), "{run:?}");
 }

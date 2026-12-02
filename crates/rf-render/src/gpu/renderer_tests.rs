@@ -326,8 +326,9 @@ fn an_offscreen_frame_is_recorded_submitted_waited_for_and_read_back() {
     let log = take(&mut gpu);
     // rows of the read buffer are 256 bytes apart (READ_ROW_ALIGN)
     let order = ["wait 0", "begin 0", "zone gpu.upload", "zone end", "frame 2 instances 1 steps", "zone gpu.ui_pass", "pass 0 into 800 40x30 clear"];
+    // (the rectangle over the whole target is the clear color: it is not drawn)
     assert!(in_order(&log, &order), "{log:#?}");
-    let order = ["pipeline 0", "draw 0 2", "end", "zone end", "copy 800 [0, 0, 40, 30] pitch 256", "submit 0", "wait 0"];
+    let order = ["pipeline 0", "draw 1 1", "end", "zone end", "copy 800 [0, 0, 40, 30] pitch 256", "submit 0", "wait 0"];
     assert!(in_order(&log, &order), "{log:#?}");
     assert!(log.contains(&"read buffer 7680".to_string()));
     // the read buffer's pixels: B G R A = x, y, 800 as u8, 255
@@ -517,7 +518,7 @@ fn the_overlay_is_drawn_last_in_a_tool_zone() {
     let overlay = Overlay { list: &over, lane: &mut lane };
     gpu.present_with_overlay(&mut Win::default(), &rects(), Some(overlay), &fonts, 40, 30, 1.0, 0xFF00_0000).unwrap();
     let log = take(&mut gpu);
-    assert!(in_order(&log, &["zone gpu.ui_pass", "draw 0 2", "tool zone gpu.overlay", "draw 2 1", "zone end", "end", "zone end"]), "{log:#?}");
+    assert!(in_order(&log, &["zone gpu.ui_pass", "draw 1 1", "tool zone gpu.overlay", "draw 2 1", "zone end", "end", "zone end"]), "{log:#?}");
 }
 
 #[test]

@@ -33,6 +33,17 @@ pub struct FrameStats {
     /// Bytes of instance and clip data written to the GPU's buffers: fewer
     /// than `buffer_bytes` when the buffers still held a part of them.
     pub bytes_written: usize,
+    /// Render passes recorded: the passes into pool textures (effect
+    /// layers), the pass into the frame's target, and the passes that
+    /// filled render targets.
+    pub passes: usize,
+    /// Pipelines bound, and textures bound (a pass binds its textures
+    /// anew; a draw call binds only what differs from the call before).
+    pub pipeline_binds: usize,
+    pub texture_binds: usize,
+    /// Copies between pool textures (`Step::Copy`: what is behind a
+    /// backdrop or a blend mode).
+    pub copies: usize,
     /// Pixels of the frame's target that were drawn again (all of them
     /// unless the renderer kept the picture of the frame before).
     pub drawn_pixels: u64,
@@ -145,6 +156,30 @@ pub struct RenderStats {
     /// "drawn pixels": pixels of the target that were drawn again (all of
     /// them unless the renderer kept the picture of the frame before).
     pub drawn_pixels: u64,
+    /// "draw calls recorded": draw calls given to the GPU (one per batch
+    /// that can touch the pixels drawn again).
+    pub draw_calls: usize,
+    /// "render passes": passes into pool textures (effect layers: group
+    /// opacity, filters, masks, backdrops), the pass into the frame's
+    /// target, and passes that filled render targets. 1 for a frame
+    /// without effects. A phone's GPU loads and stores the tiles of each
+    /// pass, so this is the number to keep small there.
+    pub render_passes: usize,
+    /// "pipeline switches": pipelines bound (1 for a frame of plain shapes
+    /// and text; more with transforms, LCD text and effects).
+    pub pipeline_switches: usize,
+    /// "texture binds": textures bound for draw calls.
+    pub texture_binds: usize,
+    /// "layer copies": copies between pool textures (the pixels behind a
+    /// backdrop filter or a blend mode).
+    pub layer_copies: usize,
+    /// "instances": quads of the frame (4 vertices each).
+    pub instances: usize,
+    /// "buffer bytes written": bytes of instances and clips written to
+    /// the GPU's buffers (0 for a frame that changed nothing).
+    pub buffer_bytes: usize,
+    /// "layer bytes": bytes of the textures that kept layers hold now.
+    pub layer_bytes: usize,
 }
 
 impl FrameStats {
@@ -165,6 +200,14 @@ impl FrameStats {
             picture_bytes: b.picture_bytes,
             picture_budget: b.picture_budget,
             drawn_pixels: self.drawn_pixels,
+            draw_calls: self.draws_recorded,
+            render_passes: self.passes,
+            pipeline_switches: self.pipeline_binds,
+            texture_binds: self.texture_binds,
+            layer_copies: self.copies,
+            instances: b.instances,
+            buffer_bytes: self.bytes_written,
+            layer_bytes: b.layer_bytes,
         }
     }
 

@@ -114,6 +114,16 @@ The counters of textures and pictures (GPU renderers). An app reads the same num
 | `atlas size` | `atlas_bytes` | their bytes now; the CPU and the GPU each hold them |
 | `picture bytes` | `picture_bytes` | the bytes of the pages of pictures now (`picture_budget` is what they may take) |
 | `drawn pixels` | `drawn_pixels` | pixels of the target drawn again (all of them unless the renderer kept the picture of the frame before) |
+| `draw calls recorded` | `draw_calls` | draw calls given to the GPU |
+| `render passes` | `render_passes` | passes into pool textures (effect layers: group opacity, filters, masks, backdrops), the pass into the frame, passes that filled render targets. 1 without effects. A phone's GPU loads and stores the tiles of each pass: keep it small there |
+| `pipeline switches` | `pipeline_switches` | pipelines bound (1 for plain shapes and text) |
+| `texture binds` | `texture_binds` | textures bound for draw calls |
+| `layer copies` | `layer_copies` | copies between pool textures (the pixels behind a backdrop filter or a blend mode) |
+| `instances` | `instances` | quads of the frame |
+| `buffer bytes written` | `buffer_bytes` | bytes of instances and clips written to the GPU's buffers (0 when nothing changed) |
+| `layer bytes` | `layer_bytes` | bytes of the textures that kept layers hold now |
+
+Without a GPU: `rf_render::gpu::FrameCounter` gives the same `RenderStats` for the same display lists (it runs the GPU builder and counts; it draws nothing). A headless harness makes one, calls `counter.frame(list, fonts, width, height, scale, clear)` after `ui.prepare_frame`, and reads the result. `buffer_bytes` and `upload_bytes` can be a little lower than on a GPU (a backend writes all of a buffer it had to make larger, and puts a few bytes between uploads); `render_passes` has no passes of render targets. `GpuRenderer::coverage()` and `FrameCounter::coverage()` measure overdraw (the pixels the quads cover). `cargo test --release -p rf-vulkan --test frame_costs -- --ignored --nocapture` prints all of this, with CPU and GPU times, for pages of a phone app (`RF_COSTS`, `RF_COSTS_COMPARE`, `RF_COSTS_ROUNDS`).
 
 In a healthy scroll `pictures made again` and `picture pages cleared` stay 0 or rare, and `pictures waiting` goes back to 0 in a few frames. Numbers above 0 in every frame: the picture budget is too small (`BuilderOptions::picture_budget`). `RF_RENDER_LOG=1` prints the budget and a line for each frame that made a picture again.
 
@@ -133,6 +143,7 @@ All of these run without a window. Run them in release mode, before and after a 
 |---|---|---|
 | `interact_bench` | one frame of a common interaction (hover, click, type, scroll), by tree size: time per part, allocations, and what the GPU builder made (instances, clips, instances taken from kept pieces and copied into new ones); memory per node | `cargo run --release -p renderfi --example interact_bench` |
 | `web_page_bench` | a ported web page (HTML preset, 3,300 nodes: svg icons, cards, a table of flex rows, a repeat, `var()`, `vh`): first update, idle, hover, type, resize, scroll, class toggles, list changes, theme, font; counted work per frame (styled, matched, laid out, measured, shaped, painted, reused, allocations). `RF_WEB_ALLOCS=1` names who allocates, `RF_WEB_ROWS` and `RF_WEB_FEED` make the lists longer | `cargo run --release -p renderfi --example web_page_bench` |
+| `scale_bench` | a news feed of N cards with pictures (10 to 400) on a phone screen, flung at 120 Hz: per frame the update and its parts, the display list, the GPU build, nodes painted, commands, allocations, decodes. A scroll frame must cost the same for every N (`RF_SCALE_DOC=1`, `RF_SCALE_DENSITY`, `RF_SCALE_ZONES=1`). `tests/scroll_scale.rs` keeps the counts | `cargo run --release -p renderfi --example scale_bench` |
 | `load_bench` | from markup to the first painted frame | `cargo run --release -p renderfi --example load_bench` |
 | `memory_pages` | the memory of a big HTML page (about 3,000 and 30,000 nodes): bytes per node, what holds them, how many styles are shared, allocations of frames at rest and of common frames, growth over 1,000 frames, resident memory | `cargo run --release -p renderfi --example memory_pages` |
 | `style_bench` | styling and layout of the modeler's markup | `cargo run --release -p renderfi --example style_bench` |

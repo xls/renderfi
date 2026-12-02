@@ -352,6 +352,115 @@ fn a_wheel_scroll_of_a_gallery_lays_nothing_out() {
     assert_eq!(shot.pixel(30, 52), want, "picture 300 shows");
 }
 
+/// Gap 520: a decoded picture that no node shows on screen or near it is
+/// dropped after `set_image_unused_time`, under the budget too; it comes
+/// back when it is shown again. `None` keeps it until the budget is full.
+#[test]
+fn pictures_out_of_use_are_dropped_after_a_while() {
+    let (mut ui, _, list) = column(10, 40, 50, 0);
+    ui.set_image_time_slice(std::time::Duration::from_secs(5));
+    ui.set_image_prefetch(0.0);
+    ui.set_time(0.0);
+    ui.set_image_unused_time(Some(1.0));
+    until(&mut ui, |ui| ui.image_pixel_size("p/0.fake") == Some((40, 50)) && ui.image_pixel_size("p/1.fake") == Some((40, 50)));
+    // to the end: 0 and 1 leave the screen
+    ui.set_scroll_offset(list, 0.0, 400.0);
+    until(&mut ui, |ui| ui.image_pixel_size("p/9.fake") == Some((40, 50)));
+    ui.set_time(0.5);
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.image_pixel_size("p/0.fake"), Some((40, 50)), "not yet");
+    ui.set_time(1.5);
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.image_pixel_size("p/0.fake"), Some((6, 8)), "dropped: its preview stays");
+    assert_eq!(ui.image_size("p/0.fake"), Some((40, 50)), "with its size");
+    assert_eq!(ui.image_pixel_size("p/9.fake"), Some((40, 50)), "the one on screen stays");
+    // back: decoded again
+    ui.set_scroll_offset(list, 0.0, 0.0);
+    until(&mut ui, |ui| ui.image_pixel_size("p/0.fake") == Some((40, 50)));
+    // with None they stay
+    ui.set_image_unused_time(None);
+    ui.set_scroll_offset(list, 0.0, 400.0);
+    until(&mut ui, |ui| ui.image_pixel_size("p/9.fake") == Some((40, 50)));
+    ui.set_time(100.0);
+    ui.update(200.0, 100.0);
+    assert_eq!(ui.image_pixel_size("p/0.fake"), Some((40, 50)));
+}
+
+/// Gap 520: a picture whose node took another `src` goes the same way.
+#[test]
+fn a_picture_no_node_shows_any_more_is_dropped() {
+    let (mut ui, _, _) = column(3, 40, 50, 0);
+    ui.set_image_time_slice(std::time::Duration::from_secs(5));
+    ui.set_time(0.0);
+    ui.set_image_unused_time(Some(0.0));
+    until(&mut ui, |ui| ui.image_pixel_size("p/0.fake") == Some((40, 50)) && ui.image_pixel_size("p/2.fake") == Some((40, 50)));
+    let first = ui.find("i0").unwrap();
+    ui.set(first, "src", "p/2.fake").unwrap();
+    ui.set_time(0.1);
+    until(&mut ui, |ui| ui.image_pixel_size("p/0.fake") == Some((6, 8)));
+    assert_eq!(ui.image_pixel_size("p/2.fake"), Some((40, 50)));
+}
+
+/// Gap 520 and 522: the calls that drop decoded pixels now. The pictures
+/// stay known; one on screen is decoded again; nothing is laid out.
+#[test]
+fn decoded_pixels_can_be_dropped_now() {
+    let (mut ui, _, list) = column(10, 40, 50, 0);
+    ui.set_image_time_slice(std::time::Duration::from_secs(5));
+    ui.set_image_prefetch(0.0);
+    ui.set_image_unused_time(None);
+    until(&mut ui, |ui| ui.image_pixel_size("p/1.fake") == Some((40, 50)));
+    ui.set_scroll_offset(list, 0.0, 400.0);
+    until(&mut ui, |ui| ui.image_pixel_size("p/9.fake") == Some((40, 50)) && ui.images_loading() == 0);
+    let decoded = ui.image_stats().decoded;
+    let freed = ui.drop_unused_images();
+    assert!(freed >= 2 * 8000, "freed {freed}");
+    assert_eq!(ui.image_pixel_size("p/0.fake"), Some((6, 8)));
+    assert_eq!(ui.image_pixel_size("p/9.fake"), Some((40, 50)), "on screen: kept");
+    assert!(ui.image_stats().decoded < decoded);
+    // by name, also one on screen: it comes back by itself
+    assert_eq!(ui.drop_decoded_images(&["p/9.fake", "not-a-picture"]), 8000);
+    assert_eq!(ui.image_pixel_size("p/9.fake"), Some((6, 8)));
+    let stats = ui.update(200.0, 100.0);
+    assert_eq!(stats.laid_out, 0, "nothing is laid out for it");
+    until(&mut ui, |ui| ui.image_pixel_size("p/9.fake") == Some((40, 50)));
+}
+
+/// Gap 522: taking out a picture that no node shows styles nothing and
+/// lays nothing out; one that a node shows lays out that node only.
+#[test]
+fn removing_a_picture_touches_only_its_nodes() {
+    let mut ui = Ui::with_threads(1);
+    let boxes: String = (0..2000).map(|i| format!("<box style=\"height: 10\">{i}</box>")).collect();
+    let root = ui.load_markup(&format!(r#"<box style="flex-direction: column">{boxes}<image id="a" src="a" style="align-self: flex-start"/><image id="b" src="b" style="width: 20; height: 20"/></box>"#)).unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_image("a", 4, 4, vec![0xFF00_0000; 16]);
+    ui.set_image("b", 4, 4, vec![0xFF00_0000; 16]);
+    ui.set_image("c", 4, 4, vec![0xFF00_0000; 16]);
+    ui.update(400.0, 300.0);
+    ui.update(400.0, 300.0);
+    let a = ui.find("a").unwrap();
+    ui.set(a, "src", "c").unwrap();
+    ui.update(400.0, 300.0);
+    // "a" shows nowhere now
+    ui.remove_image("a");
+    let stats = ui.update(400.0, 300.0);
+    assert_eq!((stats.styled, stats.laid_out), (0, 0), "{stats:?}");
+    assert_eq!(ui.image_size("a"), None);
+    // "b" shows in one node: that node only
+    ui.remove_image("b");
+    let stats = ui.update(400.0, 300.0);
+    assert_eq!(stats.styled, 0, "{stats:?}");
+    assert!(stats.laid_out <= 3, "{stats:?}");
+    // a new size of "c": the node that shows it takes it
+    ui.set_image("c", 8, 6, vec![0xFF00_0000; 48]);
+    let stats = ui.update(400.0, 300.0);
+    assert_eq!(stats.styled, 0, "{stats:?}");
+    let r = ui.layout(a).unwrap().rect;
+    assert_eq!((r.width, r.height), (8.0, 6.0));
+    ui.take_warnings();
+}
+
 /// A UI with the fake pictures `w/0.fake` to `w/{count - 1}.fake` (20 x 20
 /// pixels) and a page that shows `w/1.fake` once `step` is 2 (the web's
 /// `new Image()` ahead of a step that shows the picture).
@@ -446,4 +555,21 @@ fn warming_many_pictures_keeps_to_the_cache_budget() {
     assert!(s.bytes <= s.budget && s.evictions >= 26, "{s:?}");
     assert_eq!(ui.image_pixel_size("w/1.fake"), Some((20, 20)), "the picture on screen stays");
     assert!(ui.image_pixel_size("w/7.fake").is_some_and(|(w, _)| w < 20), "a warmed one is a preview now");
+}
+
+/// Gap 522, with a render target: a node whose picture is taken away
+/// (`destroy_target` calls `remove_image`) draws nothing in the next frame,
+/// also when its box keeps its size. A GPU backend made the target again
+/// from the picture the node still held.
+#[test]
+fn a_node_whose_picture_is_taken_away_draws_none() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box style="padding: 10"><image id="thumb" src="copy" style="width: 120; height: 40"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.create_target("copy", 120, 40);
+    let images = |ui: &mut Ui| ui.prepare_frame(200.0, 120.0).0.flatten().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Image { .. })).count();
+    assert_eq!(images(&mut ui), 1);
+    ui.destroy_target("copy");
+    assert_eq!(images(&mut ui), 0, "the node still draws the target");
+    ui.take_warnings();
 }

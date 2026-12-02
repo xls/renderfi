@@ -1953,16 +1953,26 @@ unsafe fn set_paint(ctx: *mut fm::fm2d_ctx, paint: &Paint, fill: bool) -> Option
 type ShadowKey = [u32; 32];
 
 /// A shadow image: `color` times the blurred box, premultiplied.
+///
+/// The alpha of each pixel is `shadow::alpha` at its center. `shadow::alphas`
+/// gives the same numbers with the work of the picture's border only: the
+/// middle of a large shadow is one value, and it is under the box anyway.
 fn shadow_image(w: u32, h: u32, reach: f32, radius: f32, sigma: f32, color: u32) -> Surface {
     let mut s = Surface::new(w.max(1), h.max(1));
-    let rect = [reach, reach, w as f32 - reach, h as f32 - reach];
     let ca = (color >> 24) as f32 / 255.0;
+    let alphas = crate::shadow::alphas(w, h, reach, radius, sigma);
     let (pixels, stride) = s.pixels_mut();
+    // (the pixel of the alpha before: long runs have one value)
+    let mut last = (f32::NAN.to_bits(), 0u32);
     for y in 0..h {
         for x in 0..w {
-            let a = crate::shadow::alpha(x as f32 + 0.5, y as f32 + 0.5, rect, radius, sigma) * ca;
-            let ch = |shift: u32| (((color >> shift) & 0xFF) as f32 * a).round() as u32;
-            pixels[(y * stride + x) as usize] = (((a * 255.0).round() as u32) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);
+            let alpha = alphas[(y * w + x) as usize];
+            if alpha.to_bits() != last.0 {
+                let a = alpha * ca;
+                let ch = |shift: u32| (((color >> shift) & 0xFF) as f32 * a).round() as u32;
+                last = (alpha.to_bits(), (((a * 255.0).round() as u32) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0));
+            }
+            pixels[(y * stride + x) as usize] = last.1;
         }
     }
     s

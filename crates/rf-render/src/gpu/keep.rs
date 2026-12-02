@@ -243,6 +243,11 @@ pub(super) struct Keep {
     /// Instances copied into entries in this frame (`BuildStats`).
     stored: usize,
     damage: Vec<PixelRect>,
+    /// While pieces are walked: the bounds their two outer batches had
+    /// before they were set to nothing (`walk_kept`), with the index of
+    /// the batch in the top-level list. For `Builder::untouched_since_cut`,
+    /// which needs the whole bounds in the middle of a walk.
+    pub(super) reset: Vec<(u32, [f32; 4])>,
     full: bool,
     changed: Changed,
 }
@@ -268,6 +273,7 @@ impl Keep {
             kept: 0,
             stored: 0,
             damage: Vec::new(),
+            reset: Vec::new(),
             full: true,
             changed: Changed::NONE,
         }
@@ -431,6 +437,7 @@ impl Builder {
         let keep = &mut self.keep;
         keep.frame += 1;
         keep.copied.clear();
+        keep.reset.clear();
         keep.kept = 0;
         keep.stored = 0;
         keep.space = false;
@@ -470,13 +477,18 @@ impl Builder {
             return;
         }
         // the piece's part of the two batches it can add to is measured alone
+        let held = self.keep.reset.len();
         let n = mark.batches;
         if mark.boxes.is_some() {
+            self.keep.reset.push((n as u32 - 2, self.batches[n - 2].bounds));
             self.batches[n - 2].bounds = NOTHING;
         }
+        self.keep.reset.push((n as u32 - 1, self.batches[n - 1].bounds));
         self.batches[n - 1].bounds = NOTHING;
         self.walk(&list.cmds, fonts, scale);
         self.keep_store(list, mark);
+        // (a cut of the pass inside the piece has cleared the list)
+        self.keep.reset.truncate(held);
     }
 
     /// The state a piece would be walked in now. `None`: in a state that

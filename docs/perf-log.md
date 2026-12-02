@@ -1466,7 +1466,148 @@ Not done:
   away. `Vars` is a public type with about 100 users, so it waits.
 - The books with a running transition are styled in each frame of it.
 
-### 15. A large ported page: small changes that styled the whole page (2026-12-03)
+### 15. A long page of pictures: a scroll frame costs what is in view (2026-12-02)
+
+The demo app of renderfi is fast on an iPhone. A large React port is
+slow: the News page of the Litty app, which is long and has many
+pictures. It gets slower with each card. So the cost of a scroll frame
+grew with the length of the page.
+
+The bench is `cargo run --release -p renderfi --example scale_bench`. It
+makes a news feed of the HTML preset at 390 x 844 CSS px. A CSS px is 3
+device px (2 with `RF_SCALE_DENSITY=2`). The feed has N cards, from 10 to
+400. Each card is a rounded box with `overflow: hidden`. It holds an
+`<img>` with `object-fit: cover` (a JPEG of 480 x 320, one file per
+card). It also holds a positioned badge with a `z-index`, a title, a deck
+of two lines and a chip. The feed is a scroll container. With
+`RF_SCALE_DOC=1` the document scrolls, under a sticky top bar and a fixed
+tab bar. A finger flings the feed at 120 Hz. The bench prints, per frame,
+the update and its parts, the display list, the GPU build and counted
+work.
+
+The table is for the scroll container at 3 device px per CSS px. Times
+are in µs, the median of 480 frames. The machine was loaded. Counts are
+per frame. "Before" is ef6f52d7.
+
+| N | update before | now | list before | now | painted before | now | commands before | now | allocations before | now |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 6 | 3 | 9 | 6 | 106 | 42 | 111 | 46 | 110 | 38 |
+| 50 | 22 | 3 | 33 | 8 | 426 | 42 | 431 | 46 | 440 | 42 |
+| 100 | 41 | 4 | 62 | 11 | 826 | 42 | 831 | 46 | 841 | 43 |
+| 200 | 83 | 4 | 125 | 18 | 1,626 | 42 | 1,631 | 46 | 1,642 | 45 |
+| 400 | 182 | 4 | 279 | 29 | 3,226 | 42 | 3,231 | 46 | 3,244 | 48 |
+
+- The GPU build took 23 to 88 µs before. Now it takes 21 µs for every N.
+- For N = 200 the 95th percentile of the update was 87 µs. Now it is 6 µs.
+  The worst frames (about 200 µs) are the ones in which decoded pictures
+  arrive.
+- With the document as the scroller the result is the same. For N = 400
+  the update was 151 µs and is 5 µs. The nodes painted were 3,230 and are
+  50.
+- At 2 device px per CSS px the counts are the same.
+
+Memory: a picture is 600 KB decoded (480 x 320 x 4), in one CPU copy.
+Before, every picture below the view counted as "near" (see below). So all
+of them were decoded. With 400 cards the cache went to 238 MB, over its
+budget of 128 MB. Now about 14 pictures are decoded at a time (8.4 MB).
+The peak while the feed is flung through is 68 MB. A picture out of use
+for 10 s (2 s on a phone) is dropped.
+
+The port was measured headless with its own `cargo perf`, on a copy of
+it: 393 x 852 at 3x, the mock backend. The numbers are ms per frame, the
+median.
+
+| Run | Before | Now |
+|---|---|---|
+| News, as the app is (it makes its feed again in every frame) | 17.6 | 14.4 |
+| News, with that loop of the app taken out | 11.7 | 5.6 to 6.2 |
+| News: the display list | 2.7 | 0.8 |
+| News: nodes painted per scroll frame | 9,294 | 1,121 |
+| scale-10, 50, 100, 200 (cards with the app's `<pic>`) | 0.17, 0.25, 0.66, 1.02 | 0.18, 0.24, 0.42, 0.73 |
+
+What was found, and what was done (in `crates/renderfi/src/`):
+
+- **The image cache placed every picture in every scroll frame.** This is
+  `image_cache_pass` in `image_cache.rs`, which used
+  `FrameState::screen_boxes`. For each `image` node it walked to the root,
+  with 8 allocations, also for the nodes far away. That was 238 µs per
+  frame for 400 pictures. Now a walk goes down the tree only into what
+  draws near the view (`FrameState::near_images`). It uses the ink bounds
+  that the display list culls with. It follows 2D transforms. The nodes
+  below a 3D transform or a fixed, sticky or lifted box are placed one by
+  one (`image_boxes`). So are the nodes laid out since the last pass.
+- **Every picture below the view was "near".** A card that clips
+  (`overflow: hidden`) made the view of its picture empty. The distance to
+  an empty view was 0. Now a picture is near if it is in the room
+  around each box that clips it and around the window (`ImageSeen`).
+- **The display list walked to every box with a `z-index` in every
+  frame.** Such a box is drawn from the layer of its stacking context,
+  through the nodes between. Nothing was culled on that way. The nodes
+  above such a box (`lift_path`) were never culled either. Now the walk
+  toward it carries the clip. A box whose way is all outside the clip is
+  not entered (`lifted_far`, one step per card). The nodes of `lift_path`
+  are culled like the rest. The hit test prunes with the same bounds.
+- **A box moved by a transform made its whole subtree "draw anywhere"**
+  (`ink_of`). A card with a slide track (`transform: translateX(...)`) was
+  never culled. Now a plain 2D transform at rest turns the bounds
+  (`turn_of`).
+- **Nothing was culled below a transform or inside a layer.** Below a 2D
+  transform, the clip is now turned into the node's coordinates. A layer
+  (`will-change`, a fade, `isolation`) now records the part of its subtree
+  near the view: the view grown by its size. If the view leaves that part,
+  the layer records again (`Chunk::view`). A layer that fits in that part
+  keeps all of it.
+- **Scroll offsets were painted between device pixels.** Each fling frame
+  moved every box by a part of a pixel, so kept pieces and layers were made
+  again. The display list now paints a scroll offset on the device pixel
+  grid, as browsers do (`on_grid`).
+- **The layers were made again whenever one node was styled.**
+  `build_layers` walks to the root and sorts, for every lifted node. Now it
+  runs only after a change of the tree, the lifted nodes, the top layer,
+  the styles on `lift_path` or the layout (`layers_wanted`).
+- **The intersection observers walked to the root for the parent of each
+  observed node** (`observer_view` in `observe.rs`). Now the steps are kept
+  per node for the pass. With the window as the root, the pass looks
+  at two kinds of parents only. These are the parents near the view
+  (`near_nodes`) and the parents with a node in view. A scroll frame no
+  longer runs the resize observers: a move of the view changes no size.
+- **Animated images looked at every node of the page in each frame**
+  (`playing_images`). Now they look only at the nodes that show pixels.
+- **`FrameStats` kept the times of the last update that did work** in an
+  update that did nothing. The "style" time of a scroll frame was an old
+  one.
+- Gap 521: two scroll nodes that moved together gave the same view key
+  again. The key was a sum of products of their offsets. Now each offset is mixed with
+  its node first.
+- Gap 520: pictures out of use now go after `set_image_unused_time` (10 s,
+  2 s on a phone). `drop_unused_images` and `drop_decoded_images` drop
+  decoded pixels at once. On a phone the budget is 1/64 of the device's
+  memory, from 32 to 96 MiB (`rf_util::mem::physical_memory`).
+- Gap 522: `remove_image` styled and laid out the whole page. So did a
+  picture of a new size. Now only the nodes that show it are laid out. A
+  node whose style uses it in a `url()` is styled again.
+
+`crates/renderfi/tests/scroll_scale.rs` keeps this with counts. It makes a
+feed of 40 cards and one of 320: in a scroll container, below a
+transform, in a layer, and with the document as the scroller. Per scroll
+frame, the nodes painted, the commands and the pictures that the image
+cache placed must be the same for both. No node is styled or laid
+out.
+
+Not done:
+
+- In the port's News one node is styled per scroll frame. The pointer of
+  the bench stays at the middle of the screen, so `:hover` moves from card
+  to card. The style pass then costs about 0.5 ms (4,700 nodes), most of it
+  outside the cascade. That part is left to the work on the style system.
+- The port makes the rows of its feed again in every frame (`make_parts`,
+  because a status of its data layer changes in each frame). That is 7 ms
+  of the 14 ms, in the port.
+- With the window as the root, the parents of observed nodes are still
+  listed once per pass (a few ns each). The lifted nodes of a layer are
+  tested one by one (`lifted_far`, about 60 ns each).
+
+### 16. A large ported page: small changes that styled the whole page (2026-12-03)
 
 Commits: "Style: a small change on a large ported page no longer styles
 the page again", "Scroll: the moves of a touch or touchpad gesture ...",
@@ -1644,11 +1785,10 @@ Not done:
   update and a full layout. The styles are the same. This is the fault
   that section 11 names. With the default 150 cases and the seeds 1 to
   8, this branch fails nowhere that master does not.
-- A frame can style one node (an animation that runs) and lay out
-  nothing. It still walks the lists of all nodes after the style walk
-  (`resolve_offsets`, `lift_positioned`, `build_layers` in
-  `FrameState::update_once`). That is 0.5 ms of the 0.7 ms of `ui.style`
-  in a scroll frame of News. It is counted in the zone `ui.style`.
+- A frame that styles one node and lays out nothing did work for all
+  nodes after the style walk. It was counted in the zone `ui.style`
+  (0.5 ms of 0.7 ms in a scroll frame of News). Section 15 has that
+  work: the layers are no longer made again for each styled node.
 
 ## Tried, and what came of it
 
@@ -1737,3 +1877,138 @@ What changed:
 - Pictures have a budget of their own, from the GPU's memory (a sixteenth, 64 MB to 512 MB). A page that this frame or the frame before drew from is never cleared: the pages grow past the budget, and are given up when they were not drawn for ten seconds.
 - A picture or a layer that is out of sight is not made.
 - A picture that a frame showed a moment ago never waits for the upload budget. A new picture at a place (a node) that showed another picture never waits.
+
+## Mobile GPU pass: counts, shadows, the background, passes, device profiles (2026-12-02)
+
+The question: what does a frame of a phone app cost on the GPU, and what of it is waste on a GPU that draws in tiles (Apple, Mali, Adreno)? First the counts, then the changes that a measurement kept, then the ones it dropped.
+
+### How it was measured
+
+`cargo test --release -p rf-vulkan --test frame_costs -- --ignored --nocapture` (crates/rf-vulkan/tests/frame_costs.rs). Pages of a phone app at 1170 x 2532 px (390 x 844 at three pixels per pixel), drawn offscreen by Vulkan on a Radeon 8060S. Each page scrolls 7.3 px a frame, down and back, 240 frames. The counts are the new fields of `RenderStats`. The GPU time is the GPU's own (its timestamps, the zone `gpu.frame`), the fastest tenth of the frames.
+
+The machine did other work while this ran, and GPU times moved by a factor of 3 between runs. So variants take turns in one process (`RF_COSTS_COMPARE=before,now`), several rounds (`RF_COSTS_ROUNDS=7`), and the best time of each counts. Times of different runs must not be compared with each other. Each change has a switch that draws the old way, so both are measured on the same frames: `set_shadow_holes`, `set_background_clears`, `set_merge_passes` (and `RF_GPU_SHADOW_HOLES`, `RF_GPU_BACKGROUND`, `RF_GPU_MERGE_PASSES`).
+
+The pages: `feed` (60 cards: a picture, two lines of text, a shadow, round corners), `glass` (the feed under two bars with `backdrop-filter: blur(20px)`), `seethrough` (the feed with cards one can see through), `frost` (the feed under a sheet over all of it with `backdrop-filter: blur(3px)`), `text` (120 paragraphs), `settings` (12 groups of 6 rows: an icon, a label, a switch or a value, a line), `opacity` (90 tiles with `opacity: 0.6` and two things in each: a layer each), `opacity1` (150 plain boxes with `opacity: 0.6`).
+
+### What a frame is made of (before the changes)
+
+| page | draw calls | render passes | pipeline binds | copies | instances | overdraw | pool passes (screens) | build | record | GPU |
+|---|---|---|---|---|---|---|---|---|---|---|
+| feed | 2 | 1 | 2 | 0 | 208 | 3.63 | 0 | 20 µs | 3 µs | 233 µs |
+| glass | 19 | 16 | 19 | 2 | 245 | 5.13 | 3.29 | 13 µs | 28 µs | 470 µs |
+| seethrough | 9 | 1 | 9 | 0 | 208 | 3.63 | 0 | 20 µs | 7 µs | 278 µs |
+| frost | 9 | 7 | 9 | 1 | 215 | 6.23 | 2.43 | 23 µs | 27 µs | 473 µs |
+| text | 1 | 1 | 1 | 0 | 1018 | 1.20 | 0 | 81 µs | 3 µs | 100 µs |
+| settings | 37 | 1 | 37 | 0 | 290 | 2.97 | 0 | 31 µs | 16 µs | 263 µs |
+| opacity | 49 | 25 | 27 | 0 | 191 | 2.85 | 1.03 | 11 µs | 37 µs | 293 µs |
+| opacity1 | 1 | 1 | 1 | 0 | 41 | 1.75 | 0 | 4 µs | 2 µs | 105 µs |
+
+"Overdraw": the pixels the quads cover, over the pixels of the target (`GpuRenderer::coverage`). "Pool passes": the pixels of the pool textures that passes draw into, in screens: what a tile GPU loads and stores.
+
+What the counts say:
+
+- **Draw calls were never the cost.** A feed is 2 draw calls and a page of text is 1: every quad is an instance of 48 bytes, clips are a table that the shaders read, and nothing uses a stencil or MSAA. The 37 draw calls of the settings list take 11 to 16 µs to record.
+- **The cost is pixels**: 3.6 times the screen for a feed, and the most costly pixels were ones that nobody sees (points 1 and 2 below).
+- **Passes come from effects only**: a page without filters, group opacity or backdrops is one pass. A bar of glass is 6 passes of its own (a blur of 20 px at three pixels per pixel: halved four times, then across and down), and it cut the page into passes over the whole screen.
+- The showcase, counted without a GPU (`cargo test --release -p showcase --test gpu_counts -- --ignored --nocapture`, 155 demos at 1280 x 820 px): 92 demos have 3 draw calls or fewer and 126 have one pass. The mean is 7.7 draw calls and 3.2 passes. The heaviest: `scrolling/parallax` (136 draw calls, 81 passes, overdraw 23.5), `effects/blend-gallery` (65 passes), `effects/glass` (34 passes).
+
+### What was kept
+
+Each is a commit of its own. Every one leaves the picture the same to the bit: a shared GPU test draws both ways and compares every pixel, and no golden changed.
+
+**1. A shadow under its box is drawn only around the box.** A card with a `box-shadow` was a quad as large as the card that ran the shadow's math (four rows of a Gaussian) for every pixel, and then the card was drawn over it. Now a shadow whose next command is an opaque box is four strips around a hole (four instances; the vertex shader makes each quad from two fields a shadow does not use). A shadow that is cut out under a box one can see through gets the same strips. The hole stays a pixel inside the box, its round corners, its borders and the clip. (A first version forgot the clip: at the edge of a clip the box over the shadow is not opaque. The test found it.)
+
+| GPU time of a frame, shadow as one quad / as strips | scroll | in full |
+|---|---|---|
+| feed | 290 / 188 µs (-35%) | 300 / 199 µs |
+| seethrough | 525 / 332 µs (-37%) | 285 / 163 µs |
+| glass | 991 / 867 µs (-12%) | 1068 / 899 µs |
+| settings (no large shadow) | 343 / 327 µs | 337 / 343 µs |
+
+Overdraw of the feed: 3.63 to 2.80.
+
+**2. The background of a frame is its clear color.** Nearly every UI starts with an opaque rectangle over all of the window. The target was cleared and then that rectangle wrote every pixel again. Now the frame says that it starts with such a rectangle (`Frame::background`); the renderer clears to its color and leaves it out of its draw call. All 155 demos of the showcase have one.
+
+| GPU time of a frame, background drawn / as the clear color | scroll | in full |
+|---|---|---|
+| feed | 145 / 102 µs | 148 / 103 µs |
+| glass | 326 / 277 µs | 335 / 287 µs |
+| text | 86 / 25 µs | 62 / 23 µs |
+| settings | 232 / 188 µs | 293 / 200 µs |
+| opacity1 | 85 / 49 µs | 135 / 82 µs |
+
+About 40 to 50 µs for every frame of every page, at 3 megapixels on a desktop GPU.
+
+**3. Fewer passes over the page under backdrop filters.** A page with a backdrop filter is drawn into a pool texture, and each backdrop cut that pass in two. The last part was drawn into the texture too, and one more pass copied the texture to the frame. Now what follows the last cut is drawn straight into the frame, over the copy; and a backdrop shares the cut before it when nothing drawn since can touch its region (two bars of glass at the two ends of a page).
+
+| glass | before | now |
+|---|---|---|
+| render passes | 16 | 14 |
+| pool passes (screens) | 3.29 | 1.19 |
+| GPU time (best of 12, in turns) | 282 µs | 277 µs |
+
+The time on this GPU is the same: a desktop GPU does not pay for a pass. It was kept for what it takes away on a tile GPU, which loads and stores every tile of a pass: two passes over the whole screen. This is the one change here whose gain in time is not measured.
+
+**4. rf-vulkan: lazily allocated memory for attachments that are never stored** (the multisampled color and the depth of a 3D scene), as Metal's memoryless textures. This GPU has no such memory, so nothing changes here. On a phone it is the memory of the two images: about 44 MB for a scene of 1170 x 1170 px with 4 samples.
+
+Points 1 to 3 together, in one run (`RF_COSTS_COMPARE=before,now`, best of 7, scroll):
+
+| page | GPU time before | now | | render passes | pool passes (screens) |
+|---|---|---|---|---|---|
+| feed | 233 µs | 105 µs | -55% | 1 | 0 |
+| glass | 470 µs | 335 µs | -29% | 16 to 14 | 3.29 to 1.19 |
+| seethrough | 278 µs | 101 µs | -64% | 1 | 0 |
+| frost | 473 µs | 328 µs | -31% | 7 to 6 | 2.43 to 1.38 |
+| text | 100 µs | 54 µs | -46% | 1 | 0 |
+| settings | 263 µs | 224 µs | -15% | 1 | 0 |
+| opacity | 293 µs | 239 µs | -18% | 25 | 1.03 |
+| opacity1 | 105 µs | 65 µs | -38% | 1 | 0 |
+
+The build and record times did not change (the strips are 12 more instances in a feed).
+
+Metal, Direct3D 12 and WebGPU get the same changes: the frame code is shared (`GpuRenderer` over a `Device`), and the one shader change is in `ui.vert`, from which rf-shadergen makes the HLSL, MSL and WGSL. They were type-checked here, not run.
+
+### The CPU renderer: the picture of a shadow
+
+Not a GPU matter, but the same shadow. The CPU renderer worked out the shadow's formula for every pixel of a shadow's picture (the port's `shelf` page: 97 to 127 ms of 178 to 231 ms of raster time were `cpu.shadow`). `shadow::alphas` gives the same numbers to the bit with the work of the border only: the rows between the corners are one row, copied; in a row the pixels far inside the two edges have one value. A test compares it with the formula at every pixel.
+
+| picture of a plain shadow | each pixel | now |
+|---|---|---|
+| a card of 1100 x 900 px, blur 24 | 30.1 ms | 2.9 ms |
+| a book cover of 240 x 340 px, blur 18 | 3.2 ms | 0.8 ms |
+| a button of 200 x 60 px, blur 8 | 0.52 ms | 0.23 ms |
+| a small box with a wide blur (80 x 80 px, blur 60) | 1.83 ms | 1.87 ms |
+
+Box shadows with a radius per corner or a cut (`box_shadow_image`) are as before: the same idea fits them, it is not done. The `shelf` page itself was not run here.
+
+### Device profiles
+
+docs/device-profiles.md has the table. A renderer picks `low`, `normal` or `high` from the memory of the GPU and of the machine; the profile sets the budgets of pictures, of glyphs and paths and of kept layers, the samples of 3D scenes and the cap on animation frames. (The image cache of the UI picks its own budget from the memory of the device: see "Gap 520" above.) Two knobs change pixels, and both were measured before a profile got them:
+
+| knob | what it does | measured | so |
+|---|---|---|---|
+| `picture_density: 2` | on a screen with three pixels per pixel a photo is kept with two thirds of its pixels (44% of the memory) and stretched | feed: 141 to 241 µs of GPU time a frame (the stretched picture is drawn by the shader for transforms) | no profile sets it: it is for an app that is short of memory |
+| `blur_sigma: 2` | a blur works on a picture halved once more | glass: 385 to 359 µs (scroll) and 280 to 280 µs (in full); frost: 410 to 405 µs; one more pass each | no profile sets it: the passes of a blur are small already |
+
+### Tried or looked at, and not done
+
+| What | Why not |
+|---|---|
+| Fewer draw calls by batching quads | Already one draw call for all quads that share a pipeline and two textures: instances, not vertices |
+| Sorting within a stacking context to avoid pipeline switches (the settings list: 37 binds) | Not built. 37 draw calls with their binds record in 11 to 16 µs, and the GPU time of that page is its pixels. An earlier measurement (`BOXES_TAKE_PLAIN` in `boxes.rs`) found that fewer batches with the larger shader cost 16 to 19% more GPU time |
+| Scissor in place of stencil for clips | There is no stencil: clips are numbers in a table that the shaders read |
+| Smaller vertex formats | An instance is 48 bytes and a frame writes only the instances that changed (a feed that scrolls: 10 KB a frame) |
+| Buffers made new in every frame | None are: the buffers of a frame slot grow to a power of two and stay |
+| Load and store of transient attachments | Already `dontCare`, and memoryless on Metal; the lazily allocated memory on Vulkan is point 4 |
+| Group opacity without a layer when the content is one shape | Already done above the renderer (the `opacity1` page has no layer). For content of several shapes that do not overlap, drawing with faded colors rounds in another order than a layer: not the same pixels, so not done |
+| One texture for many small layers (the `opacity` page: 25 passes for 24 tiles) | Not built: it changes the pool, the cache keys and the steps. It is the next thing to look at for pages with many small layers: 25 passes cost 37 µs to record, and a tile GPU pays for each |
+| An opaque box hides what is under it, in general (the card's background under its picture) | Not built. The two cases that cover a whole quad (the shadow, the background) are points 1 and 2 |
+| The partial write of the frame's buffers on Metal (`write_frame_part`) | Not done: Metal writes all instances and clips of a frame, about 10 KB for a feed. A copy of that size is under a microsecond |
+
+Found on the way, not changed: a kept layer (group opacity, a filter) counts as changed in every frame, so a frame that draws only its damage draws the box of every such layer again (the counts test sees 17,600 px at rest for one card with `opacity`). An idle app draws no frame, so this costs only while something else animates.
+
+### New counters
+
+`RenderStats` (and the profiler, with these names): `draw_calls` ("draw calls recorded"), `render_passes` ("render passes"), `pipeline_switches` ("pipeline switches"), `texture_binds` ("texture binds"), `layer_copies` ("layer copies"), `instances` ("instances"), `buffer_bytes` ("buffer bytes written"), `layer_bytes` ("layer bytes"). `GpuRenderer::coverage()` measures overdraw.
+
+A harness with no GPU gets the same numbers from `rf_render::gpu::FrameCounter`: it runs the GPU builder on each display list and counts what a renderer would do. The shared GPU test `counts.rs` compares it with the real renderer frame by frame.
