@@ -4936,7 +4936,8 @@ feature and `RF_INSPECT`. It is never in a shipped release by default.
   collector does, with cursors of its own, turns ticks into nanoseconds
   on the device, and writes lane blocks: the lane's id, kind and name,
   then records with LEB128 numbers, times as differences to the record
-  before. A zone is about 6 bytes (24 in the ring). Each block stands
+  before. A record is 6 to 7 bytes on average (24 in the ring; measured
+  with three zones, a counter and a frame mark per frame). Each block stands
   alone, so a dropped packet breaks nothing after it. Names go beside the
   packet as JSON (`names`, `firstName`), counted per subscriber when an
   event is really sent, so they are never in a dropped packet. No
@@ -4992,10 +4993,27 @@ feature and `RF_INSPECT`. It is never in a shipped release by default.
   The app's picture in the remote inspector needs the CPU renderer in
   the phone's build.
 
+**Where it is.** `rf-trace/src/stream.rs` (the packet, `Sender`),
+`rf-trace/src/collect.rs` (`Collector::remote`, `feed`; one `apply` for
+local and remote lanes), `rf-inspect/src/server.rs` (`ProfileSub`: the
+subscriber's ring and rate), `rf-inspect/src/remote.rs` (the listener and
+`pair_request`, a child module compiled only when built),
+`rf-inspect/src/pair.rs` (SHA-256, HMAC, the proofs, the state machine of
+codes, locks and sessions), `rf-inspect/src/client.rs`
+(`connect_remote`, `connect_device` with the session file),
+`rf-app/src/tools.rs` (`remote_options`, `PairingBanner`, `pairing`),
+`rf-inspector/src/remote.rs` (`with_client`, `extra_pane`),
+`tools/rf-inspect-ui/src/lib.rs` (`Viewer`), `tools/rf-inspect`
+(`--connect`, `profile`). Tests: `rf-trace/tests/stream.rs`,
+`rf-profiler/tests/remote.rs`, `rf-inspect/tests/profiler_stream.rs` and
+`remote.rs`, `rf-app/tests/remote_inspect.rs`,
+`tools/rf-inspect-ui/tests/viewer.rs`, `tools/rf-inspect/tests/remote.rs`.
+
 **Not done** (in the guide's list too): discovery, TLS, Perfetto export
 from the stream, the memory tab of the remote profiler. Nothing of this
 was run on a phone: the mobile Rust targets are not on the build
-machine, and there is no device.
+machine, and there is no device. The banner's place (56 pixels from the
+top, to stay clear of a status bar) is a guess until it is seen on one.
 
 ### 8.3 Against other toolkits (`bench/`)
 

@@ -108,6 +108,18 @@ running and gets a new window surface.
 | Languages | The user's languages and regional format (`LocaleList`), read again when the configuration changes |
 | Time zones | rf-intl's `TimeZone::local()` is the zone the user picked (the system property `persist.sys.timezone`, an IANA name such as `Europe/Berlin`); `TZ` comes first when it is set. The zone data is Android's packed `tzdata` file, read in the order of Android's C library: the tzdata module (`/apex/com.android.tzdata/etc/tz/tzdata`), then `/system/usr/share/zoneinfo/tzdata`; before Android 12 first the updates in `/data/misc/zoneinfo/current/tzdata`. A change of the zone shows at the next call |
 
+## Profile and inspect from the desktop
+
+The profiler and the inspector of the desktop (`rf-inspect-ui`, `rf-inspect`) work on an app on the phone or in the emulator, over USB:
+
+```sh
+RF_INSPECT=remote scripts/build_android.sh showcase --device --run   # the app listens on its own 127.0.0.1:47815
+scripts/remote_android.sh --code                                      # adb forward, and the pairing code from the log
+cargo run --release -p rf-inspect-ui -- --connect 127.0.0.1:47815 --profiler
+```
+
+The app shows the pairing code in a banner at the top. A debug build has the listener; a release build only with rf-app's feature `remote-inspect`. `RF_INSPECT=lan` listens on the Wi-Fi address (the manifest has `INTERNET`; the traffic is not encrypted). The inspector's picture of the app needs the `cpu-renderer` feature in the phone's build; the panel and the profiler work without it. See [Remote devices](../guide/inspecting.md#remote-devices). Not run on a phone yet.
+
 ## Not done yet
 
 - **Keyboard avoidance:** nothing scrolls a focused field above the

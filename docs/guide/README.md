@@ -249,7 +249,7 @@ Short pages for one task each, step by step, with one tested example. Each has "
 | [cookbook.md](cookbook.md) | 34 complete recipes: forms, validation, undo, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests, a single binary |
 | [testing.md](testing.md) | `rf-testkit`: drive your app in tests like a user (locators, clicks, keys, waiting, checks, screenshots, goldens) |
 | [memory.md](memory.md) | where the memory goes: categories with live byte counts, snapshots and diffs, leak hints, the whole heap and allocations per zone, `RF_MEMORY_LOG`, counting your own memory |
-| [inspecting.md](inspecting.md) | look into a running app: the inspector (pick, styles, live edits), the inspection protocol, and `rf-inspect` for scripts and AI agents |
+| [inspecting.md](inspecting.md) | look into a running app: the inspector (pick, styles, live edits), the inspection protocol, and `rf-inspect` for scripts and AI agents; an app on a phone from the desktop (USB or Wi-Fi, a pairing code), with the profiler |
 | [editing-layouts.md](editing-layouts.md) | the layout editor: select, move, resize and insert elements in the running app, with write-back into the `.rfml` and `.css` files, a diff, undo, and save as component |
 | [slim-builds.md](slim-builds.md) | a smaller program: the Cargo features of each crate, presets for a slim app and a game, a size table, the game HUD example |
 | [environment.md](environment.md) | every `RF_*` environment variable: its values, its default and the API it mirrors |

@@ -22,7 +22,8 @@ pub const PROTOCOL_VERSION: &str = "0.1";
 /// Every method: name, parameters, what it does. `Inspector.getMethods`
 /// returns the list, and the guide's reference is checked against it.
 pub const METHODS: &[(&str, &str, &str)] = &[
-    ("Inspector.attach", "token", "The first call of a connection: the token of the endpoint file. Returns app, pid, mode, protocolVersion, viewport."),
+    ("Inspector.attach", "token, or proof", "The first call of a connection: the token of the endpoint file. Returns app, pid, mode, protocolVersion, viewport. On the remote listener it comes after Inspector.pair and has the proof of the pairing code (HMAC-SHA256, hex); the answer then also has serverProof and, after a pairing with the code, session (a session token, masked)."),
+    ("Inspector.pair", "clientNonce, sessionId?", "The first call on the remote listener (an app on another device): 16 random bytes as hex. Returns serverNonce, app and protocolVersion. sessionId: use the session token of an earlier pairing in place of the code the app shows. See docs/guide/inspecting.md, Remote devices."),
     ("Inspector.getInfo", "", "App name, pid, mode, protocol version, viewport size and what is in the tree (node count)."),
     ("Inspector.getMethods", "", "This list: name, params and doc of every method."),
     ("DOM.enable", "", "Send DOM.documentUpdated (the tree's structure changed) and DOM.attributesChanged (properties changed) events to this connection."),
