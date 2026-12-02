@@ -1289,8 +1289,13 @@ pub(crate) struct FrameState {
     positioned: FastSet<NodeId>,
     /// The positioned nodes that are lifted for that (z 0, no stacking context).
     pub(crate) auto_lifted: FastSet<NodeId>,
-    /// `positioned` or the display of a node changed: `auto_lifted` is made again.
+    /// `positioned` or the display of a node changed: `auto_lifted` follows.
     positioned_dirty: bool,
+    /// The nodes that made `positioned_dirty` true (`lift_positioned`
+    /// looks at the boxes around them).
+    lift_changed: Vec<NodeId>,
+    /// `auto_lifted` is made from all positioned nodes (after `forget`).
+    lift_all: bool,
     /// `Context::structure_version` when `auto_lifted` was made.
     positioned_version: u64,
     /// What `layers` were made from: the structure version and the sizes
@@ -2165,8 +2170,57 @@ fn depth_under(ctx: &Context, root: NodeId, node: NodeId) -> Option<u32> {
 }
 
 /// `nodes` in the order of the tree (a parent, then what is under it, then
-/// the next sibling).
+/// the next sibling). One walk from the root down the ways to the nodes:
+/// the cost is the nodes on those ways with their children, not the place
+/// of each node among its siblings (a feed of a thousand cards with a
+/// badge each).
 fn tree_order(ctx: &Context, nodes: impl Iterator<Item = NodeId>) -> Vec<NodeId> {
+    let list: Vec<NodeId> = nodes.collect();
+    if list.len() < 2 {
+        return list;
+    }
+    // each node on a way up, with how often it was asked for
+    let mut ways: FastMap<NodeId, u32> = FastMap::default();
+    let mut top: Option<NodeId> = None;
+    for &n in &list {
+        if ctx.node(n).is_none() {
+            return tree_order_by_paths(ctx, list);
+        }
+        *ways.entry(n).or_insert(0) += 1;
+        let mut at = n;
+        while let Some(p) = ctx.node(at).and_then(|x| x.parent) {
+            if ways.contains_key(&p) {
+                at = NodeId::NULL;
+                break;
+            }
+            ways.insert(p, 0);
+            at = p;
+        }
+        // (the top of a way that met no other way: one tree has one)
+        if !at.is_null() {
+            if top.is_some_and(|t| t != at) {
+                return tree_order_by_paths(ctx, list);
+            }
+            top = Some(at);
+        }
+    }
+    let mut out = Vec::with_capacity(list.len());
+    let mut stack: Vec<NodeId> = top.into_iter().collect();
+    while let Some(n) = stack.pop() {
+        for _ in 0..ways.get(&n).copied().unwrap_or(0) {
+            out.push(n);
+        }
+        if out.len() == list.len() {
+            break;
+        }
+        stack.extend(ctx.node(n).map_or(&[][..], |x| &x.children).iter().rev().filter(|c| ways.contains_key(c)));
+    }
+    out
+}
+
+/// [`tree_order`] for nodes of more than one tree, or with nodes that are
+/// gone: by the place of each node among its siblings, from its top down.
+fn tree_order_by_paths(ctx: &Context, nodes: Vec<NodeId>) -> Vec<NodeId> {
     // the place of each node among its siblings, from the root down
     let path = |n: NodeId| {
         let mut path: Vec<usize> = Vec::new();
@@ -2178,7 +2232,7 @@ fn tree_order(ctx: &Context, nodes: impl Iterator<Item = NodeId>) -> Vec<NodeId>
         path.reverse();
         path
     };
-    let mut list: Vec<(Vec<usize>, NodeId)> = nodes.map(|n| (path(n), n)).collect();
+    let mut list: Vec<(Vec<usize>, NodeId)> = nodes.into_iter().map(|n| (path(n), n)).collect();
     list.sort_unstable();
     list.into_iter().map(|e| e.1).collect()
 }
@@ -6885,6 +6939,8 @@ impl FrameState {
         self.lifted.clear();
         self.positioned.clear();
         self.auto_lifted.clear();
+        self.lift_changed.clear();
+        self.lift_all = true;
         self.fixed.clear();
         self.declared_fixed.clear();
         self.sticky.clear();
@@ -9192,11 +9248,12 @@ impl FrameState {
         // boxes when an in-flow sibling follows it (`lift_positioned`)
         let positioned = !stacked && id != pass.root && (cs.positioned || cs.layout.position.out_of_flow()) && cs.layout.display != L::Display::None;
         // (what makes a node in-flow content for its positioned siblings)
-        let flow_of = |s: &ComputedStyle| (s.layout.display == L::Display::None, s.layout.position.out_of_flow(), s.layout.display == L::Display::Contents);
+        let flow_of = |s: &ComputedStyle| (s.layout.display == L::Display::None, s.layout.position.out_of_flow(), s.layout.display == L::Display::Contents, s.contents_box);
         let old_flow = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| flow_of(&l.style));
         let old_stacked = self.lifted.contains(&id) && !self.auto_lifted.contains(&id);
         if positioned != self.positioned.contains(&id) || (!self.positioned.is_empty() && (old_flow != Some(flow_of(&cs)) || old_stacked != stacked)) {
             self.positioned_dirty = true;
+            self.lift_changed.push(id);
             if positioned {
                 self.positioned.insert(id);
             } else {
@@ -10620,76 +10677,139 @@ impl FrameState {
         out
     }
 
+    /// The positioned children of the box `parent` that are lifted (see
+    /// `auto_lifted`), into `want`, and all its positioned children into
+    /// `kids`. `text`, `anon`: the types of a text and of the anonymous
+    /// text of the HTML preset.
+    fn lift_in(&self, ctx: &Context, parent: NodeId, text: Option<TypeId>, anon: Option<TypeId>, kids: &mut Vec<NodeId>, want: &mut Vec<NodeId>) {
+        kids.clear();
+        want.clear();
+        let is_anon = |n: NodeId| anon.is_some() && ctx.node(n).map(|x| x.ty) == anon;
+        // (the positioned boxes of an anonymous text belong to the block
+        // around it: see below)
+        if is_anon(parent) {
+            return;
+        }
+        let mut all = self.box_children(ctx, parent);
+        // (a positioned box in the anonymous text of the HTML preset is one
+        // of the block's positioned boxes, after that text: CSS paints it
+        // with them, after a positioned sibling before the text; gap 361)
+        if anon.is_some() && all.iter().any(|&c| is_anon(c)) {
+            all = all.into_iter().flat_map(|c| std::iter::once(c).chain(if is_anon(c) { self.box_children(ctx, c) } else { Vec::new() }.into_iter().filter(|n| self.positioned.contains(n)))).collect();
+        }
+        kids.extend(all.iter().copied().filter(|c| self.positioned.contains(c)));
+        // (the boxes in a text flow with it)
+        if kids.is_empty() || text.is_some_and(|t| ctx.node(parent).is_some_and(|pn| ctx.registry().is_a(pn.ty, t))) {
+            return;
+        }
+        let mut flow_after = false;
+        for &c in all.iter().rev() {
+            if self.positioned.contains(&c) {
+                if flow_after {
+                    want.push(c);
+                }
+            } else if !self.lifted.contains(&c) {
+                flow_after |= self.layout_style(c).is_some_and(|s| s.layout.display != L::Display::None && !s.layout.position.out_of_flow());
+            }
+        }
+        // (the positioned siblings after a lifted one are drawn after it)
+        let mut lifting = false;
+        for &c in &all {
+            if self.positioned.contains(&c) {
+                if lifting && !want.contains(&c) {
+                    want.push(c);
+                }
+                lifting |= want.contains(&c);
+            }
+        }
+    }
+
+    /// The box that the children of `node` are children of: `node`, or
+    /// the box around it when it has none (`display: contents`).
+    fn box_of(&self, ctx: &Context, node: NodeId) -> Option<NodeId> {
+        match self.layout_style(node).is_some_and(|s| s.layout.display == L::Display::Contents && !s.contents_box) {
+            true => self.box_parent(ctx, node),
+            false => Some(node),
+        }
+    }
+
+    /// `auto_lifted` follows the tree and the styles. Only the boxes with
+    /// a change among their children are looked at: a box whose child
+    /// list changed, and the box around a node that is positioned, in
+    /// the flow or lifted in another way than before (`lift_changed`). A
+    /// row that lands in a long feed of cards with badges costs its own
+    /// boxes.
     fn lift_positioned(&mut self, ctx: &Context) {
+        use rf_core::tree::dirty::CHILDREN;
         let version = ctx.structure_version();
         if !self.positioned_dirty && version == self.positioned_version {
             return;
         }
+        let structure = version != self.positioned_version;
         (self.positioned_dirty, self.positioned_version) = (false, version);
+        let changed = std::mem::take(&mut self.lift_changed);
+        let all = std::mem::take(&mut self.lift_all);
         if self.positioned.is_empty() && self.auto_lifted.is_empty() {
             return;
         }
         let text = ctx.registry().find(atoms::TEXT);
-        // (a positioned box in the anonymous text of the HTML preset is one
-        // of the block's positioned boxes, after that text: CSS paints it
-        // with them, after a positioned sibling before the text; gap 361)
         let anon = ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| ctx.registry().find(a));
-        let in_anon: Vec<(NodeId, NodeId)> = match anon {
-            Some(a) => tree_order(ctx, self.positioned.iter().copied()).into_iter().filter_map(|n| self.box_parent(ctx, n).filter(|&t| ctx.node(t).is_some_and(|x| x.ty == a)).map(|t| (t, n))).collect(),
-            None => Vec::new(),
-        };
-        // (siblings through nodes without a box: the anonymous text of the
-        // HTML preset in a flex container, say)
-        let mut parents: Vec<NodeId> = self.positioned.iter().filter_map(|&n| self.box_parent(ctx, n)).collect();
-        parents.extend(in_anon.iter().filter_map(|&(t, _)| self.box_parent(ctx, t)));
+        // the boxes to look at
+        let mut parents: Vec<NodeId> = Vec::new();
+        if all {
+            parents.extend(self.positioned.iter().filter_map(|&n| self.box_parent(ctx, n)));
+        } else {
+            for &n in &changed {
+                if ctx.node(n).is_some() {
+                    // (the node itself too, when it has a box: its
+                    // children may be its own now, or no longer)
+                    parents.extend(self.box_of(ctx, n));
+                    parents.extend(self.box_parent(ctx, n));
+                }
+            }
+            if structure {
+                parents.extend(ctx.tree().changed().iter().filter(|&&n| ctx.node(n).is_some_and(|x| x.dirty & CHILDREN != 0)).filter_map(|&n| self.box_of(ctx, n)));
+            }
+        }
+        // (the positioned boxes of an anonymous text: with the block around it)
+        if anon.is_some() {
+            let around: Vec<NodeId> = parents.iter().filter(|&&p| ctx.node(p).map(|x| x.ty) == anon).filter_map(|&p| self.box_parent(ctx, p)).collect();
+            parents.extend(around);
+        }
         parents.sort_unstable();
         parents.dedup();
-        let mut want: FastSet<NodeId> = FastSet::default();
+        let (mut kids, mut want) = (Vec::new(), Vec::new());
+        let mut moved = false;
         for p in parents {
-            // (the boxes in a text flow with it)
-            if let (Some(t), Some(pn)) = (text, ctx.node(p))
-                && ctx.registry().is_a(pn.ty, t)
-            {
-                continue;
-            }
-            let mut kids = self.box_children(ctx, p);
-            if in_anon.iter().any(|&(t, _)| kids.contains(&t)) {
-                kids = kids.into_iter().flat_map(|c| std::iter::once(c).chain(in_anon.iter().filter(move |&&(t, _)| t == c).map(|&(_, n)| n))).collect();
-            }
-            let kids = &kids[..];
-            let mut flow_after = false;
-            for &c in kids.iter().rev() {
-                if self.positioned.contains(&c) {
-                    if flow_after {
-                        want.insert(c);
+            self.lift_in(ctx, p, text, anon, &mut kids, &mut want);
+            for &c in &kids {
+                if want.contains(&c) {
+                    if self.auto_lifted.insert(c) {
+                        self.lifted.insert(c);
+                        moved = true;
                     }
-                } else if !self.lifted.contains(&c) {
-                    flow_after |= self.layout_style(c).is_some_and(|s| s.layout.display != L::Display::None && !s.layout.position.out_of_flow());
-                }
-            }
-            // (the positioned siblings after a lifted one are drawn after it)
-            let mut lifting = false;
-            for &c in kids {
-                if self.positioned.contains(&c) {
-                    if lifting {
-                        want.insert(c);
-                    }
-                    lifting |= want.contains(&c);
+                } else if self.auto_lifted.remove(&c) {
+                    self.lifted.remove(&c);
+                    moved = true;
                 }
             }
         }
-        if want == self.auto_lifted {
+        // (tests: the same as from all the boxes)
+        #[cfg(test)]
+        {
+            let mut parents: Vec<NodeId> = self.positioned.iter().filter_map(|&n| self.box_parent(ctx, n)).collect();
+            let around: Vec<NodeId> = parents.iter().filter(|&&p| anon.is_some() && ctx.node(p).map(|x| x.ty) == anon).filter_map(|&p| self.box_parent(ctx, p)).collect();
+            parents.extend(around);
+            let mut full: FastSet<NodeId> = FastSet::default();
+            for p in parents {
+                self.lift_in(ctx, p, text, anon, &mut kids, &mut want);
+                full.extend(want.iter().copied());
+            }
+            assert!(full == self.auto_lifted, "lift_positioned: the boxes with a change gave {:?}, all the boxes give {full:?}", self.auto_lifted);
+        }
+        if !moved {
             return;
         }
-        for &n in &self.auto_lifted {
-            if !want.contains(&n) {
-                self.lifted.remove(&n);
-            }
-        }
-        for &n in &want {
-            self.lifted.insert(n);
-        }
-        self.auto_lifted = want;
         // (another paint order: no kept piece holds)
         self.kept.drop_all();
         self.style_moved = true;

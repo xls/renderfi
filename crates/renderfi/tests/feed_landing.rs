@@ -56,4 +56,6 @@ fn new_rows_allocate_the_same_at_the_end_of_a_long_list() {
     println!("{NEW} rows, {nodes} nodes: {short} allocations after 12 rows ({:.1} per node), {long} after 96 rows", short as f64 / nodes as f64);
     assert_eq!(nodes, long_nodes, "the same rows land");
     assert!(short as f64 <= PER_NODE * nodes as f64, "{short} allocations for {nodes} new nodes: over {PER_NODE} per node");
+    // (not the same to the last one: a list that grows doubles its room at another moment)
+    assert!((long as f64 - short as f64).abs() <= 0.03 * short as f64, "{short} allocations after 12 rows, {long} after 96: the list's length counts");
 }
