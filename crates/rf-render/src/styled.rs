@@ -490,9 +490,175 @@ pub fn box_shadow_alpha(px: f32, py: f32, rect: [f32; 4], radii: &Radii, sigma: 
     }
 }
 
+/// The alpha of every pixel of a box shadow's picture, `w x h` pixels (what
+/// the CPU renderer draws as an image): the same numbers, to the bit, as
+/// [`box_shadow_alpha`] at each pixel's center, with less work, like
+/// `shadow::alphas` for a plain shadow.
+///
+/// - The rows between the corners and the blur of the top and bottom
+///   edges are one row when the cut is the same in them too (no cut, all
+///   outside it, or between its corners): it is worked out once and copied.
+/// - In a row, the pixels far inside the left and right edges all have one
+///   shadow value: there the two `erf` of each of the four samples are
+///   exactly 1 and -1.
+/// - The cut's coverage is exactly 0 outside its box and exactly 1 inside
+///   it between its corners, and between the columns of its corners it is
+///   one number for a row.
+///
+/// So the work is about the borders of the two shapes, not the area.
+pub fn box_shadow_alphas(w: u32, h: u32, rect: [f32; 4], radii: &Radii, sigma: f32, cut: Option<(bool, [f32; 4], Radii)>) -> Vec<f32> {
+    let (w, h) = (w as usize, h as usize);
+    let mut out = vec![0.0f32; w * h];
+    let half = ((rect[2] - rect[0]) * 0.5, (rect[3] - rect[1]) * 0.5);
+    let finite = |r: &[f32; 4], c: &Radii| r.iter().chain(c.0.iter().flatten()).all(|v| v.is_finite());
+    let numbers = finite(&rect, radii) && cut.is_none_or(|(_, r, c)| finite(&r, &c));
+    // (as in `shadow_alpha`: the box must have a size and the blur must be one)
+    if !(half.0 > 0.0 && half.1 > 0.0 && sigma >= 0.01 && sigma.is_finite() && numbers) {
+        for y in 0..h {
+            for x in 0..w {
+                out[y * w + x] = box_shadow_alpha(x as f32 + 0.5, y as f32 + 0.5, rect, radii, sigma, cut);
+            }
+        }
+        return out;
+    }
+    let center = ((rect[0] + rect[2]) * 0.5, (rect[1] + rect[3]) * 0.5);
+    // the largest radius of two corners, across (0) or down (1)
+    let largest = |c: &Radii, a: usize, b: usize, axis: usize| c.0[a][axis].max(c.0[b][axis]);
+    // A row whose four samples all see the straight part of the left and
+    // right edges, with all of the blur inside the box from top to bottom
+    // (half a pixel of room for the rounding of the numbers).
+    let same_row = |y: usize| {
+        let d = y as f32 + 0.5 - center.1;
+        half.1 + d - 3.0 * sigma >= largest(radii, 0, 1, 1) + 0.5 && half.1 - d - 3.0 * sigma >= largest(radii, 3, 2, 1) + 0.5
+    };
+    // A pixel this far inside both edges, whatever their corners take
+    // away: the arguments of `erf` are 6 and more, where it is exactly 1.
+    let flat = |x: usize| {
+        let d = x as f32 + 0.5 - center.0;
+        half.0 - largest(radii, 0, 3, 0) + d >= 8.6 * sigma + 0.5 && half.0 - largest(radii, 1, 2, 0) - d >= 8.6 * sigma + 0.5
+    };
+    let (first_flat, last_flat) = ((0..w).find(|&x| flat(x)).unwrap_or(w), (0..w).rev().find(|&x| flat(x)).unwrap_or(0));
+    // The cut along one axis (0: across, 1: down), at the pixel center
+    // `p`. 0: outside the cut's box, the coverage is 0. 1: inside it and
+    // not next to a corner. 2: at an edge or next to a corner.
+    let cut_part = |p: f32, axis: usize| -> u8 {
+        let Some((_, r, c)) = &cut else { return 1 };
+        let (lo, hi) = (r[axis], r[axis + 2]);
+        let (half, d) = ((hi - lo) * 0.5, (p - (lo + hi) * 0.5).abs());
+        // (a cut without a size covers nothing)
+        if (r[2] - r[0]) * 0.5 <= 0.0 || (r[3] - r[1]) * 0.5 <= 0.0 || d - half >= 0.51 {
+            return 0;
+        }
+        // (corners 0 and 1 are at the top, 0 and 3 at the left)
+        let (first, last) = if axis == 0 { (largest(c, 0, 3, 0), largest(c, 1, 2, 0)) } else { (largest(c, 0, 1, 1), largest(c, 3, 2, 1)) };
+        if half - d >= 0.51 && p - lo >= first + 0.01 && hi - p >= last + 0.01 { 1 } else { 2 }
+    };
+    let columns: Vec<u8> = (0..w).map(|x| cut_part(x as f32 + 0.5, 0)).collect();
+    // the first row of each kind that others are copies of (by the cut's part)
+    let mut copied: [Option<usize>; 2] = [None; 2];
+    for y in 0..h {
+        let (row, py) = (y * w, y as f32 + 0.5);
+        let part = cut_part(py, 1);
+        if part < 2 && same_row(y) {
+            if let Some(from) = copied[part as usize] {
+                out.copy_within(from * w..from * w + w, row);
+                continue;
+            }
+            copied[part as usize] = Some(y);
+        }
+        // (worked out at the first pixel that needs them)
+        let (mut flat_alpha, mut between) = (None, None);
+        for x in 0..w {
+            let px = x as f32 + 0.5;
+            let a = if x >= first_flat && x <= last_flat { *flat_alpha.get_or_insert_with(|| shadow_alpha(px, py, rect, radii, sigma)) } else { shadow_alpha(px, py, rect, radii, sigma) };
+            out[row + x] = match &cut {
+                None => a,
+                Some((inside, r, c)) => {
+                    let covered = match (part, columns[x]) {
+                        (0, _) | (_, 0) => 0.0,
+                        (1, 1) => 1.0,
+                        // between the columns of the corners: the row's own number
+                        (_, 1) => *between.get_or_insert_with(|| coverage(px, py, *r, c)),
+                        _ => coverage(px, py, *r, c),
+                    };
+                    if *inside { (1.0 - a) * covered } else { a * (1.0 - covered) }
+                }
+            };
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `box_shadow_alphas` is `box_shadow_alpha` at every pixel, to the
+    /// bit: a radius per corner, cuts inside and outside, small and large
+    /// blurs, shapes that leave the picture.
+    #[test]
+    fn the_picture_of_a_box_shadow_is_the_formula_at_each_pixel() {
+        let odd = Radii([[40.0, 20.0], [0.0, 0.0], [12.0, 30.0], [8.0, 8.0]]);
+        type Cut = Option<(bool, [f32; 4], Radii)>;
+        let cases: Vec<(u32, u32, [f32; 4], Radii, f32, Cut)> = vec![
+            // no cut: a radius per corner (a plain radius is `shadow::alphas`)
+            (300, 220, [30.0, 30.0, 270.0, 190.0], odd, 9.0, None),
+            (640, 480, [70.5, 60.25, 569.5, 420.75], Radii::uniform(40.0), 12.0, None),
+            // the shadow of a card one can see through: cut out under the card
+            (420, 330, [40.0, 46.0, 380.0, 296.0], Radii::uniform(14.0), 12.0, Some((false, [40.0, 40.0, 380.0, 290.0], Radii::uniform(14.0)))),
+            (421, 333, [40.3, 46.7, 380.3, 296.7], odd, 6.5, Some((false, [38.3, 40.7, 382.3, 290.7], odd))),
+            // an inset shadow: inside the cut only
+            (360, 260, [-20.0, 10.0, 340.0, 290.0], Radii::uniform(20.0), 10.0, Some((true, [0.0, 0.0, 360.0, 260.0], Radii::uniform(24.0)))),
+            (200, 400, [8.5, 14.5, 190.5, 380.5], odd.clamped(182.0, 366.0), 20.0, Some((true, [0.5, 0.5, 199.5, 399.5], Radii([[30.0, 30.0], [0.0, 0.0], [50.0, 10.0], [0.0, 0.0]])))),
+            // a small box with a wide blur, a cut with no size, a cut away from the picture, no blur
+            (140, 120, [50.0, 40.0, 90.0, 80.0], Radii::uniform(6.0), 15.0, Some((false, [50.0, 40.0, 90.0, 80.0], Radii::ZERO))),
+            (180, 150, [20.0, 20.0, 160.0, 130.0], Radii::uniform(10.0), 5.0, Some((false, [60.0, 60.0, 60.0, 100.0], Radii::ZERO))),
+            (180, 150, [20.0, 20.0, 160.0, 130.0], Radii::uniform(10.0), 5.0, Some((true, [400.0, 20.0, 500.0, 130.0], Radii::uniform(4.0)))),
+            (90, 70, [10.0, 10.0, 80.0, 60.0], odd.clamped(70.0, 50.0), 0.0, Some((false, [20.0, 20.0, 70.0, 50.0], Radii::uniform(5.0)))),
+            (801, 603, [30.0, 30.0, 771.0, 573.0], Radii([[90.0, 60.0], [10.0, 80.0], [0.0, 0.0], [45.0, 45.0]]), 1.5, Some((false, [30.0, 28.0, 771.0, 571.0], Radii::uniform(33.0)))),
+        ];
+        let mut copies = 0;
+        for (w, h, rect, radii, sigma, cut) in cases {
+            let fast = box_shadow_alphas(w, h, rect, &radii, sigma, cut);
+            let mut same_rows = 0;
+            for y in 0..h {
+                for x in 0..w {
+                    let want = box_shadow_alpha(x as f32 + 0.5, y as f32 + 0.5, rect, &radii, sigma, cut);
+                    let got = fast[(y * w + x) as usize];
+                    assert_eq!(got.to_bits(), want.to_bits(), "{w}x{h} {rect:?} sigma {sigma} cut {cut:?}: pixel {x}, {y}: {got} against {want}");
+                }
+                same_rows += (y > 0 && fast[(y * w) as usize..((y + 1) * w) as usize] == fast[((y - 1) * w) as usize..(y * w) as usize]) as u32;
+            }
+            copies += (same_rows > h / 3) as u32;
+        }
+        assert!(copies >= 5, "the large boxes have rows that are the same: {copies}");
+    }
+
+    /// `cargo test --release -p rf-render --lib box_shadow_picture_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn box_shadow_picture_cost() {
+        let card = |w: f32, h: f32, reach: f32| [reach, reach, reach + w, reach + h];
+        for (name, w, h, rect, radii, sigma, cut) in [
+            ("a card one can see through, 1100 x 900, blur 24", 1174u32, 986u32, card(1100.0, 900.0, 37.0), Radii::uniform(42.0), 12.0f32, Some((false, [37.0, 25.0, 1137.0, 925.0], Radii::uniform(42.0)))),
+            ("a book cover, 240 x 340, blur 18, a radius per corner", 296, 396, card(240.0, 340.0, 28.0), Radii([[6.0, 6.0], [18.0, 18.0], [18.0, 18.0], [6.0, 6.0]]), 9.0, None),
+            ("an inset shadow, 600 x 400, blur 30", 600, 400, [-10.0, 10.0, 610.0, 430.0], Radii::uniform(16.0), 15.0, Some((true, [0.0, 0.0, 600.0, 400.0], Radii::uniform(16.0)))),
+            ("a small box with a wide blur, 80 x 80, blur 60", 262, 262, card(80.0, 80.0, 91.0), Radii([[8.0, 8.0], [0.0, 0.0], [8.0, 8.0], [0.0, 0.0]]), 30.0, None),
+        ] {
+            let time = |f: &dyn Fn() -> f32| {
+                let mut best = f64::MAX;
+                for _ in 0..7 {
+                    let t0 = rf_util::time::Instant::now();
+                    std::hint::black_box(f());
+                    best = best.min(t0.elapsed().as_secs_f64() * 1e3);
+                }
+                best
+            };
+            let each = time(&|| (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| box_shadow_alpha(x as f32 + 0.5, y as f32 + 0.5, rect, &radii, sigma, cut)).sum());
+            let fast = time(&|| box_shadow_alphas(w, h, rect, &radii, sigma, cut).iter().sum());
+            println!("{name}: each pixel {each:.2} ms, now {fast:.2} ms ({:.1} times)", each / fast);
+        }
+    }
 
     #[test]
     fn radii_follow_the_css_rules() {

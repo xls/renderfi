@@ -1980,15 +1980,24 @@ fn shadow_image(w: u32, h: u32, reach: f32, radius: f32, sigma: f32, color: u32)
 
 /// The image of a box shadow: `color` times `styled::box_shadow_alpha`,
 /// premultiplied. The shapes are seen from the image's top left corner.
+/// `styled::box_shadow_alphas` gives the same numbers with the work of the
+/// borders of the shadow and of its cut only.
 fn box_shadow_image(w: u32, h: u32, shape: [f32; 4], radii: &Radii, sigma: f32, cut: Option<(bool, [f32; 4], Radii)>, color: u32) -> Surface {
     let mut s = Surface::new(w.max(1), h.max(1));
     let ca = (color >> 24) as f32 / 255.0;
+    let alphas = crate::styled::box_shadow_alphas(w, h, shape, radii, sigma, cut);
     let (pixels, stride) = s.pixels_mut();
+    // (the pixel of the alpha before: long runs have one value)
+    let mut last = (f32::NAN.to_bits(), 0u32);
     for y in 0..h {
         for x in 0..w {
-            let a = crate::styled::box_shadow_alpha(x as f32 + 0.5, y as f32 + 0.5, shape, radii, sigma, cut) * ca;
-            let ch = |shift: u32| (((color >> shift) & 0xFF) as f32 * a).round() as u32;
-            pixels[(y * stride + x) as usize] = (((a * 255.0).round() as u32) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0);
+            let alpha = alphas[(y * w + x) as usize];
+            if alpha.to_bits() != last.0 {
+                let a = alpha * ca;
+                let ch = |shift: u32| (((color >> shift) & 0xFF) as f32 * a).round() as u32;
+                last = (alpha.to_bits(), (((a * 255.0).round() as u32) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0));
+            }
+            pixels[(y * stride + x) as usize] = last.1;
         }
     }
     s
