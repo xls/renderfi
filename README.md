@@ -531,7 +531,7 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 ## What is missing
 
 - iOS: runs (drawing, touch, audio, services); composing text with an input method, keyboard avoidance and VoiceOver are open ([ios.md](docs/platforms/ios.md#not-done-yet)).
-- Android: runs in the emulator (drawing, touch, the keyboard, sound, the network, files, haptics); not yet run on a phone; keyboard avoidance, TalkBack and asking for permissions at run time are open ([android.md](docs/platforms/android.md#not-done-yet)).
+- Android: runs on a phone and in the emulator (drawing, touch, the keyboard, sound, the network, files, haptics); keyboard avoidance, TalkBack and asking for permissions at run time are open ([android.md](docs/platforms/android.md#not-done-yet)).
 - Video: `rf-video` plays pictures in `<video>` ([video.md](docs/guide/video.md)); no sound yet, and only Linux has a system decoder (GStreamer).
 - CSS and the web platform: the parity matrix counts what is done
   ([parity.md](docs/parity.md)):

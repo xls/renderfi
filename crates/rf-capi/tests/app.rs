@@ -343,6 +343,10 @@ fn app_functions_check_their_arguments_and_threads() {
     }
 }
 
+fn haptic_info(haptic: RfHaptic, delay_ns: u64) -> RfHapticInfo {
+    RfHapticInfo { sType: RF_STRUCTURE_TYPE_HAPTIC_INFO, pNext: std::ptr::null(), haptic, delayNs: delay_ns }
+}
+
 #[test]
 fn a_haptic_can_be_prepared_before_it_plays() {
     unsafe {
@@ -350,9 +354,14 @@ fn a_haptic_can_be_prepared_before_it_plays() {
         // the headless platform records haptics; it has nothing to get ready
         assert_eq!(rfPrepareHaptic(app, RF_HAPTIC_SELECTION), RF_EMPTY);
         assert_eq!(rfPrepareHaptic(app, RF_HAPTIC_SELECTION), RF_EMPTY, "again: no harm");
-        assert_eq!(rfPlayHaptic(app, RF_HAPTIC_SELECTION), RF_SUCCESS);
+        assert_eq!(rfPlayHaptic(app, &haptic_info(RF_HAPTIC_SELECTION, 0)), RF_SUCCESS);
         assert_eq!(rfPrepareHaptic(app, 99), RF_ERROR_INVALID_ARGUMENT);
-        assert_eq!(rfPlayHaptic(app, -1), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfPlayHaptic(app, &haptic_info(-1, 0)), RF_ERROR_INVALID_ARGUMENT);
+        let wrong = RfHapticInfo { sType: RF_STRUCTURE_TYPE_SCROLL_TO_INFO, ..haptic_info(RF_HAPTIC_LIGHT, 0) };
+        assert_eq!(rfPlayHaptic(app, &wrong), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfPlayHaptic(app, std::ptr::null()), RF_ERROR_INVALID_ARGUMENT);
+        // a haptic after a delay: the loop plays it then
+        assert_eq!(rfPlayHaptic(app, &haptic_info(RF_HAPTIC_HEAVY, 5_000_000)), RF_SUCCESS);
         assert_eq!(rfPrepareHaptic(std::ptr::null_mut(), RF_HAPTIC_LIGHT), RF_ERROR_INVALID_HANDLE);
         rfDestroyApp(app);
     }

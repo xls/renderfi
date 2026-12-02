@@ -256,7 +256,8 @@ struct Intersect {
     /// nodes were last filed under their parents: a layout with the same
     /// tree files none.
     filed: u64,
-    /// A node is new: look at all of them.
+    /// A node is new (it has no entry yet): its parent is in `hot`, and
+    /// the nodes are filed under their parents again.
     fresh: bool,
 }
 
@@ -1008,11 +1009,12 @@ impl Ui {
         // The parents to look at. With the window as the root: those near
         // the view (a walk down the tree that leaves out what draws far
         // from it, `FrameState::near_nodes`), and those with a node that
-        // was in view or past a threshold (it may have left). The others
-        // stay out of view: nothing to tell. A feed of cards with an
-        // observed picture each costs the cards near the view.
+        // was in view or past a threshold (it may have left) or with a
+        // new node (`hot`). The others stay out of view: nothing to tell.
+        // A feed of cards with an observed picture each costs the cards
+        // near the view, and a page of new cards costs the new ones.
         let near = match (root, view) {
-            (None, Some(v)) if !fresh => {
+            (None, Some(v)) => {
                 let mut found = Vec::new();
                 let want = |n: NodeId| parents.contains_key(&n);
                 self.frame.near_nodes(&self.ctx, &self.input.scroll, v, &|size| resolve_margin(&scroll_margin, size), &want, &mut found).then_some(found)
@@ -1072,7 +1074,9 @@ impl Ui {
                     Inside::All => false,
                     Inside::Clip { clip, off, origin } => far(group.0, *origin, *off, *clip),
                 };
-                if away && group.1 == 0 && !fresh {
+                // (a group with a new node counts it as one to look at:
+                // it gets its first entry wherever it is)
+                if away && group.1 == 0 {
                     skipped += 1;
                     continue;
                 }
@@ -1158,7 +1162,14 @@ impl Ui {
                 (self.handler_of(node, atoms::ON_RESIZE), a)
             }
             ObserverKind::Intersection => {
-                let _ = self.ctx.set(node, atoms::IN_VIEW, e.is_intersecting);
+                // (the first entry of a node that is not in view: `in-view`
+                // is false without being set, for `get` and for selectors.
+                // Setting it would style each new row of a feed once more
+                // in the next update, for nothing. A signal bound to it
+                // gets the `false`.)
+                if e.is_intersecting || self.ctx.get_set(node, atoms::IN_VIEW).is_some() || self.signals.binds_any(node, &[atoms::IN_VIEW]) {
+                    let _ = self.ctx.set(node, atoms::IN_VIEW, e.is_intersecting);
+                }
                 if e.is_intersecting && self.ctx.get_set(node, atoms::INTERSECT_ONCE) == Some(&Value::Bool(true)) {
                     // triggerOnce: seen once, it is no longer watched
                     self.set_observe_marks(node, Some(Marks { resize: self.observers.marked.get(&node).is_some_and(|m| m.resize), intersect: None }));

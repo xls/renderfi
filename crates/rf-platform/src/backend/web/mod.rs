@@ -74,7 +74,7 @@ mod js {
         pub fn rf_web_timer(ms: f64);
         pub fn rf_web_set_title(text: *const u8, len: usize);
         /// `navigator.vibrate(ms)`: 1 when the browser has it.
-        pub fn rf_web_vibrate(ms: u32) -> u32;
+        pub fn rf_web_vibrate(ms: u32, delay_ms: u32) -> u32;
         /// The CSS `cursor` of the canvas.
         pub fn rf_web_set_cursor(name: *const u8, len: usize);
         pub fn rf_web_clipboard_write(text: *const u8, len: usize);
@@ -783,6 +783,15 @@ impl BackendImpl for WebBackend {
     /// `navigator.vibrate` (Android browsers; Safari has none): a short
     /// buzz, longer for the heavier kinds.
     fn haptic(&self, haptic: crate::Haptic) -> bool {
+        self.haptic_after(haptic, Duration::ZERO).unwrap_or(false)
+    }
+
+    fn has_haptics(&self) -> bool {
+        true
+    }
+
+    /// The same after `delay`, with `setTimeout`.
+    fn haptic_after(&self, haptic: crate::Haptic, delay: Duration) -> Option<bool> {
         use crate::Haptic as H;
         let ms = match haptic {
             H::Selection | H::Rigid => 8,
@@ -792,7 +801,8 @@ impl BackendImpl for WebBackend {
             H::Warning => 35,
             H::Error => 50,
         };
-        unsafe { js::rf_web_vibrate(ms) != 0 }
+        let delay = ((delay.as_micros() + 500) / 1000).min(u32::MAX as u128) as u32;
+        Some(unsafe { js::rf_web_vibrate(ms, delay) != 0 })
     }
 
     fn set_prevent_quit(&self, prevent: bool) {

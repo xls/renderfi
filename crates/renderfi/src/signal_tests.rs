@@ -965,3 +965,35 @@ fn a_repeat_in_a_row_shows_the_list_of_that_row() {
     ui.update(400.0, 300.0);
     assert_eq!(tasks(&ui), ["Plan", "Build", "Ship", "Tell"]);
 }
+
+/// The table of names finds every signal when paths share a hash, also
+/// after some of them went and came again (the test makes the hash
+/// narrow: four values for all paths).
+#[test]
+fn names_with_the_same_hash_are_told_apart() {
+    let mut ui = Ui::with_threads(1);
+    ui.signals.ids.narrow = true;
+    let row = |i: usize| Row::new(format!("k{i}")).with("a", Value::Int(i as i64)).with("b", format!("b{i}"));
+    ui.set_list("rows", (0..40).map(row).collect());
+    let check = |ui: &Ui, there: &dyn Fn(usize) -> bool| {
+        for i in 0..40 {
+            let (a, b) = (ui.data(&format!("rows.k{i}.a")).cloned(), ui.data(&format!("rows.k{i}.b")).cloned());
+            match there(i) {
+                true => assert_eq!((a, b), (Some(Value::Int(i as i64)), Some(Value::from(format!("b{i}")))), "row {i}"),
+                false => assert_eq!((a, b), (None, None), "row {i} is gone"),
+            }
+        }
+    };
+    check(&ui, &|_| true);
+    assert_eq!(ui.data("rows.k40.a"), None);
+    // every third row goes: the names after each in the table are still found
+    ui.set_list("rows", (0..40).filter(|i| i % 3 != 0).map(row).collect());
+    ui.update(100.0, 100.0);
+    check(&ui, &|i| i % 3 != 0);
+    assert_eq!(ui.data_paths().iter().filter(|p| p.starts_with("rows.k")).count(), 2 * 26);
+    // and they come again
+    ui.set_list("rows", (0..40).map(row).collect());
+    ui.update(100.0, 100.0);
+    check(&ui, &|_| true);
+    assert_eq!(ui.signal_stats().signals, ui.data_paths().len());
+}

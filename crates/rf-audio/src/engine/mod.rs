@@ -39,6 +39,7 @@ use graph::*;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use rf_util::time::Instant;
 
 /// A channel of the mixer: a track, a bus, a send or the master.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -64,7 +65,7 @@ pub struct Source {
 pub(crate) enum SourceKind {
     Silence,
     Tone { wave: Wave, freq: f32, level: f32 },
-    Clip { clip: Arc<Clip>, interp: Interp },
+    Clip(ClipPlayer),
     Input { channel: u16, stereo: bool },
 }
 
@@ -80,15 +81,66 @@ impl Source {
         Source { kind: SourceKind::Tone { wave, freq, level } }
     }
 
-    /// A clip player. It stays stopped until [`Mixer::play`].
+    /// A clip player with the default voices ([`ClipPlayer::new`]) and
+    /// interpolation `interp`. It is silent until [`Mixer::play`].
     pub fn clip(clip: Arc<Clip>, interp: Interp) -> Source {
-        Source { kind: SourceKind::Clip { clip, interp } }
+        Source::clip_player(ClipPlayer { interp, ..ClipPlayer::new(clip) })
+    }
+
+    /// A clip player. It is silent until [`Mixer::play`].
+    pub fn clip_player(player: ClipPlayer) -> Source {
+        Source { kind: SourceKind::Clip(player) }
     }
 
     /// Device input: `channel` (and the next one when `stereo`) of the
     /// input stream fed through [`Mixer::input_feed`].
     pub fn input(channel: u16, stereo: bool) -> Source {
         Source { kind: SourceKind::Input { channel, stereo } }
+    }
+}
+
+/// What a clip player does with a start when all its voices play.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Steal {
+    /// The voice that started first stops at the new start's frame, and
+    /// the new start takes its place: the newest sounds are heard. Counted
+    /// in [`EngineStats::starts_stolen`]. With one voice this is a player
+    /// that starts again on every start.
+    #[default]
+    Oldest,
+    /// The new start is not played: the sounds that play go on. Counted in
+    /// [`EngineStats::starts_skipped`].
+    Skip,
+}
+
+/// How a clip player is made ([`Source::clip_player`]).
+///
+/// Every [`Mixer::play`] makes a voice: the clip plays once (or in its
+/// loop) from the start's frame, and the voices of a player mix. So many
+/// starts of one sound can wait for their frames, and short sounds can
+/// overlap. All voices share the track's gain, pan and speed.
+/// [`Mixer::stop`] stops every voice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipPlayer {
+    pub clip: Arc<Clip>,
+    pub interp: Interp,
+    /// Voices that can play at once (1 to 256). The default, 16, is enough
+    /// for UI sounds. Use 1 for a player that starts again on each start
+    /// (a looped clip, a transport).
+    pub max_voices: u16,
+    /// Starts that can wait for their frame (1 to 1024). A start that
+    /// finds the queue full is not played: counted in
+    /// [`EngineStats::starts_dropped`].
+    pub max_starts: u16,
+    /// What a start does when every voice plays.
+    pub steal: Steal,
+}
+
+impl ClipPlayer {
+    /// A player of `clip`: cubic interpolation, 16 voices, 64 waiting
+    /// starts, the oldest voice is stolen.
+    pub fn new(clip: Arc<Clip>) -> ClipPlayer {
+        ClipPlayer { clip, interp: Interp::default(), max_voices: 16, max_starts: 64, steal: Steal::Oldest }
     }
 }
 
@@ -174,18 +226,22 @@ pub struct MixerConfig {
     pub queue: usize,
     /// Force a SIMD level (tests and benchmarks); `None`: the best one.
     pub simd: Option<Level>,
+    /// Frames from the callback to the speaker (the stream's
+    /// [`latency_frames`](crate::StreamInfo::latency_frames)). Only
+    /// [`Mixer::instant_of`] uses it.
+    pub output_latency_frames: u32,
 }
 
 impl MixerConfig {
     /// A config for a stream: its rate and largest callback, two inputs.
     pub fn for_stream(info: &crate::StreamInfo) -> MixerConfig {
-        MixerConfig { sample_rate: info.sample_rate, max_frames: info.max_frames.max(info.buffer_frames), ..MixerConfig::default() }
+        MixerConfig { sample_rate: info.sample_rate, max_frames: info.max_frames.max(info.buffer_frames), output_latency_frames: info.latency_frames, ..MixerConfig::default() }
     }
 }
 
 impl Default for MixerConfig {
     fn default() -> MixerConfig {
-        MixerConfig { sample_rate: 48_000, max_frames: 512, input_channels: 2, max_nodes: 4096, smoothing_ms: 10.0, queue: 4096, simd: None }
+        MixerConfig { sample_rate: 48_000, max_frames: 512, input_channels: 2, max_nodes: 4096, smoothing_ms: 10.0, queue: 4096, simd: None, output_latency_frames: 0 }
     }
 }
 
@@ -211,10 +267,25 @@ pub struct EngineStats {
     pub input_underruns: u32,
     /// The last callback's time over the time of its audio (1.0 = all of it).
     pub load: f32,
+    /// Clip player voices that play now, in all tracks.
+    pub voices: u32,
+    /// The most voices that played at once since the last
+    /// [`Mixer::reset_worst`].
+    pub peak_voices: u32,
+    /// Starts that took the place of a playing voice (every voice of the
+    /// player played; [`Steal::Oldest`]). The old voice stopped early.
+    pub starts_stolen: u32,
+    /// Starts that were not played because every voice of the player
+    /// played ([`Steal::Skip`]).
+    pub starts_skipped: u32,
+    /// Starts that were not played because the player's queue of waiting
+    /// starts was full ([`ClipPlayer::max_starts`]).
+    pub starts_dropped: u32,
 }
 
-#[derive(Default)]
 pub(crate) struct SharedStats {
+    /// The clock's zero for `frame0_ns`.
+    pub origin: Instant,
     pub position: AtomicU64,
     pub callbacks: AtomicU64,
     pub last_ns: AtomicU64,
@@ -224,6 +295,40 @@ pub(crate) struct SharedStats {
     pub leaked: AtomicU32,
     pub input_underruns: AtomicU32,
     pub load: AtomicU32,
+    pub voices: AtomicU32,
+    pub peak_voices: AtomicU32,
+    pub starts_stolen: AtomicU32,
+    pub starts_skipped: AtomicU32,
+    pub starts_dropped: AtomicU32,
+    /// Nanoseconds from `origin` to the time the last callback would have
+    /// run engine frame 0 at its pace: the callback's time less its first
+    /// frame's time (`i64` bits; `i64::MIN` before the first callback).
+    /// See [`Mixer::instant_of`].
+    pub frame0_ns: AtomicU64,
+}
+
+impl SharedStats {
+    fn new() -> SharedStats {
+        let z = || AtomicU32::new(0);
+        SharedStats {
+            origin: Instant::now(),
+            position: AtomicU64::new(0),
+            callbacks: AtomicU64::new(0),
+            last_ns: AtomicU64::new(0),
+            worst_ns: AtomicU64::new(0),
+            overruns: z(),
+            dropped_events: z(),
+            leaked: z(),
+            input_underruns: z(),
+            load: z(),
+            voices: z(),
+            peak_voices: z(),
+            starts_stolen: z(),
+            starts_skipped: z(),
+            starts_dropped: z(),
+            frame0_ns: AtomicU64::new(i64::MIN as u64),
+        }
+    }
 }
 
 /// What the app's thread sends to the audio thread.
@@ -307,7 +412,7 @@ impl Mixer {
         interp::warm_up();
         let max_nodes = cfg.max_nodes.max(1) as usize;
         let meters = Arc::new(MeterBank::new(max_nodes));
-        let stats = Arc::new(SharedStats::default());
+        let stats = Arc::new(SharedStats::new());
         let (tx, rx) = ring::<Cmd>(cfg.queue.max(16));
         let (gtx, grx) = ring::<Box<Compiled>>(256);
         let (feed, input) = if cfg.input_channels > 0 {
@@ -592,15 +697,20 @@ impl Mixer {
         Ok(())
     }
 
-    /// Starts a clip player at engine frame `at` (`None`: at once), from
-    /// frame `from` of its clip.
+    /// Starts a voice of a clip player at engine frame `at` (`None`: at
+    /// once), from frame `from` of its clip. A start never takes the place
+    /// of another start that waits: each one plays, on a voice of its own
+    /// ([`ClipPlayer`]), unless the player is full ([`Steal`],
+    /// [`ClipPlayer::max_starts`]; [`EngineStats`] counts it).
     pub fn play(&mut self, track: ChannelId, at: Option<u64>, from: u64) -> Result<(), MixError> {
         let NodeModel::Track(_) = self.node(track)? else { return Err(MixError::WrongKind) };
         self.send(Cmd::Play { slot: track.0, at: at.unwrap_or(0), from: from << 32 });
         Ok(())
     }
 
-    /// Stops a clip player at engine frame `at` (`None`: at once).
+    /// Stops a clip player at engine frame `at` (`None`: at once): every
+    /// voice that plays then, and every waiting start before `at`, stops
+    /// there. Starts at `at` or later are cancelled.
     pub fn stop(&mut self, track: ChannelId, at: Option<u64>) -> Result<(), MixError> {
         let NodeModel::Track(_) = self.node(track)? else { return Err(MixError::WrongKind) };
         self.send(Cmd::Stop { slot: track.0, at: at.unwrap_or(0) });
@@ -669,7 +779,30 @@ impl Mixer {
             leaked: s.leaked.load(Ordering::Relaxed),
             input_underruns: s.input_underruns.load(Ordering::Relaxed),
             load: f32::from_bits(s.load.load(Ordering::Relaxed)),
+            voices: s.voices.load(Ordering::Relaxed),
+            peak_voices: s.peak_voices.load(Ordering::Relaxed),
+            starts_stolen: s.starts_stolen.load(Ordering::Relaxed),
+            starts_skipped: s.starts_skipped.load(Ordering::Relaxed),
+            starts_dropped: s.starts_dropped.load(Ordering::Relaxed),
         }
+    }
+
+    /// When engine frame `frame` reaches the speaker, on the app's clock
+    /// ([`rf_util::time::Instant`]): the time of the last callback, the
+    /// frames between, and [`MixerConfig::output_latency_frames`]. Use it
+    /// to do something at the moment a sound is heard, for example a
+    /// haptic with the same frame as a click. `None` before the first
+    /// callback. The error is the jitter of the callback's start (often
+    /// below a millisecond) and what the host does not say of its latency.
+    pub fn instant_of(&self, frame: u64) -> Option<Instant> {
+        let base = self.stats.frame0_ns.load(Ordering::Relaxed) as i64;
+        if base == i64::MIN {
+            return None;
+        }
+        let rate = self.cfg.sample_rate.max(1) as i128;
+        let frames = frame as i128 + self.cfg.output_latency_frames as i128;
+        let ns = base as i128 + frames * 1_000_000_000 / rate;
+        Some(self.stats.origin + std::time::Duration::from_nanos(ns.clamp(0, u64::MAX as i128) as u64))
     }
 
     /// Engine frames run so far (the clock of timed events).
@@ -677,9 +810,10 @@ impl Mixer {
         self.stats.position.load(Ordering::Relaxed)
     }
 
-    /// Starts the worst callback time over.
+    /// Starts the worst callback time and the peak of voices over.
     pub fn reset_worst(&self) {
         self.stats.worst_ns.store(0, Ordering::Relaxed);
+        self.stats.peak_voices.store(0, Ordering::Relaxed);
     }
 
     /// The input feed: give it to the input stream (it is an
@@ -837,10 +971,10 @@ impl Mixer {
                 SlotRef::Track(p) if !t.fresh => p,
                 _ => NONE,
             };
-            let state = TrackState { params: t.values.map(ParamState::new), osc: Osc::default(), play: PlayState::default(), rms: Default::default() };
+            let state = TrackState { params: t.values.map(ParamState::new), osc: Osc::default(), rms: Default::default() };
             let r = send_range(i as u32, &mut sends, &mut slots);
             let out = bus_index(t.output, &slots);
-            tracks.push(TrackRt { slot: i as u32, prev, state, source: source_rt(&t.source, t.loop_range, rate), law: t.law, out, sends: r, lanes: t.lanes.clone() });
+            tracks.push(TrackRt { slot: i as u32, prev, state, source: source_rt(&t.source, t.loop_range, rate), law: t.law, out, sends: r, lanes: t.lanes.clone(), player: player_rt(&t.source) });
         }
         let mut buses = Vec::new();
         for &b in &order {

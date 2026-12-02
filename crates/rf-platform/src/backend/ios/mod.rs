@@ -808,6 +808,10 @@ impl BackendImpl for IosBackend {
         true
     }
 
+    fn has_haptics(&self) -> bool {
+        true
+    }
+
     /// Makes the generator of `haptic` (it is kept) and wakes the taptic
     /// engine for its next tap.
     fn prepare_haptic(&self, haptic: Haptic) -> bool {
