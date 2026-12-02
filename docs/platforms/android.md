@@ -20,8 +20,8 @@ crates from crates.io, no Gradle. The renderer is Vulkan
   the device; going to the home screen and back; immersive mode; sound
   (the mixer: 48 kHz, no xruns); the network (the REST client: its list,
   a detail and the WebSocket feed, over its local server).
-- **Not run on a phone yet:** there is none to test with. The list at the
-  end of this page is what to try on one.
+- **Run on a phone (2026-12-03):** apps run on an Android phone. The list
+  at the end of this page is what to try on a new one.
 
 ## Build and run
 
