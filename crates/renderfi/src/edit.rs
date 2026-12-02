@@ -475,8 +475,8 @@ impl Ui {
             self.input.preedit.clear();
             self.ctx.mark_layout_dirty(e.node);
         }
-        if !self.is_textarea(e.node) {
-            self.input.scroll.remove(&e.node);
+        if !self.is_textarea(e.node) && self.input.scroll.remove(&e.node).is_some_and(|o| o != (0.0, 0.0)) {
+            self.frame.scroll_version += 1;
         }
         self.frame.fields.sync(&mut self.ctx, e.node);
         self.input.autoscroll = None;

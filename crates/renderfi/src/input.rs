@@ -898,6 +898,18 @@ impl Ui {
         self.input.scroll.get(&node).copied().unwrap_or((0.0, 0.0))
     }
 
+    /// Grows whenever the scroll offset of a scroll container changes:
+    /// the document's scroller and every other one, by the user (a wheel,
+    /// a finger, a fling, the keys) or by code (`set_scroll_offset`,
+    /// `scroll_into_view`, a scroll anchored after a layout). A layout that
+    /// moves no offset does not change it. Next to
+    /// `Context::structure_version` and `Context::paint_version`: code
+    /// that depends on where the content is (a sticky header made by the
+    /// app, a lazy list) compares one number per frame.
+    pub fn scroll_version(&self) -> u64 {
+        self.frame.scroll_version
+    }
+
     /// Set a scroll offset (clamped to the content).
     pub fn set_scroll_offset(&mut self, node: NodeId, x: f32, y: f32) {
         let (mx, my) = self.frame.max_scroll(node);

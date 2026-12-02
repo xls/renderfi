@@ -1508,6 +1508,8 @@ pub(crate) struct FrameState {
     ran: Vec<NodeId>,
     /// The list of the pass before `ran`, kept for its memory.
     ran_spare: Vec<NodeId>,
+    /// Grows with each change of a scroll offset (`Ui::scroll_version`).
+    pub(crate) scroll_version: u64,
     /// A tool moved the animation clock (`Ui::seek_animations`): the next
     /// pass styles every node with an animation, also the ones that keep
     /// their end.
@@ -6642,6 +6644,7 @@ impl FrameState {
     /// there is one, no layer picture holds.
     pub(crate) fn scrolled(&mut self, ctx: &Context, node: NodeId) {
         self.visual_version += 1;
+        self.scroll_version += 1;
         if self.fixed.is_empty() && self.anchors.is_empty() {
             self.touch(ctx, node, true);
         } else {

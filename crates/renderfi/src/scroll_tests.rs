@@ -304,6 +304,39 @@ fn overscroll_contain_stops_chaining() {
     assert_eq!(ui.scroll_offset(outer).1, 0.0);
 }
 
+/// `scroll_version` moves with every new scroll offset: code, a swipe and
+/// the document's scroller; a layout or a new style that moves no offset
+/// leaves it.
+#[test]
+fn the_scroll_version_follows_every_scroll_and_nothing_else() {
+    let mut ui = Ui::with_threads(1);
+    let (l, rows) = list(&mut ui, 10, "", "");
+    let v0 = ui.scroll_version();
+    ui.set_scroll_offset(l, 0.0, 40.0);
+    let v1 = ui.scroll_version();
+    assert!(v1 > v0, "from code");
+    ui.set_scroll_offset(l, 0.0, 40.0);
+    assert_eq!(ui.scroll_version(), v1, "the same offset");
+    ui.set_style(rows[0], "height: 31; flex-shrink: 0").unwrap();
+    ui.set_style(rows[1], "height: 30; flex-shrink: 0; background-color: #f00").unwrap();
+    ui.update(200.0, 200.0);
+    assert_eq!(ui.scroll_version(), v1, "a layout and a style");
+    let t = swipe(&mut ui, 1.0, 20.0, 3);
+    at(&mut ui, t, l);
+    assert!(ui.scroll_version() > v1, "a swipe");
+    // the document scrolls (the window is its view)
+    let mut doc = Ui::with_threads(1);
+    let root = doc.add(None, "box", "flex-direction: column; overflow: scroll").unwrap();
+    for _ in 0..20 {
+        doc.add(Some(root), "box", "height: 50; flex-shrink: 0").unwrap();
+    }
+    doc.set_root(root).unwrap();
+    doc.update(200.0, 200.0);
+    let v = doc.scroll_version();
+    doc.set_scroll_offset(root, 0.0, 100.0);
+    assert!(doc.scroll_version() > v, "the document");
+}
+
 #[test]
 fn reduced_motion_jumps() {
     let mut ui = Ui::with_threads(1);
