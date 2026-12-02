@@ -358,6 +358,7 @@ dependencies = [
  "rf-inspect",
  "rf-markup",
  "rf-testkit",
+ "rf-trace",
  "rf-util",
  "rf-widgets",
 ]

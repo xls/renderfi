@@ -112,7 +112,7 @@ fn computed(client: &mut Client, node: &Json, name: &str) -> String {
 fn round_trips_over_a_unix_socket() {
     let dir = temp_dir("unix");
     let mut app = app();
-    let options = ServerOptions { app: "test-app".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: false };
+    let options = ServerOptions { app: "test-app".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: false, ..Default::default() };
     let list_dir = dir.clone();
     let (actions, ()) = serve_while(&mut app, options, move |endpoint| {
         // tools find the app in the folder
@@ -294,7 +294,7 @@ fn round_trips_over_a_unix_socket() {
 fn tcp_on_loopback_with_a_token() {
     let dir = temp_dir("tcp");
     let mut app = app();
-    let options = ServerOptions { app: "tcp-app".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: true };
+    let options = ServerOptions { app: "tcp-app".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: true, ..Default::default() };
     let (_, picked) = serve_while(&mut app, options, |endpoint| {
         let rf_inspect::Address::Tcp(address) = &endpoint.address else { panic!("{:?}", endpoint.address) };
         assert!(address.ip().is_loopback());
@@ -346,7 +346,7 @@ fn an_idle_server_costs_one_load_per_turn() {
 fn memory_over_the_socket() {
     let dir = temp_dir("memory");
     let mut app = app();
-    let options = ServerOptions { app: "memory-app".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: false };
+    let options = ServerOptions { app: "memory-app".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: false, ..Default::default() };
     let (_, ()) = serve_while(&mut app, options, |endpoint| {
         let (mut c, _) = Client::connect(&endpoint).unwrap();
         let usage = c.call("Memory.getUsage", obj(&[("text", true.into())])).unwrap();
@@ -438,7 +438,7 @@ fn raw(endpoint: &Endpoint, lines: &[&str]) -> (String, bool) {
 fn nothing_is_answered_without_the_token() {
     for tcp in [false, true] {
         let mut app = app();
-        let options = ServerOptions { app: "locked".into(), mode: "debug".into(), dir: Some(temp_dir("locked")), tcp };
+        let options = ServerOptions { app: "locked".into(), mode: "debug".into(), dir: Some(temp_dir("locked")), tcp, ..Default::default() };
         let (actions, ()) = serve_while(&mut app, options, |endpoint| {
             // a wrong token, another method first, and things that are no
             // JSON (what a web page can make a browser send to a local port)
@@ -468,7 +468,7 @@ fn nothing_is_answered_without_the_token() {
 #[test]
 fn a_silent_client_is_dropped_and_connections_have_a_limit() {
     let mut app = app();
-    let options = ServerOptions { app: "patient".into(), mode: "debug".into(), dir: Some(temp_dir("patient")), tcp: true };
+    let options = ServerOptions { app: "patient".into(), mode: "debug".into(), dir: Some(temp_dir("patient")), tcp: true, ..Default::default() };
     serve_while(&mut app, options, |endpoint| {
         // 40 clients that connect and say nothing: 16 are let in and held
         // for 5 seconds, the others are closed at once
@@ -505,7 +505,7 @@ fn endpoint_files_and_folders_are_checked() {
         use std::os::unix::fs::PermissionsExt;
         // the folder is closed to others, the file is the user's only
         let dir = temp_dir("modes");
-        let server = Server::start(ServerOptions { app: "modes".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: false }).unwrap();
+        let server = Server::start(ServerOptions { app: "modes".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: false, ..Default::default() }).unwrap();
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
         assert_eq!(std::fs::metadata(&server.endpoint().file).unwrap().permissions().mode() & 0o777, 0o600);
         drop(server);
@@ -514,7 +514,7 @@ fn endpoint_files_and_folders_are_checked() {
         std::fs::create_dir_all(&target).unwrap();
         let link = temp_dir("link");
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        let e = Server::start(ServerOptions { app: "link".into(), mode: "debug".into(), dir: Some(link.clone()), tcp: false }).err().expect("refused");
+        let e = Server::start(ServerOptions { app: "link".into(), mode: "debug".into(), dir: Some(link.clone()), tcp: false, ..Default::default() }).err().expect("refused");
         assert!(e.to_string().contains("a link or not a folder"), "{e}");
         assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0, "nothing was written through the link");
         // an old endpoint file that is a link to another file is replaced, not written through
@@ -523,7 +523,7 @@ fn endpoint_files_and_folders_are_checked() {
         let victim = target.join("victim.txt");
         std::fs::write(&victim, "keep me").unwrap();
         std::os::unix::fs::symlink(&victim, dir.join(format!("{}.json", std::process::id()))).unwrap();
-        let server = Server::start(ServerOptions { app: "stale".into(), mode: "debug".into(), dir: Some(dir), tcp: false }).unwrap();
+        let server = Server::start(ServerOptions { app: "stale".into(), mode: "debug".into(), dir: Some(dir), tcp: false, ..Default::default() }).unwrap();
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
         assert!(!std::fs::symlink_metadata(&server.endpoint().file).unwrap().file_type().is_symlink());
     }

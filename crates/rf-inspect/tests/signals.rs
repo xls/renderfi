@@ -195,7 +195,7 @@ fn the_domain_over_a_socket() {
     let mut app = app();
     let dir = std::env::temp_dir().join(format!("rf-inspect-signals-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let options = ServerOptions { app: "signals-test".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: false };
+    let options = ServerOptions { app: "signals-test".into(), mode: "debug".into(), dir: Some(dir.clone()), tcp: false, ..Default::default() };
     let mut agent = Agent::new(&options.app);
     let mut server = Server::start(options).expect("the server starts");
     let endpoint: Endpoint = server.endpoint().clone();

@@ -63,6 +63,7 @@ mod client;
 mod endpoint;
 pub mod eval;
 pub mod frames;
+pub mod pair;
 
 #[cfg(feature = "agent")]
 mod agent;
@@ -83,7 +84,7 @@ mod server;
 #[cfg(feature = "agent")]
 mod signals;
 
-pub use client::Client;
+pub use client::{Auth, Client};
 pub use endpoint::{Address, Endpoint, Stream, dir, list};
 pub use eval::Eval;
 pub use frames::FrameBuffer;
@@ -95,4 +96,4 @@ pub use rf_util::json::{base64, base64_decode};
 #[cfg(feature = "agent")]
 pub use agent::{Agent, EVENTS, Error, METHODS, Outcome, PROTOCOL_VERSION, Versions, Wait, WaitState};
 #[cfg(feature = "agent")]
-pub use server::{Server, ServerOptions};
+pub use server::{Pairing, REMOTE_BUILT, Remote, Server, ServerOptions};
