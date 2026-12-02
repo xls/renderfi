@@ -1,0 +1,18 @@
+<!-- Gap 363: a <select> styled by the page (padding 12px, font-size 15px, a 0.5px border, `appearance: none`, no height)
+     is 26 px high in renderfi: the widget's own `select { height: 22 }` (rf-widgets widgets.css) stands, and the
+     padding does not add to it. Chromium: 44.5 px, the line plus the padding, as an input with the same rule.
+     Where: the shipping address page (profile.css `.ship-input`): State and Country are 26 px, the inputs 45.
+     #a: the select. #b: an input with the same class. #c: the select with `height: auto`.
+     Chromium (363-select-padding-height.html): #a [8 8 200x43]  #b [8 59 200x43]  #c [8 110 200x43] (Arial)
+     renderfi (examples/probe --size 300x200):  #a [8 8 200x26]  #b [8 42 200x46]  #c [8 96 200x46]
+     (#b and #c differ from Chromium by the fallback font's line; #a alone keeps the widget's height.) -->
+<link rel="preset" href="html">
+<body style="margin: 0; font-family: sans-serif">
+<style>
+  .f { display: block; width: 200px; margin: 8px; padding: 12px; font-size: 15px; border: 0.5px solid #999; border-radius: 4px; background: #222; color: white; appearance: none; -webkit-appearance: none; box-sizing: border-box }
+  .auto { height: auto }
+</style>
+<select id="a" class="f" value="NSW"><option value="NSW" text="NSW"/></select>
+<input id="b" class="f" value="Killara"/>
+<select id="c" class="f auto" value="NSW"><option value="NSW" text="NSW"/></select>
+</body>

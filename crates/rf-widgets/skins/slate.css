@@ -298,3 +298,6 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 
 /* data-grid editors */
 .grid-editor { border-color: var(--accent); box-shadow: none; height: auto }
+
+/* (a page of the HTML preset sets --select-height: auto: the select is as tall as its line, padding and border) */
+select { height: var(--select-height, 32) }

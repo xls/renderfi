@@ -2765,6 +2765,8 @@ Costs. The pictures are display lists. On a GPU each old picture is a layer with
 
 A shorthand is split into its longhands when the sheet is parsed, as on the web, so shorthands and longhands mix in the cascade the usual way: the stronger rule wins per longhand.
 
+The `style` attribute and `ui.set_style` work the same way: `style="border-color: transparent"` wins over the four side colors of a sheet's `border: 2px solid`, and `style="margin: 0"` over a sheet's `margin-top`, physical and logical sides alike. Only an `!important` longhand of a sheet wins over it. In one declaration list the later of a shorthand and its longhand wins (`border-top-color: red; border-color: blue` is blue on all sides).
+
 | shorthand | longhands |
 |---|---|
 | `margin` (1 to 4 values) | `margin-top`, `margin-right`, `margin-bottom`, `margin-left` |

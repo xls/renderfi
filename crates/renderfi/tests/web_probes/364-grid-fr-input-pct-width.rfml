@@ -1,0 +1,17 @@
+<!-- Gap 364: in a grid of `1fr 1fr`, a cell that holds a <select> with `width: 100%` takes the width of its longest
+     option as its minimum, so the two columns are not equal. Chromium treats a percentage width of a form control
+     as compressible: the minimum is 0 and both columns are 184.
+     Where: the shipping address page (profile.css `.ship-pair`): State 182 px, Postcode 186 (Chromium 184 and 184).
+     Two 380 px grids, gap 12: #a, #b each hold a 100% input (equal in both); #c holds a 100% select with two
+     options, #d an input.
+     Chromium (364-grid-fr-input-pct-width.html): #c [8 59 184x45]  #d [204 59 184x45]
+     renderfi (examples/probe --size 420x100):     #c [8 62 233.03x46]  #d [253.03 62 176x46] -->
+<link rel="preset" href="html">
+<body style="margin: 0; font-family: sans-serif">
+<style>
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 380px; margin: 8px }
+  .f { width: 100%; padding: 12px; font-size: 15px; border: 0.5px solid #999; box-sizing: border-box }
+</style>
+<div class="pair"><div id="a"><input class="f" value="NSW"/></div><div id="b"><input class="f" value="2071"/></div></div>
+<div class="pair"><div id="c"><select class="f" style="height: auto" value="NSW"><option value="NSW" text="New South Wales"/><option value="ACT" text="Australian Capital Territory"/></select></div><div id="d"><input class="f" value="2071"/></div></div>
+</body>

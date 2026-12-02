@@ -2612,6 +2612,50 @@ pub fn compute_for_type(ctx: &Context, ty: crate::TypeId, parent_text: &TextStyl
     compute_typed(ctx, NodeId::NULL, ctx.registry().get(ty), parent_text, sheet, sheet.len(), env, warnings, &mut |_, _| {})
 }
 
+/// The shorthands that are properties of their own, with longhands that
+/// are properties too (`border-color` and `border-top-color`).
+fn is_family_shorthand(name: Atom) -> bool {
+    matches!(name, a::MARGIN | a::PADDING | a::GAP | a::OVERFLOW | a::BORDER_WIDTH | a::BORDER_STYLE | a::BORDER_COLOR | a::BORDER_RADIUS | a::SCROLL_PADDING | a::SCROLL_MARGIN | a::OVERSCROLL_BEHAVIOR)
+}
+
+/// The shorthand (see [`is_family_shorthand`]) whose longhand `name` is,
+/// physical or logical: `border-top-color` and `border-inline-start-color`
+/// are longhands of `border-color`. Made once from the built-in names.
+fn family_shorthand(name: Atom) -> Option<Atom> {
+    static TABLE: std::sync::OnceLock<Vec<(u32, Atom)>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        const SIDES: [&str; 20] = [
+            "top", "right", "bottom", "left", "inline", "block", "inline-start", "inline-end", "block-start", "block-end", "x", "y", "top-left", "top-right", "bottom-right", "bottom-left", "start-start", "start-end", "end-start", "end-end",
+        ];
+        let find = |n: &str| crate::builtin::ATOMS.iter().position(|x| *x == n).map(|i| i as u32);
+        let mut t = Vec::new();
+        for (short, prefix, suffix) in [
+            (a::MARGIN, "margin-", ""),
+            (a::PADDING, "padding-", ""),
+            (a::SCROLL_PADDING, "scroll-padding-", ""),
+            (a::SCROLL_MARGIN, "scroll-margin-", ""),
+            (a::OVERSCROLL_BEHAVIOR, "overscroll-behavior-", ""),
+            (a::OVERFLOW, "overflow-", ""),
+            (a::BORDER_WIDTH, "border-", "-width"),
+            (a::BORDER_STYLE, "border-", "-style"),
+            (a::BORDER_COLOR, "border-", "-color"),
+            (a::BORDER_RADIUS, "border-", "-radius"),
+        ] {
+            for side in SIDES {
+                if let Some(i) = find(&format!("{prefix}{side}{suffix}")) {
+                    t.push((i, short));
+                }
+            }
+        }
+        for gap in ["row-gap", "column-gap"] {
+            t.extend(find(gap).map(|i| (i, a::GAP)));
+        }
+        t.sort_unstable_by_key(|p| p.0);
+        t
+    });
+    table.binary_search_by_key(&name.0, |p| p.0).ok().map(|i| table[i].1)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeInfo>>, parent_text: &TextStyle, sheet: &[(Atom, Value)], important: usize, env: &LenEnv, warnings: &mut Vec<String>, own: &mut dyn FnMut(Atom, bool)) -> ComputedStyle {
     let base = info.map(|t| t.style_base.get_or_init(|| StyleBase::new(ctx, t)));
@@ -2719,8 +2763,15 @@ fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeI
     }
     let first = inherited.len() + normal.len();
     let last = first + set.len();
+    // a shorthand set on the node (the style attribute's `border-color`)
+    // wins over the sheet's longhands of it (`border-top: 1px solid` gives
+    // `border-top-color`), as on the web; not over `!important` ones
+    let shorthands: Vec<Atom> = set.iter().map(|(n, _)| *n).filter(|&n| is_family_shorthand(n)).collect();
     read |= crate::color::with_context(cx, || {
         for (i, (name, value)) in all().enumerate() {
+            if !shorthands.is_empty() && (inherited.len()..first).contains(&i) && family_shorthand(*name).is_some_and(|s| shorthands.contains(&s)) {
+                continue;
+            }
             // (the values set on the node have no order of their own: of
             // them, a logical value wins over the physical one of its
             // side; a style attribute that needs the order goes through

@@ -851,6 +851,16 @@ pub trait LayoutTree {
         false
     }
 
+    /// True when `node` makes no box now, though its `display` gives it
+    /// one: an empty piece of text (a value that is "", or only spaces that
+    /// collapse) is no flex or grid item and no line (CSS makes no box for
+    /// white space alone). It is laid out as a node with `display: none`.
+    /// Default: false.
+    fn no_box(&self, node: Self::NodeId) -> bool {
+        let _ = node;
+        false
+    }
+
     /// True when `node` is a replaced element (an image, an svg, a canvas):
     /// its content has a natural size of its own. With a percentage width or
     /// max-width it is compressible (CSS Sizing 3, 5.2.2): where the base of

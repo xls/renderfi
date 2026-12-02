@@ -1,0 +1,14 @@
+<link rel="preset" href="html">
+<body style="background: #222; color: white; margin: 0; padding: 10px; font: 700 14px sans-serif">
+  <!-- Gap 321: a bound text that is empty ("{won}" with won = "") before a span in an inline-flex box
+       with a gap. Chromium makes no flex item of an empty text node (React writes no node for "", and an
+       empty one is dropped too), so the box is as wide as the span. renderfi keeps the empty text as an
+       anonymous flex item 0 wide, and the gap comes after it: the box is one gap wider.
+       The leaderboard's prize line (LeadersSection `PlacePrize`: `{won && "Won "}<Money/>` in
+       `.lb-prize-line { display: inline-flex; gap: 2px }`): Chromium 39.22 wide, renderfi 41.22.
+       Probe (examples/probe --size 300x80): Chromium #a 40 x 20 (the span alone); renderfi #a 60 x 20.
+       #b, with no binding, is 40 x 20 in both. -->
+  <span id="a" style="display: inline-flex; gap: 20px; background: #444">{""}<span style="width: 40px; height: 20px; background: red"></span></span>
+  <br>
+  <span id="b" style="display: inline-flex; gap: 20px; background: #444"><span style="width: 40px; height: 20px; background: red"></span></span>
+</body>
