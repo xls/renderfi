@@ -54,6 +54,8 @@ struct Params {
     exclusive: bool,
     /// Output buffer frames asked for.
     buffer: Option<u32>,
+    /// The usage and content type of an output stream.
+    category: AudioCategory,
 }
 
 /// A stream AAudio opened, and what it agreed to.
@@ -98,6 +100,11 @@ fn open_raw(p: &Params, callbacks: Option<Callbacks>) -> Result<Opened, Error> {
         AAudioStreamBuilder_setFormat(b, AAUDIO_FORMAT_PCM_FLOAT);
         AAudioStreamBuilder_setChannelCount(b, p.channels as i32);
         AAudioStreamBuilder_setSampleRate(b, p.rate.map_or(AAUDIO_UNSPECIFIED, |r| r.min(i32::MAX as u32) as i32));
+        if p.direction == Direction::Output {
+            let (usage, content) = usage(p.category);
+            AAudioStreamBuilder_setUsage(b, usage);
+            AAudioStreamBuilder_setContentType(b, content);
+        }
         if let Some(c) = callbacks {
             AAudioStreamBuilder_setDataCallback(b, Some(on_data), c.gate.cast_mut().cast());
             // The key, not a pointer: the error callback may come late.
@@ -540,8 +547,8 @@ impl AAudioHost {
         let device = device_id(config.device.as_ref(), direction)?;
         let status = StreamStatus::new();
         let key = NEXT_KEY.fetch_add(1, Ordering::Relaxed);
-        let params = Params { direction, rate: config.sample_rate, channels: config.channel_count(), exclusive: config.exclusive, buffer: config.buffer_frames };
-        audio_log!("AAudio: open {direction:?}: rate {:?}, {} channels, buffer {:?}, exclusive {}", params.rate, params.channels, params.buffer, params.exclusive);
+        let params = Params { direction, rate: config.sample_rate, channels: config.channel_count(), exclusive: config.exclusive, buffer: config.buffer_frames, category: config.category };
+        audio_log!("AAudio: open {direction:?}: rate {:?}, {} channels, buffer {:?}, exclusive {}, {:?}", params.rate, params.channels, params.buffer, params.exclusive, params.category);
         let inner = Inner { cb: Callback::None, channels: 0, max_frames: 0, rate: 0, position: 0, stream_frames: 0, xruns_seen: 0, timestamp: None, timestamp_in: 0, status: status.clone() };
         let shared = Arc::new(Shared {
             params: params.clone(),
@@ -615,7 +622,7 @@ impl HostImpl for AAudioHost {
     fn devices(&self) -> Result<Vec<DeviceInfo>, Error> {
         // Ask the output by opening a stream (not started) with the
         // device's own rate and channels.
-        let probe = Params { direction: Direction::Output, rate: None, channels: 0, exclusive: false, buffer: None };
+        let probe = Params { direction: Direction::Output, rate: None, channels: 0, exclusive: false, buffer: None, category: AudioCategory::Playback };
         let out = open_raw(&probe, None).ok().inspect(|o| close_raw(o.raw));
         let info = |direction: Direction, name: &str| DeviceInfo {
             id: device_id(None, direction).unwrap_or_default(),

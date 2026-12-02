@@ -24,7 +24,7 @@ export RF_CHECK_ONLY=1
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/xcheck-android}"
 set -- "$cmd" --target "$target" --all-targets \
     -p rf-jni -p rf-platform -p rf-vulkan -p rf-app -p renderfi -p rf-widgets -p rf-text \
-    -p rf-services -p rf-http -p rf-net -p rf-audio -p rf-capi \
+    -p rf-services -p rf-http -p rf-net -p rf-audio -p rf-intl -p rf-capi \
     -p showcase -p modeler -p web-3d -p web-hello -p game-hud -p mixer -p net-demo
 echo "== $cmd $target"
 if [ "$cmd" = clippy ]; then

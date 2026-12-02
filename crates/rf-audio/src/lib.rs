@@ -36,4 +36,4 @@ pub use dsp::pan::PanLaw;
 pub use dsp::param::{Curve, Lane, LanePoint, ParamEvent};
 pub use dsp::tone::Wave;
 pub use engine::{EngineStats, InputFeed, MeterBank, MixError, Mixer, MixerConfig, ChannelId, Param, Processor, SendPoint, Source};
-pub use device::{CallbackInfo, DeviceEvent, DeviceId, DeviceInfo, Direction, Host, HostKind, InputCallback, OutputCallback, SampleFormat, Stream, StreamConfig, StreamInfo};
+pub use device::{AudioCategory, CallbackInfo, DeviceEvent, DeviceId, DeviceInfo, Direction, Host, HostKind, InputCallback, OutputCallback, SampleFormat, Stream, StreamConfig, StreamInfo};

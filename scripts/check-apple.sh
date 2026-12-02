@@ -40,5 +40,5 @@ for target in aarch64-apple-ios aarch64-apple-ios-sim; do
     echo "== $cmd $target"
     "$cargo" "$cmd" --target "$target" \
         -p rf-objc -p rf-metal -p rf-http -p rf-net -p rf-platform -p rf-app -p renderfi -p rf-widgets \
-        -p rf-capi -p rf-audio -p mixer -p showcase -p modeler -p web-3d -p web-hello -p game-hud
+        -p rf-capi -p rf-audio -p rf-intl -p mixer -p showcase -p modeler -p web-3d -p web-hello -p game-hud
 done

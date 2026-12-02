@@ -53,6 +53,11 @@ pub fn status_text(r: i32) -> String {
 #[cfg(any(target_os = "ios", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
+    /// Output only. Mixes with the audio of other apps; the silent switch
+    /// and the screen lock mute it (`AudioCategory::Ambient`).
+    Ambient,
+    /// As Ambient, but the audio of other apps stops.
+    SoloAmbient,
     /// Output only. Plays with the silent switch on and in the background
     /// (with the audio background mode); stops the audio of other apps.
     Playback,
@@ -62,28 +67,44 @@ pub enum Category {
 
 #[cfg(any(target_os = "ios", test))]
 impl Category {
+    /// The category an output stream of `c` asks for.
+    pub fn of(c: crate::device::AudioCategory) -> Category {
+        match c {
+            crate::device::AudioCategory::Playback => Category::Playback,
+            crate::device::AudioCategory::Ambient => Category::Ambient,
+            crate::device::AudioCategory::SoloAmbient => Category::SoloAmbient,
+        }
+    }
+
     /// The `AVAudioSessionCategoryOptions` to set with it. With
     /// PlayAndRecord, `DefaultToSpeaker` (0x8) plays on the loudspeaker,
     /// not on the earpiece, and `AllowBluetoothA2DP` (0x20) keeps
     /// Bluetooth headphones as the output.
     pub fn options(self) -> usize {
         match self {
-            Category::Playback => 0,
+            Category::Ambient | Category::SoloAmbient | Category::Playback => 0,
             Category::PlayAndRecord => 0x8 | 0x20,
         }
     }
 
+    /// The order in which categories win: a stronger one replaces a
+    /// weaker one.
+    fn rank(self) -> u8 {
+        self as u8
+    }
+
     /// The category to set when a stream opens, or `None` to keep the one
     /// that is set. `inputs` counts the open input streams with the new
-    /// one. The category only grows while streams are open: when the last
-    /// input closes, PlayAndRecord stays, as a change would move the route
-    /// under the running output. When every stream is closed, the session
-    /// is made inactive and `set` starts again from `None`.
-    pub fn to_set(inputs: usize, set: Option<Category>) -> Option<Category> {
-        let want = if inputs > 0 { Category::PlayAndRecord } else { Category::Playback };
+    /// one; `output` is what an output stream asks for. The category only
+    /// grows while streams are open (Ambient, SoloAmbient, Playback,
+    /// PlayAndRecord): when the last input closes, PlayAndRecord stays,
+    /// as a change would move the route under the running output. When
+    /// every stream is closed, the session is made inactive and `set`
+    /// starts again from `None`.
+    pub fn to_set(inputs: usize, set: Option<Category>, output: Category) -> Option<Category> {
+        let want = if inputs > 0 { Category::PlayAndRecord } else { output };
         match set {
-            Some(Category::PlayAndRecord) => None,
-            Some(c) if c == want => None,
+            Some(c) if c.rank() >= want.rank() => None,
             _ => Some(want),
         }
     }
@@ -178,17 +199,33 @@ mod tests {
     #[test]
     fn session_category_grows_with_the_streams() {
         use Category::*;
-        // The first output stream: Playback.
-        assert_eq!(Category::to_set(0, None), Some(Playback));
+        // The first output stream: what it asks for (Playback by default).
+        assert_eq!(Category::of(crate::device::AudioCategory::default()), Playback);
+        assert_eq!(Category::to_set(0, None, Playback), Some(Playback));
         // Another output: keep it.
-        assert_eq!(Category::to_set(0, Some(Playback)), None);
+        assert_eq!(Category::to_set(0, Some(Playback), Playback), None);
         // An input opens next to it: PlayAndRecord.
-        assert_eq!(Category::to_set(1, Some(Playback)), Some(PlayAndRecord));
-        assert_eq!(Category::to_set(1, None), Some(PlayAndRecord));
+        assert_eq!(Category::to_set(1, Some(Playback), Playback), Some(PlayAndRecord));
+        assert_eq!(Category::to_set(1, None, Ambient), Some(PlayAndRecord));
         // The input closed, an output opens: PlayAndRecord stays.
-        assert_eq!(Category::to_set(0, Some(PlayAndRecord)), None);
+        assert_eq!(Category::to_set(0, Some(PlayAndRecord), Playback), None);
         assert_eq!(Playback.options(), 0);
         assert_eq!(PlayAndRecord.options(), 0x28);
+    }
+
+    #[test]
+    fn ui_sounds_ask_for_the_ambient_category() {
+        use Category::*;
+        assert_eq!(Category::of(crate::device::AudioCategory::Ambient), Ambient);
+        assert_eq!(Category::of(crate::device::AudioCategory::SoloAmbient), SoloAmbient);
+        // The first stream plays UI sounds: Ambient (mixes, obeys the switch).
+        assert_eq!(Category::to_set(0, None, Ambient), Some(Ambient));
+        assert_eq!(Ambient.options(), 0);
+        // A stronger one replaces it; a weaker one keeps the stronger.
+        assert_eq!(Category::to_set(0, Some(Ambient), SoloAmbient), Some(SoloAmbient));
+        assert_eq!(Category::to_set(0, Some(Ambient), Playback), Some(Playback));
+        assert_eq!(Category::to_set(0, Some(Playback), Ambient), None);
+        assert_eq!(Category::to_set(0, Some(SoloAmbient), Ambient), None);
     }
 
     #[test]

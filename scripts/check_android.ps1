@@ -31,7 +31,7 @@ if ($installed -notcontains $target) {
 $env:RF_CHECK_ONLY = "1"
 if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = "target\xcheck-android" }
 $packages = @("rf-jni", "rf-platform", "rf-vulkan", "rf-app", "renderfi", "rf-widgets", "rf-text",
-    "rf-services", "rf-http", "rf-net", "rf-audio", "rf-capi",
+    "rf-services", "rf-http", "rf-net", "rf-audio", "rf-intl", "rf-capi",
     "showcase", "modeler", "web-3d", "web-hello", "game-hud", "mixer", "net-demo")
 $rest = @("--target", $target, "--all-targets")
 foreach ($p in $packages) { $rest += @("-p", $p) }

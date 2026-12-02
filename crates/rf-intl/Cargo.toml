@@ -12,3 +12,7 @@ locales = []
 
 [dependencies]
 rf-util = { path = "../rf-util" }
+
+# iOS: the local zone and the zone data of NSTimeZone
+[target.'cfg(target_os = "ios")'.dependencies]
+rf-objc = { path = "../rf-objc" }
