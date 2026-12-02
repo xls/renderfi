@@ -71,6 +71,9 @@ pub(crate) struct Voice {
     /// The first frame of the current block it plays (not 0 only in the
     /// block it starts in).
     pub off: u32,
+    /// Its own speed and gain (`PlayInfo`), times the track's.
+    pub rate: f32,
+    pub gain: f32,
 }
 
 /// A start that waits for its frame.
@@ -82,6 +85,8 @@ pub(crate) struct Start {
     pub from: u64,
     /// An engine frame to stop at (`u64::MAX`: none).
     pub end_at: u64,
+    pub rate: f32,
+    pub gain: f32,
 }
 
 /// The voices and the waiting starts of a clip player, allocated when the

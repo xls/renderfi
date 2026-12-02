@@ -100,7 +100,7 @@ fn exercise(m: &mut Mixer, mut step: impl FnMut(&mut Mixer)) {
     }
     m.commit();
     for &t in &tracks {
-        m.play(t, None, 0).unwrap();
+        m.play(t, PlayInfo::now()).unwrap();
     }
     m.commit();
     for round in 0..60u32 {
@@ -124,7 +124,7 @@ fn exercise(m: &mut Mixer, mut step: impl FnMut(&mut Mixer)) {
             let gone = tracks.remove(5);
             m.remove(gone).unwrap();
             m.set_source(tracks[6], Source::clip(clip(round), Interp::Linear)).unwrap();
-            m.play(tracks[6], Some(now + 33), 10).unwrap();
+            m.play(tracks[6], PlayInfo { at: Some(now + 33), from: 10, ..PlayInfo::default() }).unwrap();
         }
         if round % 20 == 19 {
             m.reset_loudness();
@@ -133,7 +133,7 @@ fn exercise(m: &mut Mixer, mut step: impl FnMut(&mut Mixer)) {
         // queue (drops), and a stop
         if round % 6 == 2 {
             for k in 0..80 {
-                m.play(tracks[1], Some(now + k * 7), 0).unwrap();
+                m.play(tracks[1], PlayInfo::at(now + k * 7)).unwrap();
             }
             m.stop(tracks[1], Some(now + 300)).unwrap();
         }

@@ -235,7 +235,7 @@ fn the_clip_player_starts_on_its_sample_loops_and_stops() {
     let t = m.add_track("clip", Source::clip(ramp_clip(100), Interp::Linear)).unwrap();
     m.set_pan_law(t, PanLaw::Balance).unwrap();
     m.commit();
-    m.play(t, Some(50), 10).unwrap();
+    m.play(t, PlayInfo { at: Some(50), from: 10, ..PlayInfo::default() }).unwrap();
     m.commit();
     let out = left(&run(&mut p, 300, 64));
     assert!(out[..50].iter().all(|x| *x == 0.0));
@@ -248,7 +248,7 @@ fn the_clip_player_starts_on_its_sample_loops_and_stops() {
     m.set_loop(t, Some((20, 30))).unwrap();
     m.commit();
     let now = m.position();
-    m.play(t, None, 25).unwrap();
+    m.play(t, PlayInfo { at: None, from: 25, ..PlayInfo::default() }).unwrap();
     m.stop(t, Some(now + 40)).unwrap();
     m.commit();
     let out = left(&run(&mut p, 64, 64));
@@ -264,7 +264,7 @@ fn varispeed_reads_between_samples() {
     m.set_pan_law(t, PanLaw::Balance).unwrap();
     m.set(t, Param::Speed, 0.5).unwrap();
     m.commit();
-    m.play(t, None, 100).unwrap();
+    m.play(t, PlayInfo { at: None, from: 100, ..PlayInfo::default() }).unwrap();
     m.commit();
     let out = left(&run(&mut p, 64, 64));
     // a straight line stays straight with cubic interpolation
@@ -277,7 +277,7 @@ fn varispeed_reads_between_samples() {
     m.set_source(t, Source::clip(half, Interp::Linear)).unwrap();
     m.set(t, Param::Speed, 1.0).unwrap();
     m.commit();
-    m.play(t, None, 0).unwrap();
+    m.play(t, PlayInfo::now()).unwrap();
     m.commit();
     let out = left(&run(&mut p, 8, 8));
     assert_eq!(out, [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5].map(|x| x / 1024.0));
@@ -290,7 +290,7 @@ fn a_stereo_clip_keeps_its_sides() {
     let r: Vec<f32> = vec![-0.5; 64];
     let t = m.add_track("st", Source::clip(Arc::new(Clip::from_planar(RATE, &[&l, &r])), Interp::Sinc)).unwrap();
     m.commit();
-    m.play(t, None, 0).unwrap();
+    m.play(t, PlayInfo::now()).unwrap();
     m.commit();
     let out = run(&mut p, 32, 32);
     // the middle of the clip (no edge of the filter): balance law, 0 dB in the middle
