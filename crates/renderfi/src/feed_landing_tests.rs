@@ -32,6 +32,7 @@ fn landing(len: usize) -> (Totals, u64) {
         rule_tests: t.rule_tests - before.rule_tests,
         sheets: t.sheets - before.sheets,
         computed: t.computed - before.computed,
+        named: t.named - before.named,
     };
     (work, (ui.stats().nodes - nodes) as u64)
 }
@@ -47,5 +48,7 @@ fn new_rows_cost_the_same_at_the_end_of_a_long_list() {
     assert!(short.styled <= nodes + 3 * NEW as u64, "{} nodes styled for {nodes} new nodes", short.styled);
     assert_eq!(short.matched, nodes, "only the new nodes are matched");
     assert!(short.rule_tests <= RULE_TESTS * nodes, "{} rules asked for {nodes} new nodes: over {RULE_TESTS} per node", short.rule_tests);
+    // (the names in use follow the tree: the new nodes, and the nodes around them that changed)
+    assert!(short.named <= nodes + 3 * NEW as u64, "the names of {} nodes were read for {nodes} new nodes", short.named);
     assert_eq!(short, long, "the work does not grow with the list");
 }

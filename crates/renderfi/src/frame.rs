@@ -50,6 +50,9 @@ pub(crate) struct Totals {
     /// Styles computed from a sheet. The other nodes took a style that an
     /// alike node had.
     pub computed: u64,
+    /// Nodes whose names (tag, id, classes, properties) were read for the
+    /// set of names in use (`NamesInUse`).
+    pub named: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -4573,9 +4576,11 @@ pub(crate) struct ElEnv<'a> {
 /// no `.x` is then answered without a walk below the element.
 #[derive(Default)]
 pub(crate) struct NamesInUse {
-    /// Two bits per name in 2^16 bits each (it may say yes for a name
-    /// that is not there, never no for one that is). None: not made yet.
-    bits: RefCell<Option<Box<[u64; 2048]>>>,
+    /// The names. None: not made yet.
+    bits: RefCell<Option<NameBits>>,
+    /// Nodes that left the tree since the set was made (their names are
+    /// still in it).
+    gone: usize,
     /// Which rules of the style index can match nothing with these names
     /// (`Element::rule_states`).
     rules: RefCell<Vec<u8>>,
@@ -4583,11 +4588,24 @@ pub(crate) struct NamesInUse {
     tests: std::cell::Cell<usize>,
 }
 
+/// The set of [`NamesInUse`].
+struct NameBits {
+    /// Two bits per name in 2^16 bits each (it may say yes for a name
+    /// that is not there, never no for one that is).
+    bits: Box<[u64; 2048]>,
+    /// The types and the properties whose names are in the set, by number.
+    tags: Vec<bool>,
+    attrs: Vec<bool>,
+    /// Nodes read since the last update (`Totals::named`).
+    read: usize,
+}
+
 impl NamesInUse {
-    /// The tree changed: the names are found again when asked for.
+    /// The names are found again when asked for.
     fn forget(&mut self) {
         *self.bits.get_mut() = None;
         self.rules.get_mut().clear();
+        self.gone = 0;
     }
 
     fn hash(kind: rf_markup::Name, name: &str) -> u32 {
@@ -4607,60 +4625,105 @@ impl NamesInUse {
         [((a >> 6) as usize, 1 << (a & 63)), (1024 + (b >> 6) as usize, 1 << (b & 63))]
     }
 
-    /// False when no node of the tree of `ctx` has this name.
-    fn may_have(&self, ctx: &Context, type_names: &[Arc<str>], atom_names: &[Arc<str>], kind: rf_markup::Name, name: &str) -> bool {
-        let mut bits = self.bits.borrow_mut();
-        let bits = bits.get_or_insert_with(|| {
-            let mut bits = Box::new([0u64; 2048]);
-            let mut set = |h: u32| Self::slots(h).iter().for_each(|&(i, m)| bits[i] |= m);
+    /// Add the names of the nodes `tops` and of all below them to
+    /// `names`. True when a name came that was not there.
+    fn add(names: &mut NameBits, ctx: &Context, type_names: &[Arc<str>], atom_names: &[Arc<str>], tops: impl Iterator<Item = NodeId>, deep: bool) -> bool {
+        let NameBits { bits, tags, attrs, read } = names;
+        let mut new = false;
+        let mut set = |h: u32| {
+            for (i, m) in Self::slots(h) {
+                new |= bits[i] & m == 0;
+                bits[i] |= m;
+            }
+        };
+        // (a type or a property with no name here: nothing is known)
+        let mut blind = false;
+        let mut stack: Vec<NodeId> = tops.collect();
+        while let Some(id) = stack.pop() {
+            let Some(n) = ctx.node(id) else { continue };
+            *read += 1;
             // (each type's name and each property's name once)
-            let mut tags: Vec<bool> = Vec::new();
-            let mut attrs: Vec<bool> = Vec::new();
-            // (a type or a property with no name here: nothing is known)
-            let mut blind = false;
-            let mut stack: Vec<NodeId> = ctx.root().into_iter().collect();
-            while let Some(id) = stack.pop() {
-                let Some(n) = ctx.node(id) else { continue };
-                let t = n.ty.0 as usize;
-                if tags.len() <= t {
-                    tags.resize(t + 1, false);
+            let t = n.ty.0 as usize;
+            if tags.len() <= t {
+                tags.resize(t + 1, false);
+            }
+            if !tags[t] {
+                tags[t] = true;
+                match type_names.get(t) {
+                    Some(name) => set(Self::hash(rf_markup::Name::Tag, name)),
+                    None => blind = true,
                 }
-                if !tags[t] {
-                    tags[t] = true;
-                    match type_names.get(t) {
-                        Some(name) => set(Self::hash(rf_markup::Name::Tag, name)),
+            }
+            for (a, v) in n.props.iter() {
+                if *a == atoms::CLASS {
+                    v.as_str().iter().flat_map(|c| c.split_whitespace()).for_each(|c| set(Self::hash(rf_markup::Name::Class, c)));
+                } else if *a == atoms::ID
+                    && let Some(i) = v.as_str()
+                {
+                    set(Self::hash(rf_markup::Name::Id, i));
+                }
+                // (a property that is set is an attribute for selectors)
+                let k = a.0 as usize;
+                if attrs.len() <= k {
+                    attrs.resize(k + 1, false);
+                }
+                if !attrs[k] {
+                    attrs[k] = true;
+                    match atom_names.get(k) {
+                        Some(name) => set(Self::hash(rf_markup::Name::Attr, name)),
                         None => blind = true,
                     }
                 }
-                for (a, v) in n.props.iter() {
-                    if *a == atoms::CLASS {
-                        v.as_str().iter().flat_map(|c| c.split_whitespace()).for_each(|c| set(Self::hash(rf_markup::Name::Class, c)));
-                    } else if *a == atoms::ID
-                        && let Some(i) = v.as_str()
-                    {
-                        set(Self::hash(rf_markup::Name::Id, i));
-                    }
-                    // (a property that is set is an attribute for selectors)
-                    let k = a.0 as usize;
-                    if attrs.len() <= k {
-                        attrs.resize(k + 1, false);
-                    }
-                    if !attrs[k] {
-                        attrs[k] = true;
-                        match atom_names.get(k) {
-                            Some(name) => set(Self::hash(rf_markup::Name::Attr, name)),
-                            None => blind = true,
-                        }
-                    }
-                }
+            }
+            if deep {
                 stack.extend(n.children.iter().copied());
             }
-            if blind {
-                bits.fill(!0);
-            }
-            bits
+        }
+        if blind {
+            new |= bits.iter().any(|b| *b != !0);
+            bits.fill(!0);
+        }
+        new
+    }
+
+    /// The tree changed since the last update (`Tree::changed`): the
+    /// names of the new nodes and of the nodes with other properties
+    /// join the set. The names of nodes that went stay in it (it may say
+    /// yes for a name that is gone) until many nodes went: then the set
+    /// is made again when a selector asks. So a row that lands in a long
+    /// list costs its own nodes, not a walk over the list.
+    fn follow(&mut self, ctx: &Context, type_names: &[Arc<str>], atom_names: &[Arc<str>], count: usize) {
+        use rf_core::tree::dirty::SELECTORS;
+        let Some(names) = self.bits.get_mut() else { return };
+        self.gone += ctx.tree().detached().len();
+        if self.gone > 64 && self.gone * 4 > count {
+            self.forget();
+            return;
+        }
+        let new_here = |n: &rf_core::Node| n.dirty & SELECTORS != 0;
+        let changed = ctx.tree().changed();
+        // a node that came with all below it (the walk from the top of
+        // what came reaches the new nodes under it)
+        let tops = changed.iter().copied().filter(|&id| ctx.node(id).is_some_and(|n| new_here(n) && !n.parent.and_then(|p| ctx.node(p)).is_some_and(new_here)));
+        let mut new = Self::add(names, ctx, type_names, atom_names, tops, true);
+        // a node with other properties: its own names
+        let own = changed.iter().copied().filter(|&id| ctx.node(id).is_some_and(|n| n.dirty != 0 && !new_here(n)));
+        new |= Self::add(names, ctx, type_names, atom_names, own, false);
+        // (a rule that could match nothing may match a new name)
+        if new {
+            self.rules.get_mut().clear();
+        }
+    }
+
+    /// False when no node of the tree of `ctx` has this name.
+    fn may_have(&self, ctx: &Context, type_names: &[Arc<str>], atom_names: &[Arc<str>], kind: rf_markup::Name, name: &str) -> bool {
+        let mut names = self.bits.borrow_mut();
+        let names = names.get_or_insert_with(|| {
+            let mut names = NameBits { bits: Box::new([0u64; 2048]), tags: Vec::new(), attrs: Vec::new(), read: 0 };
+            Self::add(&mut names, ctx, type_names, atom_names, ctx.root().into_iter(), true);
+            names
         });
-        Self::slots(Self::hash(kind, name)).iter().all(|&(i, m)| bits[i] & m != 0)
+        Self::slots(Self::hash(kind, name)).iter().all(|&(i, m)| names.bits[i] & m != 0)
     }
 }
 
@@ -9900,8 +9963,9 @@ impl FrameState {
             }
         }
         self.media = media;
-        // (the names in use are found again after a change of the tree)
-        if all || !ctx.tree().changed().is_empty() || !ctx.tree().selector_changes().is_empty() {
+        // (the names in use: found again after a new sheet, a new root or
+        // a new window size; else they follow the tree, see below)
+        if all {
             self.names_in_use.forget();
         }
         let dirty = std::mem::take(&mut self.style_dirty);
@@ -9990,6 +10054,9 @@ impl FrameState {
         };
         if let Some(index) = inputs.index {
             pass.memo.prepare(ctx, index, pass.viewport);
+        }
+        if !all {
+            self.names_in_use.follow(ctx, &pass.names.types, &pass.names.atoms, self.count);
         }
         let top = Inherited { text: TextStyle::ROOT, vars: inputs.registered.top.clone(), cursor: atoms::AUTO, pointer: 0, inert: false, hidden: false };
         if all {
@@ -10197,6 +10264,7 @@ impl FrameState {
         self.totals.matched += matched as u64;
         self.totals.memo_hits += memo_hits as u64;
         self.totals.rule_tests += self.names_in_use.tests.take() as u64;
+        self.totals.named += self.names_in_use.bits.get_mut().as_mut().map_or(0, |n| std::mem::take(&mut n.read)) as u64;
         if relaid.is_empty() && same_size {
             // only paint changed: every box stays where it is (but for
             // anchored nodes whose anchors scrolled)
