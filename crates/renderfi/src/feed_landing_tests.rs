@@ -16,7 +16,7 @@ mod feed_page;
 const NEW: usize = 5;
 /// Rules asked per new node (`Totals::rule_tests`). The sheets of the
 /// page have 600 rules for other screens and 120 `:has()` rules.
-const RULE_TESTS: u64 = 400;
+const RULE_TESTS: u64 = 60;
 
 /// What the frame of a landing did: the counts, and the nodes that came.
 fn landing(len: usize) -> (Totals, u64) {
@@ -47,5 +47,5 @@ fn new_rows_cost_the_same_at_the_end_of_a_long_list() {
     assert!(short.styled <= nodes + 3 * NEW as u64, "{} nodes styled for {nodes} new nodes", short.styled);
     assert_eq!(short.matched, nodes, "only the new nodes are matched");
     assert!(short.rule_tests <= RULE_TESTS * nodes, "{} rules asked for {nodes} new nodes: over {RULE_TESTS} per node", short.rule_tests);
-    assert_eq!((short.styled, short.matched, short.sheets, short.computed), (long.styled, long.matched, long.sheets, long.computed), "the work does not grow with the list");
+    assert_eq!(short, long, "the work does not grow with the list");
 }

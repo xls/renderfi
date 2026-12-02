@@ -7224,6 +7224,8 @@ impl FrameState {
         // what each node's changes restyle
         let mut invs: FastMap<NodeId, Invalidation> = FastMap::default();
         let mut fits: Vec<bool> = Vec::new();
+        // no update before this one styled the node (it has no style yet)
+        let never_styled = |id: NodeId| id.index().and_then(|i| self.layouts.get(i)).and_then(Option::as_ref).is_none_or(|l| l.id != id);
         for &id in ctx.tree().changed() {
             let Some(n) = ctx.node(id).filter(|n| n.dirty != 0) else { continue };
             // values with attr() or sibling-index() (tree_values.rs)
@@ -7309,11 +7311,22 @@ impl FrameState {
             if n.dirty & CHILDREN != 0
                 && let Some(index) = index
             {
-                index.invalidation(el(id), Change::Children, invs.entry(id).or_default());
+                // A node that no update has styled (a new row and all in
+                // it): no rule saw it or its children before. It is matched
+                // whole with what is below it. What it changes for the
+                // nodes around it is the work of the first node above it
+                // that was there before: a child came to that one.
+                let new_here = never_styled(id);
+                if !new_here {
+                    index.invalidation(el(id), Change::Children, invs.entry(id).or_default());
+                }
                 // the children of a `<show>` or a `<repeat>` are children of
                 // the node above it for selectors (`El::seen_parent`): those
                 // it sees are matched again (a show flips, rows come or go)
-                if el(id).is_structural(id)
+                // (not under a new node: the nodes it sees are all matched
+                // whole, or the new node above looks at them)
+                if !(new_here && n.parent.is_some_and(never_styled))
+                    && el(id).is_structural(id)
                     && let Some(p) = el(id).seen_parent(id)
                 {
                     let mut inv = Invalidation::default();
@@ -7374,11 +7387,20 @@ impl FrameState {
                 // list changed too: that parent looks at all the nodes
                 // below it, so here only the removed children count.)
                 let rules = index.has_rules();
-                if !rules.is_empty() {
+                // (a new node took no child out that a rule saw before)
+                if !rules.is_empty() && !new_here {
                     let covered = n.dirty & SELECTORS != 0 && n.parent.and_then(|p| ctx.node(p)).is_some_and(|p| p.dirty & CHILDREN != 0);
                     self.has_rules_of_children(ctx, &env, rules, id, !covered, &mut fits);
-                    for (rule, _) in rules.iter().zip(&fits).filter(|(_, fit)| **fit) {
-                        self.mark_has(ctx, index, &env, &mut pass.marks, id, rule, true);
+                    if fits.iter().any(|fit| *fit) {
+                        // the places among the children where one came
+                        // (not known when one went: the places of the
+                        // others are not what they were)
+                        let came_only = ctx.tree().removed_children().is_some_and(|list| !list.iter().any(|r| r.parent == id));
+                        let places: Option<Vec<usize>> = came_only.then(|| n.children.iter().enumerate().filter(|(_, c)| ctx.node(**c).is_some_and(|k| k.dirty & SELECTORS != 0)).map(|(i, _)| i).collect());
+                        let places = places.as_deref();
+                        for (rule, _) in rules.iter().zip(&fits).filter(|(_, fit)| **fit) {
+                            self.mark_has(ctx, index, &env, &mut pass.marks, id, rule, Some(places));
+                        }
                     }
                 }
             }
@@ -7625,7 +7647,7 @@ impl FrameState {
         // `:has()`: the subjects of the arguments that can see the change
         for &r in &inv.has {
             if let Some(rule) = index.has_rules().get(r as usize) {
-                self.mark_has(ctx, index, env, marks, node, rule, false);
+                self.mark_has(ctx, index, env, marks, node, rule, None);
             }
         }
     }
@@ -7719,9 +7741,10 @@ impl FrameState {
     /// the subjects, the nodes above (and before, with `+` or `~` in the
     /// argument) that the compound with the `:has()` fits, as far up as the
     /// argument reaches. Each one restyles what its rule reaches from it.
-    /// `children`: the child list of `node` changed (else `node` itself).
+    /// `children`: the child list of `node` changed (None: `node` itself):
+    /// children came at these places (None: some went too, anywhere).
     #[allow(clippy::too_many_arguments)]
-    fn mark_has(&self, ctx: &Context, index: &StyleIndex, env: &ElEnv, marks: &mut FastMap<NodeId, u8>, node: NodeId, rule: &rf_markup::HasRule, children: bool) {
+    fn mark_has(&self, ctx: &Context, index: &StyleIndex, env: &ElEnv, marks: &mut FastMap<NodeId, u8>, node: NodeId, rule: &rf_markup::HasRule, children: Option<Option<&[usize]>>) {
         let el = |id: NodeId| El { ctx, id, env };
         let mut subjects: Vec<NodeId> = Vec::new();
         let mut subject = |s: NodeId| {
@@ -7731,12 +7754,42 @@ impl FrameState {
             }
         };
         let mut up = rule.up;
-        if children {
+        if let Some(places) = children {
             // the parent itself, and its children (one before the new
             // child can have `:has(+ ...)`)
             subject(node);
             if rule.siblings {
-                ctx.node(node).iter().flat_map(|n| n.children.iter()).for_each(|&c| subject(c));
+                let kids = ctx.node(node).map_or(&[][..], |n| &n.children);
+                // Only the children before a place that changed, as far
+                // as the argument reaches (`+`: the one before; `~`: all
+                // before). A row that lands at the end of a long list asks
+                // the row before it, not the list. (A `<show>` or a
+                // `<repeat>` among them: its children stand in its place
+                // for selectors, so all are asked.)
+                let e = el(node);
+                let near = places.filter(|_| rule.before != u32::MAX).and_then(|places| {
+                    let mut near: Vec<NodeId> = Vec::new();
+                    for &at in places {
+                        let (mut k, mut left) = (at, rule.before);
+                        while k > 0 && left > 0 {
+                            k -= 1;
+                            if e.is_structural(kids[k]) {
+                                return None;
+                            }
+                            // (no sibling for selectors: `::before`, anonymous text)
+                            if e.is_generated(kids[k]) || e.is_unseen(kids[k]) {
+                                continue;
+                            }
+                            near.push(kids[k]);
+                            left -= 1;
+                        }
+                    }
+                    Some(near)
+                });
+                match near {
+                    Some(near) => near.into_iter().for_each(&mut subject),
+                    None => kids.iter().for_each(|&c| subject(c)),
+                }
             }
             up = rule.up_from_parent();
         }
@@ -7810,20 +7863,50 @@ impl FrameState {
                 *fit = *fit || ((top || !rule.shallow) && rule.could_match_with(e.tag(), e.id(), e.attr("class"), &|name| e.attr(name).is_some()));
             }
         };
+        // Alike nodes get the same answers: a rule asks for the tag, the
+        // id, the classes and which properties are set. Of the rows of a
+        // list that came, one of each kind is asked.
+        let mut asked: FastMap<u64, Vec<(NodeId, bool)>> = FastMap::default();
+        let named = |a: Atom| a == atoms::ID || a == atoms::CLASS;
+        let unset = |v: &Value| *v == Value::Bool(false);
+        let mut alike_asked = |id: NodeId, top: bool| {
+            use std::hash::Hasher;
+            let Some(n) = ctx.node(id) else { return true };
+            let mut h = rf_util::FastHasher::default();
+            h.write_u32(n.ty.0 << 1 | top as u32);
+            for (a, v) in &n.props {
+                h.write_u32(a.0 << 1 | unset(v) as u32);
+                if named(*a)
+                    && let Value::String(text) = v
+                {
+                    h.write(text.as_bytes());
+                }
+            }
+            let same = |o: &rf_core::Node| o.ty == n.ty && o.props.len() == n.props.len() && o.props.iter().zip(&n.props).all(|(x, y)| x.0 == y.0 && if named(x.0) { x.1 == y.1 } else { unset(&x.1) == unset(&y.1) });
+            let list = asked.entry(h.finish()).or_default();
+            if list.iter().any(|&(o, o_top)| o_top == top && ctx.node(o).is_some_and(same)) {
+                return true;
+            }
+            list.push((id, top));
+            false
+        };
         let mut stack: Vec<NodeId> = Vec::new();
         for &c in ctx.node(parent).iter().flat_map(|n| n.children.iter()) {
             if let Some(n) = ctx.node(c).filter(|n| n.dirty & SELECTORS != 0 && (self.generated == 0 || n.ty.0.wrapping_sub(self.generated) >= 2)) {
-                test(c, true, fits);
+                if !alike_asked(c, true) {
+                    test(c, true, fits);
+                }
                 stack.extend(n.children.iter().copied());
             }
         }
         // what is below them (the new nodes are styled anyway: a look at
         // each costs less than restyling what a rule that fits reaches)
-        while let Some(id) = stack.pop() {
-            if rules.iter().zip(fits.iter()).all(|(rule, fit)| *fit || rule.shallow) {
-                return;
+        let mut done = rules.iter().zip(fits.iter()).all(|(rule, fit)| *fit || rule.shallow);
+        while let Some(id) = stack.pop().filter(|_| !done) {
+            if !alike_asked(id, false) {
+                test(id, false, fits);
+                done = rules.iter().zip(fits.iter()).all(|(rule, fit)| *fit || rule.shallow);
             }
-            test(id, false, fits);
             stack.extend(ctx.node(id).iter().flat_map(|n| n.children.iter()));
         }
     }

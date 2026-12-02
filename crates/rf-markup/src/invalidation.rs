@@ -422,6 +422,10 @@ pub struct HasRule {
     /// be: 1 for `:has(> .a)` (the parent), `u32::MAX` when a descendant
     /// combinator is in the way.
     pub up: u32,
+    /// How many siblings before an element of the argument a subject can
+    /// be: 1 for `:has(+ .a)`, 2 for `:has(+ .a + .b)`, `u32::MAX` with a
+    /// `~`. 0 without `siblings`.
+    pub before: u32,
     /// The argument looks only at the children of the subject, or at its
     /// siblings (`:has(> .a)`, `:has(~ .a)`): what is below a child that
     /// was added or removed does not count.
@@ -457,6 +461,10 @@ impl HasRule {
             subject: crate::cascade::cut_down(subject),
             siblings: all().any(sibling),
             up: levels_up(r.first, &r.selector),
+            before: match all().any(|c| *c == Combinator::SubsequentSibling) {
+                true => u32::MAX,
+                false => all().filter(|c| **c == Combinator::NextSibling).count() as u32,
+            },
             shallow: r.first != Combinator::Descendant && r.selector.combinators.iter().all(sibling),
             at_subject,
             arg: (!counts).then(|| r.selector.parts.iter().map(feature).collect()),
