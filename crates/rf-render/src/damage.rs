@@ -247,7 +247,7 @@ fn hash_cmd(cmd: &Cmd) -> Option<Hash128> {
                 hash_stroke(&mut h, style);
             }
         }
-        Cmd::Image { rect, image, opacity, sampling } => {
+        Cmd::Image { rect, image, opacity, sampling, .. } => {
             h = Hash128::seed(7);
             h.rect(rect);
             // new pixels have a new version

@@ -36,8 +36,10 @@ pub struct FrameStats {
     /// Pixels of the frame's target that were drawn again (all of them
     /// unless the renderer kept the picture of the frame before).
     pub drawn_pixels: u64,
-    /// Bytes of atlas texels uploaded (0 in a steady frame).
+    /// Bytes of atlas texels uploaded (0 in a steady frame), and the
+    /// regions they were in (one per atlas page with new texels).
     pub atlas_bytes: usize,
+    pub atlas_uploads: usize,
     /// Render targets filled by a scene or a custom renderer in this frame
     /// (0 when no shown target was dirty).
     pub target_fills: usize,
@@ -96,7 +98,76 @@ pub const MAX_PAGE_TEXTURES: u32 = 256;
 /// Most render targets at one time.
 pub const MAX_TARGETS: u32 = 64;
 
+/// What a frame cost in textures and pixels: the numbers for a test of an
+/// app's speed on a device ([`GpuRenderer::render_stats`], after each
+/// frame). The profiler gets the same numbers as counters with the names
+/// in quotes. All are for the last frame, unless it says "now".
+///
+/// A healthy scroll: `pictures_made` is the pictures that came into
+/// view, `pictures_made_again` and `pages_cleared` are 0 or rare, and
+/// `pictures_waiting` goes back to 0 in a few frames. Numbers above 0 in
+/// every frame say that the picture budget is too small
+/// ([`BuilderOptions::picture_budget`]).
+///
+/// [`GpuRenderer::render_stats`]: super::GpuRenderer::render_stats
+/// [`BuilderOptions::picture_budget`]: super::BuilderOptions::picture_budget
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RenderStats {
+    /// "atlas uploads": regions of atlas pages copied to the GPU.
+    pub uploads: usize,
+    /// "atlas bytes": the bytes of those regions.
+    pub upload_bytes: usize,
+    /// "pictures made": pictures scaled and copied into the atlas.
+    pub pictures_made: usize,
+    /// "pictures made again": of those, the ones the atlas had before
+    /// and dropped (a page was cleared).
+    pub pictures_made_again: usize,
+    /// "pictures waiting": new pictures left out of the frame (over the
+    /// upload budget) whose place showed nothing.
+    pub pictures_waiting: usize,
+    /// "pictures stood in": new pictures left out of the frame, with a
+    /// kept copy at another size drawn in their place.
+    pub pictures_stood_in: usize,
+    /// "picture pages cleared": atlas pages of pictures cleared for new
+    /// pictures or given up.
+    pub pages_cleared: usize,
+    /// "picture bytes cleared": the bytes of those pages.
+    pub bytes_cleared: usize,
+    /// "atlas pages": atlas pages now (glyphs, paths and pictures).
+    pub atlas_pages: usize,
+    /// "atlas size": their bytes now. The CPU and the GPU each hold them.
+    pub atlas_bytes: usize,
+    /// "picture bytes": the bytes of the pages of pictures now.
+    pub picture_bytes: usize,
+    /// The bytes pictures may take before pages are cleared.
+    pub picture_budget: usize,
+    /// "drawn pixels": pixels of the target that were drawn again (all of
+    /// them unless the renderer kept the picture of the frame before).
+    pub drawn_pixels: u64,
+}
+
 impl FrameStats {
+    /// The numbers of [`RenderStats`] in these stats.
+    pub fn render(&self) -> RenderStats {
+        let (b, f) = (&self.build, &self.build.frame_pictures);
+        RenderStats {
+            uploads: self.atlas_uploads,
+            upload_bytes: self.atlas_bytes,
+            pictures_made: f.made as usize,
+            pictures_made_again: f.made_again as usize,
+            pictures_waiting: f.waited as usize,
+            pictures_stood_in: f.stood_in as usize,
+            pages_cleared: f.pages_cleared as usize,
+            bytes_cleared: f.bytes_cleared as usize,
+            atlas_pages: b.atlas_pages,
+            atlas_bytes: b.atlas_size,
+            picture_bytes: b.picture_bytes,
+            picture_budget: b.picture_budget,
+            drawn_pixels: self.drawn_pixels,
+        }
+    }
+
     /// The stats of a frame that was just recorded (since `started`). Also
     /// gives the frame's counters to the profiler.
     pub fn recorded(build: BuildStats, frame: &Frame, atlas_bytes: usize, target_fills: usize, started: Instant) -> FrameStats {

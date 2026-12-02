@@ -140,6 +140,64 @@ fn path_bounds(verbs: &[PathVerb]) -> [f32; 4] {
 const PLACES: usize = 4096;
 /// Frames a place of a picture is kept (a minute at 60 frames a second).
 const PLACE_FRAMES: u64 = 3600;
+/// A picture drawn in the last frames (a second at 60 frames a second)
+/// never waits for its upload (`Sprites::shown`).
+const SHOWN_FRAMES: u64 = 60;
+/// A page of pictures that is over the budget and was not drawn for this
+/// many frames (ten seconds) is given up (`Sprites::begin_frame`).
+const SPARE_PAGE_FRAMES: u64 = 600;
+
+/// Where a picture is drawn: what tells a picture that takes the place of
+/// another one (a new `src`) from a picture that is new on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// The thing that shows it (`Cmd::Image::key`, a node of a UI): the
+    /// same while the thing scrolls or moves.
+    Key(u64),
+    /// No key: x, y, width and height in the frame, in pixels.
+    At([i32; 4]),
+}
+
+/// What the atlas did with pictures, counted from the start
+/// (`BuildStats::pictures`): shows a budget that is too small.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PictureCounts {
+    /// Pictures made: scaled and copied into the atlas for the upload.
+    pub made: u64,
+    /// Pictures made again: the atlas had them before and dropped them.
+    pub made_again: u64,
+    /// Pages cleared for new pictures (the picture budget was full) or
+    /// given up, their bytes, and the pictures that went with them.
+    pub pages_cleared: u64,
+    pub bytes_cleared: u64,
+    pub dropped: u64,
+    /// Times a new picture was left out of a frame (over the upload
+    /// budget) and its place showed nothing.
+    pub waited: u64,
+    /// Times a new picture was left out of a frame and a kept copy at
+    /// another size was drawn in its place.
+    pub stood_in: u64,
+    /// Pictures that came at once though the frame's upload time was
+    /// used up, because a frame a moment ago showed them or their place.
+    pub rushed: u64,
+}
+
+impl PictureCounts {
+    /// What happened since `before`.
+    pub fn since(&self, before: &PictureCounts) -> PictureCounts {
+        PictureCounts {
+            made: self.made - before.made,
+            made_again: self.made_again - before.made_again,
+            pages_cleared: self.pages_cleared - before.pages_cleared,
+            bytes_cleared: self.bytes_cleared - before.bytes_cleared,
+            dropped: self.dropped - before.dropped,
+            waited: self.waited - before.waited,
+            stood_in: self.stood_in - before.stood_in,
+            rushed: self.rushed - before.rushed,
+        }
+    }
+}
 
 /// (image id, version, device width, device height)
 /// Id, version, width, height, and the nearest pixel (`Sampling::Nearest`).
@@ -186,13 +244,20 @@ pub struct Sprites {
     /// The last kept copy of each image (by id): what a frame draws in
     /// its place while a new copy (another size) waits for its turn.
     latest: FastMap<u64, ImageKey>,
-    /// The places (x, y, width, height) where pictures were drawn, and
-    /// the last frame that drew one there. A new picture at a place that
-    /// showed a picture in an earlier frame (a new `src`, the atlas made
-    /// new) never waits: the place would show nothing for a frame. (A
-    /// picture in a kept layer is not drawn again in each frame: its place
-    /// is remembered for a while, see `begin_frame`.)
-    places: FastMap<[i32; 4], u64>,
+    /// The places where pictures were drawn: the last frame that drew one
+    /// there, and the picture (its id). A new picture at a place that
+    /// showed another picture in an earlier frame (a new `src`) never
+    /// waits: the place would show nothing for a frame. (A picture in a
+    /// kept layer is not drawn again in each frame: its place is
+    /// remembered for a while, see `begin_frame`.)
+    places: FastMap<Place, (u64, u64)>,
+    /// The last frame that drew each picture (by id). A picture that was
+    /// on screen a moment ago never waits for its upload, whatever took
+    /// its copy from the atlas: it would show nothing for a frame.
+    shown: FastMap<u64, u64>,
+    /// The pictures (by id) the atlas dropped, to count the ones made again.
+    dropped: rf_util::FastSet<u64>,
+    counts: PictureCounts,
     /// Bytes the image pages may take before the least recently drawn
     /// page is cleared for new pictures.
     image_budget: usize,
@@ -231,6 +296,9 @@ impl Sprites {
             page_images: FastMap::default(),
             latest: FastMap::default(),
             places: FastMap::default(),
+            shown: FastMap::default(),
+            dropped: rf_util::FastSet::default(),
+            counts: PictureCounts::default(),
             image_budget: usize::MAX,
             frame: 0,
             upload_budget: None,
@@ -253,11 +321,31 @@ impl Sprites {
     }
 
     /// The bytes of atlas pages pictures may use. Over it, a new picture
-    /// goes into the page drawn least recently (not in this frame), whose
-    /// pictures are forgotten (drawn again from their pixels if they show
-    /// again). A grid of thousands of photos scrolls through a few pages.
+    /// goes into the page drawn least recently, whose pictures are
+    /// forgotten (drawn again from their pixels if they show again). A
+    /// grid of thousands of photos scrolls through a few pages. A page
+    /// that this frame or the frame before drew from is never taken: when
+    /// the pictures on screen need more than the budget, the pages grow
+    /// past it (and are given up again when they were not drawn for a while).
     pub fn set_image_budget(&mut self, bytes: usize) {
         self.image_budget = bytes;
+    }
+
+    pub fn image_budget(&self) -> usize {
+        self.image_budget
+    }
+
+    /// The pictures of these atlas pages count as drawn in this frame (a
+    /// layer shown from its kept texture, `layers.rs`).
+    pub fn touch_pages(&mut self, pages: &[u32]) {
+        for &page in pages {
+            self.atlas.touch(page, self.frame);
+        }
+    }
+
+    /// See [`PictureCounts`].
+    pub fn picture_counts(&self) -> PictureCounts {
+        self.counts
     }
 
     /// The time new still pictures may take per frame: scaling them and
@@ -318,10 +406,19 @@ impl Sprites {
         self.atlas.recycle_transient();
         std::mem::swap(&mut self.volatile_now, &mut self.volatile_before);
         self.volatile_now.clear();
-        // places not drawn for a minute go, when there are many
-        if self.places.len() > PLACES && self.frame.is_multiple_of(64) {
+        if self.frame.is_multiple_of(64) {
             let frame = self.frame;
-            self.places.retain(|_, f| *f + PLACE_FRAMES > frame);
+            // places not drawn for a minute go, when there are many
+            if self.places.len() > PLACES {
+                self.places.retain(|_, f| f.0 + PLACE_FRAMES > frame);
+            }
+            if self.shown.len() > PLACES {
+                self.shown.retain(|_, f| *f + SHOWN_FRAMES > frame);
+            }
+            if self.dropped.len() > 4 * PLACES {
+                self.dropped.clear();
+            }
+            self.free_spare_pages();
         }
         if self.shapes.len() > 256 {
             self.shapes.clear();
@@ -329,21 +426,79 @@ impl Sprites {
     }
 
     /// Forget every sprite and free the atlas.
+    #[cfg(test)]
     pub fn reset(&mut self) {
+        self.forget_sprites();
+        for keys in std::mem::take(&mut self.page_images).into_values() {
+            self.dropped.extend(keys.iter().map(|k| k.0));
+        }
+        self.counts.dropped += self.images.len() as u64;
+        self.images.clear();
+        self.latest.clear();
+        self.atlas.reset();
+    }
+
+    /// Forget the glyphs and paths and free their pages (the atlas of
+    /// glyphs and paths grew past its budget). The pictures stay: a
+    /// picture is large, and a frame that makes all pictures on screen
+    /// again takes long.
+    pub fn reset_sprites(&mut self) {
+        self.forget_sprites();
+        self.atlas.free_all_but(Pool::Images);
+    }
+
+    fn forget_sprites(&mut self) {
         self.glyphs.clear();
         self.transformed_glyphs.clear();
         self.color_glyphs.clear();
         self.paths.clear();
-        self.images.clear();
-        self.page_images.clear();
-        self.latest.clear();
+        self.volatile_now.clear();
+        self.volatile_before.clear();
         self.generation += 1;
-        self.atlas.reset();
+    }
+
+    /// Bytes of the pages of glyphs and paths (all but the pictures).
+    pub fn sprite_bytes(&self) -> usize {
+        self.atlas.bytes() - self.atlas.pool_bytes(Pool::Images)
+    }
+
+    /// Give up the picture pages over the budget that were not drawn for a
+    /// while (the pages grew for a screen full of pictures, see
+    /// `set_image_budget`).
+    fn free_spare_pages(&mut self) {
+        while self.atlas.pool_bytes(Pool::Images) > self.image_budget
+            && let Some(page) = self.atlas.least_used(Pool::Images, self.frame.saturating_sub(SPARE_PAGE_FRAMES))
+        {
+            self.drop_page(page);
+            self.atlas.free_page(page);
+            self.counts.pages_cleared += 1;
+            self.counts.bytes_cleared += (self.atlas.page_size() as u64).pow(2) * 4;
+        }
+    }
+
+    /// Forget the pictures of a page.
+    fn drop_page(&mut self, page: u32) {
+        let last_used = self.atlas.last_used(page);
+        for key in self.page_images.remove(&page).unwrap_or_default() {
+            // (a large picture has tiles on more pages: it goes once)
+            if self.images.remove(&key).is_none() {
+                continue;
+            }
+            if self.latest.get(&key.0) == Some(&key) {
+                self.latest.remove(&key.0);
+            }
+            // a kept piece or a kept layer may have drawn it after its last `image`
+            let shown = self.shown.entry(key.0).or_insert(0);
+            *shown = (*shown).max(last_used);
+            self.dropped.insert(key.0);
+            self.counts.dropped += 1;
+        }
+        self.generation += 1;
     }
 
     /// Forget everything made from fonts (call after fonts were unloaded).
     pub fn clear_fonts(&mut self) {
-        self.reset();
+        self.reset_sprites();
     }
 
     /// The tiles that show `image` at `width x height` device pixels, added
@@ -352,29 +507,49 @@ impl Sprites {
     /// (`crate::mip`). An image the size of its box (a 3D view rendered at
     /// its display size) is copied as is.
     ///
-    /// `at` is where the picture is drawn. Over the upload budget a new
+    /// `place` is where the picture is drawn. Over the upload budget a new
     /// picture waits for a later frame; then the tiles of a kept copy of
     /// the same image at another size stand in, and the result is that
     /// copy's size (draw it scaled to the box). A picture that has no such
-    /// copy shows nothing while it waits, unless its place showed a
-    /// picture in the frame before: then it never waits.
-    pub fn image(&mut self, image: &Image, at: [i32; 2], width: u32, height: u32, nearest: bool, out: &mut Vec<Tile>) -> Option<(u32, u32)> {
+    /// copy shows nothing while it waits. It never waits when a frame a
+    /// moment ago showed it, or showed another picture at its place: the
+    /// place would show nothing for a frame.
+    pub fn image(&mut self, image: &Image, place: Place, width: u32, height: u32, nearest: bool, out: &mut Vec<Tile>) -> Option<(u32, u32)> {
         if width == 0 || height == 0 || image.width == 0 || image.height == 0 {
             return None;
         }
-        let place = [at[0], at[1], width as i32, height as i32];
         let before = out.len();
-        let size = self.image_tiles(image, place, nearest, out);
+        let size = self.image_tiles(image, place, width, height, nearest, out);
         // (a place counts once a picture is drawn there)
-        if self.upload_budget.is_some() && out.len() > before {
-            self.places.insert(place, self.frame);
+        if out.len() > before {
+            if self.upload_budget.is_some() {
+                self.places.insert(place, (self.frame, image.id()));
+            }
+            self.shown.insert(image.id(), self.frame);
         }
         size
     }
 
+    /// A frame a moment ago showed this picture, or an earlier frame
+    /// showed another picture at its place: it must not wait.
+    ///
+    /// A place without a key is pixels of the frame. In a list that
+    /// scrolls, other pictures pass over the same pixels all the time, so
+    /// only the frame right before counts there.
+    fn shown_before(&self, id: u64, place: Place) -> bool {
+        let frame = self.frame;
+        self.shown.get(&id).is_some_and(|&f| f + SHOWN_FRAMES >= frame)
+            || self.places.get(&place).is_some_and(|&(f, picture)| {
+                picture != id
+                    && match place {
+                        Place::Key(_) => f != frame,
+                        Place::At(_) => f + 1 == frame,
+                    }
+            })
+    }
+
     /// `image` without the note of its place.
-    fn image_tiles(&mut self, image: &Image, place: [i32; 4], nearest: bool, out: &mut Vec<Tile>) -> Option<(u32, u32)> {
-        let (width, height) = (place[2] as u32, place[3] as u32);
+    fn image_tiles(&mut self, image: &Image, place: Place, width: u32, height: u32, nearest: bool, out: &mut Vec<Tile>) -> Option<(u32, u32)> {
         let key = (image.id(), image.version(), width, height, nearest);
         if let Some(tiles) = self.images.get(&key) {
             for t in tiles {
@@ -382,6 +557,25 @@ impl Sprites {
             }
             out.extend_from_slice(tiles);
             return None;
+        }
+        // A box that moves by a part of a pixel may come one pixel larger
+        // or smaller (its edges are put on pixels one by one). The kept
+        // copy is drawn for it, scaled by that pixel: nothing is made.
+        // (Not when this frame drew the picture already: two boxes of one
+        // frame that differ by a pixel each get their own copy.)
+        if let Some(k) = self.latest.get(&image.id()).copied()
+            && k != key
+            && self.shown.get(&image.id()) != Some(&self.frame)
+            && (k.1, k.4) == (key.1, key.4)
+            && k.2.abs_diff(width) <= 1
+            && k.3.abs_diff(height) <= 1
+            && let Some(tiles) = self.images.get(&k)
+        {
+            for t in tiles {
+                self.atlas.touch(t.region.page, self.frame);
+            }
+            out.extend_from_slice(tiles);
+            return Some((k.2, k.3));
         }
         rf_trace::zone!("gpu.image.new");
         // a new image (version 1) is most likely a still picture: keep it;
@@ -393,19 +587,26 @@ impl Sprites {
         let timed = self.upload_budget.filter(|_| steady);
         if let Some(budget) = timed
             && self.upload_spent > budget
-            && self.places.get(&place).is_none_or(|&f| f == self.frame)
         {
-            self.waiting += 1;
-            self.passing += 1;
+            // a kept copy at another size stands in while this one waits
             let stand_in = self.latest.get(&image.id()).and_then(|k| Some((*k, self.images.get(k)?)));
             if let Some((k, tiles)) = stand_in {
+                self.waiting += 1;
+                self.passing += 1;
+                self.counts.stood_in += 1;
                 for t in tiles {
                     self.atlas.touch(t.region.page, self.frame);
                 }
                 out.extend_from_slice(tiles);
                 return Some((k.2, k.3));
             }
-            return None;
+            if !self.shown_before(image.id(), place) {
+                self.waiting += 1;
+                self.passing += 1;
+                self.counts.waited += 1;
+                return None;
+            }
+            self.counts.rushed += 1;
         }
         if !steady {
             self.passing += 1;
@@ -448,6 +649,10 @@ impl Sprites {
             }
         }
         self.drawn += 1;
+        if steady {
+            self.counts.made += 1;
+            self.counts.made_again += self.dropped.contains(&image.id()) as u64;
+        }
         if let Some(t) = started {
             self.upload_spent += t.elapsed();
         }
@@ -469,22 +674,24 @@ impl Sprites {
     /// A region for a kept picture: in an image page with room; over the
     /// budget, in the page drawn least recently (its pictures are dropped);
     /// else in a new page.
+    ///
+    /// A page that this frame or the frame before drew from is never
+    /// taken. A picture of the frame before most likely comes again later
+    /// in this frame: without its page it would be made again, in the
+    /// place of the next page, and so on through all pictures on screen,
+    /// in every frame that brings a new picture (a scroll).
     fn alloc_image(&mut self, width: u32, height: u32) -> Region {
         if let Some(r) = self.atlas.try_alloc(PageFormat::Bgra8, width, height, Pool::Images) {
             return r;
         }
         let page_bytes = self.atlas.page_size() as usize * self.atlas.page_size() as usize * 4;
         if self.atlas.pool_bytes(Pool::Images) + page_bytes > self.image_budget
-            && let Some(page) = self.atlas.least_used(Pool::Images, self.frame)
+            && let Some(page) = self.atlas.least_used(Pool::Images, self.frame.saturating_sub(1))
         {
-            for key in self.page_images.remove(&page).unwrap_or_default() {
-                self.images.remove(&key);
-                if self.latest.get(&key.0) == Some(&key) {
-                    self.latest.remove(&key.0);
-                }
-            }
+            self.drop_page(page);
             self.atlas.clear_page(page);
-            self.generation += 1;
+            self.counts.pages_cleared += 1;
+            self.counts.bytes_cleared += page_bytes as u64;
             if let Some(r) = self.atlas.try_alloc(PageFormat::Bgra8, width, height, Pool::Images) {
                 return r;
             }
