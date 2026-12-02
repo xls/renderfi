@@ -272,11 +272,73 @@ pub struct SignalStats {
     pub logged: u64,
 }
 
+/// The table of signal names: from the hash of a path to its signal.
+/// The path itself is in the signal (`Sig::path`), so the table holds no
+/// text: a new name is one hash and no copy of the path, and a table
+/// that grows reads no path again (a page of 20 rows of 172 fields makes
+/// 3,440 names). Two paths with the same hash: the later one is at the
+/// next free number after it.
+#[derive(Default)]
+struct Names {
+    map: FastMap<u64, Sid>,
+    /// (tests: fewer bits of the hash, so that paths share one)
+    #[cfg(test)]
+    narrow: bool,
+}
+
+impl Names {
+    fn hash(&self, path: &str) -> u64 {
+        use std::hash::Hasher;
+        let mut h = rf_util::FastHasher::default();
+        h.write(path.as_bytes());
+        #[cfg(test)]
+        if self.narrow {
+            return h.finish() & 3;
+        }
+        h.finish()
+    }
+
+    /// The signal of `path`; else the free number where it goes.
+    fn find(&self, sigs: &[Sig], path: &str) -> Result<Sid, u64> {
+        let mut at = self.hash(path);
+        loop {
+            match self.map.get(&at) {
+                None => return Err(at),
+                Some(&s) if &*sigs[s as usize].path == path => return Ok(s),
+                Some(_) => at = at.wrapping_add(1),
+            }
+        }
+    }
+
+    /// Take the signal `s` out (its path is still in `sigs`).
+    fn remove(&mut self, sigs: &[Sig], s: Sid) {
+        let mut gap = self.hash(&sigs[s as usize].path);
+        loop {
+            match self.map.get(&gap) {
+                None => return,
+                Some(&x) if x == s => break,
+                Some(_) => gap = gap.wrapping_add(1),
+            }
+        }
+        self.map.remove(&gap);
+        // the names after it that are not at their own hash: one that
+        // was put past the gap moves into it, so that it is still found
+        let mut next = gap.wrapping_add(1);
+        while let Some(&x) = self.map.get(&next) {
+            let home = self.hash(&sigs[x as usize].path);
+            if next.wrapping_sub(home) >= next.wrapping_sub(gap) {
+                self.map.remove(&next);
+                self.map.insert(gap, x);
+                gap = next;
+            }
+            next = next.wrapping_add(1);
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Signals {
-    /// (the fast hash, as the table of atoms has: a page of rows makes
-    /// thousands of names)
-    ids: FastMap<Box<str>, Sid>,
+    ids: Names,
     sigs: Vec<Sig>,
     free: Vec<Sid>,
     /// The signals written since the last flush, each once.
@@ -359,19 +421,20 @@ impl Signals {
     /// For memory reports: about the bytes, and how many signals there are.
     pub(crate) fn memory(&self) -> (usize, usize) {
         use rf_util::mem::{map_bytes, vec_bytes};
-        let sigs: usize = self.sigs.iter().map(|s| s.path.len() * 2 + s.value.as_str().map_or(0, str::len) + vec_bytes(&s.deps) + s.list.as_ref().map_or(0, |l| vec_bytes(&l.keys) + l.keys.iter().map(String::capacity).sum::<usize>())).sum();
-        (vec_bytes(&self.sigs) + sigs + map_bytes(&self.ids) + vec_bytes(&self.bindings) + map_bytes(&self.bound), self.ids.len())
+        let sigs: usize = self.sigs.iter().map(|s| s.path.len() + s.value.as_str().map_or(0, str::len) + vec_bytes(&s.deps) + s.list.as_ref().map_or(0, |l| vec_bytes(&l.keys) + l.keys.iter().map(String::capacity).sum::<usize>())).sum();
+        (vec_bytes(&self.sigs) + sigs + map_bytes(&self.ids.map) + vec_bytes(&self.bindings) + map_bytes(&self.bound), self.ids.map.len())
     }
 
     pub(crate) fn find(&self, path: &str) -> Option<Sid> {
-        self.ids.get(path).copied()
+        self.ids.find(&self.sigs, path).ok()
     }
 
     /// The id of `path`, made when it is new.
     pub(crate) fn intern(&mut self, path: &str) -> Sid {
-        if let Some(&s) = self.ids.get(path) {
-            return s;
-        }
+        let at = match self.ids.find(&self.sigs, path) {
+            Ok(s) => return s,
+            Err(at) => at,
+        };
         let sig = Sig { path: path.into(), value: Value::Null, deps: Vec::new(), dead: 0, generation: self.generation_floor, dirty: false, applied: false, feeds: false, mark: 0, done: 0, owner: NO_SIG, computed: None, list: None, secret: false };
         let s = match self.free.pop() {
             Some(s) => {
@@ -384,7 +447,7 @@ impl Signals {
                 (self.sigs.len() - 1) as Sid
             }
         };
-        self.ids.insert(path.into(), s);
+        self.ids.map.insert(at, s);
         if path.starts_with("env.") {
             self.env = true;
         }
@@ -557,7 +620,8 @@ impl Signals {
         if sig.path.is_empty() || sig.value != Value::Null || !sig.deps.is_empty() || sig.computed.is_some() || sig.list.is_some() || sig.dirty {
             return; // (free already, or in use)
         }
-        self.ids.remove(&sig.path);
+        self.ids.remove(&self.sigs, s);
+        let sig = &mut self.sigs[s as usize];
         sig.path = "".into();
         sig.deps = Vec::new(); // (empty, but it kept the memory of its readers)
         sig.generation = sig.generation.wrapping_add(1);
@@ -597,8 +661,8 @@ impl Signals {
         shrink(&mut self.free);
         shrink(&mut self.bindings);
         shrink(&mut self.free_bindings);
-        if self.ids.capacity() > 64 && self.ids.len() * 4 < self.ids.capacity() {
-            self.ids.shrink_to(self.ids.len() * 2);
+        if self.ids.map.capacity() > 64 && self.ids.map.len() * 4 < self.ids.map.capacity() {
+            self.ids.map.shrink_to(self.ids.map.len() * 2);
         }
         if self.bound.capacity() > 64 && self.bound.len() * 4 < self.bound.capacity() {
             self.bound.shrink_to(self.bound.len() * 2);
@@ -956,14 +1020,14 @@ impl Ui {
     /// Every signal path that there is, sorted. For tools: code completion
     /// offers them inside `{...}`.
     pub fn data_paths(&self) -> Vec<String> {
-        let mut out: Vec<String> = self.signals.ids.keys().map(|k| k.to_string()).collect();
+        let mut out: Vec<String> = self.signals.sigs.iter().filter(|s| !s.path.is_empty()).map(|s| s.path.to_string()).collect();
         out.sort_unstable();
         out
     }
 
     /// The counters of the signal table.
     pub fn signal_stats(&self) -> SignalStats {
-        SignalStats { signals: self.signals.ids.len(), bindings: self.binding_count(), evaluations: self.signals.evaluations.get(), ..self.signals.stats }
+        SignalStats { signals: self.signals.ids.map.len(), bindings: self.binding_count(), evaluations: self.signals.evaluations.get(), ..self.signals.stats }
     }
 
     /// Number of live bindings (for tests and the inspector).
@@ -1985,7 +2049,7 @@ impl Ui {
     /// For the inspector and other tools.
     pub fn signal_infos(&self) -> Vec<SignalInfo> {
         let mut out = Vec::new();
-        for (path, &s) in &self.signals.ids {
+        for (path, &s) in self.signals.ids.map.values().map(|s| (&self.signals.sigs[*s as usize].path, s)) {
             let sig = &self.signals.sigs[s as usize];
             let kind = match (&sig.computed, &sig.list) {
                 (Some(c), _) => SignalKind::Computed(c.expr.source.to_string()),
