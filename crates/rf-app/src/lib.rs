@@ -298,10 +298,6 @@ pub struct AppWindow<U: WindowUi = Ui> {
     last_cursor: pf::CursorIcon,
     /// The system's locales as last given to the UI (`pf::locales_serial`).
     locales_serial: u64,
-    /// The serial of the window's surface the renderer draws into (Android
-    /// gives a window again when the app comes back: `Renderer::follow_surface`).
-    #[cfg(target_os = "android")]
-    surface: u32,
     /// The window's life: shown, the app frozen, online (lifecycle.rs).
     life: lifecycle::Life,
     /// The UI's own color scheme as last given to the platform
@@ -396,8 +392,6 @@ impl<U: WindowUi> AppWindow<U> {
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
         let life = lifecycle::Life::new(platform.online());
         ui.ui_mut().set_page_state(life.page());
-        #[cfg(target_os = "android")]
-        let surface = surface_of(&window);
         AppWindow {
             renderer,
             window,
@@ -409,8 +403,6 @@ impl<U: WindowUi> AppWindow<U> {
             clipboard: ClipboardHost::new(),
             last_cursor: pf::CursorIcon::Default,
             locales_serial,
-            #[cfg(target_os = "android")]
-            surface,
             life,
             scheme_given: None,
             presented: false,
@@ -504,16 +496,6 @@ impl<U: WindowUi> AppWindow<U> {
     pub fn draw(&mut self) -> bool {
         if !self.window.is_ready() {
             return false;
-        }
-        // Android: a new surface after the background (a new activity)
-        #[cfg(target_os = "android")]
-        {
-            let surface = surface_of(&self.window);
-            if surface != self.surface {
-                self.surface = surface;
-                self.renderer.follow_surface(&self.window);
-                self.force = true;
-            }
         }
         if !self.life.shown() {
             // Hidden (minimized, covered, the app frozen): like a page in a
@@ -663,16 +645,6 @@ fn follow_text_input(ui: &Ui, window: &mut pf::Window) {
         window.set_text_input(h);
     }
     window.set_ime_allowed(hints.is_some());
-}
-
-/// The serial of the window's surface (Android): a new serial is a new
-/// surface, even at the same address.
-#[cfg(target_os = "android")]
-fn surface_of(window: &pf::Window) -> u32 {
-    match window.raw_handle() {
-        pf::RawHandle::AndroidNdk { serial, .. } => serial,
-        _ => 0,
-    }
 }
 
 /// After a window was drawn: its input method, cursor and warnings follow
@@ -1128,19 +1100,23 @@ impl Renderer {
     }
 
     /// The window has a new surface (Android, after the background): the
-    /// GPU renderer draws into it from now on, with the same device. A
-    /// window takes one swapchain at a time (Android often gives the same
-    /// window again), so the old target goes before the new one is made.
-    /// (A render thread, `AppOptions::render_thread`, does not follow yet.)
+    /// GPU renderer draws into it from now on, with the same device. The
+    /// target knows the serial of the window it was made for
+    /// (`RawHandle::AndroidNdk`); Android often gives the same window
+    /// again, so the serial, not the address, tells. A window takes one
+    /// swapchain at a time, so the old target goes before the new one is
+    /// made. (A render thread, `AppOptions::render_thread`, does not follow
+    /// yet.)
     #[cfg(target_os = "android")]
     fn follow_surface(&mut self, window: &pf::Window) {
-        let pf::RawHandle::AndroidNdk { a_native_window, .. } = window.raw_handle() else { return };
-        if a_native_window.is_null() || !matches!(self, Renderer::Gpu { .. }) {
+        let pf::RawHandle::AndroidNdk { a_native_window, serial } = window.raw_handle() else { return };
+        let Renderer::Gpu { target, .. } = self else { return };
+        if a_native_window.is_null() || target.window_serial() == serial {
             return;
         }
         let Renderer::Gpu { mut gpu, target } = std::mem::replace(self, Renderer::cpu()) else { return };
         drop(target);
-        match gpu.device_mut().create_android_target(a_native_window) {
+        match gpu.device_mut().create_android_target(a_native_window, serial) {
             Ok(target) => *self = Renderer::Gpu { gpu, target },
             Err(e) => note!("no {GPU_API} surface for the new window ({e})"),
         }
@@ -1163,7 +1139,7 @@ impl Renderer {
             #[cfg(target_os = "ios")]
             pf::RawHandle::UiKit { ui_view } => unsafe { gpu.device_mut().create_view_target(ui_view) },
             #[cfg(target_os = "android")]
-            pf::RawHandle::AndroidNdk { a_native_window, .. } => gpu.device_mut().create_android_target(a_native_window),
+            pf::RawHandle::AndroidNdk { a_native_window, serial } => gpu.device_mut().create_android_target(a_native_window, serial),
             #[cfg(target_arch = "wasm32")]
             pf::RawHandle::Web => gpu.device_mut().create_canvas_target(),
             _ => return Renderer::cpu(),
@@ -1225,6 +1201,10 @@ impl Renderer {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
+        // Android: the app came back with a new window surface. Here, so
+        // every app follows, whatever loop it has.
+        #[cfg(target_os = "android")]
+        self.follow_surface(window);
         // `RF_STARTUP_TRACE=1`: the first frame ends the start of the app
         let _start = rf_trace::startup::on().then(|| (rf_trace::startup::span("first frame"), FirstFrame));
         follow_screen(ui, window);

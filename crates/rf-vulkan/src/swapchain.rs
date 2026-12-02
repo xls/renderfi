@@ -64,6 +64,9 @@ pub struct SwapchainTarget {
     /// A number for the images of this swapchain (see `Attachment::surface`):
     /// a new one for each swapchain.
     surface_id: u64,
+    /// The serial of the window this target draws into (Android:
+    /// `create_android_target`; 0 elsewhere).
+    window_serial: u32,
     /// The parts of the next image that differ from the image shown
     /// before, for the window system (`set_damage`). `None`: all of it.
     damage: Option<Vec<VkRectLayerKHR>>,
@@ -91,14 +94,19 @@ impl VulkanDevice {
     }
 
     /// A target for an Android window (`ANativeWindow*`, which must outlive
-    /// the target). Android fixes the image size to the window's.
-    pub fn create_android_target(&mut self, window: *mut c_void) -> Result<SwapchainTarget, Error> {
+    /// the target). Android fixes the image size to the window's. `serial`
+    /// names the window (`RawHandle::AndroidNdk`): Android gives a window
+    /// again after the background, often at the same address, and
+    /// [`SwapchainTarget::window_serial`] tells which one this target is for.
+    pub fn create_android_target(&mut self, window: *mut c_void, serial: u32) -> Result<SwapchainTarget, Error> {
         let gpu = self.gpu.clone();
         let fns = gpu.android_fns.as_ref().ok_or_else(|| missing("VK_KHR_android_surface"))?;
         let info = VkAndroidSurfaceCreateInfoKHR { window, ..Default::default() };
         let mut handle = VK_NULL_HANDLE;
         check("vkCreateAndroidSurfaceKHR", unsafe { (fns.vkCreateAndroidSurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
-        self.create_window_target(handle, true)
+        let mut target = self.create_window_target(handle, true)?;
+        target.window_serial = serial;
+        Ok(target)
     }
 
     /// A target for an X11 window. `display` is the Xlib `Display*` and
@@ -150,6 +158,7 @@ impl VulkanDevice {
             fixed_size,
             one_to_one: false,
             surface_id: 0,
+            window_serial: 0,
             damage: None,
             readable: false,
         };
@@ -489,6 +498,14 @@ impl SwapchainTarget {
         }
         (self.width, self.height, self.requested, self.stale) = (extent.width, extent.height, (width, height), false);
         Ok(())
+    }
+}
+
+impl SwapchainTarget {
+    /// The serial of the window this target was made for (Android, see
+    /// `create_android_target`; 0 elsewhere).
+    pub fn window_serial(&self) -> u32 {
+        self.window_serial
     }
 }
 
