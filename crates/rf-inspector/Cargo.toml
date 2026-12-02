@@ -13,5 +13,8 @@ rf-tool = { path = "../rf-tool" }
 rf-inspect = { path = "../rf-inspect" }
 
 [dev-dependencies]
+# The remote inspector's test looks at the app's picture (Page.captureFrame),
+# which the CPU renderer draws.
+rf-inspect = { path = "../rf-inspect", features = ["cpu-renderer"] }
 rf-testkit = { path = "../rf-testkit" }
 rf-widgets = { path = "../rf-widgets" }
