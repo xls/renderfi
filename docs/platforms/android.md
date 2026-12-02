@@ -1,0 +1,115 @@
+# Android
+
+The Android platform layer is `crates/rf-platform/src/backend/android/`. The
+app is the NDK's `NativeActivity`: the program is a shared library that
+exports `main` and `ANativeActivity_onCreate`, and rf-platform runs the
+app's own `main` on a thread of its own. What native code cannot do on
+Android (the keyboard on the screen, insets, the clipboard, haptics,
+opening links, the document picker, immersive mode) is done by a small
+Java activity, `crates/rf-platform/android/com/renderfi/RenderfiActivity.java`,
+which native code calls through JNI written by hand (`crates/rf-jni`). No
+crates from crates.io, no Gradle. The renderer is Vulkan
+(`crates/rf-vulkan`, `VK_KHR_android_surface`).
+
+**State (2026-12-02):**
+
+- **Run in the emulator (API 35, arm64) and checked:** the product viewer
+  (`web-3d`), the showcase and the modeler draw with Vulkan; taps, drags
+  and two-finger pinches; the keyboard on the screen with its hints (the
+  Search key, the number pad, no capitals); emoji; the safe area; turning
+  the device; going to the home screen and back; immersive mode.
+- **Not run on a phone yet:** there is none to test with. The list at the
+  end of this page is what to try on one.
+
+## Build and run
+
+You need the Android SDK with the platform tools, the build tools, a
+platform, the NDK, and for the emulator a system image and an AVD; a JDK
+(for `javac`); and the Rust target:
+
+```sh
+rustup target add aarch64-linux-android
+```
+
+`scripts/build_android.sh` builds any app of the workspace, makes the APK
+(the manifest, the Java activity as `classes.dex`, the program as
+`lib/arm64-v8a/lib<bin>.so`), signs it with the debug key, installs it and
+starts it:
+
+```sh
+scripts/build_android.sh web-3d --sim --run          # in the emulator (started in a window when none runs)
+scripts/build_android.sh web-3d --device --run       # on the phone connected over adb
+RF_PLATFORM_LOG=1 scripts/build_android.sh modeler --sim --run --log   # and show what the app prints
+```
+
+- The name is a package, a binary or a package's folder (`web-3d`,
+  `web_3d`, `examples/web_3d`), as cargo finds them; `--bin` picks a binary
+  of a package with several.
+- `--sim` uses the emulator that runs, else starts the AVD of
+  `RF_ANDROID_AVD` (else the first one) in a window. `--headless` starts it
+  without a window (agents, CI). An AVD runs once: a second emulator of the
+  same AVD ends at once.
+- `RF_*` variables of the shell are given to the app: the script puts them
+  in the system property `debug.renderfi.env`, which rf-platform reads at
+  the start (`RF_PLATFORM_LOG=1`, `RF_VERBOSE=1`, `RF_SHOW_FPS=1`, ...).
+- What the app prints goes to logcat with the tag `renderfi` (`--log`
+  shows it).
+- `scripts/check_android.sh` type-checks and lints the Android code on any
+  machine (no NDK needed).
+
+## Starting an app
+
+Android loads the program and calls `ANativeActivity_onCreate`.
+rf-platform sends stdout and stderr to logcat, sets `HOME` to the app's
+files folder and `XDG_CACHE_HOME` to its cache, reads `RF_*` variables
+from `debug.renderfi.env`, and runs the program's `main` (found with
+`dlsym`) on the thread `renderfi-app`. So every app runs as it is, with
+`rf_app::run` or with a loop of its own. When the activity is made again
+(the user opens the app again) it joins the same app thread: the app keeps
+running and gets a new window surface.
+
+## What is there
+
+| Area | What works |
+|---|---|
+| Window | One window: the activity's, the whole screen. A second window and popup windows are refused, as on the web and on iOS; renderfi draws menus, selects, pickers and tooltips inside the window |
+| Size and scale | The size of the activity's view, the screen's density; a turn of the device is a `Resized` with the new size (the swapchain's images stay upright and the system turns them) |
+| Safe area | `Window::safe_area` from the window insets: the status bar, the navigation bar, the camera cutout (`env(safe-area-inset-*)`) |
+| Full screen | `Window::set_fullscreen` and `WindowDesc::fullscreen` (C: `fullscreen` in `RfWindowCreateInfo`): immersive mode, the status bar and the navigation bar hide and a swipe from the edge shows them for a moment. Every sample opens this way on Android |
+| Touch | Fingers as `Event::Pointer` (kind `Touch`, one id per finger), a stylus as `Pen`, a mouse as mouse events. Two fingers over a node with `on-pinch` pinch it (the modeler's 3D views zoom) |
+| Keys | Hardware keys as `Event::Key` (`keycode::android_key`), with Shift, Control, Alt and Meta |
+| Text | The keyboard on the screen while a field takes text: a hidden view with an `InputConnection` gives typed text, the composing text (the pre-edit), deletes and the action key |
+| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the input type, the action key, capitals, suggestions, a password field and autofill |
+| Keyboard frame | `Window::keyboard_rect` from the IME inset (`env(keyboard-inset-*)`) |
+| Frame clock | `AChoreographer`, at the display's rate; it stops when the app is idle |
+| Appearance | Dark mode from the configuration; a change redraws |
+| Life cycle | Stop: `Hidden` and `Freeze`, the window surface goes (no GPU work); start: `Shown` and `Resume`, and the renderer draws into the new surface; `LowMemory`; focus |
+| Clipboard | Text and HTML (`ClipboardManager`) |
+| Haptics | `Platform::haptic` (C: `rfPlayHaptic`): `performHapticFeedback` |
+| Fonts | The system's fonts in `/system/fonts` and `/product/fonts`; emoji from Noto Color Emoji (`CBDT`) |
+| GPU | Vulkan; the CPU renderer with the `cpu-renderer` feature (`ANativeWindow_lock`) |
+
+## Not done yet
+
+- **Keyboard avoidance:** nothing scrolls a focused field above the
+  keyboard yet. A page can leave room itself with
+  `padding-bottom: env(keyboard-inset-height)`.
+- **The render thread** (`AppOptions::render_thread`) does not follow a new
+  window surface yet.
+- **Screen readers** (TalkBack): the tree is not given to Android yet.
+- **Drag and drop** between apps, the system's text selection handles.
+- The terminal (`rf-term`) and its shells.
+
+## Check by hand (on a phone)
+
+1. The product viewer (`web-3d`): the knot turns at the display's rate; a
+   finger turns it; turn the phone: the layout follows, upright.
+2. The showcase: the list scrolls with a finger; the text demo shows emoji;
+   the filter field shows a keyboard with a Search key.
+3. A text field: `type="email"` shows `@`, `inputmode="numeric"` the number
+   pad, a password field hides the text.
+4. Dark mode in the quick settings: the app follows.
+5. The home button and back: the app draws again.
+6. The modeler: two fingers on a 3D view zoom; one finger turns it.
+7. Immersive mode: no status bar; a swipe from the top shows it for a
+   moment.
