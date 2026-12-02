@@ -274,7 +274,9 @@ pub struct SignalStats {
 
 #[derive(Default)]
 pub(crate) struct Signals {
-    ids: HashMap<Box<str>, Sid>,
+    /// (the fast hash, as the table of atoms has: a page of rows makes
+    /// thousands of names)
+    ids: FastMap<Box<str>, Sid>,
     sigs: Vec<Sig>,
     free: Vec<Sid>,
     /// The signals written since the last flush, each once.
