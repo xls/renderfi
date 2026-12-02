@@ -61,7 +61,7 @@ impl rf_app::App for App {
             let _ = ui.set(status, "text", "left: your shell, right: a fake remote fed by the app");
         }
         ui.focus(Some(remote));
-        let desc = pf::WindowDesc { title: "Terminals".into(), width: 1100, height: 600, app_id: "renderfi.terminal-demo".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "Terminals".into(), width: 1100, height: 600, app_id: "renderfi.terminal-demo".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let mut win = AppWindow::open(platform, &desc, ui, None)?;
         win.window.set_ime_allowed(true);
         self.local = local;

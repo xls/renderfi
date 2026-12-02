@@ -111,7 +111,7 @@ fn last_error() -> String {
     let (mut p, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
     unsafe {
         rfGetLastError(std::ptr::null_mut(), &mut p, &mut n);
-        if p.is_null() { String::new() } else { String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, n)).into_owned() }
+        if p.is_null() { String::new() } else { String::from_utf8_lossy(std::slice::from_raw_parts(p.cast::<u8>(), n)).into_owned() }
     }
 }
 
@@ -388,6 +388,7 @@ fn window_info(ctx: RfContext, width: u32, height: u32) -> RfWindowCreateInfo {
         parent: std::ptr::null_mut(),
         anchor: RfRect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
         grab: 0,
+        fullscreen: 0,
         stateKey: std::ptr::null(),
         stateKeyLength: 0,
     }
@@ -1667,7 +1668,7 @@ unsafe fn type_names(ctx: RfContext) -> Vec<String> {
             if rfGetTypeInfo(ctx, id, &mut info) == RF_SUCCESS {
                 let (mut p, mut len): (*const c_char, usize) = (std::ptr::null(), 0);
                 if rfGetAtomName(ctx, info.name, &mut p, &mut len) == RF_SUCCESS {
-                    out.push(String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, len)).into_owned());
+                    out.push(String::from_utf8_lossy(std::slice::from_raw_parts(p.cast::<u8>(), len)).into_owned());
                 }
             }
         }
@@ -2234,7 +2235,7 @@ unsafe fn fuzz_step() -> (&'static str, RfResult) {
                         let dock = pick_id(&["dock"]);
                         // a saved layout, cut at a random place: text the app kept from an older version
                         if rfDockSaveLayout(ctx, dock, &mut p, &mut n) == RF_SUCCESS && chance(2) {
-                            let text = std::slice::from_raw_parts(p as *const u8, n).to_vec();
+                            let text = std::slice::from_raw_parts(p.cast::<u8>(), n).to_vec();
                             let cut = below(text.len() as u64 + 1) as usize;
                             go!("rfDockRestoreLayout", rfDockRestoreLayout(ctx, dock, text.as_ptr() as *const c_char, cut))
                         } else {

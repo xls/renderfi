@@ -91,8 +91,11 @@ pub fn turn(app: &mut impl App, platform: &mut pf::Platform, wait: Option<Durati
 /// Run `app` on the window system of this machine (`Platform::new`). See
 /// the module text: native, this returns when the app ends; on the web it
 /// returns at once and the page drives the app.
+///
+/// On iOS `run` starts UIKit first (`rf_platform::launch`) and never
+/// returns: the process ends with the app.
 pub fn run(app: impl App + 'static) -> Result<(), pf::Error> {
-    run_on(pf::Platform::new()?, app)
+    pf::launch(move || run_on(pf::Platform::new()?, app))
 }
 
 /// [`run`] on a platform the caller made (a headless one in tests).

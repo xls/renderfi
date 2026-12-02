@@ -145,6 +145,10 @@ fn snap(text: &str, i: usize) -> usize {
     grapheme::floor_boundary(text, i.min(text.len()))
 }
 
+/// The attributes of a field that say what the keyboard on the screen
+/// should be like ([`Ui::text_input_hints`]). Every node keeps them.
+pub(crate) const KEYBOARD_ATTRIBUTES: [&str; 7] = ["type", "inputmode", "enterkeyhint", "autocapitalize", "autocorrect", "spellcheck", "autocomplete"];
+
 impl Ui {
     /// A text field: an `input` or a `textarea`.
     pub(crate) fn is_input(&self, node: NodeId) -> bool {
@@ -505,6 +509,46 @@ impl Ui {
     /// keys may be shortcuts of the app.
     pub fn takes_text(&self) -> bool {
         self.input.edit.is_some() || self.native_takes_text() || self.input.focused.is_some_and(|f| self.is_contenteditable(f))
+    }
+
+    /// What the keyboard on the screen should be like for the field that
+    /// takes text now: its kind (`inputmode`, or what `type` implies), the
+    /// label of the Enter key (`enterkeyhint`), capitals
+    /// (`autocapitalize`), corrections (`autocorrect`, `spellcheck`) and
+    /// autofill (`autocomplete`). These attributes work on any node, in
+    /// plain RFML and with the HTML preset: an `input`, a `textarea`, a
+    /// `contenteditable` node. A password field is `secure`, a text area
+    /// and a `contenteditable` node `multiline`. An app loop gives it to
+    /// the platform with the input method (`Window::set_text_input`; rf-app
+    /// does it). `None` while no field takes text; a native widget that
+    /// takes text gets the default.
+    pub fn text_input_hints(&self) -> Option<rf_util::TextInputHints> {
+        if !self.takes_text() {
+            return None;
+        }
+        let Some(node) = self.input.edit.map(|e| e.node).or(self.input.focused) else {
+            return Some(rf_util::TextInputHints::from_html(|_| None, false, false));
+        };
+        // the attribute on the field, or on the widget around it (the
+        // HTML preset makes `<input type="number">` a `number-field` whose
+        // inner input is the one edited): the nearest of a few ancestors
+        let attr = |name: &str| -> Option<&str> {
+            let atom = self.ctx.lookup_atom(name)?;
+            let mut n = Some(node);
+            for _ in 0..4 {
+                let here = n?;
+                match self.ctx.get_set(here, atom) {
+                    Some(Value::String(s)) => return Some(s.as_ref()),
+                    // `spellcheck` is a property of its own: a boolean
+                    Some(Value::Bool(b)) => return Some(if *b { "true" } else { "false" }),
+                    _ => n = self.ctx.node(here).and_then(|x| x.parent),
+                }
+            }
+            None
+        };
+        let multiline = self.is_textarea(node) || self.is_contenteditable(node);
+        let secure = crate::frame::is_password(&self.ctx, node);
+        Some(rf_util::TextInputHints::from_html(attr, multiline, secure))
     }
 
     /// Selected byte range of the edited field (empty range = just a caret).

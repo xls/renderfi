@@ -1,6 +1,6 @@
 # renderfi
 
-renderfi is a GPU UI library in Rust. You write the UI as markup (RFML, like HTML) and CSS. The app logic stays in your own language: input goes in, named actions come out. It has a C API that is generated from one spec, with bindings for C, C++, Python, Swift, AngelScript and JavaScript/TypeScript (QuickJS). It draws with Vulkan, Direct3D 12, Metal, WebGPU or on the CPU, on Linux, Windows, macOS and the web.
+renderfi is a GPU UI library in Rust. You write the UI as markup (RFML, like HTML) and CSS. The app logic stays in your own language: input goes in, named actions come out. It has a C API that is generated from one spec, with bindings for C, C++, Python, Swift, AngelScript and JavaScript/TypeScript (QuickJS). It draws with Vulkan, Direct3D 12, Metal, WebGPU or on the CPU, on Linux, Windows, macOS, iOS, Android and the web.
 
 Its main purpose: AI agents port HTML/CSS (React) web apps to native renderfi apps. So parity with modern CSS, and docs that are true, come first.
 
@@ -12,7 +12,7 @@ Its main purpose: AI agents port HTML/CSS (React) web apps to native renderfi ap
 | what of the web platform renderfi has | `docs/parity.md` |
 | the API as data | `spec/renderfi.rfspec`, `docs/api.json` |
 | decisions and state | `docs/DESIGN.md`, `docs/ROADMAP.md` |
-| each platform | `docs/platforms/linux.md`, `docs/platforms/windows.md`, `docs/platforms/macos.md`, `docs/platforms/web.md` |
+| each platform | `docs/platforms/linux.md`, `docs/platforms/windows.md`, `docs/platforms/macos.md`, `docs/platforms/ios.md`, `docs/platforms/android.md`, `docs/platforms/web.md` |
 | the crates | `crates/renderfi` (the core API), `crates/rf-widgets`, `crates/rf-app`, `crates/rf-platform`, `crates/rf-capi`, `crates/rf-gen` |
 | apps and examples | `apps/showcase`, `apps/modeler`, `examples/port`, `examples/net_demo` |
 | templates for users' own repositories | `templates/app` (an app with a component and a CSS-aware native widget), `templates/plugin` (a widget as a plugin); outside the workspace, checked by `scripts/check_templates.sh` |
@@ -38,7 +38,7 @@ The skills are in `.claude/skills`. Load the one that fits the task.
 | `skin-a-ui` | theme variables, widget parts, dark and light, platform skins |
 | `test-and-debug` | headless tests, goldens, random tests with a seed, the profiler, the inspector, the benches, the platform log |
 | `contribute-to-renderfi` | the rules of this repository and the checks before a merge |
-| `build-and-ship` | release builds for Linux, Windows, macOS and the web, slim builds, size limits |
+| `build-and-ship` | release builds for Linux, Windows, macOS, iOS, Android and the web, slim builds, size limits |
 
 ## The most important rules
 
@@ -65,6 +65,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 scripts/check-apple.sh clippy
 scripts/check_windows.sh clippy
 scripts/check_web.sh clippy -- -D warnings
+scripts/check_android.sh clippy
 scripts/check_guide.sh
 scripts/build_angelscript_example.sh
 scripts/build_quickjs_example.sh

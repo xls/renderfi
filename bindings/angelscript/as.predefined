@@ -126,6 +126,7 @@ enum StructureType {
     RF_STRUCTURE_TYPE_TERMINAL_INFO = 97,
     RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98,
     RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99,
+    RF_STRUCTURE_TYPE_SHARE_INFO = 100,
 }
 
 // Kind of an RfInputEvent.
@@ -504,6 +505,7 @@ enum AppEventType {
     RF_APP_EVENT_FILES_CHOSEN = 9,
     RF_APP_EVENT_REQUEST_FAILED = 10,
     RF_APP_EVENT_LIFECYCLE = 11,
+    RF_APP_EVENT_SHARED = 12,
 }
 
 // What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.
@@ -614,6 +616,19 @@ enum InspectProtocol {
     RF_INSPECT_PROTOCOL_LOCAL_ONLY = 0,
     RF_INSPECT_PROTOCOL_OFF = 1,
     RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE = 2,
+}
+
+// A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest.
+enum Haptic {
+    RF_HAPTIC_SELECTION = 0,
+    RF_HAPTIC_LIGHT = 1,
+    RF_HAPTIC_MEDIUM = 2,
+    RF_HAPTIC_HEAVY = 3,
+    RF_HAPTIC_SOFT = 4,
+    RF_HAPTIC_RIGID = 5,
+    RF_HAPTIC_SUCCESS = 6,
+    RF_HAPTIC_WARNING = 7,
+    RF_HAPTIC_ERROR = 8,
 }
 
 // How bad a diagnostic is.
@@ -1408,6 +1423,8 @@ class AccessBuilder {
 
 // A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread). [own: caller, destroy: rfDestroyApp]
 class App {
+    // Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
+    bool playHaptic(Haptic haptic);
     // The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
     void setPreventQuit(bool prevent);
     // Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state.
@@ -1422,6 +1439,8 @@ class App {
     uint64 showFileDialog(const FileDialogInfo &in info);
     // Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED.
     uint64 openUrl(const string &in url);
+    // Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id.
+    uint64 share(const ShareInfo &in info);
     // Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer).
     void wake();
     // End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread.
@@ -1561,7 +1580,7 @@ class UiStyles {
     bool matchMedia(const string &in query);
     // Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why.
     void setMediaSignal(const MediaSignalInfo &in info);
-    // Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
+    // Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
     void setCssEnv(const CssEnvInfo &in info);
     // Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
     void setSubpixelOrder(SubpixelOrder order);
@@ -2165,6 +2184,10 @@ class CssEnvInfo {
     // True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback.
     bool hasTitlebarArea;
     Rect titlebarArea;
+    // True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0.
+    bool hasKeyboardArea;
+    // Logical pixels, from the window's top-left corner.
+    Rect keyboardArea;
     CssEnvInfo();
 }
 
@@ -2837,6 +2860,8 @@ class WindowCreateInfo {
     Rect anchor;
     // Popups: take the keyboard and the pointer while open (menus).
     bool grab;
+    // The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it.
+    bool fullscreen;
     // With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept.
     string stateKey;
     WindowCreateInfo();
@@ -2887,7 +2912,7 @@ class AppEvent {
     bool highContrast;
     // Straight alpha 0xAARRGGBB; 0 when the system has none.
     uint accentColor;
-    // The id rfShowFileDialog or rfOpenUrl gave.
+    // The id rfShowFileDialog, rfOpenUrl or rfShare gave.
     uint64 request;
     // UTF-8, valid until the next rfNextAppEvent.
     string text;
@@ -3038,6 +3063,20 @@ class ToolsInfo {
     ToolsInfo();
     ToolsInfo(const ToolsInfo &in other);
     ToolsInfo &opAssign(const ToolsInfo &in other);
+}
+
+// Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty.
+class ShareInfo {
+    // A title or subject. iOS does not show it.
+    string title;
+    string text;
+    // A link. Android sends it as text, after text on a line of its own.
+    string url;
+    // Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs).
+    string files;
+    ShareInfo();
+    ShareInfo(const ShareInfo &in other);
+    ShareInfo &opAssign(const ShareInfo &in other);
 }
 
 // A place in a code editor's text: line (from 0) and byte column.
@@ -4273,6 +4312,8 @@ namespace library {
     FeatureFlags getFeatures();
     // The extensions this library has. Two-call idiom. There are none yet: the count is 0.
     array<ExtensionProperties>@ enumerateExtensions();
+    // 1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share.
+    bool canShare();
 }
 
 namespace trace {

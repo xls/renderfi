@@ -73,6 +73,8 @@ mod js {
         /// replaces the last one; a negative time stops the timer.
         pub fn rf_web_timer(ms: f64);
         pub fn rf_web_set_title(text: *const u8, len: usize);
+        /// `navigator.vibrate(ms)`: 1 when the browser has it.
+        pub fn rf_web_vibrate(ms: u32) -> u32;
         /// The CSS `cursor` of the canvas.
         pub fn rf_web_set_cursor(name: *const u8, len: usize);
         pub fn rf_web_clipboard_write(text: *const u8, len: usize);
@@ -776,6 +778,21 @@ impl BackendImpl for WebBackend {
 
     fn online(&self) -> bool {
         unsafe { js::rf_web_online() != 0 }
+    }
+
+    /// `navigator.vibrate` (Android browsers; Safari has none): a short
+    /// buzz, longer for the heavier kinds.
+    fn haptic(&self, haptic: crate::Haptic) -> bool {
+        use crate::Haptic as H;
+        let ms = match haptic {
+            H::Selection | H::Rigid => 8,
+            H::Light => 10,
+            H::Medium | H::Soft => 15,
+            H::Heavy | H::Success => 25,
+            H::Warning => 35,
+            H::Error => 50,
+        };
+        unsafe { js::rf_web_vibrate(ms) != 0 }
     }
 
     fn set_prevent_quit(&self, prevent: bool) {

@@ -463,7 +463,7 @@ pub(crate) fn apply(op: &Op, ui: &mut Ui, size: &mut (f32, f32), mut ids: Option
         Op::Pointer(x, y) => drop(ui.input(Input::PointerMove { x: *x, y: *y })),
         Op::Leave => drop(ui.input(Input::PointerLeave)),
         Op::Scheme(dark) => ui.set_preferred_color_scheme(Some(if *dark { crate::ColorScheme::Dark } else { crate::ColorScheme::Light })),
-        Op::Env(inset, bar) => ui.set_css_env(CssEnv { safe_area: [*inset; 4], titlebar_area: bar.map(|h| [10.0, 0.0, 200.0, h]) }),
+        Op::Env(inset, bar) => ui.set_css_env(CssEnv { safe_area: [*inset; 4], titlebar_area: bar.map(|h| [10.0, 0.0, 200.0, h]), ..CssEnv::default() }),
     }
     None
 }

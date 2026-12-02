@@ -426,14 +426,24 @@ impl Ui {
                 self.size_hint(node, &a.name, v);
                 continue;
             }
-            // (`color="rgb(var(--ink))"` of an svg: a presentation hint with var())
-            if is_svg
-                && let AttrValue::String(v) = &a.value
-                && crate::html_elements::SVG_HINTS.contains(&a.name.as_str())
-                && rf_markup::has_var(v)
-            {
-                self.svg_hint(node, &a.name, v);
-                continue;
+            // (`color="#777"` of an svg: a presentation attribute, which
+            // every CSS rule wins over; also with var() or bound to data)
+            if is_svg && crate::html_elements::SVG_HINTS.contains(&a.name.as_str()) {
+                match &a.value {
+                    AttrValue::String(v) => {
+                        self.svg_hint(node, &a.name, v);
+                        continue;
+                    }
+                    AttrValue::Binding(expr) => {
+                        self.svg_hint(node, &a.name, "");
+                        let bound = Attr { name: format!("--svg-hint-{}", a.name), value: AttrValue::Binding(expr.clone()), pos: a.pos };
+                        if let Err(e) = self.apply_attr(node, &bound) {
+                            errors.push(diag(a.pos, format!("<svg> {}={{..}}: {e}", a.name)));
+                        }
+                        continue;
+                    }
+                    AttrValue::Flag => {}
+                }
             }
             // the style attribute of an HTML page: a declaration that cannot
             // be read is left out with a warning, as in a browser

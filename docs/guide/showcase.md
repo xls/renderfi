@@ -43,6 +43,7 @@ Some demos use CSS that is still being merged (the effects work, `linear()` easi
 | Stress | shows the demo 50, 200 or 500 times, each copy scaled down, to see that the frame rate holds |
 | Reduced motion | what a user who asks the system for less motion sees: it calls `ui.set_reduced_motion`, so scrolls jump and the demos' `@media (prefers-reduced-motion: reduce)` rules hold. Large motion fades or stops; the spinners keep turning, slower |
 | Profiler | the profiler (also Ctrl+Shift+P): the time of each frame, per part |
+| Code | hides the CSS and markup below the stage, so the demo gets the whole height (a phone), and shows them again. Drag the bar above them to make them taller or shorter; a finger drags it too |
 | skin, Dark | the skin (Default, Harbor, Mono, Slate, Tokyo, or Platform: the skin made for this system) and its dark or light side. It restyles the whole app: the list, the bar, the editors and the demo |
 
 The line at the top right shows the frame rate, the time of the last frame, the number of copies and the number of nodes on the stage. `RF_SHOW_FPS=1` adds the frame rate overlay of rf-app. In a debug build (or with `RF_MODE=debug`), Ctrl+Shift+C picks an element for the inspector and Ctrl+Shift+E starts the layout editor.

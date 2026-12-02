@@ -607,6 +607,8 @@ struct M_RfCssEnvInfo {
     float safeAreaInsetLeft{};
     bool hasTitlebarArea{};
     M_RfRect titlebarArea;
+    bool hasKeyboardArea{};
+    M_RfRect keyboardArea;
 };
 [[maybe_unused]] inline void toC(const M_RfCssEnvInfo& m, RfCssEnvInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO;
@@ -617,6 +619,8 @@ struct M_RfCssEnvInfo {
     c.safeAreaInsetLeft = (float)(m.safeAreaInsetLeft);
     c.hasTitlebarArea = (RfBool32)((m.hasTitlebarArea) ? 1 : 0);
     toC(m.titlebarArea, c.titlebarArea, s);
+    c.hasKeyboardArea = (RfBool32)((m.hasKeyboardArea) ? 1 : 0);
+    toC(m.keyboardArea, c.keyboardArea, s);
 }
 [[maybe_unused]] inline void fromC(const RfCssEnvInfo& c, M_RfCssEnvInfo& m) {
     m.safeAreaInsetTop = (float)(c.safeAreaInsetTop);
@@ -625,6 +629,8 @@ struct M_RfCssEnvInfo {
     m.safeAreaInsetLeft = (float)(c.safeAreaInsetLeft);
     m.hasTitlebarArea = (c.hasTitlebarArea) != 0;
     fromC(c.titlebarArea, m.titlebarArea);
+    m.hasKeyboardArea = (c.hasKeyboardArea) != 0;
+    fromC(c.keyboardArea, m.keyboardArea);
 }
 
 // How rfScrollToIndex shows a row of a virtual repeat.
@@ -1798,6 +1804,7 @@ struct M_RfWindowCreateInfo {
     RfWindow parent{};
     M_RfRect anchor;
     bool grab{};
+    bool fullscreen{};
     std::string stateKey;
 };
 [[maybe_unused]] inline void toC(const M_RfWindowCreateInfo& m, RfWindowCreateInfo& c, Scratch& s) {
@@ -1819,6 +1826,7 @@ struct M_RfWindowCreateInfo {
     c.parent = m.parent;
     toC(m.anchor, c.anchor, s);
     c.grab = (RfBool32)((m.grab) ? 1 : 0);
+    c.fullscreen = (RfBool32)((m.fullscreen) ? 1 : 0);
     c.stateKey = m.stateKey.data();
     c.stateKeyLength = m.stateKey.size();
 }
@@ -1838,6 +1846,7 @@ struct M_RfWindowCreateInfo {
     m.parent = c.parent;
     fromC(c.anchor, m.anchor);
     m.grab = (c.grab) != 0;
+    m.fullscreen = (c.fullscreen) != 0;
     m.stateKey.assign(c.stateKey ? c.stateKey : "", c.stateKey ? c.stateKeyLength : 0);
 }
 
@@ -2211,6 +2220,33 @@ struct M_RfToolsInfo {
     m.flags = c.flags;
     m.protocol = c.protocol;
     m.appName.assign(c.appName ? c.appName : "", c.appName ? c.appNameLength : 0);
+}
+
+// Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty.
+struct M_RfShareInfo {
+    std::string title;
+    std::string text;
+    std::string url;
+    std::string files;
+};
+[[maybe_unused]] inline void toC(const M_RfShareInfo& m, RfShareInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_SHARE_INFO;
+    c.pNext = nullptr;
+    c.title = m.title.data();
+    c.titleLength = m.title.size();
+    c.text = m.text.data();
+    c.textLength = m.text.size();
+    c.url = m.url.data();
+    c.urlLength = m.url.size();
+    c.files = m.files.data();
+    c.filesLength = m.files.size();
+}
+[[maybe_unused]] inline void fromC(const RfShareInfo& c, M_RfShareInfo& m) {
+    m.title.assign(c.title ? c.title : "", c.title ? c.titleLength : 0);
+    m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+    m.url.assign(c.url ? c.url : "", c.url ? c.urlLength : 0);
+    m.files.assign(c.files ? c.files : "", c.files ? c.filesLength : 0);
 }
 
 // A place in a code editor's text: line (from 0) and byte column.
@@ -6919,6 +6955,14 @@ void g_rfSetWindowMaximized(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetWindowMaximized", r); return; }
 }
 
+void g_rfPlayHaptic(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    RfHaptic v0 = (RfHaptic)(int32_t)gen->GetArgDWord(0);
+    RfResult r = rfPlayHaptic(self, v0);
+    if (r < 0) { fail("rfPlayHaptic", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfSetPreventQuit(asIScriptGeneric* gen) {
     RfApp self = static_cast<RfApp>(gen->GetObject());
     RfBool32 v0 = (RfBool32)(gen->GetArgByte(0) != 0);
@@ -6998,6 +7042,22 @@ void g_rfOpenUrl(asIScriptGeneric* gen) {
     RfResult r = rfOpenUrl(self, a0.data(), a0.size(), &o3);
     if (r < 0) { fail("rfOpenUrl", r); return; }
     gen->SetReturnQWord((asQWORD)(o3));
+}
+
+void g_rfShare(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    Scratch s;
+    RfShareInfo c0{};
+    toC(*static_cast<const M_RfShareInfo*>(gen->GetArgAddress(0)), c0, s);
+    uint64_t o2{};
+    RfResult r = rfShare(self, &c0, &o2);
+    if (r < 0) { fail("rfShare", r); return; }
+    gen->SetReturnQWord((asQWORD)(o2));
+}
+
+void g_rfCanShare(asIScriptGeneric* gen) {
+    RfBool32 rv = rfCanShare();
+    gen->SetReturnByte((rv) ? 1 : 0);
 }
 
 void g_rfRenderWindow(asIScriptGeneric* gen) {
@@ -8541,6 +8601,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "PropertyEventType",
         "ToastKind",
         "InspectProtocol",
+        "Haptic",
         "CodeSeverity",
         "CodeMarkerKind",
         "CodeEventType",
@@ -8704,6 +8765,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_TERMINAL_INFO", 97},
         {"StructureType", "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO", 98},
         {"StructureType", "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO", 99},
+        {"StructureType", "RF_STRUCTURE_TYPE_SHARE_INFO", 100},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -8970,6 +9032,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEventType", "RF_APP_EVENT_FILES_CHOSEN", 9},
         {"AppEventType", "RF_APP_EVENT_REQUEST_FAILED", 10},
         {"AppEventType", "RF_APP_EVENT_LIFECYCLE", 11},
+        {"AppEventType", "RF_APP_EVENT_SHARED", 12},
         {"Lifecycle", "RF_LIFECYCLE_SHOWN", 0},
         {"Lifecycle", "RF_LIFECYCLE_HIDDEN", 1},
         {"Lifecycle", "RF_LIFECYCLE_FREEZE", 2},
@@ -9028,6 +9091,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InspectProtocol", "RF_INSPECT_PROTOCOL_LOCAL_ONLY", 0},
         {"InspectProtocol", "RF_INSPECT_PROTOCOL_OFF", 1},
         {"InspectProtocol", "RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE", 2},
+        {"Haptic", "RF_HAPTIC_SELECTION", 0},
+        {"Haptic", "RF_HAPTIC_LIGHT", 1},
+        {"Haptic", "RF_HAPTIC_MEDIUM", 2},
+        {"Haptic", "RF_HAPTIC_HEAVY", 3},
+        {"Haptic", "RF_HAPTIC_SOFT", 4},
+        {"Haptic", "RF_HAPTIC_RIGID", 5},
+        {"Haptic", "RF_HAPTIC_SUCCESS", 6},
+        {"Haptic", "RF_HAPTIC_WARNING", 7},
+        {"Haptic", "RF_HAPTIC_ERROR", 8},
         {"CodeSeverity", "RF_CODE_SEVERITY_ERROR", 0},
         {"CodeSeverity", "RF_CODE_SEVERITY_WARNING", 1},
         {"CodeSeverity", "RF_CODE_SEVERITY_INFO", 2},
@@ -9543,6 +9615,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TreeEvent", (int)sizeof(M_RfTreeEvent), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTreeEvent>()},
         {"PropertyEvent", (int)sizeof(M_RfPropertyEvent), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyEvent>()},
         {"ToolsInfo", (int)sizeof(M_RfToolsInfo), asOBJ_VALUE | asGetTypeTraits<M_RfToolsInfo>()},
+        {"ShareInfo", (int)sizeof(M_RfShareInfo), asOBJ_VALUE | asGetTypeTraits<M_RfShareInfo>()},
         {"CodePosition", (int)sizeof(M_RfCodePosition), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCodePosition>()},
         {"CodeDiagnostic", (int)sizeof(M_RfCodeDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfCodeDiagnostic>()},
         {"CodeMarker", (int)sizeof(M_RfCodeMarker), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCodeMarker>()},
@@ -9780,6 +9853,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ToolsInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfToolsInfo>},
         {"ToolsInfo", asBEHAVE_CONSTRUCT, "void f(const ToolsInfo &in other)", valueCopy<M_RfToolsInfo>},
         {"ToolsInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfToolsInfo>},
+        {"ShareInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfShareInfo>},
+        {"ShareInfo", asBEHAVE_CONSTRUCT, "void f(const ShareInfo &in other)", valueCopy<M_RfShareInfo>},
+        {"ShareInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfShareInfo>},
         {"CodePosition", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodePosition>},
         {"CodePosition", asBEHAVE_CONSTRUCT, "void f(uint line, uint column)", ctor_RfCodePosition_fields},
         {"CodeDiagnostic", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodeDiagnostic>},
@@ -10016,6 +10092,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CssEnvInfo", "float safeAreaInsetLeft", asOFFSET(M_RfCssEnvInfo, safeAreaInsetLeft)},
         {"CssEnvInfo", "bool hasTitlebarArea", asOFFSET(M_RfCssEnvInfo, hasTitlebarArea)},
         {"CssEnvInfo", "Rect titlebarArea", asOFFSET(M_RfCssEnvInfo, titlebarArea)},
+        {"CssEnvInfo", "bool hasKeyboardArea", asOFFSET(M_RfCssEnvInfo, hasKeyboardArea)},
+        {"CssEnvInfo", "Rect keyboardArea", asOFFSET(M_RfCssEnvInfo, keyboardArea)},
         {"ScrollToIndexInfo", "ScrollAlign align", asOFFSET(M_RfScrollToIndexInfo, align)},
         {"ScrollToIndexInfo", "ScrollBehavior behavior", asOFFSET(M_RfScrollToIndexInfo, behavior)},
         {"ScrollToIndexInfo", "bool focus", asOFFSET(M_RfScrollToIndexInfo, focus)},
@@ -10258,6 +10336,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WindowCreateInfo", "Window@ parent", asOFFSET(M_RfWindowCreateInfo, parent)},
         {"WindowCreateInfo", "Rect anchor", asOFFSET(M_RfWindowCreateInfo, anchor)},
         {"WindowCreateInfo", "bool grab", asOFFSET(M_RfWindowCreateInfo, grab)},
+        {"WindowCreateInfo", "bool fullscreen", asOFFSET(M_RfWindowCreateInfo, fullscreen)},
         {"WindowCreateInfo", "string stateKey", asOFFSET(M_RfWindowCreateInfo, stateKey)},
         {"WindowState", "uint width", asOFFSET(M_RfWindowState, width)},
         {"WindowState", "uint height", asOFFSET(M_RfWindowState, height)},
@@ -10336,6 +10415,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ToolsInfo", "ToolFlags flags", asOFFSET(M_RfToolsInfo, flags)},
         {"ToolsInfo", "InspectProtocol protocol", asOFFSET(M_RfToolsInfo, protocol)},
         {"ToolsInfo", "string appName", asOFFSET(M_RfToolsInfo, appName)},
+        {"ShareInfo", "string title", asOFFSET(M_RfShareInfo, title)},
+        {"ShareInfo", "string text", asOFFSET(M_RfShareInfo, text)},
+        {"ShareInfo", "string url", asOFFSET(M_RfShareInfo, url)},
+        {"ShareInfo", "string files", asOFFSET(M_RfShareInfo, files)},
         {"CodePosition", "uint line", asOFFSET(M_RfCodePosition, line)},
         {"CodePosition", "uint column", asOFFSET(M_RfCodePosition, column)},
         {"CodeDiagnostic", "CodePosition start", asOFFSET(M_RfCodeDiagnostic, start)},
@@ -10720,6 +10803,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TerminalFindInfo", nullptr, "TerminalFindInfo &opAssign(const TerminalFindInfo &in other)", valueAssign<M_RfTerminalFindInfo>, 0},
         {"PropertyEvent", nullptr, "PropertyEvent &opAssign(const PropertyEvent &in other)", valueAssign<M_RfPropertyEvent>, 0},
         {"ToolsInfo", nullptr, "ToolsInfo &opAssign(const ToolsInfo &in other)", valueAssign<M_RfToolsInfo>, 0},
+        {"ShareInfo", nullptr, "ShareInfo &opAssign(const ShareInfo &in other)", valueAssign<M_RfShareInfo>, 0},
         {"CodeDiagnostic", nullptr, "CodeDiagnostic &opAssign(const CodeDiagnostic &in other)", valueAssign<M_RfCodeDiagnostic>, 0},
         {"CodeTextEdit", nullptr, "CodeTextEdit &opAssign(const CodeTextEdit &in other)", valueAssign<M_RfCodeTextEdit>, 0},
         {"CodeEvent", nullptr, "CodeEvent &opAssign(const CodeEvent &in other)", valueAssign<M_RfCodeEvent>, 0},
@@ -11048,6 +11132,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Window", nullptr, "void focus()", g_rfFocusWindow, 0},
         {"Window", nullptr, "void setFullscreen(bool fullscreen)", g_rfSetWindowFullscreen, 0},
         {"Window", nullptr, "void setMaximized(bool maximized)", g_rfSetWindowMaximized, 0},
+        {"App", nullptr, "bool playHaptic(Haptic haptic)", g_rfPlayHaptic, 0},
         {"App", nullptr, "void setPreventQuit(bool prevent)", g_rfSetPreventQuit, 0},
         {"App", nullptr, "void openSavedState(const SavedStateInfo &in info)", g_rfOpenSavedState, 0},
         {"App", nullptr, "string getSavedValue(const string &in key)", g_rfGetSavedValue, 0},
@@ -11058,6 +11143,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Window", nullptr, "void requestClipboardText()", g_rfRequestClipboardText, 0},
         {"App", nullptr, "uint64 showFileDialog(const FileDialogInfo &in info)", g_rfShowFileDialog, 0},
         {"App", nullptr, "uint64 openUrl(const string &in url)", g_rfOpenUrl, 0},
+        {"App", nullptr, "uint64 share(const ShareInfo &in info)", g_rfShare, 0},
+        {nullptr, "library", "bool canShare()", g_rfCanShare, 0},
         {"Window", nullptr, "bool render()", g_rfRenderWindow, 0},
         {"App", nullptr, "void wake()", g_rfWakeApp, 0},
         {"App", nullptr, "void quit()", g_rfQuit, 0},
@@ -11615,6 +11702,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfToolsInfo & value, Hol
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfShareInfo & value, Holder& holder) {
+    M_RfShareInfo* m = new M_RfShareInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfShareInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 int setArg(asIScriptContext* context, asUINT arg, const RfCodePosition & value, Holder& holder) {
     M_RfCodePosition* m = new M_RfCodePosition();
     fromC(value, *m);
@@ -12073,10 +12167,12 @@ const DocEntry kDocs[] = {
     {"App::getSavedValue", "A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'."},
     {"App::openSavedState", "Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state."},
     {"App::openUrl", "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED."},
+    {"App::playHaptic", "Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see."},
     {"App::quit", "End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread."},
     {"App::saveState", "Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why)."},
     {"App::setPreventQuit", "The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user."},
     {"App::setSavedValue", "Keep a value in the saved state (written with the autosave, or by rfSaveState). RF_ERROR_INVALID_ARGUMENT when no saved state is open."},
+    {"App::share", "Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id."},
     {"App::showFileDialog", "Open the system's file dialog without waiting for it. The answer comes as RF_APP_EVENT_FILES_CHOSEN (or RF_APP_EVENT_REQUEST_FAILED) with the same request id."},
     {"App::wake", "Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer)."},
     {"AppCreateInfo", "Parameters for rfCreateApp."},
@@ -12087,7 +12183,7 @@ const DocEntry kDocs[] = {
     {"AppEvent", "Something that happened to the app or a window. Fields not used by the type are 0."},
     {"AppEvent::accentColor", "Straight alpha 0xAARRGGBB; 0 when the system has none."},
     {"AppEvent::lifecycle", "RF_APP_EVENT_LIFECYCLE: what happened."},
-    {"AppEvent::request", "The id rfShowFileDialog or rfOpenUrl gave."},
+    {"AppEvent::request", "The id rfShowFileDialog, rfOpenUrl or rfShare gave."},
     {"AppEvent::text", "UTF-8, valid until the next rfNextAppEvent."},
     {"AppEventType", "What an RfAppEvent says."},
     {"BeforeInput", "An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn."},
@@ -12201,7 +12297,9 @@ const DocEntry kDocs[] = {
     {"ContextCreateInfo::loadDefaultFonts", "Load the bundled Noto Sans fonts."},
     {"ContextCreateInfo::workerThreads", "Render worker threads: 0 = one per CPU core, 1 = render on the calling thread."},
     {"CssEnvInfo", "What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports."},
+    {"CssEnvInfo::hasKeyboardArea", "True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0."},
     {"CssEnvInfo::hasTitlebarArea", "True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback."},
+    {"CssEnvInfo::keyboardArea", "Logical pixels, from the window's top-left corner."},
     {"CssEnvInfo::safeAreaInsetTop", "env(safe-area-inset-top) in logical pixels."},
     {"Cull", "Which side of triangles is not drawn."},
     {"DestroyedNode", "A node that was destroyed, with the user data it had."},
@@ -12338,6 +12436,7 @@ const DocEntry kDocs[] = {
     {"GridEventType", "What an RfGridEvent says the user did in a data grid."},
     {"GridRange", "A block of cells of a data grid, both ends included: grid rows and column positions on screen."},
     {"GridSortOrder", "How a data grid is sorted."},
+    {"Haptic", "A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest."},
     {"HttpHeader", "One HTTP header."},
     {"HttpMethod", "The method of an HTTP request."},
     {"ImageData", "An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom."},
@@ -12720,9 +12819,10 @@ const DocEntry kDocs[] = {
     {"RF_APP_EVENT_LIFECYCLE", "window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle)."},
     {"RF_APP_EVENT_OPEN_URLS", "text: URLs the system asks the app to open (files as file://), one per line."},
     {"RF_APP_EVENT_REOPEN", "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."},
-    {"RF_APP_EVENT_REQUEST_FAILED", "request, text: a file dialog or rfOpenUrl failed, and why."},
+    {"RF_APP_EVENT_REQUEST_FAILED", "request, text: a file dialog, rfOpenUrl or rfShare failed, and why."},
     {"RF_APP_EVENT_RESIZED", "window, width, height, scale: the window got a new size."},
     {"RF_APP_EVENT_SCALE_CHANGED", "window, scale: the window moved to a screen with another scale (RESIZED comes too)."},
+    {"RF_APP_EVENT_SHARED", "request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED."},
     {"RF_APP_HEADLESS_BIT", "Invisible windows that only get the events you inject (tests, CI): the headless backend and the CPU renderer. RF_PLATFORM=headless does the same."},
     {"RF_CANCEL_REASON_CANCELLED", "rfCancel (an AbortError on the web)."},
     {"RF_CANCEL_REASON_GONE", "Its node was destroyed (the screen or the route went away)."},
@@ -12913,6 +13013,15 @@ const DocEntry kDocs[] = {
     {"RF_GRID_EVENT_SELECT", "The selection or the active cell changed (rfDataGridGetSelection)."},
     {"RF_GRID_EVENT_SORT", "A header was clicked: column (or 0xFFFFFFFF for none) and sortOrder. The grid sorted itself."},
     {"RF_GRID_SORT_NONE", "The order the rows were given in."},
+    {"RF_HAPTIC_ERROR", "A task failed."},
+    {"RF_HAPTIC_HEAVY", "A heavy tap: something large landed."},
+    {"RF_HAPTIC_LIGHT", "A light tap: something small snapped into place."},
+    {"RF_HAPTIC_MEDIUM", "A medium tap."},
+    {"RF_HAPTIC_RIGID", "A hard, short tap."},
+    {"RF_HAPTIC_SELECTION", "The selection moved to another value: a picker turned, a slider went a step, a toggle switched."},
+    {"RF_HAPTIC_SOFT", "A soft, damped tap."},
+    {"RF_HAPTIC_SUCCESS", "A task worked."},
+    {"RF_HAPTIC_WARNING", "A task needs attention."},
     {"RF_HTTP_METHOD_CUSTOM", "RfFetchInfo.customMethod names it."},
     {"RF_IMAGE_FORMAT_AUTO", "From the extension of the path (.png, .jpg, .bmp, .rgba); PNG for memory output."},
     {"RF_IMAGE_FORMAT_BMP", "BMP, lossless, with alpha. Needs the bmp feature."},
@@ -13385,6 +13494,10 @@ const DocEntry kDocs[] = {
     {"Shade", "How a draw is lit."},
     {"ShapedGlyph", "One glyph of a shaped run (RfTextShapeFn)."},
     {"ShapedGlyph::count", "How many characters of the run it stands for: 1, more for a ligature."},
+    {"ShareInfo", "Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty."},
+    {"ShareInfo::files", "Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs)."},
+    {"ShareInfo::title", "A title or subject. iOS does not show it."},
+    {"ShareInfo::url", "A link. Android sends it as text, after text on a line of its own."},
     {"SignalChange", "A change that a watch heard: the signal and its value now."},
     {"SignalChange::list", "1: the signal is a list, and its rows changed."},
     {"SignalChange::path", "The path of the signal; for an expression watch, the expression."},
@@ -13690,7 +13803,7 @@ const DocEntry kDocs[] = {
     {"UiStyles::matchMedia", "Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are."},
     {"UiStyles::measureText", "Measure a text without a layout pass, like measureText of a canvas or a hidden span on the web (fitted titles, labels drawn on a canvas). The numbers are the size a span with pInfo->pStyle gets alone in a box below pInfo->parent: the same fonts, fallbacks, family lists, letter-spacing, wrapping and rounding as layout (widths in 1/64 px; heights in 1/64 px on a page of the HTML preset, else whole pixels). The same style and text again cost a lookup. The same as Ui::measure_text in Rust. Before the first rfUpdate the text inherits the defaults. RF_ERROR_UNKNOWN_PROPERTY for an unknown property and RF_ERROR_TYPE_MISMATCH for a value that cannot be read (rfGetLastError says which), RF_ERROR_INVALID_HANDLE for a parent that is not a node."},
     {"UiStyles::set", "Add or replace a named stylesheet (replacing keeps its cascade position: themes)."},
-    {"UiStyles::setCssEnv", "Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."},
+    {"UiStyles::setCssEnv", "Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."},
     {"UiStyles::setFile", "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings."},
     {"UiStyles::setMediaSignal", "Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why."},
     {"UiStyles::setPreferredColorScheme", "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)"},
@@ -13827,6 +13940,7 @@ const DocEntry kDocs[] = {
     {"WindowCreateInfo::anchor", "Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner."},
     {"WindowCreateInfo::context", "The UI the window shows. One window per context, and the context must be owned by the app's thread."},
     {"WindowCreateInfo::decorations", "A title bar and a frame from the window system."},
+    {"WindowCreateInfo::fullscreen", "The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it."},
     {"WindowCreateInfo::grab", "Popups: take the keyboard and the pointer while open (menus)."},
     {"WindowCreateInfo::material", "What the OS draws behind the clear parts. Needs transparent. See rfSetWindowMaterial."},
     {"WindowCreateInfo::minWidth", "The smallest logical size the user can make it; 0: no limit."},
@@ -13846,6 +13960,7 @@ const DocEntry kDocs[] = {
     {"WindowState::transparent", "The window system shows the desktop through the clear parts: transparent was asked for and the system can do it (X11 needs a compositing manager)."},
     {"WindowState::width", "Logical size."},
     {"WindowState::x", "Where the window is, in the window system's units (see rfSetWindowPosition)."},
+    {"library::canShare", "1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share."},
     {"library::enumerateExtensions", "The extensions this library has. Two-call idiom. There are none yet: the count is 0."},
     {"library::getApiVersion", "Version of the library, as RF_MAKE_VERSION. Compare it with RF_HEADER_VERSION before rfCreateContext: the same major version (and for 0.x the same minor version) works."},
     {"library::getFeatures", "The parts this build of the library has. A slim build (made with fewer Cargo features) leaves some out; their functions return RF_ERROR_FEATURE_NOT_PRESENT."},

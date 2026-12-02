@@ -149,6 +149,8 @@ struct State {
     offline: bool,
     /// The calls of `set_preferred_dark` (`Platform::preferred_dark_calls`).
     preferred_dark: Vec<Option<bool>>,
+    /// The calls of `Platform::haptic` (`Platform::haptic_calls`).
+    haptics: Vec<crate::Haptic>,
 }
 
 /// The screen of the headless backend while no test set others.
@@ -488,6 +490,16 @@ impl BackendImpl for HeadlessBackend {
 
     fn preferred_dark_calls(&self) -> Vec<Option<bool>> {
         self.state.borrow().preferred_dark.clone()
+    }
+
+    /// Records the call; a test reads it with `Platform::haptic_calls`.
+    fn haptic(&self, haptic: crate::Haptic) -> bool {
+        self.state.borrow_mut().haptics.push(haptic);
+        true
+    }
+
+    fn haptic_calls(&self) -> Vec<crate::Haptic> {
+        self.state.borrow().haptics.clone()
     }
 
     fn monitors(&self) -> Vec<Monitor> {

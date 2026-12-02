@@ -141,7 +141,6 @@ mod pasteboard;
 mod view;
 
 use std::cell::{Cell, RefCell};
-use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -697,15 +696,11 @@ impl WindowState {
     /// takes a new frame, and says when that frame will be on the screen.
     pub fn display_frame(&self, link: Id) {
         let now = Instant::now();
-        // SAFETY: AppKit gives the live link; main thread. The times are
-        // seconds of the clock that `CACurrentMediaTime` reads.
-        let (target, duration, media_now) = unsafe { (msg![f64; link, "targetTimestamp"], msg![f64; link, "duration"], CACurrentMediaTime()) };
-        let ahead = target - media_now;
-        let shown = if ahead >= 0.0 { now + Duration::from_secs_f64(ahead.min(1.0)) } else { now.checked_sub(Duration::from_secs_f64((-ahead).min(1.0))).unwrap_or(now) };
+        // SAFETY: AppKit gives the live link; main thread.
+        let (shown, known, duration, ahead) = unsafe { link_times(link, now) };
         let mut clock = self.clock.get();
-        let known = duration.is_finite() && duration > 0.0;
-        let link_interval = if known { Duration::from_secs_f64(duration.min(1.0)) } else { clock.interval() };
-        if known {
+        let link_interval = known.unwrap_or(clock.interval());
+        if known.is_some() {
             clock.feedback(shown, Some(link_interval), None);
         }
         self.last_callback.set(Some((now, link_interval)));
@@ -758,23 +753,7 @@ impl WindowState {
         if !self.link_running.get() || !self.clock.get().is_requested() {
             return None;
         }
-        let (last, interval) = self.last_callback.get()?;
-        // A little after the expected callback (callbacks come a little
-        // early or late). While a callback is late, look every millisecond
-        // for half an interval; then wait for the one after.
-        let margin = Duration::from_micros(1500);
-        let step = Duration::from_millis(1);
-        let n = (now.saturating_duration_since(last).as_nanos() / interval.as_nanos().max(1)).clamp(1, u32::MAX as u128) as u32;
-        for k in [n, n + 1] {
-            let expected = last + interval * k;
-            if now < expected + margin {
-                return Some(expected + margin);
-            }
-            if now < expected + interval / 2 {
-                return Some(now + step);
-            }
-        }
-        Some(now + interval)
+        Some(link_due(self.last_callback.get()?, now))
     }
 
     /// `RF_PLATFORM_LOG`: once a second, the measured callback rate of the
@@ -820,16 +799,6 @@ impl WindowState {
     }
 }
 
-/// The frame rates to ask a display link for: the screen's own rate
-/// (`screen_fps`, 0: not known, then up to 120), at most `max_fps`
-/// (`RF_MAX_FPS`). The minimum is 80 where the screen can do more (a
-/// ProMotion screen then does not drop to 60 or lower), else the maximum.
-fn rate_range(screen_fps: u32, max_fps: Option<u32>) -> CAFrameRateRange {
-    let screen = if screen_fps > 0 { screen_fps } else { 120 };
-    let max = max_fps.map_or(screen, |cap| cap.min(screen)) as f32;
-    CAFrameRateRange { minimum: max.min(80.0), maximum: max, preferred: max }
-}
-
 impl Drop for WindowState {
     fn drop(&mut self) {
         // SAFETY: we own one reference of each (nil is fine).
@@ -839,38 +808,6 @@ impl Drop for WindowState {
             rf_objc::release(self.view);
             rf_objc::release(self.window);
         }
-    }
-}
-
-/// Runs layer changes without Core Animation's implicit animations (a
-/// resized layer would fade and slide otherwise).
-unsafe fn without_animation(f: impl FnOnce()) {
-    // SAFETY: CATransaction class methods; begin and commit pair up.
-    unsafe {
-        msg![(); class!("CATransaction"), "begin"];
-        msg![(); class!("CATransaction"), "setDisableActions:", YES];
-        f();
-        msg![(); class!("CATransaction"), "commit"];
-    }
-}
-
-/// A `CGImage` (owned; release with `CGImageRelease`) of tightly packed
-/// 0xAARRGGBB pixels. The pixels are copied. `bitmap_info` says how alpha
-/// is read.
-pub(super) unsafe fn cg_image(pixels: &[u32], width: u32, height: u32, bitmap_info: u32) -> *const c_void {
-    debug_assert!(pixels.len() >= width as usize * height as usize);
-    let bytes = width as usize * height as usize * 4;
-    // SAFETY: `pixels` holds `bytes` bytes; CoreFoundation copies them. The
-    // image retains the provider, the provider retains the data.
-    unsafe {
-        let data = CFDataCreate(std::ptr::null(), pixels.as_ptr().cast(), bytes as isize);
-        let provider = CGDataProviderCreateWithCFData(data);
-        let space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        let image = CGImageCreate(width as usize, height as usize, 8, 32, width as usize * 4, space, bitmap_info, provider, std::ptr::null(), false, 0);
-        CGColorSpaceRelease(space);
-        CGDataProviderRelease(provider);
-        CFRelease(data);
-        image
     }
 }
 
@@ -1204,6 +1141,22 @@ impl BackendImpl for MacosBackend {
         self.shared.appearance.get()
     }
 
+    /// A Force Touch trackpad's feedback (`NSHapticFeedbackManager`): the
+    /// level-change pattern for a selection, the generic one for the rest.
+    /// The trackpad plays it only while a finger is on it.
+    fn haptic(&self, haptic: crate::Haptic) -> bool {
+        let pattern: isize = if haptic == crate::Haptic::Selection { HAPTIC_LEVEL_CHANGE } else { HAPTIC_GENERIC };
+        // SAFETY: main thread; a class method gives the shared performer.
+        unsafe {
+            let performer = msg![Id; class!("NSHapticFeedbackManager"), "defaultPerformer"];
+            if performer.is_null() {
+                return false;
+            }
+            msg![(); performer, "performFeedbackPattern:performanceTime:", pattern, HAPTIC_NOW];
+        }
+        true
+    }
+
     fn set_app_handler(&self, handler: Box<dyn Fn(AppEvent)>) {
         let handler: AppHandler = Rc::from(handler);
         *self.shared.app_handler.borrow_mut() = Some(handler.clone());
@@ -1399,17 +1352,11 @@ impl WindowImpl for MacWindow {
     fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
         let _pool = Pool::new();
         // CoreGraphics wants rows without padding.
-        let packed: Vec<u32>;
-        let tight = if stride == width {
-            &pixels[..width as usize * height as usize]
-        } else {
-            packed = pixels.chunks(stride as usize).take(height as usize).flat_map(|row| &row[..width as usize]).copied().collect();
-            &packed
-        };
+        let tight = tight_rows(pixels, width, height, stride);
         // SAFETY: `tight` holds width * height pixels; live layers; main
         // thread. The layer retains the image.
         unsafe {
-            let image = cg_image(tight, width, height, BITMAP_BGRX);
+            let image = cg_image(&tight, width, height, BITMAP_BGRX);
             if image.is_null() {
                 return Err(Error(format!("present: no CGImage for {width}x{height}")));
             }

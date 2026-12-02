@@ -1,8 +1,11 @@
-//! The browser draws the glyphs that no font of the app has (web only).
+//! The system draws the glyphs that no font of the app has: the browser
+//! on the web, Core Text on iOS (`core_text.rs`).
 //!
 //! A page cannot read the fonts of the machine, so the web build has only
 //! the fonts the app brings. Emoji and scripts that those fonts do not
-//! have (Chinese, Arabic, ...) would show as boxes. [`BrowserText`] is the
+//! have (Chinese, Arabic, ...) would show as boxes. On iOS the system's
+//! emoji font keeps its pictures in a format of Apple's own (`emjc`) that
+//! rf-text does not read. [`ClusterText`] is the
 //! cluster fallback of the UI's fonts (`FontCollection::set_cluster_fallback`):
 //! layout gives it each grapheme cluster that no font has, the browser
 //! measures it once (one call per new cluster and style), and draws it
@@ -21,7 +24,7 @@ use std::sync::Mutex;
 /// Units per em of the advances.
 const UPEM: u16 = 1000;
 /// The size the page measures at, in pixels.
-const MEASURE_PX: f32 = 100.0;
+pub(crate) const MEASURE_PX: f32 = 100.0;
 /// Drawn pixels kept for sizes and colours the atlas asks again (after it
 /// dropped a page); then the store starts over.
 const MAX_PIXELS: usize = 256;
@@ -31,7 +34,7 @@ const MAX_PIXELS: usize = 256;
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn install(ui: &mut renderfi::Ui) {
     if ui.fonts().cluster_fallback().is_none() && rf_platform::web::can_draw_text() {
-        let provider = std::sync::Arc::new(BrowserText::new(Browser));
+        let provider = std::sync::Arc::new(ClusterText::new(Browser));
         ui.fonts_mut().set_cluster_fallback(Some(provider));
     }
 }
@@ -84,15 +87,15 @@ struct State {
     pixels: HashMap<(u16, u32, u32), Option<GlyphPixels>>,
 }
 
-/// The cluster fallback that the page draws.
-pub(crate) struct BrowserText<P> {
+/// The cluster fallback that the page (the system) draws.
+pub(crate) struct ClusterText<P> {
     page: P,
     state: Mutex<State>,
 }
 
-impl<P: Page> BrowserText<P> {
-    pub(crate) fn new(page: P) -> BrowserText<P> {
-        BrowserText { page, state: Mutex::new(State::default()) }
+impl<P: Page> ClusterText<P> {
+    pub(crate) fn new(page: P) -> ClusterText<P> {
+        ClusterText { page, state: Mutex::new(State::default()) }
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
@@ -119,7 +122,7 @@ fn premultiply(rgba: &[u8]) -> Vec<u32> {
         .collect()
 }
 
-impl<P: Page> TextProvider for BrowserText<P> {
+impl<P: Page> TextProvider for ClusterText<P> {
     fn metrics(&self) -> FontMetrics {
         FontMetrics { units_per_em: UPEM, ascender: 800.0, descender: -200.0, ..Default::default() }
     }
@@ -221,7 +224,7 @@ mod tests {
         let path = format!("{}/../../assets/fonts/NotoSans-Regular.ttf", env!("CARGO_MANIFEST_DIR"));
         let sans = fonts.add(renderfi::Font::from_bytes(std::fs::read(path).unwrap()).unwrap());
         let fake = Arc::new(Fake::default());
-        let id = fonts.set_cluster_fallback(Some(Arc::new(BrowserText::new(fake.clone())))).unwrap();
+        let id = fonts.set_cluster_fallback(Some(Arc::new(ClusterText::new(fake.clone())))).unwrap();
         (fonts, sans, fake, id)
     }
 

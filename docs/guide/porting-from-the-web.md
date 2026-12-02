@@ -353,7 +353,8 @@ A modal scope (`modal`, or `role="dialog" aria-modal="true"`) moves the focus in
 | `maxlength`, `minlength` | `max-length`, `min-length`, written or bound (`maxlength={n}`). As in a browser, typing and pasting stop at `maxlength` (counted in UTF-16 units); text set by code is not cut. Both are form validation rules too |
 | `name`, `value`, `checked`, `selected`, `type`, `for`, `href`, `target` | as on the web (see [Forms](#forms) and the link row above) |
 | `multiple` on `select` | not supported (a warning): a select holds one value; use checkboxes |
-| `loading`, `decoding`, `crossorigin`, `referrerpolicy`, `rel`, `download`, `translate`, and the soft keyboard hints `autocomplete`, `autocapitalize`, `autocorrect`, `inputmode`, `enterkeyhint`, `spellcheck`, `writingsuggestions`, `virtualkeyboardpolicy`, `dirname` | kept as text (written or bound), no warning. They have no effect yet: no platform layer has a soft keyboard |
+| `loading`, `decoding`, `crossorigin`, `referrerpolicy`, `rel`, `download`, `translate`, `writingsuggestions`, `virtualkeyboardpolicy`, `dirname` | kept as text (written or bound), no warning, no effect |
+| the keyboard hints `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck`, `autocomplete` | on any field, also in plain RFML: they pick the keyboard on the screen (iOS: the kind of keyboard, the Return key's label, capitals, corrections, a secure field, autofill). `Ui::text_input_hints` reads them; rf-app gives them to the window (`Window::set_text_input`) |
 | any other attribute | left out with a warning that names it (an error without the preset). So is a value that cannot be read (`tabindex="x"`): a page always loads |
 
 ## What is different from a browser

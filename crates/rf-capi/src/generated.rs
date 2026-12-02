@@ -1074,6 +1074,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfFocusWindow = rfFocusWindow;
         const _: $crate::generated::PFN_rfSetWindowFullscreen = rfSetWindowFullscreen;
         const _: $crate::generated::PFN_rfSetWindowMaximized = rfSetWindowMaximized;
+        const _: $crate::generated::PFN_rfPlayHaptic = rfPlayHaptic;
         const _: $crate::generated::PFN_rfSetPreventQuit = rfSetPreventQuit;
         const _: $crate::generated::PFN_rfOpenSavedState = rfOpenSavedState;
         const _: $crate::generated::PFN_rfGetSavedValue = rfGetSavedValue;
@@ -1084,6 +1085,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfRequestClipboardText = rfRequestClipboardText;
         const _: $crate::generated::PFN_rfShowFileDialog = rfShowFileDialog;
         const _: $crate::generated::PFN_rfOpenUrl = rfOpenUrl;
+        const _: $crate::generated::PFN_rfShare = rfShare;
+        const _: $crate::generated::PFN_rfCanShare = rfCanShare;
         const _: $crate::generated::PFN_rfNextAppEvent = rfNextAppEvent;
         const _: $crate::generated::PFN_rfRun = rfRun;
         const _: $crate::generated::PFN_rfPollEvents = rfPollEvents;
@@ -1244,6 +1247,7 @@ macro_rules! rf_proc_table {
             ("rfBeginTransaction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBeginTransaction, unsafe extern "C" fn()>(rfBeginTransaction) })),
             ("rfBindProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBindProperty, unsafe extern "C" fn()>(rfBindProperty) })),
             ("rfBindStoreQuery", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBindStoreQuery, unsafe extern "C" fn()>(rfBindStoreQuery) })),
+            ("rfCanShare", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCanShare, unsafe extern "C" fn()>(rfCanShare) })),
             ("rfCancel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCancel, unsafe extern "C" fn()>(rfCancel) })),
             ("rfCancelTimer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCancelTimer, unsafe extern "C" fn()>(rfCancelTimer) })),
             ("rfCheckNativeWidgets", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCheckNativeWidgets, unsafe extern "C" fn()>(rfCheckNativeWidgets) })),
@@ -1438,6 +1442,7 @@ macro_rules! rf_proc_table {
             ("rfPaintRect", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintRect, unsafe extern "C" fn()>(rfPaintRect) })),
             ("rfPaintText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintText, unsafe extern "C" fn()>(rfPaintText) })),
             ("rfPaintTextLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintTextLayout, unsafe extern "C" fn()>(rfPaintTextLayout) })),
+            ("rfPlayHaptic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPlayHaptic, unsafe extern "C" fn()>(rfPlayHaptic) })),
             ("rfPollEvents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPollEvents, unsafe extern "C" fn()>(rfPollEvents) })),
             ("rfPropertyGridNextEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridNextEvent, unsafe extern "C" fn()>(rfPropertyGridNextEvent) })),
             ("rfPropertyGridPaste", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridPaste, unsafe extern "C" fn()>(rfPropertyGridPaste) })),
@@ -1516,6 +1521,7 @@ macro_rules! rf_proc_table {
             ("rfSetWindowSize", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowSize, unsafe extern "C" fn()>(rfSetWindowSize) })),
             ("rfSetWindowTitle", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowTitle, unsafe extern "C" fn()>(rfSetWindowTitle) })),
             ("rfSetWindowVisible", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowVisible, unsafe extern "C" fn()>(rfSetWindowVisible) })),
+            ("rfShare", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShare, unsafe extern "C" fn()>(rfShare) })),
             ("rfShowFileDialog", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowFileDialog, unsafe extern "C" fn()>(rfShowFileDialog) })),
             ("rfShowToast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfShowToast, unsafe extern "C" fn()>(rfShowToast) })),
             ("rfSkipViewTransition", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSkipViewTransition, unsafe extern "C" fn()>(rfSkipViewTransition) })),
@@ -1844,6 +1850,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfFocusWindow", "owner"),
     ("rfSetWindowFullscreen", "owner"),
     ("rfSetWindowMaximized", "owner"),
+    ("rfPlayHaptic", "owner"),
     ("rfSetPreventQuit", "owner"),
     ("rfOpenSavedState", "owner"),
     ("rfGetSavedValue", "owner"),
@@ -1854,6 +1861,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfRequestClipboardText", "owner"),
     ("rfShowFileDialog", "owner"),
     ("rfOpenUrl", "owner"),
+    ("rfShare", "owner"),
+    ("rfCanShare", "free"),
     ("rfNextAppEvent", "owner"),
     ("rfRun", "owner"),
     ("rfPollEvents", "owner"),
@@ -2050,7 +2059,7 @@ const _: () = {
     assert!(offset_of!(RfScrollToInfo, setX) == 24);
     assert!(offset_of!(RfScrollToInfo, setY) == 28);
     assert!(offset_of!(RfScrollToInfo, behavior) == 32);
-    assert!(size_of::<RfCssEnvInfo>() == 56 && align_of::<RfCssEnvInfo>() == 8);
+    assert!(size_of::<RfCssEnvInfo>() == 72 && align_of::<RfCssEnvInfo>() == 8);
     assert!(offset_of!(RfCssEnvInfo, sType) == 0);
     assert!(offset_of!(RfCssEnvInfo, pNext) == 8);
     assert!(offset_of!(RfCssEnvInfo, safeAreaInsetTop) == 16);
@@ -2059,6 +2068,8 @@ const _: () = {
     assert!(offset_of!(RfCssEnvInfo, safeAreaInsetLeft) == 28);
     assert!(offset_of!(RfCssEnvInfo, hasTitlebarArea) == 32);
     assert!(offset_of!(RfCssEnvInfo, titlebarArea) == 36);
+    assert!(offset_of!(RfCssEnvInfo, hasKeyboardArea) == 52);
+    assert!(offset_of!(RfCssEnvInfo, keyboardArea) == 56);
     assert!(size_of::<RfScrollToIndexInfo>() == 32 && align_of::<RfScrollToIndexInfo>() == 8);
     assert!(offset_of!(RfScrollToIndexInfo, sType) == 0);
     assert!(offset_of!(RfScrollToIndexInfo, pNext) == 8);
@@ -2499,6 +2510,7 @@ const _: () = {
     assert!(offset_of!(RfWindowCreateInfo, parent) == 80);
     assert!(offset_of!(RfWindowCreateInfo, anchor) == 88);
     assert!(offset_of!(RfWindowCreateInfo, grab) == 104);
+    assert!(offset_of!(RfWindowCreateInfo, fullscreen) == 108);
     assert!(offset_of!(RfWindowCreateInfo, stateKey) == 112);
     assert!(offset_of!(RfWindowCreateInfo, stateKeyLength) == 120);
     assert!(size_of::<RfWindowState>() == 72 && align_of::<RfWindowState>() == 8);
@@ -2624,6 +2636,17 @@ const _: () = {
     assert!(offset_of!(RfToolsInfo, protocol) == 20);
     assert!(offset_of!(RfToolsInfo, appName) == 24);
     assert!(offset_of!(RfToolsInfo, appNameLength) == 32);
+    assert!(size_of::<RfShareInfo>() == 80 && align_of::<RfShareInfo>() == 8);
+    assert!(offset_of!(RfShareInfo, sType) == 0);
+    assert!(offset_of!(RfShareInfo, pNext) == 8);
+    assert!(offset_of!(RfShareInfo, title) == 16);
+    assert!(offset_of!(RfShareInfo, titleLength) == 24);
+    assert!(offset_of!(RfShareInfo, text) == 32);
+    assert!(offset_of!(RfShareInfo, textLength) == 40);
+    assert!(offset_of!(RfShareInfo, url) == 48);
+    assert!(offset_of!(RfShareInfo, urlLength) == 56);
+    assert!(offset_of!(RfShareInfo, files) == 64);
+    assert!(offset_of!(RfShareInfo, filesLength) == 72);
     assert!(size_of::<RfCodePosition>() == 8 && align_of::<RfCodePosition>() == 4);
     assert!(offset_of!(RfCodePosition, line) == 0);
     assert!(offset_of!(RfCodePosition, column) == 4);

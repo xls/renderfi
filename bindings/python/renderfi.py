@@ -175,6 +175,7 @@ RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO = 96
 RF_STRUCTURE_TYPE_TERMINAL_INFO = 97
 RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98
 RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99
+RF_STRUCTURE_TYPE_SHARE_INFO = 100
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -514,6 +515,8 @@ class RfCssEnvInfo(_Struct):
         ("safeAreaInsetLeft", ctypes.c_float),
         ("hasTitlebarArea", RfBool32),
         ("titlebarArea", RfRect),
+        ("hasKeyboardArea", RfBool32),
+        ("keyboardArea", RfRect),
     ]
     _stype_ = RF_STRUCTURE_TYPE_CSS_ENV_INFO
 
@@ -1407,6 +1410,7 @@ class RfWindowCreateInfo(_Struct):
         ("parent", RfWindow),
         ("anchor", RfRect),
         ("grab", RfBool32),
+        ("fullscreen", RfBool32),
         ("stateKey", ctypes.POINTER(ctypes.c_char)),
         ("stateKeyLength", ctypes.c_size_t),
     ]
@@ -1450,6 +1454,7 @@ RF_APP_EVENT_CLIPBOARD_TEXT = 8
 RF_APP_EVENT_FILES_CHOSEN = 9
 RF_APP_EVENT_REQUEST_FAILED = 10
 RF_APP_EVENT_LIFECYCLE = 11
+RF_APP_EVENT_SHARED = 12
 
 RfLifecycle = ctypes.c_int32
 RF_LIFECYCLE_SHOWN = 0
@@ -1726,6 +1731,36 @@ class RfToolsInfo(_Struct):
     ]
     _stype_ = RF_STRUCTURE_TYPE_TOOLS_INFO
     _strings_ = ("appName",)
+    __setattr__ = _Struct._set_field
+
+RfHaptic = ctypes.c_int32
+RF_HAPTIC_SELECTION = 0
+RF_HAPTIC_LIGHT = 1
+RF_HAPTIC_MEDIUM = 2
+RF_HAPTIC_HEAVY = 3
+RF_HAPTIC_SOFT = 4
+RF_HAPTIC_RIGID = 5
+RF_HAPTIC_SUCCESS = 6
+RF_HAPTIC_WARNING = 7
+RF_HAPTIC_ERROR = 8
+
+
+class RfShareInfo(_Struct):
+    """Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("title", ctypes.POINTER(ctypes.c_char)),
+        ("titleLength", ctypes.c_size_t),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+        ("url", ctypes.POINTER(ctypes.c_char)),
+        ("urlLength", ctypes.c_size_t),
+        ("files", ctypes.POINTER(ctypes.c_char)),
+        ("filesLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SHARE_INFO
+    _strings_ = ("title", "text", "url", "files",)
     __setattr__ = _Struct._set_field
 
 RfCodeSeverity = ctypes.c_int32
@@ -3574,6 +3609,7 @@ _SIGNATURES = {
     "rfFocusWindow": (RfResult, [RfWindow]),
     "rfSetWindowFullscreen": (RfResult, [RfWindow, RfBool32]),
     "rfSetWindowMaximized": (RfResult, [RfWindow, RfBool32]),
+    "rfPlayHaptic": (RfResult, [RfApp, RfHaptic]),
     "rfSetPreventQuit": (RfResult, [RfApp, RfBool32]),
     "rfOpenSavedState": (RfResult, [RfApp, ctypes.POINTER(RfSavedStateInfo)]),
     "rfGetSavedValue": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
@@ -3584,6 +3620,8 @@ _SIGNATURES = {
     "rfRequestClipboardText": (RfResult, [RfWindow]),
     "rfShowFileDialog": (RfResult, [RfApp, ctypes.POINTER(RfFileDialogInfo), ctypes.POINTER(ctypes.c_uint64)]),
     "rfOpenUrl": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint64)]),
+    "rfShare": (RfResult, [RfApp, ctypes.POINTER(RfShareInfo), ctypes.POINTER(ctypes.c_uint64)]),
+    "rfCanShare": (RfBool32, []),
     "rfNextAppEvent": (RfResult, [RfApp, ctypes.POINTER(RfAppEvent)]),
     "rfRun": (RfResult, [RfApp, RfFrameFn, ctypes.c_void_p]),
     "rfPollEvents": (RfResult, [RfApp, ctypes.c_uint64]),
@@ -4095,6 +4133,12 @@ class Pending:
         pRequest = ctypes.c_uint64()
         _ok(lib, None, lib.rfShowFileDialog(app, ctypes.byref(pInfo), ctypes.byref(pRequest)), "rfShowFileDialog")
         return self._wait(RfAppEvent, RF_APP_EVENT_FILES_CHOSEN, RF_APP_EVENT_REQUEST_FAILED, lambda e: _key(e.request), pRequest.value)
+
+    def share(self, lib, app, pInfo):
+        """Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. A future of the RfAppEvent type RF_APP_EVENT_SHARED (RenderFiError for RF_APP_EVENT_REQUEST_FAILED)."""
+        pRequest = ctypes.c_uint64()
+        _ok(lib, None, lib.rfShare(app, ctypes.byref(pInfo), ctypes.byref(pRequest)), "rfShare")
+        return self._wait(RfAppEvent, RF_APP_EVENT_SHARED, RF_APP_EVENT_REQUEST_FAILED, lambda e: _key(e.request), pRequest.value)
 
     def set_timer(self, lib, context, name, intervalMs, repeat):
         """Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. A future of the RfAction event RF_ACTION_TIMER."""
@@ -5202,7 +5246,7 @@ class UiStyles:
         return _ok(lib, ui.handle, lib.rfSetMediaSignal(ui.handle, ctypes.byref(pInfo)), "rfSetMediaSignal")
 
     def set_css_env(self, pInfo):
-        """Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. (rfSetCssEnv)"""
+        """Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. (rfSetCssEnv)"""
         ui = self._ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfSetCssEnv(ui.handle, ctypes.byref(pInfo)), "rfSetCssEnv")
@@ -7342,6 +7386,12 @@ class App:
         _ok(lib, None, lib.rfCreateWindow(self.handle, ctypes.byref(pCreateInfo), ctypes.byref(pWindow)), "rfCreateWindow")
         return Window(lib, pWindow)
 
+    def play_haptic(self, haptic):
+        """Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see. (rfPlayHaptic)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfPlayHaptic(self.handle, haptic), "rfPlayHaptic")
+
     def set_prevent_quit(self, prevent):
         """The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user. (rfSetPreventQuit)"""
         pass
@@ -7394,6 +7444,14 @@ class App:
         url_ = utf8(url)
         pRequest = ctypes.c_uint64()
         _ok(lib, None, lib.rfOpenUrl(self.handle, url_[0], url_[1], ctypes.byref(pRequest)), "rfOpenUrl")
+        return pRequest.value
+
+    def share(self, pInfo):
+        """Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. (rfShare)"""
+        pass
+        lib = self.lib
+        pRequest = ctypes.c_uint64()
+        _ok(lib, None, lib.rfShare(self.handle, ctypes.byref(pInfo), ctypes.byref(pRequest)), "rfShare")
         return pRequest.value
 
     def next_event(self):

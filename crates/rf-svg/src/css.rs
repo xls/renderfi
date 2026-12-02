@@ -323,6 +323,14 @@ pub(crate) fn apply_host_shapes(root: &mut Element, shapes: &[(u32, Vec<(String,
         }
         if let Ok(i) = shapes.binary_search_by_key(n, |s| s.0) {
             for (k, v) in &shapes[i].1 {
+                // (`#text2`: the third text of the element that is not only
+                // white space takes the value: a text with bindings)
+                if let Some(at) = k.strip_prefix("#text").and_then(|k| k.parse::<usize>().ok()) {
+                    if let Some(t) = el.children.iter_mut().filter(|c| c.name == "#text" && !c.text.trim().is_empty()).nth(at) {
+                        t.text = v.clone();
+                    }
+                    continue;
+                }
                 if let Some(name) = k.strip_prefix('@') {
                     // (an attribute: in place of the written one)
                     match el.attrs.iter_mut().find(|(n, _)| n == name) {

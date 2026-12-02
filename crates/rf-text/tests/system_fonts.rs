@@ -404,7 +404,7 @@ fn system_dirs_and_cache_path() {
         assert!(dirs.iter().enumerate().all(|(j, o)| i == j || !d.starts_with(o)), "{d:?}");
     }
     if let Some(p) = cache_path() {
-        assert!(p.is_absolute() && p.ends_with("renderfi/fonts-v1.bin"));
+        assert!(p.is_absolute() && p.ends_with("renderfi/fonts-v2.bin"));
     }
 }
 

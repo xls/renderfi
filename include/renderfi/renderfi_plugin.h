@@ -274,6 +274,7 @@ typedef struct RfPluginApi {
     PFN_rfFocusWindow rfFocusWindow;
     PFN_rfSetWindowFullscreen rfSetWindowFullscreen;
     PFN_rfSetWindowMaximized rfSetWindowMaximized;
+    PFN_rfPlayHaptic rfPlayHaptic;
     PFN_rfSetPreventQuit rfSetPreventQuit;
     PFN_rfOpenSavedState rfOpenSavedState;
     PFN_rfGetSavedValue rfGetSavedValue;
@@ -284,6 +285,8 @@ typedef struct RfPluginApi {
     PFN_rfRequestClipboardText rfRequestClipboardText;
     PFN_rfShowFileDialog rfShowFileDialog;
     PFN_rfOpenUrl rfOpenUrl;
+    PFN_rfShare rfShare;
+    PFN_rfCanShare rfCanShare;
     PFN_rfNextAppEvent rfNextAppEvent;
     PFN_rfRun rfRun;
     PFN_rfPollEvents rfPollEvents;
@@ -663,6 +666,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfFocusWindow = (PFN_rfFocusWindow)pContext->getProcAddress("rfFocusWindow", 13);
     rf_plugin_api.rfSetWindowFullscreen = (PFN_rfSetWindowFullscreen)pContext->getProcAddress("rfSetWindowFullscreen", 21);
     rf_plugin_api.rfSetWindowMaximized = (PFN_rfSetWindowMaximized)pContext->getProcAddress("rfSetWindowMaximized", 20);
+    rf_plugin_api.rfPlayHaptic = (PFN_rfPlayHaptic)pContext->getProcAddress("rfPlayHaptic", 12);
     rf_plugin_api.rfSetPreventQuit = (PFN_rfSetPreventQuit)pContext->getProcAddress("rfSetPreventQuit", 16);
     rf_plugin_api.rfOpenSavedState = (PFN_rfOpenSavedState)pContext->getProcAddress("rfOpenSavedState", 16);
     rf_plugin_api.rfGetSavedValue = (PFN_rfGetSavedValue)pContext->getProcAddress("rfGetSavedValue", 15);
@@ -673,6 +677,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfRequestClipboardText = (PFN_rfRequestClipboardText)pContext->getProcAddress("rfRequestClipboardText", 22);
     rf_plugin_api.rfShowFileDialog = (PFN_rfShowFileDialog)pContext->getProcAddress("rfShowFileDialog", 16);
     rf_plugin_api.rfOpenUrl = (PFN_rfOpenUrl)pContext->getProcAddress("rfOpenUrl", 9);
+    rf_plugin_api.rfShare = (PFN_rfShare)pContext->getProcAddress("rfShare", 7);
+    rf_plugin_api.rfCanShare = (PFN_rfCanShare)pContext->getProcAddress("rfCanShare", 10);
     rf_plugin_api.rfNextAppEvent = (PFN_rfNextAppEvent)pContext->getProcAddress("rfNextAppEvent", 14);
     rf_plugin_api.rfRun = (PFN_rfRun)pContext->getProcAddress("rfRun", 5);
     rf_plugin_api.rfPollEvents = (PFN_rfPollEvents)pContext->getProcAddress("rfPollEvents", 12);
@@ -1044,6 +1050,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfFocusWindow rf_plugin_api.rfFocusWindow
 #define rfSetWindowFullscreen rf_plugin_api.rfSetWindowFullscreen
 #define rfSetWindowMaximized rf_plugin_api.rfSetWindowMaximized
+#define rfPlayHaptic rf_plugin_api.rfPlayHaptic
 #define rfSetPreventQuit rf_plugin_api.rfSetPreventQuit
 #define rfOpenSavedState rf_plugin_api.rfOpenSavedState
 #define rfGetSavedValue rf_plugin_api.rfGetSavedValue
@@ -1054,6 +1061,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfRequestClipboardText rf_plugin_api.rfRequestClipboardText
 #define rfShowFileDialog rf_plugin_api.rfShowFileDialog
 #define rfOpenUrl rf_plugin_api.rfOpenUrl
+#define rfShare rf_plugin_api.rfShare
+#define rfCanShare rf_plugin_api.rfCanShare
 #define rfNextAppEvent rf_plugin_api.rfNextAppEvent
 #define rfRun rf_plugin_api.rfRun
 #define rfPollEvents rf_plugin_api.rfPollEvents

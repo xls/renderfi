@@ -82,8 +82,10 @@ mod lifecycle;
 pub mod saved;
 pub mod render_thread;
 mod run;
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
 mod web_text;
+#[cfg(target_os = "ios")]
+mod core_text;
 #[cfg(feature = "tools")]
 pub mod tools;
 // without the `tools` feature: the same names, doing nothing
@@ -390,7 +392,21 @@ impl<U: WindowUi> AppWindow<U> {
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
         let life = lifecycle::Life::new(platform.online());
         ui.ui_mut().set_page_state(life.page());
-        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial, life, scheme_given: None, presented: false }
+        AppWindow {
+            renderer,
+            window,
+            ui,
+            force: true,
+            title: desc.title.clone(),
+            focused: false,
+            clock: FrameClock::new(),
+            clipboard: ClipboardHost::new(),
+            last_cursor: pf::CursorIcon::Default,
+            locales_serial,
+            life,
+            scheme_given: None,
+            presented: false,
+        }
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -425,7 +441,7 @@ impl<U: WindowUi> AppWindow<U> {
         // next frame, so the web page can show the on-screen keyboard while
         // it still handles the tap (browsers allow it only then)
         if matches!(event, pf::Event::Pointer { phase: pf::PointerPhase::Up, .. }) {
-            self.window.set_ime_allowed(self.ui.ui().takes_text());
+            follow_text_input(self.ui.ui(), &mut self.window);
         }
         actions
     }
@@ -620,10 +636,21 @@ pub(crate) fn key_mods(key: &pf::Key, pressed: bool, mods: pf::Modifiers) -> Mod
     m
 }
 
+/// The input method follows the UI: on while a field takes text, with the
+/// field's keyboard hints (`Ui::text_input_hints`) given first, so the
+/// keyboard on the screen comes up as the field wants it.
+fn follow_text_input(ui: &Ui, window: &mut pf::Window) {
+    let hints = ui.text_input_hints();
+    if let Some(h) = &hints {
+        window.set_text_input(h);
+    }
+    window.set_ime_allowed(hints.is_some());
+}
+
 /// After a window was drawn: its input method, cursor and warnings follow
 /// the UI.
 pub(crate) fn follow_ui(ui: &mut Ui, window: &mut pf::Window, last_cursor: &mut pf::CursorIcon) {
-    window.set_ime_allowed(ui.takes_text());
+    follow_text_input(ui, window);
     if let Some(r) = ui.ime_area() {
         window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
     }
@@ -690,7 +717,7 @@ impl RendererKind {
             (Some(Metal), _) => &[Metal, Cpu],
             (Some(D3d12), _) => &[D3d12, Cpu],
             (Some(WebGpu), _) | (None, pf::RawHandle::Web) => &[WebGpu, Cpu],
-            (None, pf::RawHandle::Wayland { .. } | pf::RawHandle::Xlib { .. }) => &[Vulkan, Cpu],
+            (None, pf::RawHandle::Wayland { .. } | pf::RawHandle::Xlib { .. } | pf::RawHandle::AndroidNdk { .. }) => &[Vulkan, Cpu],
             (None, pf::RawHandle::Win32 { .. }) => &[D3d12, Cpu],
             (None, pf::RawHandle::AppKit { .. } | pf::RawHandle::UiKit { .. }) => &[Metal, Cpu],
         }
@@ -1072,6 +1099,29 @@ impl Renderer {
         r
     }
 
+    /// The window has a new surface (Android, after the background): the
+    /// GPU renderer draws into it from now on, with the same device. The
+    /// target knows the serial of the window it was made for
+    /// (`RawHandle::AndroidNdk`); Android often gives the same window
+    /// again, so the serial, not the address, tells. A window takes one
+    /// swapchain at a time, so the old target goes before the new one is
+    /// made. (A render thread, `AppOptions::render_thread`, does not follow
+    /// yet.)
+    #[cfg(target_os = "android")]
+    fn follow_surface(&mut self, window: &pf::Window) {
+        let pf::RawHandle::AndroidNdk { a_native_window, serial } = window.raw_handle() else { return };
+        let Renderer::Gpu { target, .. } = self else { return };
+        if a_native_window.is_null() || target.window_serial() == serial {
+            return;
+        }
+        let Renderer::Gpu { mut gpu, target } = std::mem::replace(self, Renderer::cpu()) else { return };
+        drop(target);
+        match gpu.device_mut().create_android_target(a_native_window, serial) {
+            Ok(target) => *self = Renderer::Gpu { gpu, target },
+            Err(e) => note!("no {GPU_API} surface for the new window ({e})"),
+        }
+    }
+
     /// `gpu` drawing into `window`, or the CPU renderer when the window
     /// has nothing the GPU can draw to.
     fn on_window(mut gpu: Box<GpuRenderer>, window: &pf::Window) -> Renderer {
@@ -1088,6 +1138,8 @@ impl Renderer {
             pf::RawHandle::AppKit { ns_view, .. } => unsafe { gpu.device_mut().create_view_target(ns_view) },
             #[cfg(target_os = "ios")]
             pf::RawHandle::UiKit { ui_view } => unsafe { gpu.device_mut().create_view_target(ui_view) },
+            #[cfg(target_os = "android")]
+            pf::RawHandle::AndroidNdk { a_native_window, serial } => gpu.device_mut().create_android_target(a_native_window, serial),
             #[cfg(target_arch = "wasm32")]
             pf::RawHandle::Web => gpu.device_mut().create_canvas_target(),
             _ => return Renderer::cpu(),
@@ -1149,6 +1201,10 @@ impl Renderer {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
+        // Android: the app came back with a new window surface. Here, so
+        // every app follows, whatever loop it has.
+        #[cfg(target_os = "android")]
+        self.follow_surface(window);
         // `RF_STARTUP_TRACE=1`: the first frame ends the start of the app
         let _start = rf_trace::startup::on().then(|| (rf_trace::startup::span("first frame"), FirstFrame));
         follow_screen(ui, window);
@@ -1175,9 +1231,10 @@ impl Renderer {
     /// [`Renderer::draw_frame`] without the frame rate line.
     fn draw_layers(&mut self, ui: &mut Ui, overlays: Vec<OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         follow_material(ui, window);
-        // CSS `env(safe-area-inset-*)`: what the platform reports (nothing
-        // is styled again while it stays the same)
-        let env = renderfi::CssEnv { safe_area: window.safe_area(), ..ui.css_env() };
+        // CSS `env(safe-area-inset-*)` and `env(keyboard-inset-*)`: what
+        // the platform reports (nothing is styled again while it stays the
+        // same)
+        let env = renderfi::CssEnv { safe_area: window.safe_area(), keyboard: window.keyboard_rect(), ..ui.css_env() };
         ui.set_css_env(env);
         // a transparent window starts from nothing, not from black
         let transparent = window.is_transparent();
@@ -1486,10 +1543,10 @@ pub fn subpixel_order(s: pf::Subpixel) -> Option<renderfi::SubpixelOrder> {
 }
 
 /// The UI's shortcuts are written with Ctrl (Ctrl+C, Ctrl+A, Ctrl+Z). On
-/// macOS the Command key does that job, so there Command also counts as
+/// macOS and iOS the Command key does that job, so there Command also counts as
 /// Ctrl for the UI (see `pf::Modifiers::command`).
 pub fn map_mods(m: pf::Modifiers) -> Modifiers {
-    Modifiers { shift: m.shift, ctrl: m.ctrl || (cfg!(target_os = "macos") && m.logo), alt: m.alt, logo: m.logo }
+    Modifiers { shift: m.shift, ctrl: m.ctrl || (cfg!(target_vendor = "apple") && m.logo), alt: m.alt, logo: m.logo }
 }
 
 pub fn map_button(b: pf::MouseButton) -> PointerButton {

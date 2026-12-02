@@ -4,7 +4,7 @@
 //!   cargo run --release -p mixer -- --null             # no sound: the null host's clock thread
 //!   cargo run --release -p mixer -- --list             # list the audio devices and quit
 //!   cargo run --release -p mixer -- --device <id|name> # play to one device (id, name or a unique part)
-//!   cargo run --release -p mixer -- --backend alsa     # force a host: pipewire, alsa, wasapi, coreaudio, null
+//!   cargo run --release -p mixer -- --backend alsa     # force a host: pipewire, alsa, wasapi, coreaudio, aaudio, null
 //!
 //! Set `RF_AUDIO_LOG=1` to see what the audio host does (device choice,
 //! format, stream state, callbacks per second, peak level, xruns).
@@ -25,14 +25,20 @@ fn fail(msg: impl std::fmt::Display) -> ! {
     std::process::exit(1);
 }
 
+/// On iOS UIKit starts first and then runs the app's code
+/// (`rf_platform::launch`); elsewhere this just calls it.
 fn main() {
+    pf::launch(app_main);
+}
+
+fn app_main() {
     let args: Vec<String> = std::env::args().collect();
     let null = args.iter().any(|a| a == "--null");
     let backend = arg_value(&args, "--backend");
     let host = if null {
         Host::null()
     } else if let Some(b) = &backend {
-        let kind = HostKind::from_name(b).unwrap_or_else(|| fail(format!("unknown backend {b:?}: use pipewire, alsa, wasapi, coreaudio or null")));
+        let kind = HostKind::from_name(b).unwrap_or_else(|| fail(format!("unknown backend {b:?}: use pipewire, alsa, wasapi, coreaudio, aaudio or null")));
         Host::with_kind(kind).unwrap_or_else(|e| fail(format!("cannot use the {kind:?} backend: {e}")))
     } else {
         match Host::new() {

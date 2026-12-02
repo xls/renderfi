@@ -14,6 +14,7 @@ pub mod pool;
 pub mod promise;
 pub mod suggest;
 pub mod text;
+mod text_input;
 pub mod uri;
 
 pub use cancel::{CancelReason, CancelToken};
@@ -21,6 +22,7 @@ pub use json::Json;
 pub use promise::Promise;
 pub use material::{Material, MaterialQuery};
 pub use mode::Mode;
+pub use text_input::{Capitalize, EnterKey, Keyboard, TextInputHints};
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};

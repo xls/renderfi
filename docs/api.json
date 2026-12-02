@@ -178,7 +178,8 @@
       {"name": "RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO", "value": 96, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_TERMINAL_INFO", "value": 97, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO", "value": 98, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO", "value": 99, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO", "value": 99, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_SHARE_INFO", "value": 100, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -476,7 +477,9 @@
       {"name": "safeAreaInsetBottom", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "safeAreaInsetLeft", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "hasTitlebarArea", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback."},
-      {"name": "titlebarArea", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": ""}
+      {"name": "titlebarArea", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "hasKeyboardArea", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0."},
+      {"name": "keyboardArea", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": "Logical pixels, from the window's top-left corner."}
     ]},
     {"kind": "struct", "name": "RfScrollToIndexInfo", "sType": "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", "doc": "How rfScrollToIndex shows a row of a virtual repeat.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -1808,7 +1811,7 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pInfo", "type": "const RfMediaSignalInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetCssEnv", "group": "ui.styles", "method": "setCssEnv", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.", "params": [
+    {"kind": "function", "name": "rfSetCssEnv", "group": "ui.styles", "method": "setCssEnv", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pInfo", "type": "const RfCssEnvInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
@@ -2128,6 +2131,7 @@
       {"name": "parent", "type": "RfWindow", "array": null, "len": null, "nullable": true, "doc": "NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere."},
       {"name": "anchor", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": "Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner."},
       {"name": "grab", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "Popups: take the keyboard and the pointer while open (menus)."},
+      {"name": "fullscreen", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it."},
       {"name": "stateKey", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept."},
       {"name": "stateKeyLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
     ]},
@@ -2160,8 +2164,9 @@
       {"name": "RF_APP_EVENT_REOPEN", "value": 7, "doc": "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."},
       {"name": "RF_APP_EVENT_CLIPBOARD_TEXT", "value": 8, "doc": "window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text)."},
       {"name": "RF_APP_EVENT_FILES_CHOSEN", "value": 9, "doc": "request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled."},
-      {"name": "RF_APP_EVENT_REQUEST_FAILED", "value": 10, "doc": "request, text: a file dialog or rfOpenUrl failed, and why."},
-      {"name": "RF_APP_EVENT_LIFECYCLE", "value": 11, "doc": "window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle)."}
+      {"name": "RF_APP_EVENT_REQUEST_FAILED", "value": 10, "doc": "request, text: a file dialog, rfOpenUrl or rfShare failed, and why."},
+      {"name": "RF_APP_EVENT_LIFECYCLE", "value": 11, "doc": "window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle)."},
+      {"name": "RF_APP_EVENT_SHARED", "value": 12, "doc": "request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED."}
     ]},
     {"kind": "enum", "name": "RfLifecycle", "type": "int32_t", "doc": "What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.", "values": [
       {"name": "RF_LIFECYCLE_SHOWN", "value": 0, "doc": "The window can be seen again (visibilitychange to visible). It draws one frame at once."},
@@ -2188,7 +2193,7 @@
       {"name": "reducedMotion", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "highContrast", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "accentColor", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Straight alpha 0xAARRGGBB; 0 when the system has none."},
-      {"name": "request", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "The id rfShowFileDialog or rfOpenUrl gave."},
+      {"name": "request", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "The id rfShowFileDialog, rfOpenUrl or rfShare gave."},
       {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "UTF-8, valid until the next rfNextAppEvent."},
       {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "lifecycle", "type": "RfLifecycle", "array": null, "len": null, "nullable": false, "doc": "RF_APP_EVENT_LIFECYCLE: what happened."}
@@ -2652,6 +2657,21 @@
       {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "maximized", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "enum", "name": "RfHaptic", "type": "int32_t", "doc": "A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest.", "values": [
+      {"name": "RF_HAPTIC_SELECTION", "value": 0, "doc": "The selection moved to another value: a picker turned, a slider went a step, a toggle switched."},
+      {"name": "RF_HAPTIC_LIGHT", "value": 1, "doc": "A light tap: something small snapped into place."},
+      {"name": "RF_HAPTIC_MEDIUM", "value": 2, "doc": "A medium tap."},
+      {"name": "RF_HAPTIC_HEAVY", "value": 3, "doc": "A heavy tap: something large landed."},
+      {"name": "RF_HAPTIC_SOFT", "value": 4, "doc": "A soft, damped tap."},
+      {"name": "RF_HAPTIC_RIGID", "value": 5, "doc": "A hard, short tap."},
+      {"name": "RF_HAPTIC_SUCCESS", "value": 6, "doc": "A task worked."},
+      {"name": "RF_HAPTIC_WARNING", "value": 7, "doc": "A task needs attention."},
+      {"name": "RF_HAPTIC_ERROR", "value": 8, "doc": "A task failed."}
+    ]},
+    {"kind": "function", "name": "rfPlayHaptic", "group": "app", "method": "playHaptic", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "haptic", "type": "RfHaptic", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfSetPreventQuit", "group": "app", "method": "setPreventQuit", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "prevent", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
@@ -2700,6 +2720,24 @@
       {"name": "urlLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pRequest", "type": "uint64_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "struct", "name": "RfShareInfo", "sType": "RF_STRUCTURE_TYPE_SHARE_INFO", "doc": "Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "title", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "A title or subject. iOS does not show it."},
+      {"name": "titleLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "url", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "A link. Android sends it as text, after text on a line of its own."},
+      {"name": "urlLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "files", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs)."},
+      {"name": "filesLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfShare", "group": "app", "method": "share", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": {"channel": "app-event", "done": "RF_APP_EVENT_SHARED", "fail": "RF_APP_EVENT_REQUEST_FAILED", "keyParam": "pRequest", "keyField": "request"}, "feature": null, "doc": "Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id.", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfShareInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pRequest", "type": "uint64_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCanShare", "group": "library", "method": "canShare", "also": null, "returns": "RfBool32", "returnsNullable": false, "thread": "free", "read": true, "empty": false, "async": null, "feature": null, "doc": "1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share.", "params": []},
     {"kind": "function", "name": "rfNextAppEvent", "group": "app", "method": "nextEvent", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped.", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pEvent", "type": "RfAppEvent*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""}

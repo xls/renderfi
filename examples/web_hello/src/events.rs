@@ -28,7 +28,7 @@ fn line(text: &str) {
 
 impl rf_app::App for Probe {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
-        let desc = pf::WindowDesc { title: "events".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "events".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         self.window = Some(platform.create_window(&desc)?);
         line(&format!("backend {:?} appearance {:?}", platform.backend(), platform.appearance()));
         Ok(())

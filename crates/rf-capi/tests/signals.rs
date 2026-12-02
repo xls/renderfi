@@ -27,7 +27,7 @@ unsafe fn last_error() -> String {
     let (mut p, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
     unsafe {
         rfGetLastError(std::ptr::null_mut(), &mut p, &mut n);
-        String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, n)).into_owned()
+        String::from_utf8_lossy(std::slice::from_raw_parts(p.cast::<u8>(), n)).into_owned()
     }
 }
 
@@ -37,7 +37,7 @@ unsafe fn text_of(ctx: RfContext, id: &str) -> String {
     unsafe {
         assert_eq!(rfGetNodeById(ctx, id.as_ptr() as *const c_char, id.len(), &mut node), RF_SUCCESS);
         assert_eq!(rfGetText(ctx, node, &mut p, &mut n), RF_SUCCESS);
-        String::from_utf8(std::slice::from_raw_parts(p as *const u8, n).to_vec()).unwrap()
+        String::from_utf8(std::slice::from_raw_parts(p.cast::<u8>(), n).to_vec()).unwrap()
     }
 }
 
@@ -76,7 +76,7 @@ unsafe fn get(ctx: RfContext, path: &str) -> Option<RfValue> {
 }
 
 unsafe fn str_of(v: &RfValue) -> String {
-    String::from_utf8(unsafe { std::slice::from_raw_parts(v.string as *const u8, v.stringLength) }.to_vec()).unwrap()
+    String::from_utf8(unsafe { std::slice::from_raw_parts(v.string.cast::<u8>(), v.stringLength) }.to_vec()).unwrap()
 }
 
 const FORM: &str = r#"<box>
@@ -150,7 +150,7 @@ fn writes_reads_and_computed_signals() {
         let first = rows[0];
         let (mut p, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
         assert_eq!(rfGetText(ctx, first, &mut p, &mut n), RF_SUCCESS);
-        assert_eq!(std::slice::from_raw_parts(p as *const u8, n), b"Ship", "the moved row is first");
+        assert_eq!(std::slice::from_raw_parts(p.cast::<u8>(), n), b"Ship", "the moved row is first");
 
         // bind in code: what attr={...} does in markup
         let mut code: RfNode = 0;
@@ -163,7 +163,7 @@ fn writes_reads_and_computed_signals() {
         // the dump says who reads what
         let (mut p, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
         assert_eq!(rfDumpSignals(ctx, &mut p, &mut n), RF_SUCCESS);
-        let dump = String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, n)).into_owned();
+        let dump = String::from_utf8_lossy(std::slice::from_raw_parts(p.cast::<u8>(), n)).into_owned();
         assert!(dump.contains("form.name = \"Grace\"\n") && dump.contains("  <- text of <text #hello> {Hello {form.name}}") && dump.contains("  <- computed form.valid"), "{dump}");
         rfDestroyContext(ctx);
     }
@@ -212,7 +212,7 @@ unsafe extern "C" fn on_change(user: *mut c_void, change: *const RfSignalChange)
     unsafe {
         let seen = &mut *(user as *mut Seen);
         let c = &*change;
-        let path = String::from_utf8_lossy(std::slice::from_raw_parts(c.path as *const u8, c.pathLength)).into_owned();
+        let path = String::from_utf8_lossy(std::slice::from_raw_parts(c.path.cast::<u8>(), c.pathLength)).into_owned();
         // owner functions work in the callback: read the UI, write a signal
         let shown = text_of(seen.ctx, "name");
         seen.changes.push(format!("{path}={} shown={shown}", str_of(&c.value)));
@@ -256,7 +256,7 @@ fn watches_with_a_callback_and_with_the_queue() {
         rfUpdate(ctx, 300.0, 200.0);
         assert_eq!(rfNextSignalChange(ctx, &mut change), RF_SUCCESS);
         assert_eq!((change.sType, change.watch, change.value.r#type, change.value.integer), (RF_STRUCTURE_TYPE_SIGNAL_CHANGE, queued, RF_VALUE_TYPE_BOOL, 1));
-        assert_eq!(std::slice::from_raw_parts(change.path as *const u8, change.pathLength), expr.as_bytes());
+        assert_eq!(std::slice::from_raw_parts(change.path.cast::<u8>(), change.pathLength), expr.as_bytes());
         assert_eq!(rfNextSignalChange(ctx, &mut change), RF_EMPTY);
 
         // a destroyed watch is not called again

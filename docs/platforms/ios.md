@@ -1,0 +1,153 @@
+# iOS and iPadOS
+
+The iOS platform layer is `crates/rf-platform/src/backend/ios/`. It talks to
+UIKit through the Objective-C runtime with `crates/rf-objc`: no crates from
+crates.io, no Objective-C source files, public API only. The renderer is
+Metal (`crates/rf-metal`), sound is CoreAudio with an `AVAudioSession`
+(`crates/rf-audio`, see [audio.md](../audio.md)).
+
+**State (2026-12-02):**
+
+- **Run on an iPhone by the user:** the product viewer (`web-3d`), the
+  showcase and the modeler draw with Metal and take touches (the modeler
+  after a fix in its own event routing).
+- **Run in the simulator (iOS 27.1) and checked:** launching, the scene,
+  the display link (60 frames per second there), the size, the scale and
+  the safe area, emoji and other scripts through Core Text, the showcase's
+  demos.
+- **Compiled, tested headless, not yet seen on a device:** the keyboard
+  hints (`Ui::text_input_hints` has tests; the keyboard on the screen does
+  not), haptics, the document picker and the other services, the clipboard,
+  hardware keys, background and foreground, audio (RemoteIO and the
+  session). The list at the end of this page is what to try.
+
+## Build and run
+
+You need a Mac with Xcode, and the Rust targets:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+```
+
+`scripts/build_ios.sh` builds any app of the workspace, makes the `.app`
+bundle with its `Info.plist`, signs it, installs it and starts it:
+
+```sh
+scripts/build_ios.sh web-3d --sim --run              # in a simulator (made and booted without a window)
+scripts/build_ios.sh web-3d --device --run           # on the connected iPhone or iPad (unlock it first)
+RF_PLATFORM_LOG=1 scripts/build_ios.sh modeler --device --run --log   # and show what the app prints
+```
+
+- The name is the package name (`showcase`, `modeler`, `web-3d`, `game-hud`,
+  ...); `--bin` picks a binary of a package with several.
+- A device build needs a development provisioning profile and its
+  certificate. The script picks them itself: the profile of Xcode's folder
+  that fits the bundle id best (the same id, a wildcard, `*`), is not
+  expired and lists the device; then a certificate of the profile that is
+  in the keychain. `RF_IOS_PROFILE` and `RF_IOS_SIGN` choose them by hand.
+  Without a profile: open any project in Xcode once with automatic signing
+  and the device connected.
+- `RF_*` variables of the shell are given to the app (`RF_PLATFORM_LOG=1`,
+  `RF_VERBOSE=1`, `RF_SHOW_FPS=1`, ...).
+- `--plist extra.plist` adds keys to the Info.plist: usage texts
+  (`NSMicrophoneUsageDescription` to record), `UIBackgroundModes` with
+  `audio` to play in the background, URL schemes, fewer orientations.
+- Apps carry their files in the binary (rf-bundle, see
+  [assets.md](../guide/assets.md#ship-a-single-binary)); the bundle needs
+  nothing else. The Metal shaders are compiled at the start unless
+  `shaders/msl` has `.metallib` files for iOS
+  (`SDK=iphoneos scripts/compile_metal_shaders.sh`).
+- `scripts/check-apple.sh` type-checks the iOS code (device and simulator)
+  with the macOS code, on any machine.
+
+The script writes this Info.plist (the parts that matter):
+
+| key | why |
+|---|---|
+| `UIApplicationSceneManifest` with `RfSceneDelegate` | the scene life cycle, which new SDKs require; rf-platform makes the class at run time |
+| `UILaunchScreen` | without it iOS shows the app in the size of an old iPhone |
+| `CADisableMinimumFrameDurationOnPhone` | ProMotion: more than 60 frames per second on an iPhone |
+| `UIApplicationSupportsIndirectInputEvents` | a mouse or a touchpad on an iPad comes as mouse events |
+| `UISupportedInterfaceOrientations` | portrait and landscape (all four on an iPad) |
+
+## Starting an app: `rf_platform::launch`
+
+UIKit must own the start of the process: `UIApplicationMain` never
+returns. renderfi apps own their loop. `rf_platform::launch(main)` joins
+the two: it starts UIKit and runs `main` once the window scene is there,
+from the main run loop. `wait_events` then runs the main run loop, where
+UIKit delivers touches, keys, scene changes and display frames. On the
+other systems `launch` just calls `main`.
+
+- `rf_app::run` calls `launch` itself: an app made with it needs no change.
+- An app with a loop of its own wraps its main code:
+  `fn main() { rf_platform::launch(app_main) }` (see `apps/effects`).
+  Without it `Platform::new` fails on iOS with an error that says so.
+- When `main` returns, the process ends. An iOS app should not end its
+  loop by itself.
+
+## What is there
+
+| Area | What works |
+|---|---|
+| Window | One window: the scene's, the whole screen. A second window and popup windows are refused, as on the web; renderfi draws menus, selects, pickers and tooltips inside the window |
+| Size and scale | The view's size in points, the screen's scale; a turn of the device is a `Resized` with the new size. CSS `@media (orientation)` and `(aspect-ratio)` follow |
+| Safe area | `Window::safe_area` from the view (`env(safe-area-inset-*)`): the notch, the round corners, the home bar |
+| Touch | Fingers as `Event::Pointer` (kind `Touch`, one id per finger from down to up), the Apple Pencil as kind `Pen`. The UI makes taps into clicks and drags into scrolls (with the rubber band) or drags of the widget under them; two fingers over a node with `on-pinch` pinch it (the modeler's 3D views zoom) |
+| Mouse, touchpad | On an iPad: buttons and moves as mouse events |
+| Keys | Hardware keyboards: every key as `Event::Key` (the USB HID code; `keycode::hid_key`), with Shift, Control, Option and Command |
+| Text | The keyboard on the screen while a field takes text (`UIKeyInput`): typed text, dictation, the suggestion bar; Return is Enter, delete is Backspace |
+| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the keyboard, the Return key's label, capitals, corrections, a secure field and autofill (passwords, one-time codes, addresses); see [app-loop.md](../guide/app-loop.md#input-methods-ime) |
+| Keyboard frame | `Window::keyboard_rect`: the part the keyboard covers (CSS `env(keyboard-inset-*)`) |
+| Frame clock | `CADisplayLink`, at the screen's rate (120 Hz with ProMotion); it pauses when the app is idle |
+| Appearance | Dark mode, the tint colour as the accent, reduced motion, more contrast (darker system colours); a change redraws |
+| Life cycle | Background: `Hidden` and `Freeze`, the window is not ready (no GPU work: iOS ends apps that use the GPU in the background); foreground: `Shown` and `Resume`; `LowMemory`; `QuitRequested`; focus |
+| Clipboard | `UIPasteboard`: text, HTML, PNG and other MIME types (as their UTIs) |
+| Links | URLs the app is opened with (its own schemes, files): `AppEvent::OpenUrls` |
+| Haptics | `Platform::haptic` (C: `rfPlayHaptic`): `UIFeedbackGenerator` |
+| Services (rf-services) | Open: the document picker (the files come as copies the app reads at once); folders: the picker, with access while the app runs; save: a path in the app's Documents folder (no save panel on iOS; the Files app shows the folder); opening URLs: `UIApplication`; sharing (`Services::share`, C `rfShare`): `UIActivityViewController`, on an iPad a popover from the middle of the view, with no arrow (the title is not shown); notifications: UserNotifications, as on macOS |
+| Fonts | The system's fonts in `/System/Library/Fonts`. Emoji, and text no font that rf-text reads has, are drawn by Core Text (the cluster fallback, as the browser does on the web): the system's emoji font keeps its pictures in a format of Apple's own (`emjc`) |
+| Full screen | `Window::set_fullscreen`: no status bar, the home bar fades, swipes from the edges go to the app first |
+| GPU | Metal; the CPU renderer with the `cpu-renderer` feature |
+| Sound | CoreAudio (RemoteIO) with an `AVAudioSession`, opened with the first stream |
+
+## Not done yet
+
+- **Keyboard avoidance:** nothing scrolls a focused field above the
+  keyboard yet. A page can leave room itself with
+  `padding-bottom: env(keyboard-inset-height)`.
+- **Input methods with marked text** (Chinese, Japanese, Korean
+  composition) and the system's text editing around the caret (autocorrect
+  that replaces a word, the loupe, selection handles): they need
+  `UITextInput`. `UIKeyInput` gives typed text only.
+- **Key repeat** of hardware keys: a held arrow key moves once.
+- **Drag and drop** between apps, a cursor on an iPad, `UIMenu` and the
+  context menu of the system.
+- **Orientation lock** from the app (`screen.orientation.lock()`): the
+  Info.plist says the orientations.
+- **Screen readers** (VoiceOver): the tree is not given to UIKit yet.
+- **Overlay scroll bars** that show only while scrolling; `dvh`, `svh` and
+  `lvh` are all `vh`.
+- The terminal (`rf-term`): iOS has no pseudo terminal.
+
+## Check by hand (on a device)
+
+1. The product viewer (`web-3d`): the knot turns at the screen's rate; a
+   finger turns it; the panel's buttons work; turn the device: the layout
+   follows, the panel stays inside the safe area.
+2. The showcase: the list scrolls with a finger and bounces at its ends;
+   the text demo shows emoji (flags, skin tones, 👩‍💻); the Code button hides
+   the pane, the bar above it drags.
+3. A text field: the keyboard comes up; `type="email"` shows `@`,
+   `inputmode="numeric"` the number pad, `enterkeyhint="send"` a Send key;
+   a password field hides the text and offers a saved password.
+4. Dark mode in Control Centre: the app follows at once.
+5. Go to the home screen and back: the app draws again, no crash (the GPU
+   in the background ends an app).
+6. A Bluetooth keyboard: arrows, Command+C and Command+V in a field.
+7. `examples/mixer`: sound from the speaker; a phone call stops it
+   (`StreamLost`).
+8. Haptics: `examples/haptics` (`scripts/build_ios.sh haptics --device --run`)
+   has a button for each kind; each one feels different.
+9. The modeler: File > Open shows the document picker, a chosen glTF
+   file loads; Save writes into the app's folder, which the Files app shows.

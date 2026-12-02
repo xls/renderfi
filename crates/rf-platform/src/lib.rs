@@ -6,8 +6,9 @@
 //! Backends: Linux Wayland (primary), Linux X11 (fallback; selected when
 //! WAYLAND_DISPLAY is unset or RF_PLATFORM=x11), Windows (Win32; see
 //! `docs/platforms/windows.md`), macOS (AppKit; see
-//! `docs/platforms/macos.md`), headless (tests). iOS and Android come
-//! later behind the same API.
+//! `docs/platforms/macos.md`), iOS and iPadOS (UIKit; see
+//! `docs/platforms/ios.md`; start the app with [`launch`]), the web,
+//! headless (tests). Android comes later behind the same API.
 //!
 //! Presentation for now is CPU pixels (fatmap renders into a buffer, the
 //! window shows it). GPU surfaces (Vulkan/Metal) will be exposed through
@@ -22,8 +23,8 @@
 //!
 //! # Environment variables
 //!
-//! - `RF_PLATFORM`: `wayland`, `x11`, `windows` or `headless`. Forces a
-//!   backend.
+//! - `RF_PLATFORM`: `wayland`, `x11`, `windows`, `macos`, `ios`, `web` or
+//!   `headless`. Forces a backend.
 //! - `RF_SCALE`: scale factor for X11 (overrides `Xft.dpi`).
 //! - `RF_SUBPIXEL`: `rgb`, `bgr`, `vrgb`, `vbgr` or `none`. The layout of the
 //!   screen's color stripes, when the window system does not know it or is
@@ -108,6 +109,7 @@ mod utf16;
 mod vkey;
 
 pub use rf_util::Material;
+pub use rf_util::{Capitalize, EnterKey, Keyboard, TextInputHints};
 pub use locale::{SystemLocales, from_posix_env, locales_serial, posix_to_bcp47, system_locales};
 pub use data::{DataItem, DragAction, DragIcon, MimeData, Selection, mime, same_mime};
 
@@ -237,6 +239,11 @@ pub struct WindowDesc {
     /// What the OS draws behind the transparent parts: see [`Material`]
     /// and [`Window::set_material`]. Needs `transparent`.
     pub material: Material,
+    /// The window fills the screen from the start ([`Window::set_fullscreen`]).
+    /// On a phone the system's bars hide (Android's immersive mode, iOS's
+    /// status bar and home indicator); a swipe from the edge shows them for
+    /// a moment.
+    pub fullscreen: bool,
 }
 
 impl Default for WindowDesc {
@@ -253,6 +260,7 @@ impl Default for WindowDesc {
             decorations: true,
             transparent: false,
             material: Material::None,
+            fullscreen: false,
         }
     }
 }
@@ -327,11 +335,11 @@ pub struct Modifiers {
 }
 
 impl Modifiers {
-    /// The modifier of shortcuts on this OS: Command on macOS, Ctrl
-    /// elsewhere. Use it for copy, paste, undo, save and friends, so they
+    /// The modifier of shortcuts on this OS: Command on macOS and iOS (a
+    /// hardware keyboard of an iPad), Ctrl elsewhere. Use it for copy, paste, undo, save and friends, so they
     /// are Cmd+C on a Mac and Ctrl+C on Linux and Windows.
     pub fn command(&self) -> bool {
-        if cfg!(target_os = "macos") { self.logo } else { self.ctrl }
+        if cfg!(target_vendor = "apple") { self.logo } else { self.ctrl }
     }
 }
 
@@ -371,6 +379,32 @@ pub enum AppEvent {
     /// macOS: the Dock icon was clicked while the app runs. Show a window
     /// if none is open.
     Reopen,
+}
+
+/// A short feedback that the user feels: a tap of the device's haptic
+/// engine (see [`Platform::haptic`]). The kinds are those of iOS
+/// (`UIFeedbackGenerator`); other systems play what is closest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Haptic {
+    /// The selection moved to another value: a picker turned, a slider
+    /// went a step, a toggle switched.
+    Selection,
+    /// A light tap: something small snapped into place.
+    Light,
+    /// A medium tap.
+    Medium,
+    /// A heavy tap: something large landed.
+    Heavy,
+    /// A soft, damped tap.
+    Soft,
+    /// A hard, short tap.
+    Rigid,
+    /// A task worked.
+    Success,
+    /// A task needs attention.
+    Warning,
+    /// A task failed.
+    Error,
 }
 
 /// What the system looks like: the user's settings that an app should
@@ -774,6 +808,11 @@ pub enum RawHandle {
     AppKit { ns_view: *mut std::ffi::c_void, ns_window: *mut std::ffi::c_void },
     /// iOS: the `UIView*` the app draws into.
     UiKit { ui_view: *mut std::ffi::c_void },
+    /// Android: the activity's `ANativeWindow*`. When the app comes back
+    /// from the background, Android gives a window again, often at the same
+    /// address. `serial` counts the windows given: a new serial is a new
+    /// surface, and the old swapchain must go first.
+    AndroidNdk { a_native_window: *mut std::ffi::c_void, serial: u32 },
     /// The canvas of the page (the web backend). There is one per page,
     /// and the loader `renderfi.js` holds it: nothing to point at.
     Web,
@@ -788,6 +827,10 @@ pub enum Backend {
     Windows,
     /// macOS (AppKit).
     Macos,
+    /// iOS and iPadOS (UIKit).
+    Ios,
+    /// Android (the NDK's native activity).
+    Android,
     /// A canvas in a browser (WebAssembly).
     Web,
     Headless,
@@ -812,6 +855,8 @@ pub struct Window {
     imp: Box<dyn WindowImpl>,
     /// The material asked for last (`set_material` does nothing for the same one).
     material_asked: Material,
+    /// The hints given last (`set_text_input` does nothing for the same).
+    text_input: TextInputHints,
     /// The window system the window belongs to ([`Window::platform`]).
     platform: Weak<RefCell<Shared>>,
 }
@@ -896,6 +941,39 @@ fn scale_ceil(v: u32, scale: f32) -> u32 {
     ((p - p * 2e-7).ceil().max(1.0)) as u32
 }
 
+/// Runs `main`, the app's code, on the window system of this machine.
+/// Native desktop systems and the web just call it and give back what it
+/// returns.
+///
+/// iOS must start UIKit first (`UIApplicationMain`, which never
+/// returns): `launch` does that and runs `main` once the app's window
+/// scene is there. The process then ends when `main` returns, with the
+/// exit code that `main`'s value reports (as the value of Rust's `main`
+/// does). So an iOS app should not end its loop. `rf_app::run` calls
+/// `launch` itself; an app with a loop of its own wraps its main code:
+///
+/// ```ignore
+/// fn main() -> Result<(), rf_platform::Error> {
+///     rf_platform::launch(|| {
+///         let mut platform = rf_platform::Platform::new()?;
+///         // ... the app's loop ...
+///         Ok(())
+///     })
+/// }
+/// ```
+///
+/// A `launch` inside `launch` runs its code at once.
+pub fn launch<R: std::process::Termination + 'static>(main: impl FnOnce() -> R + 'static) -> R {
+    #[cfg(target_os = "ios")]
+    {
+        backend::launch_ios(Box::new(move || if main().report() == std::process::ExitCode::SUCCESS { 0 } else { 1 }))
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        main()
+    }
+}
+
 impl Platform {
     /// Connect to the best available backend (see module docs).
     pub fn new() -> Result<Platform, Error> {
@@ -924,7 +1002,12 @@ impl Platform {
         let id = WindowId(shared.next_id);
         let imp = shared.backend.create_window(id, desc)?;
         shared.next_id += 1;
-        Ok(Window { imp, material_asked: desc.material, platform: Rc::downgrade(&self.shared) })
+        drop(shared);
+        let mut window = Window { imp, material_asked: desc.material, text_input: TextInputHints::default(), platform: Rc::downgrade(&self.shared) };
+        if desc.fullscreen && desc.popup.is_none() {
+            window.set_fullscreen(true);
+        }
+        Ok(window)
     }
     /// Wait up to `timeout` (None = forever) for events, then return all pending
     /// events. Returns immediately when events are already queued.
@@ -1017,6 +1100,20 @@ impl Platform {
     /// so far, oldest first (for tests). Other backends give none.
     pub fn preferred_dark_calls(&self) -> Vec<Option<bool>> {
         self.imp().preferred_dark_calls()
+    }
+    /// Plays `haptic` on the device: iOS (`UIFeedbackGenerator`), macOS
+    /// (a Force Touch trackpad: `NSHapticFeedbackManager`), the web
+    /// (`navigator.vibrate`, where the browser has it). True when this
+    /// system can play it (the user may still have turned haptics off);
+    /// false on systems without haptics (Linux, Windows). Cheap: call it
+    /// at the moment of the change, not ahead.
+    pub fn haptic(&self, haptic: Haptic) -> bool {
+        self.imp().haptic(haptic)
+    }
+    /// The headless platform: the calls of [`Platform::haptic`] so far,
+    /// oldest first (for tests). Other backends give none.
+    pub fn haptic_calls(&self) -> Vec<Haptic> {
+        self.imp().haptic_calls()
     }
     /// Gives `handler` what the OS asks of the app as a whole
     /// ([`AppEvent`]). It is called on the UI thread, from inside
@@ -1143,6 +1240,15 @@ impl Window {
     /// has none (all 0). A `Resized` event comes when they change.
     pub fn safe_area(&self) -> [f32; 4] {
         self.imp.safe_area()
+    }
+    /// The part of the window that the keyboard on the screen covers: x,
+    /// y, width and height in logical pixels (the web's
+    /// `navigator.virtualKeyboard.boundingRect`, CSS
+    /// `env(keyboard-inset-*)`). `None` while no such keyboard is shown,
+    /// and on systems without one. A `Resized` event comes when it
+    /// changes. iOS reports it.
+    pub fn keyboard_rect(&self) -> Option<[f32; 4]> {
+        self.imp.keyboard_rect()
     }
     /// The stripe layout of the screen the window is on: `RF_SUBPIXEL` when
     /// set, else what the window system reports (Wayland: `wl_output`
@@ -1480,6 +1586,20 @@ impl Window {
     /// which shortcuts and games want). Off at first.
     pub fn set_ime_allowed(&mut self, allowed: bool) {
         self.imp.set_ime_allowed(allowed);
+    }
+    /// What the keyboard on the screen should be like for the field that
+    /// has the focus: its kind, the label of the Enter key, capitals,
+    /// corrections, a password, autofill (see [`TextInputHints`];
+    /// `renderfi::Ui::text_input_hints` makes it from the field's HTML
+    /// attributes). Give it before [`Window::set_ime_allowed`] turns the
+    /// input method on; a change while it is on applies at once. iOS uses
+    /// all of it; systems without a keyboard on the screen ignore it.
+    /// Giving the same hints again costs nothing.
+    pub fn set_text_input(&mut self, hints: &TextInputHints) {
+        if self.text_input != *hints {
+            self.text_input = hints.clone();
+            self.imp.set_text_input(hints);
+        }
     }
     /// Where the caret (or the text being edited) is, in logical pixels
     /// relative to the window. The input method shows its candidate list

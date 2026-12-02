@@ -570,3 +570,40 @@ fn a_bound_maxlength_stops_typing() {
         t.expect(id(n)).value("1234");
     }
 }
+
+/// The keyboard hints of a field that is a widget (`<input type="number">`
+/// is a number-field): the widget's inner text field is edited, the
+/// attributes are on the widget, and the hints come from there.
+#[test]
+fn a_search_field_asks_for_the_search_key_without_capitals() {
+    let mut t = Test::open(r##"<box><search-field id="s" placeholder="Filter"/><search-field id="t" autocapitalize="words"/></box>"##);
+    let hints = |t: &mut Test, sel: &str| {
+        let inner = t.ui.select(sel).unwrap().first().copied().expect("the search field has an input");
+        t.ui.focus(Some(inner));
+        t.ui.update(800.0, 600.0);
+        t.ui.text_input_hints().expect("the input takes text")
+    };
+    let h = hints(&mut t, "#s search-input");
+    assert_eq!((h.keyboard, h.enter, h.capitalize), (renderfi::Keyboard::Search, renderfi::EnterKey::Search, renderfi::Capitalize::None));
+    // the page's own value wins
+    assert_eq!(hints(&mut t, "#t search-input").capitalize, renderfi::Capitalize::Words);
+}
+
+#[test]
+fn a_number_input_asks_for_the_decimal_keyboard() {
+    let mut t = Test::open(
+        r##"<link rel="preset" href="html">
+<form id="f">
+  <input id="num" type="number" enterkeyhint="done" value="2">
+</form>"##,
+    );
+    assert_eq!(ty(&t, "num"), "number-field");
+    let field = t.by_id("num");
+    // typing a number edits the widget's `number-editor`, a text field
+    let inner = t.ui.select("#num number-editor").unwrap().first().copied().expect("the number field has an editor");
+    assert_ne!(inner, field);
+    t.ui.focus(Some(inner));
+    t.ui.update(800.0, 600.0);
+    let hints = t.ui.text_input_hints().expect("the inner field takes text");
+    assert_eq!((hints.keyboard, hints.enter), (renderfi::Keyboard::Decimal, renderfi::EnterKey::Done));
+}

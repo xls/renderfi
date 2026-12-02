@@ -172,7 +172,7 @@ fn navigate(ctx: RfContext, kind: RfNavigateKind, url: &str, delta: i32) -> RfRe
 fn route(ctx: RfContext) -> (String, String, bool) {
     let mut r: RfRouteInfo = unsafe { std::mem::zeroed() };
     assert_eq!(unsafe { rfGetRoute(ctx, &mut r) }, RF_SUCCESS);
-    let s = |p: *const c_char, n: usize| String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).into_owned();
+    let s = |p: *const c_char, n: usize| String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }).into_owned();
     (s(r.url, r.urlLength), s(r.pattern, r.patternLength), r.canGoBack != 0)
 }
 
@@ -184,7 +184,7 @@ fn actions(ctx: RfContext) -> Vec<(RfActionEvent, String)> {
         if unsafe { rfNextAction(ctx, &mut a) } != RF_SUCCESS {
             return out;
         }
-        out.push((a.event, String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(a.name as *const u8, a.nameLength) }).into_owned()));
+        out.push((a.event, String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(a.name.cast::<u8>(), a.nameLength) }).into_owned()));
     }
 }
 

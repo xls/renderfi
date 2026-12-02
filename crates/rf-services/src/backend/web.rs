@@ -17,15 +17,22 @@
 //!   to the browser as a download with that name.
 //! - **Choose a folder**, **notifications**: not on the web (`Failed`).
 //! - **Open a URL**: a new tab (`window.open`).
+//! - **Share**: `navigator.share({ title, text, url, files })`. The files
+//!   are the `blob:` URLs of open dialogs, fetched and given as `File`s
+//!   with their names. `Event::Shared` comes when the promise resolves; a
+//!   rejection (the user cancelled, the browser refused) and a browser
+//!   without `navigator.share` are `Failed`. Like the picker, it needs a
+//!   user's input event: call it while a click or a key is handled.
 //!
 //! The page's side is the loader `web/renderfi.js`: the imports
 //! `env.rf_services_open`, `env.rf_services_download`,
-//! `env.rf_services_open_url`, and the export `rf_services_files` for the
-//! picker's answer. The answer's memory comes from the export `rf_web_alloc`
-//! of rf-platform.
+//! `env.rf_services_open_url`, `env.rf_services_share`,
+//! `env.rf_services_can_share`, and the exports `rf_services_files` for the
+//! picker's answer and `rf_services_shared` for the share's. The answers'
+//! memory comes from the export `rf_web_alloc` of rf-platform.
 
-use super::{Backend, DialogKind};
-use crate::{Event, FileDialog, Handle, Notification, RequestId};
+use super::{Backend, DialogKind, file_types};
+use crate::{Event, FileDialog, Handle, Notification, RequestId, Share};
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -37,6 +44,15 @@ unsafe extern "C" {
     fn rf_services_download(name: *const u8, name_len: usize, data: *const u8, len: usize);
     /// Open `url` in a new tab.
     fn rf_services_open_url(url: *const u8, len: usize);
+    /// `navigator.share` with a title, a text, a URL and files (`blob:`
+    /// URLs, one per line); `rf_services_shared(id, ...)` follows.
+    fn rf_services_share(id: u32, title: *const u8, title_len: usize, text: *const u8, text_len: usize, url: *const u8, url_len: usize, files: *const u8, files_len: usize);
+    /// 1 when the browser has `navigator.share`.
+    fn rf_services_can_share() -> u32;
+}
+
+pub(crate) fn can_share() -> bool {
+    unsafe { rf_services_can_share() != 0 }
 }
 
 thread_local! {
@@ -54,24 +70,10 @@ impl Web {
 }
 
 /// The `accept` attribute of the picker: `.png,.jpg,image/png` from the
-/// patterns of the filters (`*` and patterns with other wild cards are left
-/// out; no pattern left: every file).
+/// patterns of the filters (empty: every file).
 fn accept(d: &FileDialog) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    for p in d.filters.iter().flat_map(|f| &f.patterns) {
-        let part = if p.contains('/') {
-            p.clone()
-        } else if let Some(ext) = p.strip_prefix("*.").filter(|e| !e.contains(['*', '?'])) {
-            format!(".{ext}")
-        } else {
-            // "*" (all files) makes the filter useless
-            return String::new();
-        };
-        if !parts.contains(&part) {
-            parts.push(part);
-        }
-    }
-    parts.join(",")
+    let types = file_types(d).unwrap_or_default();
+    types.iter().map(|t| if t.contains('/') { t.clone() } else { format!(".{t}") }).collect::<Vec<_>>().join(",")
 }
 
 impl Backend for Web {
@@ -97,6 +99,11 @@ impl Backend for Web {
         unsafe { rf_services_open_url(url.as_ptr(), url.len()) }
         self.0.send(Event::Opened { request: id });
     }
+    fn share(&mut self, id: RequestId, s: &Share, _: &Handle) {
+        let files = s.files.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n");
+        let (t, x, u) = (&s.title, &s.text, &s.url);
+        unsafe { rf_services_share(id.0 as u32, t.as_ptr(), t.len(), x.as_ptr(), x.len(), u.as_ptr(), u.len(), files.as_ptr(), files.len()) }
+    }
 }
 
 /// Give `bytes` to the browser as a download named after the file name of
@@ -116,5 +123,23 @@ pub unsafe extern "C" fn rf_services_files(id: u32, data: *mut u8, len: usize) {
     let paths = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).collect();
     if let Some(handle) = HANDLE.with(|h| h.borrow().clone()) {
         handle.send(Event::Files { request: RequestId(id as u64), paths });
+    }
+}
+
+/// The share's answer: `ok` 1 when `navigator.share` resolved, else 0 and
+/// the reason as text.
+///
+/// # Safety
+/// `data` is `len` bytes from `rf_web_alloc(len)` (or null); they are freed here.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rf_services_shared(id: u32, ok: u32, data: *mut u8, len: usize) {
+    let text = if data.is_null() { String::new() } else { String::from_utf8_lossy(&unsafe { Vec::from_raw_parts(data, len, len.max(1)) }).into_owned() };
+    let request = RequestId(id as u64);
+    if let Some(handle) = HANDLE.with(|h| h.borrow().clone()) {
+        if ok != 0 {
+            handle.send(Event::Shared { request });
+        } else {
+            handle.failed(request, if text.is_empty() { "the browser did not share".to_string() } else { text });
+        }
     }
 }

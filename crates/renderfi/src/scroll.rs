@@ -135,7 +135,7 @@ pub struct ScrollConfig {
 
 impl Default for ScrollConfig {
     fn default() -> Self {
-        ScrollConfig { rubber_band: cfg!(target_os = "macos"), smooth_wheel: true, reduced_motion: false, jump_to_click: false }
+        ScrollConfig { rubber_band: cfg!(any(target_os = "macos", target_os = "ios")), smooth_wheel: true, reduced_motion: false, jump_to_click: false }
     }
 }
 

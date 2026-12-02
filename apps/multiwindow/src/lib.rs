@@ -113,7 +113,7 @@ pub struct App {
 impl App {
     /// Opens the canvas and the tools window.
     pub fn open(platform: &mut pf::Platform) -> Result<App, pf::Error> {
-        let desc = pf::WindowDesc { title: "Canvas".into(), width: 640, height: 420, app_id: "renderfi.multiwindow".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "Canvas".into(), width: 640, height: 420, app_id: "renderfi.multiwindow".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let main = AppWindow::open(platform, &desc, new_ui(MAIN), None)?;
         let access = rf_app::accessibility(platform, "Multiwindow");
         let mut app = App { main, tools: None, menu: None, cards: Vec::new(), brush: 5, access };
@@ -125,7 +125,7 @@ impl App {
     /// Opens the tools window, or closes it.
     pub fn toggle_tools(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
         if !self.close_tools() {
-            let desc = pf::WindowDesc { title: "Tools".into(), width: 220, height: 200, resizable: false, app_id: "renderfi.multiwindow".into(), ..Default::default() };
+            let desc = pf::WindowDesc { title: "Tools".into(), width: 220, height: 200, resizable: false, app_id: "renderfi.multiwindow".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
             self.tools = Some(AppWindow::open(platform, &desc, new_ui(&tools_markup()), Some(&self.main.renderer))?);
             self.show();
         }

@@ -20,7 +20,7 @@
 
 use super::field::{input_of, sync_input, text as input_text};
 use super::pack::action;
-use super::shared::show_if;
+use super::shared::{keyboard_hint, show_if};
 use super::{Names, Widgets, parts};
 use crate::tree::{add_type, number, parent, prop};
 use renderfi::{Context, Error, Kind, NodeId, Ui, atoms};
@@ -67,6 +67,10 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     }
     let input = parts::part(ui, field, 1)?;
     sync_input(ui, field, input)?;
+    // the keyboard on the screen: a Search key, and no capital letters
+    // (unless the page set these on the field)
+    keyboard_hint(ui, field, input, "inputmode", "search")?;
+    keyboard_hint(ui, field, input, "autocapitalize", "off")?;
     let has_text = !input_text(ui, input).is_empty();
     show_if(ui, parts::part(ui, field, 2)?, has_text)
 }

@@ -134,6 +134,7 @@ export async function instantiate(wasm, host) {
     rf_web_wake: () => host.wake(() => exports.rf_web_wake_up()),
     rf_web_timer: (ms) => host.setTimer(ms, () => exports.rf_web_wake_up()),
     rf_web_set_title: (ptr, len) => host.setTitle(text(ptr, len)),
+    rf_web_vibrate: (ms) => (typeof navigator !== "undefined" && navigator.vibrate && navigator.vibrate(ms)) ? 1 : 0,
     rf_web_set_cursor: (ptr, len) => host.setCursor(text(ptr, len)),
     rf_web_clipboard_write: (ptr, len) => host.clipboardWrite(text(ptr, len)),
     rf_web_clipboard_read: () =>
@@ -230,6 +231,19 @@ export async function instantiate(wasm, host) {
     },
     rf_services_download: (np, nl, dp, dl) => (host.download ?? downloadFile)(text(np, nl), memory().slice(dp, dp + dl)),
     rf_services_open_url: (ptr, len) => (host.openUrl ?? ((url) => globalThis.open?.(url, "_blank", "noopener")))(text(ptr, len)),
+    // sharing: navigator.share; the answer is rf_services_shared (1, or 0
+    // and why). A host may give its own `share` (tests).
+    rf_services_share: (id, tp, tl, xp, xl, up, ul, fp, fl) => {
+      const done = (ok, error) => {
+        const [p, n] = error ? giveText(String(error)) : [0, 0];
+        exports.rf_services_shared(id, ok ? 1 : 0, p, n);
+        exports.rf_web_wake_up?.();
+      };
+      const data = { title: text(tp, tl), text: text(xp, xl), url: text(up, ul) };
+      const files = text(fp, fl).split("\n").filter((f) => f);
+      (host.share ?? shareData)(data, files, done);
+    },
+    rf_services_can_share: () => (host.share || (host.navigator ?? globalThis.navigator)?.share ? 1 : 0),
 
     // time zones (crates/rf-intl/src/tz.rs): the browser's own, through Intl
     rf_tz_offset: (ptr, len, ms) => tzOffset(text(ptr, len), ms),
@@ -639,6 +653,41 @@ function pickFiles(accept, multiple, answer) {
   input.style.display = "none";
   doc.body.append(input);
   input.click();
+}
+
+/**
+ * `navigator.share` with `data` (title, text, url; empty ones left out)
+ * and `files`, the blob: URLs of the picker (`blob:...#name`), given as
+ * `File`s. `done(true)` when it resolves; `done(false, why)` when it is
+ * rejected (the user cancelled) or the browser cannot share.
+ */
+async function shareData(data, files, done) {
+  const nav = globalThis.navigator;
+  if (!nav?.share) {
+    done(false, "this browser cannot share (no navigator.share)");
+    return;
+  }
+  const d = {};
+  for (const k of ["title", "text", "url"]) if (data[k]) d[k] = data[k];
+  try {
+    if (files.length) {
+      d.files = await Promise.all(
+        files.map(async (f) => {
+          const [url, name] = f.split("#");
+          const blob = await (await fetch(url)).blob();
+          return new File([blob], decodeURIComponent(name ?? url.split("/").pop()), { type: blob.type });
+        }),
+      );
+    }
+    if (nav.canShare && !nav.canShare(d)) {
+      done(false, "the browser cannot share this");
+      return;
+    }
+    await nav.share(d);
+    done(true);
+  } catch (e) {
+    done(false, `${e?.name ?? "Error"}: ${e?.message ?? e}`);
+  }
 }
 
 /** A download of `bytes` named `name` (a save on the web). */

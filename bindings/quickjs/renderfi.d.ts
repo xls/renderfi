@@ -16,7 +16,7 @@ declare namespace rf {
     type Result = "success" | "incomplete" | "queued" | "empty" | "errorInvalidArgument" | "errorInvalidHandle" | "errorWrongThread" | "errorUnknownType" | "errorUnknownProperty" | "errorTypeMismatch" | "errorIncompatibleVersion" | "errorIo" | "errorCycle" | "errorReadOnly" | "errorInternal" | "errorParse" | "errorBusy" | "errorFeatureNotPresent";
 
     /** Identifies extensible structs (sType). */
-    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo" | "terminalInfo" | "terminalFindInfo" | "measureTextInfo";
+    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo" | "terminalInfo" | "terminalFindInfo" | "measureTextInfo" | "shareInfo";
 
     /** Kind of an RfInputEvent. */
     type InputType = "pointerMove" | "pointerDown" | "pointerUp" | "pointerLeave" | "wheel" | "keyDown" | "keyUp" | "text" | "imePreedit" | "dropEnter" | "dropMove" | "dropLeave" | "drop" | "pointerCancel" | "scrollWheel" | "scrollTouch" | "scrollBegin" | "scrollEnd" | "momentumBegin" | "momentumEnd" | "pinchBegin" | "pinch" | "pinchEnd";
@@ -132,7 +132,7 @@ declare namespace rf {
     type WindowMaterial = "none" | "blur" | "mica" | "acrylic" | "vibrancy";
 
     /** What an RfAppEvent says. */
-    type AppEventType = "closeRequested" | "resized" | "scaleChanged" | "focusChanged" | "appearanceChanged" | "fileDrop" | "openUrls" | "reopen" | "clipboardText" | "filesChosen" | "requestFailed" | "lifecycle";
+    type AppEventType = "closeRequested" | "resized" | "scaleChanged" | "focusChanged" | "appearanceChanged" | "fileDrop" | "openUrls" | "reopen" | "clipboardText" | "filesChosen" | "requestFailed" | "lifecycle" | "shared";
 
     /** What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app. */
     type Lifecycle = "shown" | "hidden" | "freeze" | "resume" | "lowMemory" | "quitRequested" | "online" | "offline";
@@ -180,6 +180,9 @@ declare namespace rf {
 
     /** When the socket of the inspection protocol (rf-inspect) opens. It lets a client read the UI and click and type in it. */
     type InspectProtocol = "localOnly" | "off" | "localOnlyInRelease";
+
+    /** A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest. */
+    type Haptic = "selection" | "light" | "medium" | "heavy" | "soft" | "rigid" | "success" | "warning" | "error";
 
     /** How bad a diagnostic is. */
     type CodeSeverity = "error" | "warning" | "info" | "hint";
@@ -435,6 +438,10 @@ declare namespace rf {
         /** True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback. */
         hasTitlebarArea: boolean;
         titlebarArea: Rect;
+        /** True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0. */
+        hasKeyboardArea: boolean;
+        /** Logical pixels, from the window's top-left corner. */
+        keyboardArea: Rect;
     }
 
     /** How rfScrollToIndex shows a row of a virtual repeat. */
@@ -1024,6 +1031,8 @@ declare namespace rf {
         anchor: Rect;
         /** Popups: take the keyboard and the pointer while open (menus). */
         grab: boolean;
+        /** The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it. */
+        fullscreen: boolean;
         /** With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept. */
         stateKey: string;
     }
@@ -1070,7 +1079,7 @@ declare namespace rf {
         highContrast: boolean;
         /** Straight alpha 0xAARRGGBB; 0 when the system has none. */
         accentColor: number;
-        /** The id rfShowFileDialog or rfOpenUrl gave. */
+        /** The id rfShowFileDialog, rfOpenUrl or rfShare gave. */
         request: number;
         /** UTF-8, valid until the next rfNextAppEvent. */
         text: string;
@@ -1198,6 +1207,17 @@ declare namespace rf {
         protocol: InspectProtocol;
         /** The name tools show for the app (rf-inspect list). Empty: the program's file name. */
         appName: string;
+    }
+
+    /** Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty. */
+    interface ShareInfo {
+        /** A title or subject. iOS does not show it. */
+        title: string;
+        text: string;
+        /** A link. Android sends it as text, after text on a line of its own. */
+        url: string;
+        /** Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs). */
+        files: string;
     }
 
     /** A place in a code editor's text: line (from 0) and byte column. */
@@ -2207,7 +2227,7 @@ declare namespace rf {
         matchMedia(query: string): boolean;
         /** Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why. */
         setMediaSignal(info: Init<MediaSignalInfo>): void;
-        /** Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. */
+        /** Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. */
         setCssEnv(info: Init<CssEnvInfo>): void;
         /** Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). */
         setSubpixelOrder(order: SubpixelOrder): void;
@@ -2766,6 +2786,8 @@ declare namespace rf {
 
     /** The running app: the run loop, windows, file dialogs, URLs. */
     interface App {
+        /** Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see. */
+        playHaptic(haptic: Haptic): boolean;
         /** The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user. */
         setPreventQuit(prevent: boolean): void;
         /** Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state. */
@@ -2780,6 +2802,8 @@ declare namespace rf {
         showFileDialog(info: Init<FileDialogInfo>): number;
         /** Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED. */
         openUrl(url: string): number;
+        /** Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. */
+        share(info: Init<ShareInfo>): number;
         /** Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer). */
         wake(): void;
         /** End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread. */
@@ -2788,6 +2812,8 @@ declare namespace rf {
         showFileDialogAsync(info: Init<FileDialogInfo>): Promise<AppEvent>;
         /** Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED. The Promise form: it resolves with the AppEvent of the answer (the host gives them to rfqjs::onAppEvent). */
         openUrlAsync(url: string): Promise<AppEvent>;
+        /** Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. The Promise form: it resolves with the AppEvent of the answer (the host gives them to rfqjs::onAppEvent). */
+        shareAsync(info: Init<ShareInfo>): Promise<AppEvent>;
     }
 
     /** A native window: size, place, title, fullscreen, the clipboard. */
@@ -2989,6 +3015,8 @@ declare namespace rf {
         getFeatures(): FeatureFlags;
         /** The extensions this library has. Two-call idiom. There are none yet: the count is 0. */
         enumerateExtensions(): ExtensionProperties[];
+        /** 1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share. */
+        canShare(): boolean;
     }
 
     /** The profiler: zones, counters and frame marks. */

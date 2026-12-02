@@ -223,6 +223,7 @@ pub const RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO: RfStructureType = 96;
 pub const RF_STRUCTURE_TYPE_TERMINAL_INFO: RfStructureType = 97;
 pub const RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO: RfStructureType = 98;
 pub const RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO: RfStructureType = 99;
+pub const RF_STRUCTURE_TYPE_SHARE_INFO: RfStructureType = 100;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -769,6 +770,10 @@ pub struct RfCssEnvInfo {
     /// True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback.
     pub hasTitlebarArea: RfBool32,
     pub titlebarArea: RfRect,
+    /// True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0.
+    pub hasKeyboardArea: RfBool32,
+    /// Logical pixels, from the window's top-left corner.
+    pub keyboardArea: RfRect,
 }
 
 /// How rfScrollToIndex shows a row of a virtual repeat.
@@ -1953,6 +1958,8 @@ pub struct RfWindowCreateInfo {
     pub anchor: RfRect,
     /// Popups: take the keyboard and the pointer while open (menus).
     pub grab: RfBool32,
+    /// The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it.
+    pub fullscreen: RfBool32,
     /// With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept.
     pub stateKey: *const c_char,
     pub stateKeyLength: usize,
@@ -2011,10 +2018,12 @@ pub const RF_APP_EVENT_REOPEN: RfAppEventType = 7;
 pub const RF_APP_EVENT_CLIPBOARD_TEXT: RfAppEventType = 8;
 /// request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled.
 pub const RF_APP_EVENT_FILES_CHOSEN: RfAppEventType = 9;
-/// request, text: a file dialog or rfOpenUrl failed, and why.
+/// request, text: a file dialog, rfOpenUrl or rfShare failed, and why.
 pub const RF_APP_EVENT_REQUEST_FAILED: RfAppEventType = 10;
 /// window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle).
 pub const RF_APP_EVENT_LIFECYCLE: RfAppEventType = 11;
+/// request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED.
+pub const RF_APP_EVENT_SHARED: RfAppEventType = 12;
 
 /// What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.
 pub type RfLifecycle = i32;
@@ -2054,7 +2063,7 @@ pub struct RfAppEvent {
     pub highContrast: RfBool32,
     /// Straight alpha 0xAARRGGBB; 0 when the system has none.
     pub accentColor: u32,
-    /// The id rfShowFileDialog or rfOpenUrl gave.
+    /// The id rfShowFileDialog, rfOpenUrl or rfShare gave.
     pub request: u64,
     /// UTF-8, valid until the next rfNextAppEvent.
     pub text: *const c_char,
@@ -2379,6 +2388,46 @@ pub struct RfToolsInfo {
     /// The name tools show for the app (rf-inspect list). Empty: the program's file name.
     pub appName: *const c_char,
     pub appNameLength: usize,
+}
+
+/// A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest.
+pub type RfHaptic = i32;
+/// The selection moved to another value: a picker turned, a slider went a step, a toggle switched.
+pub const RF_HAPTIC_SELECTION: RfHaptic = 0;
+/// A light tap: something small snapped into place.
+pub const RF_HAPTIC_LIGHT: RfHaptic = 1;
+/// A medium tap.
+pub const RF_HAPTIC_MEDIUM: RfHaptic = 2;
+/// A heavy tap: something large landed.
+pub const RF_HAPTIC_HEAVY: RfHaptic = 3;
+/// A soft, damped tap.
+pub const RF_HAPTIC_SOFT: RfHaptic = 4;
+/// A hard, short tap.
+pub const RF_HAPTIC_RIGID: RfHaptic = 5;
+/// A task worked.
+pub const RF_HAPTIC_SUCCESS: RfHaptic = 6;
+/// A task needs attention.
+pub const RF_HAPTIC_WARNING: RfHaptic = 7;
+/// A task failed.
+pub const RF_HAPTIC_ERROR: RfHaptic = 8;
+
+/// Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfShareInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// A title or subject. iOS does not show it.
+    pub title: *const c_char,
+    pub titleLength: usize,
+    pub text: *const c_char,
+    pub textLength: usize,
+    /// A link. Android sends it as text, after text on a line of its own.
+    pub url: *const c_char,
+    pub urlLength: usize,
+    /// Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs).
+    pub files: *const c_char,
+    pub filesLength: usize,
 }
 
 /// How bad a diagnostic is.
@@ -4751,6 +4800,7 @@ pub type PFN_rfSetWindowVisible = unsafe extern "C" fn(RfWindow, RfBool32) -> Rf
 pub type PFN_rfFocusWindow = unsafe extern "C" fn(RfWindow) -> RfResult;
 pub type PFN_rfSetWindowFullscreen = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfSetWindowMaximized = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
+pub type PFN_rfPlayHaptic = unsafe extern "C" fn(RfApp, RfHaptic) -> RfResult;
 pub type PFN_rfSetPreventQuit = unsafe extern "C" fn(RfApp, RfBool32) -> RfResult;
 pub type PFN_rfOpenSavedState = unsafe extern "C" fn(RfApp, *const RfSavedStateInfo) -> RfResult;
 pub type PFN_rfGetSavedValue = unsafe extern "C" fn(RfApp, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
@@ -4761,6 +4811,8 @@ pub type PFN_rfSetClipboardText = unsafe extern "C" fn(RfWindow, *const c_char, 
 pub type PFN_rfRequestClipboardText = unsafe extern "C" fn(RfWindow) -> RfResult;
 pub type PFN_rfShowFileDialog = unsafe extern "C" fn(RfApp, *const RfFileDialogInfo, *mut u64) -> RfResult;
 pub type PFN_rfOpenUrl = unsafe extern "C" fn(RfApp, *const c_char, usize, *mut u64) -> RfResult;
+pub type PFN_rfShare = unsafe extern "C" fn(RfApp, *const RfShareInfo, *mut u64) -> RfResult;
+pub type PFN_rfCanShare = unsafe extern "C" fn() -> RfBool32;
 pub type PFN_rfNextAppEvent = unsafe extern "C" fn(RfApp, *mut RfAppEvent) -> RfResult;
 pub type PFN_rfRun = unsafe extern "C" fn(RfApp, RfFrameFn, *mut c_void) -> RfResult;
 pub type PFN_rfPollEvents = unsafe extern "C" fn(RfApp, u64) -> RfResult;
@@ -5132,6 +5184,7 @@ pub struct Api {
     pub rfFocusWindow: PFN_rfFocusWindow,
     pub rfSetWindowFullscreen: PFN_rfSetWindowFullscreen,
     pub rfSetWindowMaximized: PFN_rfSetWindowMaximized,
+    pub rfPlayHaptic: PFN_rfPlayHaptic,
     pub rfSetPreventQuit: PFN_rfSetPreventQuit,
     pub rfOpenSavedState: PFN_rfOpenSavedState,
     pub rfGetSavedValue: PFN_rfGetSavedValue,
@@ -5142,6 +5195,8 @@ pub struct Api {
     pub rfRequestClipboardText: PFN_rfRequestClipboardText,
     pub rfShowFileDialog: PFN_rfShowFileDialog,
     pub rfOpenUrl: PFN_rfOpenUrl,
+    pub rfShare: PFN_rfShare,
+    pub rfCanShare: PFN_rfCanShare,
     pub rfNextAppEvent: PFN_rfNextAppEvent,
     pub rfRun: PFN_rfRun,
     pub rfPollEvents: PFN_rfPollEvents,
@@ -5523,6 +5578,7 @@ impl Api {
             rfFocusWindow: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFocusWindow>(f("rfFocusWindow")?) },
             rfSetWindowFullscreen: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowFullscreen>(f("rfSetWindowFullscreen")?) },
             rfSetWindowMaximized: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowMaximized>(f("rfSetWindowMaximized")?) },
+            rfPlayHaptic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPlayHaptic>(f("rfPlayHaptic")?) },
             rfSetPreventQuit: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPreventQuit>(f("rfSetPreventQuit")?) },
             rfOpenSavedState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfOpenSavedState>(f("rfOpenSavedState")?) },
             rfGetSavedValue: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetSavedValue>(f("rfGetSavedValue")?) },
@@ -5533,6 +5589,8 @@ impl Api {
             rfRequestClipboardText: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRequestClipboardText>(f("rfRequestClipboardText")?) },
             rfShowFileDialog: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfShowFileDialog>(f("rfShowFileDialog")?) },
             rfOpenUrl: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfOpenUrl>(f("rfOpenUrl")?) },
+            rfShare: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfShare>(f("rfShare")?) },
+            rfCanShare: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfCanShare>(f("rfCanShare")?) },
             rfNextAppEvent: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNextAppEvent>(f("rfNextAppEvent")?) },
             rfRun: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRun>(f("rfRun")?) },
             rfPollEvents: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPollEvents>(f("rfPollEvents")?) },

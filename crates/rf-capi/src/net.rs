@@ -479,7 +479,7 @@ unsafe fn request_of(info: &RfFetchInfo, ui: &Ui) -> Result<Request, RfResult> {
                     match opt_text(f.fileName, f.fileNameLength, "fileName")? {
                         Some(file) => {
                             let ct = opt_text(f.contentType, f.contentTypeLength, "contentType")?.unwrap_or("");
-                            form = form.file(name, file, ct, slice(f.value as *const u8, f.valueLength).to_vec());
+                            form = form.file(name, file, ct, slice(f.value.cast::<u8>(), f.valueLength).to_vec());
                         }
                         None => form = form.text(name, text(f.value, f.valueLength, "a field value")?),
                     }

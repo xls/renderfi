@@ -185,7 +185,7 @@ unsafe fn plugin_names(ctx: RfContext) -> Vec<(String, bool)> {
     assert_eq!(unsafe { rfEnumeratePlugins(ctx, &mut n, std::ptr::null_mut()) }, RF_SUCCESS);
     let mut states: Vec<RfPluginState> = vec![unsafe { std::mem::zeroed() }; n as usize];
     assert_eq!(unsafe { rfEnumeratePlugins(ctx, &mut n, states.as_mut_ptr()) }, RF_SUCCESS);
-    states.iter().map(|p| (String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p.name as *const u8, p.nameLength) }).into_owned(), p.dynamic != 0)).collect()
+    states.iter().map(|p| (String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p.name.cast::<u8>(), p.nameLength) }).into_owned(), p.dynamic != 0)).collect()
 }
 
 unsafe fn width(ctx: RfContext, id: &str) -> f32 {
@@ -302,7 +302,7 @@ fn loading_a_folder_reports_what_it_cannot_load() {
         let mut found = Vec::new();
         let mut d: RfDiagnostic = std::mem::zeroed();
         while rfNextDiagnostic(ctx, &mut d) == RF_SUCCESS {
-            found.push(String::from_utf8_lossy(std::slice::from_raw_parts(d.message as *const u8, d.messageLength)).into_owned());
+            found.push(String::from_utf8_lossy(std::slice::from_raw_parts(d.message.cast::<u8>(), d.messageLength)).into_owned());
         }
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found.iter().any(|m| m.contains("bad.rfplugin") && m.contains("no 'name'")), "{found:?}");
