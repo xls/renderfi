@@ -802,9 +802,11 @@ pub enum RawHandle {
     AppKit { ns_view: *mut std::ffi::c_void, ns_window: *mut std::ffi::c_void },
     /// iOS: the `UIView*` the app draws into.
     UiKit { ui_view: *mut std::ffi::c_void },
-    /// Android: the activity's `ANativeWindow*`. It changes when the app
-    /// comes back from the background (a new surface).
-    AndroidNdk { a_native_window: *mut std::ffi::c_void },
+    /// Android: the activity's `ANativeWindow*`. When the app comes back
+    /// from the background, Android gives a window again, often at the same
+    /// address. `serial` counts the windows given: a new serial is a new
+    /// surface, and the old swapchain must go first.
+    AndroidNdk { a_native_window: *mut std::ffi::c_void, serial: u32 },
     /// The canvas of the page (the web backend). There is one per page,
     /// and the loader `renderfi.js` holds it: nothing to point at.
     Web,

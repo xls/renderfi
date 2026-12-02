@@ -424,10 +424,18 @@ struct Shared {
     queue: Cell<usize>,
     /// The native window we use now (0: none).
     window: Cell<usize>,
+    /// How many native windows Android gave (`RawHandle::AndroidNdk`).
+    serial: Cell<u32>,
+    /// The last content rect (for a window made after it came).
+    content: Cell<Option<ARect>>,
     /// Display pixels per logical pixel (density / 160).
     scale: Cell<f32>,
     appearance: Cell<Appearance>,
+    /// The activity is started (visible): frames are drawn.
     started: Cell<bool>,
+    /// The app was stopped and got `Lifecycle::Freeze`: the next start
+    /// sends `Resume`.
+    frozen: Cell<bool>,
     touches: RefCell<Touches>,
     mods: Cell<Modifiers>,
     /// The last insets from the Java side (they can come before the window).
@@ -485,8 +493,10 @@ impl Shared {
             match n {
                 Note::WindowCreated => {
                     self.window.set(window);
+                    self.serial.set(self.serial.get().wrapping_add(1));
                     for w in self.windows.borrow().iter() {
                         w.native.set(window);
+                        w.serial.set(self.serial.get());
                         w.refresh_size(true);
                     }
                 }
@@ -510,7 +520,8 @@ impl Shared {
                     hand_back = true;
                 }
                 Note::Start => {
-                    if self.started.replace(true) {
+                    self.started.set(true);
+                    if self.frozen.replace(false) {
                         self.push(Event::Lifecycle { window: WindowId::APP, change: Lifecycle::Resume });
                     }
                     for w in self.windows.borrow().iter() {
@@ -520,6 +531,7 @@ impl Shared {
                 }
                 Note::Stop => {
                     self.started.set(false);
+                    self.frozen.set(true);
                     self.push(Event::Lifecycle { window: WindowId::APP, change: Lifecycle::Freeze });
                     for w in self.windows.borrow().iter() {
                         self.push(Event::Lifecycle { window: w.id, change: Lifecycle::Hidden });
@@ -531,6 +543,7 @@ impl Shared {
                     }
                 }
                 Note::ContentRect(r) => {
+                    self.content.set(Some(r));
                     for w in self.windows.borrow().iter() {
                         w.content.set(Some(r));
                         w.refresh_size(true);
@@ -679,6 +692,7 @@ impl Shared {
             match kind {
                 ACTION_DOWN | ACTION_POINTER_DOWN => {
                     let (x, y) = at(index);
+                    trace!("android: touch down at {x}, {y}");
                     let ev = touches.down(window, id(index), pointer_kind(index), MouseButton::Left, x, y, mods);
                     self.push(ev);
                 }
@@ -757,6 +771,8 @@ struct WindowState {
     id: WindowId,
     /// The `ANativeWindow*` (0 while the app is in the background).
     native: Cell<usize>,
+    /// The serial of that window (`Shared::serial`).
+    serial: Cell<u32>,
     /// Logical width, logical height, scale.
     size: Cell<(u32, u32, f32)>,
     /// The window in device pixels.
@@ -790,8 +806,17 @@ impl WindowState {
             return;
         }
         let scale = self.shared.scale.get();
-        // SAFETY: the live window (acquired).
-        let (pw, ph) = unsafe { (ANativeWindow_getWidth(native as *mut ANativeWindow).max(1) as u32, ANativeWindow_getHeight(native as *mut ANativeWindow).max(1) as u32) };
+        // The size of the window: the activity's view (the content rect,
+        // from (0, 0)). `ANativeWindow_getWidth` gives the size of the
+        // buffers instead, and while a Vulkan swapchain is connected those
+        // keep the old size after a turn of the device: the system then
+        // stretches the old frame. It is the size only before the first
+        // content rect.
+        let (pw, ph) = match self.content.get() {
+            Some(r) if r.right > 0 && r.bottom > 0 => (r.right as u32, r.bottom as u32),
+            // SAFETY: the live window (acquired).
+            _ => unsafe { (ANativeWindow_getWidth(native as *mut ANativeWindow).max(1) as u32, ANativeWindow_getHeight(native as *mut ANativeWindow).max(1) as u32) },
+        };
         let size = (((pw as f32 / scale).round() as u32).max(1), ((ph as f32 / scale).round() as u32).max(1), scale);
         let keyboard = self.insets.get().filter(|i| i[4] > 0).map(|i| {
             let h = i[4] as f32 / scale;
@@ -883,9 +908,12 @@ impl AndroidBackend {
             windows: RefCell::default(),
             queue: Cell::new(0),
             window: Cell::new(0),
+            serial: Cell::new(0),
+            content: Cell::new(None),
             scale: Cell::new(1.0),
             appearance: Cell::new(Appearance { pointer: PointerDevices::from_devices(false, true), ..Appearance::default() }),
             started: Cell::new(false),
+            frozen: Cell::new(false),
             touches: RefCell::default(),
             mods: Cell::default(),
             insets: Cell::new(None),
@@ -954,9 +982,10 @@ impl BackendImpl for AndroidBackend {
         let st = Rc::new(WindowState {
             id,
             native: Cell::new(self.shared.window.get()),
+            serial: Cell::new(self.shared.serial.get()),
             size: Cell::new((0, 0, 0.0)),
             pixels: Cell::new((0, 0)),
-            content: Cell::new(None),
+            content: Cell::new(self.shared.content.get()),
             insets: Cell::new(self.shared.insets.get()),
             keyboard: Cell::new(None),
             safe_area: Cell::new([0.0; 4]),
@@ -1139,7 +1168,7 @@ impl WindowImpl for AndroidWindow {
     }
 
     fn raw_handle(&self) -> RawHandle {
-        RawHandle::AndroidNdk { a_native_window: self.st.native.get() as *mut c_void }
+        RawHandle::AndroidNdk { a_native_window: self.st.native.get() as *mut c_void, serial: self.st.serial.get() }
     }
 
     /// The system's clipboard: text, and HTML with it.
@@ -1228,6 +1257,7 @@ impl WindowImpl for AndroidWindow {
             Capitalize::Words => 2,
             Capitalize::Characters => 3,
         };
+        trace!("android: keyboard {keyboard}, enter key {enter}, capitals {capitalize}, autocorrect {}", hints.autocorrect);
         use rf_jni::Value::{Bool, Int, Object};
         let r = rf_jni::call_built(
             "setHints",

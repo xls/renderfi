@@ -8,7 +8,9 @@
 #
 #   --sim            the emulator (the default): a running one, else the
 #                    AVD of RF_ANDROID_AVD (else the first one), started
-#                    without a window
+#                    in a window
+#   --headless       with --sim: start the emulator without a window (for
+#                    agents and CI)
 #   --device         the device connected over adb
 #   --bin <name>     the binary of the package (when it has several)
 #   --profile <p>    release (the default), dist or slim
@@ -50,6 +52,7 @@ features=""
 abi=arm64-v8a
 run=0
 log=0
+headless=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --sim) kind=sim ;;
@@ -60,6 +63,7 @@ while [ $# -gt 0 ]; do
         --abi) abi="$2"; shift ;;
         --run) run=1 ;;
         --log) log=1; run=1 ;;
+        --headless) headless=1 ;;
         -h|--help) usage 0 ;;
         -*) echo "build_android: unknown option $1" >&2; usage 2 ;;
         *) package="$1" ;;
@@ -188,8 +192,14 @@ if [ -z "$serial" ] && [ "$kind" = sim ]; then
         emulator="$sdk/emulator/emulator"
         avd="${RF_ANDROID_AVD:-$("$emulator" -list-avds | head -1)}"
         [ -n "$avd" ] || { echo "build_android: no AVD: make one with avdmanager (docs/platforms/android.md)" >&2; exit 1; }
-        echo "== starting the emulator $avd (no window; stop it with: $adb -s emulator-5584 emu kill)"
-        nohup "$emulator" -avd "$avd" -no-window -no-audio -no-boot-anim -gpu host -port 5584 > out/android/emulator.log 2>&1 &
+        # (one emulator per AVD: a second one for the same AVD ends at once)
+        if [ "$headless" = 1 ]; then
+            echo "== starting the emulator $avd (no window; stop it with: $adb -s emulator-5584 emu kill)"
+            nohup "$emulator" -avd "$avd" -no-window -no-audio -no-boot-anim -gpu host -port 5584 > out/android/emulator.log 2>&1 &
+        else
+            echo "== starting the emulator $avd in a window (its log: out/android/emulator.log)"
+            nohup "$emulator" -avd "$avd" -gpu host -port 5584 > out/android/emulator.log 2>&1 &
+        fi
         serial=emulator-5584
         "$adb" -s "$serial" wait-for-device
         until [ "$("$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 1; done
