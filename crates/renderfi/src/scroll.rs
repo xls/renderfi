@@ -422,6 +422,11 @@ pub(crate) struct Physics {
     bounced: bool,
     /// The container the fingers (and the momentum after them) scroll.
     latched: Option<NodeId>,
+    /// The node that was under the fingers when they latched the
+    /// container: the later moves of the gesture start from it, with no
+    /// hit test (the page moves below the fingers; as on the web, what a
+    /// touch may pan is decided where it began).
+    latched_from: Option<NodeId>,
     /// A press that may drag a container (`scroll-drag: mouse`).
     mouse: Option<MouseDrag>,
     /// Touchpad (or mouse drag) moves of the last `SAMPLE_TIME`: (time, dx, dy).
@@ -621,7 +626,11 @@ impl Ui {
     /// A wheel or touchpad scroll at the pointer.
     pub(crate) fn scroll_input(&mut self, dx: f32, dy: f32, source: ScrollSource) {
         let Some((x, y)) = self.input.pointer else { return };
-        let Some(start) = self.hit_test_any(x, y) else { return };
+        // (a hit test of a large page costs more than the scroll itself:
+        // a gesture that holds a container does it once)
+        let p = &self.input.physics;
+        let held = p.latched_from.filter(|&n| (p.touching || p.momentum) && p.latched.is_some_and(|l| self.scroller(l).is_some()) && self.ctx.node(n).is_some());
+        let Some(start) = held.or_else(|| self.hit_test_any(x, y)) else { return };
         let source = match source {
             ScrollSource::Unknown if dx.abs().max(dy.abs()) >= UNKNOWN_NOTCH => ScrollSource::Wheel,
             ScrollSource::Unknown => ScrollSource::Touchpad,
@@ -679,6 +688,9 @@ impl Ui {
             },
         };
         if gesture {
+            if self.input.physics.latched != Some(n) {
+                self.input.physics.latched_from = Some(start);
+            }
             self.input.physics.latched = Some(n);
         }
         let style = self.scroller(n).unwrap().style.scroll;
@@ -721,6 +733,7 @@ impl Ui {
                 p.touching = true;
                 p.momentum = false;
                 p.latched = None;
+                p.latched_from = None;
                 p.samples.clear();
                 p.motions.clear();
             }
