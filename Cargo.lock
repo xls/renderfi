@@ -250,6 +250,7 @@ dependencies = [
  "rf-plugin",
  "rf-render",
  "rf-router",
+ "rf-services",
  "rf-store",
  "rf-syslib",
  "rf-terminal",
@@ -563,6 +564,7 @@ dependencies = [
  "rf-dbus",
  "rf-jni",
  "rf-objc",
+ "rf-syslib",
  "rf-util",
 ]
 

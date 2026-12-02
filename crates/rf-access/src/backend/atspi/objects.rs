@@ -785,7 +785,7 @@ impl Tree {
                 if i.text().is_some() {
                     v.push(&TEXT);
                 }
-                if i.is_text_field() && !i.disabled {
+                if i.writable() {
                     v.push(&EDITABLE_TEXT);
                 }
                 if i.selects_children() {

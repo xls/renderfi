@@ -10,6 +10,8 @@
 //!   shell extensions and take a while).
 //! - Notifications: see `notify.rs`.
 
+#[cfg(feature = "credentials")]
+pub(crate) mod credman;
 mod dialog;
 mod ffi;
 pub(crate) mod instance;

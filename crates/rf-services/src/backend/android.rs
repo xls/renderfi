@@ -38,6 +38,9 @@
 //!   `EXTRA_SUBJECT` and as the chooser's title, the files as
 //!   `content://` URLs of the same provider with read grants. The chooser
 //!   does not say what the user did: `Shared` comes when it was started.
+//! - **The password picker** (feature `credentials`): the Credential
+//!   Manager, through `Passwords.java` (androidx.credentials when the app
+//!   has it, else the platform's on Android 14 and later).
 
 use super::{Backend, DialogKind, documents, file_types, save_path};
 use crate::{Event, FileDialog, Handle, Notification, Options, RequestId, Share, path_from_file_url, scheme};
@@ -65,6 +68,12 @@ fn text(env: &rf_jni::Env, v: Value) -> Option<String> {
         Value::Object(s) if !s.is_null() => Some(unsafe { env.text(s) }),
         _ => None,
     }
+}
+
+/// True when the activity can show a password picker.
+#[cfg(feature = "credentials")]
+pub(crate) fn can_pick_password() -> bool {
+    rf_jni::call("canPickPassword", "()Z", Ret::Bool, &[], |_, v| matches!(v, Value::Bool(true))).unwrap_or(false)
 }
 
 impl Backend for Android {
@@ -159,6 +168,24 @@ impl Backend for Android {
             Ok(None) => self.handle.send(Event::Opened { request: id }),
             Ok(Some(e)) => self.handle.failed(id, e),
             Err(e) => self.handle.failed(id, format!("cannot open {url}: {e}")),
+        }
+    }
+
+    #[cfg(feature = "credentials")]
+    fn pick_password(&mut self, id: RequestId, _: crate::ParentWindow, _: &Handle) {
+        let handle = self.handle.clone();
+        // the account and the password; nothing: cancelled
+        let request = rf_jni::request(move |answer| match answer {
+            Ok(v) => {
+                let mut v = v.into_iter();
+                let account = v.next().unwrap_or_default();
+                let password = crate::Secret::from(v.next().unwrap_or_default());
+                handle.send(Event::Password { request: id, account, password });
+            }
+            Err(e) => handle.failed(id, e),
+        });
+        if let Err(e) = rf_jni::call_void("pickPassword", "(J)V", &[Value::Long(request)]) {
+            rf_jni::answer(request, Err(format!("cannot show the password picker: {e}")));
         }
     }
 

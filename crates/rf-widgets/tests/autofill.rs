@@ -3,7 +3,9 @@
 //! and a pick fills the form.
 
 use renderfi::{Key, Modifiers, Value};
-use rf_services::autofill::{Autofill, MemoryVault};
+use rf_services::autofill::Autofill;
+use rf_services::{MemoryStore, SecretStore};
+use std::sync::Arc;
 use rf_testkit::id;
 
 mod common;
@@ -24,13 +26,25 @@ const FORM: &str = r##"<link rel="preset" href="html">
   </form>
 </div>"##;
 
+/// The secret store the autofill store keeps its entries in (the system's
+/// in an app; here one in memory that outlives the app, so a second app
+/// "runs again").
+type Vault = Arc<dyn SecretStore>;
+
+const APP: &str = "org.example.Shop";
+
+fn vault() -> Vault {
+    Arc::new(MemoryStore::new())
+}
+
 /// The form with autofill on a store in `vault`.
-fn open(vault: &MemoryVault) -> Test {
+fn open(vault: &Vault) -> Test {
     let mut t = Test::open(FORM);
     let (widgets, ui) = (&mut t.app, &mut t.ui);
     // region: turn-on
-    // the store keeps its entries in a vault (here: in memory)
-    let store = Autofill::open(Box::new(vault.clone()));
+    // the entries are kept in a secret store: the system's in an app
+    // (`rf_services::credentials::SystemStore`), here one in memory
+    let store = Autofill::open(vault.clone(), "org.example.Shop");
     widgets.set_autofill(ui, Some(store));
     // endregion
     t
@@ -45,7 +59,7 @@ fn filled(t: &Test, n: &str) -> bool {
 }
 
 /// Type into the form and send it.
-fn submit(vault: &MemoryVault, values: &[(&str, &str)]) {
+fn submit(vault: &Vault, values: &[(&str, &str)]) {
     let mut t = open(vault);
     for (n, v) in values {
         t.fill(id(n), v);
@@ -56,11 +70,11 @@ fn submit(vault: &MemoryVault, values: &[(&str, &str)]) {
 
 #[test]
 fn typed_values_come_back_and_a_pick_fills_the_address() {
-    let vault = MemoryVault::new();
+    let vault = vault();
     submit(&vault, &[("name", "Ada Lovelace"), ("street", "12 St James's Square"), ("zip", "SW1Y 4JH"), ("mail", "ada@example.org"), ("pw", "hunter2"), ("code", "123456"), ("note", "private")]);
     // kept: the address as one entry, the e-mail as another; no password,
     // no code, nothing of the field with autocomplete="off"
-    let store = Autofill::open(Box::new(vault.clone()));
+    let store = Autofill::open(vault.clone(), APP);
     let kept: Vec<String> = store.entries().iter().flat_map(|e| e.values.iter().map(|(k, v)| format!("{}:{k}={v}", e.group))).collect();
     assert_eq!(kept, ["shipping:name=Ada Lovelace", "shipping:address-line1=12 St James's Square", "shipping:postal-code=SW1Y 4JH", ":email=ada@example.org"]);
 
@@ -92,7 +106,7 @@ fn typed_values_come_back_and_a_pick_fills_the_address() {
 
 #[test]
 fn a_click_on_a_row_picks_it_and_typed_fields_stay() {
-    let vault = MemoryVault::new();
+    let vault = vault();
     submit(&vault, &[("name", "Ada Lovelace"), ("zip", "SW1Y 4JH")]);
     submit(&vault, &[("name", "Charles Babbage"), ("zip", "W1 1AA")]);
     let mut t = open(&vault);
@@ -112,7 +126,7 @@ fn a_click_on_a_row_picks_it_and_typed_fields_stay() {
 
 #[test]
 fn enter_without_a_highlight_submits_and_escape_closes() {
-    let vault = MemoryVault::new();
+    let vault = vault();
     submit(&vault, &[("mail", "ada@example.org")]);
     let mut t = open(&vault);
     t.click(id("mail"));
@@ -126,12 +140,12 @@ fn enter_without_a_highlight_submits_and_escape_closes() {
     t.type_text("bob@example.org");
     let sent = t.key(Key::Enter);
     assert!(sent.0.iter().any(|a| &*a.name == "sent"), "Enter submits: {:?}", sent.0);
-    assert_eq!(Autofill::open(Box::new(vault)).suggest("", "email", "", 8).len(), 2);
+    assert_eq!(Autofill::open(vault, APP).suggest("", "email", "", 8).len(), 2);
 }
 
 #[test]
 fn shift_delete_and_clear_take_values_away() {
-    let vault = MemoryVault::new();
+    let vault = vault();
     submit(&vault, &[("mail", "ada@example.org")]);
     submit(&vault, &[("mail", "bob@example.org")]);
     let mut t = open(&vault);
@@ -146,12 +160,12 @@ fn shift_delete_and_clear_take_values_away() {
     t.click(id("zip"));
     t.click(id("mail"));
     assert_eq!(t.popup(), None, "nothing left");
-    assert!(Autofill::open(Box::new(vault)).entries().is_empty());
+    assert!(Autofill::open(vault, APP).entries().is_empty());
 }
 
 #[test]
 fn the_contact_card_is_offered_and_not_kept() {
-    let vault = MemoryVault::new();
+    let vault = vault();
     let mut t = open(&vault);
     t.app.autofill().unwrap().set_contact(vec![("name".into(), "Ada Lovelace".into()), ("email".into(), "ada@example.org".into()), ("postal-code".into(), "SW1Y 4JH".into())]);
     t.click(id("name"));
@@ -160,17 +174,17 @@ fn the_contact_card_is_offered_and_not_kept() {
     t.key(Key::Enter);
     // the card has no group: it fills the shipping fields of the form too
     assert_eq!(text(&t, "zip"), "SW1Y 4JH");
-    assert!(Autofill::open(Box::new(vault)).entries().is_empty(), "the card is never stored");
+    assert!(Autofill::open(vault, APP).entries().is_empty(), "the card is never stored");
 }
 
 #[test]
 fn without_a_store_nothing_shows() {
-    let vault = MemoryVault::new();
+    let vault = vault();
     submit(&vault, &[("mail", "ada@example.org")]);
     let mut t = Test::open(FORM);
     t.click(id("mail"));
     assert_eq!(t.popup(), None);
-    t.app.set_autofill(&mut t.ui, Some(Autofill::open(Box::new(vault.clone()))));
+    t.app.set_autofill(&mut t.ui, Some(Autofill::open(vault.clone(), APP)));
     t.frame();
     assert_eq!(t.row_texts(), ["ada@example.org"], "a field focused before shows its list at the next frame");
     t.app.set_autofill(&mut t.ui, None);

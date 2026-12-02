@@ -204,6 +204,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98,
     RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99,
     RF_STRUCTURE_TYPE_SHARE_INFO = 100,
+    RF_STRUCTURE_TYPE_CREDENTIAL_INFO = 101,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -1440,9 +1441,10 @@ typedef enum RfAppEventType {
     RF_APP_EVENT_REOPEN = 7, /* macOS: the Dock icon was clicked while the app runs. Show a window if none is open. */
     RF_APP_EVENT_CLIPBOARD_TEXT = 8, /* window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text). */
     RF_APP_EVENT_FILES_CHOSEN = 9, /* request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled. */
-    RF_APP_EVENT_REQUEST_FAILED = 10, /* request, text: a file dialog, rfOpenUrl or rfShare failed, and why. */
+    RF_APP_EVENT_REQUEST_FAILED = 10, /* request, text: a file dialog, rfOpenUrl, rfShare or rfRequestPassword failed, and why. */
     RF_APP_EVENT_LIFECYCLE = 11, /* window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle). */
     RF_APP_EVENT_SHARED = 12, /* request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED. */
+    RF_APP_EVENT_PASSWORD_CHOSEN = 13, /* request, text, secret: the system's password picker of rfRequestPassword closed. text is the account (the user name), secret the password; both are empty when the user cancelled or had no saved password. */
     RF_APP_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfAppEventType;
 
@@ -1475,10 +1477,12 @@ typedef struct RfAppEvent {
     RfBool32 reducedMotion;
     RfBool32 highContrast;
     uint32_t accentColor; /* Straight alpha 0xAARRGGBB; 0 when the system has none. */
-    uint64_t request; /* The id rfShowFileDialog, rfOpenUrl or rfShare gave. */
+    uint64_t request; /* The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave. */
     const char* text; /* UTF-8, valid until the next rfNextAppEvent. */
     size_t textLength;
     RfLifecycle lifecycle; /* RF_APP_EVENT_LIFECYCLE: what happened. */
+    const char* secret; /* RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed. */
+    size_t secretLength;
 } RfAppEvent;
 
 /* Parameters for rfOpenSavedState. */
@@ -1755,6 +1759,36 @@ typedef struct RfShareInfo {
     const char* files; /* Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs). */
     size_t filesLength;
 } RfShareInfo;
+
+/* Where the credential functions keep secrets. */
+typedef enum RfCredentialStore {
+    RF_CREDENTIAL_STORE_SYSTEM = 0, /* The system's store: the Keychain (macOS, iOS), the Credential Manager (Windows; at most 2560 bytes of secret), the Secret Service through libsecret (Linux; without it RF_ERROR_IO, never a plain file), an AES key of the Android Keystore that seals files in the app's own folder (Android). The web has none: RF_ERROR_IO. */
+    RF_CREDENTIAL_STORE_MEMORY = 1, /* A store in this process, shared by all threads and lost when the process ends: for tests, and for systems without a store. */
+    RF_CREDENTIAL_STORE_MAX_ENUM = 0x7FFFFFFF
+} RfCredentialStore;
+
+/* What kind of secret, where the system makes a difference (the Keychain of macOS and iOS); elsewhere both are the same. */
+typedef enum RfCredentialKind {
+    RF_CREDENTIAL_KIND_APP = 0, /* A secret of the app: a token, a key, a login of the app's own server. Apple: a generic password. */
+    RF_CREDENTIAL_KIND_WEB = 1, /* A login of a website: service is its domain ('example.com'). Apple: an internet password of that server, which the Passwords app and Safari show and fill too. */
+    RF_CREDENTIAL_KIND_MAX_ENUM = 0x7FFFFFFF
+} RfCredentialKind;
+
+/* Names a secret for the credential functions. Strings are UTF-8 without NUL characters. */
+typedef struct RfCredentialInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfCredentialStore store;
+    RfCredentialKind kind;
+    const char* service; /* What the secret is for: the app's id ('org.example.Notes'), a part of it, or a domain for RF_CREDENTIAL_KIND_WEB. Not empty. */
+    size_t serviceLength;
+    const char* account; /* The user name, or a name of the app's own. rfListCredentials ignores it. */
+    size_t accountLength;
+    const char* label; /* rfSetCredential: what the system's password manager shows. Empty: the service. */
+    size_t labelLength;
+    const char* accessGroup; /* macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it. */
+    size_t accessGroupLength;
+} RfCredentialInfo;
 
 /* How bad a diagnostic is. */
 typedef enum RfCodeSeverity {
@@ -3547,6 +3581,12 @@ typedef RfResult (RF_CALL *PFN_rfShowFileDialog)(RfApp app, const RfFileDialogIn
 typedef RfResult (RF_CALL *PFN_rfOpenUrl)(RfApp app, const char* url, size_t urlLength, uint64_t* pRequest);
 typedef RfResult (RF_CALL *PFN_rfShare)(RfApp app, const RfShareInfo* pInfo, uint64_t* pRequest);
 typedef RfBool32 (RF_CALL *PFN_rfCanShare)(void);
+typedef RfResult (RF_CALL *PFN_rfRequestPassword)(RfApp app, RfWindow window, uint64_t* pRequest);
+typedef RfBool32 (RF_CALL *PFN_rfCanRequestPassword)(void);
+typedef RfResult (RF_CALL *PFN_rfSetCredential)(const RfCredentialInfo* pInfo, const uint8_t* pSecret, size_t secretLength);
+typedef RfResult (RF_CALL *PFN_rfGetCredential)(const RfCredentialInfo* pInfo, const uint8_t** ppSecret, size_t* pSecretLength);
+typedef RfResult (RF_CALL *PFN_rfRemoveCredential)(const RfCredentialInfo* pInfo);
+typedef RfResult (RF_CALL *PFN_rfListCredentials)(const RfCredentialInfo* pInfo, const char** pAccounts, size_t* pAccountsLength);
 typedef RfResult (RF_CALL *PFN_rfNextAppEvent)(RfApp app, RfAppEvent* pEvent);
 typedef RfResult (RF_CALL *PFN_rfRun)(RfApp app, RfFrameFn frame, void* userData);
 typedef RfResult (RF_CALL *PFN_rfPollEvents)(RfApp app, uint64_t timeoutNs);
@@ -4857,6 +4897,35 @@ RF_API RfResult RF_CALL rfShare(RfApp app, const RfShareInfo* pInfo, uint64_t* p
 
 /* 1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share. [thread: free, read] */
 RF_API RfBool32 RF_CALL rfCanShare(void);
+
+/* Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. [thread: owner] [async: the answer comes as an RfAppEvent whose type is RF_APP_EVENT_PASSWORD_CHOSEN or RF_APP_EVENT_REQUEST_FAILED (failed), with RfAppEvent.request = pRequest]
+ * window (in, optional): macOS: the sheet shows on this window; NULL: on the key window. Other systems ignore it.
+ * pRequest (out)
+ */
+RF_API RfResult RF_CALL rfRequestPassword(RfApp app, RfWindow window, uint64_t* pRequest);
+
+/* 1 when this system has a password picker for rfRequestPassword: macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app). [thread: free, read] */
+RF_API RfBool32 RF_CALL rfCanRequestPassword(void);
+
+/* Keep a secret (a password, a token) for the service and account of pInfo, in place of the one kept before. It waits for the store (another process; the user may have to unlock the keyring): call it off the UI thread when that matters. RF_ERROR_IO when the store cannot be used (rfGetLastError says why). [thread: free]
+ * pSecret (in, len=secretLength): The secret; a password as UTF-8.
+ */
+RF_API RfResult RF_CALL rfSetCredential(const RfCredentialInfo* pInfo, const uint8_t* pSecret, size_t secretLength);
+
+/* The secret of the service and account of pInfo. RF_EMPTY when there is none. Valid until the next rfGetCredential on this thread, then overwritten with zeros. RF_ERROR_IO when the store cannot be used. [thread: free, read] [may return RF_EMPTY]
+ * ppSecret (out, len=pSecretLength, life=next)
+ * pSecretLength (out)
+ */
+RF_API RfResult RF_CALL rfGetCredential(const RfCredentialInfo* pInfo, const uint8_t** ppSecret, size_t* pSecretLength);
+
+/* Remove the secret of the service and account of pInfo. RF_EMPTY when there was none. RF_ERROR_IO when the store cannot be used. [thread: free] [may return RF_EMPTY] */
+RF_API RfResult RF_CALL rfRemoveCredential(const RfCredentialInfo* pInfo);
+
+/* The accounts that have a secret for the service of pInfo, sorted, one per line (empty when there are none). It never asks the user to unlock anything on Linux. Valid until the next rfListCredentials on this thread. RF_ERROR_IO when the store cannot be used. [thread: free, read]
+ * pAccounts (out, len=pAccountsLength, life=next)
+ * pAccountsLength (out)
+ */
+RF_API RfResult RF_CALL rfListCredentials(const RfCredentialInfo* pInfo, const char** pAccounts, size_t* pAccountsLength);
 
 /* Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped. [thread: owner] [may return RF_EMPTY]
  * pEvent (out, life=next)

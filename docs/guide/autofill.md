@@ -112,8 +112,9 @@ store:
 
 ```rust
 // from: crates/rf-widgets/tests/autofill.rs#turn-on
-    // the store keeps its entries in a vault (here: in memory)
-    let store = Autofill::open(Box::new(vault.clone()));
+    // the entries are kept in a secret store: the system's in an app
+    // (`rf_services::credentials::SystemStore`), here one in memory
+    let store = Autofill::open(vault.clone(), "org.example.Shop");
     widgets.set_autofill(ui, Some(store));
 ```
 
@@ -152,10 +153,13 @@ Then, in fields with an `autocomplete` field name:
 - **Clearing.** `widgets.autofill()` gives the store: `clear()` takes
   every entry away, `forget(field_name, value)` one value.
 
-The store writes every change at once to its vault
-(`rf_services::autofill::Vault`): the system's secret store, which
-encrypts the entries at rest (rf-services' credentials service gives one).
-`MemoryVault` keeps them only while the app runs, and in tests.
+The store writes every change at once to a secret store
+(`rf_services::SecretStore`, see [credentials.md](credentials.md)): in an
+app the system's (`credentials::SystemStore`, feature `credentials`: the
+Keychain, the Credential Manager, the Secret Service), which encrypts the
+entries at rest. They are one secret, with the service
+`<app id>.autofill` and the account `entries`. A `MemoryStore` keeps them
+only while the app runs, and in tests.
 
 On the web the browser has its own autofill, and on iOS and Android the
 system keyboard fills fields in: there the store keeps working, but no

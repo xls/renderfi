@@ -19,49 +19,19 @@
 //!   ([`Autofill::set_contact`]: the macOS "Me" card, never stored).
 //! - [`Autofill::forget`] and [`Autofill::clear`] take values away.
 //!
-//! The entries are kept in a [`Vault`]: the system's secret store, which
-//! encrypts them at rest (the credentials service of rf-services gives
-//! one). [`MemoryVault`] keeps them in memory only, for tests and for apps
-//! that want the store to last only while they run. Every change is
-//! written to the vault at once.
+//! The entries are one secret in a [`SecretStore`]: the system's store
+//! (`credentials::SystemStore`, feature `credentials`: the Keychain, the
+//! Credential Manager, the Secret Service), which encrypts them at rest,
+//! under the service `<app id>.autofill` and the account [`ACCOUNT`].
+//! [`crate::MemoryStore`] keeps them in memory only, for tests and for apps
+//! that want them to last only while they run. Every change is written to
+//! the store at once.
 
-use crate::Error;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use crate::{Error, SecretStore};
+use std::sync::Arc;
 
-/// Where the store keeps its entries: a small store of named secrets. The
-/// system's secret store (Secret Service on Linux, the Credential Manager
-/// on Windows, the Keychain on macOS) encrypts them at rest.
-pub trait Vault: Send {
-    /// The bytes kept under `name`, or None.
-    fn read(&mut self, name: &str) -> Result<Option<Vec<u8>>, Error>;
-    /// Keep `data` under `name` (in place of what was there).
-    fn write(&mut self, name: &str, data: &[u8]) -> Result<(), Error>;
-}
-
-/// A [`Vault`] in memory. Clones share the same secrets, so a test can
-/// open a second store on the same vault ("the app runs again").
-#[derive(Clone, Debug, Default)]
-pub struct MemoryVault(Arc<Mutex<HashMap<String, Vec<u8>>>>);
-
-impl MemoryVault {
-    pub fn new() -> MemoryVault {
-        MemoryVault::default()
-    }
-}
-
-impl Vault for MemoryVault {
-    fn read(&mut self, name: &str) -> Result<Option<Vec<u8>>, Error> {
-        Ok(self.0.lock().map_err(|_| Error("the vault is poisoned".into()))?.get(name).cloned())
-    }
-    fn write(&mut self, name: &str, data: &[u8]) -> Result<(), Error> {
-        self.0.lock().map_err(|_| Error("the vault is poisoned".into()))?.insert(name.into(), data.to_vec());
-        Ok(())
-    }
-}
-
-/// The name of the store's secret in the vault.
-pub const VAULT_NAME: &str = "renderfi-autofill";
+/// The account of the store's secret (its service is `<app id>.autofill`).
+pub const ACCOUNT: &str = "entries";
 /// At most this many entries are kept; the one used least lately goes.
 pub const MAX_ENTRIES: usize = 100;
 
@@ -119,7 +89,8 @@ pub struct Suggestion {
 
 /// The store. Open it with [`Autofill::open`].
 pub struct Autofill {
-    vault: Box<dyn Vault>,
+    secrets: Arc<dyn SecretStore>,
+    service: String,
     entries: Vec<Entry>,
     contact: Option<Entry>,
     clock: u64,
@@ -133,10 +104,12 @@ impl std::fmt::Debug for Autofill {
 }
 
 impl Autofill {
-    /// Open the store kept in `vault` (empty when the vault has none, or
-    /// when it cannot be read: [`Autofill::error`] says why).
-    pub fn open(mut vault: Box<dyn Vault>) -> Autofill {
-        let (entries, error) = match vault.read(VAULT_NAME) {
+    /// Open the store of the app `app_id` (`Options::app_id`, like
+    /// `org.example.Notes`) kept in `secrets`. It is empty when there is
+    /// none yet, or when it cannot be read ([`Autofill::error`] says why).
+    pub fn open(secrets: Arc<dyn SecretStore>, app_id: &str) -> Autofill {
+        let service = format!("{}.autofill", if app_id.is_empty() { "renderfi" } else { app_id });
+        let (entries, error) = match secrets.get(&service, ACCOUNT) {
             Ok(Some(bytes)) => match decode(&bytes) {
                 Some(e) => (e, None),
                 None => (Vec::new(), Some(Error("the autofill store could not be read; it starts empty".into()))),
@@ -145,10 +118,11 @@ impl Autofill {
             Err(e) => (Vec::new(), Some(e)),
         };
         let clock = entries.iter().map(|e| e.last).max().unwrap_or(0);
-        Autofill { vault, entries, contact: None, clock, error }
+        Autofill { secrets, service, entries, contact: None, clock, error }
     }
 
-    /// The last error of the vault (reading at open, or writing), if any.
+    /// The last error of the secret store (reading at open, or writing),
+    /// if any.
     pub fn error(&self) -> Option<&Error> {
         self.error.as_ref()
     }
@@ -253,10 +227,11 @@ impl Autofill {
         }
     }
 
-    /// Take every kept entry away (the contact card stays).
+    /// Take every kept entry away, also from the secret store (the
+    /// contact card stays).
     pub fn clear(&mut self) {
         self.entries.clear();
-        self.save();
+        self.error = self.secrets.delete(&self.service, ACCOUNT).err();
     }
 
     /// Offer the user's own contact card too: (field name, value) pairs,
@@ -267,7 +242,9 @@ impl Autofill {
     }
 
     fn save(&mut self) {
-        self.error = self.vault.write(VAULT_NAME, &encode(&self.entries)).err();
+        let mut bytes = encode(&self.entries);
+        self.error = self.secrets.set(&self.service, ACCOUNT, &bytes).err();
+        crate::wipe(&mut bytes);
     }
 }
 
@@ -291,7 +268,7 @@ fn detail(e: &Entry, token: &str, value: &str) -> String {
     parts.join(", ")
 }
 
-// ---- the bytes in the vault ----------------------------------------------------
+// ---- the bytes in the secret store ----------------------------------------------------
 //
 // Text, one record per line, fields split by tabs; a tab, a new line or a
 // backslash in a value is written \t, \n or \\:
@@ -354,9 +331,13 @@ fn decode(bytes: &[u8]) -> Option<Vec<Entry>> {
 mod tests {
     use super::*;
 
-    fn store() -> (Autofill, MemoryVault) {
-        let vault = MemoryVault::new();
-        (Autofill::open(Box::new(vault.clone())), vault)
+    use crate::MemoryStore;
+
+    const APP: &str = "org.example.Test";
+
+    fn store() -> (Autofill, Arc<dyn SecretStore>) {
+        let secrets: Arc<dyn SecretStore> = Arc::new(MemoryStore::new());
+        (Autofill::open(secrets.clone(), APP), secrets)
     }
 
     fn values(s: &[Suggestion]) -> Vec<&str> {
@@ -367,7 +348,7 @@ mod tests {
     fn a_form_is_kept_and_found_again_after_a_restart() {
         let (mut a, vault) = store();
         assert!(a.remember("shipping", &[("name", "Ada Lovelace"), ("street-address", "12 St James's Square\nFlat 2"), ("postal-code", "SW1Y 4JH"), ("current-password", "hunter2"), ("cc-csc", "123"), ("email", "")]));
-        let again = Autofill::open(Box::new(vault.clone()));
+        let again = Autofill::open(vault.clone(), APP);
         assert_eq!(again.entries().len(), 1);
         let e = &again.entries()[0];
         assert_eq!(e.values, [("name".into(), "Ada Lovelace".into()), ("street-address".into(), "12 St James's Square\nFlat 2".into()), ("postal-code".into(), "SW1Y 4JH".into())], "no password, no code, no empty value");
@@ -410,19 +391,19 @@ mod tests {
         a.forget("email", "ada@example.org");
         assert_eq!(a.entries().len(), 1, "an empty entry goes");
         a.clear();
-        assert!(Autofill::open(Box::new(vault)).entries().is_empty(), "cleared in the vault too");
+        assert!(Autofill::open(vault, APP).entries().is_empty(), "cleared in the vault too");
         assert_eq!(values(&a.suggest("", "email", "", 8)), ["me@example.org"], "the card is not cleared");
     }
 
     #[test]
     fn values_with_tabs_and_new_lines_survive_and_bad_bytes_start_empty() {
-        let (mut a, mut vault) = store();
+        let (mut a, vault) = store();
         a.remember("section-x", &[("street-address", "a\tb\\c\nd")]);
-        let b = Autofill::open(Box::new(vault.clone()));
+        let b = Autofill::open(vault.clone(), APP);
         assert_eq!(b.entries()[0].values[0].1, "a\tb\\c\nd");
         assert_eq!(b.entries()[0].group, "section-x");
-        vault.write(VAULT_NAME, b"something else").unwrap();
-        let c = Autofill::open(Box::new(vault));
+        vault.set("org.example.Test.autofill", ACCOUNT, b"something else").unwrap();
+        let c = Autofill::open(vault, APP);
         assert!(c.entries().is_empty() && c.error().is_some());
     }
 

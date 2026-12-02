@@ -16,7 +16,9 @@
 //   picking files (the system's document picker; the chosen files are
 //   copied into the app's cache and their paths are the answer), opening
 //   links and files, sharing, notifications. Files leave the app as
-//   content:// URLs of the provider in Files.java.
+//   content:// URLs of the provider in Files.java. The system's password
+//   picker is in Passwords.java; the sealing of stored secrets in
+//   Secrets.java.
 package com.renderfi;
 
 import android.app.NativeActivity;
@@ -408,6 +410,18 @@ public class RenderfiActivity extends NativeActivity {
         } catch (Exception e) {
             return "no app opens " + path + " (" + type + ")";
         }
+    }
+
+    /** The system's password picker (Passwords.java). `request` comes back
+     *  through nativeResult: the account and the password, nothing when
+     *  the user cancelled, or why it failed. */
+    public void pickPassword(final long request) {
+        runOnUiThread(() -> Passwords.pick(this, (ok, values) -> nativeResult(request, ok, values)));
+    }
+
+    /** True when pickPassword can show a picker. */
+    public boolean canPickPassword() {
+        return Passwords.available();
     }
 
     /** The system's share sheet (the chooser) with a title, text, a link

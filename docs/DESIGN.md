@@ -815,15 +815,29 @@ and opening URLs and files with the default app.
   tested everywhere). The mobile keyboards fill fields in by themselves;
   the desktop has `rf_services::autofill::Autofill`, a store of what was
   submitted, keyed by field name and group, never holding passwords,
-  codes or card numbers. It writes its entries to a `Vault` (the
-  system's secret store, which encrypts them; the credentials service
-  provides it, `MemoryVault` in tests) and never touches a file itself.
+  codes or card numbers. It writes its entries as one secret to a
+  `SecretStore` (the system's, `credentials::SystemStore`, which encrypts
+  them; `MemoryStore` in tests) and never touches a file itself.
   rf-widgets (feature `autofill`) shows the suggestions with its popup
   list and fills a form's group in one pick; the core only knows the
   `autofilled` property and `:autofill`. `Services::me_card` reads the
   macOS contact card (Contacts framework) for the same list.
 - **Safety.** `open_url` only opens the schemes the app allows (`http`,
   `https`, `mailto`, `file` by default).
+- **Secrets.** `SecretStore` (set, get, delete, list by service and
+  account) is the one interface for secrets; the autofill store and the
+  app's own code take a `&dyn SecretStore`, and tests give them a
+  `MemoryStore`. The system's store (`credentials::SystemStore`) and the
+  password picker are behind the feature `credentials`, so a Rust app
+  without them does not grow. Each OS uses its own store, never a plain
+  file: the Keychain, the Credential Manager, the Secret Service through
+  libsecret loaded at run time (an error without it), and on Android a
+  keystore key that seals files (Android has no store that apps can list
+  and read back). Store calls are synchronous: they are short, and an
+  async API would add a thread to every backend. The C library always has
+  them: `RfFeatureFlags` has no bit left, and the code is small. The
+  picker is async like the other services (`Event::Password`). Guide:
+  `docs/guide/credentials.md`.
 - **Tests** run on a private `dbus-daemon` with fake portal and
   notification services written in the test, single instance in a
   temporary runtime folder, registration into temporary XDG folders.

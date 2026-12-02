@@ -13,6 +13,14 @@
 #   --plist <file>   a plist whose keys are added to the Info.plist
 #                    (usage texts such as NSMicrophoneUsageDescription,
 #                    URL schemes, more orientations)
+#   --associated-domain <domain>
+#                    the app's website, for the system's password picker
+#                    and password autofill: adds webcredentials:<domain>
+#                    to the Associated Domains entitlement (more than one:
+#                    repeat it). The domain serves
+#                    /.well-known/apple-app-site-association, and a device
+#                    profile must allow Associated Domains
+#                    (docs/guide/credentials.md)
 #   --run            install and start the app: in a simulator (one that
 #                    this script makes, "renderfi <device type>"; booted
 #                    without the Simulator app) or on the connected device
@@ -58,6 +66,7 @@ bin=""
 profile=release
 features=""
 extra_plist=""
+domains=""
 run=0
 log=0
 while [ $# -gt 0 ]; do
@@ -68,6 +77,7 @@ while [ $# -gt 0 ]; do
         --profile) profile="$2"; shift ;;
         --features) features="$2"; shift ;;
         --plist) extra_plist="$2"; shift ;;
+        --associated-domain) domains="$domains $2"; shift ;;
         --run) run=1 ;;
         --log) log=1 ;;
         -h|--help) usage 0 ;;
@@ -189,9 +199,27 @@ fi
 plutil -lint "$plist" >/dev/null
 
 # --- sign ------------------------------------------------------------------
+# --associated-domain: webcredentials:<domain> in the entitlements file $1
+add_domains() {
+    [ -n "$domains" ] || return 0
+    /usr/libexec/PlistBuddy -c "Delete :com.apple.developer.associated-domains" "$1" >/dev/null 2>&1 || true
+    /usr/libexec/PlistBuddy -c "Add :com.apple.developer.associated-domains array" "$1"
+    i=0
+    for d in $domains; do
+        /usr/libexec/PlistBuddy -c "Add :com.apple.developer.associated-domains:$i string webcredentials:$d" "$1"
+        i=$((i + 1))
+    done
+}
 if [ "$kind" = sim ]; then
     # the simulator takes an ad-hoc signature
-    codesign --force --sign - --timestamp=none "$app"
+    if [ -n "$domains" ]; then
+        ents="out/ios/sim/$bin.entitlements"
+        printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n' > "$ents"
+        add_domains "$ents"
+        codesign --force --sign - --entitlements "$ents" --timestamp=none "$app"
+    else
+        codesign --force --sign - --timestamp=none "$app"
+    fi
 else
     work="out/ios/$kind"
     profile_plist() { security cms -D -i "$1" 2>/dev/null; }
@@ -252,6 +280,7 @@ else
     # a wildcard profile: the app's own id
     team=$(pget "$work/profile.plist" Entitlements:com.apple.developer.team-identifier)
     /usr/libexec/PlistBuddy -c "Set :application-identifier $team.$bundle_id" "$ents"
+    add_domains "$ents"
     codesign --force --sign "$sign" --entitlements "$ents" --timestamp=none "$app"
 fi
 echo "== $app"
