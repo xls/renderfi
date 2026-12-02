@@ -159,9 +159,10 @@ cat > "$work/AndroidManifest.xml" <<EOF
 EOF
 "$build_tools/aapt2" link -o "$work/base.apk" --manifest "$work/AndroidManifest.xml" -I "$platform/android.jar"
 # the Java side: RenderfiActivity (crates/rf-platform/android), as classes.dex
-java_src=crates/rf-platform/android/com/renderfi/RenderfiActivity.java
+# every Java file of the activity's folder (the activity and its helpers)
+java_src=$(find crates/rf-platform/android -name '*.java')
 mkdir -p "$work/classes" "$work/dex"
-javac -nowarn --release 11 -classpath "$platform/android.jar" -d "$work/classes" "$java_src"
+javac -nowarn --release 11 -classpath "$platform/android.jar" -d "$work/classes" $java_src
 "$build_tools/d8" --min-api "$min" --lib "$platform/android.jar" --output "$work/dex" $(find "$work/classes" -name '*.class')
 (cd "$work/dex" && zip -q -0 ../base.apk classes.dex)
 # the library stored, not compressed (extractNativeLibs false), aligned to
