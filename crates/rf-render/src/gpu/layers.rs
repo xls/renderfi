@@ -73,6 +73,38 @@
 //! again as soon as the step that reads it is in the list. A texture not
 //! used for [`KEEP_FRAMES`] frames is given up (size 0).
 //!
+//! # Sheets
+//!
+//! A small layer that is not kept (the eyes of a face in an SVG: a mask in
+//! a mask in a clip path, each some 20 pixels wide) does not get a texture
+//! and a pass of its own. Its content and its mask are drawn into parts of
+//! a **sheet**: a pool texture that the small layers of one depth share,
+//! packed in rows. All of them are one pass. A page with a hundred such
+//! layers has a pass for each depth of nesting, not two for each layer.
+//!
+//! - The instances of a layer in a sheet are the ones it would have in a
+//!   texture of its own. The first clip entry of its content says where
+//!   its part is (`Clip::cut`, the last two numbers), every entry made
+//!   from it has the same, and the shaders move the instances there: the
+//!   vertex shader adds it to the position, the fragment shader takes it
+//!   off the pixel it works with. The part's place is whole pixels, so the
+//!   numbers the shaders work with are the same to the bit.
+//! - The instance that reads a part says where it is in whole texels (the
+//!   `cut` of its parameters), added when a texel is read.
+//! - A layer's content reads the layers inside it, and a pass cannot read
+//!   the texture it draws into. So there is a sheet per depth: the layers
+//!   whose parent pass is at depth n are in the sheets of depth n, and
+//!   they read the sheets of depth n + 1 (and textures of layers that
+//!   have their own).
+//! - The batches of a sheet wait until a step needs them: a pass at depth
+//!   n is cut after the sheets of depth n and deeper went into the list
+//!   of steps, the deepest first.
+//! - Which layers: not kept, no blend mode, no filter but one colour
+//!   matrix, at most [`SHEET_LAYER`] pixels wide and high.
+//!
+//! `Builder::set_layer_sheets(false)` (or `RF_GPU_SHEETS=0`) gives every
+//! layer its own texture again: the same pixels, to compare the two.
+//!
 //! # The cache
 //!
 //! A layer with `Layer::cache` keeps its textures (the content, the mask
@@ -118,6 +150,17 @@ pub const LAYER_PAGE: u32 = 1 << 30;
 
 /// Most pool textures at one time. A layer that finds no free slot is not drawn.
 pub const MAX_LAYER_TEXTURES: u32 = 256;
+
+/// A sheet (see the module text) is this many pixels wide.
+const SHEET_WIDTH: u32 = 1024;
+/// A sheet is at most this many pixels high: more layers go to the next one.
+const SHEET_HEIGHT: u32 = 2048;
+/// A layer wider or higher than this gets a texture of its own.
+pub(super) const SHEET_LAYER: u32 = 512;
+/// Most sheets for the layers of one depth. Past it a layer gets a texture of its own.
+const SHEETS: usize = 8;
+/// A sheet that needed less height for this many frames gets a smaller texture.
+pub(super) const SHEET_FRAMES: u32 = 120;
 
 /// A free pool texture is given up after this many frames without use.
 pub const KEEP_FRAMES: u64 = 60;
@@ -203,6 +246,8 @@ enum SlotState {
     Used,
     /// A cached layer keeps it.
     Cached,
+    /// A sheet of this frame: in use until the frame ends.
+    Sheet,
 }
 
 /// The pool textures: which slot has which size and who uses it.
@@ -222,7 +267,7 @@ impl Pool {
     fn begin_frame(&mut self) {
         self.frame += 1;
         for (slot, texture) in self.slots.iter_mut().zip(&mut self.textures) {
-            if slot.0 == SlotState::Used {
+            if matches!(slot.0, SlotState::Used | SlotState::Sheet) {
                 slot.0 = SlotState::Free;
             }
             if slot.0 == SlotState::Free && self.frame - slot.1 > KEEP_FRAMES {
@@ -264,6 +309,17 @@ impl Pool {
         self.slots[slot as usize] = (SlotState::Cached, self.frame);
     }
 
+    /// The slot is a sheet: it stays in use until the frame ends.
+    fn sheet(&mut self, slot: u32) {
+        self.slots[slot as usize] = (SlotState::Sheet, self.frame);
+    }
+
+    /// Give the texture of a slot another height (a sheet, before the
+    /// first step that draws into it).
+    fn set_height(&mut self, slot: u32, height: u32) {
+        self.textures[slot as usize].height = height.max(1).next_multiple_of(64);
+    }
+
     fn forget(&mut self, slot: u32) {
         self.slots[slot as usize].0 = SlotState::Free;
     }
@@ -285,11 +341,59 @@ struct Pass {
     /// A box around the effect instances drawn since the last cut (their
     /// batches are not measured: `Batch::bounds`).
     effects: [f32; 4],
+    /// The pass draws a part of a sheet: the depth and the number of the
+    /// sheet. Its batches wait in the sheet's list.
+    sheet: Option<(usize, usize)>,
+    /// Where the pass's pixel (0, 0) is in its target (a part of a sheet;
+    /// else 0, 0).
+    at: [i32; 2],
 }
 
 impl Default for Pass {
     fn default() -> Self {
-        Pass { target: None, size: [0; 2], clear: Clear::Frame, holds: Vec::new(), effects: super::NOTHING }
+        Pass { target: None, size: [0; 2], clear: Clear::Frame, holds: Vec::new(), effects: super::NOTHING, sheet: None, at: [0; 2] }
+    }
+}
+
+/// A pool texture that small layers share: see "Sheets" in the module text.
+#[derive(Default)]
+struct Sheet {
+    /// Its pool slot in this frame (`None`: not used yet).
+    slot: Option<u32>,
+    /// The row that is being filled: where the next part goes, and the
+    /// row's height.
+    x: u32,
+    y: u32,
+    row: u32,
+    /// A step draws into it already: its texture has its height.
+    fixed: bool,
+    height: u32,
+    /// The batches of its parts that are in no step yet.
+    pending: Vec<Batch>,
+    /// Pool slots those batches read.
+    holds: Vec<u32>,
+    /// The height of its texture in the frames before, and for how many
+    /// frames less was needed (a texture is not made new for every change).
+    tall: u32,
+    low: u32,
+}
+
+impl Sheet {
+    /// A part of `width x height` pixels in a sheet that may be `limit` high.
+    fn place(&mut self, width: u32, height: u32, limit: u32) -> Option<[i32; 2]> {
+        // in the open row (which grows when the part is higher)
+        if self.x + width <= SHEET_WIDTH && self.y + self.row.max(height) <= limit {
+            let at = [self.x as i32, self.y as i32];
+            self.x += width;
+            self.row = self.row.max(height);
+            return Some(at);
+        }
+        let y = self.y + self.row;
+        if width > SHEET_WIDTH || y + height > limit {
+            return None;
+        }
+        (self.x, self.y, self.row) = (width, y, height);
+        Some([0, y as i32])
     }
 }
 
@@ -303,6 +407,8 @@ struct Pic {
     levels: u32,
     /// The size before it was halved.
     full: [u32; 2],
+    /// Where its texel (0, 0) is in the texture: a part of a sheet. Else 0, 0.
+    at: [i32; 2],
 }
 
 impl Pic {
@@ -408,6 +514,12 @@ pub(super) struct Effects {
     /// For each cut of the top-level pass in this frame: the index in
     /// `done` where its batches went (see `Builder::keep_store`).
     pub(super) top_cuts: Vec<u32>,
+    /// The sheets of small layers, by the depth of the pass their layers
+    /// are in (see the module text). Kept from frame to frame for their
+    /// lists and the heights of their textures.
+    sheets: Vec<Vec<Sheet>>,
+    /// Layers of this frame drawn into a part of a sheet.
+    pub(super) sheet_layers: usize,
 }
 
 impl Effects {
@@ -451,12 +563,27 @@ impl Effects {
         self.steps.clear();
         self.pool.begin_frame();
         self.pass.holds.clear();
-        self.pass = Pass { target: None, size: [width, height], clear: Clear::Frame, holds: std::mem::take(&mut self.pass.holds), effects: super::NOTHING };
+        self.pass = Pass { target: None, size: [width, height], clear: Clear::Frame, holds: std::mem::take(&mut self.pass.holds), effects: super::NOTHING, sheet: None, at: [0; 2] };
+        for sheet in self.sheets.iter_mut().flatten() {
+            // the height its texture gets in the next frames
+            let needed = if sheet.slot.is_some() { (sheet.y + sheet.row).next_multiple_of(64) } else { 0 };
+            if needed >= sheet.tall {
+                (sheet.tall, sheet.low) = (needed, 0);
+            } else {
+                sheet.low += 1;
+                if sheet.low > SHEET_FRAMES {
+                    (sheet.tall, sheet.low) = (needed, 0);
+                }
+            }
+            (sheet.slot, sheet.x, sheet.y, sheet.row, sheet.fixed) = (None, 0, 0, 0, false);
+            sheet.pending.clear();
+            sheet.holds.clear();
+        }
         self.spare.append(&mut self.outer);
         self.clip = None;
         self.frame_size = [width, height];
         self.overflow = 0;
-        (self.layers_drawn, self.layers_reused, self.effect_passes, self.effect_texels) = (0, 0, 0, 0);
+        (self.layers_drawn, self.layers_reused, self.effect_passes, self.effect_texels, self.sheet_layers) = (0, 0, 0, 0, 0);
         self.top_cuts.clear();
         let frame = self.pool.frame;
         let pool = &mut self.pool;
@@ -562,6 +689,18 @@ impl Builder {
     /// Cut the open pass: a step for its batches so far. It goes on with
     /// an empty batch list and keeps what it drew.
     fn cut(&mut self) {
+        if let Some((depth, index)) = self.fx.pass.sheet {
+            // a part of a sheet: its batches wait in the sheet's list
+            let sheet = &mut self.fx.sheets[depth][index];
+            sheet.pending.extend(self.batches.iter().filter(|b| b.count > 0));
+            sheet.holds.append(&mut self.fx.pass.holds);
+            self.fx.pass.effects = super::NOTHING;
+            self.batches.clear();
+            self.batches.push(Batch::empty(self.instances.len() as u32, false));
+            return;
+        }
+        // the batches of this pass read the sheets of its depth
+        self.flush_sheets(self.fx.outer.len());
         let fx = &mut self.fx;
         let first = fx.done.len() as u32;
         if fx.outer.is_empty() {
@@ -580,8 +719,64 @@ impl Builder {
         self.batches.push(Batch::empty(self.instances.len() as u32, false));
     }
 
+    /// Put the batches that wait in the sheets of depth `from` and deeper
+    /// into the list of steps: the deepest first, as a sheet's batches
+    /// read the sheets one deeper.
+    fn flush_sheets(&mut self, from: usize) {
+        let fx = &mut self.fx;
+        for depth in (from..fx.sheets.len()).rev() {
+            for sheet in &mut fx.sheets[depth] {
+                let Some(slot) = sheet.slot.filter(|_| !sheet.pending.is_empty()) else { continue };
+                let clear = if sheet.fixed { Clear::Load } else { Clear::Transparent };
+                if !sheet.fixed {
+                    // (as high as in the frames before, so a texture is found again)
+                    sheet.height = (sheet.y + sheet.row).next_multiple_of(64).max(sheet.tall).min(SHEET_HEIGHT);
+                    fx.pool.set_height(slot, sheet.height);
+                    sheet.fixed = true;
+                }
+                let first = fx.done.len() as u32;
+                fx.done.append(&mut sheet.pending);
+                fx.steps.push(Step::Draw { target: Some(slot), first, count: fx.done.len() as u32 - first, clear, size: fx.pool.size(slot) });
+                for held in sheet.holds.drain(..) {
+                    fx.pool.release(held);
+                }
+            }
+        }
+    }
+
+    /// A part of `width x height` pixels in a sheet of depth `depth`: the
+    /// number of the sheet, its pool slot and where the part is. `None`:
+    /// no sheet has room.
+    fn sheet_part(&mut self, depth: usize, width: u32, height: u32) -> Option<(usize, u32, [i32; 2])> {
+        let fx = &mut self.fx;
+        if fx.sheets.len() <= depth {
+            fx.sheets.resize_with(depth + 1, Vec::new);
+        }
+        for index in 0..SHEETS {
+            if fx.sheets[depth].len() <= index {
+                fx.sheets[depth].push(Sheet::default());
+            }
+            let sheet = &mut fx.sheets[depth][index];
+            let slot = match sheet.slot {
+                Some(slot) => slot,
+                None => {
+                    let slot = fx.pool.acquire(SHEET_WIDTH, sheet.tall.max(64))?;
+                    fx.pool.sheet(slot);
+                    sheet.slot = Some(slot);
+                    slot
+                }
+            };
+            let limit = if sheet.fixed { sheet.height } else { SHEET_HEIGHT };
+            if let Some(at) = sheet.place(width, height, limit) {
+                return Some((index, slot, at));
+            }
+        }
+        None
+    }
+
     /// The end of `build`: the step of the top-level pass.
     pub(super) fn finish_passes(&mut self) {
+        self.flush_sheets(0);
         if self.fx.steps.is_empty() {
             // No effects: the builder's batch list is the frame's.
             std::mem::swap(&mut self.fx.done, &mut self.batches);
@@ -633,7 +828,7 @@ impl Builder {
         let (mut pass, mut list) = self.fx.spare.pop().unwrap_or_default();
         pass.holds.clear();
         (pass.target, pass.size, pass.clear) = (Some(slot), self.fx.pool.size(slot), Clear::Transparent);
-        pass.effects = super::NOTHING;
+        (pass.effects, pass.sheet, pass.at) = (super::NOTHING, None, [0; 2]);
         list.clear();
         list.push(Batch::empty(self.instances.len() as u32, false));
         let outer = (std::mem::replace(&mut self.fx.pass, pass), std::mem::replace(&mut self.batches, list));
@@ -673,6 +868,12 @@ impl Builder {
             self.clips.push(Clip { bounds: row(0), round: row(1), local: row(2), transform: row(3), offset: [m[4], m[9]], radius: m[14], transformed: m[19], ..zero });
         }
         Some(index as u16)
+    }
+
+    /// Say in the parameters `param` where the two pictures are in their
+    /// textures (parts of sheets; 0, 0 for a picture with its own texture).
+    fn placed(&mut self, param: u16, color: [i32; 2], second: [i32; 2]) {
+        self.clips[param as usize].cut = [color[0] as f32, color[1] as f32, second[0] as f32, second[1] as f32];
     }
 
     /// Put one over the size of the pool texture `slot` into the parameters
@@ -730,16 +931,18 @@ impl Builder {
         let all = [0.0, 0.0, w as f32, h as f32];
         let f = pic.factor();
         let param = self.params([f, f, 0.0, 0.0], pic.texels(), [1.0, 1.0, 0.0, 0.0], all, matrix)?;
+        self.placed(param, pic.at, [0; 2]);
         let flags = if clamp { FLAG_CLAMP } else { 0 } | if matrix.is_some() { FLAG_MATRIX } else { 0 } | if mask.is_some() { FLAG_MASK } else { 0 };
         let instance = Instance { rect: all, color0: UNTINTED, kind: KIND_LAYER, uv: [param, flags], ..Instance::default() };
         self.effect_step(out, &[(instance, page(pic.slot), mask.map_or(NO_PAGE, page))]);
         self.done_with(pic.slot, keep);
-        Some(Pic { slot: out, width: w, height: h, levels: 0, full: pic.full })
+        Some(Pic { slot: out, width: w, height: h, levels: 0, full: pic.full, at: [0; 2] })
     }
 
-    /// `pic` at its full size.
+    /// `pic` at its full size, in a texture of its own (a blur pass reads
+    /// the texel of the pixel it writes).
     fn full_size(&mut self, pic: Pic, clamp: bool, keep: Option<u32>) -> Option<Pic> {
-        if pic.levels == 0 { Some(pic) } else { self.copy_pass(pic, None, None, clamp, keep) }
+        if pic.levels == 0 && pic.at == [0; 2] { Some(pic) } else { self.copy_pass(pic, None, None, clamp, keep) }
     }
 
     /// A Gaussian blur of the full size `pic` with `sigma` in pixels: halve
@@ -758,10 +961,11 @@ impl Builder {
             let (w, h) = (pic.width.div_ceil(2), pic.height.div_ceil(2));
             let out = self.fx.pool.acquire(w, h)?;
             let param = self.params([2.0, 2.0, 0.0, 0.0], pic.texels(), [0.0; 4], [0.0; 4], None)?;
+            self.placed(param, pic.at, [0; 2]);
             let instance = Instance { rect: [0.0, 0.0, w as f32, h as f32], color0: UNTINTED, kind: KIND_LAYER, uv: [param, edge], ..Instance::default() };
             self.effect_step(out, &[(instance, page(pic.slot), NO_PAGE)]);
             self.done_with(pic.slot, keep);
-            pic = Pic { slot: out, width: w, height: h, levels: pic.levels + 1, full: pic.full };
+            pic = Pic { slot: out, width: w, height: h, levels: pic.levels + 1, full: pic.full, at: [0; 2] };
         }
         for down in [0, FLAG_DOWN] {
             let out = self.fx.pool.acquire(pic.width, pic.height)?;
@@ -810,7 +1014,7 @@ impl Builder {
                     self.effect_step(out, &parts[from..]);
                     self.done_with(shadow.slot, None);
                     self.done_with(pic.slot, keep);
-                    pic = Pic { slot: out, width: w, height: h, levels: 0, full: pic.full };
+                    pic = Pic { slot: out, width: w, height: h, levels: 0, full: pic.full, at: [0; 2] };
                 }
             }
         }
@@ -827,7 +1031,9 @@ impl Builder {
         let outer = self.picture_origin;
         self.picture_origin = [outer[0] + origin.0.round() as i32, outer[1] + origin.1.round() as i32];
         self.clip_stack.push((self.clips.len() as u32, Space::Device));
-        self.clips.push(plain_clip([0.0, 0.0, size[0] as f32, size[1] as f32]));
+        // (the shaders move the picture to its part of a sheet: see `Clip::cut`)
+        let at = self.fx.pass.at;
+        self.clips.push(Clip { cut: [0.0, 0.0, at[0] as f32, at[1] as f32], ..plain_clip([0.0, 0.0, size[0] as f32, size[1] as f32]) });
         // text in a picture that is not opaque is gray
         (self.transform_depth, self.offset, self.lcd) = (0, offset, false);
         self.walk(cmds, fonts, s);
@@ -882,11 +1088,18 @@ impl Builder {
         // since the last cut can touch the region, the texture still holds
         // these pixels as they will be: this copy shares that cut. (Two
         // bars of glass, at the top and at the bottom of a page.)
-        if !(self.merge_passes && self.fx.pass.clear == Clear::Load && self.untouched_since_cut(region)) {
+        let at = self.fx.pass.at;
+        if let Some((depth, _)) = self.fx.pass.sheet {
+            // the open pass is a part of a sheet: what it drew so far goes
+            // into the sheet now, with everything else that waits there
+            self.cut();
+            self.flush_sheets(depth);
+        } else if !(self.merge_passes && self.fx.pass.clear == Clear::Load && self.untouched_since_cut(region)) {
             self.cut();
         }
-        self.fx.steps.push(Step::Copy { from, to, rect: region.map(|v| v.max(0) as u32), at: [0, 0] });
-        Some(Pic { slot: to, width: w, height: h, levels: 0, full: [w, h] })
+        let rect = [region[0] + at[0], region[1] + at[1], region[2] + at[0], region[3] + at[1]];
+        self.fx.steps.push(Step::Copy { from, to, rect: rect.map(|v| v.max(0) as u32), at: [0, 0] });
+        Some(Pic { slot: to, width: w, height: h, levels: 0, full: [w, h], at: [0; 2] })
     }
 
     /// `Cmd::PushLayer`: `content` are the commands up to its `PopLayer`.
@@ -997,6 +1210,12 @@ impl Builder {
             }
         }
 
+        // A small layer that is not kept is drawn into a part of a sheet
+        // (see the module text). `mask_at`: where its mask is in the
+        // mask's texture.
+        let sheeted = self.layer_sheets && cache.is_none() && kept.is_none() && layer.blend == BlendMode::Normal && size[0].max(size[1]) <= SHEET_LAYER && matches!(ops, [] | [FilterOp::Color(_)]);
+        let depth = self.fx.outer.len();
+        let (mut content_at, mut mask_at, mut in_sheet) = ([0i32; 2], [0i32; 2], false);
         let (pic, pending, mask);
         if let Some(i) = kept.filter(|&i| self.fx.cache[i].filter.as_deref().unwrap_or(&[]) == ops) {
             // nothing changed: the textures are used as they are
@@ -1021,20 +1240,46 @@ impl Builder {
                     self.fx.pool.forget(old);
                 }
             } else {
-                let Some(slot) = self.fx.pool.acquire(size[0], size[1]) else { return false };
+                // parts of sheets for the content and the mask, when both
+                // have room; else a texture for each
+                let parts = if sheeted {
+                    self.sheet_part(depth, size[0], size[1]).and_then(|content| match &layer.mask {
+                        None => Some((content, None)),
+                        Some(_) => self.sheet_part(depth, size[0], size[1]).map(|mask| (content, Some(mask))),
+                    })
+                } else {
+                    None
+                };
+                let (slot, sheet) = match parts {
+                    Some(((index, slot, at), _)) => {
+                        (content_at, in_sheet) = (at, true);
+                        self.fx.sheet_layers += 1;
+                        (slot, Some((depth, index)))
+                    }
+                    None => match self.fx.pool.acquire(size[0], size[1]) {
+                        Some(slot) => (slot, None),
+                        None => return false,
+                    },
+                };
                 self.fx.layers_drawn += 1;
                 let passing = self.sprites.passing();
                 let offset = (off.0 - origin.0 / s, off.1 - origin.1 / s);
                 let noted = cache.map(|_| self.sprites.atlas_mut().note_pages());
                 self.open_pass(slot);
+                (self.fx.pass.sheet, self.fx.pass.at) = (sheet, content_at);
                 self.walk_inside(content, offset, origin, size, fonts, s);
                 self.close_pass();
                 content_slot = slot;
                 mask = match &layer.mask {
                     None => None,
-                    Some(list) => match self.fx.pool.acquire(size[0], size[1]) {
-                        Some(slot) => {
+                    Some(list) => match match parts {
+                        Some((_, Some((index, slot, at)))) => Some((slot, Some((depth, index)), at)),
+                        _ => self.fx.pool.acquire(size[0], size[1]).map(|slot| (slot, None, [0; 2])),
+                    } {
+                        Some((slot, sheet, at)) => {
+                            mask_at = at;
                             self.open_pass(slot);
+                            (self.fx.pass.sheet, self.fx.pass.at) = (sheet, at);
                             self.walk_inside(&list.cmds, offset, origin, size, fonts, s);
                             self.close_pass();
                             Some(slot)
@@ -1057,7 +1302,7 @@ impl Builder {
                     cache = None;
                 }
             }
-            let start = Pic { slot: content_slot, width: size[0], height: size[1], levels: 0, full: size };
+            let start = Pic { slot: content_slot, width: size[0], height: size[1], levels: 0, full: size, at: content_at };
             let Some(filtered) = self.filter(start, ops, s, false, cache.map(|_| content_slot)) else {
                 self.fresh_batch();
                 return false;
@@ -1095,10 +1340,14 @@ impl Builder {
         let matrix_flag = if pending.is_some() { FLAG_MATRIX } else { 0 };
         if layer.blend == BlendMode::Normal {
             let Some(param) = self.params(on_color, pic.texels(), on_mask, full, pending.as_ref()) else { return false };
+            self.placed(param, pic.at, mask_at);
             let flags = matrix_flag | if mask.is_some() { FLAG_MASK } else { 0 };
             let instance = Instance { rect, color0: tint, kind: KIND_LAYER | local, uv: [param, flags], ..Instance::default() };
             self.push_effect(instance, page(pic.slot), mask.map_or(NO_PAGE, page), Effect::Over);
-            self.fx.pass.holds.extend(mask);
+            // (a sheet is in use until the frame ends: nothing holds it)
+            if !in_sheet {
+                self.fx.pass.holds.extend(mask);
+            }
         } else {
             let device = device_box(&rect, &clip);
             let behind = backdrop_rect(device, clip.bounds).and_then(|region| Some((region, self.copy_behind(region)?)));
@@ -1113,7 +1362,9 @@ impl Builder {
             self.push_effect(instance, page(pic.slot), page(behind.slot), Effect::Replace);
             self.fx.pass.holds.push(behind.slot);
         }
-        self.fx.pass.holds.push(pic.slot);
+        if !in_sheet {
+            self.fx.pass.holds.push(pic.slot);
+        }
         true
     }
 

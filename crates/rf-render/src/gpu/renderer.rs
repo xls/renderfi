@@ -241,6 +241,14 @@ impl<D: Device> GpuRenderer<D> {
         self.kept.forget();
     }
 
+    /// Draw small layers that are not kept into sheets (on by default),
+    /// or give each a texture and a pass. The picture is the same; this
+    /// is for comparing the two (`Builder::set_layer_sheets`).
+    pub fn set_layer_sheets(&mut self, on: bool) {
+        self.builder.set_layer_sheets(on);
+        self.kept.forget();
+    }
+
     /// The device, for what only its API has.
     pub fn device(&self) -> &D {
         &self.device

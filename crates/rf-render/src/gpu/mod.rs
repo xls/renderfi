@@ -296,7 +296,11 @@ pub struct Clip {
     pub perspective: [f32; 2],
     /// The first number: the index of the entry with the lines that cut
     /// the group (`Cmd::PushTransform3d::cut`, see `space3d.rs`), 0 for
-    /// none. The other three are not used.
+    /// none. The second is not used. The last two: where the pixel (0, 0)
+    /// of the group is in the target of its pass, in whole pixels. They
+    /// are 0 but for the content of a layer that is drawn into a part of
+    /// a texture (`layers.rs`, "Sheets"); every entry made from an entry
+    /// has them from it. The shaders add them to the positions.
     pub cut: [f32; 4],
 }
 
@@ -550,6 +554,9 @@ pub struct BuildStats {
     /// layers that used a kept picture (moved or with a changed filter).
     pub layers_drawn: usize,
     pub layers_reused: usize,
+    /// Of `layers_drawn`: the small layers drawn into a part of a sheet,
+    /// with no texture and no pass of their own (`layers.rs`, "Sheets").
+    pub layers_in_sheets: usize,
     /// Effect passes (halve, blur, colour matrix, shadow) of this frame,
     /// and the texels they wrote.
     pub effect_passes: usize,
@@ -605,6 +612,10 @@ pub struct Builder {
     /// backdrop goes straight into the frame, and backdrops that do not
     /// touch share a cut). On by default; `RF_GPU_MERGE_PASSES=0`: as before.
     merge_passes: bool,
+    /// Small layers that are not kept share sheets (`layers.rs`,
+    /// "Sheets"). On by default; `RF_GPU_SHEETS=0`: a texture and a pass
+    /// for each, as before.
+    layer_sheets: bool,
     background: Option<Background>,
     /// The color the next target is cleared to (`Builder::set_clear`).
     clear: u32,
@@ -677,6 +688,7 @@ impl Builder {
             shadow_holes: rf_util::env::flag("RF_GPU_SHADOW_HOLES") != Some(false),
             background_clears: rf_util::env::flag("RF_GPU_BACKGROUND") != Some(false),
             merge_passes: rf_util::env::flag("RF_GPU_MERGE_PASSES") != Some(false),
+            layer_sheets: rf_util::env::flag("RF_GPU_SHEETS") != Some(false),
             background: None,
             clear: 0,
             targets: Vec::new(),
@@ -844,6 +856,7 @@ impl Builder {
             layers_kept: self.fx.kept_layers(),
             layers_drawn: self.fx.layers_drawn,
             layers_reused: self.fx.layers_reused,
+            layers_in_sheets: self.fx.sheet_layers,
             effect_passes: self.fx.effect_passes,
             effect_texels: self.fx.effect_texels,
             kept_instances: self.keep.kept_instances(),
@@ -853,6 +866,7 @@ impl Builder {
         rf_trace::counter!("sprites drawn", self.stats.sprites_drawn);
         self.count_pictures();
         rf_trace::counter!("layers drawn", self.stats.layers_drawn);
+        rf_trace::counter!("layers in sheets", self.stats.layers_in_sheets);
         rf_trace::counter!("effect passes", self.stats.effect_passes);
         self.frame()
     }

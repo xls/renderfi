@@ -53,6 +53,13 @@ impl Builder {
         self.merge_passes = on;
     }
 
+    /// Draw small layers that are not kept into sheets (on by default;
+    /// see `layers.rs`, "Sheets"), or give each a texture and a pass
+    /// (`false`). The picture is the same; this is for comparing the two.
+    pub fn set_layer_sheets(&mut self, on: bool) {
+        self.layer_sheets = on;
+    }
+
     /// The background of the frame just built, if it has one: the first
     /// instance of the first step that clears to the frame's color is a
     /// plain opaque rectangle of one color, with no transform and no

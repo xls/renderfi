@@ -23,7 +23,7 @@ struct Clip {
     vec4 rest;      // x y = e f of the transform, z = corner radius of `round_rect`, w = i of the transform (1 in 2D), 0 without one
     vec4 round_space; // device pixels to the pixels of `round_rect`: a b c d
     vec4 round_rest;  // x y = e f of `round_space`, z w = g h of the transform (perspective, 0 in 2D)
-    vec4 cut;         // x = the entry with the lines that cut the group, 0 for none (see ui.frag)
+    vec4 cut;         // x = the entry with the lines that cut the group, 0 for none (see ui.frag); z w = where the group's pixel (0, 0) is in the target
 };
 layout(std430, set = 0, binding = 0) readonly buffer Clips {
     Clip clips[];
@@ -47,6 +47,12 @@ layout(location = 6) flat out vec4 v_clip_round;
 layout(location = 7) flat out float v_clip_radius;
 layout(location = 8) flat out uint v_kind;
 layout(location = 9) flat out ivec2 v_texel; // add the pixel position to get the texel
+// Where the pixel (0, 0) of the instance's group is in the target: whole
+// pixels, (0, 0) for nearly everything. A small layer is drawn into a part
+// of a texture it shares with other layers (rf-render/src/gpu/layers.rs,
+// "Sheets"): its instances are the ones it would have in a texture of its
+// own, and this moves them to its part.
+layout(location = 10) flat out vec2 v_origin;
 
 const uint KIND_RECT = 0u;
 const uint KIND_SHADOW = 3u;          // a blurred rounded box
@@ -65,7 +71,7 @@ vec4 premultiply(vec4 c) {
 // the GPU cuts what is behind the eye. `local` is the corner in local
 // pixels and `out_dir` (-1 or 1 each way) says which corner it is: every
 // edge is pushed out by one pixel on screen, as without perspective.
-vec4 perspective_corner(vec2 local, vec2 out_dir, Clip clip) {
+vec4 perspective_corner(vec2 local, vec2 out_dir, Clip clip, vec2 origin) {
     vec2 ax = clip.transform.xy;
     vec2 ay = clip.transform.zw;
     vec2 persp = clip.round_rest.zw;
@@ -78,7 +84,7 @@ vec4 perspective_corner(vec2 local, vec2 out_dir, Clip clip) {
     vec2 uy = normalize((ay - at * persp.y) / safe);
     float k = 1.0 / max(abs(ux.x * uy.y - ux.y * uy.x), 0.1);
     h += (ux * out_dir.x + uy * out_dir.y) * (k * w);
-    return vec4(h / push.viewport * 2.0 - w, 0.0, w);
+    return vec4((h + origin * w) / push.viewport * 2.0 - w, 0.0, w);
 }
 
 // An offset to a neighbor of a line piece, sent as a color (see
@@ -108,6 +114,8 @@ void main() {
     v_clip_bounds = clip.bounds;
     v_clip_round = clip.round_rect;
     v_clip_radius = clip.rest.z;
+    vec2 origin = clip.cut.zw;
+    v_origin = origin;
     uint kind = in_clip_kind.y;
     // Without a transform the fragment shader gets what it always got. With
     // one it reads the rest from the clip table itself.
@@ -134,7 +142,7 @@ void main() {
         vec2 d = len > 0.0 ? ab / len : vec2(1.0, 0.0);
         vec2 n = vec2(-d.y, d.x);
         vec2 at = a + d * mix(-e, len + e, corner.x) + n * mix(-e, e, corner.y);
-        gl_Position = vec4(at / push.viewport * 2.0 - 1.0, 0.0, 1.0);
+        gl_Position = vec4((at + origin) / push.viewport * 2.0 - 1.0, 0.0, 1.0);
         return;
     }
     vec2 pos;
@@ -177,9 +185,9 @@ void main() {
         pos = ax * local.x + ay * local.y + clip.rest.xy + (ux * out_dir.x + uy * out_dir.y) * k;
         vec2 persp = clip.round_rest.zw;
         if (persp != vec2(0.0)) {
-            gl_Position = perspective_corner(local, out_dir, clip);
+            gl_Position = perspective_corner(local, out_dir, clip, origin);
             return;
         }
     }
-    gl_Position = vec4(pos / push.viewport * 2.0 - 1.0, 0.0, 1.0);
+    gl_Position = vec4((pos + origin) / push.viewport * 2.0 - 1.0, 0.0, 1.0);
 }

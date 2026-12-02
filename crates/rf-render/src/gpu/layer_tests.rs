@@ -90,6 +90,8 @@ fn a_layer_is_a_step_of_its_own_before_the_frames() {
     });
     dl.rect(Rect::new(0.0, 80.0, 20.0, 20.0), 0.0, Fill::Solid(0xFF00_00FF));
     let mut b = Builder::new(BuilderOptions::default());
+    // (small layers share sheets: here each has its texture)
+    b.set_layer_sheets(false);
     let f = b.build(&dl, &FontCollection::new(), 400, 200, 2.0);
     let targets = check_steps(&f);
     assert_eq!(targets.len(), 3);
@@ -503,7 +505,151 @@ fn kept_layers_stay_inside_the_budget_and_the_least_recently_shown_go_first() {
     // a budget that fits no picture: nothing is kept, every frame draws
     let mut none_kept = Builder::new(BuilderOptions { layer_budget: Some(texture - 1), ..Default::default() });
     for _ in 0..3 {
-        let f = none_kept.build(&kept_layers(&[0, 1]), &none, 800, 200, 1.0);
-        assert_eq!((drawn(&f), none_kept.stats().layers_kept, none_kept.stats().layer_bytes), (2, 0, 0));
+        // (two small layers that are not kept: one pass, they share a sheet)
+        let passes = drawn(&none_kept.build(&kept_layers(&[0, 1]), &none, 800, 200, 1.0));
+        assert_eq!((passes, none_kept.stats().layers_drawn, none_kept.stats().layers_kept, none_kept.stats().layer_bytes), (1, 2, 0, 0));
     }
+}
+
+/// Small layers that are not kept share sheets: a pass for each depth of
+/// nesting, the deepest first, whatever the number of layers.
+#[test]
+fn small_layers_share_a_sheet_for_each_depth() {
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 400.0, 300.0), 0.0, Fill::Solid(0xFF10_2030));
+    for i in 0..20 {
+        let (x, y) = ((i % 5) as f32 * 70.0 + 4.5, (i / 5) as f32 * 60.0 + 3.0);
+        let r = Rect::new(x, y, 60.0, 50.0);
+        let mut mask = DisplayList::new();
+        mask.rect(r, 20.0, Fill::Solid(0xFFFF_FFFF));
+        in_layer(&mut dl, r, |l| (l.opacity, l.mask) = (0.5, Some(std::sync::Arc::new(mask))), |dl| {
+            dl.rect(r, 0.0, Fill::Solid(0xFFFF_0000));
+            in_layer(dl, Rect::new(x + 10.0, y + 10.0, 30.0, 20.0), |l| l.filter = Some(filter([FilterOp::Color(ColorMatrix::saturate(0.5))])), |dl| dl.rect(Rect::new(x + 10.0, y + 10.0, 30.0, 20.0), 4.0, Fill::Solid(0xFF00_FF00)));
+        });
+    }
+    let mut b = Builder::new(BuilderOptions::default());
+    let f = b.build(&dl, &FontCollection::new(), 800, 600, 2.0);
+    let targets = check_steps(&f);
+    // the sheet of the inner layers, the sheet of the outer ones (content and mask), the frame
+    assert_eq!(targets.len(), 3, "{:?}", f.steps);
+    assert!(targets[0].is_some() && targets[1].is_some() && targets[0] != targets[1] && targets[2].is_none());
+    let (inner, outer) = (f.layers[targets[0].unwrap() as usize], f.layers[targets[1].unwrap() as usize]);
+    // 20 parts of 60 x 40 pixels in one row of 64; 40 parts of 120 x 100 in rows of 8
+    assert_eq!((inner, outer), (LayerTexture { width: 1024, height: 128 }, LayerTexture { width: 1024, height: 512 }));
+    // the content of a part is drawn from its corner, as in a texture of
+    // its own: the clip entry says where the part is
+    let Step::Draw { first, count, .. } = f.steps[1] else { panic!() };
+    let batches = &f.batches[first as usize..(first + count) as usize];
+    let contents: Vec<&Instance> = batches.iter().filter(|b| b.effect == Effect::None).map(|b| &f.instances[b.first as usize]).collect();
+    assert_eq!(contents.len(), 40);
+    assert!(contents.iter().all(|i| i.rect == [0.0, 0.0, 120.0, 100.0]));
+    let places: Vec<[f32; 2]> = contents.iter().map(|i| [f.clips[i.clip as usize].cut[2], f.clips[i.clip as usize].cut[3]]).collect();
+    assert_eq!(places[..3], [[0.0, 0.0], [120.0, 0.0], [240.0, 0.0]]);
+    assert_eq!(places[8], [0.0, 100.0], "eight parts in a row of 1024 pixels");
+    let mut sorted = places.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    sorted.dedup();
+    assert_eq!(sorted.len(), 40, "every part has its place");
+    // the instance that puts a layer into the frame reads its two parts
+    let Step::Draw { first, count, .. } = f.steps[2] else { panic!() };
+    let put: Vec<&Instance> = f.batches[first as usize..(first + count) as usize].iter().filter(|b| b.effect == Effect::Over).map(|b| &f.instances[b.first as usize]).collect();
+    assert_eq!(put.len(), 20);
+    let param = f.clips[put[1].uv[0] as usize];
+    assert_eq!((param.cut, param.round, param.transform), ([240.0, 0.0, 360.0, 0.0], [0.0, 0.0, 120.0, 100.0], [0.0, 0.0, 120.0, 100.0]));
+    let instances = f.instances.to_vec();
+    assert_eq!((b.stats().layers_drawn, b.stats().layers_in_sheets, b.stats().layers_kept), (40, 40, 0));
+    // with a texture for each layer: the same instances, and 61 steps
+    b.set_layer_sheets(false);
+    let f = b.build(&dl, &FontCollection::new(), 800, 600, 2.0);
+    assert_eq!(check_steps(&f).len(), 61);
+    assert_eq!(f.instances, instances);
+}
+
+/// A pass that is cut reads the sheets filled so far: they go into the
+/// steps before it, and layers that come later are drawn into the same
+/// sheet by one more step (or into the next sheet when it has no room).
+#[test]
+fn a_sheet_is_drawn_before_the_pass_that_reads_it() {
+    let small = |dl: &mut DisplayList, x: f32, y: f32, size: f32| {
+        in_layer(dl, Rect::new(x, y, size, size), |l| l.opacity = 0.5, |dl| {
+            dl.rect(Rect::new(x, y, size * 0.75, size * 0.75), 0.0, Fill::Solid(0xFFFF_0000));
+            dl.rect(Rect::new(x + size * 0.25, y + size * 0.25, size * 0.75, size * 0.75), 0.0, Fill::Solid(0xFF00_00FF));
+        })
+    };
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 800.0, 600.0), 0.0, Fill::Solid(0xFF10_2030));
+    small(&mut dl, 10.0, 10.0, 40.0);
+    // a large layer (a texture of its own) with small ones inside, and a
+    // blend mode inside a small one (it reads what the small one drew)
+    in_layer(&mut dl, Rect::new(0.0, 100.0, 700.0, 400.0), |l| l.opacity = 0.9, |dl| {
+        dl.rect(Rect::new(0.0, 100.0, 700.0, 400.0), 0.0, Fill::Solid(0xFF40_4040));
+        small(dl, 20.0, 120.0, 50.0);
+        in_layer(dl, Rect::new(100.0, 120.0, 80.0, 80.0), |l| l.opacity = 0.8, |dl| {
+            dl.rect(Rect::new(100.0, 120.0, 80.0, 80.0), 0.0, Fill::Solid(0xFFFF_FFFF));
+            in_layer(dl, Rect::new(110.0, 130.0, 40.0, 40.0), |l| l.blend = BlendMode::Multiply, |dl| dl.rect(Rect::new(110.0, 130.0, 40.0, 40.0), 0.0, Fill::Solid(0xFF80_8080)));
+            dl.rect(Rect::new(150.0, 170.0, 20.0, 20.0), 0.0, Fill::Solid(0xFF00_FF00));
+        });
+        small(dl, 300.0, 120.0, 60.0);
+    });
+    // a backdrop of the page between small layers
+    small(&mut dl, 60.0, 10.0, 40.0);
+    dl.backdrop(Rect::new(0.0, 0.0, 800.0, 60.0), Radii::ZERO, filter([FilterOp::Blur(4.0)]), None);
+    small(&mut dl, 110.0, 10.0, 40.0);
+    let mut b = Builder::new(BuilderOptions::default());
+    for scale in [1.0, 2.0] {
+        let f = b.build(&dl, &FontCollection::new(), (800.0 * scale) as u32, (600.0 * scale) as u32, scale);
+        // (`check_steps`: no step reads a texture before a step drew it, or the texture it draws into)
+        let with = check_steps(&f).len();
+        let instances = f.instances.to_vec();
+        assert_eq!((b.stats().layers_in_sheets, b.stats().layer_overflow), (6, 0));
+        b.set_layer_sheets(false);
+        let f = b.build(&dl, &FontCollection::new(), (800.0 * scale) as u32, (600.0 * scale) as u32, scale);
+        let without = check_steps(&f).len();
+        assert_eq!(f.instances, instances, "the same instances both ways at {scale}");
+        assert!(with <= without, "{with} steps with sheets, {without} without at {scale}");
+        b.set_layer_sheets(true);
+    }
+    // more parts than a sheet holds: the next sheet, and every step is still in order
+    let mut dl = DisplayList::new();
+    for i in 0..30 {
+        small(&mut dl, (i % 6) as f32 * 10.0, (i / 6) as f32 * 10.0, 400.0);
+    }
+    let f = b.build(&dl, &FontCollection::new(), 1000, 1000, 1.0);
+    let targets = check_steps(&f);
+    // two parts in a row, five rows in a sheet of 2048 pixels: three sheets
+    assert_eq!(targets.len(), 4);
+    assert_eq!(b.stats().layers_in_sheets, 30);
+}
+
+/// The texture of a sheet keeps its height while the layers need less for
+/// a moment (faces that scroll in and out), so it is not made new for
+/// every such frame.
+#[test]
+fn a_sheet_keeps_its_height_for_a_while() {
+    let page = |layers: usize| {
+        let mut dl = DisplayList::new();
+        for i in 0..layers {
+            let r = Rect::new((i % 10) as f32 * 30.0, (i / 10) as f32 * 30.0, 200.0, 200.0);
+            in_layer(&mut dl, r, |l| l.opacity = 0.5, |dl| {
+                dl.rect(r, 0.0, Fill::Solid(0xFFFF_0000));
+                dl.rect(r, 30.0, Fill::Solid(0xFF00_00FF));
+            });
+        }
+        dl
+    };
+    let mut b = Builder::new(BuilderOptions::default());
+    let none = FontCollection::new();
+    let height = |b: &mut Builder, layers: usize| {
+        let f = b.build(&page(layers), &none, 600, 600, 1.0);
+        let Step::Draw { target: Some(slot), .. } = f.steps[0] else { panic!("{:?}", f.steps) };
+        f.layers[slot as usize].height
+    };
+    // five parts of 200 pixels in a row
+    assert_eq!(height(&mut b, 20), 832);
+    assert_eq!(height(&mut b, 4), 832, "the height of the frame before");
+    assert_eq!(height(&mut b, 30), 1216, "more is needed: it grows at once");
+    for _ in 0..super::layers::SHEET_FRAMES + 1 {
+        assert_eq!(height(&mut b, 4), 1216);
+    }
+    assert_eq!(height(&mut b, 4), 256, "after a while it is as high as is needed");
 }

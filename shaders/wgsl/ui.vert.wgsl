@@ -32,7 +32,7 @@ struct Clip {
     rest: vec4f, // x y = e f of the transform, z = corner radius of `round_rect`, w = i of the transform (1 in 2D), 0 without one
     round_space: vec4f, // device pixels to the pixels of `round_rect`: a b c d
     round_rest: vec4f, // x y = e f of `round_space`, z w = g h of the transform (perspective, 0 in 2D)
-    cut: vec4f, // x = the entry with the lines that cut the group, 0 for none (see ui.frag)
+    cut: vec4f, // x = the entry with the lines that cut the group, 0 for none (see ui.frag); z w = where the group's pixel (0, 0) is in the target
 }
 @group(0) @binding(0) var<storage, read> clips: array<Clip>;
 
@@ -59,6 +59,7 @@ struct Varyings {
     @location(7) @interpolate(flat) v_clip_radius: f32,
     @location(8) @interpolate(flat) v_kind: u32,
     @location(9) @interpolate(flat) v_texel: vec2i, // add the pixel position to get the texel
+    @location(10) @interpolate(flat) v_origin: vec2f,
 }
 
 const KIND_RECT: u32 = 0u;
@@ -78,7 +79,7 @@ fn premultiply(c: vec4f) -> vec4f {
 // the GPU cuts what is behind the eye. `local` is the corner in local
 // pixels and `out_dir` (-1 or 1 each way) says which corner it is: every
 // edge is pushed out by one pixel on screen, as without perspective.
-fn perspective_corner(local: vec2f, out_dir: vec2f, clip: Clip) -> vec4f {
+fn perspective_corner(local: vec2f, out_dir: vec2f, clip: Clip, origin: vec2f) -> vec4f {
     let ax: vec2f = clip.transform.xy;
     let ay: vec2f = clip.transform.zw;
     let persp: vec2f = clip.round_rest.zw;
@@ -91,7 +92,7 @@ fn perspective_corner(local: vec2f, out_dir: vec2f, clip: Clip) -> vec4f {
     let uy: vec2f = normalize((ay - at * persp.y) / safe);
     let k: f32 = 1.0 / max(abs(ux.x * uy.y - ux.y * uy.x), 0.1);
     h += (ux * out_dir.x + uy * out_dir.y) * (k * w);
-    return vec4f(h / push.viewport * 2.0 - w, 0.0, w);
+    return vec4f((h + origin * w) / push.viewport * 2.0 - w, 0.0, w);
 }
 
 // An offset to a neighbor of a line piece, sent as a color (see
@@ -123,6 +124,8 @@ fn main(in: Instance) -> Varyings {
     out.v_clip_bounds = clip.bounds;
     out.v_clip_round = clip.round_rect;
     out.v_clip_radius = clip.rest.z;
+    let origin: vec2f = clip.cut.zw;
+    out.v_origin = origin;
     let kind: u32 = in.in_clip_kind.y;
     // Without a transform the fragment shader gets what it always got. With
     // one it reads the rest from the clip table itself.
@@ -149,7 +152,7 @@ fn main(in: Instance) -> Varyings {
         let d: vec2f = select(vec2f(1.0, 0.0), ab / len, len > 0.0);
         let n: vec2f = vec2f(-d.y, d.x);
         let at: vec2f = a + d * mix(-e, len + e, corner.x) + n * mix(-e, e, corner.y);
-        out.position = vec4f(at / push.viewport * 2.0 - 1.0, 0.0, 1.0);
+        out.position = vec4f((at + origin) / push.viewport * 2.0 - 1.0, 0.0, 1.0);
         out.position.y = -out.position.y; // WebGPU's y points up
         return out;
     }
@@ -193,12 +196,12 @@ fn main(in: Instance) -> Varyings {
         pos = ax * local.x + ay * local.y + clip.rest.xy + (ux * out_dir.x + uy * out_dir.y) * k;
         let persp: vec2f = clip.round_rest.zw;
         if (any(persp != vec2f(0.0))) {
-            out.position = perspective_corner(local, out_dir, clip);
+            out.position = perspective_corner(local, out_dir, clip, origin);
             out.position.y = -out.position.y; // WebGPU's y points up
             return out;
         }
     }
-    out.position = vec4f(pos / push.viewport * 2.0 - 1.0, 0.0, 1.0);
+    out.position = vec4f((pos + origin) / push.viewport * 2.0 - 1.0, 0.0, 1.0);
     out.position.y = -out.position.y; // WebGPU's y points up
     return out;
 }
