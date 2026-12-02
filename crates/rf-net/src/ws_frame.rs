@@ -1,9 +1,9 @@
 //! The WebSocket protocol (RFC 6455) over a byte stream: the opening
 //! handshake and the frames. Used where the OS stack gives a connection
-//! but no WebSocket API (libcurl's connect-only mode). TLS is done below,
-//! by the stack.
+//! but no WebSocket API (libcurl's connect-only mode, a Java socket on
+//! Android). TLS is done below, by the stack.
 
-#![cfg_attr(not(any(test, all(unix, not(target_vendor = "apple"), not(target_os = "android")))), allow(dead_code))]
+#![cfg_attr(not(any(test, target_os = "android", all(unix, not(target_vendor = "apple")))), allow(dead_code))]
 
 use crate::request::random_u64;
 use crate::transport::{WsConn, WsFrame};

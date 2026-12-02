@@ -27,6 +27,13 @@
 //! Each [`call`] runs inside a local frame (`PushLocalFrame`), so the
 //! local references it makes are freed when it returns: a native thread
 //! that calls into Java often would otherwise keep them all.
+//!
+//! # Worker threads
+//!
+//! The network (rf-http, rf-net) calls Java's HTTP and TLS on threads that
+//! end. [`thread_env`] attaches such a thread and detaches it when it ends;
+//! [`app_class`] finds a class of the app (`FindClass` on a native thread
+//! does not see them); [`Global`] keeps a Java object for any thread.
 
 #![cfg(target_os = "android")]
 
@@ -485,4 +492,209 @@ pub fn call_built<R>(name: &str, signature: &str, ret: Ret, args: impl FnOnce(&E
             Ok(f(env, result))
         }
     })
+}
+
+// --- Threads that end, classes of the app, byte arrays --------------------
+//
+// For rf-http and rf-net, which call Java (`com.renderfi.Net`) on their own
+// worker threads. Kept apart from the activity calls above.
+
+/// `GetEnv`, `AttachCurrentThread` and `DetachCurrentThread` of the VM's
+/// table (`JNIInvokeInterface`).
+type GetEnvFn = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, i32) -> i32;
+type AttachFn = unsafe extern "C" fn(*mut c_void, *mut *mut c_void, *mut c_void) -> i32;
+type DetachFn = unsafe extern "C" fn(*mut c_void) -> i32;
+const JNI_VERSION_1_6: i32 = 0x0001_0006;
+
+/// The VM and the function in `slot` of its table (numbers from `jni.h`,
+/// `struct JNIInvokeInterface`: 4 AttachCurrentThread, 5
+/// DetachCurrentThread, 6 GetEnv). `None` before rf-platform started.
+fn vm_func<T: Copy>(slot: usize) -> Option<(*mut c_void, T)> {
+    let vm = VM.load(Ordering::SeqCst) as *mut *const *const c_void;
+    if vm.is_null() {
+        return None;
+    }
+    // SAFETY: the VM's function table; the caller names a slot with its type.
+    unsafe {
+        let table = *vm;
+        Some((vm as *mut c_void, std::mem::transmute_copy::<*const c_void, T>(&*table.add(slot))))
+    }
+}
+
+/// Detaches this thread from the VM when the thread ends, if
+/// [`thread_env`] attached it.
+struct DetachAtEnd(std::cell::Cell<bool>);
+
+impl Drop for DetachAtEnd {
+    fn drop(&mut self) {
+        if self.0.get()
+            && let Some((vm, detach)) = vm_func::<DetachFn>(5)
+        {
+            // SAFETY: this thread was attached by `thread_env` and runs no
+            // more Java code (it is ending).
+            unsafe { detach(vm) };
+        }
+    }
+}
+
+thread_local! {
+    static DETACH: DetachAtEnd = const { DetachAtEnd(std::cell::Cell::new(false)) };
+}
+
+/// The env of this thread, like [`env`], but for threads that end: a thread
+/// that this call attaches is detached again when it ends. (ART stops the
+/// app when an attached native thread ends without detaching.) A thread
+/// that was attached before stays as it is. `None` before rf-platform
+/// started (not an Android app).
+pub fn thread_env() -> Option<Env> {
+    let (vm, get_env) = vm_func::<GetEnvFn>(6)?;
+    let mut env: *mut c_void = std::ptr::null_mut();
+    // SAFETY: GetEnv of the live VM.
+    if unsafe { get_env(vm, &mut env, JNI_VERSION_1_6) } == 0 && !env.is_null() {
+        return Some(Env(env));
+    }
+    let (vm, attach) = vm_func::<AttachFn>(4)?;
+    // SAFETY: AttachCurrentThread of the live VM, no arguments.
+    if unsafe { attach(vm, &mut env, std::ptr::null_mut()) } != 0 || env.is_null() {
+        return None;
+    }
+    // (a thread that is ending has no thread-local storage left: then it
+    // stays attached, as with `env`)
+    let _ = DETACH.try_with(|d| d.0.set(true));
+    Some(Env(env))
+}
+
+/// A global reference: valid on every thread, deleted on drop.
+pub struct Global(JObject);
+
+// SAFETY: a global reference may be used and deleted on any thread.
+unsafe impl Send for Global {}
+unsafe impl Sync for Global {}
+
+impl Global {
+    /// A global reference to `obj`; `None` for null.
+    ///
+    /// # Safety
+    /// `obj` is null or a live reference of `env`'s thread.
+    pub unsafe fn new(env: &Env, obj: JObject) -> Option<Global> {
+        if obj.is_null() {
+            return None;
+        }
+        // SAFETY: a live reference.
+        let g = unsafe { env.new_global_ref(obj) };
+        (!g.is_null()).then_some(Global(g))
+    }
+
+    /// The reference, for calls.
+    pub fn get(&self) -> JObject {
+        self.0
+    }
+}
+
+impl Drop for Global {
+    fn drop(&mut self) {
+        if let Some(env) = thread_env() {
+            // SAFETY: our global reference, deleted once.
+            unsafe { env.delete_global_ref(self.0) };
+        }
+    }
+}
+
+/// A class of the app (a name like `"com.renderfi.Net"`), loaded through
+/// the activity's class loader. `FindClass` on a native thread sees only
+/// the system's classes, not the app's. Load it once and keep it.
+pub fn app_class(env: &Env, name: &str) -> Result<Global, Error> {
+    let activity = activity();
+    if activity.is_null() {
+        return Err(Error("no activity".into()));
+    }
+    env.frame(|env| {
+        // SAFETY: a live env of this thread and the live activity; methods
+        // of Context and ClassLoader with their signatures.
+        unsafe {
+            let get_loader = env.method(env.object_class(activity), "getClassLoader", "()Ljava/lang/ClassLoader;")?;
+            let Value::Object(loader) = env.call_method(activity, get_loader, Ret::Object, &[])? else { unreachable!() };
+            if loader.is_null() {
+                return Err(Error("the activity has no class loader".into()));
+            }
+            let load = env.method(env.object_class(loader), "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;")?;
+            let Value::Object(class) = env.call_method(loader, load, Ret::Object, &[Value::Object(env.string(name))])? else { unreachable!() };
+            Global::new(env, class).ok_or_else(|| Error(format!("no class {name}")))
+        }
+    })
+}
+
+impl Env {
+    /// The id of the static method `name` with `signature` of `class`.
+    ///
+    /// # Safety
+    /// `class` is a live class reference.
+    pub unsafe fn static_method(&self, class: JObject, name: &str, signature: &str) -> Result<JMethod, Error> {
+        let (n, s) = (CString::new(name).unwrap_or_default(), CString::new(signature).unwrap_or_default());
+        // 113 GetStaticMethodID
+        let id = unsafe { self.func::<unsafe extern "C" fn(*mut c_void, JObject, *const c_char, *const c_char) -> JMethod>(113)(self.0, class, n.as_ptr(), s.as_ptr()) };
+        if id.is_null() {
+            self.take_exception();
+            return Err(Error(format!("no static method {name}{signature}")));
+        }
+        Ok(id)
+    }
+
+    /// Calls the static `method` of `class` with `args`, like
+    /// [`Env::call_method`].
+    ///
+    /// # Safety
+    /// `method` is a static method of `class`, with `ret` and `args`
+    /// matching the signature.
+    pub unsafe fn call_static(&self, class: JObject, method: JMethod, ret: Ret, args: &[Value]) -> Result<Value, Error> {
+        let a: Vec<JValue> = args.iter().map(|&v| v.into()).collect();
+        type F<R> = unsafe extern "C" fn(*mut c_void, JObject, JMethod, *const JValue) -> R;
+        // 116 CallStaticObjectMethodA, 119 CallStaticBooleanMethodA,
+        // 131 CallStaticIntMethodA, 143 CallStaticVoidMethodA
+        // SAFETY: slots of jni.h with their C types.
+        let v = unsafe {
+            match ret {
+                Ret::Object => Value::Object(self.func::<F<JObject>>(116)(self.0, class, method, a.as_ptr())),
+                Ret::Bool => Value::Bool(self.func::<F<u8>>(119)(self.0, class, method, a.as_ptr()) != 0),
+                Ret::Int => Value::Int(self.func::<F<i32>>(131)(self.0, class, method, a.as_ptr())),
+                Ret::Void => {
+                    self.func::<F<()>>(143)(self.0, class, method, a.as_ptr());
+                    Value::Int(0)
+                }
+            }
+        };
+        match self.take_exception() {
+            Some(e) => Err(e),
+            None => Ok(v),
+        }
+    }
+
+    /// A new Java `byte[]` of `len` bytes (a local reference).
+    pub fn byte_array(&self, len: usize) -> Result<JObject, Error> {
+        // 176 NewByteArray
+        // SAFETY: a slot of jni.h with its C type.
+        let a = unsafe { self.func::<unsafe extern "C" fn(*mut c_void, i32) -> JObject>(176)(self.0, len.min(i32::MAX as usize) as i32) };
+        if a.is_null() {
+            return Err(self.take_exception().unwrap_or_else(|| Error("NewByteArray failed".into())));
+        }
+        Ok(a)
+    }
+
+    /// Copies `data` into the start of the `byte[]` `array`.
+    ///
+    /// # Safety
+    /// `array` is a live `byte[]` of at least `data.len()` bytes.
+    pub unsafe fn set_bytes(&self, array: JObject, data: &[u8]) {
+        // 208 SetByteArrayRegion
+        unsafe { self.func::<unsafe extern "C" fn(*mut c_void, JObject, i32, i32, *const u8)>(208)(self.0, array, 0, data.len() as i32, data.as_ptr()) }
+    }
+
+    /// Copies the start of the `byte[]` `array` into `out`.
+    ///
+    /// # Safety
+    /// `array` is a live `byte[]` of at least `out.len()` bytes.
+    pub unsafe fn get_bytes(&self, array: JObject, out: &mut [u8]) {
+        // 200 GetByteArrayRegion
+        unsafe { self.func::<unsafe extern "C" fn(*mut c_void, JObject, i32, i32, *mut u8)>(200)(self.0, array, 0, out.len() as i32, out.as_mut_ptr()) }
+    }
 }

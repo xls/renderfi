@@ -4291,18 +4291,22 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   no per-frame work.
 - **Network.** rf-http: plain HTTP over `TcpStream` everywhere; HTTPS
   through the OS stack (libcurl via rf-syslib on Linux, NSURLSession on
-  Apple, WinHTTP on Windows; Apple and Windows untested so far; Android:
-  later, through JNI). Apps with their own TLS plug in an async source.
+  Apple, WinHTTP on Windows, Java's `HttpURLConnection` on Android through
+  JNI (`rf_http::android_sys`, the Java side `com.renderfi.Net`); Apple,
+  Windows and Android untested so far). Apps with their own TLS plug in an
+  async source.
 - **rf-net (optional, not in the core).** The network layer an app ported
   from the web needs: fetch-style HTTP, WebSockets, Server-Sent Events and
   a small `localStorage` (guide: networking.md). It shares rf-http's OS
-  tables (`rf_http::curl_sys`, `rf_http::winhttp_sys`, so libcurl is opened
-  once) and adds NSURLSession, the browser's `fetch` and `WebSocket`, and a
-  mock. A transport does one exchange and nothing else; the client does
+  tables (`rf_http::curl_sys`, `rf_http::winhttp_sys`,
+  `rf_http::android_sys`, so libcurl is opened once) and adds NSURLSession,
+  the browser's `fetch` and `WebSocket`, and a mock. A transport does one exchange and nothing else; the client does
   redirects, cookies (a jar per client) and the `Check` of every URL, so
   they behave the same on every stack. libcurl has no WebSocket API before
   7.86 (and distributions build it without), so on Linux its connect-only
-  mode carries rf-net's own framing (RFC 6455). Async without a runtime:
+  mode carries rf-net's own framing (RFC 6455). Android has no WebSocket
+  client in Java: there a Java `Socket` (`SSLSocket` for wss) carries the
+  same framing. Async without a runtime:
   a request is a `Future` fed by a worker thread (a few threads of
   `rf_util::pool`; streams get their own), and `UiExecutor` runs tasks on
   the UI thread when the platform's wake says one can go on. The C API

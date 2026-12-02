@@ -9,10 +9,13 @@ The bytes go through the **network stack of the OS**:
 | Linux (and other Unix) | libcurl, opened at run time | libcurl's connect-only mode with rf-net's own WebSocket framing | tested against a local server |
 | Windows | WinHTTP | WinHTTP's WebSocket API (Windows 8 or newer) | type-checked, not run yet |
 | macOS, iOS | NSURLSession | NSURLSessionWebSocketTask (macOS 10.15, iOS 13) | type-checked, not run yet |
+| Android | Java's `HttpURLConnection`, through JNI | a Java `Socket` (`SSLSocket` for `wss://`) with rf-net's own WebSocket framing | type-checked, built into an APK, not run yet |
 | The web | the browser's `fetch` | the browser's `WebSocket` | type-checked, not run yet |
 | Tests | `MockTransport`: no network at all | the same | tested |
 
 On Linux without libcurl every request fails with `Error::Unsupported`, and the text says to install libcurl. `rf_net::system_name()` tells which stack is used.
+
+On Android, native code has no TLS library, so Java does the HTTP and the TLS (`com.renderfi.Net`, which `scripts/build_android.sh` puts into every APK). The app needs the `INTERNET` permission. Android refuses plain `http://` through Java unless the manifest allows cleartext traffic; the APKs of `build_android.sh` allow it (`android:usesCleartextTraffic="true"`), as renderfi allows `http://` on the other systems. When your app only talks HTTPS, take that line out of the manifest that `build_android.sh` writes. `HttpURLConnection` sends only GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS and TRACE: another method fails with `Error::Unsupported`.
 
 Contents: [setup](#setup), [the event loop](#requests-in-the-event-loop), [porting fetch and axios](#porting-fetch-and-axios), [streams, progress, cancel](#streams-progress-and-cancel), [WebSockets](#websockets), [event streams](#server-sent-events), [storage](#storage), [security](#security), [tests](#tests), [the C API](#the-c-api), [limits](#limits).
 
@@ -151,7 +154,7 @@ What the client does for you, as a browser does:
 ## Streams, progress and cancel
 
 - **Download in pieces**: `Request::streaming()`. The `Fetch` gives the response as soon as its headers are there; read the body with `res.chunk().await` (`Ok(None)` at the end), like `res.body.getReader()`. A slow reader holds the server back, not your memory.
-- **Upload from a stream**: `Request::post(url).stream(reader, Some(len))` (without a length it is sent chunked). On WinHTTP and Foundation a stream of unknown length is read into memory first.
+- **Upload from a stream**: `Request::post(url).stream(reader, Some(len))` (without a length it is sent chunked). On WinHTTP and Foundation a stream of unknown length is read into memory first. On Android it is sent in pieces, also without a length.
 - **Progress**: `fetch.progress()` (bytes sent and received, with the totals when known), or a callback with `Request::on_progress`.
 - **Cancel**: `fetch.abort()`, an `AbortHandle`, or drop the `Fetch`. To stop a group (a screen, a route) with one call, give the requests a cancel token: `Request::signal(&token)`; see [async work](async.md).
 - **Time limits**: `Request::timeout` for the whole request (default 30 s, from the client), `connect_timeout` for each connect. `no_timeout()` for long streams.
@@ -199,7 +202,7 @@ Named events need no listener: every event comes, with its name. (On the web rf-
 ## Security
 
 - **TLS** is checked always, unless a request says `danger_accept_invalid_certs()` (for a test server with its own certificate; never for anything else).
-- **A check** (`rf_net::Check`, the same type as renderfi's `FetchCheck`) sees every URL, each redirect, and every address a connection goes to. Set it per request (`Request::check`) or per client (`Client::check`, `Client::with_check`). libcurl and the mock tell the real address; WinHTTP and Foundation do not, so there the host is looked up and every address is checked before the request.
+- **A check** (`rf_net::Check`, the same type as renderfi's `FetchCheck`) sees every URL, each redirect, and every address a connection goes to. Set it per request (`Request::check`) or per client (`Client::check`, `Client::with_check`). libcurl and the mock tell the real address; WinHTTP, Foundation and Java's `HttpURLConnection` (Android) do not, so there the host is looked up and every address is checked before the request. Android's WebSockets check the real address.
 - **Sandboxed documents**: code that makes requests for a node of a document (a script host, a plugin) takes the document's rules with `ui.network_check(node)`. It holds the document's `OriginPolicy`: the allowed schemes and origins, and no hosts on this computer or the local network unless the policy allows them. The C API does this when `RfFetchInfo.node` is set. See [security](../security.md).
 - **No secrets in logs**: `Headers` hides `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` in `Debug` output, and no error text holds a header.
 - **Limits**: `max_bytes` (256 MiB) for a body, also after decoding; 64 MiB for a WebSocket message; 4 KiB per cookie and 3000 cookies per jar; header names and values with line breaks are refused (no header injection).
@@ -248,8 +251,7 @@ rf-gen makes the C++, Python, Swift and AngelScript bindings from the same spec.
 
 ## Limits
 
-- Android has no stack yet (every request says so).
-- WinHTTP, Foundation and the browser are type-checked but have not run.
+- WinHTTP, Foundation, Java (Android) and the browser are type-checked but have not run.
 - HTTP/1.1 and HTTP/2 are what the OS stack speaks; there is no HTTP/3 switch.
 - There is no proxy setting of rf-net's own: the OS stacks use the system's proxy (libcurl reads the usual `http_proxy` variables).
 - A cookie jar lives in memory; it is not saved when the app ends.

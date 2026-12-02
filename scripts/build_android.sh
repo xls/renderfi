@@ -148,7 +148,10 @@ cat > "$work/AndroidManifest.xml" <<EOF
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- usesCleartextTraffic: http:// works, as on the other systems
+         (rf-net sends it through Java, which refuses it by default) -->
     <application android:label="$name" android:hasCode="true" android:extractNativeLibs="false"
+        android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <!-- one activity for the app's whole life: no new one on a turn,
              a size change or a dark mode switch (the app gets Resized) -->
