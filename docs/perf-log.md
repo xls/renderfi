@@ -1553,3 +1553,138 @@ What changed:
 - Pictures have a budget of their own, from the GPU's memory (a sixteenth, 64 MB to 512 MB). A page that this frame or the frame before drew from is never cleared: the pages grow past the budget, and are given up when they were not drawn for ten seconds.
 - A picture or a layer that is out of sight is not made.
 - A picture that a frame showed a moment ago never waits for the upload budget. A new picture at a place (a node) that showed another picture never waits.
+
+## Mobile GPU pass: counts, shadows, the background, passes, device profiles (2026-12-02)
+
+The question: what does a frame of a phone app cost on the GPU, and what of it is waste on a GPU that draws in tiles (Apple, Mali, Adreno)? First the counts, then the changes that a measurement kept, then the ones it dropped.
+
+### How it was measured
+
+`cargo test --release -p rf-vulkan --test frame_costs -- --ignored --nocapture` (crates/rf-vulkan/tests/frame_costs.rs). Pages of a phone app at 1170 x 2532 px (390 x 844 at three pixels per pixel), drawn offscreen by Vulkan on a Radeon 8060S. Each page scrolls 7.3 px a frame, down and back, 240 frames. The counts are the new fields of `RenderStats`. The GPU time is the GPU's own (its timestamps, the zone `gpu.frame`), the fastest tenth of the frames.
+
+The machine did other work while this ran, and GPU times moved by a factor of 3 between runs. So variants take turns in one process (`RF_COSTS_COMPARE=before,now`), several rounds (`RF_COSTS_ROUNDS=7`), and the best time of each counts. Times of different runs must not be compared with each other. Each change has a switch that draws the old way, so both are measured on the same frames: `set_shadow_holes`, `set_background_clears`, `set_merge_passes` (and `RF_GPU_SHADOW_HOLES`, `RF_GPU_BACKGROUND`, `RF_GPU_MERGE_PASSES`).
+
+The pages: `feed` (60 cards: a picture, two lines of text, a shadow, round corners), `glass` (the feed under two bars with `backdrop-filter: blur(20px)`), `seethrough` (the feed with cards one can see through), `frost` (the feed under a sheet over all of it with `backdrop-filter: blur(3px)`), `text` (120 paragraphs), `settings` (12 groups of 6 rows: an icon, a label, a switch or a value, a line), `opacity` (90 tiles with `opacity: 0.6` and two things in each: a layer each), `opacity1` (150 plain boxes with `opacity: 0.6`).
+
+### What a frame is made of (before the changes)
+
+| page | draw calls | render passes | pipeline binds | copies | instances | overdraw | pool passes (screens) | build | record | GPU |
+|---|---|---|---|---|---|---|---|---|---|---|
+| feed | 2 | 1 | 2 | 0 | 208 | 3.63 | 0 | 20 µs | 3 µs | 233 µs |
+| glass | 19 | 16 | 19 | 2 | 245 | 5.13 | 3.29 | 13 µs | 28 µs | 470 µs |
+| seethrough | 9 | 1 | 9 | 0 | 208 | 3.63 | 0 | 20 µs | 7 µs | 278 µs |
+| frost | 9 | 7 | 9 | 1 | 215 | 6.23 | 2.43 | 23 µs | 27 µs | 473 µs |
+| text | 1 | 1 | 1 | 0 | 1018 | 1.20 | 0 | 81 µs | 3 µs | 100 µs |
+| settings | 37 | 1 | 37 | 0 | 290 | 2.97 | 0 | 31 µs | 16 µs | 263 µs |
+| opacity | 49 | 25 | 27 | 0 | 191 | 2.85 | 1.03 | 11 µs | 37 µs | 293 µs |
+| opacity1 | 1 | 1 | 1 | 0 | 41 | 1.75 | 0 | 4 µs | 2 µs | 105 µs |
+
+"Overdraw": the pixels the quads cover, over the pixels of the target (`GpuRenderer::coverage`). "Pool passes": the pixels of the pool textures that passes draw into, in screens: what a tile GPU loads and stores.
+
+What the counts say:
+
+- **Draw calls were never the cost.** A feed is 2 draw calls and a page of text is 1: every quad is an instance of 48 bytes, clips are a table that the shaders read, and nothing uses a stencil or MSAA. The 37 draw calls of the settings list take 11 to 16 µs to record.
+- **The cost is pixels**: 3.6 times the screen for a feed, and the most costly pixels were ones that nobody sees (points 1 and 2 below).
+- **Passes come from effects only**: a page without filters, group opacity or backdrops is one pass. A bar of glass is 6 passes of its own (a blur of 20 px at three pixels per pixel: halved four times, then across and down), and it cut the page into passes over the whole screen.
+- The showcase, counted without a GPU (`cargo test --release -p showcase --test gpu_counts -- --ignored --nocapture`, 155 demos at 1280 x 820 px): 92 demos have 3 draw calls or fewer and 126 have one pass. The mean is 7.7 draw calls and 3.2 passes. The heaviest: `scrolling/parallax` (136 draw calls, 81 passes, overdraw 23.5), `effects/blend-gallery` (65 passes), `effects/glass` (34 passes).
+
+### What was kept
+
+Each is a commit of its own. Every one leaves the picture the same to the bit: a shared GPU test draws both ways and compares every pixel, and no golden changed.
+
+**1. A shadow under its box is drawn only around the box.** A card with a `box-shadow` was a quad as large as the card that ran the shadow's math (four rows of a Gaussian) for every pixel, and then the card was drawn over it. Now a shadow whose next command is an opaque box is four strips around a hole (four instances; the vertex shader makes each quad from two fields a shadow does not use). A shadow that is cut out under a box one can see through gets the same strips. The hole stays a pixel inside the box, its round corners, its borders and the clip. (A first version forgot the clip: at the edge of a clip the box over the shadow is not opaque. The test found it.)
+
+| GPU time of a frame, shadow as one quad / as strips | scroll | in full |
+|---|---|---|
+| feed | 290 / 188 µs (-35%) | 300 / 199 µs |
+| seethrough | 525 / 332 µs (-37%) | 285 / 163 µs |
+| glass | 991 / 867 µs (-12%) | 1068 / 899 µs |
+| settings (no large shadow) | 343 / 327 µs | 337 / 343 µs |
+
+Overdraw of the feed: 3.63 to 2.80.
+
+**2. The background of a frame is its clear color.** Nearly every UI starts with an opaque rectangle over all of the window. The target was cleared and then that rectangle wrote every pixel again. Now the frame says that it starts with such a rectangle (`Frame::background`); the renderer clears to its color and leaves it out of its draw call. All 155 demos of the showcase have one.
+
+| GPU time of a frame, background drawn / as the clear color | scroll | in full |
+|---|---|---|
+| feed | 145 / 102 µs | 148 / 103 µs |
+| glass | 326 / 277 µs | 335 / 287 µs |
+| text | 86 / 25 µs | 62 / 23 µs |
+| settings | 232 / 188 µs | 293 / 200 µs |
+| opacity1 | 85 / 49 µs | 135 / 82 µs |
+
+About 40 to 50 µs for every frame of every page, at 3 megapixels on a desktop GPU.
+
+**3. Fewer passes over the page under backdrop filters.** A page with a backdrop filter is drawn into a pool texture, and each backdrop cut that pass in two. The last part was drawn into the texture too, and one more pass copied the texture to the frame. Now what follows the last cut is drawn straight into the frame, over the copy; and a backdrop shares the cut before it when nothing drawn since can touch its region (two bars of glass at the two ends of a page).
+
+| glass | before | now |
+|---|---|---|
+| render passes | 16 | 14 |
+| pool passes (screens) | 3.29 | 1.19 |
+| GPU time (best of 12, in turns) | 282 µs | 277 µs |
+
+The time on this GPU is the same: a desktop GPU does not pay for a pass. It was kept for what it takes away on a tile GPU, which loads and stores every tile of a pass: two passes over the whole screen. This is the one change here whose gain in time is not measured.
+
+**4. rf-vulkan: lazily allocated memory for attachments that are never stored** (the multisampled color and the depth of a 3D scene), as Metal's memoryless textures. This GPU has no such memory, so nothing changes here. On a phone it is the memory of the two images: about 44 MB for a scene of 1170 x 1170 px with 4 samples.
+
+Points 1 to 3 together, in one run (`RF_COSTS_COMPARE=before,now`, best of 7, scroll):
+
+| page | GPU time before | now | | render passes | pool passes (screens) |
+|---|---|---|---|---|---|
+| feed | 233 µs | 105 µs | -55% | 1 | 0 |
+| glass | 470 µs | 335 µs | -29% | 16 to 14 | 3.29 to 1.19 |
+| seethrough | 278 µs | 101 µs | -64% | 1 | 0 |
+| frost | 473 µs | 328 µs | -31% | 7 to 6 | 2.43 to 1.38 |
+| text | 100 µs | 54 µs | -46% | 1 | 0 |
+| settings | 263 µs | 224 µs | -15% | 1 | 0 |
+| opacity | 293 µs | 239 µs | -18% | 25 | 1.03 |
+| opacity1 | 105 µs | 65 µs | -38% | 1 | 0 |
+
+The build and record times did not change (the strips are 12 more instances in a feed).
+
+Metal, Direct3D 12 and WebGPU get the same changes: the frame code is shared (`GpuRenderer` over a `Device`), and the one shader change is in `ui.vert`, from which rf-shadergen makes the HLSL, MSL and WGSL. They were type-checked here, not run.
+
+### The CPU renderer: the picture of a shadow
+
+Not a GPU matter, but the same shadow. The CPU renderer worked out the shadow's formula for every pixel of a shadow's picture (the port's `shelf` page: 97 to 127 ms of 178 to 231 ms of raster time were `cpu.shadow`). `shadow::alphas` gives the same numbers to the bit with the work of the border only: the rows between the corners are one row, copied; in a row the pixels far inside the two edges have one value. A test compares it with the formula at every pixel.
+
+| picture of a plain shadow | each pixel | now |
+|---|---|---|
+| a card of 1100 x 900 px, blur 24 | 30.1 ms | 2.9 ms |
+| a book cover of 240 x 340 px, blur 18 | 3.2 ms | 0.8 ms |
+| a button of 200 x 60 px, blur 8 | 0.52 ms | 0.23 ms |
+| a small box with a wide blur (80 x 80 px, blur 60) | 1.83 ms | 1.87 ms |
+
+Box shadows with a radius per corner or a cut (`box_shadow_image`) are as before: the same idea fits them, it is not done. The `shelf` page itself was not run here.
+
+### Device profiles
+
+docs/device-profiles.md has the table. A renderer picks `low`, `normal` or `high` from the memory of the GPU and of the machine; the profile sets the budgets of pictures, of glyphs and paths and of kept layers, the image cache budget for the UI, the samples of 3D scenes and the cap on animation frames. Two knobs change pixels, and both were measured before a profile got them:
+
+| knob | what it does | measured | so |
+|---|---|---|---|
+| `picture_density: 2` | on a screen with three pixels per pixel a photo is kept with two thirds of its pixels (44% of the memory) and stretched | feed: 141 to 241 µs of GPU time a frame (the stretched picture is drawn by the shader for transforms) | no profile sets it: it is for an app that is short of memory |
+| `blur_sigma: 2` | a blur works on a picture halved once more | glass: 385 to 359 µs (scroll) and 280 to 280 µs (in full); frost: 410 to 405 µs; one more pass each | no profile sets it: the passes of a blur are small already |
+
+### Tried or looked at, and not done
+
+| What | Why not |
+|---|---|
+| Fewer draw calls by batching quads | Already one draw call for all quads that share a pipeline and two textures: instances, not vertices |
+| Sorting within a stacking context to avoid pipeline switches (the settings list: 37 binds) | Not built. 37 draw calls with their binds record in 11 to 16 µs, and the GPU time of that page is its pixels. An earlier measurement (`BOXES_TAKE_PLAIN` in `boxes.rs`) found that fewer batches with the larger shader cost 16 to 19% more GPU time |
+| Scissor in place of stencil for clips | There is no stencil: clips are numbers in a table that the shaders read |
+| Smaller vertex formats | An instance is 48 bytes and a frame writes only the instances that changed (a feed that scrolls: 10 KB a frame) |
+| Buffers made new in every frame | None are: the buffers of a frame slot grow to a power of two and stay |
+| Load and store of transient attachments | Already `dontCare`, and memoryless on Metal; the lazily allocated memory on Vulkan is point 4 |
+| Group opacity without a layer when the content is one shape | Already done above the renderer (the `opacity1` page has no layer). For content of several shapes that do not overlap, drawing with faded colors rounds in another order than a layer: not the same pixels, so not done |
+| One texture for many small layers (the `opacity` page: 25 passes for 24 tiles) | Not built: it changes the pool, the cache keys and the steps. It is the next thing to look at for pages with many small layers: 25 passes cost 37 µs to record, and a tile GPU pays for each |
+| An opaque box hides what is under it, in general (the card's background under its picture) | Not built. The two cases that cover a whole quad (the shadow, the background) are points 1 and 2 |
+| The partial write of the frame's buffers on Metal (`write_frame_part`) | Not done: Metal writes all instances and clips of a frame, about 10 KB for a feed. A copy of that size is under a microsecond |
+
+Found on the way, not changed: a kept layer (group opacity, a filter) counts as changed in every frame, so a frame that draws only its damage draws the box of every such layer again (the counts test sees 17,600 px at rest for one card with `opacity`). An idle app draws no frame, so this costs only while something else animates.
+
+### New counters
+
+`RenderStats` (and the profiler, with these names): `draw_calls` ("draw calls recorded"), `render_passes` ("render passes"), `pipeline_switches` ("pipeline switches"), `texture_binds` ("texture binds"), `layer_copies` ("layer copies"), `instances` ("instances"), `buffer_bytes` ("buffer bytes written"), `layer_bytes` ("layer bytes"). `GpuRenderer::coverage()` measures overdraw.
+
+A harness with no GPU gets the same numbers from `rf_render::gpu::FrameCounter`: it runs the GPU builder on each display list and counts what a renderer would do. The shared GPU test `counts.rs` compares it with the real renderer frame by frame.

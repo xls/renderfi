@@ -180,4 +180,10 @@ impl FrameCounter {
     pub fn builder(&self) -> &Builder {
         &self.builder
     }
+
+    /// The builder, to set how it builds (`Builder::set_shadow_holes` and
+    /// the like: to count a frame in two ways).
+    pub fn builder_mut(&mut self) -> &mut Builder {
+        &mut self.builder
+    }
 }

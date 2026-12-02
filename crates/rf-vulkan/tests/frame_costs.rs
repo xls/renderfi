@@ -133,7 +133,6 @@ fn median(values: &mut [f64]) -> f64 {
 struct Costs {
     stats: RenderStats,
     batches: usize,
-    steps: usize,
     overdraw: f64,
     pass_pixels: f64,
     build: f64,
@@ -198,7 +197,6 @@ fn measure(scene: &Scene, full: bool, variant: &str) -> Option<Costs> {
         for (sum, v) in sums.iter_mut().zip([r.draw_calls, r.render_passes, r.pipeline_switches, r.texture_binds, r.layer_copies, r.instances, r.buffer_bytes, s.build.batches]) {
             *sum += v;
         }
-        c.steps = c.steps.max(s.build.steps);
         let cov = gpu.coverage();
         overdraw += cov.overdraw();
         pass_pixels += cov.pass_pixels as f64 / cov.target_pixels.max(1) as f64;
@@ -247,7 +245,7 @@ fn frame_costs() {
     let variants: Vec<&str> = compare.split(',').collect();
     let rounds: usize = rf_util::env::number("RF_COSTS_ROUNDS").unwrap_or(1);
     println!("\nFrame costs, {} x {} px ({} px per pixel)", SIZE.0 * SCALE, SIZE.1 * SCALE, SCALE);
-    println!("each page scrolls 7.3 px a frame; numbers are per frame (counts: mean, times: median, in µs)\n");
+    println!("each page scrolls 7.3 px a frame; numbers are per frame, times in µs (counts: mean; build, record, frame: median; GPU: its own time from its timestamps, the fastest tenth)\n");
     for scene in scenes() {
         if only.as_ref().is_some_and(|o| !o.split(',').any(|n| n == scene.name)) {
             continue;
@@ -302,6 +300,12 @@ fn options(variant: &str) -> VulkanOptions {
 fn setup(variant: &str, gpu: &mut VulkanRenderer) {
     match variant {
         "now" | "low" | "high" | "soft-pictures" | "small-blur" => {}
+        // the renderer before the three changes below, all at once
+        "before" => {
+            gpu.set_shadow_holes(false);
+            gpu.set_background_clears(false);
+            gpu.set_merge_passes(false);
+        }
         // a shadow under its box as one quad (as before the strips)
         "whole-shadows" => gpu.set_shadow_holes(false),
         // a pass for each cut of the page under backdrop filters (as before)
