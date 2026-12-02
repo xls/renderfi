@@ -443,6 +443,18 @@ const PROBES: &[Probe] = &[
     // not wrap (nowrap): as wide as that span (gap 183; Chromium: .name
     // 104.3, .ep 104.3 x 19.59)
     probe("block-in-flex-item-span.rfml", 300.0, 80.0, &[".ep w = .name w", ".ep x = .name x", ".ep y > .name y + 10"]),
+    // a video whose poster is a binding shows the poster, like one with a
+    // literal poster, cut by the video's object-fit (gap 290; Chromium:
+    // the picture fills both boxes of 140 x 78.75, `cover`: the red band
+    // of can.png is 70 px wide, from 35 px into the box)
+    probe("video-bound-poster.rfml", 400.0, 120.0, &["pixel 48 47 = 0xff0000", "pixel 196 47 = 0xff0000", "pixel 110 47 = 0xff0000", "pixel 258 47 = 0xff0000"]).with(poster_pic),
+    // a "more" tail on a line past a line clamp has its real size, below the box (gap 231; Chromium .t 52.13 x 16 at x 0, y 79.38)
+    probe("clamp-tail-width.rfml", 300.0, 200.0, &["no warnings", "#d w = 200", "#t w > 40", "#t w < 70", "#t y > #d bottom"]),
+    // the style of a use of a component with no node joins the style of
+    // the root only when both are there: a style with no value adds no
+    // `; ` and no warning (the port's ui/parts/pic.rfml with
+    // style={item.art}; as the same spans written out in Chromium)
+    probe("component-style-merge.rfml", 300.0, 200.0, &[".a color = 16711680", ".b color = 255", ".c color = 16711680", ".d color = 255", ".c h > .a h + 3", ".d h = .c h", ".b h = .a h"]).with(chip_styles),
     // a span made a centred fit-content block (display: block; width: fit-content; margin: 0 auto) in a
     // bare <show> between blocks is a block of its own, in the middle (Chromium: x 109.6, 80.7 wide in the
     // 300 px box, right under the heading, the list 24 px under it; gap 150)
@@ -499,6 +511,15 @@ const PROBES: &[Probe] = &[
     // attribute (gap 322; Chromium: #a rgb(255, 255, 255) from the rule,
     // #b rgb(120, 120, 120) from the attribute)
     probe("322-svg-color-attribute-beats-css.rfml", 60.0, 60.0, &["#a color = 16777215", "#b color = 7895160", "pixel 9 9 = 0xffffff", "pixel 9 27 = 0x787878"]),
+    // an empty text (a bound value that is "") in an inline-flex box is no item: no gap after it (gap 321;
+    // Chromium: #a 40 x 20, as #b with no text)
+    probe("321-empty-text-flex-item.rfml", 300.0, 80.0, &["#a w = 40", "#a h = 20", "#b w = 40"]),
+    // an absolute span that holds only an inline-flex chip is as high as the chip, the chip at its top
+    // (gap 360; Chromium: #a and #c [14 14 31.39x26])
+    probe("360-abs-span-inline-flex-line.rfml", 300.0, 200.0, &["#c h = 26", "#a h = 26", "#c y = #a y", "#a y = 14"]),
+    // an absolute chip after a block is drawn also when a <show> (off or on) follows it (gap 361; Chromium:
+    // the three chips are white over the grey blocks)
+    probe("361-show-after-block-hides-line.rfml", 300.0, 330.0, &["pixel 20 20 = 0xffffff", "pixel 20 128 = 0xffffff", "pixel 20 236 = 0xffffff", "pixel 150 60 = 0x333333"]),
 ];
 
 /// The data of the probe of gap 380 (`--set n=6`).

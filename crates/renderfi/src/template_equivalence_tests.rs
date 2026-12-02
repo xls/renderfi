@@ -25,6 +25,10 @@
 //! - The parser takes away spaces alone in a box, so `<div> </div>` is
 //!   `:empty` here and not in a browser; the boxes of the hardening cases
 //!   with spaces between templates have no `.e`.
+//! - A box with no height whose only content is an absolute box in a
+//!   template does not let the margins around it collapse through it, as
+//!   the written-out box does (seed 12527631575903205630 at `RF_CASES=300`
+//!   before the chip box of the hardening cases got padding).
 //! - An absolute box in a template in a line: a space after it at the
 //!   start of the line stays, and a `::after` paints over it (seeds
 //!   306054952513236096, 12949839806637237410 of the hardening cases
@@ -42,8 +46,9 @@
 //!   pseudo-elements are blocks, on boxes that hold no text of their own
 //!   (a block in a line: the space before it is counted in the box of
 //!   the inline element before it).
-//! - An empty value alone in a flex or grid box is an empty item, and
-//!   one alone between blocks keeps their margins apart.
+//! - An empty value alone in a flex or grid box (the box's own text) is
+//!   an empty text, and one alone between blocks keeps their margins
+//!   apart. (Beside an element it is no item, gap 321.)
 //! - A span alone among blocks whose words all come from templates is a
 //!   line while they show words and a box (with the boxes of a span with
 //!   no words) while they show none, as written out; the markup decides
@@ -86,6 +91,10 @@ const CSS: &str = "
 .bl { align-items: baseline }
 .e > svg, .e > img { margin-right: 3px }
 img { width: 12px; height: 12px }
+.fr { position: relative }
+.frp { position: relative; padding: 1px }
+.sh { position: relative; height: 30px; background-color: #333 }
+.ifx { display: inline-flex; align-items: center; height: 24px; padding: 0 3px }
 ";
 
 pub(super) struct Rng(u64);
@@ -975,7 +984,7 @@ impl Gen<'_> {
         self.budget = self.budget.saturating_sub(1);
         // (a flex row only among blocks and text, not in a template: a
         // template of only it is a block, see the module docs)
-        Some(match self.r.below(if ctx == Ctx::Block { 5 } else { 3 }) {
+        Some(match self.r.below(if ctx == Ctx::Block { 8 } else { 3 }) {
             0 => {
                 // (with inline content beside the blocks: a template of
                 // only blocks among text is a block, see the module docs)
@@ -991,8 +1000,51 @@ impl Gen<'_> {
             }
             2 => N::Raw(HIDDEN[self.r.below(HIDDEN.len())]),
             3 => self.baseline_row(depth),
-            _ => self.blank_between_row(),
+            4 => self.blank_between_row(),
+            5 => self.empty_value_row(),
+            6 => self.chip_after_block(),
+            _ => self.lone_chip(),
         })
+    }
+
+    /// A positioned box with an absolute span in a template that holds only
+    /// an inline-flex chip centring its words: as high as the chip (gap 360).
+    fn lone_chip(&mut self) -> N {
+        let chip = N::El("span", "ifx".into(), vec![N::Txt(self.words().trim().to_string())]);
+        let span = N::El("span", "e ab".into(), vec![chip]);
+        let template = self.hard_template(vec![span]);
+        // (padding: an empty box whose only content is an absolute box in a
+        // template does not let margins through as the written-out one does,
+        // see the module docs)
+        N::El("div", "frp".into(), vec![template])
+    }
+
+    /// A positioned box with a positioned block, then an absolute span and
+    /// a template: the span is painted over the block (gap 361; the hit
+    /// tests see it).
+    fn chip_after_block(&mut self) -> N {
+        let chip = N::El("span", "e ab".into(), vec![N::Txt(self.words())]);
+        // (no space at the start of the line after the absolute box: see the
+        // module docs)
+        let kid = N::El("b", self.class(&["k"]), vec![N::Txt(self.words().trim_start().to_string())]);
+        let template = self.hard_template(vec![kid]);
+        N::El("div", "fr".into(), vec![N::El("div", "sh".into(), Vec::new()), chip, template])
+    }
+
+    /// A flex or grid box of an element between two values that are often
+    /// "": an empty value is no item (gap 321).
+    fn empty_value_row(&mut self) -> N {
+        let value = |g: &mut Self| {
+            let k = g.st.vals.len();
+            let v = if g.r.chance(50) { String::new() } else { g.words() };
+            g.st.vals.push(v);
+            g.st.blank.push(true);
+            N::Mix(String::new(), k, String::new())
+        };
+        let first = value(self);
+        let kid = N::El("span", self.class(&["k"]), vec![N::Txt(self.words())]);
+        let last = value(self);
+        N::El("div", if self.r.chance(50) { "fx" } else { "gr" }.into(), vec![first, kid, last])
     }
 
     /// A flex or grid box of templates of one element each with a space

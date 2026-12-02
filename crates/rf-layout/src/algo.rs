@@ -1126,7 +1126,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         for i in 0..tree.child_count(node) {
             let c = tree.child(node, i);
             let cs = tree.st(c);
-            if cs.display == Display::None {
+            if cs.display == Display::None || tree.no_box(c) {
                 hidden.push(c);
             } else if cs.display == Display::Contents && lends(tree, c) {
                 hidden.push(c);

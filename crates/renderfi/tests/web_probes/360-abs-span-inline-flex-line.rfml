@@ -1,0 +1,19 @@
+<!-- Gap 360: an absolutely positioned span (blockified) that holds only an inline-flex chip 24 px high
+     is 28 px high in renderfi, the chip 4 px under its top. Chromium: 24 px, the chip at its top.
+     Where: My stuff, Other: the "x2" corner chip of a case (`.case-chip > .chip.chip--ink`,
+     inventory.css and templates.css). Also with the web's own DOM in renderfi (examples/dom otherD).
+     #a is the span, #c the chip inside it. The button's font is the UA's 13.33 px, line-height normal.
+     Chromium (360-abs-span-inline-flex-line.html, getBoundingClientRect): #a [14 14 31.39x26]  #c [14 14 31.39x26]
+     renderfi (examples/probe):                                           #a [14 14 31.38x28]  #c [14 16 31.38x26]
+     In the app (border-box chip, 24 px): .case-chip 28 high, the chip 4 px low (Chromium 24, at the top). -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<style>
+  @font-face { font-family: 'Modern Gothic'; src: url('/fonts/modern-gothic-400.ttf'); font-weight: 100 650; }
+  @font-face { font-family: 'Modern Gothic'; src: url('/fonts/modern-gothic-900.ttf'); font-weight: 751 1000; }
+  .case { position: relative; display: flex; flex-direction: column; width: 120px; height: 100px; margin: 10px; padding: 0; border: 0; background: #222; color: white; font-family: 'Modern Gothic', sans-serif; font-size: 13.333px }
+  .cc { position: absolute; top: 4px; left: 4px }
+  .chip { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border: 1px solid currentColor; border-radius: 99px; font-size: 11px; font-weight: 800 }
+</style>
+<button class="case" type="button"><span id="a" class="cc"><span id="c" class="chip">×2</span></span></button>
+</body>
