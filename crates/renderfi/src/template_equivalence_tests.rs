@@ -984,7 +984,7 @@ impl Gen<'_> {
         self.budget = self.budget.saturating_sub(1);
         // (a flex row only among blocks and text, not in a template: a
         // template of only it is a block, see the module docs)
-        Some(match self.r.below(if ctx == Ctx::Block { 8 } else { 3 }) {
+        Some(match self.r.below(if ctx == Ctx::Block { 9 } else { 3 }) {
             0 => {
                 // (with inline content beside the blocks: a template of
                 // only blocks among text is a block, see the module docs)
@@ -1003,8 +1003,20 @@ impl Gen<'_> {
             4 => self.blank_between_row(),
             5 => self.empty_value_row(),
             6 => self.chip_after_block(),
-            _ => self.lone_chip(),
+            7 => self.lone_chip(),
+            _ => self.blocks_then_inline_rows(),
         })
+    }
+
+    /// A box with a repeat (or a show) alone in it whose rows are a block
+    /// and inline content: the blocks stay blocks, the inline content is a
+    /// line of its own after them (gap 400).
+    fn blocks_then_inline_rows(&mut self) -> N {
+        let block = N::El("div", "w".into(), vec![N::Txt(self.words())]);
+        let words = N::El("b", self.class(&["k"]), vec![N::Txt(self.words().trim_start().to_string())]);
+        let kids = if self.r.chance(70) { vec![block, words] } else { vec![words, block] };
+        let template = self.hard_template(kids);
+        N::El("div", "k".into(), vec![template])
     }
 
     /// A positioned box with an absolute span in a template that holds only

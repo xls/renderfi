@@ -84,6 +84,12 @@ impl Probe {
 
 /// The three runs of text of the paragraph probes, as a list.
 /// The number of the flex text run probe.
+/// The rows of the blocks then inline content probe: two paragraphs, then
+/// the call to action.
+fn story_rows(ui: &mut Ui) {
+    ui.set_list("rows", ["1", "2", "3"].iter().map(|n| Row::new(*n).with("n", *n)).collect());
+}
+
 /// The shows of the empty flex shows probe: off.
 fn shows_off(ui: &mut Ui) {
     ui.set_data("shown", false);
@@ -524,6 +530,11 @@ const PROBES: &[Probe] = &[
     probe("403-line-clamp-ellipsis-cut.rfml", 340.0, 80.0, &["no warnings", "#a w = 295.36", "#a lines = 1"]),
     // text-wrap: pretty moves the breaks of the last lines (gap 401); here with the default font: the lines are as many as the plain ones
     probe("401-text-wrap-pretty.rfml", 400.0, 500.0, &["no warnings", "#t w = 380", "#p w = 380"]),
+    // blocks in a <repeat> with inline content after them stay blocks: the inline content is a line of its
+    // own after them, and the first block's margin collapses through its parent (gap 400; Chromium: #a
+    // [0 16 140x92], #cta at y 88; the height of the last line depends on the font: renderfi's is 2 px
+    // deeper under the baseline)
+    probe("400-inline-after-blocks-wraps-them.rfml", 300.0, 200.0, &["#a x = 0", "#a y = 16", "#a w = 140", "#a h > 91.9", "#a h < 95", "#cta y = 88", "#cta h = 20"]).with(story_rows),
 ];
 
 /// The data of the probe of gap 380 (`--set n=6`).

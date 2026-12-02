@@ -488,7 +488,7 @@ impl Ui {
         let blank = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Text(t) if t.trim_ascii().is_empty());
         let mut k = 0;
         while k < kids.len() {
-            if !self.html_inline(doc, kids[k], flex) {
+            if !self.html_inline_at(doc, kids, k, flex) {
                 out.extend(self.build_element(doc, kids[k], errors, created));
                 k += 1;
                 continue;
@@ -542,25 +542,43 @@ impl Ui {
 
     /// Is markup node `c` a part of a run of text and inline elements in
     /// a block (`flex`: a button, where only text and spans are)? A bare
-    /// `<repeat>` or `<show>` is when it holds inline content: its rows
-    /// stand in its place, and a block among them (a span made a block, or
-    /// a div beside a span) stands on a line of its own in the line, by
-    /// the display it has when it is shown (frame.rs: a block in an
-    /// inline), so the line does not depend on what the template shows. A
-    /// template of only blocks is a block (in a button: one with any
-    /// block in it).
+    /// `<repeat>` or `<show>` is when all it holds is (white space between
+    /// blocks is no inline content): its rows stand in its place. (One
+    /// that holds blocks and inline content is when it stands beside
+    /// words: [`Ui::html_inline_at`].)
     fn html_inline(&self, doc: &Document, c: usize, flex: bool) -> bool {
         match &doc.nodes[c].kind {
             NodeKind::Text(_) => true,
             NodeKind::Element { .. } if bare_template(doc, c) => {
-                let kids = &doc.nodes[c].children;
-                let inline = |&k: &usize| self.html_inline(doc, k, flex);
-                // (white space between blocks is no inline content)
-                let blank = |k: &&usize| matches!(&doc.nodes[**k].kind, NodeKind::Text(t) if t.trim_ascii().is_empty());
-                if flex { kids.iter().all(inline) } else { kids.iter().all(|k| blank(&k)) || kids.iter().filter(|k| !blank(k)).any(inline) }
+                let blank = |k: &usize| matches!(&doc.nodes[*k].kind, NodeKind::Text(t) if t.trim_ascii().is_empty());
+                doc.nodes[c].children.iter().all(|k| blank(k) || self.html_inline(doc, *k, flex))
             }
             NodeKind::Element { tag, .. } => self.html_span(tag) || (!flex && self.type_of(tag).is_some_and(|t| self.html.as_ref().is_some_and(|h| h.inline.contains(&t)))),
         }
+    }
+
+    /// [`Ui::html_inline`] of `kids[k]`, in its place among `kids`. A bare
+    /// template that holds blocks and inline content is a piece of the
+    /// line when it stands beside words (text, or an inline element with
+    /// words, before or after it): a block in it that is shown stands on a
+    /// line of its own in that line, by the display it has then (frame.rs:
+    /// a block in an inline; gap 150), so the line does not split while
+    /// the template shows nothing. Elsewhere it is a block, and its rows
+    /// are the content of a block: its blocks stay blocks, its inline
+    /// content makes lines of its own (gap 400).
+    fn html_inline_at(&self, doc: &Document, kids: &[usize], k: usize, flex: bool) -> bool {
+        let c = kids[k];
+        if flex || !bare_template(doc, c) || self.html_inline(doc, c, flex) {
+            return self.html_inline(doc, c, flex);
+        }
+        let blank = |k: usize| matches!(&doc.nodes[k].kind, NodeKind::Text(t) if t.trim_ascii().is_empty());
+        if !doc.nodes[c].children.iter().any(|&x| !blank(x) && self.html_inline(doc, x, flex)) {
+            return false;
+        }
+        let words = |x: usize| self.html_inline(doc, x, flex) && self.html_words(doc, x);
+        let before = kids[..k].iter().rev().copied().find(|&x| !blank(x));
+        let after = kids[k + 1..].iter().copied().find(|&x| !blank(x));
+        before.is_some_and(words) || after.is_some_and(words)
     }
 
     /// Is an element with tag `tag` a span: a span type, or an element no
@@ -577,7 +595,7 @@ impl Ui {
     /// the index after it.
     fn html_run<'k>(&self, doc: &Document, kids: &'k [usize], k: usize, flex: bool) -> (&'k [usize], usize) {
         let blank = |c: usize| matches!(&doc.nodes[c].kind, NodeKind::Text(t) if t.trim_ascii().is_empty());
-        let end = (k..kids.len()).find(|&e| !self.html_inline(doc, kids[e], flex)).unwrap_or(kids.len());
+        let end = (k..kids.len()).find(|&e| !self.html_inline_at(doc, kids, e, flex)).unwrap_or(kids.len());
         let mut run = &kids[k..end];
         while run.first().is_some_and(|&c| blank(c)) {
             run = &run[1..];
@@ -639,10 +657,10 @@ impl Ui {
         }
         let in_line = |kids: &[usize], flex: bool| {
             let Some(k) = kids.iter().position(|&c| c == i) else { return false };
-            if !self.html_inline(doc, i, flex) {
+            if !self.html_inline_at(doc, kids, k, flex) {
                 return false;
             }
-            let start = (0..k).rev().find(|&s| !self.html_inline(doc, kids[s], flex)).map_or(0, |s| s + 1);
+            let start = (0..k).rev().find(|&s| !self.html_inline_at(doc, kids, s, flex)).map_or(0, |s| s + 1);
             self.html_line_run(doc, self.html_run(doc, kids, start, flex).0)
         };
         if bare_template(doc, p) {

@@ -1,0 +1,20 @@
+<!-- Gap 400: inside a <repeat>, blocks followed by an inline-level box (an inline-flex <a>) all go into one
+     anonymous line box (`anonymous-text`). CSS wraps only the inline run in an anonymous block: the blocks stay
+     blocks, and the first one's top margin collapses through its parent.
+     Where: a story's blocks (ui/screens/story-body.rfml): the paragraphs, then the story's Cta (`a.btn.art-cta`,
+     display inline-flex), all rows of one <repeat>. The first paragraph's 16px margin no longer collapses through
+     `.art-blocks`: the blocks start 8px higher and the paragraphs sit 8px lower than in Chromium.
+     Chromium (400-inline-after-blocks-wraps-them.html, the same boxes with no repeat): #a [0 16 140x92], the
+     two p at y 16 and 52, #cta at y 88.
+     renderfi (examples/probe --size 300x200): #a [0 0 140x110]: one anonymous line [0 0 140x110] holds both p and
+     the <a>; the first p's margin stays inside #a. With no <repeat> (the <show>s written out), renderfi is right. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<style>
+  .col { width: 140px }
+  p { margin: 16px 0 0; height: 20px; background: #888 }
+  .cta { display: inline-flex; height: 20px; margin-top: 16px; background: #4a4 }
+</style>
+<div class="col" style="height: 0"></div>
+<div id="a" class="col"><repeat each={rows}><show when={item.n != "3"}><p>one</p></show><show when={item.n == "3"}><a id="cta" class="cta">go</a></show></repeat></div>
+</body>
