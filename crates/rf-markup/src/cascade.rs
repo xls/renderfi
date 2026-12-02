@@ -48,7 +48,10 @@ pub(crate) struct Entry {
 /// The sheets of a large app have rules for every screen; on one screen
 /// most of them need a class that no node has
 /// ([`Element::document_may_have`]), and are not tested at all.
-fn needs(sel: &Selector) -> Box<[(crate::Name, Box<str>)]> {
+/// The names a selector needs (see `needs`).
+type Needs = Box<[(crate::Name, Box<str>)]>;
+
+fn needs(sel: &Selector) -> Needs {
     use crate::Name;
     fn walk(sel: &Selector, out: &mut [Vec<Box<str>>; 4], depth: usize) {
         for c in &sel.parts {
@@ -277,7 +280,7 @@ struct ShapeRules {
     by_tag: FxMap<String, Vec<u32>>,
     rest: Vec<u32>,
     /// Per rule: the names its selector needs (see `needs`).
-    needs: Vec<Box<[(crate::Name, Box<str>)]>>,
+    needs: Vec<Needs>,
 }
 
 impl ShapeRules {
@@ -1083,7 +1086,7 @@ impl Index {
     /// give `el` (an element of a picture with the classes `classes`), in
     /// cascade order: the normal ones, then the `!important` ones. Only
     /// [`SHAPE_PROPERTIES`] and custom properties.
-    pub(crate) fn shape_declarations<E: Element>(&self, el: E, classes: &[&str], viewport: (f32, f32), may_have: Option<&dyn Fn(crate::Name, &str) -> bool>) -> Vec<&Declaration> {
+    pub(crate) fn shape_declarations<E: Element>(&self, el: E, classes: &[&str], viewport: (f32, f32), may_have: Option<crate::MayHave>) -> Vec<&Declaration> {
         let sr = &self.shape_rules;
         let mut hits: Vec<(u64, u32)> = Vec::new();
         let mut test = |list: &[u32]| {

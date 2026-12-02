@@ -933,6 +933,10 @@ impl Selector {
     }
 }
 
+/// Whether an element with a name is anywhere (see
+/// [`StyleIndex::shape_declarations`]).
+pub type MayHave<'a> = &'a dyn Fn(Name, &str) -> bool;
+
 /// What a name is the name of ([`Element::document_may_have`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Name {
@@ -2183,7 +2187,7 @@ impl StyleIndex {
     /// a name (a tag, an id, a class, an attribute). A rule that needs a
     /// name that is nowhere is passed over without a test: the rules of a
     /// large app are mostly for other screens. `None`: every rule is tested.
-    pub fn shape_declarations<E: Element>(&self, element: E, classes: &[&str], viewport: (f32, f32), may_have: Option<&dyn Fn(Name, &str) -> bool>) -> Vec<&Declaration> {
+    pub fn shape_declarations<E: Element>(&self, element: E, classes: &[&str], viewport: (f32, f32), may_have: Option<MayHave>) -> Vec<&Declaration> {
         self.inner.shape_declarations(element, classes, viewport, may_have)
     }
 

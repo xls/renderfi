@@ -218,7 +218,7 @@ pub(crate) fn shape_declarations(index: Option<&rf_markup::StyleIndex>, host: El
             _ => picture.contains(&(kind_of(k), name)),
         }
     };
-    let filter: Option<&dyn Fn(rf_markup::Name, &str) -> bool> = if over.is_empty() && props.is_empty() { Some(&may_have) } else { None };
+    let filter: Option<rf_markup::MayHave> = if over.is_empty() && props.is_empty() { Some(&may_have) } else { None };
     let mut out = Vec::new();
     // (the custom properties of each element: None, those of the svg node)
     let mut own_vars: Vec<Option<Arc<Vars>>> = vec![None; shapes.len()];
