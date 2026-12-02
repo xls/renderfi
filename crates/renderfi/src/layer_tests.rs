@@ -280,8 +280,9 @@ fn scrolling_above_kept_layers_moves_them_and_keeps_their_pictures() {
     };
     let mut before = versions(&frame(&mut ui));
     assert_eq!(before.len(), 2);
-    // (y, the flat layer keeps its picture: whole pixels keep it on the pixel grid)
-    for (y, flat_kept) in [(40.0, true), (41.0, true), (63.5, false)] {
+    // (y, the flat layer keeps its picture: whole pixels keep it on the
+    // pixel grid, and a scroll offset is painted on the grid: 63.5 as 64)
+    for (y, flat_kept) in [(40.0, true), (41.0, true), (63.5, true)] {
         ui.set_scroll_offset(page, 0.0, y);
         let list = frame(&mut ui);
         let now = versions(&list);

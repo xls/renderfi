@@ -153,6 +153,14 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_POINTER_LOCK` | `1` or `0` | 0 | none | The window example of rf-platform locks the pointer. |
 | `RF_PROBE` | text | not set | none | The web probe test of renderfi runs only the probes whose file name has this text, and prints what it found. |
 | `RF_RECORD` | a path | not set | `rf_testkit::Recorder` | rf-testkit writes the steps of a test to this file. |
+| `RF_SCALE_ALLOCS` | `1` or `0` | 0 | none | The scale benchmark of renderfi counts the callers of each allocation (slow). |
+| `RF_SCALE_DENSITY` | a number | 3 | none | The scale benchmark of renderfi: device pixels per CSS pixel. |
+| `RF_SCALE_DOC` | `1` or `0` | 0 | none | The scale benchmark of renderfi: the document scrolls, not a box in it. |
+| `RF_SCALE_FRAMES` | a number | 480 | none | The scale benchmark of renderfi: how many frames of flinging each length runs. |
+| `RF_SCALE_N` | text | 10,50,100,200,400 | none | The scale benchmark of renderfi: the numbers of cards, with commas. |
+| `RF_SCALE_PAGE` | a path | not set | none | The scale benchmark of renderfi flings this page instead of its own. |
+| `RF_SCALE_TOUCH` | `1` or `0` | 0 | none | The scale benchmark of renderfi changes a class on one node in every frame. |
+| `RF_SCALE_ZONES` | `1` or `0` | 0 | none | The scale benchmark of renderfi prints the trace zones per frame. |
 | `RF_SECONDS` | a number | 900 | none | The random UI test of renderfi stops after this many seconds. |
 | `RF_SEED` | a number | set by each test | none | The seed of the random tests. A failing test prints the seed to run again. |
 | `RF_SHOT_DIR` | a path | not set | none | The modeler's GPU picture tests write their GPU and CPU pictures into this folder. |
