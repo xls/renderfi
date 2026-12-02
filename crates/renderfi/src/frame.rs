@@ -842,6 +842,73 @@ fn inside(ink: Bounds, off: (f32, f32), clip: Bounds) -> crate::kept::Whole {
     [ink[0] - off.0 >= clip[0] && ink[2] - off.0 <= clip[2], ink[1] - off.1 >= clip[1] && ink[3] - off.1 <= clip[3]]
 }
 
+/// `b` grown on each side by `by` times its own width and height (the
+/// room around a view in which pictures count as near; image_cache.rs).
+fn grow(b: Bounds, by: f32) -> Bounds {
+    let (w, h) = ((b[2] - b[0]).max(1.0) * by, (b[3] - b[1]).max(1.0) * by);
+    [b[0] - w, b[1] - h, b[2] + w, b[3] + h]
+}
+
+/// Where an `image` node is for the image cache (`FrameState::near_images`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ImageSeen {
+    /// Some of it shows in the window.
+    pub(crate) visible: bool,
+    /// It is within the room around every box that clips it and around
+    /// the window (`prefetch` times their sizes).
+    pub(crate) near: bool,
+    /// For the order of decodes: shown, its distance from the top of the
+    /// view; else its distance from the view.
+    pub(crate) order: f32,
+}
+
+impl ImageSeen {
+    /// `r`: the content box on screen; `view`: the part of the window the
+    /// boxes that clip it leave (`open`: not empty, else the last part that
+    /// was not); `near`: the room around them.
+    fn of(r: Rect, view: Bounds, near: Bounds, open: bool) -> ImageSeen {
+        let b = [r.x, r.y, r.x + r.width, r.y + r.height];
+        let dx = (view[0] - b[2]).max(b[0] - view[2]).max(0.0);
+        let dy = (view[1] - b[3]).max(b[1] - view[3]).max(0.0);
+        // (a box with no size yet, inside the view, shows too)
+        let empty_box = r.width < 0.5 || r.height < 0.5;
+        let cut = intersection(b, view);
+        let visible = open && ((cut[0] < cut[2] && cut[1] < cut[3]) || (empty_box && dx <= 0.0 && dy <= 0.0));
+        let near = b[0] <= near[2] && b[2] >= near[0] && b[1] <= near[3] && b[3] >= near[1];
+        let order = if visible { (b[1] - view[1]).max(0.0) } else { dx + dy };
+        ImageSeen { visible, near: visible || near, order }
+    }
+}
+
+/// For `FrameState::lifted_far`: per node between, the scroll offset and
+/// the clip of its children (`None`: not known), and a list to reuse.
+type Between = (FastMap<NodeId, Option<((f32, f32), Bounds)>>, Vec<NodeId>);
+
+/// A node to visit in `FrameState::near_images`: its scroll offset above,
+/// the near area, the view, whether the view is not empty, and the 2D
+/// transforms above.
+type NearStep = (NodeId, (f32, f32), Bounds, Bounds, bool, Option<Transform>);
+
+/// What the nodes above a node give to the view of an intersection
+/// observer (`FrameState::observer_view`): kept per node for one pass.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ViewStep {
+    /// A node at or above is not shown.
+    nothing: bool,
+    /// A node above the observer's root moves it (a transform, fixed).
+    above_moves: bool,
+    /// A node at or below the root is drawn elsewhere than its layout place.
+    moves: bool,
+    /// The root is at or above.
+    inside_root: bool,
+    clip: Bounds,
+    off: (f32, f32),
+}
+
+impl ViewStep {
+    const START: ViewStep = ViewStep { nothing: false, above_moves: false, moves: false, inside_root: false, clip: ALL, off: (0.0, 0.0) };
+}
+
 /// A node whose children are drawn in parts (they cross in 3D,
 /// space3d.rs), while the display list is built. Every child is recorded
 /// once, one after the other. Then `close` puts the parts in paint order.
@@ -911,6 +978,8 @@ struct OpenChunk {
     phase: (f32, f32),
     /// The opacity of the layer.
     opacity: f32,
+    /// See `Chunk::view`.
+    view: Bounds,
 }
 /// The clip a native widget gave a child it placed (`NodeLayout::clip`).
 const POP_OWN_CLIP: u16 = 4;
@@ -1152,6 +1221,11 @@ pub(crate) struct FrameState {
     positioned_dirty: bool,
     /// `Context::structure_version` when `auto_lifted` was made.
     positioned_version: u64,
+    /// What `layers` were made from: the structure version and the sizes
+    /// of `lifted`, `auto_lifted` and `top`. With the same, and no node
+    /// on `lift_path` styled again, the layers are the same
+    /// (`layers_wanted`).
+    layers_key: Option<(u64, usize, usize, usize)>,
     /// Nodes with `position: fixed`, also the ones under a transform
     /// (which are placed as absolute nodes, so not in `fixed`).
     declared_fixed: FastSet<NodeId>,
@@ -2046,6 +2120,16 @@ fn same_layout(old: &ComputedStyle, new: &ComputedStyle, whole_text: bool) -> bo
 
 /// Round a box's edges to the device pixel grid (painting only; layout keeps
 /// exact values). Sharp edges instead of edges blurred over two pixels.
+impl FrameState {
+    /// A scroll offset on the device pixel grid (the display list paints
+    /// a scroll container's content there).
+    #[inline]
+    fn on_grid(&self, (x, y): (f32, f32)) -> (f32, f32) {
+        let s = if self.pixel_scale > 0.0 { self.pixel_scale } else { 1.0 };
+        ((x * s).round() / s, (y * s).round() / s)
+    }
+}
+
 fn snap(r: Rect, scale: f32) -> Rect {
     let s = if scale > 0.0 { scale } else { 1.0 };
     let (x0, y0) = ((r.x * s).round() / s, (r.y * s).round() / s);
@@ -9462,6 +9546,9 @@ impl FrameState {
         if self.keep_styled {
             self.styled_nodes.extend(restyled.iter().map(|r| r.0));
         }
+        // (the layers follow the styles of the lifted nodes and of the
+        // nodes above them: a node styled elsewhere changes none)
+        let layers_touched = !self.lifted.is_empty() && restyled.iter().any(|(id, _)| self.lift_path.contains(id) || self.lifted.contains(id));
         drop(restyled);
         // (every node has its style: the frame before is not looked at again)
         if !self.before.is_empty() {
@@ -9477,7 +9564,7 @@ impl FrameState {
             }
             self.resolve_offsets(ctx);
             self.lift_positioned(ctx);
-            if !self.lifted.is_empty() || !self.layers.is_empty() {
+            if self.layers_wanted(ctx, layers_touched) {
                 self.build_layers(ctx, root);
             }
             self.step_glides(inputs.now);
@@ -9698,7 +9785,9 @@ impl FrameState {
         }
         self.resolve_offsets(ctx);
         self.lift_positioned(ctx);
-        if !self.lifted.is_empty() || !self.layers.is_empty() {
+        // (a new layout may change what the layers read: which nodes have
+        // a box, which are spans)
+        if self.layers_wanted(ctx, true) {
             self.build_layers(ctx, root);
         }
         self.step_glides(inputs.now);
@@ -10007,6 +10096,23 @@ impl FrameState {
         // (another paint order: no kept piece holds)
         self.kept.drop_all();
         self.style_moved = true;
+    }
+
+    /// Must `build_layers` run? Not when nothing it reads changed: the
+    /// tree's structure, the sets of lifted and top layer nodes, the
+    /// styles of the nodes on `lift_path` and the layout (`touched`: one
+    /// was styled again, or the update laid out). A page with hundreds of positioned boxes (a feed of cards)
+    /// then pays nothing for them when one label changes.
+    fn layers_wanted(&mut self, ctx: &Context, touched: bool) -> bool {
+        if self.lifted.is_empty() && self.layers.is_empty() {
+            return false;
+        }
+        let key = Some((ctx.structure_version(), self.lifted.len(), self.auto_lifted.len(), self.top.len()));
+        if !touched && key == self.layers_key {
+            return false;
+        }
+        self.layers_key = key;
+        true
     }
 
     fn build_layers(&mut self, ctx: &Context, root: NodeId) {
@@ -10951,58 +11057,141 @@ impl FrameState {
     /// effects do not move boxes), and the boxes that clip above the root
     /// do not cut its view, as on the web. `Inside::All` where it is not
     /// known (a transform, a node drawn out of tree order).
-    pub(crate) fn observer_view(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, parent: NodeId, root: Option<NodeId>, grow: Bounds, scroll_grow: &dyn Fn((f32, f32)) -> Bounds) -> crate::skip::Inside {
+    ///
+    /// `memo` keeps what the nodes above give, per node, for the other
+    /// parents of the same pass (same `root`, `grow` and `scroll_grow`):
+    /// a feed of cards with an observed node each costs one step per card,
+    /// not a walk to the root per card.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn observer_view(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, parent: NodeId, root: Option<NodeId>, grow: Bounds, scroll_grow: &dyn Fn((f32, f32)) -> Bounds, memo: &mut FastMap<NodeId, ViewStep>) -> crate::skip::Inside {
         use crate::skip::Inside;
-        let mut path: Vec<NodeId> = std::iter::successors(Some(parent), |&n| ctx.node(n).and_then(|n| n.parent)).collect();
-        if self.root.is_none() || path.last().copied() != self.root {
-            return Inside::Nothing; // not in the tree that shows
-        }
-        if path.iter().any(|&n| self.layout_style(n).is_none_or(|s| s.layout.display == L::Display::None)) || (!self.skips.is_empty() && path.iter().any(|&p| self.skips.skipped(p))) {
-            return Inside::Nothing;
-        }
-        if let Some(r) = root {
-            // (a node that is not inside the root is never in its view)
-            let Some(at) = path.iter().position(|&n| n == r) else { return Inside::Nothing };
-            // (the nodes above the root move the root and the nodes inside alike)
-            if path[at + 1..].iter().any(|&p| self.fixed.contains(&p) || self.layout(p).is_some_and(|l| l.style.paint.transform.is_some() || l.transform_animating)) {
-                return Inside::All;
+        let Some(top) = self.root else { return Inside::Nothing };
+        // the nodes from `parent` up to the first one in the memo (or the top)
+        let mut path: Vec<NodeId> = Vec::new();
+        let mut cur = parent;
+        let mut state = loop {
+            if let Some(s) = memo.get(&cur) {
+                break *s;
             }
+            path.push(cur);
+            match ctx.node(cur).and_then(|n| n.parent) {
+                Some(p) => cur = p,
+                // (not in the tree that shows)
+                None if cur != top => break ViewStep { nothing: true, ..ViewStep::START },
+                None => {
+                    let (w, h) = (f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2));
+                    let clip = match root {
+                        None => [-grow[0], -grow[1], w + grow[2], h + grow[3]],
+                        Some(_) => [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY],
+                    };
+                    break ViewStep { clip, inside_root: root.is_none(), ..ViewStep::START };
+                }
+            }
+        };
+        for &p in path.iter().rev() {
+            state = self.view_step(ctx, scroll, state, p, root, grow, scroll_grow);
+            memo.insert(p, state);
         }
-        let Some(origin) = self.layout(parent).map(|l| (l.rect.x, l.rect.y)) else { return Inside::Nothing };
-        if self.spaces || self.lift_path.contains(&parent) {
+        if state.nothing || (root.is_some() && !state.inside_root) {
+            return Inside::Nothing; // (not shown, or not inside the root)
+        }
+        if state.above_moves {
             return Inside::All;
         }
-        let (w, h) = (f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2));
-        let mut clip: Bounds = match root {
-            None => [-grow[0], -grow[1], w + grow[2], h + grow[3]],
-            Some(_) => [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY],
-        };
-        let mut off = (0.0f32, 0.0f32);
-        let mut inside_root = root.is_none();
-        path.reverse();
-        for &p in &path {
-            let Some(pl) = self.layout(p) else { return Inside::All };
-            let ps = &pl.style.paint;
-            if inside_root && (ps.transform.is_some() || pl.transform_animating || pl.layout_animating || pl.placing().is_some() || pl.child_space().is_some() || self.lifted.contains(&p) || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p))) {
-                return Inside::All;
+        let Some(origin) = self.layout(parent).map(|l| (l.rect.x, l.rect.y)) else { return Inside::Nothing };
+        if self.spaces || self.lift_path.contains(&parent) || state.moves {
+            return Inside::All;
+        }
+        Inside::Clip { clip: state.clip, off: state.off, origin }
+    }
+
+    /// For intersection observers with the window as the root: the nodes
+    /// for which `want` is true whose subtree draws inside `view` (window
+    /// coordinates, grown by the observer's margin), with each scroll
+    /// container's box grown by `scroll_grow` as `observer_view` grows it.
+    /// A subtree whose ink (`ink_of`) is all outside is not entered; below
+    /// a node drawn elsewhere than its layout place (a transform, also a
+    /// 3D one) nothing is left out. False when that is not known (the tree
+    /// changed since the update): then nothing was found.
+    pub(crate) fn near_nodes(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, view: Bounds, scroll_grow: &dyn Fn((f32, f32)) -> Bounds, want: &dyn Fn(NodeId) -> bool, out: &mut Vec<NodeId>) -> bool {
+        let Some(root) = self.root else { return false };
+        if !self.tree_fresh(ctx) {
+            return false;
+        }
+        self.ink_sync(ctx);
+        let mut ink = std::mem::take(&mut self.ink.get_mut().at);
+        // (node, scroll offset above, the clip, nothing is left out below)
+        let mut stack: Vec<(NodeId, (f32, f32), Bounds, bool)> = vec![(root, (0.0, 0.0), view, true)];
+        while let Some((id, mut off, mut clip, mut cull)) = stack.pop() {
+            if want(id) {
+                out.push(id);
             }
-            let b = pl.style.layout.border;
-            let pad = [pl.rect.x + b.left - off.0, pl.rect.y + b.top - off.1, pl.rect.x + pl.rect.width - b.right - off.0, pl.rect.y + pl.rect.height - b.bottom - off.1];
-            if Some(p) == root {
-                clip = [pad[0] - grow[0], pad[1] - grow[1], pad[2] + grow[2], pad[3] + grow[3]];
-                inside_root = true;
-            } else if inside_root && ps.clip && !(root.is_none() && self.viewport == Some(p)) {
-                // (the window is the clip of the viewport: the margin grows it, so it cuts nothing here)
-                let g = scroll_grow((pad[2] - pad[0], pad[3] - pad[1]));
-                clip = intersection(clip, [pad[0] - g[0], pad[1] - g[1], pad[2] + g[2], pad[3] + g[3]]);
+            let Some(n) = ctx.node(id).filter(|n| !n.children.is_empty()) else { continue };
+            let Some(l) = self.layout(id) else { continue };
+            let ps = &l.style.paint;
+            if ps.transform.is_some() || l.transform_animating || l.layout_animating || l.placing().is_some() || l.child_space().is_some() || self.lifted.contains(&id) || self.fixed.contains(&id) || self.sticky.contains(&id) || self.glides.offset(id).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&id)) {
+                cull = false;
             }
-            if ps.clip
-                && let Some(s) = scroll.get(&p)
-            {
-                off = (off.0 + s.0, off.1 + s.1);
+            if ps.clip {
+                if cull && self.viewport != Some(id) {
+                    let b = l.style.layout.border;
+                    let pad = [l.rect.x + b.left - off.0, l.rect.y + b.top - off.1, l.rect.x + l.rect.width - b.right - off.0, l.rect.y + l.rect.height - b.bottom - off.1];
+                    let g = scroll_grow((pad[2] - pad[0], pad[3] - pad[1]));
+                    clip = intersection(clip, [pad[0] - g[0], pad[1] - g[1], pad[2] + g[2], pad[3] + g[3]]);
+                }
+                if let Some(s) = scroll.get(&id) {
+                    off = (off.0 + s.0, off.1 + s.1);
+                }
+            }
+            for &c in n.children.iter().rev() {
+                if cull && outside(self.ink_of(ctx, &mut ink, c), off, clip) {
+                    continue;
+                }
+                stack.push((c, off, clip, cull));
             }
         }
-        Inside::Clip { clip, off, origin }
+        self.ink.get_mut().at = ink;
+        true
+    }
+
+    /// One node of the way down to an observed node: what it adds to the
+    /// view of the nodes inside it (`observer_view`).
+    #[allow(clippy::too_many_arguments)]
+    fn view_step(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, mut s: ViewStep, p: NodeId, root: Option<NodeId>, grow: Bounds, scroll_grow: &dyn Fn((f32, f32)) -> Bounds) -> ViewStep {
+        let _ = ctx;
+        if self.layout_style(p).is_none_or(|st| st.layout.display == L::Display::None) || (!self.skips.is_empty() && self.skips.skipped(p)) {
+            s.nothing = true;
+        }
+        let Some(pl) = self.layout(p) else {
+            s.moves = true;
+            return s;
+        };
+        let ps = &pl.style.paint;
+        let moving = ps.transform.is_some() || pl.transform_animating;
+        // (the nodes above the root move the root and the nodes inside alike)
+        if root.is_some() && !s.inside_root && Some(p) != root && (self.fixed.contains(&p) || moving) {
+            s.above_moves = true;
+        }
+        if s.inside_root && (moving || pl.layout_animating || pl.placing().is_some() || pl.child_space().is_some() || self.lifted.contains(&p) || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p))) {
+            s.moves = true;
+        }
+        let off = s.off;
+        let b = pl.style.layout.border;
+        let pad = [pl.rect.x + b.left - off.0, pl.rect.y + b.top - off.1, pl.rect.x + pl.rect.width - b.right - off.0, pl.rect.y + pl.rect.height - b.bottom - off.1];
+        if Some(p) == root {
+            s.clip = [pad[0] - grow[0], pad[1] - grow[1], pad[2] + grow[2], pad[3] + grow[3]];
+            s.inside_root = true;
+        } else if s.inside_root && ps.clip && !(root.is_none() && self.viewport == Some(p)) {
+            // (the window is the clip of the viewport: the margin grows it, so it cuts nothing here)
+            let g = scroll_grow((pad[2] - pad[0], pad[3] - pad[1]));
+            s.clip = intersection(s.clip, [pad[0] - g[0], pad[1] - g[1], pad[2] + g[2], pad[3] + g[3]]);
+        }
+        if ps.clip
+            && let Some(sc) = scroll.get(&p)
+        {
+            s.off = (off.0 + sc.0, off.1 + sc.1);
+        }
+        s
     }
 
     /// For observers: the border box of `node` from its parent's corner
@@ -11243,15 +11432,24 @@ impl FrameState {
                 todo.extend(children.iter().map(|&c| (c, false)));
                 continue;
             }
+            // (a node turned or moved by a plain 2D transform at rest: what
+            // it and its subtree draw, turned with it)
+            let turn = l.and_then(|l| self.turn_of(ctx, n, l));
             let mut b = match l {
                 None => NO_INK,
                 Some(l) if l.style.layout.display == L::Display::None || l.is_span => NO_INK,
-                Some(l) => self.own_ink(ctx, n, l, canvas),
+                Some(l) => self.own_ink(ctx, n, l, canvas, turn.is_some()),
             };
             if below && b != ALL {
                 for &c in children {
                     b = union(b, get(ink, c).unwrap_or(ALL));
                 }
+            }
+            if let Some(m) = turn
+                && b != ALL
+                && b[0] <= b[2]
+            {
+                b = bounds_of(rf_render::map_rect(&m, &Rect::new(b[0], b[1], b[2] - b[0], b[3] - b[1])));
             }
             if ink.len() <= i {
                 ink.resize(i + 1, (0, NO_INK));
@@ -11422,15 +11620,32 @@ impl FrameState {
     #[cfg(test)]
     pub(crate) fn own_ink_for_tests(&self, ctx: &Context, node: NodeId) -> Option<[f32; 4]> {
         let l = self.layout(node)?;
-        Some(self.own_ink(ctx, node, l, ctx.registry().find(atoms::CANVAS))).filter(|b| *b != ALL)
+        Some(self.own_ink(ctx, node, l, ctx.registry().find(atoms::CANVAS), false)).filter(|b| *b != ALL)
+    }
+
+    /// The matrix of a node with a plain 2D transform at rest, in layout
+    /// coordinates (for its ink: `ink_of`). `None` without one, and where
+    /// it is not known from the node alone (it moves from frame to frame,
+    /// a widget placed it, a pose, 3D).
+    fn turn_of(&self, ctx: &Context, id: NodeId, l: &NodeLayout) -> Option<Transform> {
+        let t = l.style.paint.transform.as_deref()?;
+        if l.transform_animating || l.layout_animating || l.placing().is_some() || t.preserve_3d || t.backface_hidden || t.is_3d() || (!self.poses.is_empty() && self.poses.contains_key(&id)) {
+            return None;
+        }
+        match self.placement(ctx, &HashMap::new(), id, l, (0.0, 0.0))? {
+            Placement::Offset((x, y)) => Some([1.0, 0.0, 0.0, 1.0, -x, -y]),
+            Placement::Matrix(m) => Some(m),
+            Placement::Space { .. } => None,
+        }
     }
 
     /// What node `id` itself can draw (see `ink_of`).
-    fn own_ink(&self, ctx: &Context, id: NodeId, l: &NodeLayout, canvas: Option<TypeId>) -> Bounds {
+    /// `turned`: the node's transform is applied by the caller (`turn_of`).
+    fn own_ink(&self, ctx: &Context, id: NodeId, l: &NodeLayout, canvas: Option<TypeId>, turned: bool) -> Bounds {
         let ps = &l.style.paint;
         // drawn somewhere else than its box, or past it
         if l.placing().is_some()
-            || ps.transform.is_some()
+            || (ps.transform.is_some() && !turned)
             || ps.effects.is_some()
             || l.clip().is_some()
             || l.child_space().is_some()
@@ -11633,7 +11848,9 @@ impl FrameState {
                     }
                     continue;
                 }
-                if leave == 0 && clip != ALL && !(layered && self.lift_path.contains(&id)) && outside(self.ink_of(ctx, &mut ink, id), off, clip) {
+                // (also on the way to a lifted node, and the lifted node
+                // itself: the clip there is the one of the nodes between)
+                if (leave == 0 || leave == PASS || leave == LIFTED) && clip != ALL && outside(self.ink_of(ctx, &mut ink, id), off, clip) {
                     continue;
                 }
                 // A node entered in tree order: its kept piece, if it holds.
@@ -11671,7 +11888,7 @@ impl FrameState {
                     }
                     if leave & POP_LAYER != 0 {
                         // the node's subtree is recorded: add it as a layer
-                        let OpenChunk { parent, at, phase, opacity } = open.pop().expect("opened when the node was entered");
+                        let OpenChunk { parent, at, phase, opacity, view } = open.pop().expect("opened when the node was entered");
                         let list = std::mem::replace(&mut dl, parent);
                         let ps = &l.style.paint;
                         let effects = ps.effects.as_deref();
@@ -11686,7 +11903,7 @@ impl FrameState {
                             }));
                             versions += 1;
                             let grid = snapping.then_some(self.pixel_scale);
-                            let chunk = crate::layers::Chunk { list: Arc::new(list), bounds, mask, version: versions, recorded: clock, used: clock, grid, phase };
+                            let chunk = crate::layers::Chunk { list: Arc::new(list), bounds, mask, version: versions, recorded: clock, used: clock, grid, phase, view };
                             crate::layers::emit(&mut dl, id, &chunk, at, ps, opacity);
                             chunks.insert(id, chunk);
                         }
@@ -11725,7 +11942,7 @@ impl FrameState {
                     // (the span holds no layer: it fades what it holds here)
                     if leave & PASS != 0 {
                         let (next, op) = (child_toward(ctx, id, target), parent_opacity * l.style.paint.opacity);
-                        stack.push(if next == target { (target, op, off, LIFTED, snapping, NodeId::NULL, quiet, ALL) } else { (next, op, off, PASS, snapping, target, quiet, ALL) });
+                        stack.push(if next == target { (target, op, off, LIFTED, snapping, NodeId::NULL, quiet, clip) } else { (next, op, off, PASS, snapping, target, quiet, clip) });
                         continue;
                     }
                     // a piece of text is drawn by its text node; a box in it
@@ -11792,10 +12009,21 @@ impl FrameState {
                 if let Some(g) = self.glides.offset(id).filter(|_| self.paint_root != Some(id)) {
                     off = (off.0 - g.0, off.1 - g.1);
                 }
+                // the clip of the children below a transform: the clip
+                // around the node seen from inside it (`ALL`: not known)
+                let mut turned_clip = ALL;
+                // the part of a layer that is recorded (`Chunk::view`)
+                let mut layer_view = ALL;
                 match self.placement(ctx, scroll, id, l, off) {
                     None => {}
                     Some(Placement::Offset(moved)) => off = moved,
                     Some(Placement::Matrix(m)) => {
+                        // (a transform that moves from frame to frame keeps
+                        // its kept pieces: they hold all of the subtree)
+                        if clip != ALL && !animating && let Some(inv) = rf_render::invert(&m) {
+                            let r = rf_render::map_rect(&inv, &Rect::new(clip[0], clip[1], clip[2] - clip[0], clip[3] - clip[1]));
+                            turned_clip = bounds_of(r);
+                        }
                         dl.push_transform(m, animating);
                         leave |= POP_TRANSFORM;
                         kept.unmovable();
@@ -11859,7 +12087,13 @@ impl FrameState {
                         // (where a sticky node inside is drawn follows boxes
                         // outside the layer and the scrolling: recorded every time)
                         let sticky_inside = || (!self.sticky.is_empty() && self.sticky.iter().any(|&s| is_under(ctx, s, id))) || (!self.attached.is_empty() && self.attached.iter().any(|&s| is_under(ctx, s, id)));
-                        if let Some(chunk) = chunks.get_mut(&id).filter(|c| c.recorded >= changed && c.grid == grid && same_phase(c) && !sticky_inside()) {
+                        // the view around the layer, in its coordinates
+                        // (a layer with a transform of its own keeps all of its
+                        // subtree: a new transform then uses the picture again)
+                        let base = if leave & POP_TRANSFORM != 0 { ALL } else { clip };
+                        let outer = if base == ALL { ALL } else { [base[0] - at.0, base[1] - at.1, base[2] - at.0, base[3] - at.1] };
+                        let holds = |c: &crate::layers::Chunk| c.view == ALL || (outer != ALL && c.view[0] <= outer[0] && c.view[1] <= outer[1] && c.view[2] >= outer[2] && c.view[3] >= outer[3]);
+                        if let Some(chunk) = chunks.get_mut(&id).filter(|c| c.recorded >= changed && c.grid == grid && same_phase(c) && holds(c) && !sticky_inside()) {
                             // nothing inside changed: the kept picture, and the
                             // subtree is not visited
                             chunk.used = clock;
@@ -11878,7 +12112,19 @@ impl FrameState {
                         // record the subtree with this node's corner at 0,0
                         // (the recording is a list of its own; kept pieces of the
                         // nodes inside it are parts of that list)
-                        open.push(OpenChunk { parent: std::mem::take(&mut dl), at, phase, opacity: op });
+                        // (what is far from the view is left out: a layer
+                        // that fits in the view grown by its size holds all)
+                        // (a node that clips draws inside its box)
+                        let ink_at = if ps.clip { bounds_of(l.rect) } else { self.ink_of(ctx, &mut ink, id) };
+                        let view = if outer == ALL {
+                            ALL
+                        } else {
+                            let g = grow(outer, 1.0);
+                            let i = [ink_at[0] - off.0 - at.0, ink_at[1] - off.1 - at.1, ink_at[2] - off.0 - at.0, ink_at[3] - off.1 - at.1];
+                            if i[0] >= g[0] && i[1] >= g[1] && i[2] <= g[2] && i[3] <= g[3] { ALL } else { g }
+                        };
+                        layer_view = view;
+                        open.push(OpenChunk { parent: std::mem::take(&mut dl), at, phase, opacity: op, view });
                         leave |= POP_LAYER;
                         kept.unmovable();
                         op = 1.0;
@@ -12035,7 +12281,11 @@ impl FrameState {
                         leave |= POP_CLIP;
                     }
                     if let Some(s) = scroll.get(&id) {
-                        child_off = (off.0 + s.0, off.1 + s.1);
+                        // (painted on the device pixel grid, as browsers do:
+                        // a fling between pixels then moves every box by
+                        // whole pixels, and kept pieces and layers hold)
+                        let (sx, sy) = if snapping { self.on_grid(*s) } else { *s };
+                        child_off = (off.0 + sx, off.1 + sy);
                     }
                 }
                 if piece {
@@ -12050,18 +12300,21 @@ impl FrameState {
                 if leave & (POPS | CLOSE_KEPT) != 0 {
                     stack.push((id, op, off, leave, snapping, NodeId::NULL, quiet, ALL));
                 }
-                // the clip of the children: in a transform the coordinates
-                // are others (nothing is culled there). A layer's picture is
-                // kept while the clips above it move, so it holds all of its
-                // subtree, but the layer node's own clip moves with it (`r`
-                // is at its corner now): what is outside that box is never
-                // seen, and is not recorded (as without the layer: a node
-                // asleep out there must not be drawn with old values when
-                // its parent becomes a layer).
-                let clip = if leave & POP_TRANSFORM != 0 {
-                    ALL
-                } else if leave & POP_LAYER != 0 {
-                    if ps.clip { bounds_of(r) } else { ALL }
+                // the clip of the children: below a 2D transform the clip
+                // around the node seen from inside it (the box around the
+                // turned clip; nothing is culled below a 3D one or one that
+                // moves). A layer's picture is kept while the clips above
+                // it move, so it holds the part of its subtree near the view
+                // (`Chunk::view`; all of it when that fits), and the layer
+                // node's own clip moves with it (`r` is at its corner now):
+                // what is outside that box is never seen, and is not
+                // recorded (as without the layer: a node asleep out there
+                // must not be drawn with old values when its parent becomes
+                // a layer).
+                let clip = if leave & POP_LAYER != 0 {
+                    if ps.clip { intersection(bounds_of(r), layer_view) } else { layer_view }
+                } else if leave & POP_TRANSFORM != 0 {
+                    if ps.clip && turned_clip != ALL { intersection(turned_clip, bounds_of(r)) } else { turned_clip }
                 } else if ps.clip {
                     intersection(clip, bounds_of(r))
                 } else {
@@ -12075,7 +12328,7 @@ impl FrameState {
                 // child, else through the nodes between
                 let toward = |to: NodeId| {
                     let next = child_toward(ctx, id, to);
-                    if next == to { (to, op, child_off, LIFTED, snapping, NodeId::NULL, quiet, ALL) } else { (next, op, child_off, PASS, snapping, to, quiet, ALL) }
+                    if next == to { (to, op, child_off, LIFTED, snapping, NodeId::NULL, quiet, clip) } else { (next, op, child_off, PASS, snapping, to, quiet, clip) }
                 };
                 if pass {
                     stack.push(toward(target));
@@ -12096,8 +12349,11 @@ impl FrameState {
                 // from the layer to the node and back to the layer for ever.
                 let tree = ctx.tree();
                 let holds = |e: &&Lifted| if e.fixed { !tree.is_ancestor(e.node, id) } else { e.node != id && tree.is_ancestor(id, e.node) };
+                // (a lifted node that draws only outside the clip of the
+                // nodes between: not entered, see `lifted_far`)
+                let mut between: Between = (FastMap::default(), Vec::new());
                 if let Some(layer) = layer {
-                    stack.extend(layer.iter().rev().filter(|e| e.z >= 0).filter(holds).map(lifted));
+                    stack.extend(layer.iter().rev().filter(|e| e.z >= 0).filter(holds).filter(|e| e.fixed || clip == ALL || !self.lifted_far(ctx, scroll, id, child_off, clip, e.node, &mut between, &mut ink)).map(lifted));
                 }
                 // the order of the children: the one their widget asked for,
                 // in a 3D space from back to front, else the tree's
@@ -12119,7 +12375,7 @@ impl FrameState {
                 // Many children in tree order (a long list): the test is
                 // made for a group of them at a time (`InkGroups`). Not
                 // when a child must be visited whatever it draws.
-                let groups = (cull && ordered.is_none() && kids.len() >= GROUPED && !(layered && self.lift_path.contains(&id))).then(|| {
+                let groups = (cull && ordered.is_none() && kids.len() >= GROUPED).then(|| {
                     let (kept, mut place) = {
                         let mut i = self.ink.borrow_mut();
                         (i.groups.remove(&id), std::mem::take(&mut i.place))
@@ -12173,7 +12429,7 @@ impl FrameState {
                             stack.push((run[0], op, child_off, RUN_CLOSE, snapping, NodeId::NULL, quiet, clip));
                         }
                         for &c in run.iter().rev() {
-                            if cull && !(layered && self.lift_path.contains(&c)) && outside(self.ink_of(ctx, &mut ink, c), child_off, clip) {
+                            if cull && outside(self.ink_of(ctx, &mut ink, c), child_off, clip) {
                                 continue;
                             }
                             stack.push((c, op, child_off, 0, snapping, NodeId::NULL, run_quiet, clip));
@@ -12195,7 +12451,7 @@ impl FrameState {
                     self.ink.borrow_mut().groups.insert(id, groups);
                 }
                 if let Some(layer) = layer {
-                    stack.extend(layer.iter().rev().filter(|e| e.z < 0).filter(holds).map(lifted));
+                    stack.extend(layer.iter().rev().filter(|e| e.z < 0).filter(holds).filter(|e| e.fixed || clip == ALL || !self.lifted_far(ctx, scroll, id, child_off, clip, e.node, &mut between, &mut ink)).map(lifted));
                 }
             }
             self.walk = stack;
@@ -12448,7 +12704,8 @@ impl FrameState {
     /// images not in this set wait.
     pub(crate) fn playing_images(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, viewport: (f32, f32)) -> HashSet<String> {
         let mut out = HashSet::new();
-        for l in self.layouts.iter().flatten() {
+        // (the nodes that show pixels, not every node of the page)
+        for l in self.image_nodes.iter().filter_map(|&n| self.layout(n)) {
             if !matches!(l.image(), Some(Graphic::Pixels(_))) || ctx.get(l.id, atoms::PLAYING) == Ok(Value::Bool(false)) {
                 continue;
             }
@@ -12461,46 +12718,222 @@ impl FrameState {
         out
     }
 
-    /// Where the content boxes of many nodes are on screen: `f(node,
-    /// layout, box, clip)` for each node that has a layout, with `clip`
-    /// the part of the screen the boxes above it let it show in (the
-    /// scroll containers and other clipping boxes). The box is the same as
-    /// `rect_to_screen` gives, but a node without a transform of its own
-    /// is placed from its parent's transform, and the clip is found once
-    /// per parent: a grid of thousands of pictures costs one walk up the tree.
-    pub(crate) fn screen_boxes(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, nodes: impl Iterator<Item = NodeId>, mut f: impl FnMut(NodeId, &NodeLayout, Rect, Rect)) {
-        const ALL: Rect = Rect { x: -1e30, y: -1e30, width: 2e30, height: 2e30 };
-        let mut parents: HashMap<NodeId, (Option<Transform>, Rect)> = HashMap::new();
+    /// For the display list: is all that the lifted node `target` draws
+    /// outside the clip, when it is drawn from the layer of `from`? `off`
+    /// and `clip` are those of the children of `from`; the nodes between
+    /// add their scroll offsets and clips, as the walk toward `target`
+    /// does (`between` keeps them per parent of a target, for the other
+    /// targets of the layer). False when that is not known: a node
+    /// between is drawn elsewhere than its layout place, or fades. So a
+    /// feed of cards with a positioned badge each costs the cards in view,
+    /// not a walk toward every badge.
+    #[allow(clippy::too_many_arguments)]
+    fn lifted_far(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, from: NodeId, off: (f32, f32), clip: Bounds, target: NodeId, between: &mut Between, ink: &mut Vec<(u32, Bounds)>) -> bool {
+        let Some(parent) = ctx.node(target).and_then(|n| n.parent) else { return false };
+        // (each node between is worked out once per layer: the cards of a
+        // feed share all but their own)
+        let (between, path) = (&mut between.0, &mut between.1);
+        path.clear();
+        let mut cur = parent;
+        let mut at = loop {
+            if cur == from {
+                break Some((off, clip));
+            }
+            if let Some(&known) = between.get(&cur) {
+                break known;
+            }
+            path.push(cur);
+            match ctx.node(cur).and_then(|n| n.parent) {
+                Some(p) => cur = p,
+                None => return false,
+            }
+        };
+        for &p in path.iter().rev() {
+            at = at.and_then(|(mut off, mut clip)| {
+                let pl = self.layout(p)?;
+                let ps = &pl.style.paint;
+                // (a lifted node between is drawn at its layout place: it
+                // moves nothing)
+                if pl.transform_animating || pl.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || pl.placing().is_some() || pl.child_space().is_some() || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p)) {
+                    return None;
+                }
+                // a transform between: the clip seen from inside it
+                if ps.transform.is_some() {
+                    match self.placement(ctx, scroll, p, pl, off)? {
+                        Placement::Offset(moved) => off = moved,
+                        Placement::Matrix(m) => {
+                            let inv = rf_render::invert(&m)?;
+                            if clip != ALL {
+                                clip = bounds_of(rf_render::map_rect(&inv, &Rect::new(clip[0], clip[1], clip[2] - clip[0], clip[3] - clip[1])));
+                            }
+                        }
+                        Placement::Space { .. } => return None,
+                    }
+                }
+                if !ps.clip {
+                    return Some((off, clip));
+                }
+                let r = pl.rect;
+                let clip = intersection(clip, [r.x - off.0, r.y - off.1, r.x + r.width - off.0, r.y + r.height - off.1]);
+                let off = scroll.get(&p).map_or(off, |s| (off.0 + s.0, off.1 + s.1));
+                Some((off, clip))
+            });
+            between.insert(p, at);
+        }
+        let Some((off, clip)) = at else { return false };
+        outside(self.ink_of(ctx, ink, target), off, clip)
+    }
+
+    /// For the image cache (image_cache.rs): the `image` nodes that are on
+    /// screen or near it, found by a walk down the tree that does not go
+    /// into a subtree whose ink (`ink_of`) is all far from the view. A
+    /// box that clips (a scroll container, a card with `overflow:
+    /// hidden`) and the window count as near up to `prefetch` times their
+    /// own size around them. `f(node, content box on screen, seen)` for
+    /// each node the walk meets; the nodes below a box that is drawn
+    /// somewhere else than its layout place (a transform, a motion, a
+    /// fixed or sticky box, a lifted box) go to `slow`: `image_boxes`
+    /// places them one by one (also the nodes below a 3D transform). A
+    /// scroll frame costs the nodes near the view, not the length of the
+    /// page. False when that is not known (the tree changed since the
+    /// update): then nothing was called.
+    pub(crate) fn near_images(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, window: (f32, f32), prefetch: f32, slow: &mut Vec<NodeId>, mut f: impl FnMut(NodeId, Rect, ImageSeen)) -> bool {
+        let Some(root) = self.root else { return false };
+        if !self.tree_fresh(ctx) {
+            return false;
+        }
+        self.ink_sync(ctx);
+        let mut ink = std::mem::take(&mut self.ink.get_mut().at);
+        let win: Bounds = [0.0, 0.0, window.0, window.1];
+        // (node, scroll offset above, the near area, the view, the view
+        // is not empty, the 2D transforms above: the area and the view are
+        // seen from inside them, as boxes around the turned ones)
+        let mut stack: Vec<NearStep> = vec![(root, (0.0, 0.0), grow(win, prefetch), win, true, None)];
+        let turned = |m: &Transform, b: Bounds| -> Bounds {
+            match rf_render::invert(m) {
+                Some(inv) => bounds_of(rf_render::map_rect(&inv, &Rect::new(b[0], b[1], b[2] - b[0], b[3] - b[1]))),
+                None => NO_INK,
+            }
+        };
+        while let Some((id, mut off, mut near, mut view, open, mut turns)) = stack.pop() {
+            let Some(l) = self.layout(id) else { continue };
+            if l.style.layout.display == L::Display::None {
+                continue;
+            }
+            let ps = &l.style.paint;
+            if l.layout_animating || l.placing().is_some() || l.child_space().is_some() || self.lifted.contains(&id) || self.fixed.contains(&id) || self.sticky.contains(&id) || self.glides.offset(id).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&id)) {
+                self.images_below(ctx, id, slow);
+                continue;
+            }
+            if ps.transform.is_some() || l.transform_animating {
+                match self.placement(ctx, scroll, id, l, off) {
+                    None => {}
+                    Some(Placement::Offset(moved)) => off = moved,
+                    Some(Placement::Matrix(m)) => {
+                        near = turned(&m, near);
+                        view = turned(&m, view);
+                        turns = Some(turns.map_or(m, |t| rf_render::mul(&t, &m)));
+                    }
+                    Some(Placement::Space { .. }) => {
+                        self.images_below(ctx, id, slow);
+                        continue;
+                    }
+                }
+            }
+            if self.image_nodes.contains(&id) {
+                let c = l.content;
+                let local = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
+                let seen = ImageSeen::of(local, view, near, open);
+                f(id, turns.map_or(local, |t| rf_render::map_rect(&t, &local)), seen);
+            }
+            let kids = match ctx.node(id) {
+                Some(n) if !n.children.is_empty() && !(!self.skips.is_empty() && self.skips.skipped(id)) => &n.children[..],
+                _ => continue,
+            };
+            let (mut near, mut view, mut open, mut off) = (near, view, open, off);
+            if ps.clip {
+                let r = l.rect;
+                let b = [r.x - off.0, r.y - off.1, r.x + r.width - off.0, r.y + r.height - off.1];
+                near = intersection(near, grow(b, prefetch));
+                let v = intersection(view, b);
+                if v[0] < v[2] && v[1] < v[3] {
+                    view = v;
+                } else {
+                    open = false;
+                }
+                if let Some(s) = scroll.get(&id) {
+                    off = (off.0 + s.0, off.1 + s.1);
+                }
+            }
+            // (a long list: a group of children at a time, when the display
+            // list made the groups)
+            let groups = self.ink.get_mut().groups.get(&id).filter(|g| g.children == kids.len()).map(|g| g.bounds.clone());
+            for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
+                if groups.as_ref().and_then(|g| g.get(k).copied().flatten()).is_some_and(|b| outside(b, off, near)) {
+                    continue;
+                }
+                for &c in chunk.iter().rev() {
+                    if outside(self.ink_of(ctx, &mut ink, c), off, near) {
+                        continue;
+                    }
+                    stack.push((c, off, near, view, open, turns));
+                }
+            }
+        }
+        self.ink.get_mut().at = ink;
+        true
+    }
+
+    /// The `image` nodes at and below `id` (a subtree the walk of
+    /// `near_images` does not place).
+    fn images_below(&self, ctx: &Context, id: NodeId, out: &mut Vec<NodeId>) {
+        let mut todo = vec![id];
+        while let Some(n) = todo.pop() {
+            if self.image_nodes.contains(&n) {
+                out.push(n);
+            }
+            if let Some(node) = ctx.node(n) {
+                todo.extend(node.children.iter().copied());
+            }
+        }
+    }
+
+    /// Where `image` nodes are on screen, one at a time (for the image
+    /// cache: the nodes `near_images` does not place, the nodes laid out
+    /// since the last pass, and all of them where the walk is not known).
+    /// `f(node, content box on screen, seen)`, with what is near as in
+    /// `near_images`.
+    pub(crate) fn image_boxes(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, nodes: impl Iterator<Item = NodeId>, window: (f32, f32), prefetch: f32, mut f: impl FnMut(NodeId, Rect, ImageSeen)) {
+        let win: Bounds = [0.0, 0.0, window.0, window.1];
+        // per parent: the boxes that clip at and above it, from the outside in
+        let mut parents: HashMap<NodeId, (Bounds, Bounds, bool)> = HashMap::new();
         for id in nodes {
             let Some(l) = self.layout(id) else { continue };
-            let plain = !self.spaces && l.placing().is_none() && l.style.paint.transform.is_none() && !self.fixed.contains(&id) && !self.sticky.contains(&id);
-            let parent = ctx.node(id).and_then(|n| n.parent);
-            let (t, clip) = match parent {
-                Some(p) => *parents.entry(p).or_insert_with(|| {
-                    let t = self.layout(p).and_then(|pl| {
-                        let t = self.to_screen(ctx, scroll, p).ok()?;
-                        // a child of a scroll container moves with its scroll
-                        let s = if pl.style.paint.clip { scroll.get(&p).copied().unwrap_or((0.0, 0.0)) } else { (0.0, 0.0) };
-                        Some(rf_render::mul(&t, &[1.0, 0.0, 0.0, 1.0, -s.0, -s.1]))
-                    });
-                    // the boxes at and above the parent that clip
-                    let mut clip = ALL;
-                    let mut cur = Some(p);
-                    while let Some(c) = cur {
-                        if let Some(cl) = self.layout(c).filter(|cl| cl.style.paint.clip && self.viewport != Some(c)) {
-                            clip = clip.intersect(&self.rect_to_screen(ctx, scroll, c, cl.rect));
-                        }
-                        cur = ctx.node(c).and_then(|n| n.parent);
+            let Some(p) = ctx.node(id).and_then(|n| n.parent) else { continue };
+            let (near, view, open) = *parents.entry(p).or_insert_with(|| {
+                let mut clips = Vec::new();
+                let mut cur = Some(p);
+                while let Some(c) = cur {
+                    if let Some(cl) = self.layout(c).filter(|cl| cl.style.paint.clip && self.viewport != Some(c)) {
+                        let r = self.rect_to_screen(ctx, scroll, c, cl.rect);
+                        clips.push([r.x, r.y, r.x + r.width, r.y + r.height]);
                     }
-                    (t, clip)
-                }),
-                None => (None, ALL),
-            };
-            let r = match t.filter(|_| plain) {
-                Some(t) => rf_render::map_rect(&t, &l.content),
-                None => self.rect_to_screen(ctx, scroll, id, l.content),
-            };
-            f(id, l, r, clip);
+                    cur = ctx.node(c).and_then(|n| n.parent);
+                }
+                let (mut near, mut view, mut open) = (grow(win, prefetch), win, true);
+                for b in clips.iter().rev() {
+                    near = intersection(near, grow(*b, prefetch));
+                    let v = intersection(view, *b);
+                    if v[0] < v[2] && v[1] < v[3] && open {
+                        view = v;
+                    } else {
+                        open = false;
+                    }
+                }
+                (near, view, open)
+            });
+            let r = self.rect_to_screen(ctx, scroll, id, l.content);
+            f(id, r, ImageSeen::of(r, view, near, open));
         }
     }
 
@@ -12644,10 +13077,21 @@ impl FrameState {
             && let Some(s) = scroll.get(&id) {
                 child_off = (off.0 + s.0, off.1 + s.1);
             }
+        // A child whose subtree draws nowhere near the point is not
+        // visited (the ink bounds are in layout coordinates; they hold the
+        // nodes drawn out of tree order too). Not in 3D, as in the display
+        // list, and not while a change waits for `ink_sync`.
+        let prune = !self.spaces && self.kept.ink_clean() && self.tree_fresh(ctx) && self.hit_prunes();
+        let at = (x + child_off.0, y + child_off.1);
+        let away = |b: Bounds| at.0 < b[0] - CULL_MARGIN || at.0 > b[2] + CULL_MARGIN || at.1 < b[1] - CULL_MARGIN || at.1 > b[3] + CULL_MARGIN;
         // a lifted node below `id`: straight to it when it is a child,
-        // else through the nodes between
+        // else through the nodes between (not when what is on the way
+        // draws nowhere near the point: a feed of cards with a badge each)
         let toward = |to: NodeId| {
             let next = child_toward(ctx, id, to);
+            if prune && away(self.ink_of(ctx, &mut self.ink.borrow_mut().at, next)) {
+                return None;
+            }
             self.hit(ctx, scroll, next, x, y, child_off, all, if next == to { Visit::Lifted } else { Visit::Toward(to) }, inner.as_ref())
         };
         if let Visit::Toward(to) = visit {
@@ -12669,13 +13113,6 @@ impl FrameState {
         // Children that cross in 3D have no one order: under the pointer
         // the one nearest to the eye is hit (after the ones painted over them).
         let crossing = ordered.as_ref().filter(|o| o.crossing()).map_or(0, |o| o.sorted);
-        // A child whose subtree draws nowhere near the point is not
-        // visited (the ink bounds are in layout coordinates). Not with
-        // nodes drawn out of tree order or 3D, as in the display list, and
-        // not while a change waits for `ink_sync`.
-        let prune = !layered && !self.spaces && self.kept.ink_clean() && self.tree_fresh(ctx) && self.hit_prunes();
-        let at = (x + child_off.0, y + child_off.1);
-        let away = |b: Bounds| at.0 < b[0] - CULL_MARGIN || at.0 > b[2] + CULL_MARGIN || at.1 < b[1] - CULL_MARGIN || at.1 > b[3] + CULL_MARGIN;
         // (many children in tree order: a group of them at a time, see `InkGroups`)
         let groups = (prune && ordered.is_none() && children.len() >= GROUPED).then(|| {
             let mut ink = self.ink.borrow_mut();

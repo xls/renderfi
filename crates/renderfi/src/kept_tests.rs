@@ -568,11 +568,12 @@ fn rows_below_a_scroll_container_move_with_it_at_any_depth() {
     assert!(painted[1].0 >= 40, "the first steps record all rows in view: {painted:?}");
     assert!(painted[4..].iter().all(|&(p, _)| p <= 4 + 4 * 2 * crate::kept::RUN), "nodes recorded and pieces used per step: {painted:?}");
     assert!(painted[4..].iter().all(|&(_, r)| r >= 1), "nodes recorded and pieces used per step: {painted:?}");
-    // a scroll by a part of a pixel moves no run: all rows in view are recorded
+    // a scroll by a part of a pixel is painted on the pixel grid (as in
+    // browsers): the runs move by whole pixels and are used again
     ui.set_scroll_offset(page, 0.0, 400.5);
     ui.update(400.0, 400.0);
     ui.display_list();
-    assert_eq!(ui.stats().reused, 0, "no run is used at an offset off the pixel grid");
+    assert!(ui.stats().reused >= 1, "runs are used again at an offset painted on the pixel grid");
     check(&mut ui, "half a pixel");
 }
 

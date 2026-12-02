@@ -1723,6 +1723,7 @@ impl Ui {
         }
         self.signal_reruns = 0;
         self.observers_frame_done(); // the loop rule starts again next frame
+        rf_trace::zone!(_after = "ui.after");
         // list items (markers.rs) and CSS counters follow the tree (counters.rs)
         self.markers_items();
         self.counters_pass();

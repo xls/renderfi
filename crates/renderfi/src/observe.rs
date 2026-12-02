@@ -725,8 +725,11 @@ impl Ui {
         if !(self.observers.dirty || laid || moving || self.observers.waiting) {
             return false; // (an idle frame ends here)
         }
+        rf_trace::zone!("ui.observe");
         self.observers.stats.passes += 1;
-        let resize = self.observers.dirty || laid || self.observers.waiting;
+        // (sizes do not change when only the view moves: a scroll frame
+        // looks at no resize observer)
+        let resize = self.observers.dirty || relayout || layout != self.observers.layout || self.observers.waiting;
         let relaid = relayout || layout != self.observers.layout;
         (self.observers.layout, self.observers.view, self.observers.dirty) = (layout, view, false);
         let time = self.now();
@@ -983,7 +986,32 @@ impl Ui {
             }
             *seen != Seen::OUT
         };
-        let parent_list: Vec<NodeId> = parents.keys().copied().collect();
+        // The parents to look at. With the window as the root: those near
+        // the view (a walk down the tree that leaves out what draws far
+        // from it, `FrameState::near_nodes`), and those with a node that
+        // was in view or past a threshold (it may have left). The others
+        // stay out of view: nothing to tell. A feed of cards with an
+        // observed picture each costs the cards near the view.
+        let near = match (root, view) {
+            (None, Some(v)) if !fresh => {
+                let mut found = Vec::new();
+                let want = |n: NodeId| parents.contains_key(&n);
+                self.frame.near_nodes(&self.ctx, &self.input.scroll, v, &|size| resolve_margin(&scroll_margin, size), &want, &mut found).then_some(found)
+            }
+            _ => None,
+        };
+        let parent_list: Vec<NodeId> = match near {
+            Some(found) => {
+                let hot = parents.iter().filter(|(_, g)| g.as_ref().is_none_or(|g| g.groups.iter().any(|x| x.1 > 0))).map(|(&p, _)| p);
+                let mut list: Vec<NodeId> = hot.chain(found).collect();
+                list.sort_unstable();
+                list.dedup();
+                list
+            }
+            None => parents.keys().copied().collect(),
+        };
+        // (what the nodes above give to the view, shared by the parents)
+        let mut memo = rf_util::FastMap::default();
         for parent in parent_list {
             let Some(kids) = self.ctx.node(parent).map(|n| n.children.clone()) else {
                 parents.remove(&parent);
@@ -1012,7 +1040,7 @@ impl Ui {
             };
             let inside = match view {
                 None => Inside::Nothing,
-                Some(_) => self.frame.observer_view(&self.ctx, &self.input.scroll, parent, root, grow, &|size| resolve_margin(&scroll_margin, size)),
+                Some(_) => self.frame.observer_view(&self.ctx, &self.input.scroll, parent, root, grow, &|size| resolve_margin(&scroll_margin, size), &mut memo),
             };
             for (chunk, group) in kids.chunks(GROUP).zip(&mut groups.groups) {
                 if group.0[0] > group.0[2] {
@@ -1043,8 +1071,9 @@ impl Ui {
             }
             parents.insert(parent, Some(groups));
         }
-        // nodes whose parent is not filed (a node observed before it had one)
-        let filed: Vec<NodeId> = nodes.keys().copied().filter(|n| self.ctx.node(*n).and_then(|x| x.parent).is_none_or(|p| !parents.contains_key(&p))).collect();
+        // nodes whose parent is not filed (a node observed before it had
+        // one; a node that moved comes with a new layout)
+        let filed: Vec<NodeId> = if fresh || relaid { nodes.keys().copied().filter(|n| self.ctx.node(*n).and_then(|x| x.parent).is_none_or(|p| !parents.contains_key(&p))).collect() } else { Vec::new() };
         for n in filed {
             if let Some(p) = self.ctx.node(n).and_then(|x| x.parent) {
                 parents.insert(p, None);

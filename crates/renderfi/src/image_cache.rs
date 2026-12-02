@@ -69,6 +69,11 @@ pub struct ImageStats {
     pub queued: usize,
     pub held: usize,
     pub running: usize,
+    /// `image` nodes whose place on screen the cache worked out, added up
+    /// over all passes. A pass after a scroll looks at the nodes near the
+    /// view, not at every picture of the page: this grows with what is in
+    /// view, not with the length of the page.
+    pub placed: u64,
 }
 
 /// Where the cache gets a picture's file again (for a larger copy, or
@@ -341,7 +346,7 @@ impl Ui {
         let pass = c.pass;
         // (before the first render the scale is not known: 1)
         let scale = if self.frame.pixel_scale > 0.0 { self.frame.pixel_scale } else { 1.0 };
-        let window = rf_render::Rect::new(0.0, 0.0, self.viewport.0, self.viewport.1);
+        let window = self.viewport;
         let prefetch = c.prefetch;
         // nodes laid out since the last pass may show another picture:
         // those are looked at even when they are far from the screen
@@ -349,12 +354,31 @@ impl Ui {
         // (sorted again only when the set changed; tree order is close to
         // the order of creation)
         let mut nodes = std::mem::take(&mut self.loader.cache.nodes);
-        if std::mem::take(&mut self.frame.image_nodes_changed) {
+        let nodes_changed = std::mem::take(&mut self.frame.image_nodes_changed);
+        if nodes_changed {
             nodes.clear();
             nodes.extend(self.frame.image_nodes.iter().copied());
             nodes.sort_unstable();
         }
-        let mut dead = Vec::new();
+        // nodes that lost their box (only a new layout or a new set takes it)
+        let dead: Vec<NodeId> = if stats.relayout || nodes_changed { nodes.iter().copied().filter(|&n| self.frame.layout(n).is_none()).collect() } else { Vec::new() };
+        // where the nodes are: a walk that costs what is near the view
+        // (`near_images`), then one at a time the nodes it does not place
+        // and the fresh ones; all one at a time where the walk is not known
+        let mut seen: Vec<(NodeId, rf_render::Rect, crate::frame::ImageSeen)> = Vec::new();
+        let mut slow = Vec::new();
+        if self.frame.near_images(&self.ctx, &self.input.scroll, window, prefetch, &mut slow, |id, r, s| seen.push((id, r, s))) {
+            if !fresh.is_empty() {
+                let met: std::collections::HashSet<NodeId> = seen.iter().map(|s| s.0).chain(slow.iter().copied()).collect();
+                slow.extend(fresh.iter().copied().filter(|n| !met.contains(n)));
+            }
+        } else {
+            slow = nodes.clone();
+        }
+        if !slow.is_empty() {
+            self.frame.image_boxes(&self.ctx, &self.input.scroll, slow.into_iter(), window, prefetch, |id, r, s| seen.push((id, r, s)));
+        }
+        self.loader.cache.stats.placed += seen.len() as u64;
         let mut asks: Vec<(NodeId, bool)> = Vec::new();
         let mut touched: Vec<String> = Vec::new();
         {
@@ -362,32 +386,16 @@ impl Ui {
             let entries = &mut self.loader.cache.entries;
             // per picture: the largest size and the best priority its nodes ask for
             let mut acc: HashMap<&str, ((u32, u32), u32)> = HashMap::new();
-            let src_of = |id: NodeId| -> Option<&str> { ctx.get_set(id, atoms::SRC).and_then(Value::as_str) };
-            let mut shown = 0usize;
-            self.frame.screen_boxes(ctx, &self.input.scroll, nodes.iter().copied(), |id, _, r, clip| {
-                shown += 1;
-                // the part of the window the node can show in (a scroll
-                // container's view); near: within `prefetch` of its sizes
-                let mut view = clip.intersect(&window);
-                if view.is_empty() {
-                    view = rf_render::Rect::new(view.x, view.y, 0.0, 0.0);
+            for &(id, r, s) in &seen {
+                if !s.near && !fresh.contains(&id) {
+                    continue;
                 }
-                let dx = (view.x - (r.x + r.width)).max(r.x - (view.x + view.width)).max(0.0);
-                let dy = (view.y - (r.y + r.height)).max(r.y - (view.y + view.height)).max(0.0);
-                // (a box with no size yet, inside the view, shows too)
-                let empty_box = r.width < 0.5 || r.height < 0.5;
-                let visible = !view.is_empty() && (!r.intersect(&view).is_empty() || (empty_box && dx <= 0.0 && dy <= 0.0));
-                let near = dx <= view.width.max(1.0) * prefetch && dy <= view.height.max(1.0) * prefetch;
-                if !near && !fresh.contains(&id) {
-                    return;
-                }
-                let Some(src) = src_of(id) else { return };
+                let Some(src) = ctx.get_set(id, atoms::SRC).and_then(Value::as_str) else { continue };
                 if !entries.contains_key(src) {
-                    return;
+                    continue;
                 }
-                let class = if visible { 0 } else if near { NEAR } else { HELD };
-                let order = if visible { (r.y - view.y).max(0.0) } else { dx + dy };
-                let prio = class | (order as u32).min(DISTANCE);
+                let class = if s.visible { 0 } else if s.near { NEAR } else { HELD };
+                let prio = class | (s.order as u32).min(DISTANCE);
                 // a side of 0 comes from the picture (`width: 60` and no
                 // height): the other side sets the size; no side: full size
                 let side = |v: f32| if v < 0.5 { 0 } else { bucket(v * scale) };
@@ -395,10 +403,7 @@ impl Ui {
                 let a = acc.entry(src).or_insert(((0, 0), u32::MAX));
                 a.0 = if want == FULL || a.0 == FULL { FULL } else { (a.0.0.max(want.0), a.0.1.max(want.1)) };
                 a.1 = a.1.min(prio);
-                asks.push((id, near));
-            });
-            if shown < nodes.len() {
-                dead = nodes.iter().copied().filter(|&n| self.frame.layout(n).is_none()).collect();
+                asks.push((id, s.near));
             }
             for (src, (want, prio)) in acc {
                 let Some(e) = entries.get_mut(src) else { continue };
