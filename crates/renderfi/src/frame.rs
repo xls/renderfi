@@ -2010,6 +2010,9 @@ impl ComputeCache {
     }
 }
 
+/// Sheets kept per kind of node for the nodes under other variables
+/// (`FrameState::make_sheet`).
+const FREE_SHEETS: usize = 8;
 /// Shared sheets are dropped when there are more than this (and the nodes
 /// keep theirs).
 const SHEET_CACHE_MAX: usize = 1 << 14;
@@ -8108,11 +8111,11 @@ impl FrameState {
             true => None,
             false => self.press.get(&node).cloned(),
         };
-        let key = {
+        // (`free_key`: without the variables, see below)
+        let (key, free_key) = {
             use std::hash::Hasher;
             let mut h = rf_util::FastHasher::default();
             h.write_u32(ty.0);
-            h.write_usize(Arc::as_ptr(parent_vars) as usize);
             matched.iter().for_each(|m| h.write_u32(m.1));
             for d in press.iter().flat_map(|p| p.iter()) {
                 h.write(d.name.as_bytes());
@@ -8120,7 +8123,9 @@ impl FrameState {
                 h.write(d.value.as_bytes());
                 h.write_u8(0xFE | d.important as u8);
             }
-            h.finish()
+            let free = h.finish();
+            h.write_usize(Arc::as_ptr(parent_vars) as usize);
+            (h.finish(), free)
         };
         let same_own = |s: &Sheet| match (&s.own, &press) {
             (None, None) => true,
@@ -8128,7 +8133,12 @@ impl FrameState {
             _ => false,
         };
         let same = |s: &&Arc<Sheet>| s.ty == ty && Arc::ptr_eq(&s.parent_vars, parent_vars) && *s.rules == *matched && same_own(s);
-        if let Some(sheet) = self.sheet_cache.get(&key).and_then(|list| list.iter().find(same)) {
+        // Else a sheet made for the same rules under other variables,
+        // when its values read none of them, or read the same values
+        // (`Sheet::holds_for`): the insides of the cards of a feed, where
+        // each card sets a color of its own. (Filed without the variables.)
+        let free = |s: &&Arc<Sheet>| s.ty == ty && *s.rules == *matched && same_own(s) && s.holds_for(parent_vars);
+        if let Some(sheet) = self.sheet_cache.get(&key).and_then(|list| list.iter().find(same)).or_else(|| self.sheet_cache.get(&free_key).and_then(|list| list.iter().find(free))) {
             let sheet = sheet.clone();
             pass.rules = matched;
             if !self.inheriting.is_empty() {
@@ -8165,6 +8175,14 @@ impl FrameState {
             }
             self.sheet_cache.entry(key).or_default().push(sheet.clone());
             self.sheet_cache_len += 1;
+            // (a few per kind of node: a value that each row sets anew fills no list)
+            if sheet.reads != rf_markup::VarReads::All {
+                let list = self.sheet_cache.entry(free_key).or_default();
+                if list.len() < FREE_SHEETS {
+                    list.push(sheet.clone());
+                    self.sheet_cache_len += 1;
+                }
+            }
         }
         sheet
     }
