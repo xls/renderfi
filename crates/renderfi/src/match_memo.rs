@@ -12,7 +12,11 @@
 //!
 //! The keys are exact: two nodes share a result only when what the
 //! selectors can read of them and of their ancestors is equal. Hashes
-//! only find the candidates.
+//! only find the candidates. Of an attribute that the selectors only
+//! compare with some values (`[type=date]`) or only ask for (`[data-k]`),
+//! the key has what they can tell: one of those values, or "set to
+//! something else". So the rows of a feed share their rules though each
+//! has another `aria-label`.
 
 use crate::frame::El;
 use rf_core::builtin::atoms;
@@ -41,9 +45,16 @@ struct OwnKey {
     scope: u32,
     type_scope: u32,
     flags: u8,
-    /// The set properties the selectors read (as attributes), by atom.
-    props: Box<[(Atom, Value)]>,
+    /// The set properties the selectors read (as attributes), by atom,
+    /// with what they can tell of the value ([`MatchMemo::seen`]; None:
+    /// a value they do not compare it with).
+    props: Box<[(Atom, Option<Value>)]>,
 }
+
+/// How the selectors read a property (`MatchMemo::read`): not, all of
+/// its value, or (this number and up) the values in `MatchMemo::values`.
+const READ_ALL: u32 = 1;
+const READ_VALUES: u32 = 2;
 
 const OUTER: u8 = 1;
 const ROOT: u8 = 2;
@@ -53,8 +64,11 @@ const EMPTY: u8 = 16;
 
 #[derive(Default)]
 pub(crate) struct MatchMemo {
-    /// By atom number: the selectors read the property as an attribute.
-    read: Vec<bool>,
+    /// By atom number: how the selectors read the property as an
+    /// attribute (0: not; `READ_ALL`; `READ_VALUES` + a place in `values`).
+    read: Vec<u32>,
+    /// The values the selectors compare a property with (`StableInputs::values`).
+    values: Vec<Vec<String>>,
     /// `StableInputs::edges` and `empty`, and `StyleIndex::state_bits`.
     edges: bool,
     empty: bool,
@@ -87,31 +101,39 @@ impl MatchMemo {
     pub(crate) fn prepare(&mut self, ctx: &rf_core::Context, index: &rf_markup::StyleIndex, viewport: (f32, f32)) {
         let viewport = (viewport.0.to_bits(), viewport.1.to_bits());
         let inputs = index.stable_inputs();
-        let mut read: Vec<bool> = Vec::with_capacity(self.read.len());
-        let mut mark = |a: Atom| {
+        let mut read: Vec<u32> = Vec::with_capacity(self.read.len());
+        let mut values: Vec<Vec<String>> = Vec::new();
+        let mut mark = |a: Atom, how: u32| {
             let i = a.0 as usize;
             if read.len() <= i {
-                read.resize(i + 1, false);
+                read.resize(i + 1, 0);
             }
-            read[i] = true;
+            read[i] = how;
         };
-        mark(atoms::ID);
-        mark(atoms::CLASS);
-        for name in &inputs.attrs {
+        mark(atoms::ID, READ_ALL);
+        mark(atoms::CLASS, READ_ALL);
+        for (name, compared) in inputs.attrs.iter().zip(&inputs.values) {
             // (`El::attr`: these two by their atoms; others looked up)
             match name.as_str() {
                 "class" | "id" => {}
                 _ => {
                     if let Some(a) = ctx.lookup_atom(name) {
-                        mark(a);
+                        match compared {
+                            None => mark(a, READ_ALL),
+                            Some(list) => {
+                                mark(a, READ_VALUES + values.len() as u32);
+                                values.push(list.clone());
+                            }
+                        }
                     }
                 }
             }
         }
-        let same = read == self.read && self.edges == inputs.edges && self.empty == inputs.empty && self.state_bits == index.state_bits() && self.viewport == viewport;
+        let same = read == self.read && values == self.values && self.edges == inputs.edges && self.empty == inputs.empty && self.state_bits == index.state_bits() && self.viewport == viewport;
         if !same || self.rules.len() > MAX_CHAINS {
             self.clear();
             self.read = read;
+            self.values = values;
             (self.edges, self.empty, self.state_bits, self.viewport) = (inputs.edges, inputs.empty, index.state_bits(), viewport);
         }
     }
@@ -153,6 +175,30 @@ impl MatchMemo {
         self.origins.get(&chain).map_or("", |s| s)
     }
 
+    /// What the stable selectors can tell of the value `v` of the set
+    /// property `a` of a node. None: nothing (they do not read it, or it
+    /// is `false`: no attribute for them). The value itself when they
+    /// read all of it or compare with it; else `Some(None)`: set to a
+    /// value they do not compare it with.
+    fn seen<'v>(&self, el: &El, a: Atom, v: &'v Value) -> Option<Option<&'v Value>> {
+        match self.read.get(a.0 as usize).copied().unwrap_or(0) {
+            0 => None,
+            READ_ALL => Some(Some(v)),
+            how => {
+                // (as `El::attr` gives it to the selectors)
+                let text = match v {
+                    Value::String(s) => &**s,
+                    Value::Atom(x) => el.env.atom_names.get(x.0 as usize).map_or("", |s| &**s),
+                    Value::Bool(true) => "true",
+                    Value::Bool(false) => return None,
+                    _ => "",
+                };
+                let compared = self.values.get((how - READ_VALUES) as usize).is_some_and(|list| list.iter().any(|x| x == text));
+                Some(compared.then_some(v))
+            }
+        }
+    }
+
     /// The number of the own key of `el`. None for a `::before` or
     /// `::after` node (selectors count siblings without them).
     fn own(&mut self, el: El) -> Option<u32> {
@@ -160,7 +206,6 @@ impl MatchMemo {
             return None;
         }
         let node = el.node();
-        let read = |a: &Atom| self.read.get(a.0 as usize).copied().unwrap_or(false);
         let mut flags = 0;
         if el.outer_rules() {
             flags |= OUTER;
@@ -206,22 +251,26 @@ impl MatchMemo {
         h.write_u32(scope);
         h.write_u32(type_scope);
         h.write_u8(flags);
-        for (a, v) in node.props.iter().filter(|(a, _)| read(a)) {
+        let seen = || node.props.iter().filter_map(|(a, v)| Some((*a, self.seen(&el, *a, v)?)));
+        for (a, v) in seen() {
             h.write_u32(a.0);
-            hash_value(v, &mut h);
+            match v {
+                Some(v) => hash_value(v, &mut h),
+                None => h.write_u8(0xfe),
+            }
         }
         let hash = h.finish();
         let same = |k: &OwnKey| {
-            k.ty == node.ty.0 && k.state == state && k.scope == scope && k.type_scope == type_scope && k.flags == flags && k.props.iter().eq(node.props.iter().filter(|(a, _)| read(a)))
+            k.ty == node.ty.0 && k.state == state && k.scope == scope && k.type_scope == type_scope && k.flags == flags && k.props.len() == seen().count() && k.props.iter().zip(seen()).all(|((ka, kv), (a, v))| *ka == a && kv.as_ref() == v)
         };
-        let list = self.keys.entry(hash).or_default();
-        if let Some((_, n)) = list.iter().find(|(k, _)| same(k)) {
+        if let Some((_, n)) = self.keys.get(&hash).and_then(|list| list.iter().find(|(k, _)| same(k))) {
             return Some(*n);
         }
-        let props = node.props.iter().filter(|(a, _)| read(a)).cloned().collect();
+        let props = seen().map(|(a, v)| (a, v.cloned())).collect();
         self.key_count += 1;
-        list.push((OwnKey { ty: node.ty.0, state, scope, type_scope, flags, props }, self.key_count));
-        Some(self.key_count)
+        let n = self.key_count;
+        self.keys.entry(hash).or_default().push((OwnKey { ty: node.ty.0, state, scope, type_scope, flags, props }, n));
+        Some(n)
     }
 }
 

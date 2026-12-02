@@ -1898,6 +1898,13 @@ pub struct StableInputs {
     /// The attributes some stable selector reads (with `dir` and `lang`
     /// for `:dir()` and `:lang()`).
     pub attrs: Vec<String>,
+    /// For each of `attrs`: the values the selectors compare it with
+    /// (`[a=v]`). An empty list: they only ask whether it is set (`[a]`).
+    /// None: one reads more of the value (`[a^=v]`, `:lang()`), so every
+    /// value is another one. With a list, two elements whose values are
+    /// both not in it are the same for the stable rules (a label, an
+    /// address that differs from row to row).
+    pub values: Vec<Option<Vec<String>>>,
     /// `:first-child`, `:last-child` or `:only-child` is used: whether
     /// the element is the first and the last child counts.
     pub edges: bool,
@@ -1908,22 +1915,35 @@ pub struct StableInputs {
 impl StableInputs {
     /// Note what `sel` (a stable selector) reads.
     pub(crate) fn note(&mut self, sel: &Selector) {
-        let add = |name: &str, attrs: &mut Vec<String>| {
-            if !attrs.iter().any(|a| a == name) {
+        // (`value`: what the selector compares the attribute with; None: it reads all of it)
+        fn add(name: &str, value: Option<Option<&str>>, attrs: &mut Vec<String>, values: &mut Vec<Option<Vec<String>>>) {
+            let at = attrs.iter().position(|a| a == name).unwrap_or_else(|| {
                 attrs.push(name.to_string());
+                values.push(Some(Vec::new()));
+                attrs.len() - 1
+            });
+            match (value, &mut values[at]) {
+                (None, slot) => *slot = None,
+                (Some(Some(v)), Some(list)) if !list.iter().any(|x| x == v) => list.push(v.to_string()),
+                _ => {}
             }
-        };
+        }
         sel.visit(&mut |c| {
             for a in &c.attrs {
-                add(a.name(), &mut self.attrs);
+                let value = match a {
+                    AttrMatch::Exists(_) => Some(None),
+                    AttrMatch::Equals(_, v) => Some(Some(v.as_str())),
+                    AttrMatch::Op(..) => None,
+                };
+                add(a.name(), value, &mut self.attrs, &mut self.values);
             }
             for p in &c.pseudo {
                 match p {
                     PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::OnlyChild => self.edges = true,
                     PseudoClass::Empty => self.empty = true,
-                    PseudoClass::Dir(_) => add("dir", &mut self.attrs),
-                    PseudoClass::Lang(_) => add("lang", &mut self.attrs),
-                    PseudoClass::State(_) => add("states", &mut self.attrs),
+                    PseudoClass::Dir(_) => add("dir", None, &mut self.attrs, &mut self.values),
+                    PseudoClass::Lang(_) => add("lang", None, &mut self.attrs, &mut self.values),
+                    PseudoClass::State(_) => add("states", None, &mut self.attrs, &mut self.values),
                     _ => {}
                 }
             }

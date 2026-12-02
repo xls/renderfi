@@ -49,6 +49,10 @@ fn new_rows_cost_the_same_at_the_end_of_a_long_list() {
     // the new nodes are styled, and the row that was the last one
     assert!(short.styled <= nodes + NEW as u64, "{} nodes styled for {nodes} new nodes", short.styled);
     assert_eq!(short.matched, nodes, "only the new nodes are matched");
+    // (the rows differ in `data-reel` and `aria-label`, which rules ask
+    // for: the match memo takes them as alike. The last row is not as
+    // the others: the rules ask for `:last-child`.)
+    assert!(short.memo_hits * 10 >= short.matched * 7, "the match memo knew {} of {} new nodes", short.memo_hits, short.matched);
     assert!(short.rule_tests <= RULE_TESTS * nodes, "{} rules asked for {nodes} new nodes: over {RULE_TESTS} per node", short.rule_tests);
     // (the names in use follow the tree: the new nodes, and the nodes around them that changed)
     assert!(short.named <= nodes + 3 * NEW as u64, "the names of {} nodes were read for {nodes} new nodes", short.named);
