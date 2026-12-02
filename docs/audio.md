@@ -38,10 +38,11 @@ lives in one module per OS behind one `cfg`, as in `rf-platform`
 | ALSA | Linux | `libasound` with `dlopen`; feature `alsa-linked` links it instead | Type-checked. Not run by the tests. On a PipeWire system, its `default` PCM goes to PipeWire (the pipewire-alsa plugin): `mixer --backend alsa`. |
 | WASAPI | Windows | COM by hand; shared mode and exclusive mode | Type-checked and linted for `x86_64-pc-windows-msvc`. Not run on Windows yet. |
 | CoreAudio | macOS | AUHAL (the HAL output unit) and the default output unit; public APIs only, safe in the App Store sandbox | Type-checked and linted for both Apple targets. Not run on a Mac yet. |
+| CoreAudio | iOS | The RemoteIO unit; the rate, the buffer and the category come from `AVAudioSession`. One default output and one default input (the route the system picks). The stream code is shared with macOS | Unit-tested logic (category, buffer duration, route changes) on every OS; linted for `aarch64-apple-ios` and `aarch64-apple-ios-sim`, linked for the simulator. Not run on a device yet. |
 | Null | every OS | A clock in the program | Tested. All tests use it. |
 
 `Host::new()` picks the best host that works: PipeWire, then ALSA on Linux,
-WASAPI on Windows, CoreAudio on macOS. Tests never open a real device;
+WASAPI on Windows, CoreAudio on macOS and iOS. Tests never open a real device;
 they use `Host::null()`.
 
 ### Opening a stream
@@ -69,8 +70,20 @@ host calls after it adds an event, so the app's loop can wake up.
 
 - PipeWire listens to the registry and to the `default` metadata.
 - WASAPI uses an `IMMNotificationClient` written by hand.
-- CoreAudio uses property listeners on the system object and on the open
-  device.
+- CoreAudio on macOS uses property listeners on the system object and on
+  the open device.
+- CoreAudio on iOS observes the session's notifications. A route change
+  (headphones in or out, Bluetooth) gives `DevicesChanged` and
+  `DefaultChanged`; the streams follow the route by themselves. An
+  interruption (a call, an alarm, the app being suspended) ends every
+  stream with `StreamLost`. Open the stream again at once; when that fails
+  with `Busy` (a call goes on), try again at the next `DevicesChanged`,
+  which comes when an interruption ends. iOS does not always say that an
+  interruption ended (not after a suspension).
+  The session's category is set when the first stream opens (`Playback`,
+  or `PlayAndRecord` once an input opens), and the session is made
+  inactive when the last stream closes. To record, the app's Info.plist
+  needs `NSMicrophoneUsageDescription`.
 - ALSA has no device monitor (that needs udev). A stream whose device
   goes away ends with `StreamLost`.
 
@@ -129,7 +142,8 @@ Our own audio threads (ALSA and WASAPI) call
 - **Linux**: `SCHED_FIFO` when `RLIMIT_RTPRIO` allows it, else rtkit over
   the system D-Bus (feature `rtkit`, using `rf-dbus`).
 - **Windows**: MMCSS, the "Pro Audio" task.
-- **macOS**: the Mach time-constraint policy, with the buffer's period.
+- **macOS and iOS**: the Mach time-constraint policy, with the buffer's
+  period.
 
 Helper threads on macOS should join the device's IO workgroup
 (`kAudioDevicePropertyIOThreadOSWorkgroup`, `os_workgroup_join`). That is

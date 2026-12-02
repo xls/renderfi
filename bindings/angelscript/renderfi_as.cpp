@@ -607,6 +607,8 @@ struct M_RfCssEnvInfo {
     float safeAreaInsetLeft{};
     bool hasTitlebarArea{};
     M_RfRect titlebarArea;
+    bool hasKeyboardArea{};
+    M_RfRect keyboardArea;
 };
 [[maybe_unused]] inline void toC(const M_RfCssEnvInfo& m, RfCssEnvInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO;
@@ -617,6 +619,8 @@ struct M_RfCssEnvInfo {
     c.safeAreaInsetLeft = (float)(m.safeAreaInsetLeft);
     c.hasTitlebarArea = (RfBool32)((m.hasTitlebarArea) ? 1 : 0);
     toC(m.titlebarArea, c.titlebarArea, s);
+    c.hasKeyboardArea = (RfBool32)((m.hasKeyboardArea) ? 1 : 0);
+    toC(m.keyboardArea, c.keyboardArea, s);
 }
 [[maybe_unused]] inline void fromC(const RfCssEnvInfo& c, M_RfCssEnvInfo& m) {
     m.safeAreaInsetTop = (float)(c.safeAreaInsetTop);
@@ -625,6 +629,8 @@ struct M_RfCssEnvInfo {
     m.safeAreaInsetLeft = (float)(c.safeAreaInsetLeft);
     m.hasTitlebarArea = (c.hasTitlebarArea) != 0;
     fromC(c.titlebarArea, m.titlebarArea);
+    m.hasKeyboardArea = (c.hasKeyboardArea) != 0;
+    fromC(c.keyboardArea, m.keyboardArea);
 }
 
 // How rfScrollToIndex shows a row of a virtual repeat.
@@ -6919,6 +6925,14 @@ void g_rfSetWindowMaximized(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetWindowMaximized", r); return; }
 }
 
+void g_rfPlayHaptic(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    RfHaptic v0 = (RfHaptic)(int32_t)gen->GetArgDWord(0);
+    RfResult r = rfPlayHaptic(self, v0);
+    if (r < 0) { fail("rfPlayHaptic", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfSetPreventQuit(asIScriptGeneric* gen) {
     RfApp self = static_cast<RfApp>(gen->GetObject());
     RfBool32 v0 = (RfBool32)(gen->GetArgByte(0) != 0);
@@ -8541,6 +8555,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "PropertyEventType",
         "ToastKind",
         "InspectProtocol",
+        "Haptic",
         "CodeSeverity",
         "CodeMarkerKind",
         "CodeEventType",
@@ -9028,6 +9043,15 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InspectProtocol", "RF_INSPECT_PROTOCOL_LOCAL_ONLY", 0},
         {"InspectProtocol", "RF_INSPECT_PROTOCOL_OFF", 1},
         {"InspectProtocol", "RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE", 2},
+        {"Haptic", "RF_HAPTIC_SELECTION", 0},
+        {"Haptic", "RF_HAPTIC_LIGHT", 1},
+        {"Haptic", "RF_HAPTIC_MEDIUM", 2},
+        {"Haptic", "RF_HAPTIC_HEAVY", 3},
+        {"Haptic", "RF_HAPTIC_SOFT", 4},
+        {"Haptic", "RF_HAPTIC_RIGID", 5},
+        {"Haptic", "RF_HAPTIC_SUCCESS", 6},
+        {"Haptic", "RF_HAPTIC_WARNING", 7},
+        {"Haptic", "RF_HAPTIC_ERROR", 8},
         {"CodeSeverity", "RF_CODE_SEVERITY_ERROR", 0},
         {"CodeSeverity", "RF_CODE_SEVERITY_WARNING", 1},
         {"CodeSeverity", "RF_CODE_SEVERITY_INFO", 2},
@@ -10016,6 +10040,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CssEnvInfo", "float safeAreaInsetLeft", asOFFSET(M_RfCssEnvInfo, safeAreaInsetLeft)},
         {"CssEnvInfo", "bool hasTitlebarArea", asOFFSET(M_RfCssEnvInfo, hasTitlebarArea)},
         {"CssEnvInfo", "Rect titlebarArea", asOFFSET(M_RfCssEnvInfo, titlebarArea)},
+        {"CssEnvInfo", "bool hasKeyboardArea", asOFFSET(M_RfCssEnvInfo, hasKeyboardArea)},
+        {"CssEnvInfo", "Rect keyboardArea", asOFFSET(M_RfCssEnvInfo, keyboardArea)},
         {"ScrollToIndexInfo", "ScrollAlign align", asOFFSET(M_RfScrollToIndexInfo, align)},
         {"ScrollToIndexInfo", "ScrollBehavior behavior", asOFFSET(M_RfScrollToIndexInfo, behavior)},
         {"ScrollToIndexInfo", "bool focus", asOFFSET(M_RfScrollToIndexInfo, focus)},
@@ -11048,6 +11074,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Window", nullptr, "void focus()", g_rfFocusWindow, 0},
         {"Window", nullptr, "void setFullscreen(bool fullscreen)", g_rfSetWindowFullscreen, 0},
         {"Window", nullptr, "void setMaximized(bool maximized)", g_rfSetWindowMaximized, 0},
+        {"App", nullptr, "bool playHaptic(Haptic haptic)", g_rfPlayHaptic, 0},
         {"App", nullptr, "void setPreventQuit(bool prevent)", g_rfSetPreventQuit, 0},
         {"App", nullptr, "void openSavedState(const SavedStateInfo &in info)", g_rfOpenSavedState, 0},
         {"App", nullptr, "string getSavedValue(const string &in key)", g_rfGetSavedValue, 0},
@@ -12073,6 +12100,7 @@ const DocEntry kDocs[] = {
     {"App::getSavedValue", "A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'."},
     {"App::openSavedState", "Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state."},
     {"App::openUrl", "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED."},
+    {"App::playHaptic", "Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see."},
     {"App::quit", "End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread."},
     {"App::saveState", "Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why)."},
     {"App::setPreventQuit", "The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user."},
@@ -12201,7 +12229,9 @@ const DocEntry kDocs[] = {
     {"ContextCreateInfo::loadDefaultFonts", "Load the bundled Noto Sans fonts."},
     {"ContextCreateInfo::workerThreads", "Render worker threads: 0 = one per CPU core, 1 = render on the calling thread."},
     {"CssEnvInfo", "What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports."},
+    {"CssEnvInfo::hasKeyboardArea", "True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0."},
     {"CssEnvInfo::hasTitlebarArea", "True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback."},
+    {"CssEnvInfo::keyboardArea", "Logical pixels, from the window's top-left corner."},
     {"CssEnvInfo::safeAreaInsetTop", "env(safe-area-inset-top) in logical pixels."},
     {"Cull", "Which side of triangles is not drawn."},
     {"DestroyedNode", "A node that was destroyed, with the user data it had."},
@@ -12338,6 +12368,7 @@ const DocEntry kDocs[] = {
     {"GridEventType", "What an RfGridEvent says the user did in a data grid."},
     {"GridRange", "A block of cells of a data grid, both ends included: grid rows and column positions on screen."},
     {"GridSortOrder", "How a data grid is sorted."},
+    {"Haptic", "A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest."},
     {"HttpHeader", "One HTTP header."},
     {"HttpMethod", "The method of an HTTP request."},
     {"ImageData", "An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom."},
@@ -12913,6 +12944,15 @@ const DocEntry kDocs[] = {
     {"RF_GRID_EVENT_SELECT", "The selection or the active cell changed (rfDataGridGetSelection)."},
     {"RF_GRID_EVENT_SORT", "A header was clicked: column (or 0xFFFFFFFF for none) and sortOrder. The grid sorted itself."},
     {"RF_GRID_SORT_NONE", "The order the rows were given in."},
+    {"RF_HAPTIC_ERROR", "A task failed."},
+    {"RF_HAPTIC_HEAVY", "A heavy tap: something large landed."},
+    {"RF_HAPTIC_LIGHT", "A light tap: something small snapped into place."},
+    {"RF_HAPTIC_MEDIUM", "A medium tap."},
+    {"RF_HAPTIC_RIGID", "A hard, short tap."},
+    {"RF_HAPTIC_SELECTION", "The selection moved to another value: a picker turned, a slider went a step, a toggle switched."},
+    {"RF_HAPTIC_SOFT", "A soft, damped tap."},
+    {"RF_HAPTIC_SUCCESS", "A task worked."},
+    {"RF_HAPTIC_WARNING", "A task needs attention."},
     {"RF_HTTP_METHOD_CUSTOM", "RfFetchInfo.customMethod names it."},
     {"RF_IMAGE_FORMAT_AUTO", "From the extension of the path (.png, .jpg, .bmp, .rgba); PNG for memory output."},
     {"RF_IMAGE_FORMAT_BMP", "BMP, lossless, with alpha. Needs the bmp feature."},
@@ -13690,7 +13730,7 @@ const DocEntry kDocs[] = {
     {"UiStyles::matchMedia", "Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are."},
     {"UiStyles::measureText", "Measure a text without a layout pass, like measureText of a canvas or a hidden span on the web (fitted titles, labels drawn on a canvas). The numbers are the size a span with pInfo->pStyle gets alone in a box below pInfo->parent: the same fonts, fallbacks, family lists, letter-spacing, wrapping and rounding as layout (widths in 1/64 px; heights in 1/64 px on a page of the HTML preset, else whole pixels). The same style and text again cost a lookup. The same as Ui::measure_text in Rust. Before the first rfUpdate the text inherits the defaults. RF_ERROR_UNKNOWN_PROPERTY for an unknown property and RF_ERROR_TYPE_MISMATCH for a value that cannot be read (rfGetLastError says which), RF_ERROR_INVALID_HANDLE for a parent that is not a node."},
     {"UiStyles::set", "Add or replace a named stylesheet (replacing keeps its cascade position: themes)."},
-    {"UiStyles::setCssEnv", "Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."},
+    {"UiStyles::setCssEnv", "Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."},
     {"UiStyles::setFile", "Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings."},
     {"UiStyles::setMediaSignal", "Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why."},
     {"UiStyles::setPreferredColorScheme", "Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.)"},

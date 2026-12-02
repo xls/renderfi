@@ -61,7 +61,7 @@
 //!   little). The first frame the display tells again starts over.
 
 // The web backend uses a part of the clock: a browser tells no refresh rate.
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#![cfg_attr(any(target_arch = "wasm32", target_os = "ios"), allow(dead_code))]
 
 use rf_util::time::Instant;
 

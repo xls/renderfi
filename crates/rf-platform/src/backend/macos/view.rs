@@ -24,7 +24,7 @@ use rf_objc::{
 };
 
 use super::ffi::*;
-use super::{WindowState, app, cg_image, pasteboard};
+use super::{WindowState, app, pasteboard};
 use crate::keycode::{char_key, is_apple_function_char, mac_named_key, mac_numpad_key};
 use crate::backend::clipboard::Answer;
 use crate::backend::trace;

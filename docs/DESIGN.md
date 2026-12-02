@@ -507,7 +507,7 @@ crate (the core does not know it).
     exponential decay, `to - v * tau * e^(-t / tau)` with tau 0.35 s, so
     it travels `v * tau`. A touch stops it. With macOS momentum the system
     flings, renderfi follows its deltas.
-  - Rubber band (`ScrollConfig::rubber_band`, on by default on macOS): past
+  - Rubber band (`ScrollConfig::rubber_band`, on by default on macOS and iOS): past
     an edge a touchpad pulls with growing resistance, at most 40% of the
     view; letting go, a critically damped spring brings it back. A fling
     that hits an edge bounces on the same spring (its speed is capped so
@@ -3656,7 +3656,7 @@ Latin, Cyrillic, Greek and CJK get stem fitting but no shared heights (the
   `~/.local/share/fonts`, `~/.fonts`, plus `<dir>` entries of fontconfig's
   files). Per face: family, weight, width, italic, monospace, colour, and
   the cmap coverage as ranges. A cache file
-  (`$XDG_CACHE_HOME/renderfi/fonts-v1.bin`) keyed by path, size and mtime
+  (`$XDG_CACHE_HOME/renderfi/fonts-v2.bin`) keyed by path, size and mtime
   makes the next start a directory walk. The OS parts are in `system/os.rs`
   (Windows and macOS list their font folders; DirectWrite and CoreText are
   TODO).

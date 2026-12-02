@@ -2,8 +2,9 @@
 //! DOM keyboard events. Shared by the backends; it has no OS code, so its
 //! tests run everywhere.
 
-// The macOS table is only used by the macOS backend and the tests, the DOM
-// table by the web backend and the tests.
+// The macOS table is only used by the macOS backend and the tests, the HID
+// table by the iOS backend and the tests, the DOM table by the web backend
+// and the tests.
 #![cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 
 use crate::Key;
@@ -88,6 +89,44 @@ pub fn mac_numpad_key(code: u16, typed: Option<char>) -> Option<Key> {
         0x41 => '.',
         _ => return None,
     }))
+}
+
+/// The [`Key`] of a key by its USB HID usage (keyboard page 0x07), as iOS
+/// reports it (`UIKey.keyCode`, `UIKeyboardHIDUsage`). Like the Apple key
+/// codes, these name the physical key and are the same on every layout.
+/// `typed` is the character the key types on the current layout: it
+/// decides between `.` and `,` for the decimal key of the number pad.
+/// `None` for keys that type a character (read the character instead).
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub fn hid_key(usage: u16, typed: Option<char>) -> Option<Key> {
+    Some(match usage {
+        0x28 | 0x58 => Key::Enter, // Return, keypad Enter
+        0x29 => Key::Escape,
+        0x2a => Key::Backspace, // "delete" on Apple keyboards
+        0x2b => Key::Tab,
+        0x2c => Key::Space,
+        0x3a..=0x45 => Key::F((usage - 0x3a + 1) as u8),   // F1..F12
+        0x68..=0x73 => Key::F((usage - 0x68 + 13) as u8),  // F13..F24
+        0x49 => Key::Insert,
+        0x4a => Key::Home,
+        0x4b => Key::PageUp,
+        0x4c => Key::Delete, // forward delete
+        0x4d => Key::End,
+        0x4e => Key::PageDown,
+        0x4f => Key::Right,
+        0x50 => Key::Left,
+        0x51 => Key::Down,
+        0x52 => Key::Up,
+        0x59..=0x61 => Key::Numpad(char::from(b'1' + (usage - 0x59) as u8)), // 1..9
+        0x62 => Key::Numpad('0'),
+        0x63 if typed == Some(',') => Key::Numpad(','),
+        0x63 => Key::Numpad('.'),
+        0xe0 | 0xe4 => Key::Control,
+        0xe1 | 0xe5 => Key::Shift,
+        0xe2 | 0xe6 => Key::Alt, // Option
+        0xe3 | 0xe7 => Key::Logo, // Command
+        _ => return None,
+    })
 }
 
 /// The [`Key`] of a DOM keyboard event, from its `key` and `code` (the
@@ -251,5 +290,21 @@ mod tests {
         assert!(!stays(Key::Enter, false, false));
         assert!(stays(Key::F(12), false, false));
         assert!(web_key_stays(&Key::Char('v'), false, false, false, true), "Command+V");
+    }
+
+    #[test]
+    fn hid_usages_name_the_keys() {
+        assert_eq!(hid_key(0x28, None), Some(Key::Enter));
+        assert_eq!(hid_key(0x2a, None), Some(Key::Backspace));
+        assert_eq!(hid_key(0x3a, None), Some(Key::F(1)));
+        assert_eq!(hid_key(0x45, None), Some(Key::F(12)));
+        assert_eq!(hid_key(0x68, None), Some(Key::F(13)));
+        assert_eq!(hid_key(0x50, None), Some(Key::Left));
+        assert_eq!(hid_key(0x59, None), Some(Key::Numpad('1')));
+        assert_eq!(hid_key(0x62, None), Some(Key::Numpad('0')));
+        assert_eq!(hid_key(0x63, Some(',')), Some(Key::Numpad(',')));
+        assert_eq!(hid_key(0xe3, None), Some(Key::Logo));
+        // a letter types a character: read the character
+        assert_eq!(hid_key(0x04, Some('a')), None);
     }
 }

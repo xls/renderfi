@@ -123,7 +123,7 @@ impl rf_app::App for App {
         Flow::Continue
     }
 
-    fn frame(&mut self, _platform: &mut pf::Platform) -> Flow {
+    fn frame(&mut self, platform: &mut pf::Platform) -> Flow {
         let Running { win, access, auto_close, started } = self.running();
         let actions = win.access_actions(access);
         let Stage { ui, show } = &mut win.ui;
@@ -140,6 +140,9 @@ impl rf_app::App for App {
                     #[cfg(not(target_arch = "wasm32"))]
                     let _ = rf_app::tools::with_inspector(ui, |i, ui| i.tool.tool.toggle(ui));
                     win.force = true;
+                }
+                Effect::Haptic => {
+                    platform.haptic(pf::Haptic::Selection);
                 }
             }
         }

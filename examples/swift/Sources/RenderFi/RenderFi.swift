@@ -1223,6 +1223,32 @@ public enum InspectProtocol: Int32 {
     public init?(_ c: RfInspectProtocol) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest.
+public enum Haptic: Int32 {
+    /// The selection moved to another value: a picker turned, a slider went a step, a toggle switched.
+    case selection = 0
+    /// A light tap: something small snapped into place.
+    case light = 1
+    /// A medium tap.
+    case medium = 2
+    /// A heavy tap: something large landed.
+    case heavy = 3
+    /// A soft, damped tap.
+    case soft = 4
+    /// A hard, short tap.
+    case rigid = 5
+    /// A task worked.
+    case success = 6
+    /// A task needs attention.
+    case warning = 7
+    /// A task failed.
+    case error = 8
+    /// The C value, for the C functions.
+    public var c: RfHaptic { RfHaptic(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfHaptic) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// How bad a diagnostic is.
 public enum CodeSeverity: Int32 {
     /// A red squiggle.
@@ -3495,7 +3521,7 @@ public struct UiStyles {
         return res__
     }
 
-    /// Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
+    /// Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
     @discardableResult public func setCssEnv(_ pInfo: RfCssEnvInfo) throws -> Int32 {
         var pInfo_ = pInfo
         pInfo_.sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO
@@ -5653,6 +5679,12 @@ public final class App {
     }
 
     // rfCreateWindow: not wrapped by the rules, call the C function.
+    /// Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
+    @discardableResult public func playHaptic(_ haptic: Haptic) throws -> Int32 {
+        let res__ = try check(rfPlayHaptic(handle, haptic.c), "rfPlayHaptic")
+        return res__
+    }
+
     /// The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
     @discardableResult public func setPreventQuit(_ prevent: RfBool32) throws -> Int32 {
         let res__ = try check(rfSetPreventQuit(handle, prevent), "rfSetPreventQuit")

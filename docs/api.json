@@ -476,7 +476,9 @@
       {"name": "safeAreaInsetBottom", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "safeAreaInsetLeft", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "hasTitlebarArea", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback."},
-      {"name": "titlebarArea", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": ""}
+      {"name": "titlebarArea", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "hasKeyboardArea", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0."},
+      {"name": "keyboardArea", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": "Logical pixels, from the window's top-left corner."}
     ]},
     {"kind": "struct", "name": "RfScrollToIndexInfo", "sType": "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", "doc": "How rfScrollToIndex shows a row of a virtual repeat.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -1808,7 +1810,7 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pInfo", "type": "const RfMediaSignalInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfSetCssEnv", "group": "ui.styles", "method": "setCssEnv", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.", "params": [
+    {"kind": "function", "name": "rfSetCssEnv", "group": "ui.styles", "method": "setCssEnv", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pInfo", "type": "const RfCssEnvInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
@@ -2651,6 +2653,21 @@
     {"kind": "function", "name": "rfSetWindowMaximized", "group": "window", "method": "setMaximized", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it.", "params": [
       {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "maximized", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfHaptic", "type": "int32_t", "doc": "A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest.", "values": [
+      {"name": "RF_HAPTIC_SELECTION", "value": 0, "doc": "The selection moved to another value: a picker turned, a slider went a step, a toggle switched."},
+      {"name": "RF_HAPTIC_LIGHT", "value": 1, "doc": "A light tap: something small snapped into place."},
+      {"name": "RF_HAPTIC_MEDIUM", "value": 2, "doc": "A medium tap."},
+      {"name": "RF_HAPTIC_HEAVY", "value": 3, "doc": "A heavy tap: something large landed."},
+      {"name": "RF_HAPTIC_SOFT", "value": 4, "doc": "A soft, damped tap."},
+      {"name": "RF_HAPTIC_RIGID", "value": 5, "doc": "A hard, short tap."},
+      {"name": "RF_HAPTIC_SUCCESS", "value": 6, "doc": "A task worked."},
+      {"name": "RF_HAPTIC_WARNING", "value": 7, "doc": "A task needs attention."},
+      {"name": "RF_HAPTIC_ERROR", "value": 8, "doc": "A task failed."}
+    ]},
+    {"kind": "function", "name": "rfPlayHaptic", "group": "app", "method": "playHaptic", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "haptic", "type": "RfHaptic", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfSetPreventQuit", "group": "app", "method": "setPreventQuit", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

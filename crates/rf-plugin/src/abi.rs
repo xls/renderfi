@@ -769,6 +769,10 @@ pub struct RfCssEnvInfo {
     /// True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback.
     pub hasTitlebarArea: RfBool32,
     pub titlebarArea: RfRect,
+    /// True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0.
+    pub hasKeyboardArea: RfBool32,
+    /// Logical pixels, from the window's top-left corner.
+    pub keyboardArea: RfRect,
 }
 
 /// How rfScrollToIndex shows a row of a virtual repeat.
@@ -2380,6 +2384,27 @@ pub struct RfToolsInfo {
     pub appName: *const c_char,
     pub appNameLength: usize,
 }
+
+/// A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest.
+pub type RfHaptic = i32;
+/// The selection moved to another value: a picker turned, a slider went a step, a toggle switched.
+pub const RF_HAPTIC_SELECTION: RfHaptic = 0;
+/// A light tap: something small snapped into place.
+pub const RF_HAPTIC_LIGHT: RfHaptic = 1;
+/// A medium tap.
+pub const RF_HAPTIC_MEDIUM: RfHaptic = 2;
+/// A heavy tap: something large landed.
+pub const RF_HAPTIC_HEAVY: RfHaptic = 3;
+/// A soft, damped tap.
+pub const RF_HAPTIC_SOFT: RfHaptic = 4;
+/// A hard, short tap.
+pub const RF_HAPTIC_RIGID: RfHaptic = 5;
+/// A task worked.
+pub const RF_HAPTIC_SUCCESS: RfHaptic = 6;
+/// A task needs attention.
+pub const RF_HAPTIC_WARNING: RfHaptic = 7;
+/// A task failed.
+pub const RF_HAPTIC_ERROR: RfHaptic = 8;
 
 /// How bad a diagnostic is.
 pub type RfCodeSeverity = i32;
@@ -4751,6 +4776,7 @@ pub type PFN_rfSetWindowVisible = unsafe extern "C" fn(RfWindow, RfBool32) -> Rf
 pub type PFN_rfFocusWindow = unsafe extern "C" fn(RfWindow) -> RfResult;
 pub type PFN_rfSetWindowFullscreen = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfSetWindowMaximized = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
+pub type PFN_rfPlayHaptic = unsafe extern "C" fn(RfApp, RfHaptic) -> RfResult;
 pub type PFN_rfSetPreventQuit = unsafe extern "C" fn(RfApp, RfBool32) -> RfResult;
 pub type PFN_rfOpenSavedState = unsafe extern "C" fn(RfApp, *const RfSavedStateInfo) -> RfResult;
 pub type PFN_rfGetSavedValue = unsafe extern "C" fn(RfApp, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
@@ -5132,6 +5158,7 @@ pub struct Api {
     pub rfFocusWindow: PFN_rfFocusWindow,
     pub rfSetWindowFullscreen: PFN_rfSetWindowFullscreen,
     pub rfSetWindowMaximized: PFN_rfSetWindowMaximized,
+    pub rfPlayHaptic: PFN_rfPlayHaptic,
     pub rfSetPreventQuit: PFN_rfSetPreventQuit,
     pub rfOpenSavedState: PFN_rfOpenSavedState,
     pub rfGetSavedValue: PFN_rfGetSavedValue,
@@ -5523,6 +5550,7 @@ impl Api {
             rfFocusWindow: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFocusWindow>(f("rfFocusWindow")?) },
             rfSetWindowFullscreen: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowFullscreen>(f("rfSetWindowFullscreen")?) },
             rfSetWindowMaximized: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowMaximized>(f("rfSetWindowMaximized")?) },
+            rfPlayHaptic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPlayHaptic>(f("rfPlayHaptic")?) },
             rfSetPreventQuit: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPreventQuit>(f("rfSetPreventQuit")?) },
             rfOpenSavedState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfOpenSavedState>(f("rfOpenSavedState")?) },
             rfGetSavedValue: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetSavedValue>(f("rfGetSavedValue")?) },

@@ -397,7 +397,7 @@ struct RfScrollToInfo size=40 align=8
   setX offset=24 size=4
   setY offset=28 size=4
   behavior offset=32 size=4
-struct RfCssEnvInfo size=56 align=8
+struct RfCssEnvInfo size=72 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   safeAreaInsetTop offset=16 size=4
@@ -406,6 +406,8 @@ struct RfCssEnvInfo size=56 align=8
   safeAreaInsetLeft offset=28 size=4
   hasTitlebarArea offset=32 size=4
   titlebarArea offset=36 size=16
+  hasKeyboardArea offset=52 size=4
+  keyboardArea offset=56 size=16
 struct RfScrollToIndexInfo size=32 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -1458,6 +1460,17 @@ fn rfSetWindowVisible(RfWindow, RfBool32) -> RfResult
 fn rfFocusWindow(RfWindow) -> RfResult
 fn rfSetWindowFullscreen(RfWindow, RfBool32) -> RfResult
 fn rfSetWindowMaximized(RfWindow, RfBool32) -> RfResult
+enum RfHaptic
+  RF_HAPTIC_SELECTION 0
+  RF_HAPTIC_LIGHT 1
+  RF_HAPTIC_MEDIUM 2
+  RF_HAPTIC_HEAVY 3
+  RF_HAPTIC_SOFT 4
+  RF_HAPTIC_RIGID 5
+  RF_HAPTIC_SUCCESS 6
+  RF_HAPTIC_WARNING 7
+  RF_HAPTIC_ERROR 8
+fn rfPlayHaptic(RfApp, RfHaptic) -> RfResult
 fn rfSetPreventQuit(RfApp, RfBool32) -> RfResult
 fn rfOpenSavedState(RfApp, const RfSavedStateInfo*) -> RfResult
 fn rfGetSavedValue(RfApp, const char*, size_t, const char**, size_t*) -> RfResult

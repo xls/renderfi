@@ -463,7 +463,13 @@ fn window(o: &Options) {
     }
 }
 
+/// On iOS UIKit starts first and then runs the app's code
+/// (`rf_platform::launch`); elsewhere this just calls it.
 fn main() {
+    rf_platform::launch(app_main);
+}
+
+fn app_main() {
     let o = Options::parse();
     if o.bench { bench(&o) } else { window(&o) }
 }

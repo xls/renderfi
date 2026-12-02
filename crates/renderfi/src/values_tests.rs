@@ -129,18 +129,18 @@ fn env_reads_the_insets_and_a_change_styles_only_its_nodes() {
     assert_eq!(size(&ui, "top"), (W, 10.0));
     assert_eq!(size(&ui, "side").0, 100.0);
     assert_eq!(size(&ui, "bar"), (W, 33.0));
-    ui.set_css_env(CssEnv { safe_area: [20.0, 5.0, 0.0, 10.0], titlebar_area: None });
+    ui.set_css_env(CssEnv { safe_area: [20.0, 5.0, 0.0, 10.0], titlebar_area: None, ..CssEnv::default() });
     ui.update(W, H);
     // (border-box: the padding fills the 10px and more)
     assert_eq!(size(&ui, "top"), (W, 20.0));
     assert_eq!(size(&ui, "side").0, 85.0);
     // only the three nodes that read env() got a new style
     assert_eq!(ui.stats().styled, 3, "{:?}", ui.stats());
-    ui.set_css_env(CssEnv { safe_area: [20.0, 5.0, 0.0, 10.0], titlebar_area: Some([80.0, 0.0, 240.0, 28.0]) });
+    ui.set_css_env(CssEnv { safe_area: [20.0, 5.0, 0.0, 10.0], titlebar_area: Some([80.0, 0.0, 240.0, 28.0]), ..CssEnv::default() });
     ui.update(W, H);
     assert_eq!(size(&ui, "bar"), (240.0, 28.0));
     // the same values again: nothing to do
-    ui.set_css_env(CssEnv { safe_area: [20.0, 5.0, 0.0, 10.0], titlebar_area: Some([80.0, 0.0, 240.0, 28.0]) });
+    ui.set_css_env(CssEnv { safe_area: [20.0, 5.0, 0.0, 10.0], titlebar_area: Some([80.0, 0.0, 240.0, 28.0]), ..CssEnv::default() });
     ui.update(W, H);
     assert_eq!(ui.stats().styled, 0);
 }
@@ -152,7 +152,7 @@ fn env_in_a_shared_style() {
     let rows: String = (0..5).map(|i| format!(r#"<box class="row" id="r{i}"/>"#)).collect();
     let mut ui = page(css, &format!(r#"<box style="flex-direction: column">{rows}</box>"#));
     assert_eq!(size(&ui, "r4").1, 2.0);
-    ui.set_css_env(CssEnv { safe_area: [0.0, 0.0, 8.0, 0.0], titlebar_area: None });
+    ui.set_css_env(CssEnv { safe_area: [0.0, 0.0, 8.0, 0.0], titlebar_area: None, ..CssEnv::default() });
     ui.update(W, H);
     for i in 0..5 {
         assert_eq!(size(&ui, &format!("r{i}")).1, 10.0);

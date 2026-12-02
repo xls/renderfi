@@ -63,7 +63,13 @@ impl WindowUi for Stage {
     }
 }
 
+/// On iOS UIKit starts first and then runs the app's code
+/// (`rf_platform::launch`); elsewhere this just calls it.
 fn main() {
+    pf::launch(app_main);
+}
+
+fn app_main() {
     let mut platform = match pf::Platform::new() {
         Ok(p) => p,
         Err(e) => {

@@ -3,7 +3,7 @@ name = "rf-audio"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Audio for renderfi apps: devices (PipeWire, ALSA, WASAPI, CoreAudio, null), a real-time mixer graph, SIMD mixing, meters, a clip player, WAV and FLAC decoders. Optional: the renderfi core does not use it."
+description = "Audio for renderfi apps: devices (PipeWire, ALSA, WASAPI, CoreAudio on macOS and iOS, null), a real-time mixer graph, SIMD mixing, meters, a clip player, WAV and FLAC decoders. Optional: the renderfi core does not use it."
 
 [features]
 default = ["rtkit"]
@@ -21,3 +21,8 @@ rf-syslib = { path = "../rf-syslib" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rf-dbus = { path = "../rf-dbus", optional = true }
+
+# iOS: the AVAudioSession (rate, buffer, category, interruptions) through
+# the Objective-C runtime.
+[target.'cfg(target_os = "ios")'.dependencies]
+rf-objc = { path = "../rf-objc" }

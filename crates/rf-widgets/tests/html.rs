@@ -568,3 +568,25 @@ fn a_bound_maxlength_stops_typing() {
         t.expect(id(n)).value("1234");
     }
 }
+
+/// The keyboard hints of a field that is a widget (`<input type="number">`
+/// is a number-field): the widget's inner text field is edited, the
+/// attributes are on the widget, and the hints come from there.
+#[test]
+fn a_number_input_asks_for_the_decimal_keyboard() {
+    let mut t = Test::open(
+        r##"<link rel="preset" href="html">
+<form id="f">
+  <input id="num" type="number" enterkeyhint="done" value="2">
+</form>"##,
+    );
+    assert_eq!(ty(&t, "num"), "number-field");
+    let field = t.by_id("num");
+    // typing a number edits the widget's `number-editor`, a text field
+    let inner = t.ui.select("#num number-editor").unwrap().first().copied().expect("the number field has an editor");
+    assert_ne!(inner, field);
+    t.ui.focus(Some(inner));
+    t.ui.update(800.0, 600.0);
+    let hints = t.ui.text_input_hints().expect("the inner field takes text");
+    assert_eq!((hints.keyboard, hints.enter), (renderfi::Keyboard::Decimal, renderfi::EnterKey::Done));
+}

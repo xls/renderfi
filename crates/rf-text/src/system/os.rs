@@ -12,10 +12,17 @@ pub(crate) fn font_dirs() -> Vec<PathBuf> {
     tidy(raw_font_dirs())
 }
 
-/// `$XDG_CACHE_HOME/renderfi/fonts-v1.bin`, else `~/.cache/renderfi/...`.
+/// `$XDG_CACHE_HOME/renderfi/fonts-v2.bin`, else `~/.cache/renderfi/...`;
+/// on iOS the app's `Library/Caches` (not backed up). The number goes up
+/// when the rules of the scan change, so old caches are made again
+/// (v2: colour faces whose bitmaps rf-text cannot decode are left out).
 pub(crate) fn cache_path() -> Option<PathBuf> {
-    let base = env_dir("XDG_CACHE_HOME").or_else(|| Some(home()?.join(".cache")))?;
-    Some(base.join("renderfi").join("fonts-v1.bin"))
+    let base = if cfg!(target_os = "ios") {
+        home()?.join("Library/Caches")
+    } else {
+        env_dir("XDG_CACHE_HOME").or_else(|| Some(home()?.join(".cache")))?
+    };
+    Some(base.join("renderfi").join("fonts-v2.bin"))
 }
 
 /// The locale for text: the first of `LC_ALL`, `LC_CTYPE`, `LANG` that is set.
@@ -55,7 +62,7 @@ fn tidy(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
 // ---------------------------------------------------------------------------
 // Linux and other unix systems (not macOS): fixed places plus fontconfig files.
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(target_vendor = "apple")))]
 fn raw_font_dirs() -> Vec<PathBuf> {
     let home = home();
     let data_home = env_dir("XDG_DATA_HOME").or_else(|| Some(home.as_ref()?.join(".local/share")));
@@ -86,7 +93,7 @@ fn raw_font_dirs() -> Vec<PathBuf> {
 /// text scan. Comment blocks are skipped. `prefix="xdg"` is relative to the
 /// XDG data directory, `prefix="relative"` to the folder of the file, and a
 /// leading `~` is the home directory. Other relative paths are skipped.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(target_vendor = "apple")))]
 fn conf_dirs(
     text: &str,
     conf_dir: Option<&std::path::Path>,
@@ -134,7 +141,7 @@ fn conf_dirs(
 }
 
 /// The value of `name="value"` (or with single quotes) in a tag's attributes.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(target_vendor = "apple")))]
 fn attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
     let mut rest = attrs;
     loop {
@@ -179,6 +186,20 @@ fn raw_font_dirs() -> Vec<PathBuf> {
 }
 
 // ---------------------------------------------------------------------------
+// iOS and iPadOS.
+
+/// The system's fonts are in folders under `/System/Library/Fonts`
+/// (`Core`, `CoreAddition` with Apple Color Emoji, `LanguageSupport`, ...;
+/// the scan is recursive). Apps may read them. In the simulator they are
+/// under the simulated system's root (`IPHONE_SIMULATOR_ROOT`), not the
+/// Mac's. Fonts an app brings are its own files (`Ui::add_font`).
+#[cfg(target_os = "ios")]
+fn raw_font_dirs() -> Vec<PathBuf> {
+    let root = env_dir("IPHONE_SIMULATOR_ROOT").unwrap_or_else(|| PathBuf::from("/"));
+    vec![root.join("System/Library/Fonts")]
+}
+
+// ---------------------------------------------------------------------------
 // Any other system: no known font folders.
 
 #[cfg(not(any(unix, windows)))]
@@ -186,7 +207,7 @@ fn raw_font_dirs() -> Vec<PathBuf> {
     Vec::new()
 }
 
-#[cfg(all(test, unix, not(target_os = "macos")))]
+#[cfg(all(test, unix, not(target_vendor = "apple")))]
 mod tests {
     use super::*;
     use std::path::Path;

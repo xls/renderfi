@@ -2,8 +2,8 @@
 //! changes.
 //!
 //! One [`Host`] is one way to reach the sound system: PipeWire or ALSA on
-//! Linux, WASAPI on Windows, CoreAudio on macOS, or the null host (no
-//! device, for tests and machines without sound). Every host gives the same
+//! Linux, WASAPI on Windows, CoreAudio on macOS and iOS, or the null host
+//! (no device, for tests and machines without sound). Every host gives the same
 //! public types; the OS code lives in one module per OS behind one `cfg`,
 //! like `rf-platform` (DESIGN.md §6.1).
 //!
@@ -21,10 +21,11 @@ pub mod log;
 pub mod null;
 pub mod priority;
 
+// CoreAudio (macOS and iOS). Always declared: its pure logic is tested on
+// every OS.
+mod apple;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
 #[cfg(windows)]
 mod windows;
 
@@ -44,7 +45,9 @@ pub enum HostKind {
     Alsa,
     /// Windows: WASAPI, shared or exclusive mode.
     Wasapi,
-    /// macOS: CoreAudio, through the HAL output audio unit.
+    /// macOS and iOS: CoreAudio, through an output audio unit (macOS: the
+    /// HAL output unit; iOS: RemoteIO, with the rate and buffer of the
+    /// `AVAudioSession`).
     CoreAudio,
 }
 
@@ -58,7 +61,7 @@ impl HostKind {
         if cfg!(windows) {
             v.push(HostKind::Wasapi);
         }
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", target_os = "ios")) {
             v.push(HostKind::CoreAudio);
         }
         v.push(HostKind::Null);
@@ -80,7 +83,8 @@ impl HostKind {
 }
 
 /// A device, as its host names it: a PipeWire node name, an ALSA PCM name,
-/// a WASAPI endpoint id, a CoreAudio device UID, or a null device name.
+/// a WASAPI endpoint id, a CoreAudio device UID (macOS), `ios-output` or
+/// `ios-input` (iOS has one device each way), or a null device name.
 /// It stays the same when the device comes back (unplugged and plugged in).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct DeviceId(pub String);
@@ -439,8 +443,8 @@ pub struct Host {
 
 impl Host {
     /// The best host of this OS that works here: PipeWire, then ALSA on
-    /// Linux; WASAPI on Windows; CoreAudio on macOS. Never the null host:
-    /// ask for it with [`Host::null`].
+    /// Linux; WASAPI on Windows; CoreAudio on macOS and iOS. Never the null
+    /// host: ask for it with [`Host::null`].
     pub fn new() -> Result<Host, Error> {
         let mut last = Error::unavailable("this OS has no audio host");
         for kind in HostKind::available() {
@@ -470,8 +474,8 @@ impl Host {
             HostKind::Alsa => linux::alsa::host(events.clone())?,
             #[cfg(windows)]
             HostKind::Wasapi => windows::host(events.clone())?,
-            #[cfg(target_os = "macos")]
-            HostKind::CoreAudio => macos::host(events.clone())?,
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            HostKind::CoreAudio => apple::host(events.clone())?,
             #[allow(unreachable_patterns)]
             other => return Err(Error::unavailable(format!("{other:?} is not on this OS"))),
         };

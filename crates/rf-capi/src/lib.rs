@@ -2518,10 +2518,12 @@ pub unsafe extern "C" fn rfSetCssEnv(context: RfContext, pInfo: *const RfCssEnvI
         let safe_area = [info.safeAreaInsetTop, info.safeAreaInsetRight, info.safeAreaInsetBottom, info.safeAreaInsetLeft];
         let r = &info.titlebarArea;
         let titlebar = [r.x, r.y, r.width, r.height];
-        if !safe_area.iter().chain(&titlebar).all(|v| v.is_finite()) {
-            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetCssEnv: the insets and the title bar area must be finite numbers");
+        let k = &info.keyboardArea;
+        let keyboard = [k.x, k.y, k.width, k.height];
+        if !safe_area.iter().chain(&titlebar).chain(&keyboard).all(|v| v.is_finite()) {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetCssEnv: the insets, the title bar area and the keyboard area must be finite numbers");
         }
-        ui.set_css_env(renderfi::CssEnv { safe_area, titlebar_area: (info.hasTitlebarArea != 0).then_some(titlebar) });
+        ui.set_css_env(renderfi::CssEnv { safe_area, titlebar_area: (info.hasTitlebarArea != 0).then_some(titlebar), keyboard: (info.hasKeyboardArea != 0).then_some(keyboard) });
         RF_SUCCESS
     })
 }

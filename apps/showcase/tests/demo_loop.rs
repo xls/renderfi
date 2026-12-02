@@ -671,3 +671,43 @@ fn the_swipe_demo_springs_back_respects_reduced_motion_and_deletes_rows() {
     t.turns(60);
     assert_eq!(t.ui().select("#stage .item").unwrap().len(), 3, "Delete removed a row");
 }
+
+/// The Code button hides the CSS and markup pane (the stage gets its
+/// height) and shows it again; a drag on the bar above the pane makes it
+/// taller, also with a finger.
+#[test]
+fn the_code_pane_hides_shows_and_resizes() {
+    let mut t = T::open("text/scripts");
+    let stage = t.ui().find("stage").unwrap();
+    let code = t.ui().find("code").unwrap();
+    let toggle = t.ui().find("code-toggle").unwrap();
+    let tall = t.ui().screen_rect(stage).unwrap().height;
+    assert!(t.ui().screen_rect(code).is_some_and(|r| r.height > 0.0), "the pane shows at first");
+
+    t.click(toggle);
+    // the switch taps the hand (a phone's haptic engine)
+    assert_eq!(t.platform.haptic_calls(), [pf::Haptic::Selection]);
+    // (a node with display: none has an empty box)
+    assert!(t.ui().screen_rect(code).is_none_or(|r| r.height == 0.0), "the pane is hidden");
+    assert!(t.ui().screen_rect(stage).unwrap().height > tall, "the stage took the room");
+
+    t.click(toggle);
+    let before = t.ui().screen_rect(code).expect("the pane shows again").height;
+
+    // a finger drags the bar 80 px up: the pane is 80 px taller
+    let bar = t.ui().find("code-handle").unwrap();
+    let r = t.ui().screen_rect(bar).unwrap();
+    let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    let window = t.window();
+    let finger = |y: f32, phase| pf::Event::Pointer { window, x, y, phase, kind: pf::PointerKind::Touch, id: 7, button: pf::MouseButton::Left, mods: NONE };
+    t.send([finger(y, pf::PointerPhase::Down)]);
+    t.turns(1);
+    for step in 1..=8 {
+        t.send([finger(y - 10.0 * step as f32, pf::PointerPhase::Moved)]);
+        t.turns(1);
+    }
+    t.send([finger(y - 80.0, pf::PointerPhase::Up)]);
+    t.turns(2);
+    let after = t.ui().screen_rect(code).unwrap().height;
+    assert!((after - before - 80.0).abs() < 2.0, "the pane is {after}, was {before}");
+}

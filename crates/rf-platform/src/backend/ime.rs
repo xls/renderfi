@@ -9,6 +9,9 @@
 //! 2. `Text` with the committed text;
 //! 3. `ImePreedit` with the new pre-edit, if it differs from what is shown.
 
+// iOS has no pre-edit yet: marked text needs `UITextInput` (docs/platforms/ios.md).
+#![cfg_attr(target_os = "ios", allow(dead_code))]
+
 use crate::{Event, WindowId};
 
 /// The pre-edit text that the app shows now.

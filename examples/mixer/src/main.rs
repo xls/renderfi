@@ -25,7 +25,13 @@ fn fail(msg: impl std::fmt::Display) -> ! {
     std::process::exit(1);
 }
 
+/// On iOS UIKit starts first and then runs the app's code
+/// (`rf_platform::launch`); elsewhere this just calls it.
 fn main() {
+    pf::launch(app_main);
+}
+
+fn app_main() {
     let args: Vec<String> = std::env::args().collect();
     let null = args.iter().any(|a| a == "--null");
     let backend = arg_value(&args, "--backend");

@@ -29,8 +29,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
 /// The values of `env()` that the platform reports: the safe area of a
-/// screen with a notch or round corners, and the title bar area of a
-/// window whose content goes under the title bar.
+/// screen with a notch or round corners, the title bar area of a window
+/// whose content goes under the title bar, and the part of the window
+/// that the keyboard on the screen covers.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CssEnv {
     /// `safe-area-inset-top`, `-right`, `-bottom` and `-left` in px.
@@ -40,16 +41,45 @@ pub struct CssEnv {
     /// the window shows no title bar over its content: then `env()` gives
     /// its fallback (or 0).
     pub titlebar_area: Option<[f32; 4]>,
+    /// The part of the window that the keyboard on the screen covers: x,
+    /// y, width and height in px (the web's
+    /// `navigator.virtualKeyboard.boundingRect`). `None` while no such
+    /// keyboard is shown: then `keyboard-inset-*` are all 0.
+    pub keyboard: Option<[f32; 4]>,
 }
 
 /// The names `env()` knows, in the order of [`CssEnv`].
-const ENV_NAMES: [&str; 8] = ["safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "safe-area-inset-left", "titlebar-area-x", "titlebar-area-y", "titlebar-area-width", "titlebar-area-height"];
+const ENV_NAMES: [&str; 14] = [
+    "safe-area-inset-top",
+    "safe-area-inset-right",
+    "safe-area-inset-bottom",
+    "safe-area-inset-left",
+    "titlebar-area-x",
+    "titlebar-area-y",
+    "titlebar-area-width",
+    "titlebar-area-height",
+    "keyboard-inset-top",
+    "keyboard-inset-right",
+    "keyboard-inset-bottom",
+    "keyboard-inset-left",
+    "keyboard-inset-width",
+    "keyboard-inset-height",
+];
 
 impl CssEnv {
     /// The value of name number `i` of [`ENV_NAMES`], if there is one now.
     fn get(&self, i: u8) -> Option<f32> {
         let i = i as usize;
-        if i < 4 { Some(self.safe_area[i]) } else { self.titlebar_area.map(|t| t[i - 4]) }
+        match i {
+            0..4 => Some(self.safe_area[i]),
+            4..8 => self.titlebar_area.map(|t| t[i - 4]),
+            // the edges of the keyboard's box, as a DOMRect gives them
+            // (VirtualKeyboard API); 0 while there is none
+            _ => {
+                let [x, y, w, h] = self.keyboard.unwrap_or_default();
+                Some([y, x + w, y + h, x, w, h][i - 8])
+            }
+        }
     }
 }
 
@@ -1093,7 +1123,7 @@ mod tests {
         // a desktop window: all 0
         assert_eq!(d("env(safe-area-inset-top)", &e), Dimension::Px(0.0));
         assert_eq!(e.used.get(), LenEnv::ENV);
-        e.css_env = CssEnv { safe_area: [10.0, 20.0, 30.0, 40.0], titlebar_area: None };
+        e.css_env = CssEnv { safe_area: [10.0, 20.0, 30.0, 40.0], ..CssEnv::default() };
         assert_eq!(d("env(safe-area-inset-top)", &e), Dimension::Px(10.0));
         assert_eq!(d("env(safe-area-inset-right, 5px)", &e), Dimension::Px(20.0), "a known name: no fallback");
         assert_eq!(d("env(SAFE-AREA-INSET-BOTTOM)", &e), Dimension::Px(30.0));
@@ -1106,10 +1136,20 @@ mod tests {
         e.css_env.titlebar_area = Some([70.0, 0.0, 600.0, 28.0]);
         assert_eq!(d("env(titlebar-area-height, 33px)", &e), Dimension::Px(28.0));
         assert_eq!(d("env(titlebar-area-x)", &e), Dimension::Px(70.0));
+        // the keyboard on the screen: 0 while there is none (not the
+        // fallback: the name is known)
+        assert_eq!(d("env(keyboard-inset-height, 9px)", &e), Dimension::Px(0.0));
+        e.css_env.keyboard = Some([0.0, 500.0, 390.0, 300.0]);
+        assert_eq!(d("env(keyboard-inset-top)", &e), Dimension::Px(500.0));
+        assert_eq!(d("env(keyboard-inset-bottom)", &e), Dimension::Px(800.0));
+        assert_eq!(d("env(keyboard-inset-right)", &e), Dimension::Px(390.0));
+        assert_eq!(d("env(keyboard-inset-left)", &e), Dimension::Px(0.0));
+        assert_eq!(d("env(keyboard-inset-width)", &e), Dimension::Px(390.0));
+        assert_eq!(d("env(keyboard-inset-height)", &e), Dimension::Px(300.0));
         // a name that is not known: the fallback, else no value
-        assert_eq!(Length::parse("env(keyboard-inset-top, 4px)"), Some(Length::px(4.0)));
-        assert_eq!(Length::parse("env(keyboard-inset-top, 0)"), Some(Length::px(0.0)));
-        assert_eq!(Length::parse("env(keyboard-inset-top)"), None);
+        assert_eq!(Length::parse("env(viewport-segment-width 0 0, 4px)"), Some(Length::px(4.0)));
+        assert_eq!(Length::parse("env(no-such-inset, 0)"), Some(Length::px(0.0)));
+        assert_eq!(Length::parse("env(no-such-inset)"), None);
         assert_eq!(Length::parse("env(safe-area-inset-top, red)"), None);
         assert_eq!(Length::parse("env(safe-area-inset-top)").unwrap().to_string(), "env(safe-area-inset-top)");
     }

@@ -893,11 +893,22 @@ Limits:
 
 Input methods write Chinese, Japanese, Korean and more. They are off until the focus takes text:
 
-- Each frame: `window.set_ime_allowed(ui.takes_text())`. It is true while a text field is edited, a `contenteditable` node has the focus, or a native widget that takes text (`NativeWidget::takes_text`: a code editor, not a 3D viewport) has the focus. Pass `Text` events on only then.
+- Each frame: `window.set_ime_allowed(ui.takes_text())`, and before it, while a field takes text, `window.set_text_input(&hints)` with `ui.text_input_hints()`: what the keyboard on the screen should be like (the field's `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck`, `autocomplete` and `type`; a password field is secure, a text area multi-line). iOS uses it; giving the same hints again costs nothing. rf-app's window does both. It is true while a text field is edited, a `contenteditable` node has the focus, or a native widget that takes text (`NativeWidget::takes_text`: a code editor, not a 3D viewport) has the focus. Pass `Text` events on only then.
 - `ui.ime_area()` is the caret rectangle (of the edited text field or `contenteditable` node, or the one a focused native widget gave with `set_ime_area`). Pass it to `window.set_ime_cursor_area(x, y, w, h)` so the candidate list appears next to it.
 - A view that takes typed text its own way (a terminal) sets the area with `ui.set_ime_area(Some(rect))`; `ui.ime_area()` gives it while no text field is edited. `vterm` puts its cursor cell there and shows the text being composed over the cells at the cursor, underlined.
 - The platform sends `ImePreedit { text }` for text being composed. Pass it as `Input::ImePreedit`: the UI shows it at the caret. An empty text clears it.
 - When the user commits, `ImePreedit` with empty text comes first, then `Text`.
+
+## Haptics
+
+`platform.haptic(Haptic::Selection)` plays a short feedback that the user
+feels: `Selection` (a picker turned, a toggle switched), `Light`, `Medium`,
+`Heavy`, `Soft`, `Rigid` (taps), `Success`, `Warning`, `Error`. iOS plays
+them with its feedback generators, macOS on a Force Touch trackpad, the web
+with `navigator.vibrate`; it returns false on systems without haptics. Call
+it at the moment of the change. C: `rfPlayHaptic(app, RF_HAPTIC_SELECTION)`
+(`RF_EMPTY` without haptics). The headless platform records the calls
+(`platform.haptic_calls()`), for tests.
 
 ## Screen readers
 

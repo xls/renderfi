@@ -602,6 +602,8 @@ struct RfCssEnvInfo stype=RF_STRUCTURE_TYPE_CSS_ENV_INFO "What CSS env() reads (
   float safeAreaInsetLeft ""
   RfBool32 hasTitlebarArea "True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback."
   RfRect titlebarArea ""
+  RfBool32 hasKeyboardArea "True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0."
+  RfRect keyboardArea "Logical pixels, from the window's top-left corner."
 end
 
 struct RfScrollToIndexInfo stype=RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO "How rfScrollToIndex shows a row of a virtual repeat."
@@ -2154,7 +2156,7 @@ fn rfSetMediaSignal -> RfResult thread=owner group=ui.styles "Keep the signal me
   in const RfMediaSignalInfo* pInfo ""
 end
 
-fn rfSetCssEnv -> RfResult thread=owner group=ui.styles "Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."
+fn rfSetCssEnv -> RfResult thread=owner group=ui.styles "Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window."
   in RfContext context ""
   in const RfCssEnvInfo* pInfo ""
 end
@@ -3180,6 +3182,23 @@ end
 fn rfSetWindowMaximized -> RfResult thread=owner group=window "Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it."
   in RfWindow window ""
   in RfBool32 maximized ""
+end
+
+enum RfHaptic int32_t "A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest."
+  RF_HAPTIC_SELECTION 0 "The selection moved to another value: a picker turned, a slider went a step, a toggle switched."
+  RF_HAPTIC_LIGHT 1 "A light tap: something small snapped into place."
+  RF_HAPTIC_MEDIUM 2 "A medium tap."
+  RF_HAPTIC_HEAVY 3 "A heavy tap: something large landed."
+  RF_HAPTIC_SOFT 4 "A soft, damped tap."
+  RF_HAPTIC_RIGID 5 "A hard, short tap."
+  RF_HAPTIC_SUCCESS 6 "A task worked."
+  RF_HAPTIC_WARNING 7 "A task needs attention."
+  RF_HAPTIC_ERROR 8 "A task failed."
+end
+
+fn rfPlayHaptic -> RfResult thread=owner empty group=app "Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see."
+  in RfApp app ""
+  in RfHaptic haptic ""
 end
 
 fn rfSetPreventQuit -> RfResult thread=owner group=app "The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user."

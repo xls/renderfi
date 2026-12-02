@@ -68,6 +68,9 @@ pub enum Effect {
     Profiler,
     /// Show or hide the inspector.
     Inspector,
+    /// A selection tap of the device (a phone's haptic engine, a Force
+    /// Touch trackpad): a switch of the bar changed.
+    Haptic,
 }
 
 /// Which code editor an edit came from.
@@ -846,6 +849,7 @@ impl Showcase {
                 self.set_speed(ui, v);
             }
             ("app.stress", "change") => {
+                self.effects.push(Effect::Haptic);
                 self.count = radio::value(ui, a.node).parse().unwrap_or(1).max(1);
                 if !self.gated {
                     self.build(ui);
@@ -882,6 +886,14 @@ impl Showcase {
                 }
             }
             ("app.profiler", "click") => self.effects.push(Effect::Profiler),
+            // the CSS and markup pane: hidden gives the stage the whole height
+            ("app.code", "click") => {
+                self.effects.push(Effect::Haptic);
+                let shown = ui.toggle_class(a.node, "on").unwrap_or(true);
+                if let Some(main) = ui.find("main") {
+                    let _ = ui.set_class(main, "no-code", !shown);
+                }
+            }
             ("app.inspector", "click") => self.effects.push(Effect::Inspector),
             ("edit.css", _) => self.edited(ui, Source::Css),
             ("edit.markup", _) => self.edited(ui, Source::Markup),

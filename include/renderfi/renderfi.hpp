@@ -271,6 +271,10 @@ struct CssEnvInfo {
     /// True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback.
     RfBool32 hasTitlebarArea{};
     RfRect titlebarArea{};
+    /// True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0.
+    RfBool32 hasKeyboardArea{};
+    /// Logical pixels, from the window's top-left corner.
+    RfRect keyboardArea{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfCssEnvInfo c() const {
         RfCssEnvInfo v{};
@@ -282,6 +286,8 @@ struct CssEnvInfo {
         v.safeAreaInsetLeft = safeAreaInsetLeft;
         v.hasTitlebarArea = hasTitlebarArea;
         v.titlebarArea = titlebarArea;
+        v.hasKeyboardArea = hasKeyboardArea;
+        v.keyboardArea = keyboardArea;
         return v;
     }
     operator RfCssEnvInfo() const { return c(); }
@@ -4870,7 +4876,7 @@ public:
     /// Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why.
     RfResult setMediaSignal(const RfMediaSignalInfo* pInfo) const { return check(ctx_, rfSetMediaSignal(ctx_, pInfo), "rfSetMediaSignal"); }
     RfResult setMediaSignal(const rf::MediaSignalInfo& pInfo) const { RfMediaSignalInfo pInfo_ = pInfo.c(); return setMediaSignal(&pInfo_); }
-    /// Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
+    /// Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window.
     RfResult setCssEnv(const RfCssEnvInfo* pInfo) const { return check(ctx_, rfSetCssEnv(ctx_, pInfo), "rfSetCssEnv"); }
     RfResult setCssEnv(const rf::CssEnvInfo& pInfo) const { RfCssEnvInfo pInfo_ = pInfo.c(); return setCssEnv(&pInfo_); }
     /// Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba).
@@ -5331,6 +5337,8 @@ public:
     /// Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing. [The result is owned by the caller: free it with rfDestroyWindow.]
     Window createWindow(const RfWindowCreateInfo* pCreateInfo) { RfWindow pWindow{}; check(nullptr, rfCreateWindow(h_, pCreateInfo, &pWindow), "rfCreateWindow"); return Window(pWindow); }
     Window createWindow(const rf::WindowCreateInfo& pCreateInfo) { RfWindowCreateInfo pCreateInfo_ = pCreateInfo.c(); return createWindow(&pCreateInfo_); }
+    /// Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
+    RfResult playHaptic(RfHaptic haptic) { return check(nullptr, rfPlayHaptic(h_, haptic), "rfPlayHaptic"); }
     /// The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
     RfResult setPreventQuit(RfBool32 prevent) { return check(nullptr, rfSetPreventQuit(h_, prevent), "rfSetPreventQuit"); }
     /// Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state.

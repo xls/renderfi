@@ -1074,6 +1074,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfFocusWindow = rfFocusWindow;
         const _: $crate::generated::PFN_rfSetWindowFullscreen = rfSetWindowFullscreen;
         const _: $crate::generated::PFN_rfSetWindowMaximized = rfSetWindowMaximized;
+        const _: $crate::generated::PFN_rfPlayHaptic = rfPlayHaptic;
         const _: $crate::generated::PFN_rfSetPreventQuit = rfSetPreventQuit;
         const _: $crate::generated::PFN_rfOpenSavedState = rfOpenSavedState;
         const _: $crate::generated::PFN_rfGetSavedValue = rfGetSavedValue;
@@ -1438,6 +1439,7 @@ macro_rules! rf_proc_table {
             ("rfPaintRect", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintRect, unsafe extern "C" fn()>(rfPaintRect) })),
             ("rfPaintText", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintText, unsafe extern "C" fn()>(rfPaintText) })),
             ("rfPaintTextLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintTextLayout, unsafe extern "C" fn()>(rfPaintTextLayout) })),
+            ("rfPlayHaptic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPlayHaptic, unsafe extern "C" fn()>(rfPlayHaptic) })),
             ("rfPollEvents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPollEvents, unsafe extern "C" fn()>(rfPollEvents) })),
             ("rfPropertyGridNextEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridNextEvent, unsafe extern "C" fn()>(rfPropertyGridNextEvent) })),
             ("rfPropertyGridPaste", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridPaste, unsafe extern "C" fn()>(rfPropertyGridPaste) })),
@@ -1844,6 +1846,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfFocusWindow", "owner"),
     ("rfSetWindowFullscreen", "owner"),
     ("rfSetWindowMaximized", "owner"),
+    ("rfPlayHaptic", "owner"),
     ("rfSetPreventQuit", "owner"),
     ("rfOpenSavedState", "owner"),
     ("rfGetSavedValue", "owner"),
@@ -2050,7 +2053,7 @@ const _: () = {
     assert!(offset_of!(RfScrollToInfo, setX) == 24);
     assert!(offset_of!(RfScrollToInfo, setY) == 28);
     assert!(offset_of!(RfScrollToInfo, behavior) == 32);
-    assert!(size_of::<RfCssEnvInfo>() == 56 && align_of::<RfCssEnvInfo>() == 8);
+    assert!(size_of::<RfCssEnvInfo>() == 72 && align_of::<RfCssEnvInfo>() == 8);
     assert!(offset_of!(RfCssEnvInfo, sType) == 0);
     assert!(offset_of!(RfCssEnvInfo, pNext) == 8);
     assert!(offset_of!(RfCssEnvInfo, safeAreaInsetTop) == 16);
@@ -2059,6 +2062,8 @@ const _: () = {
     assert!(offset_of!(RfCssEnvInfo, safeAreaInsetLeft) == 28);
     assert!(offset_of!(RfCssEnvInfo, hasTitlebarArea) == 32);
     assert!(offset_of!(RfCssEnvInfo, titlebarArea) == 36);
+    assert!(offset_of!(RfCssEnvInfo, hasKeyboardArea) == 52);
+    assert!(offset_of!(RfCssEnvInfo, keyboardArea) == 56);
     assert!(size_of::<RfScrollToIndexInfo>() == 32 && align_of::<RfScrollToIndexInfo>() == 8);
     assert!(offset_of!(RfScrollToIndexInfo, sType) == 0);
     assert!(offset_of!(RfScrollToIndexInfo, pNext) == 8);

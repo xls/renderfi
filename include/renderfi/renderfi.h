@@ -577,6 +577,8 @@ typedef struct RfCssEnvInfo {
     float safeAreaInsetLeft;
     RfBool32 hasTitlebarArea; /* True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback. */
     RfRect titlebarArea;
+    RfBool32 hasKeyboardArea; /* True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0. */
+    RfRect keyboardArea; /* Logical pixels, from the window's top-left corner. */
 } RfCssEnvInfo;
 
 /* How rfScrollToIndex shows a row of a virtual repeat. */
@@ -1722,6 +1724,20 @@ typedef struct RfToolsInfo {
     const char* appName; /* The name tools show for the app (rf-inspect list). Empty: the program's file name. */
     size_t appNameLength;
 } RfToolsInfo;
+
+/* A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest. */
+typedef enum RfHaptic {
+    RF_HAPTIC_SELECTION = 0, /* The selection moved to another value: a picker turned, a slider went a step, a toggle switched. */
+    RF_HAPTIC_LIGHT = 1, /* A light tap: something small snapped into place. */
+    RF_HAPTIC_MEDIUM = 2, /* A medium tap. */
+    RF_HAPTIC_HEAVY = 3, /* A heavy tap: something large landed. */
+    RF_HAPTIC_SOFT = 4, /* A soft, damped tap. */
+    RF_HAPTIC_RIGID = 5, /* A hard, short tap. */
+    RF_HAPTIC_SUCCESS = 6, /* A task worked. */
+    RF_HAPTIC_WARNING = 7, /* A task needs attention. */
+    RF_HAPTIC_ERROR = 8, /* A task failed. */
+    RF_HAPTIC_MAX_ENUM = 0x7FFFFFFF
+} RfHaptic;
 
 /* How bad a diagnostic is. */
 typedef enum RfCodeSeverity {
@@ -3499,6 +3515,7 @@ typedef RfResult (RF_CALL *PFN_rfSetWindowVisible)(RfWindow window, RfBool32 vis
 typedef RfResult (RF_CALL *PFN_rfFocusWindow)(RfWindow window);
 typedef RfResult (RF_CALL *PFN_rfSetWindowFullscreen)(RfWindow window, RfBool32 fullscreen);
 typedef RfResult (RF_CALL *PFN_rfSetWindowMaximized)(RfWindow window, RfBool32 maximized);
+typedef RfResult (RF_CALL *PFN_rfPlayHaptic)(RfApp app, RfHaptic haptic);
 typedef RfResult (RF_CALL *PFN_rfSetPreventQuit)(RfApp app, RfBool32 prevent);
 typedef RfResult (RF_CALL *PFN_rfOpenSavedState)(RfApp app, const RfSavedStateInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfGetSavedValue)(RfApp app, const char* key, size_t keyLength, const char** pValue, size_t* pLength);
@@ -4323,7 +4340,7 @@ RF_API RfResult RF_CALL rfMatchMedia(RfContext context, const char* query, size_
 /* Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why. [thread: owner] */
 RF_API RfResult RF_CALL rfSetMediaSignal(RfContext context, const RfMediaSignalInfo* pInfo);
 
-/* Set what CSS env() reads: the safe area insets and the title bar area. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. [thread: owner] */
+/* Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. [thread: owner] */
 RF_API RfResult RF_CALL rfSetCssEnv(RfContext context, const RfCssEnvInfo* pInfo);
 
 /* Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). [thread: owner] */
@@ -4755,6 +4772,9 @@ RF_API RfResult RF_CALL rfSetWindowFullscreen(RfWindow window, RfBool32 fullscre
 
 /* Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it. [thread: owner] */
 RF_API RfResult RF_CALL rfSetWindowMaximized(RfWindow window, RfBool32 maximized);
+
+/* Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see. [thread: owner] [may return RF_EMPTY] */
+RF_API RfResult RF_CALL rfPlayHaptic(RfApp app, RfHaptic haptic);
 
 /* The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user. [thread: owner] */
 RF_API RfResult RF_CALL rfSetPreventQuit(RfApp app, RfBool32 prevent);

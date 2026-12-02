@@ -180,9 +180,15 @@ impl LayerTarget {
                 msg![(): layer, "setContentsScale:", scale as f64 => f64];
                 #[cfg(not(target_os = "macos"))]
                 if self.sublayer {
-                    // in points, from the view's corner
+                    // in points, from the view's corner. A sublayer animates
+                    // a new frame by itself (0.25 s, a turn of the device
+                    // would slide the picture): not inside a transaction
+                    // without actions.
                     let size = Size { width: (width as f32 / scale) as f64, height: (height as f32 / scale) as f64 };
+                    msg![(): class!("CATransaction"), "begin"];
+                    msg![(): class!("CATransaction"), "setDisableActions:", true => bool];
                     msg![(): layer, "setFrame:", Rect { x: 0.0, y: 0.0, size } => Rect];
+                    msg![(): class!("CATransaction"), "commit"];
                 }
             }
             (self.width, self.height, self.scale) = (width, height, scale);

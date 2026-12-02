@@ -8,7 +8,8 @@
 //!   process may (an `RLIMIT_RTPRIO` above 0, or root); else rtkit over the
 //!   system D-Bus (feature `rtkit`), as PipeWire and JACK clients do.
 //! - **Windows**: MMCSS, the "Pro Audio" task (`avrt.dll`).
-//! - **macOS**: the Mach time-constraint policy with the buffer's period.
+//! - **macOS and iOS**: the Mach time-constraint policy with the buffer's
+//!   period.
 //!
 //! Every call is best effort: a refusal leaves the thread as it was, and
 //! [`Promotion`] says what happened.
@@ -62,11 +63,11 @@ pub fn promote_current_thread(sample_rate: u32, buffer_frames: u32) -> (Promotio
             Err(e) => (Promotion::Refused(e), PromotionGuard { mmcss: None }),
         }
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         (mac::promote(_period_ns), PromotionGuard {})
     }
-    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_os = "ios")))]
     {
         (Promotion::Refused("no real-time priority on this OS".into()), PromotionGuard {})
     }
@@ -185,7 +186,7 @@ mod win {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod mac {
     use super::Promotion;
 

@@ -312,6 +312,15 @@ impl rf_app::App for ModelerApp {
                 }
                 input(ui, widgets, if pressed { Input::PointerDown { x, y, button, mods: map_mods(mods) } } else { Input::PointerUp { x, y, button } })
             }
+            // fingers and pens (a touch screen: iOS, a phone's browser, a
+            // tablet): the UI makes taps into clicks and drags into scrolls
+            // or drags of the widget under them (a 3D view orbits)
+            e @ pf::Event::Pointer { phase, .. } => {
+                if phase == pf::PointerPhase::Down {
+                    app.history.seal(); // a new touch, a new undo step
+                }
+                rf_app::map_event(&e).map(|i| input(ui, widgets, i)).unwrap_or_default()
+            }
             // two fingers on a touchpad over a 3D view turn its camera
             // (Shift: pan is the mouse's job; Ctrl: zoom), a pinch zooms
             pf::Event::Wheel { dx, dy, mods, source: pf::WheelSource::Touchpad, .. } if app.view_at(ui).is_some() && !widgets.popup_open() => {

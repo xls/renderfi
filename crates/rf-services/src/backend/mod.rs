@@ -18,8 +18,8 @@ use crate::{Error, FileDialog, Handle, Notification, Options, Registration, Requ
 
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple; // macOS and iOS: notifications shared, dialogs and opening per OS
 #[cfg(unix)]
 mod unix_instance;
 #[cfg(windows)]
@@ -47,14 +47,14 @@ pub(crate) fn new(options: &Options, handle: Handle) -> Box<dyn Backend> {
     return Box::new(linux::Linux::new(options, handle));
     #[cfg(windows)]
     return Box::new(windows::Windows::new(options, handle));
-    #[cfg(target_os = "macos")]
-    return Box::new(macos::MacOs::new(options, handle));
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    return Box::new(apple::Apple::new(options, handle));
     #[cfg(target_arch = "wasm32")]
     {
         let _ = options;
         Box::new(web::Web::new(handle))
     }
-    #[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_arch = "wasm32")))]
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_os = "ios", target_arch = "wasm32")))]
     {
         let _ = options;
         Box::new(Unsupported(handle))
@@ -82,17 +82,17 @@ pub(crate) fn register(r: &Registration, install: bool) -> Result<(), Error> {
     return windows::register::run(r, install);
     #[cfg(not(any(target_os = "linux", windows)))]
     {
-        // macOS: the bundle's Info.plist declares schemes and file types
+        // macOS and iOS: the bundle's Info.plist declares schemes and file types
         let _ = (r, install);
         Ok(())
     }
 }
 
 /// Other systems: every request fails.
-#[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_arch = "wasm32")))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_os = "ios", target_arch = "wasm32")))]
 struct Unsupported(Handle);
 
-#[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_arch = "wasm32")))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos", target_os = "ios", target_arch = "wasm32")))]
 impl Backend for Unsupported {
     fn dialog(&mut self, id: RequestId, _: DialogKind, _: &FileDialog) {
         self.0.failed(id, "not supported on this system");

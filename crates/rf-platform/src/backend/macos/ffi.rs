@@ -7,9 +7,7 @@
 
 #![allow(non_upper_case_globals)]
 
-use std::ffi::c_void;
-
-use rf_objc::{CGFloat, Id, NSUInteger};
+use rf_objc::{Id, NSUInteger};
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
@@ -26,81 +24,22 @@ unsafe extern "C" {
     pub static NSWorkspaceDidWakeNotification: Id;
 }
 
-#[link(name = "Foundation", kind = "framework")]
-unsafe extern "C" {
-    pub static NSDefaultRunLoopMode: Id;
-    /// The default mode and the modes of AppKit's own loops (a window is
-    /// resized, a menu is open).
-    pub static NSRunLoopCommonModes: Id;
-}
-
-#[link(name = "QuartzCore", kind = "framework")]
-unsafe extern "C" {
-    pub static kCAGravityTopLeft: Id;
-    /// The clock of `CADisplayLink` times, in seconds.
-    pub fn CACurrentMediaTime() -> f64;
-}
-
-/// `CAFrameRateRange` (QuartzCore, macOS 14): the frame rates a display
-/// link asks for, in frames per second. Passed by value.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CAFrameRateRange {
-    pub minimum: f32,
-    pub maximum: f32,
-    pub preferred: f32,
-}
-
 /// `NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical`
 /// (`NSActivityOptions`, a `uint64_t`): while something animates, no App
 /// Nap and no timer coalescing, but the Mac may still go to sleep when
 /// the user leaves it (`NSActivityUserInitiated` would stop that).
 pub const ACTIVITY_ANIMATING: u64 = (0x00FF_FFFF & !(1u64 << 20)) | 0xFF_0000_0000;
 
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    pub fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *const c_void;
-    pub fn CFRelease(obj: *const c_void);
-    /// The run loop of the calling thread (not retained).
-    pub fn CFRunLoopGetCurrent() -> *const c_void;
-    /// Makes the innermost run of `run_loop` return. See
-    /// `Shared::wake_if_waiting`.
-    pub fn CFRunLoopStop(run_loop: *const c_void);
-}
-
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    pub static kCGColorSpaceSRGB: *const c_void;
-    pub fn CGColorSpaceCreateWithName(name: *const c_void) -> *const c_void;
-    pub fn CGColorSpaceRelease(space: *const c_void);
-    pub fn CGDataProviderCreateWithCFData(data: *const c_void) -> *const c_void;
-    pub fn CGDataProviderRelease(provider: *const c_void);
-    pub fn CGImageCreate(
-        width: usize,
-        height: usize,
-        bits_per_component: usize,
-        bits_per_pixel: usize,
-        bytes_per_row: usize,
-        space: *const c_void,
-        bitmap_info: u32,
-        provider: *const c_void,
-        decode: *const CGFloat,
-        should_interpolate: bool,
-        intent: i32,
-    ) -> *const c_void;
-    pub fn CGImageRelease(image: *const c_void);
     /// 0 stops the cursor from following the mouse (mouse events and
     /// their deltas still come), 1 lets it follow again. Returns 0
     /// (`kCGErrorSuccess`) when it worked.
     pub fn CGAssociateMouseAndMouseCursorPosition(connected: i32) -> i32;
 }
 
-/// `kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little`: the
-/// bytes B, G, R, A, which is 0xAARRGGBB on a little-endian CPU.
-pub const BITMAP_BGRA_PREMULTIPLIED: u32 = 2 | (2 << 12);
-/// `kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little`: the same
-/// bytes with alpha ignored (window frames are opaque).
-pub const BITMAP_BGRX: u32 = 6 | (2 << 12);
+// Core Foundation, Core Graphics and Core Animation: shared with iOS.
+pub use crate::backend::apple::*;
 
 // NSEventType
 pub const EVENT_LEFT_MOUSE_DOWN: NSUInteger = 1;
@@ -175,6 +114,11 @@ pub const DRAG_MOVE: NSUInteger = 16;
 /// `NSApplicationActivationPolicyRegular`: a normal app with a Dock icon
 /// and a menu bar (the default for bundles; a bare binary needs it set).
 pub const ACTIVATION_REGULAR: isize = 0;
+
+// NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime
+pub const HAPTIC_GENERIC: isize = 0;
+pub const HAPTIC_LEVEL_CHANGE: isize = 2;
+pub const HAPTIC_NOW: NSUInteger = 1;
 /// `NSTerminateCancel` and `NSTerminateNow`.
 pub const TERMINATE_CANCEL: NSUInteger = 0;
 pub const TERMINATE_NOW: NSUInteger = 1;

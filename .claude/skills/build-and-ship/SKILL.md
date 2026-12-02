@@ -137,9 +137,18 @@ scripts/check_features.sh size                # every feature combination, then 
 - The `slim` profile uses `panic = "abort"`: a panic ends the program, and the C library cannot turn it into an error code.
 - A new feature of renderfi must not grow the slim builds: put it behind a Cargo feature (the skill `contribute-to-renderfi`).
 
-## iOS
+## iOS and iPadOS
 
-Not available yet. There is no UIKit platform layer (`docs/ROADMAP.md`, part 1: "later"). The Metal renderer has code paths for iOS, but no app can run.
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+scripts/build_ios.sh showcase --sim --run             # a simulator, booted without a window
+scripts/build_ios.sh showcase --device --run --log    # the connected device; --log shows what the app prints
+```
+
+- `scripts/build_ios.sh` builds the package, makes `out/ios/<sim|device>/<bin>.app` with its Info.plist (the scene manifest, a launch screen, 120 Hz, the Files app folder), signs it (the simulator ad hoc; a device with the best development profile of Xcode's folder and its certificate, or `RF_IOS_PROFILE` and `RF_IOS_SIGN`) and installs and starts it. `--plist extra.plist` adds keys (usage texts, URL schemes, `UIBackgroundModes`).
+- Apps made with `rf_app::run` run as they are. An app with a loop of its own wraps its main code in `rf_platform::launch(app_main)`: UIKit must start first.
+- One window per app (the scene's); renderfi draws menus and pickers inside it. The renderer is Metal; the CPU renderer only with `cpu-renderer`.
+- The details, what is not done and the checks by hand: `docs/platforms/ios.md`. An agent runs the simulator only through `simctl` (never the Simulator app) and shuts down what it booted.
 
 ## Android
 

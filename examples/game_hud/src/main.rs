@@ -197,6 +197,15 @@ impl rf_app::App for App {
                 game.mouse = (*x, *y);
                 game.button(*pressed);
             }
+            // a finger (a touch screen) aims and fires like the mouse
+            pf::Event::Pointer { x, y, phase, kind: pf::PointerKind::Touch, .. } => {
+                game.mouse = (*x, *y);
+                match phase {
+                    pf::PointerPhase::Down => game.button(true),
+                    pf::PointerPhase::Up | pf::PointerPhase::Cancelled => game.button(false),
+                    _ => {}
+                }
+            }
             _ => {}
         }
         if let Some(input) = rf_app::map_event(&event) {

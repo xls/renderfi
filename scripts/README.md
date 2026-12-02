@@ -68,8 +68,9 @@ Not for Windows (no twins):
 |---|---|
 | `build_swift_example.sh` | The Swift example is for macOS and Linux. |
 | `compile_metal_shaders.sh` | Metal is on macOS only. |
+| `build_ios.sh` | Builds an app for iOS as an `.app` bundle, signs it and runs it in a simulator or on a device (docs/platforms/ios.md). iOS apps are built on a Mac only. |
 | `sign_bundle.sh` | It only runs the `rf-bundle` tool. On Windows run the tool: `cargo run -q --release -p rf-bundle -- keygen -o mykey`, `... -- sign ui.rfb --key mykey.key`, `... -- verify ui.rfb --pub mykey.pub`. |
-| `check-apple.sh`, `check_windows.sh` | They check the code of another system from Linux or macOS. On Windows, `cargo check` checks the Windows code. |
+| `check-apple.sh`, `check_windows.sh` | They check the code of another system from Linux or macOS (`check-apple.sh`: macOS and iOS). On Windows, `cargo check` checks the Windows code. |
 | `check_hlsl_on_vulkan.sh` | Runs the HLSL shaders on Vulkan, on Linux. |
 
 The Python scripts (`serve_web.py`, `bloat.py`, `api_inventory.py`,

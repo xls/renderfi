@@ -2578,3 +2578,34 @@ fn graph_editor_costs() {
         }
     });
 }
+
+/// A finger on the app's own event routing (main.rs, not this file's
+/// copy of it): a tap on a menu title opens the menu. Before, `Event::Pointer`
+/// (fingers and pens) fell through main.rs's match and was dropped: on an
+/// iPhone the modeler drew and took no input.
+#[test]
+fn a_finger_tap_goes_through_the_apps_event_routing() {
+    use rf_app::App as _;
+    use rf_platform as pf;
+    let mut platform = pf::Platform::headless();
+    let mut app = crate::ModelerApp(None);
+    app.init(&mut platform).expect("the modeler opens on a headless platform");
+    let zero = Some(std::time::Duration::ZERO);
+    for _ in 0..3 {
+        rf_app::turn(&mut app, &mut platform, zero);
+    }
+    let (window, x, y) = {
+        let r = app.0.as_ref().unwrap();
+        let bar = r.ui.find_by_class("menubar")[0];
+        let file = rf_widgets::tree::children(&r.ui, bar).iter().copied().find(|&m| r.ui.get(m, "title").ok().and_then(|v| v.as_str().map(|s| s == "File")) == Some(true)).unwrap();
+        let b = r.ui.screen_rect(file).unwrap();
+        assert!(r.widgets.popup_node().is_none(), "no menu is open yet");
+        (r.window.id(), b.x + b.width / 2.0, b.y + b.height / 2.0)
+    };
+    for phase in [pf::PointerPhase::Down, pf::PointerPhase::Up] {
+        platform.inject(pf::Event::Pointer { window, x, y, phase, kind: pf::PointerKind::Touch, id: 1, button: pf::MouseButton::Left, mods: pf::Modifiers::default() });
+        rf_app::turn(&mut app, &mut platform, zero);
+    }
+    rf_app::turn(&mut app, &mut platform, zero);
+    assert!(app.0.as_ref().unwrap().widgets.popup_node().is_some(), "the tap opened the File menu");
+}

@@ -198,6 +198,7 @@ name = "rf-audio"
 version = "0.1.0"
 dependencies = [
  "rf-dbus",
+ "rf-objc",
  "rf-syslib",
  "rf-util",
 ]

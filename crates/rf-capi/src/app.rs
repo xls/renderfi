@@ -1352,6 +1352,30 @@ pub unsafe extern "C" fn rfSetWindowMaximized(window: RfWindow, maximized: RfBoo
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfPlayHaptic(app: RfApp, haptic: RfHaptic) -> RfResult {
+    guard(|| {
+        use pf::Haptic as H;
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        let h = match haptic {
+            RF_HAPTIC_SELECTION => H::Selection,
+            RF_HAPTIC_LIGHT => H::Light,
+            RF_HAPTIC_MEDIUM => H::Medium,
+            RF_HAPTIC_HEAVY => H::Heavy,
+            RF_HAPTIC_SOFT => H::Soft,
+            RF_HAPTIC_RIGID => H::Rigid,
+            RF_HAPTIC_SUCCESS => H::Success,
+            RF_HAPTIC_WARNING => H::Warning,
+            RF_HAPTIC_ERROR => H::Error,
+            other => return fail(RF_ERROR_INVALID_ARGUMENT, format!("rfPlayHaptic: {other} is not an RfHaptic")),
+        };
+        if a.st().platform.haptic(h) { RF_SUCCESS } else { RF_EMPTY }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfSetPreventQuit(app: RfApp, prevent: RfBool32) -> RfResult {
     guard(|| match unsafe { app_ref(app) } {
         Ok(a) => {
