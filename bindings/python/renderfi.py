@@ -3479,6 +3479,7 @@ _SIGNATURES = {
     "rfLoadLanguageFile": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfAssetsPending": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32)]),
     "rfSetImageBudget": (RfResult, [RfContext, ctypes.c_uint64]),
+    "rfWarmImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_float, ctypes.c_float]),
     "rfGetImageStats": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64)]),
     "rfAddSvg": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_size_t]),
@@ -3610,6 +3611,7 @@ _SIGNATURES = {
     "rfSetWindowFullscreen": (RfResult, [RfWindow, RfBool32]),
     "rfSetWindowMaximized": (RfResult, [RfWindow, RfBool32]),
     "rfPlayHaptic": (RfResult, [RfApp, RfHaptic]),
+    "rfPrepareHaptic": (RfResult, [RfApp, RfHaptic]),
     "rfSetPreventQuit": (RfResult, [RfApp, RfBool32]),
     "rfOpenSavedState": (RfResult, [RfApp, ctypes.POINTER(RfSavedStateInfo)]),
     "rfGetSavedValue": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
@@ -5350,6 +5352,13 @@ class UiAssets:
         ui = self._ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfSetImageBudget(ui.handle, bytes), "rfSetImageBudget")
+
+    def warm_image(self, src, width, height):
+        """Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why. (rfWarmImage)"""
+        ui = self._ui
+        lib = ui.lib
+        src_ = utf8(src)
+        return _ok(lib, ui.handle, lib.rfWarmImage(ui.handle, src_[0], src_[1], width, height), "rfWarmImage")
 
     def add_svg(self, name, source):
         """Register an SVG under a name for <svg src='name'/>. (rfAddSvg)"""
@@ -7391,6 +7400,12 @@ class App:
         pass
         lib = self.lib
         return _ok(lib, None, lib.rfPlayHaptic(self.handle, haptic), "rfPlayHaptic")
+
+    def prepare_haptic(self, haptic):
+        """Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS). (rfPrepareHaptic)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfPrepareHaptic(self.handle, haptic), "rfPrepareHaptic")
 
     def set_prevent_quit(self, prevent):
         """The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user. (rfSetPreventQuit)"""

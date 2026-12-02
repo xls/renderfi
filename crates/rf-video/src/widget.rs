@@ -17,7 +17,7 @@
 
 use crate::decoder::{Provider, Source};
 use crate::player::{Happened, Player};
-use crate::pump::Pump;
+use crate::pump::{Preload, Pump};
 use crate::{Ready, VideoCommand, VideoInfo, VideoState};
 use renderfi::native::{Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx};
 use renderfi::style::{ObjectFit, ObjectPlace};
@@ -187,9 +187,11 @@ impl VideoWidget {
     }
 
     /// Open the source when there is one and it is wanted: at once, or,
-    /// with `preload="none"`, when the video plays.
+    /// with `preload="none"`, when the video plays. `preload` also says
+    /// how many frames are decoded ahead before it plays ([`Preload`]).
     fn open(&mut self, cx: &mut WidgetCx) {
-        let wanted = !self.player.paused || &*cx.prop_string("preload") != "none";
+        let preload = Preload::parse(&cx.prop_string("preload"));
+        let wanted = !self.player.paused || preload != Preload::None;
         if self.src.is_empty() || !wanted || self.player.is_open() || self.player.error.is_some() {
             return;
         }
@@ -197,7 +199,7 @@ impl VideoWidget {
             let c = self.shared.lock();
             (c.providers.clone(), c.threads)
         };
-        self.player.load(Pump::open(providers, self.shared.source(&self.src), threads));
+        self.player.load(Pump::open(providers, self.shared.source(&self.src), threads, preload));
     }
 
     /// After anything happened: send the player's events, write its state
@@ -332,6 +334,7 @@ impl VideoWidget {
             error: self.player.error.clone(),
             frames_shown: self.player.frames.0,
             frames_dropped: self.player.frames.1,
+            buffered: self.player.buffered(),
         }
     }
 }
@@ -380,7 +383,7 @@ impl NativeWidget for VideoWidget {
     }
 
     fn heap_bytes(&self) -> usize {
-        // the frame that shows, the queue and the spare buffers
-        self.player.image.as_ref().map_or(0, |i| i.pixels.len() * 4 * (2 + crate::pump::QUEUE))
+        // the frame that shows, the queue (`preload`) and the spare buffers
+        self.player.image.as_ref().map_or(0, |i| i.pixels.len() * 4 * (1 + self.player.ahead() + crate::pump::QUEUE))
     }
 }

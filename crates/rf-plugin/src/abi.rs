@@ -4670,6 +4670,7 @@ pub type PFN_rfSetStylesheetFile = unsafe extern "C" fn(RfContext, *const c_char
 pub type PFN_rfLoadLanguageFile = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfAssetsPending = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
 pub type PFN_rfSetImageBudget = unsafe extern "C" fn(RfContext, u64) -> RfResult;
+pub type PFN_rfWarmImage = unsafe extern "C" fn(RfContext, *const c_char, usize, f32, f32) -> RfResult;
 pub type PFN_rfGetImageStats = unsafe extern "C" fn(RfContext, *mut u64, *mut u64, *mut u64, *mut u64) -> RfResult;
 pub type PFN_rfAddSvg = unsafe extern "C" fn(RfContext, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfSetImage = unsafe extern "C" fn(RfContext, *const c_char, usize, u32, u32, *const u32, usize) -> RfResult;
@@ -4801,6 +4802,7 @@ pub type PFN_rfFocusWindow = unsafe extern "C" fn(RfWindow) -> RfResult;
 pub type PFN_rfSetWindowFullscreen = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfSetWindowMaximized = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfPlayHaptic = unsafe extern "C" fn(RfApp, RfHaptic) -> RfResult;
+pub type PFN_rfPrepareHaptic = unsafe extern "C" fn(RfApp, RfHaptic) -> RfResult;
 pub type PFN_rfSetPreventQuit = unsafe extern "C" fn(RfApp, RfBool32) -> RfResult;
 pub type PFN_rfOpenSavedState = unsafe extern "C" fn(RfApp, *const RfSavedStateInfo) -> RfResult;
 pub type PFN_rfGetSavedValue = unsafe extern "C" fn(RfApp, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
@@ -5054,6 +5056,7 @@ pub struct Api {
     pub rfLoadLanguageFile: PFN_rfLoadLanguageFile,
     pub rfAssetsPending: PFN_rfAssetsPending,
     pub rfSetImageBudget: PFN_rfSetImageBudget,
+    pub rfWarmImage: PFN_rfWarmImage,
     pub rfGetImageStats: PFN_rfGetImageStats,
     pub rfAddSvg: PFN_rfAddSvg,
     pub rfSetImage: PFN_rfSetImage,
@@ -5185,6 +5188,7 @@ pub struct Api {
     pub rfSetWindowFullscreen: PFN_rfSetWindowFullscreen,
     pub rfSetWindowMaximized: PFN_rfSetWindowMaximized,
     pub rfPlayHaptic: PFN_rfPlayHaptic,
+    pub rfPrepareHaptic: PFN_rfPrepareHaptic,
     pub rfSetPreventQuit: PFN_rfSetPreventQuit,
     pub rfOpenSavedState: PFN_rfOpenSavedState,
     pub rfGetSavedValue: PFN_rfGetSavedValue,
@@ -5448,6 +5452,7 @@ impl Api {
             rfLoadLanguageFile: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfLoadLanguageFile>(f("rfLoadLanguageFile")?) },
             rfAssetsPending: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfAssetsPending>(f("rfAssetsPending")?) },
             rfSetImageBudget: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetImageBudget>(f("rfSetImageBudget")?) },
+            rfWarmImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfWarmImage>(f("rfWarmImage")?) },
             rfGetImageStats: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetImageStats>(f("rfGetImageStats")?) },
             rfAddSvg: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfAddSvg>(f("rfAddSvg")?) },
             rfSetImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetImage>(f("rfSetImage")?) },
@@ -5579,6 +5584,7 @@ impl Api {
             rfSetWindowFullscreen: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowFullscreen>(f("rfSetWindowFullscreen")?) },
             rfSetWindowMaximized: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowMaximized>(f("rfSetWindowMaximized")?) },
             rfPlayHaptic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPlayHaptic>(f("rfPlayHaptic")?) },
+            rfPrepareHaptic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPrepareHaptic>(f("rfPrepareHaptic")?) },
             rfSetPreventQuit: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPreventQuit>(f("rfSetPreventQuit")?) },
             rfOpenSavedState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfOpenSavedState>(f("rfOpenSavedState")?) },
             rfGetSavedValue: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetSavedValue>(f("rfGetSavedValue")?) },

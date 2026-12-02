@@ -297,6 +297,8 @@ pub mod session {
     // address. Only names that iOS 16 has (the oldest target we build for).
     #[link(name = "AVFAudio", kind = "framework")]
     unsafe extern "C" {
+        pub static AVAudioSessionCategoryAmbient: *mut c_void;
+        pub static AVAudioSessionCategorySoloAmbient: *mut c_void;
         pub static AVAudioSessionCategoryPlayback: *mut c_void;
         pub static AVAudioSessionCategoryPlayAndRecord: *mut c_void;
         pub static AVAudioSessionInterruptionNotification: *mut c_void;

@@ -100,6 +100,10 @@ impl rf_app::App for App {
         let root = ui.load_markup(&markup()).map_err(|e| pf::Error(format!("markup: {e:?}")))?;
         ui.set_root(root).map_err(|e| pf::Error(format!("{e:?}")))?;
         self.window = Some(AppWindow::open(platform, &desc, ui, None)?);
+        // the first tap of these kinds comes on time (iOS; elsewhere nothing)
+        for kind in [Haptic::Selection, Haptic::Light] {
+            platform.prepare_haptic(kind);
+        }
         Ok(())
     }
 

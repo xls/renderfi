@@ -4,9 +4,10 @@
 //! look up. This file holds no logic. The result codes are in
 //! [`super::logic`], so the tests can use them.
 //!
-//! Every function here is in `libaaudio.so` since API level 26. The app's
-//! minimum is API 30, and the library is linked (not opened at run time):
-//! a function of a later API level must not be added here.
+//! Every function here is in `libaaudio.so` since API level 26 (the usage
+//! and the content type since 28). The app's minimum is API 30, and the
+//! library is linked (not opened at run time): a function of a level
+//! after 30 must not be added here.
 
 #![allow(non_camel_case_types)]
 
@@ -66,6 +67,10 @@ unsafe extern "C" {
     pub fn AAudioStreamBuilder_setFormat(b: *mut AAudioStreamBuilder, format: i32);
     pub fn AAudioStreamBuilder_setSharingMode(b: *mut AAudioStreamBuilder, mode: i32);
     pub fn AAudioStreamBuilder_setPerformanceMode(b: *mut AAudioStreamBuilder, mode: i32);
+    /// API 28.
+    pub fn AAudioStreamBuilder_setUsage(b: *mut AAudioStreamBuilder, usage: i32);
+    /// API 28.
+    pub fn AAudioStreamBuilder_setContentType(b: *mut AAudioStreamBuilder, content_type: i32);
     pub fn AAudioStreamBuilder_setDataCallback(b: *mut AAudioStreamBuilder, cb: Option<AAudioStream_dataCallback>, user: *mut c_void);
     pub fn AAudioStreamBuilder_setErrorCallback(b: *mut AAudioStreamBuilder, cb: Option<AAudioStream_errorCallback>, user: *mut c_void);
     pub fn AAudioStreamBuilder_openStream(b: *mut AAudioStreamBuilder, stream: *mut *mut AAudioStream) -> aaudio_result_t;

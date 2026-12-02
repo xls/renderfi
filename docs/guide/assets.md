@@ -293,6 +293,35 @@ Settings and counters:
 | `ui.set_image_threads(n)` | decode threads (the cores, at most 4). 0: decodes run in `update`, a slice of time per frame |
 | `ui.set_image_time_slice(d)` | the time per `update` for decodes without threads (6 ms) |
 | `ui.image_stats()` | bytes now and at most, pictures decoded, decodes and their time, evictions, cancelled, queued and held decodes. Plain numbers, cheap to read each frame (for the profiler or a status bar). C: `rfGetImageStats`, `rfSetImageBudget` |
+| `ui.warm_image(src, size)` | fetch and decode a picture that no node shows yet (see below). C: `rfWarmImage` |
+
+### Pictures ahead of time: `warm_image`
+
+A file is fetched only while a node wants its `src`. A web app gets the
+picture of its next step ready with `new Image().src = url`; in renderfi
+that is `ui.warm_image(src, size)`. For example, when the next step
+shows a picture at 300 x 200, call
+`ui.warm_image("https://example.com/b.png", Some((300.0, 200.0)))` while
+the user is on this step.
+
+When a node with that `src` comes later, it shows the picture in its
+first frame, with no `:loading` and no second fetch. `size` is the size it
+will show at, in CSS pixels (`None`: the full picture). A node that shows
+it larger decodes it again at its size.
+
+- It has the lowest priority of the cache: the decode waits while the
+  cache is half full, and over the budget a warmed picture that no node
+  showed is dropped first (it leaves its preview, as any dropped picture).
+- Nothing goes to the GPU before a node draws it.
+- A picture that is there or loading already is left as it is; one that
+  was dropped is decoded again. `ui.remove_image(src)` forgets it, and
+  `ui.image_size(src)` tells when it is there.
+- It returns an error for an SVG file or a `data:` URL (they load at once
+  when a node shows them), when there is no source for the file, and for
+  a file that is not in the assets.
+
+Scripts and other languages call `rfWarmImage(context, src, width,
+height)` (0 x 0: the full picture).
 
 `ui.assets_pending()` and `ui.images_loading()` do not count the held pictures far from the screen, so "wait until everything is loaded" ends when the screen is complete.
 

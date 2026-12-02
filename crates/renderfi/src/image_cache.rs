@@ -118,6 +118,10 @@ pub(crate) struct Entry {
     failed: bool,
     /// The file changed on disk: decode it again.
     stale: bool,
+    /// Asked for by `Ui::warm_image` and not decoded yet: its file is
+    /// fetched also while the cache is half full, and it stays when the
+    /// nodes that waited for it go.
+    warm: bool,
 }
 
 impl Entry {
@@ -129,6 +133,7 @@ impl Entry {
     /// The file could not be decoded: do not try again.
     pub(crate) fn fail(&mut self) {
         self.failed = true;
+        self.warm = false;
         self.job_want = None;
     }
 }
@@ -195,6 +200,14 @@ impl Default for Cache {
 impl Cache {
     /// Start managing `name` (its first load; assets/mod.rs).
     pub(crate) fn manage(&mut self, name: &str, origin: Origin, max_pixels: Option<u64>) {
+        self.dirty = true;
+        // a picture that `Ui::warm_image` loads: its fetch or decode goes on
+        if self.entries.get(name).is_some_and(|e| !e.failed) {
+            return;
+        }
+        if let Some(old) = self.entries.remove(name) {
+            self.uncount(&old);
+        }
         let e = Entry {
             origin,
             max_pixels,
@@ -211,9 +224,14 @@ impl Cache {
             fetched: None,
             failed: false,
             stale: false,
+            warm: false,
         };
         self.entries.insert(name.to_string(), e);
-        self.dirty = true;
+    }
+
+    /// True while `Ui::warm_image` loads `name` and it is not decoded yet.
+    pub(crate) fn is_warming(&self, name: &str) -> bool {
+        self.entries.get(name).is_some_and(|e| e.warm)
     }
 
     /// Stop managing `name` (the app set or removed it, or nobody shows it).
@@ -478,6 +496,31 @@ impl Ui {
         k
     }
 
+    /// `Ui::warm_image` (assets/mod.rs): decode the managed picture `name`
+    /// before a node shows it, at `size` (CSS pixels; `None`: its full
+    /// size), with the lowest priority: it waits while the cache is half
+    /// full, and it is dropped first when the cache is over its budget.
+    pub(crate) fn warm_decode(&mut self, name: &str, size: Option<(f32, f32)>) {
+        let scale = if self.frame.pixel_scale > 0.0 { self.frame.pixel_scale } else { 1.0 };
+        let side = |v: f32| if v < 0.5 { 0 } else { bucket(v * scale) };
+        let want = match size {
+            Some((w, h)) if w >= 0.5 || h >= 0.5 => (side(w), side(h)),
+            _ => FULL,
+        };
+        let Some(e) = self.loader.cache.entries.get_mut(name) else { return };
+        if e.failed {
+            return;
+        }
+        // (a node that showed it asked for a size: the larger one wins)
+        e.want = if e.alive == 0 { want } else if e.want == FULL || want == FULL { FULL } else { (e.want.0.max(want.0), e.want.1.max(want.1)) };
+        e.warm = true;
+        if Cache::needs_decode(e) && e.job_want.is_none() && !e.fetching {
+            self.request_decode(name);
+            self.hold_far_decodes();
+            self.loader.poke();
+        }
+    }
+
     /// Start or move the decode of `name` for the size and priority its
     /// entry asks for now.
     fn request_decode(&mut self, name: &str) {
@@ -516,7 +559,7 @@ impl Ui {
                 }
                 // (the network has no priorities: files far from the screen
                 // are asked for only while the cache is less than half full)
-                if e.fetching || (e.prio >= HELD && half_full) {
+                if e.fetching || (e.prio >= HELD && half_full && !e.warm) {
                     return;
                 }
                 e.fetching = true;
@@ -555,9 +598,8 @@ impl Ui {
     /// A managed picture could not be loaded.
     pub(crate) fn image_failed(&mut self, name: &str, err: String) {
         if let Some(e) = self.loader.cache.entries.get_mut(name) {
-            e.failed = true;
+            e.fail();
             e.fetching = false;
-            e.job_want = None;
         }
         self.frame.warn(format!("image '{name}': {err}"));
         self.cache_loaded(name);
@@ -570,6 +612,7 @@ impl Ui {
         let Some(mut e) = c.entries.remove(name) else { return };
         c.uncount(&e);
         e.job_want = None;
+        e.warm = false;
         match size {
             Some((w, h)) => {
                 e.have = Have::Full(w, h);
@@ -616,12 +659,14 @@ impl Ui {
 
     /// Drop pictures, longest off screen first, until the cache is within
     /// its budget. Pictures seen in pass `pass` (on screen or near) stay.
+    /// Pictures never seen on screen or near it (`Ui::warm_image`) go
+    /// first.
     fn evict_images(&mut self, pass: u64) {
         let c = &mut self.loader.cache;
         if c.stats.bytes <= c.budget {
             return;
         }
-        let mut old: Vec<(u64, &str, usize)> = c.entries.iter().filter(|(_, e)| matches!(e.have, Have::Full(..)) && e.seen < pass).map(|(n, e)| (e.seen, n.as_str(), e.bytes)).collect();
+        let mut old: Vec<(u64, &str, usize)> = c.entries.iter().filter(|(_, e)| matches!(e.have, Have::Full(..)) && (e.seen < pass || e.seen == 0)).map(|(n, e)| (e.seen, n.as_str(), e.bytes)).collect();
         old.sort_unstable_by_key(|o| o.0);
         let mut drop = Vec::new();
         let mut bytes = c.stats.bytes;
