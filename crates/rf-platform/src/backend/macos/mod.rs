@@ -1144,6 +1144,10 @@ impl BackendImpl for MacosBackend {
     /// A Force Touch trackpad's feedback (`NSHapticFeedbackManager`): the
     /// level-change pattern for a selection, the generic one for the rest.
     /// The trackpad plays it only while a finger is on it.
+    fn has_haptics(&self) -> bool {
+        true
+    }
+
     fn haptic(&self, haptic: crate::Haptic) -> bool {
         let pattern: isize = if haptic == crate::Haptic::Selection { HAPTIC_LEVEL_CHANGE } else { HAPTIC_GENERIC };
         // SAFETY: main thread; a class method gives the shared performer.

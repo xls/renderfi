@@ -561,3 +561,42 @@ fn state_open_and_element_parts() {
     assert_eq!(one(".x::file-selector-button").to_string(), "file-input.x");
     assert!(parse_selectors("details::details-content.x").is_err());
 }
+
+/// The volatile rules that can match an element: of each such rule, the
+/// part that needs no look at siblings or children says no for most
+/// elements, and those are not asked the whole rule.
+#[test]
+fn the_candidates_of_volatile_rules() {
+    let (t, n) = tree();
+    let ix = StyleIndex::new(&[parse_stylesheet(
+        "item { v: base }
+        list:has(.b) > :not([lang]) { v: child }
+        :root:has(item) { v: root }
+        list:has(note) :is(.a, .d) { v: is }
+        .a + .b ~ item { v: after }
+        side:has(item) { v: side }
+        item:nth-child(2n) { v: even }
+        :is(item:has(+ note), .zzz) { v: both }",
+    )
+    .unwrap()]);
+    let vp = (0.0, 0.0);
+    let mut counts = Vec::new();
+    for &i in &n {
+        let el = t.el(i);
+        let (mut all, mut some, mut candidates) = (Vec::new(), Vec::new(), Vec::new());
+        ix.matching_into(el, vp, None, &mut all);
+        ix.matching_stable_into(el, vp, None, &mut some);
+        ix.volatile_candidates(el, None, &mut candidates);
+        ix.add_candidates(el, vp, None, &candidates, &mut some);
+        assert_eq!(all, some, "node {i}: the rules with the candidates are all the rules");
+        counts.push(candidates.len());
+    }
+    // list: the root rule, and the last one (`:is()` with a volatile
+    // argument is left out, so nothing is known of it).
+    // item.a: child, is, even, both. item.b: child, even, both (not
+    // `after`: nothing of `.a + .b ~` is known from above, so `item` is
+    // asked). note: child, both. item.c (it has `lang`): after, even, both.
+    // item.d: child, is, after, even, both. side (a root too): the root
+    // rule, its own rule, and both.
+    assert_eq!(counts, [2, 5, 4, 2, 3, 5, 3]);
+}

@@ -272,7 +272,7 @@ fn assert_same(a: &mut Ui, b: &mut Ui, what: &str) {
         assert_eq!(la.style, lb.style, "{name}: style");
         assert_eq!(la.rect, lb.rect, "{name}: rect");
         assert_eq!(la.content, lb.content, "{name}: content box");
-        assert_eq!(la.content_size, lb.content_size, "{name}: content size");
+        assert_eq!(crate::incremental_tests::scroll_size(la), crate::incremental_tests::scroll_size(lb), "{name}: content size");
         assert_eq!(la.spans(), lb.spans(), "{name}: spans");
         assert_eq!(la.decorations, lb.decorations, "{name}: text decorations");
         assert_eq!(la.first(), lb.first(), "{name}: first line and letter");

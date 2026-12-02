@@ -134,7 +134,12 @@ export async function instantiate(wasm, host) {
     rf_web_wake: () => host.wake(() => exports.rf_web_wake_up()),
     rf_web_timer: (ms) => host.setTimer(ms, () => exports.rf_web_wake_up()),
     rf_web_set_title: (ptr, len) => host.setTitle(text(ptr, len)),
-    rf_web_vibrate: (ms) => (typeof navigator !== "undefined" && navigator.vibrate && navigator.vibrate(ms)) ? 1 : 0,
+    // a delay: setTimeout (the answer is then only whether the browser can vibrate)
+    rf_web_vibrate: (ms, delay) => {
+        if (typeof navigator === "undefined" || !navigator.vibrate) return 0;
+        if (delay > 0) { setTimeout(() => navigator.vibrate(ms), delay); return 1; }
+        return navigator.vibrate(ms) ? 1 : 0;
+    },
     rf_web_set_cursor: (ptr, len) => host.setCursor(text(ptr, len)),
     rf_web_clipboard_write: (ptr, len) => host.clipboardWrite(text(ptr, len)),
     rf_web_clipboard_read: () =>

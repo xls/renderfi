@@ -1,0 +1,19 @@
+<!-- Gap 531: a box moved by a transform counted at its place before the transform in the scroll width of the
+     scroll container around it. Here a 17 px button sits at the right edge, 16 px in; its 44 x 44 hit layer is
+     centred on it with `left: 50%; top: 50%; transform: translate(-50%, -50%)` (the web app's hit layer:
+     `.art-act::after` and the others). On screen the layer spans x 353.5 to 397.5 inside the 400 px page.
+     renderfi counted it at 375.5 to 419.5: the page's scroll width was 419.5, not 400, and a finger dragged
+     the page 19.5 px sideways on the iPhone.
+     Chromium (and the CSS Overflow spec, "scrollable overflow": the border boxes of the descendants, with
+     their transforms): #page scrollWidth 400, clientWidth 400; scrollHeight 2040 (40 + 2000). -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<div id="page" style="position: absolute; left: 0; top: 0; width: 400px; height: 400px; overflow-y: auto">
+  <div style="display: flex; justify-content: flex-end; padding: 0 16px; height: 40px; align-items: center">
+    <button id="act" style="position: relative; width: 17px; height: 17px; padding: 0; border: 0">
+      <span id="hit" style="position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%)"></span>
+    </button>
+  </div>
+  <div style="height: 2000px; background: linear-gradient(#ccc, #333)"></div>
+</div>
+</body>

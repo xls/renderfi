@@ -180,3 +180,45 @@ fn calc_size_and_interpolate_size_are_read() {
     let w = ui.take_warnings();
     assert!(w.is_empty(), "{w:?}");
 }
+
+/// A box with a transform counts where it is drawn in the scroll size of
+/// the scroll container (gap 531), also when only the transform changes
+/// (no other layout property): the parent is laid out again.
+#[test]
+fn a_transform_that_changes_changes_the_scroll_size() {
+    let css = ".s { width: 200; height: 100; overflow: auto } .b { width: 150; height: 20; flex-shrink: 0 }";
+    let mut ui = page(css, r#"<box><box id="s" class="s"><box id="b" class="b"/></box></box>"#);
+    let (s, b) = (ui.find("s").unwrap(), ui.find("b").unwrap());
+    assert_eq!(ui.frame.max_scroll(s), (0.0, 0.0));
+    // one change at a time, a second apart
+    let at = |ui: &mut Ui, t: f64, style: &str| {
+        ui.set_time(t);
+        if !style.is_empty() {
+            ui.set_style(b, style).unwrap();
+        }
+        ui.update(400.0, 300.0);
+    };
+    // moved 100 px to the right: it ends at 250
+    at(&mut ui, 1.0, "transform: translateX(100px)");
+    assert_eq!(ui.layout(s).unwrap().content_size.0, 250.0);
+    assert_eq!(ui.frame.max_scroll(s), (50.0, 0.0));
+    // moved back in: no scroll range
+    at(&mut ui, 2.0, "transform: translateX(-100px)");
+    assert_eq!(ui.frame.max_scroll(s), (0.0, 0.0));
+    // scaled by 2 around its middle: x -75 to 225, y -10 to 30
+    at(&mut ui, 3.0, "transform: scale(2)");
+    assert_eq!(ui.layout(s).unwrap().content_size, (225.0, 30.0));
+    // moved by the app in each frame: past the padding box of the parent,
+    // so the parent is laid out again each time
+    at(&mut ui, 4.0, "transform: translateX(10px)");
+    at(&mut ui, 4.016, "transform: translateX(20px)");
+    at(&mut ui, 4.032, "transform: translateX(80px)");
+    assert_eq!(ui.layout(s).unwrap().content_size.0, 230.0);
+    // back inside, then moved inside the padding box of the parent: that
+    // changes no scroll size, and stays paint only
+    at(&mut ui, 5.0, "transform: translateX(10px)");
+    assert_eq!(ui.frame.max_scroll(s), (0.0, 0.0));
+    at(&mut ui, 6.0, "transform: translateX(20px)");
+    assert!(!ui.stats().relayout, "paint only");
+    assert_eq!(ui.frame.max_scroll(s), (0.0, 0.0));
+}

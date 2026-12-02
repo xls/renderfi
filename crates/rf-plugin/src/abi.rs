@@ -225,6 +225,7 @@ pub const RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO: RfStructureType = 98;
 pub const RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO: RfStructureType = 99;
 pub const RF_STRUCTURE_TYPE_SHARE_INFO: RfStructureType = 100;
 pub const RF_STRUCTURE_TYPE_CREDENTIAL_INFO: RfStructureType = 101;
+pub const RF_STRUCTURE_TYPE_HAPTIC_INFO: RfStructureType = 102;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -447,6 +448,8 @@ pub const RF_ACTION_TRANSITION_START: RfActionEvent = 51;
 pub const RF_ACTION_TRANSITION_END: RfActionEvent = 52;
 /// on-transitioncancel: a transition stopped before its end (a new value, display: none, the property left transition); payload the property name, dx the elapsed time (rfUpdate queues it)
 pub const RF_ACTION_TRANSITION_CANCEL: RfActionEvent = 53;
+/// on-release: the press was taken away (a finger's drag became a scroll, or the system took the pointer: the web's pointercancel); it comes in place of RF_ACTION_RELEASE, and no click follows
+pub const RF_ACTION_CANCEL: RfActionEvent = 54;
 
 /// How rfSetMotion moves a value.
 pub type RfMotionKind = i32;
@@ -2429,6 +2432,17 @@ pub const RF_HAPTIC_SUCCESS: RfHaptic = 6;
 pub const RF_HAPTIC_WARNING: RfHaptic = 7;
 /// A task failed.
 pub const RF_HAPTIC_ERROR: RfHaptic = 8;
+
+/// A haptic for rfPlayHaptic: which one, and when.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfHapticInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub haptic: RfHaptic,
+    /// 0: play it now. Else play it this many nanoseconds after the call, from the timer closest to that time: Android a timer of the UI thread (about 1 ms); the web setTimeout; iOS and macOS the app's loop, which wakes for it (about 1 ms while it waits, later when a frame is drawn at that time).
+    pub delayNs: u64,
+}
 
 /// Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty.
 #[repr(C)]
@@ -4859,7 +4873,7 @@ pub type PFN_rfSetWindowVisible = unsafe extern "C" fn(RfWindow, RfBool32) -> Rf
 pub type PFN_rfFocusWindow = unsafe extern "C" fn(RfWindow) -> RfResult;
 pub type PFN_rfSetWindowFullscreen = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfSetWindowMaximized = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
-pub type PFN_rfPlayHaptic = unsafe extern "C" fn(RfApp, RfHaptic) -> RfResult;
+pub type PFN_rfPlayHaptic = unsafe extern "C" fn(RfApp, *const RfHapticInfo) -> RfResult;
 pub type PFN_rfPrepareHaptic = unsafe extern "C" fn(RfApp, RfHaptic) -> RfResult;
 pub type PFN_rfSetPreventQuit = unsafe extern "C" fn(RfApp, RfBool32) -> RfResult;
 pub type PFN_rfOpenSavedState = unsafe extern "C" fn(RfApp, *const RfSavedStateInfo) -> RfResult;

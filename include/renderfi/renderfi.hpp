@@ -83,6 +83,7 @@ template <> inline RfTerminalInfo init<RfTerminalInfo>() { RfTerminalInfo v{}; v
 template <> inline RfTerminalFindInfo init<RfTerminalFindInfo>() { RfTerminalFindInfo v{}; v.sType = RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO; return v; }
 template <> inline RfPropertyEvent init<RfPropertyEvent>() { RfPropertyEvent v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT; return v; }
 template <> inline RfToolsInfo init<RfToolsInfo>() { RfToolsInfo v{}; v.sType = RF_STRUCTURE_TYPE_TOOLS_INFO; return v; }
+template <> inline RfHapticInfo init<RfHapticInfo>() { RfHapticInfo v{}; v.sType = RF_STRUCTURE_TYPE_HAPTIC_INFO; return v; }
 template <> inline RfShareInfo init<RfShareInfo>() { RfShareInfo v{}; v.sType = RF_STRUCTURE_TYPE_SHARE_INFO; return v; }
 template <> inline RfCredentialInfo init<RfCredentialInfo>() { RfCredentialInfo v{}; v.sType = RF_STRUCTURE_TYPE_CREDENTIAL_INFO; return v; }
 template <> inline RfCodeDiagnostic init<RfCodeDiagnostic>() { RfCodeDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC; return v; }
@@ -1963,6 +1964,26 @@ struct ToolsInfo {
         return v;
     }
     operator RfToolsInfo() const { return c(); }
+};
+
+/// A haptic for rfPlayHaptic: which one, and when.
+/// The C++ form of RfHapticInfo: `c()` gives the C struct.
+struct HapticInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_HAPTIC_INFO;
+    const void* pNext = nullptr;
+    RfHaptic haptic{};
+    /// 0: play it now. Else play it this many nanoseconds after the call, from the timer closest to that time: Android a timer of the UI thread (about 1 ms); the web setTimeout; iOS and macOS the app's loop, which wakes for it (about 1 ms while it waits, later when a frame is drawn at that time).
+    uint64_t delayNs{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfHapticInfo c() const {
+        RfHapticInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.haptic = haptic;
+        v.delayNs = delayNs;
+        return v;
+    }
+    operator RfHapticInfo() const { return c(); }
 };
 
 /// Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty.
@@ -5410,8 +5431,9 @@ public:
     /// Open a window that shows a context. It draws whenever the context changes (rfRun, rfRenderWindow); an idle window costs nothing. [The result is owned by the caller: free it with rfDestroyWindow.]
     Window createWindow(const RfWindowCreateInfo* pCreateInfo) { RfWindow pWindow{}; check(nullptr, rfCreateWindow(h_, pCreateInfo, &pWindow), "rfCreateWindow"); return Window(pWindow); }
     Window createWindow(const rf::WindowCreateInfo& pCreateInfo) { RfWindowCreateInfo pCreateInfo_ = pCreateInfo.c(); return createWindow(&pCreateInfo_); }
-    /// Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
-    RfResult playHaptic(RfHaptic haptic) { return check(nullptr, rfPlayHaptic(h_, haptic), "rfPlayHaptic"); }
+    /// Play a haptic on the device, now or after a delay: iOS (the taptic engine), Android (performHapticFeedback), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change, or with delayNs for a set time (with a sound). RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
+    RfResult playHaptic(const RfHapticInfo* pInfo) { return check(nullptr, rfPlayHaptic(h_, pInfo), "rfPlayHaptic"); }
+    RfResult playHaptic(const rf::HapticInfo& pInfo) { RfHapticInfo pInfo_ = pInfo.c(); return playHaptic(&pInfo_); }
     /// Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS).
     RfResult prepareHaptic(RfHaptic haptic) { return check(nullptr, rfPrepareHaptic(h_, haptic), "rfPrepareHaptic"); }
     /// The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.

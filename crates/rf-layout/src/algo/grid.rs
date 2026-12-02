@@ -970,7 +970,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             let avail = Size { width: Definite(size.width), height: Definite(size.height) };
             let out = self.compute(it.node, Inputs { mode: Mode::Layout, ..Inputs::measure(known, parent, avail) });
             let margin_end = (it.m.v.right + extra_end[0], it.m.v.bottom + extra_end[1]);
-            self.place(it.node, x, y, out, margin_end, &mut ext);
+            self.place(it.node, x, y, out, Some(margin_end), &mut ext);
         }
         // The tracks themselves count as content too (for scrolling).
         let end = |tracks: &[Track]| tracks.last().map_or(0.0, |t| t.pos + t.base);

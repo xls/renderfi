@@ -205,6 +205,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99,
     RF_STRUCTURE_TYPE_SHARE_INFO = 100,
     RF_STRUCTURE_TYPE_CREDENTIAL_INFO = 101,
+    RF_STRUCTURE_TYPE_HAPTIC_INFO = 102,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -351,6 +352,7 @@ typedef enum RfActionEvent {
     RF_ACTION_TRANSITION_START = 51, /* on-transitionstart: a transition left its delay; payload the property name, dx the elapsed time (rfUpdate queues it) */
     RF_ACTION_TRANSITION_END = 52, /* on-transitionend: a transition ended; payload the property name, dx the elapsed time (rfUpdate queues it) */
     RF_ACTION_TRANSITION_CANCEL = 53, /* on-transitioncancel: a transition stopped before its end (a new value, display: none, the property left transition); payload the property name, dx the elapsed time (rfUpdate queues it) */
+    RF_ACTION_CANCEL = 54, /* on-release: the press was taken away (a finger's drag became a scroll, or the system took the pointer: the web's pointercancel); it comes in place of RF_ACTION_RELEASE, and no click follows */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
@@ -1755,6 +1757,14 @@ typedef enum RfHaptic {
     RF_HAPTIC_ERROR = 8, /* A task failed. */
     RF_HAPTIC_MAX_ENUM = 0x7FFFFFFF
 } RfHaptic;
+
+/* A haptic for rfPlayHaptic: which one, and when. */
+typedef struct RfHapticInfo {
+    RfStructureType sType;
+    const void* pNext;
+    RfHaptic haptic;
+    uint64_t delayNs; /* 0: play it now. Else play it this many nanoseconds after the call, from the timer closest to that time: Android a timer of the UI thread (about 1 ms); the web setTimeout; iOS and macOS the app's loop, which wakes for it (about 1 ms while it waits, later when a frame is drawn at that time). */
+} RfHapticInfo;
 
 /* Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty. */
 typedef struct RfShareInfo {
@@ -3580,7 +3590,7 @@ typedef RfResult (RF_CALL *PFN_rfSetWindowVisible)(RfWindow window, RfBool32 vis
 typedef RfResult (RF_CALL *PFN_rfFocusWindow)(RfWindow window);
 typedef RfResult (RF_CALL *PFN_rfSetWindowFullscreen)(RfWindow window, RfBool32 fullscreen);
 typedef RfResult (RF_CALL *PFN_rfSetWindowMaximized)(RfWindow window, RfBool32 maximized);
-typedef RfResult (RF_CALL *PFN_rfPlayHaptic)(RfApp app, RfHaptic haptic);
+typedef RfResult (RF_CALL *PFN_rfPlayHaptic)(RfApp app, const RfHapticInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfPrepareHaptic)(RfApp app, RfHaptic haptic);
 typedef RfResult (RF_CALL *PFN_rfSetPreventQuit)(RfApp app, RfBool32 prevent);
 typedef RfResult (RF_CALL *PFN_rfOpenSavedState)(RfApp app, const RfSavedStateInfo* pInfo);
@@ -4869,8 +4879,8 @@ RF_API RfResult RF_CALL rfSetWindowFullscreen(RfWindow window, RfBool32 fullscre
 /* Make the window as large as the screen allows, with its frame, or go back to its normal size. RF_APP_EVENT_RESIZED follows. The web ignores it. [thread: owner] */
 RF_API RfResult RF_CALL rfSetWindowMaximized(RfWindow window, RfBool32 maximized);
 
-/* Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see. [thread: owner] [may return RF_EMPTY] */
-RF_API RfResult RF_CALL rfPlayHaptic(RfApp app, RfHaptic haptic);
+/* Play a haptic on the device, now or after a delay: iOS (the taptic engine), Android (performHapticFeedback), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change, or with delayNs for a set time (with a sound). RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see. [thread: owner] [may return RF_EMPTY] */
+RF_API RfResult RF_CALL rfPlayHaptic(RfApp app, const RfHapticInfo* pInfo);
 
 /* Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS). [thread: owner] [may return RF_EMPTY] */
 RF_API RfResult RF_CALL rfPrepareHaptic(RfApp app, RfHaptic haptic);

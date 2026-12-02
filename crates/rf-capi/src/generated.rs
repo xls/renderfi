@@ -2671,6 +2671,11 @@ const _: () = {
     assert!(offset_of!(RfToolsInfo, protocol) == 20);
     assert!(offset_of!(RfToolsInfo, appName) == 24);
     assert!(offset_of!(RfToolsInfo, appNameLength) == 32);
+    assert!(size_of::<RfHapticInfo>() == 32 && align_of::<RfHapticInfo>() == 8);
+    assert!(offset_of!(RfHapticInfo, sType) == 0);
+    assert!(offset_of!(RfHapticInfo, pNext) == 8);
+    assert!(offset_of!(RfHapticInfo, haptic) == 16);
+    assert!(offset_of!(RfHapticInfo, delayNs) == 24);
     assert!(size_of::<RfShareInfo>() == 80 && align_of::<RfShareInfo>() == 8);
     assert!(offset_of!(RfShareInfo, sType) == 0);
     assert!(offset_of!(RfShareInfo, pNext) == 8);

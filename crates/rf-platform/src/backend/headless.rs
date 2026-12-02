@@ -513,6 +513,10 @@ impl BackendImpl for HeadlessBackend {
         true
     }
 
+    fn has_haptics(&self) -> bool {
+        true
+    }
+
     fn haptic_calls(&self) -> Vec<crate::Haptic> {
         self.state.borrow().haptics.clone()
     }

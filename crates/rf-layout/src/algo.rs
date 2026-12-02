@@ -538,27 +538,67 @@ impl Frame {
     }
 }
 
-/// Furthest extent of the children's margin boxes, for `Layout::content_size`.
+/// Furthest extent of the children, for `Layout::content_size` (CSS
+/// scrollable overflow). Two parts: the in-flow content (`right`,
+/// `bottom`: the margin boxes of the in-flow children where the layout put
+/// them, and what sticks out of them), which gets the trailing padding of
+/// the box, and the rest (`over_*`): the border boxes of absolutely
+/// positioned children and the boxes of children with a transform where
+/// they are drawn. As in Chromium, the padding does not go after the
+/// rest, and the margins of an absolute child do not count.
 struct Extent {
     right: f32,
     bottom: f32,
+    over_right: f32,
+    over_bottom: f32,
 }
 
 impl Extent {
     fn new(bx: &Bx) -> Extent {
-        Extent { right: bx.left(), bottom: bx.top() }
+        Extent { right: bx.left(), bottom: bx.top(), over_right: 0.0, over_bottom: 0.0 }
     }
+    /// An in-flow child: its margin box.
     fn add(&mut self, x: f32, y: f32, size: Size<f32>, margin_right: f32, margin_bottom: f32) {
         self.right = self.right.max(x + size.width + margin_right);
         self.bottom = self.bottom.max(y + size.height + margin_bottom);
     }
-    /// Content size measured from the padding-box origin, plus trailing padding.
-    fn content(&self, bx: &Bx) -> Size<f32> {
-        Size {
-            width: (self.right - bx.bor.left + bx.pad.right).max(0.0),
-            height: (self.bottom - bx.bor.top + bx.pad.bottom).max(0.0),
-        }
+    /// The rest: no padding after it.
+    fn over(&mut self, r: Rect) {
+        self.over_right = self.over_right.max(r.x + r.width);
+        self.over_bottom = self.over_bottom.max(r.y + r.height);
     }
+    /// Content size measured from the padding-box origin. A box that
+    /// clips (a scroll container): the in-flow extent plus trailing
+    /// padding, and the rest. A box that does not clip: all of it plus
+    /// trailing padding (the parent takes the padding off again: see
+    /// `Ctx::place`).
+    fn content(&self, bx: &Bx, clips: bool) -> Size<f32> {
+        let (width, height) = if clips {
+            ((self.right + bx.pad.right).max(self.over_right), (self.bottom + bx.pad.bottom).max(self.over_bottom))
+        } else {
+            (self.right.max(self.over_right) + bx.pad.right, self.bottom.max(self.over_bottom) + bx.pad.bottom)
+        };
+        Size { width: (width - bx.bor.left).max(0.0), height: (height - bx.bor.top).max(0.0) }
+    }
+}
+
+/// The bounds of the corners of `r` after the matrix `m` (16 numbers,
+/// column by column, as CSS `matrix3d()`). A corner behind the eye of a
+/// perspective (w <= 0) leaves `r` as it is.
+pub fn transformed_bounds(m: &[f32; 16], r: Rect) -> Rect {
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for (x, y) in [(r.x, r.y), (r.x + r.width, r.y), (r.x, r.y + r.height), (r.x + r.width, r.y + r.height)] {
+        let w = m[3] * x + m[7] * y + m[15];
+        if w <= 0.0 || !w.is_finite() {
+            return r;
+        }
+        let (px, py) = ((m[0] * x + m[4] * y + m[12]) / w, (m[1] * x + m[5] * y + m[13]) / w);
+        (x0, y0, x1, y1) = (x0.min(px), y0.min(py), x1.max(px), y1.max(py));
+    }
+    if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
+        return r;
+    }
+    Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
 }
 
 fn content_size(content: Size<f32>) -> Size<f32> {
@@ -1065,22 +1105,48 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
     }
 
     /// Write a laid-out child at (x, y) and grow the parent's content extent
-    /// by its margin box.
-    fn place(&mut self, node: T::NodeId, x: f32, y: f32, out: Output, margin_end: (f32, f32), ext: &mut Extent) {
+    /// by it: an in-flow child by its margin box, an absolute one
+    /// (`margin_end` None) by its border box.
+    fn place(&mut self, node: T::NodeId, x: f32, y: f32, out: Output, margin_end: Option<(f32, f32)>, ext: &mut Extent) {
         self.set(node, x, y, out.size, out.content);
-        ext.add(x, y, out.size, margin_end.0, margin_end.1);
+        let border = Rect { x, y, width: out.size.width, height: out.size.height };
         // What sticks out of a child that does not clip it is part of our
         // content too (CSS scrollable overflow): a scroll container far up
         // can scroll to it. (`content` counts from the padding box and has
         // the trailing padding in it; a padding in percent counts as 0 here.)
+        let mut sticks = None;
         if out.content.width > out.size.width || out.content.height > out.size.height {
             let cs = self.tree.st(node);
             // (with layout containment it is ink, not content to scroll to)
             if cs.overflow == Overflow::Visible && cs.contain & Style::CONTAIN_LAYOUT == 0 {
                 let b = box_edges(cs, None);
-                let inside = Size { width: out.content.width - b.pad.right, height: out.content.height - b.pad.bottom };
-                ext.add(x + b.bor.left, y + b.bor.top, inside, 0.0, 0.0);
+                sticks = Some(Rect { x: x + b.bor.left, y: y + b.bor.top, width: out.content.width - b.pad.right, height: out.content.height - b.pad.bottom });
             }
+        }
+        // A child with a transform counts where it is drawn: its boxes go
+        // through its matrix (CSS Overflow 3, as Chromium). An in-flow child
+        // counts where the layout put it too, as with `position: relative`
+        // (the padding goes after that place, as in Chromium).
+        if let Some((mr, mb)) = margin_end {
+            ext.add(x, y, out.size, mr, mb);
+            if let Some(r) = sticks {
+                ext.add(r.x, r.y, Size { width: r.width, height: r.height }, 0.0, 0.0);
+            }
+        }
+        match self.tree.transform(node, border) {
+            Some(m) => {
+                ext.over(transformed_bounds(&m, border));
+                if let Some(r) = sticks {
+                    ext.over(transformed_bounds(&m, r));
+                }
+            }
+            None if margin_end.is_none() => {
+                ext.over(border);
+                if let Some(r) = sticks {
+                    ext.over(r);
+                }
+            }
+            None => {}
         }
     }
 
@@ -1176,7 +1242,10 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         if !contents.is_empty() {
             self.contents_boxes(&contents);
         }
-        ext.content(bx)
+        let own = match parent {
+            StaticIn::Content(p) | StaticIn::Flow(p, _) | StaticIn::Flex(p) | StaticIn::Grid(p) => p,
+        };
+        ext.content(bx, own.overflow != Overflow::Visible)
     }
 
     /// The boxes of `display: contents` children (and theirs, in tree
@@ -2137,7 +2206,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 baseline = y + out.baseline;
             }
             let margin_end = if row { (it.me, it.ce) } else { (it.ce, it.me) };
-            self.place(it.node, x, y, out, margin_end, &mut ext);
+            self.place(it.node, x, y, out, Some(margin_end), &mut ext);
         }
         let content = self.finish(ext, abs, hidden, size, bx, StaticIn::Flex(style));
         Output { size, content, baseline: if inp.baseline { baseline } else { 0.0 }, ..Output::ZERO }
@@ -2288,7 +2357,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             // or the caller places it)
             self.set(c, x, y, out.size, out.content);
         } else {
-            self.place(c, x, y, out, (mr, mb), ext);
+            // (its margins do not count, and the padding does not go after it)
+            self.place(c, x, y, out, None, ext);
         }
     }
 }

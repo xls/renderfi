@@ -2226,6 +2226,23 @@ struct M_RfToolsInfo {
     m.appName.assign(c.appName ? c.appName : "", c.appName ? c.appNameLength : 0);
 }
 
+// A haptic for rfPlayHaptic: which one, and when.
+struct M_RfHapticInfo {
+    RfHaptic haptic{};
+    uint64_t delayNs{};
+};
+[[maybe_unused]] inline void toC(const M_RfHapticInfo& m, RfHapticInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_HAPTIC_INFO;
+    c.pNext = nullptr;
+    c.haptic = m.haptic;
+    c.delayNs = (uint64_t)(m.delayNs);
+}
+[[maybe_unused]] inline void fromC(const RfHapticInfo& c, M_RfHapticInfo& m) {
+    m.haptic = c.haptic;
+    m.delayNs = (uint64_t)(c.delayNs);
+}
+
 // Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty.
 struct M_RfShareInfo {
     std::string title;
@@ -7026,8 +7043,10 @@ void g_rfSetWindowMaximized(asIScriptGeneric* gen) {
 
 void g_rfPlayHaptic(asIScriptGeneric* gen) {
     RfApp self = static_cast<RfApp>(gen->GetObject());
-    RfHaptic v0 = (RfHaptic)(int32_t)gen->GetArgDWord(0);
-    RfResult r = rfPlayHaptic(self, v0);
+    Scratch s;
+    RfHapticInfo c0{};
+    toC(*static_cast<const M_RfHapticInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfPlayHaptic(self, &c0);
     if (r < 0) { fail("rfPlayHaptic", r); return; }
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
@@ -8908,6 +8927,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO", 99},
         {"StructureType", "RF_STRUCTURE_TYPE_SHARE_INFO", 100},
         {"StructureType", "RF_STRUCTURE_TYPE_CREDENTIAL_INFO", 101},
+        {"StructureType", "RF_STRUCTURE_TYPE_HAPTIC_INFO", 102},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -9014,6 +9034,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ActionEvent", "RF_ACTION_TRANSITION_START", 51},
         {"ActionEvent", "RF_ACTION_TRANSITION_END", 52},
         {"ActionEvent", "RF_ACTION_TRANSITION_CANCEL", 53},
+        {"ActionEvent", "RF_ACTION_CANCEL", 54},
         {"MotionKind", "RF_MOTION_KIND_SET", 0},
         {"MotionKind", "RF_MOTION_KIND_SPRING", 1},
         {"MotionKind", "RF_MOTION_KIND_DECAY", 2},
@@ -9767,6 +9788,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TreeEvent", (int)sizeof(M_RfTreeEvent), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTreeEvent>()},
         {"PropertyEvent", (int)sizeof(M_RfPropertyEvent), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyEvent>()},
         {"ToolsInfo", (int)sizeof(M_RfToolsInfo), asOBJ_VALUE | asGetTypeTraits<M_RfToolsInfo>()},
+        {"HapticInfo", (int)sizeof(M_RfHapticInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfHapticInfo>()},
         {"ShareInfo", (int)sizeof(M_RfShareInfo), asOBJ_VALUE | asGetTypeTraits<M_RfShareInfo>()},
         {"CredentialInfo", (int)sizeof(M_RfCredentialInfo), asOBJ_VALUE | asGetTypeTraits<M_RfCredentialInfo>()},
         {"CodePosition", (int)sizeof(M_RfCodePosition), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCodePosition>()},
@@ -10006,6 +10028,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ToolsInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfToolsInfo>},
         {"ToolsInfo", asBEHAVE_CONSTRUCT, "void f(const ToolsInfo &in other)", valueCopy<M_RfToolsInfo>},
         {"ToolsInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfToolsInfo>},
+        {"HapticInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfHapticInfo>},
         {"ShareInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfShareInfo>},
         {"ShareInfo", asBEHAVE_CONSTRUCT, "void f(const ShareInfo &in other)", valueCopy<M_RfShareInfo>},
         {"ShareInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfShareInfo>},
@@ -10572,6 +10595,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ToolsInfo", "ToolFlags flags", asOFFSET(M_RfToolsInfo, flags)},
         {"ToolsInfo", "InspectProtocol protocol", asOFFSET(M_RfToolsInfo, protocol)},
         {"ToolsInfo", "string appName", asOFFSET(M_RfToolsInfo, appName)},
+        {"HapticInfo", "Haptic haptic", asOFFSET(M_RfHapticInfo, haptic)},
+        {"HapticInfo", "uint64 delayNs", asOFFSET(M_RfHapticInfo, delayNs)},
         {"ShareInfo", "string title", asOFFSET(M_RfShareInfo, title)},
         {"ShareInfo", "string text", asOFFSET(M_RfShareInfo, text)},
         {"ShareInfo", "string url", asOFFSET(M_RfShareInfo, url)},
@@ -11300,7 +11325,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Window", nullptr, "void focus()", g_rfFocusWindow, 0},
         {"Window", nullptr, "void setFullscreen(bool fullscreen)", g_rfSetWindowFullscreen, 0},
         {"Window", nullptr, "void setMaximized(bool maximized)", g_rfSetWindowMaximized, 0},
-        {"App", nullptr, "bool playHaptic(Haptic haptic)", g_rfPlayHaptic, 0},
+        {"App", nullptr, "bool playHaptic(const HapticInfo &in info)", g_rfPlayHaptic, 0},
         {"App", nullptr, "bool prepareHaptic(Haptic haptic)", g_rfPrepareHaptic, 0},
         {"App", nullptr, "void setPreventQuit(bool prevent)", g_rfSetPreventQuit, 0},
         {"App", nullptr, "void openSavedState(const SavedStateInfo &in info)", g_rfOpenSavedState, 0},
@@ -11877,6 +11902,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfToolsInfo & value, Hol
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfHapticInfo & value, Holder& holder) {
+    M_RfHapticInfo* m = new M_RfHapticInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfHapticInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 int setArg(asIScriptContext* context, asUINT arg, const RfShareInfo & value, Holder& holder) {
     M_RfShareInfo* m = new M_RfShareInfo();
     fromC(value, *m);
@@ -12349,7 +12381,7 @@ const DocEntry kDocs[] = {
     {"App::getSavedValue", "A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'."},
     {"App::openSavedState", "Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state."},
     {"App::openUrl", "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED."},
-    {"App::playHaptic", "Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see."},
+    {"App::playHaptic", "Play a haptic on the device, now or after a delay: iOS (the taptic engine), Android (performHapticFeedback), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change, or with delayNs for a set time (with a sound). RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see."},
     {"App::prepareHaptic", "Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS)."},
     {"App::quit", "End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread."},
     {"App::requestPassword", "Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes."},
@@ -12629,6 +12661,8 @@ const DocEntry kDocs[] = {
     {"GridRange", "A block of cells of a data grid, both ends included: grid rows and column positions on screen."},
     {"GridSortOrder", "How a data grid is sorted."},
     {"Haptic", "A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest."},
+    {"HapticInfo", "A haptic for rfPlayHaptic: which one, and when."},
+    {"HapticInfo::delayNs", "0: play it now. Else play it this many nanoseconds after the call, from the timer closest to that time: Android a timer of the UI thread (about 1 ms); the web setTimeout; iOS and macOS the app's loop, which wakes for it (about 1 ms while it waits, later when a frame is drawn at that time)."},
     {"HttpHeader", "One HTTP header."},
     {"HttpMethod", "The method of an HTTP request."},
     {"ImageData", "An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom."},
@@ -12954,6 +12988,7 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_ANIMATION_ITERATION", "on-animationiteration: a keyframe animation began its next iteration; payload the animation name, dx the elapsed time (rfUpdate queues it)"},
     {"RF_ACTION_ANIMATION_START", "on-animationstart: a CSS keyframe animation of the node (or of a node inside it) left its delay; payload the animation name, dx the elapsed time in seconds (rfUpdate queues it)"},
     {"RF_ACTION_BEFORE_INPUT", "on-beforeinput: editable content is about to change; payload is the inputType (insertText ...). It cannot cancel: rfSetBeforeInputCallback can"},
+    {"RF_ACTION_CANCEL", "on-release: the press was taken away (a finger's drag became a scroll, or the system took the pointer: the web's pointercancel); it comes in place of RF_ACTION_RELEASE, and no click follows"},
     {"RF_ACTION_CHANGE", "on-change (input edited)"},
     {"RF_ACTION_CLICK", "on-click"},
     {"RF_ACTION_DISMISS", "on-dismiss: a press outside the node, or Escape"},

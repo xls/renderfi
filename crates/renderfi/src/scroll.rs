@@ -20,7 +20,10 @@
 //!   less stays a click.
 //! - **Finger and pen drags** ([`crate::Input::Pointer`]): the same for
 //!   every scroll container, after [`crate::TOUCH_SLOP`] pixels (see the
-//!   `touch` module). `touch-action` says which pans a container may take.
+//!   `touch` module), which are not scrolled. `touch-action` says which
+//!   pans a container may take, and the drag moves it only along those
+//!   axes. A drag that starts mostly along one axis stays on it
+//!   ([`AXIS_LOCK`]).
 //! - **Snapping**: a scroll container with `scroll-snap-type` comes to rest
 //!   where an item (`scroll-snap-align`) lines up, after a fling, a burst of
 //!   wheel notches or a key.
@@ -407,6 +410,14 @@ struct MouseDrag {
     last: (f32, f32),
     /// The container that follows the pointer, once the drag has started.
     node: Option<NodeId>,
+    /// The press came down on a container that still moved (a fling, a
+    /// snap) and stopped it. The press is not a click. The container
+    /// follows the pointer at once along an axis that it scrolls; a move
+    /// along the other axis is a new drag, with its slop.
+    caught: Option<NodeId>,
+    /// The axes along which the drag moves the container: those that
+    /// `touch-action` allows, less the one that the axis lock took away.
+    may: TouchAction,
 }
 
 /// The scroll physics state of a UI.
@@ -443,7 +454,11 @@ impl Physics {
     }
 }
 
-/// What a scroll found walking up from the node under the pointer.
+/// The axis lock of a finger's drag: a drag whose move along one axis is
+/// at least this many times its move along the other, when it passes the
+/// slop, scrolls only along that axis until the finger leaves.
+pub(crate) const AXIS_LOCK: f32 = 2.0;
+
 /// Who takes a drag ([`Ui::drag_owner`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DragOwner {
@@ -824,8 +839,8 @@ impl Ui {
     /// The primary button went down on `hit`. When a container with
     /// `scroll-drag: mouse` is above it (any scroll container for a finger
     /// or a pen), remember the press: a move past [`Ui::drag_slop`] drags
-    /// that container. A press on such a container
-    /// that still moves (a fling, a snap) catches it at once.
+    /// that container. A press on such a container that still moves (a
+    /// fling, a snap) stops it and holds it: see [`MouseDrag::caught`].
     pub(crate) fn drag_scroll_press(&mut self, hit: Option<NodeId>, x: f32, y: f32) {
         self.input.physics.mouse = None;
         let Some(start) = hit else { return };
@@ -839,7 +854,7 @@ impl Ui {
             }
         }
         if found {
-            self.input.physics.mouse = Some(MouseDrag { start, press: (x, y), last: (x, y), node: None });
+            self.input.physics.mouse = Some(MouseDrag { start, press: (x, y), last: (x, y), node: None, caught: moving, may: TouchAction::AUTO });
         }
         if let Some(n) = moving {
             self.drag_scroll_begin(n);
@@ -857,6 +872,12 @@ impl Ui {
         self.input.physics.mouse.is_some_and(|d| d.node.is_some())
     }
 
+    /// True while a drag moves a container, or the press holds one that
+    /// it stopped: the press is not a click, and nothing looks pressed.
+    pub(crate) fn drag_scroll_holds(&self) -> bool {
+        self.input.physics.mouse.is_some_and(|d| d.node.or(d.caught).is_some())
+    }
+
     /// The container a running drag scroll moves.
     pub(crate) fn drag_scroll_node(&self) -> Option<NodeId> {
         self.input.physics.mouse.and_then(|d| d.node)
@@ -870,26 +891,65 @@ impl Ui {
             Some(n) => n,
             None => {
                 let (dx, dy) = (x - d.press.0, y - d.press.1);
-                if dx.hypot(dy) < self.drag_slop() {
+                let slop = self.drag_slop();
+                // a container that the press stopped follows at once, when
+                // the move goes along an axis that it may and can scroll
+                let again = d.caught.filter(|&c| (dx, dy) != (0.0, 0.0) && self.holds_drag(c, d.start, dx, dy));
+                if again.is_none() && dx.hypot(dy) < slop {
                     return false;
                 }
-                // a recognizer of the press took the pointer (gesture.rs)
-                if self.gesture_has_pointer() {
-                    self.input.physics.mouse = None;
+                // a recognizer of the press took the pointer (gesture.rs),
+                // or the app gave it to a node (`Ui::set_pointer_capture`)
+                // (a press that stopped a container keeps it to the end:
+                // its release is not a click)
+                if again.is_none() && (self.gesture_has_pointer() || self.input.capture.is_some()) {
+                    if d.caught.is_none() {
+                        self.input.physics.mouse = None;
+                    }
                     return false;
                 }
                 // the drag goes up the tree to the first one that takes it
                 // (scroll chaining): a container that can scroll this way,
                 // or a pan recognizer around the containers that cannot
-                match self.drag_owner(d.start, dx, dy, self.pan_candidate(dx, dy)) {
+                let owner = match again {
+                    Some(c) => Some(DragOwner::Scroll(c)),
+                    None => self.drag_owner(d.start, dx, dy, self.pan_candidate(dx, dy)),
+                };
+                match owner {
                     Some(DragOwner::Scroll(n)) => {
+                        if let Some(c) = d.caught.take().filter(|&c| c != n) {
+                            self.release(c, (0.0, 0.0), true);
+                        }
+                        // a finger does not scroll the way it went to
+                        // pass the slop (as in a browser): the content
+                        // does not jump when the drag starts
+                        let finger = self.input.press_kind != crate::PointerKind::Mouse;
+                        if again.is_none() && finger {
+                            let k = slop / dx.hypot(dy).max(slop);
+                            d.last = (d.press.0 + dx * k, d.press.1 + dy * k);
+                        }
+                        // the drag moves the container only along the axes
+                        // that `touch-action` allows (`pan-y`: up and down)
+                        d.may = self.drag_scrollers(d.start).iter().find(|s| s.0 == n).map_or(TouchAction::AUTO, |s| s.1);
+                        // the axis lock of a finger, as in a browser: a drag
+                        // that starts mostly along one axis stays on it, so
+                        // a page that is pulled up does not drift sideways
+                        if finger {
+                            if dy.abs() >= AXIS_LOCK * dx.abs() {
+                                d.may.pan_x = false;
+                            } else if dx.abs() >= AXIS_LOCK * dy.abs() {
+                                d.may.pan_y = false;
+                            }
+                        }
                         self.drag_scroll_begin(n);
                         n
                     }
                     // the recognizer takes it once its threshold is passed
                     Some(DragOwner::Pan) => return false,
                     None => {
-                        self.input.physics.mouse = None;
+                        if d.caught.is_none() {
+                            self.input.physics.mouse = None;
+                        }
                         return false;
                     }
                 }
@@ -902,7 +962,7 @@ impl Ui {
         let config = self.input.physics.config;
         let rubber = style.overscroll.map(|o| config.rubber_band && !config.reduced_motion && o != Overscroll::None);
         // the content moves with the pointer: the view moves the other way
-        let (dx, dy) = (d.last.0 - x, d.last.1 - y);
+        let (dx, dy) = (if d.may.pan_x { d.last.0 - x } else { 0.0 }, if d.may.pan_y { d.last.1 - y } else { 0.0 });
         self.follow(n, dx, dy, rubber);
         d.last = (x, y);
         d.node = Some(n);
@@ -913,28 +973,37 @@ impl Ui {
         true
     }
 
+    /// The container `c`, stopped by the press on `start`, takes a move
+    /// by (dx, dy) of that press: it may take this pan (`touch-action`,
+    /// no recognizer or widget inside it claims it) and it has a range
+    /// on the main axis of the move.
+    fn holds_drag(&self, c: NodeId, start: NodeId, dx: f32, dy: f32) -> bool {
+        let (mx, my) = self.frame.max_scroll(c);
+        let range = if dy.abs() > dx.abs() { my } else { mx };
+        range > 0.0 && self.drag_scrollers(start).iter().any(|&(n, may)| n == c && may.allows(dx, dy))
+    }
+
     /// The button went up (`fling`) or the press was cancelled. True when
-    /// a drag scroll ran: then the release is not a click. The container
-    /// flings on with the speed of the last moves, springs back from a
-    /// rubber band, or snaps.
+    /// a drag scroll ran, or the press stopped a container that moved:
+    /// then the release is not a click. The container flings on with the
+    /// speed of the last moves, springs back from a rubber band, or snaps.
     pub(crate) fn drag_scroll_release(&mut self, fling: bool) -> bool {
-        let Some(n) = self.input.physics.mouse.take().and_then(|d| d.node) else { return false };
+        let Some(d) = self.input.physics.mouse.take() else { return false };
+        let Some(n) = d.node.or(d.caught) else { return false };
         let now = self.now();
         let p = &mut self.input.physics;
-        let speed = if fling { velocity(&p.samples, now) } else { (0.0, 0.0) };
+        let speed = if fling && d.node.is_some() { velocity(&p.samples, now) } else { (0.0, 0.0) };
         p.samples.clear();
         self.release(n, speed, true);
         true
     }
 
-    /// A mouse drag takes `node`: what moved it by itself stops.
+    /// A drag (or the press that stops it) takes `node`: what moved it
+    /// by itself stops.
     fn drag_scroll_begin(&mut self, node: NodeId) {
         let p = &mut self.input.physics;
         p.motions.retain(|m| m.node != node);
         p.samples.clear();
-        if let Some(d) = p.mouse.as_mut() {
-            d.node = Some(node);
-        }
     }
 
     /// The containers with `scroll-drag: mouse` at or above `start`,
@@ -1055,7 +1124,7 @@ impl Ui {
             return;
         }
         let p = &self.input.physics;
-        let held = |n: NodeId| (p.latched == Some(n) && (p.touching || p.momentum)) || p.mouse.and_then(|d| d.node) == Some(n);
+        let held = |n: NodeId| (p.latched == Some(n) && (p.touching || p.momentum)) || p.mouse.and_then(|d| d.node.or(d.caught)) == Some(n);
         let mut fix = Vec::new();
         for (&n, &(x, y)) in &self.input.scroll {
             // (a node with no layout now, one not shown, keeps its offset)

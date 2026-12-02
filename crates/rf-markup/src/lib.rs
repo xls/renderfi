@@ -2196,6 +2196,25 @@ impl StyleIndex {
         self.inner.add_volatile(element, viewport, filter, matched)
     }
 
+    /// The rules of [`StyleIndex::add_volatile`] that can match an
+    /// element like `element`, into `out` (cleared first): those whose
+    /// selector agrees with what [`StyleIndex::stable_inputs`] says of the
+    /// element and its ancestors. Alike elements have the same list, so
+    /// it can be kept with the stable rules. Give it to
+    /// [`StyleIndex::add_candidates`]. With `filter` (the names of the
+    /// ancestors of `element`), a rule that needs a name none of them
+    /// has is left out without a test.
+    pub fn volatile_candidates<E: Element>(&self, element: E, filter: Option<&AncestorFilter>, out: &mut Vec<u32>) {
+        self.inner.volatile_candidates(element, filter, out)
+    }
+
+    /// [`StyleIndex::add_volatile`], but only the rules in `candidates`
+    /// are tested (from [`StyleIndex::volatile_candidates`] for an
+    /// element alike `element`). The result is the same.
+    pub fn add_candidates<E: Element>(&self, element: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, candidates: &[u32], matched: &mut Vec<(u64, u32)>) {
+        self.inner.add_candidates(element, viewport, filter, candidates, matched)
+    }
+
     /// What the stable rules read of an element (see [`StableInputs`]).
     pub fn stable_inputs(&self) -> &StableInputs {
         &self.inner.inputs

@@ -125,7 +125,7 @@ pub use virtual_list::{ScrollToIndex, VirtualRange, Virtualizer};
 pub use signals::{BindingInfo, BindingKind, ENV_SIGNALS, Signal, SignalChange, SignalInfo, SignalKind, SignalLogState, SignalOp, SignalReader, SignalSender, SignalStats, SignalValue, SignalWrite, Watch, WatchId, WriteSource};
 pub use declarations::{DeclError, DeclTarget, plan_declaration, plan_style};
 pub use lang::{LanguageInfo, LanguageLayer, language_fallbacks, parse_language, placeholders};
-pub use frame::{BoxModel, FrameStats, Highlight, Mark, NodeLayout, TextStats};
+pub use frame::{BoxModel, FrameStats, FrameWork, Highlight, Mark, NodeLayout, TextStats};
 pub use inspect::{STYLE_CATEGORIES, TOOL_SHEET, DeclState, EditChange, MatchedStyles, NodeSource, StyleDecl, StyleEdit, StyleRule, StyleTarget};
 pub use rf_core::Mode;
 pub use rf_util::cancel::{CancelReason, CancelToken};
@@ -2134,8 +2134,22 @@ impl Ui {
         self.threads
     }
 
+    /// The numbers of the last update that did work, with those of the
+    /// display list and the renderer after it. A frame can be more than
+    /// one update, and the last one is often a small one: see
+    /// [`Ui::frame_work`] for all of them.
     pub fn stats(&self) -> FrameStats {
         self.frame.stats
+    }
+
+    /// What all updates of the frame did: their sum, and the one that
+    /// took the longest (see [`FrameWork`]). Read it after
+    /// `prepare_frame` or `render`: then it is the frame that was just
+    /// made. Before that it is the frame so far.
+    pub fn frame_work(&self) -> FrameWork {
+        let mut work = self.frame.work;
+        (work.sum.render_micros, work.sum.glyphs) = (self.frame.stats.render_micros, self.frame.stats.glyphs);
+        work
     }
 
     /// What the text cache holds and did: how many texts were shaped, how
@@ -2336,6 +2350,8 @@ mod tests;
 mod gesture_tests;
 #[cfg(test)]
 mod touch_tests;
+#[cfg(test)]
+mod touch_scroll_tests;
 #[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]

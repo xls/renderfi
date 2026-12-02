@@ -133,7 +133,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 pending = Collapse::of(m.v.bottom).join(out.bottom);
             }
             if inp.mode == Mode::Layout {
-                self.place(c, bx.left() + m.v.left + extra_l, cy, out, (m.v.right + extra_r, m.v.bottom), &mut ext);
+                self.place(c, bx.left() + m.v.left + extra_l, cy, out, Some((m.v.right + extra_r, m.v.bottom)), &mut ext);
             }
         }
 
@@ -226,7 +226,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 for &(c, out, ref m, lx, b) in line.iter() {
                     let w = out.size.width + m.v.left + m.v.right;
                     let cx = if rtl { left + inner_w - lx - w } else { left + lx };
-                    ctx.place(c, cx + m.v.left, y + *top + base - b + m.v.top, out, (m.v.right, m.v.bottom), ext);
+                    ctx.place(c, cx + m.v.left, y + *top + base - b + m.v.top, out, Some((m.v.right, m.v.bottom)), ext);
                 }
             }
             line.clear();

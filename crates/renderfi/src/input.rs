@@ -377,6 +377,10 @@ pub(crate) struct InputState {
     /// The device of the last press: a finger or a pen scrolls what it
     /// drags and taps instead of selecting text (touch.rs).
     pub press_kind: PointerKind,
+    /// The press was taken away from the pressed node (a finger's drag
+    /// became a scroll): its `on-release` got "cancel", and no "release"
+    /// follows.
+    pub press_cancelled: bool,
     /// The fingers and the pen that are down (touch.rs).
     pub touches: crate::touch::Touches,
 }
@@ -484,6 +488,12 @@ impl Ui {
                 if !panning && self.drag_scroll_move(x, y) && !was {
                     // the drag took the press: nothing looks pressed
                     self.set_state_chain(None, state::ACTIVE);
+                    // a finger's or a pen's press ends here, as with the
+                    // web's `pointercancel` (the mouse drags only
+                    // `scroll-drag: mouse` containers, and keeps its release)
+                    if self.input.press_kind != PointerKind::Mouse {
+                        self.press_cancel((x, y), &mut actions);
+                    }
                 }
                 // (a pan holds the pointer: no hit test per move. Nor does a
                 // drag that scrolls, a finger's above all: the content moves
@@ -512,6 +522,7 @@ impl Ui {
             Input::PointerDown { x, y, button, mods } => {
                 self.input.mods = mods;
                 self.input.press_kind = self.input.source;
+                self.input.press_cancelled = false;
                 self.input.pointer = Some((x, y));
                 self.input.capture = None;
                 let hit = self.hit_test(x, y);
@@ -524,7 +535,8 @@ impl Ui {
                 } else if button == PointerButton::Primary {
                     // (before the text selection: a drag scroll does not select)
                     self.drag_scroll_press(hit, x, y);
-                    let active = hit.filter(|_| !self.drag_scrolling());
+                    // (a press that stops a fling presses nothing)
+                    let active = hit.filter(|_| !self.drag_scroll_holds());
                     self.set_state_chain(active, state::ACTIVE);
                     if let Some(a) = active {
                         // `--press-x` and `--press-y` for the nodes an `:active` rule styles
@@ -558,7 +570,9 @@ impl Ui {
             Input::PointerUp { x, y, button } => {
                 self.input.pointer = Some((x, y));
                 let hit = self.captured_or(self.hit_test(x, y));
-                if let Some(t) = hit {
+                // (a press that a scroll took got "cancel": no "release")
+                let cancelled = button == PointerButton::Primary && std::mem::take(&mut self.input.press_cancelled);
+                if let Some(t) = hit.filter(|_| !cancelled) {
                     self.bubble(t, atoms::ON_RELEASE, "release", (x, y), &mut actions);
                     if let Some(a) = actions.last_mut().filter(|a| a.event == "release") {
                         a.button = button;
@@ -572,6 +586,10 @@ impl Ui {
                     let start = self.input.press_pos.take();
                     // a drag scroll flings on and is not a click
                     let scrolled = self.drag_scroll_release(true);
+                    // (nor a tap: the press may have stopped a fling with no move)
+                    if scrolled && let Some(a) = self.input.gesture.as_mut() {
+                        a.still = false;
+                    }
                     // a pan or a long press is not a click either (gesture.rs)
                     let gestured = self.gesture_release(x, y, hit, &mut actions);
                     self.input.capture = None;
@@ -1360,8 +1378,24 @@ impl Ui {
         self.input.drag.as_ref().map(|(n, _)| *n)
     }
 
+    /// The press is taken away from the pressed node (a scroll took the
+    /// finger, or the system took the pointer): the nearest `on-release`
+    /// gets "cancel" in place of "release", once. No click follows.
+    fn press_cancel(&mut self, at: (f32, f32), out: &mut Vec<Action>) {
+        if self.input.press_cancelled {
+            return;
+        }
+        if let Some(p) = self.input.pressed.filter(|&p| self.ctx.node(p).is_some()) {
+            self.input.press_cancelled = true;
+            self.bubble(p, atoms::ON_RELEASE, "cancel", at, out);
+        }
+    }
+
     /// `Input::PointerCancel`: forget the press and its drags.
     fn pointer_cancel(&mut self, out: &mut Vec<Action>) {
+        let at = self.input.pointer.unwrap_or((0.0, 0.0));
+        self.press_cancel(at, out);
+        self.input.press_cancelled = false;
         self.edit_pointer_up();
         self.drag_scroll_release(false);
         self.input.split = None;

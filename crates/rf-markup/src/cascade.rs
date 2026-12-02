@@ -40,6 +40,10 @@ pub(crate) struct Entry {
     /// Names that some element of the document must have for the
     /// selector to match anything (see `needs`).
     needs: Box<[(crate::Name, Box<str>)]>,
+    /// Of a volatile entry: what the stable inputs decide of its selector
+    /// (see `stable_part`). An element that does not match this does not
+    /// match the selector. None: every element can.
+    gate: Option<Box<Selector>>,
 }
 
 /// Up to six names (ids, attributes, classes, then tags) that some element
@@ -796,7 +800,7 @@ impl Index {
                 if let Some(g) = last.generated.filter(|g| g.is_text_part()) {
                     // (no node has the tag: the engine asks for these per element)
                     ix.text_pseudo[(g == crate::Generated::FirstLetter) as usize].push(e);
-                    ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel), needs: needs(sel) });
+                    ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel), needs: needs(sel), gate: None });
                     ix.note_selector(sel);
                     ix.sets.add(sel);
                     continue;
@@ -834,7 +838,12 @@ impl Index {
                     &mut b.universal
                 };
                 bucket.push(e);
-                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel), needs: needs(sel) });
+                // (the stable part of a volatile selector is read like a stable selector)
+                let gate = if volatile { stable_part(sel).map(Box::new) } else { None };
+                if let Some(g) = &gate {
+                    ix.inputs.note(g);
+                }
+                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel), needs: needs(sel), gate });
                 ix.note_selector(sel);
                 ix.sets.add(sel);
             }
@@ -1202,17 +1211,24 @@ impl Index {
     }
 
     fn collect_buckets<E: Element>(&self, b: &Buckets, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, matched: &mut Vec<(u64, u32)>) {
+        Self::each_list(b, el, true, |list| self.collect(el, viewport, filter, list, matched));
+    }
+
+    /// Call `f` with each list of `b` that an element with the id, the
+    /// classes and the tag of `el` is filed under (`parts`: also the
+    /// `::part()` entries, when it is a part).
+    fn each_list<'a, E: Element>(b: &'a Buckets, el: E, parts: bool, mut f: impl FnMut(&'a [u32])) {
         if let Some(id) = el.id()
             && let Some(list) = b.by_id.get(id)
         {
-            self.collect(el, viewport, filter, list, matched);
+            f(list);
         }
         if !b.by_class.is_empty() {
             match el.attr("class") {
                 Some(classes) => {
                     for class in classes.split_ascii_whitespace() {
                         if let Some(list) = b.by_class.get(class) {
-                            self.collect(el, viewport, filter, list, matched);
+                            f(list);
                         }
                     }
                 }
@@ -1222,20 +1238,98 @@ impl Index {
                     el.count_rule_tests(b.by_class.len());
                     for (class, list) in &b.by_class {
                         if el.has_class(class) {
-                            self.collect(el, viewport, filter, list, matched);
+                            f(list);
                         }
                     }
                 }
             }
         }
         if let Some(list) = b.by_tag.get(el.tag()) {
-            self.collect(el, viewport, filter, list, matched);
+            f(list);
         }
-        self.collect(el, viewport, filter, &b.universal, matched);
-        if !b.parts.is_empty() && el.attr("part").is_some() {
-            self.collect(el, viewport, filter, &b.parts, matched);
+        f(&b.universal);
+        if parts && !b.parts.is_empty() && el.attr("part").is_some() {
+            f(&b.parts);
         }
     }
+
+    /// The volatile entries that can match an element like `el`, into
+    /// `out` (cleared first): those whose stable part matches it (see
+    /// `stable_part`). Every element that agrees with `el` on the stable
+    /// inputs, from the root down, has the same list, so an engine can
+    /// keep it with the stable rules and test only these entries for the
+    /// next alike element ([`Index::add_candidates`]). Not the `::part()`
+    /// entries: `add_candidates` asks them as before. `filter`: the names
+    /// of the ancestors of `el` (alike elements have the same): an entry
+    /// that needs a name that none of them has is left out.
+    pub(crate) fn volatile_candidates<E: Element>(&self, el: E, filter: Option<&AncestorFilter>, out: &mut Vec<u32>) {
+        out.clear();
+        Self::each_list(&self.volatile, el, false, |list| {
+            for &e in list {
+                let entry = &self.entries[e as usize];
+                if let Some(f) = filter
+                    && !entry.ancestors.iter().all(|&h| h == 0 || f.may_have(h))
+                {
+                    continue;
+                }
+                let fits = entry.gate.as_deref().is_none_or(|g| {
+                    let scope = self.rules[entry.rule as usize].scope;
+                    matches(g, el, Some(scope)) || (scope == 0 && el.outer_rules() && matches(g, el, None))
+                });
+                if fits {
+                    out.push(e);
+                }
+            }
+        });
+        out.sort_unstable();
+        out.dedup();
+    }
+
+    /// [`Index::add_volatile`] with the entries that can match `el`
+    /// (`candidates`, from [`Index::volatile_candidates`] for an alike
+    /// element): only these are tested.
+    pub(crate) fn add_candidates<E: Element>(&self, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, candidates: &[u32], matched: &mut Vec<(u64, u32)>) {
+        let n = matched.len();
+        if !candidates.is_empty() {
+            self.collect(el, viewport, filter, candidates, matched);
+        }
+        if !self.volatile.parts.is_empty() && el.attr("part").is_some() {
+            self.collect(el, viewport, filter, &self.volatile.parts, matched);
+        }
+        if matched.len() > n {
+            matched.sort_unstable();
+            matched.dedup();
+        }
+    }
+}
+
+/// The part of a volatile selector that the stable inputs decide (see
+/// [`crate::StableInputs`]): the selector without what makes it volatile.
+/// An element that the selector matches also matches this part, so the
+/// part tells which elements need the whole test. From
+/// `.list:has(.on) > :not([data-x])` it is `.list > :not([data-x])`; from
+/// `a + b c` it is `b c` (what is left of a sibling is not known from the
+/// ancestors); a `:not()`, `:is()` or `:where()` with a volatile argument
+/// is left out whole. None: nothing is left to ask, or the selector is
+/// for a part or a backdrop (those look at another node).
+fn stable_part(sel: &Selector) -> Option<Selector> {
+    if sel.parts.last().is_some_and(|c| c.part.is_some() || c.generated == Some(crate::Generated::Backdrop)) {
+        return None;
+    }
+    // (the compounds after the last sibling combinator)
+    let from = sel.combinators.iter().rposition(|c| matches!(c, Combinator::NextSibling | Combinator::SubsequentSibling)).map_or(0, |k| k + 1);
+    let mut parts: Vec<Compound> = sel.parts[from..].to_vec();
+    for c in &mut parts {
+        c.pseudo.retain(|p| match p {
+            PseudoClass::Nth(_) | PseudoClass::FirstOfType | PseudoClass::LastOfType | PseudoClass::OnlyOfType | PseudoClass::Has(_) | PseudoClass::PlaceholderShown | PseudoClass::Form(_) | PseudoClass::AnyLink => false,
+            PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => !list.iter().any(volatile),
+            PseudoClass::InScope(s) => !s.root.iter().chain(&s.limit).any(volatile),
+            _ => true,
+        });
+    }
+    let part = Selector { parts, combinators: sel.combinators[from..].to_vec(), specificity: sel.specificity };
+    let asks = |c: &Compound| c.tag.is_some() || c.id.is_some() || !c.classes.is_empty() || !c.pseudo.is_empty() || !c.attrs.is_empty() || c.host || c.generated.is_some();
+    (part.parts.iter().any(asks) && !volatile(&part)).then_some(part)
 }
 
 /// True when what `sel` matches can depend on more than the element's and

@@ -861,6 +861,18 @@ pub trait LayoutTree {
         false
     }
 
+    /// The CSS transform of `node` as a 4x4 matrix (16 numbers, column by
+    /// column, as CSS `matrix3d()`), for its border box `rect` in its
+    /// parent's coordinates. The layout asks it for each child it places:
+    /// a child with a transform counts where it is drawn in the content
+    /// size of its parent (CSS scrollable overflow: its border box and what
+    /// sticks out of it, through the matrix; the bounds of the corners).
+    /// Default: `None` (no transform).
+    fn transform(&self, node: Self::NodeId, rect: Rect) -> Option<[f32; 16]> {
+        let _ = (node, rect);
+        None
+    }
+
     /// True when `node` is a replaced element (an image, an svg, a canvas):
     /// its content has a natural size of its own. With a percentage width or
     /// max-width it is compressible (CSS Sizing 3, 5.2.2): where the base of
@@ -936,7 +948,12 @@ pub trait LayoutTree {
 /// - `content_size` is measured from the padding-box origin: the furthest
 ///   extent of the children's margin boxes plus trailing padding, and of
 ///   what sticks out of a child with `overflow: visible` (its content, as
-///   CSS scrollable overflow). For leaves it is the padding-box size.
+///   CSS scrollable overflow). In a box that clips (a scroll container),
+///   the trailing padding goes only after the in-flow children; the border
+///   boxes of absolute children (not their margins) and of children with a
+///   transform ([`LayoutTree::transform`], where they are drawn) count with
+///   no padding after them, as in Chromium. For leaves it is the
+///   padding-box size.
 /// - Percentages resolve only against definite sizes: a container size that
 ///   came from its own content (auto height of a row, flexed size inside an
 ///   auto-sized container) makes child percentages behave as `Auto`.
@@ -991,7 +1008,7 @@ pub fn compute_layout_cached<T: LayoutTree>(
     algo::compute_root(tree, root, available, cache)
 }
 
-pub use algo::{LayoutCache, LayoutCounters};
+pub use algo::{LayoutCache, LayoutCounters, transformed_bounds};
 
 /// The border-box size `node` wants in `available` space, without laying it
 /// out: its CSS size where it has one, else the size of its content.

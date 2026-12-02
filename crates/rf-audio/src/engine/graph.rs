@@ -9,7 +9,8 @@
 //! positions, oscillator phases, meter state) of every node that was in the
 //! old graph, so a change of shape makes no click.
 
-use super::{Source, SourceKind};
+use super::{Source, SourceKind, Steal};
+use super::ClipPlayer;
 use crate::clip::Clip;
 use crate::dsp::interp::Interp;
 use crate::dsp::meter::{LoudnessState, MeterSlot, RmsState};
@@ -56,22 +57,63 @@ pub(crate) enum SlotRef {
     Send(u32),
 }
 
-/// Where a clip player is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PlayState {
+/// One voice of a clip player: the clip played once (or in its loop)
+/// from one start.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Voice {
     /// Position in the clip, 32.32 fixed-point frames.
     pub pos: u64,
-    pub playing: bool,
-    /// An engine frame to start at (`u64::MAX`: none), from `start_pos`.
-    pub start_at: u64,
-    pub start_pos: u64,
+    pub active: bool,
+    /// The engine frame it started at: the oldest voice is stolen first.
+    pub born: u64,
     /// An engine frame to stop at (`u64::MAX`: none).
-    pub stop_at: u64,
+    pub end_at: u64,
+    /// The first frame of the current block it plays (not 0 only in the
+    /// block it starts in).
+    pub off: u32,
 }
 
-impl Default for PlayState {
-    fn default() -> PlayState {
-        PlayState { pos: 0, playing: false, start_at: u64::MAX, start_pos: 0, stop_at: u64::MAX }
+/// A start that waits for its frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Start {
+    /// The engine frame it starts at.
+    pub at: u64,
+    /// Where in the clip, 32.32 fixed-point frames.
+    pub from: u64,
+    /// An engine frame to stop at (`u64::MAX`: none).
+    pub end_at: u64,
+}
+
+/// The voices and the waiting starts of a clip player, allocated when the
+/// graph is compiled. Empty for other sources.
+pub(crate) struct Player {
+    pub voices: Box<[Voice]>,
+    /// The waiting starts are `starts[..waiting]`, by frame (in the order
+    /// they came for the same frame).
+    pub starts: Box<[Start]>,
+    pub waiting: usize,
+    /// Voices that play now.
+    pub active: u32,
+    pub steal: Steal,
+}
+
+impl Player {
+    pub fn new(voices: usize, starts: usize, steal: Steal) -> Player {
+        Player { voices: vec![Voice::default(); voices].into_boxed_slice(), starts: vec![Start::default(); starts].into_boxed_slice(), waiting: 0, active: 0, steal }
+    }
+
+    /// Takes the voices and starts of the player before (no allocation;
+    /// what does not fit is dropped).
+    pub fn carry_from(&mut self, old: &Player) {
+        let mut active = 0;
+        for (slot, v) in self.voices.iter_mut().zip(old.voices.iter().filter(|v| v.active)) {
+            *slot = *v;
+            active += 1;
+        }
+        let w = old.waiting.min(self.starts.len());
+        self.starts[..w].copy_from_slice(&old.starts[..w]);
+        self.waiting = w;
+        self.active = active;
     }
 }
 
@@ -80,7 +122,6 @@ impl Default for PlayState {
 pub(crate) struct TrackState {
     pub params: [ParamState; TRACK_PARAMS],
     pub osc: Osc,
-    pub play: PlayState,
     pub rms: RmsState,
 }
 
@@ -114,6 +155,7 @@ pub(crate) struct TrackRt {
     /// Its sends: `sends[start..end]`.
     pub sends: (u32, u32),
     pub lanes: [Option<Arc<Lane>>; TRACK_PARAMS],
+    pub player: Player,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -161,6 +203,7 @@ impl Compiled {
         for t in self.tracks.iter_mut() {
             if let Some(o) = old.tracks.get(t.prev as usize) {
                 t.state = o.state;
+                t.player.carry_from(&o.player);
             }
         }
         for b in self.buses.iter_mut() {
@@ -188,7 +231,7 @@ pub(crate) fn source_rt(src: &Source, loop_range: Option<(u64, u64)>, engine_rat
     match &src.kind {
         SourceKind::Silence => SourceRt::Silence,
         SourceKind::Tone { wave, .. } => SourceRt::Tone(*wave),
-        SourceKind::Clip { clip, interp } => {
+        SourceKind::Clip(ClipPlayer { clip, interp, .. }) => {
             let frames = clip.frames() as u64;
             let looping = loop_range.map(|(a, b)| (a.min(frames), b.min(frames))).filter(|(a, b)| a < b);
             let step = clip.sample_rate() as f64 / engine_rate.max(1) as f64 * 4_294_967_296.0;
@@ -197,3 +240,17 @@ pub(crate) fn source_rt(src: &Source, loop_range: Option<(u64, u64)>, engine_rat
         SourceKind::Input { channel, stereo } => SourceRt::Input { channel: *channel, stereo: *stereo },
     }
 }
+
+/// The voices and the queue of starts of a track's source (empty for a
+/// source that is not a clip player).
+pub(crate) fn player_rt(src: &Source) -> Player {
+    match &src.kind {
+        SourceKind::Clip(p) => Player::new(p.max_voices.clamp(1, MAX_VOICES) as usize, p.max_starts.clamp(1, MAX_STARTS) as usize, p.steal),
+        _ => Player::new(0, 0, Steal::Oldest),
+    }
+}
+
+/// The most voices of one clip player.
+pub(crate) const MAX_VOICES: u16 = 256;
+/// The most waiting starts of one clip player.
+pub(crate) const MAX_STARTS: u16 = 1024;
