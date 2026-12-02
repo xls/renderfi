@@ -880,6 +880,7 @@ impl Index {
     fn collect<E: Element>(&self, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, list: &[u32], out: &mut Vec<(u64, u32)>) {
         // which entries can match nothing in this document (1: can, 2: cannot)
         let states = el.rule_states();
+        let mut run = 0;
         for &e in list {
             let entry = &self.entries[e as usize];
             if let Some(states) = states
@@ -905,6 +906,7 @@ impl Index {
                 continue;
             }
             let rule = &self.rules[entry.rule as usize];
+            run += 1;
             if rule.media.as_ref().is_none_or(|m| m.matches(viewport))
                 && rule.container.is_none_or(|c| self.container_fits(c, el))
                 && (matches(&entry.selector, el, Some(rule.scope)) || (rule.scope == 0 && el.outer_rules() && matches(&entry.selector, el, None)))
@@ -912,6 +914,7 @@ impl Index {
                 out.push((entry.key, entry.rule));
             }
         }
+        el.count_rule_tests(run);
     }
 
     /// The cascade with owned results (see `cascade_into` for the fast form).
@@ -1199,7 +1202,10 @@ impl Index {
                         }
                     }
                 }
+                // (an element without a class: no rule filed under a class is asked)
+                None if el.lists_classes() => {}
                 None => {
+                    el.count_rule_tests(b.by_class.len());
                     for (class, list) in &b.by_class {
                         if el.has_class(class) {
                             self.collect(el, viewport, filter, list, matched);

@@ -2199,6 +2199,8 @@ impl Default for Ui {
 #[cfg(test)]
 mod incremental_tests;
 #[cfg(test)]
+mod feed_landing_tests;
+#[cfg(test)]
 mod anchor_pos_tests;
 // bug hunt 2026-11-28: more random differential tests (tests only)
 #[cfg(test)]

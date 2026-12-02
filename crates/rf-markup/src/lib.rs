@@ -1755,6 +1755,10 @@ pub trait Element: Copy {
     fn rule_states(&self) -> Option<&std::cell::RefCell<Vec<u8>>> {
         None
     }
+    /// The index asked `n` rules about this element (it ran their
+    /// selectors, or looked whether the element has their class): a count
+    /// of the work, for an engine that keeps one. Default: not counted.
+    fn count_rule_tests(&self, _n: usize) {}
     /// True when `attr("class")` lists exactly the classes `has_class`
     /// accepts (`None`: no class). The [`AncestorFilter`] needs it to know
     /// an element's classes; without it, the filter rejects nothing below

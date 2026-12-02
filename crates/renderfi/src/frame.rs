@@ -26,6 +26,32 @@ mod anchor_pos;
 #[path = "containing.rs"]
 mod containing;
 
+/// The work of all updates so far, as counts. A frame can be more than
+/// one update (`FrameStats` has the last one), and a test of what a
+/// change costs wants all of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Totals {
+    /// Rounds of style and layout (`FrameState::update_once`) that did work.
+    pub updates: u64,
+    /// Nodes that got a new style.
+    pub styled: u64,
+    /// Of those, the nodes whose selectors were matched again.
+    pub matched: u64,
+    /// Of the matched nodes, those whose stable rules came from the match memo.
+    pub memo_hits: u64,
+    /// Rules asked about a node: selectors run for the cascade (not the
+    /// rules that the filters passed over), rules filed under a class
+    /// that a node was asked for, and `:has()` rules tested for a change
+    /// of the tree.
+    pub rule_tests: u64,
+    /// Sheets made: the cascade of the declarations of a node's rules.
+    /// The other nodes took a sheet that an alike node had made.
+    pub sheets: u64,
+    /// Styles computed from a sheet. The other nodes took a style that an
+    /// alike node had.
+    pub computed: u64,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
     pub nodes: usize,
@@ -1492,6 +1518,8 @@ pub(crate) struct FrameState {
     /// How many style passes ran (rounds of an update that styled nodes
     /// and laid them out), for tests.
     pub(crate) style_passes: u64,
+    /// See [`Totals`].
+    pub(crate) totals: Totals,
     /// Moving nodes of which nothing can be seen (see `sleep_pass`): the
     /// style pass leaves them alone until they can be seen again. Their
     /// clocks run on: awake, they have the values of that time.
@@ -4497,6 +4525,8 @@ pub(crate) struct NamesInUse {
     /// Which rules of the style index can match nothing with these names
     /// (`Element::rule_states`).
     rules: RefCell<Vec<u8>>,
+    /// Rules asked about a node since the last update (`Totals::rule_tests`).
+    tests: std::cell::Cell<usize>,
 }
 
 impl NamesInUse {
@@ -5088,6 +5118,11 @@ impl Element for El<'_> {
     }
     fn rule_states(&self) -> Option<&RefCell<Vec<u8>>> {
         self.env.names.map(|n| &n.rules)
+    }
+    fn count_rule_tests(&self, n: usize) {
+        if let Some(names) = self.env.names {
+            names.tests.set(names.tests.get() + n);
+        }
     }
     /// Inside a sandboxed document that lets the app's styles in.
     fn outer_rules(&self) -> bool {
@@ -7690,6 +7725,7 @@ impl FrameState {
         let el = |id: NodeId| El { ctx, id, env };
         let mut subjects: Vec<NodeId> = Vec::new();
         let mut subject = |s: NodeId| {
+            self.names_in_use.tests.set(self.names_in_use.tests.get() + 1);
             if rule.is_subject(el(s)) {
                 subjects.push(s);
             }
@@ -7768,6 +7804,7 @@ impl FrameState {
         }
         // the new children
         let test = |id: NodeId, top: bool, fits: &mut Vec<bool>| {
+            self.names_in_use.tests.set(self.names_in_use.tests.get() + rules.len());
             let e = El { ctx, id, env };
             for (rule, fit) in rules.iter().zip(fits.iter_mut()) {
                 *fit = *fit || ((top || !rule.shallow) && rule.could_match_with(e.tag(), e.id(), e.attr("class"), &|name| e.attr(name).is_some()));
@@ -7893,6 +7930,7 @@ impl FrameState {
             }
             return sheet;
         }
+        self.totals.sheets += 1;
         let (own_vars, important, vals, inherits) = match &press {
             None => {
                 let mut decls = std::mem::take(&mut pass.decls);
@@ -8696,6 +8734,7 @@ impl FrameState {
                 style
             }
             None => {
+                self.totals.computed += 1;
                 let warned = pass.warnings.len();
                 let computed = &mut self.computed;
                 let mut cs = Arc::new(style::compute_layered_split(ctx, id, &parent.text, values, important, &env, &mut pass.warnings, &mut |a, used| computed.learn(a, used)));
@@ -10013,6 +10052,11 @@ impl FrameState {
             (self.before, self.before_rects) = (Vec::new(), Vec::new());
         }
         let t_style = t0.elapsed().as_micros();
+        self.totals.updates += 1;
+        self.totals.styled += styled as u64;
+        self.totals.matched += matched as u64;
+        self.totals.memo_hits += memo_hits as u64;
+        self.totals.rule_tests += self.names_in_use.tests.take() as u64;
         if relaid.is_empty() && same_size {
             // only paint changed: every box stays where it is (but for
             // anchored nodes whose anchors scrolled)
