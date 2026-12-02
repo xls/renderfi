@@ -53,7 +53,7 @@ box #root .light [0 0 1360x860]
     box .side .sidebar [0 44 190x816]
       search-field #filter [8 52 174x32] on-change="gallery.filter" placeholder="Filter"
         search-icon [19 61 14x14] part="icon" src="rf-search"
-        search-input [37 59 140x18] part="input" placeholder="Filter"
+        search-input [37 59 140x18] autocapitalize="off" inputmode="search" part="input" placeholder="Filter"
         search-clear [8 52 0x0] part="clear"
           svg [8 52 0x0] part="icon" src="rf-close"
       tree-view #outline [8 90 174x762] on-change="gallery.tree"
@@ -199,7 +199,7 @@ box #root .light [0 0 1360x860]
               number-value [622.8854 134 133.11458x18] part="value" text="1.25 m"
               number-arrow .inc [755.99994 128 14x30] part="arrow inc"
                 svg [755.99994 136 14x14] part="icon" src="rf-right"
-              number-editor [597.6666 127 0x0] part="editor"
+              number-editor [597.6666 127 0x0] inputmode="decimal" part="editor"
             number-field [778.99994 127 173.33333x32] max=360 min=0 precision=0 step=5 unit="°" value=45 value-text="45°"
               number-arrow .dec [779.99994 128 14x30] part="arrow dec"
                 svg [779.99994 136 14x14] part="icon" src="rf-left"
@@ -207,7 +207,7 @@ box #root .light [0 0 1360x860]
               number-value [793.99994 134 143.33333x18] part="value" text="45°"
               number-arrow .inc [937.33325 128 14x30] part="arrow inc"
                 svg [937.33325 136 14x14] part="icon" src="rf-right"
-              number-editor [778.99994 127 0x0] part="editor"
+              number-editor [778.99994 127 0x0] inputmode="decimal" part="editor"
             slider #slider [597.6666 167 173.33333x20] max=1 min=0 value=0.35 value-text="0.35"
               slider-track [597.6666 175 173.33333x4] part="track"
                 slider-fill [597.6666 175 60.666664x4] part="fill" width=35%
@@ -387,7 +387,7 @@ box #root .light [0 0 1360x860]
                     number-value [316.72 568 95.28x18] part="value" text="650 W"
                     number-arrow .inc [412 562 14x30] part="arrow inc"
                       svg [412 570 14x14] part="icon" src="rf-right"
-                    number-editor [301.72 561 0x0] part="editor"
+                    number-editor [301.72 561 0x0] inputmode="decimal" part="editor"
               prop-row [225 594 202x26]
                 prop-label [225 598 72.72x18] part="label" text="Shadows"
                 prop-cells [301.72 591 125.28x32] part="cells"

@@ -122,10 +122,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     // the keyboard on the screen: digits and the decimal separator, unless
     // the page asked for another (`inputmode` on the field)
     let editor = parts::part(ui, field, EDITOR)?;
-    let mode = ui.get(field, "inputmode").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "decimal".into());
-    if ui.get(editor, "inputmode").ok().and_then(|v| v.as_str().map(str::to_string)).as_deref() != Some(mode.as_str()) {
-        ui.set(editor, "inputmode", mode.as_str())?;
-    }
+    super::shared::keyboard_hint(ui, field, editor, "inputmode", "decimal")?;
     let text = format_number_in(&ui.locale(), number(ui, field, n.value), precision(ui, n, field), &string(ui, field, n.unit));
     ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text.as_str())?;
     ui.set(field, atoms::VALUE_TEXT, text)

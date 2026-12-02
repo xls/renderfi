@@ -56,7 +56,7 @@
     #reset > svg { icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8A5.5 5.5 0 1 0 4.1 4.1"/><path d="M3.5 1.5V4.5H6.5"/></svg>' }
     #profiler > svg { icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 13.5V9M6.5 13.5V3M10 13.5V7M13.5 13.5V5"/></svg>' }
     #speed { width: 120 }
-    @media (max-width: 1180px) {
+    @media (max-width: 1320px) {
       /* the speed and stress labels go (the controls have tooltips), the slider is shorter */
       #speed-label, #stress-label { display: none }
       #speed { width: 80 }
