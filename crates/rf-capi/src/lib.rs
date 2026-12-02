@@ -489,7 +489,7 @@ unsafe fn str_arg<'a>(p: *const c_char, len: usize) -> Option<&'a str> {
     if p.is_null() {
         return if len == 0 { Some("") } else { None };
     }
-    std::str::from_utf8(unsafe { std::slice::from_raw_parts(p as *const u8, len) }).ok()
+    std::str::from_utf8(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), len) }).ok()
 }
 
 /// The length units after `calc`, with their C values (in the order of the C enum).
@@ -2088,7 +2088,7 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
             let data = match (e.data.is_null(), e.dataLength) {
                 (_, 0) => Vec::new(),
                 (true, _) => return None,
-                (false, n) => unsafe { std::slice::from_raw_parts(e.data as *const u8, n) }.to_vec(),
+                (false, n) => unsafe { std::slice::from_raw_parts(e.data.cast::<u8>(), n) }.to_vec(),
             };
             Input::Drop { x: e.x, y: e.y, mime, data }
         }

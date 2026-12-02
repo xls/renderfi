@@ -41,7 +41,7 @@ unsafe fn push(ctx: RfContext, doc: &mut Doc, label: &str, merge: u64, delta: i3
 unsafe fn state(ctx: RfContext) -> (bool, bool, bool, String, String) {
     let mut s: RfUndoState = unsafe { std::mem::zeroed() };
     assert_eq!(unsafe { rfUndoGetState(ctx, &mut s) }, RF_SUCCESS);
-    let text = |p: *const c_char, n: usize| if p.is_null() { String::new() } else { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).into_owned() };
+    let text = |p: *const c_char, n: usize| if p.is_null() { String::new() } else { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }).into_owned() };
     (s.canUndo != 0, s.canRedo != 0, s.clean != 0, text(s.undoLabel, s.undoLabelLength), text(s.redoLabel, s.redoLabelLength))
 }
 
@@ -106,7 +106,7 @@ fn an_undo_stack_from_c() {
         let mut d: RfDiagnostic = std::mem::zeroed();
         assert_eq!(rfNextDiagnostic(ctx, &mut d), RF_SUCCESS);
         assert_eq!(d.severity, RF_SEVERITY_ERROR);
-        let msg = String::from_utf8_lossy(std::slice::from_raw_parts(d.message as *const u8, d.messageLength)).into_owned();
+        let msg = String::from_utf8_lossy(std::slice::from_raw_parts(d.message.cast::<u8>(), d.messageLength)).into_owned();
         assert!(msg.contains("'Bad'"), "{msg}");
         assert_eq!(rfUndo(ctx), RF_SUCCESS);
         assert_eq!(rfNextDiagnostic(ctx, &mut d), RF_SUCCESS);

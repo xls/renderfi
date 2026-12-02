@@ -334,7 +334,7 @@ fn a_worker_creates_nodes_of_types_registered_at_runtime() {
         let mut text = std::ptr::null();
         let mut len = 0usize;
         assert_eq!(rfDumpTree(ctx, &mut text, &mut len), RF_SUCCESS);
-        let dump = std::str::from_utf8(std::slice::from_raw_parts(text as *const u8, len)).unwrap();
+        let dump = std::str::from_utf8(std::slice::from_raw_parts(text.cast::<u8>(), len)).unwrap();
         assert!(dump.contains("gadget"), "{dump}");
         assert_eq!(layout_of(ctx, made).2, 400.0);
         rfDestroyContext(ctx);

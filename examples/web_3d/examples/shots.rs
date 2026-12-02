@@ -8,14 +8,21 @@
 //! layout, the display list) and the GPU's (the 3D picture with 4x MSAA,
 //! the glass panel's blur, the read back of the pixels).
 
+// (rf-vulkan draws the pictures: Linux only, see Cargo.toml; elsewhere the
+// tool says so)
+#[cfg(target_os = "linux")]
 use renderfi::time::Instant;
+#[cfg(target_os = "linux")]
 use rf_platform as pf;
+#[cfg(target_os = "linux")]
 use web_3d::Viewer;
 
 /// A picture: a name, the window in logical pixels, the scale, and the
 /// material, shape and environment picked.
+#[cfg(target_os = "linux")]
 type Shot = (&'static str, (u32, u32), f32, [usize; 3]);
 
+#[cfg(target_os = "linux")]
 const SHOTS: [Shot; 7] = [
     ("gold-knot-studio", (1280, 800), 1.0, [0, 0, 0]),
     ("gold-knot-studio-2x", (1280, 800), 2.0, [0, 0, 0]),

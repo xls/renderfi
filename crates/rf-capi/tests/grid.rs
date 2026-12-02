@@ -39,7 +39,7 @@ unsafe fn cell(ctx: RfContext, grid: RfNode, row: u32, col: u32) -> RfValue {
 
 unsafe fn as_text(v: &RfValue) -> String {
     assert_eq!(v.r#type, RF_VALUE_TYPE_STRING);
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(v.string as *const u8, v.stringLength) }).into_owned()
+    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(v.string.cast::<u8>(), v.stringLength) }).into_owned()
 }
 
 #[test]

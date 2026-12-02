@@ -18,7 +18,7 @@ unsafe fn input(ctx: RfContext, ty: RfInputType, x: f32, y: f32, text: &str, dat
 unsafe fn accepted(ctx: RfContext) -> Option<String> {
     let (mut p, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
     match unsafe { rfAcceptDrop(ctx, &mut p, &mut n) } {
-        RF_SUCCESS => Some(String::from_utf8(unsafe { std::slice::from_raw_parts(p as *const u8, n) }.to_vec()).unwrap()),
+        RF_SUCCESS => Some(String::from_utf8(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }.to_vec()).unwrap()),
         r => {
             assert_eq!(r, RF_EMPTY);
             None
@@ -31,7 +31,7 @@ unsafe fn actions(ctx: RfContext) -> Vec<(RfActionEvent, String, Option<String>)
     let mut out = Vec::new();
     let mut a: RfAction = unsafe { std::mem::zeroed() };
     while unsafe { rfNextAction(ctx, &mut a) } == RF_SUCCESS {
-        let text = |p: *const c_char, n: usize| String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).into_owned();
+        let text = |p: *const c_char, n: usize| String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }).into_owned();
         let payload = (a.payload.r#type == RF_VALUE_TYPE_STRING).then(|| text(a.payload.string, a.payload.stringLength));
         out.push((a.event, text(a.name, a.nameLength), payload));
     }

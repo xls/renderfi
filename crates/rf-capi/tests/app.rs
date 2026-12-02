@@ -100,7 +100,7 @@ unsafe fn actions(ctx: RfContext) -> Vec<(String, RfActionEvent)> {
     let mut out = Vec::new();
     let mut a: RfAction = unsafe { std::mem::zeroed() };
     while unsafe { rfNextAction(ctx, &mut a) } == RF_SUCCESS {
-        let name = unsafe { std::slice::from_raw_parts(a.name as *const u8, a.nameLength) };
+        let name = unsafe { std::slice::from_raw_parts(a.name.cast::<u8>(), a.nameLength) };
         out.push((String::from_utf8_lossy(name).into_owned(), a.event));
     }
     out
@@ -110,7 +110,7 @@ unsafe fn app_events(app: RfApp) -> Vec<(RfAppEventType, String)> {
     let mut out = Vec::new();
     let mut e: RfAppEvent = unsafe { std::mem::zeroed() };
     while unsafe { rfNextAppEvent(app, &mut e) } == RF_SUCCESS {
-        let text = if e.text.is_null() { String::new() } else { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(e.text as *const u8, e.textLength) }).into_owned() };
+        let text = if e.text.is_null() { String::new() } else { String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(e.text.cast::<u8>(), e.textLength) }).into_owned() };
         out.push((e.r#type, text));
     }
     out
@@ -502,7 +502,7 @@ fn windows_with_a_state_key_come_back_where_they_were() {
         assert_eq!(rfGetSavedValue(app, key, keyn, &mut p, &mut n), RF_EMPTY, "window places are under window.<key>");
         let (wk, wkn) = s("window.main");
         assert_eq!(rfGetSavedValue(app, wk, wkn, &mut p, &mut n), RF_SUCCESS);
-        let text = String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, n)).into_owned();
+        let text = String::from_utf8_lossy(std::slice::from_raw_parts(p.cast::<u8>(), n)).into_owned();
         assert_eq!(text, "500x400 at 2100,50 maximized on right");
         rfDestroyWindow(win);
         rfDestroyContext(ctx);
@@ -524,7 +524,7 @@ fn windows_with_a_state_key_come_back_where_they_were() {
         let (k, kn) = s("dock.main");
         let (mut p, mut n) = (std::ptr::null(), 0);
         assert_eq!(rfGetSavedValue(app, k, kn, &mut p, &mut n), RF_SUCCESS);
-        assert_eq!(std::slice::from_raw_parts(p as *const u8, n), b"row([a] [b])");
+        assert_eq!(std::slice::from_raw_parts(p.cast::<u8>(), n), b"row([a] [b])");
         rfDestroyWindow(win);
         rfDestroyContext(ctx);
         rfDestroyApp(app);
