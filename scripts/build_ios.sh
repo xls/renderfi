@@ -3,7 +3,7 @@
 # the simulator or on a device. Needs a Mac with Xcode. (No .ps1 or .cmd
 # twin: iOS apps are built on a Mac only.)
 #
-#   scripts/build_ios.sh <package> [options]
+#   scripts/build_ios.sh <package> [options]     (or a binary, or the folder)
 #
 #   --sim            build for the simulator (the default)
 #   --device         build for a device (arm64); needs signing, see below
@@ -74,8 +74,12 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-[ -n "$package" ] || usage 2
-[ -n "$bin" ] || bin="$package"
+[ -n "$package$bin" ] || usage 2
+# the package and the binary as cargo finds them: a package, a binary or a
+# folder (web-3d, web_3d, examples/web_3d), or only --bin
+found=$(python3 scripts/cargo_bin.py "${package:-$bin}" "$([ -n "$package" ] && echo "$bin")") || exit 1
+package=${found% *}
+bin=${found#* }
 [ "$(uname)" = Darwin ] || { echo "build_ios: iOS apps are built on a Mac (Xcode)" >&2; exit 1; }
 command -v xcrun >/dev/null || { echo "build_ios: xcrun not found: install Xcode" >&2; exit 1; }
 

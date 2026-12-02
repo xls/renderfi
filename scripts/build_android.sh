@@ -4,7 +4,7 @@
 # platform, the NDK; the emulator and a system image for --sim) and a JDK.
 # Twins: build_android.ps1, build_android.cmd.
 #
-#   scripts/build_android.sh <package> [options]
+#   scripts/build_android.sh <package> [options]     (or a binary, or the folder)
 #
 #   --sim            the emulator (the default): a running one, else the
 #                    AVD of RF_ANDROID_AVD (else the first one), started
@@ -70,8 +70,12 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-[ -n "$package" ] || usage 2
-[ -n "$bin" ] || bin="$package"
+[ -n "$package$bin" ] || usage 2
+# the package and the binary as cargo finds them: a package, a binary or a
+# folder (web-3d, web_3d, examples/web_3d), or only --bin
+found=$(python3 scripts/cargo_bin.py "${package:-$bin}" "$([ -n "$package" ] && echo "$bin")") || exit 1
+package=${found% *}
+bin=${found#* }
 
 # --- the SDK, the NDK and the tools ------------------------------------------
 case "$(uname)" in
