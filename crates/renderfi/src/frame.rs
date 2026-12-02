@@ -55,6 +55,30 @@ pub(crate) struct Totals {
     pub named: u64,
 }
 
+/// What all updates of one frame did ([`crate::Ui::frame_work`]). A
+/// frame is often more than one update: the app's loop asks
+/// `needs_render` (an update, and at times one more inside it for what
+/// the first one made: generated nodes, observers), then `prepare_frame`
+/// (an update for what the app wrote in between). [`FrameStats`] of
+/// [`crate::Ui::stats`] is the last one alone, often the smallest.
+///
+/// A frame starts with the first update after a display list was made,
+/// and ends with its display list. An update that found nothing to do
+/// does not count.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameWork {
+    /// The updates of the frame that did work.
+    pub updates: usize,
+    /// The sums over these updates: the times, and the counts of nodes
+    /// styled, matched, laid out, measured and shaped. `nodes` is the
+    /// last update's, `relayout` is true when one of them laid out. The
+    /// numbers of the display list and the renderer are the frame's (0
+    /// for a list that was used again as it was).
+    pub sum: FrameStats,
+    /// The update that took the longest (`layout_micros`), alone.
+    pub largest: FrameStats,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
     pub nodes: usize,
@@ -1446,6 +1470,10 @@ pub(crate) struct FrameState {
     /// Build the list in one piece, with nothing kept (see `flat_list`).
     flat: bool,
     pub(crate) stats: FrameStats,
+    /// The updates since the last display list (`FrameWork`), and whether
+    /// that list was made: then the next update starts a new frame.
+    pub(crate) work: FrameWork,
+    work_closed: bool,
     force: bool,
     /// Bumped by scrolling and other paint-only changes.
     visual_version: u64,
@@ -10448,6 +10476,7 @@ impl FrameState {
             self.step_glides(inputs.now);
             ctx.clear_dirty();
             self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, memo_hits, passed, ..Default::default() };
+            self.note_update();
             return self.stats;
         }
 
@@ -10691,7 +10720,35 @@ impl FrameState {
         }
         let shaped = (self.text_cache.borrow().stats.shaped - shaped_before) as usize;
         self.stats = FrameStats { nodes, layout_micros: total, style_micros: t_style, flex_micros: t_flex - t_style, text_micros: total - t_flex, relayout: true, styled, matched, memo_hits, passed, laid_out, measured: (self.cache.counters().measured - measured_before) as usize, shaped, ..Default::default() };
+        self.note_update();
         self.stats
+    }
+
+    /// Add the update that `stats` is of to the work of the frame (`FrameWork`).
+    fn note_update(&mut self) {
+        if self.work_closed {
+            self.work = FrameWork::default();
+            self.work_closed = false;
+        }
+        let (s, w) = (self.stats, &mut self.work);
+        w.updates += 1;
+        if w.updates == 1 || s.layout_micros > w.largest.layout_micros {
+            w.largest = s;
+        }
+        let sum = &mut w.sum;
+        sum.nodes = s.nodes;
+        sum.layout_micros += s.layout_micros;
+        sum.style_micros += s.style_micros;
+        sum.flex_micros += s.flex_micros;
+        sum.text_micros += s.text_micros;
+        sum.relayout |= s.relayout;
+        sum.styled += s.styled;
+        sum.matched += s.matched;
+        sum.memo_hits += s.memo_hits;
+        sum.passed += s.passed;
+        sum.laid_out += s.laid_out;
+        sum.measured += s.measured;
+        sum.shaped += s.shaped;
     }
 
     /// Give each node of `todo` its place in the window (and what moves
@@ -12750,6 +12807,12 @@ impl FrameState {
         if let Some(n) = &native {
             n.frame_shown();
         }
+        // (the work of the frame ends with its list; a list with no
+        // update before it is a frame of its own)
+        if self.work_closed {
+            self.work = FrameWork::default();
+        }
+        self.work_closed = true;
         let key = (ctx.paint_version(), self.layout_key.0, self.visual_version);
         if key == self.paint_key && !self.display_list.is_empty() {
             return &self.display_list;
@@ -13501,6 +13564,8 @@ impl FrameState {
         (self.stats.painted, self.stats.reused) = (painted, reused);
         self.kept = kept;
         self.stats.display_list_micros = t0.elapsed().as_micros();
+        let sum = &mut self.work.sum;
+        (sum.commands, sum.painted, sum.reused, sum.display_list_micros) = (self.stats.commands, self.stats.painted, self.stats.reused, self.stats.display_list_micros);
         self.display_list = dl;
         &self.display_list
     }

@@ -131,6 +131,34 @@ fn land_with_generated(extra: &str) -> u64 {
     rounds
 }
 
+/// `Ui::frame_work` has all updates of a frame; `Ui::stats` only the last.
+#[test]
+fn the_work_of_a_frame_is_the_sum_of_its_updates() {
+    let mut ui = feed_page::feed(12);
+    // (a frame at rest: no update did work)
+    feed_page::frame(&mut ui);
+    assert_eq!(ui.frame_work().updates, 0);
+    let (before, nodes) = (ui.frame.totals, ui.stats().nodes);
+    ui.splice_list("feed.rows", 12, 0, feed_page::rows(12, NEW));
+    ui.needs_render(feed_page::W, feed_page::H);
+    // the app writes after the first update: a second update in the frame
+    let cover = ui.select(".cover").unwrap()[0];
+    ui.set_class(cover, "cover--text", true).unwrap();
+    let _ = ui.prepare_frame(feed_page::W, feed_page::H);
+    let (work, last, t) = (ui.frame_work(), ui.stats(), ui.frame.totals);
+    assert_eq!(work.updates as u64, t.updates - before.updates);
+    assert_eq!(work.updates, 2);
+    assert_eq!(work.sum.styled as u64, t.styled - before.styled, "the nodes styled in both updates");
+    assert_eq!(work.sum.matched as u64, t.matched - before.matched);
+    assert!(last.styled < 10 && work.largest.styled as u64 >= (ui.stats().nodes - nodes) as u64, "the last update is the small one: {} styled, the largest {}", last.styled, work.largest.styled);
+    assert_eq!(work.sum.styled, work.largest.styled + last.styled);
+    assert!(work.sum.layout_micros >= work.largest.layout_micros && work.sum.relayout);
+    assert_eq!((work.sum.nodes, work.sum.commands, work.sum.painted), (last.nodes, last.commands, last.painted), "the display list is the frame's");
+    // the next frame starts anew
+    feed_page::frame(&mut ui);
+    assert_eq!(ui.frame_work().updates, 0);
+}
+
 #[test]
 fn the_generated_nodes_of_new_rows_are_made_with_them() {
     assert_eq!(land_with_generated(""), 1, "text and attr(): one round");
