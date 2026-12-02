@@ -24,6 +24,27 @@ headless tests. It builds on its own, outside the renderfi workspace.
 4. `cargo run --release` opens the window. `cargo test --release` runs the
    tests with no window.
 
+## Run it on every system
+
+The same code runs everywhere: `rf_app::run` starts the app the way each
+system wants (UIKit on iOS, the activity on Android, the page on the web).
+renderfi's scripts build it; run them from this folder (they use the
+project of the folder they run in, and write to `out/`):
+
+| system | command, from this folder |
+|---|---|
+| Linux, Windows, macOS | `cargo run --release` |
+| the web | `<renderfi>/scripts/build_web.sh my-app` (see docs/platforms/web.md) |
+| iOS, simulator | `<renderfi>/scripts/build_ios.sh my-app --sim --run` (on a Mac with Xcode) |
+| iOS, device | `<renderfi>/scripts/build_ios.sh my-app --device --run` |
+| Android, emulator | `<renderfi>/scripts/build_android.sh my-app --sim --run` |
+| Android, phone | `<renderfi>/scripts/build_android.sh my-app --device --run` |
+
+`<renderfi>` is a clone of renderfi. Each system's page in `docs/platforms`
+says what to install (Xcode and the Rust targets for iOS; the Android SDK,
+the NDK and a JDK for Android). On a phone the window fills the screen
+(`fullscreen` in `src/main.rs`).
+
 The tests draw pictures with the CPU renderer. It needs `third_party/fatmap`
 in renderfi (`sh scripts/bootstrap.sh` there). A `git` dependency does not
 have it: for the picture tests, use a local clone of renderfi with path

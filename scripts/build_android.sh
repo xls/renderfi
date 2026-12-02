@@ -40,7 +40,9 @@
 #                       the app (through the system property
 #                       debug.renderfi.env, which rf-platform reads)
 set -eu
-cd "$(dirname "$0")/.."
+# cargo runs in the current folder: the renderfi workspace or an app's own
+# project (out/ goes there too); the helpers come from renderfi's scripts
+scripts="$(cd "$(dirname "$0")" && pwd)"
 
 usage() { sed -n '2,/^set -eu/p' "$0" | sed 's/^# \{0,1\}//; /^set -eu/d'; exit "${1:-0}"; }
 
@@ -73,9 +75,10 @@ done
 [ -n "$package$bin" ] || usage 2
 # the package and the binary as cargo finds them: a package, a binary or a
 # folder (web-3d, web_3d, examples/web_3d), or only --bin
-found=$(python3 scripts/cargo_bin.py "${package:-$bin}" "$([ -n "$package" ] && echo "$bin")") || exit 1
-package=${found% *}
-bin=${found#* }
+found=$(python3 "$scripts/cargo_bin.py" "${package:-$bin}" "$([ -n "$package" ] && echo "$bin")") || exit 1
+read -r package bin target_dir <<EOF
+$found
+EOF
 
 # --- the SDK, the NDK and the tools ------------------------------------------
 case "$(uname)" in
@@ -116,7 +119,7 @@ export "AR_$(echo "$target" | tr '-' '_')=$tc/llvm-ar"
 # a shared object that exports the entry points (see the top)
 export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-shared -C link-arg=-Wl,-soname,lib$lib.so -C link-arg=-Wl,--export-dynamic-symbol=main -C link-arg=-Wl,-u,ANativeActivity_onCreate -C link-arg=-Wl,--export-dynamic-symbol=ANativeActivity_onCreate"
 # its own target folder: these flags would build everything again elsewhere
-export CARGO_TARGET_DIR="${RF_ANDROID_TARGET_DIR:-target/android}"
+export CARGO_TARGET_DIR="${RF_ANDROID_TARGET_DIR:-$target_dir/android}"
 echo "== cargo build -p $package ($target, $profile)"
 set -- build --profile "$profile" --target "$target" -p "$package" --bin "$bin"
 [ -n "$features" ] && set -- "$@" --features "$features"
@@ -164,7 +167,8 @@ EOF
 "$build_tools/aapt2" link -o "$work/base.apk" --manifest "$work/AndroidManifest.xml" -I "$platform/android.jar"
 # the Java side: RenderfiActivity (crates/rf-platform/android), as classes.dex
 # every Java file of the activity's folder (the activity and its helpers)
-java_src=$(find crates/rf-platform/android -name '*.java')
+platform_dir=$(python3 "$scripts/cargo_bin.py" --dir rf-platform) || exit 1
+java_src=$(find "$platform_dir/android" -name '*.java')
 mkdir -p "$work/classes" "$work/dex"
 javac -nowarn --release 11 -classpath "$platform/android.jar" -d "$work/classes" $java_src
 "$build_tools/d8" --min-api "$min" --lib "$platform/android.jar" --output "$work/dex" $(find "$work/classes" -name '*.class')

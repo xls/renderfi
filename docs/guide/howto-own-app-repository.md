@@ -116,6 +116,25 @@ scripts/check_templates.sh   # in renderfi: builds and tests the template
 
 The picture tests draw with the CPU renderer. It needs `third_party/fatmap` in renderfi (`sh scripts/bootstrap.sh` there), which a `git` dependency does not have. Run those tests against a local clone (path dependencies, or a `[patch]` of the git ones). The app itself draws with the GPU and needs nothing more.
 
+## Run it on iOS and Android
+
+Nothing in the app changes: `rf_app::run` starts it the way each system
+wants. renderfi's build scripts build the project of the folder they run
+in, so run them from your repository with a clone of renderfi:
+
+```sh
+../renderfi/scripts/build_ios.sh my-app --sim --run        # the iOS simulator (a Mac with Xcode)
+../renderfi/scripts/build_ios.sh my-app --device --run     # an iPhone or iPad
+../renderfi/scripts/build_android.sh my-app --sim --run    # the Android emulator
+../renderfi/scripts/build_android.sh my-app --device --run # an Android phone over adb
+```
+
+The scripts find the package as cargo does, make the `.app` or the APK in
+`out/`, sign, install and start it. The Android activity comes from the
+rf-platform your project depends on (a path or a git dependency). What to
+install, and what works on each system: [ios.md](../platforms/ios.md),
+[android.md](../platforms/android.md).
+
 Release builds for each system: the skill `build-and-ship` and the pages in `docs/platforms`.
 
 ## Common mistakes
