@@ -2060,6 +2060,14 @@ impl StyleIndex {
         self.inner.generated_content(host, which, viewport, vars)
     }
 
+    /// Is some `::before` or `::after` rule in an `@container`, or does
+    /// the `content` of one read a variable (`var()`, `if()`)? When none
+    /// does, [`StyleIndex::generated_content`] gives the same for an
+    /// element before and after it is styled and laid out.
+    pub fn generated_reads_styles(&self) -> bool {
+        self.inner.generated_reads_styles()
+    }
+
     /// The attribute names the `content` values of `::before` and `::after`
     /// rules read with `attr()`: a change of one changes the generated text.
     pub fn generated_attrs(&self) -> Vec<String> {

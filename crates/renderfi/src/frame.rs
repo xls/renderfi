@@ -7327,6 +7327,11 @@ impl FrameState {
         pass.synced = true;
     }
 
+    /// No update has styled `id` (it has no style yet): a new node.
+    pub(crate) fn never_styled(&self, id: NodeId) -> bool {
+        id.index().and_then(|i| self.layouts.get(i)).and_then(Option::as_ref).is_none_or(|l| l.id != id)
+    }
+
     /// Mark the nodes an incremental update styles: the changed ones, and
     /// those the stylesheets' selectors can see a change from (see
     /// `rf_markup::Invalidation`): a class, id or attribute (from the
@@ -7343,8 +7348,7 @@ impl FrameState {
         // what each node's changes restyle
         let mut invs: FastMap<NodeId, Invalidation> = FastMap::default();
         let mut fits: Vec<bool> = Vec::new();
-        // no update before this one styled the node (it has no style yet)
-        let never_styled = |id: NodeId| id.index().and_then(|i| self.layouts.get(i)).and_then(Option::as_ref).is_none_or(|l| l.id != id);
+        let never_styled = |id: NodeId| self.never_styled(id);
         for &id in ctx.tree().changed() {
             let Some(n) = ctx.node(id).filter(|n| n.dirty != 0) else { continue };
             // values with attr() or sibling-index() (tree_values.rs)

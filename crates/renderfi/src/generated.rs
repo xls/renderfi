@@ -40,6 +40,20 @@ pub(crate) struct GeneratedNodes {
     pub depth: u8,
     /// The generated nodes with an alternative text (`content: ... / "alt"`).
     pub alt: rf_util::FastMap<NodeId, String>,
+    /// The new nodes whose generated children [`Ui::early_generated`] made
+    /// as they will be (sorted): the look after the update passes them
+    /// over. With the versions of the tree and its properties then: a
+    /// change after that, before the styles, and the list does not count.
+    settled: Vec<NodeId>,
+    settled_at: (u64, u64, u64),
+}
+
+impl GeneratedNodes {
+    /// The style index is another one: the rules of the new one were not
+    /// asked ([`Ui::early_generated`]).
+    pub(crate) fn forget_early(&mut self) {
+        self.settled.clear();
+    }
 }
 
 /// What one generated node of a host should be: (host, 0 before or 1
@@ -116,6 +130,51 @@ impl Ui {
         }
     }
 
+    /// Before the styles of a frame: the new nodes (no update has styled
+    /// them) get the generated children their rules ask for now, when the
+    /// `content` can be told without their styles: text. The style pass
+    /// then styles them with their hosts, and the look after the update
+    /// ([`Ui::sync_generated`]) finds them as they should be: a page of
+    /// new rows is one update, not two. A `content` with a counter, a
+    /// quote or a picture waits for that look. It also looks again at
+    /// every new node when a `content` in the sheets reads a variable or
+    /// a rule is in an `@container`; else it passes over the new nodes
+    /// that were given their children here (`settled`).
+    pub(crate) fn early_generated(&mut self) {
+        use rf_core::tree::dirty::SELECTORS;
+        self.generated.settled.clear();
+        if !self.frame.keep_styled || self.frame.generated == 0 || !self.style_index.as_ref().is_some_and(|i| i.has_generated()) {
+            return;
+        }
+        let (ctx, frame) = (&self.ctx, &self.frame);
+        let new_here = |id: NodeId| frame.never_styled(id) && ctx.node(id).is_some_and(|n| n.dirty & SELECTORS != 0);
+        // (in the tree: under a node that was styled, through new nodes only)
+        let in_tree = |id: NodeId| {
+            let mut at = id;
+            loop {
+                match ctx.node(at).and_then(|n| n.parent) {
+                    Some(p) if new_here(p) => at = p,
+                    Some(p) => return !frame.never_styled(p),
+                    None => return ctx.root() == Some(at),
+                }
+            }
+        };
+        let new: Vec<NodeId> = ctx.tree().changed().iter().copied().filter(|&id| new_here(id) && in_tree(id)).collect();
+        if !new.is_empty() {
+            self.generated_of(new, true);
+            self.generated.settled_at = (self.ctx.structure_version(), self.ctx.layout_version(), self.ctx.paint_version());
+        }
+    }
+
+    /// Right before the styles of a frame: the list of
+    /// [`Ui::early_generated`] holds only when nothing changed since.
+    pub(crate) fn early_generated_check(&mut self) {
+        if !self.generated.settled.is_empty() && self.generated.settled_at != (self.ctx.structure_version(), self.ctx.layout_version(), self.ctx.paint_version()) {
+            self.generated.settled.clear();
+        }
+    }
+
+
     /// Give the nodes styled in the last update the generated children
     /// their rules ask for. True when one was made, changed or removed.
     pub(crate) fn sync_generated(&mut self) -> bool {
@@ -124,6 +183,11 @@ impl Ui {
         // (every user whose counters changed since the last look: also in
         // a round of the update that ran before this one)
         let counted = std::mem::take(&mut self.counters.for_generated);
+        // (the new nodes that have their generated children already)
+        let settled = std::mem::take(&mut self.generated.settled);
+        if !settled.is_empty() {
+            styled.retain(|n| settled.binary_search(n).is_err());
+        }
         if (styled.is_empty() && counted.is_empty()) || base == 0 {
             return false;
         }
@@ -135,6 +199,19 @@ impl Ui {
                 None => {}
             }
         }
+        self.generated_of(styled, false)
+    }
+
+    /// Give the nodes `styled` the generated children their rules ask
+    /// for. True when one was made, changed or removed. `early`: before
+    /// the nodes were styled ([`Ui::early_generated`]): a `content` with
+    /// counters or quotes is left for later.
+    fn generated_of(&mut self, mut styled: Vec<NodeId>, early: bool) -> bool {
+        let base = self.frame.generated;
+        // (see `early_generated`: the size of the window is the one of this update)
+        let viewport = if early { self.gate_viewport } else { self.viewport };
+        let mut settled: Vec<NodeId> = Vec::new();
+        let settles = early && self.style_index.as_ref().is_some_and(|i| !i.generated_reads_styles());
         // the same order whatever was styled first: node ids then come out
         // the same in every UI that shows the same tree
         styled.sort_unstable();
@@ -170,11 +247,19 @@ impl Ui {
                 let el = El { ctx: &self.ctx, id: host, env: &env };
                 let vars = self.frame.vars_of(host).map_or(&no_vars, |v| &**v);
                 let have = self.generated.of.get(&host).copied().unwrap_or_default();
+                let mut waits = false;
                 for (k, which) in [Generated::Before, Generated::After].into_iter().enumerate() {
-                    let value = index.and_then(|i| i.generated_content(el, which, self.viewport, vars));
+                    let value = index.and_then(|i| i.generated_content(el, which, viewport, vars));
                     let parsed = value.as_deref().and_then(rf_markup::parse_content);
                     let steps: Vec<i8> = parsed.as_ref().map(|c| c.quote_steps().collect()).unwrap_or_default();
                     let counting = parsed.as_ref().is_some_and(|c| c.uses_counters()) || !steps.is_empty();
+                    // (the counters are walked after the styles; the
+                    // nodes of a picture are made before the hooks of
+                    // their types run)
+                    if early && (counting || parsed.as_ref().is_some_and(|c| c.has_images())) {
+                        waits = true;
+                        continue;
+                    }
                     let g = have[k].filter(|&g| self.ctx.node(g).is_some_and(|n| n.parent == Some(host)));
                     // (the counters at the generated node; before it is made, at the host)
                     let at = g.and_then(|g| self.counters.at(g)).or_else(|| self.counters.at(host));
@@ -189,6 +274,9 @@ impl Ui {
                         users.extend(g.map(|g| (g, counting)));
                     }
                     wanted.push((host, k, shown, counting, steps));
+                }
+                if settles && !waits {
+                    settled.push(host);
                 }
             }
         }
@@ -211,6 +299,10 @@ impl Ui {
         users.sort_by_key(|u| u.1); // (true wins: it comes last)
         for (n, user) in users {
             self.counters.set_user(n, crate::counters::user::CONTENT, user);
+        }
+        if early {
+            self.generated.settled = settled;
+            return changed;
         }
         changed |= self.counters.on && (styled.iter().any(|&h| self.counters.wants(h)) || self.generated.of.values().flatten().flatten().any(|&g| self.counters.wants(g)));
         if !self.style_index.as_ref().is_some_and(|i| i.has_generated()) {

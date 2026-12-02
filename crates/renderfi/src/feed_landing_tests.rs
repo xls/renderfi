@@ -44,11 +44,81 @@ fn new_rows_cost_the_same_at_the_end_of_a_long_list() {
     println!("{NEW} rows, {nodes} nodes, after 12 rows: {short:?}");
     println!("{NEW} rows, {long_nodes} nodes, after 96 rows: {long:?}");
     assert_eq!(nodes, long_nodes, "the same rows land");
+    // (the `::before` and `::after` nodes of the new rows are made before the styles)
+    assert_eq!(short.updates, 1, "one round of style and layout");
     // the new nodes are styled, and the row that was the last one
-    assert!(short.styled <= nodes + 3 * NEW as u64, "{} nodes styled for {nodes} new nodes", short.styled);
+    assert!(short.styled <= nodes + NEW as u64, "{} nodes styled for {nodes} new nodes", short.styled);
     assert_eq!(short.matched, nodes, "only the new nodes are matched");
     assert!(short.rule_tests <= RULE_TESTS * nodes, "{} rules asked for {nodes} new nodes: over {RULE_TESTS} per node", short.rule_tests);
     // (the names in use follow the tree: the new nodes, and the nodes around them that changed)
     assert!(short.named <= nodes + 3 * NEW as u64, "the names of {} nodes were read for {nodes} new nodes", short.named);
     assert_eq!(short, long, "the work does not grow with the list");
+}
+
+/// The text of the `::before` (0) or `::after` (1) node of the node `sel`.
+fn generated_text(ui: &Ui, sel: &str, k: usize) -> Option<String> {
+    let host = ui.select(sel).unwrap()[0];
+    let node = ui.context().node(host).unwrap();
+    let g = if k == 0 { node.children.first() } else { node.children.last() }.copied()?;
+    let tag = if k == 0 { rf_markup::Generated::Before.tag() } else { rf_markup::Generated::After.tag() };
+    let n = ui.context().node(g)?;
+    (ui.context().atom_name(ui.context().registry().get(n.ty)?.name).as_deref() == Some(tag)).then(|| n.get_set(atoms::TEXT).and_then(Value::as_str).unwrap_or("").to_string())
+}
+
+/// The `::before` and `::after` nodes of rows that land are made before
+/// the rows are styled, in the same update. They are what the rules say
+/// (`extra`: more rules), also for a `content` that needs the styles or
+/// the counters: then the look after the update makes them, in a second
+/// round. Returns the rounds of the landing.
+fn land_with_generated(extra: &str) -> u64 {
+    let css = format!(
+        "<style>
+        .list {{ --label: 'v' }}
+        .r::before {{ content: 'a' }}
+        .r.on::after {{ content: attr(data-x) }}
+        .r + .r::before {{ content: '+' }}
+        .r:empty::after {{ content: 'e' }}
+        {extra}</style>"
+    );
+    let page = format!("<link rel=\"preset\" href=\"html\">{css}<div class=\"list\" style=\"width: 300px\"><repeat each={{rows}}><div id={{item.id}} class={{[\"r\", item.on && \"on\", item.c && \"c\", item.v && \"v\", item.q && \"q\"]}} data-x={{item.x}}><show when={{item.full}}><span>{{item.x}}</span></show></div></repeat></div>");
+    let row = |i: usize| Row::new(format!("k{i}")).with("id", format!("r{i}")).with("on", i % 2 == 0).with("c", i % 3 == 0).with("v", i % 3 == 1).with("q", i % 3 == 2).with("full", i % 4 != 3).with("x", format!("x{i}"));
+    let mut ui = Ui::with_threads(1);
+    ui.set_list("rows", (0..2).map(row).collect());
+    let root = ui.load_markup(&page).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    for _ in 0..3 {
+        ui.needs_render(400.0, 300.0);
+    }
+    let before = ui.frame.totals.updates;
+    ui.splice_list("rows", 2, 0, (2..8).map(row).collect());
+    ui.needs_render(400.0, 300.0);
+    let rounds = ui.frame.totals.updates - before;
+    for i in 0..8 {
+        let sel = format!("#r{i}");
+        let mut want_before = if i == 0 { "a" } else { "+" }.to_string();
+        if extra.contains(".c::before") && i % 3 == 0 {
+            want_before = format!("{}", i / 3 + 1);
+        }
+        if extra.contains(".v::before") && i % 3 == 1 {
+            want_before = "v".into();
+        }
+        if extra.contains(".q::before") && i % 3 == 2 {
+            want_before = "q".into();
+        }
+        assert_eq!(generated_text(&ui, &sel, 0), Some(want_before), "the ::before of row {i} with {extra:?}");
+        let want_after = if i % 4 == 3 { Some("e".to_string()) } else if i % 2 == 0 { Some(format!("x{i}")) } else { None };
+        assert_eq!(generated_text(&ui, &sel, 1), want_after, "the ::after of row {i} with {extra:?}");
+    }
+    rounds
+}
+
+#[test]
+fn the_generated_nodes_of_new_rows_are_made_with_them() {
+    assert_eq!(land_with_generated(""), 1, "text and attr(): one round");
+    // (what the first round cannot know: the next ones make it)
+    assert!(land_with_generated(".list { counter-reset: n } .c { counter-increment: n } .c::before { content: counter(n) !important }") > 1, "a counter");
+    assert_eq!(land_with_generated(".v::before { content: var(--label) !important }"), 2, "a variable");
+    // (the size of a container that was there before is known: one round,
+    // and the look after it asks every rule again)
+    assert_eq!(land_with_generated(".list { container-type: inline-size } @container (min-width: 100px) { .q::before { content: 'q' !important } }"), 1, "a rule in an @container");
 }

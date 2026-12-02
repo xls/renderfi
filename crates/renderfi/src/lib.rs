@@ -1340,6 +1340,7 @@ impl Ui {
         self.gates_seen = Some((viewport, env));
         // (no sheet: an empty index while a node has declarations of its own
         // that go through the cascade, `!important` or `attr()`)
+        self.generated.forget_early();
         self.style_index = (!sheets.is_empty() || self.frame.any_own_decls()).then(|| {
             let mut index = rf_markup::StyleIndex::with_supports_of(&sheets, env, viewport, &supports);
             index.check_values(custom::fits);
@@ -1662,6 +1663,7 @@ impl Ui {
         if self.signals.pending() {
             self.flush_signals(); // what widgets and hooks wrote just now
         }
+        self.early_generated(); // ::before and ::after of the new nodes, where their content needs no style (generated.rs)
         self.place_generated(); // ::before first, ::after last, also around new children (generated.rs)
         self.native_adopt(); // native widgets of nodes the hooks above made
         drop(apply);
@@ -1677,6 +1679,7 @@ impl Ui {
         self.sync_styles(); // (a sheet from a file that arrived, a component's sheet)
         self.observe_markup(); // nodes with on-resize, on-intersect, in-view ... (observe.rs)
         self.motion_listeners_sync(); // nodes with on-animationend, on-transitionend ... (motion_events.rs)
+        self.early_generated_check(); // (generated.rs)
         let inputs = frame::StyleInputs {
             registered: &self.registered,
             index: self.style_index.as_ref(),

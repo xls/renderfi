@@ -601,9 +601,11 @@ impl Index {
             test(list);
         }
         if !b.by_class.is_empty() {
-            match host.attr("class").filter(|_| host.lists_classes()) {
-                Some(classes) => classes.split_ascii_whitespace().filter_map(|c| b.by_class.get(c)).for_each(|list| test(list)),
-                None => b.by_class.iter().filter(|(c, _)| host.has_class(c)).for_each(|(_, list)| test(list)),
+            match (host.attr("class"), host.lists_classes()) {
+                (Some(classes), true) => classes.split_ascii_whitespace().filter_map(|c| b.by_class.get(c)).for_each(|list| test(list)),
+                // (a host without a class)
+                (None, true) => {}
+                _ => b.by_class.iter().filter(|(c, _)| host.has_class(c)).for_each(|(_, list)| test(list)),
             }
         }
         if let Some(list) = b.by_tag.get(host.tag()) {
@@ -616,6 +618,13 @@ impl Index {
         let content = |important: bool| matched.iter().flat_map(|&(_, r)| &self.rules[r as usize].declarations).rfind(|d| d.name == "content" && d.important == important);
         let value = &content(true).or_else(|| content(false))?.value;
         if has_var(value) { substitute(value, &mut |n| self.lookup(vars, n), 0) } else { Some(value.clone()) }
+    }
+
+    /// Is a `::before` or `::after` rule in an `@container`, or does the
+    /// `content` of one read a variable?
+    pub(crate) fn generated_reads_styles(&self) -> bool {
+        let rule = |e: &u32| &self.rules[self.entries[*e as usize].rule as usize];
+        self.generated.iter().flat_map(|b| b.all()).map(rule).any(|r| r.container.is_some() || r.declarations.iter().any(|d| d.name == "content" && has_var(&d.value)))
     }
 
     pub(crate) fn has_text_pseudo(&self) -> bool {
