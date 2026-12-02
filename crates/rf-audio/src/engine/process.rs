@@ -6,7 +6,7 @@
 //! go back to the app's thread.
 
 use super::graph::*;
-use super::{Cmd, MixerConfig, SharedStats};
+use super::{Cmd, MixerConfig, SharedStats, Steal};
 use crate::device::{CallbackInfo, InputCallback, OutputCallback};
 use crate::dsp::interp::{Interp, PAD, SINC_TAPS};
 use crate::dsp::meter::{LoudnessState, MeterSlot, rms_alpha};
@@ -133,24 +133,17 @@ impl Processor {
                 Cmd::Play { slot, at, from } => {
                     if let SlotRef::Track(i) = self.graph.slot(slot)
                         && let Some(t) = self.graph.tracks.get_mut(i as usize)
+                        && !t.player.starts.is_empty()
+                        && !queue_start(&mut t.player, Start { at: at.max(now), from, end_at: u64::MAX })
                     {
-                        let play = &mut t.state.play;
-                        play.start_at = at.max(now);
-                        play.start_pos = from;
-                        if play.stop_at <= play.start_at {
-                            play.stop_at = u64::MAX;
-                        }
+                        self.stats.starts_dropped.fetch_add(1, Ordering::Relaxed);
                     }
                 }
                 Cmd::Stop { slot, at } => {
                     if let SlotRef::Track(i) = self.graph.slot(slot)
                         && let Some(t) = self.graph.tracks.get_mut(i as usize)
                     {
-                        let play = &mut t.state.play;
-                        play.stop_at = at.max(now);
-                        if play.start_at != u64::MAX && play.start_at >= play.stop_at {
-                            play.start_at = u64::MAX;
-                        }
+                        stop_player(&mut t.player, at.max(now));
                     }
                 }
                 Cmd::ResetLoudness => self.graph.master_loudness = LoudnessState::new(self.rate),
@@ -200,8 +193,15 @@ impl Processor {
             g.bus_bufs[(2 * b + 1) * mf..(2 * b + 1) * mf + n].fill(0.0);
         }
         let inputs = Inputs { bufs: &self.in_bufs, ch: self.in_ch, mf: self.max };
+        let mut counts = Counts::default();
         for t in g.tracks.iter_mut() {
-            run_track(t, &mut g.sends, &mut g.bus_bufs, mf, &mut self.s, &inputs, &c, &meters.slots[t.slot as usize]);
+            run_track(t, &mut g.sends, &mut g.bus_bufs, mf, &mut self.s, &inputs, &c, &meters.slots[t.slot as usize], &mut counts);
+        }
+        if counts.stolen > 0 {
+            self.stats.starts_stolen.fetch_add(counts.stolen, Ordering::Relaxed);
+        }
+        if counts.skipped > 0 {
+            self.stats.starts_skipped.fetch_add(counts.skipped, Ordering::Relaxed);
         }
         let nb = g.buses.len();
         for bi in 0..nb {
@@ -253,6 +253,11 @@ impl Processor {
 impl OutputCallback for Processor {
     fn process(&mut self, out: &mut [f32], channels: usize, _info: &CallbackInfo) {
         let start = Instant::now();
+        // the clock of `Mixer::instant_of`: this callback runs frame
+        // `self.time` now
+        let now_ns = start.saturating_duration_since(self.stats.origin).as_nanos() as i128;
+        let frame0 = now_ns - self.time as i128 * 1_000_000_000 / self.rate.max(1) as i128;
+        self.stats.frame0_ns.store(frame0.clamp(i64::MIN as i128 + 1, i64::MAX as i128) as i64 as u64, Ordering::Relaxed);
         self.apply_commands();
         let ch = channels.max(1);
         let frames = out.len() / ch;
@@ -262,8 +267,11 @@ impl OutputCallback for Processor {
             self.chunk(&mut out[done * ch..(done + n) * ch], ch, n);
             done += n;
         }
+        let voices: u32 = self.graph.tracks.iter().map(|t| t.player.active).sum();
         let ns = start.elapsed().as_nanos() as u64;
         let s = &self.stats;
+        s.voices.store(voices, Ordering::Relaxed);
+        s.peak_voices.fetch_max(voices, Ordering::Relaxed);
         s.position.store(self.time, Ordering::Relaxed);
         s.callbacks.fetch_add(1, Ordering::Relaxed);
         s.last_ns.store(ns, Ordering::Relaxed);
@@ -444,12 +452,12 @@ fn write_out(out: &mut [f32], ch: usize, l: &[f32], r: &[f32]) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_track(t: &mut TrackRt, sends: &mut [SendRt], bus: &mut [f32], mf: usize, s: &mut Scratch, inputs: &Inputs, c: &Ctx, slot: &MeterSlot) {
+fn run_track(t: &mut TrackRt, sends: &mut [SendRt], bus: &mut [f32], mf: usize, s: &mut Scratch, inputs: &Inputs, c: &Ctx, slot: &MeterSlot, counts: &mut Counts) {
     let n = c.n;
     let Scratch { l, r, p, gl, gr } = s;
     let [p0, p1, p2, p3] = p;
     let (l, r) = (&mut l[..n], &mut r[..n]);
-    let stereo = render_source(t, l, r, &mut p0[..n], &mut p1[..n], inputs, c);
+    let stereo = render_source(t, l, r, &mut p0[..n], &mut p1[..n], inputs, c, counts);
     if !stereo {
         // a mono source: the right side is the left one (for pre-fader sends)
         r.copy_from_slice(l);
@@ -502,7 +510,8 @@ fn run_track(t: &mut TrackRt, sends: &mut [SendRt], bus: &mut [f32], mf: usize, 
 
 /// The track's source into `l` (and `r` when it is stereo). True when
 /// stereo.
-fn render_source(t: &mut TrackRt, l: &mut [f32], r: &mut [f32], tmp1: &mut [f32], tmp2: &mut [f32], inputs: &Inputs, c: &Ctx) -> bool {
+#[allow(clippy::too_many_arguments)]
+fn render_source(t: &mut TrackRt, l: &mut [f32], r: &mut [f32], tmp1: &mut [f32], tmp2: &mut [f32], inputs: &Inputs, c: &Ctx, counts: &mut Counts) -> bool {
     let st = &mut t.state;
     match &t.source {
         SourceRt::Silence => {
@@ -540,95 +549,188 @@ fn render_source(t: &mut TrackRt, l: &mut [f32], r: &mut [f32], tmp1: &mut [f32]
         }
         SourceRt::Clip { clip, interp, looping, step } => {
             let speed = st.params[SPEED].render(t.lanes[SPEED].as_deref(), c.t0, tmp1);
-            play_clip(clip, *interp, *looping, *step, &mut st.play, speed, tmp1, l, r, c)
+            let clip = ClipRt { clip, interp: *interp, looping: *looping, step: *step, speed, speeds: tmp1 };
+            play_clip(&clip, &mut t.player, l, r, c, counts)
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn play_clip(clip: &crate::Clip, interp: Interp, looping: Option<(u64, u64)>, step: f64, ps: &mut PlayState, speed: Option<f32>, speeds: &[f32], l: &mut [f32], r: &mut [f32], c: &Ctx) -> bool {
-    let stereo = clip.channels() == 2;
+/// Starts stolen and skipped in one block (written to the stats once).
+#[derive(Default)]
+struct Counts {
+    stolen: u32,
+    skipped: u32,
+}
+
+/// A clip and how to read it, for one block.
+struct ClipRt<'a> {
+    clip: &'a crate::Clip,
+    interp: Interp,
+    looping: Option<(u64, u64)>,
+    step: f64,
+    speed: Option<f32>,
+    speeds: &'a [f32],
+}
+
+/// Puts a start in the queue, by frame (after the starts of the same
+/// frame). False when the queue is full.
+fn queue_start(p: &mut Player, s: Start) -> bool {
+    if p.waiting == p.starts.len() {
+        return false;
+    }
+    let i = p.starts[..p.waiting].partition_point(|w| w.at <= s.at);
+    p.starts.copy_within(i..p.waiting, i + 1);
+    p.starts[i] = s;
+    p.waiting += 1;
+    true
+}
+
+/// Stops every voice at frame `at`; waiting starts before it stop there,
+/// the others are cancelled.
+fn stop_player(p: &mut Player, at: u64) {
+    for v in p.voices.iter_mut().filter(|v| v.active) {
+        v.end_at = v.end_at.min(at);
+    }
+    // the queue is by frame: the starts at `at` or later are at its end
+    p.waiting = p.starts[..p.waiting].partition_point(|w| w.at < at);
+    for w in p.starts[..p.waiting].iter_mut() {
+        w.end_at = w.end_at.min(at);
+    }
+}
+
+/// Mixes the voices of a clip player into `l` (and `r` for a stereo clip),
+/// and starts the waiting starts of this block. True when stereo.
+fn play_clip(k: &ClipRt, p: &mut Player, l: &mut [f32], r: &mut [f32], c: &Ctx, counts: &mut Counts) -> bool {
+    let stereo = k.clip.channels() == 2;
     l.fill(0.0);
     if stereo {
         r.fill(0.0);
     }
-    let n = c.n;
-    let mut i = 0usize;
-    while i < n {
-        let t = c.t0 + i as u64;
-        if ps.start_at <= t {
-            ps.playing = true;
-            ps.pos = ps.start_pos;
-            ps.start_at = u64::MAX;
-        }
-        if ps.stop_at <= t {
-            ps.playing = false;
-            ps.stop_at = u64::MAX;
-        }
-        let mut end = n;
-        if ps.start_at != u64::MAX {
-            end = end.min((ps.start_at - c.t0) as usize);
-        }
-        if ps.stop_at != u64::MAX {
-            end = end.min((ps.stop_at - c.t0) as usize);
-        }
-        if ps.playing {
-            segment(clip, interp, looping, step, ps, speed, speeds, l, r, stereo, i, end);
-        }
-        i = end;
+    if p.active == 0 && p.waiting == 0 {
+        return stereo;
     }
+    let end = c.t0 + c.n as u64;
+    let mut taken = 0;
+    while taken < p.waiting && p.starts[taken].at < end {
+        let s = p.starts[taken];
+        taken += 1;
+        let at = s.at.max(c.t0);
+        if s.end_at <= at {
+            continue;
+        }
+        let off = (at - c.t0) as usize;
+        let free = |p: &Player| p.voices.iter().position(|v| !v.active);
+        let slot = match free(p) {
+            Some(i) => i,
+            None => {
+                // every voice plays up to the new start: one may end before
+                for v in p.voices.iter_mut() {
+                    play_voice(k, v, l, r, stereo, c, off);
+                }
+                match free(p) {
+                    Some(i) => i,
+                    None if p.steal == Steal::Skip => {
+                        counts.skipped += 1;
+                        continue;
+                    }
+                    None => {
+                        // the voice that started first gives its place
+                        let mut i = 0;
+                        for (j, v) in p.voices.iter().enumerate() {
+                            if v.born < p.voices[i].born {
+                                i = j;
+                            }
+                        }
+                        p.voices[i].active = false;
+                        counts.stolen += 1;
+                        i
+                    }
+                }
+            }
+        };
+        p.voices[slot] = Voice { pos: s.from, active: true, born: at, end_at: s.end_at, off: off as u32 };
+    }
+    if taken > 0 {
+        p.starts.copy_within(taken..p.waiting, 0);
+        p.waiting -= taken;
+    }
+    let mut active = 0;
+    for v in p.voices.iter_mut().filter(|v| v.active) {
+        play_voice(k, v, l, r, stereo, c, c.n);
+        v.off = 0;
+        active += v.active as u32;
+    }
+    p.active = active;
     stereo
 }
 
-/// Plays frames `a..b` of a block.
-#[allow(clippy::too_many_arguments)]
-fn segment(clip: &crate::Clip, interp: Interp, looping: Option<(u64, u64)>, step: f64, ps: &mut PlayState, speed: Option<f32>, speeds: &[f32], l: &mut [f32], r: &mut [f32], stereo: bool, a: usize, b: usize) {
+/// Adds frames `v.off..upto` of a block of one voice (and moves `off` to
+/// `upto`); it stops at the clip's end or at its stop frame.
+fn play_voice(k: &ClipRt, v: &mut Voice, l: &mut [f32], r: &mut [f32], stereo: bool, c: &Ctx, upto: usize) {
+    if !v.active {
+        return;
+    }
+    let a = v.off as usize;
+    let mut b = upto;
+    if v.end_at <= c.t0 + upto as u64 {
+        b = (v.end_at.saturating_sub(c.t0) as usize).max(a);
+        v.active = false;
+    }
+    if a < b && !segment(k, &mut v.pos, l, r, stereo, a, b) {
+        v.active = false;
+    }
+    v.off = upto as u32;
+}
+
+/// Adds frames `a..b` of a block, read from clip position `pos`. False
+/// when the clip ended (when it does not loop).
+fn segment(k: &ClipRt, pos: &mut u64, l: &mut [f32], r: &mut [f32], stereo: bool, a: usize, b: usize) -> bool {
+    let (clip, interp, looping) = (k.clip, k.interp, k.looping);
     let frames = clip.frames() as u64;
     let (ls, le) = looping.unwrap_or((0, frames));
     let end_fixed = le << 32;
     let before = interp.before();
     let taps = interp.taps();
     let (d0, d1) = (clip.padded(0), clip.padded(clip.channels() as usize - 1));
-    let fixed_inc = speed.map(|v| (v as f64 * step) as u64);
+    let fixed_inc = k.speed.map(|v| (v as f64 * k.step) as u64);
     let mut w0 = [0.0f32; SINC_TAPS];
     let mut w1 = [0.0f32; SINC_TAPS];
     for j in a..b {
-        if ps.pos >= end_fixed {
+        if *pos >= end_fixed {
             if looping.is_some() {
                 let len = (le - ls) << 32;
-                ps.pos = (ls << 32) + (ps.pos - end_fixed) % len;
+                *pos = (ls << 32) + (*pos - end_fixed) % len;
             } else {
-                ps.playing = false;
-                return;
+                return false;
             }
         }
-        let idx = (ps.pos >> 32) as usize;
-        let frac = ps.pos as u32;
+        let idx = (*pos >> 32) as usize;
+        let frac = *pos as u32;
         let fast = looping.is_none() || (idx >= ls as usize + before && idx + taps - before <= le as usize);
         if fast {
             let base = PAD + idx - before;
-            l[j] = interp.read(&d0[base..base + taps], frac);
+            l[j] += interp.read(&d0[base..base + taps], frac);
             if stereo {
-                r[j] = interp.read(&d1[base..base + taps], frac);
+                r[j] += interp.read(&d1[base..base + taps], frac);
             }
         } else {
             // the taps cross the loop's ends: read them around the loop
             let len = (le - ls) as i64;
-            for k in 0..taps {
-                let s = idx as i64 + k as i64 - before as i64 - ls as i64;
+            for t in 0..taps {
+                let s = idx as i64 + t as i64 - before as i64 - ls as i64;
                 let s = (s.rem_euclid(len) + ls as i64) as usize;
-                w0[k] = d0[PAD + s];
-                w1[k] = d1[PAD + s];
+                w0[t] = d0[PAD + s];
+                w1[t] = d1[PAD + s];
             }
-            l[j] = interp.read(&w0[..taps], frac);
+            l[j] += interp.read(&w0[..taps], frac);
             if stereo {
-                r[j] = interp.read(&w1[..taps], frac);
+                r[j] += interp.read(&w1[..taps], frac);
             }
         }
-        ps.pos += match fixed_inc {
+        *pos += match fixed_inc {
             Some(inc) => inc,
-            None => (speeds[j].max(0.0) as f64 * step) as u64,
+            None => (k.speeds[j].max(0.0) as f64 * k.step) as u64,
         };
     }
+    looping.is_some() || *pos < end_fixed
 }
-

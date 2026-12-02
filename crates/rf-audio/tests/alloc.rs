@@ -129,6 +129,14 @@ fn exercise(m: &mut Mixer, mut step: impl FnMut(&mut Mixer)) {
         if round % 20 == 19 {
             m.reset_loudness();
         }
+        // a burst of starts: more than the voices (steals) and than the
+        // queue (drops), and a stop
+        if round % 6 == 2 {
+            for k in 0..80 {
+                m.play(tracks[1], Some(now + k * 7), 0).unwrap();
+            }
+            m.stop(tracks[1], Some(now + 300)).unwrap();
+        }
         m.commit();
         step(m);
         let _ = m.meter(t);
@@ -169,6 +177,8 @@ fn test_clock() {
     });
     assert_eq!(COUNT.load(Ordering::Relaxed), 0, "the audio callback allocated or freed");
     assert!(m.stats().callbacks >= 240);
+    let s = m.stats();
+    assert!(s.starts_stolen > 0 && s.starts_dropped > 0 && s.peak_voices >= 16, "{s:?}");
     assert_eq!(m.stats().leaked, 0);
 }
 

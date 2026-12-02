@@ -177,6 +177,7 @@ RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98
 RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99
 RF_STRUCTURE_TYPE_SHARE_INFO = 100
 RF_STRUCTURE_TYPE_CREDENTIAL_INFO = 101
+RF_STRUCTURE_TYPE_HAPTIC_INFO = 102
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1747,6 +1748,17 @@ RF_HAPTIC_RIGID = 5
 RF_HAPTIC_SUCCESS = 6
 RF_HAPTIC_WARNING = 7
 RF_HAPTIC_ERROR = 8
+
+
+class RfHapticInfo(_Struct):
+    """A haptic for rfPlayHaptic: which one, and when."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("haptic", RfHaptic),
+        ("delayNs", ctypes.c_uint64),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_HAPTIC_INFO
 
 
 class RfShareInfo(_Struct):
@@ -3645,7 +3657,7 @@ _SIGNATURES = {
     "rfFocusWindow": (RfResult, [RfWindow]),
     "rfSetWindowFullscreen": (RfResult, [RfWindow, RfBool32]),
     "rfSetWindowMaximized": (RfResult, [RfWindow, RfBool32]),
-    "rfPlayHaptic": (RfResult, [RfApp, RfHaptic]),
+    "rfPlayHaptic": (RfResult, [RfApp, ctypes.POINTER(RfHapticInfo)]),
     "rfPrepareHaptic": (RfResult, [RfApp, RfHaptic]),
     "rfSetPreventQuit": (RfResult, [RfApp, RfBool32]),
     "rfOpenSavedState": (RfResult, [RfApp, ctypes.POINTER(RfSavedStateInfo)]),
@@ -7456,11 +7468,11 @@ class App:
         _ok(lib, None, lib.rfCreateWindow(self.handle, ctypes.byref(pCreateInfo), ctypes.byref(pWindow)), "rfCreateWindow")
         return Window(lib, pWindow)
 
-    def play_haptic(self, haptic):
-        """Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see. (rfPlayHaptic)"""
+    def play_haptic(self, pInfo):
+        """Play a haptic on the device, now or after a delay: iOS (the taptic engine), Android (performHapticFeedback), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change, or with delayNs for a set time (with a sound). RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see. (rfPlayHaptic)"""
         pass
         lib = self.lib
-        return _ok(lib, None, lib.rfPlayHaptic(self.handle, haptic), "rfPlayHaptic")
+        return _ok(lib, None, lib.rfPlayHaptic(self.handle, ctypes.byref(pInfo)), "rfPlayHaptic")
 
     def prepare_haptic(self, haptic):
         """Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS). (rfPrepareHaptic)"""

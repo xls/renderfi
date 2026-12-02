@@ -37,6 +37,8 @@ import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.view.HapticFeedbackConstants;
@@ -67,6 +69,9 @@ public class RenderfiActivity extends NativeActivity {
     private int nextCode = 1000;
     // the system's bars are hidden (setImmersive)
     private boolean immersive;
+    // the timer of the haptics with a delay (haptic): the UI thread's
+    // queue, which does not wait for a frame to be drawn
+    private final Handler haptics = new Handler(Looper.getMainLooper());
     // this run of the process: a click on a notification of an earlier
     // run (its request numbers are of that run) is not passed on
     private static final long RUN = new java.util.Random().nextLong();
@@ -315,8 +320,8 @@ public class RenderfiActivity extends NativeActivity {
 
     // --- haptics, the clipboard ---
 
-    /** A haptic (rf-platform's Haptic, in its order). */
-    public boolean haptic(int kind) {
+    /** A haptic (rf-platform's Haptic, in its order), after delayMs (0: now). */
+    public boolean haptic(int kind, long delayMs) {
         final int c;
         switch (kind) {
             case 0: c = HapticFeedbackConstants.CLOCK_TICK; break;      // selection
@@ -329,7 +334,9 @@ public class RenderfiActivity extends NativeActivity {
             case 7: c = HapticFeedbackConstants.LONG_PRESS; break;      // warning
             default: c = HapticFeedbackConstants.REJECT; break;         // error
         }
-        runOnUiThread(() -> getWindow().getDecorView().performHapticFeedback(c));
+        Runnable play = () -> getWindow().getDecorView().performHapticFeedback(c);
+        if (delayMs <= 0) runOnUiThread(play);
+        else haptics.postDelayed(play, delayMs);
         return true;
     }
 

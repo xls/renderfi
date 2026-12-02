@@ -240,6 +240,16 @@ pub trait BackendImpl {
     fn haptic(&self, _haptic: crate::Haptic) -> bool {
         false
     }
+    /// True when this system can play haptics (`Platform::haptic` does
+    /// not return false).
+    fn has_haptics(&self) -> bool {
+        false
+    }
+    /// Plays `haptic` after `delay` with a timer of the system. `None`: the
+    /// backend has no such timer, and `Platform` plays it from its loop.
+    fn haptic_after(&self, _haptic: crate::Haptic, _delay: Duration) -> Option<bool> {
+        None
+    }
     /// See `Platform::prepare_haptic`. False: nothing to get ready.
     fn prepare_haptic(&self, _haptic: crate::Haptic) -> bool {
         false

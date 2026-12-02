@@ -153,6 +153,7 @@ public enum StructureType: Int32 {
     case measureTextInfo = 99
     case shareInfo = 100
     case credentialInfo = 101
+    case hapticInfo = 102
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -2743,6 +2744,20 @@ public struct ToolsInfo {
         self.flags = flags
         self.`protocol` = `protocol`
         self.appName = appName
+    }
+}
+
+/// A haptic for rfPlayHaptic: which one, and when. (the Swift form of RfHapticInfo: sType is set by the functions that take it)
+public struct HapticInfo {
+    public var pNext: UnsafeRawPointer?
+    public var haptic: Haptic
+    /// 0: play it now. Else play it this many nanoseconds after the call, from the timer closest to that time: Android a timer of the UI thread (about 1 ms); the web setTimeout; iOS and macOS the app's loop, which wakes for it (about 1 ms while it waits, later when a frame is drawn at that time).
+    public var delayNs: UInt64
+
+    public init(pNext: UnsafeRawPointer? = nil, haptic: Haptic = .selection, delayNs: UInt64 = 0) {
+        self.pNext = pNext
+        self.haptic = haptic
+        self.delayNs = delayNs
     }
 }
 
@@ -5777,9 +5792,14 @@ public final class App {
     }
 
     // rfCreateWindow: not wrapped by the rules, call the C function.
-    /// Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
-    @discardableResult public func playHaptic(_ haptic: Haptic) throws -> Int32 {
-        let res__ = try check(rfPlayHaptic(handle, haptic.c), "rfPlayHaptic")
+    /// Play a haptic on the device, now or after a delay: iOS (the taptic engine), Android (performHapticFeedback), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change, or with delayNs for a set time (with a sound). RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
+    @discardableResult public func playHaptic(_ pInfo: HapticInfo) throws -> Int32 {
+        var pInfo_ = RfHapticInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.haptic = pInfo.haptic.c
+        pInfo_.delayNs = pInfo.delayNs
+        pInfo_.sType = RF_STRUCTURE_TYPE_HAPTIC_INFO
+        let res__ = try check(rfPlayHaptic(handle, &pInfo_), "rfPlayHaptic")
         return res__
     }
 

@@ -1122,6 +1122,16 @@ impl BackendImpl for AndroidBackend {
 
     /// `View.performHapticFeedback` (RenderfiActivity.haptic).
     fn haptic(&self, haptic: crate::Haptic) -> bool {
+        self.haptic_after(haptic, Duration::ZERO).unwrap_or(false)
+    }
+
+    fn has_haptics(&self) -> bool {
+        true
+    }
+
+    /// RenderfiActivity.haptic with a delay: a `Handler` of the Java UI
+    /// thread plays it (that thread does not draw: about 1 ms exact).
+    fn haptic_after(&self, haptic: crate::Haptic, delay: Duration) -> Option<bool> {
         use crate::Haptic as H;
         let kind = match haptic {
             H::Selection => 0,
@@ -1134,7 +1144,10 @@ impl BackendImpl for AndroidBackend {
             H::Warning => 7,
             H::Error => 8,
         };
-        rf_jni::call("haptic", "(I)Z", rf_jni::Ret::Bool, &[rf_jni::Value::Int(kind)], |_, v| matches!(v, rf_jni::Value::Bool(true))).unwrap_or(false)
+        // to the nearest millisecond: the Handler counts in milliseconds
+        let ms = ((delay.as_micros() + 500) / 1000).min(i64::MAX as u128) as i64;
+        let args = [rf_jni::Value::Int(kind), rf_jni::Value::Long(ms)];
+        Some(rf_jni::call("haptic", "(IJ)Z", rf_jni::Ret::Bool, &args, |_, v| matches!(v, rf_jni::Value::Bool(true))).unwrap_or(false))
     }
 }
 
