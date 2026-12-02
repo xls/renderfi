@@ -10980,7 +10980,8 @@ impl FrameState {
             if Some(p) == root {
                 clip = [pad[0] - grow[0], pad[1] - grow[1], pad[2] + grow[2], pad[3] + grow[3]];
                 inside_root = true;
-            } else if inside_root && ps.clip {
+            } else if inside_root && ps.clip && !(root.is_none() && self.viewport == Some(p)) {
+                // (the window is the clip of the viewport: the margin grows it, so it cuts nothing here)
                 let g = scroll_grow((pad[2] - pad[0], pad[3] - pad[1]));
                 clip = intersection(clip, [pad[0] - g[0], pad[1] - g[1], pad[2] + g[2], pad[3] + g[3]]);
             }
