@@ -114,6 +114,11 @@ fn note(n: Note) {
 /// that goes away must not be used after the callback returns). Gives up
 /// after two seconds (an app thread that is stuck).
 fn note_and_wait(n: Note) {
+    note_and_wait_for(n, Duration::from_secs(2));
+}
+
+/// [`note_and_wait`] with a time limit of its own.
+fn note_and_wait_for(n: Note, limit: Duration) {
     let mut a = activity();
     if a.looper == 0 {
         // no app thread yet: nothing uses the window or the queue
@@ -125,7 +130,15 @@ fn note_and_wait(n: Note) {
     a.notes.push(n);
     // SAFETY: as in `note`.
     unsafe { ALooper_wake(a.looper as *mut ALooper) };
-    let _ = HANDED.wait_timeout_while(a, Duration::from_secs(2), |a| a.handed_back < want);
+    let _ = HANDED.wait_timeout_while(a, limit, |a| a.handed_back < want);
+}
+
+/// Ends every wait of [`note_and_wait`] (the app thread is done with what
+/// it was asked).
+fn hand_back() {
+    let mut a = activity();
+    a.handed_back = a.asked_back;
+    HANDED.notify_all();
 }
 
 /// The entry point Android calls (on its main thread) when the activity
@@ -269,8 +282,12 @@ unsafe extern "C" fn on_window_created(_a: *mut ANativeActivity, window: *mut AN
 unsafe extern "C" fn on_window_resized(_a: *mut ANativeActivity, _w: *mut ANativeWindow) {
     note(Note::WindowResized);
 }
+/// Android wants the window drawn before this returns: until then it
+/// shows the last frame stretched to the new shape (a turn of the device).
+/// So it waits for the app's next frame (`AndroidWindow::presented`), at
+/// most half a second (Android gives up on an app after five).
 unsafe extern "C" fn on_redraw_needed(_a: *mut ANativeActivity, _w: *mut ANativeWindow) {
-    note(Note::RedrawNeeded);
+    note_and_wait_for(Note::RedrawNeeded, Duration::from_millis(500));
 }
 unsafe extern "C" fn on_window_destroyed(_a: *mut ANativeActivity, _w: *mut ANativeWindow) {
     note_and_wait(Note::WindowDestroyed);
@@ -428,6 +445,10 @@ struct Shared {
     serial: Cell<u32>,
     /// The last content rect (for a window made after it came).
     content: Cell<Option<ARect>>,
+    /// `on_redraw_needed` waits for the next frame (`RedrawNeeded`).
+    redraw_wait: Cell<bool>,
+    /// Since when (the platform log says how long the redraw took).
+    redraw_since: Cell<Option<Instant>>,
     /// Display pixels per logical pixel (density / 160).
     scale: Cell<f32>,
     appearance: Cell<Appearance>,
@@ -488,7 +509,7 @@ impl Shared {
             let mut a = activity();
             (std::mem::take(&mut a.notes), a.window, a.queue)
         };
-        let mut hand_back = false;
+        let mut give_back = false;
         for n in notes {
             trace!("android: {n:?}");
             match n {
@@ -510,19 +531,31 @@ impl Shared {
                     for w in self.windows.borrow().iter() {
                         w.refresh_size(n == Note::RedrawNeeded);
                     }
+                    if n == Note::RedrawNeeded {
+                        // the wait of on_redraw_needed ends with the next
+                        // frame (AndroidWindow::presented); with no window
+                        // that can draw, at once
+                        let draws = self.started.get() && self.windows.borrow().iter().any(|w| w.native.get() != 0);
+                        if draws {
+                            self.redraw_wait.set(true);
+                            self.redraw_since.set(Some(Instant::now()));
+                        } else {
+                            give_back = true;
+                        }
+                    }
                 }
                 Note::WindowDestroyed => {
                     self.window.set(0);
                     for w in self.windows.borrow().iter() {
                         w.native.set(0);
                     }
-                    hand_back = true;
+                    give_back = true;
                 }
                 Note::QueueCreated => self.attach_queue(queue),
                 Note::QueueDestroyed => {
                     self.attach_queue(0);
                     activity().queue = 0;
-                    hand_back = true;
+                    give_back = true;
                 }
                 Note::Start => {
                     self.started.set(true);
@@ -599,10 +632,8 @@ impl Shared {
                 }
             }
         }
-        if hand_back {
-            let mut a = activity();
-            a.handed_back = a.asked_back;
-            HANDED.notify_all();
+        if give_back {
+            hand_back();
         }
     }
 
@@ -815,6 +846,8 @@ struct WindowState {
     hints: RefCell<crate::TextInputHints>,
     /// The system's bars are hidden (immersive mode, `set_fullscreen`).
     fullscreen: Cell<bool>,
+    /// The frame being presented is the one `on_redraw_needed` waits for.
+    redraw_frame: Cell<bool>,
     /// The buffer size set for CPU frames.
     cpu_geometry: Cell<(u32, u32)>,
     shared: Rc<Shared>,
@@ -868,6 +901,15 @@ impl WindowState {
             self.clock.set(clock);
             self.redraw.set(true);
         }
+    }
+
+    /// A frame went to the display: the clock learns of it, the next
+    /// display frame is asked for.
+    fn frame_done(self: &Rc<Self>, at: Instant) {
+        let mut clock = self.clock.get();
+        clock.presented(at);
+        self.clock.set(clock);
+        self.post_frame();
     }
 
     /// Asks the choreographer for the next display frame (once).
@@ -932,6 +974,8 @@ impl AndroidBackend {
             window: Cell::new(0),
             serial: Cell::new(0),
             content: Cell::new(None),
+            redraw_wait: Cell::new(false),
+            redraw_since: Cell::new(None),
             scale: Cell::new(1.0),
             appearance: Cell::new(Appearance { pointer: PointerDevices::from_devices(false, true), ..Appearance::default() }),
             started: Cell::new(false),
@@ -1017,6 +1061,7 @@ impl BackendImpl for AndroidBackend {
             ime_allowed: Cell::new(false),
             hints: RefCell::default(),
             fullscreen: Cell::new(false),
+            redraw_frame: Cell::new(false),
             cpu_geometry: Cell::new((0, 0)),
             shared: self.shared.clone(),
         });
@@ -1142,14 +1187,23 @@ impl WindowImpl for AndroidWindow {
     }
 
     fn will_present(&mut self, _width: u32, _height: u32) {
-        self.presented(Instant::now());
+        // the frame that comes now is the one a redraw waits for
+        if self.st.shared.redraw_wait.get() {
+            self.st.redraw_frame.set(true);
+        }
+        self.st.frame_done(Instant::now());
     }
 
+    /// After the GPU presented (`Window::frame_presented`): a wait of
+    /// `on_redraw_needed` ends with this frame.
     fn presented(&mut self, at: Instant) {
-        let mut clock = self.st.clock.get();
-        clock.presented(at);
-        self.st.clock.set(clock);
-        self.st.post_frame();
+        self.st.frame_done(at);
+        if self.st.redraw_frame.replace(false) && self.st.shared.redraw_wait.replace(false) {
+            hand_back();
+            if let Some(since) = self.st.shared.redraw_since.take() {
+                trace!("android: the redraw Android waits for took {:.1} ms", since.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
     }
 
     fn frame_interval(&self) -> Duration {
