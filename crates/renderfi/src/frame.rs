@@ -1080,6 +1080,13 @@ fn is_viewport(cs: &ComputedStyle, window: (f32, f32)) -> bool {
     cs.own_overflow().is_none() && fills(cs.layout.size.width, window.0) && fills(cs.layout.size.height, window.1)
 }
 
+/// The scroll range along one axis: how far `content` goes past `size`, 0
+/// when both round to the same whole pixels (Chromium snaps `scrollHeight`
+/// and `clientHeight`, so a fraction of a pixel does not scroll).
+fn scroll_range(content: f32, size: f32) -> f32 {
+    if content.round() <= size.round() { 0.0 } else { (content - size).max(0.0) }
+}
+
 /// A length of an inset, a size or a margin in px, with percentages of
 /// `of`: px, percent, `calc()` with both and `min()`, `max()`, `clamp()`
 /// with a percentage (None: `auto` and the content sizes). A `calc()`
@@ -10748,13 +10755,15 @@ impl FrameState {
     }
 
     /// Largest scroll offset of a scroll container (0 when content fits).
+    /// As in Chromium, sizes snap to whole pixels first: an overflow that
+    /// rounds to nothing (0.3 px) gives no scroll range and no scroll bar.
     pub fn max_scroll(&self, node: NodeId) -> (f32, f32) {
         match self.layout(node) {
             Some(l) => {
                 // (an axis with `overflow: hidden` in a box that scrolls: not along it)
                 let fixed = |bit: u8| l.style.scroll.axes & bit != 0;
-                let x = if fixed(style::ScrollStyle::FIXED_X) { 0.0 } else { (l.content_size.0 - l.rect.width).max(0.0) };
-                let y = if fixed(style::ScrollStyle::FIXED_Y) { 0.0 } else { (l.content_size.1 - l.rect.height).max(0.0) };
+                let x = if fixed(style::ScrollStyle::FIXED_X) { 0.0 } else { scroll_range(l.content_size.0, l.rect.width) };
+                let y = if fixed(style::ScrollStyle::FIXED_Y) { 0.0 } else { scroll_range(l.content_size.1, l.rect.height) };
                 (x, y)
             }
             None => (0.0, 0.0),
@@ -12017,7 +12026,7 @@ impl FrameState {
                 if ps.clip {
                     // (the viewport's clip is the window: it clips, and
                     // draws its scroll bar, only when it can scroll)
-                    if self.viewport != Some(id) || l.content_size.0 > l.rect.width || l.content_size.1 > l.rect.height {
+                    if self.viewport != Some(id) || scroll_range(l.content_size.0, l.rect.width) > 0.0 || scroll_range(l.content_size.1, l.rect.height) > 0.0 {
                         // (corners that differ: a layer with the shape as its mask)
                         let (clip, radii) = crate::deco::child_clip(ps, &r);
                         let _layered = dl.push_clip_radii(clip, &radii);
@@ -12294,7 +12303,7 @@ impl FrameState {
         if l.style.layout.overflow != L::Overflow::Scroll || t <= 0.0 {
             return [None, None];
         }
-        let (mx, my) = ((l.content_size.0 - l.rect.width).max(0.0), (l.content_size.1 - l.rect.height).max(0.0));
+        let (mx, my) = (scroll_range(l.content_size.0, l.rect.width), scroll_range(l.content_size.1, l.rect.height));
         let (w, h, rtl) = (l.rect.width, l.rect.height, l.style.text.rtl);
         let (has_v, has_h) = (my > 0.5, mx > 0.5);
         // with both bars, each stops at the corner where the other one runs
