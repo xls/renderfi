@@ -70,6 +70,7 @@ members = [
     "apps/showcase",
     "examples/game_hud",
     "examples/slim",
+    "examples/haptics",
     "examples/web_hello",
     "examples/web_effects",
     "examples/web_3d",

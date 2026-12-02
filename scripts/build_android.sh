@@ -117,7 +117,9 @@ export "CARGO_TARGET_${upper}_LINKER=$tc/$target$min-clang"
 export "CC_$(echo "$target" | tr '-' '_')=$tc/$target$min-clang"
 export "AR_$(echo "$target" | tr '-' '_')=$tc/llvm-ar"
 # a shared object that exports the entry points (see the top)
-export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-shared -C link-arg=-Wl,-soname,lib$lib.so -C link-arg=-Wl,--export-dynamic-symbol=main -C link-arg=-Wl,-u,ANativeActivity_onCreate -C link-arg=-Wl,--export-dynamic-symbol=ANativeActivity_onCreate"
+# (rustc also passes -pie for a program; with -shared clang warns that it
+# is unused: -Wno-unused-command-line-argument keeps the build quiet)
+export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wno-unused-command-line-argument -C link-arg=-shared -C link-arg=-Wl,-soname,lib$lib.so -C link-arg=-Wl,--export-dynamic-symbol=main -C link-arg=-Wl,-u,ANativeActivity_onCreate -C link-arg=-Wl,--export-dynamic-symbol=ANativeActivity_onCreate"
 # its own target folder: these flags would build everything again elsewhere
 export CARGO_TARGET_DIR="${RF_ANDROID_TARGET_DIR:-$target_dir/android}"
 echo "== cargo build -p $package ($target, $profile)"

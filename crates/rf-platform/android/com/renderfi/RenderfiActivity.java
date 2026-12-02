@@ -132,8 +132,16 @@ public class RenderfiActivity extends NativeActivity {
     public void setImmersive(boolean on) {
         runOnUiThread(() -> {
             immersive = on;
-            applyImmersive();
+            applyImmersiveSoon();
         });
+    }
+
+    /** Now and once more a moment later: a request that comes before the
+     *  window's first layout (or while focus changes) can be dropped by
+     *  the system, and the bars then stay. */
+    private void applyImmersiveSoon() {
+        applyImmersive();
+        getWindow().getDecorView().postDelayed(this::applyImmersive, 300);
     }
 
     private void applyImmersive() {
@@ -151,7 +159,7 @@ public class RenderfiActivity extends NativeActivity {
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         // the system can show the bars again (a dialog, the app coming back)
-        if (focused && immersive) applyImmersive();
+        if (focused && immersive) applyImmersiveSoon();
     }
 
     // --- the keyboard on the screen ---

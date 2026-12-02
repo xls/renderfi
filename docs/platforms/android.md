@@ -133,3 +133,6 @@ running and gets a new window surface.
 6. The modeler: two fingers on a 3D view zoom; one finger turns it.
 7. Immersive mode: no status bar; a swipe from the top shows it for a
    moment.
+8. Haptics: `examples/haptics` has a button for each kind; each one feels
+   different. In the emulator (no motor) `adb shell dumpsys vibrator_manager`
+   lists what the app played.

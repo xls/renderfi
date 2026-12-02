@@ -147,6 +147,7 @@ other systems `launch` just calls `main`.
 6. A Bluetooth keyboard: arrows, Command+C and Command+V in a field.
 7. `examples/mixer`: sound from the speaker; a phone call stops it
    (`StreamLost`).
-8. Haptics: a demo that calls `Platform::haptic` taps the hand.
+8. Haptics: `examples/haptics` (`scripts/build_ios.sh haptics --device --run`)
+   has a button for each kind; each one feels different.
 9. The modeler: File > Open shows the document picker, a chosen glTF
    file loads; Save writes into the app's folder, which the Files app shows.
