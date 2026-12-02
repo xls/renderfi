@@ -45,6 +45,7 @@ const BEHAVIOUR: &[(&str, &str)] = &[
     ("restrict", "it limits what can be typed"),
     ("multiple", "how many sections may be open: it counts at the next click"),
     ("tab-inserts", "what the Tab key does"),
+    ("autofilled", "it shows only through an :autofill rule of the page, and the default look has none"),
     ("read-only", "typing is refused"),
     ("readonly", "typing is refused; the text still selects"),
     ("user-select", "it decides what the mouse selects"),

@@ -45,7 +45,7 @@ fn the_layout_is_edited_and_saved_from_the_command_line() {
     ui.set_root(root).unwrap();
     ui.update(300.0, 200.0);
     let mut agent = Agent::new("cli-test");
-    let mut server = Server::start(ServerOptions { app: "cli-test".into(), mode: "debug".into(), dir: Some(dir.join("inspect")), tcp: false }).unwrap();
+    let mut server = Server::start(ServerOptions { app: "cli-test".into(), mode: "debug".into(), dir: Some(dir.join("inspect")), tcp: false, ..Default::default() }).unwrap();
     let mut tool = |args: &[&str]| run(&mut server, &mut agent, &mut ui, &dir, args);
 
     assert!(tool(&["edit", "on"]).contains("editing: true  mode: editor"));
@@ -98,7 +98,7 @@ fn a_set_from_the_command_line_shows_in_the_app() {
     let before = picture(&mut ui);
     assert!(!ui.needs_render(300.0, 200.0));
     let mut agent = Agent::new("cli-set");
-    let mut server = Server::start(ServerOptions { app: "cli-set".into(), mode: "debug".into(), dir: Some(dir.join("inspect")), tcp: false }).unwrap();
+    let mut server = Server::start(ServerOptions { app: "cli-set".into(), mode: "debug".into(), dir: Some(dir.join("inspect")), tcp: false, ..Default::default() }).unwrap();
     let woken = Arc::new(AtomicU32::new(0));
     let count = woken.clone();
     server.set_waker(move || {

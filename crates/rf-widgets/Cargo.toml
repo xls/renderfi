@@ -29,10 +29,16 @@ skins = ["basic"]
 # The widgets' words in every language of rf-intl (the files in lang/,
 # about 100 KB). Without it the widgets speak English only.
 languages = ["basic"]
+# Desktop autofill: what the user submitted in fields with an HTML
+# `autocomplete` field name shows again under the field (rf-services'
+# store, `Widgets::set_autofill`). Off by default.
+autofill = ["basic", "dep:rf-services", "rf-services/autofill", "dep:rf-util"]
 
 [dependencies]
 renderfi = { path = "../renderfi", default-features = false }
 rf-syntax = { path = "../rf-syntax", optional = true }
+rf-services = { path = "../rf-services", optional = true }
+rf-util = { path = "../rf-util", optional = true }
 rf-trace = { path = "../rf-trace" }
 
 [dev-dependencies]
@@ -44,5 +50,8 @@ rf-testkit = { path = "../rf-testkit" }
 rf-render = { path = "../rf-render" }
 # Random input for the damage test.
 rf-util = { path = "../rf-util" }
+# The autofill tests (tests/autofill.rs) turn the feature on.
+rf-widgets = { path = ".", features = ["autofill"] }
+rf-services = { path = "../rf-services", features = ["autofill"] }
 # The language test checks the tables against rf-intl's locales.
 rf-intl = { path = "../rf-intl" }

@@ -214,6 +214,7 @@ Short pages for one task each, step by step, with one tested example. Each has "
 | [showcase.md](showcase.md) | the showcase app: every CSS animation, transition and effect, live, with its CSS to edit; how to add a demo |
 | [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media` and `matchMedia`, Grid and subgrid, anchor positioning, writing modes, transitions, keyframes, scroll-driven animations, and what is not supported |
 | [porting-from-the-web.md](porting-from-the-web.md) | the HTML preset (`div`, `p`, `h1`, `a`, `ul`, `table` as elements), a web page and its renderfi version side by side, what differs from a browser |
+| [autofill.md](autofill.md) | HTML `autocomplete`: what each field name becomes on iOS and Android, the desktop store that remembers what the user typed, `:autofill`, the macOS contact card |
 | [state.md](state.md) | state with signals: expressions in markup, computed signals, two-way `bind`, `<show>`, lists and list functions, state of components, handlers that write, watches for work outside the UI, threads, and how to see who reads what |
 | [components.md](components.md) | reusable markup components: `<component>`, props, `{prop}` bindings, slots, scoped style, `::part`, actions, files and hot reload |
 | [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, the `property-grid` inspector, and docking |
@@ -250,7 +251,7 @@ Short pages for one task each, step by step, with one tested example. Each has "
 | [cookbook.md](cookbook.md) | 34 complete recipes: forms, validation, undo, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests, a single binary |
 | [testing.md](testing.md) | `rf-testkit`: drive your app in tests like a user (locators, clicks, keys, waiting, checks, screenshots, goldens) |
 | [memory.md](memory.md) | where the memory goes: categories with live byte counts, snapshots and diffs, leak hints, the whole heap and allocations per zone, `RF_MEMORY_LOG`, counting your own memory |
-| [inspecting.md](inspecting.md) | look into a running app: the inspector (pick, styles, live edits), the inspection protocol, and `rf-inspect` for scripts and AI agents |
+| [inspecting.md](inspecting.md) | look into a running app: the inspector (pick, styles, live edits), the inspection protocol, and `rf-inspect` for scripts and AI agents; an app on a phone from the desktop (USB or Wi-Fi, a pairing code), with the profiler |
 | [editing-layouts.md](editing-layouts.md) | the layout editor: select, move, resize and insert elements in the running app, with write-back into the `.rfml` and `.css` files, a diff, undo, and save as component |
 | [slim-builds.md](slim-builds.md) | a smaller program: the Cargo features of each crate, presets for a slim app and a game, a size table, the game HUD example |
 | [environment.md](environment.md) | every `RF_*` environment variable: its values, its default and the API it mirrors |

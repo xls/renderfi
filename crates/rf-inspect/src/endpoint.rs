@@ -55,7 +55,6 @@ pub fn dir() -> PathBuf {
 }
 
 /// Make the folder, for the user only where the system can say so.
-#[cfg(feature = "agent")]
 pub(crate) fn make_dir(dir: &Path) -> io::Result<()> {
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent)?;

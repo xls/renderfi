@@ -766,6 +766,7 @@ pub const ATOMS: &[&str] = &[
     "validate",
     "readonly",
     "step",
+    "autofilled",
     "change",
     "submit",
     "textarea",
@@ -1572,48 +1573,49 @@ pub mod atoms {
     pub const VALIDATE: Atom = Atom(757);
     pub const READONLY: Atom = Atom(758);
     pub const STEP: Atom = Atom(759);
-    pub const CHANGE: Atom = Atom(760);
-    pub const SUBMIT: Atom = Atom(761);
-    pub const TEXTAREA: Atom = Atom(762);
-    pub const TAB_INSERTS: Atom = Atom(763);
-    pub const ROWS: Atom = Atom(764);
-    pub const COLS: Atom = Atom(765);
-    pub const RESIZES: Atom = Atom(766);
-    pub const AXIS: Atom = Atom(767);
-    pub const HORIZONTAL: Atom = Atom(768);
-    pub const VERTICAL: Atom = Atom(769);
-    pub const INVERT: Atom = Atom(770);
-    pub const SPAN: Atom = Atom(771);
-    pub const B: Atom = Atom(772);
-    pub const CODE: Atom = Atom(773);
-    pub const I: Atom = Atom(774);
-    pub const REPEAT: Atom = Atom(775);
-    pub const ITEM_SIZE: Atom = Atom(776);
-    pub const VIRTUAL: Atom = Atom(777);
-    pub const ESTIMATE_SIZE: Atom = Atom(778);
-    pub const LANES: Atom = Atom(779);
-    pub const LANE_SIZE: Atom = Atom(780);
-    pub const OVERSCAN: Atom = Atom(781);
-    pub const KEEP_ROWS: Atom = Atom(782);
-    pub const STICKY_FIELD: Atom = Atom(783);
-    pub const STICK_TO_END: Atom = Atom(784);
-    pub const THRESHOLD: Atom = Atom(785);
-    pub const ON_END_REACHED: Atom = Atom(786);
-    pub const ON_START_REACHED: Atom = Atom(787);
-    pub const ON_RANGE: Atom = Atom(788);
-    pub const END_REACHED: Atom = Atom(789);
-    pub const START_REACHED: Atom = Atom(790);
-    pub const RANGE: Atom = Atom(791);
-    pub const SHOW: Atom = Atom(792);
-    pub const WHEN: Atom = Atom(793);
-    pub const FIT: Atom = Atom(794);
-    pub const PLAYING: Atom = Atom(795);
-    pub const LOADING: Atom = Atom(796);
-    pub const EAGER: Atom = Atom(797);
-    pub const LAZY: Atom = Atom(798);
-    pub const INCLUDE: Atom = Atom(799);
-    pub const CANVAS: Atom = Atom(800);
-    pub const CURRENTCOLOR: Atom = Atom(801);
+    pub const AUTOFILLED: Atom = Atom(760);
+    pub const CHANGE: Atom = Atom(761);
+    pub const SUBMIT: Atom = Atom(762);
+    pub const TEXTAREA: Atom = Atom(763);
+    pub const TAB_INSERTS: Atom = Atom(764);
+    pub const ROWS: Atom = Atom(765);
+    pub const COLS: Atom = Atom(766);
+    pub const RESIZES: Atom = Atom(767);
+    pub const AXIS: Atom = Atom(768);
+    pub const HORIZONTAL: Atom = Atom(769);
+    pub const VERTICAL: Atom = Atom(770);
+    pub const INVERT: Atom = Atom(771);
+    pub const SPAN: Atom = Atom(772);
+    pub const B: Atom = Atom(773);
+    pub const CODE: Atom = Atom(774);
+    pub const I: Atom = Atom(775);
+    pub const REPEAT: Atom = Atom(776);
+    pub const ITEM_SIZE: Atom = Atom(777);
+    pub const VIRTUAL: Atom = Atom(778);
+    pub const ESTIMATE_SIZE: Atom = Atom(779);
+    pub const LANES: Atom = Atom(780);
+    pub const LANE_SIZE: Atom = Atom(781);
+    pub const OVERSCAN: Atom = Atom(782);
+    pub const KEEP_ROWS: Atom = Atom(783);
+    pub const STICKY_FIELD: Atom = Atom(784);
+    pub const STICK_TO_END: Atom = Atom(785);
+    pub const THRESHOLD: Atom = Atom(786);
+    pub const ON_END_REACHED: Atom = Atom(787);
+    pub const ON_START_REACHED: Atom = Atom(788);
+    pub const ON_RANGE: Atom = Atom(789);
+    pub const END_REACHED: Atom = Atom(790);
+    pub const START_REACHED: Atom = Atom(791);
+    pub const RANGE: Atom = Atom(792);
+    pub const SHOW: Atom = Atom(793);
+    pub const WHEN: Atom = Atom(794);
+    pub const FIT: Atom = Atom(795);
+    pub const PLAYING: Atom = Atom(796);
+    pub const LOADING: Atom = Atom(797);
+    pub const EAGER: Atom = Atom(798);
+    pub const LAZY: Atom = Atom(799);
+    pub const INCLUDE: Atom = Atom(800);
+    pub const CANVAS: Atom = Atom(801);
+    pub const CURRENTCOLOR: Atom = Atom(802);
 }
 
 pub static TYPES: &[BuiltinType] = &[
@@ -2156,6 +2158,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "validate", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: names of validators the app registered, separated by spaces." },
             BuiltinProp { name: "readonly", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "The text can be selected and copied but not changed by the user (typing, pasting, cutting, undo). Code can still set it." },
             BuiltinProp { name: "step", kind: PropKind::String, default: "", flags: 0, category: "", doc: "Form validation: a number field's text must be min (or 0) plus a whole number of steps. Empty or any: no step." },
+            BuiltinProp { name: "autofilled", kind: PropKind::Bool, default: "false", flags: 0, category: "", doc: "The text was filled in by autofill (CSS :autofill matches). The next edit by the user sets it back to false." },
         ],
         events: &[
             BuiltinEvent { name: "change", handler: "on-change", payload: None, doc: "The text was edited (read it with rfGetText)." },

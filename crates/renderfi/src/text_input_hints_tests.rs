@@ -69,3 +69,32 @@ fn html_preset_inputs_pick_the_keyboard_by_type() {
     let pw = focused(&mut ui, "pw");
     assert!(pw.secure && pw.autofill == "current-password", "{pw:?}");
 }
+
+/// `:autofill` (and the old `:-webkit-autofill`): a field autofill filled
+/// in (`autofilled`), until the user edits it.
+#[test]
+fn autofill_matches_until_the_user_edits() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("app", "input:autofill { background-color: #ff0000 } #b:-webkit-autofill { border-color: #00ff00 } input { border-width: 1px }").unwrap();
+    let root = ui.load_markup(r#"<box><input id="a" autocomplete="email"/><input id="b"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 400.0);
+    let (a, b) = (ui.find("a").unwrap(), ui.find("b").unwrap());
+    assert_ne!(ui.layout(a).unwrap().style.paint.background, 0xFFFF_0000);
+    for n in [a, b] {
+        ui.set(n, "text", "ada@example.org").unwrap();
+        ui.set(n, "autofilled", true).unwrap();
+    }
+    ui.update(600.0, 400.0);
+    assert_eq!(ui.layout(a).unwrap().style.paint.background, 0xFFFF_0000, ":autofill");
+    assert_eq!(ui.layout(b).unwrap().style.paint.background, 0xFFFF_0000, ":autofill");
+    assert_eq!(ui.layout(b).unwrap().style.paint.border_color, 0xFF00_FF00, ":-webkit-autofill");
+    // the user types: the field is the user's now
+    ui.focus(Some(a));
+    ui.update(600.0, 400.0);
+    ui.input(Input::Text("x".into()));
+    ui.update(600.0, 400.0);
+    assert_eq!(ui.get(a, "autofilled").unwrap(), Value::Bool(false));
+    assert_ne!(ui.layout(a).unwrap().style.paint.background, 0xFFFF_0000, "edited: not :autofill");
+    assert_eq!(ui.layout(b).unwrap().style.paint.background, 0xFFFF_0000, "the other field keeps it");
+}

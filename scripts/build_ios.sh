@@ -193,6 +193,12 @@ cat > "$plist" <<EOF
 </dict>
 </plist>
 EOF
+# RF_INSPECT=lan: the app listens for the desktop tools on the local network
+# (docs/guide/inspecting.md, "Remote devices"). iOS then asks the user, and
+# wants a text that says why. USB (RF_INSPECT=remote) needs none.
+case ",$(echo "${RF_INSPECT:-}" | tr " " ",")," in
+    *,lan,*) pb "Add :NSLocalNetworkUsageDescription string The renderfi developer tools on your computer connect to this app." ;;
+esac
 if [ -n "$extra_plist" ]; then
     pb "Merge $extra_plist"
 fi

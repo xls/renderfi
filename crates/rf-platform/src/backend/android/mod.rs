@@ -1358,7 +1358,8 @@ impl WindowImpl for AndroidWindow {
             "setHints",
             "(IIIZZZLjava/lang/String;)V",
             rf_jni::Ret::Void,
-            |env| vec![Int(keyboard), Int(enter), Int(capitalize), Bool(hints.autocorrect), Bool(hints.secure), Bool(hints.multiline), Object(env.string(&hints.autofill))],
+            // the field's Android autofill hint (`rf_util::autofill::FIELDS`)
+            |env| vec![Int(keyboard), Int(enter), Int(capitalize), Bool(hints.autocorrect), Bool(hints.secure), Bool(hints.multiline), Object(env.string(rf_util::autofill::android_hint(hints).unwrap_or("")))],
             |_, _| (),
         );
         if let Err(e) = r {

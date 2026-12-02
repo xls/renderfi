@@ -6,6 +6,10 @@ license.workspace = true
 description = "Desktop and mobile services for renderfi apps: file dialogs, notifications, single instance, URL schemes, opening URLs and files, sharing"
 
 [features]
+# The desktop autofill store (`autofill`): it remembers what the user
+# submitted in fields with an HTML `autocomplete` field name, and reads the
+# macOS contact card (`Services::me_card`). Off by default.
+autofill = ["dep:rf-util"]
 # The system's store of secrets (`credentials::SystemStore`: the Keychain,
 # the Credential Manager, the Secret Service, the Android Keystore) and
 # the system's password picker (`Services::pick_password`). Off by
@@ -13,6 +17,7 @@ description = "Desktop and mobile services for renderfi apps: file dialogs, noti
 credentials = ["dep:rf-syslib"]
 
 [dependencies]
+rf-util = { path = "../rf-util", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rf-dbus = { path = "../rf-dbus" }

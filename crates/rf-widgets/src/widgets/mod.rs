@@ -62,6 +62,8 @@
 //! Every part also answers to `widget::part(name)`: `slider::part(thumb)`.
 //! A whole other look is a skin: see [`crate::skin`].
 
+#[cfg(feature = "autofill")]
+pub mod autofill;
 #[cfg(feature = "code-editor")]
 mod code_find;
 #[cfg(feature = "pickers")]
@@ -823,6 +825,9 @@ pub struct Widgets {
     pub(crate) code_bars: Vec<code_find::FindBar>,
     /// The popups of native widgets in the top layer (overlay.rs).
     pub(crate) overlays: overlay::Overlays,
+    /// Desktop autofill: the store and the suggestions that show.
+    #[cfg(feature = "autofill")]
+    pub(crate) autofill: autofill::State,
     /// The widgets in the tree, kept up to date from the changed nodes.
     known: Known,
     /// Who takes the tree's changes (`Context::take_changes`).
@@ -941,6 +946,8 @@ impl Widgets {
             #[cfg(feature = "code-editor")]
             code_bars: Vec::new(),
             overlays: overlay::Overlays::default(),
+            #[cfg(feature = "autofill")]
+            autofill: autofill::State::default(),
             known: Known::default(),
             reader: next_reader(),
             seen_at: Vec::new(),
@@ -1071,6 +1078,11 @@ impl Widgets {
             Input::Key { key: Key::Tab, pressed: true, mods } if !mods.ctrl && self.data_grid_tab(ui, !mods.shift) => {
                 return std::mem::take(&mut self.out);
             }
+            // the suggestions of desktop autofill under the field typed in
+            #[cfg(feature = "autofill")]
+            Input::Key { key, pressed: true, mods } if self.autofill_key(ui, key, *mods) => {
+                return std::mem::take(&mut self.out);
+            }
             // keys of a combo-box, date-picker or dialog field being typed in
             Input::Key { key, pressed: true, .. } if self.edit.is_none() && self.field_key(ui, key) => {
                 return std::mem::take(&mut self.out);
@@ -1139,6 +1151,12 @@ impl Widgets {
         self.grid_after_input(ui, &mut rest); // data-grid
         rest.append(&mut self.out);
         self.data_grids_after_input(ui, &mut rest);
+        // desktop autofill: keep what was submitted, follow the field typed in
+        #[cfg(feature = "autofill")]
+        {
+            self.autofill_after_input(ui, &rest);
+            rest.append(&mut self.out);
+        }
         rest
     }
 
@@ -1433,6 +1451,9 @@ impl Widgets {
         {
             self.asked_menu(ui, m, &[]);
         }
+        // desktop autofill: the suggestions of a field the app focused
+        #[cfg(feature = "autofill")]
+        self.autofill_frame(ui);
         let changed = self.frame_inside(ui);
         self.clean_out(ui); // (see `input`)
         changed

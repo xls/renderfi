@@ -30,7 +30,7 @@ fn temp_dir(name: &str) -> PathBuf {
 /// The app serves the protocol on this thread while `script` runs as a
 /// client on another one.
 fn serve_while<T: Send>(app: &mut TestApp, dir: &std::path::Path, script: impl FnOnce(Endpoint) -> T + Send) -> T {
-    let options = ServerOptions { app: "tools-test".into(), mode: "debug".into(), dir: Some(dir.to_path_buf()), tcp: false };
+    let options = ServerOptions { app: "tools-test".into(), mode: "debug".into(), dir: Some(dir.to_path_buf()), tcp: false, ..Default::default() };
     let mut agent = Agent::new(&options.app);
     let mut server = Server::start(options).expect("the server starts");
     let endpoint = server.endpoint().clone();

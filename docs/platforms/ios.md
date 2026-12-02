@@ -97,7 +97,7 @@ other systems `launch` just calls `main`.
 | Mouse, touchpad | On an iPad: buttons and moves as mouse events |
 | Keys | Hardware keyboards: every key as `Event::Key` (the USB HID code; `keycode::hid_key`), with Shift, Control, Option and Command |
 | Text | The keyboard on the screen while a field takes text (`UIKeyInput`): typed text, dictation, the suggestion bar; Return is Enter, delete is Backspace |
-| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the keyboard, the Return key's label, capitals, corrections, a secure field and autofill (passwords, one-time codes, addresses); see [app-loop.md](../guide/app-loop.md#input-methods-ime) |
+| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the keyboard, the Return key's label, capitals, corrections, a secure field and autofill (passwords, one-time codes, the contact card, addresses, cards): `autocomplete` becomes the field's `UITextContentType`, looked up by name, so the iOS 17 types (cards, birthdays) are nothing on an older iOS; every field name and its type is in [autofill.md](../guide/autofill.md#the-field-names-on-ios-and-android); see [app-loop.md](../guide/app-loop.md#input-methods-ime) |
 | Keyboard frame | `Window::keyboard_rect`: the part the keyboard covers (CSS `env(keyboard-inset-*)`) |
 | Frame clock | `CADisplayLink`, at the screen's rate (120 Hz with ProMotion); it pauses when the app is idle |
 | Appearance | Dark mode, the tint colour as the accent, reduced motion, more contrast (darker system colours); a change redraws |
@@ -112,6 +112,19 @@ other systems `launch` just calls `main`.
 | GPU | Metal; the CPU renderer with the `cpu-renderer` feature |
 | Sound | CoreAudio (RemoteIO) with an `AVAudioSession`, opened with the first stream. Its category comes from `StreamConfig::category`: `Playback` by default, `Ambient` for the sounds of a UI (they mix with the music of other apps, and the silent switch mutes them) |
 | Time zones | rf-intl's `TimeZone::local()` is `NSTimeZone.localTimeZone` (an IANA name such as `Europe/Berlin`); `TZ` comes first when it is set. A zone is read from the zoneinfo files when the app can read them, else from the TZif data of `NSTimeZone` (`timeZoneWithName:`, `data`) |
+
+## Profile and inspect from the desktop
+
+The profiler and the inspector of the desktop (`rf-inspect-ui`, `rf-inspect`) work on an app on the device, over USB:
+
+```sh
+# the app listens on its own 127.0.0.1:47815 (a release build needs the feature)
+RF_INSPECT=remote scripts/build_ios.sh showcase --device --run --features rf-app/remote-inspect
+scripts/remote_ios.sh                       # iproxy 47815:47815 (brew install libimobiledevice)
+cargo run --release -p rf-inspect-ui -- --connect 127.0.0.1:47815 --profiler
+```
+
+The app shows the pairing code in a banner at the top and in its log. In the simulator no forward is needed: connect to `127.0.0.1:47815`. A debug build (`--profile dev`) has the listener; a release build, which the script makes, only with rf-app's feature `remote-inspect`. `RF_INSPECT=lan` listens on the Wi-Fi address: iOS asks the user for the local network permission, and `build_ios.sh` writes `NSLocalNetworkUsageDescription` into the `Info.plist` when `RF_INSPECT` has `lan` at build time (the traffic is not encrypted). The inspector's picture of the app needs the `cpu-renderer` feature in the device's build; the panel and the profiler work without it. See [Remote devices](../guide/inspecting.md#remote-devices). Not run on a device yet.
 
 ## Not done yet
 

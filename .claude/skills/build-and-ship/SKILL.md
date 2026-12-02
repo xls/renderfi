@@ -167,5 +167,6 @@ scripts/build_android.sh showcase --device --run --log      # the phone over adb
 ## Before you ship
 
 - Run the checks of the skill `contribute-to-renderfi` when you changed renderfi itself.
+- Ship no remote inspection: the feature `remote-inspect` of rf-app is for builds that go to a test phone. `cargo tree -p showcase -e features,no-dev -i rf-inspect | grep remote` (with the package of your app) must print nothing for the build you ship ([inspecting.md](../../../docs/guide/inspecting.md#remote-devices)).
 - Start the release build once with `RF_PLATFORM=headless` and `RF_AUTOCLOSE_MS=2000`: it must start and end with no error and no window.
 - The user tests the real window on each system. The lists of checks by hand are in the platform pages.

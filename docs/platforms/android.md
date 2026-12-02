@@ -94,7 +94,7 @@ running and gets a new window surface.
 | Touch | Fingers as `Event::Pointer` (kind `Touch`, one id per finger), a stylus as `Pen`, a mouse as mouse events. Two fingers over a node with `on-pinch` pinch it (the modeler's 3D views zoom) |
 | Keys | Hardware keys as `Event::Key` (`keycode::android_key`), with Shift, Control, Alt and Meta |
 | Text | The keyboard on the screen while a field takes text: a hidden view with an `InputConnection` gives typed text, the composing text (the pre-edit), deletes and the action key |
-| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the input type, the action key, capitals, suggestions, a password field and autofill |
+| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the input type, the action key, capitals, suggestions, a password field and autofill: `autocomplete` becomes the view's autofill hint (`View.AUTOFILL_HINT_*`, else androidx's `HintConstants`: `postalCode`, `smsOTPCode`, `birthDateFull`...); every field name and its hint is in [autofill.md](../guide/autofill.md#the-field-names-on-ios-and-android) |
 | Keyboard frame | `Window::keyboard_rect` from the IME inset (`env(keyboard-inset-*)`) |
 | Frame clock | `AChoreographer`, at the display's rate; it stops when the app is idle |
 | Appearance | Dark mode from the configuration; a change redraws |
@@ -108,6 +108,19 @@ running and gets a new window surface.
 | Logins and secrets | rf-services' `credentials::SystemStore`: secrets sealed with an AES key of the Android Keystore, in files of the app's private folder (`Secrets.java`). The password picker (`Services::pick_password`, C `rfRequestPassword`): the platform's Credential Manager on Android 14 and later, androidx.credentials when it is in the APK (`--jar`). `--associated-domain` adds the app's website (Digital Asset Links). See [credentials.md](../guide/credentials.md) |
 | Languages | The user's languages and regional format (`LocaleList`), read again when the configuration changes |
 | Time zones | rf-intl's `TimeZone::local()` is the zone the user picked (the system property `persist.sys.timezone`, an IANA name such as `Europe/Berlin`); `TZ` comes first when it is set. The zone data is Android's packed `tzdata` file, read in the order of Android's C library: the tzdata module (`/apex/com.android.tzdata/etc/tz/tzdata`), then `/system/usr/share/zoneinfo/tzdata`; before Android 12 first the updates in `/data/misc/zoneinfo/current/tzdata`. A change of the zone shows at the next call |
+
+## Profile and inspect from the desktop
+
+The profiler and the inspector of the desktop (`rf-inspect-ui`, `rf-inspect`) work on an app on the phone or in the emulator, over USB:
+
+```sh
+# the app listens on its own 127.0.0.1:47815 (a release build needs the feature)
+RF_INSPECT=remote scripts/build_android.sh showcase --device --run --features rf-app/remote-inspect
+scripts/remote_android.sh --code            # adb forward, and the pairing code from the log
+cargo run --release -p rf-inspect-ui -- --connect 127.0.0.1:47815 --profiler
+```
+
+The app shows the pairing code in a banner at the top. A debug build (`--profile dev`) has the listener; a release build, which the script makes, only with rf-app's feature `remote-inspect`. `RF_INSPECT=lan` listens on the Wi-Fi address (the manifest has `INTERNET`; the traffic is not encrypted). The inspector's picture of the app needs the `cpu-renderer` feature in the phone's build; the panel and the profiler work without it. See [Remote devices](../guide/inspecting.md#remote-devices). Not run on a phone yet.
 
 ## Not done yet
 

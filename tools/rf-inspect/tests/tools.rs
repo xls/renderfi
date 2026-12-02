@@ -19,7 +19,7 @@ fn animations_log_and_console_lines_from_the_command_line() {
     ui.set_time(5.0);
     ui.update(300.0, 200.0);
     let mut agent = Agent::new("cli-tools");
-    let mut server = Server::start(ServerOptions { app: "cli-tools".into(), mode: "debug".into(), dir: Some(dir.join("inspect")), tcp: false }).unwrap();
+    let mut server = Server::start(ServerOptions { app: "cli-tools".into(), mode: "debug".into(), dir: Some(dir.join("inspect")), tcp: false, ..Default::default() }).unwrap();
     let mut tool = |ui: &mut Ui, args: &[&str]| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_rf-inspect")).env("RF_INSPECT_DIR", dir.join("inspect")).args(args).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().expect("the tool starts");
         let started = Instant::now();
