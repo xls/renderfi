@@ -10,7 +10,12 @@ default = ["agent"]
 # The side that lives in an app: the agent (it answers requests on a Ui)
 # and the socket server. Without it only the client is built, which needs
 # no UI code (the command-line tool).
-agent = ["dep:renderfi", "dep:rf-testkit", "dep:rf-markup", "dep:rf-editor"]
+agent = ["dep:renderfi", "dep:rf-testkit", "dep:rf-markup", "dep:rf-editor", "dep:rf-trace"]
+# The remote listener in release builds: tools on another computer attach
+# with a pairing code (an app on a phone, profiled from the desktop). A
+# debug build has it without this feature. Without it a release build has
+# no such code. See docs/guide/inspecting.md, "Remote devices".
+remote = ["agent"]
 # Pictures (`Page.screenshot`, `Page.captureFrame`) are drawn by the CPU
 # renderer. Without it they fail with an error that says so.
 cpu-renderer = ["agent", "renderfi?/cpu-renderer"]
@@ -19,6 +24,8 @@ cpu-renderer = ["agent", "renderfi?/cpu-renderer"]
 rf-util = { path = "../rf-util" }
 renderfi = { path = "../renderfi", optional = true }
 rf-markup = { path = "../rf-markup", optional = true }
+# the profiler stream (the Profiler.* methods)
+rf-trace = { path = "../rf-trace", optional = true }
 # the layout editor's operations (the Editor.* methods)
 rf-editor = { path = "../rf-editor", optional = true }
 # locators and the rules of "a user could click this"
@@ -26,5 +33,5 @@ rf-testkit = { path = "../rf-testkit", optional = true, default-features = false
 
 [dev-dependencies]
 # The tests take screenshots (the CPU renderer).
-rf-inspect = { path = ".", features = ["cpu-renderer"] }
+rf-inspect = { path = ".", features = ["cpu-renderer", "remote"] }
 rf-widgets = { path = "../rf-widgets" }

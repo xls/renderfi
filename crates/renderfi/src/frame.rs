@@ -4277,6 +4277,7 @@ fn selector_change(index: &StyleIndex, el: El, prop: Atom, old: &Value, now: Opt
         atoms::DEFAULT => index.invalidation(el, Change::State(rf_markup::state::DEFAULT), inv),
         atoms::MODAL | atoms::TOP_LAYER => index.invalidation(el, Change::State(rf_markup::state::MODAL | rf_markup::state::POPOVER_OPEN), inv),
         atoms::EXPANDED => index.invalidation(el, Change::State(rf_markup::state::OPEN), inv),
+        atoms::AUTOFILLED => index.invalidation(el, Change::State(rf_markup::state::AUTOFILL), inv),
         _ if name == "open" => index.invalidation(el, Change::State(rf_markup::state::OPEN), inv),
         atoms::MIN | atoms::MAX => index.invalidation(el, Change::State(rf_markup::state::IN_RANGE | rf_markup::state::OUT_OF_RANGE), inv),
         // (`value` is a property of the widgets, not an atom of the core)
@@ -4842,6 +4843,10 @@ impl Element for El<'_> {
         }
         if let Some(Value::Atom(atoms::USER_VALID)) = n.get_set(atoms::VALIDITY) {
             s |= st::USER_VALID;
+        }
+        // :autofill: filled in by autofill, not edited since
+        if n.get_set(atoms::AUTOFILLED) == Some(&Value::Bool(true)) {
+            s |= st::AUTOFILL;
         }
         // :modal, and :popover-open for the other nodes in the top layer
         // (popups, menus, tooltips, dialogs that are not modal); a

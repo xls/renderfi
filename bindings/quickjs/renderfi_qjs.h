@@ -134,6 +134,7 @@ JSValue toJS(JSContext* js, const RfTreeEvent& value);
 JSValue toJS(JSContext* js, const RfPropertyEvent& value);
 JSValue toJS(JSContext* js, const RfToolsInfo& value);
 JSValue toJS(JSContext* js, const RfShareInfo& value);
+JSValue toJS(JSContext* js, const RfCredentialInfo& value);
 JSValue toJS(JSContext* js, const RfCodePosition& value);
 JSValue toJS(JSContext* js, const RfCodeDiagnostic& value);
 JSValue toJS(JSContext* js, const RfCodeMarker& value);

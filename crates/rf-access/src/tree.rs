@@ -58,6 +58,11 @@ pub struct Item {
     pub expanded: Option<bool>,
     pub selected: bool,
     pub multiline: bool,
+    /// A password field: `value` is mask dots, never the real text (see
+    /// `renderfi::AccessNode::protected`).
+    pub protected: bool,
+    /// A text field that can be read, not changed.
+    pub readonly: bool,
     /// Tree items and headings: the level (0 when not set).
     pub level: u32,
     /// An item of a set (a row of a virtual list): how many items the set
@@ -82,6 +87,13 @@ pub struct Item {
 impl Item {
     pub fn is_text_field(&self) -> bool {
         matches!(self.role.as_str(), "textbox" | "searchbox")
+    }
+
+    /// A text field whose text can be changed: not disabled, not
+    /// `readonly`. Screen readers and password managers may set its text
+    /// ([`crate::Request::SetText`]).
+    pub fn writable(&self) -> bool {
+        self.is_text_field() && !self.disabled && !self.readonly
     }
 
     /// The text a screen reader reads as the content: a field's text (or a
@@ -277,6 +289,8 @@ impl Snapshot {
             expanded: n.expanded,
             selected: n.selected,
             multiline: n.multiline,
+            protected: n.protected,
+            readonly: n.readonly,
             level: n.level,
             set_size: n.set_size,
             pos_in_set: n.pos_in_set,
@@ -612,14 +626,15 @@ pub fn diff(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
         if o.description != n.description {
             out.push(Change::Description(n.id));
         }
-        if o.role != n.role {
+        // (a password field has its own role on some systems)
+        if o.role != n.role || o.protected != n.protected {
             out.push(Change::Role(n.id));
         }
         if o.value != n.value || o.range != n.range {
             out.push(Change::Value(n.id));
         }
         let empty = |r: Rect| r.width <= 0.0 || r.height <= 0.0;
-        if o.checked != n.checked || o.expanded != n.expanded || o.selected != n.selected || o.disabled != n.disabled || o.multiline != n.multiline || empty(o.bounds) != empty(n.bounds) {
+        if o.checked != n.checked || o.expanded != n.expanded || o.selected != n.selected || o.disabled != n.disabled || o.readonly != n.readonly || o.multiline != n.multiline || empty(o.bounds) != empty(n.bounds) {
             out.push(Change::States(n.id));
         }
         if o.bounds != n.bounds {

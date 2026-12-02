@@ -22,7 +22,8 @@ pub const PROTOCOL_VERSION: &str = "0.1";
 /// Every method: name, parameters, what it does. `Inspector.getMethods`
 /// returns the list, and the guide's reference is checked against it.
 pub const METHODS: &[(&str, &str, &str)] = &[
-    ("Inspector.attach", "token", "The first call of a connection: the token of the endpoint file. Returns app, pid, mode, protocolVersion, viewport."),
+    ("Inspector.attach", "token, or proof", "The first call of a connection: the token of the endpoint file. Returns app, pid, mode, protocolVersion, viewport. On the remote listener it comes after Inspector.pair and has the proof of the pairing code (HMAC-SHA256, hex); the answer then also has serverProof and, after a pairing with the code, session (a session token, masked)."),
+    ("Inspector.pair", "clientNonce, sessionId?", "The first call on the remote listener (an app on another device): 16 random bytes as hex. Returns serverNonce, app and protocolVersion. sessionId: use the session token of an earlier pairing in place of the code the app shows. See docs/guide/inspecting.md, Remote devices."),
     ("Inspector.getInfo", "", "App name, pid, mode, protocol version, viewport size and what is in the tree (node count)."),
     ("Inspector.getMethods", "", "This list: name, params and doc of every method."),
     ("DOM.enable", "", "Send DOM.documentUpdated (the tree's structure changed) and DOM.attributesChanged (properties changed) events to this connection."),
@@ -127,6 +128,9 @@ pub const METHODS: &[(&str, &str, &str)] = &[
     ("Inspector.getVersions", "", "What changed, as numbers that grow (tree, props, style, pick, edit, parts, log, signals), with root, picked (nodeId, 0 for none), pickedPart, pickMode and editing: a remote tool asks this to know when to ask again."),
     ("Renderfi.getAncestors", "nodeId", "The node and the nodes above it up to the root: nodes (nodeId, and partId when a part of a native widget holds the node), attached (false: the node is out of the tree)."),
     ("Page.captureFrame", "scale?, since?", "The UI as pixels for a remote tool: the box that changed since the frame 'since' (the frame number of an earlier answer), or unchanged true (then nothing is drawn). Returns frame, width, height, x, y, w, h, full, encoding (runs) and data (base64). scale: 0.05 to 4 (default 1)."),
+    ("Profiler.enable", "interval?, zones?, minZoneMicros?, buffer?", "Send the app's trace records (rf-trace) to this connection as Profiler.data events, at most one per interval (milliseconds, default 100). zones false: frames, counters and events only. minZoneMicros: leave out shorter zones below the top level. buffer: the most bytes of packets that wait on the app's side while the connection is slow (default 4 MiB; then the oldest go). Tracing is on while a connection is subscribed. Returns the settings in use."),
+    ("Profiler.disable", "", "Stop the Profiler.data events of this connection. Tracing goes off when nobody else wants it."),
+    ("Profiler.getState", "", "tracing (records are made now), subscribers (connections with a stream) and polls (how often the trace was read for them)."),
     ("Animation.getAnimations", "nodeId?, subtree?, finished?", "The transitions and keyframe animations there are: id, nodeId, description, kind (transition or animation), name, properties, from, to, startTime, delay, duration, easing, curve, iterations (null: infinite), iteration, progress, currentTime, direction, fill, playState (running, paused, finished), source (styleId, selector, sourceURL, line of the rule that gives it), keyframesLine; and the clock: time, playbackRate, paused. nodeId: only that node's (subtree true: and the nodes inside it); finished false: leave finished ones out."),
     ("Animation.getPlaybackState", "", "The animation clock: time, playbackRate, paused."),
     ("Animation.pause", "paused?", "Stop the animation clock (paused true, the default) or let it run again (false). Every transition and animation stands where it is."),
@@ -147,6 +151,7 @@ pub const EVENTS: &[(&str, &str)] = &[
     ("CSS.styleSheetChanged", "A stylesheet or a live edit changed (after CSS.enable)."),
     ("Overlay.inspectNodeRequested", "The user picked a node in inspect mode: nodeId, and partId when the pick was on a part of a widget."),
     ("Log.entryAdded", "A log line (after Log.enable): seq, level, source, text, time, and file, line, column when the text names a place."),
+    ("Profiler.data", "New trace records (after Profiler.enable): seq, firstName and names (the names that are new, with the id of the first), records, dropped (records the app could not keep for a slow connection) and data (a packet of rf_trace::stream in base64; rf_trace::Collector::feed reads it)."),
 ];
 
 /// A failed call.
@@ -739,6 +744,7 @@ impl Agent {
                 let events = EVENTS.iter().map(|(name, doc)| Json::obj([("name", (*name).into()), ("doc", (*doc).into())]));
                 done(Ok(Json::obj([("methods", Json::arr(methods)), ("events", Json::arr(events))])))
             }
+            "Profiler.enable" | "Profiler.disable" | "Profiler.getState" => Err(Error::failed("the profiler stream belongs to a connection: call this method over the socket (in the same process, read rf-trace with a Collector)")),
             // (the server keeps the subscriptions; a local client compares `versions`)
             "DOM.enable" | "DOM.disable" | "CSS.enable" | "CSS.disable" => done(Ok(empty())),
 

@@ -97,7 +97,7 @@ other systems `launch` just calls `main`.
 | Mouse, touchpad | On an iPad: buttons and moves as mouse events |
 | Keys | Hardware keyboards: every key as `Event::Key` (the USB HID code; `keycode::hid_key`), with Shift, Control, Option and Command |
 | Text | The keyboard on the screen while a field takes text (`UIKeyInput`): typed text, dictation, the suggestion bar; Return is Enter, delete is Backspace |
-| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the keyboard, the Return key's label, capitals, corrections, a secure field and autofill (passwords, one-time codes, addresses); see [app-loop.md](../guide/app-loop.md#input-methods-ime) |
+| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the keyboard, the Return key's label, capitals, corrections, a secure field and autofill (passwords, one-time codes, the contact card, addresses, cards): `autocomplete` becomes the field's `UITextContentType`, looked up by name, so the iOS 17 types (cards, birthdays) are nothing on an older iOS; every field name and its type is in [autofill.md](../guide/autofill.md#the-field-names-on-ios-and-android); see [app-loop.md](../guide/app-loop.md#input-methods-ime) |
 | Keyboard frame | `Window::keyboard_rect`: the part the keyboard covers (CSS `env(keyboard-inset-*)`) |
 | Frame clock | `CADisplayLink`, at the screen's rate (120 Hz with ProMotion); it pauses when the app is idle |
 | Appearance | Dark mode, the tint colour as the accent, reduced motion, more contrast (darker system colours); a change redraws |
@@ -106,11 +106,25 @@ other systems `launch` just calls `main`.
 | Links | URLs the app is opened with (its own schemes, files): `AppEvent::OpenUrls` |
 | Haptics | `Platform::haptic` (C: `rfPlayHaptic`): `UIFeedbackGenerator`; `Platform::prepare_haptic` (C: `rfPrepareHaptic`) calls `prepare` on the generator of a kind ahead of time |
 | Services (rf-services) | Open: the document picker (the files come as copies the app reads at once); folders: the picker, with access while the app runs; save: a path in the app's Documents folder (no save panel on iOS; the Files app shows the folder); opening URLs: `UIApplication`; sharing (`Services::share`, C `rfShare`): `UIActivityViewController`, on an iPad a popover from the middle of the view, with no arrow (the title is not shown); notifications: UserNotifications, as on macOS |
+| Logins and secrets | rf-services' `credentials::SystemStore`: the Keychain (generic passwords, or internet passwords of a domain that Safari also fills). The password picker (`Services::pick_password`, C `rfRequestPassword`): `ASAuthorizationController` with a password request; `scripts/build_ios.sh --associated-domain` adds the `webcredentials:` entitlement. See [credentials.md](../guide/credentials.md) |
 | Fonts | The system's fonts in `/System/Library/Fonts`. Emoji, and text no font that rf-text reads has, are drawn by Core Text (the cluster fallback, as the browser does on the web): the system's emoji font keeps its pictures in a format of Apple's own (`emjc`) |
 | Full screen | `Window::set_fullscreen`: no status bar, the home bar fades, swipes from the edges go to the app first |
 | GPU | Metal; the CPU renderer with the `cpu-renderer` feature. The renderer picks a [device profile](../device-profiles.md) from the working set Metal recommends and the memory of the device: an iPhone with 3 GB or less is `low` (small budgets for pictures, glyphs and kept layers, 3D scenes without multisampling, animations at 60 frames a second at most) |
 | Sound | CoreAudio (RemoteIO) with an `AVAudioSession`, opened with the first stream. Its category comes from `StreamConfig::category`: `Playback` by default, `Ambient` for the sounds of a UI (they mix with the music of other apps, and the silent switch mutes them) |
 | Time zones | rf-intl's `TimeZone::local()` is `NSTimeZone.localTimeZone` (an IANA name such as `Europe/Berlin`); `TZ` comes first when it is set. A zone is read from the zoneinfo files when the app can read them, else from the TZif data of `NSTimeZone` (`timeZoneWithName:`, `data`) |
+
+## Profile and inspect from the desktop
+
+The profiler and the inspector of the desktop (`rf-inspect-ui`, `rf-inspect`) work on an app on the device, over USB:
+
+```sh
+# the app listens on its own 127.0.0.1:47815 (a release build needs the feature)
+RF_INSPECT=remote scripts/build_ios.sh showcase --device --run --features rf-app/remote-inspect
+scripts/remote_ios.sh                       # iproxy 47815:47815 (brew install libimobiledevice)
+cargo run --release -p rf-inspect-ui -- --connect 127.0.0.1:47815 --profiler
+```
+
+The app shows the pairing code in a banner at the top and in its log. In the simulator no forward is needed: connect to `127.0.0.1:47815`. A debug build (`--profile dev`) has the listener; a release build, which the script makes, only with rf-app's feature `remote-inspect`. `RF_INSPECT=lan` listens on the Wi-Fi address: iOS asks the user for the local network permission, and `build_ios.sh` writes `NSLocalNetworkUsageDescription` into the `Info.plist` when `RF_INSPECT` has `lan` at build time (the traffic is not encrypted). The inspector's picture of the app needs the `cpu-renderer` feature in the device's build; the panel and the profiler work without it. See [Remote devices](../guide/inspecting.md#remote-devices). Not run on a device yet.
 
 ## Not done yet
 

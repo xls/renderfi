@@ -354,7 +354,7 @@ A modal scope (`modal`, or `role="dialog" aria-modal="true"`) moves the focus in
 | `name`, `value`, `checked`, `selected`, `type`, `for`, `href`, `target` | as on the web (see [Forms](#forms) and the link row above) |
 | `multiple` on `select` | not supported (a warning): a select holds one value; use checkboxes |
 | `loading`, `decoding`, `crossorigin`, `referrerpolicy`, `rel`, `download`, `translate`, `writingsuggestions`, `virtualkeyboardpolicy`, `dirname` | kept as text (written or bound), no warning, no effect |
-| the keyboard hints `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck`, `autocomplete` | on any field, also in plain RFML: they pick the keyboard on the screen (iOS: the kind of keyboard, the Return key's label, capitals, corrections, a secure field, autofill). `Ui::text_input_hints` reads them; rf-app gives them to the window (`Window::set_text_input`) |
+| the keyboard hints `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck`, `autocomplete` | on any field, also in plain RFML: they pick the keyboard on the screen (iOS: the kind of keyboard, the Return key's label, capitals, corrections, a secure field, autofill). `Ui::text_input_hints` reads them; rf-app gives them to the window (`Window::set_text_input`). `autocomplete` and what it becomes on each system, the desktop store and `:autofill`: [autofill.md](autofill.md) |
 | any other attribute | left out with a warning that names it (an error without the preset). So is a value that cannot be read (`tabindex="x"`): a page always loads |
 
 ## What is different from a browser

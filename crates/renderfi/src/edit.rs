@@ -695,6 +695,10 @@ impl Ui {
         let eager = !self.is_textarea(node) || self.frame.layout(node).is_some_and(|l| l.style.text.bits & rf_core::style::TextStyle::FIELD_CONTENT != 0);
         self.frame.fields.edited(&mut self.ctx, node, change, text_changed, eager);
         self.frame.repaint_node(node);
+        // the user edited a field autofill filled in: no longer `:autofill`
+        if text_changed && self.ctx.get_set(node, atoms::AUTOFILLED) == Some(&Value::Bool(true)) {
+            let _ = self.ctx.set(node, atoms::AUTOFILLED, false);
+        }
         self.handler(node, atoms::ON_CHANGE, "change").into_iter().collect()
     }
 

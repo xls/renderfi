@@ -19,22 +19,24 @@
 //! `documents`).
 
 use crate::instance::{Launch, Listener};
-use crate::{Error, FileDialog, Handle, Notification, Options, Registration, RequestId, Share};
+use crate::{Error, FileDialog, Handle, Notification, Options, ParentWindow, Registration, RequestId, Share};
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "linux")]
-mod linux;
+pub(crate) mod linux;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-mod apple; // macOS and iOS: notifications shared, dialogs and opening per OS
+pub(crate) mod apple; // macOS and iOS: notifications shared, dialogs and opening per OS
 #[cfg(unix)]
 mod unix_instance;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod web;
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(all(target_os = "android", feature = "credentials"))]
+pub(crate) mod android_secrets;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DialogKind {
@@ -56,6 +58,28 @@ pub(crate) trait Backend: Send {
         let _ = s;
         handle.failed(id, "sharing is not supported on this system");
     }
+    /// Reads the user's own contact card (`Services::me_card`).
+    #[cfg(feature = "autofill")]
+    fn me_card(&mut self, id: RequestId, handle: &Handle) {
+        handle.failed(id, "the contact card is read on macOS only");
+    }
+    /// Shows the system's password picker. Only called where
+    /// [`can_pick_password`] is true.
+    fn pick_password(&mut self, id: RequestId, parent: ParentWindow, handle: &Handle) {
+        let _ = parent;
+        handle.failed(id, "the system's password picker is not available on this system");
+    }
+}
+
+/// True when this system has a password picker (and the feature
+/// `credentials` is on).
+pub(crate) fn can_pick_password() -> bool {
+    #[cfg(all(feature = "credentials", any(target_os = "macos", target_os = "ios")))]
+    return apple::can_pick_password();
+    #[cfg(all(feature = "credentials", target_os = "android"))]
+    return android::can_pick_password();
+    #[allow(unreachable_code)]
+    false
 }
 
 /// True when this system has a share sheet.

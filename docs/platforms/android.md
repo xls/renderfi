@@ -94,7 +94,7 @@ running and gets a new window surface.
 | Touch | Fingers as `Event::Pointer` (kind `Touch`, one id per finger), a stylus as `Pen`, a mouse as mouse events. Two fingers over a node with `on-pinch` pinch it (the modeler's 3D views zoom) |
 | Keys | Hardware keys as `Event::Key` (`keycode::android_key`), with Shift, Control, Alt and Meta |
 | Text | The keyboard on the screen while a field takes text: a hidden view with an `InputConnection` gives typed text, the composing text (the pre-edit), deletes and the action key |
-| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the input type, the action key, capitals, suggestions, a password field and autofill |
+| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the input type, the action key, capitals, suggestions, a password field and autofill: `autocomplete` becomes the view's autofill hint (`View.AUTOFILL_HINT_*`, else androidx's `HintConstants`: `postalCode`, `smsOTPCode`, `birthDateFull`...); every field name and its hint is in [autofill.md](../guide/autofill.md#the-field-names-on-ios-and-android) |
 | Keyboard frame | `Window::keyboard_rect` from the IME inset (`env(keyboard-inset-*)`) |
 | Frame clock | `AChoreographer`, at the display's rate; it stops when the app is idle |
 | Appearance | Dark mode from the configuration; a change redraws |
@@ -105,8 +105,22 @@ running and gets a new window surface.
 | GPU | Vulkan; the CPU renderer with the `cpu-renderer` feature (`ANativeWindow_lock`). The renderer picks a [device profile](../device-profiles.md) from the memory of the Vulkan device and `MemTotal`: a phone with 3 GB or less is `low` (small budgets for pictures, glyphs and kept layers, 3D scenes without multisampling, animations at 60 frames a second at most). The attachments of a 3D scene that are never stored ask for lazily allocated memory |
 | Sound | rf-audio's AAudio host (`libaaudio.so`, API 26 functions and the usage of API 28): one output and one input, the route the system picks; low latency, `f32`, the device's rate; AAudio's own real-time thread. An output's usage comes from `StreamConfig::category`: `MEDIA` by default, `ASSISTANCE_SONIFICATION` for `Ambient` (the sounds of a UI). When the device goes away (headphones out, Bluetooth) a watcher thread opens the stream again with the same format: `DevicesChanged` and `DefaultChanged`, else `StreamLost`. Recording needs `RECORD_AUDIO` (in the manifest); asking the user for it at run time is not done yet. `RF_AUDIO_LOG=1` shows what the host does |
 | Network | rf-net (`fetch`, WebSockets, event streams) and rf-http's HTTPS through Java's stack (`com.renderfi.Net`, `HttpURLConnection`; a TCP connection made TLS, with the host name checked, for `wss://`): Android gives native code no TLS. The blocking calls run on rf-net's threads, attached to the VM and detached when they end. The manifest has `INTERNET` and `usesCleartextTraffic` (so `http://` works as on the other systems; take it out for an app that talks only HTTPS). Methods: GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS, TRACE. See [networking.md](../guide/networking.md) |
+| Logins and secrets | rf-services' `credentials::SystemStore`: secrets sealed with an AES key of the Android Keystore, in files of the app's private folder (`Secrets.java`). The password picker (`Services::pick_password`, C `rfRequestPassword`): the platform's Credential Manager on Android 14 and later, androidx.credentials when it is in the APK (`--jar`). `--associated-domain` adds the app's website (Digital Asset Links). See [credentials.md](../guide/credentials.md) |
 | Languages | The user's languages and regional format (`LocaleList`), read again when the configuration changes |
 | Time zones | rf-intl's `TimeZone::local()` is the zone the user picked (the system property `persist.sys.timezone`, an IANA name such as `Europe/Berlin`); `TZ` comes first when it is set. The zone data is Android's packed `tzdata` file, read in the order of Android's C library: the tzdata module (`/apex/com.android.tzdata/etc/tz/tzdata`), then `/system/usr/share/zoneinfo/tzdata`; before Android 12 first the updates in `/data/misc/zoneinfo/current/tzdata`. A change of the zone shows at the next call |
+
+## Profile and inspect from the desktop
+
+The profiler and the inspector of the desktop (`rf-inspect-ui`, `rf-inspect`) work on an app on the phone or in the emulator, over USB:
+
+```sh
+# the app listens on its own 127.0.0.1:47815 (a release build needs the feature)
+RF_INSPECT=remote scripts/build_android.sh showcase --device --run --features rf-app/remote-inspect
+scripts/remote_android.sh --code            # adb forward, and the pairing code from the log
+cargo run --release -p rf-inspect-ui -- --connect 127.0.0.1:47815 --profiler
+```
+
+The app shows the pairing code in a banner at the top. A debug build (`--profile dev`) has the listener; a release build, which the script makes, only with rf-app's feature `remote-inspect`. `RF_INSPECT=lan` listens on the Wi-Fi address (the manifest has `INTERNET`; the traffic is not encrypted). The inspector's picture of the app needs the `cpu-renderer` feature in the phone's build; the panel and the profiler work without it. See [Remote devices](../guide/inspecting.md#remote-devices). Not run on a phone yet.
 
 ## Not done yet
 

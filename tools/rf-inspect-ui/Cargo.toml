@@ -3,8 +3,12 @@ name = "rf-inspect-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "rf-inspect-ui: the renderfi inspector as a program of its own, for an app in another process (over the local inspection socket)"
+description = "rf-inspect-ui: the renderfi inspector and profiler as a program of its own, for an app in another process (the local inspection socket) or on another device (a phone, over USB or the local network, paired with a code)"
 publish = false
+
+[lib]
+name = "rf_inspect_ui"
+path = "src/lib.rs"
 
 [[bin]]
 name = "rf-inspect-ui"
@@ -13,7 +17,16 @@ path = "src/main.rs"
 [dependencies]
 rf-inspect = { path = "../../crates/rf-inspect" }
 rf-inspector = { path = "../../crates/rf-inspector" }
+# the same viewer as in an app, fed from the app's Profiler.data events
+rf-profiler = { path = "../../crates/rf-profiler" }
+renderfi = { path = "../../crates/renderfi" }
 # a window and a renderer; not the developer tools (the tool is not inspected itself)
 rf-app = { path = "../../crates/rf-app", default-features = false }
 rf-platform = { path = "../../crates/rf-platform" }
 rf-util = { path = "../../crates/rf-util" }
+
+[dev-dependencies]
+# the test is an app with a remote listener that the viewer pairs with
+rf-inspect = { path = "../../crates/rf-inspect", features = ["remote"] }
+rf-testkit = { path = "../../crates/rf-testkit" }
+rf-trace = { path = "../../crates/rf-trace" }

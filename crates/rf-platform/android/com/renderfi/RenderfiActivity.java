@@ -16,7 +16,9 @@
 //   picking files (the system's document picker; the chosen files are
 //   copied into the app's cache and their paths are the answer), opening
 //   links and files, sharing, notifications. Files leave the app as
-//   content:// URLs of the provider in Files.java.
+//   content:// URLs of the provider in Files.java. The system's password
+//   picker is in Passwords.java; the sealing of stored secrets in
+//   Secrets.java.
 package com.renderfi;
 
 import android.app.NativeActivity;
@@ -247,9 +249,14 @@ public class RenderfiActivity extends NativeActivity {
                 default: if (!multiline && keyboard != 1) info.imeOptions |= EditorInfo.IME_ACTION_DONE; break;
             }
             info.imeOptions |= EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+            // the hint is already Android's (rf_util::autofill::android_hint);
+            // a field without one takes away the hint of the field before
             if (!autofill.isEmpty()) {
                 setAutofillHints(autofill);
                 setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
+            } else {
+                setAutofillHints((String[]) null);
+                setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
             }
             return new Connection(this);
         }
@@ -403,6 +410,18 @@ public class RenderfiActivity extends NativeActivity {
         } catch (Exception e) {
             return "no app opens " + path + " (" + type + ")";
         }
+    }
+
+    /** The system's password picker (Passwords.java). `request` comes back
+     *  through nativeResult: the account and the password, nothing when
+     *  the user cancelled, or why it failed. */
+    public void pickPassword(final long request) {
+        runOnUiThread(() -> Passwords.pick(this, (ok, values) -> nativeResult(request, ok, values)));
+    }
+
+    /** True when pickPassword can show a picker. */
+    public boolean canPickPassword() {
+        return Passwords.available();
     }
 
     /** The system's share sheet (the chooser) with a title, text, a link

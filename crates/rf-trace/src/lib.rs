@@ -40,6 +40,9 @@
 //!   with GPU timestamps mapped to the CPU clock ([`now_ns`]). The profiler
 //!   viewer sends its own zones to a lane of kind [`LaneKind::Tool`], so
 //!   they do not count as the app's.
+//! - [`stream`] sends the records to a viewer in another process: a
+//!   [`stream::Sender`] writes compact packets, and a collector made with
+//!   [`Collector::remote`] takes them ([`Collector::feed`]).
 //! - A [`Capture`] is plain data: [`Capture::to_chrome_json`] writes the
 //!   Chrome trace event format (Perfetto, `chrome://tracing`), and
 //!   [`Capture::save`] / [`Capture::load`] a compact binary file.
@@ -60,6 +63,7 @@ mod buffer;
 mod chrome;
 pub mod clock;
 pub mod startup;
+pub mod stream;
 mod collect;
 #[cfg(feature = "alloc")]
 pub mod alloc;
@@ -78,9 +82,25 @@ pub fn heap() -> Option<rf_util::mem::Heap> {
     None
 }
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// What [`set_enabled`] asked for last, and how many [`Hold`]s live. The
+/// records are made while either wants them ([`ENABLED`] is the two
+/// together, for the fast path).
+static WANTED: Mutex<(bool, usize)> = Mutex::new((false, 0));
+
+fn want(change: impl FnOnce(&mut (bool, usize))) {
+    let mut wanted = WANTED.lock().unwrap_or_else(|e| e.into_inner());
+    change(&mut wanted);
+    let on = wanted.0 || wanted.1 > 0;
+    if on {
+        clock::init();
+    }
+    ENABLED.store(on, Ordering::Relaxed);
+}
 
 /// True while zones, counters and events are recorded.
 #[inline(always)]
@@ -89,12 +109,30 @@ pub fn enabled() -> bool {
 }
 
 /// Turn recording on or off for the whole process. The first `true` picks
-/// the clock (about 5 ms once, to measure the CPU's tick rate).
+/// the clock (about 5 ms once, to measure the CPU's tick rate). Recording
+/// stays on while a [`Hold`] lives, whatever this says.
 pub fn set_enabled(on: bool) {
-    if on {
-        clock::init();
+    want(|w| w.0 = on);
+}
+
+/// Keeps recording on while it lives ([`hold`]).
+#[derive(Debug)]
+pub struct Hold(());
+
+/// Keep recording on until the guard is dropped, whatever [`set_enabled`]
+/// says meanwhile. For a second user of the trace beside the app's own
+/// switch (a viewer in another process that listens for a while): the two
+/// do not turn each other off. When the last guard goes, recording is
+/// what [`set_enabled`] asked for last.
+pub fn hold() -> Hold {
+    want(|w| w.1 += 1);
+    Hold(())
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        want(|w| w.1 = w.1.saturating_sub(1));
     }
-    ENABLED.store(on, Ordering::Relaxed);
 }
 
 /// Time the rest of the enclosing scope as a zone called `name` (a string

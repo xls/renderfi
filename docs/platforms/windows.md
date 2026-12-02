@@ -531,6 +531,20 @@ it with Win+Space, and turn on Hiragana (Alt+`).
       `settings.rs` (`MonitorInfo::subpixel`) has the two portrait
       directions swapped.
 
+## Logins and secrets
+
+rf-services' `credentials::SystemStore` (the feature `credentials`; C:
+`rfSetCredential` and the other credential functions) keeps secrets in
+the Credential Manager (`CredWriteW`, `CredReadW`, `CredDeleteW`,
+`CredEnumerateW`) as generic credentials of the user on this computer.
+The target name is `service/account` (a `/`, `%` or `*` in the service is
+written `%2F`, `%25`, `%2A`); the Credential Manager of the Control Panel
+shows them under Windows Credentials. A secret has at most 2560 bytes.
+Windows has no system password picker for apps: `Services::pick_password`
+fails at once. Password managers fill renderfi's fields through UI
+Automation (`IsPassword`, the Value pattern). See
+[credentials.md](../guide/credentials.md).
+
 ## CPU renderer: open work
 
 The state of the CPU renderer (`RF_RENDERER=cpu`) after the work of
