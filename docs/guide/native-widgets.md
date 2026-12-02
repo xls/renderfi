@@ -356,7 +356,7 @@ Moving and scaling through the painter cost nothing extra: rectangles and text a
 
 | event | notes |
 |---|---|
-| `PointerDown { x, y, button, mods }` | return `Handled::Yes` to **capture** the pointer: moves and the release then arrive also outside the box, until all buttons are up |
+| `PointerDown { x, y, button, mods }` | return `Handled::Yes` to **capture** the pointer: moves and the release then arrive also outside the box, until all buttons are up. A widget that returns `Handled::No` (a picture, a video) keeps no drag: a finger that starts on it scrolls the page around it, as from any node. With `touch-action: pan-y` (or `pan-x`) on the widget, the scroll container around it takes that pan and the widget keeps the other one |
 | `PointerMove { x, y, buttons, mods }`, `PointerUp`, `PointerEnter`, `PointerLeave` | |
 | `Wheel { x, y, dx, dy, mods }` | `Handled::Yes` keeps the container from scrolling |
 | `Key { key, pressed, mods }`, `Text(text)`, `ImePreedit(text)` | while the widget has the focus; an unused key goes on to the engine (Tab moves the focus, `on-key`). The edit keys come as `command` first |

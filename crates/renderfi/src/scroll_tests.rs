@@ -1038,7 +1038,7 @@ fn the_root_scrolls_with_keys_and_fingers() {
     }
     finger(&mut ui, 21.0, PointerPhase::Move, 300.0);
     finger(&mut ui, 21.5, PointerPhase::Up, 300.0);
-    assert_eq!(page_at(&mut ui, 25.0, root).1, 300.0, "it follows the finger");
+    assert_eq!(page_at(&mut ui, 25.0, root).1, 300.0 - TOUCH_SLOP, "it follows the finger (the slop is not scrolled)");
 }
 
 /// A page with a list of its own: the list takes the wheel first, and the

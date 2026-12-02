@@ -1435,8 +1435,9 @@ fn haptic_of(haptic: RfHaptic) -> Option<pf::Haptic> {
     })
 }
 
-/// `rfPlayHaptic` (`prepare` false) and `rfPrepareHaptic` (true).
-fn do_haptic(app: RfApp, haptic: RfHaptic, prepare: bool) -> RfResult {
+/// `rfPlayHaptic` (`prepare` false: after `delay_ns`) and
+/// `rfPrepareHaptic` (true).
+fn do_haptic(app: RfApp, haptic: RfHaptic, delay_ns: u64, prepare: bool) -> RfResult {
     let name = if prepare { "rfPrepareHaptic" } else { "rfPlayHaptic" };
     let a = match unsafe { app_ref(app) } {
         Ok(a) => a,
@@ -1444,18 +1445,29 @@ fn do_haptic(app: RfApp, haptic: RfHaptic, prepare: bool) -> RfResult {
     };
     let Some(h) = haptic_of(haptic) else { return fail(RF_ERROR_INVALID_ARGUMENT, format!("{name}: {haptic} is not an RfHaptic")) };
     let st = a.st();
-    let done = if prepare { st.platform.prepare_haptic(h) } else { st.platform.haptic(h) };
+    let done = if prepare {
+        st.platform.prepare_haptic(h)
+    } else {
+        let at = (delay_ns > 0).then(|| rf_util::time::Instant::now() + std::time::Duration::from_nanos(delay_ns));
+        st.platform.haptic(pf::HapticInfo { haptic: h, at })
+    };
     if done { RF_SUCCESS } else { RF_EMPTY }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfPlayHaptic(app: RfApp, haptic: RfHaptic) -> RfResult {
-    guard(|| do_haptic(app, haptic, false))
+pub unsafe extern "C" fn rfPlayHaptic(app: RfApp, pInfo: *const RfHapticInfo) -> RfResult {
+    guard(|| {
+        let Some(info) = (unsafe { pInfo.as_ref() }) else { return crate::null_arg("pInfo") };
+        if info.sType != RF_STRUCTURE_TYPE_HAPTIC_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfPlayHaptic: RfHapticInfo.sType must be RF_STRUCTURE_TYPE_HAPTIC_INFO");
+        }
+        do_haptic(app, info.haptic, info.delayNs, false)
+    })
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfPrepareHaptic(app: RfApp, haptic: RfHaptic) -> RfResult {
-    guard(|| do_haptic(app, haptic, true))
+    guard(|| do_haptic(app, haptic, 0, true))
 }
 
 #[unsafe(no_mangle)]

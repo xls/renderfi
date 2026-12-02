@@ -349,7 +349,23 @@ A `Clip` holds one or two channels of `f32`, with 16 zero samples of
 padding at each end so the interpolators never need bounds checks. The
 player supports:
 
-- start and stop at a set frame (`play(at, from)`, `stop(at)`);
+- start and stop at a set frame (`play(at, from)`, `stop(at)`). Each
+  start makes a **voice**: the clip plays once (or in its loop) from that
+  frame. A start never takes the place of another start that waits, and
+  the voices of a player mix. So one track can play a short UI sound many
+  times, with overlaps, and many starts can be sent at once for later
+  frames. `stop(at)` stops every voice at that frame and cancels the
+  starts at that frame or later;
+- `ClipPlayer` (`Source::clip_player`) sets how many voices can play at
+  once (`max_voices`, 16 by default) and how many starts can wait
+  (`max_starts`, 64). When every voice plays, `steal` decides:
+  `Steal::Oldest` (the default) stops the voice that started first at the
+  new start's frame, `Steal::Skip` does not play the new start. A start
+  that finds the queue full is not played. `EngineStats` counts each
+  case (`starts_stolen`, `starts_skipped`, `starts_dropped`) and the
+  voices (`voices`, `peak_voices`), so no start is lost without a trace.
+  With `max_voices: 1` a start plays the clip from its start again: a
+  looped clip or a transport;
 - looping between two frames. The taps of the filter wrap around the
   loop, so the loop is seamless;
 - a speed parameter (varispeed, 0 to 16x). The step includes the ratio of
@@ -357,6 +373,20 @@ player supports:
 
 The position is fixed point: 32 bits of frames and 32 bits of fraction.
 So playback is the same on every machine.
+
+The voices and the queue of starts are allocated when the graph is
+compiled, on the app's thread. The audio thread only fills and empties
+them: no allocation, no lock. A track whose player has no voice and no
+start waiting does no work for its clip. All voices of a player share the
+track's gain, pan and speed.
+
+`Mixer::instant_of(frame)` says when an engine frame reaches the speaker,
+on the app's clock (`rf_util::time::Instant`): the time of the last
+callback, plus the frames between, plus
+`MixerConfig::output_latency_frames` (`MixerConfig::for_stream` takes it
+from the stream). An app uses it to do something else at the moment a
+sound is heard, for example a haptic at the frame of a click (see
+"Haptics" in [guide/app-loop.md](guide/app-loop.md#haptics)).
 
 Interpolation qualities:
 
@@ -437,7 +467,8 @@ steps are SIMD interpolation across frames and a pan law table.
 Each callback also measures its own time. `EngineStats` reports the last
 and the worst callback, the load (callback time divided by the audio
 time) and the overruns (callbacks that took longer than the audio they
-made).
+made). It also counts the clip player voices that play and their peak, and
+the starts that were stolen, skipped or dropped (see "The clip player").
 
 ## Decoders
 

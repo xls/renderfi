@@ -128,6 +128,7 @@ enum StructureType {
     RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99,
     RF_STRUCTURE_TYPE_SHARE_INFO = 100,
     RF_STRUCTURE_TYPE_CREDENTIAL_INFO = 101,
+    RF_STRUCTURE_TYPE_HAPTIC_INFO = 102,
 }
 
 // Kind of an RfInputEvent.
@@ -249,6 +250,7 @@ enum ActionEvent {
     RF_ACTION_TRANSITION_START = 51,
     RF_ACTION_TRANSITION_END = 52,
     RF_ACTION_TRANSITION_CANCEL = 53,
+    RF_ACTION_CANCEL = 54,
 }
 
 // How rfSetMotion moves a value.
@@ -1437,8 +1439,8 @@ class AccessBuilder {
 
 // A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread). [own: caller, destroy: rfDestroyApp]
 class App {
-    // Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
-    bool playHaptic(Haptic haptic);
+    // Play a haptic on the device, now or after a delay: iOS (the taptic engine), Android (performHapticFeedback), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change, or with delayNs for a set time (with a sound). RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
+    bool playHaptic(const HapticInfo &in info);
     // Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS).
     bool prepareHaptic(Haptic haptic);
     // The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
@@ -3089,6 +3091,14 @@ class ToolsInfo {
     ToolsInfo();
     ToolsInfo(const ToolsInfo &in other);
     ToolsInfo &opAssign(const ToolsInfo &in other);
+}
+
+// A haptic for rfPlayHaptic: which one, and when.
+class HapticInfo {
+    Haptic haptic;
+    // 0: play it now. Else play it this many nanoseconds after the call, from the timer closest to that time: Android a timer of the UI thread (about 1 ms); the web setTimeout; iOS and macOS the app's loop, which wakes for it (about 1 ms while it waits, later when a frame is drawn at that time).
+    uint64 delayNs;
+    HapticInfo();
 }
 
 // Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty.

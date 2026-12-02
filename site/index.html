@@ -40,7 +40,7 @@
           <h1>Write your own markup, or HTML. Build the UI with CSS. Ship it native.</h1>
           <p class="lead">renderfi is a GPU UI library in Rust. The UI is markup and real CSS; the app
             logic stays in your own language. The result starts fast, uses little memory and draws
-            on the GPU, on Linux, Windows, macOS and the web.</p>
+            on the GPU, on Linux, Windows, macOS, iOS, Android and the web.</p>
           <div class="buttons">
             <a class="button primary" href="demos/">Live demos</a>
             <a class="button" href="https://github.com/xls/renderfi">GitHub</a>
@@ -91,7 +91,7 @@
             </div>
             <div class="box">
               <h3>The GPU everywhere</h3>
-              <p>Vulkan on Linux, Direct3D 12 on Windows, Metal on macOS, WebGPU in the browser. A
+              <p>Vulkan on Linux and Android, Direct3D 12 on Windows, Metal on macOS and iOS, WebGPU in the browser. A
                 CPU renderer is an opt-in feature, for tests and machines without a GPU. Nothing comes
                 from crates.io.</p>
             </div>
@@ -249,7 +249,7 @@
       <section id="platforms">
         <div class="wrap">
           <h2>Platforms and bindings</h2>
-          <p class="intro">The same program runs in a native window and in the browser.</p>
+          <p class="intro">The same program runs on the desktop, on phones and in the browser.</p>
           <div class="grid two">
             <div class="box">
               <h3>Platforms and GPUs</h3>
@@ -260,6 +260,8 @@
                     <tr><td>Linux</td><td>Wayland, X11</td><td>Vulkan</td></tr>
                     <tr><td>Windows</td><td>Win32</td><td>Direct3D 12</td></tr>
                     <tr><td>macOS</td><td>AppKit</td><td>Metal</td></tr>
+                    <tr><td>iOS, iPadOS</td><td>UIKit</td><td>Metal</td></tr>
+                    <tr><td>Android</td><td>NativeActivity</td><td>Vulkan</td></tr>
                     <tr><td>Web</td><td>a canvas in the page</td><td>WebGPU</td></tr>
                   </tbody>
                 </table>

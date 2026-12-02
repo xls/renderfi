@@ -25,6 +25,11 @@ fn sheet(panel_attrs: &str, list_css: &str) -> TestApp<Widgets> {
     TestApp::markup(&markup, (400.0, 600.0))
 }
 
+/// What a drag does not scroll: a finger's slop (the mouse scrolls all of its drag).
+fn slop(touch: bool) -> f32 {
+    if touch { renderfi::TOUCH_SLOP } else { 0.0 }
+}
+
 fn scroll_top(app: &TestApp<Widgets>, sel: &str) -> f32 {
     app.ui.scroll_offset(app.node(&id(sel))).1
 }
@@ -82,7 +87,7 @@ fn a_list_that_has_scrolled_takes_the_drag_down() {
         set_scroll_top(app, "list", 200.0);
         let a = drag(app, touch, "list", 0.0, 80.0);
         assert!(pans(&a).is_empty(), "touch {touch}: {:?}", a.names());
-        assert_eq!(scroll_top(app, "list"), 120.0);
+        assert_eq!(scroll_top(app, "list"), 120.0 + slop(touch));
     });
 }
 
@@ -91,7 +96,7 @@ fn a_drag_up_from_a_list_at_its_top_scrolls_it() {
     both(r#"gesture-axis="y""#, "", |app, touch| {
         let a = drag(app, touch, "list", 0.0, -80.0);
         assert!(pans(&a).is_empty(), "touch {touch}: {:?}", a.names());
-        assert_eq!(scroll_top(app, "list"), 80.0);
+        assert_eq!(scroll_top(app, "list"), 80.0 - slop(touch));
     });
 }
 
@@ -163,7 +168,7 @@ fn a_recognizer_with_touch_action_pan_y_leaves_the_drag_to_a_list_that_scrolls()
         set_scroll_top(app, "list", 100.0);
         let a = drag(app, touch, "list", 0.0, -60.0);
         assert!(pans(&a).is_empty(), "touch {touch}: {:?}", a.names());
-        assert_eq!(scroll_top(app, "list"), 160.0);
+        assert_eq!(scroll_top(app, "list"), 160.0 - slop(touch));
         // at the top, down: the recognizer
         set_scroll_top(app, "list", 0.0);
         let a = drag(app, touch, "list", 0.0, 60.0);
@@ -183,7 +188,7 @@ fn a_horizontal_pan_around_a_vertical_list_takes_the_sideways_drags() {
         assert_eq!(scroll_top(app, "list"), 0.0);
         let a = drag(app, touch, "list", 2.0, -80.0);
         assert!(pans(&a).is_empty());
-        assert_eq!(scroll_top(app, "list"), 80.0, "up: the list scrolls");
+        assert!((scroll_top(app, "list") - (80.0 - slop(touch))).abs() < 0.01, "up: the list scrolls");
     });
 }
 
@@ -210,11 +215,12 @@ fn nested_scrollers_chain_to_the_outer_one_then_to_the_pan() {
         // the list at its top, down: the page scrolls back
         let a = drag(&mut app, touch, "list", 0.0, 30.0);
         assert!(pans(&a).is_empty(), "touch {touch}: {:?}", a.names());
-        assert_eq!((scroll_top(&app, "list"), scroll_top(&app, "page")), (0.0, 20.0));
+        let page = 20.0 + slop(touch);
+        assert_eq!((scroll_top(&app, "list"), scroll_top(&app, "page")), (0.0, page));
         // up: the list first
         let a = drag(&mut app, touch, "list", 0.0, -30.0);
         assert!(pans(&a).is_empty());
-        assert_eq!((scroll_top(&app, "list"), scroll_top(&app, "page")), (30.0, 20.0));
+        assert_eq!((scroll_top(&app, "list"), scroll_top(&app, "page")), (30.0 - slop(touch), page));
         // both at their top, down: the panel
         set_scroll_top(&mut app, "list", 0.0);
         set_scroll_top(&mut app, "page", 0.0);

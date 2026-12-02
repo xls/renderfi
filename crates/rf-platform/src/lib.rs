@@ -407,6 +407,24 @@ pub enum Haptic {
     Error,
 }
 
+/// A haptic to play now or at a set time ([`Platform::haptic`]). A
+/// [`Haptic`] alone is one to play now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HapticInfo {
+    pub haptic: Haptic,
+    /// When to play it, on the app's clock (`rf_util::time::Instant`).
+    /// `None`, or a time that has passed: now. For a sound and a haptic at
+    /// the same moment, `rf_audio::Mixer::instant_of` gives the time of
+    /// the sound's frame.
+    pub at: Option<rf_util::time::Instant>,
+}
+
+impl From<Haptic> for HapticInfo {
+    fn from(haptic: Haptic) -> HapticInfo {
+        HapticInfo { haptic, at: None }
+    }
+}
+
 /// What the system looks like: the user's settings that an app should
 /// follow. See [`Platform::appearance`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -848,6 +866,9 @@ struct Shared {
     next_id: u64,
     /// `RF_PLATFORM_LOG`: how the loop spends its time (`backend::loop_log`).
     loop_log: backend::loop_log::LoopLog,
+    /// Haptics that wait for their time, the first one first
+    /// ([`Platform::haptic`] on a backend without its own timer).
+    haptics_due: Vec<(rf_util::time::Instant, Haptic)>,
 }
 
 /// A window. Dropping it closes the window.
@@ -996,7 +1017,7 @@ impl Platform {
         Platform::from_backend(Box::new(backend::headless::HeadlessBackend::new()))
     }
     fn from_backend(backend: Box<dyn BackendImpl>) -> Platform {
-        Platform { shared: Rc::new(RefCell::new(Shared { backend, next_id: 1, loop_log: Default::default() })) }
+        Platform { shared: Rc::new(RefCell::new(Shared { backend, next_id: 1, loop_log: Default::default(), haptics_due: Vec::new() })) }
     }
     /// The backend, for one call. A call from inside `wait_events` (an
     /// app handler) cannot have it: that is a bug of the caller.
@@ -1025,15 +1046,22 @@ impl Platform {
     /// Also returns (maybe with no events) after [`Waker::wake`].
     /// The headless backend never blocks forever: with `None` and nothing
     /// queued it returns at once, unless a [`Waker`] exists that could wake it.
+    ///
+    /// A haptic that waits for its time ([`HapticInfo::at`]) ends the wait
+    /// then; it plays before this returns.
     pub fn wait_events(&mut self, timeout: Option<std::time::Duration>) -> Vec<Event> {
         // the wait and the system's event handlers: the profiler shows this
         // time as "wait" (and "loop.dispatch" inside it as input)
         rf_trace::zone!("loop.wait");
+        let timeout = self.play_due_haptics(timeout);
         if !backend::log_enabled() {
-            return self.imp().wait_events(timeout);
+            let events = self.imp().wait_events(timeout);
+            self.play_due_haptics(None);
+            return events;
         }
         let called = rf_util::time::Instant::now();
         let events = self.imp().wait_events(timeout);
+        self.play_due_haptics(None);
         let line = self.shared.borrow_mut().loop_log.turn(called, rf_util::time::Instant::now(), events.len());
         if let Some(line) = line {
             backend::trace!("{line}");
@@ -1118,14 +1146,66 @@ impl Platform {
     pub fn preferred_dark_calls(&self) -> Vec<Option<bool>> {
         self.imp().preferred_dark_calls()
     }
-    /// Plays `haptic` on the device: iOS (`UIFeedbackGenerator`), macOS
-    /// (a Force Touch trackpad: `NSHapticFeedbackManager`), the web
-    /// (`navigator.vibrate`, where the browser has it). True when this
-    /// system can play it (the user may still have turned haptics off);
-    /// false on systems without haptics (Linux, Windows). Cheap: call it
-    /// at the moment of the change, not ahead.
-    pub fn haptic(&self, haptic: Haptic) -> bool {
-        self.imp().haptic(haptic)
+    /// Plays a haptic on the device: iOS (`UIFeedbackGenerator`), macOS
+    /// (a Force Touch trackpad: `NSHapticFeedbackManager`), Android
+    /// (`performHapticFeedback`), the web (`navigator.vibrate`, where the
+    /// browser has it). Give a [`Haptic`] to play it now, or a
+    /// [`HapticInfo`] with a time to play it then (with a sound, for
+    /// example). True when this system can play it (the user may still
+    /// have turned haptics off); false on systems without haptics (Linux,
+    /// Windows). Cheap.
+    ///
+    /// A haptic at a time plays from the timer closest to it:
+    /// - Android: a timer of the system's UI thread (`Handler`), which is
+    ///   not the thread that draws: within about 1 ms;
+    /// - the web: `setTimeout`: within a few ms while the page is not busy;
+    /// - iOS, macOS and the headless platform: the app's loop wakes for it
+    ///   ([`Platform::wait_events`]): within about 1 ms while the loop
+    ///   waits; a frame that is drawn at that time makes it late by the
+    ///   rest of that frame's work (UIKit and AppKit play haptics only on
+    ///   the main thread, which also draws).
+    pub fn haptic(&self, info: impl Into<HapticInfo>) -> bool {
+        let info = info.into();
+        let now = rf_util::time::Instant::now();
+        let Some(at) = info.at.filter(|at| *at > now) else { return self.imp().haptic(info.haptic) };
+        if let Some(played) = self.imp().haptic_after(info.haptic, at.saturating_duration_since(now)) {
+            return played;
+        }
+        if !self.imp().has_haptics() {
+            return false;
+        }
+        let mut sh = self.shared.borrow_mut();
+        let i = sh.haptics_due.partition_point(|(t, _)| *t <= at);
+        sh.haptics_due.insert(i, (at, info.haptic));
+        true
+    }
+
+    /// Plays the waiting haptics whose time came. Gives `timeout`, made
+    /// shorter so that a wait ends at the next waiting haptic.
+    fn play_due_haptics(&self, timeout: Option<std::time::Duration>) -> Option<std::time::Duration> {
+        if self.shared.borrow().haptics_due.is_empty() {
+            return timeout;
+        }
+        let now = rf_util::time::Instant::now();
+        let due: Vec<Haptic> = {
+            let mut sh = self.shared.borrow_mut();
+            let n = sh.haptics_due.partition_point(|(at, _)| *at <= now);
+            sh.haptics_due.drain(..n).map(|(_, h)| h).collect()
+        };
+        for h in due {
+            self.imp().haptic(h);
+        }
+        let next = self.shared.borrow().haptics_due.first().map(|(at, _)| at.saturating_duration_since(now));
+        match (timeout, next) {
+            (Some(t), Some(n)) => Some(t.min(n)),
+            (t, n) => t.or(n),
+        }
+    }
+
+    /// Haptics that wait for their time ([`HapticInfo::at`]) and that the
+    /// app's loop will play (the backend has no timer of its own for them).
+    pub fn haptics_waiting(&self) -> usize {
+        self.shared.borrow().haptics_due.len()
     }
     /// Gets `haptic` ready, so that the first [`Platform::haptic`] of its
     /// kind comes on time. iOS wakes the taptic engine for a few seconds

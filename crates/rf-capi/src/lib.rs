@@ -1100,6 +1100,7 @@ fn action_event_to_c(name: &str) -> RfActionEvent {
         "click" => RF_ACTION_CLICK,
         "press" => RF_ACTION_PRESS,
         "release" => RF_ACTION_RELEASE,
+        "cancel" => RF_ACTION_CANCEL,
         "change" => RF_ACTION_CHANGE,
         "submit" => RF_ACTION_SUBMIT,
         "drag-start" => RF_ACTION_DRAG_START,

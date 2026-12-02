@@ -1,0 +1,28 @@
+<!-- Gap 533: a finger that starts a drag on any element scrolls the page around it: a button, a link, a
+     node with press and click handlers, a text field, a <video>, a button that holds a <video>, a card of
+     a sideways list (the card scrolls the list sideways and the page up and down).
+     Chromium 155 (a touch drag of 200 px in 12 moves, CDP Input.dispatchTouchEvent): the page scrolls 185
+     from every box (its slop of 15 px is not scrolled), and no box gets a click. renderfi's slop is 10 px:
+     190. The step (web_probes.rs `drag_from_each`) drags from each box and checks the page and the actions,
+     then drags a card sideways and checks the list of cards.
+     The <video> here is the core's (a box with a poster). The video player of rf-video is a native
+     widget: crates/rf-video/tests/video.rs has the same drag on it. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<div id="list" style="position: absolute; inset: 0; overflow-y: auto">
+  <div id="plain" style="height: 80px; background: #ccc">plain</div>
+  <button id="button" type="button" style="display: block; width: 100%; height: 80px" on-click="b.click">button</button>
+  <a id="link" href="#there" style="display: block; height: 80px" on-click="a.click">link</a>
+  <div id="press" style="height: 80px; background: #9c9" on-press="p.press" on-release="p.release" on-click="p.click">on-press</div>
+  <input id="input" value="words" style="display: block; box-sizing: border-box; width: 100%; height: 80px">
+  <video id="video" src="none.mp4" muted playsinline style="display: block; width: 100%; height: 80px; background: #333"/>
+  <button id="button-video" type="button" style="display: block; width: 100%; height: 80px; padding: 0" on-click="bv.click"><video src="none.mp4" muted playsinline style="display: block; width: 100%; height: 80px; background: #333"/></button>
+  <div id="rail" style="display: flex; gap: 20px; height: 100px; overflow-x: auto">
+    <button id="card" type="button" style="flex: none; width: 150px; height: 100px" on-click="card.click">card</button>
+    <button type="button" style="flex: none; width: 150px; height: 100px" on-click="card.click">card</button>
+    <button type="button" style="flex: none; width: 150px; height: 100px" on-click="card.click">card</button>
+    <button type="button" style="flex: none; width: 150px; height: 100px" on-click="card.click">card</button>
+  </div>
+  <div style="height: 3000px; background: linear-gradient(#a33, #33a)"></div>
+</div>
+</body>

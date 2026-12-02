@@ -137,6 +137,7 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO 99
   RF_STRUCTURE_TYPE_SHARE_INFO 100
   RF_STRUCTURE_TYPE_CREDENTIAL_INFO 101
+  RF_STRUCTURE_TYPE_HAPTIC_INFO 102
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -248,6 +249,7 @@ enum RfActionEvent
   RF_ACTION_TRANSITION_START 51
   RF_ACTION_TRANSITION_END 52
   RF_ACTION_TRANSITION_CANCEL 53
+  RF_ACTION_CANCEL 54
 enum RfMotionKind
   RF_MOTION_KIND_SET 0
   RF_MOTION_KIND_SPRING 1
@@ -1480,7 +1482,12 @@ enum RfHaptic
   RF_HAPTIC_SUCCESS 6
   RF_HAPTIC_WARNING 7
   RF_HAPTIC_ERROR 8
-fn rfPlayHaptic(RfApp, RfHaptic) -> RfResult
+struct RfHapticInfo size=32 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  haptic offset=16 size=4
+  delayNs offset=24 size=8
+fn rfPlayHaptic(RfApp, const RfHapticInfo*) -> RfResult
 fn rfPrepareHaptic(RfApp, RfHaptic) -> RfResult
 fn rfSetPreventQuit(RfApp, RfBool32) -> RfResult
 fn rfOpenSavedState(RfApp, const RfSavedStateInfo*) -> RfResult

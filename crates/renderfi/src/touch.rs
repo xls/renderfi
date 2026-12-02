@@ -8,9 +8,15 @@
 //! - **Scroll, not select.** A finger that moves more than
 //!   [`crate::TOUCH_SLOP`] drags the scroll container under it (every
 //!   container, not only `scroll-drag: mouse` ones), as far as
-//!   `touch-action` allows. It flings on when the finger leaves. A press
-//!   that turns into a scroll is not a click and loses `:active`. Plain
-//!   text is not selected, and a drag on a text field scrolls.
+//!   `touch-action` allows. It does not matter what is under the finger:
+//!   a button, a link, a video, a node with `on-click`. Only what uses
+//!   the drag itself keeps it (`on-drag`, a `draggable` node, a pan
+//!   recognizer, a pointer capture, a native widget that used the
+//!   press). The slop is not scrolled, and a drag that starts mostly
+//!   along one axis stays on it. It flings on when the finger leaves. A
+//!   press that turns into a scroll is not a click and loses `:active`,
+//!   and its `on-release` gets "cancel" (the web's `pointercancel`).
+//!   Plain text is not selected, and a drag on a text field scrolls.
 //! - **Tap.** A finger that goes up without moving clicks at once (no
 //!   wait for a double tap). The focus moves on the tap, not on the touch,
 //!   so a touch that scrolls keeps the focus. A tap on a text field gives

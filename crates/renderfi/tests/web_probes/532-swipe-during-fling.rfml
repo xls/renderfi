@@ -1,0 +1,16 @@
+<!-- Gap 532: a finger that comes down on a sideways pan recognizer (on-pan, gesture-axis="x") while the
+     scroll container around it still flings. Browsers (Chrome on Android, Safari on iOS): the touch stops
+     the fling, and the drag that follows takes its own way: a sideways drag on a box with
+     `touch-action: pan-y` goes to the page's pointer events.
+     renderfi gave the whole press to the list that it stopped, so the swipe got no pan at all.
+     The step (web_probes.rs `swipe_during_fling`): a finger flicks the list up (it flings on), and
+     80 ms later a finger swipes 200 px to the left on #swipe; the app moves the box by the pan
+     (`transform`), so the box ends 200 px to the left. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<div id="list" style="position: absolute; inset: 0; overflow-y: auto">
+  <div style="height: 300px; background: #ccc"></div>
+  <div id="swipe" on-pan="swipe.pan" gesture-axis="x" style="height: 200px; background: #36c; touch-action: pan-y"></div>
+  <div style="height: 3000px; background: linear-gradient(#a33, #33a)"></div>
+</div>
+</body>

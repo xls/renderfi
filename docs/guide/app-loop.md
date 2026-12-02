@@ -904,11 +904,41 @@ Input methods write Chinese, Japanese, Korean and more. They are off until the f
 `platform.haptic(Haptic::Selection)` plays a short feedback that the user
 feels: `Selection` (a picker turned, a toggle switched), `Light`, `Medium`,
 `Heavy`, `Soft`, `Rigid` (taps), `Success`, `Warning`, `Error`. iOS plays
-them with its feedback generators, macOS on a Force Touch trackpad, the web
-with `navigator.vibrate`; it returns false on systems without haptics. Call
-it at the moment of the change. C: `rfPlayHaptic(app, RF_HAPTIC_SELECTION)`
-(`RF_EMPTY` without haptics). The headless platform records the calls
-(`platform.haptic_calls()`), for tests.
+them with its feedback generators, Android with `performHapticFeedback`,
+macOS on a Force Touch trackpad, the web with `navigator.vibrate`; it
+returns false on systems without haptics. Call it at the moment of the
+change. C: `rfPlayHaptic(app, &info)` with an `RfHapticInfo` whose
+`haptic` is `RF_HAPTIC_SELECTION` (`RF_EMPTY` without haptics). The
+headless platform records the calls (`platform.haptic_calls()`), for
+tests.
+
+A haptic can also wait for a set time: give a `HapticInfo` with `at`, a
+time on the app's clock (`rf_util::time::Instant`). To feel a tap at the
+moment a sound is heard, take the time of the sound's engine frame from
+rf-audio's `mixer.instant_of(frame)` (docs/audio.md, "The clip player"):
+
+```rust
+// from: crates/rf-platform/tests/haptics.rs#haptic-with-sound
+/// A tap that the user hears and feels at the same moment. `heard` is
+/// when the click's frame reaches the speaker:
+/// `mixer.instant_of(frame)` of rf-audio.
+fn tap_with_click(platform: &Platform, heard: Option<Instant>) -> bool {
+    platform.haptic(HapticInfo { haptic: Haptic::Light, at: heard })
+}
+```
+
+The haptic plays from the timer closest to that time:
+
+| System | Timer | How close |
+|---|---|---|
+| Android | a `Handler` of the Java UI thread, which does not draw | about 1 ms |
+| The web | `setTimeout` | a few ms while the page is not busy |
+| iOS, macOS, headless | the app's loop: `wait_events` ends at the haptic's time and plays it | about 1 ms while the loop waits; a frame that is drawn at that time makes it late by the rest of that frame's work |
+
+UIKit and AppKit play haptics only on the main thread, which also draws, so
+on iOS a busy frame can delay a haptic. The taptic engine adds its own
+delay when it sleeps: call `prepare_haptic` first (below). In C,
+`RfHapticInfo.delayNs` plays the haptic that long after the call (0: now).
 
 On iOS the first haptic of a kind can come late: the taptic engine must
 wake first. `platform.prepare_haptic(Haptic::Selection)` wakes it for a few

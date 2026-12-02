@@ -702,6 +702,12 @@ _Static_assert(offsetof(RfToolsInfo, flags) == 16, "offset of RfToolsInfo.flags"
 _Static_assert(offsetof(RfToolsInfo, protocol) == 20, "offset of RfToolsInfo.protocol");
 _Static_assert(offsetof(RfToolsInfo, appName) == 24, "offset of RfToolsInfo.appName");
 _Static_assert(offsetof(RfToolsInfo, appNameLength) == 32, "offset of RfToolsInfo.appNameLength");
+_Static_assert(sizeof(RfHapticInfo) == 32, "size of RfHapticInfo");
+_Static_assert(_Alignof(RfHapticInfo) == 8, "alignment of RfHapticInfo");
+_Static_assert(offsetof(RfHapticInfo, sType) == 0, "offset of RfHapticInfo.sType");
+_Static_assert(offsetof(RfHapticInfo, pNext) == 8, "offset of RfHapticInfo.pNext");
+_Static_assert(offsetof(RfHapticInfo, haptic) == 16, "offset of RfHapticInfo.haptic");
+_Static_assert(offsetof(RfHapticInfo, delayNs) == 24, "offset of RfHapticInfo.delayNs");
 _Static_assert(sizeof(RfShareInfo) == 80, "size of RfShareInfo");
 _Static_assert(_Alignof(RfShareInfo) == 8, "alignment of RfShareInfo");
 _Static_assert(offsetof(RfShareInfo, sType) == 0, "offset of RfShareInfo.sType");
@@ -1598,6 +1604,7 @@ _Static_assert(RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO == 98, "RF_STRUCTURE_TYPE_TE
 _Static_assert(RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO == 99, "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO");
 _Static_assert(RF_STRUCTURE_TYPE_SHARE_INFO == 100, "RF_STRUCTURE_TYPE_SHARE_INFO");
 _Static_assert(RF_STRUCTURE_TYPE_CREDENTIAL_INFO == 101, "RF_STRUCTURE_TYPE_CREDENTIAL_INFO");
+_Static_assert(RF_STRUCTURE_TYPE_HAPTIC_INFO == 102, "RF_STRUCTURE_TYPE_HAPTIC_INFO");
 _Static_assert(RF_INPUT_POINTER_MOVE == 0, "RF_INPUT_POINTER_MOVE");
 _Static_assert(RF_INPUT_POINTER_DOWN == 1, "RF_INPUT_POINTER_DOWN");
 _Static_assert(RF_INPUT_POINTER_UP == 2, "RF_INPUT_POINTER_UP");
@@ -1703,6 +1710,7 @@ _Static_assert(RF_ACTION_TRANSITION_RUN == 50, "RF_ACTION_TRANSITION_RUN");
 _Static_assert(RF_ACTION_TRANSITION_START == 51, "RF_ACTION_TRANSITION_START");
 _Static_assert(RF_ACTION_TRANSITION_END == 52, "RF_ACTION_TRANSITION_END");
 _Static_assert(RF_ACTION_TRANSITION_CANCEL == 53, "RF_ACTION_TRANSITION_CANCEL");
+_Static_assert(RF_ACTION_CANCEL == 54, "RF_ACTION_CANCEL");
 _Static_assert(RF_MOTION_KIND_SET == 0, "RF_MOTION_KIND_SET");
 _Static_assert(RF_MOTION_KIND_SPRING == 1, "RF_MOTION_KIND_SPRING");
 _Static_assert(RF_MOTION_KIND_DECAY == 2, "RF_MOTION_KIND_DECAY");
