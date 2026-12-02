@@ -556,3 +556,20 @@ fn warming_many_pictures_keeps_to_the_cache_budget() {
     assert_eq!(ui.image_pixel_size("w/1.fake"), Some((20, 20)), "the picture on screen stays");
     assert!(ui.image_pixel_size("w/7.fake").is_some_and(|(w, _)| w < 20), "a warmed one is a preview now");
 }
+
+/// Gap 522, with a render target: a node whose picture is taken away
+/// (`destroy_target` calls `remove_image`) draws nothing in the next frame,
+/// also when its box keeps its size. A GPU backend made the target again
+/// from the picture the node still held.
+#[test]
+fn a_node_whose_picture_is_taken_away_draws_none() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui.load_markup(r#"<box style="padding: 10"><image id="thumb" src="copy" style="width: 120; height: 40"/></box>"#).unwrap();
+    ui.set_root(root).unwrap();
+    ui.create_target("copy", 120, 40);
+    let images = |ui: &mut Ui| ui.prepare_frame(200.0, 120.0).0.flatten().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Image { .. })).count();
+    assert_eq!(images(&mut ui), 1);
+    ui.destroy_target("copy");
+    assert_eq!(images(&mut ui), 0, "the node still draws the target");
+    ui.take_warnings();
+}

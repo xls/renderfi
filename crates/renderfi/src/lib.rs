@@ -1448,7 +1448,11 @@ impl Ui {
     /// and a node whose style uses it in a `url()` is styled again. The
     /// rest of the page keeps its styles and boxes.
     fn image_changed(&mut self, name: &str) {
+        let image = self.images.get(name).cloned();
         for n in self.nodes_showing(name) {
+            // (the node holds the picture it showed: it shows the new one,
+            // or none, also when its box keeps its size)
+            self.frame.set_shown_image(n, image.clone());
             self.frame.invalidate_layout_of(n);
         }
         if self.frame.css_names.contains(name) {

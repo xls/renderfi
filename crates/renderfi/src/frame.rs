@@ -6243,6 +6243,15 @@ impl FrameState {
         true
     }
 
+    /// The picture of the `image` node `node` was replaced (`Some`) or
+    /// taken away (`None`): the node draws that from now on, before its
+    /// next layout (`Ui::remove_image`, a picture of a new size).
+    pub(crate) fn set_shown_image(&mut self, node: NodeId, image: Option<Arc<rf_render::Image>>) {
+        let Some(l) = node.index().and_then(|i| self.layouts.get_mut(i)).and_then(Option::as_mut).filter(|l| l.id == node) else { return };
+        l.edit_rare(image.is_none(), |r| r.image = image.map(Graphic::Pixels));
+        self.kept.touch(node);
+    }
+
     pub(crate) fn text_cache(&self) -> &RefCell<TextCache> {
         &self.text_cache
     }
