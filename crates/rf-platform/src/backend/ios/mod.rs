@@ -434,7 +434,10 @@ impl WindowState {
             (size, [insets.top as f32, insets.right as f32, insets.bottom as f32, insets.left as f32])
         };
         self.refresh_frame_interval();
-        let changed = size != self.size.replace(size) || safe != self.safe_area.replace(safe);
+        // (both are stored: no `||` that stops early)
+        let size_changed = size != self.size.replace(size);
+        let safe_changed = safe != self.safe_area.replace(safe);
+        let changed = size_changed || safe_changed;
         if !changed && !always {
             return;
         }
