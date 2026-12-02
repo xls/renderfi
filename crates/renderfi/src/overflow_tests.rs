@@ -192,7 +192,7 @@ fn a_transform_that_changes_changes_the_scroll_size() {
     assert_eq!(ui.frame.max_scroll(s), (0.0, 0.0));
     // one change at a time, a second apart (changes close together are a
     // transform the app moves frame after frame: see below)
-    let mut at = |ui: &mut Ui, t: f64, style: &str| {
+    let at = |ui: &mut Ui, t: f64, style: &str| {
         ui.set_time(t);
         if !style.is_empty() {
             ui.set_style(b, style).unwrap();
