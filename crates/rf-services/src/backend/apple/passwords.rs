@@ -29,6 +29,8 @@ const CANCELED: isize = 1001;
 struct State {
     id: RequestId,
     handle: Handle,
+    /// macOS: the window of the sheet.
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
     parent: ParentWindow,
     /// The controller (owned): it must live until the answer.
     controller: Id,

@@ -66,7 +66,7 @@ use crate::ParentWindow;
 /// macOS 10.15 and iOS 13 have `ASAuthorizationPasswordProvider`.
 #[cfg(feature = "credentials")]
 pub(crate) fn can_pick_password() -> bool {
-    !class!("ASAuthorizationPasswordProvider").is_null()
+    !rf_objc::class!("ASAuthorizationPasswordProvider").is_null()
 }
 #[cfg(target_os = "ios")]
 use crate::Share;
