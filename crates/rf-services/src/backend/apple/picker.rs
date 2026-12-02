@@ -1,11 +1,11 @@
 //! iOS: `UIDocumentPickerViewController` (iOS 14) for files and folders,
-//! the Documents folder for saving, `UIApplication` for opening URLs.
-//! Runs on the main thread.
+//! the Documents folder for saving, `UIApplication` for opening URLs,
+//! `UIActivityViewController` for sharing. Runs on the main thread.
 //!
 //! - Open: the picker copies the chosen files into the app's own space
 //!   (`asCopy`), so the paths can be read at once and stay readable.
-//!   Filters: the extensions of all filters together (`UTType` of each
-//!   extension); `*` allows every file.
+//!   Filters: the extensions and MIME types of all filters together
+//!   (`UTType` of each); `*` allows every file.
 //! - Folder: the picker gives a folder of the Files app with
 //!   security-scoped access, which is started here and kept while the app
 //!   runs.
@@ -15,13 +15,17 @@
 //!   `LSSupportsOpeningDocumentsInPlace` in the Info.plist (the build script
 //!   sets both) the Files app shows the folder under the app's name. A
 //!   file that exists gets " 2", " 3", ... before its extension.
+//! - Share: the share sheet with the text, the URL (an `NSURL`) and the
+//!   files (file URLs). The title is not shown (the sheet has no place for
+//!   it). On an iPad the sheet is a popover: it points at the middle of the
+//!   top view controller's view, with no arrow. `Event::Shared` comes when
+//!   it was presented.
 
-use super::{ns, save_path};
-use rf_objc::{Bool, ClassBuilder, Id, NIL, Sel, array_items, block1, class, imp, msg, ns_array, sel, url_path};
-use crate::backend::DialogKind;
-use crate::{Event, FileDialog, Handle, RequestId};
+use super::ns;
+use rf_objc::{Bool, ClassBuilder, Id, NIL, NSPoint, NSRect, Sel, array_items, block1, class, file_nsurl, imp, msg, msg_stret, ns_array, sel, url_path};
+use crate::backend::{DialogKind, documents, file_types, save_path};
+use crate::{Event, FileDialog, Handle, RequestId, Share};
 use std::ffi::c_void;
-use std::path::PathBuf;
 use std::sync::OnceLock;
 
 #[link(name = "UniformTypeIdentifiers", kind = "framework")]
@@ -102,21 +106,63 @@ unsafe fn content_types(kind: DialogKind, d: &FileDialog) -> Vec<Id> {
             return vec![by_id("public.folder")];
         }
         let mut types = Vec::new();
-        for p in d.filters.iter().flat_map(|f| &f.patterns) {
-            if p == "*" || p == "*.*" {
-                return vec![by_id("public.item")];
-            }
-            if let Some(e) = p.strip_prefix("*.").filter(|e| !e.contains(['*', '?', '/'])) {
-                let t: Id = msg![_; class!("UTType"), "typeWithFilenameExtension:", ns(e)];
-                if !t.is_null() {
-                    types.push(t);
-                }
+        for t in file_types(d).unwrap_or_default() {
+            let t: Id = if t.contains('/') {
+                msg![_; class!("UTType"), "typeWithMIMEType:", ns(&t)]
+            } else {
+                msg![_; class!("UTType"), "typeWithFilenameExtension:", ns(&t)]
+            };
+            if !t.is_null() {
+                types.push(t);
             }
         }
         if types.is_empty() {
             types.push(by_id("public.item"));
         }
         types
+    }
+}
+
+/// The share sheet with what `s` holds.
+pub(super) fn share(id: RequestId, s: &Share, handle: Handle) {
+    // SAFETY: documented NSURL, UIActivityViewController and
+    // UIPopoverPresentationController methods on the main thread; the
+    // controller is retained by its presenter.
+    unsafe {
+        let Some(top) = top_controller() else {
+            handle.failed(id, "no window to show the share sheet on");
+            return;
+        };
+        let mut items: Vec<Id> = Vec::new();
+        if !s.text.is_empty() {
+            items.push(ns(&s.text));
+        }
+        if !s.url.is_empty() {
+            let u: Id = msg![_; class!("NSURL"), "URLWithString:", ns(&s.url)];
+            items.push(if u.is_null() { ns(&s.url) } else { u });
+        }
+        items.extend(s.files.iter().map(|p| file_nsurl(p)));
+        let sheet: Id = msg![_; class!("UIActivityViewController"), "alloc"];
+        let sheet: Id = msg![Id: sheet, "initWithActivityItems:applicationActivities:", ns_array(&items) => Id, NIL => Id];
+        if sheet.is_null() {
+            handle.failed(id, "no share sheet");
+            return;
+        }
+        // an iPad shows it as a popover, which needs a place, else UIKit
+        // stops the app
+        let popover: Id = msg![_; sheet, "popoverPresentationController"];
+        if !popover.is_null() {
+            let view: Id = msg![_; top, "view"];
+            let b = msg_stret![NSRect; view, "bounds"];
+            let middle = NSRect { origin: NSPoint { x: b.origin.x + b.size.width / 2.0, y: b.origin.y + b.size.height / 2.0 }, ..NSRect::default() };
+            msg![(): popover, "setSourceView:", view => Id];
+            msg![(): popover, "setSourceRect:", middle => NSRect];
+            // UIPopoverArrowDirection: none
+            msg![(): popover, "setPermittedArrowDirections:", 0usize => usize];
+        }
+        msg![(): top, "presentViewController:animated:completion:", sheet => Id, true => bool, NIL => Id];
+        msg![(): sheet, "release"];
+        handle.send(Event::Shared { request: id });
     }
 }
 
@@ -144,13 +190,6 @@ unsafe fn top_controller() -> Option<Id> {
         }
         None
     }
-}
-
-/// The app's Documents folder (made when missing).
-fn documents() -> PathBuf {
-    let dir = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join("Documents");
-    let _ = std::fs::create_dir_all(&dir);
-    dir
 }
 
 /// `RfDocumentPickerDelegate`: the answer of a picker.

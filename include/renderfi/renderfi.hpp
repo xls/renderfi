@@ -83,6 +83,7 @@ template <> inline RfTerminalInfo init<RfTerminalInfo>() { RfTerminalInfo v{}; v
 template <> inline RfTerminalFindInfo init<RfTerminalFindInfo>() { RfTerminalFindInfo v{}; v.sType = RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO; return v; }
 template <> inline RfPropertyEvent init<RfPropertyEvent>() { RfPropertyEvent v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT; return v; }
 template <> inline RfToolsInfo init<RfToolsInfo>() { RfToolsInfo v{}; v.sType = RF_STRUCTURE_TYPE_TOOLS_INFO; return v; }
+template <> inline RfShareInfo init<RfShareInfo>() { RfShareInfo v{}; v.sType = RF_STRUCTURE_TYPE_SHARE_INFO; return v; }
 template <> inline RfCodeDiagnostic init<RfCodeDiagnostic>() { RfCodeDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC; return v; }
 template <> inline RfCodeMarker init<RfCodeMarker>() { RfCodeMarker v{}; v.sType = RF_STRUCTURE_TYPE_CODE_MARKER; return v; }
 template <> inline RfCodeEvent init<RfCodeEvent>() { RfCodeEvent v{}; v.sType = RF_STRUCTURE_TYPE_CODE_EVENT; return v; }
@@ -1681,7 +1682,7 @@ struct AppEvent {
     RfBool32 highContrast{};
     /// Straight alpha 0xAARRGGBB; 0 when the system has none.
     uint32_t accentColor{};
-    /// The id rfShowFileDialog or rfOpenUrl gave.
+    /// The id rfShowFileDialog, rfOpenUrl or rfShare gave.
     uint64_t request{};
     /// UTF-8, valid until the next rfNextAppEvent.
     std::string_view text{};
@@ -1958,6 +1959,32 @@ struct ToolsInfo {
         return v;
     }
     operator RfToolsInfo() const { return c(); }
+};
+
+/// Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty.
+/// The C++ form of RfShareInfo: `c()` gives the C struct.
+struct ShareInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_SHARE_INFO;
+    const void* pNext = nullptr;
+    /// A title or subject. iOS does not show it.
+    std::string_view title{};
+    std::string_view text{};
+    /// A link. Android sends it as text, after text on a line of its own.
+    std::string_view url{};
+    /// Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs).
+    std::string_view files{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfShareInfo c() const {
+        RfShareInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.title = title.data(); v.titleLength = title.size();
+        v.text = text.data(); v.textLength = text.size();
+        v.url = url.data(); v.urlLength = url.size();
+        v.files = files.data(); v.filesLength = files.size();
+        return v;
+    }
+    operator RfShareInfo() const { return c(); }
 };
 
 /// A problem in the text: a squiggly line with a message on hover.
@@ -5358,6 +5385,9 @@ public:
     uint64_t showFileDialog(const rf::FileDialogInfo& pInfo) { RfFileDialogInfo pInfo_ = pInfo.c(); return showFileDialog(&pInfo_); }
     /// Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED.
     uint64_t openUrl(std::string_view url) { uint64_t pRequest{}; check(nullptr, rfOpenUrl(h_, url.data(), url.size(), &pRequest), "rfOpenUrl"); return pRequest; }
+    /// Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id.
+    uint64_t share(const RfShareInfo* pInfo) { uint64_t pRequest{}; check(nullptr, rfShare(h_, pInfo, &pRequest), "rfShare"); return pRequest; }
+    uint64_t share(const rf::ShareInfo& pInfo) { RfShareInfo pInfo_ = pInfo.c(); return share(&pInfo_); }
     /// Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped. [The result is valid until the next call of this function.]
     std::optional<RfAppEvent> nextEvent() { RfAppEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_APP_EVENT; if (check(nullptr, rfNextAppEvent(h_, &pEvent), "rfNextAppEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
     /// Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the developer tools wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame.
@@ -5811,6 +5841,11 @@ public:
         uint64_t pRequest{}; check(nullptr, rfShowFileDialog(app, pInfo, &pRequest), "rfShowFileDialog");
         return wait<RfAppEvent, AppEventAnswer>(appevent_, RF_APP_EVENT_FILES_CHOSEN, RF_APP_EVENT_REQUEST_FAILED, keyBytes(pRequest), [](const RfAppEvent& e) { return keyBytes(e.request); });
     }
+    /// Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. The future completes with the RF_APP_EVENT_SHARED event (rf::Error for RF_APP_EVENT_REQUEST_FAILED).
+    std::future<AppEventAnswer> share(RfApp app, const RfShareInfo* pInfo) {
+        uint64_t pRequest{}; check(nullptr, rfShare(app, pInfo, &pRequest), "rfShare");
+        return wait<RfAppEvent, AppEventAnswer>(appevent_, RF_APP_EVENT_SHARED, RF_APP_EVENT_REQUEST_FAILED, keyBytes(pRequest), [](const RfAppEvent& e) { return keyBytes(e.request); });
+    }
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. The future completes with the RF_ACTION_TIMER event.
     std::future<ActionAnswer> setTimer(RfContext context, std::string_view name, uint32_t intervalMs, RfBool32 repeat) {
         check(context, rfSetTimer(context, name.data(), name.size(), intervalMs, repeat), "rfSetTimer");
@@ -5876,6 +5911,8 @@ inline RfVoidFunction getProcAddress(std::string_view name) { return rfGetProcAd
 inline RfFeatureFlags getFeatures() { RfFeatureFlags pFeatures{}; check(nullptr, rfGetFeatures(&pFeatures), "rfGetFeatures"); return pFeatures; }
 /// The extensions this library has. Two-call idiom. There are none yet: the count is 0. [The result is valid as long as the process.]
 inline std::vector<RfExtensionProperties> enumerateExtensions() { uint32_t pCount = 0; check(nullptr, rfEnumerateExtensions(&pCount, nullptr), "rfEnumerateExtensions"); std::vector<RfExtensionProperties> out(pCount); check(nullptr, rfEnumerateExtensions(&pCount, out.data()), "rfEnumerateExtensions"); out.resize(pCount); return out; }
+/// 1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share.
+inline RfBool32 canShare() { return rfCanShare(); }
 
 } // namespace library
 

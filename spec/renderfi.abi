@@ -135,6 +135,7 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_TERMINAL_INFO 97
   RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO 98
   RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO 99
+  RF_STRUCTURE_TYPE_SHARE_INFO 100
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -1224,6 +1225,7 @@ enum RfAppEventType
   RF_APP_EVENT_FILES_CHOSEN 9
   RF_APP_EVENT_REQUEST_FAILED 10
   RF_APP_EVENT_LIFECYCLE 11
+  RF_APP_EVENT_SHARED 12
 enum RfLifecycle
   RF_LIFECYCLE_SHOWN 0
   RF_LIFECYCLE_HIDDEN 1
@@ -1482,6 +1484,19 @@ fn rfSetClipboardText(RfWindow, const char*, size_t) -> RfResult
 fn rfRequestClipboardText(RfWindow) -> RfResult
 fn rfShowFileDialog(RfApp, const RfFileDialogInfo*, uint64_t*) -> RfResult
 fn rfOpenUrl(RfApp, const char*, size_t, uint64_t*) -> RfResult
+struct RfShareInfo size=80 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  title offset=16 size=8
+  titleLength offset=24 size=8
+  text offset=32 size=8
+  textLength offset=40 size=8
+  url offset=48 size=8
+  urlLength offset=56 size=8
+  files offset=64 size=8
+  filesLength offset=72 size=8
+fn rfShare(RfApp, const RfShareInfo*, uint64_t*) -> RfResult
+fn rfCanShare() -> RfBool32
 fn rfNextAppEvent(RfApp, RfAppEvent*) -> RfResult
 fn rfRun(RfApp, RfFrameFn, void*) -> RfResult
 fn rfPollEvents(RfApp, uint64_t) -> RfResult

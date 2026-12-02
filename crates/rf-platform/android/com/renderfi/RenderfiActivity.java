@@ -11,19 +11,29 @@
 // - the keyboard on the screen: a hidden text view with an
 //   InputConnection, set up from the focused field's hints
 // - immersive mode: the system's bars hidden (Window::set_fullscreen)
-// - haptics, the clipboard, opening links, sharing text
-// - picking files: the system's document picker; the chosen files are
-//   copied into the app's cache and their paths are the answer
+// - haptics, the clipboard
+// - the services of rf-services (crates/rf-services/src/backend/android.rs):
+//   picking files (the system's document picker; the chosen files are
+//   copied into the app's cache and their paths are the answer), opening
+//   links and files, sharing, notifications. Files leave the app as
+//   content:// URLs of the provider in Files.java.
 package com.renderfi;
 
 import android.app.NativeActivity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Insets;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.text.InputType;
@@ -55,6 +65,17 @@ public class RenderfiActivity extends NativeActivity {
     private int nextCode = 1000;
     // the system's bars are hidden (setImmersive)
     private boolean immersive;
+    // this run of the process: a click on a notification of an earlier
+    // run (its request numbers are of that run) is not passed on
+    private static final long RUN = new java.util.Random().nextLong();
+    // the copies of picked files of earlier runs were deleted
+    private static boolean cleaned;
+    // notifications that wait for the user's permission (Android 13+)
+    private final ArrayList<Object[]> waitingNotes = new ArrayList<>();
+    private boolean askedNotifications;
+    private static final int NOTIFY_PERMISSION = 999;
+    private static final String CHANNEL = "renderfi";
+    private static final String NOTIFICATION_CLICK = "com.renderfi.NOTIFICATION";
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -70,6 +91,26 @@ public class RenderfiActivity extends NativeActivity {
             nativeInsets(bars.top, bars.right, bars.bottom, bars.left, ime.bottom);
             return v.onApplyWindowInsets(insets);
         });
+        // the copies of picked files of earlier runs: request numbers start
+        // at 1 again in each run. Once per process (a new activity in the
+        // same process keeps its numbers and files).
+        if (!cleaned) {
+            cleaned = true;
+            // moved away at once, deleted on a thread (also what an
+            // earlier deletion left)
+            File cache = getCacheDir();
+            new File(cache, "picked").renameTo(new File(cache, "picked-old-" + System.nanoTime()));
+            new Thread(() -> {
+                File[] all = cache.listFiles();
+                if (all != null) for (File f : all) if (f.getName().startsWith("picked-old-")) deleteAll(f);
+            }).start();
+        }
+    }
+
+    private static void deleteAll(File f) {
+        File[] children = f.listFiles();
+        if (children != null) for (File c : children) deleteAll(c);
+        f.delete();
     }
 
     // --- immersive mode ---
@@ -245,7 +286,7 @@ public class RenderfiActivity extends NativeActivity {
         }
     }
 
-    // --- haptics, the clipboard, links, sharing ---
+    // --- haptics, the clipboard ---
 
     /** A haptic (rf-platform's Haptic, in its order). */
     public boolean haptic(int kind) {
@@ -283,6 +324,8 @@ public class RenderfiActivity extends NativeActivity {
         return t == null ? null : t.toString();
     }
 
+    // --- links, files, sharing (rf-services) ---
+
     /** Opens a link in the app the user chose for it. */
     public boolean openUrl(String url) {
         try {
@@ -295,32 +338,193 @@ public class RenderfiActivity extends NativeActivity {
         }
     }
 
-    /** The system's share sheet for text (a link is text too). */
-    public boolean share(String text, String title) {
+    /** Opens a file of the app in the app the user chose for its type,
+     *  as a content:// URL with a read grant. Null, or why it failed. */
+    public String openFile(String path) {
+        File f = new File(path);
+        if (f.isDirectory()) return "Android cannot open a folder of the app: " + path;
+        if (!f.isFile()) return "no file " + path;
+        Uri u = Files.uriFor(this, f);
+        if (u == null) return "only files in the app's own folders can be opened: " + path;
+        String type = Files.mimeType(f.getName());
         try {
-            Intent send = new Intent(Intent.ACTION_SEND);
-            send.setType("text/plain");
-            send.putExtra(Intent.EXTRA_TEXT, text);
-            if (title != null && !title.isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, title);
-            Intent chooser = Intent.createChooser(send, title);
-            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(chooser);
-            return true;
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(u, type);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            return null;
         } catch (Exception e) {
-            return false;
+            return "no app opens " + path + " (" + type + ")";
+        }
+    }
+
+    /** The system's share sheet (the chooser) with a title, text, a link
+     *  and files (paths in the app's own folders); empty ones are left
+     *  out. Null, or why it failed. The chooser does not say what the
+     *  user did. */
+    public String share(String title, String text, String url, String[] paths) {
+        ArrayList<Uri> uris = new ArrayList<>();
+        String type = null;
+        for (String p : paths == null ? new String[0] : paths) {
+            File f = new File(p);
+            if (!f.isFile()) return "no file " + p;
+            Uri u = Files.uriFor(this, f);
+            if (u == null) return "only files in the app's own folders can be shared: " + p;
+            uris.add(u);
+            type = commonType(type, Files.mimeType(f.getName()));
+        }
+        String body = text == null ? "" : text;
+        if (url != null && !url.isEmpty()) body = body.isEmpty() ? url : body + "\n" + url;
+        boolean titled = title != null && !title.isEmpty();
+        try {
+            Intent send = new Intent(uris.size() > 1 ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND);
+            send.setType(uris.isEmpty() ? "text/plain" : type);
+            if (!body.isEmpty()) send.putExtra(Intent.EXTRA_TEXT, body);
+            if (titled) send.putExtra(Intent.EXTRA_SUBJECT, title);
+            if (uris.size() == 1) send.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+            if (uris.size() > 1) send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            if (!uris.isEmpty()) {
+                // the read grant goes with the ClipData, also through the chooser
+                ClipData clip = new ClipData(titled ? title : "files", new String[] { type }, new ClipData.Item(uris.get(0)));
+                for (int n = 1; n < uris.size(); n++) clip.addItem(new ClipData.Item(uris.get(n)));
+                send.setClipData(clip);
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            Intent chooser = Intent.createChooser(send, titled ? title : null);
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (!uris.isEmpty()) chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(chooser);
+            return null;
+        } catch (Exception e) {
+            return "cannot share: " + e;
+        }
+    }
+
+    /** The MIME type that covers both: the same one, the same kind
+     *  ("image/*") or any. */
+    private static String commonType(String a, String b) {
+        if (a == null || a.equals(b)) return b;
+        String ka = a.substring(0, a.indexOf('/')), kb = b.substring(0, b.indexOf('/'));
+        return ka.equals(kb) ? ka + "/*" : "*/*";
+    }
+
+    // --- notifications (rf-services) ---
+
+    /** Shows a notification. `id` is its number (rf-services' request);
+     *  `actions` is button id, label, id, label, ... A click answers
+     *  `request` through nativeResult with the action ("default" for the
+     *  notification itself); a refused permission answers a failure. */
+    public void showNotification(long request, int id, String title, String body, String[] actions) {
+        runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                if (askedNotifications && waitingNotes.isEmpty()) {
+                    nativeResult(request, false, new String[] { "notifications are not allowed for this app" });
+                    return;
+                }
+                // asked once per run; Android itself stops asking after
+                // the user said no twice
+                waitingNotes.add(new Object[] { request, id, title, body, actions });
+                if (!askedNotifications) {
+                    askedNotifications = true;
+                    requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, NOTIFY_PERMISSION);
+                }
+                return;
+            }
+            postNotification(request, id, title, body, actions);
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != NOTIFY_PERMISSION) return;
+        boolean granted = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        ArrayList<Object[]> all = new ArrayList<>(waitingNotes);
+        waitingNotes.clear();
+        for (Object[] n : all) {
+            if (granted) {
+                postNotification((Long) n[0], (Integer) n[1], (String) n[2], (String) n[3], (String[]) n[4]);
+            } else {
+                nativeResult((Long) n[0], false, new String[] { "notifications are not allowed for this app" });
+            }
+        }
+    }
+
+    private void postNotification(long request, int id, String title, String body, String[] actions) {
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (!nm.areNotificationsEnabled()) {
+                nativeResult(request, false, new String[] { "notifications are turned off for this app" });
+                return;
+            }
+            // made once; later calls change nothing
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Notifications", NotificationManager.IMPORTANCE_DEFAULT));
+            int icon = getApplicationInfo().icon != 0 ? getApplicationInfo().icon : android.R.drawable.sym_def_app_icon;
+            Notification.Builder b = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(icon)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setAutoCancel(true)
+                .setContentIntent(click(request, id, "default"));
+            for (int n = 0; actions != null && n + 1 < actions.length; n += 2) {
+                b.addAction(new Notification.Action.Builder(Icon.createWithResource(this, icon), actions[n + 1], click(request, id, actions[n])).build());
+            }
+            nm.notify(id, b.build());
+        } catch (Exception e) {
+            nativeResult(request, false, new String[] { "cannot show the notification: " + e });
+        }
+    }
+
+    /** What a click on the notification or a button sends to this
+     *  activity (onNewIntent). Each has its own data URI: intents that
+     *  differ only in their extras would be the same PendingIntent. */
+    private PendingIntent click(long request, int id, String action) {
+        Intent i = new Intent(this, RenderfiActivity.class);
+        i.setAction(NOTIFICATION_CLICK);
+        i.setData(new Uri.Builder().scheme("renderfi-notification").authority(Long.toString(RUN)).appendPath(Long.toString(request)).appendPath(action).build());
+        i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        i.putExtra("rf.run", RUN);
+        i.putExtra("rf.request", request);
+        i.putExtra("rf.notification", id);
+        i.putExtra("rf.action", action);
+        return PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** Takes a notification away. */
+    public void cancelNotification(int id) {
+        getSystemService(NotificationManager.class).cancel(id);
+    }
+
+    /** A click on a notification of this run (the activity is singleTask:
+     *  the click comes here, not to a new activity). */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (!NOTIFICATION_CLICK.equals(intent.getAction()) || intent.getLongExtra("rf.run", 0) != RUN) return;
+        // a button does not take its notification away by itself
+        cancelNotification(intent.getIntExtra("rf.notification", 0));
+        String action = intent.getStringExtra("rf.action");
+        try {
+            nativeResult(intent.getLongExtra("rf.request", 0), true, new String[] { action == null ? "default" : action });
+        } catch (UnsatisfiedLinkError e) {
+            // the native code is not there: nobody waits for the click
         }
     }
 
     // --- picking files ---
 
-    /** The document picker. `request` comes back with nativeResult: the
-     *  paths of copies in the app's cache, or a failure. */
-    public void pickFiles(long request, String[] mimeTypes, boolean multiple) {
+    /** The document picker. `types` are extensions ("png") and MIME
+     *  types ("image/png"); none, or an extension that Android does not
+     *  know, allows every file. `request` comes back with nativeResult:
+     *  the paths of copies in the app's cache, or a failure. */
+    public void pickFiles(long request, String[] types, boolean multiple) {
         runOnUiThread(() -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
-            if (mimeTypes != null && mimeTypes.length > 0) i.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+            String[] mimeTypes = Files.mimeTypes(types);
+            if (mimeTypes != null) i.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
             i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
             int code = nextCode++;
             picks.put(code, request);

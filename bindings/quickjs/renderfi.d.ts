@@ -16,7 +16,7 @@ declare namespace rf {
     type Result = "success" | "incomplete" | "queued" | "empty" | "errorInvalidArgument" | "errorInvalidHandle" | "errorWrongThread" | "errorUnknownType" | "errorUnknownProperty" | "errorTypeMismatch" | "errorIncompatibleVersion" | "errorIo" | "errorCycle" | "errorReadOnly" | "errorInternal" | "errorParse" | "errorBusy" | "errorFeatureNotPresent";
 
     /** Identifies extensible structs (sType). */
-    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo" | "terminalInfo" | "terminalFindInfo" | "measureTextInfo";
+    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo" | "terminalInfo" | "terminalFindInfo" | "measureTextInfo" | "shareInfo";
 
     /** Kind of an RfInputEvent. */
     type InputType = "pointerMove" | "pointerDown" | "pointerUp" | "pointerLeave" | "wheel" | "keyDown" | "keyUp" | "text" | "imePreedit" | "dropEnter" | "dropMove" | "dropLeave" | "drop" | "pointerCancel" | "scrollWheel" | "scrollTouch" | "scrollBegin" | "scrollEnd" | "momentumBegin" | "momentumEnd" | "pinchBegin" | "pinch" | "pinchEnd";
@@ -132,7 +132,7 @@ declare namespace rf {
     type WindowMaterial = "none" | "blur" | "mica" | "acrylic" | "vibrancy";
 
     /** What an RfAppEvent says. */
-    type AppEventType = "closeRequested" | "resized" | "scaleChanged" | "focusChanged" | "appearanceChanged" | "fileDrop" | "openUrls" | "reopen" | "clipboardText" | "filesChosen" | "requestFailed" | "lifecycle";
+    type AppEventType = "closeRequested" | "resized" | "scaleChanged" | "focusChanged" | "appearanceChanged" | "fileDrop" | "openUrls" | "reopen" | "clipboardText" | "filesChosen" | "requestFailed" | "lifecycle" | "shared";
 
     /** What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app. */
     type Lifecycle = "shown" | "hidden" | "freeze" | "resume" | "lowMemory" | "quitRequested" | "online" | "offline";
@@ -1079,7 +1079,7 @@ declare namespace rf {
         highContrast: boolean;
         /** Straight alpha 0xAARRGGBB; 0 when the system has none. */
         accentColor: number;
-        /** The id rfShowFileDialog or rfOpenUrl gave. */
+        /** The id rfShowFileDialog, rfOpenUrl or rfShare gave. */
         request: number;
         /** UTF-8, valid until the next rfNextAppEvent. */
         text: string;
@@ -1207,6 +1207,17 @@ declare namespace rf {
         protocol: InspectProtocol;
         /** The name tools show for the app (rf-inspect list). Empty: the program's file name. */
         appName: string;
+    }
+
+    /** Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty. */
+    interface ShareInfo {
+        /** A title or subject. iOS does not show it. */
+        title: string;
+        text: string;
+        /** A link. Android sends it as text, after text on a line of its own. */
+        url: string;
+        /** Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs). */
+        files: string;
     }
 
     /** A place in a code editor's text: line (from 0) and byte column. */
@@ -2791,6 +2802,8 @@ declare namespace rf {
         showFileDialog(info: Init<FileDialogInfo>): number;
         /** Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED. */
         openUrl(url: string): number;
+        /** Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. */
+        share(info: Init<ShareInfo>): number;
         /** Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer). */
         wake(): void;
         /** End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread. */
@@ -2799,6 +2812,8 @@ declare namespace rf {
         showFileDialogAsync(info: Init<FileDialogInfo>): Promise<AppEvent>;
         /** Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED. The Promise form: it resolves with the AppEvent of the answer (the host gives them to rfqjs::onAppEvent). */
         openUrlAsync(url: string): Promise<AppEvent>;
+        /** Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. The Promise form: it resolves with the AppEvent of the answer (the host gives them to rfqjs::onAppEvent). */
+        shareAsync(info: Init<ShareInfo>): Promise<AppEvent>;
     }
 
     /** A native window: size, place, title, fullscreen, the clipboard. */
@@ -3000,6 +3015,8 @@ declare namespace rf {
         getFeatures(): FeatureFlags;
         /** The extensions this library has. Two-call idiom. There are none yet: the count is 0. */
         enumerateExtensions(): ExtensionProperties[];
+        /** 1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share. */
+        canShare(): boolean;
     }
 
     /** The profiler: zones, counters and frame marks. */
