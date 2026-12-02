@@ -96,7 +96,12 @@ impl DeviceProfile {
             DeviceProfile::Low => ProfileSettings {
                 profile: self,
                 picture_budget: share(32, 32 * MB, 96 * MB, 48 * MB),
-                atlas_budget: 24 * MB,
+                // (a page of coverage that grew to twice its side, 16 MB,
+                // a page of color, 16 MB, and a page of sprites that live
+                // for one frame. With less the page of coverage cannot
+                // grow, and the glyphs of a screen are in two pages: a
+                // draw call for each change of page.)
+                atlas_budget: 40 * MB,
                 layer_budget: 48 * MB,
                 scene_samples: 1,
                 // (as the other profiles: see the two fields for what was measured)

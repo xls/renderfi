@@ -171,7 +171,8 @@ impl Builder {
         // An entry of its own for the group, with a transform: the shader
         // for transforms is the one that reads the lines.
         *top = (at as u32, if space == Space::Device { Space::Fixed } else { space });
-        clip.cut = [(at + 1) as f32, 0.0, 0.0, 0.0];
+        // (the last two numbers of `cut` stay: see `Clip::cut`)
+        clip.cut[0] = (at + 1) as f32;
         if clip.transformed == 0.0 {
             clip.transformed = 1.0;
         }

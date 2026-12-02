@@ -1001,3 +1001,200 @@ fn merged_passes_are_the_same_picture() {
         }
     }
 }
+
+/// A face as a web app draws it: each eye is a clip path around the
+/// pupil, and a white of the eye under a luminance mask with a hole for
+/// the pupil. Small layers in layers (see `sheets_are_the_same_picture`).
+fn face() -> rf_render::svg::Picture {
+    let eye = |n: u32, x: f32| {
+        format!(
+            r##"<clipPath id="a{n}"><circle cx="{x}" cy="40" r="16"/></clipPath>
+            <mask id="m{n}" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120"><rect x="-10" y="-10" width="120" height="120" fill="#fff"/><circle cx="{p}" cy="43" r="7" fill="#000"/><rect x="{q}" y="30" width="6" height="5" fill="#000"/></mask>
+            <g clip-path="url(#a{n})"><circle cx="{p}" cy="43" r="7" fill="#124"/><rect x="{q}" y="30" width="6" height="5" fill="#124"/></g>
+            <g clip-path="url(#a{n})" mask="url(#m{n})"><ellipse cx="{x}" cy="40" rx="16" ry="13" fill="#fff"/></g>"##,
+            p = x + 3.0,
+            q = x - 9.0
+        )
+    };
+    let src = format!(r##"<svg viewBox="0 0 100 100"><path d="M5 5H95V60L45 95V70H5Z" fill="#e8a020"/>{}{}</svg>"##, eye(0, 32.0), eye(1, 68.0));
+    rf_render::svg::Picture::parse(&src).unwrap()
+}
+
+/// Small layers that are not kept share sheets (`rf-render/src/gpu/
+/// layers.rs`, "Sheets"): one pass for all layers of one depth. The
+/// picture is the same to the bit as with a texture and a pass for each
+/// layer, and the frame has far fewer passes.
+#[test]
+fn sheets_are_the_same_picture() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let (w, h) = (360.0f32, 300.0f32);
+    let picture = face();
+    let env = rf_render::svg::DrawEnv::plain(0xFF20_2020, 1.0);
+    // (the list, the fewest passes that sheets must save at every scale)
+    let mut cases: Vec<(&str, DisplayList, usize)> = Vec::new();
+
+    // a page of faces, each at another place inside the pixel and of another size
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, w, h), 0.0, Fill::Solid(0xFF2A_3038));
+    for i in 0..30 {
+        let (x, y) = ((i % 6) as f32 * 58.3 + 4.2, (i / 6) as f32 * 57.7 + 3.4);
+        picture.draw(&mut dl, Rect::new(x, y, 40.0 + (i % 5) as f32 * 3.5, 40.0 + (i % 5) as f32 * 3.5), &env);
+    }
+    cases.push(("faces", dl, 100));
+
+    // small layers of every kind: opacity over shapes that overlap, a
+    // colour matrix, text, a mask, layers in layers, a layer under a clip
+    let mut dl = DisplayList::new();
+    stripes(&mut dl, Rect::new(0.0, 0.0, w, h));
+    for i in 0..12 {
+        let (x, y) = ((i % 4) as f32 * 88.0 + 6.5, (i / 4) as f32 * 96.0 + 5.25);
+        let r = Rect::new(x, y, 76.0, 84.0);
+        layer(&mut dl, r, |l| l.opacity = 0.55 + 0.03 * i as f32, |dl| {
+            dl.rect(Rect::new(x, y, 50.0, 60.0), 9.0, Fill::Solid(0xFFCC_3311));
+            dl.rect(Rect::new(x + 24.0, y + 20.0, 50.0, 60.0), 9.0, Fill::Solid(0xFF11_44CC));
+            dl.glyphs(0xFFFF_FFFF, text(&fonts, font, "Sheet", x + 6.0, y + 44.0, 15.0));
+            let inner = Rect::new(x + 10.0, y + 8.0, 56.0, 30.0);
+            let mut mask = DisplayList::new();
+            mask.rect(inner, 15.0, Fill::VerticalGradient(0xFFFF_FFFF, 0x20FF_FFFF));
+            layer(dl, inner, |l| (l.mask, l.filter) = (Some(Arc::new(mask)), Some(filter([FilterOp::Color(ColorMatrix::saturate(0.2))]))), |dl| {
+                stripes(dl, inner);
+                layer(dl, Rect::new(x + 20.0, y + 12.0, 30.0, 20.0), |l| l.opacity = 0.5, |dl| {
+                    dl.rect(Rect::new(x + 20.0, y + 12.0, 20.0, 14.0), 0.0, Fill::Solid(0xFFFF_FFFF));
+                    dl.rect(Rect::new(x + 30.0, y + 18.0, 20.0, 14.0), 3.0, Fill::Solid(0xFF00_FF00));
+                });
+            });
+        });
+    }
+    dl.push_clip(Rect::new(40.0, 250.0, 200.0, 30.0), 12.0);
+    layer(&mut dl, Rect::new(20.0, 240.0, 240.0, 50.0), |l| l.opacity = 0.7, |dl| {
+        dl.rect(Rect::new(20.0, 240.0, 240.0, 50.0), 0.0, Fill::VerticalGradient(0xFFF0_D020, 0xFF30_50E0));
+        dl.rect(Rect::new(60.0, 245.0, 100.0, 40.0), 10.0, Fill::Solid(0xC010_1010));
+    });
+    dl.pop_clip();
+    cases.push(("kinds of small layers", dl, 30));
+
+    // inside transforms (one that stays, one that animates), around a
+    // backdrop of the page, and with a blend mode and a backdrop inside a
+    // small layer: these read what their pass drew so far
+    let mut dl = DisplayList::new();
+    stripes(&mut dl, Rect::new(0.0, 0.0, w, h));
+    for (i, animating) in [false, true].into_iter().enumerate() {
+        dl.push_transform(around(90.0 + 180.0 * i as f32, 70.0, 17.0 + 9.0 * i as f32, 1.2), animating);
+        picture.draw(&mut dl, Rect::new(50.0 + 180.0 * i as f32, 30.0, 80.0, 80.0), &env);
+        dl.pop_transform();
+    }
+    picture.draw(&mut dl, Rect::new(10.3, 150.6, 70.0, 70.0), &env);
+    dl.backdrop(Rect::new(0.0, 140.0, w, 50.0), Radii::ZERO, filter([FilterOp::Blur(4.0)]), None);
+    dl.rect(Rect::new(0.0, 140.0, w, 50.0), 0.0, Fill::Solid(0x4020_2830));
+    picture.draw(&mut dl, Rect::new(100.7, 160.2, 70.0, 70.0), &env);
+    let r = Rect::new(200.0, 200.0, 120.0, 80.0);
+    layer(&mut dl, r, |l| l.opacity = 0.9, |dl| {
+        stripes(dl, r);
+        layer(dl, Rect::new(210.0, 210.0, 40.0, 30.0), |l| l.opacity = 0.5, |dl| dl.rect(Rect::new(210.0, 210.0, 40.0, 30.0), 8.0, Fill::Solid(0xFFFF_FFFF)));
+        layer(dl, Rect::new(230.0, 220.0, 70.0, 50.0), |l| l.blend = BlendMode::Multiply, |dl| dl.rect(Rect::new(230.0, 220.0, 70.0, 50.0), 12.0, Fill::Solid(0xFFFF_C040)));
+        dl.backdrop(Rect::new(205.0, 250.0, 100.0, 24.0), Radii::uniform(6.0), filter([FilterOp::Blur(3.0)]), None);
+        layer(dl, Rect::new(260.0, 205.0, 50.0, 30.0), |l| l.opacity = 0.6, |dl| dl.rect(Rect::new(260.0, 205.0, 50.0, 30.0), 0.0, Fill::Solid(0xFF10_1010)));
+    });
+    cases.push(("transforms, backdrops and blend modes", dl, 20));
+
+    // more layers than one sheet holds
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, w, h), 0.0, Fill::Solid(0xFF18_2030));
+    for i in 0..48 {
+        let (x, y) = ((i % 8) as f32 * 14.0 + 2.5, (i / 8) as f32 * 12.0 + 1.5);
+        let r = Rect::new(x, y, 240.0, 220.0);
+        layer(&mut dl, r, |l| l.opacity = 0.2, |dl| {
+            dl.rect(Rect::new(x, y, 200.0, 160.0), 30.0, Fill::Solid(0xFF00_0000 | (i * 0x0B_2545 + 0x40_80C0) & 0xFF_FFFF));
+            dl.rect(Rect::new(x + 40.0, y + 60.0, 200.0, 160.0), 30.0, Fill::Solid(0xFFFF_FFFF));
+        });
+    }
+    cases.push(("many layers", dl, 40));
+
+    for (name, dl, fewer) in &cases {
+        for scale in [1.0f32, 2.0, 3.0] {
+            // (the last case at a scale where its layers are too large for a sheet: nothing changes)
+            let small = *name != "many layers" || scale < 3.0;
+            let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+            gpu.set_layer_sheets(false);
+            let apart = gpu.render_to_surface(dl, &fonts, pw, ph, scale, CLEAR).unwrap();
+            let passes = gpu.render_stats().render_passes;
+            gpu.set_layer_sheets(true);
+            let sheets = gpu.render_to_surface(dl, &fonts, pw, ph, scale, CLEAR).unwrap();
+            let now = gpu.render_stats().render_passes;
+            if small {
+                assert!(now + fewer <= passes, "{name} at {scale}: {passes} passes with a pass for each layer, {now} with sheets");
+            } else {
+                assert_eq!(now, passes, "{name} at {scale}");
+            }
+            let differ = (0..ph).flat_map(|y| (0..pw).map(move |x| (x, y))).filter(|&(x, y)| apart.pixel(x, y) != sheets.pixel(x, y)).count();
+            assert_eq!(differ, 0, "{name} at {scale}: pixels differ between sheets and a texture for each layer ({passes} and {now} passes)");
+        }
+    }
+    // the first case against fatmap too
+    compare(&mut gpu, "fx-sheets-faces", &cases[0].1, &fonts, w as u32 * 2, h as u32 * 2, 2.0, Limits { exact: 4, edge_fraction: 0.06, worst: 96 });
+}
+
+/// Of a layer much larger than the target, inside a transform, only the
+/// part that can show is drawn (`rf-render/src/gpu/layers.rs`, "Parts of
+/// large layers"). The picture is the same to the bit as with the whole
+/// layer drawn, and the texture is far smaller.
+#[test]
+fn a_part_of_a_large_layer_is_the_same_picture() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let (w, h) = (300.0f32, 240.0f32);
+    // a layer of 1500 x 1300 logical pixels around the target
+    let bounds = Rect::new(-620.3, -510.6, 1500.0, 1300.0);
+    let content = |dl: &mut DisplayList| {
+        dl.rect(bounds, 90.0, Fill::VerticalGradient(0xFF30_50E0, 0xFFE0_3020));
+        for i in 0..40 {
+            let (x, y) = (bounds.x + (i % 8) as f32 * 190.0 + 11.5, bounds.y + (i / 8) as f32 * 260.0 + 7.25);
+            dl.rect(Rect::new(x, y, 150.0, 200.0), 24.0, Fill::Solid(0xFF00_0000 | (i * 0x0B_2545 + 0x40_80C0) & 0xFF_FFFF));
+            dl.path(star(x + 75.0, y + 100.0, 60.0), IDENTITY, Some((Paint::Solid(0xD0FF_FFFF), FillRule::NonZero)), None);
+            dl.glyphs(0xFF10_1010, text(&fonts, font, "Part of it", x + 12.0, y + 180.0, 22.0));
+            // a small layer inside (a part of a sheet)
+            layer(dl, Rect::new(x + 20.0, y + 20.0, 60.0, 40.0), |l| l.opacity = 0.5, |dl| {
+                dl.rect(Rect::new(x + 20.0, y + 20.0, 40.0, 30.0), 6.0, Fill::Solid(0xFFFF_FFFF));
+                dl.rect(Rect::new(x + 40.0, y + 30.0, 40.0, 30.0), 6.0, Fill::Solid(0xFF10_1010));
+            });
+        }
+    };
+    let mut mask = DisplayList::new();
+    mask.rect(Rect::new(bounds.x + 100.0, bounds.y + 100.0, 1300.0, 1100.0), 300.0, Fill::VerticalGradient(0xFFFF_FFFF, 0x60FF_FFFF));
+    let mask = Arc::new(mask);
+    let mut cases: Vec<(String, DisplayList)> = Vec::new();
+    for (name, animating, degrees, zoom) in [("turns", true, 23.0, 1.0), ("turned for good", false, -41.0, 1.3), ("larger", true, 0.0, 2.5), ("smaller", false, 8.0, 0.45)] {
+        for (kind, opacity, masked, matrix) in [("opacity", 0.8, false, false), ("mask", 1.0, true, false), ("colours", 0.9, true, true)] {
+            let mut dl = DisplayList::new();
+            dl.rect(Rect::new(0.0, 0.0, w, h), 0.0, Fill::Solid(0xFF20_2428));
+            dl.push_transform(around(w * 0.5, h * 0.5, degrees, zoom), animating);
+            layer(
+                &mut dl,
+                bounds,
+                |l| {
+                    l.opacity = opacity;
+                    l.mask = masked.then(|| mask.clone());
+                    l.filter = matrix.then(|| filter([FilterOp::Color(ColorMatrix::saturate(0.3))]));
+                },
+                content,
+            );
+            dl.pop_transform();
+            cases.push((format!("{name}, {kind}"), dl));
+        }
+    }
+    for (name, dl) in &cases {
+        for scale in [1.0f32, 2.0] {
+            let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+            gpu.set_layer_parts(false);
+            let whole = gpu.render_to_surface(dl, &fonts, pw, ph, scale, CLEAR).unwrap();
+            gpu.set_layer_parts(true);
+            let part = gpu.render_to_surface(dl, &fonts, pw, ph, scale, CLEAR).unwrap();
+            let differ = (0..ph).flat_map(|y| (0..pw).map(move |x| (x, y))).filter(|&(x, y)| whole.pixel(x, y) != part.pixel(x, y)).count();
+            assert_eq!(differ, 0, "{name} at {scale}: pixels differ between the part of the layer and the whole layer");
+        }
+    }
+    // and against fatmap: a filtered picture, as in `layers_inside_transforms_match`;
+    // the thin strokes of the text and the tips of the stars differ more
+    compare(&mut gpu, "fx-layer-part", &cases[0].1, &fonts, w as u32 * 2, h as u32 * 2, 2.0, Limits { exact: 6, edge_fraction: 0.08, worst: 150 });
+}

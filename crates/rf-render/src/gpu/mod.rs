@@ -296,7 +296,11 @@ pub struct Clip {
     pub perspective: [f32; 2],
     /// The first number: the index of the entry with the lines that cut
     /// the group (`Cmd::PushTransform3d::cut`, see `space3d.rs`), 0 for
-    /// none. The other three are not used.
+    /// none. The second is not used. The last two: where the pixel (0, 0)
+    /// of the group is in the target of its pass, in whole pixels. They
+    /// are 0 but for the content of a layer that is drawn into a part of
+    /// a texture (`layers.rs`, "Sheets"); every entry made from an entry
+    /// has them from it. The shaders add them to the positions.
     pub cut: [f32; 4],
 }
 
@@ -445,15 +449,23 @@ pub struct BuilderOptions {
     /// pages grow past the budget (a page that this frame or the frame
     /// before drew from is never taken), and they are given up again when
     /// they were not drawn for a while. A budget that is too small shows
-    /// in [`BuildStats::pictures`]. `None` (the default): the profile's,
+    /// in [`BuildStats::pictures`]. A budget that comes from the profile
+    /// is never less than six times the bytes of the frame's target: the
+    /// pictures near the view need that much
+    /// ([`BuildStats::picture_budget`] says what is in use). `None` (the default): the profile's,
     /// from the memory of the GPU (`Normal`: [`picture_budget_for`], or
     /// [`PICTURE_BUDGET`] when the memory is not known).
     pub picture_budget: Option<usize>,
     /// The time new still pictures may take per frame (scaled and copied
     /// into the atlas for the upload); the ones after it come in later
-    /// frames ([`BuildStats::images_waiting`]). `None`: no limit (the
-    /// default, for offscreen renders and tests). A window host sets it
-    /// and draws another frame while pictures wait (rf-app does).
+    /// frames ([`BuildStats::images_waiting`]). With it, a large picture
+    /// (more than 1 MB) is made over some frames, a row of tiles after
+    /// the other (at most 2 MB a frame, and always one row), with another
+    /// copy in its place until it is whole: no frame scales and uploads
+    /// all of a photo of 10 MB. `None`: no limit, and every picture is
+    /// whole in its first frame (the default, for offscreen renders and
+    /// tests). A window host sets it and draws another frame while
+    /// pictures wait (rf-app does).
     pub upload_budget: Option<std::time::Duration>,
     /// The bytes of GPU memory that kept layer pictures may take, all
     /// together (`Layer::cache`: the textures a layer keeps from frame to
@@ -496,6 +508,12 @@ pub fn picture_budget_for(memory: u64) -> usize {
     (memory / 16).clamp(64 << 20, 512 << 20) as usize
 }
 
+/// A picture shown at twice its size or more is kept at its own size and
+/// stretched by the shader when the copy scaled to its box would take
+/// more bytes than this (`Builder::push_stretched_image`). Smaller ones
+/// are scaled once and drawn texel for pixel, which is the cheapest draw.
+const STRETCHED_BYTES: u64 = 1 << 20;
+
 /// Glyphs in a list, with the lists nested in it.
 fn glyph_count(cmds: &[Cmd]) -> usize {
     cmds.iter()
@@ -523,7 +541,8 @@ pub struct BuildStats {
     pub glyphs_drawn: usize,
     pub glyph_micros: u128,
     /// Times the glyphs and paths of the atlas were dropped because they
-    /// were over budget ([`BuilderOptions::atlas_budget`]).
+    /// were over budget ([`BuilderOptions::atlas_budget`]), or in two
+    /// pages where one is enough for a screen.
     pub atlas_resets: usize,
     /// New pictures left out of the frame: over
     /// [`BuilderOptions::upload_budget`]. Draw another frame for them.
@@ -550,6 +569,9 @@ pub struct BuildStats {
     /// layers that used a kept picture (moved or with a changed filter).
     pub layers_drawn: usize,
     pub layers_reused: usize,
+    /// Of `layers_drawn`: the small layers drawn into a part of a sheet,
+    /// with no texture and no pass of their own (`layers.rs`, "Sheets").
+    pub layers_in_sheets: usize,
     /// Effect passes (halve, blur, colour matrix, shadow) of this frame,
     /// and the texels they wrote.
     pub effect_passes: usize,
@@ -605,6 +627,23 @@ pub struct Builder {
     /// backdrop goes straight into the frame, and backdrops that do not
     /// touch share a cut). On by default; `RF_GPU_MERGE_PASSES=0`: as before.
     merge_passes: bool,
+    /// Small layers that are not kept share sheets (`layers.rs`,
+    /// "Sheets"). On by default; `RF_GPU_SHEETS=0`: a texture and a pass
+    /// for each, as before.
+    layer_sheets: bool,
+    /// A picture shown at twice its size or more in a large box is kept at
+    /// its own size and stretched by the shader (`push_stretched_image`).
+    /// On by default; `RF_GPU_STRETCH_PICTURES=0`: scaled to the box on
+    /// the CPU and kept that large, as before.
+    stretch_pictures: bool,
+    /// The picture budget is the profile's: it is at least the room for
+    /// the pictures near the view (`Sprites::set_view_bytes`). A budget
+    /// that the app or the environment set is taken as it is.
+    near_room: bool,
+    /// Of a large layer inside a transform only the part that can show is
+    /// drawn (`layers.rs`, "Parts of large layers"). On by default;
+    /// `RF_GPU_LAYER_PARTS=0`: all of it (up to 8192 pixels), as before.
+    layer_parts: bool,
     background: Option<Background>,
     /// The color the next target is cleared to (`Builder::set_clear`).
     clear: u32,
@@ -658,6 +697,8 @@ impl Builder {
                 // pictures may use half of the atlas; the least recently
                 // drawn page makes room for new ones before a full reset
                 let mut s = Sprites::new(options.page_size);
+                // (a full page of glyphs or paths grows inside their budget)
+                s.atlas_mut().set_kept_limit(settings.atlas_budget);
                 s.set_image_budget(settings.picture_budget);
                 s.set_upload_budget(options.upload_budget);
                 s
@@ -677,6 +718,10 @@ impl Builder {
             shadow_holes: rf_util::env::flag("RF_GPU_SHADOW_HOLES") != Some(false),
             background_clears: rf_util::env::flag("RF_GPU_BACKGROUND") != Some(false),
             merge_passes: rf_util::env::flag("RF_GPU_MERGE_PASSES") != Some(false),
+            layer_sheets: rf_util::env::flag("RF_GPU_SHEETS") != Some(false),
+            near_room: options.picture_budget.is_none() && rf_util::env::number::<usize>("RF_PICTURE_BUDGET_MB").is_none(),
+            layer_parts: rf_util::env::flag("RF_GPU_LAYER_PARTS") != Some(false),
+            stretch_pictures: rf_util::env::flag("RF_GPU_STRETCH_PICTURES") != Some(false),
             background: None,
             clear: 0,
             targets: Vec::new(),
@@ -764,9 +809,12 @@ impl Builder {
     pub fn build_with_overlay(&mut self, list: &DisplayList, overlay: Option<&mut crate::Overlay>, fonts: &FontCollection, width: u32, height: u32, scale: f32) -> Frame<'_> {
         let t0 = rf_util::time::Instant::now();
         rf_trace::zone!("gpu.build");
-        if self.sprites.sprite_bytes() > self.settings.atlas_budget {
+        // (in this order: `spread` also notes what the frame before needed)
+        if self.sprites.spread() || self.sprites.sprite_bytes() > self.settings.atlas_budget {
             // Simple eviction: start over. This frame draws the glyphs and
             // paths it needs again. (The pictures stay, see `reset_sprites`.)
+            // Also when the glyphs of old screens made a second page: see
+            // `Sprites::spread`.
             self.sprites.reset_sprites();
             self.stats.atlas_resets += 1;
         }
@@ -774,6 +822,10 @@ impl Builder {
             self.report_memory();
         }
         self.sprites.begin_frame();
+        // (the pictures near the view must fit the profile's picture budget)
+        if self.near_room {
+            self.sprites.set_view_bytes(width as usize * height as usize * 4);
+        }
         self.keep_begin(width, height, scale);
         self.instances.clear();
         self.batches.clear();
@@ -844,6 +896,7 @@ impl Builder {
             layers_kept: self.fx.kept_layers(),
             layers_drawn: self.fx.layers_drawn,
             layers_reused: self.fx.layers_reused,
+            layers_in_sheets: self.fx.sheet_layers,
             effect_passes: self.fx.effect_passes,
             effect_texels: self.fx.effect_texels,
             kept_instances: self.keep.kept_instances(),
@@ -853,6 +906,7 @@ impl Builder {
         rf_trace::counter!("sprites drawn", self.stats.sprites_drawn);
         self.count_pictures();
         rf_trace::counter!("layers drawn", self.stats.layers_drawn);
+        rf_trace::counter!("layers in sheets", self.stats.layers_in_sheets);
         rf_trace::counter!("effect passes", self.stats.effect_passes);
         self.frame()
     }
@@ -867,6 +921,7 @@ impl Builder {
         rf_trace::counter!("pictures made again", f.made_again);
         rf_trace::counter!("pictures waiting", f.waited);
         rf_trace::counter!("pictures stood in", f.stood_in);
+        rf_trace::counter!("pictures in parts", f.in_parts);
         rf_trace::counter!("picture pages cleared", f.pages_cleared);
         rf_trace::counter!("picture bytes cleared", f.bytes_cleared);
         rf_trace::counter!("picture bytes", s.picture_bytes);
@@ -1071,11 +1126,14 @@ impl Builder {
                     let (w, h) = ((r[2] - r[0]) as u32, (r[3] - r[1]) as u32);
                     let nearest = *sampling == crate::Sampling::Nearest;
                     self.picture_key = *key;
-                    if local == 0 && scale > self.settings.picture_density && !nearest && w as u64 * h as u64 >= 256 * 256 {
+                    if local == 0 && self.stretch_pictures && !nearest && w as u64 * h as u64 * 4 > STRETCHED_BYTES && w >= 2 * image.width && h >= 2 * image.height {
+                        // a small picture in a large box: kept small, stretched by the shader
+                        self.push_stretched_image(image, r, w, h, tint);
+                    } else if local == 0 && scale > self.settings.picture_density && !nearest && w as u64 * h as u64 >= 256 * 256 {
                         // a small device keeps a large picture with fewer pixels than the screen has
                         self.push_soft_image(image, r, w, h, scale / self.settings.picture_density, tint);
                     } else if local == 0 {
-                        self.push_image(image, [r[0] as i32, r[1] as i32], w, h, 0, tint, nearest);
+                        self.push_image(image, [r[0] as i32, r[1] as i32], w, h, 0, tint, nearest, false);
                     } else {
                         self.push_filtered_image(image, r, w, h, tint, nearest);
                     }
@@ -1135,18 +1193,36 @@ impl Builder {
             let (w, h) = ((width as f32 * ux) as u32, (height as f32 * uy) as u32);
             self.push_device_transform(&[1.0 / ux, 0.0, 0.0, 1.0 / uy, r[0], r[1]], false);
             if self.top().1 != Space::Hidden {
-                self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, true);
+                self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, true, false);
             }
             self.pop_transform();
             return;
         }
         if level == 0 {
-            return self.push_image(image, [r[0] as i32, r[1] as i32], width, height, KIND_LOCAL, tint, nearest);
+            return self.push_image(image, [r[0] as i32, r[1] as i32], width, height, KIND_LOCAL, tint, nearest, false);
         }
         let (w, h) = ((width >> level).max(1), (height >> level).max(1));
         self.push_device_transform(&[width as f32 / w as f32, 0.0, 0.0, height as f32 / h as f32, r[0], r[1]], false);
         if self.top().1 != Space::Hidden {
-            self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, nearest);
+            self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, nearest, false);
+        }
+        self.pop_transform();
+    }
+
+    /// A picture on the pixel grid that is shown at twice its size or
+    /// more, in a box of more than [`STRETCHED_BYTES`] (`r`, `width x
+    /// height` device pixels): its sprite is the image at its own size,
+    /// and a group of its own stretches it to the box, with the bilinear
+    /// filter that a scale on the CPU has (its edge texels are in the
+    /// atlas once more, so the filter finds them past the edge:
+    /// `Sprites::image_stretched`). A stand-in of 32 x 57 pixels in the
+    /// box of a photo was scaled to the box and kept as 10 MB of atlas; a
+    /// row of cards that load was three such copies for each card.
+    #[inline(never)]
+    fn push_stretched_image(&mut self, image: &crate::Image, r: [f32; 4], width: u32, height: u32, tint: u32) {
+        self.push_device_transform(&[width as f32 / image.width as f32, 0.0, 0.0, height as f32 / image.height as f32, r[0], r[1]], false);
+        if self.top().1 != Space::Hidden {
+            self.push_image(image, [0, 0], image.width, image.height, KIND_LOCAL, tint, false, true);
         }
         self.pop_transform();
     }
@@ -1160,23 +1236,25 @@ impl Builder {
         let (w, h) = (((width as f32 / shrink).ceil() as u32).max(1), ((height as f32 / shrink).ceil() as u32).max(1));
         self.push_device_transform(&[width as f32 / w as f32, 0.0, 0.0, height as f32 / h as f32, r[0], r[1]], false);
         if self.top().1 != Space::Hidden {
-            self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, false);
+            self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, false, false);
         }
         self.pop_transform();
     }
 
     /// The tiles of an image `width x height` device pixels with its top
-    /// left corner at `at`. Kept out of `walk`, like `walk_nested`.
+    /// left corner at `at`. `stretched`: the image at its own size, for
+    /// `push_stretched_image`. Kept out of `walk`, like `walk_nested`.
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn push_image(&mut self, image: &crate::Image, at: [i32; 2], width: u32, height: u32, local: u32, tint: u32, nearest: bool) {
+    fn push_image(&mut self, image: &crate::Image, at: [i32; 2], width: u32, height: u32, local: u32, tint: u32, nearest: bool, stretched: bool) {
         let mut tiles = std::mem::take(&mut self.image_tiles);
         tiles.clear();
         let place = match self.picture_key {
             0 => sprites::Place::At([at[0] + self.picture_origin[0], at[1] + self.picture_origin[1], width as i32, height as i32]),
             key => sprites::Place::Key(key),
         };
-        if let Some((w, h)) = self.sprites.image(image, place, width, height, nearest, &mut tiles) {
+        let stand_in = if stretched { self.sprites.image_stretched(image, place, &mut tiles) } else { self.sprites.image(image, place, width, height, nearest, &mut tiles) };
+        if let Some((w, h)) = stand_in {
             // a copy at another size stands in while this one waits: scaled to the box
             self.push_device_transform(&[width as f32 / w as f32, 0.0, 0.0, height as f32 / h as f32, at[0] as f32, at[1] as f32], false);
             if self.top().1 != Space::Hidden {

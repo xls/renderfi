@@ -44,6 +44,7 @@ struct Varyings {
     @location(7) @interpolate(flat) v_clip_radius: f32,
     @location(8) @interpolate(flat) v_kind: u32,
     @location(9) @interpolate(flat) v_texel: vec2i,
+    @location(10) @interpolate(flat) v_origin: vec2f, // where the group's pixel (0, 0) is in the target (see ui.vert)
 }
 
 // The inputs as globals, as in GLSL. Set by `main`.
@@ -57,6 +58,7 @@ var<private> v_clip_round: vec4f;
 var<private> v_clip_radius: f32;
 var<private> v_kind: u32;
 var<private> v_texel: vec2i;
+var<private> v_origin: vec2f;
 // #ifdef TRANSFORMS
 // The clip table (see ui.vert). Only read for instances with a transform.
 struct Clip {
@@ -67,7 +69,7 @@ struct Clip {
     rest: vec4f, // w: i of the transform (1 in 2D)
     round_space: vec4f,
     round_rest: vec4f, // z w: g h of the transform (perspective, 0 in 2D)
-    cut: vec4f, // x: the entry with the lines that cut the group, 0 for none
+    cut: vec4f, // x: the entry with the lines that cut the group, 0 for none; z w: see v_origin
 }
 @group(0) @binding(0) var<storage, read> clips: array<Clip>;
 // #endif
@@ -397,24 +399,27 @@ const FLAG_RADII: u32 = 0x400u; // the shape has a radius per corner: across in 
 const FLAG_OPERATOR: u32 = 0x800u; // with FLAG_BACKDROP: the low four bits are a Porter-Duff operator
 const FLAG_DOWN: u32 = 1u; // KIND_BLUR: down (else across)
 
-// The texel `t` of a pool texture. `texels` (x0 y0 x1 y1) are the ones that count.
-fn pool_texel(page: texture_2d<f32>, t: vec2i, texels: vec4i, clamp_edge: bool) -> vec4f {
+// The texel `t` of a picture in a pool texture. `texels` (x0 y0 x1 y1) are
+// the ones that count. `origin`: where the picture's texel (0, 0) is in the
+// texture (a picture can be a part of a texture: a sheet of small layers,
+// or the part of a large layer that can show).
+fn pool_texel(page: texture_2d<f32>, t: vec2i, texels: vec4i, clamp_edge: bool, origin: vec2i) -> vec4f {
     let inside: vec2i = clamp(t, texels.xy, texels.zw - 1);
     if (!clamp_edge && any(inside != t)) {
         return vec4f(0.0);
     }
-    return textureLoad(page, inside, 0);
+    return textureLoad(page, inside + origin, 0);
 }
 
 // A pool texture at `at` (texels; whole numbers are texel corners) with
 // bilinear filtering.
-fn pool_color(page: texture_2d<f32>, at: vec2f, texels: vec4f, clamp_edge: bool) -> vec4f {
+fn pool_color(page: texture_2d<f32>, at: vec2f, texels: vec4f, clamp_edge: bool, origin: vec2i) -> vec4f {
     let f: vec2f = at - 0.5;
     let base: vec2i = vec2i(floor(f));
     let w: vec2f = f - floor(f);
     let count: vec4i = vec4i(texels);
-    let top: vec4f = mix(pool_texel(page, base, count, clamp_edge), pool_texel(page, base + vec2i(1, 0), count, clamp_edge), w.x);
-    let bottom: vec4f = mix(pool_texel(page, base + vec2i(0, 1), count, clamp_edge), pool_texel(page, base + vec2i(1, 1), count, clamp_edge), w.x);
+    let top: vec4f = mix(pool_texel(page, base, count, clamp_edge, origin), pool_texel(page, base + vec2i(1, 0), count, clamp_edge, origin), w.x);
+    let bottom: vec4f = mix(pool_texel(page, base + vec2i(0, 1), count, clamp_edge, origin), pool_texel(page, base + vec2i(1, 1), count, clamp_edge, origin), w.x);
     return mix(top, bottom, w.y);
 }
 
@@ -448,7 +453,7 @@ fn blur_pass(texel: vec2i, flags: u32, texel_size: vec2f) -> vec4f {
     let clamp_edge: bool = (flags & FLAG_CLAMP) != 0u;
     for (var i: i32 = -reach; i <= reach; i++) {
         let weight: f32 = exp(f32(i * i) * k);
-        sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge) * weight;
+        sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge, vec2i(0)) * weight;
         total += weight;
     }
     return sum / total;
@@ -1080,7 +1085,8 @@ fn effect(p: vec2f) -> vec4f {
         }
         cover *= min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
     }
-    var color: vec4f = pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, (flags & FLAG_CLAMP) != 0u);
+    // (the entry's `cut` says where the two pictures are in their textures)
+    var color: vec4f = pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, (flags & FLAG_CLAMP) != 0u, vec2i(e.cut.xy));
     if ((flags & FLAG_MATRIX) != 0u) {
         color = color_matrix(color, clips[index + 1u]);
     }
@@ -1089,14 +1095,14 @@ fn effect(p: vec2f) -> vec4f {
         return color * cover;
     }
     if ((flags & FLAG_MASK) != 0u) {
-        return color * (cover * pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, false).a);
+        return color * (cover * pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, false, vec2i(e.cut.zw)).a);
     }
     // The blend is off for these: the pixel written is the final one. The
     // copy of what is below has texels only where the shape can be.
     if (cover <= 0.0) {
         discard;
     }
-    let below: vec4f = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true);
+    let below: vec4f = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, vec2i(e.cut.zw));
     if ((flags & FLAG_REPLACE) != 0u) {
         return mix(below, color, cover);
     }
@@ -1119,8 +1125,9 @@ fn main(in: Varyings) -> @location(0) vec4f {
     v_clip_radius = in.v_clip_radius;
     v_kind = in.v_kind;
     v_texel = in.v_texel;
+    v_origin = in.v_origin;
     var out_color: vec4f;
-    let p: vec2f = in.position.xy; // the pixel center
+    let p: vec2f = in.position.xy - v_origin; // the pixel center, in the pixels of the instance's group
 // #ifdef EFFECTS
     if ((v_kind & 0xFFu) >= KIND_LAYER) {
         // (some effect instances are drawn with the blend off: no pixel is written)

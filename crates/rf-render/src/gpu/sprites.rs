@@ -146,6 +146,99 @@ const SHOWN_FRAMES: u64 = 60;
 /// A page of pictures that is over the budget and was not drawn for this
 /// many frames (ten seconds) is given up (`Sprites::begin_frame`).
 const SPARE_PAGE_FRAMES: u64 = 600;
+/// An image that changed after it stayed the same for more frames than
+/// this is a still picture that got new pixels, not one that changes all
+/// the time (`Sprites::still`).
+const STILL_FRAMES: u64 = 30;
+
+/// The pages of pictures may take the bytes of this many targets at
+/// least, whatever the budget (`Sprites::set_view_bytes`). A phone's
+/// screen of 1179 x 2556 pixels is 12 MB; photos as wide as the screen,
+/// in a feed that scrolls, took up to 67 MB of pages: three or four of
+/// them touch the view, each has tiles in pages it shares with others,
+/// and new ones are made before an old one can go.
+const NEAR_SCREENS: usize = 6;
+
+/// A page of pictures is at most this many texels wide and high (4 MB): a
+/// page is what is cleared for new pictures and what is uploaded at once.
+const PICTURE_PAGE: u32 = 1024;
+/// With more pages of pictures than this in the budget, they have the
+/// atlas's page size (a renderer has at most 256 page textures).
+const PICTURE_PAGES: usize = 128;
+/// A large picture is cut into tiles of at most this many texels across
+/// and down, with the texels they share with their neighbors (see
+/// `Sprites::image`). Two tiles across fill a row of a page of pictures,
+/// and all rows have one height, so pictures of any size pack with
+/// little waste. (One tile no larger than a page wasted the page's rest:
+/// a photo as wide as a phone's screen, 1179 pixels, took all of a page
+/// of 2048, and the picture budget held 8 of them.)
+const TILE: (u32, u32) = (512, 256);
+
+/// A still picture of a window host with more bytes than this is made in
+/// parts over some frames (`Sprites::image_in_parts`).
+const PART_PICTURE: usize = 1 << 20;
+/// The bytes of rows of such pictures that a frame makes before it leaves
+/// the rest to the next frames.
+const PART_FRAME: usize = 2 << 20;
+/// The small copy that stands in for a picture that is being made is this
+/// many times smaller across and down.
+const PART_SMALL: u32 = 8;
+/// A picture that is being made and was not asked for in this many frames
+/// is given up.
+const PART_FRAMES: u64 = 120;
+
+/// A large picture that is being made in parts.
+struct Making {
+    /// The tiles of the rows made so far.
+    tiles: Vec<Tile>,
+    /// Rows of tiles made.
+    row: u32,
+    /// The smaller copy the rows are scaled from, for a picture shown much
+    /// smaller than it is (`mip`).
+    small: Option<mip::Level>,
+    /// The last frame that worked on it.
+    worked: u64,
+    /// The copy drawn in its place.
+    stand: Option<ImageKey>,
+}
+
+/// The copy of `image` to scale a `width x height` picture from, when
+/// the picture is much smaller than the image (`mip`). `None`: the image.
+fn smaller_copy(image: &Image, width: u32, height: u32) -> Option<mip::Level> {
+    let level = mip::level_for(image.width, image.height, width as f32, height as f32);
+    (level > 0).then(|| mip::level(image.width, image.height, &image.pixels, level))
+}
+
+/// A picture of `width x height` pixels with one more pixel around it:
+/// its outer pixels once more (`Sprites::image_stretched`).
+fn with_edges(pixels: &[u32], width: usize, height: usize) -> Vec<u32> {
+    let mut out = Vec::with_capacity((width + 2) * (height + 2));
+    for y in 0..height + 2 {
+        let row = &pixels[(y.clamp(1, height) - 1) * width..][..width];
+        out.push(row[0]);
+        out.extend_from_slice(row);
+        out.push(row[width - 1]);
+    }
+    out
+}
+
+/// The rows `y0..y1` of `source` (width, height, pixels) scaled to
+/// `width x height`: the same pixels a scale of the whole picture has there.
+fn scaled_rows<'a>(source: (u32, u32, &'a [u32]), width: u32, height: u32, nearest: bool, y0: u32, y1: u32) -> std::borrow::Cow<'a, [u32]> {
+    let (source_width, source_height, pixels) = source;
+    if (width, height) == (source_width, source_height) {
+        std::borrow::Cow::Borrowed(&pixels[(y0 * width) as usize..(y1 * width) as usize])
+    } else if nearest {
+        std::borrow::Cow::Owned(resample_nearest(pixels, source_width, source_height, width, height, y0, y1))
+    } else {
+        std::borrow::Cow::Owned(resample(pixels, source_width, source_height, width, height, y0, y1))
+    }
+}
+
+/// The glyphs and paths are started over for being in two pages
+/// (`Sprites::spread`) no sooner than this many frames after they were
+/// started over the last time.
+const SPREAD_FRAMES: u64 = 600;
 
 /// Where a picture is drawn: what tells a picture that takes the place of
 /// another one (a new `src`) from a picture that is new on the screen.
@@ -181,6 +274,9 @@ pub struct PictureCounts {
     /// Pictures that came at once though the frame's upload time was
     /// used up, because a frame a moment ago showed them or their place.
     pub rushed: u64,
+    /// Of `made`: large pictures made over some frames, a part in each,
+    /// with another copy drawn in their place until they were whole.
+    pub in_parts: u64,
 }
 
 impl PictureCounts {
@@ -195,13 +291,22 @@ impl PictureCounts {
             waited: self.waited - before.waited,
             stood_in: self.stood_in - before.stood_in,
             rushed: self.rushed - before.rushed,
+            in_parts: self.in_parts - before.in_parts,
         }
     }
 }
 
-/// (image id, version, device width, device height)
-/// Id, version, width, height, and the nearest pixel (`Sampling::Nearest`).
-type ImageKey = (u64, u64, u32, u32, bool);
+/// A picture in the atlas: the image's id and version, the width and
+/// height of the copy, and how the copy was made ([`SMOOTH`], [`NEAREST`]
+/// or [`EDGED`]).
+type ImageKey = (u64, u64, u32, u32, u8);
+/// The image scaled with a bilinear filter.
+const SMOOTH: u8 = 0;
+/// The image scaled with the nearest pixel (`Sampling::Nearest`).
+const NEAREST: u8 = 1;
+/// The image at its own size, with its outer texels once more around it
+/// (`Sprites::image_stretched`).
+const EDGED: u8 = 2;
 
 /// One tile of an image in the atlas. An image no larger than a page is one tile.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -235,10 +340,11 @@ pub struct Sprites {
     glyphs_drawn: (usize, std::time::Duration),
     /// Images kept in the atlas: (id, version, device width, height) -> tiles.
     images: FastMap<ImageKey, Vec<Tile>>,
-    /// The version of each image seen in the last frame. An image that did
-    /// not change since then is stored for good; one that changes every
-    /// frame (a live 3D view) goes to pages that are reused each frame.
-    image_versions: FastMap<u64, u64>,
+    /// The version of each image when it was drawn last, and the frame
+    /// that saw it first or saw it changed. An image that did not change
+    /// is stored for good; one that changes every frame (a live 3D view)
+    /// goes to pages that are reused each frame (`still`).
+    image_versions: FastMap<u64, (u64, u64)>,
     /// The images with a tile on each page of `Pool::Images`.
     page_images: FastMap<u32, Vec<ImageKey>>,
     /// The last kept copy of each image (by id): what a frame draws in
@@ -261,6 +367,8 @@ pub struct Sprites {
     /// Bytes the image pages may take before the least recently drawn
     /// page is cleared for new pictures.
     image_budget: usize,
+    /// See `set_view_bytes`.
+    view_bytes: usize,
     /// Frames begun (`begin_frame`).
     frame: u64,
     /// The time new pictures may take per frame (`set_upload_budget`).
@@ -276,6 +384,24 @@ pub struct Sprites {
     /// Counts the times regions of the atlas were given up: the sprites
     /// handed out before may be gone.
     generation: u64,
+    /// Large pictures are cut into small tiles in small pages (see
+    /// [`TILE`]). On by default; `set_picture_tiles(false)`: one tile as
+    /// large as a page of the atlas, as before.
+    picture_tiles: bool,
+    /// The large pictures that are being made in parts (`image_in_parts`).
+    making: FastMap<ImageKey, Making>,
+    /// Rows of tiles of such pictures made in this frame, their bytes and
+    /// the time they took. (Their time is counted apart from
+    /// `upload_spent`: else the small pictures of the frame would wait in
+    /// every frame that makes a part of a large one.)
+    part_rows: u32,
+    part_bytes: usize,
+    part_spent: std::time::Duration,
+    /// The frame before which the glyphs and paths were started over the
+    /// last time (0: never), and the pages of one format that the frame
+    /// right after it needed (0: not known yet). See `spread`.
+    started: u64,
+    fresh_pages: usize,
 }
 
 impl Sprites {
@@ -300,13 +426,38 @@ impl Sprites {
             dropped: rf_util::FastSet::default(),
             counts: PictureCounts::default(),
             image_budget: usize::MAX,
+            view_bytes: 0,
             frame: 0,
             upload_budget: None,
             upload_spent: std::time::Duration::ZERO,
             waiting: 0,
             passing: 0,
             generation: 0,
+            picture_tiles: rf_util::env::flag("RF_GPU_PICTURE_TILES") != Some(false),
+            making: FastMap::default(),
+            part_rows: 0,
+            part_bytes: 0,
+            part_spent: std::time::Duration::ZERO,
+            started: 0,
+            fresh_pages: 0,
         }
+    }
+
+    /// True when the kept glyphs and paths should be started over
+    /// (`reset_sprites`) because they are in two pages of one format: a
+    /// draw call reads one page of each format, so text whose glyphs are
+    /// in two pages is a draw call for each change of page (`atlas.rs`,
+    /// "One page of glyphs and paths"). Only when the frame right after
+    /// the last start needed one page (else one screen needs two, and a
+    /// new start gains nothing), and not more often than every
+    /// [`SPREAD_FRAMES`] frames. Call it before `begin_frame`.
+    pub fn spread(&mut self) -> bool {
+        let pages = self.atlas.kept_pages();
+        // (the first frame after a start has just been built)
+        if self.frame == self.started + 1 {
+            self.fresh_pages = pages;
+        }
+        pages > 1 && self.fresh_pages == 1 && self.frame >= self.started + SPREAD_FRAMES
     }
 
     /// For memory reports: (glyph sprites, path sprites, image tiles) and
@@ -329,10 +480,36 @@ impl Sprites {
     /// past it (and are given up again when they were not drawn for a while).
     pub fn set_image_budget(&mut self, bytes: usize) {
         self.image_budget = bytes;
+        // pages of 4 MB, unless the budget has more of them than there are textures
+        let side = PICTURE_PAGE.min(self.atlas.page_size());
+        let small = self.picture_tiles && bytes / (side as usize * side as usize * 4) <= PICTURE_PAGES;
+        self.atlas.set_picture_page(if small { side } else { self.atlas.page_size() });
     }
 
+    /// Cut large pictures into small tiles in small pages (on by default;
+    /// see [`TILE`]), or keep a picture in one tile as large as a page of
+    /// the atlas (`false`). The pictures drawn are the same; this is for
+    /// comparing the two. Pictures made before stay as they are.
+    pub fn set_picture_tiles(&mut self, on: bool) {
+        self.picture_tiles = on;
+        self.set_image_budget(self.image_budget);
+    }
+
+    /// The bytes the pages of pictures may take: the budget that was set,
+    /// and at least the room for the pictures near the view
+    /// (`set_view_bytes`).
     pub fn image_budget(&self) -> usize {
-        self.image_budget
+        self.image_budget.max(NEAR_SCREENS * self.view_bytes)
+    }
+
+    /// The bytes of the target of the frames (four for each pixel). The
+    /// pages of pictures may take at least [`NEAR_SCREENS`] times as much:
+    /// the pictures in view, and those of the frame before, do not fit
+    /// in less (a page that one of them is in is never cleared), and a
+    /// smaller budget only means that every new picture looks for a page
+    /// to clear and finds none.
+    pub fn set_view_bytes(&mut self, bytes: usize) {
+        self.view_bytes = bytes;
     }
 
     /// The pictures of these atlas pages count as drawn in this frame (a
@@ -403,6 +580,7 @@ impl Sprites {
     pub fn begin_frame(&mut self) {
         self.frame += 1;
         self.upload_spent = std::time::Duration::ZERO;
+        (self.part_rows, self.part_bytes, self.part_spent) = (0, 0, std::time::Duration::ZERO);
         self.atlas.recycle_transient();
         std::mem::swap(&mut self.volatile_now, &mut self.volatile_before);
         self.volatile_now.clear();
@@ -418,6 +596,8 @@ impl Sprites {
             if self.dropped.len() > 4 * PLACES {
                 self.dropped.clear();
             }
+            // (pictures being made that no frame asks for any more)
+            self.making.retain(|_, m| m.worked + PART_FRAMES > frame);
             self.free_spare_pages();
         }
         if self.shapes.len() > 256 {
@@ -434,6 +614,7 @@ impl Sprites {
         }
         self.counts.dropped += self.images.len() as u64;
         self.images.clear();
+        self.making.clear();
         self.latest.clear();
         self.atlas.reset();
     }
@@ -445,6 +626,7 @@ impl Sprites {
     pub fn reset_sprites(&mut self) {
         self.forget_sprites();
         self.atlas.free_all_but(Pool::Images);
+        (self.started, self.fresh_pages) = (self.frame, 0);
     }
 
     fn forget_sprites(&mut self) {
@@ -466,13 +648,13 @@ impl Sprites {
     /// while (the pages grew for a screen full of pictures, see
     /// `set_image_budget`).
     fn free_spare_pages(&mut self) {
-        while self.atlas.pool_bytes(Pool::Images) > self.image_budget
+        while self.atlas.pool_bytes(Pool::Images) > self.image_budget()
             && let Some(page) = self.atlas.least_used(Pool::Images, self.frame.saturating_sub(SPARE_PAGE_FRAMES))
         {
+            self.counts.bytes_cleared += self.atlas.pages()[page as usize].pixels().len() as u64;
             self.drop_page(page);
             self.atlas.free_page(page);
             self.counts.pages_cleared += 1;
-            self.counts.bytes_cleared += (self.atlas.page_size() as u64).pow(2) * 4;
         }
     }
 
@@ -493,6 +675,21 @@ impl Sprites {
             self.dropped.insert(key.0);
             self.counts.dropped += 1;
         }
+        // A large picture has tiles on other pages. A page that now holds
+        // only tiles of pictures that are gone is free for new ones. (None
+        // of its pictures was drawn in this frame or the one before: a
+        // picture that is drawn touches all of its pages.)
+        let (images, atlas, making) = (&self.images, &mut self.atlas, &mut self.making);
+        // (a picture that is being made loses the tiles it has on a page that is cleared: it starts again)
+        making.retain(|_, m| m.tiles.iter().all(|t| t.region.page != page));
+        self.page_images.retain(|&other, keys| {
+            keys.retain(|key| images.contains_key(key));
+            if keys.is_empty() {
+                atlas.clear_page(other);
+                making.retain(|_, m| m.tiles.iter().all(|t| t.region.page != other));
+            }
+            !keys.is_empty()
+        });
         self.generation += 1;
     }
 
@@ -515,11 +712,28 @@ impl Sprites {
     /// moment ago showed it, or showed another picture at its place: the
     /// place would show nothing for a frame.
     pub fn image(&mut self, image: &Image, place: Place, width: u32, height: u32, nearest: bool, out: &mut Vec<Tile>) -> Option<(u32, u32)> {
+        self.image_as(image, place, width, height, if nearest { NEAREST } else { SMOOTH }, out)
+    }
+
+    /// The tiles of `image` at its own size, for a picture that is shown
+    /// much larger than it is and stretched by the shader (a small
+    /// stand-in in the box of a photo: the copy scaled to the box was 10
+    /// MB for a picture of 32 x 57 pixels). Every tile has the texels
+    /// around it: the next tile's, or its own outer texels once more. So
+    /// a filter that reads past the picture's edge finds the edge again,
+    /// as a scale on the CPU does, and all four edges of a tile count as
+    /// shared (`Tile::joined`): the shader draws a pixel only when its
+    /// center is in the tile. The result and the rest are as for `image`.
+    pub fn image_stretched(&mut self, image: &Image, place: Place, out: &mut Vec<Tile>) -> Option<(u32, u32)> {
+        self.image_as(image, place, image.width, image.height, EDGED, out)
+    }
+
+    fn image_as(&mut self, image: &Image, place: Place, width: u32, height: u32, how: u8, out: &mut Vec<Tile>) -> Option<(u32, u32)> {
         if width == 0 || height == 0 || image.width == 0 || image.height == 0 {
             return None;
         }
         let before = out.len();
-        let size = self.image_tiles(image, place, width, height, nearest, out);
+        let size = self.image_tiles(image, place, width, height, how, out);
         // (a place counts once a picture is drawn there)
         if out.len() > before {
             if self.upload_budget.is_some() {
@@ -549,8 +763,8 @@ impl Sprites {
     }
 
     /// `image` without the note of its place.
-    fn image_tiles(&mut self, image: &Image, place: Place, width: u32, height: u32, nearest: bool, out: &mut Vec<Tile>) -> Option<(u32, u32)> {
-        let key = (image.id(), image.version(), width, height, nearest);
+    fn image_tiles(&mut self, image: &Image, place: Place, width: u32, height: u32, how: u8, out: &mut Vec<Tile>) -> Option<(u32, u32)> {
+        let key = (image.id(), image.version(), width, height, how);
         if let Some(tiles) = self.images.get(&key) {
             for t in tiles {
                 self.atlas.touch(t.region.page, self.frame);
@@ -578,13 +792,14 @@ impl Sprites {
             return Some((k.2, k.3));
         }
         rf_trace::zone!("gpu.image.new");
-        // a new image (version 1) is most likely a still picture: keep it;
-        // after that, keep an image only when its version did not change
-        let last = self.image_versions.insert(image.id(), image.version());
-        let steady = last == Some(image.version()) || (last.is_none() && image.version() == 1);
+        let steady = self.still(image);
         // (only still pictures wait: a picture that changes every frame, a
         // video or a 3D view, is drawn each time)
         let timed = self.upload_budget.filter(|_| steady);
+        // a large still picture in a window comes in parts, over some frames
+        if timed.is_some() && how != EDGED && width as usize * height as usize * 4 > PART_PICTURE {
+            return self.image_in_parts(image, key, place, out);
+        }
         if let Some(budget) = timed
             && self.upload_spent > budget
         {
@@ -612,63 +827,216 @@ impl Sprites {
             self.passing += 1;
         }
         let started = timed.map(|_| rf_util::time::Instant::now());
-        let (small, scaled);
-        let level = mip::level_for(image.width, image.height, width as f32, height as f32);
-        let (source_width, source_height, source): (u32, u32, &[u32]) = if level == 0 {
-            (image.width, image.height, &image.pixels)
-        } else {
-            small = mip::level(image.width, image.height, &image.pixels, level);
-            (small.width, small.height, &small.pixels)
-        };
-        let pixels: &[u32] = if (width, height) == (source_width, source_height) {
-            source
-        } else if nearest {
-            scaled = resample_nearest(source, source_width, source_height, width, height);
-            &scaled
-        } else {
-            scaled = resample(source, source_width, source_height, width, height);
-            &scaled
-        };
-        // Tiles no larger than a page. A tile also holds one texel of each
-        // tile next to it, so a filter can read across the shared edge.
-        let page = self.atlas.page_size();
-        let step = |size: u32| if size <= page { size } else { page - 2 };
-        let (step_x, step_y) = (step(width), step(height));
-        let mut tiles = Vec::new();
-        for ty in (0..height).step_by(step_y as usize) {
-            for tx in (0..width).step_by(step_x as usize) {
-                let (tw, th) = ((width - tx).min(step_x), (height - ty).min(step_y));
-                let (left, top, right, bottom) = ((tx > 0) as u32, (ty > 0) as u32, (tx + tw < width) as u32, (ty + th < height) as u32);
-                let (ow, oh) = (tw + left + right, th + top + bottom);
-                let outer = if steady { self.alloc_image(ow, oh) } else { self.atlas.alloc(PageFormat::Bgra8, ow, oh, true) };
-                let start = ((ty - top) * width + tx - left) as usize;
-                self.atlas.write(outer, &pixels[start..], width as usize);
-                let region = Region { x: outer.x + left, y: outer.y + top, width: tw, height: th, ..outer };
-                let joined = (left * KIND_JOIN_LEFT) | (top * KIND_JOIN_TOP) | (right * KIND_JOIN_RIGHT) | (bottom * KIND_JOIN_BOTTOM);
-                tiles.push(Tile { region, at: [tx as i32, ty as i32], joined });
-            }
-        }
-        self.drawn += 1;
-        if steady {
-            self.counts.made += 1;
-            self.counts.made_again += self.dropped.contains(&image.id()) as u64;
-        }
+        let tiles = self.make(image, key, steady);
         if let Some(t) = started {
             self.upload_spent += t.elapsed();
         }
         out.extend_from_slice(&tiles);
         if steady {
-            for t in &tiles {
-                self.atlas.touch(t.region.page, self.frame);
-                let on_page = self.page_images.entry(t.region.page).or_default();
-                if on_page.last() != Some(&key) {
-                    on_page.push(key);
-                }
-            }
-            self.images.insert(key, tiles);
-            self.latest.insert(image.id(), key);
+            self.counts.made += 1;
+            self.counts.made_again += self.dropped.contains(&key.0) as u64;
+            self.keep_picture(key, tiles);
         }
         None
+    }
+
+    /// True when `image` is a still picture, to keep in the atlas. False:
+    /// it changes in every frame (a video, a 3D view), and its pixels go
+    /// to pages that are used again in the next frame.
+    ///
+    /// - A new image with version 1 is most likely a still picture.
+    /// - An image with the version it had when it was drawn last is one.
+    /// - An image that changed after it had stayed the same for a while
+    ///   ([`STILL_FRAMES`]) is one too: a picture that was decoded again,
+    ///   or got new pixels once. Such a change put the new picture
+    ///   through the pages for one frame first, all of it in one upload,
+    ///   and into the kept pages in the next frame: two uploads of up to
+    ///   14 MB for a photo that scrolled back into view.
+    /// - An image that changed a moment ago too changes all the time (a
+    ///   video of 24 frames a second on a display of 120 changes in
+    ///   every fifth frame).
+    fn still(&mut self, image: &Image) -> bool {
+        let (version, frame) = (image.version(), self.frame);
+        match self.image_versions.get_mut(&image.id()) {
+            None => {
+                self.image_versions.insert(image.id(), (version, frame));
+                version == 1
+            }
+            Some(seen) if seen.0 == version => true,
+            Some(seen) => {
+                let still = seen.1 + STILL_FRAMES < frame;
+                *seen = (version, frame);
+                still
+            }
+        }
+    }
+
+    /// The largest tile of a picture, across and down (see [`TILE`]). A
+    /// picture that changes in every frame has tiles as large as a page.
+    fn tile_size(&self, steady: bool) -> (u32, u32) {
+        let page = self.atlas.page_size();
+        if steady && self.picture_tiles { (TILE.0.min(self.atlas.picture_page()), TILE.1.min(self.atlas.picture_page())) } else { (page, page) }
+    }
+
+    /// Scale `image` to the size in `key` and put all of it into the
+    /// atlas now. Returns its tiles.
+    fn make(&mut self, image: &Image, key: ImageKey, steady: bool) -> Vec<Tile> {
+        let (width, height, nearest) = (key.2, key.3, key.4 == NEAREST);
+        let edged = key.4 == EDGED && (width, height) == (image.width, image.height);
+        let small = smaller_copy(image, width, height);
+        let source = small.as_ref().map_or((image.width, image.height, &image.pixels[..]), |l| (l.width, l.height, &l.pixels[..]));
+        let pixels = if edged { std::borrow::Cow::Owned(with_edges(&image.pixels, width as usize, height as usize)) } else { scaled_rows(source, width, height, nearest, 0, height) };
+        let (_, max_y) = self.tile_size(steady);
+        let step_y = if height <= max_y { height } else { max_y - 2 };
+        let mut tiles = Vec::new();
+        for ty in (0..height).step_by(step_y as usize) {
+            self.put_row(&pixels, 0, (width, height), ty, steady, edged, &mut tiles);
+        }
+        self.drawn += 1;
+        tiles
+    }
+
+    /// Put one row of a picture's tiles into the atlas: the tiles that
+    /// start at row `ty` of the picture. `pixels` holds rows of the scaled
+    /// picture (`size.0` pixels each) from row `first` on: at least the
+    /// rows of the tiles and one more above and below where another row
+    /// of tiles is.
+    ///
+    /// A tile also holds one texel of each tile next to it, so a filter
+    /// can read across the shared edge. `edged`: `pixels` is the whole
+    /// picture with one more pixel around it (`with_edges`), and every
+    /// tile holds a texel past each of its edges.
+    #[allow(clippy::too_many_arguments)]
+    fn put_row(&mut self, pixels: &[u32], first: u32, size: (u32, u32), ty: u32, steady: bool, edged: bool, tiles: &mut Vec<Tile>) {
+        let (width, height) = size;
+        let (max_x, max_y) = self.tile_size(steady);
+        let step = |size: u32, max: u32| if size <= max { size } else { max - 2 };
+        let (step_x, step_y) = (step(width, max_x), step(height, max_y));
+        let th = (height - ty).min(step_y);
+        let (top, bottom) = if edged { (1, 1) } else { ((ty > 0) as u32, (ty + th < height) as u32) };
+        for tx in (0..width).step_by(step_x as usize) {
+            let tw = (width - tx).min(step_x);
+            let (left, right) = if edged { (1, 1) } else { ((tx > 0) as u32, (tx + tw < width) as u32) };
+            let (ow, oh) = (tw + left + right, th + top + bottom);
+            // (the full rows of a picture with more than one all get the height of a tile, so they share rows of a page)
+            let row = if steady && step_y < height && th == step_y { max_y } else { oh };
+            let outer = if steady { Region { height: oh, ..self.alloc_image(ow, row) } } else { self.atlas.alloc(PageFormat::Bgra8, ow, oh, true) };
+            // (with edges: the pixel (x, y) of the picture is at (x + 1, y + 1))
+            let (start, stride) = if edged { (ty * (width + 2) + tx, width + 2) } else { ((ty - top - first) * width + tx - left, width) };
+            self.atlas.write(outer, &pixels[start as usize..], stride as usize);
+            let region = Region { x: outer.x + left, y: outer.y + top, width: tw, height: th, ..outer };
+            let joined = (left * KIND_JOIN_LEFT) | (top * KIND_JOIN_TOP) | (right * KIND_JOIN_RIGHT) | (bottom * KIND_JOIN_BOTTOM);
+            tiles.push(Tile { region, at: [tx as i32, ty as i32], joined });
+        }
+    }
+
+    /// A still picture is in the atlas with all its tiles: keep it.
+    fn keep_picture(&mut self, key: ImageKey, mut tiles: Vec<Tile>) {
+        // (by page: a batch reads one page of color, and tiles next to each other are often in two)
+        tiles.sort_by_key(|t| t.region.page);
+        for t in &tiles {
+            self.atlas.touch(t.region.page, self.frame);
+            let on_page = self.page_images.entry(t.region.page).or_default();
+            if on_page.last() != Some(&key) {
+                on_page.push(key);
+            }
+        }
+        self.images.insert(key, tiles);
+        self.latest.insert(key.0, key);
+    }
+
+    /// A large still picture of a window host (`set_upload_budget`): made
+    /// over some frames, a row of tiles after the other, so no frame
+    /// scales and uploads all of a picture of 8 or 14 MB. Until it is
+    /// whole, another copy is drawn in its place, scaled to its box (the
+    /// result is that copy's size, as for `image`):
+    ///
+    /// 1. a kept copy of the same picture at another size;
+    /// 2. the picture its place showed before, when that has about the
+    ///    same shape (the stand-in a UI shows while the picture loads);
+    /// 3. a small copy (an eighth of the size across and down), made now
+    ///    (it is not counted as a picture made).
+    ///
+    /// Each frame makes rows until [`PART_FRAME`] bytes are made or they
+    /// took the upload time, and always one row. That time is their own:
+    /// the other new pictures of the frame have theirs.
+    fn image_in_parts(&mut self, image: &Image, key: ImageKey, place: Place, out: &mut Vec<Tile>) -> Option<(u32, u32)> {
+        let (width, height, nearest) = (key.2, key.3, key.4 == NEAREST);
+        let frame = self.frame;
+        let mut making = match self.making.remove(&key) {
+            Some(making) => making,
+            None => Making { tiles: Vec::new(), row: 0, small: smaller_copy(image, width, height), worked: 0, stand: None },
+        };
+        let (_, max_y) = self.tile_size(true);
+        let step_y = if height <= max_y { height } else { max_y - 2 };
+        let rows = height.div_ceil(step_y);
+        // (once a frame, also when two boxes show the picture)
+        if making.worked != frame {
+            making.worked = frame;
+            let budget = self.upload_budget.unwrap_or_default();
+            while making.row < rows && (self.part_rows == 0 || (self.part_bytes < PART_FRAME && self.part_spent < budget)) {
+                let started = rf_util::time::Instant::now();
+                let ty = making.row * step_y;
+                let (y0, y1) = (ty.saturating_sub(1), (ty + step_y + 1).min(height));
+                let source = making.small.as_ref().map_or((image.width, image.height, &image.pixels[..]), |l| (l.width, l.height, &l.pixels[..]));
+                let pixels = scaled_rows(source, width, height, nearest, y0, y1);
+                self.put_row(&pixels, y0, (width, height), ty, true, false, &mut making.tiles);
+                making.row += 1;
+                self.part_rows += 1;
+                self.part_bytes += pixels.len() * 4;
+                self.part_spent += started.elapsed();
+            }
+        }
+        for t in &making.tiles {
+            self.atlas.touch(t.region.page, frame);
+        }
+        if making.row == rows {
+            self.drawn += 1;
+            self.counts.made += 1;
+            self.counts.made_again += self.dropped.contains(&key.0) as u64;
+            self.counts.in_parts += 1;
+            out.extend_from_slice(&making.tiles);
+            // (in the order of `keep_picture`)
+            let at = out.len() - making.tiles.len();
+            out[at..].sort_by_key(|t| t.region.page);
+            self.keep_picture(key, making.tiles);
+            return None;
+        }
+        // not whole yet: what is drawn in its place
+        let kept = |s: &Sprites, k: &ImageKey| s.images.contains_key(k);
+        if !making.stand.is_some_and(|k| kept(self, &k)) {
+            let own = self.latest.get(&key.0).copied().filter(|k| kept(self, k));
+            // (the picture drawn at this place before, when it has about this shape)
+            let before = || {
+                let (_, id) = *self.places.get(&place).filter(|p| p.1 != key.0)?;
+                let k = self.latest.get(&id).copied().filter(|k| kept(self, k))?;
+                let (a, b) = (k.2 as f32 * height as f32, k.3 as f32 * width as f32);
+                (a.min(b) >= 0.95 * a.max(b)).then_some(k)
+            };
+            making.stand = own.or_else(before);
+        }
+        let stand = match making.stand {
+            Some(k) => k,
+            None => {
+                let started = rf_util::time::Instant::now();
+                let k = (key.0, key.1, (width / PART_SMALL).max(1), (height / PART_SMALL).max(1), key.4);
+                let tiles = self.make(image, k, true);
+                self.keep_picture(k, tiles);
+                self.part_spent += started.elapsed();
+                making.stand = Some(k);
+                k
+            }
+        };
+        self.making.insert(key, making);
+        self.waiting += 1;
+        self.passing += 1;
+        self.counts.stood_in += 1;
+        let tiles = &self.images[&stand];
+        for t in tiles {
+            self.atlas.touch(t.region.page, frame);
+        }
+        out.extend_from_slice(tiles);
+        Some((stand.2, stand.3))
     }
 
     /// A region for a kept picture: in an image page with room; over the
@@ -684,14 +1052,18 @@ impl Sprites {
         if let Some(r) = self.atlas.try_alloc(PageFormat::Bgra8, width, height, Pool::Images) {
             return r;
         }
-        let page_bytes = self.atlas.page_size() as usize * self.atlas.page_size() as usize * 4;
-        if self.atlas.pool_bytes(Pool::Images) + page_bytes > self.image_budget
+        // (a tile larger than a page of pictures gets a page of the atlas's size)
+        let side = if width.max(height) <= self.atlas.picture_page() { self.atlas.picture_page() } else { self.atlas.page_size() } as usize;
+        // Over the budget: the pages drawn least recently, until the tile has room
+        while self.atlas.pool_bytes(Pool::Images) + side * side * 4 > self.image_budget()
             && let Some(page) = self.atlas.least_used(Pool::Images, self.frame.saturating_sub(1))
         {
+            self.counts.bytes_cleared += self.atlas.pages()[page as usize].pixels().len() as u64;
             self.drop_page(page);
             self.atlas.clear_page(page);
+            // (in use from now on: it is not taken a second time when the tile does not fit it)
+            self.atlas.touch(page, self.frame);
             self.counts.pages_cleared += 1;
-            self.counts.bytes_cleared += page_bytes as u64;
             if let Some(r) = self.atlas.try_alloc(PageFormat::Bgra8, width, height, Pool::Images) {
                 return r;
             }
@@ -826,18 +1198,20 @@ impl Sprites {
 /// (`resample_matches_the_plain_filter`). Nothing here calls into libm.
 /// Scale with the nearest source pixel for each output pixel (CSS
 /// `image-rendering: pixelated`): pixel art stays sharp.
-fn resample_nearest(pixels: &[u32], source_width: u32, source_height: u32, width: u32, height: u32) -> Vec<u32> {
+fn resample_nearest(pixels: &[u32], source_width: u32, source_height: u32, width: u32, height: u32, y0: u32, y1: u32) -> Vec<u32> {
     let pick = |i: u32, size: u32, source: u32| (((i as u64 * 2 + 1) * source as u64 / (size as u64 * 2)) as usize).min(source as usize - 1);
     let columns: Vec<usize> = (0..width).map(|x| pick(x, width, source_width)).collect();
-    let mut out = Vec::with_capacity(width as usize * height as usize);
-    for y in 0..height {
+    let mut out = Vec::with_capacity(width as usize * (y1 - y0) as usize);
+    for y in y0..y1 {
         let row = pick(y, height, source_height) * source_width as usize;
         out.extend(columns.iter().map(|&x| pixels[row + x]));
     }
     out
 }
 
-fn resample(pixels: &[u32], source_width: u32, source_height: u32, width: u32, height: u32) -> Vec<u32> {
+/// (The rows `y0..y1` of the scaled picture: each is the same whatever
+/// rows are asked for.)
+fn resample(pixels: &[u32], source_width: u32, source_height: u32, width: u32, height: u32, y0: u32, y1: u32) -> Vec<u32> {
     let (sw, sh) = (source_width as f32, source_height as f32);
     // where an output pixel reads: (first source pixel, the next one, how
     // much of the next one). `at` is never below -0.5.
@@ -865,11 +1239,11 @@ fn resample(pixels: &[u32], source_width: u32, source_height: u32, width: u32, h
             }
         }
     };
-    let mut out = vec![0u32; width as usize * height as usize];
+    let mut out = vec![0u32; width as usize * (y1 - y0) as usize];
     // the two scaled rows of the output row before, and which rows they are
     let mut rows = [vec![[0f32; 4]; width as usize], vec![[0f32; 4]; width as usize]];
     let mut held = [usize::MAX; 2];
-    for (y, line) in out.chunks_exact_mut(width as usize).enumerate() {
+    for (y, line) in (y0 as usize..).zip(out.chunks_exact_mut(width as usize)) {
         let (r0, r1, ty) = place((y as f32 + 0.5) * sh / height as f32 - 0.5, last_y);
         // (going down the picture, the lower row of the last line is most
         // often the upper row of this one)
@@ -977,7 +1351,11 @@ mod resample_tests {
                 })
                 .collect();
             for &(w, h) in &targets {
-                assert!(resample(&pixels, sw, sh, w, h) == plain(&pixels, sw, sh, w, h), "{sw}x{sh} to {w}x{h}");
+                let all = resample(&pixels, sw, sh, w, h, 0, h);
+                assert!(all == plain(&pixels, sw, sh, w, h), "{sw}x{sh} to {w}x{h}");
+                // some rows alone are the rows of the whole picture
+                let (a, b) = (h / 3, (h * 2 / 3).max(h / 3 + 1).min(h));
+                assert!(resample(&pixels, sw, sh, w, h, a, b) == all[(a * w) as usize..(b * w) as usize], "{sw}x{sh} to {w}x{h}, rows {a} to {b}");
             }
         }
     }

@@ -23,8 +23,8 @@ The memory class of Android (`ActivityManager.getMemoryClass`) and the thermal s
 
 | knob | `low` | `normal` | `high` | option of `BuilderOptions` | variable |
 |---|---|---|---|---|---|
-| picture budget: the bytes of atlas pages pictures may take before the pages drawn least recently are used again | 1/32 of the GPU's memory, 32 to 96 MB (48 MB when not known) | 1/16, 64 to 512 MB (128 MB) | 1/8, 128 to 1024 MB (256 MB) | `picture_budget` | `RF_PICTURE_BUDGET_MB` |
-| atlas budget: the bytes of atlas pages of glyphs and paths before they are dropped and drawn again | 24 MB | 64 MB | 128 MB | `atlas_budget` | `RF_ATLAS_BUDGET_MB` |
+| picture budget: the bytes of atlas pages pictures may take before the pages drawn least recently are used again | 1/32 of the GPU's memory, 32 to 96 MB (48 MB when not known), and at least six screens | 1/16, 64 to 512 MB (128 MB), and at least six screens | 1/8, 128 to 1024 MB (256 MB), and at least six screens | `picture_budget` | `RF_PICTURE_BUDGET_MB` |
+| atlas budget: the bytes of atlas pages of glyphs and paths before they are dropped and drawn again | 40 MB | 64 MB | 128 MB | `atlas_budget` | `RF_ATLAS_BUDGET_MB` |
 | layer budget: the bytes of textures that kept layers may hold | 48 MB | 256 MB | 512 MB | `layer_budget` | `RF_LAYER_BUDGET_MB` |
 | samples of a 3D scene (`Scene3d::samples`) | 1 (no multisampling) | 4 | 4 | `scene_samples` | `RF_SCENE_SAMPLES` |
 | most frames per second of animations (see below) | 60 | the display's | the display's | none | `RF_MAX_FPS` |
@@ -32,6 +32,26 @@ The memory class of Android (`ActivityManager.getMemoryClass`) and the thermal s
 | blur sigma: the largest standard deviation, in texels, of one pass of a blur | 4 | 4 | 4 | `blur_sigma` | `RF_BLUR_SIGMA` |
 
 The atlas keeps its pixels a second time on the CPU, so a picture budget costs twice its bytes.
+
+### What the two atlas budgets hold
+
+**Pictures.**
+
+- A page of pictures is 1024 x 1024 texels (4 MB). It has the atlas's page size only for a budget of more than 128 such pages.
+- A large picture is cut into tiles of at most 510 x 254 pixels. So pictures of any size fill the pages with little waste. A photo as wide as a phone's screen (1179 x 663 device pixels) takes 3.5 MB.
+- Over the budget, the page drawn least recently is cleared for new pictures. A page that this frame or the frame before drew from is never taken.
+- "Six screens": the budget of a profile is at least six times the bytes of the frame's target (72 MB for 1179 x 2556 pixels). The pictures near the view need that room, and a page that is in use is never cleared. A budget that the app or the variable sets is taken as it is.
+- A small picture in a large box is kept at its own size, and the GPU stretches it. This is for a picture shown at twice its size or more, in a box of more than 1 MB: the small stand-in in the box of a photo that loads.
+- With a window, a picture of more than 1 MB is made over some frames. Each frame makes a row of tiles, 2 MB at most. A smaller copy is drawn in its place until it is whole. rf-app turns this on: it sets `BuilderOptions::upload_budget`.
+
+**Glyphs and paths.**
+
+- A draw call reads one page of coverage and one page of color. So the glyphs and paths of a screen belong in one page of each.
+- A page of 2048 x 2048 that is full grows to 4096 x 4096 while the budget allows it (16 MB for coverage). A page of color sprites starts at 1024 x 1024 (4 MB).
+- The 40 MB of `low` are three pages: coverage that grew, color, and sprites that live for one frame.
+- Sometimes a second page is made after all. Then the glyphs and paths are started over, and a screen's text is in one page again.
+
+docs/perf-log.md, section 17, has the numbers.
 
 Who decides, the strongest first: the option of the app, the variable, the profile. `BuilderOptions::profile` and `RF_DEVICE_PROFILE` name the profile itself.
 
@@ -47,7 +67,7 @@ The image cache of the UI (the decoded pictures) is not a knob of the profile. T
 
 `picture_density` and `blur_sigma` change pixels, and they were measured before a profile got them (docs/perf-log.md, "Mobile GPU pass"):
 
-- **`picture_density`**: at `2` on a screen with three pixels per pixel, a photo is kept with two thirds of its pixels (44% of the memory) and the GPU stretches it. The stretched picture is drawn by the shader for transforms, with filtering: the feed of photos took 141 and then 241 microseconds of GPU time a frame. It trades GPU time for memory, so it is for an app that is short of memory. Pictures of less than 256 x 256 device pixels are never made smaller.
+- **`picture_density`**: at `2` on a screen with three pixels per pixel, a photo is kept with two thirds of its pixels (44% of the memory) and the GPU stretches it. The stretched picture is drawn by the shader for transforms, with filtering: the feed of photos took 141 and then 241 microseconds of GPU time a frame. It trades GPU time for memory, so it is for an app that is short of memory. Pictures of less than 256 x 256 device pixels are never made smaller. `low` does not turn it on: the pictures near the view fit its budget without it (docs/perf-log.md, section 17).
 - **`blur_sigma`**: at `2` a blur works on a picture halved once more. The passes of a blur are small already (a blur of 20 px on a phone works on a picture of 74 x 17 texels), and one more pass is added: the GPU time stayed the same on the GPU it was measured on.
 
 Shadows have no knob. A box shadow is worked out per pixel by the fragment shader and its cost does not depend on the blur. What made it cheaper is that a shadow under its box is drawn only around the box.

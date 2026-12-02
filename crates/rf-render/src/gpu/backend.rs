@@ -138,8 +138,12 @@ pub struct RenderStats {
     /// upload budget) whose place showed nothing.
     pub pictures_waiting: usize,
     /// "pictures stood in": new pictures left out of the frame, with a
-    /// kept copy at another size drawn in their place.
+    /// kept copy at another size drawn in their place (also a large
+    /// picture that is being made in parts).
     pub pictures_stood_in: usize,
+    /// "pictures in parts": of the pictures made, the large ones that
+    /// were made over some frames, a part in each, and are whole now.
+    pub pictures_in_parts: usize,
     /// "picture pages cleared": atlas pages of pictures cleared for new
     /// pictures or given up.
     pub pages_cleared: usize,
@@ -193,6 +197,7 @@ impl FrameStats {
             pictures_made_again: f.made_again as usize,
             pictures_waiting: f.waited as usize,
             pictures_stood_in: f.stood_in as usize,
+            pictures_in_parts: f.in_parts as usize,
             pages_cleared: f.pages_cleared as usize,
             bytes_cleared: f.bytes_cleared as usize,
             atlas_pages: b.atlas_pages,
@@ -420,7 +425,8 @@ impl PageUpload {
 }
 
 /// Lay out the changed regions of all atlas pages in one staging buffer.
-/// `uploads` gets one entry per page with a change (it is cleared first).
+/// `uploads` gets one entry per changed region (it is cleared first): one
+/// for a page, or a few for a page of pictures (`Page::dirty_parts`).
 /// Rows start at multiples of `row_align` bytes from the region's start and
 /// regions at multiples of `offset_align`: what the GPU API asks for.
 /// Returns the size the staging buffer needs (0: nothing changed).
@@ -428,10 +434,11 @@ pub fn plan_uploads(atlas: &Atlas, row_align: usize, offset_align: usize, upload
     uploads.clear();
     let mut offset = 0;
     for (index, page) in atlas.pages().iter().enumerate() {
-        let Some(rect) = page.dirty() else { continue };
-        let row_pitch = ((rect[2] - rect[0]) as usize * page.format().bytes_per_pixel()).next_multiple_of(row_align);
-        uploads.push(PageUpload { page: index, rect, offset, row_pitch });
-        offset = (offset + row_pitch * (rect[3] - rect[1]) as usize).next_multiple_of(offset_align);
+        for &rect in page.dirty_parts() {
+            let row_pitch = ((rect[2] - rect[0]) as usize * page.format().bytes_per_pixel()).next_multiple_of(row_align);
+            uploads.push(PageUpload { page: index, rect, offset, row_pitch });
+            offset = (offset + row_pitch * (rect[3] - rect[1]) as usize).next_multiple_of(offset_align);
+        }
     }
     offset
 }

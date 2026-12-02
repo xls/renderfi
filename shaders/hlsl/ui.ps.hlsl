@@ -113,6 +113,7 @@ struct PsIn {
     nointerpolation float v_clip_radius : CLIPRADIUS;
     nointerpolation uint v_kind : KIND;
     nointerpolation int2 v_texel : TEXEL;
+    nointerpolation float2 v_origin : ORIGIN; // where the group's pixel (0, 0) is in the target (see ui.vert)
     float4 position : SV_Position;
 };
 
@@ -127,6 +128,7 @@ static float4 v_clip_round;
 static float v_clip_radius;
 static uint v_kind;
 static int2 v_texel;
+static float2 v_origin;
 
 // This file is compiled three times: plain, with TRANSFORMS for batches that
 // have an instance inside a transform, and with EFFECTS for effect
@@ -152,7 +154,7 @@ struct Clip {
     float4 rest; // w: i of the transform (1 in 2D)
     float4 round_space;
     float4 round_rest; // z w: g h of the transform (perspective, 0 in 2D)
-    float4 cut; // x: the entry with the lines that cut the group, 0 for none
+    float4 cut; // x: the entry with the lines that cut the group, 0 for none; z w: see v_origin
 };
 #ifdef VULKAN_CHECK
 [[vk::binding(0, 0)]]
@@ -510,24 +512,27 @@ static const uint FLAG_RADII = 0x400u; // the shape has a radius per corner: acr
 static const uint FLAG_OPERATOR = 0x800u; // with FLAG_BACKDROP: the low four bits are a Porter-Duff operator
 static const uint FLAG_DOWN = 1u; // KIND_BLUR: down (else across)
 
-// The texel `t` of a pool texture. `texels` (x0 y0 x1 y1) are the ones that count.
-float4 pool_texel(Texture2D page, int2 t, int4 texels, bool clamp_edge) {
+// The texel `t` of a picture in a pool texture. `texels` (x0 y0 x1 y1) are
+// the ones that count. `origin`: where the picture's texel (0, 0) is in the
+// texture (a picture can be a part of a texture: a sheet of small layers,
+// or the part of a large layer that can show).
+float4 pool_texel(Texture2D page, int2 t, int4 texels, bool clamp_edge, int2 origin) {
     int2 inside = clamp(t, texels.xy, texels.zw - 1);
     if (!clamp_edge && any(inside != t)) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    return page.Load(int3(inside, 0));
+    return page.Load(int3(inside + origin, 0));
 }
 
 // A pool texture at `at` (texels; whole numbers are texel corners) with
 // bilinear filtering.
-float4 pool_color(Texture2D page, float2 at, float4 texels, bool clamp_edge) {
+float4 pool_color(Texture2D page, float2 at, float4 texels, bool clamp_edge, int2 origin) {
     float2 f = at - 0.5;
     int2 base = int2(floor(f));
     float2 w = f - floor(f);
     int4 count = int4(texels);
-    float4 top = lerp(pool_texel(page, base, count, clamp_edge), pool_texel(page, base + int2(1, 0), count, clamp_edge), w.x);
-    float4 bottom = lerp(pool_texel(page, base + int2(0, 1), count, clamp_edge), pool_texel(page, base + int2(1, 1), count, clamp_edge), w.x);
+    float4 top = lerp(pool_texel(page, base, count, clamp_edge, origin), pool_texel(page, base + int2(1, 0), count, clamp_edge, origin), w.x);
+    float4 bottom = lerp(pool_texel(page, base + int2(0, 1), count, clamp_edge, origin), pool_texel(page, base + int2(1, 1), count, clamp_edge, origin), w.x);
     return lerp(top, bottom, w.y);
 }
 
@@ -561,7 +566,7 @@ float4 blur_pass(int2 texel, uint flags, float2 texel_size) {
     bool clamp_edge = (flags & FLAG_CLAMP) != 0u;
     for (int i = -reach; i <= reach; i++) {
         float weight = exp(float(i * i) * k);
-        sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge) * weight;
+        sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge, int2(0, 0)) * weight;
         total += weight;
     }
     return sum / total;
@@ -1193,7 +1198,8 @@ float4 effect(float2 p) {
         }
         cover *= min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
     }
-    float4 color = pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, (flags & FLAG_CLAMP) != 0u);
+    // (the entry's `cut` says where the two pictures are in their textures)
+    float4 color = pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, (flags & FLAG_CLAMP) != 0u, int2(e.cut.xy));
     if ((flags & FLAG_MATRIX) != 0u) {
         color = color_matrix(color, clips[index + 1u]);
     }
@@ -1202,14 +1208,14 @@ float4 effect(float2 p) {
         return color * cover;
     }
     if ((flags & FLAG_MASK) != 0u) {
-        return color * (cover * pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, false).a);
+        return color * (cover * pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, false, int2(e.cut.zw)).a);
     }
     // The blend is off for these: the pixel written is the final one. The
     // copy of what is below has texels only where the shape can be.
     if (cover <= 0.0) {
         discard;
     }
-    float4 below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true);
+    float4 below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, int2(e.cut.zw));
     if ((flags & FLAG_REPLACE) != 0u) {
         return lerp(below, color, cover);
     }
@@ -1231,8 +1237,9 @@ PsOut main(PsIn input) {
     v_clip_radius = input.v_clip_radius;
     v_kind = input.v_kind;
     v_texel = input.v_texel;
+    v_origin = input.v_origin;
     PsOut output;
-    float2 p = input.position.xy; // the pixel center
+    float2 p = input.position.xy - v_origin; // the pixel center, in the pixels of the instance's group
 #ifdef EFFECTS
     if ((v_kind & 0xFFu) >= KIND_LAYER) {
         // (some effect instances are drawn with the blend off: no pixel is written)

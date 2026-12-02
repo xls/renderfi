@@ -48,7 +48,7 @@ struct Clip {
     float4 rest; // x y = e f of the transform, z = corner radius of `round_rect`, w = i of the transform (1 in 2D), 0 without one
     float4 round_space; // device pixels to the pixels of `round_rect`: a b c d
     float4 round_rest; // x y = e f of `round_space`, z w = g h of the transform (perspective, 0 in 2D)
-    float4 cut; // x = the entry with the lines that cut the group, 0 for none (see ui.frag)
+    float4 cut; // x = the entry with the lines that cut the group, 0 for none (see ui.frag); z w = where the group's pixel (0, 0) is in the target
 };
 
 // One instance of the instance buffer: the vertex shader reads it itself (no vertex attributes).
@@ -77,6 +77,7 @@ struct Varyings {
     float v_clip_radius [[flat]];
     uint v_kind [[flat]];
     int2 v_texel [[flat]]; // add the pixel position to get the texel
+    float2 v_origin [[flat]];
 };
 
 constant uint KIND_RECT = 0u;
@@ -96,7 +97,7 @@ static float4 premultiply(float4 c) {
 // the GPU cuts what is behind the eye. `local` is the corner in local
 // pixels and `out_dir` (-1 or 1 each way) says which corner it is: every
 // edge is pushed out by one pixel on screen, as without perspective.
-static float4 perspective_corner(constant Push& push, float2 local, float2 out_dir, Clip clip) {
+static float4 perspective_corner(constant Push& push, float2 local, float2 out_dir, Clip clip, float2 origin) {
     float2 ax = clip.transform.xy;
     float2 ay = clip.transform.zw;
     float2 persp = clip.round_rest.zw;
@@ -109,7 +110,7 @@ static float4 perspective_corner(constant Push& push, float2 local, float2 out_d
     float2 uy = normalize((ay - at * persp.y) / safe);
     float k = 1.0 / max(abs(ux.x * uy.y - ux.y * uy.x), 0.1);
     h += (ux * out_dir.x + uy * out_dir.y) * (k * w);
-    return float4(h / push.viewport * 2.0 - w, 0.0, w);
+    return float4((h + origin * w) / push.viewport * 2.0 - w, 0.0, w);
 }
 
 // An offset to a neighbor of a line piece, sent as a color (see
@@ -147,6 +148,8 @@ vertex Varyings ui_vertex(
     out.v_clip_bounds = clip.bounds;
     out.v_clip_round = clip.round_rect;
     out.v_clip_radius = clip.rest.z;
+    float2 origin = clip.cut.zw;
+    out.v_origin = origin;
     uint kind = in.kind;
     // Without a transform the fragment shader gets what it always got. With
     // one it reads the rest from the clip table itself.
@@ -173,7 +176,7 @@ vertex Varyings ui_vertex(
         float2 d = len > 0.0 ? ab / len : float2(1.0, 0.0);
         float2 n = float2(-d.y, d.x);
         float2 at = a + d * mix(-e, len + e, corner.x) + n * mix(-e, e, corner.y);
-        out.position = float4(at / push.viewport * 2.0 - 1.0, 0.0, 1.0);
+        out.position = float4((at + origin) / push.viewport * 2.0 - 1.0, 0.0, 1.0);
         out.position.y = -out.position.y; // Metal's y points up
         return out;
     }
@@ -217,12 +220,12 @@ vertex Varyings ui_vertex(
         pos = ax * local.x + ay * local.y + clip.rest.xy + (ux * out_dir.x + uy * out_dir.y) * k;
         float2 persp = clip.round_rest.zw;
         if (any(persp != float2(0.0))) {
-            out.position = perspective_corner(push, local, out_dir, clip);
+            out.position = perspective_corner(push, local, out_dir, clip, origin);
             out.position.y = -out.position.y; // Metal's y points up
             return out;
         }
     }
-    out.position = float4(pos / push.viewport * 2.0 - 1.0, 0.0, 1.0);
+    out.position = float4((pos + origin) / push.viewport * 2.0 - 1.0, 0.0, 1.0);
     out.position.y = -out.position.y; // Metal's y points up
     return out;
 }
@@ -599,24 +602,27 @@ constant uint FLAG_RADII = 0x400u; // the shape has a radius per corner: across 
 constant uint FLAG_OPERATOR = 0x800u; // with FLAG_BACKDROP: the low four bits are a Porter-Duff operator
 constant uint FLAG_DOWN = 1u; // KIND_BLUR: down (else across)
 
-// The texel `t` of a pool texture. `texels` (x0 y0 x1 y1) are the ones that count.
-static float4 pool_texel(texture2d<float> page, int2 t, int4 texels, bool clamp_edge) {
+// The texel `t` of a picture in a pool texture. `texels` (x0 y0 x1 y1) are
+// the ones that count. `origin`: where the picture's texel (0, 0) is in the
+// texture (a picture can be a part of a texture: a sheet of small layers,
+// or the part of a large layer that can show).
+static float4 pool_texel(texture2d<float> page, int2 t, int4 texels, bool clamp_edge, int2 origin) {
     int2 inside = clamp(t, texels.xy, texels.zw - 1);
     if (!clamp_edge && any(inside != t)) {
         return float4(0.0);
     }
-    return page.read(uint2(inside));
+    return page.read(uint2(inside + origin));
 }
 
 // A pool texture at `at` (texels; whole numbers are texel corners) with
 // bilinear filtering.
-static float4 pool_color(texture2d<float> page, float2 at, float4 texels, bool clamp_edge) {
+static float4 pool_color(texture2d<float> page, float2 at, float4 texels, bool clamp_edge, int2 origin) {
     float2 f = at - 0.5;
     int2 base = int2(floor(f));
     float2 w = f - floor(f);
     int4 count = int4(texels);
-    float4 top = mix(pool_texel(page, base, count, clamp_edge), pool_texel(page, base + int2(1, 0), count, clamp_edge), w.x);
-    float4 bottom = mix(pool_texel(page, base + int2(0, 1), count, clamp_edge), pool_texel(page, base + int2(1, 1), count, clamp_edge), w.x);
+    float4 top = mix(pool_texel(page, base, count, clamp_edge, origin), pool_texel(page, base + int2(1, 0), count, clamp_edge, origin), w.x);
+    float4 bottom = mix(pool_texel(page, base + int2(0, 1), count, clamp_edge, origin), pool_texel(page, base + int2(1, 1), count, clamp_edge, origin), w.x);
     return mix(top, bottom, w.y);
 }
 
@@ -650,7 +656,7 @@ static float4 blur_pass(Varyings in, texture2d<float> u_color, int2 texel, uint 
     bool clamp_edge = (flags & FLAG_CLAMP) != 0u;
     for (int i = -reach; i <= reach; i++) {
         float weight = exp(float(i * i) * k);
-        sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge) * weight;
+        sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge, int2(0)) * weight;
         total += weight;
     }
     return sum / total;
@@ -1276,7 +1282,8 @@ static float4 effect(Varyings in, texture2d<float> u_mask, texture2d<float> u_co
         }
         cover *= min(box_coverage(p, in.v_clip_bounds), round_coverage(p, in.v_clip_round, in.v_clip_radius));
     }
-    float4 color = pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, (flags & FLAG_CLAMP) != 0u);
+    // (the entry's `cut` says where the two pictures are in their textures)
+    float4 color = pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, (flags & FLAG_CLAMP) != 0u, int2(e.cut.xy));
     if ((flags & FLAG_MATRIX) != 0u) {
         color = color_matrix(color, clips[index + 1u]);
     }
@@ -1285,14 +1292,14 @@ static float4 effect(Varyings in, texture2d<float> u_mask, texture2d<float> u_co
         return color * cover;
     }
     if ((flags & FLAG_MASK) != 0u) {
-        return color * (cover * pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, false).a);
+        return color * (cover * pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, false, int2(e.cut.zw)).a);
     }
     // The blend is off for these: the pixel written is the final one. The
     // copy of what is below has texels only where the shape can be.
     if (cover <= 0.0) {
         discard_fragment();
     }
-    float4 below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true);
+    float4 below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, int2(e.cut.zw));
     if ((flags & FLAG_REPLACE) != 0u) {
         return mix(below, color, cover);
     }
@@ -1315,7 +1322,7 @@ fragment FragmentOut ui_fragment(
 #ifdef TRANSFORMS
     float4 inverse;
 #endif
-    float2 p = in.position.xy; // the pixel center
+    float2 p = in.position.xy - in.v_origin; // the pixel center, in the pixels of the instance's group
 #ifdef EFFECTS
     if ((in.v_kind & 0xFFu) >= KIND_LAYER) {
         // (some effect instances are drawn with the blend off: no pixel is written)

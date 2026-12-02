@@ -69,9 +69,9 @@ pub struct GpuRenderer<D: Device> {
     ring: FrameRing,
     /// Scratch list: where the changed atlas regions go.
     uploads: Vec<PageUpload>,
-    /// The texture of each atlas page, by page index, and its format.
+    /// The texture of each atlas page, by page index, and its format and size.
     pages: Vec<D::Texture>,
-    page_formats: Vec<PageFormat>,
+    page_formats: Vec<(PageFormat, u32)>,
     /// `BuildStats::atlas_resets` at the last upload.
     atlas_resets: usize,
     /// The pool textures of effect layers.
@@ -238,6 +238,39 @@ impl<D: Device> GpuRenderer<D> {
     /// (`Builder::set_merge_passes`).
     pub fn set_merge_passes(&mut self, on: bool) {
         self.builder.set_merge_passes(on);
+        self.kept.forget();
+    }
+
+    /// Draw small layers that are not kept into sheets (on by default),
+    /// or give each a texture and a pass. The picture is the same; this
+    /// is for comparing the two (`Builder::set_layer_sheets`).
+    pub fn set_layer_sheets(&mut self, on: bool) {
+        self.builder.set_layer_sheets(on);
+        self.kept.forget();
+    }
+
+    /// Draw only the part that can show of a large layer inside a
+    /// transform (on by default), or all of it. This is for comparing
+    /// the two (`Builder::set_layer_parts`).
+    pub fn set_layer_parts(&mut self, on: bool) {
+        self.builder.set_layer_parts(on);
+        self.kept.forget();
+    }
+
+    /// Cut large pictures into small tiles in small atlas pages (on by
+    /// default), or keep each in one tile as large as a page. This is for
+    /// comparing the two (`Builder::set_picture_tiles`).
+    pub fn set_picture_tiles(&mut self, on: bool) {
+        self.builder.set_picture_tiles(on);
+        self.kept.forget();
+    }
+
+    /// Keep a picture that is shown at twice its size or more in a large
+    /// box at its own size, stretched by the shader (on by default), or
+    /// scale it to the box on the CPU. This is for comparing the two
+    /// (`Builder::set_stretched_pictures`).
+    pub fn set_stretched_pictures(&mut self, on: bool) {
+        self.builder.set_stretched_pictures(on);
         self.kept.forget();
     }
 
@@ -925,7 +958,7 @@ impl<D: Device> GpuRenderer<D> {
             let index = upload.page;
             let page = &self.builder.atlas().pages()[index];
             let (format, size) = (page.format(), page.size());
-            if self.page_formats.get(index) == Some(&format) {
+            if self.page_formats.get(index) == Some(&(format, size)) {
                 continue;
             }
             if index >= self.pages.len() && self.pages.len() as u32 >= MAX_PAGE_TEXTURES {
@@ -933,16 +966,16 @@ impl<D: Device> GpuRenderer<D> {
             }
             let texture = self.device.create_page(format, size)?;
             if index < self.pages.len() {
-                // the page changed its format after an atlas reset
+                // the page changed its format after an atlas reset, or it grew
                 if !D::KEEPS_ALIVE {
                     self.device.wait_idle();
                 }
                 let old = std::mem::replace(&mut self.pages[index], texture);
                 self.device.destroy_texture(old);
-                self.page_formats[index] = format;
+                self.page_formats[index] = (format, size);
             } else {
                 self.pages.push(texture);
-                self.page_formats.push(format);
+                self.page_formats.push((format, size));
             }
         }
         let resets = self.builder.stats().atlas_resets;

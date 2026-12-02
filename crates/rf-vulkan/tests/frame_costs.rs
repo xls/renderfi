@@ -53,6 +53,7 @@ const BASE: &str = "
 .tile .dot { width: 60; height: 60; border-radius: 30; background-color: #e0a030 }
 .tile text { font-size: 13; color: #ffffff; margin: -30 0 0 0 }
 .one { width: 114; height: 60; border-radius: 12; background-color: #2a5a8a; opacity: 0.6 }
+.face { width: 114; height: 114 }
 ";
 
 struct Scene {
@@ -93,6 +94,16 @@ fn scenes() -> Vec<Scene> {
     }
     let tiles: String = (0..90).map(|i| format!(r#"<box class="tile"><box class="dot"/><text>Tile {i}</text></box>"#)).collect();
     let ones: String = (0..150).map(|_| r#"<box class="one"/>"#.to_string()).collect();
+    // a face as a web app draws it: each eye is a clip path around the
+    // pupil and a white under a mask with a hole (small layers in layers)
+    let eye = |n: u32, x: f32| {
+        format!(
+            r##"<clipPath id="a{n}"><circle cx="{x}" cy="40" r="16"/></clipPath><mask id="m{n}" maskUnits="userSpaceOnUse" x="-10" y="-10" width="120" height="120"><rect x="-10" y="-10" width="120" height="120" fill="#fff"/><circle cx="{p}" cy="43" r="7" fill="#000"/></mask><g clip-path="url(#a{n})"><circle cx="{p}" cy="43" r="7" fill="#124"/></g><g clip-path="url(#a{n})" mask="url(#m{n})"><ellipse cx="{x}" cy="40" rx="16" ry="13" fill="#fff"/></g>"##,
+            p = x + 3.0
+        )
+    };
+    let face = format!(r##"<svg viewBox="0 0 100 100"><path d="M5 5H95V60L45 95V70H5Z" fill="#e8a020"/>{}{}</svg>"##, eye(0, 32.0), eye(1, 68.0));
+    let faces: String = (0..90).map(|_| format!(r#"<svg class="face" src='{face}'/>"#)).collect();
     vec![
         Scene { name: "feed", what: "60 cards: a picture, two lines of text, a shadow, round corners", markup: page(&cards(60), false), pictures: 60 },
         Scene { name: "glass", what: "the feed under two bars with backdrop-filter: blur(20px)", markup: page(&cards(60), true), pictures: 60 },
@@ -102,6 +113,7 @@ fn scenes() -> Vec<Scene> {
         Scene { name: "settings", what: "12 groups of 6 rows: an icon, a label, a switch or a value, a line", markup: page(&settings, false), pictures: 0 },
         Scene { name: "opacity", what: "90 tiles with opacity: 0.6 and two things in each (a layer each)", markup: format!(r#"<box class="page"><box id="scroll" class="scroll"><box class="grid">{tiles}</box></box></box>"#), pictures: 0 },
         Scene { name: "opacity1", what: "150 plain boxes with opacity: 0.6 and nothing in them", markup: format!(r#"<box class="page"><box id="scroll" class="scroll"><box class="grid">{ones}</box></box></box>"#), pictures: 0 },
+        Scene { name: "faces", what: "90 faces of an SVG with two eyes each: a clip path and a mask with a hole (small layers that are not kept)", markup: format!(r#"<box class="page"><box id="scroll" class="scroll"><box class="grid">{faces}</box></box></box>"#), pictures: 0 },
     ]
 }
 
@@ -310,6 +322,8 @@ fn setup(variant: &str, gpu: &mut VulkanRenderer) {
         "whole-shadows" => gpu.set_shadow_holes(false),
         // a pass for each cut of the page under backdrop filters (as before)
         "more-passes" => gpu.set_merge_passes(false),
+        // a texture and a pass for each small layer that is not kept (as before the sheets)
+        "layer-textures" => gpu.set_layer_sheets(false),
         // the background of the page as a rectangle over the cleared target (as before)
         "background-quad" => gpu.set_background_clears(false),
         other => panic!("RF_COSTS_COMPARE: no variant named {other}"),

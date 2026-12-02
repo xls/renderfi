@@ -139,7 +139,11 @@ fn more_layers_than_pool_textures_are_drawn_without_the_effect() {
         dl.rect(Rect::new(x + 2.0, y + 2.0, 8.0, 8.0), 0.0, Fill::Solid(0xFF00_00FF));
         dl.pop_layer();
     }
-    let (b, _) = build(&dl);
+    // (with a texture for each layer: small layers share sheets otherwise)
+    let (fonts, _) = fonts();
+    let mut b = Builder::new(BuilderOptions::default());
+    b.set_layer_sheets(false);
+    b.build(&dl, &fonts, 400, 300, 1.0);
     let f = b.frame();
     assert_eq!(b.stats().layer_overflow, 40);
     // each layer shows: as a picture (one instance in the last step), or as its two rectangles
@@ -150,10 +154,13 @@ fn more_layers_than_pool_textures_are_drawn_without_the_effect() {
     let faded = f.instances.iter().filter(|i| i.kind == KIND_RECT && i.color0 >> 24 == 0x80).count();
     assert_eq!(faded, 80);
     // the next frame has textures again for the first ones: nothing sticks
-    let (fonts, _) = fonts();
-    let mut b = b;
     let mut few = DisplayList::new();
     few.cmds.extend_from_slice(&dl.cmds[..8]);
     b.build(&few, &fonts, 400, 300, 1.0);
     assert_eq!(b.stats().layer_overflow, 0);
+    // in a sheet all of them have room: one step before the frame's
+    b.set_layer_sheets(true);
+    let f = b.build(&dl, &fonts, 400, 300, 1.0);
+    let (steps, pictures) = (f.steps.len(), f.instances.iter().filter(|i| i.kind == KIND_LAYER).count());
+    assert_eq!((b.stats().layer_overflow, b.stats().layers_in_sheets, steps, pictures), (0, many, 2, many));
 }

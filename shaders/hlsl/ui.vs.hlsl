@@ -47,7 +47,7 @@ struct Clip {
     float4 rest; // x y = e f of the transform, z = corner radius of `round_rect`, w = i of the transform (1 in 2D), 0 without one
     float4 round_space; // device pixels to the pixels of `round_rect`: a b c d
     float4 round_rest; // x y = e f of `round_space`, z w = g h of the transform (perspective, 0 in 2D)
-    float4 cut; // x = the entry with the lines that cut the group, 0 for none (see ui.frag)
+    float4 cut; // x = the entry with the lines that cut the group, 0 for none (see ui.frag); z w = where the group's pixel (0, 0) is in the target
 };
 #ifdef VULKAN_CHECK
 [[vk::binding(0, 0)]]
@@ -76,6 +76,7 @@ struct VsOut {
     nointerpolation float v_clip_radius : CLIPRADIUS;
     nointerpolation uint v_kind : KIND;
     nointerpolation int2 v_texel : TEXEL; // add the pixel position to get the texel
+    nointerpolation float2 v_origin : ORIGIN;
     float4 position : SV_Position;
 };
 
@@ -96,7 +97,7 @@ float4 premultiply(float4 c) {
 // the GPU cuts what is behind the eye. `local` is the corner in local
 // pixels and `out_dir` (-1 or 1 each way) says which corner it is: every
 // edge is pushed out by one pixel on screen, as without perspective.
-float4 perspective_corner(float2 local, float2 out_dir, Clip clip) {
+float4 perspective_corner(float2 local, float2 out_dir, Clip clip, float2 origin) {
     float2 ax = clip.transform.xy;
     float2 ay = clip.transform.zw;
     float2 persp = clip.round_rest.zw;
@@ -109,7 +110,7 @@ float4 perspective_corner(float2 local, float2 out_dir, Clip clip) {
     float2 uy = normalize((ay - at * persp.y) / safe);
     float k = 1.0 / max(abs(ux.x * uy.y - ux.y * uy.x), 0.1);
     h += (ux * out_dir.x + uy * out_dir.y) * (k * w);
-    return float4(h / viewport * 2.0 - w, 0.0, w);
+    return float4((h + origin * w) / viewport * 2.0 - w, 0.0, w);
 }
 
 // An offset to a neighbor of a line piece, sent as a color (see
@@ -140,6 +141,8 @@ VsOut main(VsIn input) {
     output.v_clip_bounds = clip.bounds;
     output.v_clip_round = clip.round_rect;
     output.v_clip_radius = clip.rest.z;
+    float2 origin = clip.cut.zw;
+    output.v_origin = origin;
     uint kind = input.in_clip_kind.y;
     // Without a transform the fragment shader gets what it always got. With
     // one it reads the rest from the clip table itself.
@@ -166,7 +169,7 @@ VsOut main(VsIn input) {
         float2 d = len > 0.0 ? ab / len : float2(1.0, 0.0);
         float2 n = float2(-d.y, d.x);
         float2 at = a + d * lerp(-e, len + e, corner.x) + n * lerp(-e, e, corner.y);
-        output.position = float4(at / viewport * 2.0 - 1.0, 0.0, 1.0);
+        output.position = float4((at + origin) / viewport * 2.0 - 1.0, 0.0, 1.0);
 #ifndef VULKAN_CHECK
         output.position.y = -output.position.y; // Direct3D's y points up
 #endif
@@ -212,14 +215,14 @@ VsOut main(VsIn input) {
         pos = ax * local.x + ay * local.y + clip.rest.xy + (ux * out_dir.x + uy * out_dir.y) * k;
         float2 persp = clip.round_rest.zw;
         if (any(persp != float2(0.0, 0.0))) {
-            output.position = perspective_corner(local, out_dir, clip);
+            output.position = perspective_corner(local, out_dir, clip, origin);
 #ifndef VULKAN_CHECK
             output.position.y = -output.position.y; // Direct3D's y points up
 #endif
             return output;
         }
     }
-    output.position = float4(pos / viewport * 2.0 - 1.0, 0.0, 1.0);
+    output.position = float4((pos + origin) / viewport * 2.0 - 1.0, 0.0, 1.0);
 #ifndef VULKAN_CHECK
     output.position.y = -output.position.y; // Direct3D's y points up
 #endif
