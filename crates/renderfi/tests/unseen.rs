@@ -268,6 +268,82 @@ fn an_animation_that_comes_into_view_shows_the_value_of_now() {
     assert!(close(got, pulse_at(a.time)), "moved in: {got:08x}, not {:08x}", pulse_at(a.time));
 }
 
+/// A scroll frame of a page whose app writes nothing styles no node: a
+/// pulse out of view sleeps also below a box with a `z-index`, an opacity
+/// and a backdrop, and after a `preserve-3d` box was somewhere on the
+/// page; keyframes that keep their end (`both`) are not styled again.
+/// (The port's News: an "On air" chip's pulse at the top of the feed, and
+/// cards that rose in, were styled in every scroll frame.)
+#[test]
+fn a_scroll_frame_styles_no_resting_or_hidden_animation() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_time(0.0);
+    ui.set_stylesheet(
+        "main",
+        r#"
+        @keyframes fade { from { opacity: 0.2 } to { opacity: 1 } }
+        @keyframes rise { from { opacity: 0; transform: translateY(20px) } }
+        .card { position: relative; z-index: 1; opacity: 0.9; backdrop-filter: blur(4px); height: 60; flex-shrink: 0 }
+        .dot { width: 6; height: 6; animation: fade 1s ease-in-out infinite }
+        .rise { height: 40; flex-shrink: 0; animation: rise 0.2s both }
+        .flip { width: 40; height: 40; transform-style: preserve-3d; transform: rotateY(10deg) }
+        "#,
+    )
+    .unwrap();
+    let root = ui.add(None, "box", "flex-direction: column; width: 800; height: 600").unwrap();
+    ui.set_root(root).unwrap();
+    let list = ui.add(Some(root), "box", "flex-direction: column; height: 600; flex-shrink: 0; overflow: scroll").unwrap();
+    let flip = ui.add(Some(list), "box", "").unwrap();
+    ui.add_class(flip, "flip").unwrap();
+    let card = ui.add(Some(list), "box", "").unwrap();
+    ui.add_class(card, "card").unwrap();
+    let dot = ui.add(Some(card), "box", "").unwrap();
+    ui.add_class(dot, "dot").unwrap();
+    let mut risen = Vec::new();
+    for _ in 0..20 {
+        let r = ui.add(Some(list), "box", "").unwrap();
+        ui.add_class(r, "rise").unwrap();
+        risen.push(r);
+    }
+    ui.add(Some(list), "box", "height: 4000; flex-shrink: 0").unwrap();
+    let mut time = 0.0;
+    let mut frame = |ui: &mut Ui| {
+        time += 1.0 / 60.0;
+        ui.set_time(time);
+        let s = ui.update(W, H);
+        ui.display_list();
+        s.styled
+    };
+    for _ in 0..30 {
+        frame(&mut ui);
+    }
+    let end = |ui: &Ui| ui.layout(risen[0]).unwrap().style.paint.opacity;
+    assert_eq!(end(&ui), 1.0, "risen: at its end");
+    // the 3D box goes: the page had one
+    ui.destroy(flip).unwrap();
+    frame(&mut ui);
+    // in view, the pulse moves: one node a frame
+    ui.set_scroll_offset(list, 0.0, 10.0);
+    assert_eq!(frame(&mut ui), 1, "the pulse in view");
+    // out of view: a scroll frame styles nothing
+    let mut styled = Vec::new();
+    for k in 0..20 {
+        ui.set_scroll_offset(list, 0.0, 1000.0 + 30.0 * k as f32);
+        styled.push(frame(&mut ui));
+    }
+    assert!(styled.iter().all(|&n| n == 0), "nodes styled per scroll frame: {styled:?}");
+    assert!(!ui.is_animating(), "nothing that moves can be seen");
+    // back in view: at their end still
+    ui.set_scroll_offset(list, 0.0, 0.0);
+    frame(&mut ui);
+    assert_eq!(end(&ui), 1.0);
+    // a tool moves the clock back: the keyframes that kept their end move again
+    ui.seek_animations(0.1);
+    frame(&mut ui);
+    let mid = end(&ui);
+    assert!(mid > 0.0 && mid < 1.0, "seeked: {mid}");
+}
+
 /// The time of a frame with and without a large subtree out of sight.
 #[test]
 #[ignore]

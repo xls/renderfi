@@ -1446,8 +1446,16 @@ pub(crate) struct FrameState {
     asleep_changes: u64,
     /// The nodes asleep and every node above them.
     asleep_above: FastSet<NodeId>,
-    /// The nodes the last style pass found moving (they made `animating` true).
+    /// The nodes the last style pass found moving (they made `animating`
+    /// true), sorted. The next pass styles them once more, also when they
+    /// have stopped: they show where they end.
     ran: Vec<NodeId>,
+    /// The list of the pass before `ran`, kept for its memory.
+    ran_spare: Vec<NodeId>,
+    /// A tool moved the animation clock (`Ui::seek_animations`): the next
+    /// pass styles every node with an animation, also the ones that keep
+    /// their end.
+    clock_moved: bool,
     /// A node of `asleep_above` got another transform, clip or
     /// `visibility`: nodes asleep may show now; or a node got another
     /// `visibility`, or a transform that does not move by itself: a moving
@@ -6650,6 +6658,7 @@ impl FrameState {
 
     pub(crate) fn animations_moved(&mut self) {
         self.animating = true;
+        self.clock_moved = true;
     }
 
     pub fn take_warnings(&mut self) -> Vec<String> {
@@ -7325,10 +7334,15 @@ impl FrameState {
         if !same_size {
             pass.todo.push(root);
         }
-        // (not the moving nodes that cannot be seen: see `sleep_pass`)
+        // (not the moving nodes that cannot be seen: see `sleep_pass`;
+        // not the ones that stand still: keyframes that keep their end
+        // (`forwards`, `both`) and paused ones. A node that moved in the
+        // last pass is styled once more, so it shows its end.)
+        let now = pass.inputs.now;
+        let moving = |n: &NodeId| self.clock_moved || self.animator.moves(*n, now) || self.ran.binary_search(n).is_ok();
         match self.asleep.is_empty() {
-            true => pass.todo.extend(self.animator.active()),
-            false => pass.todo.extend(&self.awake), // (`list_awake`)
+            true => pass.todo.extend(self.animator.active().filter(moving)),
+            false => pass.todo.extend(self.awake.iter().copied().filter(moving)), // (`list_awake`)
         }
     }
 
@@ -9721,7 +9735,7 @@ impl FrameState {
             restyled: Vec::new(),
             any_running: false,
             running: {
-                let mut r = std::mem::take(&mut self.ran);
+                let mut r = std::mem::take(&mut self.ran_spare);
                 r.clear();
                 r
             },
@@ -9765,7 +9779,10 @@ impl FrameState {
         self.filter = std::mem::take(&mut pass.filter);
         self.memo = std::mem::take(&mut pass.memo);
         let StylePass { warnings, restyled, any_running, types, matched, memo_hits, passed, running, .. } = pass;
-        self.ran = running;
+        let mut running = running;
+        running.sort_unstable();
+        self.ran_spare = std::mem::replace(&mut self.ran, running);
+        self.clock_moved = false;
         for w in warnings {
             self.warn(w);
         }
@@ -11425,7 +11442,7 @@ impl FrameState {
         }
         // (the node itself is culled by its ink, which is `ALL` when it is drawn
         // somewhere else than its box: `own_ink`)
-        if self.spaces || self.lift_path.contains(&id) {
+        if self.lift_path.contains(&id) {
             return false;
         }
         let Some((clip, off)) = self.clip_of(scroll, &path) else { return false };
@@ -11482,7 +11499,7 @@ impl FrameState {
             return Inside::All;
         }
         let Some(origin) = self.layout(parent).map(|l| (l.rect.x, l.rect.y)) else { return Inside::Nothing };
-        if self.spaces || self.lift_path.contains(&parent) || state.moves {
+        if self.lift_path.contains(&parent) || state.moves {
             return Inside::All;
         }
         Inside::Clip { clip: state.clip, off: state.off, origin }
@@ -11608,8 +11625,14 @@ impl FrameState {
         for &p in path.iter().rev() {
             let pl = self.layout(p)?;
             let ps = &pl.style.paint;
-            // where the display list does not cull (see `display_list`)
-            if ps.transform.is_some() || pl.transform_animating || pl.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || pl.placing().is_some() || pl.child_space().is_some() || self.lifted.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p)) {
+            // where the boxes inside may be drawn elsewhere, or past the
+            // clip: a transform, a motion, a filter (a blur or a shadow
+            // spreads), a fixed or sticky box. Opacity, a mask, a clip
+            // path, a blend and a backdrop draw nothing outside the boxes,
+            // so they do not count. Nor does a `z-index`: such a box is
+            // drawn at its layout place, inside the clips above it, as the
+            // display list draws it (`lifted_far`).
+            if ps.transform.is_some() || pl.transform_animating || pl.layout_animating || ps.effects.as_ref().is_some_and(|e| !e.filter.is_none()) || pl.placing().is_some() || pl.child_space().is_some() || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p)) {
                 return None;
             }
             if ps.clip {
@@ -11643,7 +11666,7 @@ impl FrameState {
                 }
                 // (inside a node whose content is skipped: no boxes there)
                 let Some(l) = self.layout(p) else { return Inside::Nothing };
-                if self.spaces || self.lift_path.contains(&p) {
+                if self.lift_path.contains(&p) {
                     return Inside::All;
                 }
                 match self.clip_of(scroll, &path) {
@@ -11690,14 +11713,21 @@ impl FrameState {
         let mut ink = std::mem::take(&mut self.ink.get_mut().at);
         let mut woke = false;
         let mut asleep = std::mem::take(&mut self.asleep);
+        let mut woken = Vec::new();
         asleep.retain(|&id| {
             if !self.animator.is_active(id) {
                 return false; // (it ended some other way, or the node is gone)
             }
             let sleeps = self.may_sleep(ctx, scroll, &mut ink, id);
+            if !sleeps {
+                woken.push(id);
+            }
             woke |= !sleeps;
             sleeps
         });
+        // (one whose animation ended while it slept still shows the values
+        // of when it went to sleep: the next pass styles it)
+        self.own_dirty.extend(woken);
         let awake: Vec<NodeId> = self.animator.active().filter(|n| !asleep.contains(n)).collect();
         for id in awake {
             if self.may_sleep(ctx, scroll, &mut ink, id) {
@@ -13870,3 +13900,4 @@ pub(crate) fn deco_reach(d: &rf_core::deco::BoxDeco) -> Option<[f32; 4]> {
     // (a number that is not one: nothing is known)
     reach.iter().all(|v| v.is_finite()).then(|| reach.map(|v| v + 1.0))
 }
+
