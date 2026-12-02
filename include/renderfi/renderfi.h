@@ -244,6 +244,16 @@ typedef enum RfScrollBehavior {
     RF_SCROLL_BEHAVIOR_MAX_ENUM = 0x7FFFFFFF
 } RfScrollBehavior;
 
+/* How far a picture is from being shown (rfGetImageState). */
+typedef enum RfImageState {
+    RF_IMAGE_STATE_MISSING = 0, /* Not known: no node, rfWarmImage or rfSetImage asked for it. */
+    RF_IMAGE_STATE_LOADING = 1, /* Its file is fetched or decoded now. */
+    RF_IMAGE_STATE_DROPPED = 2, /* It was decoded and its pixels were dropped: only a tiny preview and the file are left. A node that shows it has it again after a decode. */
+    RF_IMAGE_STATE_DECODED = 3, /* Its pixels are there: a node that shows it has it in its first frame. */
+    RF_IMAGE_STATE_FAILED = 4, /* It could not be loaded. */
+    RF_IMAGE_STATE_MAX_ENUM = 0x7FFFFFFF
+} RfImageState;
+
 /* Where rfScrollIntoView puts a node in the view of a scroll container. */
 typedef enum RfScrollAlign {
     RF_SCROLL_ALIGN_NEAREST = 0, /* Move as little as possible: not at all when the node shows already. */
@@ -3437,6 +3447,7 @@ typedef RfResult (RF_CALL *PFN_rfLoadLanguageFile)(RfContext context, const char
 typedef RfResult (RF_CALL *PFN_rfAssetsPending)(RfContext context, uint32_t* pCount);
 typedef RfResult (RF_CALL *PFN_rfSetImageBudget)(RfContext context, uint64_t bytes);
 typedef RfResult (RF_CALL *PFN_rfWarmImage)(RfContext context, const char* src, size_t srcLength, float width, float height);
+typedef RfResult (RF_CALL *PFN_rfGetImageState)(RfContext context, const char* src, size_t srcLength, RfImageState* pState);
 typedef RfResult (RF_CALL *PFN_rfKeepImage)(RfContext context, const char* src, size_t srcLength);
 typedef RfResult (RF_CALL *PFN_rfReleaseImage)(RfContext context, const char* src, size_t srcLength);
 typedef RfResult (RF_CALL *PFN_rfGetImageStats)(RfContext context, uint64_t* pBytes, uint64_t* pPeakBytes, uint64_t* pDecodes, uint64_t* pEvictions);
@@ -4205,6 +4216,12 @@ RF_API RfResult RF_CALL rfSetImageBudget(RfContext context, uint64_t bytes);
  * width (in): The width the picture will be shown at, in CSS pixels. 0 for both sides: decode it at its full size; 0 for one side: it follows the picture.
  */
 RF_API RfResult RF_CALL rfWarmImage(RfContext context, const char* src, size_t srcLength, float width, float height);
+
+/* How far a picture is from being shown: decoded, dropped, loading, failed or not known. Cheap: a loader that climbs from a small picture to a large one can skip to the largest one that is decoded. RF_ERROR_INVALID_ARGUMENT for an empty src. [thread: owner, read]
+ * src (in, len=srcLength)
+ * pState (out)
+ */
+RF_API RfResult RF_CALL rfGetImageState(RfContext context, const char* src, size_t srcLength, RfImageState* pState);
 
 /* Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src. [thread: owner]
  * src (in, len=srcLength)

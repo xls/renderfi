@@ -208,6 +208,13 @@ RF_SCROLL_BEHAVIOR_AUTO = 0
 RF_SCROLL_BEHAVIOR_SMOOTH = 1
 RF_SCROLL_BEHAVIOR_INSTANT = 2
 
+RfImageState = ctypes.c_int32
+RF_IMAGE_STATE_MISSING = 0
+RF_IMAGE_STATE_LOADING = 1
+RF_IMAGE_STATE_DROPPED = 2
+RF_IMAGE_STATE_DECODED = 3
+RF_IMAGE_STATE_FAILED = 4
+
 RfScrollAlign = ctypes.c_int32
 RF_SCROLL_ALIGN_NEAREST = 0
 RF_SCROLL_ALIGN_START = 1
@@ -3513,6 +3520,7 @@ _SIGNATURES = {
     "rfAssetsPending": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32)]),
     "rfSetImageBudget": (RfResult, [RfContext, ctypes.c_uint64]),
     "rfWarmImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_float, ctypes.c_float]),
+    "rfGetImageState": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfImageState)]),
     "rfKeepImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfReleaseImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfGetImageStats": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64)]),
@@ -5406,6 +5414,15 @@ class UiAssets:
         lib = ui.lib
         src_ = utf8(src)
         return _ok(lib, ui.handle, lib.rfWarmImage(ui.handle, src_[0], src_[1], width, height), "rfWarmImage")
+
+    def get_image_state(self, src):
+        """How far a picture is from being shown: decoded, dropped, loading, failed or not known. Cheap: a loader that climbs from a small picture to a large one can skip to the largest one that is decoded. RF_ERROR_INVALID_ARGUMENT for an empty src. (rfGetImageState)"""
+        ui = self._ui
+        lib = ui.lib
+        src_ = utf8(src)
+        pState = RfImageState()
+        _ok(lib, ui.handle, lib.rfGetImageState(ui.handle, src_[0], src_[1], ctypes.byref(pState)), "rfGetImageState")
+        return pState.value
 
     def keep_image(self, src):
         """Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src. (rfKeepImage)"""

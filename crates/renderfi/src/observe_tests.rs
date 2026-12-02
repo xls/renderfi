@@ -545,3 +545,73 @@ fn a_card_reads_its_own_width() {
     assert!(ui.take_warnings().is_empty());
 }
 // endregion
+
+/// A screen that slides in (a route's `translateX(300%)` to 0 over 300 ms,
+/// as an animation and as a transition): the intersection observers see
+/// the boxes where the frame draws them, in each frame, as browsers do. A
+/// box that moves into view only comes in: it never goes out and in again.
+#[test]
+fn intersections_follow_a_screen_that_slides_in() {
+    let css = "@keyframes enter { from { transform: translateX(300%) } to { transform: none } }
+        .screen { position: absolute; left: 0; top: 0; width: 400px; height: 300px; overflow: hidden }
+        .slide { animation: enter 300ms linear }
+        .glide { transition: transform 300ms linear }
+        .list { width: 400px; height: 300px; overflow: scroll; flex-direction: column }
+        .card { width: 100px; height: 100px; flex-shrink: 0; margin-bottom: 50px }";
+    for how in ["slide", "glide"] {
+        let markup = format!(r#"<box><style>{css}</style><box id="screen" class="{}"><box class="list"><box id="a" class="card"/><box id="b" class="card"/><box id="c" class="card"/><box id="d" class="card"/><box id="e" class="card"/></box></box></box>"#, if how == "slide" { "screen slide" } else { "screen glide" });
+        let mut ui = ui_of(&markup);
+        ui.set_time(0.0);
+        let screen = id(&ui, "screen");
+        if how == "glide" {
+            ui.set_style(screen, "transform: translateX(300%)").unwrap();
+        }
+        ui.update(W, H);
+        let near = intersection_observer(&mut ui, None, "300px", &[0.0]);
+        let far = intersection_observer(&mut ui, None, "1250px", &[0.0]);
+        let cards: Vec<NodeId> = ["a", "b", "c", "d", "e"].iter().map(|n| id(&ui, n)).collect();
+        for &c in &cards {
+            ui.observe(near, c).unwrap();
+            ui.observe(far, c).unwrap();
+        }
+        ui.update(W, H);
+        let mut state: std::collections::HashMap<(ObserverId, NodeId), bool> = std::collections::HashMap::new();
+        let mut entered = None;
+        let a = cards[0];
+        let mut take = |ui: &mut Ui, frame: usize, x: Option<f32>| {
+            for e in ui.take_observer_entries() {
+                if (e.observer, e.node, e.is_intersecting) == (near, a, true) {
+                    entered = Some(frame);
+                }
+                // (a box out of view may come without its rect: a group far
+                // from the view is not measured)
+                if let Some(x) = x.filter(|_| e.is_intersecting) {
+                    assert!((e.bounding_rect.x - x).abs() < 1.0, "{how} frame {frame}: the box at {} where the frame draws it at {x}", e.bounding_rect.x);
+                }
+                let was = state.insert((e.observer, e.node), e.is_intersecting);
+                assert!(!(was == Some(true) && !e.is_intersecting), "{how} frame {frame}: a box that slides into view went out of it");
+            }
+        };
+        take(&mut ui, 0, Some(1200.0));
+        if how == "glide" {
+            ui.set_style(screen, "transform: none").unwrap();
+        }
+        // 120 frames a second, and some after the end
+        for f in 0..48 {
+            ui.set_time(f as f64 / 120.0);
+            ui.update(W, H);
+            let x = 1200.0 * (1.0 - (f as f32 / 120.0 / 0.3).min(1.0));
+            take(&mut ui, f, Some(x));
+        }
+        // a comes within 300 px of the window when it is at 700 px: in frame 15
+        assert_eq!(entered, Some(15), "{how}");
+        // at the end the cards that show in the list are in (the list
+        // clips the ones below it, as a scroll box does in browsers)
+        for &c in &cards[..3] {
+            assert_eq!((state.get(&(near, c)), state.get(&(far, c))), (Some(&true), Some(&true)), "{how}");
+        }
+        for &c in &cards[3..] {
+            assert_eq!((state.get(&(near, c)), state.get(&(far, c))), (Some(&false), Some(&false)), "{how}");
+        }
+    }
+}

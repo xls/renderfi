@@ -107,7 +107,7 @@ pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
 pub use animate::{AnimationClock, AnimationInfo, AnimationKind, Easing, TransitionTiming};
 pub use assets::{AssetEvent, AssetSink, AssetSource, BundleAssets, ChainAssets, DirAssets, FetchCheck, FetchStep, HttpAssets, assets_from_env, is_url, normalize_path};
-pub use image_cache::ImageStats;
+pub use image_cache::{ImageState, ImageStats};
 pub use targets::MAX_TARGET_SIDE;
 pub use sandbox::{ActionRule, BlockedAction, DocumentLimits, DocumentPolicy, DocumentSource, OriginPolicy, PayloadKind};
 pub use builder::{Builder, NodeRef};
@@ -1510,12 +1510,15 @@ impl Ui {
         self.frame.repaint_outside();
     }
 
-    /// The `image` nodes whose `src` is `name`.
-    fn nodes_showing(&self, name: &str) -> Vec<NodeId> {
-        if let Some(nodes) = self.image_load_nodes(name) {
+    /// The `image` nodes whose `src` is `name` now. (A node that waited
+    /// for the first load of `name` and has another `src` since is not one:
+    /// a picture that comes late never shows on a node that moved on.)
+    pub(crate) fn nodes_showing(&self, name: &str) -> Vec<NodeId> {
+        let src = |n: NodeId| self.ctx.get_set(n, atoms::SRC).and_then(Value::as_str) == Some(name);
+        if let Some(mut nodes) = self.image_load_nodes(name) {
+            nodes.retain(|&n| src(n));
             return nodes;
         }
-        let src = |n: NodeId| self.ctx.get_set(n, atoms::SRC).and_then(Value::as_str) == Some(name);
         self.frame.image_nodes.iter().copied().filter(|&n| src(n)).collect()
     }
 
@@ -1687,6 +1690,7 @@ impl Ui {
             language: self.languages.active_table(),
             vectors: &self.vectors,
             images: &self.images,
+            standing: &self.loader.cache.standing,
             now: self.animation_time(),
             keyframes: &self.keyframes,
             ime: self.input.edit.map(|e| (e.node, e.caret, self.input.preedit.as_str())),

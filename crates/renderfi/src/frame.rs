@@ -1165,6 +1165,9 @@ pub(crate) struct StyleInputs<'a> {
     pub language: Option<crate::lang::ActiveLang<'a>>,
     pub vectors: &'a VectorStore,
     pub images: &'a HashMap<String, Arc<rf_render::Image>>,
+    /// Pictures of `images` that are only a tiny preview or nothing (the
+    /// image cache dropped their pixels: `image_cache::Cache::standing`).
+    pub standing: &'a std::collections::HashSet<String>,
     /// Seconds, for transitions and animations.
     pub now: f64,
     /// `@keyframes` by name.
@@ -1498,6 +1501,13 @@ pub(crate) struct FrameState {
     /// borders): taking such a picture away styles the nodes again, so
     /// that they load it anew (`Ui::remove_image`).
     pub(crate) css_names: HashSet<String>,
+    /// Nodes whose new style names a `url()` picture that is not there
+    /// yet, with the style they had, whose pictures were all there: the
+    /// display list paints the old backgrounds until the new pictures come
+    /// (as browsers do: no frame shows the box without its picture
+    /// between the old one and the new one). Gone when the node is styled
+    /// with all its pictures there, or when a picture fails.
+    held_decos: FastMap<NodeId, Arc<ComputedStyle>>,
     /// `image` nodes with a `src` (shown or still missing). The image
     /// cache looks at where they are on screen (image_cache.rs). Destroyed
     /// nodes stay until it sees they have no layout.
@@ -6013,7 +6023,9 @@ pub(crate) enum NoImage {
     Bad(String),
     /// No image of that name (yet): the asset loader may fetch it
     /// (assets/mod.rs). `placeholder` is the graphic to show meanwhile.
-    Missing { src: String, svg: bool, placeholder: Option<Graphic> },
+    /// `decoding`: the image cache has the picture but dropped its pixels
+    /// (only a tiny preview is left); it decodes it again by itself.
+    Missing { src: String, svg: bool, placeholder: Option<Graphic>, decoding: bool },
 }
 
 /// The `width` and `height` attributes of an HTML img, video or canvas
@@ -6040,8 +6052,13 @@ fn icon_source(value: &str) -> Option<Arc<str>> {
 /// `before`: the graphic the node showed in its last layout (see
 /// [`shown_before`]). An `image` node whose new `src` is still on its way
 /// keeps it (as browsers do): no frame shows the box without a picture
-/// between the old picture and the new one.
-fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>, before: Option<&Graphic>) -> Option<Result<Graphic, NoImage>> {
+/// between the old picture and the new one. `standing`: the pictures that
+/// are only a tiny preview now (dropped by the image cache); a node that
+/// shows another picture keeps that one until such a picture is decoded
+/// again, as a browser shows the old picture until the new one is
+/// decoded. A node that shows nothing yet shows the preview.
+#[allow(clippy::too_many_arguments)]
+fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<TypeId>, vectors: &VectorStore, images: &HashMap<String, Arc<rf_render::Image>>, standing: Option<&std::collections::HashSet<String>>, before: Option<&Graphic>) -> Option<Result<Graphic, NoImage>> {
     let get = |prop| ctx.node(node)?.get_set(prop).and_then(Value::as_str);
     let svg = is_kind(ctx, node, svg_type);
     let found = if svg {
@@ -6056,6 +6073,10 @@ fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<Ty
         // an SVG file shows as a picture too (`<img src="logo.svg">`), drawn
         // as vectors: crisp at every scale
         match images.get(src) {
+            // (only its preview, and the node shows another picture: that stays)
+            Some(p) if before.is_some() && standing.is_some_and(|s| !s.is_empty() && s.contains(src)) && !matches!(before, Some(Graphic::Pixels(b)) if b.id() == p.id()) => {
+                return Some(Err(NoImage::Missing { src: src.to_string(), svg: false, placeholder: before.cloned(), decoding: true }));
+            }
             Some(p) => return Some(Ok(Graphic::Pixels(p.clone()))),
             None => match vectors.named(src) {
                 Some(v) => return Some(Ok(Graphic::Vector(v))),
@@ -6074,7 +6095,7 @@ fn image_of(ctx: &Context, node: NodeId, icon: Option<&str>, svg_type: Option<Ty
         })
     });
     let svg = svg || crate::assets::is_svg_src(found);
-    Some(Err(NoImage::Missing { src: found.to_string(), svg, placeholder }))
+    Some(Err(NoImage::Missing { src: found.to_string(), svg, placeholder, decoding: false }))
 }
 
 /// Note that `node` asked for the picture `name`, which is not there
@@ -6324,7 +6345,7 @@ impl L::LayoutTree for &Adapter<'_> {
             return Some(L::Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) });
         }
         let before = shown_before(node.index().and_then(|i| self.styles.get(i)).and_then(Option::as_ref).filter(|l| l.id == node), self.states);
-        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images, before) {
+        if let Some(Ok(img) | Err(NoImage::Missing { placeholder: Some(img), .. })) = image_of(self.ctx, node, self.computed_icon(node), self.svg_type, self.vectors, self.images, None, before) {
             let (w, h) = img.size_for(known.width, known.height);
             return Some(L::Size { width: w, height: h });
         }
@@ -6666,6 +6687,69 @@ impl FrameState {
                 // (its style reads the picture: the shapes of an svg; its
                 // box may take its size from it)
                 self.own_dirty.push(n);
+                self.layout_dirty.push(n);
+                self.kept.touch(n);
+            }
+        }
+    }
+
+    /// `node` was styled; `lacks`: a `url()` of its new style names a
+    /// picture that is not there yet. Then the style it had stays for its
+    /// backgrounds (`held_decos`), when that style had all of its
+    /// pictures; else a hold of the node ends.
+    fn hold_decos(&mut self, ctx: &Context, node: NodeId, lacks: bool, pixels: &HashMap<String, Arc<rf_render::Image>>, vectors: &VectorStore) {
+        if !lacks {
+            if self.held_decos.remove(&node).is_some() {
+                self.kept.touch(node);
+            }
+            return;
+        }
+        if self.held_decos.contains_key(&node) {
+            return;
+        }
+        let Some(old) = node.index().and_then(|i| self.layouts.get(i)).and_then(Option::as_ref).filter(|l| l.id == node).map(|l| l.style.clone()) else { return };
+        if old.paint.deco.is_none() {
+            return;
+        }
+        let known = crate::vectors::Pictures { pixels, vectors };
+        let (mut any, mut all) = (false, true);
+        crate::deco::css_urls(&old.paint, self.pixel_scale, &mut |name| {
+            any = true;
+            all &= known.has(name);
+        });
+        if any && all {
+            // (nodes that went while they waited do not pile up)
+            if self.held_decos.len() >= 64 && self.held_decos.len().is_power_of_two() {
+                self.held_decos.retain(|n, _| ctx.node(*n).is_some());
+            }
+            self.held_decos.insert(node, old);
+        }
+    }
+
+    /// The `url()` picture `name` could not be loaded: the nodes that
+    /// waited for it no longer hold their old backgrounds (they show
+    /// none, as in browsers).
+    pub(crate) fn css_picture_failed(&mut self, name: &str) {
+        if self.held_decos.is_empty() {
+            return;
+        }
+        let Some(nodes) = self.waiting.get(name) else { return };
+        for n in nodes.clone() {
+            if self.held_decos.remove(&n).is_some() {
+                self.kept.touch(n);
+                self.repaint_outside();
+            }
+        }
+    }
+
+    /// The image cache decoded `name` again (its pixels were dropped): the
+    /// nodes that kept another picture meanwhile are laid out to show it.
+    /// (`id`: the picture's; a node that shows it already is left alone)
+    pub(crate) fn picture_decoded(&mut self, ctx: &Context, name: &str, id: u64) {
+        let Some(nodes) = self.waiting.remove(name) else { return };
+        for n in nodes {
+            let shows = self.layout(n).and_then(NodeLayout::image).is_some_and(|g| matches!(g, Graphic::Pixels(p) if p.id() == id));
+            if ctx.node(n).is_some() && !shows {
                 self.layout_dirty.push(n);
                 self.kept.touch(n);
             }
@@ -9428,7 +9512,7 @@ impl FrameState {
         let live = if svg { ctx.get_set(id, ctx.intern("svg-shape-css")).and_then(Value::as_str) } else { None };
         let rules = pass.inputs.index.filter(|i| i.has_shape_rules());
         if svg && (rules.is_some() || live.is_some() || self.animator.has_shape_motion(id)) {
-            let picture = match image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images, None) {
+            let picture = match image_of(ctx, id, icon.as_deref(), pass.types.svg, pass.inputs.vectors, pass.inputs.images, None, None) {
                 Some(Ok(Graphic::Vector(v))) => Some(v),
                 _ => None,
             };
@@ -9553,6 +9637,7 @@ impl FrameState {
         }
         // pictures of `url()`s that are not there: the Ui loads them (only
         // nodes with backgrounds or effects get here, and only when styled)
+        let mut lacks = false;
         if cs.paint.deco.is_some() || cs.paint.effects.is_some() {
             let known = crate::vectors::Pictures { pixels: pass.inputs.images, vectors: pass.inputs.vectors };
             let (missing, names, waiting) = (&mut self.css_missing, &mut self.css_names, &mut self.waiting);
@@ -9561,10 +9646,14 @@ impl FrameState {
                     names.insert(name.to_string());
                 }
                 if !known.has(name) {
+                    lacks = true;
                     missing.push((id, name.to_string()));
                     wait_for(waiting, ctx, id, name);
                 }
             });
+        }
+        if lacks || !self.held_decos.is_empty() {
+            self.hold_decos(ctx, id, lacks, pass.inputs.images, pass.inputs.vectors);
         }
         let old = match &mut self.layouts[i] {
             Some(l) if l.id == id => {
@@ -11321,7 +11410,7 @@ impl FrameState {
             };
             let icon = nl.icon().cloned();
             let mut pixels = false;
-            let image = match image_of(ctx, id, icon.as_deref(), svg_type, inputs.vectors, inputs.images, shown_before(Some(&nl), inputs.states)) {
+            let image = match image_of(ctx, id, icon.as_deref(), svg_type, inputs.vectors, inputs.images, Some(inputs.standing), shown_before(Some(&nl), inputs.states)) {
                 Some(Ok(img)) => {
                     pixels = matches!(img, Graphic::Pixels(_));
                     Some(img)
@@ -11330,7 +11419,15 @@ impl FrameState {
                     self.warn(e);
                     None
                 }
-                Some(Err(NoImage::Missing { src, svg, placeholder })) => {
+                Some(Err(NoImage::Missing { src, placeholder, decoding: true, .. })) => {
+                    // the image cache decodes it again (the node is one of
+                    // its image nodes): the node is laid out when it is
+                    // there (`picture_decoded`)
+                    self.wait_for(ctx, id, &src);
+                    pixels = true;
+                    placeholder
+                }
+                Some(Err(NoImage::Missing { src, svg, placeholder, decoding: false })) => {
                     // the Ui loads it from its assets or warns (assets/mod.rs).
                     // Not for a node its widget hid: it asks when it shows.
                     // (a placeholder that is not there either)
@@ -13060,6 +13157,11 @@ impl FrameState {
                 // the node's own picture: not when it is hidden (visibility)
                 // or only passed on the way to a lifted node
                 if !pass && !l.style.text.hidden {
+                    // (a new `url()` picture on its way: the old backgrounds)
+                    let ps = match self.held_decos.get(&id) {
+                        Some(held) => &held.paint,
+                        None => ps,
+                    };
                     // nearly no node: shadows, background images, corners and
                     // sides that differ, an outline (deco.rs)
                     match ps.deco.as_deref() {
@@ -13161,9 +13263,12 @@ impl FrameState {
                                 }
                             }
                             Graphic::Pixels(p) => {
-                                // the newest pixels (an image can change without a new layout)
+                                // the newest pixels (an image can change without a new layout),
+                                // of the same picture: a node that keeps its old picture while
+                                // its new `src` loads or decodes shows the old one, not what
+                                // the new name has meanwhile (a preview, a clear pixel)
                                 kept.shows_outside(id);
-                                let p = ctx.get_set(id, atoms::SRC).and_then(Value::as_str).and_then(|s| images.get(s)).unwrap_or(p);
+                                let p = ctx.get_set(id, atoms::SRC).and_then(Value::as_str).and_then(|s| images.get(s)).filter(|n| n.id() == p.id()).unwrap_or(p);
                                 // CSS `object-fit` and `object-position`, else the `fit` attribute
                                 let place = ps.object.as_deref();
                                 let fit = crate::vectors::object_fit(ctx, id, place);
@@ -13791,12 +13896,23 @@ impl FrameState {
             // (a long list: a group of children at a time, when the display
             // list made the groups)
             let groups = self.ink.get_mut().groups.get(&id).filter(|g| g.children == kids.len()).map(|g| g.bounds.clone());
+            // (a fixed or sticky box is not where its layout and the scroll
+            // offsets put it: it is placed on its own, never left out here.
+            // Gap 535: a fixed picture in a scroll box that scrolled far was
+            // left out as far away, and dropped while on screen.)
+            let pinned = |c: &NodeId| (!self.fixed.is_empty() && self.fixed.contains(c)) || (!self.sticky.is_empty() && self.sticky.contains(c));
             for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
                 if groups.as_ref().and_then(|g| g.get(k).copied().flatten()).is_some_and(|b| outside(b, off, near)) {
+                    for c in chunk.iter().filter(|c| pinned(c)) {
+                        self.images_below(ctx, *c, slow);
+                    }
                     continue;
                 }
                 for &c in chunk.iter().rev() {
                     if outside(self.ink_of(ctx, &mut ink, c), off, near) {
+                        if pinned(&c) {
+                            self.images_below(ctx, c, slow);
+                        }
                         continue;
                     }
                     stack.push((c, off, near, view, open, turns));
@@ -13835,13 +13951,15 @@ impl FrameState {
             let Some(p) = ctx.node(id).and_then(|n| n.parent) else { continue };
             let (near, view, open) = *parents.entry(p).or_insert_with(|| {
                 let mut clips = Vec::new();
-                let mut cur = Some(p);
+                // (a fixed box is not cut by the boxes above it, and does
+                // not scroll with them: gap 535)
+                let mut cur = (!self.fixed.contains(&id)).then_some(p);
                 while let Some(c) = cur {
                     if let Some(cl) = self.layout(c).filter(|cl| cl.style.paint.clip && self.viewport != Some(c)) {
                         let r = self.rect_to_screen(ctx, scroll, c, cl.rect);
                         clips.push([r.x, r.y, r.x + r.width, r.y + r.height]);
                     }
-                    cur = ctx.node(c).and_then(|n| n.parent);
+                    cur = ctx.node(c).and_then(|n| n.parent).filter(|_| !self.fixed.contains(&c));
                 }
                 let (mut near, mut view, mut open) = (grow(win, prefetch), win, true);
                 for b in clips.iter().rev() {

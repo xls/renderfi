@@ -213,6 +213,13 @@
       {"name": "RF_SCROLL_BEHAVIOR_SMOOTH", "value": 1, "doc": "Glide (a jump when the system asks for reduced motion)."},
       {"name": "RF_SCROLL_BEHAVIOR_INSTANT", "value": 2, "doc": "Jump."}
     ]},
+    {"kind": "enum", "name": "RfImageState", "type": "int32_t", "doc": "How far a picture is from being shown (rfGetImageState).", "values": [
+      {"name": "RF_IMAGE_STATE_MISSING", "value": 0, "doc": "Not known: no node, rfWarmImage or rfSetImage asked for it."},
+      {"name": "RF_IMAGE_STATE_LOADING", "value": 1, "doc": "Its file is fetched or decoded now."},
+      {"name": "RF_IMAGE_STATE_DROPPED", "value": 2, "doc": "It was decoded and its pixels were dropped: only a tiny preview and the file are left. A node that shows it has it again after a decode."},
+      {"name": "RF_IMAGE_STATE_DECODED", "value": 3, "doc": "Its pixels are there: a node that shows it has it in its first frame."},
+      {"name": "RF_IMAGE_STATE_FAILED", "value": 4, "doc": "It could not be loaded."}
+    ]},
     {"kind": "enum", "name": "RfScrollAlign", "type": "int32_t", "doc": "Where rfScrollIntoView puts a node in the view of a scroll container.", "values": [
       {"name": "RF_SCROLL_ALIGN_NEAREST", "value": 0, "doc": "Move as little as possible: not at all when the node shows already."},
       {"name": "RF_SCROLL_ALIGN_START", "value": 1, "doc": "At the start (top or left) of the view."},
@@ -1521,6 +1528,12 @@
       {"name": "srcLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "width", "type": "float", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The width the picture will be shown at, in CSS pixels. 0 for both sides: decode it at its full size; 0 for one side: it follows the picture."},
       {"name": "height", "type": "float", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetImageState", "group": "ui.assets", "method": "getImageState", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": false, "async": null, "feature": null, "doc": "How far a picture is from being shown: decoded, dropped, loading, failed or not known. Cheap: a loader that climbs from a small picture to a large one can skip to the largest one that is decoded. RF_ERROR_INVALID_ARGUMENT for an empty src.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "src", "type": "const char*", "dir": "in", "len": "srcLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "srcLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pState", "type": "RfImageState*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfKeepImage", "group": "ui.assets", "method": "keepImage", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

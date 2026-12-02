@@ -124,3 +124,47 @@ fn bad_arguments_are_refused() {
         rfDestroyContext(ctx);
     }
 }
+
+/// A script that sets the `src` of one picture five times in one frame
+/// through the C API: the frame shows the last picture, and
+/// rfGetImageState says which pictures are there.
+#[test]
+fn the_last_src_of_a_frame_is_the_one_drawn() {
+    unsafe {
+        let ci = RfContextCreateInfo { sType: RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO, pNext: std::ptr::null(), apiVersion: RF_HEADER_VERSION, workerThreads: 1, loadDefaultFonts: 1 };
+        let mut ctx: RfContext = std::ptr::null_mut();
+        assert_eq!(rfCreateContext(&ci, &mut ctx), RF_SUCCESS);
+        let markup = r##"<box style="background-color: #0000ff; width: 60; height: 40"><image src="p0" style="width: 30; height: 20"/></box>"##;
+        let mut root: RfNode = 0;
+        assert_eq!(rfLoadMarkup(ctx, markup.as_ptr() as *const c_char, markup.len(), &mut root), RF_SUCCESS);
+        assert_eq!(rfSetRoot(ctx, root), RF_SUCCESS);
+        let names = ["p0", "p1", "p2", "p3", "p4"];
+        for (i, n) in names.iter().enumerate() {
+            let v = 40 + 40 * i as u32;
+            let pixels = [0xFF00_0000 | v << 16 | v << 8 | v; 9];
+            assert_eq!(rfSetImage(ctx, n.as_ptr() as *const c_char, n.len(), 3, 3, pixels.as_ptr(), pixels.len()), RF_SUCCESS);
+        }
+        let mut image: RfNode = 0;
+        assert_eq!(rfGetFirstChild(ctx, root, &mut image), RF_SUCCESS);
+        let src = rfIntern(ctx, "src".as_ptr() as *const c_char, 3);
+        assert_eq!(rfUpdate(ctx, 60.0, 40.0), RF_SUCCESS);
+        for n in &names[1..] {
+            let v = RfValue { r#type: RF_VALUE_TYPE_STRING, unit: 0, integer: 0, number: [0.0; 4], string: n.as_ptr() as *const c_char, stringLength: n.len() };
+            assert_eq!(rfSetProperty(ctx, image, src, &v), RF_SUCCESS);
+        }
+        assert_eq!(rfUpdate(ctx, 60.0, 40.0), RF_SUCCESS);
+        let raw = render(ctx, &RfRenderToImageInfo { format: RF_IMAGE_FORMAT_RAW_RGBA8, ..info(60, 40) }).unwrap();
+        let at = (10 * 60 + 10) * 4;
+        assert_eq!(&raw[at..at + 4], &[200, 200, 200, 0xFF], "the last picture");
+        let state = |s: &str| {
+            let mut st: RfImageState = -1;
+            assert_eq!(rfGetImageState(ctx, s.as_ptr() as *const c_char, s.len(), &mut st), RF_SUCCESS);
+            st
+        };
+        assert_eq!(state("p4"), RF_IMAGE_STATE_DECODED);
+        assert_eq!(state("nothing.png"), RF_IMAGE_STATE_MISSING);
+        let mut st: RfImageState = 0;
+        assert_eq!(rfGetImageState(ctx, "".as_ptr() as *const c_char, 0, &mut st), RF_ERROR_INVALID_ARGUMENT);
+        rfDestroyContext(ctx);
+    }
+}
