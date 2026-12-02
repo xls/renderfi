@@ -252,7 +252,7 @@ and the GPU backends are written in this repository.
 | Windows | Win32 | Direct3D 12 (WARP without a GPU) | [windows.md](docs/platforms/windows.md) |
 | macOS | AppKit | Metal | [macos.md](docs/platforms/macos.md) |
 | iOS, iPadOS | UIKit (one window per scene) | Metal | touch, the keyboard on the screen with the field's hints, haptics, Core Text for emoji; `scripts/build_ios.sh` builds, signs and runs any app in a simulator or on a device; [ios.md](docs/platforms/ios.md) |
-| Android | NativeActivity and a small Java activity (one window) | Vulkan | touch, pinch, the keyboard on the screen with the field's hints, immersive mode, haptics; `scripts/build_android.sh` builds and runs any app in the emulator or on a phone, no Gradle; [android.md](docs/platforms/android.md) |
+| Android | NativeActivity and a small Java activity (one window) | Vulkan | touch, pinch, the keyboard on the screen with the field's hints, immersive mode, turning the device, haptics, AAudio, HTTPS and WebSockets, the document picker, sharing; `scripts/build_android.sh` builds and runs any app in the emulator or on a phone, no Gradle; [android.md](docs/platforms/android.md) |
 | Web | a canvas in the page | WebGPU | hello world: 1.9 MB of wasm (0.7 MB gzipped); [web.md](docs/platforms/web.md) |
 
 Small builds: pick the parts of the engine with Cargo features. A hello
@@ -526,7 +526,7 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 ## What is missing
 
 - iOS: runs (drawing, touch, audio, services); composing text with an input method, keyboard avoidance and VoiceOver are open ([ios.md](docs/platforms/ios.md#not-done-yet)).
-- Android: runs in the emulator (drawing, touch, the keyboard, immersive mode); not yet run on a phone; keyboard avoidance and TalkBack are open ([android.md](docs/platforms/android.md#not-done-yet)).
+- Android: runs in the emulator (drawing, touch, the keyboard, sound, the network, files, haptics); not yet run on a phone; keyboard avoidance, TalkBack and asking for permissions at run time are open ([android.md](docs/platforms/android.md#not-done-yet)).
 - Video: `rf-video` plays pictures in `<video>` ([video.md](docs/guide/video.md)); no sound yet, and only Linux has a system decoder (GStreamer).
 - CSS and the web platform: the parity matrix counts what is done
   ([parity.md](docs/parity.md)):
