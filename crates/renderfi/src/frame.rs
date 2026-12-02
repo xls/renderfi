@@ -10887,6 +10887,13 @@ impl FrameState {
                 }
             }
         }
+        // (a node that has no box now, `display: contents`, is no child of a box)
+        for &n in &changed {
+            if self.box_of(ctx, n) != Some(n) && self.auto_lifted.remove(&n) {
+                self.lifted.remove(&n);
+                moved = true;
+            }
+        }
         for p in parents {
             self.lift_in(ctx, p, text, anon, &mut kids, &mut want);
             for &c in &kids {
