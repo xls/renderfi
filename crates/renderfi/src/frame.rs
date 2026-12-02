@@ -1389,6 +1389,9 @@ pub(crate) struct FrameState {
     /// Nodes to lay out again though nothing in the tree says so (a native
     /// widget wants another size).
     layout_dirty: Vec<NodeId>,
+    /// Nodes whose transform changed in this update, with where the old
+    /// one drew their far corner (right, bottom): see `transform_reach`.
+    moved_transforms: Vec<(NodeId, (f32, f32))>,
     /// Per node index: the update (`epoch`) that last styled the node.
     styled_at: Vec<u32>,
     epoch: u32,
@@ -2777,6 +2780,22 @@ fn content_box(rect: Rect, s: &L::Style) -> Rect {
         (rect.width - b.left - b.right - px(p.left) - px(p.right)).max(0.0),
         (rect.height - b.top - b.bottom - px(p.top) - px(p.bottom)).max(0.0),
     )
+}
+
+/// Where `l` is drawn with the transform `t` (its border box and what
+/// sticks out of it): the right and the bottom of the bounds.
+fn drawn_end(l: &NodeLayout, t: Option<&style::NodeTransform>) -> (f32, f32) {
+    let b = l.style.layout.border;
+    let r = l.rect;
+    let area = L::Rect { x: r.x, y: r.y, width: r.width.max(b.left + l.content_size.0), height: r.height.max(b.top + l.content_size.1) };
+    match t.filter(|t| t.moves()) {
+        Some(t) => {
+            let m = t.matrix3d(crate::space3d::transform_box(l, t, (0.0, 0.0)));
+            let e = L::transformed_bounds(&m, area);
+            (e.x + e.width, e.y + e.height)
+        }
+        None => (area.x + area.width, area.y + area.height),
+    }
 }
 
 /// The box of the one line of an input (its text is `height` high) in its
@@ -6658,6 +6677,29 @@ impl FrameState {
         frame
     }
 
+    /// The layout counts a node with a transform where it is drawn, in the
+    /// scroll size of a scroll container above (gap 531). A transform
+    /// that changed lays out the parent again (the parent places the node
+    /// and counts it), but only when the node is drawn past the content
+    /// box of its parent, with the old or the new transform: inside it,
+    /// it changes no scroll size. So a button that grows on a press, or a
+    /// card that turns in its place, stays paint only.
+    fn transform_reach(&mut self, ctx: &Context) {
+        for (id, old) in std::mem::take(&mut self.moved_transforms) {
+            let Some(parent) = ctx.node(id).and_then(|n| n.parent) else { continue };
+            let (Some(l), Some(p)) = (self.layout(id), self.layout(parent)) else { continue };
+            let now = drawn_end(l, l.style.paint.transform.as_deref());
+            // (the content box: a parent that does not clip adds its
+            // padding after what is in it)
+            let (b, pad) = (p.style.layout.border, p.style.layout.padding);
+            let (right, bottom) = (p.rect.x + p.rect.width - b.right - px(pad.right), p.rect.y + p.rect.height - b.bottom - px(pad.bottom));
+            const EPS: f32 = 0.01;
+            if old.0.max(now.0) > right + EPS || old.1.max(now.1) > bottom + EPS {
+                self.layout_dirty.push(parent);
+            }
+        }
+    }
+
     /// Force a full restyle and relayout on the next update.
     pub fn invalidate(&mut self) {
         self.force = true;
@@ -9749,14 +9791,9 @@ impl FrameState {
                 (l.inert, l.modal, l.aria_modal) = (inert, modal, aria_modal);
                 // The layout counts a node with a transform where it is
                 // drawn, in the scroll size of a scroll container above
-                // (gap 531): a transform that changed once, or that stops
-                // moving, lays out the parent again (it places the node).
-                // A transform that moves frame after frame does not.
-                if !transform_animating
-                    && (l.transform_animating || (!equal && l.style.paint.transform != cs.paint.transform))
-                    && let Some(parent) = ctx.node(id).and_then(|n| n.parent)
-                {
-                    self.layout_dirty.push(parent);
+                // (gap 531): see `transform_reach`.
+                if !equal && l.style.paint.transform != cs.paint.transform {
+                    self.moved_transforms.push((id, drawn_end(l, l.style.paint.transform.as_deref())));
                 }
                 l.transform_animating = transform_animating;
                 l.layout_animating = layout_animating;
@@ -10235,10 +10272,6 @@ impl FrameState {
             });
             for node in rested {
                 self.touch(ctx, node, false);
-                // where it rests counts in the scroll size above (gap 531)
-                if let Some(parent) = ctx.node(node).and_then(|n| n.parent) {
-                    self.layout_dirty.push(parent);
-                }
             }
         }
         let cap = ctx.tree().capacity();
@@ -10406,6 +10439,9 @@ impl FrameState {
         // Which nodes need a new layout: new ones, ones with a changed
         // layout property or content, ones whose style changed in a way
         // layout can see.
+        if !self.moved_transforms.is_empty() {
+            self.transform_reach(ctx);
+        }
         let mut relaid: Vec<NodeId> = std::mem::take(&mut self.layout_dirty);
         relaid.retain(|&id| self.layout(id).is_some());
         // `new_style[k]`: the node `relaid[k]` has another layout style or

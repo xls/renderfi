@@ -190,8 +190,7 @@ fn a_transform_that_changes_changes_the_scroll_size() {
     let mut ui = page(css, r#"<box><box id="s" class="s"><box id="b" class="b"/></box></box>"#);
     let (s, b) = (ui.find("s").unwrap(), ui.find("b").unwrap());
     assert_eq!(ui.frame.max_scroll(s), (0.0, 0.0));
-    // one change at a time, a second apart (changes close together are a
-    // transform the app moves frame after frame: see below)
+    // one change at a time, a second apart
     let at = |ui: &mut Ui, t: f64, style: &str| {
         ui.set_time(t);
         if !style.is_empty() {
@@ -209,11 +208,17 @@ fn a_transform_that_changes_changes_the_scroll_size() {
     // scaled by 2 around its middle: x -75 to 225, y -10 to 30
     at(&mut ui, 3.0, "transform: scale(2)");
     assert_eq!(ui.layout(s).unwrap().content_size, (225.0, 30.0));
-    // moved by the app in each frame: not laid out again each time; when
-    // it rests, the scroll size follows
+    // moved by the app in each frame: past the padding box of the parent,
+    // so the parent is laid out again each time
     at(&mut ui, 4.0, "transform: translateX(10px)");
     at(&mut ui, 4.016, "transform: translateX(20px)");
     at(&mut ui, 4.032, "transform: translateX(80px)");
-    at(&mut ui, 5.0, "");
     assert_eq!(ui.layout(s).unwrap().content_size.0, 230.0);
+    // back inside, then moved inside the padding box of the parent: that
+    // changes no scroll size, and stays paint only
+    at(&mut ui, 5.0, "transform: translateX(10px)");
+    assert_eq!(ui.frame.max_scroll(s), (0.0, 0.0));
+    at(&mut ui, 6.0, "transform: translateX(20px)");
+    assert!(!ui.stats().relayout, "paint only");
+    assert_eq!(ui.frame.max_scroll(s), (0.0, 0.0));
 }

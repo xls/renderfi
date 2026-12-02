@@ -585,7 +585,7 @@ impl Extent {
 /// The bounds of the corners of `r` after the matrix `m` (16 numbers,
 /// column by column, as CSS `matrix3d()`). A corner behind the eye of a
 /// perspective (w <= 0) leaves `r` as it is.
-fn transformed_bounds(m: &[f32; 16], r: Rect) -> Rect {
+pub fn transformed_bounds(m: &[f32; 16], r: Rect) -> Rect {
     let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
     for (x, y) in [(r.x, r.y), (r.x + r.width, r.y), (r.x, r.y + r.height), (r.x + r.width, r.y + r.height)] {
         let w = m[3] * x + m[7] * y + m[15];
