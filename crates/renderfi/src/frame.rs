@@ -9114,6 +9114,8 @@ impl FrameState {
             // nothing to do: no node is styled, nothing is laid out
             self.stats.relayout = false;
             (self.stats.styled, self.stats.matched, self.stats.laid_out, self.stats.shaped, self.stats.measured) = (0, 0, 0, 0, 0);
+            // (no time was spent: the times of the last update that did work are not this one's)
+            (self.stats.layout_micros, self.stats.style_micros, self.stats.flex_micros, self.stats.text_micros) = (0, 0, 0, 0);
             return self.stats;
         }
         let t0 = Instant::now();
