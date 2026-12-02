@@ -92,8 +92,8 @@ pub fn page() -> String {
         r#"
     <show when={item.hasHero}>
       <div class="cover" style={"background: " + item.bg + "; color: " + item.ink}>
-        <div class="photo"><div class="pic" style="width: 100%; height: 100%"></div></div>
-        <div class="byline"><show when={item.hasPic}><span class="mark"></span></show><span>{item.show}</span><b>{item.age}</b></div>
+        <div class="photo"><div class="pic" style="position: absolute; inset: 0px; width: 100%; height: 100%; border-radius: inherit; pointer-events: none"></div></div>
+        <div class="byline"><show when={item.hasPic}><span class="mark" style="flex: none; overflow: hidden"></span></show><span>{item.show}</span><b>{item.age}</b></div>
         <button type="button" class="open" aria-label={item.title}>
           <span class="words">
             <span class="date">{item.age}</span>

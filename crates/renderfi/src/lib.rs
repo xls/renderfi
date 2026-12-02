@@ -2355,6 +2355,10 @@ impl DeclTarget for NodeDecls<'_> {
     fn takes(&self, prop: Atom, value: &Value) -> Result<(), Error> {
         self.ctx.convert(self.node, prop, value).map(drop)
     }
+    fn has(&self, prop: Atom) -> bool {
+        // (a node that is gone: `takes` has the error for it)
+        self.ctx.node(self.node).is_none() || self.ctx.has_property(self.node, prop)
+    }
 }
 
 /// `decls` may have a value that only the cascade can work out (`inherit`,

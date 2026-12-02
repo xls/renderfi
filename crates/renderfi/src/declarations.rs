@@ -12,6 +12,12 @@ pub trait DeclTarget {
     fn property(&self, name: &str) -> Option<Atom>;
     /// Can `value` be set as `prop`? (Nothing is set.)
     fn takes(&self, prop: Atom, value: &Value) -> Result<(), Error>;
+    /// Has the type the property `prop`? A quick look before `takes`,
+    /// which makes an error with suggestions for a property the type does
+    /// not have. Default: not known (`takes` says).
+    fn has(&self, _prop: Atom) -> bool {
+        true
+    }
 }
 
 /// A declaration that cannot be applied.
@@ -49,9 +55,13 @@ pub fn plan_style(target: &impl DeclTarget, decls: &str) -> Result<Vec<(Atom, Va
 pub fn plan_declaration(t: &impl DeclTarget, k: &str, v: &str, out: &mut Vec<(Atom, Value)>) -> Result<(), Error> {
     let prop = t.property(k);
     let value = Value::from(v);
+    // (None: the type has no such property. Most often the name is a
+    // shorthand of the web then (`background`, `border`), so the error
+    // with its suggestions is made only when it is none.)
     let attempt = match prop {
-        Some(p) => t.takes(p, &value).map(|()| p),
-        None => Err(Error::unknown_property("", k, [])),
+        Some(p) if !t.has(p) => Err(None),
+        Some(p) => t.takes(p, &value).map(|()| p).map_err(Some),
+        None => Err(Some(Error::unknown_property("", k, []))),
     };
     let e = match attempt {
         Ok(p) => {
@@ -59,6 +69,7 @@ pub fn plan_declaration(t: &impl DeclTarget, k: &str, v: &str, out: &mut Vec<(At
             // the last one wins: a shorthand takes its sides back
             for side in rf_markup::family_longhands(k) {
                 if let Some(side) = t.property(side)
+                    && t.has(side)
                     && t.takes(side, &Value::Null).is_ok()
                 {
                     out.push((side, Value::Null));
@@ -72,7 +83,7 @@ pub fn plan_declaration(t: &impl DeclTarget, k: &str, v: &str, out: &mut Vec<(At
     // (inherit needs a stylesheet rule)
     if let Some(p) = prop
         && ["initial", "unset", "revert"].iter().any(|w| v.eq_ignore_ascii_case(w))
-        && !matches!(e, Error::UnknownProperty { .. })
+        && !matches!(e, None | Some(Error::UnknownProperty { .. }))
     {
         out.push((p, Value::Null));
         return Ok(());
@@ -87,5 +98,8 @@ pub fn plan_declaration(t: &impl DeclTarget, k: &str, v: &str, out: &mut Vec<(At
             result = plan_declaration(t, name, &value, out);
         }
     });
-    if expanded == rf_markup::Expanded::Yes && any { result } else { Err(e) }
+    if expanded == rf_markup::Expanded::Yes && any {
+        return result;
+    }
+    Err(e.or_else(|| prop.and_then(|p| t.takes(p, &value).err())).unwrap_or_else(|| Error::unknown_property("", k, [])))
 }
