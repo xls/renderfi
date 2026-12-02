@@ -4801,6 +4801,7 @@ pub type PFN_rfFocusWindow = unsafe extern "C" fn(RfWindow) -> RfResult;
 pub type PFN_rfSetWindowFullscreen = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfSetWindowMaximized = unsafe extern "C" fn(RfWindow, RfBool32) -> RfResult;
 pub type PFN_rfPlayHaptic = unsafe extern "C" fn(RfApp, RfHaptic) -> RfResult;
+pub type PFN_rfPrepareHaptic = unsafe extern "C" fn(RfApp, RfHaptic) -> RfResult;
 pub type PFN_rfSetPreventQuit = unsafe extern "C" fn(RfApp, RfBool32) -> RfResult;
 pub type PFN_rfOpenSavedState = unsafe extern "C" fn(RfApp, *const RfSavedStateInfo) -> RfResult;
 pub type PFN_rfGetSavedValue = unsafe extern "C" fn(RfApp, *const c_char, usize, *mut *const c_char, *mut usize) -> RfResult;
@@ -5185,6 +5186,7 @@ pub struct Api {
     pub rfSetWindowFullscreen: PFN_rfSetWindowFullscreen,
     pub rfSetWindowMaximized: PFN_rfSetWindowMaximized,
     pub rfPlayHaptic: PFN_rfPlayHaptic,
+    pub rfPrepareHaptic: PFN_rfPrepareHaptic,
     pub rfSetPreventQuit: PFN_rfSetPreventQuit,
     pub rfOpenSavedState: PFN_rfOpenSavedState,
     pub rfGetSavedValue: PFN_rfGetSavedValue,
@@ -5579,6 +5581,7 @@ impl Api {
             rfSetWindowFullscreen: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowFullscreen>(f("rfSetWindowFullscreen")?) },
             rfSetWindowMaximized: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetWindowMaximized>(f("rfSetWindowMaximized")?) },
             rfPlayHaptic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPlayHaptic>(f("rfPlayHaptic")?) },
+            rfPrepareHaptic: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPrepareHaptic>(f("rfPrepareHaptic")?) },
             rfSetPreventQuit: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPreventQuit>(f("rfSetPreventQuit")?) },
             rfOpenSavedState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfOpenSavedState>(f("rfOpenSavedState")?) },
             rfGetSavedValue: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetSavedValue>(f("rfGetSavedValue")?) },

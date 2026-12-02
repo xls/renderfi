@@ -5708,6 +5708,12 @@ public final class App {
         return res__
     }
 
+    /// Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS).
+    @discardableResult public func prepareHaptic(_ haptic: Haptic) throws -> Int32 {
+        let res__ = try check(rfPrepareHaptic(handle, haptic.c), "rfPrepareHaptic")
+        return res__
+    }
+
     /// The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user.
     @discardableResult public func setPreventQuit(_ prevent: RfBool32) throws -> Int32 {
         let res__ = try check(rfSetPreventQuit(handle, prevent), "rfSetPreventQuit")

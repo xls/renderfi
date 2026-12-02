@@ -796,6 +796,16 @@ impl BackendImpl for IosBackend {
         }
         true
     }
+
+    /// Makes the generator of `haptic` (it is kept) and wakes the taptic
+    /// engine for its next tap.
+    fn prepare_haptic(&self, haptic: Haptic) -> bool {
+        let _pool = Pool::new();
+        let Some(g) = self.shared.generator(haptic) else { return false };
+        // SAFETY: a live feedback generator; `prepare` takes no argument.
+        unsafe { msg![(); g, "prepare"] };
+        true
+    }
 }
 
 struct IosWindow {

@@ -100,7 +100,7 @@ running and gets a new window surface.
 | Appearance | Dark mode from the configuration; a change redraws |
 | Life cycle | Stop: `Hidden` and `Freeze`, the window surface goes (no GPU work); start: `Shown` and `Resume`, and the renderer draws into the new surface; `LowMemory`; focus |
 | Clipboard | Text and HTML (`ClipboardManager`) |
-| Haptics | `Platform::haptic` (C: `rfPlayHaptic`): `performHapticFeedback` |
+| Haptics | `Platform::haptic` (C: `rfPlayHaptic`): `performHapticFeedback`; `Platform::prepare_haptic` does nothing (Android needs no preparing) |
 | Fonts | The system's fonts in `/system/fonts` and `/product/fonts`; emoji from Noto Color Emoji (`CBDT`) |
 | GPU | Vulkan; the CPU renderer with the `cpu-renderer` feature (`ANativeWindow_lock`) |
 | Sound | rf-audio's AAudio host (`libaaudio.so`, API 26 functions and the usage of API 28): one output and one input, the route the system picks; low latency, `f32`, the device's rate; AAudio's own real-time thread. An output's usage comes from `StreamConfig::category`: `MEDIA` by default, `ASSISTANCE_SONIFICATION` for `Ambient` (the sounds of a UI). When the device goes away (headphones out, Bluetooth) a watcher thread opens the stream again with the same format: `DevicesChanged` and `DefaultChanged`, else `StreamLost`. Recording needs `RECORD_AUDIO` (in the manifest); asking the user for it at run time is not done yet. `RF_AUDIO_LOG=1` shows what the host does |

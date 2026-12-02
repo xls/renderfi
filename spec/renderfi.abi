@@ -1474,6 +1474,7 @@ enum RfHaptic
   RF_HAPTIC_WARNING 7
   RF_HAPTIC_ERROR 8
 fn rfPlayHaptic(RfApp, RfHaptic) -> RfResult
+fn rfPrepareHaptic(RfApp, RfHaptic) -> RfResult
 fn rfSetPreventQuit(RfApp, RfBool32) -> RfResult
 fn rfOpenSavedState(RfApp, const RfSavedStateInfo*) -> RfResult
 fn rfGetSavedValue(RfApp, const char*, size_t, const char**, size_t*) -> RfResult

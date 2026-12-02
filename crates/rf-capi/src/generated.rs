@@ -1075,6 +1075,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetWindowFullscreen = rfSetWindowFullscreen;
         const _: $crate::generated::PFN_rfSetWindowMaximized = rfSetWindowMaximized;
         const _: $crate::generated::PFN_rfPlayHaptic = rfPlayHaptic;
+        const _: $crate::generated::PFN_rfPrepareHaptic = rfPrepareHaptic;
         const _: $crate::generated::PFN_rfSetPreventQuit = rfSetPreventQuit;
         const _: $crate::generated::PFN_rfOpenSavedState = rfOpenSavedState;
         const _: $crate::generated::PFN_rfGetSavedValue = rfGetSavedValue;
@@ -1444,6 +1445,7 @@ macro_rules! rf_proc_table {
             ("rfPaintTextLayout", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPaintTextLayout, unsafe extern "C" fn()>(rfPaintTextLayout) })),
             ("rfPlayHaptic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPlayHaptic, unsafe extern "C" fn()>(rfPlayHaptic) })),
             ("rfPollEvents", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPollEvents, unsafe extern "C" fn()>(rfPollEvents) })),
+            ("rfPrepareHaptic", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPrepareHaptic, unsafe extern "C" fn()>(rfPrepareHaptic) })),
             ("rfPropertyGridNextEvent", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridNextEvent, unsafe extern "C" fn()>(rfPropertyGridNextEvent) })),
             ("rfPropertyGridPaste", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridPaste, unsafe extern "C" fn()>(rfPropertyGridPaste) })),
             ("rfPropertyGridSetValues", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfPropertyGridSetValues, unsafe extern "C" fn()>(rfPropertyGridSetValues) })),
@@ -1851,6 +1853,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetWindowFullscreen", "owner"),
     ("rfSetWindowMaximized", "owner"),
     ("rfPlayHaptic", "owner"),
+    ("rfPrepareHaptic", "owner"),
     ("rfSetPreventQuit", "owner"),
     ("rfOpenSavedState", "owner"),
     ("rfGetSavedValue", "owner"),

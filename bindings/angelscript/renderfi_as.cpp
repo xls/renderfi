@@ -6963,6 +6963,14 @@ void g_rfPlayHaptic(asIScriptGeneric* gen) {
     gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
 }
 
+void g_rfPrepareHaptic(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    RfHaptic v0 = (RfHaptic)(int32_t)gen->GetArgDWord(0);
+    RfResult r = rfPrepareHaptic(self, v0);
+    if (r < 0) { fail("rfPrepareHaptic", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfSetPreventQuit(asIScriptGeneric* gen) {
     RfApp self = static_cast<RfApp>(gen->GetObject());
     RfBool32 v0 = (RfBool32)(gen->GetArgByte(0) != 0);
@@ -11133,6 +11141,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Window", nullptr, "void setFullscreen(bool fullscreen)", g_rfSetWindowFullscreen, 0},
         {"Window", nullptr, "void setMaximized(bool maximized)", g_rfSetWindowMaximized, 0},
         {"App", nullptr, "bool playHaptic(Haptic haptic)", g_rfPlayHaptic, 0},
+        {"App", nullptr, "bool prepareHaptic(Haptic haptic)", g_rfPrepareHaptic, 0},
         {"App", nullptr, "void setPreventQuit(bool prevent)", g_rfSetPreventQuit, 0},
         {"App", nullptr, "void openSavedState(const SavedStateInfo &in info)", g_rfOpenSavedState, 0},
         {"App", nullptr, "string getSavedValue(const string &in key)", g_rfGetSavedValue, 0},
@@ -12168,6 +12177,7 @@ const DocEntry kDocs[] = {
     {"App::openSavedState", "Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state."},
     {"App::openUrl", "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED."},
     {"App::playHaptic", "Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see."},
+    {"App::prepareHaptic", "Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS)."},
     {"App::quit", "End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread."},
     {"App::saveState", "Write the saved state now, with the places of the kept windows. RF_ERROR_IO when the file cannot be written (rfGetLastError says why)."},
     {"App::setPreventQuit", "The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user."},

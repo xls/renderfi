@@ -3610,6 +3610,7 @@ _SIGNATURES = {
     "rfSetWindowFullscreen": (RfResult, [RfWindow, RfBool32]),
     "rfSetWindowMaximized": (RfResult, [RfWindow, RfBool32]),
     "rfPlayHaptic": (RfResult, [RfApp, RfHaptic]),
+    "rfPrepareHaptic": (RfResult, [RfApp, RfHaptic]),
     "rfSetPreventQuit": (RfResult, [RfApp, RfBool32]),
     "rfOpenSavedState": (RfResult, [RfApp, ctypes.POINTER(RfSavedStateInfo)]),
     "rfGetSavedValue": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
@@ -7391,6 +7392,12 @@ class App:
         pass
         lib = self.lib
         return _ok(lib, None, lib.rfPlayHaptic(self.handle, haptic), "rfPlayHaptic")
+
+    def prepare_haptic(self, haptic):
+        """Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS). (rfPrepareHaptic)"""
+        pass
+        lib = self.lib
+        return _ok(lib, None, lib.rfPrepareHaptic(self.handle, haptic), "rfPrepareHaptic")
 
     def set_prevent_quit(self, prevent):
         """The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user. (rfSetPreventQuit)"""

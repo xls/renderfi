@@ -3533,6 +3533,7 @@ typedef RfResult (RF_CALL *PFN_rfFocusWindow)(RfWindow window);
 typedef RfResult (RF_CALL *PFN_rfSetWindowFullscreen)(RfWindow window, RfBool32 fullscreen);
 typedef RfResult (RF_CALL *PFN_rfSetWindowMaximized)(RfWindow window, RfBool32 maximized);
 typedef RfResult (RF_CALL *PFN_rfPlayHaptic)(RfApp app, RfHaptic haptic);
+typedef RfResult (RF_CALL *PFN_rfPrepareHaptic)(RfApp app, RfHaptic haptic);
 typedef RfResult (RF_CALL *PFN_rfSetPreventQuit)(RfApp app, RfBool32 prevent);
 typedef RfResult (RF_CALL *PFN_rfOpenSavedState)(RfApp app, const RfSavedStateInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfGetSavedValue)(RfApp app, const char* key, size_t keyLength, const char** pValue, size_t* pLength);
@@ -4794,6 +4795,9 @@ RF_API RfResult RF_CALL rfSetWindowMaximized(RfWindow window, RfBool32 maximized
 
 /* Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see. [thread: owner] [may return RF_EMPTY] */
 RF_API RfResult RF_CALL rfPlayHaptic(RfApp app, RfHaptic haptic);
+
+/* Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS). [thread: owner] [may return RF_EMPTY] */
+RF_API RfResult RF_CALL rfPrepareHaptic(RfApp app, RfHaptic haptic);
 
 /* The app has unsaved work: when the system asks the app to quit (RF_LIFECYCLE_QUIT_REQUESTED), refuse where the system allows it (Windows: log off and shut down wait and show why; macOS: Cmd+Q and log out are cancelled; the web: the browser asks the user before the page goes). Quit by yourself after asking the user. [thread: owner] */
 RF_API RfResult RF_CALL rfSetPreventQuit(RfApp app, RfBool32 prevent);

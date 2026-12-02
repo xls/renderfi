@@ -344,6 +344,21 @@ fn app_functions_check_their_arguments_and_threads() {
 }
 
 #[test]
+fn a_haptic_can_be_prepared_before_it_plays() {
+    unsafe {
+        let app = self::app();
+        // the headless platform records haptics; it has nothing to get ready
+        assert_eq!(rfPrepareHaptic(app, RF_HAPTIC_SELECTION), RF_EMPTY);
+        assert_eq!(rfPrepareHaptic(app, RF_HAPTIC_SELECTION), RF_EMPTY, "again: no harm");
+        assert_eq!(rfPlayHaptic(app, RF_HAPTIC_SELECTION), RF_SUCCESS);
+        assert_eq!(rfPrepareHaptic(app, 99), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfPlayHaptic(app, -1), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfPrepareHaptic(std::ptr::null_mut(), RF_HAPTIC_LIGHT), RF_ERROR_INVALID_HANDLE);
+        rfDestroyApp(app);
+    }
+}
+
+#[test]
 fn rf_share_checks_its_arguments_and_answers_with_an_app_event() {
     unsafe {
         let app = app();

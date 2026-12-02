@@ -104,7 +104,7 @@ other systems `launch` just calls `main`.
 | Life cycle | Background: `Hidden` and `Freeze`, the window is not ready (no GPU work: iOS ends apps that use the GPU in the background); foreground: `Shown` and `Resume`; `LowMemory`; `QuitRequested`; focus |
 | Clipboard | `UIPasteboard`: text, HTML, PNG and other MIME types (as their UTIs) |
 | Links | URLs the app is opened with (its own schemes, files): `AppEvent::OpenUrls` |
-| Haptics | `Platform::haptic` (C: `rfPlayHaptic`): `UIFeedbackGenerator` |
+| Haptics | `Platform::haptic` (C: `rfPlayHaptic`): `UIFeedbackGenerator`; `Platform::prepare_haptic` (C: `rfPrepareHaptic`) calls `prepare` on the generator of a kind ahead of time |
 | Services (rf-services) | Open: the document picker (the files come as copies the app reads at once); folders: the picker, with access while the app runs; save: a path in the app's Documents folder (no save panel on iOS; the Files app shows the folder); opening URLs: `UIApplication`; sharing (`Services::share`, C `rfShare`): `UIActivityViewController`, on an iPad a popover from the middle of the view, with no arrow (the title is not shown); notifications: UserNotifications, as on macOS |
 | Fonts | The system's fonts in `/System/Library/Fonts`. Emoji, and text no font that rf-text reads has, are drawn by Core Text (the cluster fallback, as the browser does on the web): the system's emoji font keeps its pictures in a format of Apple's own (`emjc`) |
 | Full screen | `Window::set_fullscreen`: no status bar, the home bar fades, swipes from the edges go to the app first |
