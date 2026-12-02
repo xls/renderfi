@@ -270,3 +270,15 @@ impl Fit {
         Ok(true)
     }
 }
+
+/// A keyboard hint for the text field inside a widget (`inputmode`,
+/// `enterkeyhint`, `autocapitalize`, ...): the value the page set on the
+/// widget, else `default`. Set only when it changed.
+pub(crate) fn keyboard_hint(ui: &mut Ui, widget: NodeId, editor: NodeId, name: &str, default: &str) -> Result<(), Error> {
+    let text = |ui: &Ui, node: NodeId| ui.get(node, name).ok().and_then(|v| v.as_str().map(str::to_string));
+    let want = text(ui, widget).unwrap_or_else(|| default.to_string());
+    if text(ui, editor).as_deref() != Some(want.as_str()) {
+        ui.set(editor, name, want.as_str())?;
+    }
+    Ok(())
+}
