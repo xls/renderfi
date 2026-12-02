@@ -288,3 +288,54 @@ fn a_pointer_event_of_the_mouse_is_a_plain_event() {
     assert_eq!(events(&a, "row"), ["click"]);
     assert!(ui.hovered().is_some(), "the mouse keeps its hover");
 }
+
+/// A finger that scrolls a feed does no hit test per move, and the hover
+/// stays where the finger came down. The hit test of a press skips the
+/// subtrees far from the point, also when a `preserve-3d` box is
+/// elsewhere on the page, and the walk to a badge with a `z-index` stops
+/// at its card: one step per card (the port's News: 0.3 ms of input per
+/// scroll event, a hit test of every node).
+#[test]
+fn a_finger_that_scrolls_does_no_hit_test_per_move() {
+    let cards: String = (0..200)
+        .map(|i| format!(r#"<box id="c{i}" style="height: 60; flex-shrink: 0; overflow: hidden; position: relative"><box style="position: absolute; z-index: 2; width: 20; height: 20"/><box style="height: 30"/></box>"#))
+        .collect();
+    let mut ui = ui_of(&format!(r#"<box style="flex-direction: column"><box style="width: 20; height: 20; transform-style: preserve-3d; transform: rotateY(20deg)"/><box id="list" style="flex-direction: column; width: 200; height: 250; overflow: scroll">{cards}</box></box>"#));
+    let list = ui.find("list").unwrap();
+    // (a frame: the display list keeps the ink bounds the hit test prunes with)
+    ui.display_list();
+    ui.frame.hit_visits.set(0);
+    finger(&mut ui, 0.0, PointerPhase::Down, 1, 50.0, 200.0);
+    let press = ui.frame.hit_visits.get();
+    assert!(press < 260, "a press visits {press} nodes of {}", ui.ctx.tree().len());
+    let c3 = ui.find("c3").unwrap();
+    assert!(has(&ui, c3, state::HOVER), "the finger hovers the card it came down on");
+    // the drag starts, then each move scrolls with no hit test
+    let mut t = 0.0;
+    for k in 1..=3 {
+        t += 0.01;
+        finger(&mut ui, t, PointerPhase::Move, 1, 50.0, 200.0 - 10.0 * k as f32);
+    }
+    ui.update(W, H);
+    ui.frame.hit_visits.set(0);
+    for k in 4..=20 {
+        t += 0.01;
+        finger(&mut ui, t, PointerPhase::Move, 1, 50.0, 200.0 - 10.0 * k as f32);
+        ui.update(W, H);
+        ui.display_list();
+    }
+    assert_eq!(ui.frame.hit_visits.get(), 0, "moves of a scroll");
+    assert!(ui.scroll_offset(list).1 > 150.0, "it scrolled: {}", ui.scroll_offset(list).1);
+    assert!(has(&ui, c3, state::HOVER), "the hover stays");
+    finger(&mut ui, t + 0.01, PointerPhase::Up, 1, 50.0, 0.0);
+    ui.update(W, H);
+    ui.display_list();
+    // the pruned hit test finds what a walk over every node finds
+    for y in [5.0, 30.0, 100.0, 180.0, 240.0] {
+        let pruned = ui.hit_test(60.0, y);
+        ui.frame.hit_all = true;
+        let all = ui.hit_test(60.0, y);
+        ui.frame.hit_all = false;
+        assert_eq!(pruned, all, "at {y}");
+    }
+}

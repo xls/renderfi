@@ -485,18 +485,24 @@ impl Ui {
                     // the drag took the press: nothing looks pressed
                     self.set_state_chain(None, state::ACTIVE);
                 }
-                // (a pan holds the pointer: no hit test per move)
-                let hit = if panning { None } else { self.hit_test(x, y) };
+                // (a pan holds the pointer: no hit test per move. Nor does a
+                // drag that scrolls, a finger's above all: the content moves
+                // with the pointer, and the hover stays where it is, as on
+                // a phone's browser)
+                let scrolling = !panning && self.drag_scrolling();
+                let hit = if panning || scrolling { None } else { self.hit_test(x, y) };
                 self.edit_drag(x, y);
                 self.split_drag(x, y);
                 // a drag inside the app (dnd.rs), else an `on-drag` drag
-                if !panning && !self.drag_out_move(x, y, &mut actions) {
+                if !panning && !scrolling && !self.drag_out_move(x, y, &mut actions) {
                     self.drag_move(x, y, self.captured_or(hit), &mut actions);
                 }
                 // (after the drags: a drag that starts with this move holds the pointer)
-                let over = self.hover_target(hit);
-                self.set_hovered(over);
-                self.bar_hover(over, x, y);
+                if !scrolling {
+                    let over = self.hover_target(hit);
+                    self.set_hovered(over);
+                    self.bar_hover(over, x, y);
+                }
             }
             Input::PointerLeave => {
                 self.input.pointer = None;

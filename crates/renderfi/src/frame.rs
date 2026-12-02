@@ -747,6 +747,49 @@ fn child_toward(ctx: &Context, from: NodeId, to: NodeId) -> NodeId {
     cur
 }
 
+/// For one hit test: the nodes whose subtree it cannot hit (the point is
+/// outside the node's clip, or far from all it draws). A node is in it
+/// when its stamp is the one of the hit test that runs (`next` starts one),
+/// so nothing is cleared between hit tests.
+#[derive(Default)]
+struct HitDead {
+    stamp: u32,
+    at: FastMap<NodeId, u32>,
+    /// Nodes marked in this hit test.
+    count: usize,
+}
+
+impl HitDead {
+    fn next(&mut self) {
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 || self.at.len() > 1 << 16 {
+            self.at.clear();
+            self.stamp = 1;
+        }
+        self.count = 0;
+    }
+
+    fn mark(&mut self, node: NodeId) {
+        self.at.insert(node, self.stamp);
+        self.count += 1;
+    }
+
+    /// Is `node`, or a node above it below `top`, marked in this hit test?
+    fn below(&self, ctx: &Context, node: NodeId, top: NodeId) -> bool {
+        if self.count == 0 {
+            return false;
+        }
+        let mut cur = Some(node);
+        while let Some(n) = cur.filter(|&n| n != top) {
+            if self.at.get(&n) == Some(&self.stamp) {
+                return true;
+            }
+            cur = ctx.node(n).and_then(|x| x.parent);
+        }
+        false
+    }
+}
+
 /// How a hit test or the display list comes to a node.
 #[derive(Clone, Copy, PartialEq)]
 enum Visit {
@@ -1383,9 +1426,14 @@ pub(crate) struct FrameState {
     pub(crate) space_orders: RefCell<Vec<crate::space3d::KeptOrder>>,
     /// What each subtree can draw, for culling and hit tests (see `ink_of`).
     ink: RefCell<Ink>,
+    /// For one hit test (`HitDead`): the nodes whose subtree it cannot hit.
+    hit_dead: RefCell<HitDead>,
     /// The hit test visits every node, as it would without ink bounds.
     #[cfg(test)]
     pub(crate) hit_all: bool,
+    /// The nodes hit tests visited, for tests.
+    #[cfg(test)]
+    pub(crate) hit_visits: std::cell::Cell<usize>,
     warnings: Vec<String>,
     warned: HashSet<String>,
     /// `svg` and `image` nodes laid out without their image: (node, src,
@@ -13000,6 +13048,7 @@ impl FrameState {
     /// The topmost node under (x, y) that takes pointer input.
     pub fn hit_test(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
         let root = ctx.root()?;
+        self.hit_dead.borrow_mut().next();
         self.hit(ctx, scroll, root, x, y, (0.0, 0.0), false, Visit::Tree, None)
     }
 
@@ -13007,6 +13056,7 @@ impl FrameState {
     /// (`pointer-events: none`, disabled, inert): what an inspector picks.
     pub(crate) fn pick(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, x: f32, y: f32) -> Option<NodeId> {
         let root = ctx.root()?;
+        self.hit_dead.borrow_mut().next();
         self.hit(ctx, scroll, root, x, y, (0.0, 0.0), true, Visit::Tree, None)
     }
 
@@ -13391,6 +13441,8 @@ impl FrameState {
     #[allow(clippy::too_many_arguments)]
     /// `space`: the 3D space of the parent, when it is `preserve-3d`.
     fn hit(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, x: f32, y: f32, off: (f32, f32), all: bool, visit: Visit, space: Option<&crate::space3d::Space>) -> Option<NodeId> {
+        #[cfg(test)]
+        self.hit_visits.set(self.hit_visits.get() + 1);
         let l = self.layout(id)?;
         if l.style.layout.display == L::Display::None {
             return None;
@@ -13460,12 +13512,16 @@ impl FrameState {
                 x >= x0 && x < x0 + r.width && y >= y0 && y < y1
             });
         }
+        // (outside a clip: nothing below is hit, also not a lifted node
+        // that a walk from its layer comes to through this node)
         if l.style.paint.clip && !inside && self.viewport != Some(id) {
+            self.hit_dead.borrow_mut().mark(id);
             return None;
         }
         if let Some(c) = axis_clip(l, &r)
             && !(x >= c.x && y >= c.y && x < c.x + c.width && y < c.y + c.height)
         {
+            self.hit_dead.borrow_mut().mark(id);
             return None;
         }
         // outside the node's `clip-path` nothing of it is drawn or hit
@@ -13492,9 +13548,12 @@ impl FrameState {
             }
         // A child whose subtree draws nowhere near the point is not
         // visited (the ink bounds are in layout coordinates; they hold the
-        // nodes drawn out of tree order too). Not in 3D, as in the display
-        // list, and not while a change waits for `ink_sync`.
-        let prune = !self.spaces && self.kept.ink_clean() && self.tree_fresh(ctx) && self.hit_prunes();
+        // nodes drawn out of tree order too). Not inside a 3D space, as in
+        // the display list (a child there is hit through its own matrix,
+        // not at the point of this node's plane), and not while a change
+        // waits for `ink_sync`. A 3D space elsewhere on the page changes
+        // nothing here.
+        let prune = inner.is_none() && self.kept.ink_clean() && self.tree_fresh(ctx) && self.hit_prunes();
         let at = (x + child_off.0, y + child_off.1);
         let away = |b: Bounds| at.0 < b[0] - CULL_MARGIN || at.0 > b[2] + CULL_MARGIN || at.1 < b[1] - CULL_MARGIN || at.1 > b[3] + CULL_MARGIN;
         // a lifted node below `id`: straight to it when it is a child,
@@ -13503,6 +13562,7 @@ impl FrameState {
         let toward = |to: NodeId| {
             let next = child_toward(ctx, id, to);
             if prune && away(self.ink_of(ctx, &mut self.ink.borrow_mut().at, next)) {
+                self.hit_dead.borrow_mut().mark(next);
                 return None;
             }
             self.hit(ctx, scroll, next, x, y, child_off, all, if next == to { Visit::Lifted } else { Visit::Toward(to) }, inner.as_ref())
@@ -13511,7 +13571,14 @@ impl FrameState {
             return toward(to);
         }
         let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
-        let lifted = |e: &Lifted| if e.fixed { self.hit(ctx, scroll, e.node, x, y, (0.0, 0.0), all, Visit::Lifted, None) } else { toward(e.node) };
+        // (a lifted node below a node this hit test found it cannot hit
+        // is not walked to: a feed of cards with a badge each costs one
+        // walk to each card near the point, not one to each badge)
+        let lifted = |e: &Lifted| match e.fixed {
+            true => self.hit(ctx, scroll, e.node, x, y, (0.0, 0.0), all, Visit::Lifted, None),
+            false if prune && self.hit_dead.borrow().below(ctx, e.node, id) => None,
+            false => toward(e.node),
+        };
         // (as in the display list: a lifted node moved since the last update
         // is left out where its layer no longer holds)
         let tree = ctx.tree();
@@ -13540,6 +13607,7 @@ impl FrameState {
             }
             for &c in chunk.iter().rev() {
                 if prune && away(self.ink_of(ctx, &mut self.ink.borrow_mut().at, c)) {
+                    self.hit_dead.borrow_mut().mark(c);
                     continue;
                 }
                 if let Some(h) = self.hit(ctx, scroll, c, x, y, child_off, all, Visit::Tree, inner.as_ref()) {
