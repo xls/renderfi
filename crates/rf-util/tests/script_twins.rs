@@ -20,9 +20,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Shell scripts with no twins: they are for macOS, or they check the code
+/// Shell scripts with no twins: they are for macOS (iOS apps are built on a
+/// Mac only), or they check the code
 /// of another system from Linux or macOS.
-const NOT_FOR_WINDOWS: &[&str] = &["build_swift_example", "compile_metal_shaders", "sign_bundle", "check_windows", "check-apple", "check_hlsl_on_vulkan"];
+const NOT_FOR_WINDOWS: &[&str] = &["build_ios", "build_swift_example", "compile_metal_shaders", "sign_bundle", "check_windows", "check-apple", "check_hlsl_on_vulkan"];
 
 /// PowerShell files with no `.sh` and no `.cmd`: code the other scripts share.
 const WINDOWS_SHARED: &[&str] = &["win_common"];
