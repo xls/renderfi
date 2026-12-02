@@ -1,0 +1,15 @@
+[package]
+name = "haptics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Haptics: a button for each kind of tap the phone can play (Platform::haptic), to feel them on a phone and to test them"
+publish = false
+
+[dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-app = { path = "../../crates/rf-app" }
+rf-platform = { path = "../../crates/rf-platform" }
+
+[dev-dependencies]
+rf-app = { path = "../../crates/rf-app", features = ["cpu-renderer"] }

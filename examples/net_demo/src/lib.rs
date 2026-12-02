@@ -235,7 +235,7 @@ impl App {
     pub fn open(platform: &mut pf::Platform, api: &str, ws: &str) -> Result<App, pf::Error> {
         let waker = platform.waker();
         let mut demo = Demo::new(api, ws, move || waker.wake());
-        let desc = pf::WindowDesc { title: "REST client (rf-net)".into(), width: 900, height: 520, app_id: "renderfi.net-demo".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "REST client (rf-net)".into(), width: 900, height: 520, app_id: "renderfi.net-demo".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let ui = demo.new_ui();
         let mut win = AppWindow::open(platform, &desc, ui, None)?;
         demo.start(&mut win.ui);

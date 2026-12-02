@@ -300,7 +300,7 @@ pub struct App {
 
 impl App {
     pub fn open(platform: &mut pf::Platform, mut desk: Desk) -> Result<App, pf::Error> {
-        let desc = pf::WindowDesc { title: "Mixer".into(), width: 1220, height: 460, app_id: "renderfi.mixer".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "Mixer".into(), width: 1220, height: 460, app_id: "renderfi.mixer".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let ui = desk.new_ui();
         let win = AppWindow::open(platform, &desc, ui, None)?;
         Ok(App { win, desk, last: Instant::now() })

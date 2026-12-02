@@ -26,23 +26,37 @@
 # see Cargo.toml; `release` builds faster). `wasm-opt` makes the file
 # smaller still when it is installed; without it that step is skipped.
 # See docs/platforms/web.md.
+#
+# It builds the project of the folder it runs in: the renderfi workspace,
+# or an app's own project (run renderfi's script from the app's folder;
+# out/web goes there). A project without a `web` profile gets `release`.
 set -e
-cd "$(dirname "$0")/.."
+# the loader, the page and the helpers come from renderfi
+rf_root="$(cd "$(dirname "$0")/.." && pwd)"
 package=$1
 [ -n "$package" ] || { echo "usage: scripts/build_web.sh <package> [binary] [cargo arguments]" >&2; exit 2; }
 binary=${2:-$package}
 shift
 [ $# -gt 0 ] && shift
 name=${RF_WEB_NAME:-$package}
-profile=${RF_WEB_PROFILE:-web}
+# the `web` profile is renderfi's (Cargo.toml); another project may have none
+root_manifest=$(cargo locate-project --workspace --message-format plain)
+if [ -n "${RF_WEB_PROFILE:-}" ]; then
+    profile=$RF_WEB_PROFILE
+elif grep -q '^\[profile\.web\]' "$root_manifest"; then
+    profile=web
+else
+    profile=release
+fi
 
-. scripts/web_env.sh
+. "$rf_root/scripts/web_env.sh"
 web_toolchain || exit 1
 
 cargo build --profile "$profile" --target "$WEB_TARGET" -p "$package" --bin "$binary" "$@"
 
 # (the folder of a profile has the profile's name; `dev` is in `debug`)
-built=${CARGO_TARGET_DIR:-target}/$WEB_TARGET/$([ "$profile" = dev ] && echo debug || echo "$profile")/$binary.wasm
+target_dir=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
+built=${CARGO_TARGET_DIR:-$target_dir}/$WEB_TARGET/$([ "$profile" = dev ] && echo debug || echo "$profile")/$binary.wasm
 [ -f "$built" ] || { echo "build_web: $built is missing" >&2; exit 1; }
 
 out=out/web/$name
@@ -59,8 +73,8 @@ else
     cp "$built" "$out/app.wasm"
     echo "build_web: wasm-opt is not installed (the file stays as rustc made it)"
 fi
-cp web/renderfi.js "$out/renderfi.js"
-sed "s|<title>renderfi</title>|<title>$name</title>|" web/index.html > "$out/index.html"
+cp "$rf_root/web/renderfi.js" "$out/renderfi.js"
+sed "s|<title>renderfi</title>|<title>$name</title>|" "$rf_root/web/index.html" > "$out/index.html"
 
 # the package's folder, from Cargo
 manifest=$(cargo metadata --no-deps --format-version 1 | python3 -c '
@@ -96,4 +110,4 @@ fi
 raw=$(wc -c < "$out/app.wasm")
 zipped=$(gzip -9 -c "$out/app.wasm" | wc -c)
 echo "build_web: $out/app.wasm: $raw bytes, $zipped bytes gzipped"
-echo "build_web: python3 scripts/serve_web.py $out   # then open http://localhost:8000/"
+echo "build_web: python3 $rf_root/scripts/serve_web.py $out   # then open http://localhost:8000/"

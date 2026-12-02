@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/docs-tested-success" alt="The docs are tested">
   <a href="https://www.renderfi.com/demos/"><img src="https://img.shields.io/badge/live%20demos-in%20the%20browser-7aa7ff" alt="Live demos in the browser (WebGPU)"></a>
   <br>
-  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20iOS%20%7C%20Web-informational" alt="Platforms: Linux, Windows, macOS, iOS, Web">
+  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20iOS%20%7C%20Android%20%7C%20Web-informational" alt="Platforms: Linux, Windows, macOS, iOS, Android, Web">
   <img src="https://img.shields.io/badge/GPU-Vulkan%20%7C%20Direct3D%2012%20%7C%20Metal%20%7C%20WebGPU-8a2be2" alt="GPU: Vulkan, Direct3D 12, Metal, WebGPU">
   <br>
   <img src="https://img.shields.io/badge/bindings-C%20%7C%20C%2B%2B%20%7C%20Python%20%7C%20Swift%20%7C%20AngelScript%20%7C%20TypeScript-2ea44f" alt="Bindings: C, C++, Python, Swift, AngelScript, TypeScript">
@@ -73,8 +73,8 @@ the UI from markup and CSS, or from code with the same node API. Events
 need no callbacks: a press on `<button on-click="save">` queues the action
 `save`, and your loop reads it on the next frame.
 
-**The GPU on every platform.** Vulkan on Linux, Direct3D 12 on Windows,
-Metal on macOS and iOS, WebGPU in the browser. A default build has only the GPU
+**The GPU on every platform.** Vulkan on Linux and Android, Direct3D 12 on
+Windows, Metal on macOS and iOS, WebGPU in the browser. A default build has only the GPU
 renderers. A CPU renderer is an opt-in feature (`cpu-renderer`), for tests
 and as a fallback on machines without a GPU.
 
@@ -252,6 +252,7 @@ and the GPU backends are written in this repository.
 | Windows | Win32 | Direct3D 12 (WARP without a GPU) | [windows.md](docs/platforms/windows.md) |
 | macOS | AppKit | Metal | [macos.md](docs/platforms/macos.md) |
 | iOS, iPadOS | UIKit (one window per scene) | Metal | touch, the keyboard on the screen with the field's hints, haptics, Core Text for emoji; `scripts/build_ios.sh` builds, signs and runs any app in a simulator or on a device; [ios.md](docs/platforms/ios.md) |
+| Android | NativeActivity and a small Java activity (one window) | Vulkan | touch, pinch, the keyboard on the screen with the field's hints, immersive mode, turning the device, haptics, AAudio, HTTPS and WebSockets, the document picker, sharing; `scripts/build_android.sh` builds and runs any app in the emulator or on a phone, no Gradle; [android.md](docs/platforms/android.md) |
 | Web | a canvas in the page | WebGPU | hello world: 1.9 MB of wasm (0.7 MB gzipped); [web.md](docs/platforms/web.md) |
 
 Small builds: pick the parts of the engine with Cargo features. A hello
@@ -525,7 +526,7 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 ## What is missing
 
 - iOS: runs (drawing, touch, audio, services); composing text with an input method, keyboard avoidance and VoiceOver are open ([ios.md](docs/platforms/ios.md#not-done-yet)).
-- Android: not started.
+- Android: runs in the emulator (drawing, touch, the keyboard, sound, the network, files, haptics); not yet run on a phone; keyboard avoidance, TalkBack and asking for permissions at run time are open ([android.md](docs/platforms/android.md#not-done-yet)).
 - Video: `rf-video` plays pictures in `<video>` ([video.md](docs/guide/video.md)); no sound yet, and only Linux has a system decoder (GStreamer).
 - CSS and the web platform: the parity matrix counts what is done
   ([parity.md](docs/parity.md)):
@@ -551,7 +552,7 @@ The full list is in [ROADMAP.md](docs/ROADMAP.md).
 | [porting from the web](docs/guide/porting-from-the-web.md) | what carries over from HTML, CSS and React, and what is different |
 | [parity.md](docs/parity.md) | each web feature and its status, with a test as proof |
 | [c-and-bindings.md](docs/guide/c-and-bindings.md) | the C API, C++, Python, Swift |
-| platforms | [Linux](docs/platforms/linux.md), [Windows](docs/platforms/windows.md), [macOS](docs/platforms/macos.md), [iOS](docs/platforms/ios.md), [the web](docs/platforms/web.md) |
+| platforms | [Linux](docs/platforms/linux.md), [Windows](docs/platforms/windows.md), [macOS](docs/platforms/macos.md), [iOS](docs/platforms/ios.md), [Android](docs/platforms/android.md), [the web](docs/platforms/web.md) |
 | [slim-builds.md](docs/guide/slim-builds.md) | Cargo features and binary sizes |
 | [DESIGN.md](docs/DESIGN.md) | the architecture and the decisions |
 | [perf-log.md](docs/perf-log.md) | measured performance work |

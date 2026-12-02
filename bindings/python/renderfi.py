@@ -175,6 +175,7 @@ RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO = 96
 RF_STRUCTURE_TYPE_TERMINAL_INFO = 97
 RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98
 RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99
+RF_STRUCTURE_TYPE_SHARE_INFO = 100
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1409,6 +1410,7 @@ class RfWindowCreateInfo(_Struct):
         ("parent", RfWindow),
         ("anchor", RfRect),
         ("grab", RfBool32),
+        ("fullscreen", RfBool32),
         ("stateKey", ctypes.POINTER(ctypes.c_char)),
         ("stateKeyLength", ctypes.c_size_t),
     ]
@@ -1452,6 +1454,7 @@ RF_APP_EVENT_CLIPBOARD_TEXT = 8
 RF_APP_EVENT_FILES_CHOSEN = 9
 RF_APP_EVENT_REQUEST_FAILED = 10
 RF_APP_EVENT_LIFECYCLE = 11
+RF_APP_EVENT_SHARED = 12
 
 RfLifecycle = ctypes.c_int32
 RF_LIFECYCLE_SHOWN = 0
@@ -1740,6 +1743,25 @@ RF_HAPTIC_RIGID = 5
 RF_HAPTIC_SUCCESS = 6
 RF_HAPTIC_WARNING = 7
 RF_HAPTIC_ERROR = 8
+
+
+class RfShareInfo(_Struct):
+    """Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("title", ctypes.POINTER(ctypes.c_char)),
+        ("titleLength", ctypes.c_size_t),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+        ("url", ctypes.POINTER(ctypes.c_char)),
+        ("urlLength", ctypes.c_size_t),
+        ("files", ctypes.POINTER(ctypes.c_char)),
+        ("filesLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_SHARE_INFO
+    _strings_ = ("title", "text", "url", "files",)
+    __setattr__ = _Struct._set_field
 
 RfCodeSeverity = ctypes.c_int32
 RF_CODE_SEVERITY_ERROR = 0
@@ -3598,6 +3620,8 @@ _SIGNATURES = {
     "rfRequestClipboardText": (RfResult, [RfWindow]),
     "rfShowFileDialog": (RfResult, [RfApp, ctypes.POINTER(RfFileDialogInfo), ctypes.POINTER(ctypes.c_uint64)]),
     "rfOpenUrl": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint64)]),
+    "rfShare": (RfResult, [RfApp, ctypes.POINTER(RfShareInfo), ctypes.POINTER(ctypes.c_uint64)]),
+    "rfCanShare": (RfBool32, []),
     "rfNextAppEvent": (RfResult, [RfApp, ctypes.POINTER(RfAppEvent)]),
     "rfRun": (RfResult, [RfApp, RfFrameFn, ctypes.c_void_p]),
     "rfPollEvents": (RfResult, [RfApp, ctypes.c_uint64]),
@@ -4109,6 +4133,12 @@ class Pending:
         pRequest = ctypes.c_uint64()
         _ok(lib, None, lib.rfShowFileDialog(app, ctypes.byref(pInfo), ctypes.byref(pRequest)), "rfShowFileDialog")
         return self._wait(RfAppEvent, RF_APP_EVENT_FILES_CHOSEN, RF_APP_EVENT_REQUEST_FAILED, lambda e: _key(e.request), pRequest.value)
+
+    def share(self, lib, app, pInfo):
+        """Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. A future of the RfAppEvent type RF_APP_EVENT_SHARED (RenderFiError for RF_APP_EVENT_REQUEST_FAILED)."""
+        pRequest = ctypes.c_uint64()
+        _ok(lib, None, lib.rfShare(app, ctypes.byref(pInfo), ctypes.byref(pRequest)), "rfShare")
+        return self._wait(RfAppEvent, RF_APP_EVENT_SHARED, RF_APP_EVENT_REQUEST_FAILED, lambda e: _key(e.request), pRequest.value)
 
     def set_timer(self, lib, context, name, intervalMs, repeat):
         """Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. A future of the RfAction event RF_ACTION_TIMER."""
@@ -7414,6 +7444,14 @@ class App:
         url_ = utf8(url)
         pRequest = ctypes.c_uint64()
         _ok(lib, None, lib.rfOpenUrl(self.handle, url_[0], url_[1], ctypes.byref(pRequest)), "rfOpenUrl")
+        return pRequest.value
+
+    def share(self, pInfo):
+        """Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. (rfShare)"""
+        pass
+        lib = self.lib
+        pRequest = ctypes.c_uint64()
+        _ok(lib, None, lib.rfShare(self.handle, ctypes.byref(pInfo), ctypes.byref(pRequest)), "rfShare")
         return pRequest.value
 
     def next_event(self):

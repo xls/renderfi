@@ -93,7 +93,7 @@ other systems `launch` just calls `main`.
 | Window | One window: the scene's, the whole screen. A second window and popup windows are refused, as on the web; renderfi draws menus, selects, pickers and tooltips inside the window |
 | Size and scale | The view's size in points, the screen's scale; a turn of the device is a `Resized` with the new size. CSS `@media (orientation)` and `(aspect-ratio)` follow |
 | Safe area | `Window::safe_area` from the view (`env(safe-area-inset-*)`): the notch, the round corners, the home bar |
-| Touch | Fingers as `Event::Pointer` (kind `Touch`, one id per finger from down to up), the Apple Pencil as kind `Pen`. The UI makes taps into clicks and drags into scrolls (with the rubber band) or drags of the widget under them |
+| Touch | Fingers as `Event::Pointer` (kind `Touch`, one id per finger from down to up), the Apple Pencil as kind `Pen`. The UI makes taps into clicks and drags into scrolls (with the rubber band) or drags of the widget under them; two fingers over a node with `on-pinch` pinch it (the modeler's 3D views zoom) |
 | Mouse, touchpad | On an iPad: buttons and moves as mouse events |
 | Keys | Hardware keyboards: every key as `Event::Key` (the USB HID code; `keycode::hid_key`), with Shift, Control, Option and Command |
 | Text | The keyboard on the screen while a field takes text (`UIKeyInput`): typed text, dictation, the suggestion bar; Return is Enter, delete is Backspace |
@@ -105,7 +105,7 @@ other systems `launch` just calls `main`.
 | Clipboard | `UIPasteboard`: text, HTML, PNG and other MIME types (as their UTIs) |
 | Links | URLs the app is opened with (its own schemes, files): `AppEvent::OpenUrls` |
 | Haptics | `Platform::haptic` (C: `rfPlayHaptic`): `UIFeedbackGenerator` |
-| Services (rf-services) | Open: the document picker (the files come as copies the app reads at once); folders: the picker, with access while the app runs; save: a path in the app's Documents folder (no save panel on iOS; the Files app shows the folder); opening URLs: `UIApplication`; notifications: UserNotifications, as on macOS |
+| Services (rf-services) | Open: the document picker (the files come as copies the app reads at once); folders: the picker, with access while the app runs; save: a path in the app's Documents folder (no save panel on iOS; the Files app shows the folder); opening URLs: `UIApplication`; sharing (`Services::share`, C `rfShare`): `UIActivityViewController`, on an iPad a popover from the middle of the view, with no arrow (the title is not shown); notifications: UserNotifications, as on macOS |
 | Fonts | The system's fonts in `/System/Library/Fonts`. Emoji, and text no font that rf-text reads has, are drawn by Core Text (the cluster fallback, as the browser does on the web): the system's emoji font keeps its pictures in a format of Apple's own (`emjc`) |
 | Full screen | `Window::set_fullscreen`: no status bar, the home bar fades, swipes from the edges go to the app first |
 | GPU | Metal; the CPU renderer with the `cpu-renderer` feature |
@@ -121,8 +121,6 @@ other systems `launch` just calls `main`.
   that replaces a word, the loupe, selection handles): they need
   `UITextInput`. `UIKeyInput` gives typed text only.
 - **Key repeat** of hardware keys: a held arrow key moves once.
-- **Pinch on the touch screen** as `Event::Pinch`: two fingers come as two
-  pointers; widgets that zoom by pinch read them.
 - **Drag and drop** between apps, a cursor on an iPad, `UIMenu` and the
   context menu of the system.
 - **Orientation lock** from the app (`screen.orientation.lock()`): the
@@ -149,6 +147,7 @@ other systems `launch` just calls `main`.
 6. A Bluetooth keyboard: arrows, Command+C and Command+V in a field.
 7. `examples/mixer`: sound from the speaker; a phone call stops it
    (`StreamLost`).
-8. Haptics: a demo that calls `Platform::haptic` taps the hand.
+8. Haptics: `examples/haptics` (`scripts/build_ios.sh haptics --device --run`)
+   has a button for each kind; each one feels different.
 9. The modeler: File > Open shows the document picker, a chosen glTF
    file loads; Save writes into the app's folder, which the Files app shows.

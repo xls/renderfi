@@ -199,7 +199,8 @@ const GALLERY: &str = r##"
 </box>"##;
 
 /// `own`: an app fetcher, else the built-in HTTP client (HTTPS through the
-/// system: libcurl on Linux, NSURLSession on Apple, WinHTTP on Windows).
+/// system: libcurl on Linux, NSURLSession on Apple, WinHTTP on Windows,
+/// Java's HttpURLConnection on Android).
 pub fn url_source(ui: &mut Ui, own: Option<impl AssetSource>) {
     match own {
         Some(fetcher) => ui.set_url_source(fetcher),
@@ -217,7 +218,7 @@ pub fn on_load(action: &Action) -> Option<String> {
 }
 ```
 
-`HttpAssets` speaks plain HTTP itself (timeouts, redirects, chunked bodies, a size limit). For HTTPS it uses the system's stack: libcurl on Linux, loaded when first needed (cargo features `curl-dynamic`, the default, `curl-static` to link it, `no-curl`), NSURLSession on macOS and iOS, WinHTTP on Windows. When there is none, HTTPS requests fail with a warning that says so. An app with its own HTTP or TLS stack plugs it in as a source:
+`HttpAssets` speaks plain HTTP itself (timeouts, redirects, chunked bodies, a size limit). For HTTPS it uses the system's stack: libcurl on Linux, loaded when first needed (cargo features `curl-dynamic`, the default, `curl-static` to link it, `no-curl`), NSURLSession on macOS and iOS, WinHTTP on Windows, Java's `HttpURLConnection` on Android (through JNI). When there is none, HTTPS requests fail with a warning that says so. An app with its own HTTP or TLS stack plugs it in as a source:
 
 ```rust
 // from: crates/renderfi/examples/guide_assets.rs#app-fetcher

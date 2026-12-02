@@ -85,7 +85,7 @@ impl rf_app::App for App {
         // tests: a headless platform keeps them in memory only)
         let mut saved = if platform.backend() == pf::Backend::Headless { rf_app::SavedState::in_memory() } else { rf_app::SavedState::open("renderfi-showcase") };
         saved.set_autosave(Some(rf_app::saved::AUTOSAVE_DELAY));
-        let mut desc = pf::WindowDesc { title: "renderfi Showcase".into(), width: 1280, height: 820, app_id: "renderfi.showcase".into(), ..Default::default() };
+        let mut desc = pf::WindowDesc { title: "renderfi Showcase".into(), width: 1280, height: 820, app_id: "renderfi.showcase".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let placement = saved.restore_window("main", &mut desc, &platform.monitors());
         show.remember(saved);
         if let Some(i) = showcase::demos::find(&start_demo()) {

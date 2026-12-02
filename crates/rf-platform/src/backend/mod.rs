@@ -59,6 +59,8 @@ mod apple; // what the macOS and iOS backends share
 mod macos; // AppKit through the Objective-C runtime (rf-objc)
 #[cfg(target_os = "ios")]
 mod ios; // UIKit through the Objective-C runtime (rf-objc); see `crate::launch`
+#[cfg(target_os = "android")]
+mod android; // the NDK's native activity; exports ANativeActivity_onCreate
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod web; // a canvas in a browser, through web/renderfi.js
 
@@ -68,10 +70,6 @@ pub(crate) fn launch_ios(main: Box<dyn FnOnce() -> i32>) -> ! {
     ios::launch(main)
 }
 
-// Future backends plug in here, one gated module each:
-//
-// #[cfg(target_os = "android")]
-// mod android;   // NativeActivity / GameActivity, ANativeWindow
 
 /// One notch of a mouse wheel, in logical pixels (`Event::Wheel`). The
 /// same on every backend.
@@ -470,13 +468,16 @@ fn native(forced: Option<&str>) -> Result<Box<dyn BackendImpl>, Error> {
         }
     }
 
-    // Future backends: one block per OS, each is the function's value like
-    // the ones above.
-    //
-    // #[cfg(target_os = "android")] { ... android::AndroidBackend::connect() ... }
+    #[cfg(target_os = "android")]
+    {
+        match forced {
+            None | Some("android") => Ok(Box::new(android::AndroidBackend::connect()?)),
+            Some(other) => Err(unknown(other, "android, headless")),
+        }
+    }
 
     // Add each new OS to this list when its block above exists.
-    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos", target_os = "ios", target_arch = "wasm32")))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos", target_os = "ios", target_os = "android", target_arch = "wasm32")))]
     {
         match forced {
             Some(other) => Err(unknown(other, "headless")),

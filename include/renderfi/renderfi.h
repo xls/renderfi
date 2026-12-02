@@ -203,6 +203,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_TERMINAL_INFO = 97,
     RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98,
     RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99,
+    RF_STRUCTURE_TYPE_SHARE_INFO = 100,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -1402,6 +1403,7 @@ typedef struct RfWindowCreateInfo {
     RfWindow parent; /* NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere. [nullable] */
     RfRect anchor; /* Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner. */
     RfBool32 grab; /* Popups: take the keyboard and the pointer while open (menus). */
+    RfBool32 fullscreen; /* The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it. */
     const char* stateKey; /* With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept. */
     size_t stateKeyLength;
 } RfWindowCreateInfo;
@@ -1438,8 +1440,9 @@ typedef enum RfAppEventType {
     RF_APP_EVENT_REOPEN = 7, /* macOS: the Dock icon was clicked while the app runs. Show a window if none is open. */
     RF_APP_EVENT_CLIPBOARD_TEXT = 8, /* window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text). */
     RF_APP_EVENT_FILES_CHOSEN = 9, /* request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled. */
-    RF_APP_EVENT_REQUEST_FAILED = 10, /* request, text: a file dialog or rfOpenUrl failed, and why. */
+    RF_APP_EVENT_REQUEST_FAILED = 10, /* request, text: a file dialog, rfOpenUrl or rfShare failed, and why. */
     RF_APP_EVENT_LIFECYCLE = 11, /* window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle). */
+    RF_APP_EVENT_SHARED = 12, /* request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED. */
     RF_APP_EVENT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfAppEventType;
 
@@ -1472,7 +1475,7 @@ typedef struct RfAppEvent {
     RfBool32 reducedMotion;
     RfBool32 highContrast;
     uint32_t accentColor; /* Straight alpha 0xAARRGGBB; 0 when the system has none. */
-    uint64_t request; /* The id rfShowFileDialog or rfOpenUrl gave. */
+    uint64_t request; /* The id rfShowFileDialog, rfOpenUrl or rfShare gave. */
     const char* text; /* UTF-8, valid until the next rfNextAppEvent. */
     size_t textLength;
     RfLifecycle lifecycle; /* RF_APP_EVENT_LIFECYCLE: what happened. */
@@ -1738,6 +1741,20 @@ typedef enum RfHaptic {
     RF_HAPTIC_ERROR = 8, /* A task failed. */
     RF_HAPTIC_MAX_ENUM = 0x7FFFFFFF
 } RfHaptic;
+
+/* Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty. */
+typedef struct RfShareInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* title; /* A title or subject. iOS does not show it. */
+    size_t titleLength;
+    const char* text;
+    size_t textLength;
+    const char* url; /* A link. Android sends it as text, after text on a line of its own. */
+    size_t urlLength;
+    const char* files; /* Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs). */
+    size_t filesLength;
+} RfShareInfo;
 
 /* How bad a diagnostic is. */
 typedef enum RfCodeSeverity {
@@ -3526,6 +3543,8 @@ typedef RfResult (RF_CALL *PFN_rfSetClipboardText)(RfWindow window, const char* 
 typedef RfResult (RF_CALL *PFN_rfRequestClipboardText)(RfWindow window);
 typedef RfResult (RF_CALL *PFN_rfShowFileDialog)(RfApp app, const RfFileDialogInfo* pInfo, uint64_t* pRequest);
 typedef RfResult (RF_CALL *PFN_rfOpenUrl)(RfApp app, const char* url, size_t urlLength, uint64_t* pRequest);
+typedef RfResult (RF_CALL *PFN_rfShare)(RfApp app, const RfShareInfo* pInfo, uint64_t* pRequest);
+typedef RfBool32 (RF_CALL *PFN_rfCanShare)(void);
 typedef RfResult (RF_CALL *PFN_rfNextAppEvent)(RfApp app, RfAppEvent* pEvent);
 typedef RfResult (RF_CALL *PFN_rfRun)(RfApp app, RfFrameFn frame, void* userData);
 typedef RfResult (RF_CALL *PFN_rfPollEvents)(RfApp app, uint64_t timeoutNs);
@@ -4819,6 +4838,14 @@ RF_API RfResult RF_CALL rfShowFileDialog(RfApp app, const RfFileDialogInfo* pInf
  * pRequest (out)
  */
 RF_API RfResult RF_CALL rfOpenUrl(RfApp app, const char* url, size_t urlLength, uint64_t* pRequest);
+
+/* Show the system's share sheet with text, a link or files, without waiting for it (the web's navigator.share). iOS, Android and browsers with navigator.share have one (rfCanShare); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The answer is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (nothing to share, a file that is not there) with the same request id. [thread: owner] [async: the answer comes as an RfAppEvent whose type is RF_APP_EVENT_SHARED or RF_APP_EVENT_REQUEST_FAILED (failed), with RfAppEvent.request = pRequest]
+ * pRequest (out)
+ */
+RF_API RfResult RF_CALL rfShare(RfApp app, const RfShareInfo* pInfo, uint64_t* pRequest);
+
+/* 1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share. [thread: free, read] */
+RF_API RfBool32 RF_CALL rfCanShare(void);
 
 /* Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped. [thread: owner] [may return RF_EMPTY]
  * pEvent (out, life=next)

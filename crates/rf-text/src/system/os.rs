@@ -62,7 +62,7 @@ fn tidy(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
 // ---------------------------------------------------------------------------
 // Linux and other unix systems (not macOS): fixed places plus fontconfig files.
 
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
 fn raw_font_dirs() -> Vec<PathBuf> {
     let home = home();
     let data_home = env_dir("XDG_DATA_HOME").or_else(|| Some(home.as_ref()?.join(".local/share")));
@@ -93,7 +93,7 @@ fn raw_font_dirs() -> Vec<PathBuf> {
 /// text scan. Comment blocks are skipped. `prefix="xdg"` is relative to the
 /// XDG data directory, `prefix="relative"` to the folder of the file, and a
 /// leading `~` is the home directory. Other relative paths are skipped.
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
 fn conf_dirs(
     text: &str,
     conf_dir: Option<&std::path::Path>,
@@ -141,7 +141,7 @@ fn conf_dirs(
 }
 
 /// The value of `name="value"` (or with single quotes) in a tag's attributes.
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
 fn attr<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
     let mut rest = attrs;
     loop {
@@ -200,6 +200,16 @@ fn raw_font_dirs() -> Vec<PathBuf> {
 }
 
 // ---------------------------------------------------------------------------
+// Android.
+
+/// The system's fonts (Roboto, Noto for the other scripts, Noto Color
+/// Emoji) and the device maker's.
+#[cfg(target_os = "android")]
+fn raw_font_dirs() -> Vec<PathBuf> {
+    vec![PathBuf::from("/system/fonts"), PathBuf::from("/product/fonts")]
+}
+
+// ---------------------------------------------------------------------------
 // Any other system: no known font folders.
 
 #[cfg(not(any(unix, windows)))]
@@ -207,7 +217,7 @@ fn raw_font_dirs() -> Vec<PathBuf> {
     Vec::new()
 }
 
-#[cfg(all(test, unix, not(target_vendor = "apple")))]
+#[cfg(all(test, unix, not(target_vendor = "apple"), not(target_os = "android")))]
 mod tests {
     use super::*;
     use std::path::Path;

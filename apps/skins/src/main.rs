@@ -97,7 +97,7 @@ fn app_main() {
     // the developer tools: the profiler, the inspector and the editor
     rf_app::tools::install(&mut ui);
 
-    let desc = pf::WindowDesc { title: "renderfi Skins".into(), width: 1360, height: 860, app_id: "renderfi.skins".into(), ..Default::default() };
+    let desc = pf::WindowDesc { title: "renderfi Skins".into(), width: 1360, height: 860, app_id: "renderfi.skins".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
     let mut win = AppWindow::open(&mut platform, &desc, Stage { ui, gallery, quit: false }, None).expect("create window");
     println!("window system: {:?}, renderer: {}", platform.backend(), win.renderer.name());
     // screen readers (Orca): off until one runs

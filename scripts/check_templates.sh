@@ -19,4 +19,12 @@ for t in app plugin; do
         cargo clippy -q --release --all-targets --manifest-path "$manifest" --target-dir "$target" -- -D warnings
     fi
 done
+# the app on the phones: type-checked (nothing linked) when the Rust
+# targets are there
+for t in aarch64-linux-android aarch64-apple-ios; do
+    if rustup target list --installed 2>/dev/null | grep -qx "$t"; then
+        RF_CHECK_ONLY=1 cargo check -q --release --target "$t" --manifest-path "$root/templates/app/Cargo.toml" --target-dir "$target"
+        echo "templates: the app type-checks for $t"
+    fi
+done
 echo "templates: app and plugin build and pass their tests"

@@ -42,6 +42,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "haptics"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-platform",
+]
+
+[[package]]
 name = "mixer"
 version = "0.1.0"
 dependencies = [
@@ -327,6 +336,7 @@ dependencies = [
 name = "rf-http"
 version = "0.1.0"
 dependencies = [
+ "rf-jni",
  "rf-objc",
  "rf-syslib",
  "rf-util",
@@ -397,6 +407,10 @@ version = "0.1.0"
 dependencies = [
  "rf-util",
 ]
+
+[[package]]
+name = "rf-jni"
+version = "0.1.0"
 
 [[package]]
 name = "rf-layout"
@@ -488,6 +502,7 @@ name = "rf-platform"
 version = "0.1.0"
 dependencies = [
  "rf-dbus",
+ "rf-jni",
  "rf-objc",
  "rf-syslib",
  "rf-trace",
@@ -545,6 +560,7 @@ name = "rf-services"
 version = "0.1.0"
 dependencies = [
  "rf-dbus",
+ "rf-jni",
  "rf-objc",
 ]
 

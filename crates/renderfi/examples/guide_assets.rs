@@ -114,7 +114,8 @@ const GALLERY: &str = r##"
 </box>"##;
 
 /// `own`: an app fetcher, else the built-in HTTP client (HTTPS through the
-/// system: libcurl on Linux, NSURLSession on Apple, WinHTTP on Windows).
+/// system: libcurl on Linux, NSURLSession on Apple, WinHTTP on Windows,
+/// Java's HttpURLConnection on Android).
 pub fn url_source(ui: &mut Ui, own: Option<impl AssetSource>) {
     match own {
         Some(fetcher) => ui.set_url_source(fetcher),

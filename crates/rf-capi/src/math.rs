@@ -182,7 +182,7 @@ mod tests {
             let mut action: RfAction = std::mem::zeroed();
             let mut names = Vec::new();
             while rfNextAction(ctx, &mut action) == RF_SUCCESS {
-                names.push(std::str::from_utf8(std::slice::from_raw_parts(action.name as *const u8, action.nameLength)).unwrap().to_string());
+                names.push(std::str::from_utf8(std::slice::from_raw_parts(action.name.cast::<u8>(), action.nameLength)).unwrap().to_string());
             }
             assert!(names.iter().any(|n| n == "typed"), "{names:?}");
             // not editable, a wrong command

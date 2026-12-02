@@ -45,7 +45,7 @@ unsafe fn diagnostics(ctx: RfContext) -> Vec<(RfSeverity, String)> {
     let mut out = Vec::new();
     let mut d: RfDiagnostic = unsafe { std::mem::zeroed() };
     while unsafe { rfNextDiagnostic(ctx, &mut d) } == RF_SUCCESS {
-        let text = unsafe { std::slice::from_raw_parts(d.message as *const u8, d.messageLength) };
+        let text = unsafe { std::slice::from_raw_parts(d.message.cast::<u8>(), d.messageLength) };
         out.push((d.severity, String::from_utf8_lossy(text).into_owned()));
     }
     out
@@ -246,8 +246,8 @@ fn timers_come_as_actions_with_their_event_name() {
         let mut a: RfAction = std::mem::zeroed();
         assert_eq!(rfNextAction(ctx, &mut a), RF_SUCCESS);
         assert_eq!(a.event, RF_ACTION_TIMER);
-        assert_eq!(std::slice::from_raw_parts(a.name as *const u8, a.nameLength), b"tick");
-        assert_eq!(std::slice::from_raw_parts(a.eventName as *const u8, a.eventNameLength), b"timer");
+        assert_eq!(std::slice::from_raw_parts(a.name.cast::<u8>(), a.nameLength), b"tick");
+        assert_eq!(std::slice::from_raw_parts(a.eventName.cast::<u8>(), a.eventNameLength), b"timer");
         assert_eq!(rfNextAction(ctx, &mut a), RF_EMPTY, "a timer without repeat fires once; a cancelled one never");
         std::thread::sleep(std::time::Duration::from_millis(5));
         assert_eq!(rfUpdate(ctx, 100.0, 100.0), RF_SUCCESS);

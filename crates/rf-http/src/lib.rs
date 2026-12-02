@@ -2,8 +2,8 @@
 //!
 //! - `http://` uses a built-in HTTP/1.1 client on every platform.
 //! - `https://` uses the system stack: libcurl on Linux (see the cargo
-//!   features), NSURLConnection on Apple, WinHTTP on Windows. Android has
-//!   none yet.
+//!   features), NSURLConnection on Apple, WinHTTP on Windows, Java's
+//!   `HttpURLConnection` on Android (through JNI, see [`android_sys`]).
 //!
 //! - The web (WebAssembly): no sockets and no waiting. [`web::fetch`] asks
 //!   the page's `fetch` and gives the answer later; [`get`] fails.
@@ -29,6 +29,9 @@ use rf_util::cancel::{CancelReason, CancelToken};
 use rf_util::time::Instant;
 use std::time::Duration;
 
+/// Java's HTTP and TLS through JNI (also used by rf-net).
+#[cfg(target_os = "android")]
+pub mod android_sys;
 mod builtin;
 /// libcurl's table and constants (also used by rf-net).
 #[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
@@ -90,10 +93,11 @@ pub struct Request<'a> {
     /// Default none: everything is allowed.
     ///
     /// The built-in client and libcurl (7.80 or newer) check the address
-    /// they really connect to. WinHTTP and Foundation cannot tell it: there
-    /// the name is looked up and checked before the request, WinHTTP
-    /// follows no redirect, and Foundation's redirects are checked only
-    /// after the fact (the final URL).
+    /// they really connect to. WinHTTP, Foundation and Java (Android)
+    /// cannot tell it: there the name is looked up and checked before the
+    /// request, WinHTTP follows no redirect, and Foundation's redirects
+    /// are checked only after the fact (the final URL). On Android every
+    /// redirect is checked before it is followed.
     pub check: Option<Check<'a>>,
 }
 
@@ -123,7 +127,7 @@ impl<'a> Request<'a> {
 
     /// For stacks that do not tell which address they connect to: check
     /// the URL, then look the host up and check every address it has.
-    #[allow(dead_code)] // used by the WinHTTP and Foundation stacks
+    #[allow(dead_code)] // used by the WinHTTP, Foundation and Java stacks
     fn allow_before(&self, url: &str) -> Result<(), Error> {
         use std::net::ToSocketAddrs;
         if self.check.is_none() {

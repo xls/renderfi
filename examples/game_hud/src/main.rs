@@ -162,7 +162,7 @@ impl App {
 
 impl rf_app::App for App {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
-        let desc = pf::WindowDesc { title: "Game HUD".into(), width: 1280, height: 720, app_id: "renderfi.game-hud".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "Game HUD".into(), width: 1280, height: 720, app_id: "renderfi.game-hud".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let window = platform.create_window(&desc)?;
         let renderer = rf_app::Renderer::new(&window);
         eprintln!("game-hud: {}", renderer.name());

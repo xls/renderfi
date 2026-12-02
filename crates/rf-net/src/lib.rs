@@ -15,7 +15,8 @@
 //! The bytes go through the OS network stack, never through code of this
 //! crate that parses TLS: libcurl on Linux (opened at run time; without it
 //! every request fails with a clear [`Error::Unsupported`]), WinHTTP on
-//! Windows, NSURLSession on macOS and iOS, and the browser's `fetch`,
+//! Windows, NSURLSession on macOS and iOS, Java's `HttpURLConnection` and
+//! `SSLSocket` on Android (through JNI), and the browser's `fetch`,
 //! `WebSocket` and `EventSource` on the web. [`MockTransport`] answers
 //! requests in tests, with no network at all.
 //!

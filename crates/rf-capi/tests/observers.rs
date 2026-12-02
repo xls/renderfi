@@ -53,7 +53,7 @@ fn actions(ctx: RfContext) -> Vec<(RfActionEvent, String, RfNode, f32, f32)> {
         if unsafe { rfNextAction(ctx, &mut a) } != RF_SUCCESS {
             return out;
         }
-        let name = unsafe { std::str::from_utf8(std::slice::from_raw_parts(a.name as *const u8, a.nameLength)).unwrap().to_string() };
+        let name = unsafe { std::str::from_utf8(std::slice::from_raw_parts(a.name.cast::<u8>(), a.nameLength)).unwrap().to_string() };
         out.push((a.event, name, a.node, a.dx, a.dy));
     }
 }

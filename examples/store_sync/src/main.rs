@@ -50,7 +50,7 @@ impl rf_app::App for App {
         // an answer of the server wakes the loop
         let waker = platform.waker();
         let issues = Issues::with_server(&mut ui, Some(store_sync::data_dir()), move || waker.wake());
-        let desc = pf::WindowDesc { title: "Issues (rf-store sync)".into(), width: 760, height: 560, app_id: "renderfi.store-sync".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "Issues (rf-store sync)".into(), width: 760, height: 560, app_id: "renderfi.store-sync".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         self.0 = Some(AppWindow::open(platform, &desc, Stage { ui, widgets, issues }, None)?);
         Ok(())
     }

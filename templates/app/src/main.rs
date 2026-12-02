@@ -13,7 +13,7 @@ struct App(Option<AppWindow>);
 
 impl rf_app::App for App {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
-        let desc = pf::WindowDesc { title: "My app".into(), width: 640, height: 360, app_id: "com.example.my-app".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "My app".into(), width: 640, height: 360, app_id: "com.example.my-app".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         self.0 = Some(AppWindow::open(platform, &desc, my_app::ui(), None)?);
         Ok(())
     }

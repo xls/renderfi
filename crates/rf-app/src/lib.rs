@@ -392,7 +392,21 @@ impl<U: WindowUi> AppWindow<U> {
         ui.ui_mut().set_primary_selection(has_primary_selection(platform));
         let life = lifecycle::Life::new(platform.online());
         ui.ui_mut().set_page_state(life.page());
-        AppWindow { renderer, window, ui, force: true, title: desc.title.clone(), focused: false, clock: FrameClock::new(), clipboard: ClipboardHost::new(), last_cursor: pf::CursorIcon::Default, locales_serial, life, scheme_given: None, presented: false }
+        AppWindow {
+            renderer,
+            window,
+            ui,
+            force: true,
+            title: desc.title.clone(),
+            focused: false,
+            clock: FrameClock::new(),
+            clipboard: ClipboardHost::new(),
+            last_cursor: pf::CursorIcon::Default,
+            locales_serial,
+            life,
+            scheme_given: None,
+            presented: false,
+        }
     }
 
     pub fn id(&self) -> pf::WindowId {
@@ -703,7 +717,7 @@ impl RendererKind {
             (Some(Metal), _) => &[Metal, Cpu],
             (Some(D3d12), _) => &[D3d12, Cpu],
             (Some(WebGpu), _) | (None, pf::RawHandle::Web) => &[WebGpu, Cpu],
-            (None, pf::RawHandle::Wayland { .. } | pf::RawHandle::Xlib { .. }) => &[Vulkan, Cpu],
+            (None, pf::RawHandle::Wayland { .. } | pf::RawHandle::Xlib { .. } | pf::RawHandle::AndroidNdk { .. }) => &[Vulkan, Cpu],
             (None, pf::RawHandle::Win32 { .. }) => &[D3d12, Cpu],
             (None, pf::RawHandle::AppKit { .. } | pf::RawHandle::UiKit { .. }) => &[Metal, Cpu],
         }
@@ -1085,6 +1099,29 @@ impl Renderer {
         r
     }
 
+    /// The window has a new surface (Android, after the background): the
+    /// GPU renderer draws into it from now on, with the same device. The
+    /// target knows the serial of the window it was made for
+    /// (`RawHandle::AndroidNdk`); Android often gives the same window
+    /// again, so the serial, not the address, tells. A window takes one
+    /// swapchain at a time, so the old target goes before the new one is
+    /// made. (A render thread, `AppOptions::render_thread`, does not follow
+    /// yet.)
+    #[cfg(target_os = "android")]
+    fn follow_surface(&mut self, window: &pf::Window) {
+        let pf::RawHandle::AndroidNdk { a_native_window, serial } = window.raw_handle() else { return };
+        let Renderer::Gpu { target, .. } = self else { return };
+        if a_native_window.is_null() || target.window_serial() == serial {
+            return;
+        }
+        let Renderer::Gpu { mut gpu, target } = std::mem::replace(self, Renderer::cpu()) else { return };
+        drop(target);
+        match gpu.device_mut().create_android_target(a_native_window, serial) {
+            Ok(target) => *self = Renderer::Gpu { gpu, target },
+            Err(e) => note!("no {GPU_API} surface for the new window ({e})"),
+        }
+    }
+
     /// `gpu` drawing into `window`, or the CPU renderer when the window
     /// has nothing the GPU can draw to.
     fn on_window(mut gpu: Box<GpuRenderer>, window: &pf::Window) -> Renderer {
@@ -1101,6 +1138,8 @@ impl Renderer {
             pf::RawHandle::AppKit { ns_view, .. } => unsafe { gpu.device_mut().create_view_target(ns_view) },
             #[cfg(target_os = "ios")]
             pf::RawHandle::UiKit { ui_view } => unsafe { gpu.device_mut().create_view_target(ui_view) },
+            #[cfg(target_os = "android")]
+            pf::RawHandle::AndroidNdk { a_native_window, serial } => gpu.device_mut().create_android_target(a_native_window, serial),
             #[cfg(target_arch = "wasm32")]
             pf::RawHandle::Web => gpu.device_mut().create_canvas_target(),
             _ => return Renderer::cpu(),
@@ -1162,6 +1201,10 @@ impl Renderer {
         if pw == 0 || ph == 0 {
             return Ok(()); // a minimized window (`Window::physical_size`): nothing to draw
         }
+        // Android: the app came back with a new window surface. Here, so
+        // every app follows, whatever loop it has.
+        #[cfg(target_os = "android")]
+        self.follow_surface(window);
         // `RF_STARTUP_TRACE=1`: the first frame ends the start of the app
         let _start = rf_trace::startup::on().then(|| (rf_trace::startup::span("first frame"), FirstFrame));
         follow_screen(ui, window);

@@ -3,7 +3,7 @@
 # the simulator or on a device. Needs a Mac with Xcode. (No .ps1 or .cmd
 # twin: iOS apps are built on a Mac only.)
 #
-#   scripts/build_ios.sh <package> [options]
+#   scripts/build_ios.sh <package> [options]     (or a binary, or the folder)
 #
 #   --sim            build for the simulator (the default)
 #   --device         build for a device (arm64); needs signing, see below
@@ -46,7 +46,9 @@
 # are compiled when the app starts unless shaders/msl has .metallib files
 # for iOS (SDK=iphoneos scripts/compile_metal_shaders.sh).
 set -eu
-cd "$(dirname "$0")/.."
+# cargo runs in the current folder: the renderfi workspace or an app's own
+# project (out/ goes there too); the helpers come from renderfi's scripts
+scripts="$(cd "$(dirname "$0")" && pwd)"
 
 usage() { sed -n '2,/^set -eu/p' "$0" | sed 's/^# \{0,1\}//; /^set -eu/d'; exit "${1:-0}"; }
 
@@ -74,8 +76,13 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-[ -n "$package" ] || usage 2
-[ -n "$bin" ] || bin="$package"
+[ -n "$package$bin" ] || usage 2
+# the package and the binary as cargo finds them: a package, a binary or a
+# folder (web-3d, web_3d, examples/web_3d), or only --bin
+found=$(python3 "$scripts/cargo_bin.py" "${package:-$bin}" "$([ -n "$package" ] && echo "$bin")") || exit 1
+read -r package bin target_dir <<EOF
+$found
+EOF
 [ "$(uname)" = Darwin ] || { echo "build_ios: iOS apps are built on a Mac (Xcode)" >&2; exit 1; }
 command -v xcrun >/dev/null || { echo "build_ios: xcrun not found: install Xcode" >&2; exit 1; }
 
@@ -108,7 +115,7 @@ set -- build --profile "$profile" --target "$target" -p "$package" --bin "$bin"
 cargo "$@"
 dir="$profile"
 [ "$profile" = dev ] && dir=debug
-exe="target/$target/$dir/$bin"
+exe="${CARGO_TARGET_DIR:-$target_dir}/$target/$dir/$bin"
 [ -f "$exe" ] || { echo "build_ios: $exe was not made" >&2; exit 1; }
 
 # --- bundle ----------------------------------------------------------------

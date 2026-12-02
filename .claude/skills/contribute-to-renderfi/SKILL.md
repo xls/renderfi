@@ -51,6 +51,7 @@ cargo clippy --workspace --all-targets -- -D warnings         # no warnings
 scripts/check-apple.sh clippy                                 # the macOS code, type-checked
 scripts/check_windows.sh clippy                               # the Windows code, type-checked
 scripts/check_web.sh clippy -- -D warnings                    # the web build, type-checked
+scripts/check_android.sh clippy                               # the Android code, type-checked
 scripts/check_guide.sh                                        # the C, C++ and Python code of the guide
 scripts/build_angelscript_example.sh                          # the script host and its headless test
 scripts/build_plugin_example.sh                               # the example plugins static and dynamic, and their app

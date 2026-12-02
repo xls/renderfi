@@ -87,7 +87,7 @@ unsafe fn enter(context: *const RfPluginContext, f: impl FnOnce(&Plugin) -> Resu
             None => return RF_ERROR_INCOMPATIBLE_VERSION,
         },
     };
-    let str_of = |p: *const c_char, n: usize| if p.is_null() || n == 0 { "" } else { std::str::from_utf8(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).unwrap_or("") };
+    let str_of = |p: *const c_char, n: usize| if p.is_null() || n == 0 { "" } else { std::str::from_utf8(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }).unwrap_or("") };
     let plugin = Plugin { context: c.context, owner: c.owner, name: str_of(c.name, c.nameLength), folder: str_of(c.folder, c.folderLength), reload: c.reload != 0, api };
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&plugin))) {
         Ok(Ok(())) => RF_SUCCESS,

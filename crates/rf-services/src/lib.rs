@@ -12,6 +12,9 @@
 //! - **Open a URL or a file** with the default app: [`Services::open_url`],
 //!   [`Services::open_path`]. Only the schemes in
 //!   [`Options::allowed_schemes`] are opened.
+//! - **Share** text, a link or files with another app through the system's
+//!   share sheet (the web's `navigator.share`): [`Services::share`]. Only
+//!   iOS, Android and some browsers have one: [`can_share`].
 //!
 //! # One async API
 //!
@@ -34,12 +37,24 @@
 //! | single instance | unix socket in `$XDG_RUNTIME_DIR` | named mutex and named pipe | unix socket; the bundle also does it |
 //! | URL schemes | `.desktop` file and `mimeapps.list` | registry under `HKCU\Software\Classes` | `Info.plist` (see [`register`]) |
 //! | open a URL | portal `OpenURI`, else `xdg-open` | `ShellExecuteW` | `NSWorkspace` |
+//! | share | no (`Failed`) | no (`Failed`) | no (`Failed`) |
+//!
+//! | | iOS | Android |
+//! |---|---|---|
+//! | dialogs | `UIDocumentPickerViewController`; save: a path in the app's Documents folder | the system's document picker (`ACTION_OPEN_DOCUMENT`, copies in the app's cache); save: a path in the app's Documents folder; no folders |
+//! | notifications | `UNUserNotificationCenter` | `NotificationManager` (asks for `POST_NOTIFICATIONS` at the first one) |
+//! | open a URL | `UIApplication openURL:` | `ACTION_VIEW`; a file as a `content://` URL of the app's own provider |
+//! | share | `UIActivityViewController` | `ACTION_SEND` through the chooser |
+//!
+//! The iOS and Android backends are in `backend/apple/picker.rs` and
+//! `backend/android.rs`; their module docs say the details.
 //!
 //! The web (`wasm32`) has the browser's file picker: open dialogs give
 //! `blob:` URLs with the file's name after the `#` (load them with
 //! `fetch`); a save dialog answers at once with the suggested name, and
 //! [`write_file`] downloads the bytes. Folders and notifications fail
-//! there; URLs open in a new tab.
+//! there; URLs open in a new tab; [`Services::share`] uses
+//! `navigator.share` where the browser has it.
 //!
 //! ```no_run
 //! use rf_services::{Event, FileDialog, Options, Services};
@@ -207,6 +222,67 @@ impl Notification {
     }
 }
 
+/// What to give to another app through the system's share sheet, like
+/// the web's `navigator.share({ title, text, url, files })`. Build it with
+/// the methods:
+/// `Share::new().text("The plan").url("https://example.org/plan")`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Share {
+    /// A title or subject. iOS does not show it.
+    pub title: String,
+    pub text: String,
+    /// A link. On Android it is sent as text, after `text` on a line of
+    /// its own (Android has no field for a link).
+    pub url: String,
+    /// Files. Android shares only files in the app's own folders (its
+    /// files and cache folders: `$HOME`, `$XDG_CACHE_HOME`, the paths of
+    /// open and save dialogs). On the web they are `blob:` URLs of open
+    /// dialogs.
+    pub files: Vec<PathBuf>,
+}
+
+impl Share {
+    pub fn new() -> Share {
+        Share::default()
+    }
+    pub fn title(mut self, title: &str) -> Share {
+        self.title = title.into();
+        self
+    }
+    pub fn text(mut self, text: &str) -> Share {
+        self.text = text.into();
+        self
+    }
+    pub fn url(mut self, url: &str) -> Share {
+        self.url = url.into();
+        self
+    }
+    pub fn file(mut self, path: impl Into<PathBuf>) -> Share {
+        self.files.push(path.into());
+        self
+    }
+
+    /// Why it cannot be shared: nothing in it, or a file that is not
+    /// there (not checked on the web, where files are `blob:` URLs).
+    fn check(&self) -> Result<(), Error> {
+        if self.text.is_empty() && self.url.is_empty() && self.files.is_empty() {
+            return Err(Error("nothing to share: the text, the URL and the files are empty".into()));
+        }
+        if cfg!(not(target_arch = "wasm32"))
+            && let Some(p) = self.files.iter().find(|p| !p.is_file())
+        {
+            return Err(Error(format!("cannot share {}: it is not a file", p.display())));
+        }
+        Ok(())
+    }
+}
+
+/// True when this system has a share sheet for [`Services::share`]: iOS,
+/// Android, and browsers with `navigator.share`. Elsewhere a share fails.
+pub fn can_share() -> bool {
+    backend::can_share()
+}
+
 /// What comes back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -214,6 +290,11 @@ pub enum Event {
     Files { request: RequestId, paths: Vec<PathBuf> },
     /// A URL or file was handed to its default app.
     Opened { request: RequestId },
+    /// The system's share sheet was shown ([`Services::share`]). It does
+    /// not say whether the user shared: Android's chooser does not tell.
+    /// On the web it comes when `navigator.share` is done; a cancel there
+    /// is [`Event::Failed`].
+    Shared { request: RequestId },
     /// The user clicked the notification (`action` is `"default"`) or one
     /// of its buttons (the button's id).
     NotificationAction { request: RequestId, action: String },
@@ -405,6 +486,27 @@ impl Services {
         self.open_url(&file_url(&abs))
     }
 
+    /// Shows the system's share sheet with `s`. The answer is
+    /// [`Event::Shared`] or [`Event::Failed`]: nothing to share, a file
+    /// that is not there, or a system without a share sheet
+    /// ([`can_share`]).
+    pub fn share(&mut self, s: &Share) -> RequestId {
+        let id = self.next_id();
+        if !can_share() {
+            // no backend is started for it
+            self.handle.failed(id, "sharing is not supported on this system");
+            return id;
+        }
+        match s.check() {
+            Ok(()) => {
+                let handle = self.handle.clone();
+                self.backend().share(id, s, &handle);
+            }
+            Err(e) => self.handle.failed(id, e.0),
+        }
+        id
+    }
+
     /// Makes this the only running instance of the app (by
     /// [`Options::app_id`]). Call it at the start, before opening a window.
     ///
@@ -446,6 +548,34 @@ mod tests {
         assert!(s.open_url("ftp://example.org").is_err());
         // nothing was started
         assert!(s.backend.is_none());
+    }
+
+    #[test]
+    fn a_share_is_built_and_checked_before_the_backend_starts() {
+        let s = Share::new().title("Plan").text("Look").url("https://example.org").file("/a").file("/b");
+        assert_eq!(s.title, "Plan");
+        assert_eq!(s.text, "Look");
+        assert_eq!(s.url, "https://example.org");
+        assert_eq!(s.files, [PathBuf::from("/a"), PathBuf::from("/b")]);
+
+        assert!(s.check().unwrap_err().0.contains("cannot share /a"), "a file that is not there");
+        assert!(Share::new().title("only a title").check().unwrap_err().0.contains("nothing to share"));
+        assert_eq!(Share::new().text("hello").check(), Ok(()));
+        assert_eq!(Share::new().url("https://example.org").check(), Ok(()));
+    }
+
+    #[test]
+    fn sharing_fails_on_systems_without_a_share_sheet() {
+        let file = std::env::temp_dir().join(format!("rf-share-{}.txt", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        let mut services = Services::new(Options::default());
+        let id = services.share(&Share::new().text("hello").file(&file));
+        std::fs::remove_file(&file).unwrap();
+        if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+            assert!(!can_share());
+            assert_eq!(services.take_events(), [Event::Failed { request: id, error: "sharing is not supported on this system".into() }]);
+            assert!(services.backend.is_none(), "nothing was started");
+        }
     }
 
     #[test]

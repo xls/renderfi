@@ -137,7 +137,7 @@ pub fn from_posix_env(get: impl Fn(&str) -> Option<String>) -> SystemLocales {
     SystemLocales { languages, format }
 }
 
-#[cfg(not(any(windows, target_os = "macos", target_arch = "wasm32")))]
+#[cfg(not(any(windows, target_vendor = "apple", target_os = "android", target_arch = "wasm32")))]
 mod os {
     pub fn read() -> super::SystemLocales {
         super::from_posix_env(rf_util::env::raw)
@@ -178,7 +178,8 @@ mod os {
     }
 }
 
-#[cfg(target_os = "macos")]
+// macOS and iOS: CoreFoundation
+#[cfg(target_vendor = "apple")]
 mod os {
     use super::SystemLocales;
     use std::ffi::c_void;
@@ -281,9 +282,32 @@ mod os {
     }
 }
 
-/// Start listening for changes of the setting (macOS; the others need no start).
+// Android: the activity's LocaleList (Java); the platform layer calls
+// `changed` when the configuration changes
+#[cfg(target_os = "android")]
+mod os {
+    use super::SystemLocales;
+
+    pub fn read() -> SystemLocales {
+        // "en-US,de-DE|en-US": the languages, then the regional format
+        let text = rf_jni::call("localeTags", "()Ljava/lang/String;", rf_jni::Ret::Object, &[], |env, v| match v {
+            // SAFETY: the method returns a String or null.
+            rf_jni::Value::Object(o) if !o.is_null() => unsafe { env.text(o) },
+            _ => String::new(),
+        });
+        let text = text.unwrap_or_default();
+        let (languages, format) = text.split_once('|').unwrap_or((text.as_str(), ""));
+        SystemLocales {
+            languages: languages.split(',').map(str::trim).filter(|t| !t.is_empty() && *t != "und").map(str::to_string).collect(),
+            format: format.trim().to_string(),
+        }
+    }
+}
+
+/// Start listening for changes of the setting (macOS and iOS; the others
+/// need no start).
 pub(crate) fn watch() {
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(os::watch);

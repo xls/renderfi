@@ -42,7 +42,7 @@ impl App {
 impl rf_app::App for App {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
         let (width, height) = web_3d::SIZE;
-        let desc = pf::WindowDesc { title: "renderfi Product viewer".into(), width, height, app_id: "renderfi.web-3d".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "renderfi Product viewer".into(), width, height, app_id: "renderfi.web-3d".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let window = AppWindow::open(platform, &desc, Viewer::new(), None)?;
         if !window.renderer.is_gpu() {
             eprintln!("web-3d: no GPU renderer: the 3D view stays empty");

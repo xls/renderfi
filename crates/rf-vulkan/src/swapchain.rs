@@ -51,6 +51,10 @@ pub struct SwapchainTarget {
     mode: PresentMode,
     /// The last present left its frame out: no image came in time.
     skipped: bool,
+    /// The images are upright while the surface is turned (`upright`):
+    /// Android then calls every frame "suboptimal", and that is no reason
+    /// for a new swapchain (a new size or "out of date" still is).
+    upright_on_turned: bool,
     /// The window system fixes the image size to the window's
     /// (`currentExtent`: X11, Windows), and may scale an image of another
     /// size: present scaling is asked for (see `present_scaling`).
@@ -60,6 +64,9 @@ pub struct SwapchainTarget {
     /// A number for the images of this swapchain (see `Attachment::surface`):
     /// a new one for each swapchain.
     surface_id: u64,
+    /// The serial of the window this target draws into (Android:
+    /// `create_android_target`; 0 elsewhere).
+    window_serial: u32,
     /// The parts of the next image that differ from the image shown
     /// before, for the window system (`set_damage`). `None`: all of it.
     damage: Option<Vec<VkRectLayerKHR>>,
@@ -84,6 +91,22 @@ impl VulkanDevice {
         let mut handle = VK_NULL_HANDLE;
         check("vkCreateWaylandSurfaceKHR", unsafe { (fns.vkCreateWaylandSurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
         self.create_window_target(handle, false)
+    }
+
+    /// A target for an Android window (`ANativeWindow*`, which must outlive
+    /// the target). Android fixes the image size to the window's. `serial`
+    /// names the window (`RawHandle::AndroidNdk`): Android gives a window
+    /// again after the background, often at the same address, and
+    /// [`SwapchainTarget::window_serial`] tells which one this target is for.
+    pub fn create_android_target(&mut self, window: *mut c_void, serial: u32) -> Result<SwapchainTarget, Error> {
+        let gpu = self.gpu.clone();
+        let fns = gpu.android_fns.as_ref().ok_or_else(|| missing("VK_KHR_android_surface"))?;
+        let info = VkAndroidSurfaceCreateInfoKHR { window, ..Default::default() };
+        let mut handle = VK_NULL_HANDLE;
+        check("vkCreateAndroidSurfaceKHR", unsafe { (fns.vkCreateAndroidSurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
+        let mut target = self.create_window_target(handle, true)?;
+        target.window_serial = serial;
+        Ok(target)
     }
 
     /// A target for an X11 window. `display` is the Xlib `Display*` and
@@ -131,9 +154,11 @@ impl VulkanDevice {
             alpha: false,
             mode: PresentMode::default(),
             skipped: false,
+            upright_on_turned: false,
             fixed_size,
             one_to_one: false,
             surface_id: 0,
+            window_serial: 0,
             damage: None,
             readable: false,
         };
@@ -188,7 +213,7 @@ impl SwapchainTarget {
                 continue;
             }
             // "suboptimal" still gave an image: draw it, then make a new swapchain
-            self.stale = check("vkAcquireNextImageKHR", result)? == VK_SUBOPTIMAL_KHR;
+            self.stale = check("vkAcquireNextImageKHR", result)? == VK_SUBOPTIMAL_KHR && !self.upright_on_turned;
             break;
         }
         let image = index as usize;
@@ -241,7 +266,7 @@ impl SwapchainTarget {
         };
         rf_trace::zone!("vk.present");
         let result = unsafe { (fns.vkQueuePresentKHR)(self.gpu.queue, &info) };
-        if result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR {
+        if result == VK_ERROR_OUT_OF_DATE_KHR || (result == VK_SUBOPTIMAL_KHR && !self.upright_on_turned) {
             self.stale = true;
             return Ok(());
         }
@@ -411,6 +436,8 @@ impl SwapchainTarget {
                 height: height.clamp(caps.minImageExtent.height, caps.maxImageExtent.height),
             }
         };
+        let (extent, transform) = upright(&caps, extent, (width, height));
+        self.upright_on_turned = transform != caps.currentTransform;
         let mut image_count = (caps.minImageCount + 1).max(3);
         if caps.maxImageCount > 0 {
             image_count = image_count.min(caps.maxImageCount);
@@ -450,7 +477,7 @@ impl SwapchainTarget {
             imageArrayLayers: 1,
             imageUsage: VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | if self.readable { caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT } else { 0 },
             imageSharingMode: VK_SHARING_MODE_EXCLUSIVE,
-            preTransform: caps.currentTransform,
+            preTransform: transform,
             compositeAlpha: alpha,
             presentMode: present_mode,
             clipped: 1,
@@ -474,6 +501,14 @@ impl SwapchainTarget {
     }
 }
 
+impl SwapchainTarget {
+    /// The serial of the window this target was made for (Android, see
+    /// `create_android_target`; 0 elsewhere).
+    pub fn window_serial(&self) -> u32 {
+        self.window_serial
+    }
+}
+
 impl Drop for SwapchainTarget {
     fn drop(&mut self) {
         let gpu = self.gpu.clone();
@@ -490,6 +525,54 @@ impl Drop for SwapchainTarget {
                 (fns.vkDestroySurfaceKHR)(gpu.instance, self.surface, null());
             }
         }
+    }
+}
+
+/// The size and the transform of the swapchain's images. The renderer
+/// draws upright frames. Android gives a turned device as
+/// `currentTransform` (90 or 270 degrees): then the images get the
+/// identity transform, and the system turns the frame (one pass of its
+/// compositor). With `currentTransform` as the transform, the frame would
+/// show turned. Drivers differ in the orientation of `currentExtent` (the
+/// display's own one, or the turned one), so the images take the
+/// orientation of the window (`window`, the size asked for).
+fn upright(caps: &VkSurfaceCapabilitiesKHR, extent: VkExtent2D, window: (u32, u32)) -> (VkExtent2D, VkFlags) {
+    if caps.currentTransform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR || caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR == 0 {
+        return (extent, caps.currentTransform);
+    }
+    let landscape = |w: u32, h: u32| w > h;
+    let extent = if landscape(extent.width, extent.height) != landscape(window.0, window.1) {
+        VkExtent2D { width: extent.height, height: extent.width }
+    } else {
+        extent
+    };
+    (extent, VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+}
+
+#[cfg(test)]
+mod upright_tests {
+    use super::*;
+
+    fn caps(current: VkFlags, supported: VkFlags) -> VkSurfaceCapabilitiesKHR {
+        VkSurfaceCapabilitiesKHR { currentTransform: current, supportedTransforms: supported, ..Default::default() }
+    }
+
+    #[test]
+    fn a_turned_surface_gets_upright_images_of_the_turned_size() {
+        let portrait = VkExtent2D { width: 1080, height: 2400 };
+        let all = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+        let landscape = VkExtent2D { width: 2400, height: 1080 };
+        let window = (2400, 1080);
+        // the extent in the display's own orientation, or already turned
+        let (e, t) = upright(&caps(VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR, all), portrait, window);
+        assert_eq!((e.width, e.height, t), (2400, 1080, VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR));
+        let (e, t) = upright(&caps(VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR, all), landscape, window);
+        assert_eq!((e.width, e.height, t), (2400, 1080, VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR));
+        let (e, t) = upright(&caps(VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR, all), portrait, (1080, 2400));
+        assert_eq!((e.width, e.height, t), (1080, 2400, VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR));
+        // no identity offered: as the surface says
+        let (e, t) = upright(&caps(VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR, VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR), portrait, window);
+        assert_eq!((e.width, e.height, t), (1080, 2400, VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR));
     }
 }
 
