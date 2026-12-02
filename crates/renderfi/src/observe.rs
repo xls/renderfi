@@ -1158,7 +1158,14 @@ impl Ui {
                 (self.handler_of(node, atoms::ON_RESIZE), a)
             }
             ObserverKind::Intersection => {
-                let _ = self.ctx.set(node, atoms::IN_VIEW, e.is_intersecting);
+                // (the first entry of a node that is not in view: `in-view`
+                // is false without being set, for `get` and for selectors.
+                // Setting it would style each new row of a feed once more
+                // in the next update, for nothing. A signal bound to it
+                // gets the `false`.)
+                if e.is_intersecting || self.ctx.get_set(node, atoms::IN_VIEW).is_some() || self.signals.binds_any(node, &[atoms::IN_VIEW]) {
+                    let _ = self.ctx.set(node, atoms::IN_VIEW, e.is_intersecting);
+                }
                 if e.is_intersecting && self.ctx.get_set(node, atoms::INTERSECT_ONCE) == Some(&Value::Bool(true)) {
                     // triggerOnce: seen once, it is no longer watched
                     self.set_observe_marks(node, Some(Marks { resize: self.observers.marked.get(&node).is_some_and(|m| m.resize), intersect: None }));

@@ -48,6 +48,8 @@ fn new_rows_cost_the_same_at_the_end_of_a_long_list() {
     println!("{NEW} rows, {long_nodes} nodes, after 96 rows: {long:?}");
     assert_eq!(nodes, long_nodes, "the same rows land");
     // (the `::before` and `::after` nodes of the new rows are made before the styles)
+    // (nor does the first word of the observer of a row that is not in
+    // view style the row again in the frame's second update)
     assert_eq!(short.updates, 1, "one round of style and layout");
     // the new nodes are styled, and the row that was the last one. (A
     // `span` that holds a block is styled a second time, from the rules
@@ -154,7 +156,9 @@ fn the_work_of_a_frame_is_the_sum_of_its_updates() {
     assert_eq!(work.sum.styled, work.largest.styled + last.styled);
     assert!(work.sum.layout_micros >= work.largest.layout_micros && work.sum.relayout);
     assert_eq!((work.sum.nodes, work.sum.commands, work.sum.painted), (last.nodes, last.commands, last.painted), "the display list is the frame's");
-    // the next frame starts anew
+    // the next frames start anew (the first may style a row that came into view)
+    feed_page::frame(&mut ui);
+    assert!(ui.frame_work().updates <= 1 && ui.frame_work().sum.styled < 10);
     feed_page::frame(&mut ui);
     assert_eq!(ui.frame_work().updates, 0);
 }

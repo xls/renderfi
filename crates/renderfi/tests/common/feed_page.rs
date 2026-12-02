@@ -3,6 +3,7 @@
 //! styles, `::before` and `::after`, positioned boxes, and the stylesheet
 //! of an app (many rules for other screens, `:has()` rules, sibling
 //! rules). A page of new rows lands with one `splice_list` at the end.
+//! Each row is watched for coming into view (`on-intersect`).
 //! A card has a `span` that holds a block (the note): such a span is a
 //! block container, which is known only when its child is styled.
 //!
@@ -89,7 +90,7 @@ pub fn page() -> String {
     s.push_str(
         r#"</nav><div class="feed"><repeat each={feed.rows}>
 <article class="reel">
-  <div class="reel-stage" data-reel={item.id} on-click={item.tap}>
+  <div class="reel-stage" data-reel={item.id} on-click={item.tap} on-intersect="seen">
 "#,
     );
     // (the kinds of card that no row of this feed is: a row of a real
