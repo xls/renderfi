@@ -214,6 +214,7 @@ Short pages for one task each, step by step, with one tested example. Each has "
 | [showcase.md](showcase.md) | the showcase app: every CSS animation, transition and effect, live, with its CSS to edit; how to add a demo |
 | [css.md](css.md) | every selector, property and value form, `calc`, `var`, `@media` and `matchMedia`, Grid and subgrid, anchor positioning, writing modes, transitions, keyframes, scroll-driven animations, and what is not supported |
 | [porting-from-the-web.md](porting-from-the-web.md) | the HTML preset (`div`, `p`, `h1`, `a`, `ul`, `table` as elements), a web page and its renderfi version side by side, what differs from a browser |
+| [autofill.md](autofill.md) | HTML `autocomplete`: what each field name becomes on iOS and Android, the desktop store that remembers what the user typed, `:autofill`, the macOS contact card |
 | [state.md](state.md) | state with signals: expressions in markup, computed signals, two-way `bind`, `<show>`, lists and list functions, state of components, handlers that write, watches for work outside the UI, threads, and how to see who reads what |
 | [components.md](components.md) | reusable markup components: `<component>`, props, `{prop}` bindings, slots, scoped style, `::part`, actions, files and hot reload |
 | [widgets.md](widgets.md) | `rf-widgets`: each widget with markup, actions and Rust helpers, the `property-grid` inspector, and docking |
@@ -231,6 +232,7 @@ Short pages for one task each, step by step, with one tested example. Each has "
 | [drawing.md](drawing.md) | `svg`, `image`, `canvas` and CPU 3D views |
 | [navigation.md](navigation.md) | `rf-router`: routes in markup (nested, index, redirects, not found, lazy pages), params and the query as data paths, links, back and forward, scroll and focus per entry, deep links, the browser's History API; porting React Router |
 | [async.md](async.md) | cancel tokens (`AbortController`), promises, work owned by a node or a route, cancel groups and awaitable requests from C, Python, C++ and Swift; porting `useEffect` fetches and React Query |
+| [credentials.md](credentials.md) | logins and secrets: the system's store (Keychain, Credential Manager, Secret Service, Android Keystore), the system's password picker and the website setup it needs (Associated Domains, Digital Asset Links), password managers that fill renderfi's fields |
 | [networking.md](networking.md) | `rf-net`: fetch and axios, WebSockets, Server-Sent Events and `localStorage` for ported web apps, through the OS network stacks; the UI executor; tests with a mock; the C API |
 | [assets.md](assets.md) | files: one binary with its markup, CSS, languages and images inside, `<link>`, `<include>`, `@import`, the network, loading remote UI safely (documents with a policy), hot reload |
 | [c-and-bindings.md](c-and-bindings.md) | C, C++ and Python, and the rules every binding follows |
@@ -249,7 +251,7 @@ Short pages for one task each, step by step, with one tested example. Each has "
 | [cookbook.md](cookbook.md) | 34 complete recipes: forms, validation, undo, editors, lists, trees, dialogs, menus, drag, charts, images, 3D, custom widgets, threads, tests, a single binary |
 | [testing.md](testing.md) | `rf-testkit`: drive your app in tests like a user (locators, clicks, keys, waiting, checks, screenshots, goldens) |
 | [memory.md](memory.md) | where the memory goes: categories with live byte counts, snapshots and diffs, leak hints, the whole heap and allocations per zone, `RF_MEMORY_LOG`, counting your own memory |
-| [inspecting.md](inspecting.md) | look into a running app: the inspector (pick, styles, live edits), the inspection protocol, and `rf-inspect` for scripts and AI agents |
+| [inspecting.md](inspecting.md) | look into a running app: the inspector (pick, styles, live edits), the inspection protocol, and `rf-inspect` for scripts and AI agents; an app on a phone from the desktop (USB or Wi-Fi, a pairing code), with the profiler |
 | [editing-layouts.md](editing-layouts.md) | the layout editor: select, move, resize and insert elements in the running app, with write-back into the `.rfml` and `.css` files, a diff, undo, and save as component |
 | [slim-builds.md](slim-builds.md) | a smaller program: the Cargo features of each crate, presets for a slim app and a game, a size table, the game HUD example |
 | [environment.md](environment.md) | every `RF_*` environment variable: its values, its default and the API it mirrors |

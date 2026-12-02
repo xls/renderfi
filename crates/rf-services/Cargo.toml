@@ -5,10 +5,24 @@ edition.workspace = true
 license.workspace = true
 description = "Desktop and mobile services for renderfi apps: file dialogs, notifications, single instance, URL schemes, opening URLs and files, sharing"
 
+[features]
+# The desktop autofill store (`autofill`): it remembers what the user
+# submitted in fields with an HTML `autocomplete` field name, and reads the
+# macOS contact card (`Services::me_card`). Off by default.
+autofill = ["dep:rf-util"]
+# The system's store of secrets (`credentials::SystemStore`: the Keychain,
+# the Credential Manager, the Secret Service, the Android Keystore) and
+# the system's password picker (`Services::pick_password`). Off by
+# default: an app that does not keep secrets has none of this code.
+credentials = ["dep:rf-syslib"]
+
 [dependencies]
+rf-util = { path = "../rf-util", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rf-dbus = { path = "../rf-dbus" }
+# libsecret, opened at run time (feature credentials)
+rf-syslib = { path = "../rf-syslib", optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 rf-objc = { path = "../rf-objc" }
@@ -18,3 +32,7 @@ rf-jni = { path = "../rf-jni" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 rf-dbus = { path = "../rf-dbus" }
+
+[[example]]
+name = "credentials"
+required-features = ["credentials"]

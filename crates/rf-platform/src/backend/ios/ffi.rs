@@ -25,28 +25,6 @@ unsafe extern "C" {
     pub static UIKeyboardFrameEndUserInfoKey: Id;
     pub static UIAccessibilityReduceMotionStatusDidChangeNotification: Id;
     pub static UIAccessibilityDarkerSystemColorsStatusDidChangeNotification: Id;
-    // UITextContentType (autofill), for HTML `autocomplete`
-    pub static UITextContentTypeUsername: Id;
-    pub static UITextContentTypePassword: Id;
-    pub static UITextContentTypeNewPassword: Id;
-    pub static UITextContentTypeOneTimeCode: Id;
-    pub static UITextContentTypeEmailAddress: Id;
-    pub static UITextContentTypeTelephoneNumber: Id;
-    pub static UITextContentTypeName: Id;
-    pub static UITextContentTypeGivenName: Id;
-    pub static UITextContentTypeFamilyName: Id;
-    pub static UITextContentTypeNickname: Id;
-    pub static UITextContentTypeOrganizationName: Id;
-    pub static UITextContentTypeJobTitle: Id;
-    pub static UITextContentTypeFullStreetAddress: Id;
-    pub static UITextContentTypeStreetAddressLine1: Id;
-    pub static UITextContentTypeStreetAddressLine2: Id;
-    pub static UITextContentTypeAddressCity: Id;
-    pub static UITextContentTypeAddressState: Id;
-    pub static UITextContentTypePostalCode: Id;
-    pub static UITextContentTypeCountryName: Id;
-    pub static UITextContentTypeURL: Id;
-    pub static UITextContentTypeCreditCardNumber: Id;
 }
 
 /// `UIEdgeInsets`: top, left, bottom, right in points (32 bytes).

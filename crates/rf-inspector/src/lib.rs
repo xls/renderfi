@@ -153,8 +153,8 @@ pub struct Options {
 }
 
 /// What the environment variable `RF_INSPECT` asks for. Its value is a
-/// list of words: `0`, `1`, `tcp`, `open`, `window`, `panel`, `no-panel`
-/// (see docs/guide/environment.md).
+/// list of words: `0`, `1`, `tcp`, `open`, `window`, `panel`, `no-panel`,
+/// `remote`, `lan` (see docs/guide/environment.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InspectEnv {
     /// `0`: no inspector and no protocol, also in debug mode.
@@ -170,6 +170,11 @@ pub struct InspectEnv {
     pub open: bool,
     /// Where the panel opens (`window`, `panel`; else over the app).
     pub mode: Mode,
+    /// `remote`: tools on another computer attach with the pairing code,
+    /// through a port forwarded over USB.
+    pub remote: bool,
+    /// `lan`: the same over the local network.
+    pub lan: bool,
 }
 
 impl InspectEnv {
@@ -184,7 +189,7 @@ impl InspectEnv {
         } else {
             Mode::Overlay
         };
-        InspectEnv { off, asked: !off && !words.is_empty(), tcp: has("tcp"), no_panel: has("no-panel"), open: has("open") || mode != Mode::Overlay, mode }
+        InspectEnv { off, asked: !off && !words.is_empty(), tcp: has("tcp"), no_panel: has("no-panel"), open: has("open") || mode != Mode::Overlay, mode, remote: !off && has("remote"), lan: !off && has("lan") }
     }
 
     /// May the inspector panel be there at all?

@@ -16,6 +16,16 @@
 #   --profile <p>    release (the default), dist or slim
 #   --features <f>   Cargo features of the package
 #   --abi <abi>      arm64-v8a (the default) or x86_64 (an Intel emulator)
+#   --associated-domain <domain>
+#                    the app's website, for the system's password picker:
+#                    the manifest gets the asset_statements entry that
+#                    points at https://<domain>/.well-known/assetlinks.json
+#                    (repeat it for more than one; docs/guide/credentials.md)
+#   --jar <file>     a .jar or .aar library whose classes go into the APK
+#                    (repeat it): androidx.credentials and what it needs,
+#                    for the password picker before Android 14. Only the
+#                    classes are taken; resources and manifest entries of
+#                    an .aar are not
 #   --run            install and start the app
 #   --log            with --run: show what the app prints (logcat)
 #
@@ -52,6 +62,8 @@ bin=""
 profile=release
 features=""
 abi=arm64-v8a
+domains=""
+jars=""
 run=0
 log=0
 headless=0
@@ -63,6 +75,8 @@ while [ $# -gt 0 ]; do
         --profile) profile="$2"; shift ;;
         --features) features="$2"; shift ;;
         --abi) abi="$2"; shift ;;
+        --associated-domain) domains="$domains $2"; shift ;;
+        --jar) jars="$jars $(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift ;;
         --run) run=1 ;;
         --log) log=1; run=1 ;;
         --headless) headless=1 ;;
@@ -140,6 +154,26 @@ work="out/android/$bin"
 rm -rf "$work"
 mkdir -p "$work/lib/$abi"
 "$tc/llvm-strip" --strip-debug -o "$work/lib/$abi/lib$lib.so" "$so"
+# --associated-domain: the app's websites (Digital Asset Links), as a
+# string resource that the manifest's asset_statements entry names
+assets_meta=""
+compiled=""
+if [ -n "$domains" ]; then
+    statements=""
+    for d in $domains; do
+        statements="$statements${statements:+, }{\\\"include\\\": \\\"https://$d/.well-known/assetlinks.json\\\"}"
+    done
+    mkdir -p "$work/res/values" "$work/compiled"
+    cat > "$work/res/values/strings.xml" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="asset_statements" translatable="false">[$statements]</string>
+</resources>
+EOF
+    "$build_tools/aapt2" compile -o "$work/compiled" "$work/res/values/strings.xml"
+    compiled=$(find "$work/compiled" -name '*.flat')
+    assets_meta='<meta-data android:name="asset_statements" android:resource="@string/asset_statements"/>'
+fi
 cat > "$work/AndroidManifest.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -161,6 +195,8 @@ cat > "$work/AndroidManifest.xml" <<EOF
              (opening and sharing a file: crates/rf-platform/android/com/renderfi/Files.java) -->
         <provider android:name="com.renderfi.Files" android:authorities="$app_id.files"
             android:exported="false" android:grantUriPermissions="true"/>
+        <!-- the app's websites for the password picker (--associated-domain) -->
+        $assets_meta
         <!-- one activity for the app's whole life: no new one on a turn,
              a size change or a dark mode switch (the app gets Resized);
              singleTask: a click on a notification comes to onNewIntent -->
@@ -177,14 +213,27 @@ cat > "$work/AndroidManifest.xml" <<EOF
     </application>
 </manifest>
 EOF
-"$build_tools/aapt2" link -o "$work/base.apk" --manifest "$work/AndroidManifest.xml" -I "$platform/android.jar"
+"$build_tools/aapt2" link -o "$work/base.apk" --manifest "$work/AndroidManifest.xml" -I "$platform/android.jar" $compiled
 # the Java side: RenderfiActivity (crates/rf-platform/android), as classes.dex
 # every Java file of the activity's folder (the activity and its helpers)
 platform_dir=$(python3 "$scripts/cargo_bin.py" --dir rf-platform) || exit 1
 java_src=$(find "$platform_dir/android" -name '*.java')
 mkdir -p "$work/classes" "$work/dex"
 javac -nowarn --release 11 -classpath "$platform/android.jar" -d "$work/classes" $java_src
-"$build_tools/d8" --min-api "$min" --lib "$platform/android.jar" --output "$work/dex" $(find "$work/classes" -name '*.class')
+# --jar: the classes of the libraries (an .aar's classes.jar)
+lib_jars=""
+for j in $jars; do
+    case "$j" in
+        *.aar)
+            out="$work/aar/$(basename "$j" .aar)"
+            mkdir -p "$out"
+            unzip -q -o "$j" classes.jar -d "$out"
+            lib_jars="$lib_jars $out/classes.jar"
+            ;;
+        *) lib_jars="$lib_jars $j" ;;
+    esac
+done
+"$build_tools/d8" --min-api "$min" --lib "$platform/android.jar" --output "$work/dex" $(find "$work/classes" -name '*.class') $lib_jars
 (cd "$work/dex" && zip -q -0 ../base.apk classes.dex)
 # the library stored, not compressed (extractNativeLibs false), aligned to
 # 16 KB pages

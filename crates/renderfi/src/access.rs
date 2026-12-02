@@ -28,6 +28,15 @@ pub struct AccessNode {
     pub value: Option<String>,
     /// A text field with more than one line (a textarea).
     pub multiline: bool,
+    /// A password field (`password`, `<input type=password>`). Its
+    /// `value` never has the real text: it is one mask dot per character,
+    /// so a screen reader can say how long it is. Bridges tell it to the
+    /// OS (UIA `IsPassword`, AT-SPI `PASSWORD_TEXT`, AX
+    /// `AXSecureTextField`), so password managers find the field.
+    pub protected: bool,
+    /// A text field with `readonly`: it can be read and selected, not
+    /// changed.
+    pub readonly: bool,
     /// Where it is on screen: window coordinates (logical px), scrolled
     /// and transformed like the picture (for a node that is turned, the
     /// upright box around it).
@@ -114,6 +123,8 @@ impl AccessNode {
             description: String::new(),
             value: None,
             multiline: false,
+            protected: false,
+            readonly: false,
             bounds,
             focused: false,
             disabled: false,
@@ -180,6 +191,12 @@ impl Ui {
             }
             if n.multiline {
                 out.push_str(" multiline");
+            }
+            if n.protected {
+                out.push_str(" protected");
+            }
+            if n.readonly {
+                out.push_str(" readonly");
             }
             let b = n.bounds;
             let _ = write!(out, " [{} {} {}x{}]", b.x, b.y, b.width, b.height);
@@ -448,6 +465,8 @@ impl Ui {
         n.description = described.map(|d| self.text_content(d)).unwrap_or_default();
         n.value = value;
         n.multiline = self.is_textarea(node) || editable;
+        n.protected = is_input && self.is_password(node);
+        n.readonly = is_input && self.ctx.get_set(node, atoms::READONLY) == Some(&Value::Bool(true));
         n.focused = self.focused() == Some(node) || self.editing() == Some(node) || active == Some(node);
         n.disabled = self.ctx.get_set(node, atoms::DISABLED) == Some(&Value::Bool(true)) || self.html_aria(node, "aria-disabled");
         n.checked = checked;

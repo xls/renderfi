@@ -44,6 +44,12 @@ router = ["dep:rf-router"]
 # The developer tools (rfInstallTools): the profiler, the inspector, the layout editor, the inspection protocol.
 # rfCheckNativeWidgets: the checklist of native widgets (rf-contract).
 tools = ["rf-app/tools", "dep:rf-contract"]
+# Remote inspection in a release build of the library (rf-app's
+# `remote-inspect`): with RF_INSPECT=remote or lan the app listens for the
+# desktop tools, which attach with the pairing code the app shows. For
+# builds that go to a test phone, never for a shipped app. A debug build
+# has it without this feature. See docs/guide/inspecting.md, "Remote devices".
+remote-inspect = ["tools", "rf-app/remote-inspect"]
 accessibility = ["renderfi/accessibility", "rf-app/accessibility"]
 # The features of renderfi, under the same names.
 sandbox = ["renderfi/sandbox"]
@@ -94,6 +100,10 @@ rf-net = { path = "../rf-net", optional = true }
 rf-router = { path = "../rf-router", optional = true }
 rf-intl = { path = "../rf-intl", optional = true }
 rf-app = { path = "../rf-app", default-features = false }
+# the credential functions (rfSetCredential...) and the password picker
+# (rfRequestPassword) are in every build of the C library: RfFeatureFlags
+# has no bit left for them, and they are small
+rf-services = { path = "../rf-services", features = ["credentials"] }
 rf-platform = { path = "../rf-platform" }
 rf-render = { path = "../rf-render", default-features = false }
 # undo and redo (rfUndo*): public API only, no other dependencies

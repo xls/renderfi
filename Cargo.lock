@@ -250,6 +250,7 @@ dependencies = [
  "rf-plugin",
  "rf-render",
  "rf-router",
+ "rf-services",
  "rf-store",
  "rf-syslib",
  "rf-terminal",
@@ -358,6 +359,7 @@ dependencies = [
  "rf-inspect",
  "rf-markup",
  "rf-testkit",
+ "rf-trace",
  "rf-util",
  "rf-widgets",
 ]
@@ -368,16 +370,22 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-inspect",
+ "rf-trace",
+ "rf-util",
 ]
 
 [[package]]
 name = "rf-inspect-ui"
 version = "0.1.0"
 dependencies = [
+ "renderfi",
  "rf-app",
  "rf-inspect",
  "rf-inspector",
  "rf-platform",
+ "rf-profiler",
+ "rf-testkit",
+ "rf-trace",
  "rf-util",
 ]
 
@@ -563,6 +571,8 @@ dependencies = [
  "rf-dbus",
  "rf-jni",
  "rf-objc",
+ "rf-syslib",
+ "rf-util",
 ]
 
 [[package]]
@@ -700,10 +710,12 @@ dependencies = [
  "renderfi",
  "rf-intl",
  "rf-render",
+ "rf-services",
  "rf-syntax",
  "rf-testkit",
  "rf-trace",
  "rf-util",
+ "rf-widgets",
 ]
 
 [[package]]

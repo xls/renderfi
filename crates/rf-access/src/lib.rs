@@ -19,6 +19,13 @@
 //!   the browser gives to the screen reader. It is built only after the
 //!   page turns it on (see `web/renderfi.js`).
 //!
+//! Text fields give their role, name, value and editable state, and take a
+//! new text ([`Request::SetText`]: the same `on-change` action as typing).
+//! A password field is one for the OS too (UIA `IsPassword`, AT-SPI
+//! `PASSWORD_TEXT`, AX `AXSecureTextField`) and its value is mask dots, so
+//! password managers (1Password, Bitwarden, KeePassXC's auto-type) find
+//! and fill it without seeing its text.
+//!
 //! The OS window of each bridge window comes with [`Window::set_native`]
 //! (rf-app does it). See `backend/mod.rs` and `docs/DESIGN.md` (2.4.4).
 //!
@@ -559,16 +566,28 @@ pub fn apply(ui: &mut Ui, request: Request) -> Vec<Action> {
             ui.focus(Some(id.node));
             Vec::new()
         }
+        // As a paste over the whole text: the field's `on-change` action
+        // comes as for typing (renderfi sends it for each change of the
+        // text; there is no separate commit event), max-length and
+        // readonly hold, and undo takes it back in one step. A browser's
+        // autofill does the same (an input event, then change). The same
+        // text again changes nothing and makes no action.
         Request::SetText(id, text) => {
             let n = id.node;
             ui.focus(Some(n));
             if ui.editing() != Some(n) {
                 return Vec::new();
             }
-            let ctrl = Modifiers { ctrl: true, ..Default::default() };
-            let mut out = ui.input(Input::Key { key: Key::Char('a'), pressed: true, mods: ctrl });
-            out.extend(ui.insert_text(&text));
-            out
+            let old = match ui.get(n, "text") {
+                Ok(Value::String(s)) => s.to_string(),
+                _ => String::new(),
+            };
+            if old == text {
+                return Vec::new();
+            }
+            // (not a select-all key: those differ between systems)
+            ui.select_text(n, 0, old.len());
+            ui.insert_text(&text)
         }
         // a scroll bar (or a native widget's part with a number) takes the value itself
         Request::SetValue(id, v) if id.part != 0 => {
@@ -595,6 +614,8 @@ pub fn apply(ui: &mut Ui, request: Request) -> Vec<Action> {
             }
             ui.insert_text(&text)
         }
+        // a password does not leave its field, as in browsers
+        Request::Clipboard(id, ClipboardOp::Copy | ClipboardOp::Cut, ..) if ui.is_password(id.node) => Vec::new(),
         Request::Clipboard(id, op, a, b) => {
             let b = if op == ClipboardOp::Paste { a } else { b };
             if !select_chars(ui, id.node, a, b) {

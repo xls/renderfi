@@ -243,6 +243,14 @@ A signature says who made the bundle. It does not make the content safe: sign on
 
 Whoever has the token can do what the user can do in the app's UI. Do not turn the protocol on where other programs of the same user are not trusted.
 
+**The remote listener** (an app on a phone, the tools on the desktop; guide: [Remote devices](guide/inspecting.md#remote-devices)) is the one way in from another computer. Its rules:
+
+- **Not in a shipped build.** The listener and its pairing code are compiled only in debug builds and with rf-app's feature `remote-inspect` (`rf_inspect::REMOTE_BUILT`). A release build without the feature has no such code: no environment variable and no call opens it. `cargo tree -p yourapp -e features,no-dev -i rf-inspect | grep remote` must print nothing for what you ship.
+- **Only when asked.** At run time it needs `RF_INSPECT=remote` (the device's own 127.0.0.1: a port forwarded over USB) or `RF_INSPECT=lan` (one address of the local network). It binds that one address, never all of them. On `lan` a peer must have a private, link-local or loopback address.
+- **A pairing code, proved and never sent.** Six digits that the app shows on its screen. A client attaches with HMAC-SHA256 of two nonces under the code, the app answers with its own proof, and the client gets a session token for later connections. The token of the endpoint file opens nothing on this listener. A code works once; five wrong proofs make a new code and lock pairing for 30 seconds, then twice as long each time (15 minutes at most). The other limits are those of the local socket.
+- **Not encrypted.** There is no TLS yet. Somebody who can read the network can read the data. Somebody who records a pairing can try all million codes against the proof offline, find the session token and drive the app. So `lan` is for a network you trust and for development builds; over USB nothing goes over the air. On a network where others can also change packets, nothing here helps: use USB.
+- **What a paired client can do** is what a local client can do: read the UI, click and type, read the log lines and the trace.
+
 The inspector in its own program (`rf-inspect-ui`) is one more client of the same socket: it finds the endpoint file, shows the token, and asks for the app's picture (`Page.captureFrame`) and log lines (`Log.getEntries`). It opens no socket of its own, so it changes none of the rules above. The log lines can hold what the app writes into them: the app's own log text goes only to clients that have the token.
 
 ## What to do in your app

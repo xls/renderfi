@@ -176,6 +176,7 @@ RF_STRUCTURE_TYPE_TERMINAL_INFO = 97
 RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO = 98
 RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99
 RF_STRUCTURE_TYPE_SHARE_INFO = 100
+RF_STRUCTURE_TYPE_CREDENTIAL_INFO = 101
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1455,6 +1456,7 @@ RF_APP_EVENT_FILES_CHOSEN = 9
 RF_APP_EVENT_REQUEST_FAILED = 10
 RF_APP_EVENT_LIFECYCLE = 11
 RF_APP_EVENT_SHARED = 12
+RF_APP_EVENT_PASSWORD_CHOSEN = 13
 
 RfLifecycle = ctypes.c_int32
 RF_LIFECYCLE_SHOWN = 0
@@ -1488,9 +1490,11 @@ class RfAppEvent(_Struct):
         ("text", ctypes.POINTER(ctypes.c_char)),
         ("textLength", ctypes.c_size_t),
         ("lifecycle", RfLifecycle),
+        ("secret", ctypes.POINTER(ctypes.c_char)),
+        ("secretLength", ctypes.c_size_t),
     ]
     _stype_ = RF_STRUCTURE_TYPE_APP_EVENT
-    _strings_ = ("text",)
+    _strings_ = ("text", "secret",)
     __setattr__ = _Struct._set_field
 
 
@@ -1761,6 +1765,35 @@ class RfShareInfo(_Struct):
     ]
     _stype_ = RF_STRUCTURE_TYPE_SHARE_INFO
     _strings_ = ("title", "text", "url", "files",)
+    __setattr__ = _Struct._set_field
+
+RfCredentialStore = ctypes.c_int32
+RF_CREDENTIAL_STORE_SYSTEM = 0
+RF_CREDENTIAL_STORE_MEMORY = 1
+
+RfCredentialKind = ctypes.c_int32
+RF_CREDENTIAL_KIND_APP = 0
+RF_CREDENTIAL_KIND_WEB = 1
+
+
+class RfCredentialInfo(_Struct):
+    """Names a secret for the credential functions. Strings are UTF-8 without NUL characters."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("store", RfCredentialStore),
+        ("kind", RfCredentialKind),
+        ("service", ctypes.POINTER(ctypes.c_char)),
+        ("serviceLength", ctypes.c_size_t),
+        ("account", ctypes.POINTER(ctypes.c_char)),
+        ("accountLength", ctypes.c_size_t),
+        ("label", ctypes.POINTER(ctypes.c_char)),
+        ("labelLength", ctypes.c_size_t),
+        ("accessGroup", ctypes.POINTER(ctypes.c_char)),
+        ("accessGroupLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_CREDENTIAL_INFO
+    _strings_ = ("service", "account", "label", "accessGroup",)
     __setattr__ = _Struct._set_field
 
 RfCodeSeverity = ctypes.c_int32
@@ -3624,6 +3657,12 @@ _SIGNATURES = {
     "rfOpenUrl": (RfResult, [RfApp, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint64)]),
     "rfShare": (RfResult, [RfApp, ctypes.POINTER(RfShareInfo), ctypes.POINTER(ctypes.c_uint64)]),
     "rfCanShare": (RfBool32, []),
+    "rfRequestPassword": (RfResult, [RfApp, RfWindow, ctypes.POINTER(ctypes.c_uint64)]),
+    "rfCanRequestPassword": (RfBool32, []),
+    "rfSetCredential": (RfResult, [ctypes.POINTER(RfCredentialInfo), ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t]),
+    "rfGetCredential": (RfResult, [ctypes.POINTER(RfCredentialInfo), ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfRemoveCredential": (RfResult, [ctypes.POINTER(RfCredentialInfo)]),
+    "rfListCredentials": (RfResult, [ctypes.POINTER(RfCredentialInfo), ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfNextAppEvent": (RfResult, [RfApp, ctypes.POINTER(RfAppEvent)]),
     "rfRun": (RfResult, [RfApp, RfFrameFn, ctypes.c_void_p]),
     "rfPollEvents": (RfResult, [RfApp, ctypes.c_uint64]),
@@ -4141,6 +4180,12 @@ class Pending:
         pRequest = ctypes.c_uint64()
         _ok(lib, None, lib.rfShare(app, ctypes.byref(pInfo), ctypes.byref(pRequest)), "rfShare")
         return self._wait(RfAppEvent, RF_APP_EVENT_SHARED, RF_APP_EVENT_REQUEST_FAILED, lambda e: _key(e.request), pRequest.value)
+
+    def request_password(self, lib, app, window):
+        """Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. A future of the RfAppEvent type RF_APP_EVENT_PASSWORD_CHOSEN (RenderFiError for RF_APP_EVENT_REQUEST_FAILED)."""
+        pRequest = ctypes.c_uint64()
+        _ok(lib, None, lib.rfRequestPassword(app, window, ctypes.byref(pRequest)), "rfRequestPassword")
+        return self._wait(RfAppEvent, RF_APP_EVENT_PASSWORD_CHOSEN, RF_APP_EVENT_REQUEST_FAILED, lambda e: _key(e.request), pRequest.value)
 
     def set_timer(self, lib, context, name, intervalMs, repeat):
         """Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. A future of the RfAction event RF_ACTION_TIMER."""
@@ -7467,6 +7512,14 @@ class App:
         lib = self.lib
         pRequest = ctypes.c_uint64()
         _ok(lib, None, lib.rfShare(self.handle, ctypes.byref(pInfo), ctypes.byref(pRequest)), "rfShare")
+        return pRequest.value
+
+    def request_password(self, window=None):
+        """Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. (rfRequestPassword)"""
+        pass
+        lib = self.lib
+        pRequest = ctypes.c_uint64()
+        _ok(lib, None, lib.rfRequestPassword(self.handle, handle_of(window), ctypes.byref(pRequest)), "rfRequestPassword")
         return pRequest.value
 
     def next_event(self):

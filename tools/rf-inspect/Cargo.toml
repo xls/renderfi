@@ -13,8 +13,12 @@ path = "src/main.rs"
 [dependencies]
 # only the client: no UI code is built for the tool
 rf-inspect = { path = "../../crates/rf-inspect", default-features = false }
+# `profile` reads the app's trace records (the Profiler.data events)
+rf-trace = { path = "../../crates/rf-trace" }
+rf-util = { path = "../../crates/rf-util" }
 
 [dev-dependencies]
 # the test is an app that the tool talks to
-rf-inspect = { path = "../../crates/rf-inspect" }
+# (the edit test draws the UI: the CPU renderer)
+rf-inspect = { path = "../../crates/rf-inspect", features = ["cpu-renderer", "remote"] }
 renderfi = { path = "../../crates/renderfi" }

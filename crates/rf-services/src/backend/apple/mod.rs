@@ -35,11 +35,19 @@
 //!   `Handle::send(Event::Launch(..))`, and `applicationShouldHandleReopen:hasVisibleWindows:`
 //!   as `Event::Reopen`.
 //!
+//! - The contact card (feature `autofill`): see `contacts.rs`.
+//!
 //! Everything AppKit runs on the main thread (`rf_objc::on_main`), so the
 //! calls work from any thread.
 
+#[cfg(all(target_os = "macos", feature = "autofill"))]
+mod contacts;
 #[cfg(target_os = "macos")]
 mod dialog;
+#[cfg(feature = "credentials")]
+pub(crate) mod keychain;
+#[cfg(feature = "credentials")]
+mod passwords;
 mod notify;
 #[cfg(target_os = "ios")]
 mod picker;
@@ -56,6 +64,14 @@ fn ns(s: &str) -> Id {
 
 use super::{Backend, DialogKind};
 use crate::{FileDialog, Handle, Notification, Options, RequestId};
+#[cfg(feature = "credentials")]
+use crate::ParentWindow;
+
+/// macOS 10.15 and iOS 13 have `ASAuthorizationPasswordProvider`.
+#[cfg(feature = "credentials")]
+pub(crate) fn can_pick_password() -> bool {
+    !rf_objc::class!("ASAuthorizationPasswordProvider").is_null()
+}
 #[cfg(target_os = "ios")]
 use crate::Share;
 #[cfg(target_os = "macos")]
@@ -94,6 +110,12 @@ impl Backend for Apple {
         rf_objc::on_main(move || notify::close(id, handle));
     }
 
+    #[cfg(feature = "credentials")]
+    fn pick_password(&mut self, id: RequestId, parent: ParentWindow, _: &Handle) {
+        let handle = self.handle.clone();
+        rf_objc::on_main(move || passwords::pick(id, parent, handle));
+    }
+
     #[cfg(target_os = "ios")]
     fn open(&mut self, id: RequestId, url: &str) {
         let (url, handle) = (url.to_string(), self.handle.clone());
@@ -104,6 +126,11 @@ impl Backend for Apple {
     fn share(&mut self, id: RequestId, s: &Share, _: &Handle) {
         let (s, handle) = (s.clone(), self.handle.clone());
         rf_objc::on_main(move || picker::share(id, &s, handle));
+    }
+
+    #[cfg(all(target_os = "macos", feature = "autofill"))]
+    fn me_card(&mut self, id: RequestId, _: &Handle) {
+        contacts::me_card(id, self.handle.clone());
     }
 
     #[cfg(target_os = "macos")]

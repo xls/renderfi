@@ -18,6 +18,13 @@ cpu-renderer = ["renderfi/cpu-renderer", "rf-inspect?/cpu-renderer"]
 # the inspection protocol (`ToolHost`). Without it `ToolHost` stays, but
 # every call does nothing, so app code is the same either way.
 tools = ["dep:rf-profiler", "dep:rf-tool", "dep:rf-inspect", "dep:rf-inspector"]
+# Remote inspection in a **release** build: with `RF_INSPECT=remote` or
+# `lan` the app listens for the desktop tools (`rf-inspect-ui --connect`),
+# which attach with the pairing code the app shows. For builds that go to
+# a test phone, never for a shipped app. A debug build has it without this
+# feature; a release build without it has no such code. See
+# docs/guide/inspecting.md, "Remote devices".
+remote-inspect = ["tools", "rf-inspect/remote"]
 # The screen reader bridge of the OS (rf-access). Without it
 # `accessibility()` gives a bridge that does nothing.
 accessibility = ["rf-access/bridge"]

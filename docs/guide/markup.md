@@ -44,7 +44,7 @@ The built-in types:
 |---|---|---|
 | `box` | A rectangle that lays out its children. Like a `div`. | none |
 | `text` | A run of text. Wraps to its width. | `text`, `text-key`, `text-args`, `size-text` |
-| `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit`, `password`, and the validation rules `required`, `min-length`, `max-length`, `pattern`, `min`, `max`, `validate` |
+| `input` | A one-line text field (a `text`). | `placeholder`, `placeholder-key`, `on-change`, `on-submit`, `password`, `autofilled` (filled in by autofill, CSS `:autofill`, until the user edits it: [Autofill](autofill.md)), and the validation rules `required`, `min-length`, `max-length`, `pattern`, `min`, `max`, `validate` |
 | `span`, `b`, `code` | Rich text pieces inside a `text`. `b` is bold, `code` is mono. | `text` |
 | `textarea` | A multi-line text field (an `input`). | `tab-inserts`, `rows` and `cols` (its size when CSS sets none), plus the attributes of `input` |
 | `svg` | A vector image (an SVG subset). | `src`, `placeholder`, `icon`, `on-load`, `on-error` |
