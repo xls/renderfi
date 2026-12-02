@@ -225,7 +225,7 @@ impl PropDesc {
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
     types: Vec<Arc<TypeInfo>>,
-    by_name: HashMap<Atom, TypeId>,
+    by_name: rf_util::FastMap<Atom, TypeId>,
     /// The `node` type, kept here because style code asks for it per property.
     node: Option<TypeId>,
 }

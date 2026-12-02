@@ -1,6 +1,5 @@
 //! Interned strings. Built-in names have fixed ids (see `builtin::atoms`).
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// An interned UTF-8 string. `Atom(0)` is the invalid atom.
@@ -18,14 +17,14 @@ impl Atom {
 /// stays valid (and at a stable address) for the interner's lifetime.
 #[derive(Debug)]
 pub struct Interner {
-    map: HashMap<Arc<str>, Atom>,
+    map: rf_util::FastMap<Arc<str>, Atom>,
     names: Vec<Arc<str>>,
 }
 
 impl Interner {
     /// An interner pre-seeded with the built-in atom table (ids are stable).
     pub fn with_builtins() -> Self {
-        let mut it = Interner { map: HashMap::new(), names: Vec::new() };
+        let mut it = Interner { map: Default::default(), names: Vec::new() };
         for (i, s) in crate::builtin::ATOMS.iter().enumerate() {
             let a: Arc<str> = Arc::from(*s);
             it.names.push(a.clone());
