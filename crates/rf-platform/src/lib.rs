@@ -1110,6 +1110,16 @@ impl Platform {
     pub fn haptic(&self, haptic: Haptic) -> bool {
         self.imp().haptic(haptic)
     }
+    /// Gets `haptic` ready, so that the first [`Platform::haptic`] of its
+    /// kind comes on time. iOS wakes the taptic engine for a few seconds
+    /// (`UIFeedbackGenerator.prepare`); the generator is kept for later
+    /// calls. Call it a moment before the haptic may play: when a picker
+    /// opens, when a question shows. Cheap; calling it again does no
+    /// harm. True when this system has something to get ready (iOS);
+    /// false elsewhere, where there is nothing to do.
+    pub fn prepare_haptic(&self, haptic: Haptic) -> bool {
+        self.imp().prepare_haptic(haptic)
+    }
     /// The headless platform: the calls of [`Platform::haptic`] so far,
     /// oldest first (for tests). Other backends give none.
     pub fn haptic_calls(&self) -> Vec<Haptic> {

@@ -138,6 +138,13 @@ pub unsafe trait Device: Sized {
     fn error(message: String) -> Self::Error;
     /// The name of the GPU.
     fn name(&self) -> &str;
+    /// The bytes of memory the GPU has for this app, when the API says it
+    /// (the working set Metal recommends, the memory of the video card,
+    /// the budget of the adapter). The picture budget comes from it
+    /// (`picture_budget_for`).
+    fn memory(&self) -> Option<u64> {
+        None
+    }
     /// LCD text can be drawn (dual-source blending) and was not turned off.
     fn lcd(&self) -> bool;
     /// The API's validation or debug layer is on.

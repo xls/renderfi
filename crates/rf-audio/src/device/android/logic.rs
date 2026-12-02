@@ -2,7 +2,7 @@
 //! result codes, buffer and frame arithmetic, time stamps, and what to do
 //! after an error. No NDK types, so the tests run on every OS.
 
-use crate::device::{DeviceId, Direction, Error, ErrorKind};
+use crate::device::{AudioCategory, DeviceId, Direction, Error, ErrorKind};
 use std::time::Duration;
 
 /// The id of the one output device (the route the system picks).
@@ -153,9 +153,32 @@ pub fn check_reopened(rate: u32, channels: u16, got_rate: u32, got_channels: u16
     Ok(())
 }
 
+// aaudio_usage_t and aaudio_content_type_t values of AAudio.h (API 28).
+pub const AAUDIO_USAGE_MEDIA: i32 = 1;
+pub const AAUDIO_USAGE_ASSISTANCE_SONIFICATION: i32 = 13;
+pub const AAUDIO_CONTENT_TYPE_MUSIC: i32 = 2;
+pub const AAUDIO_CONTENT_TYPE_SONIFICATION: i32 = 4;
+
+/// The usage and the content type of an output stream of `category`.
+/// The usage picks the volume the stream follows and how Android mixes
+/// it with the sound of other apps.
+pub fn usage(category: AudioCategory) -> (i32, i32) {
+    match category {
+        AudioCategory::Playback => (AAUDIO_USAGE_MEDIA, AAUDIO_CONTENT_TYPE_MUSIC),
+        AudioCategory::Ambient | AudioCategory::SoloAmbient => (AAUDIO_USAGE_ASSISTANCE_SONIFICATION, AAUDIO_CONTENT_TYPE_SONIFICATION),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_sounds_are_sonification() {
+        assert_eq!(usage(AudioCategory::default()), (AAUDIO_USAGE_MEDIA, AAUDIO_CONTENT_TYPE_MUSIC));
+        assert_eq!(usage(AudioCategory::Ambient), (13, 4));
+        assert_eq!(usage(AudioCategory::SoloAmbient), (13, 4));
+    }
 
     // Codes of AAudio.h the host does not name.
     const AAUDIO_ERROR_INTERNAL: i32 = -896;

@@ -16,7 +16,7 @@
 //! player wants no call at all.
 
 use crate::decoder::StreamInfo;
-use crate::pump::{Pump, Queued};
+use crate::pump::{Pump, QUEUE, Queued};
 use renderfi::Image;
 use std::sync::Arc;
 
@@ -119,6 +119,9 @@ impl Player {
     /// stays until the first frame of the new video is there.
     pub fn load(&mut self, mut pump: Pump) {
         pump.set_looping(self.looping);
+        if !self.paused {
+            pump.ahead_at_least(QUEUE);
+        }
         self.pump = Some(pump);
         (self.info, self.error, self.backend) = (None, None, "");
         (self.running, self.waiting, self.ended) = (false, true, false);
@@ -134,6 +137,16 @@ impl Player {
 
     pub fn is_open(&self) -> bool {
         self.pump.is_some()
+    }
+
+    /// The decoded frames that wait to be shown.
+    pub fn buffered(&mut self) -> usize {
+        self.pump.as_mut().map_or(0, |p| p.queued())
+    }
+
+    /// The most frames that wait to be shown (for the memory count).
+    pub fn ahead(&self) -> usize {
+        self.pump.as_ref().map_or(0, |p| p.ahead())
     }
 
     /// The length in seconds, when the container tells it.
@@ -175,6 +188,10 @@ impl Player {
         }
         self.paused = false;
         self.announce = true;
+        // (`preload="metadata"` decoded one frame: a playing video wants more)
+        if let Some(p) = self.pump.as_mut() {
+            p.ahead_at_least(QUEUE);
+        }
         if self.ended || self.length().is_some_and(|d| self.anchor_media >= d - EPS) {
             self.seek(now, 0.0);
         }

@@ -2569,6 +2569,10 @@ placeholder that shows the poster. Phase 1 plays pictures only (no sound).
   frames of the old position are dropped. With `loop` the worker starts
   again at the end by itself, so a loop has no gap. Without threads (the
   web, tests that want exact frames) the same pump runs inside the tick.
+  Before the video plays, `preload` sets the queue: `metadata` decodes
+  the first frame only, `auto` (the default) up to a second of frames
+  (at most 8 MiB), so a clip that is held starts with no wait; playing
+  makes it at least 3.
 - **Wake-ups follow the video.** A playing video sets one timer
   (`WidgetCx::request_tick_at`) for the time its next frame is due, so
   the loop wakes 24 times a second for a 24 fps video, not at the rate

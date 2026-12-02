@@ -284,6 +284,10 @@ unsafe impl rf_render::gpu::Device for MetalDevice {
         &self.gpu.name
     }
 
+    fn memory(&self) -> Option<u64> {
+        self.gpu.memory_size()
+    }
+
     fn lcd(&self) -> bool {
         self.lcd
     }

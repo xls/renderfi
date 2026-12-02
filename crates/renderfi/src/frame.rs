@@ -12006,7 +12006,7 @@ impl FrameState {
                                 }
                                 // app pixels and render targets take the node's opacity too
                                 let sampling = if l.style.text.bits & style::TextStyle::PIXELATED != 0 { rf_render::Sampling::Nearest } else { rf_render::Sampling::Smooth };
-                                dl.image_sampled(snapped(r), p.clone(), op, sampling);
+                                dl.image_keyed(snapped(r), p.clone(), op, sampling, id.0);
                                 if cut {
                                     dl.pop_clip();
                                 }

@@ -316,6 +316,35 @@ fn requests_nobody_wants_are_cancelled() {
 }
 
 #[test]
+fn a_warmed_network_picture_is_fetched_once_and_shows_in_the_first_frame() {
+    let net = Later::with(&[("http://h/next.qoi", &qoi(90))]);
+    let mut ui = Ui::with_threads(1);
+    ui.set_url_source(net.clone());
+    // a full cache: a picture far from the screen would wait; a warmed one is fetched
+    ui.set_image_budget(0);
+    let root = ui.load_markup(r#"<box style="align-items: flex-start"><show when={step == 2}><image id="next" src="http://h/next.qoi"/></show></box>"#).unwrap();
+    ui.set_data("step", 1);
+    ui.set_root(root).unwrap();
+    ui.update(100.0, 100.0);
+    ui.warm_image("http://h/next.qoi", None).unwrap();
+    ui.warm_image("http://h/next.qoi", None).unwrap();
+    assert_eq!(net.requests.load(Ordering::Relaxed), 1, "one request");
+    // (room for the decode)
+    ui.set_image_budget(1 << 20);
+    net.answer();
+    wait(&mut ui, |ui| ui.image_size("http://h/next.qoi").is_some());
+    ui.set_data("step", 2);
+    ui.update(100.0, 100.0);
+    let next = ui.find("next").unwrap();
+    assert!(!ui.matches(next, ":loading").unwrap());
+    assert_eq!(size(&ui, "next"), (3.0, 2.0));
+    assert_eq!(net.requests.load(Ordering::Relaxed), 1);
+    // no URL source, no assets: an error
+    let mut bare = Ui::with_threads(1);
+    assert!(bare.warm_image("http://h/next.qoi", None).unwrap_err().contains("no source"));
+}
+
+#[test]
 fn network_links_and_includes_apply_when_they_arrive() {
     let net = Later::with(&[
         ("http://h/ui/app.css", b"@import \"theme.css\";\n#t { width: 50 }"),

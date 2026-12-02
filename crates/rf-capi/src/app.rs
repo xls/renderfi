@@ -1418,28 +1418,44 @@ pub unsafe extern "C" fn rfSetWindowMaximized(window: RfWindow, maximized: RfBoo
     })
 }
 
+/// The platform's haptic of an `RfHaptic`, or `None` for another value.
+fn haptic_of(haptic: RfHaptic) -> Option<pf::Haptic> {
+    use pf::Haptic as H;
+    Some(match haptic {
+        RF_HAPTIC_SELECTION => H::Selection,
+        RF_HAPTIC_LIGHT => H::Light,
+        RF_HAPTIC_MEDIUM => H::Medium,
+        RF_HAPTIC_HEAVY => H::Heavy,
+        RF_HAPTIC_SOFT => H::Soft,
+        RF_HAPTIC_RIGID => H::Rigid,
+        RF_HAPTIC_SUCCESS => H::Success,
+        RF_HAPTIC_WARNING => H::Warning,
+        RF_HAPTIC_ERROR => H::Error,
+        _ => return None,
+    })
+}
+
+/// `rfPlayHaptic` (`prepare` false) and `rfPrepareHaptic` (true).
+fn do_haptic(app: RfApp, haptic: RfHaptic, prepare: bool) -> RfResult {
+    let name = if prepare { "rfPrepareHaptic" } else { "rfPlayHaptic" };
+    let a = match unsafe { app_ref(app) } {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let Some(h) = haptic_of(haptic) else { return fail(RF_ERROR_INVALID_ARGUMENT, format!("{name}: {haptic} is not an RfHaptic")) };
+    let st = a.st();
+    let done = if prepare { st.platform.prepare_haptic(h) } else { st.platform.haptic(h) };
+    if done { RF_SUCCESS } else { RF_EMPTY }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfPlayHaptic(app: RfApp, haptic: RfHaptic) -> RfResult {
-    guard(|| {
-        use pf::Haptic as H;
-        let a = match unsafe { app_ref(app) } {
-            Ok(a) => a,
-            Err(r) => return r,
-        };
-        let h = match haptic {
-            RF_HAPTIC_SELECTION => H::Selection,
-            RF_HAPTIC_LIGHT => H::Light,
-            RF_HAPTIC_MEDIUM => H::Medium,
-            RF_HAPTIC_HEAVY => H::Heavy,
-            RF_HAPTIC_SOFT => H::Soft,
-            RF_HAPTIC_RIGID => H::Rigid,
-            RF_HAPTIC_SUCCESS => H::Success,
-            RF_HAPTIC_WARNING => H::Warning,
-            RF_HAPTIC_ERROR => H::Error,
-            other => return fail(RF_ERROR_INVALID_ARGUMENT, format!("rfPlayHaptic: {other} is not an RfHaptic")),
-        };
-        if a.st().platform.haptic(h) { RF_SUCCESS } else { RF_EMPTY }
-    })
+    guard(|| do_haptic(app, haptic, false))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfPrepareHaptic(app: RfApp, haptic: RfHaptic) -> RfResult {
+    guard(|| do_haptic(app, haptic, true))
 }
 
 #[unsafe(no_mangle)]

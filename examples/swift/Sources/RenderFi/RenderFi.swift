@@ -3695,6 +3695,13 @@ public struct UiAssets {
         return res__
     }
 
+    /// Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why.
+    @discardableResult public func warmImage(_ src: String, _ width: Float, _ height: Float) throws -> Int32 {
+        let src_ = Array(src.utf8CString)
+        let res__ = try ui.check(rfWarmImage(ui.handle, src_, src_.count - 1, width, height), "rfWarmImage")
+        return res__
+    }
+
     // rfGetImageStats: not wrapped by the rules, call the C function.
     /// Register an SVG under a name for <svg src='name'/>.
     @discardableResult public func addSvg(_ name: String, _ source: String) throws -> Int32 {
@@ -5759,6 +5766,12 @@ public final class App {
     /// Play a haptic on the device: iOS (the taptic engine), macOS (a Force Touch trackpad), the web (navigator.vibrate, where the browser has it). Call it at the moment of the change. RF_EMPTY: this system has no haptics (Linux, Windows); the user may also have turned them off, which the app cannot see.
     @discardableResult public func playHaptic(_ haptic: Haptic) throws -> Int32 {
         let res__ = try check(rfPlayHaptic(handle, haptic.c), "rfPlayHaptic")
+        return res__
+    }
+
+    /// Get a haptic ready, so that the first rfPlayHaptic of its kind comes on time: iOS wakes the taptic engine for a few seconds and keeps the generator of that kind. Call it a moment before the haptic may play (a picker opens, a question shows). Cheap; calling it again does no harm. RF_EMPTY: this system has nothing to get ready (every system but iOS).
+    @discardableResult public func prepareHaptic(_ haptic: Haptic) throws -> Int32 {
+        let res__ = try check(rfPrepareHaptic(handle, haptic.c), "rfPrepareHaptic")
         return res__
     }
 

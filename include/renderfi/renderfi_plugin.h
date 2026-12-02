@@ -144,6 +144,7 @@ typedef struct RfPluginApi {
     PFN_rfLoadLanguageFile rfLoadLanguageFile;
     PFN_rfAssetsPending rfAssetsPending;
     PFN_rfSetImageBudget rfSetImageBudget;
+    PFN_rfWarmImage rfWarmImage;
     PFN_rfGetImageStats rfGetImageStats;
     PFN_rfAddSvg rfAddSvg;
     PFN_rfSetImage rfSetImage;
@@ -275,6 +276,7 @@ typedef struct RfPluginApi {
     PFN_rfSetWindowFullscreen rfSetWindowFullscreen;
     PFN_rfSetWindowMaximized rfSetWindowMaximized;
     PFN_rfPlayHaptic rfPlayHaptic;
+    PFN_rfPrepareHaptic rfPrepareHaptic;
     PFN_rfSetPreventQuit rfSetPreventQuit;
     PFN_rfOpenSavedState rfOpenSavedState;
     PFN_rfGetSavedValue rfGetSavedValue;
@@ -542,6 +544,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfLoadLanguageFile = (PFN_rfLoadLanguageFile)pContext->getProcAddress("rfLoadLanguageFile", 18);
     rf_plugin_api.rfAssetsPending = (PFN_rfAssetsPending)pContext->getProcAddress("rfAssetsPending", 15);
     rf_plugin_api.rfSetImageBudget = (PFN_rfSetImageBudget)pContext->getProcAddress("rfSetImageBudget", 16);
+    rf_plugin_api.rfWarmImage = (PFN_rfWarmImage)pContext->getProcAddress("rfWarmImage", 11);
     rf_plugin_api.rfGetImageStats = (PFN_rfGetImageStats)pContext->getProcAddress("rfGetImageStats", 15);
     rf_plugin_api.rfAddSvg = (PFN_rfAddSvg)pContext->getProcAddress("rfAddSvg", 8);
     rf_plugin_api.rfSetImage = (PFN_rfSetImage)pContext->getProcAddress("rfSetImage", 10);
@@ -673,6 +676,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfSetWindowFullscreen = (PFN_rfSetWindowFullscreen)pContext->getProcAddress("rfSetWindowFullscreen", 21);
     rf_plugin_api.rfSetWindowMaximized = (PFN_rfSetWindowMaximized)pContext->getProcAddress("rfSetWindowMaximized", 20);
     rf_plugin_api.rfPlayHaptic = (PFN_rfPlayHaptic)pContext->getProcAddress("rfPlayHaptic", 12);
+    rf_plugin_api.rfPrepareHaptic = (PFN_rfPrepareHaptic)pContext->getProcAddress("rfPrepareHaptic", 15);
     rf_plugin_api.rfSetPreventQuit = (PFN_rfSetPreventQuit)pContext->getProcAddress("rfSetPreventQuit", 16);
     rf_plugin_api.rfOpenSavedState = (PFN_rfOpenSavedState)pContext->getProcAddress("rfOpenSavedState", 16);
     rf_plugin_api.rfGetSavedValue = (PFN_rfGetSavedValue)pContext->getProcAddress("rfGetSavedValue", 15);
@@ -932,6 +936,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfLoadLanguageFile rf_plugin_api.rfLoadLanguageFile
 #define rfAssetsPending rf_plugin_api.rfAssetsPending
 #define rfSetImageBudget rf_plugin_api.rfSetImageBudget
+#define rfWarmImage rf_plugin_api.rfWarmImage
 #define rfGetImageStats rf_plugin_api.rfGetImageStats
 #define rfAddSvg rf_plugin_api.rfAddSvg
 #define rfSetImage rf_plugin_api.rfSetImage
@@ -1063,6 +1068,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfSetWindowFullscreen rf_plugin_api.rfSetWindowFullscreen
 #define rfSetWindowMaximized rf_plugin_api.rfSetWindowMaximized
 #define rfPlayHaptic rf_plugin_api.rfPlayHaptic
+#define rfPrepareHaptic rf_plugin_api.rfPrepareHaptic
 #define rfSetPreventQuit rf_plugin_api.rfSetPreventQuit
 #define rfOpenSavedState rf_plugin_api.rfOpenSavedState
 #define rfGetSavedValue rf_plugin_api.rfGetSavedValue

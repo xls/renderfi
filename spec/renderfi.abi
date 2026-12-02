@@ -926,6 +926,7 @@ fn rfSetStylesheetFile(RfContext, const char*, size_t, const char*, size_t) -> R
 fn rfLoadLanguageFile(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfAssetsPending(RfContext, uint32_t*) -> RfResult
 fn rfSetImageBudget(RfContext, uint64_t) -> RfResult
+fn rfWarmImage(RfContext, const char*, size_t, float, float) -> RfResult
 fn rfGetImageStats(RfContext, uint64_t*, uint64_t*, uint64_t*, uint64_t*) -> RfResult
 fn rfAddSvg(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfSetImage(RfContext, const char*, size_t, uint32_t, uint32_t, const uint32_t*, size_t) -> RfResult
@@ -1478,6 +1479,7 @@ enum RfHaptic
   RF_HAPTIC_WARNING 7
   RF_HAPTIC_ERROR 8
 fn rfPlayHaptic(RfApp, RfHaptic) -> RfResult
+fn rfPrepareHaptic(RfApp, RfHaptic) -> RfResult
 fn rfSetPreventQuit(RfApp, RfBool32) -> RfResult
 fn rfOpenSavedState(RfApp, const RfSavedStateInfo*) -> RfResult
 fn rfGetSavedValue(RfApp, const char*, size_t, const char**, size_t*) -> RfResult

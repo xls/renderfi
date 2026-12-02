@@ -351,3 +351,99 @@ fn a_wheel_scroll_of_a_gallery_lays_nothing_out() {
     let want = 0xFF00_0000 | ((300u32.wrapping_mul(0x0010_2030)) & 0xFF_FFFF);
     assert_eq!(shot.pixel(30, 52), want, "picture 300 shows");
 }
+
+/// A UI with the fake pictures `w/0.fake` to `w/{count - 1}.fake` (20 x 20
+/// pixels) and a page that shows `w/1.fake` once `step` is 2 (the web's
+/// `new Image()` ahead of a step that shows the picture).
+fn warm_page(count: u32, threads: usize) -> (Ui, Log) {
+    let log: Log = Arc::default();
+    let mut ui = Ui::with_threads(1);
+    ui.image_codecs_mut().add_decoder_first(Arc::new(Fake(log.clone())));
+    ui.set_image_threads(threads);
+    ui.set_image_time_slice(std::time::Duration::from_secs(5));
+    ui.set_assets(Mem((0..count).map(|n| (format!("w/{n}.fake"), fake_file(n, 20, 20))).collect()));
+    let root = ui.load_markup(r#"<box style="width: 200; height: 100"><show when={step == 2}><image id="later" src="w/1.fake" style="width: 40; height: 50"/></show></box>"#).unwrap();
+    ui.set_data("step", 1);
+    ui.set_root(root).unwrap();
+    ui.update(200.0, 100.0);
+    (ui, log)
+}
+
+/// The colour of the first picture in the display list.
+fn drawn_picture(ui: &mut Ui) -> Option<u32> {
+    ui.display_list().flatten().cmds.iter().find_map(|c| match c {
+        renderfi::Cmd::Image { image, .. } => Some(image.pixels[0]),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_warmed_picture_shows_in_the_first_frame_of_its_node() {
+    let (mut ui, log) = warm_page(2, 2);
+    assert!(order(&log).is_empty(), "no node shows a picture: nothing is decoded");
+    ui.warm_image("w/1.fake", Some((40.0, 50.0))).unwrap();
+    until(&mut ui, |ui| ui.image_size("w/1.fake").is_some());
+    assert_eq!(order(&log), [1]);
+    assert_eq!(ui.assets_pending(), 0, "a warmed picture does not count as loading");
+    // the step that shows it: drawn in the update that makes the node
+    ui.set_data("step", 2);
+    ui.update(200.0, 100.0);
+    let later = ui.find("later").unwrap();
+    assert!(!ui.matches(later, ":loading").unwrap());
+    assert_eq!(drawn_picture(&mut ui), Some(0xFF00_0000 | 0x0010_2030), "picture 1 in the first frame");
+    assert_eq!(order(&log), [1], "not decoded again");
+    // warming it again, or a picture that is there, does nothing
+    ui.warm_image("w/1.fake", None).unwrap();
+    ui.update(200.0, 100.0);
+    assert_eq!(order(&log), [1]);
+    // errors: nothing to warm
+    assert!(ui.warm_image("", None).is_err());
+    assert!(ui.warm_image("w/none.fake", None).unwrap_err().contains("not found"));
+    assert!(ui.warm_image("icons/a.svg", None).is_err());
+}
+
+#[test]
+fn a_node_that_comes_while_its_picture_warms_takes_that_decode() {
+    // decodes in `update`: the warm is queued, not run, when the node comes
+    let (mut ui, log) = warm_page(2, 0);
+    ui.warm_image("w/1.fake", None).unwrap();
+    ui.set_data("step", 2);
+    until(&mut ui, |ui| ui.image_size("w/1.fake").is_some() && ui.images_loading() == 0);
+    let later = ui.find("later").unwrap();
+    assert!(!ui.matches(later, ":loading").unwrap());
+    assert_eq!(order(&log), [1], "one decode for both");
+    // the node goes before a warm is done: the warm goes on
+    ui.set_data("step", 1);
+    ui.warm_image("w/0.fake", None).unwrap();
+    until(&mut ui, |ui| ui.image_size("w/0.fake").is_some());
+    assert_eq!(order(&log), [1, 0]);
+}
+
+#[test]
+fn warming_many_pictures_keeps_to_the_cache_budget() {
+    // 20 x 20 pictures: 1600 bytes each; a budget of 4
+    let (mut ui, log) = warm_page(30, 0);
+    ui.set_image_budget(4 * 1600);
+    for n in 0..30 {
+        ui.warm_image(&format!("w/{n}.fake"), None).unwrap();
+    }
+    for _ in 0..5 {
+        ui.update(200.0, 100.0);
+    }
+    // the lowest priority: they wait while the cache is half full
+    let s = ui.image_stats();
+    assert!(s.bytes <= s.budget / 2 + 1600, "{s:?}");
+    assert!(order(&log).len() < 30 && s.held > 0, "{} decoded, {s:?}", order(&log).len());
+    // with room, all of them decode; over the budget again, warmed
+    // pictures that no node showed are dropped first
+    ui.set_image_budget(64 * 1600);
+    until(&mut ui, |ui| (0..30).all(|n| ui.image_size(&format!("w/{n}.fake")).is_some()));
+    ui.set_data("step", 2); // `w/1.fake` shows now
+    ui.update(200.0, 100.0);
+    ui.set_image_budget(4 * 1600);
+    ui.update(200.0, 100.0);
+    let s = ui.image_stats();
+    assert!(s.bytes <= s.budget && s.evictions >= 26, "{s:?}");
+    assert_eq!(ui.image_pixel_size("w/1.fake"), Some((20, 20)), "the picture on screen stays");
+    assert!(ui.image_pixel_size("w/7.fake").is_some_and(|(w, _)| w < 20), "a warmed one is a preview now");
+}

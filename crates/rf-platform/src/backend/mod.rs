@@ -232,6 +232,10 @@ pub trait BackendImpl {
     fn haptic(&self, _haptic: crate::Haptic) -> bool {
         false
     }
+    /// See `Platform::prepare_haptic`. False: nothing to get ready.
+    fn prepare_haptic(&self, _haptic: crate::Haptic) -> bool {
+        false
+    }
     /// See `Platform::haptic_calls`. Only the headless backend records them.
     fn haptic_calls(&self) -> Vec<crate::Haptic> {
         Vec::new()

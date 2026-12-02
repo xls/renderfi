@@ -684,8 +684,8 @@ fn a_nested_list_is_not_copied_and_an_offset_moves_everything() {
 
 #[test]
 fn photos_scrolled_through_reuse_the_least_recently_drawn_pages() {
-    // 64 x 64 pages, a budget of 8 pages: pictures may take 4 of them
-    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: 8 * 64 * 64 * 4, ..Default::default() });
+    // 64 x 64 pages: pictures may take 4 of them
+    let mut b = Builder::new(BuilderOptions { page_size: 64, picture_budget: Some(4 * 64 * 64 * 4), ..Default::default() });
     let photo = |n: u32| Arc::new(crate::Image::new(30, 30, vec![0xFF00_0000 | n; 900]));
     let photos: Vec<Arc<crate::Image>> = (0..80).map(photo).collect();
     // each frame shows four photos (one page), then the next four
@@ -761,8 +761,10 @@ fn a_picture_that_replaces_another_never_leaves_its_place_empty() {
     assert_eq!(pictures_shown(&b)[1].1, [150.0, 0.0, 190.0, 40.0]);
 }
 
-/// The atlas grows past its budget and starts over: every picture that
-/// was on screen is drawn again in that same frame, none waits.
+/// The atlas loses its pictures: every picture that was on screen is
+/// drawn again in that same frame, none waits. (Nothing takes the copy of
+/// a picture on screen any more: this is the rule for the case that
+/// something does.)
 #[test]
 fn pictures_drawn_again_after_an_atlas_reset_do_not_wait() {
     let mut b = Builder::new(BuilderOptions { page_size: 64, upload_budget: Some(std::time::Duration::ZERO), ..Default::default() });
@@ -777,14 +779,52 @@ fn pictures_drawn_again_after_an_atlas_reset_do_not_wait() {
         pictures_shown(&b).len()
     }).collect();
     assert_eq!(shown, [1, 2, 3]);
-    // now a budget below one page: each frame starts over
-    b.options.atlas_budget = 64 * 64 * 4 - 1;
+    // now each frame starts over
     for _ in 0..3 {
-        let resets = b.stats().atlas_resets;
+        b.sprites.reset();
         b.build(&dl, &FontCollection::new(), 200, 40, 1.0);
-        assert_eq!(b.stats().atlas_resets, resets + 1, "the atlas was made new");
         assert_eq!(pictures_shown(&b).len(), 3, "all three in every frame");
+        assert_eq!((b.stats().sprites_drawn, b.stats().images_waiting), (3, 0));
     }
+    assert_eq!(b.stats().pictures.made_again, 9, "the counter that shows it");
+    // the same pictures at other places (a scroll), in a moved order
+    b.sprites.reset();
+    let mut moved = DisplayList::new();
+    for (i, p) in pictures.iter().rev().enumerate() {
+        moved.image(Rect::new(i as f32 * 32.0 + 7.0, 3.0, 30.0, 30.0), p.clone());
+    }
+    b.build(&moved, &FontCollection::new(), 200, 40, 1.0);
+    assert_eq!((pictures_shown(&b).len(), b.stats().images_waiting), (3, 0), "a picture counts, not its place");
+    // a second after their last frame they are new pictures again: they take turns
+    for _ in 0..70 {
+        b.build(&DisplayList::new(), &FontCollection::new(), 200, 40, 1.0);
+    }
+    b.sprites.reset();
+    b.build(&dl, &FontCollection::new(), 200, 40, 1.0);
+    assert_eq!((pictures_shown(&b).len(), b.stats().images_waiting), (1, 2));
+}
+
+/// A glyph atlas over its budget is made new. The pictures stay.
+#[test]
+fn a_reset_of_glyphs_and_paths_keeps_the_pictures() {
+    let (fonts, font) = fonts();
+    // one page of 64 x 64 for glyphs: the second glyph page is over the budget
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: 64 * 64, ..Default::default() });
+    let picture = Arc::new(crate::Image::new(30, 30, vec![0xFF12_3456; 900]));
+    let frame = |b: &mut Builder, word: &str| {
+        let mut dl = DisplayList::new();
+        dl.image(Rect::new(0.0, 0.0, 30.0, 30.0), picture.clone());
+        dl.glyphs(0xFFFF_FFFF, text(&fonts, font, word, 40.0, 30.0, 24.0));
+        b.build(&dl, &fonts, 400, 60, 1.0);
+    };
+    frame(&mut b, "abcdefghijklmnopqrstuvwxyz");
+    assert!(b.atlas().bytes() > 64 * 64 * 4 + 64 * 64, "glyphs over their budget: {}", b.atlas().bytes());
+    let resets = b.stats().atlas_resets;
+    frame(&mut b, "ab");
+    assert_eq!(b.stats().atlas_resets, resets + 1, "the glyphs were made new");
+    assert_eq!((b.stats().sprites_drawn, b.stats().pictures.made), (2, 1), "two glyphs, and the picture was not made again");
+    assert_eq!(pictures_shown(&b).len(), 1);
+    assert_eq!(pictures_shown(&b)[0].0, 0xFF12_3456);
 }
 
 #[test]

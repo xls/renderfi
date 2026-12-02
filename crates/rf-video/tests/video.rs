@@ -191,6 +191,44 @@ fn a_paused_video_shows_its_first_frame_and_does_no_work() {
 }
 
 #[test]
+fn preload_says_how_much_is_decoded_before_the_video_plays() {
+    // auto (and no preload at all): a second of frames waits, the first shows
+    for attrs in [r#"src="long" preload="auto""#, r#"src="long""#] {
+        let mut s = stage(attrs);
+        assert_eq!(s.step(0.0), Some(0), "{attrs}");
+        let state = s.state();
+        assert_eq!((state.ready, state.buffered), (Ready::Frame, 10), "{attrs}: the next 10 frames are held");
+        assert!(s.sleeps(), "{attrs}: holding frames wakes nothing");
+        // it plays from the frames it holds, with no wait
+        s.set("paused", false);
+        assert_eq!(s.events(), ["meta 3", "playing 0"]);
+        assert_eq!(s.step(0.1), Some(1));
+        assert_eq!(s.step(0.1), Some(2));
+    }
+    // metadata: the size, the length and the first frame; nothing more until it plays
+    let mut s = stage(r#"src="long" preload="metadata""#);
+    assert_eq!(s.step(0.0), Some(0));
+    let state = s.state();
+    assert_eq!((state.ready, state.width, state.duration, state.buffered), (Ready::Frame, 4, 3.0, 0));
+    s.set("paused", false);
+    assert_eq!(s.step(0.1), Some(1));
+    assert!(s.state().buffered > 0, "playing decodes ahead");
+    // none: nothing is opened until it plays
+    let mut s = stage(r#"src="long" preload="none""#);
+    assert_eq!(s.step(0.0), None);
+    assert!(s.events().is_empty());
+    assert_eq!((s.state().ready, s.state().buffered), (Ready::Nothing, 0));
+    // with a decoder thread too
+    let mut s = stage_with(r#"src="long" preload="auto""#, true);
+    let started = renderfi::time::Instant::now();
+    while s.state().buffered < 10 && started.elapsed().as_secs() < 20 {
+        s.step(0.0);
+        std::thread::yield_now();
+    }
+    assert_eq!(s.state().buffered, 10);
+}
+
+#[test]
 fn current_time_seeks_paused_and_playing() {
     let mut s = stage(r#"src="clip""#);
     assert_eq!(s.step(0.0), Some(0));

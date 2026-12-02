@@ -910,6 +910,14 @@ it at the moment of the change. C: `rfPlayHaptic(app, RF_HAPTIC_SELECTION)`
 (`RF_EMPTY` without haptics). The headless platform records the calls
 (`platform.haptic_calls()`), for tests.
 
+On iOS the first haptic of a kind can come late: the taptic engine must
+wake first. `platform.prepare_haptic(Haptic::Selection)` wakes it for a few
+seconds and keeps the generator of that kind. Call it a moment before the
+haptic may play: when a picker opens, when a question shows. It is cheap,
+and a second call does no harm. It returns false on other systems, which
+have nothing to get ready. C: `rfPrepareHaptic(app, RF_HAPTIC_SELECTION)`
+(`RF_EMPTY` there).
+
 ## Screen readers
 
 `rf_app::accessibility(&platform, name)` connects the accessibility tree to the screen reader of the OS:
