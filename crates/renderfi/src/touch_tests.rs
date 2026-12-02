@@ -73,7 +73,7 @@ fn a_finger_drag_scrolls_a_list_and_is_not_a_click() {
     assert!(events(&a, "row").iter().all(|e| *e != "click"));
     assert!(!has(&ui, r1, state::ACTIVE), "the press became a scroll: nothing looks pressed");
     finger(&mut ui, 0.03, PointerPhase::Move, 1, 50.0, 10.0);
-    assert_eq!(ui.scroll_offset(l).1, 30.0, "the content moved with the finger (40 to 10)");
+    assert_eq!(ui.scroll_offset(l).1, 20.0, "the content moved with the finger (40 to 10), less the slop");
     let a = finger(&mut ui, 0.04, PointerPhase::Up, 1, 50.0, 10.0);
     assert!(!events(&a, "row").contains(&"click"), "a scroll is not a click: {a:?}");
     // the mouse does not drag a plain scroll container
@@ -88,7 +88,7 @@ fn a_quick_flick_flings_on_and_a_touch_stops_it() {
     let (mut ui, l) = list("");
     let (_, t) = drag(&mut ui, 0.0, 50.0, 90.0, 30.0, 6);
     let lifted = ui.scroll_offset(l).1;
-    assert_eq!(lifted, 60.0);
+    assert_eq!(lifted, 50.0, "60 px, less the slop");
     assert!(ui.is_animating(), "it flings on");
     let later = at(&mut ui, t + 0.2, l);
     assert!(later > lifted + 20.0, "the fling went on: {lifted} then {later}");
@@ -195,11 +195,11 @@ fn two_fingers_elsewhere_scroll_together_and_are_not_a_click() {
     // both go up 40 px: the middle moves 40 px, the list follows
     finger(&mut ui, 0.02, PointerPhase::Move, 1, 30.0, 40.0);
     finger(&mut ui, 0.03, PointerPhase::Move, 2, 70.0, 40.0);
-    assert_eq!(ui.scroll_offset(l).1, 40.0, "the middle moved 20 px, then 20 px more");
+    assert_eq!(ui.scroll_offset(l).1, 30.0, "the middle moved 20 px, then 20 px more (the slop is not scrolled)");
     // one finger leaves: the press keeps its place, the other one goes on
     finger(&mut ui, 0.04, PointerPhase::Up, 2, 70.0, 40.0);
     finger(&mut ui, 0.05, PointerPhase::Move, 1, 30.0, 30.0);
-    assert_eq!(ui.scroll_offset(l).1, 50.0);
+    assert_eq!(ui.scroll_offset(l).1, 40.0);
     let a = finger(&mut ui, 0.06, PointerPhase::Up, 1, 30.0, 30.0);
     assert!(!events(&a, "row").contains(&"click"));
     // two fingers that did not move: no click either
@@ -224,7 +224,7 @@ fn a_tap_gives_the_focus_and_a_scroll_keeps_it() {
     assert!(ui.takes_text(), "the field is edited: the platform shows the on-screen keyboard");
     // a drag that starts on another field scrolls the form; the focus stays
     let (_, _) = drag(&mut ui, 1.0, 50.0, 45.0, 5.0, 4);
-    assert_eq!(ui.scroll_offset(form).1, 40.0, "a drag on a field scrolls");
+    assert_eq!(ui.scroll_offset(form).1, 30.0, "a drag on a field scrolls (40 px, less the slop)");
     assert_eq!(ui.focused(), Some(f0), "a scroll does not move the focus");
     assert!(ui.selection().is_some_and(|(n, a, b)| n == f0 && a == b), "and selects nothing");
     let _ = f1;
@@ -240,10 +240,10 @@ fn touch_action_limits_what_a_finger_scrolls() {
     assert_eq!(ui.scroll_offset(l).1, 0.0, "none: nothing");
     let (mut ui, l) = list("touch-action: manipulation");
     drag(&mut ui, 0.0, 50.0, 80.0, 20.0, 4);
-    assert_eq!(ui.scroll_offset(l).1, 60.0, "manipulation: pans as auto");
+    assert_eq!(ui.scroll_offset(l).1, 50.0, "manipulation: pans as auto");
     let (mut ui, l) = list("touch-action: pan-y pinch-zoom");
     drag(&mut ui, 0.0, 50.0, 80.0, 20.0, 4);
-    assert_eq!(ui.scroll_offset(l).1, 60.0, "pan-y pinch-zoom: vertical pans");
+    assert_eq!(ui.scroll_offset(l).1, 50.0, "pan-y pinch-zoom: vertical pans");
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn a_pen_hovers_like_a_mouse_and_scrolls_like_a_finger() {
     pen(&mut ui, 0.01, PointerPhase::Down, 50.0, 80.0);
     pen(&mut ui, 0.02, PointerPhase::Move, 50.0, 40.0);
     pen(&mut ui, 0.03, PointerPhase::Up, 50.0, 40.0);
-    assert_eq!(ui.scroll_offset(l).1, 40.0);
+    assert_eq!(ui.scroll_offset(l).1, 30.0, "40 px, less the slop");
     assert!(ui.hovered().is_some(), "and still hovers after it lifts");
     pen(&mut ui, 0.04, PointerPhase::Leave, 0.0, 0.0);
     assert_eq!(ui.hovered(), None, "until it goes out of range");

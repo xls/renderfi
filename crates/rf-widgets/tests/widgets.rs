@@ -824,3 +824,44 @@ fn html_form_controls_are_widgets() {
     t.click(id("cb"));
     t.expect(id("cb")).unchecked();
 }
+
+// ---- fingers ------------------------------------------------------------------------
+
+/// A finger that starts on a widget scrolls the list around it, as in a
+/// phone's browser (gap 533 of the Litty port); a slider keeps its drag,
+/// and a tap still works the widget.
+#[test]
+fn a_finger_drag_from_a_widget_scrolls_the_list_and_a_slider_keeps_its_drag() {
+    let mut t = Test::open(
+        r#"<box style="width: 800; height: 600">
+  <box id="list" style="flex-direction: column; width: 300; height: 300; overflow: scroll">
+    <button id="b" on-click="save" style="height: 60; flex-shrink: 0">Save</button>
+    <checkbox id="cb" on-change="cb" style="height: 60; flex-shrink: 0">Agree</checkbox>
+    <toggle id="tg" on-change="tg" style="height: 60; flex-shrink: 0"/>
+    <slider id="sl" min="0" max="100" value="50" on-change="sl" style="width: 214; height: 60; flex-shrink: 0"/>
+    <box style="height: 2000; flex-shrink: 0"/>
+  </box>
+</box>"#,
+    );
+    let list = t.by_id("list");
+    for widget in ["b", "cb", "tg"] {
+        t.ui.set_scroll_offset(list, 0.0, 0.0);
+        t.frame();
+        let actions = t.touch_drag_by(id(widget), 0.0, -40.0).0;
+        assert_eq!(t.ui.scroll_offset(list).1, 40.0 - renderfi::TOUCH_SLOP, "a finger drags up from #{widget}");
+        assert_eq!(Test::names(&actions), [] as [&str; 0], "and works nothing (#{widget})");
+        t.ui.set_scroll_offset(list, 0.0, 0.0);
+        t.advance(2.0);
+    }
+    t.expect(id("cb")).unchecked();
+    // the slider keeps its drag: the value follows the finger, the list stays
+    let sl = t.by_id("sl");
+    let (x, y) = t.center_of(sl);
+    t.touch_drag_steps((x, y), (x + 60.0, y), 4);
+    assert!(slider::value(&t.ui, sl) > 70.0, "the slider follows the finger: {}", slider::value(&t.ui, sl));
+    assert_eq!(t.ui.scroll_offset(list), (0.0, 0.0));
+    // a tap still clicks
+    let (x, y) = t.at("b");
+    let actions = t.touch_drag_steps((x, y), (x, y), 1).0;
+    assert_eq!(Test::names(&actions), ["save/click"]);
+}

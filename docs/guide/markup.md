@@ -402,7 +402,7 @@ This is the same in every language, so a C or Python app works exactly like a Ru
 |---|---|---|
 | `on-click` | `click` | the node, or a child without its own handler, is clicked (press and release on it) |
 | `on-press` | `press` | a pointer button goes down on it (`button` says which one) |
-| `on-release` | `release` | a pointer button goes up on it |
+| `on-release` | `release`, `cancel` | a pointer button goes up on it. `cancel` comes in place of `release` when the press is taken away: a finger's drag became a scroll, or the system took the pointer (the web's `pointercancel`). No click follows a `cancel` |
 | `on-double-click` | `double-click` | a second click on the same node within 0.4 s (after the `click`) |
 | `on-key` | `key` | a key goes down while the node (or a child) has the focus. `key` and `mods` say which |
 | `on-hover` | `enter`, `leave` | the pointer enters or leaves the node |
@@ -595,15 +595,21 @@ A platform that knows the device of a pointer sends `Input::Pointer(PointerEvent
 
 The engine then treats a finger as a phone's browser does. Markup and CSS do not change:
 
-- **A drag scrolls.** A finger that moves more than 10 px (`TOUCH_SLOP`) drags the scroll container under it and flings on when it lifts (it springs back or stops at the edge, as `ScrollConfig::rubber_band` says). Every scroll container takes finger drags, not only `scroll-drag: mouse` ones. `touch-action` on the node and the nodes up to the container says which pans it may take: `auto` and `manipulation` both, `pan-x` or `pan-y` one, `none` none (a drawing canvas). A touch on a list that still flings stops it, and is not a click.
-- **A press that becomes a scroll is cancelled**: the button loses `:active` and gets no click. A drag that starts on a text field scrolls too. Plain text is not selected.
+- **A drag scrolls.** A finger that moves more than 10 px (`TOUCH_SLOP`) drags the scroll container under it and flings on when it lifts (it springs back or stops at the edge, as `ScrollConfig::rubber_band` says). Every scroll container takes finger drags, not only `scroll-drag: mouse` ones. The first 10 px are not scrolled, so the content does not jump when the drag starts (Chromium does the same with its 15 px).
+- **It does not matter what is under the finger.** The drag can start on a button, a link, a text field, a picture, a `<video>`, a node with `on-click` or `on-press`, a card of a sideways list. The nearest container that can scroll along the drag takes it: a card of a sideways list in a page scrolls the list when the finger goes sideways, and the page when it goes up or down. The mouse is different: it drags only `scroll-drag: mouse` containers.
+- **What keeps the drag for itself**, as a page does with `preventDefault` in a touch handler: `touch-action` (below), a node with `on-drag` (a slider, a number field), a `draggable` node with `drag-data`, a pan recognizer for its axis (`on-pan`, `on-swipe`), a node that the app gave the pointer to in its "press" action (`Ui::set_pointer_capture`), and a native widget that used the press (it returned `Handled::Yes`: the code editor, the node graph). A native widget that does not use the press (a video, a picture) keeps nothing.
+- **`touch-action`** on the node and the nodes up to the container says which pans the container may take: `auto` and `manipulation` both, `pan-x` or `pan-y` one, `none` none (a drawing canvas). The drag then moves the container only along those axes: a page with `touch-action: pan-y` does not move sideways under a diagonal drag.
+- **The axis lock.** A drag that starts mostly along one axis (at least twice as far as along the other when it passes the 10 px) scrolls only along that axis until the finger lifts, and so does its fling. A page that is pulled up does not drift sideways. A drag that starts on a diagonal moves both axes.
+- **An axis with `overflow: hidden` or `clip`** in a box that scrolls along the other axis is not moved by a finger, a fling or a rubber band.
+- **A touch on a list that still flings stops it**, and is not a click or a tap. The list then follows the finger at once along an axis that it scrolls. A move along another axis is a new drag: a row that swipes sideways (`on-pan`) gets its pan also when the finger came down while the list was still moving.
+- **A press that becomes a scroll is cancelled**: the button loses `:active` and gets no click, and `on-release` gets "cancel" in place of "release". A drag that starts on a text field scrolls too. Plain text is not selected.
 - **A tap is a click at once** (there is no wait for a double tap). The focus moves on the tap, not on the touch, so a finger that scrolls keeps the focus where it was. A tap on a text field gives it the focus and the caret; `Ui::takes_text` is then true, and the platform shows the on-screen keyboard (the web page focuses its hidden text field inside the tap's own event: browsers show the keyboard only then).
 - **A long press** (0.5 s held still) sends `on-long-press`. On a node without one it is a right click: "press" and "release" actions with `PointerButton::Secondary`, which is what opens context menus. No click follows.
 - **`:hover` does not stick.** A finger hovers only while it is down; when it lifts, `on-hover` gets "leave" and nothing has `:hover`. `:active` shows while it is down. A pen hovers like a mouse.
 - **Two fingers** over a node with `on-pinch` or `on-rotate` pinch and turn it: the press of the first finger is cancelled, and the actions get the scale and the angle. Elsewhere the middle of the two fingers moves the press, so a two-finger pan scrolls a list or drives `on-pan`. A press that had two fingers never clicks. More fingers are tracked and ignored.
 - A pen's barrel button is a plain right button press.
 
-`Ui::press_kind` says what made the last press, `Ui::touch_count` how many fingers are down. The tests are in `crates/renderfi/src/touch_tests.rs`.
+`Ui::press_kind` says what made the last press, `Ui::touch_count` how many fingers are down. The tests are in `crates/renderfi/src/touch_tests.rs` and `crates/renderfi/src/touch_scroll_tests.rs` (a drag from each kind of element).
 
 A layout that must look different on a phone asks CSS, as on the web: `@media (pointer: coarse)` and `(hover: none)` hold when the main pointer is a finger, `(any-pointer: coarse)` when a touch screen is there at all. The platform says which devices there are (see [@media](css.md#media)); `ui.set_pointer_devices` sets them by hand.
 

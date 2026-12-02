@@ -756,3 +756,76 @@ fn bound_attributes_drive_the_video_and_a_poster_can_come_later() {
     s.set("poster", "one.png");
     assert_eq!(drawn(&mut s), [(0x11_2233, 80.0, 80.0)]);
 }
+
+/// Gap 533 of the Litty port (its probe 533-touch-drag-from-video): a
+/// finger that starts a drag on a video scrolls the page around it, as
+/// from any other box. The video is a native widget that does not use the
+/// press, so it keeps no drag. Chromium scrolls 185 px for the same drag
+/// from every box (its slop of 15 px is not scrolled); renderfi's slop is
+/// 10 px.
+#[test]
+fn a_finger_drag_from_a_video_scrolls_the_page() {
+    use renderfi::{Input, PointerEvent, PointerKind, PointerPhase};
+    const PAGE: &str = r#"<link rel="preset" href="html">
+<body style="margin: 0">
+<div id="list" style="position: absolute; inset: 0; overflow-y: auto">
+  <div id="plain" style="height: 150px; background: #ccc">plain</div>
+  <button id="button" type="button" style="display: block; width: 100%; height: 150px" on-click="b.click">button</button>
+  <video id="video" src="none.mp4" muted playsinline on-click="v.click" style="display: block; width: 100%; height: 150px; background: #333"/>
+  <button id="button-video" type="button" style="display: block; width: 100%; height: 150px; padding: 0" on-click="bv.click"><video src="none.mp4" muted playsinline style="display: block; width: 100%; height: 150px; background: #333"/></button>
+  <div id="rail" style="display: flex; gap: 20px; height: 150px; overflow-x: auto">
+    <video id="card" src="none.mp4" muted playsinline style="flex: none; width: 300px; height: 150px"/>
+    <video src="none.mp4" muted playsinline style="flex: none; width: 300px; height: 150px"/>
+    <video src="none.mp4" muted playsinline style="flex: none; width: 300px; height: 150px"/>
+  </div>
+  <div style="height: 3000px; background: linear-gradient(#a33, #33a)"></div>
+</div>
+</body>"#;
+    let mut ui = Ui::with_threads(1);
+    rf_video::install(&mut ui).unwrap();
+    let root = ui.load_markup(PAGE).unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(400.0, 800.0);
+    let list = ui.find("list").unwrap();
+    let rail = ui.find("rail").unwrap();
+    // a finger goes down on the middle of `id`, moves by (dx, dy) in 12 moves 16 ms apart, rests and lifts
+    let drag_from = |ui: &mut Ui, id: &str, (dx, dy): (f32, f32)| {
+        ui.set_scroll_offset(list, 0.0, 0.0);
+        ui.update(400.0, 800.0);
+        let r = ui.screen_rect(ui.find(id).unwrap()).unwrap();
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let mut acts = Vec::new();
+        let mut step = |ui: &mut Ui, phase, x: f32, y: f32| {
+            acts.extend(ui.input(Input::Pointer(PointerEvent { phase, x, y, kind: PointerKind::Touch, id: 1, ..Default::default() })));
+            ui.set_time(ui.now() + 0.016);
+            ui.update(400.0, 800.0);
+        };
+        step(ui, PointerPhase::Down, x, y);
+        for i in 1..=12 {
+            step(ui, PointerPhase::Move, x + dx * i as f32 / 12.0, y + dy * i as f32 / 12.0);
+        }
+        for _ in 0..10 {
+            step(ui, PointerPhase::Move, x + dx, y + dy);
+        }
+        step(ui, PointerPhase::Up, x + dx, y + dy);
+        acts
+    };
+    let dragged = 200.0 - renderfi::TOUCH_SLOP;
+    for id in ["plain", "button", "video", "button-video", "card"] {
+        let acts = drag_from(&mut ui, id, (0.0, -200.0));
+        assert_eq!(ui.scroll_offset(list).1, dragged, "a finger drags up from #{id}");
+        assert!(acts.iter().all(|a| a.event != "click"), "a scroll from #{id} is not a click");
+    }
+    // a card of a sideways list that is a video: the list scrolls sideways
+    drag_from(&mut ui, "card", (-200.0, 0.0));
+    assert_eq!((ui.scroll_offset(rail).0, ui.scroll_offset(list).1), (dragged, 0.0), "a finger drags a video card sideways");
+    // a tap on the video is still a click
+    ui.set_scroll_offset(rail, 0.0, 0.0);
+    ui.update(400.0, 800.0);
+    let r = ui.screen_rect(ui.find("video").unwrap()).unwrap();
+    let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    let mut acts = ui.input(Input::Pointer(PointerEvent { phase: PointerPhase::Down, x, y, kind: PointerKind::Touch, id: 1, ..Default::default() }));
+    acts.extend(ui.input(Input::Pointer(PointerEvent { phase: PointerPhase::Up, x, y, kind: PointerKind::Touch, id: 1, ..Default::default() })));
+    assert!(acts.iter().any(|a| &*a.name == "v.click" && a.event == "click"), "a tap on the video clicks");
+}

@@ -389,6 +389,8 @@ public enum ActionEvent: Int32 {
     case transitionEnd = 52
     /// on-transitioncancel: a transition stopped before its end (a new value, display: none, the property left transition); payload the property name, dx the elapsed time (rfUpdate queues it)
     case transitionCancel = 53
+    /// on-release: the press was taken away (a finger's drag became a scroll, or the system took the pointer: the web's pointercancel); it comes in place of RF_ACTION_RELEASE, and no click follows
+    case cancel = 54
     /// The C value, for the C functions.
     public var c: RfActionEvent { RfActionEvent(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.

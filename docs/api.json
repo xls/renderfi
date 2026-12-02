@@ -298,7 +298,8 @@
       {"name": "RF_ACTION_TRANSITION_RUN", "value": 50, "doc": "on-transitionrun: a CSS transition was made (its delay may still run); payload the property name, dx the elapsed time (rfUpdate queues it)"},
       {"name": "RF_ACTION_TRANSITION_START", "value": 51, "doc": "on-transitionstart: a transition left its delay; payload the property name, dx the elapsed time (rfUpdate queues it)"},
       {"name": "RF_ACTION_TRANSITION_END", "value": 52, "doc": "on-transitionend: a transition ended; payload the property name, dx the elapsed time (rfUpdate queues it)"},
-      {"name": "RF_ACTION_TRANSITION_CANCEL", "value": 53, "doc": "on-transitioncancel: a transition stopped before its end (a new value, display: none, the property left transition); payload the property name, dx the elapsed time (rfUpdate queues it)"}
+      {"name": "RF_ACTION_TRANSITION_CANCEL", "value": 53, "doc": "on-transitioncancel: a transition stopped before its end (a new value, display: none, the property left transition); payload the property name, dx the elapsed time (rfUpdate queues it)"},
+      {"name": "RF_ACTION_CANCEL", "value": 54, "doc": "on-release: the press was taken away (a finger's drag became a scroll, or the system took the pointer: the web's pointercancel); it comes in place of RF_ACTION_RELEASE, and no click follows"}
     ]},
     {"kind": "enum", "name": "RfMotionKind", "type": "int32_t", "doc": "How rfSetMotion moves a value.", "values": [
       {"name": "RF_MOTION_KIND_SET", "value": 0, "doc": "Jump to `to` now (a finger that drags). A running motion stops."},
@@ -5192,6 +5193,7 @@
       {"name": "click", "handler": "on-click", "payload": "none", "doc": "The node (or a child without its own handler) was clicked."},
       {"name": "press", "handler": "on-press", "payload": "none", "doc": "A pointer button went down on the node."},
       {"name": "release", "handler": "on-release", "payload": "none", "doc": "A pointer button went up on the node."},
+      {"name": "cancel", "handler": "on-release", "payload": "none", "doc": "The press was taken away: a finger's drag became a scroll, or the system took the pointer (the web's pointercancel). It comes in place of release; no click follows."},
       {"name": "double-click", "handler": "on-double-click", "payload": "none", "doc": "A second click on the same node within 0.4 s."},
       {"name": "key", "handler": "on-key", "payload": "none", "doc": "A key was pressed while the node or a child had the focus (RfAction.key and character)."},
       {"name": "enter", "handler": "on-hover", "payload": "none", "doc": "The pointer entered the node."},

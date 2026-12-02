@@ -2333,6 +2333,8 @@ mod gesture_tests;
 #[cfg(test)]
 mod touch_tests;
 #[cfg(test)]
+mod touch_scroll_tests;
+#[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]
 mod rtl_tests;

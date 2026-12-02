@@ -249,6 +249,7 @@ enum ActionEvent {
     RF_ACTION_TRANSITION_START = 51,
     RF_ACTION_TRANSITION_END = 52,
     RF_ACTION_TRANSITION_CANCEL = 53,
+    RF_ACTION_CANCEL = 54,
 }
 
 // How rfSetMotion moves a value.

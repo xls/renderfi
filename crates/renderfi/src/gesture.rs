@@ -236,7 +236,7 @@ pub(crate) struct Arena {
     /// When the press went down.
     start: f64,
     /// No move past the slop yet: tap and long press are possible.
-    still: bool,
+    pub(crate) still: bool,
     /// How far the press may move and still be a tap (`Ui::drag_slop`).
     slop: f32,
     /// The long press fired: it won.
@@ -355,7 +355,11 @@ impl Ui {
     /// The pans that `node` takes for itself, so that a scroll container
     /// or recognizer above it does not get them: all for a node that
     /// takes every drag, the axis of a pan recognizer, the pans a native
-    /// widget keeps (its `touch-action` gives the others away).
+    /// widget keeps. A native widget keeps every pan while it holds the
+    /// pointer (it used the press), and else the pans that its
+    /// `touch-action` does not give away. One that did not use the press
+    /// and has `touch-action: auto` (a video, a picture) keeps none: a
+    /// finger that starts on it scrolls the page, as in a browser.
     pub(crate) fn drag_claim(&self, node: NodeId) -> TouchAction {
         if self.takes_every_drag(node) {
             return TouchAction::AUTO;
@@ -367,8 +371,7 @@ impl Ui {
         }
         if self.native.borrow().has(node) {
             let touch = self.touch_action(node);
-            // (a widget with touch-action: auto keeps every drag, as before)
-            let keeps = if touch == TouchAction::AUTO { TouchAction::AUTO } else { TouchAction { pan_x: !touch.pan_x, pan_y: !touch.pan_y } };
+            let keeps = if self.native_capture() == Some(node) { TouchAction::AUTO } else { TouchAction { pan_x: !touch.pan_x, pan_y: !touch.pan_y } };
             claim = TouchAction { pan_x: claim.pan_x || keeps.pan_x, pan_y: claim.pan_y || keeps.pan_y };
         }
         claim
@@ -604,7 +607,7 @@ impl Ui {
             return;
         }
         let (long, context) = (arena.long.clone(), arena.context);
-        if long.is_none() && context.is_none() || self.drag_scrolling() {
+        if long.is_none() && context.is_none() || self.drag_scroll_holds() {
             return;
         }
         if let Some(a) = self.input.gesture.as_mut() {

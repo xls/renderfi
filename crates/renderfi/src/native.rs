@@ -126,7 +126,8 @@ impl Size {
 /// Did the widget use the event? An unused wheel, key or text event goes on
 /// to the engine (scrolling, Tab, `on-key`). A used pointer press captures
 /// the pointer: moves and the release go to the widget until all buttons
-/// are up, also outside its box.
+/// are up, also outside its box. A press that is not used keeps no drag:
+/// a finger that starts on the widget scrolls the page around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handled {
     Yes,

@@ -123,6 +123,80 @@ fn pull_panel(ui: &mut Ui, (w, h): (f32, f32)) {
     ui.update(w, h);
 }
 
+/// One input of a finger, then a frame 16 ms later. The actions.
+fn touch(ui: &mut Ui, (w, h): (f32, f32), phase: renderfi::PointerPhase, x: f32, y: f32) -> Vec<renderfi::Action> {
+    use renderfi::{Input, PointerEvent, PointerKind};
+    let acts = ui.input(Input::Pointer(PointerEvent { phase, x, y, kind: PointerKind::Touch, id: 1, ..Default::default() }));
+    ui.set_time(ui.now() + 0.016);
+    ui.update(w, h);
+    acts
+}
+
+/// A finger drags by (dx, dy) from the middle of `id` in 12 moves, rests
+/// (no fling) and lifts. The actions.
+fn touch_drag(ui: &mut Ui, size: (f32, f32), id: &str, (dx, dy): (f32, f32)) -> Vec<renderfi::Action> {
+    use renderfi::PointerPhase::{Down, Move, Up};
+    let r = ui.screen_rect(ui.find(id).unwrap()).unwrap();
+    let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    let mut acts = touch(ui, size, Down, x, y);
+    for i in 1..=12 {
+        let k = i as f32 / 12.0;
+        acts.extend(touch(ui, size, Move, x + dx * k, y + dy * k));
+    }
+    for _ in 0..10 {
+        acts.extend(touch(ui, size, Move, x + dx, y + dy));
+    }
+    acts.extend(touch(ui, size, Up, x + dx, y + dy));
+    acts
+}
+
+/// Gap 533: a finger drags 200 px up from each box: the page scrolls
+/// 200 px less the slop, and nothing is clicked. Then a drag of 200 px
+/// to the left on a card: the sideways list scrolls, the page stays (the
+/// step checks each drag itself: the dump does not show a scroll offset).
+fn drag_from_each(ui: &mut Ui, size: (f32, f32)) {
+    let list = ui.find("list").unwrap();
+    for id in ["plain", "button", "link", "press", "input", "video", "button-video", "card"] {
+        ui.set_scroll_offset(list, 0.0, 0.0);
+        ui.update(size.0, size.1);
+        let acts = touch_drag(ui, size, id, (0.0, -200.0));
+        assert_eq!(ui.scroll_offset(list).1, 200.0 - renderfi::TOUCH_SLOP, "a finger drags up from #{id}");
+        let events: Vec<String> = acts.iter().map(|a| format!("{}:{}", a.name, a.event)).collect();
+        assert!(!events.iter().any(|e| e.ends_with(":click")), "a scroll from #{id} is not a click: {events:?}");
+        if id == "press" {
+            assert_eq!(events, ["p.press:press", "p.release:cancel"], "the press ends with a cancel (pointercancel)");
+        }
+    }
+    ui.set_scroll_offset(list, 0.0, 0.0);
+    ui.update(size.0, size.1);
+    touch_drag(ui, size, "card", (-200.0, 0.0));
+    let rail = ui.find("rail").unwrap();
+    assert_eq!((ui.scroll_offset(rail), ui.scroll_offset(list)), ((200.0 - renderfi::TOUCH_SLOP, 0.0), (0.0, 0.0)), "a finger drags a card sideways");
+}
+
+/// Gap 532: a flick up on the list, and while it still flings a swipe of
+/// 200 px to the left on the box; the app moves the box by the pan.
+fn swipe_during_fling(ui: &mut Ui, size: (f32, f32)) {
+    use renderfi::PointerPhase::{Down, Move, Up};
+    touch(ui, size, Down, 200.0, 700.0);
+    for i in 1..=4 {
+        touch(ui, size, Move, 200.0, 700.0 - 40.0 * i as f32);
+    }
+    touch(ui, size, Up, 200.0, 540.0);
+    for _ in 0..5 {
+        ui.set_time(ui.now() + 0.016);
+        ui.update(size.0, size.1);
+    }
+    assert!(ui.is_scrolling(), "the list flings on");
+    let acts = touch_drag(ui, size, "swipe", (-200.0, 0.0));
+    let pans: Vec<&str> = acts.iter().filter(|a| &*a.name == "swipe.pan").map(|a| a.event).collect();
+    assert!(pans.first() == Some(&"pan-start") && pans.last() == Some(&"pan-end"), "the swipe pans: {pans:?}");
+    let dx = acts.iter().rev().find(|a| &*a.name == "swipe.pan").map_or(0.0, |a| a.dx);
+    let swipe = ui.find("swipe").unwrap();
+    ui.set_style(swipe, &format!("height: 200px; background: #36c; touch-action: pan-y; transform: translateX({dx}px)")).unwrap();
+    ui.update(size.0, size.1);
+}
+
 /// The styles of the component style probe: one with a value, one with none.
 fn chip_styles(ui: &mut Ui) {
     ui.set_data("chip.red", "color: rgb(255, 0, 0)");
@@ -186,6 +260,11 @@ const PROBES: &[Probe] = &[
     .with(probe_files),
     // a finger that pulls down from a list at its top pans the drawer around it (Chromium: 300 -> 380, the list stays)
     probe("pan-around-scroller.rfml", 400.0, 600.0, &["#panel sy = 380", "#content sy = #list sy", "#list sy = 420"]).then(pull_panel),
+    // a finger that starts on any element scrolls the page, and a card of a sideways list scrolls the list
+    // (gap 533; Chromium: 185 from every box with its slop of 15 px, renderfi 190 with its 10 px)
+    probe("533-touch-drag-from-any-element.rfml", 400.0, 800.0, &["#list sy = 0", "#rail sx = 0"]).then(drag_from_each),
+    // a swipe that starts while the page still flings pans (gap 532): the touch stops the fling
+    probe("532-swipe-during-fling.rfml", 400.0, 800.0, &["#swipe sx = -200"]).then(swipe_during_fling),
     // a flex: 1 item keeps its min-content width (Chromium 186, 190 + 190)
     probe("flex1-min-content-floor.rfml", 412.0, 300.0, &["#a x = 0", "#a w = 186", "#b x = 190", "#b w = 190"]),
     // a leading space of a text that is its own flex item collapses

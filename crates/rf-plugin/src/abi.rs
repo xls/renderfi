@@ -434,6 +434,8 @@ pub const RF_ACTION_TRANSITION_START: RfActionEvent = 51;
 pub const RF_ACTION_TRANSITION_END: RfActionEvent = 52;
 /// on-transitioncancel: a transition stopped before its end (a new value, display: none, the property left transition); payload the property name, dx the elapsed time (rfUpdate queues it)
 pub const RF_ACTION_TRANSITION_CANCEL: RfActionEvent = 53;
+/// on-release: the press was taken away (a finger's drag became a scroll, or the system took the pointer: the web's pointercancel); it comes in place of RF_ACTION_RELEASE, and no click follows
+pub const RF_ACTION_CANCEL: RfActionEvent = 54;
 
 /// How rfSetMotion moves a value.
 pub type RfMotionKind = i32;

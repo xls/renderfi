@@ -341,6 +341,7 @@ typedef enum RfActionEvent {
     RF_ACTION_TRANSITION_START = 51, /* on-transitionstart: a transition left its delay; payload the property name, dx the elapsed time (rfUpdate queues it) */
     RF_ACTION_TRANSITION_END = 52, /* on-transitionend: a transition ended; payload the property name, dx the elapsed time (rfUpdate queues it) */
     RF_ACTION_TRANSITION_CANCEL = 53, /* on-transitioncancel: a transition stopped before its end (a new value, display: none, the property left transition); payload the property name, dx the elapsed time (rfUpdate queues it) */
+    RF_ACTION_CANCEL = 54, /* on-release: the press was taken away (a finger's drag became a scroll, or the system took the pointer: the web's pointercancel); it comes in place of RF_ACTION_RELEASE, and no click follows */
     RF_ACTION_EVENT_MAX_ENUM = 0x7FFFFFFF
 } RfActionEvent;
 
