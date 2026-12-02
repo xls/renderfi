@@ -136,11 +136,11 @@ cat > "$work/AndroidManifest.xml" <<EOF
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x403000" android:required="false"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
-    <application android:label="$name" android:hasCode="false" android:extractNativeLibs="false"
+    <application android:label="$name" android:hasCode="true" android:extractNativeLibs="false"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <!-- one activity for the app's whole life: no new one on a turn,
              a size change or a dark mode switch (the app gets Resized) -->
-        <activity android:name="android.app.NativeActivity" android:exported="true"
+        <activity android:name="com.renderfi.RenderfiActivity" android:exported="true"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale"
             android:windowSoftInputMode="adjustResize">
@@ -154,6 +154,12 @@ cat > "$work/AndroidManifest.xml" <<EOF
 </manifest>
 EOF
 "$build_tools/aapt2" link -o "$work/base.apk" --manifest "$work/AndroidManifest.xml" -I "$platform/android.jar"
+# the Java side: RenderfiActivity (crates/rf-platform/android), as classes.dex
+java_src=crates/rf-platform/android/com/renderfi/RenderfiActivity.java
+mkdir -p "$work/classes" "$work/dex"
+javac -nowarn --release 11 -classpath "$platform/android.jar" -d "$work/classes" "$java_src"
+"$build_tools/d8" --min-api "$min" --lib "$platform/android.jar" --output "$work/dex" $(find "$work/classes" -name '*.class')
+(cd "$work/dex" && zip -q -0 ../base.apk classes.dex)
 # the library stored, not compressed (extractNativeLibs false), aligned to
 # 16 KB pages
 (cd "$work" && zip -q -0 -r base.apk lib)
@@ -197,7 +203,7 @@ fi
 # rf-platform reads at start (`NAME=value;...`, at most 91 bytes)
 app_env=$(env | grep -E '^RF_' | grep -v '^RF_ANDROID_' | tr '\n' ';' | sed 's/;$//')
 "$adb" -s "$serial" shell setprop debug.renderfi.env "'$app_env'"
-set -- shell am start -S -n "$app_id/android.app.NativeActivity"
+set -- shell am start -S -n "$app_id/com.renderfi.RenderfiActivity"
 "$adb" -s "$serial" logcat -c
 "$adb" -s "$serial" "$@" >/dev/null
 echo "== $app_id runs on $serial"

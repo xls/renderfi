@@ -52,7 +52,7 @@ use ffi::*;
 // ---------------------------------------------------------------------------
 
 /// What the activity's callbacks tell the app thread.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Note {
     WindowCreated,
     WindowResized,
@@ -67,6 +67,15 @@ enum Note {
     Configuration,
     LowMemory,
     Destroy,
+    /// The system bars and the cutout (top, right, bottom, left) and the
+    /// keyboard's height, in pixels (`RenderfiActivity.nativeInsets`).
+    Insets([i32; 5]),
+    /// Text the keyboard typed.
+    Text(String),
+    /// The keyboard's composing text (empty: none).
+    Preedit(String),
+    /// A key the keyboard sent (an Android key code: delete, Enter).
+    Key(i32),
 }
 
 /// Shared by the two threads. Raw pointers as `usize`, so it is `Send`.
@@ -128,6 +137,14 @@ fn note_and_wait(n: Note) {
 pub unsafe extern "C" fn ANativeActivity_onCreate(act: *mut ANativeActivity, _saved: *mut c_void, _saved_size: usize) {
     log_to_logcat();
     env_from_property();
+    // SAFETY: Android gives a live activity.
+    unsafe { app_folders(act) };
+    // the Java side (RenderfiActivity): calls into it, and its answers
+    // SAFETY: the activity's VM, the env of this thread and its object.
+    unsafe {
+        rf_jni::set_activity((*act).vm, (*act).env, (*act).clazz);
+        register_natives((*act).env, (*act).clazz);
+    }
     // SAFETY: Android gives a live activity with its callback table.
     unsafe {
         let cb = &mut *(*act).callbacks;
@@ -182,6 +199,47 @@ fn run_main() {
         // SAFETY: the live activity; this may be called from any thread.
         unsafe { ANativeActivity_finish(act as *mut ANativeActivity) };
     }
+}
+
+/// The native methods of `RenderfiActivity` that rf-platform answers (an
+/// app built without the class has none: then nothing is registered).
+unsafe fn register_natives(env: *mut c_void, activity: *mut c_void) {
+    use rf_jni::Native;
+    unsafe extern "C" fn insets(_env: *mut c_void, _class: *mut c_void, top: i32, right: i32, bottom: i32, left: i32, keyboard: i32) {
+        note(Note::Insets([top, right, bottom, left, keyboard]));
+    }
+    unsafe extern "C" fn text(env: *mut c_void, _class: *mut c_void, s: *mut c_void) {
+        // SAFETY: Java gives its env and a String.
+        note(Note::Text(unsafe { java_text(env, s) }));
+    }
+    unsafe extern "C" fn preedit(env: *mut c_void, _class: *mut c_void, s: *mut c_void) {
+        // SAFETY: as above.
+        note(Note::Preedit(unsafe { java_text(env, s) }));
+    }
+    unsafe extern "C" fn key(_env: *mut c_void, _class: *mut c_void, code: i32) {
+        note(Note::Key(code));
+    }
+    let natives = [
+        Native { name: c"nativeInsets", signature: c"(IIIII)V", function: insets as *mut c_void },
+        Native { name: c"nativeText", signature: c"(Ljava/lang/String;)V", function: text as *mut c_void },
+        Native { name: c"nativePreedit", signature: c"(Ljava/lang/String;)V", function: preedit as *mut c_void },
+        Native { name: c"nativeKey", signature: c"(I)V", function: key as *mut c_void },
+    ];
+    // SAFETY: the env of this thread and the live activity's class.
+    unsafe {
+        let Some(e) = rf_jni::env() else { return };
+        let _ = env;
+        let class = e.object_class(activity);
+        if e.register_natives(class, &natives).is_err() {
+            eprintln!("rf-platform: the activity is not RenderfiActivity: no keyboard, insets or haptics");
+        }
+    }
+}
+
+/// The text of a Java string given to a native method.
+unsafe fn java_text(_env: *mut c_void, s: *mut c_void) -> String {
+    // (the native method runs on Android's main thread: its env)
+    rf_jni::env().map(|e| unsafe { e.text(s) }).unwrap_or_default()
 }
 
 unsafe extern "C" fn on_start(_a: *mut ANativeActivity) {
@@ -266,6 +324,34 @@ fn env_from_property() {
     });
 }
 
+/// An Android app has no home: `HOME` is the app's private files folder
+/// and `XDG_CACHE_HOME` its cache folder (next to it), so code that keeps
+/// files there (the font cache of rf-text, saved state) has a place. Set
+/// before the app thread starts.
+unsafe fn app_folders(act: *mut ANativeActivity) {
+    // SAFETY: a live activity; its path is a NUL-terminated string or null.
+    let files = unsafe {
+        let p = (*act).internalDataPath;
+        if p.is_null() {
+            return;
+        }
+        std::path::PathBuf::from(std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned())
+    };
+    let home_is_set = std::env::var_os("HOME").is_some_and(|h| h != "/" && !h.is_empty());
+    // SAFETY: on Android's main thread before the app thread starts:
+    // nothing else reads the environment yet.
+    unsafe {
+        if !home_is_set {
+            std::env::set_var("HOME", &files);
+        }
+        if std::env::var_os("XDG_CACHE_HOME").is_none()
+            && let Some(data) = files.parent()
+        {
+            std::env::set_var("XDG_CACHE_HOME", data.join("cache"));
+        }
+    }
+}
+
 /// Sends stdout and stderr to the system log, a line at a time (an app's
 /// output goes nowhere on Android otherwise).
 fn log_to_logcat() {
@@ -344,6 +430,8 @@ struct Shared {
     started: Cell<bool>,
     touches: RefCell<Touches>,
     mods: Cell<Modifiers>,
+    /// The last insets from the Java side (they can come before the window).
+    insets: Cell<Option<[i32; 5]>>,
 }
 
 thread_local! {
@@ -449,6 +537,41 @@ impl Shared {
                     }
                 }
                 Note::LowMemory => self.push(Event::Lifecycle { window: WindowId::APP, change: Lifecycle::LowMemory }),
+                Note::Insets(i) => {
+                    self.insets.set(Some(i));
+                    for w in self.windows.borrow().iter() {
+                        w.insets.set(Some(i));
+                        w.refresh_size(true);
+                    }
+                }
+                Note::Text(text) => {
+                    if let Some(w) = self.windows.borrow().first()
+                        && w.ime_allowed.get()
+                    {
+                        // a new line from the keyboard is the Enter key
+                        for (i, part) in text.split('\n').enumerate() {
+                            if i > 0 {
+                                self.tap(w.id, crate::Key::Enter);
+                            }
+                            if !part.is_empty() {
+                                self.push(Event::Text { window: w.id, text: part.to_string() });
+                            }
+                        }
+                    }
+                }
+                Note::Preedit(text) => {
+                    if let Some(w) = self.windows.borrow().first()
+                        && w.ime_allowed.get()
+                    {
+                        let cursor = (!text.is_empty()).then_some((text.len(), text.len()));
+                        self.push(Event::ImePreedit { window: w.id, text, cursor });
+                    }
+                }
+                Note::Key(code) => {
+                    if let (Some(w), (Some(key), _)) = (self.windows.borrow().first(), android_key(code, false)) {
+                        self.tap(w.id, key);
+                    }
+                }
                 // The activity goes; the app does not. Android makes a new
                 // activity in the same process (a relaunch, or the user
                 // opens the app again): it gets this app thread and its
@@ -616,6 +739,15 @@ impl Shared {
     }
 }
 
+impl Shared {
+    /// A key the keyboard on the screen sent: a press and a release.
+    fn tap(&self, window: WindowId, key: crate::Key) {
+        let mods = Modifiers::default();
+        self.push(Event::Key { window, key: key.clone(), pressed: true, repeat: false, mods });
+        self.push(Event::Key { window, key, pressed: false, repeat: false, mods });
+    }
+}
+
 fn meta_mods(meta: i32) -> Modifiers {
     Modifiers { shift: meta & META_SHIFT_ON != 0, ctrl: meta & META_CTRL_ON != 0, alt: meta & META_ALT_ON != 0, logo: meta & META_META_ON != 0 }
 }
@@ -631,12 +763,20 @@ struct WindowState {
     pixels: Cell<(u32, u32)>,
     /// The part of the window not covered by the system's bars.
     content: Cell<Option<ARect>>,
+    /// The system bars and the cutout (top, right, bottom, left) and the
+    /// keyboard's height, in pixels, from the Java side; they win over
+    /// `content`.
+    insets: Cell<Option<[i32; 5]>>,
+    /// The part the keyboard covers, in logical pixels.
+    keyboard: Cell<Option<[f32; 4]>>,
     safe_area: Cell<[f32; 4]>,
     redraw: Cell<bool>,
     clock: Cell<DisplayClock>,
     /// A choreographer callback is posted.
     posted: Cell<bool>,
     ime_allowed: Cell<bool>,
+    /// The focused field's hints (`set_text_input`).
+    hints: RefCell<crate::TextInputHints>,
     /// The buffer size set for CPU frames.
     cpu_geometry: Cell<(u32, u32)>,
     shared: Rc<Shared>,
@@ -653,13 +793,23 @@ impl WindowState {
         // SAFETY: the live window (acquired).
         let (pw, ph) = unsafe { (ANativeWindow_getWidth(native as *mut ANativeWindow).max(1) as u32, ANativeWindow_getHeight(native as *mut ANativeWindow).max(1) as u32) };
         let size = (((pw as f32 / scale).round() as u32).max(1), ((ph as f32 / scale).round() as u32).max(1), scale);
-        let safe = match self.content.get() {
-            Some(r) if r.right > r.left && r.bottom > r.top => {
+        let keyboard = self.insets.get().filter(|i| i[4] > 0).map(|i| {
+            let h = i[4] as f32 / scale;
+            [0.0, ph as f32 / scale - h, pw as f32 / scale, h]
+        });
+        let keyboard_changed = keyboard != self.keyboard.replace(keyboard);
+        let safe = match (self.insets.get(), self.content.get()) {
+            (Some(i), _) => [i[0] as f32 / scale, i[1] as f32 / scale, i[2] as f32 / scale, i[3] as f32 / scale],
+            (None, Some(r)) if r.right > r.left && r.bottom > r.top => {
                 [r.top as f32 / scale, (pw as i32 - r.right).max(0) as f32 / scale, (ph as i32 - r.bottom).max(0) as f32 / scale, r.left as f32 / scale]
             }
             _ => [0.0; 4],
         };
-        let changed = size != self.size.replace(size) || (pw, ph) != self.pixels.replace((pw, ph)) || safe != self.safe_area.replace(safe);
+        // (every value is stored: no `||` that stops early)
+        let size_changed = size != self.size.replace(size);
+        let pixels_changed = (pw, ph) != self.pixels.replace((pw, ph));
+        let safe_changed = safe != self.safe_area.replace(safe);
+        let changed = keyboard_changed || size_changed || pixels_changed || safe_changed;
         if changed || always {
             trace!("android: window {}x{} px, {}x{} at scale {scale}, safe area {safe:?}", pw, ph, size.0, size.1);
             let mut events = self.shared.events.borrow_mut();
@@ -738,6 +888,7 @@ impl AndroidBackend {
             started: Cell::new(false),
             touches: RefCell::default(),
             mods: Cell::default(),
+            insets: Cell::new(None),
         });
         SHARED.with(|s| *s.borrow_mut() = Some(shared.clone()));
         activity().looper = looper as usize;
@@ -806,11 +957,14 @@ impl BackendImpl for AndroidBackend {
             size: Cell::new((0, 0, 0.0)),
             pixels: Cell::new((0, 0)),
             content: Cell::new(None),
+            insets: Cell::new(self.shared.insets.get()),
+            keyboard: Cell::new(None),
             safe_area: Cell::new([0.0; 4]),
             redraw: Cell::new(true),
             clock: Cell::new(DisplayClock::new(DEFAULT_FRAME_INTERVAL, FrameSource::Display)),
             posted: Cell::new(false),
             ime_allowed: Cell::new(false),
+            hints: RefCell::default(),
             cpu_geometry: Cell::new((0, 0)),
             shared: self.shared.clone(),
         });
@@ -850,6 +1004,23 @@ impl BackendImpl for AndroidBackend {
     fn appearance(&self) -> Appearance {
         self.shared.appearance.get()
     }
+
+    /// `View.performHapticFeedback` (RenderfiActivity.haptic).
+    fn haptic(&self, haptic: crate::Haptic) -> bool {
+        use crate::Haptic as H;
+        let kind = match haptic {
+            H::Selection => 0,
+            H::Light => 1,
+            H::Medium => 2,
+            H::Heavy => 3,
+            H::Soft => 4,
+            H::Rigid => 5,
+            H::Success => 6,
+            H::Warning => 7,
+            H::Error => 8,
+        };
+        rf_jni::call("haptic", "(I)Z", rf_jni::Ret::Bool, &[rf_jni::Value::Int(kind)], |_, v| matches!(v, rf_jni::Value::Bool(true))).unwrap_or(false)
+    }
 }
 
 struct AndroidWindow {
@@ -872,6 +1043,10 @@ impl WindowImpl for AndroidWindow {
 
     fn safe_area(&self) -> [f32; 4] {
         self.st.safe_area.get()
+    }
+
+    fn keyboard_rect(&self) -> Option<[f32; 4]> {
+        self.st.keyboard.get()
     }
 
     fn set_title(&mut self, _title: &str) {}
@@ -967,11 +1142,41 @@ impl WindowImpl for AndroidWindow {
         RawHandle::AndroidNdk { a_native_window: self.st.native.get() as *mut c_void }
     }
 
-    /// Not done yet (it needs the Java clipboard): the clipboard of the app.
-    fn set_selection(&mut self, _selection: Selection, _data: MimeData) {}
+    /// The system's clipboard: text, and HTML with it.
+    fn set_selection(&mut self, selection: Selection, data: MimeData) {
+        if selection != Selection::Clipboard {
+            return;
+        }
+        let text = data.items.iter().find(|d| crate::same_mime(&d.mime, crate::mime::TEXT)).and_then(|d| d.text()).map(|t| t.to_string());
+        let html = data.items.iter().find(|d| crate::same_mime(&d.mime, crate::mime::HTML)).and_then(|d| d.text()).map(|t| t.to_string());
+        let Some(text) = text.or_else(|| html.clone()) else { return };
+        let r = rf_jni::call_built(
+            "setClipboard",
+            "(Ljava/lang/String;Ljava/lang/String;)V",
+            rf_jni::Ret::Void,
+            |env| vec![rf_jni::Value::Object(env.string(&text)), rf_jni::Value::Object(html.as_deref().map_or(std::ptr::null_mut(), |h| env.string(h)))],
+            |_, _| (),
+        );
+        if let Err(e) = r {
+            trace!("android: clipboard: {e}");
+        }
+    }
 
+    /// The clipboard's text (other formats are not read yet).
     fn request_selection(&mut self, selection: Selection, want: Want) {
-        let e = Answer::for_want(self.st.id, selection, &want).event(None);
+        let text = (selection == Selection::Clipboard)
+            .then(|| rf_jni::call("clipboardText", "()Ljava/lang/String;", rf_jni::Ret::Object, &[], |env, v| match v {
+                // SAFETY: the method returns a String or null.
+                rf_jni::Value::Object(s) => (!s.is_null()).then(|| unsafe { env.text(s) }),
+                _ => None,
+            }))
+            .and_then(Result::ok)
+            .flatten();
+        let offers: Vec<String> = text.iter().map(|_| crate::mime::TEXT.to_string()).collect();
+        let e = match (super::clipboard::pick(&offers, |o| o.as_str(), &want), text) {
+            (Some(pick), Some(text)) => Answer::for_pick(self.st.id, selection, &want, &pick).event(Some(text.into_bytes())),
+            _ => Answer::for_want(self.st.id, selection, &want).event(None),
+        };
         self.st.shared.push(e);
     }
 
@@ -981,8 +1186,59 @@ impl WindowImpl for AndroidWindow {
         self.st.shared.push(Event::DragEnded { window: self.st.id, action: None });
     }
 
+    /// The keyboard on the screen shows while a field takes text (not for
+    /// `inputmode="none"`).
     fn set_ime_allowed(&mut self, allowed: bool) {
-        self.st.ime_allowed.set(allowed);
+        if self.st.ime_allowed.replace(allowed) == allowed {
+            return;
+        }
+        let show = allowed && self.st.hints.borrow().keyboard != crate::Keyboard::None;
+        if let Err(e) = rf_jni::call_void("showKeyboard", "(Z)V", &[rf_jni::Value::Bool(show)]) {
+            trace!("android: keyboard: {e}");
+        }
+    }
+
+    /// The field's hints, for the keyboard's next start.
+    fn set_text_input(&mut self, hints: &crate::TextInputHints) {
+        use crate::{Capitalize, EnterKey, Keyboard};
+        *self.st.hints.borrow_mut() = hints.clone();
+        // the numbers RenderfiActivity.setHints reads
+        let keyboard = match hints.keyboard {
+            Keyboard::Text | Keyboard::None => 0,
+            Keyboard::Search => 1,
+            Keyboard::Email => 2,
+            Keyboard::Url => 3,
+            Keyboard::Tel => 4,
+            Keyboard::Numeric => 5,
+            Keyboard::Decimal => 6,
+        };
+        let enter = match hints.enter {
+            EnterKey::Default => 0,
+            EnterKey::Enter => 1,
+            EnterKey::Done => 2,
+            EnterKey::Go => 3,
+            EnterKey::Next => 4,
+            EnterKey::Previous => 5,
+            EnterKey::Search => 6,
+            EnterKey::Send => 7,
+        };
+        let capitalize = match hints.capitalize {
+            Capitalize::None => 0,
+            Capitalize::Sentences => 1,
+            Capitalize::Words => 2,
+            Capitalize::Characters => 3,
+        };
+        use rf_jni::Value::{Bool, Int, Object};
+        let r = rf_jni::call_built(
+            "setHints",
+            "(IIIZZZLjava/lang/String;)V",
+            rf_jni::Ret::Void,
+            |env| vec![Int(keyboard), Int(enter), Int(capitalize), Bool(hints.autocorrect), Bool(hints.secure), Bool(hints.multiline), Object(env.string(&hints.autofill))],
+            |_, _| (),
+        );
+        if let Err(e) = r {
+            trace!("android: keyboard hints: {e}");
+        }
     }
 
     fn set_ime_cursor_area(&mut self, _x: f32, _y: f32, _width: f32, _height: f32) {}

@@ -1,0 +1,8 @@
+[package]
+name = "rf-jni"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Java VM of an Android app by hand: calls into the app's activity, strings, arrays, native methods. Empty on other targets"
+
+[dependencies]
