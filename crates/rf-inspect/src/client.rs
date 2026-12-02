@@ -112,7 +112,7 @@ impl Client {
                     stream = Some(s);
                     break;
                 }
-                Err(e) => failed = format!("cannot connect to {a}: {e} (is the app running with RF_INSPECT=remote or lan, and is the port forwarded?)"),
+                Err(e) => failed = nothing_answers(a.port(), &format!("cannot connect to {a}: {e}")),
             }
         }
         let stream = stream.ok_or(failed)?;
@@ -129,10 +129,15 @@ impl Client {
         if let Auth::Session(token) = auth {
             params.set("sessionId", pair::session_id(token));
         }
-        let hello = client.call("Inspector.pair", params)?;
+        // A forward (iproxy, adb forward) takes the connection on this
+        // computer and closes it when nothing listens on the device: the
+        // first call then ends with a reset or the end of the stream.
+        let port = with_port.rsplit_once(':').and_then(|(_, p)| p.parse().ok()).unwrap_or(pair::REMOTE_PORT);
+        let gone = |e: String| if is_gone(&e) { nothing_answers(port, &e) } else { e };
+        let hello = client.call("Inspector.pair", params).map_err(gone)?;
         let server_nonce = hello.get("serverNonce").as_str().and_then(pair::unhex).filter(|n| n.len() == 16).ok_or("the app's answer to Inspector.pair has no serverNonce")?;
         let proof = pair::hex(&pair::proof(&key, "client", &client_nonce, &server_nonce));
-        let info = client.call("Inspector.attach", Json::obj([("proof", proof.into())]))?;
+        let info = client.call("Inspector.attach", Json::obj([("proof", proof.into())])).map_err(gone)?;
         // the app must know the code too: a program that only listens on
         // the port cannot make this proof
         let expected = pair::hex(&pair::proof(&key, "server", &client_nonce, &server_nonce));
@@ -163,7 +168,7 @@ impl Client {
         }
         let code = match code {
             Some(code) => code.to_string(),
-            None => ask().ok_or_else(|| format!("{address} wants the pairing code that the app shows (--code)"))?,
+            None => ask().ok_or_else(|| format!("{address} wants the pairing code that the app shows (--code). {}", pair::WHERE_THE_CODE_IS))?,
         };
         let (client, info, session) = Client::connect_remote(address, &Auth::Code(&code))?;
         sessions::store(&dir, address, session.as_deref());
@@ -176,9 +181,9 @@ impl Client {
         self.next_id += 1;
         let id = self.next_id;
         let request = Json::obj([("id", id.into()), ("method", method.into()), ("params", params)]);
-        writeln!(self.writer, "{request}").and_then(|_| self.writer.flush()).map_err(|e| format!("the connection broke: {e}"))?;
+        writeln!(self.writer, "{request}").and_then(|_| self.writer.flush()).map_err(|e| format!("{BROKE}{e}"))?;
         loop {
-            let message = self.read(None)?.ok_or("the app closed the connection")?;
+            let message = self.read(None)?.ok_or(CLOSED)?;
             if message.get("id").as_i64() != Some(id) {
                 self.events.push_back(message);
                 continue;
@@ -216,8 +221,32 @@ impl Client {
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(format!("the connection broke: {e}")),
+                Err(e) => return Err(format!("{BROKE}{e}")),
             }
         }
     }
+}
+
+/// The start of the error of a connection that broke.
+const BROKE: &str = "the connection broke: ";
+/// The error of a connection that the other side ended.
+const CLOSED: &str = "the app closed the connection";
+
+/// The connection ended without an answer: reset, refused, or the end of
+/// the stream.
+fn is_gone(error: &str) -> bool {
+    error.starts_with(BROKE) || error == CLOSED
+}
+
+/// What to check when nothing answers on the device's `port`: the plain
+/// text for a person, with the system's own error (`detail`) after it.
+fn nothing_answers(port: u16, detail: &str) -> String {
+    format!(
+        "Nothing answered on the device's port {port}. Make sure that:\n\
+         - the app runs in the foreground and the phone is unlocked (iOS suspends apps in the background);\n\
+         - the app was started with RF_INSPECT=remote (or lan) and built with the feature remote-inspect (or as a debug build);\n\
+         - its log shows 'inspect: remote inspection on ..., pairing code ...' (scripts/remote_ios.sh --code, scripts/remote_android.sh --code);\n\
+         - the forward runs (scripts/remote_ios.sh: iproxy; scripts/remote_android.sh: adb forward).\n\
+         ({detail})"
+    )
 }

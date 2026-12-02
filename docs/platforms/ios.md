@@ -120,11 +120,11 @@ The profiler and the inspector of the desktop (`rf-inspect-ui`, `rf-inspect`) wo
 ```sh
 # the app listens on its own 127.0.0.1:47815 (a release build needs the feature)
 RF_INSPECT=remote scripts/build_ios.sh showcase --device --run --features rf-app/remote-inspect
-scripts/remote_ios.sh                       # iproxy 47815:47815 (brew install libimobiledevice)
+scripts/remote_ios.sh --code                # iproxy 47815:47815 and the pairing code (brew install libimobiledevice)
 cargo run --release -p rf-inspect-ui -- --connect 127.0.0.1:47815 --profiler
 ```
 
-The app shows the pairing code in a banner at the top and in its log. In the simulator no forward is needed: connect to `127.0.0.1:47815`. A debug build (`--profile dev`) has the listener; a release build, which the script makes, only with rf-app's feature `remote-inspect`. `RF_INSPECT=lan` listens on the Wi-Fi address: iOS asks the user for the local network permission, and `build_ios.sh` writes `NSLocalNetworkUsageDescription` into the `Info.plist` when `RF_INSPECT` has `lan` at build time (the traffic is not encrypted). The inspector's picture of the app needs the `cpu-renderer` feature in the device's build; the panel and the profiler work without it. See [Remote devices](../guide/inspecting.md#remote-devices). Not run on a device yet.
+The app shows the pairing code in a banner at the top of its screen, below the status bar, and writes it to the device log, where `scripts/remote_ios.sh --code` finds it. Keep the app in the foreground and the phone unlocked: iOS suspends an app in the background, and then nothing answers on the port. In the simulator no forward is needed: connect to `127.0.0.1:47815`. A debug build (`--profile dev`) has the listener; a release build, which the script makes, only with rf-app's feature `remote-inspect`. `RF_INSPECT=lan` listens on the Wi-Fi address: iOS asks the user for the local network permission, and `build_ios.sh` writes `NSLocalNetworkUsageDescription` into the `Info.plist` when `RF_INSPECT` has `lan` at build time (the traffic is not encrypted). The inspector's picture of the app needs the `cpu-renderer` feature in the device's build; the panel and the profiler work without it. See [Remote devices](../guide/inspecting.md#remote-devices). Not run on a device yet.
 
 ## Not done yet
 

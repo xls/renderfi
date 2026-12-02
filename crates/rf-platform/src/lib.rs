@@ -919,6 +919,16 @@ pub fn log_enabled() -> bool {
     backend::log_enabled()
 }
 
+/// Write a line for the developer to the system log, where it is seen
+/// when the app's stderr is not: on iOS the unified log (the Console app,
+/// `log stream`, `idevicesyslog`; `scripts/remote_ios.sh --code` reads
+/// the pairing code there). Elsewhere it does nothing: stderr reaches the
+/// developer there (rf-platform sends it to logcat on Android; on the web
+/// the console is `web::log`).
+pub fn system_log(text: &str) {
+    backend::system_log(text);
+}
+
 /// The buffer size for a logical size and a scale: `ceil(logical * scale)`,
 /// at least 1x1. This is the size to pass to [`Window::present`].
 pub fn physical_size(width: u32, height: u32, scale: f32) -> (u32, u32) {
@@ -1070,6 +1080,13 @@ impl Platform {
     /// The window gets a `RedrawRequested`. Real backends ignore the call.
     pub fn inject_subpixel(&mut self, window: WindowId, subpixel: Subpixel) {
         self.imp().inject_subpixel(window, subpixel);
+    }
+    /// Headless only: `window` now has these safe area insets (top,
+    /// right, bottom, left, in logical pixels; [`Window::safe_area`]), as
+    /// on a phone with a notch. The window gets a `Resized` at its size,
+    /// as on iOS and Android. Real backends ignore the call.
+    pub fn inject_safe_area(&mut self, window: WindowId, insets: [f32; 4]) {
+        self.imp().inject_safe_area(window, insets);
     }
     /// Headless only: the user drops `data` on `window` at (x, y). Queues
     /// `Event::Drop` with the item of the format the window accepted (see

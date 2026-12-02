@@ -61,6 +61,8 @@ struct WindowState {
     scale: f32,
     /// The stripe layout of the screen the window is "on" (`inject_subpixel`).
     subpixel: Subpixel,
+    /// The safe area insets (`inject_safe_area`): top, right, bottom, left.
+    safe_area: [f32; 4],
     /// A `RedrawRequested` for this window is already in the queue.
     redraw_queued: bool,
     last_frame: Option<(Vec<u32>, u32, u32)>,
@@ -339,6 +341,7 @@ impl BackendImpl for HeadlessBackend {
             height,
             scale: 1.0,
             subpixel: Subpixel::Unknown,
+            safe_area: [0.0; 4],
             redraw_queued: false,
             last_frame: None,
             ime: ImeState::default(),
@@ -484,6 +487,18 @@ impl BackendImpl for HeadlessBackend {
         }
     }
 
+    fn inject_safe_area(&mut self, window: WindowId, insets: [f32; 4]) {
+        let mut st = self.state.borrow_mut();
+        let State { windows, events, .. } = &mut *st;
+        let Some(w) = windows.get_mut(&window.0) else { return };
+        if w.safe_area == insets {
+            return;
+        }
+        w.safe_area = insets;
+        // as on iOS and Android: a `Resized` at the same size says it
+        events.push_back(Event::Resized { window, width: w.width, height: w.height, scale: w.scale });
+    }
+
     fn set_preferred_dark(&mut self, dark: Option<bool>) {
         self.state.borrow_mut().preferred_dark.push(dark);
     }
@@ -552,6 +567,10 @@ impl WindowImpl for HeadlessWindow {
 
     fn subpixel(&self) -> Subpixel {
         self.state.borrow().windows.get(&self.id.0).map_or(Subpixel::Unknown, |w| w.subpixel)
+    }
+
+    fn safe_area(&self) -> [f32; 4] {
+        self.state.borrow().windows.get(&self.id.0).map_or([0.0; 4], |w| w.safe_area)
     }
 
     fn position(&self) -> Option<(i32, i32)> {

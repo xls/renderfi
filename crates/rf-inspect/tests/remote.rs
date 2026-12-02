@@ -284,3 +284,28 @@ fn a_tool_keeps_the_session_and_asks_for_the_code_once() {
     });
     rf_util::env::set("RF_INSPECT_DIR", None);
 }
+
+/// A forward with nothing behind it (iproxy or adb forward while the app
+/// does not listen on the device: it is in the background, or started
+/// without RF_INSPECT=remote) takes the connection and ends it at once.
+/// The tool says what to check, not only "connection reset by peer".
+#[test]
+fn a_forward_with_no_app_behind_it_says_what_to_check() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let forward = std::thread::spawn(move || {
+        // like iproxy: take the connection, find nothing on the device, end it
+        let (stream, _) = listener.accept().unwrap();
+        drop(stream);
+    });
+    let err = Client::connect_remote(&address.to_string(), &Auth::Code("123456")).err().expect("nothing answers");
+    forward.join().unwrap();
+    let port = address.port();
+    assert!(err.starts_with(&format!("Nothing answered on the device's port {port}.")), "{err}");
+    assert!(err.contains("foreground") && err.contains("RF_INSPECT=remote") && err.contains("pairing code"), "{err}");
+
+    // nothing at all on the port (no forward runs): the same text
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let err = Client::connect_remote(&free.to_string(), &Auth::Code("123456")).err().expect("refused");
+    assert!(err.starts_with(&format!("Nothing answered on the device's port {}.", free.port())), "{err}");
+}

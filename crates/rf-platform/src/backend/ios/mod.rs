@@ -355,6 +355,17 @@ impl Shared {
     }
 }
 
+/// Writes `text` to the unified system log, where the Console app, `log
+/// stream` and `idevicesyslog` see it. An app's stderr goes nowhere on a
+/// device unless it was started with a console (`build_ios.sh --log`).
+pub fn system_log(text: &str) {
+    let _pool = Pool::new();
+    let format = nsstring("%@");
+    let text = nsstring(text);
+    // SAFETY: two live NSStrings; the format takes one object.
+    unsafe { NSLog(format.id(), text.id()) };
+}
+
 /// An `UIColor` as 0xAARRGGBB (sRGB), `None` when it has no RGB value.
 unsafe fn color_argb(color: Id) -> Option<u32> {
     if color.is_null() {

@@ -33,6 +33,8 @@
 # ANDROID_HOME is the SDK (adb is its platform-tools\adb.exe; else adb of
 # PATH). Nothing here goes over the network: adb forwards the port over USB
 # to the device's own 127.0.0.1, where the app listens.
+# Keep the app in the foreground and the screen on: in the background
+# the app may stop answering, and then nothing answers on the port.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "win_common.ps1")
@@ -66,7 +68,7 @@ while ($i -lt $argv.Count) {
     elseif ($a -eq "--code") { $code = $true }
     elseif ($a -eq "--remove") { $remove = $true }
     elseif ($a -eq "--help") {
-        Get-Content $PSCommandPath | Select-Object -First 35 | ForEach-Object { $_ -replace "^# ?", "" }
+        Get-Content $PSCommandPath | Select-Object -First 37 | ForEach-Object { $_ -replace "^# ?", "" }
         exit 0
     }
     else {
@@ -125,10 +127,11 @@ if ($code) {
     if ($line) {
         Write-Output "== $line"
     } else {
-        Write-Output "== no pairing code in the app's log yet: the app shows it in a banner at the top of its window"
+        Write-Output "== no pairing code in the app's log yet: the app shows it in a banner at the top of its screen"
         Write-Output "   (no banner: the app does not run with RF_INSPECT=remote, or it is a release build without the feature remote-inspect)"
     }
 }
 Write-Output "connect with:  rf-inspect-ui --connect 127.0.0.1:$localPort"
 Write-Output "          or:  rf-inspect --connect 127.0.0.1:$localPort tree"
+Write-Output "keep the app in the foreground and the screen on: in the background it may stop answering"
 exit 0

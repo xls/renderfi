@@ -64,6 +64,12 @@ mod android; // the NDK's native activity; exports ANativeActivity_onCreate
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod web; // a canvas in a browser, through web/renderfi.js
 
+/// See `crate::system_log`.
+pub(crate) fn system_log(_text: &str) {
+    #[cfg(target_os = "ios")]
+    ios::system_log(_text);
+}
+
 /// See `crate::launch`.
 #[cfg(target_os = "ios")]
 pub(crate) fn launch_ios(main: Box<dyn FnOnce() -> i32>) -> ! {
@@ -204,6 +210,8 @@ pub trait BackendImpl {
     fn inject_materials(&mut self, _has: &[crate::Material]) {}
     /// See `Platform::inject_subpixel`. Only the headless backend takes it.
     fn inject_subpixel(&mut self, _window: WindowId, _subpixel: Subpixel) {}
+    /// See `Platform::inject_safe_area`. Only the headless backend takes it.
+    fn inject_safe_area(&mut self, _window: WindowId, _insets: [f32; 4]) {}
     /// See `Platform::set_virtual_clock`. Only the headless backend takes it.
     fn set_virtual_clock(&mut self, _interval: Duration) {}
     /// See `Platform::advance_clock`. Only the headless backend takes it.
