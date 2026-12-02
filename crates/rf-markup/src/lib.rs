@@ -939,6 +939,8 @@ pub enum Name {
     Tag,
     Id,
     Class,
+    /// The name of an attribute that is set (`[open]`, `[data-x="1"]`).
+    Attr,
 }
 
 /// A complex selector. `parts[0]` is the leftmost compound; `combinators[i]`
@@ -1728,13 +1730,22 @@ pub trait Element: Copy {
     fn outer_rules(&self) -> bool {
         false
     }
-    /// False when no element of the document has the tag, the id or the
-    /// class `name` (see [`Name`]). `:has(.a)` is then false at once,
-    /// without a walk below the element. An engine that knows the names
-    /// in use answers; it may say true for a name no element has, never
+    /// False when no element of the document has the tag, the id, the
+    /// class or the attribute `name` (see [`Name`]). `:has(.a)` is then
+    /// false at once, without a walk below the element, and a rule that
+    /// needs the name is not tested. An engine that knows the names in
+    /// use answers; it may say true for a name no element has, never
     /// false for one that is there. Default: true.
     fn document_may_have(&self, _kind: Name, _name: &str) -> bool {
         true
+    }
+    /// A place where the cascade keeps, for each rule of the index it
+    /// matches with, whether the rule can match anything in the document
+    /// ([`Element::document_may_have`] for the names the rule needs). The
+    /// engine empties it when the names in use or the index change.
+    /// Default: none (every rule is tested).
+    fn rule_states(&self) -> Option<&std::cell::RefCell<Vec<u8>>> {
+        None
     }
     /// True when `attr("class")` lists exactly the classes `has_class`
     /// accepts (`None`: no class). The [`AncestorFilter`] needs it to know

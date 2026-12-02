@@ -559,3 +559,46 @@ fn css_wide_keywords_on_custom_properties() {
     // a keyword from a var() fallback is the keyword
     assert_eq!(get(&c, "height"), Some("inherit"));
 }
+
+/// A rule that needs a name no element of the document has is not tested,
+/// and the result is the same.
+#[test]
+fn rules_that_need_a_name_no_element_has_are_left_out() {
+    let css = r#"
+        .btn { a: 1 }
+        .absent .btn { b: 1 }
+        #nobody > button { c: 1 }
+        box[open] .btn { d: 1 }
+        box[closed] .btn { e: 1 }
+        .panel:has(.title) .btn { f: 1 }
+        .panel:has(.ghost) .btn { g: 1 }
+        :is(.panel) > :where(.btn) { h: 1 }
+        :is(.nowhere) > button { i: 1 }
+        .btn:not(.ghost) { j: 1 }
+        grid button { k: 1 }
+        .side ~ .absent, button { l: 1 }
+        :is(.absent, .panel) button { m: 1 }
+    "#;
+    let ix = StyleIndex::new(&[parse_stylesheet(css).unwrap()]);
+    let names = |t: &Tree, i: usize| -> Vec<String> {
+        let mut v: Vec<String> = ix.cascade(t.el(i), (0.0, 0.0), &[], &Vars::new()).declarations.into_iter().map(|d| d.0).collect();
+        v.sort();
+        v
+    };
+    let plain = fixture();
+    let mut knows = fixture();
+    knows.t.knows_names = true;
+    for i in 0..plain.t.nodes.len() {
+        assert_eq!(names(&plain.t, i), names(&knows.t, i), "element {i}");
+    }
+    assert_eq!(names(&knows.t, knows.b1), ["a", "d", "f", "h", "j", "l", "m"]);
+    // the rules that can match nothing here are marked (2), once for the
+    // document: later elements ask for no name again
+    let dead = knows.t.rule_states.borrow().iter().filter(|s| **s == 2).count();
+    // (`.side ~ .absent` is found by the class `absent`: never looked at)
+    assert_eq!(dead, 6, "b, c, e, g, i and k");
+    let asked = knows.t.names_asked.get();
+    names(&knows.t, knows.b2);
+    // (one question: the argument of the `:has()` that is matched)
+    assert_eq!(knows.t.names_asked.get(), asked + 1, "the states of the rules are kept");
+}

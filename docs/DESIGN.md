@@ -1462,16 +1462,28 @@ only what a rule can see it from:
 | Left of `+` or `~` | The siblings after the node |
 | Inside `:nth-child(... of S)` | Every sibling |
 | Inside `:has()` | The nodes above (and before, with `+` or `~` inside) whose `:has()` compound fits. A bounded walk up the tree finds them |
-| `:first-child`, `:last-child` (a child list changed) | The children that became or stopped being first or last. Each node keeps that bit from its last style |
-| `:nth-child()`, the `-of-type` forms (a child list changed) | All children |
+| `:first-child`, `:last-child` (a child list changed) | At each child that became or stopped being first or last, what the rule reaches from it: the child for `.a:first-child`, the `.b` below it for `.a:first-child .b`. Each node keeps that bit from its last style |
+| `:nth-child()`, the `-of-type` forms (a child list changed) | The same at each child whose number changed |
+| `+`, `~` (a child came or went) | The children after it that the rule can match, and what the rule reaches below them. A `~` only when the child that came or went can be the element left of it |
 | `:empty` (a child list changed) | The parent |
 
+The rules that look at a child list are kept one by one, not as one set
+for all sheets: each with the selector up to the compound with the place
+(`.list > .row` of `.list > .row:first-child .b`: a child of another
+parent keeps its style), or with the element left of the `+` or `~`
+(`PlaceRule`, `SiblingRule`). A large app has such rules for every
+screen. As one set, `.a + *` and `.x ~ .y .z` together would mean every
+node below every later sibling, and a drawer that comes in next to the
+page would style the page.
+
+A rule for `::before` or `::after` is followed as any other rule. The
+generated nodes of the elements it marks are matched again too.
+
 Features inside `:is()`, `:where()` and `:not()` count for the compound
-around them. Some rules are not followed closely: rules with `::before`,
-`::after` or `::part()`, and nested selectors that the analysis does not
-follow. A change seen by such a rule restyles the node, its subtree and
-the siblings after it. So correctness never depends on the analysis being
-precise. A state change also checks the rest of the compound: for a node
+around them. Some rules are not followed closely: rules with `::part()`,
+and nested selectors that the analysis does not follow. A change seen by
+such a rule restyles the node, its subtree and the siblings after it. So
+correctness never depends on the analysis being precise. A state change also checks the rest of the compound: for a node
 that is not a `.btn`, `.btn:hover` restyles nothing. A state that no rule
 can react to costs no update at all.
 
@@ -1751,7 +1763,11 @@ renderfi.
     S)`, the nodes above for `:has()`. The invalidation sets (2.5.2) know
     them, so the restyle reaches those nodes only where a rule needs it.
   - `:has()` is the costly one: write it on a narrow compound
-    (`.card:has(...)`, not `*:has(...)`).
+    (`.card:has(...)`, not `*:has(...)`). A `:has(.x)` on a page with no
+    `.x` costs no walk: the style pass knows which tags, ids, classes and
+    attributes the tree has (`NamesInUse`). A rule that needs a name no
+    node has is not tested at all on that page (the sheets of a large
+    app have rules for every screen).
 - **`::before` and `::after`** are real child nodes (`pseudo-before`,
   `pseudo-after`), made after the style pass for the nodes that were
   styled, and only when a sheet has such a rule. They get their style

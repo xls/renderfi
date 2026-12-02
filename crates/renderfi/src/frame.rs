@@ -4337,12 +4337,16 @@ pub(crate) struct NamesInUse {
     /// Two bits per name in 2^16 bits each (it may say yes for a name
     /// that is not there, never no for one that is). None: not made yet.
     bits: RefCell<Option<Box<[u64; 2048]>>>,
+    /// Which rules of the style index can match nothing with these names
+    /// (`Element::rule_states`).
+    rules: RefCell<Vec<u8>>,
 }
 
 impl NamesInUse {
     /// The tree changed: the names are found again when asked for.
     fn forget(&mut self) {
         *self.bits.get_mut() = None;
+        self.rules.get_mut().clear();
     }
 
     fn hash(kind: rf_markup::Name, name: &str) -> u32 {
@@ -4363,13 +4367,16 @@ impl NamesInUse {
     }
 
     /// False when no node of the tree of `ctx` has this name.
-    fn may_have(&self, ctx: &Context, type_names: &[Arc<str>], kind: rf_markup::Name, name: &str) -> bool {
+    fn may_have(&self, ctx: &Context, type_names: &[Arc<str>], atom_names: &[Arc<str>], kind: rf_markup::Name, name: &str) -> bool {
         let mut bits = self.bits.borrow_mut();
         let bits = bits.get_or_insert_with(|| {
             let mut bits = Box::new([0u64; 2048]);
             let mut set = |h: u32| Self::slots(h).iter().for_each(|&(i, m)| bits[i] |= m);
-            // (each type's name once)
+            // (each type's name and each property's name once)
             let mut tags: Vec<bool> = Vec::new();
+            let mut attrs: Vec<bool> = Vec::new();
+            // (a type or a property with no name here: nothing is known)
+            let mut blind = false;
             let mut stack: Vec<NodeId> = ctx.root().into_iter().collect();
             while let Some(id) = stack.pop() {
                 let Some(n) = ctx.node(id) else { continue };
@@ -4379,7 +4386,10 @@ impl NamesInUse {
                 }
                 if !tags[t] {
                     tags[t] = true;
-                    set(Self::hash(rf_markup::Name::Tag, type_names.get(t).map_or("", |s| &**s)));
+                    match type_names.get(t) {
+                        Some(name) => set(Self::hash(rf_markup::Name::Tag, name)),
+                        None => blind = true,
+                    }
                 }
                 for (a, v) in n.props.iter() {
                     if *a == atoms::CLASS {
@@ -4389,8 +4399,23 @@ impl NamesInUse {
                     {
                         set(Self::hash(rf_markup::Name::Id, i));
                     }
+                    // (a property that is set is an attribute for selectors)
+                    let k = a.0 as usize;
+                    if attrs.len() <= k {
+                        attrs.resize(k + 1, false);
+                    }
+                    if !attrs[k] {
+                        attrs[k] = true;
+                        match atom_names.get(k) {
+                            Some(name) => set(Self::hash(rf_markup::Name::Attr, name)),
+                            None => blind = true,
+                        }
+                    }
                 }
                 stack.extend(n.children.iter().copied());
+            }
+            if blind {
+                bits.fill(!0);
             }
             bits
         });
@@ -4902,7 +4927,10 @@ impl Element for El<'_> {
         false
     }
     fn document_may_have(&self, kind: rf_markup::Name, name: &str) -> bool {
-        self.env.names.is_none_or(|n| n.may_have(self.ctx, self.env.type_names, kind, name))
+        self.env.names.is_none_or(|n| n.may_have(self.ctx, self.env.type_names, self.env.atom_names, kind, name))
+    }
+    fn rule_states(&self) -> Option<&RefCell<Vec<u8>>> {
+        self.env.names.map(|n| &n.rules)
     }
     /// Inside a sandboxed document that lets the app's styles in.
     fn outer_rules(&self) -> bool {
@@ -6240,6 +6268,8 @@ impl FrameState {
 
     /// The style index was made again: its rules have new numbers.
     pub(crate) fn new_style_index(&mut self) {
+        // (the rules have new numbers)
+        self.names_in_use.forget();
         self.sheet_cache.clear();
         self.sheet_cache_len = 0;
         self.memo.clear();

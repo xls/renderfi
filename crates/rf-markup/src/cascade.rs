@@ -37,6 +37,54 @@ pub(crate) struct Entry {
     key: u64,
     /// Names some ancestor must have (see `AncestorFilter`); 0 = none.
     ancestors: [u32; 4],
+    /// Names that some element of the document must have for the
+    /// selector to match anything (see `needs`).
+    needs: Box<[(crate::Name, Box<str>)]>,
+}
+
+/// Up to six names (ids, attributes, classes, then tags) that some element
+/// of the document must have for `sel` to match anything: those of its
+/// compounds, and of a `:has()`, `:is()` or `:where()` with one argument.
+/// The sheets of a large app have rules for every screen; on one screen
+/// most of them need a class that no node has
+/// ([`Element::document_may_have`]), and are not tested at all.
+fn needs(sel: &Selector) -> Box<[(crate::Name, Box<str>)]> {
+    use crate::Name;
+    fn walk(sel: &Selector, out: &mut [Vec<Box<str>>; 4], depth: usize) {
+        for c in &sel.parts {
+            if let Some(id) = &c.id {
+                out[0].push(id.as_str().into());
+            }
+            // (`class` and `id` as attributes are the class list and the id)
+            out[1].extend(c.attrs.iter().map(|a| a.name()).filter(|n| !matches!(*n, "class" | "id")).map(Into::into));
+            out[2].extend(c.classes.iter().map(|c| c.as_str().into()));
+            if let Some(tag) = &c.tag {
+                out[3].push(tag.as_str().into());
+            }
+            if depth >= 3 {
+                continue;
+            }
+            for p in &c.pseudo {
+                match p {
+                    PseudoClass::Has(list) if list.len() == 1 => walk(&list[0].selector, out, depth + 1),
+                    PseudoClass::Is(list) | PseudoClass::Where(list) if list.len() == 1 => walk(&list[0], out, depth + 1),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut found: [Vec<Box<str>>; 4] = Default::default();
+    walk(sel, &mut found, 0);
+    let kinds = [Name::Id, Name::Attr, Name::Class, Name::Tag];
+    let mut out: Vec<(Name, Box<str>)> = Vec::new();
+    for (kind, names) in kinds.into_iter().zip(found) {
+        for n in names {
+            if out.len() < 6 && !out.iter().any(|(k, x)| *k == kind && *x == n) {
+                out.push((kind, n));
+            }
+        }
+    }
+    out.into()
 }
 
 /// Entry numbers by the last compound of their selector.
@@ -732,7 +780,7 @@ impl Index {
                 if let Some(g) = last.generated.filter(|g| g.is_text_part()) {
                     // (no node has the tag: the engine asks for these per element)
                     ix.text_pseudo[(g == crate::Generated::FirstLetter) as usize].push(e);
-                    ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel) });
+                    ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel), needs: needs(sel) });
                     ix.note_selector(sel);
                     ix.sets.add(sel);
                     continue;
@@ -766,7 +814,7 @@ impl Index {
                     &mut b.universal
                 };
                 bucket.push(e);
-                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel) });
+                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel), needs: needs(sel) });
                 ix.note_selector(sel);
                 ix.sets.add(sel);
             }
@@ -824,8 +872,26 @@ impl Index {
     }
 
     fn collect<E: Element>(&self, el: E, viewport: (f32, f32), filter: Option<&AncestorFilter>, list: &[u32], out: &mut Vec<(u64, u32)>) {
+        // which entries can match nothing in this document (1: can, 2: cannot)
+        let states = el.rule_states();
         for &e in list {
             let entry = &self.entries[e as usize];
+            if let Some(states) = states
+                && !entry.needs.is_empty()
+            {
+                let mut states = states.borrow_mut();
+                if states.len() != self.entries.len() {
+                    states.clear();
+                    states.resize(self.entries.len(), 0);
+                }
+                let state = &mut states[e as usize];
+                if *state == 0 {
+                    *state = if entry.needs.iter().all(|(kind, name)| el.document_may_have(*kind, name)) { 1 } else { 2 };
+                }
+                if *state == 2 {
+                    continue;
+                }
+            }
             // no ancestor has a name the selector needs above the element
             if let Some(f) = filter
                 && !entry.ancestors.iter().all(|&h| h == 0 || f.may_have(h))

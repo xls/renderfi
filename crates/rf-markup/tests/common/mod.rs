@@ -24,6 +24,13 @@ pub struct Tree {
     pub roots: Vec<usize>,
     /// When false, `attr("class")` returns None (tests the `has_class` path).
     pub expose_class_attr: bool,
+    /// When true, the elements know which names the tree has
+    /// (`Element::document_may_have`) and keep the rule states
+    /// (`Element::rule_states`).
+    pub knows_names: bool,
+    pub rule_states: std::cell::RefCell<Vec<u8>>,
+    /// How often an element was asked for a name.
+    pub names_asked: std::cell::Cell<usize>,
 }
 
 impl Tree {
@@ -128,6 +135,21 @@ impl Element for El<'_> {
     }
     fn parent(&self) -> Option<Self> {
         self.node().parent.map(|p| El { t: self.t, i: p })
+    }
+    fn document_may_have(&self, kind: rf_markup::Name, name: &str) -> bool {
+        if !self.t.knows_names {
+            return true;
+        }
+        self.t.names_asked.set(self.t.names_asked.get() + 1);
+        self.t.nodes.iter().any(|n| match kind {
+            rf_markup::Name::Tag => n.tag.eq_ignore_ascii_case(name),
+            rf_markup::Name::Id => n.id.as_deref() == Some(name),
+            rf_markup::Name::Class => n.classes.iter().any(|c| c == name),
+            rf_markup::Name::Attr => n.attrs.iter().any(|(k, _)| k == name),
+        })
+    }
+    fn rule_states(&self) -> Option<&std::cell::RefCell<Vec<u8>>> {
+        self.t.knows_names.then_some(&self.t.rule_states)
     }
     fn sibling_position(&self) -> (usize, usize) {
         let sibs = match self.node().parent {
