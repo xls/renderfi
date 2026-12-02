@@ -1134,3 +1134,67 @@ fn sheets_are_the_same_picture() {
     // the first case against fatmap too
     compare(&mut gpu, "fx-sheets-faces", &cases[0].1, &fonts, w as u32 * 2, h as u32 * 2, 2.0, Limits { exact: 4, edge_fraction: 0.06, worst: 96 });
 }
+
+/// Of a layer much larger than the target, inside a transform, only the
+/// part that can show is drawn (`rf-render/src/gpu/layers.rs`, "Parts of
+/// large layers"). The picture is the same to the bit as with the whole
+/// layer drawn, and the texture is far smaller.
+#[test]
+fn a_part_of_a_large_layer_is_the_same_picture() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let (w, h) = (300.0f32, 240.0f32);
+    // a layer of 1500 x 1300 logical pixels around the target
+    let bounds = Rect::new(-620.3, -510.6, 1500.0, 1300.0);
+    let content = |dl: &mut DisplayList| {
+        dl.rect(bounds, 90.0, Fill::VerticalGradient(0xFF30_50E0, 0xFFE0_3020));
+        for i in 0..40 {
+            let (x, y) = (bounds.x + (i % 8) as f32 * 190.0 + 11.5, bounds.y + (i / 8) as f32 * 260.0 + 7.25);
+            dl.rect(Rect::new(x, y, 150.0, 200.0), 24.0, Fill::Solid(0xFF00_0000 | (i * 0x0B_2545 + 0x40_80C0) & 0xFF_FFFF));
+            dl.path(star(x + 75.0, y + 100.0, 60.0), IDENTITY, Some((Paint::Solid(0xD0FF_FFFF), FillRule::NonZero)), None);
+            dl.glyphs(0xFF10_1010, text(&fonts, font, "Part of it", x + 12.0, y + 180.0, 22.0));
+            // a small layer inside (a part of a sheet)
+            layer(dl, Rect::new(x + 20.0, y + 20.0, 60.0, 40.0), |l| l.opacity = 0.5, |dl| {
+                dl.rect(Rect::new(x + 20.0, y + 20.0, 40.0, 30.0), 6.0, Fill::Solid(0xFFFF_FFFF));
+                dl.rect(Rect::new(x + 40.0, y + 30.0, 40.0, 30.0), 6.0, Fill::Solid(0xFF10_1010));
+            });
+        }
+    };
+    let mut mask = DisplayList::new();
+    mask.rect(Rect::new(bounds.x + 100.0, bounds.y + 100.0, 1300.0, 1100.0), 300.0, Fill::VerticalGradient(0xFFFF_FFFF, 0x60FF_FFFF));
+    let mask = Arc::new(mask);
+    let mut cases: Vec<(String, DisplayList)> = Vec::new();
+    for (name, animating, degrees, zoom) in [("turns", true, 23.0, 1.0), ("turned for good", false, -41.0, 1.3), ("larger", true, 0.0, 2.5), ("smaller", false, 8.0, 0.45)] {
+        for (kind, opacity, masked, matrix) in [("opacity", 0.8, false, false), ("mask", 1.0, true, false), ("colours", 0.9, true, true)] {
+            let mut dl = DisplayList::new();
+            dl.rect(Rect::new(0.0, 0.0, w, h), 0.0, Fill::Solid(0xFF20_2428));
+            dl.push_transform(around(w * 0.5, h * 0.5, degrees, zoom), animating);
+            layer(
+                &mut dl,
+                bounds,
+                |l| {
+                    l.opacity = opacity;
+                    l.mask = masked.then(|| mask.clone());
+                    l.filter = matrix.then(|| filter([FilterOp::Color(ColorMatrix::saturate(0.3))]));
+                },
+                content,
+            );
+            dl.pop_transform();
+            cases.push((format!("{name}, {kind}"), dl));
+        }
+    }
+    for (name, dl) in &cases {
+        for scale in [1.0f32, 2.0] {
+            let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+            gpu.set_layer_parts(false);
+            let whole = gpu.render_to_surface(dl, &fonts, pw, ph, scale, CLEAR).unwrap();
+            gpu.set_layer_parts(true);
+            let part = gpu.render_to_surface(dl, &fonts, pw, ph, scale, CLEAR).unwrap();
+            let differ = (0..ph).flat_map(|y| (0..pw).map(move |x| (x, y))).filter(|&(x, y)| whole.pixel(x, y) != part.pixel(x, y)).count();
+            assert_eq!(differ, 0, "{name} at {scale}: pixels differ between the part of the layer and the whole layer");
+        }
+    }
+    // and against fatmap: a filtered picture, as in `layers_inside_transforms_match`;
+    // the thin strokes of the text and the tips of the stars differ more
+    compare(&mut gpu, "fx-layer-part", &cases[0].1, &fonts, w as u32 * 2, h as u32 * 2, 2.0, Limits { exact: 6, edge_fraction: 0.08, worst: 150 });
+}

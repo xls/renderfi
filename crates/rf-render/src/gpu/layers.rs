@@ -105,6 +105,38 @@
 //! `Builder::set_layer_sheets(false)` (or `RF_GPU_SHEETS=0`) gives every
 //! layer its own texture again: the same pixels, to compare the two.
 //!
+//! # Parts of large layers
+//!
+//! Inside a transform a layer's picture is not cut to the clip: it is in
+//! the pixels before the transform. A layer much larger than the target
+//! (a burst of light of 2900 x 4200 logical pixels that turns behind a
+//! page, at three pixels per pixel) was a picture of 8192 x 8192 pixels,
+//! 256 MB, drawn again in every frame, and what was past 8192 pixels did
+//! not show. Of such a layer only the part that can show is drawn: the
+//! target's box seen through the transform, grown to steps of
+//! [`PART`] pixels from the layer's corner (so the part stays the same
+//! while the transform moves a little).
+//!
+//! - Only a layer whose whole picture has more than twice the pixels of
+//!   the frame, with no filter but one colour matrix, inside a transform
+//!   without perspective.
+//! - The content's instances are the ones of the whole picture, moved by
+//!   whole pixels like a part of a sheet, and the instance that reads the
+//!   picture takes the part's place off the texel: the pixels that show
+//!   are the same to the bit as with the whole picture.
+//!
+//! `Builder::set_layer_parts(false)` (or `RF_GPU_LAYER_PARTS=0`) draws
+//! the whole picture again.
+//!
+//! # Layers that change in every frame
+//!
+//! A layer with a cache key whose version or size was another one in
+//! each of the last [`VOLATILE`] frames is not kept: its picture would
+//! take room in the budget (and push out pictures that are used again),
+//! and no frame would use it. It is drawn like a layer without a key, in
+//! a sheet when it is small. The first frame that brings it unchanged
+//! keeps it again.
+//!
 //! # The cache
 //!
 //! A layer with `Layer::cache` keeps its textures (the content, the mask
@@ -137,7 +169,7 @@ use super::boxes::with_rest;
 use super::{Batch, Builder, Clip, EVERYTHING, Effect, Instance, KIND_BLUR, KIND_LAYER, KIND_LOCAL, NO_PAGE, Space, UNTINTED, device_box, device_rect};
 use crate::damage::{DamageTracker, LooseText, View};
 use crate::effect::{BlendMode, ColorMatrix, Filter, FilterOp, Layer};
-use crate::effect_cpu::{MIN_BLUR, backdrop_rect, blur_levels, filter_levels, filter_reach, layer_rect, layer_rect_with, shadow_matrix, shadow_offset};
+use crate::effect_cpu::{MAX_PICTURE, MIN_BLUR, backdrop_rect, blur_levels, filter_levels, filter_reach, layer_rect_whole, shadow_matrix, shadow_offset};
 use crate::cpu::clamp_radius;
 use crate::styled::Radii;
 use crate::{Cmd, DisplayList, Rect};
@@ -161,6 +193,14 @@ pub(super) const SHEET_LAYER: u32 = 512;
 const SHEETS: usize = 8;
 /// A sheet that needed less height for this many frames gets a smaller texture.
 pub(super) const SHEET_FRAMES: u32 = 120;
+
+/// The part of a large layer that is drawn grows in steps of this many pixels.
+const PART: i32 = 256;
+/// The room around what can show of a large layer: soft edges, and the
+/// pixels a filtered read takes from next to it.
+const PART_ROOM: f32 = 16.0;
+/// A layer with a key that changed in this many frames in a row is not kept.
+const VOLATILE: u8 = 3;
 
 /// A free pool texture is given up after this many frames without use.
 pub const KEEP_FRAMES: u64 = 60;
@@ -407,8 +447,13 @@ struct Pic {
     levels: u32,
     /// The size before it was halved.
     full: [u32; 2],
-    /// Where its texel (0, 0) is in the texture: a part of a sheet. Else 0, 0.
+    /// Where its texel (0, 0) is in the texture: a part of a sheet, less
+    /// `part`. Else 0, 0.
     at: [i32; 2],
+    /// The picture is a part of a large layer: its first texel is this
+    /// texel of the whole picture, and readers name texels of the whole
+    /// picture. Else 0, 0.
+    part: [i32; 2],
 }
 
 impl Pic {
@@ -418,7 +463,8 @@ impl Pic {
     }
 
     fn texels(&self) -> [f32; 4] {
-        [0.0, 0.0, self.width as f32, self.height as f32]
+        let [x, y] = self.part.map(|v| v as f32);
+        [x, y, x + self.width as f32, y + self.height as f32]
     }
 }
 
@@ -520,6 +566,19 @@ pub(super) struct Effects {
     sheets: Vec<Vec<Sheet>>,
     /// Layers of this frame drawn into a part of a sheet.
     pub(super) sheet_layers: usize,
+    /// What each layer with a cache key was in the last frame that had
+    /// it: see "Layers that change in every frame" in the module text.
+    seen: rf_util::FastMap<u64, Seen>,
+}
+
+/// A layer with a cache key, as the last frame that had it saw it.
+#[derive(Clone, Copy)]
+struct Seen {
+    version: u64,
+    geometry: Geometry,
+    frame: u64,
+    /// In how many frames in a row it came changed.
+    changes: u8,
 }
 
 impl Effects {
@@ -603,6 +662,23 @@ impl Effects {
             keep
         });
         (self.tracked, self.keyed) = (false, false);
+        if self.seen.len() > 1024 {
+            self.seen.retain(|_, s| frame - s.frame <= CACHE_FRAMES);
+        }
+    }
+
+    /// Note a layer with a cache key in this frame. True: it came changed
+    /// (another version or size) in each of the last frames, and is not
+    /// worth keeping.
+    fn volatile(&mut self, key: u64, version: u64, geometry: Geometry) -> bool {
+        let frame = self.pool.frame;
+        let seen = self.seen.entry(key).or_insert(Seen { version, geometry, frame: 0, changes: 0 });
+        if seen.frame != frame {
+            let changed = seen.version != version || seen.geometry != geometry;
+            seen.changes = if changed && seen.frame + 1 == frame { seen.changes.saturating_add(1) } else { 0 };
+            (seen.version, seen.geometry, seen.frame) = (version, geometry, frame);
+        }
+        seen.changes >= VOLATILE
     }
 
     /// The GPU textures are gone: nothing is cached any more.
@@ -930,19 +1006,21 @@ impl Builder {
         let out = self.fx.pool.acquire(w, h)?;
         let all = [0.0, 0.0, w as f32, h as f32];
         let f = pic.factor();
-        let param = self.params([f, f, 0.0, 0.0], pic.texels(), [1.0, 1.0, 0.0, 0.0], all, matrix)?;
+        // (a part of a large layer: the first pixel reads the part's first texel)
+        let [px, py] = pic.part.map(|v| v as f32 * f);
+        let param = self.params([f, f, px, py], pic.texels(), [1.0, 1.0, 0.0, 0.0], all, matrix)?;
         self.placed(param, pic.at, [0; 2]);
         let flags = if clamp { FLAG_CLAMP } else { 0 } | if matrix.is_some() { FLAG_MATRIX } else { 0 } | if mask.is_some() { FLAG_MASK } else { 0 };
         let instance = Instance { rect: all, color0: UNTINTED, kind: KIND_LAYER, uv: [param, flags], ..Instance::default() };
         self.effect_step(out, &[(instance, page(pic.slot), mask.map_or(NO_PAGE, page))]);
         self.done_with(pic.slot, keep);
-        Some(Pic { slot: out, width: w, height: h, levels: 0, full: pic.full, at: [0; 2] })
+        Some(Pic { slot: out, width: w, height: h, levels: 0, full: pic.full, at: [0; 2], part: [0; 2] })
     }
 
     /// `pic` at its full size, in a texture of its own (a blur pass reads
     /// the texel of the pixel it writes).
     fn full_size(&mut self, pic: Pic, clamp: bool, keep: Option<u32>) -> Option<Pic> {
-        if pic.levels == 0 && pic.at == [0; 2] { Some(pic) } else { self.copy_pass(pic, None, None, clamp, keep) }
+        if pic.levels == 0 && pic.at == [0; 2] && pic.part == [0; 2] { Some(pic) } else { self.copy_pass(pic, None, None, clamp, keep) }
     }
 
     /// A Gaussian blur of the full size `pic` with `sigma` in pixels: halve
@@ -965,7 +1043,7 @@ impl Builder {
             let instance = Instance { rect: [0.0, 0.0, w as f32, h as f32], color0: UNTINTED, kind: KIND_LAYER, uv: [param, edge], ..Instance::default() };
             self.effect_step(out, &[(instance, page(pic.slot), NO_PAGE)]);
             self.done_with(pic.slot, keep);
-            pic = Pic { slot: out, width: w, height: h, levels: pic.levels + 1, full: pic.full, at: [0; 2] };
+            pic = Pic { slot: out, width: w, height: h, levels: pic.levels + 1, full: pic.full, at: [0; 2], part: [0; 2] };
         }
         for down in [0, FLAG_DOWN] {
             let out = self.fx.pool.acquire(pic.width, pic.height)?;
@@ -1014,7 +1092,7 @@ impl Builder {
                     self.effect_step(out, &parts[from..]);
                     self.done_with(shadow.slot, None);
                     self.done_with(pic.slot, keep);
-                    pic = Pic { slot: out, width: w, height: h, levels: 0, full: pic.full, at: [0; 2] };
+                    pic = Pic { slot: out, width: w, height: h, levels: 0, full: pic.full, at: [0; 2], part: [0; 2] };
                 }
             }
         }
@@ -1026,14 +1104,17 @@ impl Builder {
     /// commands (logical pixels), `s` is pixels per logical pixel.
     /// `origin`: where the picture's corner is in the pass around it.
     #[allow(clippy::too_many_arguments)]
-    fn walk_inside(&mut self, cmds: &[Cmd], offset: (f32, f32), origin: (f32, f32), size: [u32; 2], fonts: &FontCollection, s: f32) {
+    fn walk_inside(&mut self, cmds: &[Cmd], offset: (f32, f32), origin: (f32, f32), part: [i32; 2], size: [u32; 2], fonts: &FontCollection, s: f32) {
         let saved = (self.clip_stack.len(), self.open_transforms.len(), self.transform_depth, self.offset, self.lcd);
         let outer = self.picture_origin;
         self.picture_origin = [outer[0] + origin.0.round() as i32, outer[1] + origin.1.round() as i32];
         self.clip_stack.push((self.clips.len() as u32, Space::Device));
-        // (the shaders move the picture to its part of a sheet: see `Clip::cut`)
+        // (the shaders move the picture to its part of a sheet: see
+        // `Clip::cut`. `part`: the picture is a part of a large layer, and
+        // these are the pixels of the whole layer that it holds.)
         let at = self.fx.pass.at;
-        self.clips.push(Clip { cut: [0.0, 0.0, at[0] as f32, at[1] as f32], ..plain_clip([0.0, 0.0, size[0] as f32, size[1] as f32]) });
+        let [x, y] = part.map(|v| v as f32);
+        self.clips.push(Clip { cut: [0.0, 0.0, at[0] as f32, at[1] as f32], ..plain_clip([x, y, x + size[0] as f32, y + size[1] as f32]) });
         // text in a picture that is not opaque is gray
         (self.transform_depth, self.offset, self.lcd) = (0, offset, false);
         self.walk(cmds, fonts, s);
@@ -1099,7 +1180,7 @@ impl Builder {
         }
         let rect = [region[0] + at[0], region[1] + at[1], region[2] + at[0], region[3] + at[1]];
         self.fx.steps.push(Step::Copy { from, to, rect: rect.map(|v| v.max(0) as u32), at: [0, 0] });
-        Some(Pic { slot: to, width: w, height: h, levels: 0, full: [w, h], at: [0; 2] })
+        Some(Pic { slot: to, width: w, height: h, levels: 0, full: [w, h], at: [0; 2], part: [0; 2] })
     }
 
     /// `Cmd::PushLayer`: `content` are the commands up to its `PopLayer`.
@@ -1172,18 +1253,43 @@ impl Builder {
         // A kept picture gets its room around the bounds in steps of
         // `CACHE_ROOM`, so it has the same rectangle while a blur's radius
         // changes a little (see `layer_rect_with`: the picture is the same).
-        let rect = match layer.cache {
-            Some(_) => layer_rect_with(grid, filter_reach(ops, s).next_multiple_of(CACHE_ROOM) as i32, 1 << filter_levels(ops, s), cut),
-            None => layer_rect(grid, ops, s, cut),
+        let reach = match layer.cache {
+            Some(_) => filter_reach(ops, s).next_multiple_of(CACHE_ROOM),
+            None => filter_reach(ops, s),
         };
-        let Some(r) = rect else { return true };
+        let Some(whole) = layer_rect_whole(grid, reach as i32, 1 << filter_levels(ops, s), cut) else { return true };
+        let limited = |r: [i32; 4]| [r[0], r[1], r[2].min(r[0] + MAX_PICTURE), r[3].min(r[1] + MAX_PICTURE)];
+        let pixels = |r: [i32; 4]| (r[2] - r[0]) as u64 * (r[3] - r[1]) as u64;
+        let mut r = limited(whole);
+        // Of a large layer inside a transform, only the part that can show
+        // (see the module text). `part`: where it starts in the whole picture.
+        let [fw, fh] = self.fx.frame_size;
+        if self.layer_parts && !flat && !clip.is_projective() && matches!(ops, [] | [FilterOp::Color(_)]) && pixels(r) > 2 * fw as u64 * fh as u64 {
+            match shown_part(whole, &clip, corner, s / scale) {
+                Some(shown) if pixels(limited(shown)) < pixels(r) => r = limited(shown),
+                Some(_) => {}
+                None => return true,
+            }
+        }
+        let part = [r[0] - whole[0], r[1] - whole[1]];
         let size = [(r[2] - r[0]) as u32, (r[3] - r[1]) as u32];
-        let origin = (r[0] as f32 + corner.0, r[1] as f32 + corner.1);
+        // (of the whole picture: the content is placed as for all of it)
+        let origin = (whole[0] as f32 + corner.0, whole[1] as f32 + corner.1);
         let geometry = Geometry { size, phase: [grid[0] - r[0] as f32, grid[1] - r[1] as f32], scale: s };
 
         // what the cache has for this layer
         let frame = self.fx.pool.frame;
         let mut cache = layer.cache;
+        // (a layer that changes in every frame is drawn like one without a key)
+        if let Some((key, version)) = cache
+            && self.fx.volatile(key, version, geometry)
+        {
+            cache = None;
+            if let Some(i) = self.fx.cache.iter().position(|c| c.key == key && c.used != frame) {
+                let old = self.fx.cache.swap_remove(i);
+                old.slots().for_each(|s| self.fx.pool.forget(s));
+            }
+        }
         let mut kept: Option<usize> = None;
         if let Some((key, version)) = cache
             && let Some(i) = self.fx.cache.iter().position(|c| c.key == key)
@@ -1211,11 +1317,12 @@ impl Builder {
         }
 
         // A small layer that is not kept is drawn into a part of a sheet
-        // (see the module text). `mask_at`: where its mask is in the
-        // mask's texture.
+        // (see the module text). `content_at`, `mask_at`: where the texel
+        // (0, 0) of the whole picture is in the texture of the content and
+        // of the mask (a texture of its own holds the picture from `part` on).
         let sheeted = self.layer_sheets && cache.is_none() && kept.is_none() && layer.blend == BlendMode::Normal && size[0].max(size[1]) <= SHEET_LAYER && matches!(ops, [] | [FilterOp::Color(_)]);
         let depth = self.fx.outer.len();
-        let (mut content_at, mut mask_at, mut in_sheet) = ([0i32; 2], [0i32; 2], false);
+        let (mut content_at, mut mask_at, mut in_sheet) = ([-part[0], -part[1]], [-part[0], -part[1]], false);
         let (pic, pending, mask);
         if let Some(i) = kept.filter(|&i| self.fx.cache[i].filter.as_deref().unwrap_or(&[]) == ops) {
             // nothing changed: the textures are used as they are
@@ -1252,7 +1359,7 @@ impl Builder {
                 };
                 let (slot, sheet) = match parts {
                     Some(((index, slot, at), _)) => {
-                        (content_at, in_sheet) = (at, true);
+                        (content_at, in_sheet) = ([at[0] - part[0], at[1] - part[1]], true);
                         self.fx.sheet_layers += 1;
                         (slot, Some((depth, index)))
                     }
@@ -1267,7 +1374,7 @@ impl Builder {
                 let noted = cache.map(|_| self.sprites.atlas_mut().note_pages());
                 self.open_pass(slot);
                 (self.fx.pass.sheet, self.fx.pass.at) = (sheet, content_at);
-                self.walk_inside(content, offset, origin, size, fonts, s);
+                self.walk_inside(content, offset, origin, part, size, fonts, s);
                 self.close_pass();
                 content_slot = slot;
                 mask = match &layer.mask {
@@ -1277,10 +1384,10 @@ impl Builder {
                         _ => self.fx.pool.acquire(size[0], size[1]).map(|slot| (slot, None, [0; 2])),
                     } {
                         Some((slot, sheet, at)) => {
-                            mask_at = at;
+                            mask_at = [at[0] - part[0], at[1] - part[1]];
                             self.open_pass(slot);
-                            (self.fx.pass.sheet, self.fx.pass.at) = (sheet, at);
-                            self.walk_inside(&list.cmds, offset, origin, size, fonts, s);
+                            (self.fx.pass.sheet, self.fx.pass.at) = (sheet, mask_at);
+                            self.walk_inside(&list.cmds, offset, origin, part, size, fonts, s);
                             self.close_pass();
                             Some(slot)
                         }
@@ -1302,7 +1409,7 @@ impl Builder {
                     cache = None;
                 }
             }
-            let start = Pic { slot: content_slot, width: size[0], height: size[1], levels: 0, full: size, at: content_at };
+            let start = Pic { slot: content_slot, width: size[0], height: size[1], levels: 0, full: size, at: content_at, part };
             let Some(filtered) = self.filter(start, ops, s, false, cache.map(|_| content_slot)) else {
                 self.fresh_batch();
                 return false;
@@ -1319,9 +1426,10 @@ impl Builder {
         }
 
         // Put the result into the pass around the layer.
-        let placed = [origin.0, origin.1, origin.0 + size[0] as f32, origin.1 + size[1] as f32];
+        // (the pixels of the whole picture that the picture holds)
+        let full = [part[0] as f32, part[1] as f32, (part[0] + size[0] as i32) as f32, (part[1] + size[1] as i32) as f32];
+        let placed = [origin.0 + full[0], origin.1 + full[1], origin.0 + full[2], origin.1 + full[3]];
         let (k, rect, local) = if flat { (1.0, placed, 0) } else { (s / scale, placed.map(|v| v * scale / s), KIND_LOCAL) };
-        let full = [0.0, 0.0, size[0] as f32, size[1] as f32];
         let on_mask = [k, k, -origin.0, -origin.1];
         let tint = crate::with_opacity(UNTINTED, layer.opacity.min(1.0));
         let (mut pic, mut pending, mut mask) = (pic, pending, mask);
@@ -1336,7 +1444,10 @@ impl Builder {
             (pic, pending, mask) = (masked, None, None);
         }
         let f = pic.factor();
-        let on_color = [k * f, k * f, -origin.0 * f, -origin.1 * f];
+        // (a picture that went through a pass is no part any more: its
+        // first texel is the part's first pixel)
+        let read = if pic.part == part { origin } else { (origin.0 + part[0] as f32, origin.1 + part[1] as f32) };
+        let on_color = [k * f, k * f, -read.0 * f, -read.1 * f];
         let matrix_flag = if pending.is_some() { FLAG_MATRIX } else { 0 };
         if layer.blend == BlendMode::Normal {
             let Some(param) = self.params(on_color, pic.texels(), on_mask, full, pending.as_ref()) else { return false };
@@ -1357,6 +1468,7 @@ impl Builder {
             };
             let on_behind = [1.0, 1.0, -(region[0] as f32), -(region[1] as f32)];
             let Some(param) = self.params(on_color, pic.texels(), on_behind, behind.texels(), pending.as_ref()) else { return false };
+            self.placed(param, pic.at, [0; 2]);
             let flags = matrix_flag | FLAG_BACKDROP | blend_flags(layer.blend);
             let instance = Instance { rect, color0: tint, kind: KIND_LAYER | local, uv: [param, flags], ..Instance::default() };
             self.push_effect(instance, page(pic.slot), page(behind.slot), Effect::Replace);
@@ -1456,6 +1568,31 @@ impl Builder {
         let instance = Instance { rect: r, radius, color0: UNTINTED, kind: KIND_LAYER | local, uv: [param, flags], ..Instance::default() };
         self.push_effect(instance, page(pic.slot), page(behind.slot), Effect::Replace);
     }
+}
+
+/// The part of a large layer that can show: `whole` are the pixels of its
+/// picture, `clip` the group it is in (a transform without perspective),
+/// `corner` where the picture's grid starts in the group's local pixels
+/// and `k` the picture's pixels per local pixel. The target's box seen
+/// through the transform, with some room, grown to steps of [`PART`]
+/// pixels from the picture's corner and cut to the picture. `None`:
+/// nothing of the layer can show.
+fn shown_part(whole: [i32; 4], clip: &Clip, corner: (f32, f32), k: f32) -> Option<[i32; 4]> {
+    let Some(back) = crate::invert(&clip.matrix()) else { return Some(whole) };
+    let seen = super::intersect(&super::bounding_box(&clip.bounds, &back), &clip.local);
+    let v = [seen[0] * k - corner.0 - PART_ROOM, seen[1] * k - corner.1 - PART_ROOM, seen[2] * k - corner.0 + PART_ROOM, seen[3] * k - corner.1 + PART_ROOM];
+    if !v.iter().all(|n| n.is_finite()) {
+        return Some(whole);
+    }
+    // whole steps from the picture's corner, inside the picture
+    let step = |at: f32, from: i32, up: bool| {
+        let steps = (at as f64 - from as f64) / PART as f64;
+        let steps = if up { steps.ceil() } else { steps.floor() };
+        from as i64 + steps.clamp(-1.0e9, 1.0e9) as i64 * PART as i64
+    };
+    let inside = |v: i64, a: usize, b: usize| v.clamp(whole[a] as i64, whole[b] as i64) as i32;
+    let r = [inside(step(v[0], whole[0], false), 0, 2), inside(step(v[1], whole[1], false), 1, 3), inside(step(v[2], whole[0], true), 0, 2), inside(step(v[3], whole[1], true), 1, 3)];
+    (r[0] < r[2] && r[1] < r[3]).then_some(r)
 }
 
 /// A clip table entry without a transform that cuts to `bounds`.

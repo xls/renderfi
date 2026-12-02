@@ -249,6 +249,14 @@ impl<D: Device> GpuRenderer<D> {
         self.kept.forget();
     }
 
+    /// Draw only the part that can show of a large layer inside a
+    /// transform (on by default), or all of it. This is for comparing
+    /// the two (`Builder::set_layer_parts`).
+    pub fn set_layer_parts(&mut self, on: bool) {
+        self.builder.set_layer_parts(on);
+        self.kept.forget();
+    }
+
     /// The device, for what only its API has.
     pub fn device(&self) -> &D {
         &self.device

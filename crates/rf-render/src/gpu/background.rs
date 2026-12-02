@@ -60,6 +60,15 @@ impl Builder {
         self.layer_sheets = on;
     }
 
+    /// Draw only the part that can show of a large layer inside a
+    /// transform (on by default; see `layers.rs`, "Parts of large
+    /// layers"), or all of it up to 8192 pixels (`false`). Where both
+    /// have the layer's pixels the picture is the same; this is for
+    /// comparing the two.
+    pub fn set_layer_parts(&mut self, on: bool) {
+        self.layer_parts = on;
+    }
+
     /// The background of the frame just built, if it has one: the first
     /// instance of the first step that clears to the frame's color is a
     /// plain opaque rectangle of one color, with no transform and no

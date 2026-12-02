@@ -151,7 +151,7 @@ pub fn filter_levels(ops: &[FilterOp], scale: f32) -> u32 {
 }
 
 /// The most pixels a layer's picture has across and down.
-const MAX_PICTURE: i32 = 8192;
+pub const MAX_PICTURE: i32 = 8192;
 
 /// A pixel edge this close to a whole number counts as on it.
 const SNAP: f32 = 0.01;
@@ -209,6 +209,14 @@ pub fn layer_rect_shown(bounds: [f32; 4], ops: &[FilterOp], scale: f32, cut: Opt
 /// stay where they are. A renderer that keeps a layer's picture uses that
 /// to get the same rectangle for filters of different reach.
 pub fn layer_rect_with(bounds: [f32; 4], reach: i32, block: i32, cut: Option<[f32; 4]>) -> Option<[i32; 4]> {
+    let r = layer_rect_whole(bounds, reach, block, cut)?;
+    Some([r[0], r[1], r[2].min(r[0] + MAX_PICTURE), r[3].min(r[1] + MAX_PICTURE)])
+}
+
+/// [`layer_rect_with`] without the limit of 8192 pixels: all the pixels
+/// the layer covers. A renderer that draws only a part of a large layer
+/// starts from this (the corner is the same with and without the limit).
+pub fn layer_rect_whole(bounds: [f32; 4], reach: i32, block: i32, cut: Option<[f32; 4]>) -> Option<[i32; 4]> {
     let whole = |r: [f32; 4]| [(r[0] + SNAP).floor() as i32 - reach, (r[1] + SNAP).floor() as i32 - reach, (r[2] - SNAP).ceil() as i32 + reach, (r[3] - SNAP).ceil() as i32 + reach];
     if !bounds.iter().all(|v| v.is_finite() && v.abs() < 1.0e9) {
         return None;
@@ -222,7 +230,7 @@ pub fn layer_rect_with(bounds: [f32; 4], reach: i32, block: i32, cut: Option<[f3
         return None;
     }
     (r[0], r[1]) = (r[0] - r[0].rem_euclid(block), r[1] - r[1].rem_euclid(block));
-    Some([r[0], r[1], r[2].min(r[0] + MAX_PICTURE), r[3].min(r[1] + MAX_PICTURE)])
+    Some(r)
 }
 
 /// The whole pixels a backdrop filter reads and writes: the box (`device`,

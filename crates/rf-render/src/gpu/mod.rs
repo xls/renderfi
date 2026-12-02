@@ -616,6 +616,10 @@ pub struct Builder {
     /// "Sheets"). On by default; `RF_GPU_SHEETS=0`: a texture and a pass
     /// for each, as before.
     layer_sheets: bool,
+    /// Of a large layer inside a transform only the part that can show is
+    /// drawn (`layers.rs`, "Parts of large layers"). On by default;
+    /// `RF_GPU_LAYER_PARTS=0`: all of it (up to 8192 pixels), as before.
+    layer_parts: bool,
     background: Option<Background>,
     /// The color the next target is cleared to (`Builder::set_clear`).
     clear: u32,
@@ -689,6 +693,7 @@ impl Builder {
             background_clears: rf_util::env::flag("RF_GPU_BACKGROUND") != Some(false),
             merge_passes: rf_util::env::flag("RF_GPU_MERGE_PASSES") != Some(false),
             layer_sheets: rf_util::env::flag("RF_GPU_SHEETS") != Some(false),
+            layer_parts: rf_util::env::flag("RF_GPU_LAYER_PARTS") != Some(false),
             background: None,
             clear: 0,
             targets: Vec::new(),

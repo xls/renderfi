@@ -653,3 +653,104 @@ fn a_sheet_keeps_its_height_for_a_while() {
     }
     assert_eq!(height(&mut b, 4), 256, "after a while it is as high as is needed");
 }
+
+/// A layer much larger than the target, inside a transform: only the
+/// part that can show gets a picture, in steps of 256 pixels from the
+/// layer's corner. The instances of its content are the same.
+#[test]
+fn a_large_layer_inside_a_transform_is_drawn_in_part() {
+    let none = FontCollection::new();
+    let bounds = Rect::new(-1300.5, -1100.25, 3000.0, 2600.0);
+    let page = |degrees: f32, animating: bool, version: u64| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 400.0, 300.0), 0.0, Fill::Solid(0xFF10_2030));
+        dl.push_transform([cos, sin, -sin, cos, 200.0, 150.0], animating);
+        in_layer(&mut dl, bounds, |l| (l.opacity, l.cache) = (0.5, Some((7, version))), |dl| {
+            dl.rect(bounds, 40.0, Fill::Solid(0xFFFF_0000));
+            dl.rect(Rect::new(-50.0, -50.0, 100.0, 100.0), 0.0, Fill::Solid(0xFF00_00FF));
+        });
+        dl.pop_transform();
+        dl
+    };
+    let texture = |f: &Frame| {
+        let Step::Draw { target: Some(slot), .. } = f.steps[0] else { panic!("{:?}", f.steps) };
+        f.layers[slot as usize]
+    };
+    for animating in [true, false] {
+        let mut b = Builder::new(BuilderOptions::default());
+        b.set_layer_parts(false);
+        let f = b.build(&page(20.0, animating, 1), &none, 400, 300, 1.0);
+        check_steps(&f);
+        assert_eq!(texture(&f), LayerTexture { width: 3008, height: 2624 }, "the whole layer");
+        let whole = f.instances.to_vec();
+        b.set_layer_parts(true);
+        let f = b.build(&page(20.0, animating, 1), &none, 400, 300, 1.0);
+        check_steps(&f);
+        let part = texture(&f);
+        // the target seen through the turn is 479 x 419 pixels; with the room, in steps of 256
+        assert!(part.width <= 1024 && part.height <= 1024 && part.width >= 512 && part.height >= 448, "{part:?}");
+        // the same instances but for the box of the one that puts the picture down
+        assert_eq!(f.instances.len(), whole.len());
+        for (a, b) in f.instances.iter().zip(&whole) {
+            assert!(a == b || (a.kind & 0xFF == KIND_LAYER && Instance { rect: b.rect, ..*a } == *b), "{a:?} {b:?}");
+        }
+        // a turn by a little: the same part, so a kept picture is used again
+        let kept = b.stats().layer_bytes;
+        assert_eq!(kept, part.width as usize * part.height as usize * 4);
+        let f = b.build(&page(20.5, animating, 1), &none, 400, 300, 1.0);
+        if animating {
+            assert_eq!((texture_count(&f), b.stats().layers_reused, b.stats().layer_bytes), (0, 1, kept));
+        }
+    }
+    // a layer that can show in full is drawn in full: nothing changes for it
+    let mut b = Builder::new(BuilderOptions::default());
+    let mut dl = DisplayList::new();
+    dl.push_transform([0.9, 0.1, -0.1, 0.9, 20.0, 20.0], true);
+    in_layer(&mut dl, Rect::new(10.0, 10.0, 300.0, 200.0), |l| (l.opacity, l.cache) = (0.5, Some((9, 1))), |dl| dl.rect(Rect::new(10.0, 10.0, 300.0, 200.0), 0.0, Fill::Solid(0xFFFF_0000)));
+    dl.pop_transform();
+    let f = b.build(&dl, &none, 400, 300, 1.0);
+    assert_eq!(texture(&f), LayerTexture { width: 320, height: 256 });
+}
+
+fn texture_count(f: &Frame) -> usize {
+    f.steps.iter().filter(|s| matches!(s, Step::Draw { target: Some(_), .. })).count()
+}
+
+/// A layer with a cache key that comes changed in every frame is not
+/// kept: its picture takes no room in the budget, and a small one is
+/// drawn into a sheet. The first frame that brings it unchanged keeps it.
+#[test]
+fn a_layer_that_changes_in_every_frame_is_not_kept() {
+    let none = FontCollection::new();
+    let page = |version: u64, other: u64| {
+        let mut dl = DisplayList::new();
+        for (key, version, x) in [(1u64, version, 10.0f32), (2, other, 200.0)] {
+            let r = Rect::new(x, 10.0, 150.0, 100.0);
+            in_layer(&mut dl, r, |l| (l.opacity, l.cache) = (0.5, Some((key, version))), |dl| {
+                dl.rect(r, 0.0, Fill::Solid(0xFFFF_0000));
+                dl.rect(Rect::new(x + 20.0, 30.0, 50.0, 50.0), 0.0, Fill::Solid(0xFF00_00FF + version as u32));
+            });
+        }
+        dl
+    };
+    let mut b = Builder::new(BuilderOptions::default());
+    let frame = |b: &mut Builder, version: u64| {
+        b.build(&page(version, 1), &none, 400, 300, 1.0);
+        let s = b.stats();
+        (s.layers_drawn, s.layers_reused, s.layers_kept, s.layers_in_sheets)
+    };
+    // both are new, then the first one changes: it is drawn and kept each time
+    assert_eq!(frame(&mut b, 1), (2, 0, 2, 0));
+    assert_eq!(frame(&mut b, 2), (1, 1, 2, 0));
+    assert_eq!(frame(&mut b, 3), (1, 1, 2, 0));
+    // the third change in a row: not kept any more, and into a sheet
+    assert_eq!(frame(&mut b, 4), (1, 1, 1, 1));
+    assert_eq!(frame(&mut b, 5), (1, 1, 1, 1));
+    // it stays as it is: kept again, and used from the next frame on
+    assert_eq!(frame(&mut b, 5), (1, 1, 2, 0));
+    assert_eq!(frame(&mut b, 5), (0, 2, 2, 0));
+    // one change is not "every frame"
+    assert_eq!(frame(&mut b, 6), (1, 1, 2, 0));
+    assert_eq!(frame(&mut b, 6), (0, 2, 2, 0));
+}
