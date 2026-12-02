@@ -5,6 +5,11 @@
 //! - Linux and macOS: the tz database files (`/usr/share/zoneinfo`, or
 //!   `TZDIR`), TZif version 1 to 4, with the POSIX rule at their end for
 //!   the years after the last change in the file.
+//! - Android: the zone name is the system property `persist.sys.timezone`;
+//!   the zones are in one packed file (`tzdata`), one TZif per zone, found
+//!   where Android's C library (bionic) looks for it.
+//! - iOS: the zone name is `NSTimeZone.localTimeZone`; the zones are the
+//!   zoneinfo files, else the TZif data of `NSTimeZone`.
 //! - Windows: the time zone API (`EnumDynamicTimeZoneInformation`,
 //!   `GetTimeZoneInformationForYear`) with CLDR's map from IANA names to
 //!   Windows names.
@@ -72,7 +77,8 @@ impl TimeZone {
     }
 
     /// The zone of the system (the `TZ` variable, `/etc/localtime`, the
-    /// Windows setting, the browser's). UTC when it cannot be found.
+    /// Windows setting, the browser's, Android's `persist.sys.timezone`,
+    /// iOS's `NSTimeZone.localTimeZone`). UTC when it cannot be found.
     pub fn local() -> Arc<TimeZone> {
         let name = local_name();
         TimeZone::find(&name).unwrap_or_else(TimeZone::utc)
@@ -155,13 +161,42 @@ fn local_name() -> String {
 
 #[cfg(not(any(windows, target_arch = "wasm32")))]
 fn system_local_name() -> Option<String> {
-    if let Some(tz) = rf_util::env::raw("TZ") {
-        let tz = tz.trim_start_matches(':').to_string();
-        if !tz.is_empty() {
-            return Some(tz.strip_prefix(&format!("{}/", zoneinfo_dir().display())).map(str::to_string).unwrap_or(tz));
-        }
+    env_tz().or_else(platform_local_name)
+}
+
+/// The `TZ` variable: every system's C library reads it first.
+#[cfg(not(any(windows, target_arch = "wasm32")))]
+fn env_tz() -> Option<String> {
+    let tz = rf_util::env::raw("TZ")?;
+    let tz = tz.trim_start_matches(':');
+    if tz.is_empty() {
+        return None;
     }
-    // /etc/localtime -> /usr/share/zoneinfo/Europe/Berlin
+    #[cfg(not(target_os = "android"))]
+    if let Some(rest) = tz.strip_prefix(&format!("{}/", zoneinfo_dir().display())) {
+        return Some(rest.to_string());
+    }
+    Some(tz.to_string())
+}
+
+#[cfg(target_os = "android")]
+fn platform_local_name() -> Option<String> {
+    android::local_name()
+}
+
+#[cfg(target_os = "ios")]
+fn platform_local_name() -> Option<String> {
+    ios::local_name().or_else(localtime_link)
+}
+
+#[cfg(not(any(windows, target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+fn platform_local_name() -> Option<String> {
+    localtime_link()
+}
+
+/// `/etc/localtime` -> `/usr/share/zoneinfo/Europe/Berlin`.
+#[cfg(not(any(windows, target_arch = "wasm32", target_os = "android")))]
+fn localtime_link() -> Option<String> {
     let target = std::fs::read_link("/etc/localtime").ok()?;
     let s = target.to_string_lossy().to_string();
     let i = s.find("zoneinfo/")?;
@@ -178,7 +213,7 @@ fn system_local_name() -> Option<String> {
     web::local_name()
 }
 
-#[cfg(not(any(windows, target_arch = "wasm32")))]
+#[cfg(not(any(windows, target_arch = "wasm32", target_os = "android")))]
 fn zoneinfo_dir() -> std::path::PathBuf {
     if let Some(d) = rf_util::env::raw("TZDIR").filter(|d| !d.is_empty()) {
         return d.into();
@@ -196,9 +231,24 @@ fn load(name: &str) -> Option<TimeZone> {
     if name.is_empty() || name.contains("..") || name.starts_with('/') {
         return None;
     }
-    let bytes = std::fs::read(zoneinfo_dir().join(name)).ok()?;
-    let t = Tzif::parse(&bytes)?;
+    let t = Tzif::parse(&zone_bytes(name)?)?;
     Some(TimeZone { name: name.to_string(), kind: Kind::Tzif(t) })
+}
+
+/// The TZif data of a zone.
+#[cfg(target_os = "android")]
+fn zone_bytes(name: &str) -> Option<Vec<u8>> {
+    android::zone(name)
+}
+
+#[cfg(target_os = "ios")]
+fn zone_bytes(name: &str) -> Option<Vec<u8>> {
+    std::fs::read(zoneinfo_dir().join(name)).ok().or_else(|| ios::zone(name))
+}
+
+#[cfg(not(any(windows, target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+fn zone_bytes(name: &str) -> Option<Vec<u8>> {
+    std::fs::read(zoneinfo_dir().join(name)).ok()
 }
 
 #[cfg(windows)]
@@ -209,6 +259,161 @@ fn load(name: &str) -> Option<TimeZone> {
 #[cfg(target_arch = "wasm32")]
 fn load(name: &str) -> Option<TimeZone> {
     web::known(name).then(|| TimeZone { name: name.to_string(), kind: Kind::Web })
+}
+
+// ---- Android's packed tzdata ------------------------------------------------------
+
+/// The TZif data of `name` in Android's packed `tzdata` file. The file has a
+/// header (`tzdata2024a`, NUL, then the offsets of the index, the data and
+/// the zone table, big-endian `i32`), an index of 52-byte entries (the name
+/// in 40 bytes, NUL-padded; the start in the data; the length; a field not
+/// used) and the data. `Err` when the file is not a tzdata file (then the
+/// caller tries the next one, as bionic does); `Ok(None)` when it is one
+/// and has no such zone.
+#[cfg(any(target_os = "android", test))]
+fn packed_zone<R: std::io::Read + std::io::Seek>(r: &mut R, name: &str) -> Result<Option<Vec<u8>>, ()> {
+    use std::io::SeekFrom;
+    const ENTRY: usize = 52;
+    let size = r.seek(SeekFrom::End(0)).map_err(drop)?;
+    r.seek(SeekFrom::Start(0)).map_err(drop)?;
+    let mut header = [0u8; 24];
+    r.read_exact(&mut header).map_err(drop)?;
+    if &header[..6] != b"tzdata" || header[11] != 0 {
+        return Err(());
+    }
+    let be = |b: &[u8]| u64::try_from(i32::from_be_bytes([b[0], b[1], b[2], b[3]])).map_err(drop);
+    let index = be(&header[12..16])?;
+    let data = be(&header[16..20])?;
+    if index < 24 || data < index || data > size || !(data - index).is_multiple_of(ENTRY as u64) {
+        return Err(());
+    }
+    let mut entries = vec![0u8; (data - index) as usize];
+    r.seek(SeekFrom::Start(index)).map_err(drop)?;
+    r.read_exact(&mut entries).map_err(drop)?;
+    for e in entries.as_chunks::<ENTRY>().0 {
+        let n = e[..40].iter().position(|&b| b == 0).unwrap_or(40);
+        if &e[..n] != name.as_bytes() {
+            continue;
+        }
+        let start = be(&e[40..44])?;
+        let length = be(&e[44..48])?;
+        if data + start + length > size {
+            return Err(());
+        }
+        let mut zone = vec![0u8; length as usize];
+        r.seek(SeekFrom::Start(data + start)).map_err(drop)?;
+        r.read_exact(&mut zone).map_err(drop)?;
+        return Ok(Some(zone));
+    }
+    Ok(None)
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use std::ffi::{CStr, c_char, c_int};
+
+    unsafe extern "C" {
+        /// libc (bionic): the value of a system property; gives its length.
+        fn __system_property_get(name: *const c_char, value: *mut c_char) -> c_int;
+    }
+
+    fn property(name: &CStr) -> Option<String> {
+        let mut buf = [0 as c_char; 92]; // PROP_VALUE_MAX
+        // SAFETY: the name ends with NUL; the buffer has PROP_VALUE_MAX bytes,
+        // the most the call writes (with the NUL).
+        let n = unsafe { __system_property_get(name.as_ptr(), buf.as_mut_ptr()) };
+        if n <= 0 {
+            return None;
+        }
+        // SAFETY: the call wrote a NUL-terminated text into the buffer.
+        let s = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().ok()?.trim();
+        (!s.is_empty()).then(|| s.to_string())
+    }
+
+    /// The zone the user picked (`Europe/Berlin`). Java writes a fixed zone
+    /// as `GMT+05:00`, east of UTC positive, as `+05:00` is here.
+    pub fn local_name() -> Option<String> {
+        let name = property(c"persist.sys.timezone")?;
+        match name.strip_prefix("GMT") {
+            Some(rest) if rest.starts_with(['+', '-']) => Some(rest.to_string()),
+            _ => Some(name),
+        }
+    }
+
+    /// The packed files in the order bionic reads them. Android 12 (API 31)
+    /// and later: the tzdata module, then the copy in /system. Before: the
+    /// updates in /data first, and also Android 10's runtime module.
+    fn files() -> &'static [&'static str] {
+        let sdk: u32 = property(c"ro.build.version.sdk").and_then(|s| s.parse().ok()).unwrap_or(u32::MAX);
+        if sdk >= 31 {
+            &["/apex/com.android.tzdata/etc/tz/tzdata", "/system/usr/share/zoneinfo/tzdata"]
+        } else {
+            &[
+                "/data/misc/zoneinfo/current/tzdata",
+                "/apex/com.android.tzdata/etc/tz/tzdata",
+                "/apex/com.android.runtime/etc/tz/tzdata",
+                "/system/usr/share/zoneinfo/tzdata",
+            ]
+        }
+    }
+
+    /// The TZif data of a zone. The first file that is a tzdata file
+    /// decides, as in bionic.
+    pub fn zone(name: &str) -> Option<Vec<u8>> {
+        for path in files() {
+            let Ok(mut f) = std::fs::File::open(path) else { continue };
+            if let Ok(z) = super::packed_zone(&mut f, name) {
+                return z;
+            }
+        }
+        None
+    }
+}
+
+// ---- iOS -----------------------------------------------------------------------------
+
+#[cfg(target_os = "ios")]
+mod ios {
+    use rf_objc::{Id, Pool, class, msg, nsstring, string_from};
+
+    /// `[[NSTimeZone localTimeZone] name]`.
+    pub fn local_name() -> Option<String> {
+        let _pool = Pool::new();
+        // SAFETY: a class method and a getter of NSTimeZone with their C
+        // types; the name is copied before the pool drops.
+        let name = unsafe {
+            let zone: Id = msg![Id; class!("NSTimeZone"), "localTimeZone"];
+            if zone.is_null() {
+                return None;
+            }
+            string_from(msg![Id; zone, "name"])
+        };
+        (!name.is_empty()).then_some(name)
+    }
+
+    /// `[[NSTimeZone timeZoneWithName:name] data]`: the TZif data.
+    pub fn zone(name: &str) -> Option<Vec<u8>> {
+        let _pool = Pool::new();
+        let text = nsstring(name);
+        // SAFETY: NSTimeZone and NSData methods with their C types; the bytes
+        // are copied before the pool drops.
+        unsafe {
+            let zone: Id = msg![Id; class!("NSTimeZone"), "timeZoneWithName:", text.id()];
+            if zone.is_null() {
+                return None;
+            }
+            let data: Id = msg![Id; zone, "data"];
+            if data.is_null() {
+                return None;
+            }
+            let len: usize = msg![usize; data, "length"];
+            let bytes: *const u8 = msg![*const u8; data, "bytes"];
+            if bytes.is_null() || len == 0 {
+                return None;
+            }
+            Some(std::slice::from_raw_parts(bytes, len).to_vec())
+        }
+    }
 }
 
 // ---- TZif files ------------------------------------------------------------------
@@ -640,5 +845,51 @@ mod tests {
         assert_eq!(kolkata.offset_at(1_800_000_000).offset, 19800);
         // far in the future: the POSIX rule at the end of the file
         assert_eq!(berlin.offset_at(4_102_444_800 + 180 * 86400).offset, 7200);
+    }
+
+    /// Android's packed tzdata, made from two zone files of the host
+    /// (skipped when it has none).
+    #[test]
+    fn packed_tzdata() {
+        let dir = std::path::Path::new("/usr/share/zoneinfo");
+        let (Ok(berlin), Ok(ny)) = (std::fs::read(dir.join("Europe/Berlin")), std::fs::read(dir.join("America/New_York"))) else { return };
+        let mut file = b"tzdata2026a\0".to_vec();
+        let index = 24i32;
+        let data = index + 2 * 52;
+        let zonetab = data + (berlin.len() + ny.len()) as i32;
+        for v in [index, data, zonetab] {
+            file.extend_from_slice(&v.to_be_bytes());
+        }
+        // the index is sorted by name, as Android's ZoneCompactor writes it
+        let mut start = 0i32;
+        for (name, tzif) in [("America/New_York", &ny), ("Europe/Berlin", &berlin)] {
+            let mut entry = [0u8; 52];
+            entry[..name.len()].copy_from_slice(name.as_bytes());
+            entry[40..44].copy_from_slice(&start.to_be_bytes());
+            entry[44..48].copy_from_slice(&(tzif.len() as i32).to_be_bytes());
+            file.extend_from_slice(&entry);
+            start += tzif.len() as i32;
+        }
+        file.extend_from_slice(&ny);
+        file.extend_from_slice(&berlin);
+        file.extend_from_slice(b"US\tAmerica/New_York\n");
+        let find = |bytes: &[u8], name: &str| packed_zone(&mut std::io::Cursor::new(bytes), name);
+
+        assert_eq!(find(&file, "Europe/Berlin").unwrap().as_deref(), Some(&berlin[..]));
+        assert_eq!(find(&file, "America/New_York").unwrap().as_deref(), Some(&ny[..]));
+        let b = Tzif::parse(&find(&file, "Europe/Berlin").unwrap().unwrap()).unwrap();
+        assert_eq!(b.offset_at(1774746000 - 1).offset, 3600);
+        assert_eq!(b.offset_at(1774746000).offset, 7200);
+        let n = Tzif::parse(&find(&file, "America/New_York").unwrap().unwrap()).unwrap();
+        assert_eq!(n.offset_at(1772953200).offset, -14400);
+        // a zone the file does not have: a valid file, no data
+        assert_eq!(find(&file, "Mars/Base"), Ok(None));
+        assert_eq!(find(&file, "Europe"), Ok(None));
+        // not a tzdata file, or one cut short: the caller tries the next file
+        let mut bad = file.clone();
+        bad[0] = b'x';
+        assert_eq!(find(&bad, "Europe/Berlin"), Err(()));
+        assert_eq!(find(&file[..file.len() - 20 - berlin.len()], "Europe/Berlin"), Err(()));
+        assert_eq!(find(&file[..30], "Europe/Berlin"), Err(()));
     }
 }

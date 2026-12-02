@@ -398,6 +398,7 @@ dependencies = [
 name = "rf-intl"
 version = "0.1.0"
 dependencies = [
+ "rf-objc",
  "rf-util",
 ]
 

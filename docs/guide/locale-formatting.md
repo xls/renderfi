@@ -191,6 +191,8 @@ C++ has `rf::formatNumber(ui, 1234.5, "{style: 'currency', currency: 'EUR'}")`, 
 | system | zones |
 |---|---|
 | Linux, macOS | the tz database files (`/usr/share/zoneinfo`, or `TZDIR`), with the rule at the end of each file for later years; the local zone is `TZ` or `/etc/localtime` |
+| Android | the zone files packed in one `tzdata` file, read where Android's C library reads it (the tzdata module `/apex/com.android.tzdata/etc/tz/tzdata`, then `/system/usr/share/zoneinfo/tzdata`; before Android 12 first the updates in `/data/misc/zoneinfo/current`); the local zone is `TZ` or the system property `persist.sys.timezone` |
+| iOS | the tz database files, else the data of `NSTimeZone`; the local zone is `TZ` or `NSTimeZone.localTimeZone` |
 | Windows | the time zone API, with CLDR's table of IANA and Windows names |
 | the web | the browser's Intl (the page's loader) |
 

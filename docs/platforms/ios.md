@@ -110,6 +110,7 @@ other systems `launch` just calls `main`.
 | Full screen | `Window::set_fullscreen`: no status bar, the home bar fades, swipes from the edges go to the app first |
 | GPU | Metal; the CPU renderer with the `cpu-renderer` feature |
 | Sound | CoreAudio (RemoteIO) with an `AVAudioSession`, opened with the first stream |
+| Time zones | rf-intl's `TimeZone::local()` is `NSTimeZone.localTimeZone` (an IANA name such as `Europe/Berlin`); `TZ` comes first when it is set. A zone is read from the zoneinfo files when the app can read them, else from the TZif data of `NSTimeZone` (`timeZoneWithName:`, `data`) |
 
 ## Not done yet
 
