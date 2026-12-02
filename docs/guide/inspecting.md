@@ -268,6 +268,145 @@ What protects the app is what protects the socket (see [Who may connect](#the-pr
 
 From Rust, `rf_inspector::RemoteInspector::connect(&endpoint)` gives the same as a UI to draw in your own window: pass it the window's input (`event`), call `frame(width, height)` once per turn, and draw `ui_mut()`.
 
+## Remote devices
+
+An app on a phone or a tablet (iOS, Android) can be profiled and inspected from the desktop. The app serves the same protocol on a TCP port. The desktop tools connect to it over **USB** (a forwarded port) or over the **local network** (Wi-Fi). The desktop shows the same inspector panel and the same profiler as in the app, at full size.
+
+```text
+ phone: the app                              desktop
++----------------------------+             +---------------------------------+
+| rf-trace rings             |    USB      | rf-inspect-ui --connect ...     |
+| rf-inspect server          | <---------> |   the inspector panel           |
+|   remote listener (TCP)    |  or Wi-Fi   |   the profiler (Profiler.data)  |
+|   pairing code on screen   |             | rf-inspect --connect ... <cmd>  |
++----------------------------+             +---------------------------------+
+```
+
+### When the remote listener is there
+
+| Build | The remote listener |
+|---|---|
+| a debug build | in the program; it opens only when `RF_INSPECT` has `remote` or `lan` |
+| a release build with rf-app's feature `remote-inspect` | the same |
+| a release build without the feature | **not in the program**. No environment variable and no code can open it |
+
+- `RF_INSPECT=remote`: listen on the device's own loopback address (`127.0.0.1`). Only a forwarded USB port reaches it.
+- `RF_INSPECT=lan`: listen on the address of the Wi-Fi (the interface of the default route). `RF_INSPECT_BIND=192.168.1.20` names another address of the device.
+- `RF_INSPECT_PORT=47815` is the port (default 47815).
+- `RF_INSPECT=0`, `Protocol::Off` and a UI without the tools keep it shut.
+
+A debug app with no `RF_INSPECT` opens no network port. The listener binds one address, never all of them.
+
+**How to make sure a shipped app has none.** Do not turn on the feature. `cargo tree -e features -i rf-inspect` for your release build must not show `rf-inspect feature "remote"`. The test `no_remote_listener_without_the_feature` of rf-app checks that a release build without the feature opens no listener, whatever the environment says.
+
+### Pairing
+
+A remote client must know the **pairing code**: six digits that the app shows in a small banner at the top of its window and in the platform log (`adb logcat -s renderfi`, the Xcode console):
+
+```text
+inspect: remote inspection on 192.168.1.20:47815, pairing code 418 207
+```
+
+The code is never sent. Both sides prove that they know it:
+
+```json
+{"id":1,"method":"Inspector.pair","params":{"clientNonce":"9f2c..."}}
+{"id":1,"result":{"serverNonce":"51ab...","app":"notes","protocolVersion":"0.1"}}
+{"id":2,"method":"Inspector.attach","params":{"proof":"7d0e..."}}
+{"id":2,"result":{"app":"notes","serverProof":"c41a...","session":"02bb..."}}
+```
+
+- A proof is HMAC-SHA256 with the code as the key, over a label and both nonces. The server's proof shows the client that the app knows the code too.
+- A wrong proof gets one error, and the connection ends. After 5 wrong proofs the app makes a new code and refuses every pairing for 30 seconds. The wait doubles each time (at most 15 minutes).
+- A code works once. After a client paired, the app makes a new code.
+- The answer has a **session token** (128 random bits, hidden with a key made from the code and the nonces). The desktop tools keep it in the inspection folder (`remote-sessions.json`, for the user only). They use it for the next connections in place of the code, with the same kind of proof. It is good until the app ends.
+- On the remote listener, `Inspector.attach` with the token of an endpoint file does nothing: only a proof attaches. On the local socket nothing changes.
+- The other limits are those of the local socket: 5 seconds to attach, the line lengths, 16 connections.
+
+**What the pairing does not do.** The traffic is **not encrypted**. On a network that others can read (a shared Wi-Fi), somebody who records the pairing can try all million codes against the proof, find the session token, and then read and drive the app. So:
+
+- Use **USB** when you can. Nothing goes over the air.
+- Use `lan` only on a network you trust, and only in builds for development.
+- TLS is not there yet (see [what is left](#what-is-left-for-remote-devices)).
+
+### Android: over USB
+
+```sh
+RF_INSPECT=remote scripts/build_android.sh showcase --device --run   # build, install, start with the listener
+scripts/remote_android.sh                                             # adb forward tcp:47815 tcp:47815
+rf-inspect-ui --connect 127.0.0.1:47815                               # asks for the code on the phone
+rf-inspect --connect 127.0.0.1:47815 profile --frames 120
+```
+
+`scripts/remote_android.sh --start com.renderfi.showcase` also starts an installed app with `RF_INSPECT=remote` (the script puts the variable into the system property `debug.renderfi.env`, which rf-platform reads at the start). `--serial` picks a device, `--port` another port, `--remove` takes the forward away. Windows: `scripts\remote_android.cmd`, `scripts\remote_android.ps1`.
+
+The emulator works the same way. The manifest needs `INTERNET` (the one `build_android.sh` writes has it). Android's cleartext policy is for Java's HTTP stack; it does not touch this socket.
+
+### iOS: over USB
+
+```sh
+RF_INSPECT=remote scripts/build_ios.sh showcase --device --run
+scripts/remote_ios.sh                        # iproxy 47815:47815 (libimobiledevice), runs until Ctrl+C
+rf-inspect-ui --connect 127.0.0.1:47815
+```
+
+`iproxy` comes with libimobiledevice (`brew install libimobiledevice`). It talks to `usbmuxd`, which macOS runs. `xcrun devicectl` installs and starts apps but forwards no ports. In the **simulator** the app shares the Mac's network: connect to `127.0.0.1:47815` with no forward.
+
+### Over Wi-Fi
+
+```sh
+RF_INSPECT=lan scripts/build_android.sh showcase --device --run
+rf-inspect-ui --connect 192.168.1.20:47815   # the address is in the banner and in the log
+```
+
+- There is no discovery yet: type the address that the banner shows.
+- **iOS** asks the user for the local network permission. The app's `Info.plist` needs `NSLocalNetworkUsageDescription` (a text that says why). `NSBonjourServices` is needed only for discovery, which is not there yet.
+- **Android** needs `INTERNET`. Many guest and company networks stop devices from reaching each other: use USB there.
+
+### The profiler stream
+
+A client asks for the app's trace records with `Profiler.enable`. From then on the app sends `Profiler.data` events to that connection:
+
+```json
+{"id":7,"method":"Profiler.enable","params":{"interval":100}}
+{"id":7,"result":{"enabled":true,"interval":100,"zones":true,"minZoneMicros":0,"buffer":4194304}}
+{"method":"Profiler.data","params":{"seq":1,"firstName":1,"names":["frame","layout"],"records":412,"dropped":0,"data":"..."}}
+```
+
+- `data` is a compact binary packet in base64: per lane (a thread, the GPU) the new zones, counters, events and frame marks, with times as small differences (`rf_trace::stream`). A zone takes about 6 bytes in place of 24. There is no other compression.
+- `names` are the zone and counter names that are new since the last event. `firstName` is the id of the first one.
+- **Rate.** The app gathers records each turn of its loop and sends at most one event per `interval` (milliseconds, default 100). `zones: false` sends frames, counters and events only. `minZoneMicros` leaves out shorter zones below the top level.
+- **Backpressure.** Each subscriber has a ring of packets on the device (`buffer` bytes, default 4 MiB). While the connection is slow, packets wait there. When the ring is full the oldest go, and the next event says how many records were dropped (`dropped`). The app never blocks, and its memory has a bound.
+- **No client, no work.** Tracing is on only while a subscriber (or the profiler in the app) wants it. With no subscriber the app records nothing and the server polls nothing (`Server::profile_polls` stays 0; the test `the_profiler_stream_costs_nothing_without_a_subscriber` checks it). While a client is subscribed, an idle app's loop turns up to once per interval, as with the profiler open in the app.
+
+| Method | Parameters | What it does |
+|---|---|---|
+| `Inspector.pair` | clientNonce, sessionId? | The first call on the remote listener: 16 random bytes as hex. Returns `serverNonce`, `app`, `protocolVersion`. `sessionId` asks to use a kept session token in place of the code. |
+| `Profiler.enable` | interval?, zones?, minZoneMicros?, buffer? | Send `Profiler.data` events to this connection (see above). Returns the settings in use. |
+| `Profiler.disable` | | Stop them. Tracing goes off when nobody else wants it. |
+| `Profiler.getState` | | `tracing` (records are made now), `subscribers`, `polls`. |
+
+| Event | When |
+|---|---|
+| `Profiler.data` | New trace records (after `Profiler.enable`): `seq`, `firstName`, `names`, `records`, `dropped`, `data`. |
+
+### The desktop tools
+
+- `rf-inspect-ui --connect HOST:PORT [--code 418207]`: the inspector panel, and under the app's picture the **profiler** (the Profiler button): the same viewer as in the app, fed by the stream. Without `--code` it asks for the code on the terminal.
+- `rf-inspect --connect HOST:PORT [--code 418207] <command>`: every command of the command-line tool.
+- `rf-inspect profile [--frames N] [--save file.rftrace]`: frame times and the slowest zones as text. `--save` writes a capture that the profiler's **Load** reads. It works on local apps too.
+
+The app's picture (`Page.captureFrame`) is drawn by the CPU renderer. A phone build without the feature `cpu-renderer` has no picture; the panel and the profiler work without it.
+
+From Rust: `rf_inspect::Client::connect_remote(address, &auth)`, `rf_trace::Collector::remote(seconds)` with `feed`, and `rf_profiler::Profiler::set_remote` with `feed`.
+
+### What is left for remote devices
+
+- **Discovery** on the local network (DNS-SD): the address is typed by hand.
+- **TLS**, or another encrypted channel with a key agreed from the pairing code.
+- **Perfetto export** of a remote capture straight from the stream (today: `profile --save`, then Load and Export JSON in the profiler).
+- The memory tab of the remote profiler, keys over the picture, GPU render targets in the picture.
+
 ## Parts of native widgets
 
 A native widget draws its insides itself: a data grid draws its rows, a code editor its lines, the timeline its keys. To the node tree it is one node. So each such widget also describes its insides as **parts** for tools. A part has a kind (`row`, `cell`, `key`, `port`), an id, a label, a rectangle, states (selected, hover, focused, disabled), properties and the CSS variables that style it.

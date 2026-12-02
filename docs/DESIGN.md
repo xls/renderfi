@@ -4901,6 +4901,102 @@ changed (the open tree rows and the Styles tab) 0.4 ms, at most ten
 times a second; `DOM.getDocument` of the whole tree 4.6 ms (5 us per
 node: attributes, box and source position; ask for a depth instead).
 
+### 8.2.1 Remote devices: profiling and inspecting a phone from the desktop (2026-12-02)
+
+Guide: docs/guide/inspecting.md, "Remote devices".
+
+**The decision (the user's).** An app that runs on a phone (iOS, Android)
+is profiled and inspected on the Mac or PC, in a desktop renderfi app
+with the same profiler and inspector UIs as in the app, at full size. The
+transport is USB port forwarding (`adb forward`; `iproxy` over `usbmuxd`
+on iOS) and the local network (Wi-Fi) with a pairing code that the phone
+shows. It is on in debug builds, and in release builds only with a Cargo
+feature and `RF_INSPECT`. It is never in a shipped release by default.
+
+**What was chosen, and why.**
+
+- **One protocol.** The remote listener speaks the inspection protocol
+  as it is. The profiler's data is one more domain (`Profiler.enable`,
+  `Profiler.data`). So `rf-inspect`, `rf-inspect-ui` and every client work
+  on a phone with no second code path.
+- **The viewer is `rf-inspect-ui`**, the inspector in its own program,
+  which already shows an app in another process. It got `--connect
+  HOST:PORT` and the profiler as a panel under the app's picture. No new
+  app.
+- **The seam for the inspector** was there: `rf_inspector::Link` (the
+  agent in the same process, or the socket).
+- **The seam for the profiler** is the collector. The profiler's model
+  reads a `rf_trace::Collector`; a collector is now either *local* (it
+  reads the rings of this process) or *remote* (`Collector::remote`,
+  `feed`: it applies the packets of a stream). Both run the same code per
+  record, so the viewer shows the same frames, zones, counters and GPU
+  work. `Profiler::set_remote` swaps the collector and stops the viewer
+  from turning the tracing of its own process on.
+- **The stream** (`rf_trace::stream`). A `Sender` reads the rings as a
+  collector does, with cursors of its own, turns ticks into nanoseconds
+  on the device, and writes lane blocks: the lane's id, kind and name,
+  then records with LEB128 numbers, times as differences to the record
+  before. A zone is about 6 bytes (24 in the ring). Each block stands
+  alone, so a dropped packet breaks nothing after it. Names go beside the
+  packet as JSON (`names`, `firstName`), counted per subscriber when an
+  event is really sent, so they are never in a dropped packet. No
+  general compression: no crate from crates.io, and deflate would cost
+  more CPU on the phone than the bytes are worth.
+- **Rate and backpressure.** The server polls the sender each turn of
+  the app's loop and sends at most one event per `interval` (100 ms). A
+  subscriber has a ring of packets with a byte limit (4 MiB) on the
+  device. The writer thread of a connection counts the bytes that wait
+  for the socket; over 256 KiB the server sends nothing more to that
+  connection and the packets wait in the ring, the oldest go first, and
+  the count of dropped records is in the next event. The UI thread never
+  blocks on a socket.
+- **No client, no work.** `rf_trace::hold()` keeps tracing on while a
+  guard lives (a count beside the old switch, so the profiler in the app
+  and a subscriber do not turn each other off). The server has a sender
+  only while a connection is subscribed.
+- **Discovery.** USB: a fixed port (47815, `RF_INSPECT_PORT`). The local
+  network: the address by hand. DNS-SD needs multicast sockets, a
+  responder and (iOS) an entitlement and `NSBonjourServices`: later.
+- **Security.** The listener is a second listener of the server, bound
+  to one address: 127.0.0.1 of the device (`remote`, for USB) or one
+  interface (`lan`). On `lan` a peer must have a private, link-local or
+  loopback address. A remote connection attaches only with a proof of
+  the pairing code: `Inspector.pair` swaps two 16 byte nonces, then
+  `Inspector.attach` has HMAC-SHA256(code, "client", nonces), compared in
+  constant time, and the answer has HMAC-SHA256(code, "server", nonces)
+  and a session token XORed with HMAC-SHA256(code, "session", nonces).
+  The code is six digits, works once, and is never sent. Five wrong
+  proofs make a new code and a lockout of 30 seconds that doubles (at
+  most 15 minutes). SHA-256 and HMAC are written here (`rf_inspect::pair`,
+  checked against the test vectors of FIPS 180-4 and RFC 4231).
+- **No TLS in this step.** TLS needs a crypto stack (no crates.io) or
+  the system's (three different ones). Without it, a six digit code
+  cannot stand against somebody who records the pairing: they try every
+  code offline. The guide says so, and says to use USB. The next step is
+  a key agreement (X25519) with the code as a short authentication
+  string, then an AEAD over the lines.
+- **Build rules.** The listener and the server side of the pairing are
+  compiled only with `cfg(any(debug_assertions, feature = "remote"))` in
+  rf-inspect (`rf_inspect::REMOTE_BUILT`); rf-app's feature
+  `remote-inspect` turns it on for release builds. At run time it needs
+  `RF_INSPECT=remote` or `lan` as well. A release build without the
+  feature has no such code: the slim builds and the size limits do not
+  change.
+- **The banner.** rf-app shows the address and the code in a small
+  overlay UI of its own (an add-in, as the tools) while no remote client
+  is attached, and writes them to the platform log.
+- **Platform limits.** iOS: the local network permission prompt for
+  `lan` (`NSLocalNetworkUsageDescription`); USB needs nothing. Android:
+  `INTERNET`; the cleartext policy does not apply to native sockets.
+  `RF_*` variables reach an app on both (the build scripts pass them).
+  The app's picture in the remote inspector needs the CPU renderer in
+  the phone's build.
+
+**Not done** (in the guide's list too): discovery, TLS, Perfetto export
+from the stream, the memory tab of the remote profiler. Nothing of this
+was run on a phone: the mobile Rust targets are not on the build
+machine, and there is no device.
+
 ### 8.3 Against other toolkits (`bench/`)
 
 `bench/` has seven scenarios (hello, a 10,000-row list, a 50-field form,
