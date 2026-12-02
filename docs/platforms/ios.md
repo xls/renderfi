@@ -109,7 +109,7 @@ other systems `launch` just calls `main`.
 | Fonts | The system's fonts in `/System/Library/Fonts`. Emoji, and text no font that rf-text reads has, are drawn by Core Text (the cluster fallback, as the browser does on the web): the system's emoji font keeps its pictures in a format of Apple's own (`emjc`) |
 | Full screen | `Window::set_fullscreen`: no status bar, the home bar fades, swipes from the edges go to the app first |
 | GPU | Metal; the CPU renderer with the `cpu-renderer` feature |
-| Sound | CoreAudio (RemoteIO) with an `AVAudioSession`, opened with the first stream |
+| Sound | CoreAudio (RemoteIO) with an `AVAudioSession`, opened with the first stream. Its category comes from `StreamConfig::category`: `Playback` by default, `Ambient` for the sounds of a UI (they mix with the music of other apps, and the silent switch mutes them) |
 | Time zones | rf-intl's `TimeZone::local()` is `NSTimeZone.localTimeZone` (an IANA name such as `Europe/Berlin`); `TZ` comes first when it is set. A zone is read from the zoneinfo files when the app can read them, else from the TZif data of `NSTimeZone` (`timeZoneWithName:`, `data`) |
 
 ## Not done yet
