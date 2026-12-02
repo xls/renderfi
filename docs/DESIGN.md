@@ -811,6 +811,20 @@ and opening URLs and files with the default app.
   bundle's `Info.plist` on macOS.
 - **Safety.** `open_url` only opens the schemes the app allows (`http`,
   `https`, `mailto`, `file` by default).
+- **Secrets.** `SecretStore` (set, get, delete, list by service and
+  account) is the one interface for secrets; the autofill store and the
+  app's own code take a `&dyn SecretStore`, and tests give them a
+  `MemoryStore`. The system's store (`credentials::SystemStore`) and the
+  password picker are behind the feature `credentials`, so a Rust app
+  without them does not grow. Each OS uses its own store, never a plain
+  file: the Keychain, the Credential Manager, the Secret Service through
+  libsecret loaded at run time (an error without it), and on Android a
+  keystore key that seals files (Android has no store that apps can list
+  and read back). Store calls are synchronous: they are short, and an
+  async API would add a thread to every backend. The C library always has
+  them: `RfFeatureFlags` has no bit left, and the code is small. The
+  picker is async like the other services (`Event::Password`). Guide:
+  `docs/guide/credentials.md`.
 - **Tests** run on a private `dbus-daemon` with fake portal and
   notification services written in the test, single instance in a
   temporary runtime folder, registration into temporary XDG folders.

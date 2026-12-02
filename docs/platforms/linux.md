@@ -146,3 +146,20 @@ or closes something (Escape for a pause menu, Tab for an inventory)
 should ignore repeats: else a held key opens and closes it many times a
 second, and the app looks as if it did not take the key. The game HUD
 example does this (`examples/game_hud/src/game.rs`, `Game::key`).
+
+## Logins and secrets
+
+rf-services' `credentials::SystemStore` (the feature `credentials`; C:
+`rfSetCredential` and the other credential functions) keeps secrets in
+the Secret Service: GNOME Keyring, KWallet or KeePassXC, whichever owns
+`org.freedesktop.secrets` on the session bus. It talks to it through
+libsecret 0.19 or newer, opened at run time (`libsecret-1.so.0`), so a
+system without libsecret still runs the app; the calls then fail, and no
+secret goes to a plain file. A read may make the keyring show its unlock
+prompt; a list never does. The test in
+`crates/rf-services/src/backend/linux/secret.rs` writes only to the
+`session` collection, under a service name of its own that it removes, and
+skips when no Secret Service runs (it never starts one). Linux has no
+system password picker: `Services::pick_password` fails at once. Password
+managers fill renderfi's fields through AT-SPI (the role `password text`
+for password fields). See [credentials.md](../guide/credentials.md).

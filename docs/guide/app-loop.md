@@ -945,6 +945,7 @@ it at the moment of the change. C: `rfPlayHaptic(app, RF_HAPTIC_SELECTION)`
 - **Notifications**: `services.notify(&Notification::new(title, body).icon(name).action(id, label))`. A click gives `Event::NotificationAction` with the action `"default"`, a button gives its id; `Event::NotificationClosed` when it goes. `services.close_notification(id)` takes it away.
 - **Open a URL or file** with the default app: `services.open_url(url)`, `services.open_path(path)`. Only the schemes in `Options::allowed_schemes` are opened (`http`, `https`, `mailto` and `file` by default); others fail at once.
 - **Share** text, a link or files with another app (the web's `navigator.share`): `services.share(&Share::new().title(t).text(x).url(u).file(path))`. The answer is `Event::Shared` when the system's share sheet was shown; it does not say whether the user shared, because Android's chooser does not tell. Only iOS, Android and browsers with `navigator.share` have a share sheet: `rf_services::can_share()` says so, and elsewhere the answer is `Event::Failed`. On the web a cancel is `Event::Failed` too. In C: `rfShare` with an `RfShareInfo` (the files one per line), answered by `RF_APP_EVENT_SHARED`, and `rfCanShare`.
+- **Logins and secrets** (the feature `credentials`): `credentials::SystemStore` keeps the app's logins and tokens in the system's store, and `services.pick_password(parent)` shows the system's password picker; the answer is `Event::Password`. See [credentials.md](credentials.md).
 
 ```rust
 // from: crates/rf-services/examples/services.rs#services

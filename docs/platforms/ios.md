@@ -106,6 +106,7 @@ other systems `launch` just calls `main`.
 | Links | URLs the app is opened with (its own schemes, files): `AppEvent::OpenUrls` |
 | Haptics | `Platform::haptic` (C: `rfPlayHaptic`): `UIFeedbackGenerator` |
 | Services (rf-services) | Open: the document picker (the files come as copies the app reads at once); folders: the picker, with access while the app runs; save: a path in the app's Documents folder (no save panel on iOS; the Files app shows the folder); opening URLs: `UIApplication`; sharing (`Services::share`, C `rfShare`): `UIActivityViewController`, on an iPad a popover from the middle of the view, with no arrow (the title is not shown); notifications: UserNotifications, as on macOS |
+| Logins and secrets | rf-services' `credentials::SystemStore`: the Keychain (generic passwords, or internet passwords of a domain that Safari also fills). The password picker (`Services::pick_password`, C `rfRequestPassword`): `ASAuthorizationController` with a password request; `scripts/build_ios.sh --associated-domain` adds the `webcredentials:` entitlement. See [credentials.md](../guide/credentials.md) |
 | Fonts | The system's fonts in `/System/Library/Fonts`. Emoji, and text no font that rf-text reads has, are drawn by Core Text (the cluster fallback, as the browser does on the web): the system's emoji font keeps its pictures in a format of Apple's own (`emjc`) |
 | Full screen | `Window::set_fullscreen`: no status bar, the home bar fades, swipes from the edges go to the app first |
 | GPU | Metal; the CPU renderer with the `cpu-renderer` feature |
