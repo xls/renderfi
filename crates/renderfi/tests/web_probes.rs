@@ -522,6 +522,8 @@ const PROBES: &[Probe] = &[
     probe("361-show-after-block-hides-line.rfml", 300.0, 330.0, &["pixel 20 20 = 0xffffff", "pixel 20 128 = 0xffffff", "pixel 20 236 = 0xffffff", "pixel 150 60 = 0x333333"]),
     // a one-line clamp keeps the whole line when the "..." fits after it (gap 403)
     probe("403-line-clamp-ellipsis-cut.rfml", 340.0, 80.0, &["no warnings", "#a w = 295.36", "#a lines = 1"]),
+    // text-wrap: pretty moves the breaks of the last lines (gap 401); here with the default font: the lines are as many as the plain ones
+    probe("401-text-wrap-pretty.rfml", 400.0, 500.0, &["no warnings", "#t w = 380", "#p w = 380"]),
 ];
 
 /// The data of the probe of gap 380 (`--set n=6`).

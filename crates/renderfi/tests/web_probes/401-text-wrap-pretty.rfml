@@ -1,0 +1,21 @@
+<!-- Gap 401: `text-wrap: pretty` breaks the lines in other places than Chromium.
+     Where: a story's title (`.art-title.art-title--top`, article.css: Modern Gothic 900, 28px, line-height 1.1,
+     letter-spacing -0.02em, text-wrap: pretty) and its paragraphs (`.art-para`: 300, 17px, line-height 1.65,
+     text-wrap: pretty), 380px wide (the story love-island-bombshells-alyssa-kylie-enter).
+     Chromium (401-text-wrap-pretty.html, the words that start each line, by Range rects):
+       #t: Love | Bombshells | a | content     (line 3 "a nurse, and Kylie, a")
+       #p: Alyssa | who | according | usual | she | situationship.
+     renderfi (examples/probe --size 400x500, each word in a span to read its line):
+       #t: Love | Bombshells | nurse, | content     (line 2 ends "Alyssa, a")
+       #p: Alyssa | who | according | usual | she | a     (the last line "a situationship.")
+     The boxes have the same heights; only the breaks differ.      The test page has no Modern Gothic (a font of the port): the lines are those of the default font; the breaks with the font are tested in rf-text/tests/text4.rs (`pretty_balances_the_last_lines`) and measured in the port. -->
+<link rel="preset" href="html">
+<body style="margin: 0; background: #000; color: #fff">
+<style>
+  div { width: 380px; }
+  #t { font-size: 28px; font-weight: 900; line-height: 1.1; letter-spacing: -0.02em; text-wrap: pretty; margin: 0 }
+  #p { font-size: 17px; font-weight: 300; line-height: 1.65; text-wrap: pretty; margin: 16px 0 0 }
+</style>
+<div><h1 id="t">Love Island's two new Bombshells are Alyssa, a nurse, and Kylie, a content creator</h1>
+<p id="p">Alyssa is a registered nurse from the Gold Coast who works in an emergency department, according to Nine's cast profile. Nine says her usual type is a "walking red flag", and that what she wants now is a boyfriend, not a situationship.</p></div>
+</body>

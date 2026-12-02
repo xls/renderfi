@@ -1016,24 +1016,106 @@ fn line_width(ctx: &Ctx, items: &[Item], s: usize, e: usize) -> f32 {
     width
 }
 
-/// `text-wrap-style: pretty`: when the last line of a paragraph (the
-/// items from `breaks`' last entry to `pe`) is one word, the line before
-/// gives it its last word, if that still fits.
+/// How many lines at the end of a paragraph `text-wrap-style: pretty` may
+/// move (Chromium's score based line breaker looks at the last four).
+const PRETTY_LINES: usize = 4;
+
+/// A last line shorter than this share of the width is short for `pretty`.
+const SHORT_LAST: f32 = 0.4;
+
+/// `text-wrap-style: pretty`, as Chromium does it: the greedy breaks stay
+/// but for the last lines of the paragraph (at most [`PRETTY_LINES`], the
+/// same number of lines). Those get the breaks with the lowest cost: the
+/// sum of the squares of the room that each line but the last leaves, and a
+/// penalty for a last line that is shorter than two fifths of the width (a
+/// short last line, often one word). The greedy breaks win a tie, and when
+/// the lines hold a break that is not between words (a hyphen, a word cut
+/// to fit).
 #[cold]
-fn pretty_breaks(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: f32, breaks: &mut [usize]) {
+fn pretty_breaks(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: f32, indent: f32, breaks: &mut [usize]) {
     let rules = ctx.rules;
-    let Some(&last) = breaks.last() else { return };
-    let prev = if breaks.len() > 1 { breaks[breaks.len() - 2] } else { ps };
-    // a break after a space starts a word
-    let word = |i: usize| items[i - 1].flags & F_SPACE != 0 && can_break_before(rules, &items[i - 1], &items[i]);
-    // more than one word on the last line: nothing to do
-    if (last + 1..pe).any(word) {
+    let n = breaks.len() + 1;
+    let k = n.min(PRETTY_LINES);
+    if k < 2 {
         return;
     }
-    // the start of the last word of the line before (not its first item)
-    let Some(brk) = (prev + 1..last).rev().find(|&i| word(i)) else { return };
-    if line_width(ctx, items, brk, pe) <= max_w + 1e-3 {
-        *breaks.last_mut().unwrap_or(&mut 0) = brk;
+    // a break after a space starts a word
+    let word = |i: usize| items[i - 1].flags & F_SPACE != 0 && can_break_before(rules, &items[i - 1], &items[i]);
+    let first = n - k;
+    let from = if first == 0 { ps } else { breaks[first - 1] };
+    let greedy = &breaks[first..];
+    if greedy.iter().any(|&b| !word(b)) {
+        return;
+    }
+    let width = |a: usize, b: usize| line_width(ctx, items, a, b) + if a == ps { indent } else { 0.0 };
+    // the cost of a line that runs from `a` to `b`
+    let cost = |a: usize, b: usize, last: bool| -> Option<f32> {
+        let w = width(a, b);
+        if w > max_w + 1e-3 {
+            return None;
+        }
+        Some(if last {
+            if w < max_w * SHORT_LAST { max_w * max_w * 0.15 } else { 0.0 }
+        } else {
+            (max_w - w) * (max_w - w)
+        })
+    };
+    let mut total = 0.0;
+    let mut a = from;
+    for (m, &b) in greedy.iter().chain(std::iter::once(&pe)).enumerate() {
+        match cost(a, b, m == k - 1) {
+            Some(c) => total += c,
+            // (a line that does not fit the width: a long word)
+            None => return,
+        }
+        a = b;
+    }
+    // the places a line can end, after the one that starts the lines
+    let spots: Vec<usize> = (from + 1..pe).filter(|&i| word(i)).collect();
+    // best[m][t]: the lowest cost of m + 1 lines that end before spots[t]
+    let mut best: Vec<Vec<Option<(f32, usize)>>> = vec![vec![None; spots.len()]; k - 1];
+    // (each break moves one word at most from where the greedy lines put it)
+    let near: Vec<usize> = greedy[..k - 1].iter().map(|b| spots.iter().position(|s| s == b).unwrap_or(0)).collect();
+    let allowed = |m: usize, t: usize| t + 1 >= near[m] && t <= near[m] + 1;
+    for (t, &b) in spots.iter().enumerate().filter(|(t, _)| allowed(0, *t)) {
+        best[0][t] = cost(from, b, false).map(|c| (c, usize::MAX));
+    }
+    for m in 1..k - 1 {
+        for t in (0..spots.len()).filter(|&t| allowed(m, t)) {
+            let mut at: Option<(f32, usize)> = None;
+            for u in 0..t {
+                if let (Some((c0, _)), Some(c1)) = (best[m - 1][u], cost(spots[u], spots[t], false))
+                    && at.is_none_or(|(c, _)| c0 + c1 < c)
+                {
+                    at = Some((c0 + c1, u));
+                }
+            }
+            best[m][t] = at;
+        }
+    }
+    let mut found: Option<(f32, usize)> = None;
+    for t in 0..spots.len() {
+        if let (Some((c0, _)), Some(c1)) = (best[k - 2][t], cost(spots[t], pe, true))
+            && found.is_none_or(|(c, _)| c0 + c1 < c)
+        {
+            found = Some((c0 + c1, t));
+        }
+    }
+    let Some((c, mut t)) = found else { return };
+    if c >= total - 1e-3 {
+        return;
+    }
+    // (only a short last line is worth moving the lines for, and only when
+    // the new last line is not short any more)
+    let short = |a: usize| width(a, pe) < max_w * SHORT_LAST;
+    if !short(greedy[k - 2]) || short(spots[t]) {
+        return;
+    }
+    for m in (0..k - 1).rev() {
+        breaks[first + m] = spots[t];
+        if m > 0 {
+            t = best[m][t].map_or(0, |b| b.1);
+        }
     }
 }
 
@@ -1466,7 +1548,7 @@ fn break_paragraph(ctx: &Ctx, items: &[Item], ps: usize, pe: usize, max_w: Optio
         let mut breaks = Vec::new();
         find_breaks(ctx, items, ps, pe, max_w, ctx_indent(ctx, out), |_, brk| breaks.push(brk));
         if !breaks.is_empty() {
-            pretty_breaks(ctx, items, ps, pe, mw, &mut breaks);
+            pretty_breaks(ctx, items, ps, pe, mw, ctx_indent(ctx, out), &mut breaks);
         }
         let mut ls = ps;
         for brk in breaks {

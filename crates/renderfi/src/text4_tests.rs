@@ -101,17 +101,18 @@ fn pretty_gives_the_last_line_a_second_word() {
         ui.set_style(pretty, &format!("width: {w}px; overflow-wrap: normal; text-wrap-style: pretty")).unwrap();
         ui.update(600.0, 400.0);
         let (a, p) = (words(&ui, auto, text), words(&ui, pretty, text));
-        // (pretty changes the lines only to give a lonely last word a second one)
+        // (pretty changes the lines only to give a short last line, one
+        // word or two, more words)
         if a != p {
             found = true;
-            assert_eq!(a.last(), Some(&1), "width {w}: {a:?} {p:?}");
-            assert!(*p.last().unwrap() >= 2, "width {w}: {a:?} {p:?}");
+            assert!(*a.last().unwrap() <= 2, "width {w}: {a:?} {p:?}");
+            assert!(p.last().unwrap() > a.last().unwrap(), "width {w}: {a:?} {p:?}");
             assert_eq!(p.len(), a.len());
             assert_eq!(p.iter().sum::<usize>(), 12);
             assert!(layout(&ui, pretty).lines.iter().all(|l| l.width <= w as f32 + 0.5), "width {w}");
         }
-        // with more than one word on the last line nothing changes
-        if a.last().is_some_and(|n| *n > 1) {
+        // with more than two words on the last line nothing changes
+        if a.last().is_some_and(|n| *n > 2) {
             assert_eq!(a, p, "width {w}");
         }
     }

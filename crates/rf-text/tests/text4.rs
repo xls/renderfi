@@ -99,8 +99,8 @@ fn pretty_moves_a_word_to_a_lonely_last_line() {
     assert_eq!(lines(text, &lay(&fc, text, o)), ["aaa bbb ccc ddd ", "eee"]);
     let p = lay(&fc, text, LayoutOptions { pretty: true, ..o });
     assert_eq!(lines(text, &p), ["aaa bbb ccc ", "ddd eee"]);
-    // a last line of two words, and one line, stay as they are
-    let t2 = "aaa bbb ccc ddd eee fff";
+    // a last line that is not short, and one line, stay as they are
+    let t2 = "aaa bbb ccc ddd eee fff ggg";
     assert_eq!(lines(t2, &lay(&fc, t2, LayoutOptions { pretty: true, ..o })), lines(t2, &lay(&fc, t2, o)));
     assert_eq!(lay(&fc, "aaa", LayoutOptions { pretty: true, ..o }).lines.len(), 1);
     // a word that would not fit with the last one stays
@@ -111,6 +111,41 @@ fn pretty_moves_a_word_to_a_lonely_last_line() {
     let pretty = lay(&fc, t3, LayoutOptions { pretty: true, ..o3 });
     assert!(pretty.lines.iter().all(|l| l.width <= o3.max_width.unwrap() + 1e-3));
     assert_eq!(pretty.lines.len(), plain.lines.len());
+}
+
+/// `pretty` moves the breaks of the last lines, as Chromium does: a break
+/// moves one word at most, the lines are as many as the plain ones, none is
+/// wider than the room, and the last line is not short when it moves; a
+/// last line that is not short makes no change. At some width two breaks
+/// move together.
+#[test]
+fn pretty_balances_the_last_lines() {
+    let fc = coll();
+    let text = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi";
+    let (mut two, mut changed) = (false, false);
+    for w in (60..300).step_by(2) {
+        let o = LayoutOptions { max_width: Some(w as f32), ..Default::default() };
+        let plain = lay(&fc, text, o);
+        let pretty = lay(&fc, text, LayoutOptions { pretty: true, ..o });
+        assert_eq!(plain.lines.len(), pretty.lines.len(), "width {w}");
+        assert!(pretty.lines.iter().all(|l| l.width <= w as f32 + 1e-3), "width {w}");
+        let moved: Vec<usize> = (1..plain.lines.len()).filter(|&i| plain.lines[i].start != pretty.lines[i].start).collect();
+        if moved.is_empty() {
+            continue;
+        }
+        changed = true;
+        two |= moved.len() >= 2;
+        // (at most the last four lines, a word at most)
+        assert!(moved.iter().all(|&i| i + 4 >= plain.lines.len()), "width {w}");
+        for &i in &moved {
+            let (a, b) = (plain.lines[i].start, pretty.lines[i].start);
+            let (lo, hi) = (a.min(b), a.max(b));
+            assert!(text[lo..hi].split_whitespace().count() == 1, "width {w}: a break moves one word: {:?}", &text[lo..hi]);
+        }
+        let last = pretty.lines.last().unwrap();
+        assert!(last.width >= 0.4 * w as f32 - 1e-3, "width {w}: the last line is not short");
+    }
+    assert!(changed && two, "{changed} {two}");
 }
 
 #[test]
