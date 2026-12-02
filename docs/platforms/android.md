@@ -33,6 +33,19 @@ platform, the NDK, and for the emulator a system image and an AVD; a JDK
 rustup target add aarch64-linux-android
 ```
 
+An AVD (an emulated phone) for `--sim`, once:
+
+```sh
+sdk=~/Library/Android/sdk          # (Linux: ~/Android/Sdk)
+$sdk/cmdline-tools/latest/bin/sdkmanager "system-images;android-35;google_apis;arm64-v8a" emulator
+$sdk/cmdline-tools/latest/bin/avdmanager create avd -n renderfi-api35 -k "system-images;android-35;google_apis;arm64-v8a" -d pixel_7
+# the computer's keyboard types into the emulator (avdmanager turns it off)
+sed -i.bak 's/^hw.keyboard=no$/hw.keyboard=yes/' ~/.android/avd/renderfi-api35.avd/config.ini
+```
+
+On an Intel computer use `x86_64` in the image's name, and `--abi x86_64`
+with the build script.
+
 `scripts/build_android.sh` builds any app of the workspace, makes the APK
 (the manifest, the Java activity as `classes.dex`, the program as
 `lib/arm64-v8a/lib<bin>.so`), signs it with the debug key, installs it and
