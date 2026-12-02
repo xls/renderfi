@@ -1,0 +1,996 @@
+//! Android backend: the NDK's native activity (`libandroid`), with no
+//! crates and no Java of its own yet.
+//!
+//! # Starting: the app's own `main`
+//!
+//! Android starts an app as a shared library: `NativeActivity` loads
+//! `lib<name>.so` and calls `ANativeActivity_onCreate`. A renderfi app is
+//! a program with a `main`. `scripts/build_android.sh` links the program
+//! as a shared object that exports `main` and `ANativeActivity_onCreate`
+//! (this file); `ANativeActivity_onCreate` runs the program's `main` on a
+//! thread of its own, the app thread. So every app runs unchanged:
+//! `Platform::new` and `wait_events` work as on the desktop.
+//!
+//! # Two threads
+//!
+//! The activity's callbacks run on Android's main thread. They note what
+//! happened in [`ACTIVITY`] and wake the app thread's looper
+//! (`ALooper_wake`). The app thread's `wait_events` blocks in
+//! `ALooper_pollOnce`, takes the notes and makes [`Event`]s. A window or an
+//! input queue that goes away is handed back before the callback returns
+//! (the callback waits for the app thread).
+//!
+//! # Output
+//!
+//! An app's stdout and stderr go nowhere on Android: they are sent to the
+//! system log (`adb logcat -s renderfi`), a line at a time.
+
+mod ffi;
+
+use std::cell::{Cell, RefCell};
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use rf_util::time::Instant;
+
+use super::clipboard::{Answer, Want};
+use super::frame_clock::{DEFAULT_FRAME_INTERVAL, DisplayClock};
+use super::touch::Touches;
+use super::{BackendImpl, WakeImpl, WindowImpl, trace};
+use crate::keycode::android_key;
+use crate::{
+    Appearance, Backend, CursorIcon, DragAction, DragIcon, Error, Event, FrameSource, FrameTime, Lifecycle, MimeData, Modifiers,
+    MouseButton, PointerDevices, PointerKind, RawHandle, Selection, WheelSource, WindowDesc, WindowId,
+};
+use ffi::*;
+
+// ---------------------------------------------------------------------------
+// The activity side (Android's main thread)
+// ---------------------------------------------------------------------------
+
+/// What the activity's callbacks tell the app thread.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Note {
+    WindowCreated,
+    WindowResized,
+    RedrawNeeded,
+    WindowDestroyed,
+    QueueCreated,
+    QueueDestroyed,
+    Start,
+    Stop,
+    Focus(bool),
+    ContentRect(ARect),
+    Configuration,
+    LowMemory,
+    Destroy,
+}
+
+/// Shared by the two threads. Raw pointers as `usize`, so it is `Send`.
+struct Activity {
+    activity: usize,
+    /// The app thread's looper, 0 until the backend connects.
+    looper: usize,
+    /// The window Android gave (acquired), 0 while there is none.
+    window: usize,
+    /// The input queue, 0 while there is none.
+    queue: usize,
+    notes: Vec<Note>,
+    /// The app thread took the notes up to this count of hand-backs.
+    handed_back: u64,
+    asked_back: u64,
+}
+
+static ACTIVITY: Mutex<Activity> = Mutex::new(Activity { activity: 0, looper: 0, window: 0, queue: 0, notes: Vec::new(), handed_back: 0, asked_back: 0 });
+static HANDED: Condvar = Condvar::new();
+
+fn activity() -> std::sync::MutexGuard<'static, Activity> {
+    ACTIVITY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Notes `n` and wakes the app thread.
+fn note(n: Note) {
+    let mut a = activity();
+    a.notes.push(n);
+    if a.looper != 0 {
+        // SAFETY: the app thread's looper (acquired); thread-safe.
+        unsafe { ALooper_wake(a.looper as *mut ALooper) };
+    }
+}
+
+/// Notes `n` and waits until the app thread took it (a window or a queue
+/// that goes away must not be used after the callback returns). Gives up
+/// after two seconds (an app thread that is stuck).
+fn note_and_wait(n: Note) {
+    let mut a = activity();
+    if a.looper == 0 {
+        // no app thread yet: nothing uses the window or the queue
+        a.notes.push(n);
+        return;
+    }
+    a.asked_back += 1;
+    let want = a.asked_back;
+    a.notes.push(n);
+    // SAFETY: as in `note`.
+    unsafe { ALooper_wake(a.looper as *mut ALooper) };
+    let _ = HANDED.wait_timeout_while(a, Duration::from_secs(2), |a| a.handed_back < want);
+}
+
+/// The entry point Android calls (on its main thread) when the activity
+/// starts. Exported by the program (`scripts/build_android.sh`).
+///
+/// # Safety
+/// Called by Android with a live activity.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ANativeActivity_onCreate(act: *mut ANativeActivity, _saved: *mut c_void, _saved_size: usize) {
+    log_to_logcat();
+    env_from_property();
+    // SAFETY: Android gives a live activity with its callback table.
+    unsafe {
+        let cb = &mut *(*act).callbacks;
+        cb.onStart = Some(on_start);
+        cb.onResume = Some(on_resume);
+        cb.onPause = Some(on_pause);
+        cb.onStop = Some(on_stop);
+        cb.onDestroy = Some(on_destroy);
+        cb.onWindowFocusChanged = Some(on_focus);
+        cb.onNativeWindowCreated = Some(on_window_created);
+        cb.onNativeWindowResized = Some(on_window_resized);
+        cb.onNativeWindowRedrawNeeded = Some(on_redraw_needed);
+        cb.onNativeWindowDestroyed = Some(on_window_destroyed);
+        cb.onInputQueueCreated = Some(on_queue_created);
+        cb.onInputQueueDestroyed = Some(on_queue_destroyed);
+        cb.onContentRectChanged = Some(on_content_rect);
+        cb.onConfigurationChanged = Some(on_configuration);
+        cb.onLowMemory = Some(on_low_memory);
+    }
+    let first = {
+        let mut a = activity();
+        let first = a.activity == 0;
+        a.activity = act as usize;
+        first
+    };
+    if first {
+        std::thread::Builder::new().name("renderfi-app".into()).spawn(run_main).expect("the app thread starts");
+    }
+}
+
+/// The app thread: the program's own `main` (exported by the program, see
+/// the module docs). When it returns the activity ends.
+fn run_main() {
+    type Main = unsafe extern "C" fn(c_int, *const *const c_char) -> c_int;
+    unsafe extern "C" {
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+    // RTLD_DEFAULT on Android (bionic): a null handle
+    // SAFETY: a plain symbol lookup.
+    let main = unsafe { dlsym(std::ptr::null_mut(), c"main".as_ptr()) };
+    if main.is_null() {
+        eprintln!("rf-platform: the program exports no `main`: build it with scripts/build_android.sh");
+        return;
+    }
+    let name = c"renderfi";
+    let argv = [name.as_ptr(), std::ptr::null()];
+    // SAFETY: `main` is the program's C entry point.
+    let code = unsafe { std::mem::transmute::<*mut c_void, Main>(main)(1, argv.as_ptr()) };
+    eprintln!("rf-platform: the app's main returned {code}; the activity ends");
+    let act = activity().activity;
+    if act != 0 {
+        // SAFETY: the live activity; this may be called from any thread.
+        unsafe { ANativeActivity_finish(act as *mut ANativeActivity) };
+    }
+}
+
+unsafe extern "C" fn on_start(_a: *mut ANativeActivity) {
+    note(Note::Start);
+}
+unsafe extern "C" fn on_resume(_a: *mut ANativeActivity) {}
+unsafe extern "C" fn on_pause(_a: *mut ANativeActivity) {}
+unsafe extern "C" fn on_stop(_a: *mut ANativeActivity) {
+    note(Note::Stop);
+}
+unsafe extern "C" fn on_destroy(_a: *mut ANativeActivity) {
+    note(Note::Destroy);
+}
+unsafe extern "C" fn on_focus(_a: *mut ANativeActivity, focused: c_int) {
+    note(Note::Focus(focused != 0));
+}
+unsafe extern "C" fn on_window_created(_a: *mut ANativeActivity, window: *mut ANativeWindow) {
+    // SAFETY: a live window; we keep one reference until it is replaced.
+    unsafe { ANativeWindow_acquire(window) };
+    let old = std::mem::replace(&mut activity().window, window as usize);
+    if old != 0 {
+        // SAFETY: the reference taken for the old window.
+        unsafe { ANativeWindow_release(old as *mut ANativeWindow) };
+    }
+    note(Note::WindowCreated);
+}
+unsafe extern "C" fn on_window_resized(_a: *mut ANativeActivity, _w: *mut ANativeWindow) {
+    note(Note::WindowResized);
+}
+unsafe extern "C" fn on_redraw_needed(_a: *mut ANativeActivity, _w: *mut ANativeWindow) {
+    note(Note::RedrawNeeded);
+}
+unsafe extern "C" fn on_window_destroyed(_a: *mut ANativeActivity, _w: *mut ANativeWindow) {
+    note_and_wait(Note::WindowDestroyed);
+}
+unsafe extern "C" fn on_queue_created(_a: *mut ANativeActivity, queue: *mut AInputQueue) {
+    activity().queue = queue as usize;
+    note(Note::QueueCreated);
+}
+unsafe extern "C" fn on_queue_destroyed(_a: *mut ANativeActivity, _q: *mut AInputQueue) {
+    note_and_wait(Note::QueueDestroyed);
+}
+unsafe extern "C" fn on_content_rect(_a: *mut ANativeActivity, rect: *const ARect) {
+    // SAFETY: Android gives a live rectangle.
+    note(Note::ContentRect(unsafe { *rect }));
+}
+unsafe extern "C" fn on_configuration(_a: *mut ANativeActivity) {
+    note(Note::Configuration);
+}
+unsafe extern "C" fn on_low_memory(_a: *mut ANativeActivity) {
+    note(Note::LowMemory);
+}
+
+/// An Android app has no environment of its own: the variables come from
+/// the system property `debug.renderfi.env`, `NAME=value;NAME=value`
+/// (`adb shell setprop debug.renderfi.env "RF_PLATFORM_LOG=1"`;
+/// `scripts/build_android.sh` sets it from the shell's `RF_` variables).
+/// Read once, before the app's code runs.
+fn env_from_property() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        unsafe extern "C" {
+            fn __system_property_get(name: *const c_char, value: *mut c_char) -> c_int;
+        }
+        let mut value = [0 as c_char; 92]; // PROP_VALUE_MAX
+        // SAFETY: a NUL-terminated name and a buffer of PROP_VALUE_MAX bytes.
+        let n = unsafe { __system_property_get(c"debug.renderfi.env".as_ptr(), value.as_mut_ptr()) };
+        if n <= 0 {
+            return;
+        }
+        // SAFETY: the property call wrote a NUL-terminated string.
+        let text = unsafe { std::ffi::CStr::from_ptr(value.as_ptr()) }.to_string_lossy().into_owned();
+        for pair in text.split(';') {
+            if let Some((k, v)) = pair.split_once('=')
+                && !k.trim().is_empty()
+            {
+                // SAFETY: before the app thread starts, on Android's main
+                // thread: nothing else reads the environment yet.
+                unsafe { std::env::set_var(k.trim(), v.trim()) };
+            }
+        }
+    });
+}
+
+/// Sends stdout and stderr to the system log, a line at a time (an app's
+/// output goes nowhere on Android otherwise).
+fn log_to_logcat() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        unsafe extern "C" {
+            fn pipe(fds: *mut c_int) -> c_int;
+            fn dup2(old: c_int, new: c_int) -> c_int;
+            fn read(fd: c_int, buf: *mut c_void, n: usize) -> isize;
+        }
+        let mut fds = [0 as c_int; 2];
+        // SAFETY: plain POSIX calls on our own descriptors.
+        unsafe {
+            if pipe(fds.as_mut_ptr()) != 0 {
+                return;
+            }
+            dup2(fds[1], 1);
+            dup2(fds[1], 2);
+        }
+        let fd = fds[0];
+        let _ = std::thread::Builder::new().name("renderfi-log".into()).spawn(move || {
+            let mut line = Vec::new();
+            let mut buf = [0u8; 512];
+            loop {
+                // SAFETY: our pipe's read end and our buffer.
+                let n = unsafe { read(fd, buf.as_mut_ptr().cast(), buf.len()) };
+                if n <= 0 {
+                    break;
+                }
+                for &b in &buf[..n as usize] {
+                    if b == b'\n' {
+                        let text = CString::new(std::mem::take(&mut line)).unwrap_or_default();
+                        // SAFETY: NUL-terminated strings.
+                        unsafe { __android_log_write(LOG_INFO, c"renderfi".as_ptr(), text.as_ptr()) };
+                    } else {
+                        line.push(b);
+                    }
+                }
+            }
+        });
+    });
+}
+
+// ---------------------------------------------------------------------------
+// The app thread
+// ---------------------------------------------------------------------------
+
+/// Wakes `wait_events` from any thread.
+struct Wake {
+    looper: usize,
+    woken: AtomicBool,
+}
+
+impl WakeImpl for Wake {
+    fn wake(&self) {
+        self.woken.store(true, Ordering::SeqCst);
+        // SAFETY: the app thread's looper (acquired); thread-safe.
+        unsafe { ALooper_wake(self.looper as *mut ALooper) };
+    }
+}
+
+/// The app thread's state, shared by the backend, its window and the
+/// choreographer's callback.
+struct Shared {
+    looper: *mut ALooper,
+    wake: Arc<Wake>,
+    events: RefCell<Vec<Event>>,
+    windows: RefCell<Vec<Rc<WindowState>>>,
+    /// The input queue attached to our looper (0: none).
+    queue: Cell<usize>,
+    /// The native window we use now (0: none).
+    window: Cell<usize>,
+    /// Display pixels per logical pixel (density / 160).
+    scale: Cell<f32>,
+    appearance: Cell<Appearance>,
+    started: Cell<bool>,
+    touches: RefCell<Touches>,
+    mods: Cell<Modifiers>,
+}
+
+thread_local! {
+    static SHARED: RefCell<Option<Rc<Shared>>> = const { RefCell::new(None) };
+}
+
+fn shared() -> Option<Rc<Shared>> {
+    SHARED.with(|s| s.borrow().clone())
+}
+
+impl Shared {
+    fn push(&self, e: Event) {
+        self.events.borrow_mut().push(e);
+    }
+
+    /// Reads the screen density and night mode from the configuration.
+    fn read_configuration(&self) {
+        let act = activity().activity;
+        if act == 0 {
+            return;
+        }
+        // SAFETY: the live activity's asset manager; the configuration is ours.
+        unsafe {
+            let config = AConfiguration_new();
+            AConfiguration_fromAssetManager(config, (*(act as *mut ANativeActivity)).assetManager);
+            let density = AConfiguration_getDensity(config);
+            let dark = AConfiguration_getUiModeNight(config) == UI_MODE_NIGHT_YES;
+            AConfiguration_delete(config);
+            let scale = if density > 0 && density < 0xfffe { density as f32 / DENSITY_DEFAULT as f32 } else { 1.0 };
+            self.scale.set(scale);
+            let old = self.appearance.get();
+            let new = Appearance { dark, ..old };
+            if new != old {
+                self.appearance.set(new);
+                for w in self.windows.borrow().iter() {
+                    w.redraw.set(true);
+                }
+            }
+        }
+    }
+
+    /// Takes the activity's notes and makes events of them.
+    fn take_notes(&self) {
+        let (notes, window, queue) = {
+            let mut a = activity();
+            (std::mem::take(&mut a.notes), a.window, a.queue)
+        };
+        let mut hand_back = false;
+        for n in notes {
+            trace!("android: {n:?}");
+            match n {
+                Note::WindowCreated => {
+                    self.window.set(window);
+                    for w in self.windows.borrow().iter() {
+                        w.native.set(window);
+                        w.refresh_size(true);
+                    }
+                }
+                Note::WindowResized | Note::RedrawNeeded | Note::Configuration => {
+                    self.read_configuration();
+                    for w in self.windows.borrow().iter() {
+                        w.refresh_size(n == Note::RedrawNeeded);
+                    }
+                }
+                Note::WindowDestroyed => {
+                    self.window.set(0);
+                    for w in self.windows.borrow().iter() {
+                        w.native.set(0);
+                    }
+                    hand_back = true;
+                }
+                Note::QueueCreated => self.attach_queue(queue),
+                Note::QueueDestroyed => {
+                    self.attach_queue(0);
+                    activity().queue = 0;
+                    hand_back = true;
+                }
+                Note::Start => {
+                    if self.started.replace(true) {
+                        self.push(Event::Lifecycle { window: WindowId::APP, change: Lifecycle::Resume });
+                    }
+                    for w in self.windows.borrow().iter() {
+                        self.push(Event::Lifecycle { window: w.id, change: Lifecycle::Shown });
+                        w.redraw.set(true);
+                    }
+                }
+                Note::Stop => {
+                    self.started.set(false);
+                    self.push(Event::Lifecycle { window: WindowId::APP, change: Lifecycle::Freeze });
+                    for w in self.windows.borrow().iter() {
+                        self.push(Event::Lifecycle { window: w.id, change: Lifecycle::Hidden });
+                    }
+                }
+                Note::Focus(focused) => {
+                    for w in self.windows.borrow().iter() {
+                        self.push(Event::Focused { window: w.id, focused });
+                    }
+                }
+                Note::ContentRect(r) => {
+                    for w in self.windows.borrow().iter() {
+                        w.content.set(Some(r));
+                        w.refresh_size(true);
+                    }
+                }
+                Note::LowMemory => self.push(Event::Lifecycle { window: WindowId::APP, change: Lifecycle::LowMemory }),
+                // The activity goes; the app does not. Android makes a new
+                // activity in the same process (a relaunch, or the user
+                // opens the app again): it gets this app thread and its
+                // window gets a new surface. So nothing ends here.
+                Note::Destroy => {
+                    self.started.set(false);
+                }
+            }
+        }
+        if hand_back {
+            let mut a = activity();
+            a.handed_back = a.asked_back;
+            HANDED.notify_all();
+        }
+    }
+
+    /// Takes the input of `queue` from our looper (0: none).
+    fn attach_queue(&self, queue: usize) {
+        let old = self.queue.replace(queue);
+        // SAFETY: live queues (the old one until its callback returns); our looper.
+        unsafe {
+            if old != 0 {
+                AInputQueue_detachLooper(old as *mut AInputQueue);
+            }
+            if queue != 0 {
+                AInputQueue_attachLooper(queue as *mut AInputQueue, self.looper, IDENT_INPUT, None, std::ptr::null_mut());
+            }
+        }
+    }
+
+    /// Every input event that waits: touches, the mouse, keys.
+    fn read_input(&self) {
+        let queue = self.queue.get() as *mut AInputQueue;
+        if queue.is_null() {
+            return;
+        }
+        let Some(window) = self.windows.borrow().first().cloned() else { return };
+        loop {
+            let mut event: *mut AInputEvent = std::ptr::null_mut();
+            // SAFETY: our attached queue; the event is ours until finished.
+            unsafe {
+                if AInputQueue_getEvent(queue, &mut event) < 0 {
+                    break;
+                }
+                if AInputQueue_preDispatchEvent(queue, event) != 0 {
+                    // the system's input method took it
+                    continue;
+                }
+                let handled = match AInputEvent_getType(event) {
+                    INPUT_EVENT_TYPE_MOTION => self.motion(&window, event),
+                    INPUT_EVENT_TYPE_KEY => self.key(&window, event),
+                    _ => false,
+                };
+                AInputQueue_finishEvent(queue, event, handled as c_int);
+            }
+        }
+    }
+
+    /// Fingers and pens as `Event::Pointer`, a mouse as mouse events.
+    unsafe fn motion(&self, w: &WindowState, e: *mut AInputEvent) -> bool {
+        let scale = self.scale.get();
+        // SAFETY: a live motion event.
+        unsafe {
+            let action = AMotionEvent_getAction(e);
+            let kind = action & ACTION_MASK;
+            let index = ((action >> ACTION_POINTER_INDEX_SHIFT) & 0xff) as usize;
+            let mods = meta_mods(AMotionEvent_getMetaState(e));
+            let at = |i: usize| (AMotionEvent_getX(e, i) / scale, AMotionEvent_getY(e, i) / scale);
+            let tool = AMotionEvent_getToolType(e, index);
+            let window = w.id;
+            if tool == TOOL_TYPE_MOUSE {
+                let (x, y) = at(0);
+                let buttons = AMotionEvent_getButtonState(e);
+                let button = if buttons & BUTTON_SECONDARY != 0 {
+                    MouseButton::Right
+                } else if buttons & BUTTON_TERTIARY != 0 {
+                    MouseButton::Middle
+                } else {
+                    MouseButton::Left
+                };
+                match kind {
+                    ACTION_DOWN => {
+                        self.push(Event::PointerMoved { window, x, y });
+                        self.push(Event::PointerButton { window, x, y, button, pressed: true, mods });
+                    }
+                    ACTION_UP | ACTION_CANCEL => self.push(Event::PointerButton { window, x, y, button, pressed: false, mods }),
+                    ACTION_MOVE | ACTION_HOVER_MOVE => self.push(Event::PointerMoved { window, x, y }),
+                    ACTION_SCROLL => {
+                        let notch = super::WHEEL_NOTCH_PX;
+                        let dx = -AMotionEvent_getAxisValue(e, AXIS_HSCROLL, 0) * notch;
+                        let dy = -AMotionEvent_getAxisValue(e, AXIS_VSCROLL, 0) * notch;
+                        self.push(Event::Wheel { window, dx, dy, mods, source: WheelSource::Wheel });
+                    }
+                    _ => return false,
+                }
+                return true;
+            }
+            let pointer_kind = |i: usize| match AMotionEvent_getToolType(e, i) {
+                TOOL_TYPE_STYLUS | TOOL_TYPE_ERASER => PointerKind::Pen,
+                _ => PointerKind::Touch,
+            };
+            // ids from 1: Android's start at 0
+            let id = |i: usize| AMotionEvent_getPointerId(e, i).max(0) as u32 + 1;
+            let mut touches = self.touches.borrow_mut();
+            match kind {
+                ACTION_DOWN | ACTION_POINTER_DOWN => {
+                    let (x, y) = at(index);
+                    let ev = touches.down(window, id(index), pointer_kind(index), MouseButton::Left, x, y, mods);
+                    self.push(ev);
+                }
+                ACTION_MOVE => {
+                    for i in 0..AMotionEvent_getPointerCount(e) {
+                        let (x, y) = at(i);
+                        if let Some(ev) = touches.moved(id(i), x, y, mods) {
+                            super::touch::push_move(&mut self.events.borrow_mut(), ev);
+                        }
+                    }
+                }
+                ACTION_UP | ACTION_POINTER_UP => {
+                    if let Some(ev) = touches.up(id(index), Some(at(index)), false, mods) {
+                        self.push(ev);
+                    }
+                }
+                ACTION_CANCEL => {
+                    let mut out = Vec::new();
+                    touches.cancel_all(None, mods, &mut out);
+                    self.events.borrow_mut().extend(out);
+                }
+                _ => return false,
+            }
+            true
+        }
+    }
+
+    /// Hardware keys (and the keys of the keyboard on the screen that come
+    /// as key events): `Event::Key`, and the US layout's character as
+    /// `Event::Text` while a field takes text. Back is Escape; the system
+    /// still goes back when the app does not take it.
+    unsafe fn key(&self, w: &WindowState, e: *mut AInputEvent) -> bool {
+        // SAFETY: a live key event.
+        unsafe {
+            let action = AKeyEvent_getAction(e);
+            if action != KEY_ACTION_DOWN && action != KEY_ACTION_UP {
+                return false;
+            }
+            let code = AKeyEvent_getKeyCode(e);
+            let mods = meta_mods(AKeyEvent_getMetaState(e));
+            self.mods.set(mods);
+            let (key, ch) = android_key(code, mods.shift);
+            let Some(key) = key else { return false };
+            let pressed = action == KEY_ACTION_DOWN;
+            let repeat = pressed && AKeyEvent_getRepeatCount(e) > 0;
+            self.push(Event::Key { window: w.id, key, pressed, repeat, mods });
+            if pressed
+                && w.ime_allowed.get()
+                && !mods.ctrl
+                && !mods.logo
+                && let Some(c) = ch
+            {
+                self.push(Event::Text { window: w.id, text: c.to_string() });
+            }
+            // Back: the app saw it; the system still takes it (it goes back)
+            code != 4
+        }
+    }
+}
+
+fn meta_mods(meta: i32) -> Modifiers {
+    Modifiers { shift: meta & META_SHIFT_ON != 0, ctrl: meta & META_CTRL_ON != 0, alt: meta & META_ALT_ON != 0, logo: meta & META_META_ON != 0 }
+}
+
+/// The one window: the activity's.
+struct WindowState {
+    id: WindowId,
+    /// The `ANativeWindow*` (0 while the app is in the background).
+    native: Cell<usize>,
+    /// Logical width, logical height, scale.
+    size: Cell<(u32, u32, f32)>,
+    /// The window in device pixels.
+    pixels: Cell<(u32, u32)>,
+    /// The part of the window not covered by the system's bars.
+    content: Cell<Option<ARect>>,
+    safe_area: Cell<[f32; 4]>,
+    redraw: Cell<bool>,
+    clock: Cell<DisplayClock>,
+    /// A choreographer callback is posted.
+    posted: Cell<bool>,
+    ime_allowed: Cell<bool>,
+    /// The buffer size set for CPU frames.
+    cpu_geometry: Cell<(u32, u32)>,
+    shared: Rc<Shared>,
+}
+
+impl WindowState {
+    /// Reads the window's size; a change (or `always`) is a `Resized`.
+    fn refresh_size(&self, always: bool) {
+        let native = self.native.get();
+        if native == 0 {
+            return;
+        }
+        let scale = self.shared.scale.get();
+        // SAFETY: the live window (acquired).
+        let (pw, ph) = unsafe { (ANativeWindow_getWidth(native as *mut ANativeWindow).max(1) as u32, ANativeWindow_getHeight(native as *mut ANativeWindow).max(1) as u32) };
+        let size = (((pw as f32 / scale).round() as u32).max(1), ((ph as f32 / scale).round() as u32).max(1), scale);
+        let safe = match self.content.get() {
+            Some(r) if r.right > r.left && r.bottom > r.top => {
+                [r.top as f32 / scale, (pw as i32 - r.right).max(0) as f32 / scale, (ph as i32 - r.bottom).max(0) as f32 / scale, r.left as f32 / scale]
+            }
+            _ => [0.0; 4],
+        };
+        let changed = size != self.size.replace(size) || (pw, ph) != self.pixels.replace((pw, ph)) || safe != self.safe_area.replace(safe);
+        if changed || always {
+            trace!("android: window {}x{} px, {}x{} at scale {scale}, safe area {safe:?}", pw, ph, size.0, size.1);
+            let mut events = self.shared.events.borrow_mut();
+            events.retain(|e| !matches!(e, Event::Resized { window, .. } if *window == self.id));
+            events.push(Event::Resized { window: self.id, width: size.0, height: size.1, scale });
+            drop(events);
+            let mut clock = self.clock.get();
+            clock.reset();
+            self.clock.set(clock);
+            self.redraw.set(true);
+        }
+    }
+
+    /// Asks the choreographer for the next display frame (once).
+    fn post_frame(self: &Rc<Self>) {
+        if self.posted.replace(true) {
+            return;
+        }
+        unsafe extern "C" fn frame(_nanos: i64, data: *mut c_void) {
+            let id = WindowId(data as usize as u64);
+            let Some(sh) = shared() else { return };
+            let Some(w) = sh.windows.borrow().iter().find(|w| w.id == id).cloned() else { return };
+            w.posted.set(false);
+            let now = Instant::now();
+            let mut clock = w.clock.get();
+            let frame = clock.display_frame(now);
+            let holds = clock.holds(now);
+            w.clock.set(clock);
+            if let Some(time) = frame {
+                sh.events.borrow_mut().retain(|e| !matches!(e, Event::Frame { window, .. } if *window == id));
+                sh.push(Event::Frame { window: id, time });
+                w.post_frame();
+            } else if holds || clock.is_requested() {
+                w.post_frame();
+            }
+        }
+        // SAFETY: the app thread has a looper, so it has a choreographer.
+        unsafe {
+            let choreographer = AChoreographer_getInstance();
+            if choreographer.is_null() {
+                self.posted.set(false);
+                return;
+            }
+            AChoreographer_postFrameCallback64(choreographer, frame, self.id.0 as usize as *mut c_void);
+        }
+    }
+}
+
+pub struct AndroidBackend {
+    shared: Rc<Shared>,
+}
+
+impl AndroidBackend {
+    pub fn connect() -> Result<Self, Error> {
+        if let Some(shared) = shared() {
+            return Ok(AndroidBackend { shared });
+        }
+        if activity().activity == 0 {
+            return Err(Error("Android: no native activity: build and start the app with scripts/build_android.sh".into()));
+        }
+        // SAFETY: this thread gets a looper of its own; it is kept (acquired).
+        let looper = unsafe {
+            let l = ALooper_prepare(ALOOPER_ALLOW_NON_CALLBACKS);
+            ALooper_acquire(l);
+            l
+        };
+        let shared = Rc::new(Shared {
+            looper,
+            wake: Arc::new(Wake { looper: looper as usize, woken: AtomicBool::new(false) }),
+            events: RefCell::default(),
+            windows: RefCell::default(),
+            queue: Cell::new(0),
+            window: Cell::new(0),
+            scale: Cell::new(1.0),
+            appearance: Cell::new(Appearance { pointer: PointerDevices::from_devices(false, true), ..Appearance::default() }),
+            started: Cell::new(false),
+            touches: RefCell::default(),
+            mods: Cell::default(),
+        });
+        SHARED.with(|s| *s.borrow_mut() = Some(shared.clone()));
+        activity().looper = looper as usize;
+        shared.read_configuration();
+        // what happened before (the window and the queue may be there)
+        shared.take_notes();
+        Ok(AndroidBackend { shared })
+    }
+
+    /// Runs the looper once: at most `ms` milliseconds (-1: until woken).
+    fn poll(&self, ms: c_int) {
+        let (mut fd, mut events, mut data) = (0, 0, std::ptr::null_mut());
+        // SAFETY: our thread's looper.
+        unsafe { ALooper_pollOnce(ms, &mut fd, &mut events, &mut data) };
+    }
+
+    fn collect_redraws(&self, now: Instant) -> Option<Duration> {
+        let mut next: Option<Duration> = None;
+        for w in self.shared.windows.borrow().iter() {
+            if w.native.get() == 0 || !self.shared.started.get() {
+                continue;
+            }
+            let mut clock = w.clock.get();
+            if let Some(time) = clock.poll(now) {
+                self.shared.push(Event::Frame { window: w.id, time });
+            }
+            w.clock.set(clock);
+            if let Some(wait) = clock.deadline().map(|d| d.saturating_duration_since(now)) {
+                next = Some(next.map_or(wait, |n| n.min(wait)));
+            }
+            if w.redraw.replace(false) {
+                self.shared.push(Event::RedrawRequested { window: w.id });
+            }
+        }
+        next
+    }
+}
+
+impl BackendImpl for AndroidBackend {
+    fn kind(&self) -> Backend {
+        Backend::Android
+    }
+
+    fn create_window(&mut self, id: WindowId, desc: &WindowDesc) -> Result<Box<dyn WindowImpl>, Error> {
+        if desc.popup.is_some() {
+            return Err(Error("the Android backend has no popup windows".into()));
+        }
+        if !self.shared.windows.borrow().is_empty() {
+            return Err(Error("the Android backend has one window: the activity's".into()));
+        }
+        // the activity's window comes a moment after the start: wait for it
+        // (a renderer needs it right away)
+        let until = Instant::now() + Duration::from_secs(10);
+        while self.shared.window.get() == 0 && Instant::now() < until {
+            self.shared.take_notes();
+            if self.shared.window.get() == 0 {
+                self.poll(50);
+            }
+        }
+        if self.shared.window.get() == 0 {
+            return Err(Error("Android: the activity has no window".into()));
+        }
+        let st = Rc::new(WindowState {
+            id,
+            native: Cell::new(self.shared.window.get()),
+            size: Cell::new((0, 0, 0.0)),
+            pixels: Cell::new((0, 0)),
+            content: Cell::new(None),
+            safe_area: Cell::new([0.0; 4]),
+            redraw: Cell::new(true),
+            clock: Cell::new(DisplayClock::new(DEFAULT_FRAME_INTERVAL, FrameSource::Display)),
+            posted: Cell::new(false),
+            ime_allowed: Cell::new(false),
+            cpu_geometry: Cell::new((0, 0)),
+            shared: self.shared.clone(),
+        });
+        self.shared.windows.borrow_mut().push(st.clone());
+        self.shared.started.set(true);
+        st.refresh_size(true);
+        Ok(Box::new(AndroidWindow { st }))
+    }
+
+    fn wait_events(&mut self, timeout: Option<Duration>) -> Vec<Event> {
+        let deadline = timeout.map(|t| Instant::now() + t);
+        loop {
+            self.shared.take_notes();
+            self.shared.read_input();
+            let now = Instant::now();
+            let next = self.collect_redraws(now);
+            let woken = self.shared.wake.woken.swap(false, Ordering::SeqCst);
+            if woken || !self.shared.events.borrow().is_empty() || deadline.is_some_and(|d| d <= now) {
+                break;
+            }
+            let until = [deadline, next.map(|d| now + d)].into_iter().flatten().min();
+            let ms = until.map_or(-1, |t| t.saturating_duration_since(now).as_millis().min(i32::MAX as u128) as c_int);
+            self.poll(ms);
+        }
+        std::mem::take(&mut *self.shared.events.borrow_mut())
+    }
+
+    fn inject(&mut self, event: Event) {
+        self.shared.push(event);
+        self.shared.wake.wake();
+    }
+
+    fn waker(&self) -> Arc<dyn WakeImpl> {
+        self.shared.wake.clone()
+    }
+
+    fn appearance(&self) -> Appearance {
+        self.shared.appearance.get()
+    }
+}
+
+struct AndroidWindow {
+    st: Rc<WindowState>,
+}
+
+impl WindowImpl for AndroidWindow {
+    fn id(&self) -> WindowId {
+        self.st.id
+    }
+
+    fn size(&self) -> (u32, u32, f32) {
+        self.st.size.get()
+    }
+
+    /// Android counts in device pixels: the exact size.
+    fn physical_size(&self) -> (u32, u32) {
+        self.st.pixels.get()
+    }
+
+    fn safe_area(&self) -> [f32; 4] {
+        self.st.safe_area.get()
+    }
+
+    fn set_title(&mut self, _title: &str) {}
+
+    fn is_maximized(&self) -> bool {
+        true
+    }
+
+    fn is_visible(&self) -> bool {
+        self.st.native.get() != 0 && self.st.shared.started.get()
+    }
+
+    /// The window can draw while Android lends it a surface.
+    fn ready(&self) -> bool {
+        self.is_visible()
+    }
+
+    fn set_cursor(&mut self, _cursor: CursorIcon) {}
+
+    fn set_pointer_lock(&mut self, _lock: bool) -> bool {
+        false
+    }
+
+    fn pointer_locked(&self) -> bool {
+        false
+    }
+
+    fn request_redraw(&mut self) {
+        self.st.redraw.set(true);
+        self.st.shared.wake.wake();
+    }
+
+    fn request_frame(&mut self) -> Option<FrameTime> {
+        let mut clock = self.st.clock.get();
+        let time = clock.request(Instant::now());
+        self.st.clock.set(clock);
+        if time.is_none() {
+            self.st.post_frame();
+        }
+        time
+    }
+
+    fn will_present(&mut self, _width: u32, _height: u32) {
+        self.presented(Instant::now());
+    }
+
+    fn presented(&mut self, at: Instant) {
+        let mut clock = self.st.clock.get();
+        clock.presented(at);
+        self.st.clock.set(clock);
+        self.st.post_frame();
+    }
+
+    fn frame_interval(&self) -> Duration {
+        self.st.clock.get().interval()
+    }
+
+    /// CPU frames: into the window's buffer (`ANativeWindow_lock`), red and
+    /// blue swapped (the buffer is R, G, B, X bytes).
+    fn present(&mut self, pixels: &[u32], width: u32, height: u32, stride: u32) -> Result<(), Error> {
+        let native = self.st.native.get() as *mut ANativeWindow;
+        if native.is_null() {
+            return Ok(());
+        }
+        // SAFETY: the live window (acquired); the buffer is written inside
+        // its bounds and posted.
+        unsafe {
+            if self.st.cpu_geometry.replace((width, height)) != (width, height) {
+                ANativeWindow_setBuffersGeometry(native, width as i32, height as i32, WINDOW_FORMAT_RGBX_8888);
+            }
+            let mut buf: ANativeWindow_Buffer = std::mem::zeroed();
+            if ANativeWindow_lock(native, &mut buf, std::ptr::null_mut()) != 0 {
+                return Err(Error("ANativeWindow_lock failed".into()));
+            }
+            let rows = height.min(buf.height.max(0) as u32) as usize;
+            let cols = width.min(buf.width.max(0) as u32) as usize;
+            let dst = buf.bits as *mut u32;
+            for y in 0..rows {
+                let src = &pixels[y * stride as usize..][..cols];
+                let out = std::slice::from_raw_parts_mut(dst.add(y * buf.stride as usize), cols);
+                for (o, &p) in out.iter_mut().zip(src) {
+                    // 0xAARRGGBB to the bytes R, G, B, X
+                    *o = 0xFF00_0000 | (p & 0xFF00) | ((p >> 16) & 0xFF) | ((p & 0xFF) << 16);
+                }
+            }
+            ANativeWindow_unlockAndPost(native);
+        }
+        self.presented(Instant::now());
+        Ok(())
+    }
+
+    fn raw_handle(&self) -> RawHandle {
+        RawHandle::AndroidNdk { a_native_window: self.st.native.get() as *mut c_void }
+    }
+
+    /// Not done yet (it needs the Java clipboard): the clipboard of the app.
+    fn set_selection(&mut self, _selection: Selection, _data: MimeData) {}
+
+    fn request_selection(&mut self, selection: Selection, want: Want) {
+        let e = Answer::for_want(self.st.id, selection, &want).event(None);
+        self.st.shared.push(e);
+    }
+
+    fn accept_drop(&mut self, _mime: Option<&str>, _action: DragAction) {}
+
+    fn start_drag(&mut self, _data: MimeData, _actions: &[DragAction], _icon: Option<&DragIcon>) {
+        self.st.shared.push(Event::DragEnded { window: self.st.id, action: None });
+    }
+
+    fn set_ime_allowed(&mut self, allowed: bool) {
+        self.st.ime_allowed.set(allowed);
+    }
+
+    fn set_ime_cursor_area(&mut self, _x: f32, _y: f32, _width: f32, _height: f32) {}
+}
+
+impl Drop for AndroidWindow {
+    fn drop(&mut self) {
+        let st = &self.st;
+        st.shared.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, st));
+    }
+}

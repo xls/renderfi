@@ -86,6 +86,17 @@ impl VulkanDevice {
         self.create_window_target(handle, false)
     }
 
+    /// A target for an Android window (`ANativeWindow*`, which must outlive
+    /// the target). Android fixes the image size to the window's.
+    pub fn create_android_target(&mut self, window: *mut c_void) -> Result<SwapchainTarget, Error> {
+        let gpu = self.gpu.clone();
+        let fns = gpu.android_fns.as_ref().ok_or_else(|| missing("VK_KHR_android_surface"))?;
+        let info = VkAndroidSurfaceCreateInfoKHR { window, ..Default::default() };
+        let mut handle = VK_NULL_HANDLE;
+        check("vkCreateAndroidSurfaceKHR", unsafe { (fns.vkCreateAndroidSurfaceKHR)(gpu.instance, &info, null(), &mut handle) })?;
+        self.create_window_target(handle, true)
+    }
+
     /// A target for an X11 window. `display` is the Xlib `Display*` and
     /// `window` the `Window` id. Both must outlive the target.
     pub fn create_xlib_target(&mut self, display: *mut c_void, window: c_ulong) -> Result<SwapchainTarget, Error> {

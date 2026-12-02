@@ -9,8 +9,9 @@
 //! 2. `Text` with the committed text;
 //! 3. `ImePreedit` with the new pre-edit, if it differs from what is shown.
 
-// iOS has no pre-edit yet: marked text needs `UITextInput` (docs/platforms/ios.md).
-#![cfg_attr(target_os = "ios", allow(dead_code))]
+// iOS and Android have no pre-edit yet: marked text needs `UITextInput`
+// (docs/platforms/ios.md) and an `InputConnection` (docs/platforms/android.md).
+#![cfg_attr(any(target_os = "ios", target_os = "android"), allow(dead_code))]
 
 use crate::{Event, WindowId};
 

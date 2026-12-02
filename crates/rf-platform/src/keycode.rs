@@ -129,6 +129,65 @@ pub fn hid_key(usage: u16, typed: Option<char>) -> Option<Key> {
     })
 }
 
+/// The [`Key`] of an Android key code (`AKeyEvent_getKeyCode`,
+/// `KEYCODE_*` of android/keycodes.h), and the character it types on a US
+/// layout (`None` for keys that type none). The key codes name the
+/// physical key. The character is what typing gives until the system's
+/// own text input (an `InputConnection`) is there.
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+pub fn android_key(code: i32, shift: bool) -> (Option<Key>, Option<char>) {
+    let us = |plain: char, shifted: char| Some(if shift { shifted } else { plain });
+    let key = |k: Key| (Some(k), None);
+    match code {
+        7..=16 => {
+            let d = char::from(b'0' + (code - 7) as u8);
+            (Some(Key::Char(d)), us(d, b")!@#$%^&*("[(code - 7) as usize] as char))
+        }
+        29..=54 => {
+            let c = char::from(b'a' + (code - 29) as u8);
+            (Some(Key::Char(c)), us(c, c.to_ascii_uppercase()))
+        }
+        55 => (Some(Key::Char(',')), us(',', '<')),
+        56 => (Some(Key::Char('.')), us('.', '>')),
+        62 => (Some(Key::Space), Some(' ')),
+        68 => (Some(Key::Char('`')), us('`', '~')),
+        69 => (Some(Key::Char('-')), us('-', '_')),
+        70 => (Some(Key::Char('=')), us('=', '+')),
+        71 => (Some(Key::Char('[')), us('[', '{')),
+        72 => (Some(Key::Char(']')), us(']', '}')),
+        73 => (Some(Key::Char('\\')), us('\\', '|')),
+        74 => (Some(Key::Char(';')), us(';', ':')),
+        75 => (Some(Key::Char('\'')), us('\'', '"')),
+        76 => (Some(Key::Char('/')), us('/', '?')),
+        77 => (Some(Key::Char('@')), Some('@')),
+        144..=153 => {
+            let d = char::from(b'0' + (code - 144) as u8);
+            (Some(Key::Numpad(d)), Some(d))
+        }
+        158 => (Some(Key::Numpad('.')), Some('.')),
+        19 => key(Key::Up),
+        20 => key(Key::Down),
+        21 => key(Key::Left),
+        22 => key(Key::Right),
+        66 | 160 => key(Key::Enter), // Enter, numpad Enter
+        61 => key(Key::Tab),
+        67 => key(Key::Backspace), // DEL: delete before the caret
+        112 => key(Key::Delete),   // FORWARD_DEL
+        111 | 4 => key(Key::Escape), // Escape, Back
+        92 => key(Key::PageUp),
+        93 => key(Key::PageDown),
+        122 => key(Key::Home),
+        123 => key(Key::End),
+        124 => key(Key::Insert),
+        131..=142 => key(Key::F((code - 130) as u8)),
+        59 | 60 => key(Key::Shift),
+        113 | 114 => key(Key::Control),
+        57 | 58 => key(Key::Alt),
+        117 | 118 => key(Key::Logo),
+        _ => (None, None),
+    }
+}
+
 /// The [`Key`] of a DOM keyboard event, from its `key` and `code` (the
 /// web backend). `key` is what the key types or its name (`"a"`, `"A"`,
 /// `"Enter"`, `"ArrowLeft"`); `code` names the physical key (`"KeyA"`,
@@ -306,5 +365,21 @@ mod tests {
         assert_eq!(hid_key(0xe3, None), Some(Key::Logo));
         // a letter types a character: read the character
         assert_eq!(hid_key(0x04, Some('a')), None);
+    }
+
+    #[test]
+    fn android_key_codes_name_the_keys_and_their_us_characters() {
+        assert_eq!(android_key(29, false), (Some(Key::Char('a')), Some('a')));
+        assert_eq!(android_key(29, true), (Some(Key::Char('a')), Some('A')));
+        assert_eq!(android_key(8, true), (Some(Key::Char('1')), Some('!')));
+        assert_eq!(android_key(62, false), (Some(Key::Space), Some(' ')));
+        assert_eq!(android_key(66, false), (Some(Key::Enter), None));
+        assert_eq!(android_key(67, false), (Some(Key::Backspace), None));
+        assert_eq!(android_key(4, false), (Some(Key::Escape), None), "Back");
+        assert_eq!(android_key(131, false), (Some(Key::F(1)), None));
+        assert_eq!(android_key(142, false), (Some(Key::F(12)), None));
+        assert_eq!(android_key(146, false), (Some(Key::Numpad('2')), Some('2')));
+        assert_eq!(android_key(75, true), (Some(Key::Char('\'')), Some('"')));
+        assert_eq!(android_key(999, false), (None, None));
     }
 }
