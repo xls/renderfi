@@ -287,6 +287,8 @@ fn setup(variant: &str, gpu: &mut VulkanRenderer) {
         "now" => {}
         // a shadow under its box as one quad (as before the strips)
         "whole-shadows" => gpu.set_shadow_holes(false),
+        // the background of the page as a rectangle over the cleared target (as before)
+        "background-quad" => gpu.set_background_clears(false),
         other => panic!("RF_COSTS_COMPARE: no variant named {other}"),
     }
 }

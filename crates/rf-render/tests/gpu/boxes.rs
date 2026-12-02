@@ -1116,3 +1116,63 @@ fn a_shadow_drawn_around_its_box_is_the_same_picture() {
         assert!(differ.is_empty(), "scale {scale}: {} pixels differ between a shadow as one quad and as strips, the first at {:?}, the last at {:?}", differ.len(), differ[0], differ[differ.len() - 1]);
     }
 }
+
+/// A frame that starts with an opaque rectangle over all of its target is
+/// cleared to that color, and the rectangle is not drawn
+/// (`rf-render/src/gpu/background.rs`). The picture is the same to the
+/// bit: alone, under a backdrop filter (the page is drawn into a texture
+/// first), and in a frame that draws only what changed.
+#[test]
+fn a_background_as_the_clear_color_is_the_same_picture() {
+    use rf_render::effect::{FilterOp, filter};
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, _) = fonts();
+    let (w, h) = (320u32, 240u32);
+    let page = |background: u32, glass: bool, moved: f32| {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, w as f32, h as f32), 0.0, Fill::Solid(background));
+        dl.rect(Rect::new(20.5 + moved, 30.0, 120.0, 80.0), 12.0, Fill::Solid(0x80FF_4020));
+        dl.shadow(Rect::new(180.0, 40.0, 100.0, 60.0), 6.0, 8.0, 0xA000_0000);
+        dl.rect(Rect::new(180.0, 140.0, 100.0, 60.0), 0.0, Fill::VerticalGradient(0xFF20_60FF, 0x0020_60FF));
+        if glass {
+            dl.backdrop(Rect::new(0.0, 0.0, w as f32, 50.0), Radii::ZERO, filter([FilterOp::Blur(4.0)]), None);
+        }
+        dl
+    };
+    let same = |a: &Surface, b: &Surface, what: &str| {
+        let differ = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| a.pixel(x, y) != b.pixel(x, y)).count();
+        assert_eq!(differ, 0, "{what}: pixels differ between a background that is drawn and one that is the clear color");
+    };
+    // the clear color differs from the background: the frame clears to the background
+    for (background, glass) in [(0xFF30_5070, false), (0xFF30_5070, true), (0xFF00_0000, false)] {
+        let dl = page(background, glass, 0.0);
+        gpu.set_background_clears(false);
+        let drawn = gpu.render_to_surface(&dl, &fonts, w, h, 1.0, 0xFF00_0000).unwrap();
+        let before = gpu.coverage().frame_pixels;
+        gpu.set_background_clears(true);
+        let cleared = gpu.render_to_surface(&dl, &fonts, w, h, 1.0, 0xFF00_0000).unwrap();
+        same(&drawn, &cleared, "a whole frame");
+        assert_eq!(gpu.coverage().frame_pixels, before, "the rectangle stays in the frame's list");
+        // the next frame moves one box: only its pixels are drawn, on the same background
+        let next = page(background, glass, 7.0);
+        let part = gpu.render_to_surface(&next, &fonts, w, h, 1.0, 0xFF00_0000).unwrap();
+        assert!(glass || gpu.render_stats().drawn_pixels < (w * h) as u64 / 2, "only the damage is drawn: {:?}", gpu.render_stats());
+        gpu.set_background_clears(false);
+        let whole = gpu.render_to_surface(&next, &fonts, w, h, 1.0, 0xFF00_0000).unwrap();
+        same(&whole, &part, "a frame of damage");
+    }
+    // a background that is not opaque, or does not cover the target, is drawn
+    for dl in [page(0x8030_5070, false, 0.0), {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, w as f32 - 1.0, h as f32), 0.0, Fill::Solid(0xFF30_5070));
+        dl
+    }] {
+        gpu.set_background_clears(false);
+        let drawn = gpu.render_to_surface(&dl, &fonts, w, h, 1.0, 0xFFFF_FFFF).unwrap();
+        let calls = gpu.render_stats().draw_calls;
+        gpu.set_background_clears(true);
+        let cleared = gpu.render_to_surface(&dl, &fonts, w, h, 1.0, 0xFFFF_FFFF).unwrap();
+        same(&drawn, &cleared, "no background");
+        assert_eq!(gpu.render_stats().draw_calls, calls);
+    }
+}

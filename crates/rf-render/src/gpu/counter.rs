@@ -63,8 +63,11 @@ pub fn count_steps(frame: &Frame, parts: Option<&[PixelRect]>) -> StepCounts {
                 let r = rects[part];
                 [r.x0, r.y0, r.x1, r.y1].map(|v| v as f32)
             });
-            for batch in batches.iter().filter(|b| b.count > 0 && rect.is_none_or(|r| b.touches(r))) {
+            for (index, batch) in batches.iter().enumerate().filter(|(_, b)| b.count > 0 && rect.is_none_or(|r| b.touches(r))) {
                 let Some(draw) = draws(std::slice::from_ref(batch)).next() else { continue };
+                if super::Background::without(frame.background, first as usize + index, draw.first, draw.count).1 == 0 {
+                    continue;
+                }
                 if pipeline.replace(draw.pipeline) != Some(draw.pipeline) {
                     c.pipelines += 1;
                 }

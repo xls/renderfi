@@ -218,6 +218,14 @@ impl<D: Device> GpuRenderer<D> {
         self.kept.forget();
     }
 
+    /// Draw a rectangle that covers the target as the clear color (on by
+    /// default), or as a rectangle. The picture is the same; this is for
+    /// comparing the two (`Builder::set_background_clears`).
+    pub fn set_background_clears(&mut self, on: bool) {
+        self.builder.set_background_clears(on);
+        self.kept.forget();
+    }
+
     /// The device, for what only its API has.
     pub fn device(&self) -> &D {
         &self.device
@@ -812,7 +820,7 @@ impl<D: Device> GpuRenderer<D> {
             // the frame's own target, when only its damage is drawn: the
             // pass keeps the picture, and each box of damage is a part
             let parts = damage.filter(|_| to.is_none());
-            let cleared = clear_color(clear_to, clear);
+            let cleared = clear_color(clear_to, frame.background.map_or(clear, |b| b.color));
             if !device.begin_pass(slot, index, pass, if parts.is_some() { None } else { cleared }, size)? {
                 continue;
             }
@@ -830,8 +838,13 @@ impl<D: Device> GpuRenderer<D> {
                     [r.x0, r.y0, r.x1, r.y1].map(|v| v as f32)
                 });
                 let mut overlay_open = false;
-                for batch in batches.iter().filter(|b| b.count > 0 && rect.is_none_or(|r| b.touches(r))) {
+                for (index, batch) in batches.iter().enumerate().filter(|(_, b)| b.count > 0 && rect.is_none_or(|r| b.touches(r))) {
                     let Some(draw) = draws(std::slice::from_ref(batch)).next() else { continue };
+                    // (the background is the clear color: its rectangle is left out)
+                    let (draw_first, draw_count) = super::Background::without(frame.background, first as usize + index, draw.first, draw.count);
+                    if draw_count == 0 {
+                        continue;
+                    }
                     if !overlay_open && overlay_first.is_some_and(|first| draw.first >= first) {
                         device.zone_begin_tool(slot, rf_trace::site!("gpu.overlay"));
                         overlay_open = true;
@@ -853,7 +866,7 @@ impl<D: Device> GpuRenderer<D> {
                             counts.textures += 1;
                         }
                     }
-                    device.draw(slot, draw.first, draw.count);
+                    device.draw(slot, draw_first, draw_count);
                     counts.draws += 1;
                 }
                 if overlay_open {

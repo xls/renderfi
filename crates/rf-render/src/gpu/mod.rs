@@ -137,6 +137,7 @@
 
 mod atlas;
 mod backend;
+mod background;
 mod boxes;
 mod coverage;
 mod counter;
@@ -152,6 +153,7 @@ mod target;
 pub use atlas::{Atlas, Page, PageFormat, Pool, Region};
 pub use sprites::PictureCounts;
 pub use backend::RenderStats;
+pub use background::Background;
 pub use coverage::Coverage;
 pub use counter::{FrameCounter, StepCounts, count_steps};
 pub use backend::{
@@ -410,6 +412,10 @@ pub struct Frame<'a> {
     pub steps: &'a [Step],
     /// The pool textures the steps use, by slot (see [`LayerTexture`]).
     pub layers: &'a [LayerTexture],
+    /// The frame starts with an opaque rectangle over all of its target:
+    /// the target is cleared to its color and the rectangle is not drawn
+    /// (see [`Background`]). `None`: clear to the frame's clear color.
+    pub background: Option<Background>,
 }
 
 /// View plain `repr(C)` data as bytes for an upload.
@@ -574,6 +580,10 @@ pub struct Builder {
     /// `push_shadow`). On by default; `RF_GPU_SHADOW_HOLES=0` draws the
     /// whole quad as before (to compare the two).
     shadow_holes: bool,
+    /// A rectangle that covers the target is the clear color (see
+    /// [`Background`]). On by default; `RF_GPU_BACKGROUND=0` draws it.
+    background_clears: bool,
+    background: Option<Background>,
     /// The color the next target is cleared to (`Builder::set_clear`).
     clear: u32,
     /// The render targets this frame shows (see `target.rs`).
@@ -634,6 +644,8 @@ impl Builder {
             lcd: false,
             lines: rf_util::env::flag("RF_GPU_LINES") != Some(false),
             shadow_holes: rf_util::env::flag("RF_GPU_SHADOW_HOLES") != Some(false),
+            background_clears: rf_util::env::flag("RF_GPU_BACKGROUND") != Some(false),
+            background: None,
             clear: 0,
             targets: Vec::new(),
             targets_minified: Vec::new(),
@@ -775,6 +787,7 @@ impl Builder {
             self.walk(&overlay.list.cmds, fonts, scale);
         }
         self.finish_passes();
+        self.background = if self.background_clears { self.find_background(width, height) } else { None };
         self.keep_end();
         let (glyphs_drawn, glyph_micros) = self.sprites.take_glyphs_drawn();
         let before = self.stats.pictures;
@@ -1137,7 +1150,7 @@ impl Builder {
 
     /// The frame made by the last `build`.
     pub fn frame(&self) -> Frame<'_> {
-        Frame { instances: &self.instances, clips: &self.clips, batches: &self.fx.done, overlay: self.overlay, steps: &self.fx.steps, layers: self.fx.pool.textures() }
+        Frame { instances: &self.instances, clips: &self.clips, batches: &self.fx.done, overlay: self.overlay, steps: &self.fx.steps, layers: self.fx.pool.textures(), background: self.background }
     }
 
     /// Index of the active clip, and how its instances are placed.
