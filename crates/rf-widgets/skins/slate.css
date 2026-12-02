@@ -103,8 +103,6 @@ number-field, date-input, time-picker, color-hex { font-family: "Segoe UI Variab
 
 button, dialog-button, select { height: 32; padding: 0 12; gap: 6; border-radius: 4; border-width: 1; border-color: var(--button-line);
                                 background-color: var(--button); box-shadow: 0 1px 0 0 var(--edge) }
-/* (a select with more padding or a larger font grows, as in a browser) */
-select { height: auto; min-height: 32 }
 dialog-button { justify-content: center }
 dialog-button { min-width: 96; padding: 5 12 }
 button:hover, dialog-button:hover, select:hover, select.open { background-color: var(--button-hover) }
@@ -300,3 +298,6 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 
 /* data-grid editors */
 .grid-editor { border-color: var(--accent); box-shadow: none; height: auto }
+
+/* (a page of the HTML preset sets --select-height: auto: the select is as tall as its line, padding and border) */
+select { height: var(--select-height, 32) }

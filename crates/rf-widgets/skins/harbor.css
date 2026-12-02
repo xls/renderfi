@@ -169,7 +169,7 @@ toolbar-overflow:hover, toolbar-overflow.open, toolbar-overflow:focus { backgrou
 
 /* ---- popup button (select) and combo box: a cap with the up-down chevron -- */
 
-select { min-height: 20; padding: 0 2 0 9; gap: 6; border-radius: 5; border-width: 0; background-color: var(--button); color: var(--button-fg);
+select { height: var(--select-height, 20); padding: 0 2 0 9; gap: 6; border-radius: 5; border-width: 0; background-color: var(--button); color: var(--button-fg);
          box-shadow: var(--button-edge) }
 select:hover, select.open { background-color: var(--button) }
 select:focus { border-color: transparent }

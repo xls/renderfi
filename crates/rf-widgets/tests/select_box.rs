@@ -14,7 +14,8 @@ fn rect(t: &TestApp<Widgets>, id: &str) -> renderfi::Rect {
 
 /// A select with padding and a font of the page is as tall as an input
 /// with the same rule: the line, the padding and the border (Chromium:
-/// 43 for both, with Arial). Its own height of the skin is a minimum.
+/// 43 for both, with Arial). The preset sets `--select-height: auto`; in an
+/// app the skin's fixed height stays.
 #[test]
 fn a_select_is_as_tall_as_its_line_and_padding() {
     let t = page(
@@ -38,8 +39,23 @@ fn a_select_is_as_tall_as_its_line_and_padding() {
     assert_eq!(a.width, 200.0);
     // a height of the page wins
     assert_eq!(rect(&t, "d").height, 30.0);
-    // with no padding: the line and the border, at least the skin's height
+    // with no padding: the line and the border
     let plain = rect(&t, "plain");
     let line = t.ui.layout(t.ui.context().node(t.ui.find("plain").unwrap()).unwrap().children[0]).unwrap().rect.height;
-    assert_eq!(plain.height, (line + 2.0).max(22.0));
+    assert_eq!(plain.height, line + 2.0);
+}
+
+/// In an app (no HTML preset) the skin's height stays, and a smaller
+/// height of the app wins over it.
+#[test]
+fn in_an_app_the_skins_height_stays() {
+    let t = TestApp::markup(
+        r#"<box style="flex-direction: column; align-items: flex-start; gap: 4">
+  <select id="a"><option>One</option></select>
+  <select id="b" style="height: 18"><option>One</option></select>
+  <select id="c" style="font-size: 10"><option>One</option></select>
+</box>"#,
+        (420.0, 300.0),
+    );
+    assert_eq!([rect(&t, "a").height, rect(&t, "b").height, rect(&t, "c").height], [22.0, 18.0, 22.0]);
 }

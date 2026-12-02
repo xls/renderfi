@@ -24,8 +24,8 @@ toolbar-overflow > svg, tab-scroll > svg, accordion-arrow, crumb-separator, sear
 toolbar > button, tree-row { --icon-size: 16 }
 toast { --icon-size: 18 }
 
-/* select (min-height: with more padding or a larger font it grows, as in a browser) */
-select { min-height: 22; padding: 0 4 0 8; gap: 4; border-radius: 4; border-width: 1; border-color: var(--line, #3a3d44);
+/* select (--select-height: auto on a page of the HTML preset: as tall as its line, padding and border) */
+select { height: var(--select-height, 22); padding: 0 4 0 8; gap: 4; border-radius: 4; border-width: 1; border-color: var(--line, #3a3d44);
          background-color: var(--button, #383b42) }
 select:hover, select.open { background-color: var(--button-hover, #454953) }
 select:focus { border-color: var(--accent, #4a8cff) }
