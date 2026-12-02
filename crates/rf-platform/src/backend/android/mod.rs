@@ -793,6 +793,8 @@ struct WindowState {
     ime_allowed: Cell<bool>,
     /// The focused field's hints (`set_text_input`).
     hints: RefCell<crate::TextInputHints>,
+    /// The system's bars are hidden (immersive mode, `set_fullscreen`).
+    fullscreen: Cell<bool>,
     /// The buffer size set for CPU frames.
     cpu_geometry: Cell<(u32, u32)>,
     shared: Rc<Shared>,
@@ -994,6 +996,7 @@ impl BackendImpl for AndroidBackend {
             posted: Cell::new(false),
             ime_allowed: Cell::new(false),
             hints: RefCell::default(),
+            fullscreen: Cell::new(false),
             cpu_geometry: Cell::new((0, 0)),
             shared: self.shared.clone(),
         });
@@ -1272,6 +1275,23 @@ impl WindowImpl for AndroidWindow {
     }
 
     fn set_ime_cursor_area(&mut self, _x: f32, _y: f32, _width: f32, _height: f32) {}
+
+    /// Immersive mode: the status bar and the navigation bar hide, a swipe
+    /// from the edge shows them for a moment. The activity keeps the mode
+    /// when the app comes back. The new insets (only the camera cutout is
+    /// left) come as a `Resized`.
+    fn set_fullscreen(&mut self, fullscreen: bool) {
+        if self.st.fullscreen.replace(fullscreen) == fullscreen {
+            return;
+        }
+        if let Err(e) = rf_jni::call_void("setImmersive", "(Z)V", &[rf_jni::Value::Bool(fullscreen)]) {
+            trace!("android: immersive mode: {e}");
+        }
+    }
+
+    fn is_fullscreen(&self) -> bool {
+        self.st.fullscreen.get()
+    }
 }
 
 impl Drop for AndroidWindow {

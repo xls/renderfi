@@ -34,7 +34,7 @@ fn app_main() {
             std::process::exit(1);
         }
     };
-    let desc = pf::WindowDesc { title: "renderfi Node Graph".into(), width: 1100, height: 700, app_id: "renderfi.nodegraph".into(), ..Default::default() };
+    let desc = pf::WindowDesc { title: "renderfi Node Graph".into(), width: 1100, height: 700, app_id: "renderfi.nodegraph".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
     let mut window = platform.create_window(&desc).expect("create window");
     // declared after the window, so it is dropped (and its surface freed) first
     let mut renderer = Renderer::new(&window);

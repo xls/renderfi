@@ -10,6 +10,7 @@
 // - the window's insets: the system bars, the camera cutout, the keyboard
 // - the keyboard on the screen: a hidden text view with an
 //   InputConnection, set up from the focused field's hints
+// - immersive mode: the system's bars hidden (Window::set_fullscreen)
 // - haptics, the clipboard, opening links, sharing text
 // - picking files: the system's document picker; the chosen files are
 //   copied into the app's cache and their paths are the answer
@@ -31,6 +32,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -51,6 +53,8 @@ public class RenderfiActivity extends NativeActivity {
     // the requests of the document picker: Android's request code -> ours
     private final HashMap<Integer, Long> picks = new HashMap<>();
     private int nextCode = 1000;
+    // the system's bars are hidden (setImmersive)
+    private boolean immersive;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -66,6 +70,35 @@ public class RenderfiActivity extends NativeActivity {
             nativeInsets(bars.top, bars.right, bars.bottom, bars.left, ime.bottom);
             return v.onApplyWindowInsets(insets);
         });
+    }
+
+    // --- immersive mode ---
+
+    /** Hides the status bar and the navigation bar, or shows them again.
+     *  A swipe from the edge shows them for a moment. */
+    public void setImmersive(boolean on) {
+        runOnUiThread(() -> {
+            immersive = on;
+            applyImmersive();
+        });
+    }
+
+    private void applyImmersive() {
+        WindowInsetsController c = getWindow().getInsetsController();
+        if (c == null) return;
+        if (immersive) {
+            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            c.hide(WindowInsets.Type.systemBars());
+        } else {
+            c.show(WindowInsets.Type.systemBars());
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        // the system can show the bars again (a dialog, the app coming back)
+        if (focused && immersive) applyImmersive();
     }
 
     // --- the keyboard on the screen ---

@@ -49,7 +49,7 @@ fn app_main() {
         }
     };
     let (width, height) = demo::SIZE;
-    let desc = pf::WindowDesc { title: "renderfi Effects".into(), width: width as u32, height: height as u32, app_id: "renderfi.effects".into(), ..Default::default() };
+    let desc = pf::WindowDesc { title: "renderfi Effects".into(), width: width as u32, height: height as u32, app_id: "renderfi.effects".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
     let mut window = platform.create_window(&desc).expect("create window");
     // declared after the window, so it is dropped (and its surface freed) first
     let mut renderer = Renderer::new(&window);

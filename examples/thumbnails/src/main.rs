@@ -437,7 +437,7 @@ fn window(o: &Options) {
     use rf_platform as pf;
     let photos = Photos::generate(KINDS);
     let mut platform = pf::Platform::new().expect("no window system");
-    let desc = pf::WindowDesc { title: "thumbnails".into(), width: W as u32, height: H as u32, app_id: "renderfi.thumbnails".into(), ..Default::default() };
+    let desc = pf::WindowDesc { title: "thumbnails".into(), width: W as u32, height: H as u32, app_id: "renderfi.thumbnails".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
     // The window draws in step with the display (its frame clock): one
     // frame per display frame while the view glides, and each frame shows
     // where the view is when the frame is on the screen. So the scrolling

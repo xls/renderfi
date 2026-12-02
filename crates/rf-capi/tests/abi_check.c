@@ -562,6 +562,7 @@ _Static_assert(offsetof(RfWindowCreateInfo, acceptFileDrops) == 76, "offset of R
 _Static_assert(offsetof(RfWindowCreateInfo, parent) == 80, "offset of RfWindowCreateInfo.parent");
 _Static_assert(offsetof(RfWindowCreateInfo, anchor) == 88, "offset of RfWindowCreateInfo.anchor");
 _Static_assert(offsetof(RfWindowCreateInfo, grab) == 104, "offset of RfWindowCreateInfo.grab");
+_Static_assert(offsetof(RfWindowCreateInfo, fullscreen) == 108, "offset of RfWindowCreateInfo.fullscreen");
 _Static_assert(offsetof(RfWindowCreateInfo, stateKey) == 112, "offset of RfWindowCreateInfo.stateKey");
 _Static_assert(offsetof(RfWindowCreateInfo, stateKeyLength) == 120, "offset of RfWindowCreateInfo.stateKeyLength");
 _Static_assert(sizeof(RfWindowState) == 72, "size of RfWindowState");

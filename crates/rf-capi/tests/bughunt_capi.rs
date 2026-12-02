@@ -388,6 +388,7 @@ fn window_info(ctx: RfContext, width: u32, height: u32) -> RfWindowCreateInfo {
         parent: std::ptr::null_mut(),
         anchor: RfRect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
         grab: 0,
+        fullscreen: 0,
         stateKey: std::ptr::null(),
         stateKeyLength: 0,
     }

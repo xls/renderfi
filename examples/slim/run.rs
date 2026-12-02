@@ -12,7 +12,7 @@ use renderfi::time::Instant;
 /// something. `action` handles the app's actions.
 pub fn run(title: &str, mut ui: Ui, mut input: impl FnMut(&mut Ui, Input) -> Vec<Action>, mut after: impl FnMut(&mut Ui) -> bool, mut action: impl FnMut(&mut Ui, &Action)) {
     let mut platform = pf::Platform::new().expect("window system");
-    let desc = pf::WindowDesc { title: title.into(), width: 520, height: 360, ..Default::default() };
+    let desc = pf::WindowDesc { title: title.into(), width: 520, height: 360, fullscreen: cfg!(target_os = "android"), ..Default::default() };
     let mut window = platform.create_window(&desc).expect("window");
     let mut renderer = rf_app::Renderer::new(&window);
     let close_at = rf_app::auto_close().map(|d| Instant::now() + d);

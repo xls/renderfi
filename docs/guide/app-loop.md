@@ -353,7 +353,7 @@ struct App {
 
 impl rf_app::App for App {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
-        let desc = pf::WindowDesc { title: "Hello renderfi".into(), width: 640, height: 400, app_id: "renderfi.web-hello".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "Hello renderfi".into(), width: 640, height: 400, app_id: "renderfi.web-hello".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         #[cfg_attr(feature = "bundled-fonts", allow(unused_mut))]
         let mut ui = Hello::ui();
         #[cfg(not(feature = "bundled-fonts"))]

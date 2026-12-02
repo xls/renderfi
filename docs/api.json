@@ -2130,6 +2130,7 @@
       {"name": "parent", "type": "RfWindow", "array": null, "len": null, "nullable": true, "doc": "NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere."},
       {"name": "anchor", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": "Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner."},
       {"name": "grab", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "Popups: take the keyboard and the pointer while open (menus)."},
+      {"name": "fullscreen", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it."},
       {"name": "stateKey", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept."},
       {"name": "stateKeyLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
     ]},

@@ -23,7 +23,7 @@ struct App {
 impl rf_app::App for App {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
         let (width, height) = demo::SIZE;
-        let desc = pf::WindowDesc { title: "renderfi Effects".into(), width: width as u32, height: height as u32, app_id: "renderfi.web-effects".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "renderfi Effects".into(), width: width as u32, height: height as u32, app_id: "renderfi.web-effects".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         self.window = Some(AppWindow::open(platform, &desc, GalleryUi::new(), None)?);
         Ok(())
     }

@@ -1402,6 +1402,7 @@ typedef struct RfWindowCreateInfo {
     RfWindow parent; /* NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere. [nullable] */
     RfRect anchor; /* Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner. */
     RfBool32 grab; /* Popups: take the keyboard and the pointer while open (menus). */
+    RfBool32 fullscreen; /* The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it. */
     const char* stateKey; /* With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept. */
     size_t stateKeyLength;
 } RfWindowCreateInfo;

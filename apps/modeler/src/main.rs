@@ -149,7 +149,7 @@ struct Running {
 
 impl rf_app::App for ModelerApp {
     fn init(&mut self, platform: &mut pf::Platform) -> Result<(), pf::Error> {
-        let desc = pf::WindowDesc { title: "renderfi Modeler".into(), width: 1600, height: 1000, app_id: "renderfi.modeler".into(), ..Default::default() };
+        let desc = pf::WindowDesc { title: "renderfi Modeler".into(), width: 1600, height: 1000, app_id: "renderfi.modeler".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let window = platform.create_window(&desc)?;
         let mut renderer = Renderer::new(&window);
         println!("window system: {:?}, renderer: {}", platform.backend(), renderer.name());

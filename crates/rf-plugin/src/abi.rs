@@ -1957,6 +1957,8 @@ pub struct RfWindowCreateInfo {
     pub anchor: RfRect,
     /// Popups: take the keyboard and the pointer while open (menus).
     pub grab: RfBool32,
+    /// The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it.
+    pub fullscreen: RfBool32,
     /// With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept.
     pub stateKey: *const c_char,
     pub stateKeyLength: usize,

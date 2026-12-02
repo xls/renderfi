@@ -1804,6 +1804,7 @@ struct M_RfWindowCreateInfo {
     RfWindow parent{};
     M_RfRect anchor;
     bool grab{};
+    bool fullscreen{};
     std::string stateKey;
 };
 [[maybe_unused]] inline void toC(const M_RfWindowCreateInfo& m, RfWindowCreateInfo& c, Scratch& s) {
@@ -1825,6 +1826,7 @@ struct M_RfWindowCreateInfo {
     c.parent = m.parent;
     toC(m.anchor, c.anchor, s);
     c.grab = (RfBool32)((m.grab) ? 1 : 0);
+    c.fullscreen = (RfBool32)((m.fullscreen) ? 1 : 0);
     c.stateKey = m.stateKey.data();
     c.stateKeyLength = m.stateKey.size();
 }
@@ -1844,6 +1846,7 @@ struct M_RfWindowCreateInfo {
     m.parent = c.parent;
     fromC(c.anchor, m.anchor);
     m.grab = (c.grab) != 0;
+    m.fullscreen = (c.fullscreen) != 0;
     m.stateKey.assign(c.stateKey ? c.stateKey : "", c.stateKey ? c.stateKeyLength : 0);
 }
 
@@ -10284,6 +10287,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WindowCreateInfo", "Window@ parent", asOFFSET(M_RfWindowCreateInfo, parent)},
         {"WindowCreateInfo", "Rect anchor", asOFFSET(M_RfWindowCreateInfo, anchor)},
         {"WindowCreateInfo", "bool grab", asOFFSET(M_RfWindowCreateInfo, grab)},
+        {"WindowCreateInfo", "bool fullscreen", asOFFSET(M_RfWindowCreateInfo, fullscreen)},
         {"WindowCreateInfo", "string stateKey", asOFFSET(M_RfWindowCreateInfo, stateKey)},
         {"WindowState", "uint width", asOFFSET(M_RfWindowState, width)},
         {"WindowState", "uint height", asOFFSET(M_RfWindowState, height)},
@@ -13867,6 +13871,7 @@ const DocEntry kDocs[] = {
     {"WindowCreateInfo::anchor", "Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner."},
     {"WindowCreateInfo::context", "The UI the window shows. One window per context, and the context must be owned by the app's thread."},
     {"WindowCreateInfo::decorations", "A title bar and a frame from the window system."},
+    {"WindowCreateInfo::fullscreen", "The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it."},
     {"WindowCreateInfo::grab", "Popups: take the keyboard and the pointer while open (menus)."},
     {"WindowCreateInfo::material", "What the OS draws behind the clear parts. Needs transparent. See rfSetWindowMaterial."},
     {"WindowCreateInfo::minWidth", "The smallest logical size the user can make it; 0: no limit."},

@@ -1409,6 +1409,7 @@ class RfWindowCreateInfo(_Struct):
         ("parent", RfWindow),
         ("anchor", RfRect),
         ("grab", RfBool32),
+        ("fullscreen", RfBool32),
         ("stateKey", ctypes.POINTER(ctypes.c_char)),
         ("stateKeyLength", ctypes.c_size_t),
     ]

@@ -239,6 +239,11 @@ pub struct WindowDesc {
     /// What the OS draws behind the transparent parts: see [`Material`]
     /// and [`Window::set_material`]. Needs `transparent`.
     pub material: Material,
+    /// The window fills the screen from the start ([`Window::set_fullscreen`]).
+    /// On a phone the system's bars hide (Android's immersive mode, iOS's
+    /// status bar and home indicator); a swipe from the edge shows them for
+    /// a moment.
+    pub fullscreen: bool,
 }
 
 impl Default for WindowDesc {
@@ -255,6 +260,7 @@ impl Default for WindowDesc {
             decorations: true,
             transparent: false,
             material: Material::None,
+            fullscreen: false,
         }
     }
 }
@@ -996,7 +1002,12 @@ impl Platform {
         let id = WindowId(shared.next_id);
         let imp = shared.backend.create_window(id, desc)?;
         shared.next_id += 1;
-        Ok(Window { imp, material_asked: desc.material, text_input: TextInputHints::default(), platform: Rc::downgrade(&self.shared) })
+        drop(shared);
+        let mut window = Window { imp, material_asked: desc.material, text_input: TextInputHints::default(), platform: Rc::downgrade(&self.shared) };
+        if desc.fullscreen && desc.popup.is_none() {
+            window.set_fullscreen(true);
+        }
+        Ok(window)
     }
     /// Wait up to `timeout` (None = forever) for events, then return all pending
     /// events. Returns immediately when events are already queued.

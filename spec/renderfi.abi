@@ -1191,6 +1191,7 @@ struct RfWindowCreateInfo size=128 align=8
   parent offset=80 size=8
   anchor offset=88 size=16
   grab offset=104 size=4
+  fullscreen offset=108 size=4
   stateKey offset=112 size=8
   stateKeyLength offset=120 size=8
 struct RfWindowState size=72 align=8

@@ -2504,6 +2504,7 @@ const _: () = {
     assert!(offset_of!(RfWindowCreateInfo, parent) == 80);
     assert!(offset_of!(RfWindowCreateInfo, anchor) == 88);
     assert!(offset_of!(RfWindowCreateInfo, grab) == 104);
+    assert!(offset_of!(RfWindowCreateInfo, fullscreen) == 108);
     assert!(offset_of!(RfWindowCreateInfo, stateKey) == 112);
     assert!(offset_of!(RfWindowCreateInfo, stateKeyLength) == 120);
     assert!(size_of::<RfWindowState>() == 72 && align_of::<RfWindowState>() == 8);

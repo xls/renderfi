@@ -635,6 +635,7 @@ pub unsafe extern "C" fn rfCreateWindow(app: RfApp, pCreateInfo: *const RfWindow
             decorations: info.decorations != 0,
             transparent: info.transparent != 0,
             material,
+            fullscreen: info.fullscreen != 0,
         };
         // a kept window opens where it was (on a screen that is there now)
         let placement = match (&st.saved, &state_key) {
