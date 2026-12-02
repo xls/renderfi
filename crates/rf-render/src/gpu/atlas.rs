@@ -50,6 +50,9 @@ pub enum Pool {
     /// Pictures kept while they are drawn: a page that was not drawn for
     /// a while is cleared for new ones (`Sprites::image`).
     Images,
+    /// A page that was given up: no pixels, no regions. Its number is
+    /// used again for the next new page (of any format and pool).
+    Free,
 }
 
 pub struct Page {
@@ -130,11 +133,16 @@ impl Page {
 pub struct Atlas {
     page_size: u32,
     pages: Vec<Page>,
+    /// The picture pages touched while a note is open (`note_pages`), in
+    /// order, with repeats.
+    noted: Vec<u32>,
+    /// Open notes.
+    notes: u32,
 }
 
 impl Atlas {
     pub fn new(page_size: u32) -> Atlas {
-        Atlas { page_size, pages: Vec::new() }
+        Atlas { page_size, pages: Vec::new(), noted: Vec::new(), notes: 0 }
     }
 
     pub fn page_size(&self) -> u32 {
@@ -169,8 +177,18 @@ impl Atlas {
         }
         let mut page = Page::new(format, pool, self.page_size);
         let (x, y) = page.alloc(width, height).expect("an empty page fits one region");
-        self.pages.push(page);
-        Region { page: self.pages.len() as u32 - 1, x, y, width, height }
+        // (the number of a page that was given up first)
+        let index = match self.pages.iter().position(|p| p.pool == Pool::Free) {
+            Some(i) => {
+                self.pages[i] = page;
+                i
+            }
+            None => {
+                self.pages.push(page);
+                self.pages.len() - 1
+            }
+        };
+        Region { page: index as u32, x, y, width, height }
     }
 
     /// Reserve a region in a page of `pool` that has room, without adding a page.
@@ -196,12 +214,61 @@ impl Atlas {
     pub fn touch(&mut self, page: u32, frame: u64) {
         if let Some(p) = self.pages.get_mut(page as usize) {
             p.last_used = frame;
+            if self.notes > 0 && p.pool == Pool::Images {
+                self.noted.push(page);
+            }
         }
+    }
+
+    /// The last frame that drew from page `page`.
+    pub fn last_used(&self, page: u32) -> u64 {
+        self.pages.get(page as usize).map_or(0, |p| p.last_used)
     }
 
     /// The page of `pool` drawn from least recently, before `frame`.
     pub fn least_used(&self, pool: Pool, frame: u64) -> Option<u32> {
         self.pages.iter().enumerate().filter(|(_, p)| p.pool == pool && p.last_used < frame).min_by_key(|(_, p)| p.last_used).map(|(i, _)| i as u32)
+    }
+
+    /// Start to note the picture pages that are touched (a layer that is
+    /// kept as a texture wants to know the pages its content reads).
+    /// Give the result to [`Atlas::noted_pages`]. Notes can nest.
+    pub fn note_pages(&mut self) -> usize {
+        self.notes += 1;
+        self.noted.len()
+    }
+
+    /// The picture pages touched since `mark` (from `note_pages`), each once.
+    pub fn noted_pages(&mut self, mark: usize) -> Vec<u32> {
+        let mut pages = self.noted[mark.min(self.noted.len())..].to_vec();
+        pages.sort_unstable();
+        pages.dedup();
+        self.notes = self.notes.saturating_sub(1);
+        if self.notes == 0 {
+            self.noted.clear();
+        }
+        pages
+    }
+
+    /// Give up page `page`: its pixels are freed, and its number is used
+    /// again for the next new page. The backend keeps the texture for then.
+    pub fn free_page(&mut self, page: u32) {
+        if let Some(p) = self.pages.get_mut(page as usize) {
+            *p = Page { format: p.format, pool: Pool::Free, last_used: 0, size: p.size, pixels: Vec::new(), shelves: Vec::new(), y: 0, dirty: None };
+        }
+    }
+
+    /// Give up every page that is not of `pool`.
+    pub fn free_all_but(&mut self, pool: Pool) {
+        for i in 0..self.pages.len() as u32 {
+            if self.pages[i as usize].pool != pool {
+                self.free_page(i);
+            }
+        }
+        // (no numbers are in use past the last page that stays)
+        while self.pages.last().is_some_and(|p| p.pool == Pool::Free) {
+            self.pages.pop();
+        }
     }
 
     /// Free every region of one page: they may be handed out again (the
@@ -257,6 +324,7 @@ impl Atlas {
     /// Drop every page. All regions handed out before are invalid after this.
     pub fn reset(&mut self) {
         self.pages.clear();
+        self.noted.clear();
     }
 }
 
@@ -328,5 +396,31 @@ mod tests {
         assert_eq!(a.alloc(PageFormat::A8, 30, 30, true), t1, "same place next frame");
         assert_eq!(a.alloc(PageFormat::A8, 8, 8, false), Region { page: kept.page, x: 8, y: 0, width: 8, height: 8 });
         assert_eq!(a.pages().len(), 2);
+    }
+
+    #[test]
+    fn a_page_given_up_is_used_again_and_picture_pages_stay() {
+        let mut a = Atlas::new(32);
+        let glyph = a.alloc(PageFormat::A8, 8, 8, false);
+        let picture = a.alloc_in(PageFormat::Bgra8, 30, 30, Pool::Images);
+        let path = a.alloc(PageFormat::Bgra8, 8, 8, false);
+        assert_eq!((glyph.page, picture.page, path.page), (0, 1, 2));
+        a.write(picture, &[0xFF11_2233; 900], 30);
+        a.free_all_but(Pool::Images);
+        assert_eq!(a.pages().len(), 2, "the last page went, page 0 is free");
+        assert_eq!((a.pool(0), a.pool(1)), (Some(Pool::Free), Some(Pool::Images)));
+        assert_eq!(a.bytes(), 32 * 32 * 4, "only the picture page has pixels");
+        assert_eq!(a.pages()[1].row(picture.y, picture.x, picture.x + 1), &[0x33, 0x22, 0x11, 0xFF]);
+        // the free number first, with the new format
+        let color = a.alloc(PageFormat::Bgra8, 8, 8, false);
+        assert_eq!((color.page, a.pages()[0].format()), (0, PageFormat::Bgra8));
+        assert_eq!(a.alloc(PageFormat::A8, 8, 8, false).page, 2);
+        // notes: the picture pages touched, each once
+        let mark = a.note_pages();
+        a.touch(1, 7);
+        a.touch(0, 7);
+        a.touch(1, 7);
+        assert_eq!(a.noted_pages(mark), [1]);
+        assert_eq!(a.last_used(1), 7);
     }
 }
