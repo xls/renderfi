@@ -48,7 +48,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_LOCALE` | text | the system's regional format | `Ui::set_locale` (`format`) | The locale of numbers and dates as if it were the system's regional format: `de-AT`. |
 | `RF_MAX_FPS` | a number | the display's rate | `AppOptions::max_animation_fps` | The most frames per second for animations (1 to 1000). Input still gets every display frame. On macOS it also caps the display's frame events. |
 | `RF_MODE` | `release`, `debug`, `editor` | debug in a debug build, else release | `Ui::set_mode` | The mode the UI starts in. Debug mode turns the developer tools on. |
-| `RF_PLATFORM` | `auto`, `headless`, `wayland`, `x11`, `macos`, `windows`, `ios`, `web` | auto | `Platform::headless`, `rf_app::run_on` | The window system to use. `headless` opens no window: for tests and servers. |
+| `RF_PLATFORM` | `auto`, `headless`, `wayland`, `x11`, `macos`, `windows`, `ios`, `android`, `web` | auto | `Platform::headless`, `rf_app::run_on` | The window system to use. `headless` opens no window: for tests and servers. |
 | `RF_PRESENT_MODE` | `low-latency`, `vsync`, `immediate` | vsync | `AppOptions::present_mode` | How frames go to the display. |
 | `RF_RENDERER` | `vulkan`, `metal`, `d3d12`, `webgpu`, `cpu` | the best one that works | `Renderer::cpu`, `Renderer::new` | The renderer of a window. `cpu` needs no GPU. |
 | `RF_RENDER_THREAD` | `1` or `0` | 0 | `AppOptions::render_thread` | Record and present on a render thread. |
