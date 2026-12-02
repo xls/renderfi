@@ -10846,19 +10846,27 @@ impl FrameState {
         let anon = ctx.lookup_atom(crate::html::ANONYMOUS).and_then(|a| ctx.registry().find(a));
         // the boxes to look at
         let mut parents: Vec<NodeId> = Vec::new();
+        // (nodes with no box around them: a root with `display: contents`)
+        let mut loose: Vec<NodeId> = Vec::new();
         if all {
             parents.extend(self.positioned.iter().filter_map(|&n| self.box_parent(ctx, n)));
         } else {
+            let mut look = |n: NodeId| match self.box_of(ctx, n) {
+                Some(b) => parents.push(b),
+                None => loose.push(n),
+            };
             for &n in &changed {
                 if ctx.node(n).is_some() {
                     // (the node itself too, when it has a box: its
                     // children may be its own now, or no longer)
-                    parents.extend(self.box_of(ctx, n));
-                    parents.extend(self.box_parent(ctx, n));
+                    look(n);
+                    if let Some(p) = ctx.node(n).and_then(|x| x.parent) {
+                        look(p);
+                    }
                 }
             }
             if structure {
-                parents.extend(ctx.tree().changed().iter().filter(|&&n| ctx.node(n).is_some_and(|x| x.dirty & CHILDREN != 0)).filter_map(|&n| self.box_of(ctx, n)));
+                ctx.tree().changed().iter().filter(|&&n| ctx.node(n).is_some_and(|x| x.dirty & CHILDREN != 0)).for_each(|&n| look(n));
             }
         }
         // (the positioned boxes of an anonymous text: with the block around it)
@@ -10870,6 +10878,15 @@ impl FrameState {
         parents.dedup();
         let (mut kids, mut want) = (Vec::new(), Vec::new());
         let mut moved = false;
+        // (the children of no box are lifted by none)
+        for n in loose {
+            for c in self.box_children(ctx, n) {
+                if self.auto_lifted.remove(&c) {
+                    self.lifted.remove(&c);
+                    moved = true;
+                }
+            }
+        }
         for p in parents {
             self.lift_in(ctx, p, text, anon, &mut kids, &mut want);
             for &c in &kids {
