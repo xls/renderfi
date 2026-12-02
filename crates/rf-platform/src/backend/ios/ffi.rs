@@ -27,6 +27,13 @@ unsafe extern "C" {
     pub static UIAccessibilityDarkerSystemColorsStatusDidChangeNotification: Id;
 }
 
+#[link(name = "Foundation", kind = "framework")]
+unsafe extern "C" {
+    /// Writes a line to the unified system log (and to stderr when a
+    /// console is attached). `format` is an `NSString`.
+    pub fn NSLog(format: Id, ...);
+}
+
 /// `UIEdgeInsets`: top, left, bottom, right in points (32 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

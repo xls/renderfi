@@ -47,7 +47,10 @@ impl App {
     /// One turn of an app's loop: no line for the tools.
     fn turn(&mut self) {
         let timeout = self.clock.timeout().unwrap_or(Duration::from_millis(2)).min(Duration::from_millis(2));
+        // (a new size or new safe area insets: draw, as `AppWindow` does)
+        let mut force = false;
         for event in self.platform.wait_events(Some(timeout)) {
+            force |= matches!(event, pf::Event::Resized { .. } | pf::Event::RedrawRequested { .. });
             if self.clock.event(self.window.id(), &event) {
                 continue;
             }
@@ -56,7 +59,7 @@ impl App {
             }
         }
         if self.clock.begin(&mut self.window, &mut self.renderer, &mut self.ui) {
-            let drew = self.ui.needs_render(W as f32, H as f32);
+            let drew = self.ui.needs_render(W as f32, H as f32) || force;
             if drew {
                 self.renderer.draw(&mut self.ui, &mut self.window, W, H, 1.0).unwrap();
             }
@@ -66,6 +69,11 @@ impl App {
 
     fn banner(&mut self) -> Option<String> {
         rf_app::with_add_in::<PairingBanner, _>(&mut self.ui, |b, _| b.text().to_string())
+    }
+
+    /// Where the banner's box was drawn.
+    fn banner_rect(&mut self) -> Option<renderfi::Rect> {
+        rf_app::with_add_in::<PairingBanner, _>(&mut self.ui, |b, _| b.rect()).flatten()
     }
 
     /// Run the loop while `script` is the tool on the desktop.
@@ -134,6 +142,27 @@ fn no_remote_listener_without_the_feature() {
     let banner = app.banner().expect("the banner is installed");
     let code_text = rf_inspect::pair::code_text(&pairing.code);
     assert!(banner.contains(&pairing.address.to_string()) && banner.contains(&code_text), "{banner}");
+    // 127.0.0.1 is the phone's own address: the banner says that it is
+    // reached over USB, through the script that forwards the port
+    assert!(banner.starts_with("Remote inspection over USB") && banner.contains("scripts/remote_"), "{banner}");
+    // it is drawn at the top, inside the safe area: on a desktop (no
+    // insets) near the edge; on a phone below the status bar or the
+    // Dynamic Island (an iPhone 15 Pro's top inset is 59 pt)
+    let first = app.banner_rect().expect("the banner is drawn");
+    let top = first.y;
+    assert!(first.x >= 0.0 && first.x + first.width <= W as f32, "the banner fits the width (its lines wrap): {first:?}");
+    assert!((0.0..20.0).contains(&top), "the banner's top without insets: {top}");
+    app.platform.inject_safe_area(app.window.id(), [59.0, 0.0, 34.0, 0.0]);
+    for _ in 0..3 {
+        app.turn();
+    }
+    let rect = app.banner_rect().expect("the banner is drawn");
+    assert!(rect.y >= 59.0 && rect.y < 80.0, "the banner's top with a top inset of 59: {rect:?}");
+    app.platform.inject_safe_area(app.window.id(), [0.0; 4]);
+    for _ in 0..3 {
+        app.turn();
+    }
+    assert_eq!(app.banner_rect().map(|r| r.y), Some(top), "the insets went: the banner is back at the top");
     assert!(!cfg!(debug_assertions) || rf_app::tools::endpoint(&mut app.ui).is_some());
     if !cfg!(debug_assertions) {
         // a release build with the feature: the remote listener alone,
@@ -151,7 +180,8 @@ fn no_remote_listener_without_the_feature() {
     });
     assert_eq!(rf_app::tools::pairing(&mut app.ui).unwrap().clients, 0);
     let mut client = app.run_while(|| {
-        let (mut c, info, session) = Client::connect_remote(&address, &Auth::Code(&code)).expect("the code of the banner pairs");
+        // (typed as the banner shows it, with the space)
+        let (mut c, info, session) = Client::connect_remote(&address, &Auth::Code(&code_text)).expect("the code of the banner pairs");
         assert_eq!(info.get("app").as_str(), Some("phone-app"));
         assert!(session.is_some());
         let snapshot = c.call("Renderfi.snapshot", Json::Null).unwrap();

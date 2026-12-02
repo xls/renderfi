@@ -28,6 +28,8 @@
 # ANDROID_HOME is the SDK (adb is its platform-tools/adb; else adb of PATH).
 # Nothing here goes over the network: adb forwards the port over USB to
 # the device's own 127.0.0.1, where the app listens.
+# Keep the app in the foreground and the screen on: in the background
+# the app may stop answering, and then nothing answers on the port.
 # Twins: remote_android.ps1, remote_android.cmd.
 set -e
 port="${RF_INSPECT_PORT:-47815}"
@@ -44,7 +46,7 @@ while [ $# -gt 0 ]; do
         --start) start="$2"; shift ;;
         --code) code=1 ;;
         --remove) remove=1 ;;
-        --help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "remote_android: no option '$1' (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -91,9 +93,10 @@ if [ "$code" = 1 ]; then
     if [ -n "$line" ]; then
         echo "== $line"
     else
-        echo "== no pairing code in the app's log yet: the app shows it in a banner at the top of its window"
+        echo "== no pairing code in the app's log yet: the app shows it in a banner at the top of its screen"
         echo "   (no banner: the app does not run with RF_INSPECT=remote, or it is a release build without the feature remote-inspect)"
     fi
 fi
 echo "connect with:  rf-inspect-ui --connect 127.0.0.1:$local_port"
 echo "          or:  rf-inspect --connect 127.0.0.1:$local_port tree"
+echo "keep the app in the foreground and the screen on: in the background it may stop answering"

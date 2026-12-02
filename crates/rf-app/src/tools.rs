@@ -495,13 +495,7 @@ impl InspectorTool {
     /// is. A new code also goes to the log.
     fn follow_pairing(&mut self) {
         let Some(p) = self.pairing() else { return };
-        let line = if p.clients > 0 {
-            String::new()
-        } else if p.locked.is_some() {
-            format!("Remote inspection  {}  too many wrong codes: wait", p.address)
-        } else {
-            format!("Remote inspection  {}  code {}", p.address, rf_inspect::pair::code_text(&p.code))
-        };
+        let line = if p.clients > 0 { String::new() } else { banner_line(&p) };
         if self.told != p.code {
             note!("inspect: remote inspection on {}, pairing code {}", p.address, rf_inspect::pair::code_text(&p.code));
             if !p.address.ip().is_loopback() {
@@ -582,23 +576,47 @@ impl AddIn for InspectorTool {
 
 // ---- the pairing banner ------------------------------------------------------
 
-const BANNER: &str = r##"<box style="flex-direction: column; align-items: center; padding: 56 8 8 8; width: 100%; height: 100%">
-  <box style="padding: 4 12; border-radius: 8; background-color: #000000d8">
-    <text id="pairing" style="color: #ffd866; font-size: 13">-</text>
+/// The two lines of the pairing banner: the code first, then how to
+/// connect. `127.0.0.1` is the phone's own address: only a port forwarded
+/// over USB reaches it, so the banner names the script that forwards it.
+fn banner_line(p: &rf_inspect::Pairing) -> String {
+    let code = if p.locked.is_some() { "too many wrong codes: wait".to_string() } else { format!("code {}", rf_inspect::pair::code_text(&p.code)) };
+    if p.address.ip().is_loopback() {
+        let script = if cfg!(target_os = "ios") {
+            "scripts/remote_ios.sh"
+        } else if cfg!(target_os = "android") {
+            "scripts/remote_android.sh"
+        } else {
+            "scripts/remote_ios.sh or remote_android.sh"
+        };
+        format!("Remote inspection over USB \u{b7} {code}\nOn the computer run {script}, then connect to {}", p.address)
+    } else {
+        format!("Remote inspection over Wi-Fi \u{b7} {code}\nConnect to {}", p.address)
+    }
+}
+
+const BANNER: &str = r##"<box style="flex-direction: column; align-items: center; width: 100%; height: 100%; padding-top: calc(env(safe-area-inset-top) + 8px); padding-right: calc(env(safe-area-inset-right) + 8px); padding-bottom: 8px; padding-left: calc(env(safe-area-inset-left) + 8px)">
+  <box id="banner" style="flex-direction: column; align-items: center; max-width: 100%; padding: 4 12; border-radius: 8; background-color: #000000d8">
+    <text id="pairing" style="color: #ffd866; font-size: 13; text-align: center">-</text>
+    <text id="how" style="color: #ffffff; font-size: 12; text-align: center">-</text>
   </box>
 </box>"##;
 
 /// The small banner at the top of the app's window that shows the remote
 /// listener's address and its pairing code while no remote client is
 /// attached. It is a UI of its own, drawn over the app, and it takes no
-/// input. It is only installed when the environment asks for a remote
+/// input. It stays inside the window's safe area (`env(safe-area-inset-*)`,
+/// set by the renderer for every tool over the app), so the status bar or
+/// the Dynamic Island of a phone does not cover it; on a desktop the
+/// insets are 0. It is only installed when the environment asks for a remote
 /// listener and the build has one.
 pub struct PairingBanner {
     /// The line to show, as the inspector add-in sets it ("": none).
     line: Rc<RefCell<String>>,
     /// The line on show.
     shown: String,
-    own: Option<(Ui, renderfi::NodeId)>,
+    /// The banner's own UI and its two lines.
+    own: Option<(Ui, [renderfi::NodeId; 2])>,
     lane: std::sync::Mutex<rf_trace::Lane>,
 }
 
@@ -606,6 +624,16 @@ impl PairingBanner {
     /// The line on show ("" while the banner is hidden).
     pub fn text(&self) -> &str {
         &self.shown
+    }
+
+    /// Where the banner's box is in the window (logical pixels), as it was
+    /// drawn last. `None` while it is hidden or before it was drawn.
+    pub fn rect(&self) -> Option<renderfi::Rect> {
+        if self.shown.is_empty() {
+            return None;
+        }
+        let (ui, _) = self.own.as_ref()?;
+        ui.screen_rect(ui.find("banner")?)
     }
 }
 
@@ -623,15 +651,17 @@ impl AddIn for PairingBanner {
             let mut ui = rf_tool::own_ui(cx.ui);
             self.own = ui.load_markup(BANNER).ok().and_then(|root| {
                 ui.set_root(root).ok()?;
-                let text = ui.find("pairing")?;
-                Some((ui, text))
+                let lines = [ui.find("pairing")?, ui.find("how")?];
+                Some((ui, lines))
             });
         }
-        if let Some((ui, text)) = &mut self.own {
+        if let Some((ui, lines)) = &mut self.own {
             if ui.fonts().len() != cx.ui.fonts().len() {
                 rf_tool::share_fonts(ui, cx.ui);
             }
-            let _ = ui.set(*text, "text", self.shown.as_str());
+            let (first, second) = self.shown.split_once('\n').unwrap_or((self.shown.as_str(), ""));
+            let _ = ui.set(lines[0], "text", first);
+            let _ = ui.set(lines[1], "text", second);
         }
         true
     }

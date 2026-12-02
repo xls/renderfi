@@ -53,7 +53,8 @@
 
 /// A note for the developer (a warning of the UI, a renderer that could
 /// not start): a line on stderr, or in the browser's console on the web,
-/// which has no stderr.
+/// which has no stderr. On iOS it also goes to the system log
+/// (`pf::system_log`): an app started without a console has no stderr.
 macro_rules! note {
     ($($arg:tt)*) => {
         $crate::note_line(format_args!($($arg)*))
@@ -65,6 +66,8 @@ fn note_line(text: std::fmt::Arguments) {
     pf::web::log(1, &text.to_string());
     #[cfg(not(target_arch = "wasm32"))]
     eprintln!("{text}");
+    #[cfg(target_os = "ios")]
+    pf::system_log(&text.to_string());
 }
 
 use renderfi::{Action, Input, Key, Modifiers, PinchPhase, PointerButton, PointerEvent, PointerKind, PointerPhase, ScrollPhase, ScrollSource, Surface, Ui};
@@ -1248,13 +1251,17 @@ impl Renderer {
     }
 
     /// [`Renderer::draw_frame`] without the frame rate line.
-    fn draw_layers(&mut self, ui: &mut Ui, overlays: Vec<OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
+    fn draw_layers(&mut self, ui: &mut Ui, mut overlays: Vec<OverlayFrame>, window: &mut pf::Window, pw: u32, ph: u32, scale: f32) -> Result<(), String> {
         follow_material(ui, window);
         // CSS `env(safe-area-inset-*)` and `env(keyboard-inset-*)`: what
         // the platform reports (nothing is styled again while it stays the
-        // same)
+        // same). The tools over the app read the same values, so a banner
+        // keeps out from under a phone's status bar.
         let env = renderfi::CssEnv { safe_area: window.safe_area(), keyboard: window.keyboard_rect(), ..ui.css_env() };
         ui.set_css_env(env);
+        for o in &mut overlays {
+            o.ui.set_css_env(env);
+        }
         // a transparent window starts from nothing, not from black
         let transparent = window.is_transparent();
         let clear = clear_color(transparent);

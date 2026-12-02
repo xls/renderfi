@@ -25,7 +25,9 @@
 #                    this script makes, "renderfi <device type>"; booted
 #                    without the Simulator app) or on the connected device
 #   --log            with --run: wait for the app and show what it prints
-#                    (stdout and stderr)
+#                    (stdout and stderr; with RF_INSPECT=remote also the
+#                    pairing code. Without --log, scripts/remote_ios.sh
+#                    --code prints it from the device log)
 #
 # The bundle is out/ios/<sim|device>/<bin>.app.
 #
@@ -308,6 +310,9 @@ if [ "$kind" = device ]; then
         exec xcrun devicectl device process launch "$@" --console --device "$device" "$bundle_id"
     fi
     xcrun devicectl device process launch "$@" --device "$device" "$bundle_id"
+    case "${RF_INSPECT:-}" in
+        *remote*|*lan*) echo "== the pairing code: in the banner at the top of the app's screen, or scripts/remote_ios.sh --code" ;;
+    esac
     exit 0
 fi
 

@@ -33,7 +33,10 @@ allows it.
 An app on another device (a phone) runs with RF_INSPECT=remote (reached
 through a port forwarded over USB: scripts/remote_android.sh,
 scripts/remote_ios.sh) or RF_INSPECT=lan (reached over the local network; the
-traffic is not encrypted). It shows a pairing code.
+traffic is not encrypted). It shows a pairing code in a banner at the top
+of its screen and writes it to its log: scripts/remote_ios.sh --code and
+scripts/remote_android.sh --code print it. Over USB the code is needed
+too: other apps on the phone can reach its 127.0.0.1.
 
   --connect X          the app with this pid, TCP port or name (default: the only one)
   --connect HOST:PORT  an app on another device, or a forwarded port (127.0.0.1:47815)
@@ -54,7 +57,8 @@ fn ask_code() -> Option<String> {
     if !std::io::stdin().is_terminal() {
         return None;
     }
-    eprint!("pairing code (the app shows it): ");
+    eprintln!("{}", rf_inspect::pair::WHERE_THE_CODE_IS);
+    eprint!("pairing code (418 207 or 418207): ");
     let _ = std::io::stderr().flush();
     let mut line = String::new();
     std::io::stdin().read_line(&mut line).ok()?;

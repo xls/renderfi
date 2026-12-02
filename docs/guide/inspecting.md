@@ -319,12 +319,19 @@ In code, `rf_inspect::REMOTE_BUILT` is false in such a build. The test `no_remot
 
 ### Pairing
 
-A remote client must know the **pairing code**: six digits that the app shows in a small banner at the top of its window and in the platform log (`adb logcat -s renderfi`, the Xcode console):
+A remote client must know the **pairing code**: six digits that the app shows in a small banner at the top of its screen and writes to the platform log. The banner keeps inside the window's safe area (`env(safe-area-inset-*)`), so a phone's status bar or Dynamic Island does not cover it. The log line is in `adb logcat -s renderfi` on Android (`scripts/remote_android.sh --code` prints it) and in the device log on iOS (`scripts/remote_ios.sh --code` prints it; the Console app and `build_ios.sh --log` show it too):
 
 ```text
-Remote inspection  192.168.1.20:47815  code 418 207                        (the banner)
-inspect: remote inspection on 192.168.1.20:47815, pairing code 418 207     (the log)
+Remote inspection over USB · code 418 207                                         (the banner, RF_INSPECT=remote)
+On the computer run scripts/remote_ios.sh, then connect to 127.0.0.1:47815
+
+Remote inspection over Wi-Fi · code 418 207                                       (the banner, RF_INSPECT=lan)
+Connect to 192.168.1.20:47815
+
+inspect: remote inspection on 127.0.0.1:47815, pairing code 418 207               (the log)
 ```
+
+With `RF_INSPECT=remote` the address is `127.0.0.1`: the phone's own address. Only a port forwarded over USB reaches it, so you connect to `127.0.0.1` of the computer, after `scripts/remote_ios.sh` or `scripts/remote_android.sh` made the forward. The tools take the code with or without the space.
 
 The banner is there while no remote client is attached. It takes no input. `rf_app::tools::pairing(&mut ui)` gives the address and the code to an app that wants to show them itself.
 
@@ -343,6 +350,8 @@ The code is never sent. Both sides prove that they know it:
 - The answer has a **session token** (128 random bits, hidden with a key made from the code and the nonces). The desktop tools keep it in the inspection folder (`remote-sessions.json`, for the user only). They use it for the next connections in place of the code, with the same kind of proof. It is good until the app ends.
 - On the remote listener, `Inspector.attach` with the token of an endpoint file does nothing: only a proof attaches. On the local socket nothing changes.
 - The other limits are those of the local socket: 5 seconds to attach, the line lengths, 16 connections.
+
+**Over USB the code is needed too.** The listener of `RF_INSPECT=remote` is on the phone's own `127.0.0.1`. The USB forward reaches it, but so can every other app on the phone. The code keeps those out. You type it once per run of the app: the tools keep the session.
 
 **What the pairing does not do.** The traffic is **not encrypted**. On a network that others can read (a shared Wi-Fi), somebody who records the pairing can try all million codes against the proof, find the session token, and then read and drive the app. So:
 
@@ -364,17 +373,43 @@ rf-inspect --connect 127.0.0.1:47815 profile --frames 120
 
 `scripts/remote_android.sh --start com.renderfi.showcase` also starts an installed app with `RF_INSPECT=remote` (the script puts the variable into the system property `debug.renderfi.env`, which rf-platform reads at the start) and prints the pairing code from the app's log. `--code` prints the code of an app that runs, `--serial` picks a device, `--port` and `--local` name other ports, `--remove` takes the forward away. Windows: `scripts\remote_android.cmd`, `scripts\remote_android.ps1`.
 
+Keep the app in the foreground and the screen on while you inspect it: in the background it may stop answering.
+
 The emulator works the same way. The manifest needs `INTERNET` (the one `build_android.sh` writes has it). Android's cleartext policy is for Java's HTTP stack; it does not touch this socket.
 
 ### iOS: over USB
 
+On an iPhone or iPad, step by step (on a Mac, with the device connected by USB and unlocked):
+
+1. Build, install and start the app with the listener. `build_ios.sh` makes a release build, so it needs the feature:
+   `RF_INSPECT=remote scripts/build_ios.sh showcase --device --run --features rf-app/remote-inspect`
+2. Keep the app **in the foreground** and the phone **unlocked**. iOS suspends an app in the background, and then nothing answers on the port.
+3. Forward the port and get the code: `scripts/remote_ios.sh --code`. It runs `iproxy 47815:47815` until Ctrl+C, and prints the pairing code from the device log. An app that started before wrote its line already, and the device log streams only new lines: then use `scripts/remote_ios.sh --start com.renderfi.showcase`, which starts the app again with `RF_INSPECT=remote` and prints its code. Or read the code from the banner at the top of the app's screen.
+4. In another terminal: `rf-inspect-ui --connect 127.0.0.1:47815`. It asks for the code (`418 207` or `418207`), and says where it is shown.
+
+What the banner says, and where to connect:
+
+| `RF_INSPECT` | the banner | connect to |
+|---|---|---|
+| `remote` (USB) | `Remote inspection over USB · code 418 207` / `On the computer run scripts/remote_ios.sh, then connect to 127.0.0.1:47815` | `127.0.0.1:47815` on the computer, while `scripts/remote_ios.sh` runs |
+| `lan` (Wi-Fi) | `Remote inspection over Wi-Fi · code 418 207` / `Connect to 192.168.1.20:47815` | that address, from a computer on the same network |
+
 ```sh
 RF_INSPECT=remote scripts/build_ios.sh showcase --device --run --features rf-app/remote-inspect
-scripts/remote_ios.sh                        # iproxy 47815:47815 (libimobiledevice), runs until Ctrl+C
-rf-inspect-ui --connect 127.0.0.1:47815
+scripts/remote_ios.sh --code                 # iproxy 47815:47815, and the pairing code from the device log
+rf-inspect-ui --connect 127.0.0.1:47815      # asks for the code
 ```
 
-`iproxy` comes with libimobiledevice (`brew install libimobiledevice`). It talks to `usbmuxd`, which macOS runs. `xcrun devicectl` installs and starts apps but forwards no ports. In the **simulator** the app shares the Mac's network: connect to `127.0.0.1:47815` with no forward.
+`iproxy` and `idevicesyslog` come with libimobiledevice (`brew install libimobiledevice`). They talk to `usbmuxd`, which macOS runs. `xcrun devicectl` installs and starts apps, but it forwards no ports and shows no device log. On iOS the developer notes of rf-app (such as the pairing line) go to the unified system log as well as to stderr, because an app started without a console has no stderr. In the **simulator** the app shares the Mac's network: connect to `127.0.0.1:47815` with no forward; `scripts/remote_ios.sh --sim --code` prints the code from the simulator's log.
+
+### When nothing answers
+
+`rf-inspect-ui` and `rf-inspect` say "Nothing answered on the device's port 47815" when the connection is refused, or when the forward takes it and the device ends it at once (iproxy and adb forward do that when nothing listens on the device: the system's own text is "connection reset by peer"). Then check:
+
+- the app runs in the foreground, and the phone is unlocked (iOS suspends apps in the background);
+- the app was started with `RF_INSPECT=remote` and built with the feature `remote-inspect` (or as a debug build);
+- its log shows `inspect: remote inspection on ..., pairing code ...` (`scripts/remote_ios.sh --code`, `scripts/remote_android.sh --code`);
+- the forward runs (`scripts/remote_ios.sh`, `scripts/remote_android.sh`).
 
 ### Over Wi-Fi
 
@@ -421,7 +456,7 @@ A client asks for the app's trace records with `Profiler.enable`. From then on t
 - `rf-inspect --connect HOST:PORT [--code 418207] <command>`: every command of the command-line tool.
 - `rf-inspect profile [--frames N] [--seconds S] [--no-zones] [--save file.rftrace]`: frame times and the zones that take the most time, as text or with `--json`. `--save` writes a capture that the profiler's **Load** reads. It works on local apps too.
 
-Without `--code` a tool asks for the code on the terminal. After one pairing it uses the session it kept, and needs the code again only when the app started again. A script gives `--code`.
+Without `--code` a tool asks for the code on the terminal, and says where the app shows it. After one pairing it uses the session it kept, and needs the code again only when the app started again. A script gives `--code`.
 
 What `profile` prints (here for the modeler on the headless platform, where the loop turns once per 50 ms for the stream and draws nothing; with `--connect HOST:PORT` the output has the same form):
 

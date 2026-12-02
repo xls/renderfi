@@ -1067,7 +1067,8 @@ fn ask_code() -> Option<String> {
     if !std::io::stdin().is_terminal() {
         return None;
     }
-    eprint!("pairing code (the app shows it): ");
+    eprintln!("{}", rf_inspect::pair::WHERE_THE_CODE_IS);
+    eprint!("pairing code (418 207 or 418207): ");
     let _ = std::io::stderr().flush();
     let mut line = String::new();
     std::io::stdin().read_line(&mut line).ok()?;
