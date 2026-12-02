@@ -4868,7 +4868,7 @@ public:
     std::vector<RfTypeId> enumerateComponents() const { uint32_t pCount = 0; check(ctx_, rfEnumerateComponents(ctx_, &pCount, nullptr), "rfEnumerateComponents"); std::vector<RfTypeId> out(pCount); check(ctx_, rfEnumerateComponents(ctx_, &pCount, out.data()), "rfEnumerateComponents"); out.resize(pCount); return out; }
     /// How many asset files are still loading (from the network or decoding).
     uint32_t pending() const { uint32_t pCount{}; check(ctx_, rfAssetsPending(ctx_, &pCount), "rfAssetsPending"); return pCount; }
-    /// The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back.
+    /// The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back.
     RfResult setImageBudget(uint64_t bytes) const { return check(ctx_, rfSetImageBudget(ctx_, bytes), "rfSetImageBudget"); }
     /// Register an SVG under a name for <svg src='name'/>.
     RfResult addSvg(std::string_view name, std::string_view source) const { return check(ctx_, rfAddSvg(ctx_, name.data(), name.size(), source.data(), source.size()), "rfAddSvg"); }

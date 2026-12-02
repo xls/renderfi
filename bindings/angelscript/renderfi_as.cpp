@@ -13688,7 +13688,7 @@ const DocEntry kDocs[] = {
     {"UiAssets::setDirectory", "Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle."},
     {"UiAssets::setDrawing", "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout."},
     {"UiAssets::setImage", "Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only."},
-    {"UiAssets::setImageBudget", "The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back."},
+    {"UiAssets::setImageBudget", "The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back."},
     {"UiData", "Data the markup shows (signals), watches and live store queries."},
     {"UiData::bindStoreQuery", "Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed."},
     {"UiData::createWatch", "Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse."},

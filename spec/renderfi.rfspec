@@ -1793,7 +1793,7 @@ fn rfAssetsPending -> RfResult thread=owner read group=ui.assets "How many asset
   out uint32_t* pCount ""
 end
 
-fn rfSetImageBudget -> RfResult thread=owner group=ui.assets "The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back."
+fn rfSetImageBudget -> RfResult thread=owner group=ui.assets "The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back."
   in RfContext context ""
   in uint64_t bytes ""
 end

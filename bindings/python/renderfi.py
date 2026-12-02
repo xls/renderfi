@@ -5346,7 +5346,7 @@ class UiAssets:
         return pCount.value
 
     def set_image_budget(self, bytes):
-        """The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back. (rfSetImageBudget)"""
+        """The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back. (rfSetImageBudget)"""
         ui = self._ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfSetImageBudget(ui.handle, bytes), "rfSetImageBudget")

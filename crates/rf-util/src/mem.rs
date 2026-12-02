@@ -150,6 +150,36 @@ impl std::fmt::Debug for Gauge {
 static WATCHED: AtomicBool = AtomicBool::new(false);
 
 /// True once something has asked for memory numbers ([`Usage::globals`]).
+/// The memory of the device in bytes (RAM, not what is free), when the
+/// system says: `/proc/meminfo` on Linux and Android, `hw.memsize` on
+/// Apple systems. `None` elsewhere (Windows, the web). Read once per call:
+/// for a setting at start (a cache's budget), not per frame.
+pub fn physical_memory() -> Option<u64> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let line = text.lines().find(|l| l.starts_with("MemTotal:"))?;
+        let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kb * 1024)
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        unsafe extern "C" {
+            fn sysctlbyname(name: *const std::ffi::c_char, oldp: *mut std::ffi::c_void, oldlenp: *mut usize, newp: *mut std::ffi::c_void, newlen: usize) -> std::ffi::c_int;
+        }
+        let mut bytes: u64 = 0;
+        let mut len = std::mem::size_of::<u64>();
+        // SAFETY: the name ends with a nul byte; `bytes` has room for the
+        // u64 the system writes, and `len` says so.
+        let r = unsafe { sysctlbyname(c"hw.memsize".as_ptr(), (&mut bytes as *mut u64).cast(), &mut len, std::ptr::null_mut(), 0) };
+        (r == 0 && bytes > 0).then_some(bytes)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios")))]
+    {
+        None
+    }
+}
+
 /// Owners whose size is costly to read (a GPU driver call) update their
 /// gauges only then.
 #[inline]

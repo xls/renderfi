@@ -1610,7 +1610,7 @@ class UiAssets {
     array<TypeId>@ enumerateComponents();
     // How many asset files are still loading (from the network or decoding).
     uint pending();
-    // The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back.
+    // The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back.
     void setImageBudget(uint64 bytes);
     // Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL.
     void getImageStats(uint64 &out bytes, uint64 &out peakBytes, uint64 &out decodes, uint64 &out evictions);

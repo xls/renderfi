@@ -2257,7 +2257,7 @@ declare namespace rf {
         enumerateComponents(): number[];
         /** How many asset files are still loading (from the network or decoding). */
         pending(): number;
-        /** The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back. */
+        /** The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back. */
         setImageBudget(bytes: number): void;
         /** Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL. */
         getImageStats(): { bytes: number; peakBytes: number; decodes: number; evictions: number };

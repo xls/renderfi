@@ -4153,7 +4153,7 @@ RF_API RfResult RF_CALL rfLoadLanguageFile(RfContext context, const char* code, 
  */
 RF_API RfResult RF_CALL rfAssetsPending(RfContext context, uint32_t* pCount);
 
-/* The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back. [thread: owner] */
+/* The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back. [thread: owner] */
 RF_API RfResult RF_CALL rfSetImageBudget(RfContext context, uint64_t bytes);
 
 /* Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL. [thread: owner, read]
