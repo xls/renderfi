@@ -14,6 +14,7 @@
 mod app;
 mod batch;
 mod create;
+mod credentials;
 #[cfg(feature = "code-editor")]
 mod code;
 #[cfg(feature = "tools")]
@@ -2982,6 +2983,7 @@ pub use batch::*;
 #[cfg(feature = "tools")]
 pub use check::*;
 pub use create::*;
+pub use credentials::{rfGetCredential, rfListCredentials, rfRemoveCredential, rfSetCredential};
 pub use lifecycle::*;
 #[cfg(feature = "code-editor")]
 pub use code::*;

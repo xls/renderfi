@@ -152,6 +152,7 @@ public enum StructureType: Int32 {
     case terminalFindInfo = 98
     case measureTextInfo = 99
     case shareInfo = 100
+    case credentialInfo = 101
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -985,12 +986,14 @@ public enum AppEventType: Int32 {
     case clipboardText = 8
     /// request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled.
     case filesChosen = 9
-    /// request, text: a file dialog, rfOpenUrl or rfShare failed, and why.
+    /// request, text: a file dialog, rfOpenUrl, rfShare or rfRequestPassword failed, and why.
     case requestFailed = 10
     /// window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle).
     case lifecycle = 11
     /// request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED.
     case shared = 12
+    /// request, text, secret: the system's password picker of rfRequestPassword closed. text is the account (the user name), secret the password; both are empty when the user cancelled or had no saved password.
+    case passwordChosen = 13
     /// The C value, for the C functions.
     public var c: RfAppEventType { RfAppEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1250,6 +1253,30 @@ public enum Haptic: Int32 {
     public var c: RfHaptic { RfHaptic(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfHaptic) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Where the credential functions keep secrets.
+public enum CredentialStore: Int32 {
+    /// The system's store: the Keychain (macOS, iOS), the Credential Manager (Windows; at most 2560 bytes of secret), the Secret Service through libsecret (Linux; without it RF_ERROR_IO, never a plain file), an AES key of the Android Keystore that seals files in the app's own folder (Android). The web has none: RF_ERROR_IO.
+    case system = 0
+    /// A store in this process, shared by all threads and lost when the process ends: for tests, and for systems without a store.
+    case memory = 1
+    /// The C value, for the C functions.
+    public var c: RfCredentialStore { RfCredentialStore(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfCredentialStore) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What kind of secret, where the system makes a difference (the Keychain of macOS and iOS); elsewhere both are the same.
+public enum CredentialKind: Int32 {
+    /// A secret of the app: a token, a key, a login of the app's own server. Apple: a generic password.
+    case app = 0
+    /// A login of a website: service is its domain ('example.com'). Apple: an internet password of that server, which the Passwords app and Safari show and fill too.
+    case web = 1
+    /// The C value, for the C functions.
+    public var c: RfCredentialKind { RfCredentialKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfCredentialKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// How bad a diagnostic is.
@@ -2294,10 +2321,12 @@ extension RfAction {
 public struct AppEventAnswer {
     public let event: RfAppEvent
     public let text: String
+    public let secret: String
 
     init(_ e: RfAppEvent) {
         event = e
         text = String(decoding: UnsafeRawBufferPointer(start: e.text, count: e.textLength), as: UTF8.self)
+        secret = String(decoding: UnsafeRawBufferPointer(start: e.secret, count: e.secretLength), as: UTF8.self)
     }
 }
 
@@ -2734,6 +2763,31 @@ public struct ShareInfo {
         self.text = text
         self.url = url
         self.files = files
+    }
+}
+
+/// Names a secret for the credential functions. Strings are UTF-8 without NUL characters. (the Swift form of RfCredentialInfo: sType is set by the functions that take it)
+public struct CredentialInfo {
+    public var pNext: UnsafeRawPointer?
+    public var store: CredentialStore
+    public var kind: CredentialKind
+    /// What the secret is for: the app's id ('org.example.Notes'), a part of it, or a domain for RF_CREDENTIAL_KIND_WEB. Not empty.
+    public var service: String
+    /// The user name, or a name of the app's own. rfListCredentials ignores it.
+    public var account: String
+    /// rfSetCredential: what the system's password manager shows. Empty: the service.
+    public var label: String
+    /// macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it.
+    public var accessGroup: String
+
+    public init(pNext: UnsafeRawPointer? = nil, store: CredentialStore = .system, kind: CredentialKind = .app, service: String = "", account: String = "", label: String = "", accessGroup: String = "") {
+        self.pNext = pNext
+        self.store = store
+        self.kind = kind
+        self.service = service
+        self.account = account
+        self.label = label
+        self.accessGroup = accessGroup
     }
 }
 
@@ -5841,6 +5895,22 @@ public final class App {
         return try await pending.wait(done: Int32(truncatingIfNeeded: RF_APP_EVENT_SHARED.rawValue), fail: Int32(truncatingIfNeeded: RF_APP_EVENT_REQUEST_FAILED.rawValue), key: keyBytes(r)) { keyBytes($0.request) }
     }
 
+    /// Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes.
+    public func requestPassword(_ window: OpaquePointer?) throws -> UInt64 {
+        var pRequest_ = UInt64()
+        let res__ = try check(rfRequestPassword(handle, window, &pRequest_), "rfRequestPassword")
+        _ = res__
+        return pRequest_
+    }
+
+    /// Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. Waits for the RF_APP_EVENT_PASSWORD_CHOSEN event that answers it (RfAppEvent.type).
+    @available(macOS 10.15, iOS 13.0, *)
+    public func requestPasswordAsync(_ window: OpaquePointer?) async throws -> AppEventAnswer {
+        let r = try requestPassword(window)
+        _ = r
+        return try await pending.wait(done: Int32(truncatingIfNeeded: RF_APP_EVENT_PASSWORD_CHOSEN.rawValue), fail: Int32(truncatingIfNeeded: RF_APP_EVENT_REQUEST_FAILED.rawValue), key: keyBytes(r)) { keyBytes($0.request) }
+    }
+
     /// For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the developer tools), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).
     @discardableResult public func pollEvents(_ timeoutNs: UInt64) throws -> Int32 {
         let res__ = try check(rfPollEvents(handle, timeoutNs), "rfPollEvents")
@@ -6410,6 +6480,101 @@ public enum Library {
     public static func canShare() -> RfBool32 {
         let val__ = rfCanShare()
         return val__
+    }
+
+    /// 1 when this system has a password picker for rfRequestPassword: macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app).
+    public static func canRequestPassword() -> RfBool32 {
+        let val__ = rfCanRequestPassword()
+        return val__
+    }
+
+}
+
+/// The app's own logins and small secrets in the system's store: the Keychain, the Credential Manager, the Secret Service, the Android Keystore.
+public enum Credentials {
+    /// Keep a secret (a password, a token) for the service and account of pInfo, in place of the one kept before. It waits for the store (another process; the user may have to unlock the keyring): call it off the UI thread when that matters. RF_ERROR_IO when the store cannot be used (rfGetLastError says why).
+    @discardableResult public static func set(_ pInfo: CredentialInfo, _ pSecret: [UInt8]) throws -> Int32 {
+        var pInfo_ = RfCredentialInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.store = pInfo.store.c
+        pInfo_.kind = pInfo.kind.c
+        let pInfo_service_ = copyString(pInfo.service)
+        defer { pInfo_service_.0.deallocate() }
+        pInfo_.service = UnsafePointer(pInfo_service_.0)
+        pInfo_.serviceLength = pInfo_service_.1
+        let pInfo_account_ = copyString(pInfo.account)
+        defer { pInfo_account_.0.deallocate() }
+        pInfo_.account = UnsafePointer(pInfo_account_.0)
+        pInfo_.accountLength = pInfo_account_.1
+        let pInfo_label_ = copyString(pInfo.label)
+        defer { pInfo_label_.0.deallocate() }
+        pInfo_.label = UnsafePointer(pInfo_label_.0)
+        pInfo_.labelLength = pInfo_label_.1
+        let pInfo_accessGroup_ = copyString(pInfo.accessGroup)
+        defer { pInfo_accessGroup_.0.deallocate() }
+        pInfo_.accessGroup = UnsafePointer(pInfo_accessGroup_.0)
+        pInfo_.accessGroupLength = pInfo_accessGroup_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_CREDENTIAL_INFO
+        let res__ = try RenderFi.check(nil, rfSetCredential(&pInfo_, pSecret, pSecret.count), "rfSetCredential")
+        return res__
+    }
+
+    // rfGetCredential: not wrapped by the rules, call the C function.
+    /// Remove the secret of the service and account of pInfo. RF_EMPTY when there was none. RF_ERROR_IO when the store cannot be used.
+    @discardableResult public static func remove(_ pInfo: CredentialInfo) throws -> Int32 {
+        var pInfo_ = RfCredentialInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.store = pInfo.store.c
+        pInfo_.kind = pInfo.kind.c
+        let pInfo_service_ = copyString(pInfo.service)
+        defer { pInfo_service_.0.deallocate() }
+        pInfo_.service = UnsafePointer(pInfo_service_.0)
+        pInfo_.serviceLength = pInfo_service_.1
+        let pInfo_account_ = copyString(pInfo.account)
+        defer { pInfo_account_.0.deallocate() }
+        pInfo_.account = UnsafePointer(pInfo_account_.0)
+        pInfo_.accountLength = pInfo_account_.1
+        let pInfo_label_ = copyString(pInfo.label)
+        defer { pInfo_label_.0.deallocate() }
+        pInfo_.label = UnsafePointer(pInfo_label_.0)
+        pInfo_.labelLength = pInfo_label_.1
+        let pInfo_accessGroup_ = copyString(pInfo.accessGroup)
+        defer { pInfo_accessGroup_.0.deallocate() }
+        pInfo_.accessGroup = UnsafePointer(pInfo_accessGroup_.0)
+        pInfo_.accessGroupLength = pInfo_accessGroup_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_CREDENTIAL_INFO
+        let res__ = try RenderFi.check(nil, rfRemoveCredential(&pInfo_), "rfRemoveCredential")
+        return res__
+    }
+
+    /// The accounts that have a secret for the service of pInfo, sorted, one per line (empty when there are none). It never asks the user to unlock anything on Linux. Valid until the next rfListCredentials on this thread. RF_ERROR_IO when the store cannot be used.
+    public static func list(_ pInfo: CredentialInfo) throws -> String {
+        var pInfo_ = RfCredentialInfo()
+        pInfo_.pNext = pInfo.pNext
+        pInfo_.store = pInfo.store.c
+        pInfo_.kind = pInfo.kind.c
+        let pInfo_service_ = copyString(pInfo.service)
+        defer { pInfo_service_.0.deallocate() }
+        pInfo_.service = UnsafePointer(pInfo_service_.0)
+        pInfo_.serviceLength = pInfo_service_.1
+        let pInfo_account_ = copyString(pInfo.account)
+        defer { pInfo_account_.0.deallocate() }
+        pInfo_.account = UnsafePointer(pInfo_account_.0)
+        pInfo_.accountLength = pInfo_account_.1
+        let pInfo_label_ = copyString(pInfo.label)
+        defer { pInfo_label_.0.deallocate() }
+        pInfo_.label = UnsafePointer(pInfo_label_.0)
+        pInfo_.labelLength = pInfo_label_.1
+        let pInfo_accessGroup_ = copyString(pInfo.accessGroup)
+        defer { pInfo_accessGroup_.0.deallocate() }
+        pInfo_.accessGroup = UnsafePointer(pInfo_accessGroup_.0)
+        pInfo_.accessGroupLength = pInfo_accessGroup_.1
+        pInfo_.sType = RF_STRUCTURE_TYPE_CREDENTIAL_INFO
+        var pAccounts_: UnsafePointer<CChar>? = nil
+        var pAccounts_n = 0
+        let res__ = try RenderFi.check(nil, rfListCredentials(&pInfo_, &pAccounts_, &pAccounts_n), "rfListCredentials")
+        _ = res__
+        return String(decoding: UnsafeRawBufferPointer(start: pAccounts_, count: pAccounts_n), as: UTF8.self)
     }
 
 }

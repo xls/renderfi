@@ -44,6 +44,7 @@
     {"kind": "group", "path": "store", "handle": "RfStore", "doc": "A store of collections, saved to a file."},
     {"kind": "group", "path": "storeQuery", "handle": "RfStoreQuery", "doc": "A live query of a store."},
     {"kind": "group", "path": "library", "handle": null, "doc": "The library itself: its version, its parts and its extensions."},
+    {"kind": "group", "path": "credentials", "handle": null, "doc": "The app's own logins and small secrets in the system's store: the Keychain, the Credential Manager, the Secret Service, the Android Keystore."},
     {"kind": "group", "path": "trace", "handle": null, "doc": "The profiler: zones, counters and frame marks."},
     {"kind": "typedef", "name": "RfBool32", "type": "uint32_t", "doc": "0 = false, 1 = true"},
     {"kind": "typedef", "name": "RfAtom", "type": "uint32_t", "doc": "Interned UTF-8 string. 0 is the invalid atom."},
@@ -179,7 +180,8 @@
       {"name": "RF_STRUCTURE_TYPE_TERMINAL_INFO", "value": 97, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO", "value": 98, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO", "value": 99, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_SHARE_INFO", "value": 100, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_SHARE_INFO", "value": 100, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_CREDENTIAL_INFO", "value": 101, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -2164,9 +2166,10 @@
       {"name": "RF_APP_EVENT_REOPEN", "value": 7, "doc": "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."},
       {"name": "RF_APP_EVENT_CLIPBOARD_TEXT", "value": 8, "doc": "window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text)."},
       {"name": "RF_APP_EVENT_FILES_CHOSEN", "value": 9, "doc": "request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled."},
-      {"name": "RF_APP_EVENT_REQUEST_FAILED", "value": 10, "doc": "request, text: a file dialog, rfOpenUrl or rfShare failed, and why."},
+      {"name": "RF_APP_EVENT_REQUEST_FAILED", "value": 10, "doc": "request, text: a file dialog, rfOpenUrl, rfShare or rfRequestPassword failed, and why."},
       {"name": "RF_APP_EVENT_LIFECYCLE", "value": 11, "doc": "window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle)."},
-      {"name": "RF_APP_EVENT_SHARED", "value": 12, "doc": "request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED."}
+      {"name": "RF_APP_EVENT_SHARED", "value": 12, "doc": "request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED."},
+      {"name": "RF_APP_EVENT_PASSWORD_CHOSEN", "value": 13, "doc": "request, text, secret: the system's password picker of rfRequestPassword closed. text is the account (the user name), secret the password; both are empty when the user cancelled or had no saved password."}
     ]},
     {"kind": "enum", "name": "RfLifecycle", "type": "int32_t", "doc": "What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.", "values": [
       {"name": "RF_LIFECYCLE_SHOWN", "value": 0, "doc": "The window can be seen again (visibilitychange to visible). It draws one frame at once."},
@@ -2193,10 +2196,12 @@
       {"name": "reducedMotion", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "highContrast", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "accentColor", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Straight alpha 0xAARRGGBB; 0 when the system has none."},
-      {"name": "request", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "The id rfShowFileDialog, rfOpenUrl or rfShare gave."},
+      {"name": "request", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave."},
       {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "UTF-8, valid until the next rfNextAppEvent."},
       {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
-      {"name": "lifecycle", "type": "RfLifecycle", "array": null, "len": null, "nullable": false, "doc": "RF_APP_EVENT_LIFECYCLE: what happened."}
+      {"name": "lifecycle", "type": "RfLifecycle", "array": null, "len": null, "nullable": false, "doc": "RF_APP_EVENT_LIFECYCLE: what happened."},
+      {"name": "secret", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed."},
+      {"name": "secretLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfSavedStateInfo", "sType": "RF_STRUCTURE_TYPE_SAVED_STATE_INFO", "doc": "Parameters for rfOpenSavedState.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -2738,6 +2743,52 @@
       {"name": "pRequest", "type": "uint64_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfCanShare", "group": "library", "method": "canShare", "also": null, "returns": "RfBool32", "returnsNullable": false, "thread": "free", "read": true, "empty": false, "async": null, "feature": null, "doc": "1 when this system has a share sheet for rfShare: iOS, Android, and browsers with navigator.share.", "params": []},
+    {"kind": "function", "name": "rfRequestPassword", "group": "app", "method": "requestPassword", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": {"channel": "app-event", "done": "RF_APP_EVENT_PASSWORD_CHOSEN", "fail": "RF_APP_EVENT_REQUEST_FAILED", "keyParam": "pRequest", "keyField": "request"}, "feature": null, "doc": "Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes.", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "window", "type": "RfWindow", "dir": "in", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "macOS: the sheet shows on this window; NULL: on the key window. Other systems ignore it."},
+      {"name": "pRequest", "type": "uint64_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfCanRequestPassword", "group": "library", "method": "canRequestPassword", "also": null, "returns": "RfBool32", "returnsNullable": false, "thread": "free", "read": true, "empty": false, "async": null, "feature": null, "doc": "1 when this system has a password picker for rfRequestPassword: macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app).", "params": []},
+    {"kind": "enum", "name": "RfCredentialStore", "type": "int32_t", "doc": "Where the credential functions keep secrets.", "values": [
+      {"name": "RF_CREDENTIAL_STORE_SYSTEM", "value": 0, "doc": "The system's store: the Keychain (macOS, iOS), the Credential Manager (Windows; at most 2560 bytes of secret), the Secret Service through libsecret (Linux; without it RF_ERROR_IO, never a plain file), an AES key of the Android Keystore that seals files in the app's own folder (Android). The web has none: RF_ERROR_IO."},
+      {"name": "RF_CREDENTIAL_STORE_MEMORY", "value": 1, "doc": "A store in this process, shared by all threads and lost when the process ends: for tests, and for systems without a store."}
+    ]},
+    {"kind": "enum", "name": "RfCredentialKind", "type": "int32_t", "doc": "What kind of secret, where the system makes a difference (the Keychain of macOS and iOS); elsewhere both are the same.", "values": [
+      {"name": "RF_CREDENTIAL_KIND_APP", "value": 0, "doc": "A secret of the app: a token, a key, a login of the app's own server. Apple: a generic password."},
+      {"name": "RF_CREDENTIAL_KIND_WEB", "value": 1, "doc": "A login of a website: service is its domain ('example.com'). Apple: an internet password of that server, which the Passwords app and Safari show and fill too."}
+    ]},
+    {"kind": "struct", "name": "RfCredentialInfo", "sType": "RF_STRUCTURE_TYPE_CREDENTIAL_INFO", "doc": "Names a secret for the credential functions. Strings are UTF-8 without NUL characters.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "store", "type": "RfCredentialStore", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfCredentialKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "service", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "What the secret is for: the app's id ('org.example.Notes'), a part of it, or a domain for RF_CREDENTIAL_KIND_WEB. Not empty."},
+      {"name": "serviceLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "account", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The user name, or a name of the app's own. rfListCredentials ignores it."},
+      {"name": "accountLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "label", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "rfSetCredential: what the system's password manager shows. Empty: the service."},
+      {"name": "labelLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "accessGroup", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it."},
+      {"name": "accessGroupLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetCredential", "group": "credentials", "method": "set", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "free", "read": false, "empty": false, "async": null, "feature": null, "doc": "Keep a secret (a password, a token) for the service and account of pInfo, in place of the one kept before. It waits for the store (another process; the user may have to unlock the keyring): call it off the UI thread when that matters. RF_ERROR_IO when the store cannot be used (rfGetLastError says why).", "params": [
+      {"name": "pInfo", "type": "const RfCredentialInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pSecret", "type": "const uint8_t*", "dir": "in", "len": "secretLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": "The secret; a password as UTF-8."},
+      {"name": "secretLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfGetCredential", "group": "credentials", "method": "get", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "free", "read": true, "empty": true, "async": null, "feature": null, "doc": "The secret of the service and account of pInfo. RF_EMPTY when there is none. Valid until the next rfGetCredential on this thread, then overwritten with zeros. RF_ERROR_IO when the store cannot be used.", "params": [
+      {"name": "pInfo", "type": "const RfCredentialInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "ppSecret", "type": "const uint8_t**", "dir": "out", "len": "pSecretLength", "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""},
+      {"name": "pSecretLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfRemoveCredential", "group": "credentials", "method": "remove", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "free", "read": false, "empty": true, "async": null, "feature": null, "doc": "Remove the secret of the service and account of pInfo. RF_EMPTY when there was none. RF_ERROR_IO when the store cannot be used.", "params": [
+      {"name": "pInfo", "type": "const RfCredentialInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfListCredentials", "group": "credentials", "method": "list", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "free", "read": true, "empty": false, "async": null, "feature": null, "doc": "The accounts that have a secret for the service of pInfo, sorted, one per line (empty when there are none). It never asks the user to unlock anything on Linux. Valid until the next rfListCredentials on this thread. RF_ERROR_IO when the store cannot be used.", "params": [
+      {"name": "pInfo", "type": "const RfCredentialInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pAccounts", "type": "const char**", "dir": "out", "len": "pAccountsLength", "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""},
+      {"name": "pAccountsLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfNextAppEvent", "group": "app", "method": "nextEvent", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped.", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pEvent", "type": "RfAppEvent*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""}

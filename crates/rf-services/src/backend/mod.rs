@@ -19,7 +19,7 @@
 //! `documents`).
 
 use crate::instance::{Launch, Listener};
-use crate::{Error, FileDialog, Handle, Notification, Options, Registration, RequestId, Share};
+use crate::{Error, FileDialog, Handle, Notification, Options, ParentWindow, Registration, RequestId, Share};
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 use std::path::{Path, PathBuf};
 
@@ -58,6 +58,23 @@ pub(crate) trait Backend: Send {
         let _ = s;
         handle.failed(id, "sharing is not supported on this system");
     }
+    /// Shows the system's password picker. Only called where
+    /// [`can_pick_password`] is true.
+    fn pick_password(&mut self, id: RequestId, parent: ParentWindow, handle: &Handle) {
+        let _ = parent;
+        handle.failed(id, "the system's password picker is not available on this system");
+    }
+}
+
+/// True when this system has a password picker (and the feature
+/// `credentials` is on).
+pub(crate) fn can_pick_password() -> bool {
+    #[cfg(all(feature = "credentials", any(target_os = "macos", target_os = "ios")))]
+    return apple::can_pick_password();
+    #[cfg(all(feature = "credentials", target_os = "android"))]
+    return android::can_pick_password();
+    #[allow(unreachable_code)]
+    false
 }
 
 /// True when this system has a share sheet.

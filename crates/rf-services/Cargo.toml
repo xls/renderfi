@@ -27,3 +27,7 @@ rf-jni = { path = "../rf-jni" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 rf-dbus = { path = "../rf-dbus" }
+
+[[example]]
+name = "credentials"
+required-features = ["credentials"]

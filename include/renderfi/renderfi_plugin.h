@@ -287,6 +287,12 @@ typedef struct RfPluginApi {
     PFN_rfOpenUrl rfOpenUrl;
     PFN_rfShare rfShare;
     PFN_rfCanShare rfCanShare;
+    PFN_rfRequestPassword rfRequestPassword;
+    PFN_rfCanRequestPassword rfCanRequestPassword;
+    PFN_rfSetCredential rfSetCredential;
+    PFN_rfGetCredential rfGetCredential;
+    PFN_rfRemoveCredential rfRemoveCredential;
+    PFN_rfListCredentials rfListCredentials;
     PFN_rfNextAppEvent rfNextAppEvent;
     PFN_rfRun rfRun;
     PFN_rfPollEvents rfPollEvents;
@@ -679,6 +685,12 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfOpenUrl = (PFN_rfOpenUrl)pContext->getProcAddress("rfOpenUrl", 9);
     rf_plugin_api.rfShare = (PFN_rfShare)pContext->getProcAddress("rfShare", 7);
     rf_plugin_api.rfCanShare = (PFN_rfCanShare)pContext->getProcAddress("rfCanShare", 10);
+    rf_plugin_api.rfRequestPassword = (PFN_rfRequestPassword)pContext->getProcAddress("rfRequestPassword", 17);
+    rf_plugin_api.rfCanRequestPassword = (PFN_rfCanRequestPassword)pContext->getProcAddress("rfCanRequestPassword", 20);
+    rf_plugin_api.rfSetCredential = (PFN_rfSetCredential)pContext->getProcAddress("rfSetCredential", 15);
+    rf_plugin_api.rfGetCredential = (PFN_rfGetCredential)pContext->getProcAddress("rfGetCredential", 15);
+    rf_plugin_api.rfRemoveCredential = (PFN_rfRemoveCredential)pContext->getProcAddress("rfRemoveCredential", 18);
+    rf_plugin_api.rfListCredentials = (PFN_rfListCredentials)pContext->getProcAddress("rfListCredentials", 17);
     rf_plugin_api.rfNextAppEvent = (PFN_rfNextAppEvent)pContext->getProcAddress("rfNextAppEvent", 14);
     rf_plugin_api.rfRun = (PFN_rfRun)pContext->getProcAddress("rfRun", 5);
     rf_plugin_api.rfPollEvents = (PFN_rfPollEvents)pContext->getProcAddress("rfPollEvents", 12);
@@ -1063,6 +1075,12 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfOpenUrl rf_plugin_api.rfOpenUrl
 #define rfShare rf_plugin_api.rfShare
 #define rfCanShare rf_plugin_api.rfCanShare
+#define rfRequestPassword rf_plugin_api.rfRequestPassword
+#define rfCanRequestPassword rf_plugin_api.rfCanRequestPassword
+#define rfSetCredential rf_plugin_api.rfSetCredential
+#define rfGetCredential rf_plugin_api.rfGetCredential
+#define rfRemoveCredential rf_plugin_api.rfRemoveCredential
+#define rfListCredentials rf_plugin_api.rfListCredentials
 #define rfNextAppEvent rf_plugin_api.rfNextAppEvent
 #define rfRun rf_plugin_api.rfRun
 #define rfPollEvents rf_plugin_api.rfPollEvents

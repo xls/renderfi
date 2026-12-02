@@ -143,8 +143,9 @@ impl Drop for Secret {
     }
 }
 
-/// Overwrites `bytes` with zeros, in a way the compiler keeps.
-pub(crate) fn wipe(bytes: &mut [u8]) {
+/// Overwrites `bytes` with zeros, in a way the compiler keeps (for a
+/// buffer that held a secret).
+pub fn wipe(bytes: &mut [u8]) {
     for b in bytes.iter_mut() {
         // SAFETY: a valid, aligned &mut u8.
         unsafe { std::ptr::write_volatile(b, 0) };
