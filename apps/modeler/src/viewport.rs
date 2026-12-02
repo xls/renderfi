@@ -121,7 +121,8 @@ pub fn register(ui: &mut Ui, doc: Shared) {
     let props = vec![prop("view", PropKind::String, "persp"), prop("shading", PropKind::String, "solid")];
     let floor = Arc::new(Floor::new(10.0, 1.0));
     let dot = Arc::new(shading::dot_mesh());
-    let defaults = [("role", renderfi::Value::from("region"))];
+    // two fingers on a touch screen zoom (`view.pinch` in main.rs)
+    let defaults = [("role", renderfi::Value::from("region")), ("on-pinch", renderfi::Value::from("view.pinch"))];
     ui.register_native("viewport-3d", "box", props, &defaults, move |cx| {
         // a name for screen readers, unless the markup gives one
         if cx.prop_string("label").is_empty() {
@@ -391,7 +392,8 @@ impl Viewport {
         cx.request_repaint();
     }
 
-    /// A pinch on a touchpad: `delta` is the change of the scale factor.
+    /// A pinch on a touchpad or of two fingers on a touch screen: `delta`
+    /// is the change of the scale factor.
     pub fn pinch(&mut self, cx: &mut WidgetCx, delta: f32) {
         self.cam.zoom(delta * 10.0);
         cx.request_repaint();

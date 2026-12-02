@@ -93,7 +93,7 @@ other systems `launch` just calls `main`.
 | Window | One window: the scene's, the whole screen. A second window and popup windows are refused, as on the web; renderfi draws menus, selects, pickers and tooltips inside the window |
 | Size and scale | The view's size in points, the screen's scale; a turn of the device is a `Resized` with the new size. CSS `@media (orientation)` and `(aspect-ratio)` follow |
 | Safe area | `Window::safe_area` from the view (`env(safe-area-inset-*)`): the notch, the round corners, the home bar |
-| Touch | Fingers as `Event::Pointer` (kind `Touch`, one id per finger from down to up), the Apple Pencil as kind `Pen`. The UI makes taps into clicks and drags into scrolls (with the rubber band) or drags of the widget under them |
+| Touch | Fingers as `Event::Pointer` (kind `Touch`, one id per finger from down to up), the Apple Pencil as kind `Pen`. The UI makes taps into clicks and drags into scrolls (with the rubber band) or drags of the widget under them; two fingers over a node with `on-pinch` pinch it (the modeler's 3D views zoom) |
 | Mouse, touchpad | On an iPad: buttons and moves as mouse events |
 | Keys | Hardware keyboards: every key as `Event::Key` (the USB HID code; `keycode::hid_key`), with Shift, Control, Option and Command |
 | Text | The keyboard on the screen while a field takes text (`UIKeyInput`): typed text, dictation, the suggestion bar; Return is Enter, delete is Backspace |
@@ -121,8 +121,6 @@ other systems `launch` just calls `main`.
   that replaces a word, the loupe, selection handles): they need
   `UITextInput`. `UIKeyInput` gives typed text only.
 - **Key repeat** of hardware keys: a held arrow key moves once.
-- **Pinch on the touch screen** as `Event::Pinch`: two fingers come as two
-  pointers; widgets that zoom by pinch read them.
 - **Drag and drop** between apps, a cursor on an iPad, `UIMenu` and the
   context menu of the system.
 - **Orientation lock** from the app (`screen.orientation.lock()`): the

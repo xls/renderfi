@@ -599,6 +599,9 @@ struct App {
     pointer: (f32, f32),
     /// The view that menu commands go to (the last one clicked).
     active_view: Option<NodeId>,
+    /// The scale of the pinch of two fingers on a 3D view, as far as the
+    /// view zoomed already (`view.pinch`).
+    pinch_scale: f32,
     /// Which views are shown, and where (View > Layout, Ctrl+Space).
     layouts: layouts::Layouts,
     /// The view in fly mode, and a pointer lock to ask the window for.
@@ -676,6 +679,7 @@ impl App {
             show_materials: false,
             pointer: (0.0, 0.0),
             active_view,
+            pinch_scale: 1.0,
             layouts: layouts::Layouts::default(),
             fly: None,
             want_lock: None,
@@ -1066,6 +1070,22 @@ impl App {
         }
         if name == "props" {
             self.properties(ui, widgets);
+            return;
+        }
+        // two fingers on a touch screen over a 3D view (its on-pinch): it
+        // zooms by the change of the scale since the last step, as with a
+        // pinch on a touchpad
+        if name == "view.pinch" {
+            match a.event {
+                "pinch-start" => self.pinch_scale = 1.0,
+                "pinch" => {
+                    let total = a.payload.as_f32().unwrap_or(1.0);
+                    let delta = if self.pinch_scale > 0.0 { total / self.pinch_scale - 1.0 } else { 0.0 };
+                    self.pinch_scale = total;
+                    self.with_view(ui, Some(a.node), |v, cx| v.pinch(cx, delta));
+                }
+                _ => {}
+            }
             return;
         }
         // what a 3D view sent

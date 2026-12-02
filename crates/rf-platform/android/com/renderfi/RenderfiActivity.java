@@ -283,6 +283,33 @@ public class RenderfiActivity extends NativeActivity {
         return t == null ? null : t.toString();
     }
 
+    // --- the user's settings ---
+
+    /** The user's languages and regional format: "en-US,de-DE|en-US". */
+    public String localeTags() {
+        android.os.LocaleList list = android.os.LocaleList.getDefault();
+        java.util.Locale format = java.util.Locale.getDefault(java.util.Locale.Category.FORMAT);
+        return list.toLanguageTags() + "|" + format.toLanguageTag();
+    }
+
+    /** The appearance beyond dark mode: { has an accent, the accent as
+     *  0xAARRGGBB, reduced motion (animations off), more contrast }. */
+    public int[] appearance() {
+        int[] out = new int[4];
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            // the colour the system picked from the wallpaper (Material You)
+            out[0] = 1;
+            out[1] = getColor(android.R.color.system_accent1_500);
+        }
+        float animations = android.provider.Settings.Global.getFloat(getContentResolver(), android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
+        out[2] = animations == 0f ? 1 : 0;
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            android.app.UiModeManager ui = (android.app.UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
+            out[3] = ui != null && ui.getContrast() > 0f ? 1 : 0;
+        }
+        return out;
+    }
+
     /** Opens a link in the app the user chose for it. */
     public boolean openUrl(String url) {
         try {

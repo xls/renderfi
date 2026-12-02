@@ -2609,3 +2609,43 @@ fn a_finger_tap_goes_through_the_apps_event_routing() {
     rf_app::turn(&mut app, &mut platform, zero);
     assert!(app.0.as_ref().unwrap().widgets.popup_node().is_some(), "the tap opened the File menu");
 }
+
+/// Two fingers that spread over a 3D view on a touch screen zoom in, and
+/// the view does not orbit with the first finger.
+#[test]
+fn two_fingers_that_spread_over_a_view_zoom_in() {
+    use rf_app::App as _;
+    use rf_platform as pf;
+    let mut platform = pf::Platform::headless();
+    let mut app = crate::ModelerApp(None);
+    app.init(&mut platform).expect("the modeler opens on a headless platform");
+    let zero = Some(std::time::Duration::ZERO);
+    for _ in 0..3 {
+        rf_app::turn(&mut app, &mut platform, zero);
+    }
+    let (window, view, (cx, cy)) = {
+        let r = app.0.as_ref().unwrap();
+        let view = crate::views::Views::shown(&r.ui).into_iter().find(|&n| r.ui.get(n, "view").ok().and_then(|v| v.as_str().map(|s| s == "persp")) == Some(true)).expect("a perspective view");
+        let b = r.ui.screen_rect(view).unwrap();
+        (r.window.id(), view, (b.x + b.width / 2.0, b.y + b.height / 2.0))
+    };
+    let cam = |app: &mut crate::ModelerApp| app.0.as_mut().unwrap().ui.with_native::<crate::viewport::Viewport, _>(view, |v, _| v.cam).unwrap();
+    let before = cam(&mut app);
+    let finger = |id, x, phase| pf::Event::Pointer { window, x, y: cy, phase, kind: pf::PointerKind::Touch, id, button: pf::MouseButton::Left, mods: pf::Modifiers::default() };
+    let mut send = |app: &mut crate::ModelerApp, e| {
+        platform.inject(e);
+        rf_app::turn(app, &mut platform, zero);
+    };
+    send(&mut app, finger(1, cx - 20.0, pf::PointerPhase::Down));
+    send(&mut app, finger(2, cx + 20.0, pf::PointerPhase::Down));
+    for step in 1..=5 {
+        let d = 20.0 + step as f32 * 10.0;
+        send(&mut app, finger(1, cx - d, pf::PointerPhase::Moved));
+        send(&mut app, finger(2, cx + d, pf::PointerPhase::Moved));
+    }
+    send(&mut app, finger(1, cx - 70.0, pf::PointerPhase::Up));
+    send(&mut app, finger(2, cx + 70.0, pf::PointerPhase::Up));
+    let after = cam(&mut app);
+    assert!(after.distance < before.distance, "the camera came closer: {} -> {}", before.distance, after.distance);
+    assert_eq!((after.yaw, after.pitch), (before.yaw, before.pitch), "the first finger did not orbit");
+}

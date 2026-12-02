@@ -42,7 +42,7 @@ unsafe fn by_id(ctx: RfContext, id: &str) -> RfNode {
 unsafe fn text_of(f: unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult, ctx: RfContext, node: RfNode) -> String {
     let (mut p, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
     assert_eq!(unsafe { f(ctx, node, &mut p, &mut n) }, RF_SUCCESS);
-    String::from_utf8(unsafe { std::slice::from_raw_parts(p as *const u8, n) }.to_vec()).unwrap()
+    String::from_utf8(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }.to_vec()).unwrap()
 }
 
 unsafe fn query_all(ctx: RfContext, scope: RfNode, sel: &str) -> Vec<RfNode> {
@@ -161,7 +161,7 @@ fn events_are_reflected() {
                             return String::new();
                         }
                         rfGetAtomName(ctx, a, &mut p, &mut n);
-                        String::from_utf8(std::slice::from_raw_parts(p as *const u8, n).to_vec()).unwrap()
+                        String::from_utf8(std::slice::from_raw_parts(p.cast::<u8>(), n).to_vec()).unwrap()
                     };
                     (name(e.name), e.event, name(e.handler), e.payloadType)
                 })
@@ -302,7 +302,7 @@ fn batches_build_a_subtree_in_one_call() {
         assert_eq!(rfApplyCommands(ctx, batch.as_ptr(), 2, std::ptr::null_mut()), RF_ERROR_INVALID_HANDLE);
         let (mut p, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
         rfGetLastError(ctx, &mut p, &mut n);
-        assert!(String::from_utf8_lossy(std::slice::from_raw_parts(p as *const u8, n)).contains("command 1"));
+        assert!(String::from_utf8_lossy(std::slice::from_raw_parts(p.cast::<u8>(), n)).contains("command 1"));
 
         // from another thread: queued, applied at the next update
         let c = ctx as usize;

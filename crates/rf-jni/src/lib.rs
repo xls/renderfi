@@ -401,6 +401,26 @@ impl Env {
         }
     }
 
+    /// The values of a Java `int[]` (empty for null).
+    ///
+    /// # Safety
+    /// `array` is null or a live `int[]`.
+    pub unsafe fn ints(&self, array: JObject) -> Vec<i32> {
+        if array.is_null() {
+            return Vec::new();
+        }
+        // 171 GetArrayLength, 203 GetIntArrayRegion
+        // SAFETY: slots of jni.h with their C types; the buffer holds `len` ints.
+        unsafe {
+            let len: unsafe extern "C" fn(*mut c_void, JObject) -> i32 = self.func(171);
+            let region: unsafe extern "C" fn(*mut c_void, JObject, i32, i32, *mut i32) = self.func(203);
+            let n = len(self.0, array).max(0);
+            let mut out = vec![0; n as usize];
+            region(self.0, array, 0, n, out.as_mut_ptr());
+            out
+        }
+    }
+
     /// A Java `String[]` of `items` (a local reference).
     pub fn strings(&self, items: &[&str]) -> JObject {
         // 6 FindClass, 172 NewObjectArray, 174 SetObjectArrayElement, 23 DeleteLocalRef
@@ -517,14 +537,9 @@ impl Drop for DetachAtEnd {
     }
 }
 
-// (clippy asks for `const` on Android targets even when it is there)
-#[allow(clippy::missing_const_for_thread_local)]
-mod detach {
-    thread_local! {
-        pub(super) static DETACH: super::DetachAtEnd = const { super::DetachAtEnd(std::cell::Cell::new(false)) };
-    }
+thread_local! {
+    static DETACH: DetachAtEnd = const { DetachAtEnd(std::cell::Cell::new(false)) };
 }
-use detach::DETACH;
 
 /// The env of this thread, like [`env`], but for threads that end: a thread
 /// that this call attaches is detached again when it ends. (ART stops the

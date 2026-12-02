@@ -14,7 +14,7 @@ fn context() -> RfContext {
 }
 
 fn text(p: *const c_char, len: usize) -> String {
-    unsafe { std::str::from_utf8(std::slice::from_raw_parts(p as *const u8, len)).unwrap().to_string() }
+    unsafe { std::str::from_utf8(std::slice::from_raw_parts(p.cast::<u8>(), len)).unwrap().to_string() }
 }
 
 #[test]

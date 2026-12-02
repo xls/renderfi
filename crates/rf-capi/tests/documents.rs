@@ -21,7 +21,7 @@ unsafe fn by_id(ctx: RfContext, id: &str) -> Option<RfNode> {
 unsafe fn last_error(ctx: RfContext) -> String {
     let (mut p, mut n): (*const c_char, usize) = (std::ptr::null(), 0);
     unsafe { rfGetLastError(ctx, &mut p, &mut n) };
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).into_owned()
+    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }).into_owned()
 }
 
 fn policy() -> RfDocumentPolicy {
@@ -50,7 +50,7 @@ unsafe fn click(ctx: RfContext, x: f32, y: f32) -> Vec<String> {
         if unsafe { rfNextAction(ctx, &mut a) } != RF_SUCCESS {
             return names;
         }
-        names.push(String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(a.name as *const u8, a.nameLength) }).into_owned());
+        names.push(String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(a.name.cast::<u8>(), a.nameLength) }).into_owned());
     }
 }
 

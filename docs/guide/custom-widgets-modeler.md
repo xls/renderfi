@@ -54,7 +54,8 @@ pub fn register(ui: &mut Ui, doc: Shared) {
     let props = vec![prop("view", PropKind::String, "persp"), prop("shading", PropKind::String, "solid")];
     let floor = Arc::new(Floor::new(10.0, 1.0));
     let dot = Arc::new(shading::dot_mesh());
-    let defaults = [("role", renderfi::Value::from("region"))];
+    // two fingers on a touch screen zoom (`view.pinch` in main.rs)
+    let defaults = [("role", renderfi::Value::from("region")), ("on-pinch", renderfi::Value::from("view.pinch"))];
     ui.register_native("viewport-3d", "box", props, &defaults, move |cx| {
         // a name for screen readers, unless the markup gives one
         if cx.prop_string("label").is_empty() {

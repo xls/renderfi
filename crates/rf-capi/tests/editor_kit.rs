@@ -12,7 +12,7 @@ fn s(text: &str) -> (*const c_char, usize) {
 }
 
 fn text_of(p: *const c_char, n: usize) -> String {
-    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p as *const u8, n) }).into_owned()
+    String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p.cast::<u8>(), n) }).into_owned()
 }
 
 /// A node of the type `name` (rfCreateNode with only the type).
