@@ -1,8 +1,9 @@
 //! Real-time priority for audio threads that the program makes itself.
 //!
 //! Threads that the sound system makes (PipeWire's data thread, CoreAudio's
-//! IO thread) already run at real-time priority; only our own threads need
-//! this (the ALSA and WASAPI hosts, and the null host's thread).
+//! IO thread, AAudio's callback thread) already run at real-time priority;
+//! only our own threads need this (the ALSA and WASAPI hosts, and the null
+//! host's thread).
 //!
 //! - **Linux**: `SCHED_FIFO` through `pthread_setschedparam` when the
 //!   process may (an `RLIMIT_RTPRIO` above 0, or root); else rtkit over the

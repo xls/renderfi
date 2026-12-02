@@ -144,6 +144,7 @@ cat > "$work/AndroidManifest.xml" <<EOF
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x403000" android:required="false"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <application android:label="$name" android:hasCode="true" android:extractNativeLibs="false"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <!-- one activity for the app's whole life: no new one on a turn,
