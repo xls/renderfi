@@ -45,7 +45,6 @@ fn each_profile_has_its_budgets() {
     assert_eq!(DeviceProfile::Normal.settings(None).picture_budget, PICTURE_BUDGET);
     assert_eq!((low.atlas_budget, normal.atlas_budget, high.atlas_budget), (24 * MB, 64 * MB, 128 * MB));
     assert_eq!((low.layer_budget, normal.layer_budget, high.layer_budget), (48 * MB, 256 * MB, 512 * MB));
-    assert_eq!((low.image_cache_budget, normal.image_cache_budget, high.image_cache_budget), (48 * MB, 128 * MB, 256 * MB));
     // `Low` has 3D scenes without multisampling and a cap on animations;
     // the two knobs that change UI pixels are the same in every profile
     assert_eq!((low.scene_samples, low.picture_density, low.blur_sigma, low.max_frame_rate), (1, f32::INFINITY, 4.0, Some(60)));

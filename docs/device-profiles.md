@@ -9,7 +9,7 @@ The three profiles draw the same UI pixels. A profile never makes text, shapes, 
 The renderer reads two numbers:
 
 - **the memory of the GPU**: what Metal recommends as the working set (`recommendedMaxWorkingSetSize`, else the memory of the machine), the heaps of the Vulkan device, the budget of the Direct3D adapter. `Device::memory`.
-- **the memory of the machine**: `MemTotal` on Linux and Android, `hw.memsize` on macOS and iOS, `GlobalMemoryStatusEx` on Windows. `rf_util::mem::system_memory`. A web page cannot ask.
+- **the memory of the machine**: `MemTotal` on Linux and Android, `hw.memsize` on macOS and iOS, `GlobalMemoryStatusEx` on Windows. `rf_util::mem::physical_memory`. A web page cannot ask.
 
 | profile | when |
 |---|---|
@@ -26,7 +26,6 @@ The memory class of Android (`ActivityManager.getMemoryClass`) and the thermal s
 | picture budget: the bytes of atlas pages pictures may take before the pages drawn least recently are used again | 1/32 of the GPU's memory, 32 to 96 MB (48 MB when not known) | 1/16, 64 to 512 MB (128 MB) | 1/8, 128 to 1024 MB (256 MB) | `picture_budget` | `RF_PICTURE_BUDGET_MB` |
 | atlas budget: the bytes of atlas pages of glyphs and paths before they are dropped and drawn again | 24 MB | 64 MB | 128 MB | `atlas_budget` | `RF_ATLAS_BUDGET_MB` |
 | layer budget: the bytes of textures that kept layers may hold | 48 MB | 256 MB | 512 MB | `layer_budget` | `RF_LAYER_BUDGET_MB` |
-| image cache: the bytes of decoded pictures the UI keeps (see below) | 48 MB | 128 MB | 256 MB | none | `RF_IMAGE_BUDGET_MB` |
 | samples of a 3D scene (`Scene3d::samples`) | 1 (no multisampling) | 4 | 4 | `scene_samples` | `RF_SCENE_SAMPLES` |
 | most frames per second of animations (see below) | 60 | the display's | the display's | none | `RF_MAX_FPS` |
 | picture density: the most device pixels per logical pixel of a large picture | the screen's | the screen's | the screen's | `picture_density` | `RF_PICTURE_DENSITY` |
@@ -36,12 +35,13 @@ The atlas keeps its pixels a second time on the CPU, so a picture budget costs t
 
 Who decides, the strongest first: the option of the app, the variable, the profile. `BuilderOptions::profile` and `RF_DEVICE_PROFILE` name the profile itself.
 
-### The two numbers for the app
+### The number for the frame clock, and the image cache
 
-The renderer does not know the UI and the frame clock. It hands two numbers on:
+The renderer does not know the frame clock, so it hands one number on:
 
-- `image_cache_budget` is for the image cache of the UI. An app gives it to its UI when it has made the renderer: `ui.set_image_budget(settings.image_cache_budget)`. renderfi does not do that by itself (the default of the UI is 128 MB on every device).
 - `max_frame_rate` is the cap of rf-app's frame clock for frames that only an animation asks for. Input is never held back. `AppWindow::open` sets it when neither `AppOptions::max_animation_fps` nor `RF_MAX_FPS` is set.
+
+The image cache of the UI (the decoded pictures) is not a knob of the profile. The UI picks that budget itself: 128 MiB on a desktop; on a phone 1/64 of the memory of the device, from 32 to 96 MiB (`crates/renderfi/src/image_cache.rs`). `Ui::set_image_budget` changes it.
 
 ### The two knobs no profile turns
 

@@ -71,7 +71,7 @@ impl DeviceProfile {
     /// The profile for a device with `gpu_memory` bytes for the GPU
     /// (`Device::memory`: the working set Metal recommends, the heaps of
     /// a Vulkan device, the budget of a Direct3D adapter) and
-    /// `system_memory` bytes in the machine (`rf_util::mem::system_memory`).
+    /// `system_memory` bytes in the machine (`rf_util::mem::physical_memory`).
     /// `None`: not known. With neither known the profile is `Normal`.
     ///
     /// A device sold with "3 GB" reports about 2.8 GB and one with "4 GB"
@@ -98,7 +98,6 @@ impl DeviceProfile {
                 picture_budget: share(32, 32 * MB, 96 * MB, 48 * MB),
                 atlas_budget: 24 * MB,
                 layer_budget: 48 * MB,
-                image_cache_budget: 48 * MB,
                 scene_samples: 1,
                 // (as the other profiles: see the two fields for what was measured)
                 picture_density: f32::INFINITY,
@@ -110,7 +109,6 @@ impl DeviceProfile {
                 picture_budget: gpu_memory.map_or(super::PICTURE_BUDGET, super::picture_budget_for),
                 atlas_budget: 64 * MB,
                 layer_budget: 256 * MB,
-                image_cache_budget: 128 * MB,
                 scene_samples: 4,
                 picture_density: f32::INFINITY,
                 blur_sigma: 4.0,
@@ -121,7 +119,6 @@ impl DeviceProfile {
                 picture_budget: share(8, 128 * MB, 1024 * MB, 256 * MB),
                 atlas_budget: 128 * MB,
                 layer_budget: 512 * MB,
-                image_cache_budget: 256 * MB,
                 scene_samples: 4,
                 picture_density: f32::INFINITY,
                 blur_sigma: 4.0,
@@ -135,10 +132,13 @@ impl DeviceProfile {
 /// (`GpuRenderer::profile_settings`).
 ///
 /// The first three and `scene_samples`, `picture_density` and `blur_sigma`
-/// are used by the renderer itself. `image_cache_budget` and
-/// `max_frame_rate` are for the layers above it, which the renderer does
-/// not know: the UI (`Ui::set_image_budget`) and the frame clock
-/// (rf-app sets its cap from `max_frame_rate`).
+/// are used by the renderer itself. `max_frame_rate` is for the frame
+/// clock above it, which the renderer does not know (rf-app sets its cap
+/// from it).
+///
+/// The image cache of the UI (decoded pictures) is not here: the UI
+/// picks that budget itself from the memory of the device
+/// (`Ui::set_image_budget` changes it).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProfileSettings {
     /// The profile these settings started from.
@@ -153,10 +153,6 @@ pub struct ProfileSettings {
     /// Bytes of the textures kept layers may hold
     /// ([`BuilderOptions::layer_budget`]). `RF_LAYER_BUDGET_MB`.
     pub layer_budget: usize,
-    /// Bytes of decoded pictures the UI should keep: give it to
-    /// `Ui::set_image_budget`. The renderer does not use it.
-    /// `RF_IMAGE_BUDGET_MB`.
-    pub image_cache_budget: usize,
     /// The most samples per pixel of a 3D scene (`Scene3d::samples`): 4,
     /// or 1 for no multisampling. `RF_SCENE_SAMPLES`.
     pub scene_samples: u8,
@@ -209,7 +205,6 @@ impl ProfileSettings {
         s.picture_budget = options.picture_budget.or_else(|| megabytes(rf_util::env::number("RF_PICTURE_BUDGET_MB"))).unwrap_or(s.picture_budget);
         s.atlas_budget = options.atlas_budget.or_else(|| megabytes(rf_util::env::number("RF_ATLAS_BUDGET_MB"))).unwrap_or(s.atlas_budget);
         s.layer_budget = options.layer_budget.or_else(|| megabytes(rf_util::env::number("RF_LAYER_BUDGET_MB"))).unwrap_or(s.layer_budget);
-        s.image_cache_budget = megabytes(rf_util::env::number("RF_IMAGE_BUDGET_MB")).unwrap_or(s.image_cache_budget);
         s.scene_samples = options.scene_samples.or_else(|| rf_util::env::number("RF_SCENE_SAMPLES")).unwrap_or(s.scene_samples).max(1);
         let density = options.picture_density.or_else(|| rf_util::env::number("RF_PICTURE_DENSITY")).unwrap_or(s.picture_density);
         // (0 or less: no limit)
@@ -223,12 +218,11 @@ impl ProfileSettings {
     pub fn describe(&self) -> String {
         let mb = |bytes: usize| bytes / MB;
         format!(
-            "profile {}: pictures {} MB, glyphs and paths {} MB, kept layers {} MB, image cache {} MB, scene samples {}, picture density {}, blur sigma {}, frame rate {}",
+            "profile {}: pictures {} MB, glyphs and paths {} MB, kept layers {} MB, scene samples {}, picture density {}, blur sigma {}, frame rate {}",
             self.profile.name(),
             mb(self.picture_budget),
             mb(self.atlas_budget),
             mb(self.layer_budget),
-            mb(self.image_cache_budget),
             self.scene_samples,
             if self.picture_density.is_finite() { format!("{}", self.picture_density) } else { "of the screen".to_string() },
             self.blur_sigma,

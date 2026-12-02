@@ -1800,7 +1800,7 @@ Box shadows with a radius per corner or a cut (`box_shadow_image`) are as before
 
 ### Device profiles
 
-docs/device-profiles.md has the table. A renderer picks `low`, `normal` or `high` from the memory of the GPU and of the machine; the profile sets the budgets of pictures, of glyphs and paths and of kept layers, the image cache budget for the UI, the samples of 3D scenes and the cap on animation frames. Two knobs change pixels, and both were measured before a profile got them:
+docs/device-profiles.md has the table. A renderer picks `low`, `normal` or `high` from the memory of the GPU and of the machine; the profile sets the budgets of pictures, of glyphs and paths and of kept layers, the samples of 3D scenes and the cap on animation frames. (The image cache of the UI picks its own budget from the memory of the device: see "Gap 520" above.) Two knobs change pixels, and both were measured before a profile got them:
 
 | knob | what it does | measured | so |
 |---|---|---|---|

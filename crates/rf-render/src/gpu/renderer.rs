@@ -170,7 +170,7 @@ impl<D: Device> GpuRenderer<D> {
         // The device profile and its budgets: from the memory of the GPU
         // and of the machine, unless the app or the environment set them.
         let builder = D::builder_options(options);
-        let system = rf_util::mem::system_memory();
+        let system = rf_util::mem::physical_memory();
         let settings = super::ProfileSettings::resolve(&builder, device.memory(), system);
         if rf_util::env::on("RF_RENDER_LOG") {
             let mb = |bytes: Option<u64>| bytes.map_or("not known".to_string(), |m| format!("{} MB", m >> 20));
@@ -203,8 +203,7 @@ impl<D: Device> GpuRenderer<D> {
     }
 
     /// The budgets and the quality this renderer works with: the
-    /// profile's, with what the app and the environment set. An app gives
-    /// `image_cache_budget` to its UI (`Ui::set_image_budget`).
+    /// profile's, with what the app and the environment set.
     pub fn profile_settings(&self) -> super::ProfileSettings {
         self.builder.settings()
     }

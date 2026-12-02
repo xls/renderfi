@@ -1171,10 +1171,9 @@ impl Renderer {
     }
 
     /// The device profile of the GPU renderer and its settings
-    /// (docs/device-profiles.md): the budgets it works with, and the two
-    /// numbers for the layers above it. Give `image_cache_budget` to
-    /// `Ui::set_image_budget`; [`AppWindow::open`] takes `max_frame_rate`
-    /// as the cap of its frame clock. `None` on the CPU renderer and with
+    /// (docs/device-profiles.md): the budgets it works with, and
+    /// `max_frame_rate`, which [`AppWindow::open`] takes as the cap of
+    /// its frame clock. `None` on the CPU renderer and with
     /// a render thread (ask before the thread starts).
     pub fn profile_settings(&self) -> Option<rf_render::gpu::ProfileSettings> {
         match self {
