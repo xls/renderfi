@@ -1138,3 +1138,140 @@ fn text_is_right_after_its_atlas_page_grew() {
     let s = gpu.stats().build;
     assert!(s.atlas_pages == 1 && s.atlas_size >= 256 * 256, "{} pages, {} bytes", s.atlas_pages, s.atlas_size);
 }
+
+/// A picture with detail in every pixel (stripes, and noise if asked
+/// for), not opaque in one corner.
+fn photo(width: u32, height: u32, seed: u32, noise: bool) -> Arc<rf_render::Image> {
+    let pixels = (0..width * height)
+        .map(|i| {
+            let (x, y) = (i % width, i / width);
+            let blue = if noise { i.wrapping_mul(2_654_435_761) >> 24 } else { (x + y) / 8 % 256 };
+            let rgb = ((x * 7 + seed) % 256) << 16 | ((y * 5 + seed * 3) % 256) << 8 | blue;
+            if x < 40 && y < 40 { 0x8000_0000 | (rgb >> 1) & 0x7F_7F7F } else { 0xFF00_0000 | rgb }
+        })
+        .collect();
+    Arc::new(rf_render::Image::new(width, height, pixels))
+}
+
+/// Large pictures are cut into tiles of at most 510 x 254 pixels in atlas
+/// pages of 1024 x 1024 (`rf-render/src/gpu/sprites.rs`, `TILE`). The
+/// frame is the same to the bit as with one tile for a picture: on the
+/// pixel grid, scaled, through transforms (the tiles are filtered across
+/// their shared edges) and with the nearest pixel.
+#[test]
+fn pictures_in_tiles_are_the_same_picture() {
+    let Some(mut gpu) = renderer() else { return };
+    let none = FontCollection::new();
+    // (new images for each way: a picture that is in the atlas stays as it is)
+    let page = |seed: u32, noise: bool| {
+        let (large, tall) = (photo(1100, 620, seed, noise), photo(300, 900, seed + 1, noise));
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 900.0, 700.0), 0.0, Fill::Solid(0xFF20_2428));
+        // texel for pixel at a place between pixels, and scaled down
+        dl.image(Rect::new(3.4, 2.6, 1100.0, 620.0), large.clone());
+        dl.image_with_opacity(Rect::new(20.0, 400.0, 640.0, 280.0), large.clone(), 0.8);
+        dl.image(Rect::new(700.0, 30.0, 150.0, 450.0), tall.clone());
+        // through a turn that animates and a scale that stays: read with filtering
+        dl.push_transform(around(450.0, 350.0, 17.0, 0.9, 0.9), true);
+        dl.image(Rect::new(100.0, 100.0, 700.0, 395.0), large.clone());
+        dl.pop_transform();
+        dl.push_transform([1.3, 0.0, 0.0, 1.3, -40.0, 60.0], false);
+        dl.image_with_opacity(Rect::new(300.0, 250.0, 300.0, 900.0), tall.clone(), 0.7);
+        dl.pop_transform();
+        dl.push_transform(around(300.0, 500.0, -8.0, 1.6, 1.6), false);
+        dl.image_sampled(Rect::new(200.0, 400.0, 420.0, 237.0), large, 1.0, rf_render::Sampling::Nearest);
+        dl.pop_transform();
+        dl
+    };
+    for scale in [1.0f32, 2.0] {
+        let (w, h) = ((900.0 * scale) as u32, (700.0 * scale) as u32);
+        gpu.set_picture_tiles(false);
+        let whole = gpu.render_to_surface(&page(1, true), &none, w, h, scale, CLEAR).unwrap();
+        let instances = gpu.render_stats().instances;
+        gpu.set_picture_tiles(true);
+        let tiled = gpu.render_to_surface(&page(1, true), &none, w, h, scale, CLEAR).unwrap();
+        assert!(gpu.render_stats().instances > instances + 10, "the pictures are in tiles");
+        let differ = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| whole.pixel(x, y) != tiled.pixel(x, y)).count();
+        assert_eq!(differ, 0, "at {scale}: pixels differ between pictures in tiles and in one tile");
+    }
+    // and against fatmap, with pictures without noise (through transforms
+    // they are filtered by other code: the hard edges of the stripes differ)
+    compare(&mut gpu, "pictures-in-tiles", &page(7, false), &none, 900, 700, 1.0, Limits { exact: 8, edge_fraction: 0.25, worst: 255 });
+}
+
+/// A large still picture of a window host comes in parts over some
+/// frames (`Sprites::image_in_parts`), with a small copy in its place
+/// until it is whole. The whole picture is the one that a renderer
+/// without an upload budget draws at once, and no frame uploads more than
+/// a part.
+#[test]
+fn a_picture_in_parts_ends_as_the_same_picture() {
+    let Some(mut once) = renderer() else { return };
+    let options = Options { builder: BuilderOptions { upload_budget: Some(std::time::Duration::ZERO), ..Default::default() }, ..Default::default() };
+    let Ok(mut parts) = Gpu::new(&options) else { return };
+    let none = FontCollection::new();
+    let large = photo(1000, 1700, 3, true);
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 600.0, 900.0), 0.0, Fill::Solid(0xFF20_2428));
+    dl.image(Rect::new(10.5, 10.25, 580.0, 870.0), large);
+    let (w, h) = (1200, 1800);
+    let whole = once.render_to_surface(&dl, &none, w, h, 2.0, CLEAR).unwrap();
+    let all = once.render_stats().upload_bytes;
+    assert!(all > 1160 * 1740 * 4, "the picture at once: {all} bytes in one frame");
+    // seven rows of tiles of 254 pixels: seven frames
+    let mut frames = 0;
+    let last = loop {
+        let frame = parts.render_to_surface(&dl, &none, w, h, 2.0, CLEAR).unwrap();
+        frames += 1;
+        let s = parts.render_stats();
+        // (one row of tiles, and the small copy in the first frame; regions next to each other go up as one box)
+        assert!(s.upload_bytes <= 1164 * 256 * 4 + 200 * 256 * 4, "frame {frames}: {} bytes", s.upload_bytes);
+        if parts.stats().build.images_waiting == 0 {
+            break frame;
+        }
+        // the small copy stands in: the same colors, not the same pixels
+        assert!(frames < 20 && s.pictures_stood_in == 1);
+        let limits = Limits { exact: 80, edge_fraction: 0.5, worst: 255 };
+        compare_surfaces(&format!("picture-in-parts-{frames}"), &whole, &frame, limits);
+    };
+    assert_eq!(frames, 7);
+    let differ = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| whole.pixel(x, y) != last.pixel(x, y)).count();
+    assert_eq!(differ, 0, "the picture made in parts is the picture made at once");
+}
+
+/// A small picture in a large box is kept at its own size and stretched
+/// by the shader (`Builder::push_stretched_image`), with the filter a
+/// scale on the CPU has: the two pictures differ by the rounding of a
+/// pixel, at the edges too (the filter finds the edge texels past the
+/// edge), and the atlas takes the bytes of the small picture.
+#[test]
+fn a_stretched_picture_is_the_scaled_picture() {
+    let Some(mut gpu) = renderer() else { return };
+    let none = FontCollection::new();
+    let page = |seed: u32| {
+        let (small, wide) = (photo(100, 140, seed, false), photo(160, 60, seed + 1, false));
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 900.0, 1000.0), 0.0, Fill::Solid(0xFF20_2428));
+        dl.image(Rect::new(20.4, 10.0, 700.0, 980.0), small.clone());
+        dl.image_with_opacity(Rect::new(100.0, 300.0, 760.0, 400.6), wide, 0.9);
+        // under a clip with round corners, as a card has
+        dl.push_clip(Rect::new(500.0, 40.0, 380.0, 500.0), 40.0);
+        dl.image(Rect::new(470.0, 20.0, 440.0, 616.0), small);
+        dl.pop_clip();
+        dl
+    };
+    for scale in [1.0f32, 3.0] {
+        let (w, h) = ((900.0 * scale) as u32, (1000.0 * scale) as u32);
+        gpu.set_stretched_pictures(false);
+        let scaled = gpu.render_to_surface(&page(1), &none, w, h, scale, CLEAR).unwrap();
+        let bytes = gpu.render_stats().upload_bytes;
+        gpu.set_stretched_pictures(true);
+        let stretched = gpu.render_to_surface(&page(1), &none, w, h, scale, CLEAR).unwrap();
+        let now = gpu.render_stats().upload_bytes;
+        assert!(now * 20 < bytes && now <= 2 * (102 * 142 + 162 * 62) * 4, "at {scale}: {bytes} bytes scaled, {now} stretched");
+        // (one step of 255 in a channel: the picture is rounded once more
+        // when it is scaled first; two steps in a pixel in a hundred thousand)
+        let d = compare_surfaces(&format!("stretched-{scale}"), &scaled, &stretched, Limits { exact: 1, edge_fraction: 0.00001, worst: 2 });
+        assert!(d.worst <= 2);
+    }
+}

@@ -344,7 +344,8 @@ A GPU renderer counts what each frame cost in textures. The profiler shows the c
 | `pictures made` | `pictures_made` | pictures scaled and copied into the atlas |
 | `pictures made again` | `pictures_made_again` | of those, the ones the atlas had before and dropped |
 | `pictures waiting` | `pictures_waiting` | new pictures left out of the frame (over the upload budget) whose place showed nothing |
-| `pictures stood in` | `pictures_stood_in` | new pictures left out of the frame, with a kept copy at another size drawn in their place |
+| `pictures stood in` | `pictures_stood_in` | new pictures left out of the frame, with a kept copy at another size drawn in their place (also a large picture that is being made in parts) |
+| `pictures in parts` | `pictures_in_parts` | of the pictures made, the large ones that were made over some frames, a part in each, and are whole now |
 | `picture pages cleared` | `pages_cleared` | atlas pages of pictures cleared for new pictures, or given up |
 | `picture bytes cleared` | `bytes_cleared` | the bytes of those pages |
 | `atlas pages` | `atlas_pages` | atlas pages now (glyphs, paths, pictures) |

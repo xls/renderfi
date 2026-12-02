@@ -128,7 +128,9 @@ fn a_picture_density_keeps_large_pictures_smaller() {
     };
     let (normal, normal_texels, turned) = build(None, 3.0);
     // every profile: the photo with the pixels of the screen (600 x 300), on the pixel grid
-    assert_eq!(normal, [(KIND_COLOR, [30.0, 30.0, 630.0, 330.0]), (KIND_COLOR, [30.0, 360.0, 78.0, 408.0])]);
+    // (four tiles: a large picture is cut at 510 pixels across and 254 down)
+    let tiles = [[30.0, 30.0, 540.0, 284.0], [540.0, 30.0, 630.0, 284.0], [30.0, 284.0, 540.0, 330.0], [540.0, 284.0, 630.0, 330.0]].map(|r| (KIND_COLOR, r));
+    assert_eq!((&normal[..4], normal[4]), (&tiles[..], (KIND_COLOR, [30.0, 360.0, 78.0, 408.0])));
     assert!(!turned);
     let (low, low_texels, turned) = build(Some(2.0), 3.0);
     // a density of 2: two thirds of it (400 x 200), stretched by a group of its own; the icon as it was

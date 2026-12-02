@@ -455,9 +455,14 @@ pub struct BuilderOptions {
     pub picture_budget: Option<usize>,
     /// The time new still pictures may take per frame (scaled and copied
     /// into the atlas for the upload); the ones after it come in later
-    /// frames ([`BuildStats::images_waiting`]). `None`: no limit (the
-    /// default, for offscreen renders and tests). A window host sets it
-    /// and draws another frame while pictures wait (rf-app does).
+    /// frames ([`BuildStats::images_waiting`]). With it, a large picture
+    /// (more than 1 MB) is made over some frames, a row of tiles after
+    /// the other (at most 2 MB a frame, and always one row), with another
+    /// copy in its place until it is whole: no frame scales and uploads
+    /// all of a photo of 10 MB. `None`: no limit, and every picture is
+    /// whole in its first frame (the default, for offscreen renders and
+    /// tests). A window host sets it and draws another frame while
+    /// pictures wait (rf-app does).
     pub upload_budget: Option<std::time::Duration>,
     /// The bytes of GPU memory that kept layer pictures may take, all
     /// together (`Layer::cache`: the textures a layer keeps from frame to
@@ -499,6 +504,12 @@ pub const PICTURE_BUDGET: usize = 128 << 20;
 pub fn picture_budget_for(memory: u64) -> usize {
     (memory / 16).clamp(64 << 20, 512 << 20) as usize
 }
+
+/// A picture shown at twice its size or more is kept at its own size and
+/// stretched by the shader when the copy scaled to its box would take
+/// more bytes than this (`Builder::push_stretched_image`). Smaller ones
+/// are scaled once and drawn texel for pixel, which is the cheapest draw.
+const STRETCHED_BYTES: u64 = 1 << 20;
 
 /// Glyphs in a list, with the lists nested in it.
 fn glyph_count(cmds: &[Cmd]) -> usize {
@@ -617,6 +628,11 @@ pub struct Builder {
     /// "Sheets"). On by default; `RF_GPU_SHEETS=0`: a texture and a pass
     /// for each, as before.
     layer_sheets: bool,
+    /// A picture shown at twice its size or more in a large box is kept at
+    /// its own size and stretched by the shader (`push_stretched_image`).
+    /// On by default; `RF_GPU_STRETCH_PICTURES=0`: scaled to the box on
+    /// the CPU and kept that large, as before.
+    stretch_pictures: bool,
     /// Of a large layer inside a transform only the part that can show is
     /// drawn (`layers.rs`, "Parts of large layers"). On by default;
     /// `RF_GPU_LAYER_PARTS=0`: all of it (up to 8192 pixels), as before.
@@ -697,6 +713,7 @@ impl Builder {
             merge_passes: rf_util::env::flag("RF_GPU_MERGE_PASSES") != Some(false),
             layer_sheets: rf_util::env::flag("RF_GPU_SHEETS") != Some(false),
             layer_parts: rf_util::env::flag("RF_GPU_LAYER_PARTS") != Some(false),
+            stretch_pictures: rf_util::env::flag("RF_GPU_STRETCH_PICTURES") != Some(false),
             background: None,
             clear: 0,
             targets: Vec::new(),
@@ -892,6 +909,7 @@ impl Builder {
         rf_trace::counter!("pictures made again", f.made_again);
         rf_trace::counter!("pictures waiting", f.waited);
         rf_trace::counter!("pictures stood in", f.stood_in);
+        rf_trace::counter!("pictures in parts", f.in_parts);
         rf_trace::counter!("picture pages cleared", f.pages_cleared);
         rf_trace::counter!("picture bytes cleared", f.bytes_cleared);
         rf_trace::counter!("picture bytes", s.picture_bytes);
@@ -1096,11 +1114,14 @@ impl Builder {
                     let (w, h) = ((r[2] - r[0]) as u32, (r[3] - r[1]) as u32);
                     let nearest = *sampling == crate::Sampling::Nearest;
                     self.picture_key = *key;
-                    if local == 0 && scale > self.settings.picture_density && !nearest && w as u64 * h as u64 >= 256 * 256 {
+                    if local == 0 && self.stretch_pictures && !nearest && w as u64 * h as u64 * 4 > STRETCHED_BYTES && w >= 2 * image.width && h >= 2 * image.height {
+                        // a small picture in a large box: kept small, stretched by the shader
+                        self.push_stretched_image(image, r, w, h, tint);
+                    } else if local == 0 && scale > self.settings.picture_density && !nearest && w as u64 * h as u64 >= 256 * 256 {
                         // a small device keeps a large picture with fewer pixels than the screen has
                         self.push_soft_image(image, r, w, h, scale / self.settings.picture_density, tint);
                     } else if local == 0 {
-                        self.push_image(image, [r[0] as i32, r[1] as i32], w, h, 0, tint, nearest);
+                        self.push_image(image, [r[0] as i32, r[1] as i32], w, h, 0, tint, nearest, false);
                     } else {
                         self.push_filtered_image(image, r, w, h, tint, nearest);
                     }
@@ -1160,18 +1181,36 @@ impl Builder {
             let (w, h) = ((width as f32 * ux) as u32, (height as f32 * uy) as u32);
             self.push_device_transform(&[1.0 / ux, 0.0, 0.0, 1.0 / uy, r[0], r[1]], false);
             if self.top().1 != Space::Hidden {
-                self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, true);
+                self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, true, false);
             }
             self.pop_transform();
             return;
         }
         if level == 0 {
-            return self.push_image(image, [r[0] as i32, r[1] as i32], width, height, KIND_LOCAL, tint, nearest);
+            return self.push_image(image, [r[0] as i32, r[1] as i32], width, height, KIND_LOCAL, tint, nearest, false);
         }
         let (w, h) = ((width >> level).max(1), (height >> level).max(1));
         self.push_device_transform(&[width as f32 / w as f32, 0.0, 0.0, height as f32 / h as f32, r[0], r[1]], false);
         if self.top().1 != Space::Hidden {
-            self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, nearest);
+            self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, nearest, false);
+        }
+        self.pop_transform();
+    }
+
+    /// A picture on the pixel grid that is shown at twice its size or
+    /// more, in a box of more than [`STRETCHED_BYTES`] (`r`, `width x
+    /// height` device pixels): its sprite is the image at its own size,
+    /// and a group of its own stretches it to the box, with the bilinear
+    /// filter that a scale on the CPU has (its edge texels are in the
+    /// atlas once more, so the filter finds them past the edge:
+    /// `Sprites::image_stretched`). A stand-in of 32 x 57 pixels in the
+    /// box of a photo was scaled to the box and kept as 10 MB of atlas; a
+    /// row of cards that load was three such copies for each card.
+    #[inline(never)]
+    fn push_stretched_image(&mut self, image: &crate::Image, r: [f32; 4], width: u32, height: u32, tint: u32) {
+        self.push_device_transform(&[width as f32 / image.width as f32, 0.0, 0.0, height as f32 / image.height as f32, r[0], r[1]], false);
+        if self.top().1 != Space::Hidden {
+            self.push_image(image, [0, 0], image.width, image.height, KIND_LOCAL, tint, false, true);
         }
         self.pop_transform();
     }
@@ -1185,23 +1224,25 @@ impl Builder {
         let (w, h) = (((width as f32 / shrink).ceil() as u32).max(1), ((height as f32 / shrink).ceil() as u32).max(1));
         self.push_device_transform(&[width as f32 / w as f32, 0.0, 0.0, height as f32 / h as f32, r[0], r[1]], false);
         if self.top().1 != Space::Hidden {
-            self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, false);
+            self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, false, false);
         }
         self.pop_transform();
     }
 
     /// The tiles of an image `width x height` device pixels with its top
-    /// left corner at `at`. Kept out of `walk`, like `walk_nested`.
+    /// left corner at `at`. `stretched`: the image at its own size, for
+    /// `push_stretched_image`. Kept out of `walk`, like `walk_nested`.
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn push_image(&mut self, image: &crate::Image, at: [i32; 2], width: u32, height: u32, local: u32, tint: u32, nearest: bool) {
+    fn push_image(&mut self, image: &crate::Image, at: [i32; 2], width: u32, height: u32, local: u32, tint: u32, nearest: bool, stretched: bool) {
         let mut tiles = std::mem::take(&mut self.image_tiles);
         tiles.clear();
         let place = match self.picture_key {
             0 => sprites::Place::At([at[0] + self.picture_origin[0], at[1] + self.picture_origin[1], width as i32, height as i32]),
             key => sprites::Place::Key(key),
         };
-        if let Some((w, h)) = self.sprites.image(image, place, width, height, nearest, &mut tiles) {
+        let stand_in = if stretched { self.sprites.image_stretched(image, place, &mut tiles) } else { self.sprites.image(image, place, width, height, nearest, &mut tiles) };
+        if let Some((w, h)) = stand_in {
             // a copy at another size stands in while this one waits: scaled to the box
             self.push_device_transform(&[width as f32 / w as f32, 0.0, 0.0, height as f32 / h as f32, at[0] as f32, at[1] as f32], false);
             if self.top().1 != Space::Hidden {

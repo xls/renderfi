@@ -943,3 +943,254 @@ fn glyphs_in_two_pages_are_started_over() {
         assert_eq!(many(&mut b), first);
     }
 }
+
+/// A picture with some detail in every pixel.
+fn detailed(width: u32, height: u32, seed: u32) -> Arc<crate::Image> {
+    let pixels = (0..width * height).map(|i| 0xFF00_0000 | ((i % width * 7 + seed) % 256) << 16 | ((i / width * 5 + seed * 3) % 256) << 8 | (i.wrapping_mul(2_654_435_761) >> 24)).collect();
+    Arc::new(crate::Image::new(width, height, pixels))
+}
+
+/// The pixels the color sprites of the frame put on a `width x height`
+/// target (texel for pixel; 0 where none is), and how many sprites.
+fn sprite_pixels(b: &Builder, width: u32, height: u32) -> (Vec<u32>, usize) {
+    let f = b.frame();
+    let mut out = vec![0u32; (width * height) as usize];
+    let mut count = 0;
+    for batch in f.batches.iter().filter(|b| b.count > 0 && b.color_page != NO_PAGE) {
+        let page = &b.atlas().pages()[batch.color_page as usize];
+        for i in &f.instances[batch.first as usize..(batch.first + batch.count) as usize] {
+            if i.kind != KIND_COLOR {
+                continue;
+            }
+            count += 1;
+            let [x0, y0, x1, y1] = i.rect.map(|v| v as u32);
+            for y in y0..y1.min(height) {
+                let row = page.row(i.uv[1] as u32 + y - y0, i.uv[0] as u32, i.uv[0] as u32 + x1 - x0);
+                for (x, texel) in (x0..x1.min(width)).zip(row.as_chunks::<4>().0) {
+                    out[(y * width + x) as usize] = u32::from_le_bytes(*texel);
+                }
+            }
+        }
+    }
+    (out, count)
+}
+
+/// A large picture is cut into tiles of at most 510 x 254 pixels (with
+/// the texels of their neighbors) in pages of pictures of 1024 x 1024:
+/// the same pixels as one tile, and pages that fill up. One tile as
+/// large as a page wasted the rest of the page.
+#[test]
+fn a_large_picture_is_cut_into_small_tiles() {
+    let none = FontCollection::new();
+    let page = |seeds: std::ops::Range<u32>| {
+        let mut dl = DisplayList::new();
+        for (i, seed) in seeds.enumerate() {
+            // (scaled a little: 1179 x 663 device pixels, a photo as wide as a phone's screen)
+            dl.image(Rect::new(0.0, i as f32 * 663.0, 1179.0, 663.0), detailed(1100, 620, seed));
+        }
+        dl
+    };
+    let mut b = Builder::new(BuilderOptions::default());
+    b.build(&page(0..1), &none, 1200, 700, 1.0);
+    let (tiled, tiles) = sprite_pixels(&b, 1200, 700);
+    // 510 + 510 + 159 across, 254 + 254 + 155 down
+    assert_eq!(tiles, 9);
+    let pages = |b: &Builder| b.atlas().pages().iter().map(|p| p.size()).collect::<Vec<_>>();
+    // (the last small tile did not fit under the rows of the others)
+    assert_eq!(pages(&b), [1024, 1024]);
+    assert_eq!(b.frame().batches.iter().filter(|b| b.count > 0).count(), 2, "the tiles of one page are one batch");
+    // one tile, as before: the same pixels on the target
+    let mut plain = Builder::new(BuilderOptions::default());
+    plain.set_picture_tiles(false);
+    plain.build(&page(0..1), &none, 1200, 700, 1.0);
+    let (whole, one) = sprite_pixels(&plain, 1200, 700);
+    assert_eq!((one, pages(&plain)), (1, vec![2048]));
+    assert!(tiled == whole, "the tiles show the picture that one tile shows");
+    assert!(tiled.iter().filter(|p| **p != 0).count() >= 1179 * 663);
+    // twelve such pictures: 37.5 MB of pixels. In tiles they take 10 pages
+    // of 4 MB; one tile each took four pages of 16 MB (three in a page).
+    let mut b = Builder::new(BuilderOptions::default());
+    b.build(&page(0..12), &none, 1200, 8000, 1.0);
+    assert!(b.stats().atlas_pages <= 11 && b.stats().picture_bytes >> 20 <= 44, "{} pages, {} MB", b.stats().atlas_pages, b.stats().picture_bytes >> 20);
+    plain.build(&page(20..32), &none, 1200, 8000, 1.0);
+    assert!(plain.stats().picture_bytes >> 20 >= 64, "{} MB", plain.stats().picture_bytes >> 20);
+}
+
+/// A large still picture of a window host (an upload budget is set) is
+/// made over some frames, a row of tiles in each: no frame scales and
+/// uploads all of it. Until it is whole a small copy is drawn in its
+/// place. The whole picture is the one a build without a budget makes.
+#[test]
+fn a_large_picture_comes_in_parts() {
+    let none = FontCollection::new();
+    let photo = detailed(640, 800, 5);
+    let mut dl = DisplayList::new();
+    dl.image(Rect::new(10.0, 20.0, 700.0, 900.0), photo.clone());
+    // all at once (no budget: an offscreen render)
+    let mut once = Builder::new(BuilderOptions::default());
+    once.build(&dl, &none, 800, 1000, 1.0);
+    let (whole, tiles) = sprite_pixels(&once, 800, 1000);
+    // 510 + 190 across, 254 + 254 + 254 + 138 down
+    assert_eq!((tiles, once.stats().images_waiting, once.stats().pictures.in_parts), (8, 0, 0));
+    // no time for new pictures: one row of tiles in a frame
+    let mut b = Builder::new(BuilderOptions { upload_budget: Some(std::time::Duration::ZERO), ..Default::default() });
+    let uploaded = |b: &Builder| b.atlas().pages().iter().flat_map(|p| p.dirty_parts()).map(|r| ((r[2] - r[0]) * (r[3] - r[1]) * 4) as usize).sum::<usize>();
+    for frame in 0..3 {
+        b.build(&dl, &none, 800, 1000, 1.0);
+        let s = b.stats();
+        assert_eq!((s.images_waiting, s.frame_pictures.stood_in, s.pictures.in_parts), (1, 1, 0), "frame {frame}");
+        // a small copy (an eighth: 87 x 112) in the picture's box, scaled by a group of its own
+        let f = b.frame();
+        let stand: Vec<&Instance> = f.instances.iter().filter(|i| i.kind & 0xFF == KIND_COLOR).collect();
+        assert_eq!(stand.len(), 1);
+        assert_eq!((stand[0].kind, stand[0].rect), (KIND_COLOR | KIND_LOCAL, [0.0, 0.0, 87.0, 112.0]));
+        let clip = f.clips[stand[0].clip as usize];
+        assert_eq!((clip.transform, clip.offset), ([700.0 / 87.0, 0.0, 0.0, 900.0 / 112.0], [10.0, 20.0]));
+        // one row of tiles is 700 x 256 texels; the first frame also has the small copy
+        let bytes = uploaded(&b);
+        assert!(bytes > 600_000 && bytes <= 702 * 256 * 4 + if frame == 0 { 87 * 112 * 4 } else { 0 }, "frame {frame}: {bytes} bytes");
+        b.uploads_done();
+    }
+    b.build(&dl, &none, 800, 1000, 1.0);
+    let s = b.stats();
+    assert_eq!((s.images_waiting, s.pictures.in_parts, s.pictures.made, s.pictures.stood_in), (0, 1, 1, 3));
+    let (parts, tiles) = sprite_pixels(&b, 800, 1000);
+    assert_eq!(tiles, 8);
+    assert!(parts == whole, "the picture made in parts is the picture made at once");
+    // from now on it is there
+    b.uploads_done();
+    b.build(&dl, &none, 800, 1000, 1.0);
+    assert_eq!((b.stats().sprites_drawn, uploaded(&b), b.stats().images_waiting), (0, 0, 0));
+}
+
+/// While a large picture is made in parts, the picture its place showed
+/// before is drawn (the stand-in a UI shows while a picture loads), or a
+/// kept copy of the picture at another size: no small copy is made.
+#[test]
+fn a_picture_in_parts_has_its_place_s_last_picture_as_stand_in() {
+    let none = FontCollection::new();
+    let budget = BuilderOptions { upload_budget: Some(std::time::Duration::ZERO), ..Default::default() };
+    let (small, photo) = (detailed(35, 45, 1), detailed(640, 800, 5));
+    let page = |image: &Arc<crate::Image>, w: f32, h: f32| {
+        let mut dl = DisplayList::new();
+        dl.image_keyed(Rect::new(10.0, 20.0, w, h), image.clone(), 1.0, crate::Sampling::Smooth, 77);
+        dl
+    };
+    let shown = |b: &Builder| b.frame().instances.iter().filter(|i| i.kind & 0xFF == KIND_COLOR).map(|i| (i.kind & KIND_LOCAL != 0, i.rect)).collect::<Vec<_>>();
+    let mut b = Builder::new(budget);
+    // the place shows a small picture of the same shape (drawn at 700 x 900 through a group: 35 x 45 texels)
+    b.build(&page(&small, 35.0, 45.0), &none, 800, 1000, 1.0);
+    assert_eq!((shown(&b), b.stats().pictures.made), (vec![(false, [10.0, 20.0, 45.0, 65.0])], 1));
+    // then the photo: the small picture stays in its place, stretched, until the photo is whole
+    for _ in 0..3 {
+        b.build(&page(&photo, 700.0, 900.0), &none, 800, 1000, 1.0);
+        assert_eq!((shown(&b), b.stats().pictures.made, b.stats().images_waiting), (vec![(true, [0.0, 0.0, 35.0, 45.0])], 1, 1));
+    }
+    b.build(&page(&photo, 700.0, 900.0), &none, 800, 1000, 1.0);
+    assert_eq!((shown(&b).len(), b.stats().pictures.made, b.stats().pictures.in_parts), (8, 2, 1));
+    // the photo at another size (the box grew): the copy that is there stands in
+    for _ in 0..3 {
+        b.build(&page(&photo, 720.0, 925.0), &none, 800, 1000, 1.0);
+        let now = shown(&b);
+        assert!(now.len() == 8 && now.iter().all(|s| s.0), "the eight tiles of the kept copy, stretched: {now:?}");
+        assert_eq!(b.stats().pictures.made, 2);
+    }
+    // a picture of another shape at that place does not stand in: a small copy is made
+    let wide = detailed(900, 300, 9);
+    let mut b = Builder::new(budget);
+    b.build(&page(&small, 35.0, 45.0), &none, 1000, 1000, 1.0);
+    b.build(&page(&wide, 900.0, 300.0), &none, 1000, 1000, 1.0);
+    assert_eq!((shown(&b), b.stats().pictures.made), (vec![(true, [0.0, 0.0, 112.0, 37.0])], 1));
+}
+
+/// A small picture in a large box (the stand-in of a photo that loads) is
+/// kept at its own size, with its edge texels once more around it, and
+/// stretched by the shader. The copy scaled to the box took the bytes of
+/// the box: 2.7 MB here for a picture of 100 x 140 pixels.
+#[test]
+fn a_small_picture_in_a_large_box_is_kept_small() {
+    let none = FontCollection::new();
+    let small = detailed(100, 140, 3);
+    let mut dl = DisplayList::new();
+    dl.image(Rect::new(20.4, 10.0, 700.0, 980.0), small.clone());
+    let mut b = Builder::new(BuilderOptions::default());
+    b.build(&dl, &none, 800, 1000, 1.0);
+    let f = b.frame();
+    let sprites: Vec<&Instance> = f.instances.iter().filter(|i| i.kind & 0xFF == KIND_COLOR).collect();
+    // one sprite of 100 x 140 texels, all four edges shared with "a tile next to it"
+    assert_eq!(sprites.len(), 1);
+    let all = KIND_JOIN_LEFT | KIND_JOIN_TOP | KIND_JOIN_RIGHT | KIND_JOIN_BOTTOM;
+    assert_eq!((sprites[0].kind, sprites[0].rect), (KIND_COLOR | KIND_LOCAL | all, [0.0, 0.0, 100.0, 140.0]));
+    // a group of its own stretches it to the box (on whole pixels)
+    let clip = f.clips[sprites[0].clip as usize];
+    assert_eq!((clip.transform, clip.offset), ([7.0, 0.0, 0.0, 7.0], [20.0, 10.0]));
+    // the atlas has the picture with a texel around it: the edge once more
+    let page = &b.atlas().pages()[f.batches.iter().find(|b| b.count > 0).unwrap().color_page as usize];
+    let texel = |x: u32, y: u32| u32::from_le_bytes(page.row(y, x, x + 1).try_into().unwrap());
+    let (u, v) = (sprites[0].uv[0] as u32, sprites[0].uv[1] as u32);
+    assert_eq!((texel(u, v), texel(u + 99, v + 139)), (small.pixels[0], small.pixels[100 * 140 - 1]));
+    assert_eq!((texel(u - 1, v), texel(u, v - 1), texel(u - 1, v - 1)), (small.pixels[0], small.pixels[0], small.pixels[0]));
+    assert_eq!((texel(u + 100, v + 139), texel(u + 99, v + 140)), (small.pixels[100 * 140 - 1], small.pixels[100 * 140 - 1]));
+    assert_eq!(texel(u + 100, v + 5), small.pixels[5 * 100 + 99]);
+    let uploaded = |b: &Builder| b.atlas().pages().iter().flat_map(|p| p.dirty_parts()).map(|r| ((r[2] - r[0]) * (r[3] - r[1]) * 4) as usize).sum::<usize>();
+    assert_eq!(uploaded(&b), 102 * 142 * 4);
+    // scaled on the CPU, as before: the bytes of the box
+    let mut scaled = Builder::new(BuilderOptions::default());
+    scaled.set_stretched_pictures(false);
+    scaled.build(&dl, &none, 800, 1000, 1.0);
+    assert!(uploaded(&scaled) >= 700 * 980 * 4);
+    // not for a small box (one draw of texel for pixel is cheaper), a box
+    // less than twice the picture, or the nearest pixel
+    for (rect, sampling) in [(Rect::new(0.0, 0.0, 300.0, 420.0), crate::Sampling::Smooth), (Rect::new(0.0, 0.0, 190.0, 980.0), crate::Sampling::Smooth), (Rect::new(0.0, 0.0, 700.0, 980.0), crate::Sampling::Nearest)] {
+        let mut dl = DisplayList::new();
+        dl.image_sampled(rect, small.clone(), 1.0, sampling);
+        let mut b = Builder::new(BuilderOptions::default());
+        let f = b.build(&dl, &none, 800, 1000, 1.0);
+        assert!(f.instances.iter().all(|i| i.kind == KIND_COLOR), "{rect:?}: texel for pixel");
+    }
+}
+
+/// A still picture that gets new pixels after a while (a photo that was
+/// decoded again) is kept at once. A picture that changes all the time (a
+/// video) goes through the pages that are used again in every frame.
+#[test]
+fn a_picture_that_changed_once_is_a_still_picture() {
+    let none = FontCollection::new();
+    let first = detailed(300, 200, 1);
+    let page = |image: &Arc<crate::Image>| {
+        let mut dl = DisplayList::new();
+        dl.image(Rect::new(10.0, 10.0, 300.0, 200.0), image.clone());
+        dl
+    };
+    let mut b = Builder::new(BuilderOptions::default());
+    let made = |b: &mut Builder, image: &Arc<crate::Image>| {
+        b.build(&page(image), &none, 400, 300, 1.0);
+        (b.stats().pictures.made, b.stats().sprites_drawn)
+    };
+    assert_eq!(made(&mut b, &first), (1, 1));
+    for _ in 0..40 {
+        assert_eq!(made(&mut b, &first), (1, 0));
+    }
+    // new pixels after 40 frames: made once, and kept (before: once for a
+    // frame, and once more in the next frame to keep it)
+    let again = Arc::new(first.next(300, 200, vec![0xFF12_3456; 300 * 200]));
+    assert_eq!(made(&mut b, &again), (2, 1));
+    assert_eq!(made(&mut b, &again), (2, 0));
+    // a picture that changes in every frame is drawn each time and never kept
+    let mut frame = again;
+    for i in 0..5 {
+        frame = Arc::new(frame.next(300, 200, vec![0xFF00_0000 | i; 300 * 200]));
+        assert_eq!(made(&mut b, &frame), (2, 1), "frame {i}");
+    }
+    // ... also when it changes in every fifth frame (a video of 24 frames
+    // a second on a display of 120): the frame that brings new pixels
+    // does not keep them (the frames between keep a copy, as before)
+    for i in 0..4 {
+        let before = b.stats().pictures.made;
+        frame = Arc::new(frame.next(300, 200, vec![0xFF00_1000 | i; 300 * 200]));
+        assert_eq!(made(&mut b, &frame), (before, 1), "frame {i}");
+        for _ in 0..4 {
+            made(&mut b, &frame);
+        }
+    }
+}

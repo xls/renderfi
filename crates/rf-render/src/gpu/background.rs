@@ -69,6 +69,22 @@ impl Builder {
         self.layer_parts = on;
     }
 
+    /// Cut large pictures into small tiles in small atlas pages (on by
+    /// default; see `sprites.rs`, `TILE`), or keep each in one tile as
+    /// large as a page (`false`). The picture is the same; this is for
+    /// comparing the two. Pictures made before stay as they are.
+    pub fn set_picture_tiles(&mut self, on: bool) {
+        self.sprites.set_picture_tiles(on);
+    }
+
+    /// Keep a picture that is shown at twice its size or more in a large
+    /// box at its own size, stretched by the shader (on by default), or
+    /// scale it to the box on the CPU (`false`). The two differ by the
+    /// rounding of a pixel at most; this is for comparing them.
+    pub fn set_stretched_pictures(&mut self, on: bool) {
+        self.stretch_pictures = on;
+    }
+
     /// The background of the frame just built, if it has one: the first
     /// instance of the first step that clears to the frame's color is a
     /// plain opaque rectangle of one color, with no transform and no

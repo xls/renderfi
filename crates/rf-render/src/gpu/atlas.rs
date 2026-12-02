@@ -85,12 +85,22 @@ pub struct Page {
     y: u32,
     /// Changed texels since the last upload: x0, y0, x1, y1.
     dirty: Option<[u32; 4]>,
+    /// The regions written since the last upload, when they are few (else
+    /// empty: the box `dirty` is uploaded). Two sprites of one frame can
+    /// lie far apart in a page (a glyph in the first row, a path in the
+    /// last; the tiles of a picture), and the box around them would
+    /// upload all the texels between: up to 16 MB for a page of coverage
+    /// that grew.
+    parts: Vec<[u32; 4]>,
 }
+
+/// Most regions of a page that are uploaded one by one (`Page::dirty_parts`).
+const DIRTY_PARTS: usize = 32;
 
 impl Page {
     fn new(format: PageFormat, pool: Pool, size: u32) -> Page {
         let bytes = size as usize * size as usize * format.bytes_per_pixel();
-        Page { format, pool, last_used: 0, size, pixels: vec![0; bytes], shelves: Vec::new(), y: 0, dirty: None }
+        Page { format, pool, last_used: 0, size, pixels: vec![0; bytes], shelves: Vec::new(), y: 0, dirty: None, parts: Vec::new() }
     }
 
     pub fn format(&self) -> PageFormat {
@@ -110,6 +120,18 @@ impl Page {
     /// The texels to upload: x0, y0, x1, y1. `None`: the texture is up to date.
     pub fn dirty(&self) -> Option<[u32; 4]> {
         self.dirty
+    }
+
+    /// The regions to upload (each x0, y0, x1, y1): the regions written
+    /// since the last upload when they are few (regions next to each
+    /// other in a row are one), else the one box of [`Page::dirty`].
+    /// Empty: the texture is up to date.
+    pub fn dirty_parts(&self) -> &[[u32; 4]] {
+        match &self.dirty {
+            None => &[],
+            Some(_) if !self.parts.is_empty() => &self.parts,
+            Some(all) => std::slice::from_ref(all),
+        }
     }
 
     /// The bytes of row `y` from texel `x0` to `x1`.
@@ -150,10 +172,21 @@ impl Page {
             to[..old].copy_from_slice(from);
         }
         self.dirty = (self.y > 0).then_some([0, 0, self.size, self.y]);
+        self.parts.clear();
         (self.pixels, self.size) = (pixels, size);
     }
 
     fn mark_dirty(&mut self, r: [u32; 4]) {
+        // (the regions are kept while they are few; a region right of the
+        // last one, in the same row of the page, joins it)
+        if self.dirty.is_none() || !self.parts.is_empty() {
+            let count = self.parts.len();
+            match self.parts.last_mut() {
+                Some(last) if (last[1], last[2]) == (r[1], r[0]) => (last[2], last[3]) = (r[2], last[3].max(r[3])),
+                _ if count < DIRTY_PARTS => self.parts.push(r),
+                _ => self.parts.clear(),
+            }
+        }
         self.dirty = Some(match self.dirty {
             Some(d) => [d[0].min(r[0]), d[1].min(r[1]), d[2].max(r[2]), d[3].max(r[3])],
             None => r,
@@ -173,11 +206,24 @@ pub struct Atlas {
     /// The bytes all pages but the pictures' may take when a page grows
     /// (`set_kept_limit`). 0: pages do not grow.
     kept_limit: usize,
+    /// The side of a new page of pictures (`set_picture_page`).
+    picture_page: u32,
 }
 
 impl Atlas {
     pub fn new(page_size: u32) -> Atlas {
-        Atlas { page_size, pages: Vec::new(), noted: Vec::new(), notes: 0, kept_limit: 0 }
+        Atlas { page_size, pages: Vec::new(), noted: Vec::new(), notes: 0, kept_limit: 0, picture_page: page_size }
+    }
+
+    /// The side of the pages of pictures ([`Pool::Images`]) made from now
+    /// on: at most the page size. Smaller pages are cleared and uploaded
+    /// in smaller steps.
+    pub fn set_picture_page(&mut self, size: u32) {
+        self.picture_page = size.clamp(1, self.page_size);
+    }
+
+    pub fn picture_page(&self) -> u32 {
+        self.picture_page
     }
 
     /// Let the pages of kept sprites grow (see the module text) while all
@@ -238,7 +284,12 @@ impl Atlas {
             return r;
         }
         let small = grows && format == PageFormat::Bgra8 && width.max(height) <= self.page_size / 2;
-        let mut page = Page::new(format, pool, if small { self.page_size / 2 } else { self.page_size });
+        let size = match pool {
+            Pool::Images if width.max(height) <= self.picture_page => self.picture_page,
+            _ if small => self.page_size / 2,
+            _ => self.page_size,
+        };
+        let mut page = Page::new(format, pool, size);
         let (x, y) = page.alloc(width, height).expect("an empty page fits one region");
         // (the number of a page that was given up first)
         let index = match self.pages.iter().position(|p| p.pool == Pool::Free) {
@@ -325,7 +376,7 @@ impl Atlas {
     /// again for the next new page. The backend keeps the texture for then.
     pub fn free_page(&mut self, page: u32) {
         if let Some(p) = self.pages.get_mut(page as usize) {
-            *p = Page { format: p.format, pool: Pool::Free, last_used: 0, size: p.size, pixels: Vec::new(), shelves: Vec::new(), y: 0, dirty: None };
+            *p = Page { format: p.format, pool: Pool::Free, last_used: 0, size: p.size, pixels: Vec::new(), shelves: Vec::new(), y: 0, dirty: None, parts: Vec::new() };
         }
     }
 
@@ -371,13 +422,17 @@ impl Atlas {
 
     /// The backend calls this after it uploaded every dirty region.
     pub fn clear_dirty(&mut self) {
-        self.pages.iter_mut().for_each(|p| p.dirty = None);
+        for p in &mut self.pages {
+            p.dirty = None;
+            p.parts.clear();
+        }
     }
 
     /// Ask for a full upload of the used part of every page. Call it when the
     /// GPU textures were lost or made new.
     pub fn mark_all_dirty(&mut self) {
         for p in &mut self.pages {
+            p.parts.clear();
             if p.y > 0 {
                 p.dirty = Some([0, 0, p.size, p.y]);
             }

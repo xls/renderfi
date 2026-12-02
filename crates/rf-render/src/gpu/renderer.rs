@@ -257,6 +257,23 @@ impl<D: Device> GpuRenderer<D> {
         self.kept.forget();
     }
 
+    /// Cut large pictures into small tiles in small atlas pages (on by
+    /// default), or keep each in one tile as large as a page. This is for
+    /// comparing the two (`Builder::set_picture_tiles`).
+    pub fn set_picture_tiles(&mut self, on: bool) {
+        self.builder.set_picture_tiles(on);
+        self.kept.forget();
+    }
+
+    /// Keep a picture that is shown at twice its size or more in a large
+    /// box at its own size, stretched by the shader (on by default), or
+    /// scale it to the box on the CPU. This is for comparing the two
+    /// (`Builder::set_stretched_pictures`).
+    pub fn set_stretched_pictures(&mut self, on: bool) {
+        self.builder.set_stretched_pictures(on);
+        self.kept.forget();
+    }
+
     /// The device, for what only its API has.
     pub fn device(&self) -> &D {
         &self.device
