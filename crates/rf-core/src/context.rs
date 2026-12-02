@@ -768,8 +768,17 @@ impl Context {
 
     /// All atom strings, indexed by atom id (a snapshot; cheap Arc clones).
     pub fn atom_names(&self) -> Vec<Arc<str>> {
+        let mut out = Vec::new();
+        self.more_atom_names(&mut out);
+        out
+    }
+
+    /// Bring `names` (from [`Context::atom_names`], made earlier) up to
+    /// date: the strings of the atoms made since are added. Atoms are
+    /// never taken away, so the ones in it stay as they are.
+    pub fn more_atom_names(&self, names: &mut Vec<Arc<str>>) {
         let it = self.shared.interner.read().unwrap();
-        (0..it.len() as u32).map(|i| it.name(Atom(i)).cloned().unwrap_or_else(|| Arc::from(""))).collect()
+        names.extend((names.len() as u32..it.len() as u32).map(|i| it.name(Atom(i)).cloned().unwrap_or_else(|| Arc::from(""))));
     }
 
     /// The atom of a property name (created if new).

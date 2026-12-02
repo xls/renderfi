@@ -15,8 +15,11 @@ mod feed_page;
 /// The rows that land.
 const NEW: usize = 5;
 /// Rules asked per new node (`Totals::rule_tests`). The sheets of the
-/// page have 600 rules for other screens and 120 `:has()` rules.
-const RULE_TESTS: u64 = 30;
+/// page have 600 rules for other screens and 120 `:has()` rules, and
+/// `:has()` rules that are filed under no class (`:root:has(.feed)`,
+/// `.page:has(.feed) > :not([data-section])`): those are asked only of
+/// the nodes that the part without the `:has()` fits.
+const RULE_TESTS: u64 = 16;
 
 /// What the frame of a landing did: the counts, and the nodes that came.
 fn landing(len: usize) -> (Totals, u64) {
@@ -45,10 +48,16 @@ fn new_rows_cost_the_same_at_the_end_of_a_long_list() {
     println!("{NEW} rows, {long_nodes} nodes, after 96 rows: {long:?}");
     assert_eq!(nodes, long_nodes, "the same rows land");
     // (the `::before` and `::after` nodes of the new rows are made before the styles)
+    // (nor does the first word of the observer of a row that is not in
+    // view style the row again in the frame's second update)
     assert_eq!(short.updates, 1, "one round of style and layout");
-    // the new nodes are styled, and the row that was the last one
-    assert!(short.styled <= nodes + NEW as u64, "{} nodes styled for {nodes} new nodes", short.styled);
-    assert_eq!(short.matched, nodes, "only the new nodes are matched");
+    // the new nodes are styled, and the row that was the last one. (A
+    // `span` that holds a block is styled a second time, from the rules
+    // it matched, and then the block and what is in it: four nodes. Not
+    // the span with all in it, and then the block with all in it again.)
+    assert!(short.styled <= nodes + 5 * NEW as u64, "{} nodes styled for {nodes} new nodes", short.styled);
+    // (and the block in a `span`, with what is in it, a second time)
+    assert!(short.matched <= nodes + 4 * NEW as u64, "{} nodes matched for {nodes} new nodes", short.matched);
     // (the rows differ in `data-reel` and `aria-label`, which rules ask
     // for: the match memo takes them as alike. The last row is not as
     // the others: the rules ask for `:last-child`.)
@@ -57,6 +66,10 @@ fn new_rows_cost_the_same_at_the_end_of_a_long_list() {
     // takes the sheet of the card before; a button with `font: inherit`
     // takes the sheet of a button that read the same font above)
     assert!(short.sheets <= 3 * NEW as u64, "{} sheets made for {NEW} new rows", short.sheets);
+    // (a `<show>` has `display` set on it, a picture a `style`, a text
+    // stands under one of a few fonts: each takes the style of the alike
+    // node of the row before)
+    assert!(short.computed <= 5 * NEW as u64, "{} styles computed for {NEW} new rows", short.computed);
     assert!(short.rule_tests <= RULE_TESTS * nodes, "{} rules asked for {nodes} new nodes: over {RULE_TESTS} per node", short.rule_tests);
     // (the names in use follow the tree: the new nodes, and the nodes around them that changed)
     assert!(short.named <= nodes + 3 * NEW as u64, "the names of {} nodes were read for {nodes} new nodes", short.named);
@@ -118,6 +131,77 @@ fn land_with_generated(extra: &str) -> u64 {
         assert_eq!(generated_text(&ui, &sel, 1), want_after, "the ::after of row {i} with {extra:?}");
     }
     rounds
+}
+
+/// The rows are watched (`on-intersect`). New rows get their first entry;
+/// the rows that were there, far above the view, are not looked at.
+#[test]
+fn watched_rows_that_land_cost_the_new_ones() {
+    let looked = |len: usize| {
+        let mut ui = feed_page::feed(len);
+        let before = ui.observer_stats();
+        feed_page::land(&mut ui, len, NEW);
+        let now = ui.observer_stats();
+        assert_eq!(now.observed - before.observed, NEW);
+        assert_eq!(now.entries - before.entries, NEW as u64, "each new row is told once");
+        now.checked - before.checked
+    };
+    let (short, long) = (looked(12), looked(96));
+    assert!(short <= 2 * NEW as u64, "{short} nodes measured for {NEW} new rows");
+    assert_eq!(short, long, "the rows that were there are not measured again");
+}
+
+/// New rows bring new names (the atoms of ids and attributes). The
+/// tables of names for selectors get the new ones added: a `select`
+/// after the landing finds a node by a name that is new, and one before
+/// it by an old one.
+#[test]
+fn select_knows_the_names_that_came_with_new_rows() {
+    let mut ui = feed_page::feed(12);
+    assert_eq!(ui.select(".reel").unwrap().len(), 12);
+    let tables = ui.frame.names(&ui.ctx);
+    let atoms = tables.atoms.len();
+    drop(tables);
+    feed_page::land(&mut ui, 12, NEW);
+    let stage = ui.select(".reel-stage").unwrap()[14];
+    ui.set(stage, "data-fresh-name", "yes").unwrap();
+    ui.set(stage, "class", "reel-stage a-class-never-seen").unwrap();
+    assert_eq!(ui.select("[data-fresh-name=yes]").unwrap(), [stage]);
+    assert_eq!(ui.select(".a-class-never-seen").unwrap(), [stage]);
+    assert_eq!(ui.select(".reel").unwrap().len(), 12 + NEW);
+    let tables = ui.frame.names(&ui.ctx);
+    assert!(tables.atoms.len() > atoms && tables.atoms.len() == ui.ctx.atom_count());
+    assert_eq!(tables.atoms, ui.ctx.atom_names(), "the list that grew is the list made anew");
+}
+
+/// `Ui::frame_work` has all updates of a frame; `Ui::stats` only the last.
+#[test]
+fn the_work_of_a_frame_is_the_sum_of_its_updates() {
+    let mut ui = feed_page::feed(12);
+    // (a frame at rest: no update did work)
+    feed_page::frame(&mut ui);
+    assert_eq!(ui.frame_work().updates, 0);
+    let (before, nodes) = (ui.frame.totals, ui.stats().nodes);
+    ui.splice_list("feed.rows", 12, 0, feed_page::rows(12, NEW));
+    ui.needs_render(feed_page::W, feed_page::H);
+    // the app writes after the first update: a second update in the frame
+    let cover = ui.select(".cover").unwrap()[0];
+    ui.set_class(cover, "cover--text", true).unwrap();
+    let _ = ui.prepare_frame(feed_page::W, feed_page::H);
+    let (work, last, t) = (ui.frame_work(), ui.stats(), ui.frame.totals);
+    assert_eq!(work.updates as u64, t.updates - before.updates);
+    assert_eq!(work.updates, 2);
+    assert_eq!(work.sum.styled as u64, t.styled - before.styled, "the nodes styled in both updates");
+    assert_eq!(work.sum.matched as u64, t.matched - before.matched);
+    assert!(last.styled < 10 && work.largest.styled as u64 >= (ui.stats().nodes - nodes) as u64, "the last update is the small one: {} styled, the largest {}", last.styled, work.largest.styled);
+    assert_eq!(work.sum.styled, work.largest.styled + last.styled);
+    assert!(work.sum.layout_micros >= work.largest.layout_micros && work.sum.relayout);
+    assert_eq!((work.sum.nodes, work.sum.commands, work.sum.painted), (last.nodes, last.commands, last.painted), "the display list is the frame's");
+    // the next frames start anew (the first may style a row that came into view)
+    feed_page::frame(&mut ui);
+    assert!(ui.frame_work().updates <= 1 && ui.frame_work().sum.styled < 10);
+    feed_page::frame(&mut ui);
+    assert_eq!(ui.frame_work().updates, 0);
 }
 
 #[test]

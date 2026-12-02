@@ -3,6 +3,9 @@
 //! styles, `::before` and `::after`, positioned boxes, and the stylesheet
 //! of an app (many rules for other screens, `:has()` rules, sibling
 //! rules). A page of new rows lands with one `splice_list` at the end.
+//! Each row is watched for coming into view (`on-intersect`).
+//! A card has a `span` that holds a block (the note): such a span is a
+//! block container, which is known only when its child is styled.
 //!
 //! Shared by `src/feed_landing_tests.rs` (counts of the style work) and
 //! `tests/feed_landing.rs` (allocations). The file that includes it has
@@ -40,7 +43,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0 
 .pic { position: absolute; inset: 0; background: #334 }
 .byline { display: flex; align-items: center; gap: 6px; font-size: 12px }
 .byline b { font-weight: 600; border-color: var(--tone) }
-.mark { position: relative; width: 20px; height: 20px; border-radius: 10px; background: #556 }
+.mark { position: relative; width: attr(data-size px, 20px); height: 20px; border-radius: 10px; background: #556 }
 .open { display: flex; text-align: left }
 .words { display: flex; flex-direction: column; gap: 4px }
 .date { font-size: 11px; opacity: 0.8 }
@@ -55,6 +58,10 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0 
 .like--on { color: #c33 }
 .send { margin-left: auto }
 .feed:has(.reel-open) .reel { opacity: 0.5 }
+:root:has(.feed) { min-width: 0 }
+.page:has(.feed) > :not([data-section]) { min-width: 0 }
+.reel:has(.cover:first-child) :is(.reel-stage, .words, .counts) { min-height: 0 }
+.reel-stage:has(> .cover:not([inert]) .byline) .open { min-width: 0 }
 [data-reel] { min-width: 0 }
 [aria-label] { min-height: 0 }
 button[type="button"] { cursor: pointer }
@@ -83,7 +90,7 @@ pub fn page() -> String {
     s.push_str(
         r#"</nav><div class="feed"><repeat each={feed.rows}>
 <article class="reel">
-  <div class="reel-stage" data-reel={item.id} on-click={item.tap}>
+  <div class="reel-stage" data-reel={item.id} on-click={item.tap} on-intersect="seen">
 "#,
     );
     // (the kinds of card that no row of this feed is: a row of a real
@@ -96,7 +103,7 @@ pub fn page() -> String {
     <show when={item.hasHero}>
       <div class="cover" --tone={item.bg} style={"background: " + item.bg + "; color: " + item.ink}>
         <div class="photo"><div class="pic" style="position: absolute; inset: 0px; width: 100%; height: 100%; border-radius: inherit; pointer-events: none"></div></div>
-        <div class="byline"><show when={item.hasPic}><span class="mark" style="flex: none; overflow: hidden"></span></show><span>{item.show}</span><b>{item.age}</b></div>
+        <div class="byline"><show when={item.hasPic}><span class="mark" data-size="20" style="flex: none; overflow: hidden"></span></show><span>{item.show}</span><b>{item.age}</b></div>
         <button type="button" class="open" aria-label={item.title}>
           <span class="words">
             <span class="date">{item.age}</span>
@@ -105,6 +112,7 @@ pub fn page() -> String {
             <span class="read">Read the story</span>
           </span>
         </button>
+        <span><div class="note"><b>{item.show}</b><i>said</i><span>{item.age}</span></div></span>
         <span class="counts">
           <button type="button" class={["count like", item.liked && "like--on"]} aria-pressed={item.liked ? "true" : "false"}><b>{item.likes}</b></button>
           <show when={item.talk}><button type="button" class="count comment"><span>{item.comments}</span></button></show>
