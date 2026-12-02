@@ -17,7 +17,8 @@ crates from crates.io, no Gradle. The renderer is Vulkan
   (`web-3d`), the showcase and the modeler draw with Vulkan; taps, drags
   and two-finger pinches; the keyboard on the screen with its hints (the
   Search key, the number pad, no capitals); emoji; the safe area; turning
-  the device; going to the home screen and back; immersive mode.
+  the device; going to the home screen and back; immersive mode; sound
+  (the mixer: 48 kHz, no xruns).
 - **Not run on a phone yet:** there is none to test with. The list at the
   end of this page is what to try on one.
 
@@ -88,6 +89,8 @@ running and gets a new window surface.
 | Haptics | `Platform::haptic` (C: `rfPlayHaptic`): `performHapticFeedback` |
 | Fonts | The system's fonts in `/system/fonts` and `/product/fonts`; emoji from Noto Color Emoji (`CBDT`) |
 | GPU | Vulkan; the CPU renderer with the `cpu-renderer` feature (`ANativeWindow_lock`) |
+| Sound | rf-audio's AAudio host (`libaaudio.so`, API 26 functions only): one output and one input, the route the system picks; low latency, `f32`, the device's rate; AAudio's own real-time thread. When the device goes away (headphones out, Bluetooth) a watcher thread opens the stream again with the same format: `DevicesChanged` and `DefaultChanged`, else `StreamLost`. Recording needs `RECORD_AUDIO` (in the manifest); asking the user for it at run time is not done yet. `RF_AUDIO_LOG=1` shows what the host does |
+| Languages | The user's languages and regional format (`LocaleList`), read again when the configuration changes |
 
 ## Not done yet
 
@@ -97,6 +100,8 @@ running and gets a new window surface.
 - **The render thread** (`AppOptions::render_thread`) does not follow a new
   window surface yet.
 - **Screen readers** (TalkBack): the tree is not given to Android yet.
+- **Runtime permissions** (recording, notifications on Android 13 and
+  later): the manifest asks, the app does not ask the user yet.
 - **Drag and drop** between apps, the system's text selection handles.
 - The terminal (`rf-term`) and its shells.
 
