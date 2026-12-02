@@ -15,6 +15,10 @@
 //! - **Share** text, a link or files with another app through the system's
 //!   share sheet (the web's `navigator.share`): [`Services::share`]. Only
 //!   iOS, Android and some browsers have one: [`can_share`].
+//! - **Autofill** (feature `autofill`): [`autofill::Autofill`] remembers
+//!   what the user submitted in fields with an HTML `autocomplete` field
+//!   name and offers it again on the desktop; [`Services::me_card`] reads
+//!   the user's own contact card on macOS.
 //!
 //! # One async API
 //!
@@ -71,6 +75,8 @@
 //! }
 //! ```
 
+#[cfg(feature = "autofill")]
+pub mod autofill;
 mod backend;
 mod instance;
 mod register;
@@ -308,6 +314,11 @@ pub enum Event {
     Launch(Launch),
     /// macOS: the dock icon was clicked while the app runs.
     Reopen,
+    /// The user's own contact card ([`Services::me_card`], feature
+    /// `autofill`): (field name, value) pairs with the field names of HTML
+    /// `autocomplete` (`given-name`, `email`, `tel`, `street-address`,
+    /// `postal-code`...). Give them to `autofill::Autofill::set_contact`.
+    Contact { request: RequestId, fields: Vec<(String, String)> },
 }
 
 /// How the services behave. `Options::new(app_id, name)` gives the
@@ -504,6 +515,20 @@ impl Services {
             }
             Err(e) => self.handle.failed(id, e.0),
         }
+        id
+    }
+
+    /// Reads the user's own contact card (the "Me" card of Contacts) for
+    /// autofill. macOS only: the first call asks the user for access
+    /// (the app's `Info.plist` needs `NSContactsUsageDescription`, the text
+    /// the system shows). The answer is [`Event::Contact`], or
+    /// [`Event::Failed`]: no access, no card, or another system (iOS
+    /// offers the card in its keyboard by itself).
+    #[cfg(feature = "autofill")]
+    pub fn me_card(&mut self) -> RequestId {
+        let id = self.next_id();
+        let handle = self.handle.clone();
+        self.backend().me_card(id, &handle);
         id
     }
 

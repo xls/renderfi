@@ -227,6 +227,10 @@ impl Widgets {
             return self.open_sub(ui, level, i, true);
         }
         self.close_popup(ui);
+        #[cfg(feature = "autofill")]
+        if self.autofill_owns(owner) {
+            return self.autofill_pick(ui, owner, i);
+        }
         if is(ui, owner, self.n.select) {
             let value = super::select::option_value(ui, src);
             self.set_select(ui, owner, &value)
@@ -427,6 +431,16 @@ fn find_type(ui: &Ui, root: NodeId, ty: renderfi::TypeId) -> Option<NodeId> {
 
 impl List {
     /// Mark row `to` with the class `highlight` (keyboard choice).
+    /// A list whose rows were made elsewhere (the suggestions of
+    /// autofill): there are no sources to follow.
+    #[cfg(feature = "autofill")]
+    pub(crate) fn plain(rows: Vec<(NodeId, NodeId)>, active: Option<NodeId>) -> List {
+        use std::hash::Hasher;
+        // (what `sources_shown` gives for no sources)
+        let seen = std::collections::hash_map::DefaultHasher::new().finish();
+        List { rows, highlight: None, active, sources: Vec::new(), item_role: String::new(), current: None, seen }
+    }
+
     pub(crate) fn set_highlight(&mut self, ui: &mut Ui, to: Option<usize>) -> Result<(), Error> {
         if let Some(old) = self.highlight.filter(|&i| i < self.rows.len()) {
             ui.remove_class(self.rows[old].0, "highlight")?;

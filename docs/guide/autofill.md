@@ -101,3 +101,87 @@ androidx's `HintConstants`.
 
 The table is `rf_util::autofill::FIELDS`. A test checks each row against
 the values of Apple's and Android's documentation, and against this page.
+
+## The desktop store
+
+Linux, Windows and macOS have no autofill that reaches an app's own
+fields. renderfi has a store for them, as a browser does. It is off by
+default: turn on the Cargo feature `autofill` of rf-widgets (it turns on
+the feature of the same name in rf-services), then give the widgets a
+store:
+
+```rust
+// from: crates/rf-widgets/tests/autofill.rs#turn-on
+    // the store keeps its entries in a vault (here: in memory)
+    let store = Autofill::open(Box::new(vault.clone()));
+    widgets.set_autofill(ui, Some(store));
+```
+
+Then, in fields with an `autocomplete` field name:
+
+```html
+<box>
+  <input autocomplete="shipping name"/>
+  <input autocomplete="shipping street-address"/>
+  <input autocomplete="shipping postal-code"/>
+  <input autocomplete="email"/>
+</box>
+```
+
+- **What is kept.** When a form is sent (its `submit` action, or
+  rf-app-kit's `form:submit`), or a field sends `submit` (Enter, with
+  `on-submit`), the values of its fields go into the store: one entry per
+  group (the `section-*` name and `shipping` or `billing`). An entry that
+  has the same values takes in the new ones and counts one more use.
+  Never kept: password fields, `current-password`, `new-password`,
+  `one-time-code`, `cc-number`, `cc-exp` and its parts, `cc-csc`,
+  `cc-type`, `transaction-*`, and fields with `autocomplete="off"`.
+- **What shows.** While a field is typed in, a list under it shows the
+  kept values that start with the typed text (or have a word that does),
+  ignoring case: the ones of the same group first, then the most used, then
+  the newest. An empty field shows them all.
+- **Keys and the mouse.** Down and Up move through the list (Down opens it
+  again after Escape), Enter or a click takes a value, Escape closes the
+  list, Shift+Delete takes the highlighted value out of the store. Enter
+  with nothing highlighted is the field's own Enter (the form is sent).
+- **A pick fills the set.** The field gets the value, and every empty
+  field of the same form and group gets its value from the same entry: a
+  whole address at once. A name fills `given-name` and `family-name`, a
+  street fills `address-line1` and `address-line2`, and the other way
+  round. Each filled field sends its `on-change` and gets `autofilled`.
+- **Clearing.** `widgets.autofill()` gives the store: `clear()` takes
+  every entry away, `forget(field_name, value)` one value.
+
+The store writes every change at once to its vault
+(`rf_services::autofill::Vault`): the system's secret store, which
+encrypts the entries at rest (rf-services' credentials service gives one).
+`MemoryVault` keeps them only while the app runs, and in tests.
+
+On the web the browser has its own autofill, and on iOS and Android the
+system keyboard fills fields in: there the store keeps working, but no
+list shows.
+
+## `:autofill`
+
+A field that autofill filled in matches the CSS pseudo-class `:autofill`
+(and its older name `:-webkit-autofill`) until the user edits it, as in a
+browser. Its property `autofilled` is true until then; code can set it
+too.
+
+```css
+input:autofill { background-color: #fff6c8 }
+```
+
+## The macOS contact card
+
+On macOS the list can offer the user's own contact card ("Me" in
+Contacts) too: call `Services::me_card()` (rf-services, feature
+`autofill`). The first call asks the user for access to the contacts; the
+app's `Info.plist` must have `NSContactsUsageDescription` (the text the
+system shows), else macOS stops the app. The answer is
+`Event::Contact { fields, .. }`: the card's name and its parts, the
+organization and job title, the first e-mail address, phone number and
+postal address, as (field name, value) pairs. Give them to the store with
+`widgets.autofill().unwrap().set_contact(fields)`. The card is offered
+after the kept entries and is never stored. On other systems the request
+fails (`Event::Failed`); iOS offers the card in its keyboard by itself.

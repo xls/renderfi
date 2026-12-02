@@ -56,6 +56,11 @@ pub(crate) trait Backend: Send {
         let _ = s;
         handle.failed(id, "sharing is not supported on this system");
     }
+    /// Reads the user's own contact card (`Services::me_card`).
+    #[cfg(feature = "autofill")]
+    fn me_card(&mut self, id: RequestId, handle: &Handle) {
+        handle.failed(id, "the contact card is read on macOS only");
+    }
 }
 
 /// True when this system has a share sheet.

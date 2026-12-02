@@ -5,7 +5,14 @@ edition.workspace = true
 license.workspace = true
 description = "Desktop and mobile services for renderfi apps: file dialogs, notifications, single instance, URL schemes, opening URLs and files, sharing"
 
+[features]
+# The desktop autofill store (`autofill`): it remembers what the user
+# submitted in fields with an HTML `autocomplete` field name, and reads the
+# macOS contact card (`Services::me_card`). Off by default.
+autofill = ["dep:rf-util"]
+
 [dependencies]
+rf-util = { path = "../rf-util", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rf-dbus = { path = "../rf-dbus" }

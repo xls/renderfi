@@ -809,6 +809,19 @@ and opening URLs and files with the default app.
   helper: a `.desktop` file, `mimeapps.list` and a shared-mime-info
   package on Linux, keys under `HKCU\Software\Classes` on Windows, the
   bundle's `Info.plist` on macOS.
+- **Autofill** (feature `autofill`, off by default). HTML `autocomplete`
+  is read once, in `rf_util::autofill` (the parser and one table of all
+  field names with their iOS content type and Android hint; no OS code,
+  tested everywhere). The mobile keyboards fill fields in by themselves;
+  the desktop has `rf_services::autofill::Autofill`, a store of what was
+  submitted, keyed by field name and group, never holding passwords,
+  codes or card numbers. It writes its entries to a `Vault` (the
+  system's secret store, which encrypts them; the credentials service
+  provides it, `MemoryVault` in tests) and never touches a file itself.
+  rf-widgets (feature `autofill`) shows the suggestions with its popup
+  list and fills a form's group in one pick; the core only knows the
+  `autofilled` property and `:autofill`. `Services::me_card` reads the
+  macOS contact card (Contacts framework) for the same list.
 - **Safety.** `open_url` only opens the schemes the app allows (`http`,
   `https`, `mailto`, `file` by default).
 - **Tests** run on a private `dbus-daemon` with fake portal and

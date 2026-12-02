@@ -563,6 +563,7 @@ dependencies = [
  "rf-dbus",
  "rf-jni",
  "rf-objc",
+ "rf-util",
 ]
 
 [[package]]
@@ -700,10 +701,12 @@ dependencies = [
  "renderfi",
  "rf-intl",
  "rf-render",
+ "rf-services",
  "rf-syntax",
  "rf-testkit",
  "rf-trace",
  "rf-util",
+ "rf-widgets",
 ]
 
 [[package]]

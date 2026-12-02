@@ -247,6 +247,7 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `pickers` | the date, time and colour pickers (needs `basic`) |
 | `code-editor` | the `code-editor` (pulls in rf-syntax) |
 | `skins` | the built-in skins (harbor, mono, slate, tokyo) and skin switching (needs `basic`) |
+| `autofill` | off by default: desktop autofill, the kept values of fields with `autocomplete` in a list under the field (pulls in rf-services' store; [autofill.md](autofill.md)) |
 
 The shared pieces (the CSS-variable helpers of `skin`, the row pooling of
 `reuse.rs`, the tree helpers) are built when a group needs them. Scroll bars
