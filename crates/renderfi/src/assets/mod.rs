@@ -1232,6 +1232,62 @@ impl Ui {
         }
     }
 
+    /// Fetch and decode the picture `src` (an asset file or a URL) before
+    /// any node shows it, as the web's `new Image().src = url` does. A
+    /// later `<image src=...>` with the same `src` then shows it in its
+    /// first frame. `size` is the size the picture will be shown at, in
+    /// CSS pixels (a side of 0 follows the picture); `None` decodes it at
+    /// its full size.
+    ///
+    /// It has the lowest priority of the image cache: the decode waits
+    /// while the cache is half full ([`Ui::set_image_budget`]), and over
+    /// the budget a warmed picture that no node showed is dropped first
+    /// (it leaves its tiny preview). Nothing goes to the GPU before a node
+    /// draws it. A picture that is there or loading already is left as it
+    /// is (a dropped one is decoded again). [`Ui::remove_image`] forgets
+    /// it; [`Ui::image_size`] tells when it is there.
+    ///
+    /// Errors: an empty `src`, an SVG file, no source for it (no assets,
+    /// no URL source), a file that is not in the assets, a `src` that
+    /// failed before.
+    pub fn warm_image(&mut self, src: &str, size: Option<(f32, f32)>) -> Result<(), String> {
+        if src.is_empty() {
+            return Err("warm_image: an empty src".into());
+        }
+        if self.loader.cache.entries.contains_key(src) {
+            // managed already: decode it again if it was dropped
+            self.warm_decode(src, size);
+            return Ok(());
+        }
+        if self.images.contains_key(src) || self.assets.images.contains_key(src) {
+            return Ok(()); // the app's own picture, or an SVG or a data URL that loads
+        }
+        if is_data_url(src) || is_svg_src(src) {
+            return Err(format!("warm_image: '{src}' is not a picture file (an SVG or a data: URL loads at once)"));
+        }
+        if self.assets.has_failed(None, src) {
+            return Err(format!("warm_image: '{src}' could not be loaded before"));
+        }
+        let no_source = if is_url(src) { self.assets.urls.is_none() && self.assets.route(src).is_err() } else { self.assets.local.is_none() };
+        if no_source {
+            return Err(format!("warm_image: no source for '{src}' (set the assets or a URL source)"));
+        }
+        let path = resolve(None, src).map_err(|e| format!("warm_image: {e}"))?;
+        let max_pixels = self.assets.max_image_pixels;
+        if self.assets.is_sync(&path) {
+            let local = self.assets.local.clone().expect("a local source");
+            if !local.exists(&path) {
+                return Err(format!("warm_image: {path}: not found in the assets"));
+            }
+            self.loader.cache.manage(src, crate::image_cache::Origin::Asset(local, path.clone()), max_pixels);
+            self.watch_file(&path, Use::Image(src.to_string()));
+        } else {
+            self.loader.cache.manage(src, crate::image_cache::Origin::Fetch { path, check: None }, max_pixels);
+        }
+        self.warm_decode(src, size);
+        Ok(())
+    }
+
     /// A `data:` URL: the picture is in it, so it loads at once. Its media
     /// type (or its content) picks SVG or the image decoders.
     fn load_data_url(&mut self, node: NodeId, src: &str, svg: bool) -> bool {
@@ -1481,7 +1537,8 @@ impl Ui {
             }
             let waiter = if l.svg { Waiter::Svg(src.clone()) } else { Waiter::Image(src.clone()) };
             self.assets.unwait(&l.path, &waiter);
-            if !self.images.contains_key(&src) {
+            // (a picture of `warm_image` goes on loading)
+            if !self.images.contains_key(&src) && !self.loader.cache.is_warming(&src) {
                 self.loader.forget(&src);
             }
         }

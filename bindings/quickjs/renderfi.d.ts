@@ -2259,6 +2259,8 @@ declare namespace rf {
         pending(): number;
         /** The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back. */
         setImageBudget(bytes: number): void;
+        /** Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why. */
+        warmImage(src: string, width: number, height: number): void;
         /** Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL. */
         getImageStats(): { bytes: number; peakBytes: number; decodes: number; evictions: number };
         /** Register an SVG under a name for <svg src='name'/>. */

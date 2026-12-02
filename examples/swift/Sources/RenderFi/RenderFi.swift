@@ -3641,6 +3641,13 @@ public struct UiAssets {
         return res__
     }
 
+    /// Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why.
+    @discardableResult public func warmImage(_ src: String, _ width: Float, _ height: Float) throws -> Int32 {
+        let src_ = Array(src.utf8CString)
+        let res__ = try ui.check(rfWarmImage(ui.handle, src_, src_.count - 1, width, height), "rfWarmImage")
+        return res__
+    }
+
     // rfGetImageStats: not wrapped by the rules, call the C function.
     /// Register an SVG under a name for <svg src='name'/>.
     @discardableResult public func addSvg(_ name: String, _ source: String) throws -> Int32 {

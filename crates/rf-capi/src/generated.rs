@@ -944,6 +944,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfLoadLanguageFile = rfLoadLanguageFile;
         const _: $crate::generated::PFN_rfAssetsPending = rfAssetsPending;
         const _: $crate::generated::PFN_rfSetImageBudget = rfSetImageBudget;
+        const _: $crate::generated::PFN_rfWarmImage = rfWarmImage;
         const _: $crate::generated::PFN_rfGetImageStats = rfGetImageStats;
         const _: $crate::generated::PFN_rfAddSvg = rfAddSvg;
         const _: $crate::generated::PFN_rfSetImage = rfSetImage;
@@ -1586,6 +1587,7 @@ macro_rules! rf_proc_table {
             ("rfUpdate", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUpdate, unsafe extern "C" fn()>(rfUpdate) })),
             ("rfUseLanguage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfUseLanguage, unsafe extern "C" fn()>(rfUseLanguage) })),
             ("rfWakeApp", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWakeApp, unsafe extern "C" fn()>(rfWakeApp) })),
+            ("rfWarmImage", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWarmImage, unsafe extern "C" fn()>(rfWarmImage) })),
             ("rfWidgetEmit", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetEmit, unsafe extern "C" fn()>(rfWidgetEmit) })),
             ("rfWidgetFail", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetFail, unsafe extern "C" fn()>(rfWidgetFail) })),
             ("rfWidgetFocus", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfWidgetFocus, unsafe extern "C" fn()>(rfWidgetFocus) })),
@@ -1722,6 +1724,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfLoadLanguageFile", "owner"),
     ("rfAssetsPending", "owner"),
     ("rfSetImageBudget", "owner"),
+    ("rfWarmImage", "owner"),
     ("rfGetImageStats", "owner"),
     ("rfAddSvg", "owner"),
     ("rfSetImage", "owner"),

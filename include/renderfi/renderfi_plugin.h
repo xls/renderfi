@@ -144,6 +144,7 @@ typedef struct RfPluginApi {
     PFN_rfLoadLanguageFile rfLoadLanguageFile;
     PFN_rfAssetsPending rfAssetsPending;
     PFN_rfSetImageBudget rfSetImageBudget;
+    PFN_rfWarmImage rfWarmImage;
     PFN_rfGetImageStats rfGetImageStats;
     PFN_rfAddSvg rfAddSvg;
     PFN_rfSetImage rfSetImage;
@@ -537,6 +538,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfLoadLanguageFile = (PFN_rfLoadLanguageFile)pContext->getProcAddress("rfLoadLanguageFile", 18);
     rf_plugin_api.rfAssetsPending = (PFN_rfAssetsPending)pContext->getProcAddress("rfAssetsPending", 15);
     rf_plugin_api.rfSetImageBudget = (PFN_rfSetImageBudget)pContext->getProcAddress("rfSetImageBudget", 16);
+    rf_plugin_api.rfWarmImage = (PFN_rfWarmImage)pContext->getProcAddress("rfWarmImage", 11);
     rf_plugin_api.rfGetImageStats = (PFN_rfGetImageStats)pContext->getProcAddress("rfGetImageStats", 15);
     rf_plugin_api.rfAddSvg = (PFN_rfAddSvg)pContext->getProcAddress("rfAddSvg", 8);
     rf_plugin_api.rfSetImage = (PFN_rfSetImage)pContext->getProcAddress("rfSetImage", 10);
@@ -922,6 +924,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfLoadLanguageFile rf_plugin_api.rfLoadLanguageFile
 #define rfAssetsPending rf_plugin_api.rfAssetsPending
 #define rfSetImageBudget rf_plugin_api.rfSetImageBudget
+#define rfWarmImage rf_plugin_api.rfWarmImage
 #define rfGetImageStats rf_plugin_api.rfGetImageStats
 #define rfAddSvg rf_plugin_api.rfAddSvg
 #define rfSetImage rf_plugin_api.rfSetImage

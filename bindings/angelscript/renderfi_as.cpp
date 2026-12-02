@@ -5677,6 +5677,15 @@ void g_rfSetImageBudget(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfSetImageBudget", r); return; }
 }
 
+void g_rfWarmImage(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    float v1 = (float)gen->GetArgFloat(1);
+    float v2 = (float)gen->GetArgFloat(2);
+    RfResult r = rfWarmImage(self, a0.data(), a0.size(), v1, v2);
+    if (r < 0) { fail("rfWarmImage", r); return; }
+}
+
 void g_rfGetImageStats(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     uint64_t o1{};
@@ -11012,6 +11021,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"UiLocale", nullptr, "void loadLanguageFile(const string &in code, const string &in path)", g_rfLoadLanguageFile, 0},
         {"UiAssets", nullptr, "uint pending()", g_rfAssetsPending, 0},
         {"UiAssets", nullptr, "void setImageBudget(uint64 bytes)", g_rfSetImageBudget, 0},
+        {"UiAssets", nullptr, "void warmImage(const string &in src, float width, float height)", g_rfWarmImage, 0},
         {"UiAssets", nullptr, "void getImageStats(uint64 &out bytes, uint64 &out peakBytes, uint64 &out decodes, uint64 &out evictions)", g_rfGetImageStats, 0},
         {"UiAssets", nullptr, "void addSvg(const string &in name, const string &in source)", g_rfAddSvg, 0},
         {"UiAssets", nullptr, "void setImage(const string &in name, uint width, uint height, const array<uint>@+ pixels)", g_rfSetImage, 0},
@@ -13699,6 +13709,7 @@ const DocEntry kDocs[] = {
     {"UiAssets::setDrawing", "Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout."},
     {"UiAssets::setImage", "Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only."},
     {"UiAssets::setImageBudget", "The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back."},
+    {"UiAssets::warmImage", "Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why."},
     {"UiData", "Data the markup shows (signals), watches and live store queries."},
     {"UiData::bindStoreQuery", "Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed."},
     {"UiData::createWatch", "Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse."},

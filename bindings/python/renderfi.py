@@ -3479,6 +3479,7 @@ _SIGNATURES = {
     "rfLoadLanguageFile": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfAssetsPending": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint32)]),
     "rfSetImageBudget": (RfResult, [RfContext, ctypes.c_uint64]),
+    "rfWarmImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_float, ctypes.c_float]),
     "rfGetImageStats": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64)]),
     "rfAddSvg": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfSetImage": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_size_t]),
@@ -5351,6 +5352,13 @@ class UiAssets:
         ui = self._ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfSetImageBudget(ui.handle, bytes), "rfSetImageBudget")
+
+    def warm_image(self, src, width, height):
+        """Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why. (rfWarmImage)"""
+        ui = self._ui
+        lib = ui.lib
+        src_ = utf8(src)
+        return _ok(lib, ui.handle, lib.rfWarmImage(ui.handle, src_[0], src_[1], width, height), "rfWarmImage")
 
     def add_svg(self, name, source):
         """Register an SVG under a name for <svg src='name'/>. (rfAddSvg)"""

@@ -3402,6 +3402,7 @@ typedef RfResult (RF_CALL *PFN_rfSetStylesheetFile)(RfContext context, const cha
 typedef RfResult (RF_CALL *PFN_rfLoadLanguageFile)(RfContext context, const char* code, size_t codeLength, const char* path, size_t pathLength);
 typedef RfResult (RF_CALL *PFN_rfAssetsPending)(RfContext context, uint32_t* pCount);
 typedef RfResult (RF_CALL *PFN_rfSetImageBudget)(RfContext context, uint64_t bytes);
+typedef RfResult (RF_CALL *PFN_rfWarmImage)(RfContext context, const char* src, size_t srcLength, float width, float height);
 typedef RfResult (RF_CALL *PFN_rfGetImageStats)(RfContext context, uint64_t* pBytes, uint64_t* pPeakBytes, uint64_t* pDecodes, uint64_t* pEvictions);
 typedef RfResult (RF_CALL *PFN_rfAddSvg)(RfContext context, const char* name, size_t nameLength, const char* source, size_t sourceLength);
 typedef RfResult (RF_CALL *PFN_rfSetImage)(RfContext context, const char* name, size_t nameLength, uint32_t width, uint32_t height, const uint32_t* pPixels, size_t pixelCount);
@@ -4156,6 +4157,12 @@ RF_API RfResult RF_CALL rfAssetsPending(RfContext context, uint32_t* pCount);
 
 /* The most bytes of decoded pixels the image cache keeps (128 MiB by default). Over it, pictures off screen the longest are dropped and decoded again when they come back. [thread: owner] */
 RF_API RfResult RF_CALL rfSetImageBudget(RfContext context, uint64_t bytes);
+
+/* Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why. [thread: owner]
+ * src (in, len=srcLength)
+ * width (in): The width the picture will be shown at, in CSS pixels. 0 for both sides: decode it at its full size; 0 for one side: it follows the picture.
+ */
+RF_API RfResult RF_CALL rfWarmImage(RfContext context, const char* src, size_t srcLength, float width, float height);
 
 /* Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL. [thread: owner, read]
  * pBytes (out)

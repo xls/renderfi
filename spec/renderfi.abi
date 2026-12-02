@@ -925,6 +925,7 @@ fn rfSetStylesheetFile(RfContext, const char*, size_t, const char*, size_t) -> R
 fn rfLoadLanguageFile(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfAssetsPending(RfContext, uint32_t*) -> RfResult
 fn rfSetImageBudget(RfContext, uint64_t) -> RfResult
+fn rfWarmImage(RfContext, const char*, size_t, float, float) -> RfResult
 fn rfGetImageStats(RfContext, uint64_t*, uint64_t*, uint64_t*, uint64_t*) -> RfResult
 fn rfAddSvg(RfContext, const char*, size_t, const char*, size_t) -> RfResult
 fn rfSetImage(RfContext, const char*, size_t, uint32_t, uint32_t, const uint32_t*, size_t) -> RfResult
