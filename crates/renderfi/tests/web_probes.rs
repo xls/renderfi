@@ -84,6 +84,12 @@ impl Probe {
 
 /// The three runs of text of the paragraph probes, as a list.
 /// The number of the flex text run probe.
+/// The rows of the blocks then inline content probe: two paragraphs, then
+/// the call to action.
+fn story_rows(ui: &mut Ui) {
+    ui.set_list("rows", ["1", "2", "3"].iter().map(|n| Row::new(*n).with("n", *n)).collect());
+}
+
 /// The shows of the empty flex shows probe: off.
 fn shows_off(ui: &mut Ui) {
     ui.set_data("shown", false);
@@ -520,6 +526,11 @@ const PROBES: &[Probe] = &[
     // an absolute chip after a block is drawn also when a <show> (off or on) follows it (gap 361; Chromium:
     // the three chips are white over the grey blocks)
     probe("361-show-after-block-hides-line.rfml", 300.0, 330.0, &["pixel 20 20 = 0xffffff", "pixel 20 128 = 0xffffff", "pixel 20 236 = 0xffffff", "pixel 150 60 = 0x333333"]),
+    // blocks in a <repeat> with inline content after them stay blocks: the inline content is a line of its
+    // own after them, and the first block's margin collapses through its parent (gap 400; Chromium: #a
+    // [0 16 140x92], #cta at y 88; the height of the last line depends on the font: renderfi's is 2 px
+    // deeper under the baseline)
+    probe("400-inline-after-blocks-wraps-them.rfml", 300.0, 200.0, &["#a x = 0", "#a y = 16", "#a w = 140", "#a h > 91.9", "#a h < 95", "#cta y = 88", "#cta h = 20"]).with(story_rows),
 ];
 
 /// The data of the probe of gap 380 (`--set n=6`).

@@ -2439,3 +2439,5 @@ mod empty_text_item_tests;
 mod positioned_in_line_tests;
 #[cfg(test)]
 mod flex_text_baseline_tests;
+#[cfg(test)]
+mod repeat_blocks_tests;
