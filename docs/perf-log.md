@@ -1655,6 +1655,12 @@ The medians follow the load of the machine more than the change: most
 frames of a run style one node. An earlier run of the same code on a
 quieter machine gave a median of 1.98 ms for `play`.
 
+With the work of section 15 merged in, the same four runs give these
+medians, 95% values and worst frames: `drawer` 2.01, 2.80 and 12.6 ms,
+`play` 1.51, 2.33 and 7.1 ms, `contest` 1.43, 2.39 and 29.6 ms, `news`
+2.38, 3.57 and 19.5 ms. `ui.style` of all frames is 80, 33, 236 and
+315 ms.
+
 One scroll event on News took 0.29 ms of input before and takes 0.014 ms
 now.
 
