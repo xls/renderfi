@@ -1796,6 +1796,113 @@ Not done:
   (0.5 ms of 0.7 ms in a scroll frame of News). Section 15 has that
   work: the layers are no longer made again for each styled node.
 
+### 17. A ported page that scrolls: what a scroll frame still did (2026-12-03)
+
+The Litty port's `cargo perf` runs (section 16) showed five more costs.
+The runs were made in a copy of the port that builds against this
+tree: 393 x 852 at 3 device pixels per pixel, the mock backend, a
+finger that drags the page 30 px a frame at 120 Hz. "Before" is
+7316fc93. The machine was loaded (load average 5 to 15), so the
+counts say more than the times.
+
+| What | Before | Now |
+|---|---|---|
+| News: scroll frames that the app did not write and that styled a node | 1,184 of 1,637 | 132 of 1,577 (the "On air" pulse while it is in view) |
+| News: `ui.style` of such a frame (mean) | 0.17 ms | 0.06 ms |
+| News: `widgets.input` per scroll event (median) | 0.437 ms | 0.004 ms |
+| News: a press of the finger (hit test, mean) | 1 to 1.4 ms | 0.3 to 0.7 ms |
+| News: the frame where ten stories land, `ui.update` | 19.6 ms | 15.0 ms |
+| News: that frame, `ui.style` | 8.4 ms | 6.0 ms |
+| scale-10 and scale-200: `ui.observe` (mean) | 0.026 and 0.051 ms | 0.022 and 0.022 ms |
+| scale-10 and scale-200: `ui.text` (mean) | 0.008 and 0.039 ms | 0.008 and 0.010 ms |
+
+The News run "now" has the port's newer code, which builds only the
+new rows of its feed.
+
+What was found, and what was done (in `crates/renderfi/src/`):
+
+- **A pulse that no one sees was styled in every frame.** The port's
+  News has an "On air" chip at the top of the feed with
+  `animation: livePulse 1.2s infinite` on its `::before`. A moving node
+  that cannot be seen sleeps (section 7), but this one never did:
+  - `FrameState::spaces` stays true once any node was `preserve-3d` (the
+    Play page has a shelf of books in 3D). It turned off the test for
+    every node, everywhere. Now only a 3D space on the node's own way up
+    stops it (`clip_of` already stops at a transform). The hit test and
+    the intersection observers had the same test.
+  - `clip_of` stopped at a box with a `z-index`, an opacity below 1 or
+    any effect. Such a box is drawn at its layout place, inside the clips
+    above it, as the display list draws it (`lifted_far`). Opacity, a
+    mask, a clip path, a blend and a backdrop draw nothing outside the
+    boxes. Now only a transform, a motion, a filter and a fixed or sticky
+    box stop it.
+- **Keyframes that keep their end were styled in every pass.**
+  `Animator::active` holds a node whose animation ended with `both` or
+  `forwards`, and every pass styled it. The goodies page has a prize that
+  rose in this way. Now a pass styles what moves (`Animator::moves`), and
+  once more what moved in the pass before, so it shows its end. A node
+  that wakes is styled once. A tool that moves the animation clock
+  (`seek_animations`) styles them all. The shows and goodies runs still
+  style one node per scroll frame: an infinite pulse (`shwHalo`,
+  `lgFloat`) that is in view. That is the work of the animation.
+- **A finger that scrolls did a hit test of the page for each move.**
+  With a touch the drag scroll owns the press, and the moves only move
+  the content. Now such a move does no hit test and leaves the hover where
+  the finger came down, as a phone's browser does. The hit test of a
+  press skips far subtrees again. It did not with a 3D box anywhere. It
+  also no longer walks from a layer down to every lifted node. The hit
+  test keeps the nodes outside a clip or far from the point (`HitDead`).
+  It passes the lifted nodes below them.
+- **The observers listed every parent in each frame.** The parents with
+  a node in view are kept from pass to pass (`Intersect::hot`). Each pass
+  also put every observed node back into its map. The maps now go back
+  whole. The nodes are filed under their parents again only after a
+  change of the tree. `near_nodes` looks at the children of a long list
+  32 at a time (`NEAR_GROUPED`).
+- **A layout placed every absolute node of a web page again.** The
+  `<pic>` of each card is absolute with an inset. After any layout (a
+  picture that landed), `place_in_containing_blocks` placed all of them.
+  Now only those with a box laid out or moved on their way up to their
+  containing block. The layers were also made again after every layout.
+  When a node on `lift_path` was laid out, moved or styled, they are made
+  again now; else not.
+- **The rules for the shapes inside an icon were all tested.** For each
+  element of each new icon, every rule for SVG shapes was tested, most of
+  them for other screens. Some rules need a name that is not on the page
+  (`NamesInUse`) and not in the picture. Such a rule is passed over now
+  (`StyleIndex::shape_declarations` takes `may_have`). For the landing of
+  ten stories: 1.5 ms to 0.46 ms.
+
+New API: `Ui::keep_image(src)` and `Ui::release_image(src)` (C:
+`rfKeepImage`, `rfReleaseImage`). The port warms a picture for a box that
+comes later and holds it. The time out of use (2 s on a phone) dropped
+it, and the port warmed it again every 2 s. A kept picture is not dropped
+by the time out of use. Over the budget it goes last, with a line in the
+log. `Ui::scroll_version()` grows with each new scroll offset, so app
+code that follows where the content is compares one number per frame.
+
+Tests: `tests/unseen.rs` (`a_scroll_frame_styles_no_resting_or_hidden_animation`),
+`touch_tests.rs` (`a_finger_that_scrolls_does_no_hit_test_per_move`),
+`scroll_tests.rs` (`the_scroll_version_follows_every_scroll_and_nothing_else`),
+`tests/image_cache.rs` (`a_kept_picture_stays_until_it_is_released`).
+
+Not done:
+
+- The landing of a page of new rows is still 15 ms in the mock (18 to
+  73 ms on the real News). These are the parts of that frame:
+  - Matching the new nodes against the app's rules: 3.3 ms. A node that
+    the match memo does not know takes 13 µs. That is 40 % of the new
+    nodes, because rows differ in attributes that rules read.
+  - `lift_positioned` 0.9 ms and `build_layers` 0.5 ms. Both walk every
+    positioned or lifted node after a change of the tree.
+  - The markup of the rows (`ui.signals`): 1.2 ms.
+  - A second update for the `::before` and `::after` of the new nodes:
+    1.7 ms.
+- A hit test of a press still takes one step for each lifted node of a
+  layer (a badge on each card).
+- A transform animation never sleeps, because its motion can bring it
+  into view. The bounds of its keyframes are not worked out.
+
 ## Tried, and what came of it
 
 | What | Result |
