@@ -43,6 +43,8 @@ type Rules = Box<[(u64, u32)]>;
 /// What is kept for a chain: its stable rules, and the other rules that
 /// can match it (`StyleIndex::volatile_candidates`).
 type Kept = (Rules, Box<[u32]>);
+/// `Kept`, as `MatchMemo::get` lends it.
+type KeptRef<'a> = (&'a [(u64, u32)], &'a [u32]);
 
 /// What the stable selectors can read of one node (not of its ancestors).
 #[derive(PartialEq)]
@@ -161,7 +163,7 @@ impl MatchMemo {
     }
 
     /// The stable rules kept for `chain`, and the other rules that can match it.
-    pub(crate) fn get(&self, chain: u32) -> Option<(&[(u64, u32)], &[u32])> {
+    pub(crate) fn get(&self, chain: u32) -> Option<KeptRef<'_>> {
         self.rules.get((chain as usize).wrapping_sub(1))?.as_ref().map(|(rules, candidates)| (&**rules, &**candidates))
     }
 
