@@ -144,7 +144,9 @@ and the GPU backends are written in this repository.
 - Skins: Harbor (like macOS), Slate (like Windows 11), Tokyo (the colors
   of Tokyo Night) and Mono, each with a dark and a light side, and a platform skin that picks the skin of the
   running system ([skinning.md](docs/guide/skinning.md)).
-- Components with props, slots, scoped style and hot reload
+- Components with props, slots and hot reload. A component has no node
+  of its own, so the page's CSS reaches inside it, as with React; a
+  `scoped` component keeps its own style, as a shadow root does
   ([components.md](docs/guide/components.md)).
 
 ### State and data
@@ -174,6 +176,9 @@ and the GPU backends are written in this repository.
   ([css.md](docs/guide/css.md#scroll-driven-animations),
   [css.md](docs/guide/css.md#motion-path)).
 - View transitions ([css.md](docs/guide/css.md#view-transitions)).
+- Animation and transition events: `on-animationend`,
+  `on-transitionend` and the others, as `onAnimationEnd` in React
+  ([css.md](docs/guide/css.md#animation-and-transition-events)).
 - Gestures, motion values, and drag and drop inside the app
   ([markup.md](docs/guide/markup.md#gestures)).
 - Touch and pens: a finger scrolls and flings, a tap clicks, a long press
@@ -533,14 +538,14 @@ The skills in [.claude/skills](.claude/skills) give the procedures:
 
   | part | done | partial | missing |
   |---|---|---|---|
-  | CSS | 120 | 20 | 16 |
-  | DOM and platform APIs | 35 | 21 | 4 |
-  | library patterns (React and the like) | 25 | 7 | 1 |
+  | CSS | 126 | 18 | 16 |
+  | DOM and platform APIs | 47 | 25 | 6 |
+  | library patterns (React and the like) | 25 | 8 | 1 |
 
   Most of what is missing is hard and rare: masonry layout, Indic shaping,
   upright Chinese, Japanese and Korean in vertical text, SVG filters on
-  nodes (`filter: url()`), `::highlight()`, animation end events and
-  `element.animate()`. Each row says what to use instead.
+  nodes (`filter: url()`), `::highlight()` and `element.animate()`. Each
+  row says what to use instead.
 
 The full list is in [ROADMAP.md](docs/ROADMAP.md).
 
