@@ -1536,9 +1536,31 @@ they share.
 
 **Sharing.** Nodes of one type that match the same rules under the same
 parent variables share one sheet (the converted values, `Arc<Sheet>`).
+A sheet whose values read no variable, or read variables with the same
+values, is shared under other parent variables too (the insides of
+cards that each set a color of their own). A sheet with a value that
+`inherit` read from a node above (`font: inherit` on a button) is
+shared by the nodes that read the same values there.
 Nodes with the same type and sheet share one `ComputedStyle`
 (`NodeLayout::style` is an `Arc`). A restyle of a node with a style of
 its own changes it in place.
+
+**New nodes.** A node that no update has styled (a row that lands in a
+list, with all in it) is matched whole. Nothing is asked about what its
+own children changed: no rule saw them before. What the new nodes change
+around them is the work of the first old node above them, as for any
+child that came: it asks them which `:has()` arguments they fit (alike
+nodes once), and the rules for places and siblings look at the children
+next to the new ones. The stable rules of alike nodes are matched once
+(`match_memo.rs`); the key of a node has, of an attribute that selectors
+only compare with some values, what they can tell of it, so rows that
+differ in a label are alike. The names in use on the page
+(`NamesInUse`) and the lifted positioned boxes (`lift_positioned`)
+follow the nodes that changed. The `::before` and `::after` nodes of
+new nodes are made before the styles (`Ui::early_generated`). So a page
+of new rows is one update, and it costs the new nodes: the counts of
+`src/feed_landing_tests.rs` are the same after 12 rows and after 96.
+`docs/perf-log.md`, section 19, has the numbers.
 
 Measured with `cargo run --release -p renderfi --example selector_bench`.
 The tree has 51,026 nodes and 2,003 rules of every kind. Each cell gives

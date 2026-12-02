@@ -2214,7 +2214,8 @@ Tests: `tests/unseen.rs` (`a_scroll_frame_styles_no_resting_or_hidden_animation`
 Not done:
 
 - The landing of a page of new rows is still 15 ms in the mock (18 to
-  73 ms on the real News). These are the parts of that frame:
+  73 ms on the real News). Section 19 takes this on. These are the parts
+  of that frame:
   - Matching the new nodes against the app's rules: 3.3 ms. A node that
     the match memo does not know takes 13 µs. That is 40 % of the new
     nodes, because rows differ in attributes that rules read.
@@ -2227,6 +2228,187 @@ Not done:
   layer (a badge on each card).
 - A transform animation never sleeps, because its motion can bring it
   into view. The bounds of its keyframes are not worked out.
+
+### 19. A page of new rows that lands in a feed (2026-12-03)
+
+Gap 523 of the Litty port. A page of its News feed lands as one
+`splice_list` at the end of the list: 20 rows of 172 fields, about 100
+nodes per row, no other write. Section 18 left that frame at 15 ms in
+the mock for ten rows. The port then made a probe of it for renderfi
+alone: `probes/feed-splice` in the port's repository. It has the real
+markup of News, its parts, fonts, icons and stylesheets, and four
+recorded passes. Each pass is run in a new `Ui`: 393 x 852, the state
+before the pass, 60 frames to settle, then the frame of the pass with
+the trace zones.
+
+    cargo run --release --example feed_splice -- --runs 9 --tree
+
+The probe was run in a copy that builds against this tree. "Before" is
+c43de2ae. The times are the median of 9 runs of `ui.update` (all
+updates of the frame), on a Ryzen desktop. The machine did other builds
+at times; the runs of one table were made one after the other.
+
+| Pass | Before | Now |
+|---|---|---|
+| 0: 20 rows land in an empty feed (1,947 nodes after) | 40.6 ms | 13.3 ms |
+| 1: 20 rows land after 20 (4,010 nodes after) | 35.9 ms | 11.3 ms |
+| 2: 6 rows land after 40 | 15.0 ms | 4.2 ms |
+| 3: 1 row lands after 46 (4,659 nodes after) | 6.6 ms | 2.2 ms |
+
+The parts of pass 1:
+
+| Zone | Before | Now |
+|---|---|---|
+| `app.calls` (the `splice_list`) | 1.4 ms | 1.4 ms |
+| `ui.signals` (the markup of the rows) | 6.6 ms | 2.2 ms |
+| the generated nodes of the new rows, before the styles | - | 0.4 ms |
+| `ui.style` | 19.6 ms (18.3 and 2.8 in two updates) | 5.1 ms |
+| `ui.layout` | 1.9 ms | 1.6 ms |
+| `ui.text` | 2.6 ms | 1.6 ms |
+| `ui.after` | 5.1 ms (a second update in it: 4.0 ms) | 0.1 ms |
+
+The goal was 20 rows well under 8.3 ms. That is not reached: 11.3 ms.
+One row is 2.2 ms, and each more row about 0.5 ms.
+
+How the time was found: the probe got a sampler (a thread that sends a
+signal to the UI thread 25,000 times a second; the handler walks the
+frame pointers). The zones alone said "ui.style", not what in it. The
+allocations were counted per call site in the same way, for a landing
+after 12 and after 96 rows: the sites whose counts grow with the list
+are the work that is not the new rows'.
+
+What was found, one commit each, with `ui.update` of pass 1 after it:
+
+| What | Pass 1 | Pass 3 |
+|---|---|---|
+| Before | 35.9 ms | 6.6 ms |
+| A node without a class asked every class of the sheets | 29.4 ms | 5.2 ms |
+| New nodes were asked what their own children changed | 24.3 ms | 5.1 ms |
+| Each `<show>` of each row copied its markup | 20.5 ms | 4.7 ms |
+| A `style` attribute with a shorthand made an error text | 20.1 ms | 4.6 ms |
+| The lifted boxes were found again from all positioned nodes | 19.0 ms | 3.2 ms |
+| The names in use were found again with a walk over the page | 18.6 ms | 2.9 ms |
+| The generated nodes came after the update, with a second update | 14.6 ms | 2.4 ms |
+| A label made each row a kind of its own for the match memo | 13.2 ms | 2.4 ms |
+| A card with a color of its own made its sheets again | 12.5 ms | 2.3 ms |
+| The tables of atoms and types used the slow hash | 12.1 ms | 2.2 ms |
+| A button with `font: inherit` made its sheet again | 11.3 ms | 2.2 ms |
+| A reset for `*::before` was asked for every new node | 11.2 ms | 2.1 ms |
+
+- **A node without a class.** `Index::collect_buckets` looks up the
+  rules by the classes of the node. For a node without a `class` it went
+  through every class of the sheets and asked `has_class` (the fallback
+  for an element type that does not list its classes), in the stable and
+  in the volatile rules. With the sheets of a whole app that was most of
+  the time of such a node. `::before` and `::after` rules had the same.
+- **New nodes.** Every new node with children was in the list of nodes
+  whose child list changed. For each, the rules for places and siblings
+  were looked up, and each `:has()` rule that counts children walked up
+  the tree from it (120 rules times 1,000 nodes). A node that no update
+  has styled is matched whole with all below it; the first old node
+  above it does the rest, as for any child that came. That node asks the
+  new nodes which `:has()` arguments they fit: alike nodes (tag, id,
+  classes, set properties) once. A `:has(+ a)` rule asks the children
+  before a new one as far as it reaches, not all children of the list.
+- **Markup copies.** A template (`<repeat>`, `<show>`) keeps a small
+  document of its own nodes (`Document::subtrees`), so that it does not
+  hold on to a big one. A row of News is large (its parts that are not
+  shown), and each of its 60 `<show>` made that copy again for every
+  row. The copies are kept now, by the document they came from
+  (`TemplateParts`), and a template inside a small document shares it.
+  `Ui::add_show` also looked through all shows for nodes that are gone,
+  for each new show: now when the map has doubled.
+- **An error that was dropped.** `inset: 0px` in a `style` attribute:
+  the type has no property `inset`, the error for that was made with its
+  suggestions (the edit distance to every property name), and then the
+  name was found as a shorthand.
+- **Lifted boxes.** After any change of the tree `lift_positioned` put
+  all positioned nodes in tree order (the place of a node among its
+  siblings by a search at each level: rows times positioned nodes) and
+  looked at the children of all their parents. Now it looks at the boxes
+  with a change. In tests it also works the set out from all boxes and
+  compares; the random tests found two cases that way (a root and a
+  lifted node with `display: contents`). `tree_order` is one walk down
+  from the root.
+- **Names in use.** `NamesInUse` was dropped after every change of the
+  tree and made again with a walk over all nodes. New names join it now.
+- **One update.** The `::before` and `::after` nodes of the nodes an
+  update styled were made after it, and the whole update ran again for
+  them. `Ui::early_generated` makes them for new nodes before the
+  styles, when the content is text. The look after the update has the
+  last word; it passes over the new nodes when no `::before` or
+  `::after` rule is in an `@container` or reads a variable.
+- **The match memo.** The key of a node had the whole value of every
+  attribute that a selector reads. `[aria-label]` in the sheets made the
+  button of each story (its label is the title) a kind of its own, with
+  all below it: 448 of 1,903 new nodes were matched rule by rule. The
+  key now has what the selectors can tell: one of the values they
+  compare with, or "set to another value".
+- **Sheets.** The sheet of a node (the cascade of its rules) is shared by
+  alike nodes under the same parent variables. A card sets the color of
+  its show as a variable, so the nodes in each card made theirs again.
+  A sheet that reads no variable, or the same values, is found under
+  other variables now. A sheet with `inherit` was never shared: now by
+  the nodes that read the same values above. 316 sheets were made for
+  the 20 rows before, of 1,903 nodes.
+
+Does the cost of a row grow with the list? It did. The counts of
+`src/feed_landing_tests.rs` (five rows land after 12 rows and after 96;
+a page with 600 rules of other screens and 120 `:has()` rules) are the
+same for both now, and each has a limit per new node:
+
+| Five rows, 393 nodes | Before | Now |
+|---|---|---|
+| Rounds of style and layout | 2 | 1 |
+| Rules asked per new node (`Totals::rule_tests`) | 628 (first version of the page) | 19 |
+| Nodes read for the names in use | all nodes of the page | 394 |
+| Nodes the match memo knew | 245 of 393 | 301 of 393 |
+| Sheets made | 82 | 8 |
+| Allocations of the frame, after 12 rows | 17,935 (45.6 per node) | 10,269 (26.1 per node) |
+| Allocations of the frame, after 96 rows | 22,590 | 10,210 |
+
+(`tests/feed_landing.rs` counts the allocations. Each number of
+"Before" is from the commit before the one that changed it; the page of
+the test grew with the commits.)
+
+The real app took 1.6 to 2 times the probe's time for the same passes
+(61 to 73 ms against 36 ms). The app was not run here, so this is what
+the code says, not a measurement: the costs above that grew with the
+page are the ones that differ between a page cut down to the feed and
+the whole app. The `:has()` walks, the names in use, the lifted boxes
+and the map of shows cost per node, show or positioned box of the
+whole page, and the classes loop per class in all sheets. They are
+gone or cost the new nodes now. The run of the port will tell what is
+left of the difference.
+
+Not done:
+
+- 20 rows are 11.3 ms, not under 8.3 ms. What is left is spread: the
+  style of a new node is 2.5 µs (the volatile rules are matched for
+  every node, about 1 ms; the key of the match memo, 0.4 ms; the sheets
+  and computed styles that are not shared, about 1 ms; the rest is the
+  walk), the markup of a row 0.11 ms (60 nodes of `<show>` among them),
+  layout and placing 1.6 ms each. A faster way would build a row from the row before it
+  (its nodes, sheets and styles) and not from its markup.
+- `build_layers` still walks all lifted nodes when one of them or a
+  node above one was styled or the tree changed: 0.12 ms with 46 rows,
+  twice in a frame of the probe.
+- The `splice_list` itself (`Signals::intern`, 3,440 names of fields):
+  1.4 ms, outside `ui.update`. The fields are bound one by one.
+- A row that is the last child is not as the rows before it for the
+  match memo (`:last-child` is read): when its kind was never the last
+  one before, its nodes are matched rule by rule.
+
+Tests: `src/feed_landing_tests.rs`
+(`new_rows_cost_the_same_at_the_end_of_a_long_list`,
+`the_generated_nodes_of_new_rows_are_made_with_them`),
+`tests/feed_landing.rs`
+(`new_rows_allocate_the_same_at_the_end_of_a_long_list`),
+`tests/common/feed_page.rs` (the page), `rf-markup/tests/selectors.rs`
+(a rule without `content`). No golden changed. The random tests
+(`incremental_tests`, `bughunt_tests`, `template_equivalence_tests`)
+were run with more cases and other seeds before and after: the same
+cases fail in both (they are known).
 
 ## Tried, and what came of it
 

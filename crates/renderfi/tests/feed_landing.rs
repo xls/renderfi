@@ -37,7 +37,7 @@ static ALLOC: Counting = Counting;
 /// The rows that land.
 const NEW: usize = 5;
 /// Allocations per new node, for all of the frame.
-const PER_NODE: f64 = 32.0;
+const PER_NODE: f64 = 29.0;
 
 /// (allocations of the frame of the landing, nodes that came)
 fn landing(len: usize) -> (usize, usize) {
