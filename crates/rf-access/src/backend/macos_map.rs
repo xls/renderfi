@@ -27,6 +27,9 @@ pub fn role(item: &Item) -> (&'static str, Option<&'static str>) {
         "button" => plain("AXButton"),
         "text" => plain("AXStaticText"),
         "heading" => plain("AXHeading"),
+        // a password field, as NSSecureTextField: password managers
+        // look for this subrole
+        "textbox" | "searchbox" if item.protected => ("AXTextField", Some("AXSecureTextField")),
         "textbox" | "terminal" if item.multiline || item.role == "terminal" => plain("AXTextArea"),
         "textbox" => plain("AXTextField"),
         "searchbox" => ("AXTextField", Some("AXSearchField")),
@@ -219,7 +222,7 @@ pub fn set_value(item: &Item, v: Val<'_>) -> Option<Request> {
         return None;
     }
     match v {
-        Val::Text(t) if item.is_text_field() => Some(Request::SetText(item.id, t.to_string())),
+        Val::Text(t) if item.writable() => Some(Request::SetText(item.id, t.to_string())),
         Val::Number(n) if item.range.is_some() && item.role != "progressbar" => {
             let n = limits(item).map_or(n, |(a, b)| n.max(a).min(b));
             Some(Request::SetValue(item.id, n))
@@ -231,7 +234,7 @@ pub fn set_value(item: &Item, v: Val<'_>) -> Option<Request> {
 /// Can VoiceOver set the value? (What `isAccessibilitySelectorAllowed:`
 /// says for `setAccessibilityValue:`.)
 pub fn value_settable(item: &Item) -> bool {
-    !item.disabled && (item.is_text_field() || (item.range.is_some() && item.role != "progressbar"))
+    !item.disabled && (item.writable() || (item.range.is_some() && item.role != "progressbar"))
 }
 
 /// `setAccessibilitySelectedTextRange:` (characters `a..b`).
@@ -518,6 +521,8 @@ mod tests {
             expanded: None,
             selected: false,
             multiline: false,
+            protected: false,
+            readonly: false,
             level: 0,
             set_size: 0,
             pos_in_set: 0,
@@ -811,5 +816,24 @@ mod tests {
         assert_eq!(cell_place(&s, &h0), Some((0, 0)));
         assert_eq!(cell_at(&s, &table, 0, 1), Some(id(7)));
         assert_eq!(cell_place(&s, &table), None);
+    }
+
+    /// A password field is an AXTextField with the AXSecureTextField
+    /// subrole (what password managers look for); its value is mask dots
+    /// and VoiceOver can set it. A readonly field cannot be set.
+    #[test]
+    fn password_fields() {
+        let mut pass = item(2, Some(1), "textbox", &[]);
+        (pass.value, pass.actions, pass.protected) = (Some("\u{2022}\u{2022}".into()), vec!["edit"], true);
+        assert_eq!(role(&pass), ("AXTextField", Some("AXSecureTextField")));
+        assert_eq!(value(&pass), Some(Val::Text("\u{2022}\u{2022}")));
+        assert!(value_settable(&pass));
+        assert_eq!(set_value(&pass, Val::Text("s3cret")), Some(Request::SetText(id(2), "s3cret".into())));
+        let mut user = item(3, Some(1), "textbox", &[]);
+        user.actions = vec!["edit"];
+        assert_eq!(role(&user), ("AXTextField", None));
+        user.readonly = true;
+        assert!(!value_settable(&user));
+        assert_eq!(set_value(&user, Val::Text("x")), None);
     }
 }

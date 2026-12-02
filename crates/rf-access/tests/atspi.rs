@@ -394,3 +394,52 @@ fn parts_of_native_widgets_are_objects_too() {
     });
     assert_eq!((&*actions[0].name, &actions[0].payload), ("cell", &renderfi::Value::from("select 11")));
 }
+
+/// What a password manager's auto-type (KeePassXC) and a screen reader see
+/// of a login form: entries named by their labels, the password as
+/// PASSWORD_TEXT with mask dots, both EDITABLE, and SetTextContents fills a
+/// field with the same action as typing.
+#[test]
+fn password_fields_over_atspi() {
+    let Some(bus) = PrivateBus::start() else {
+        eprintln!("dbus-daemon not found: skipped");
+        return;
+    };
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r#"<box style="flex-direction: column; width: 300">
+      <input id="user" label="User name" style="height: 20" on-change="user"/>
+      <input id="pass" label="Password" password="true" text="abc" style="height: 20" on-change="pass"/>
+    </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(300.0, 200.0);
+    let (mut bridge, mut sr) = connect(&bus, Options::new("Test App"));
+    bridge.update(&ui, false);
+    const ENTRY: u32 = 79;
+    const PASSWORD_TEXT: u32 = 40;
+    const EDITABLE: u64 = 1 << 7;
+    let user = sr.find(ENTRY, "User name");
+    let pass = sr.find(PASSWORD_TEXT, "Password");
+    assert_eq!(sr.call(&pass, "Accessible", "GetRoleName", &[]), [Value::str("password text")]);
+    assert!(sr.states(&user) & EDITABLE != 0 && sr.states(&pass) & EDITABLE != 0);
+    let shown = sr.call(&pass, "Text", "GetText", &[Value::I32(0), Value::I32(-1)]);
+    let shown = shown[0].as_str().unwrap().to_string();
+    assert_eq!(shown.chars().count(), 3);
+    assert!(!shown.contains("abc"), "the text of a password never goes out: {shown:?}");
+
+    // fill both, as a password manager does
+    for (path, text, name) in [(&user, "ada", "user"), (&pass, "s3cret", "pass")] {
+        assert_eq!(sr.call(path, "EditableText", "SetTextContents", &[Value::str(text)]), [Value::Bool(true)]);
+        let mut actions = Vec::new();
+        wait_for("the fill", || {
+            actions.extend(bridge.actions(&mut ui));
+            !actions.is_empty()
+        });
+        assert!(actions.iter().all(|a| &*a.name == name && a.event == "change"), "{actions:?}");
+        let id = ui.find(if name == "user" { "user" } else { "pass" }).unwrap();
+        assert_eq!(ui.get(id, "text").unwrap(), renderfi::Value::from(text));
+    }
+}
