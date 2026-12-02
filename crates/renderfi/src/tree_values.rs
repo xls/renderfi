@@ -4,11 +4,23 @@
 //!
 //! They are put in when a declaration is made a value for one node
 //! (`FrameState::convert_decl`), after `var()`. A node whose values use
-//! them has a sheet of its own (not shared with alike nodes), and is
-//! styled again when one of its attributes or its parent's child list
-//! changes (`FrameState::mark_changes`).
+//! them is styled again when one of its attributes or its parent's child
+//! list changes (`FrameState::mark_changes`). Its sheet is shared only
+//! with alike nodes that have the same values for the attributes that
+//! `attr()` reads (the icons of a page with `width="24"`); with
+//! `sibling-index()` or `sibling-count()` it is the node's own.
 
-use rf_core::{Context, NodeId, Value};
+use rf_core::{Atom, Context, NodeId, Value};
+
+/// What the functions of a value read (`substitute`).
+#[derive(Default)]
+pub(crate) struct TreeReads {
+    /// The attributes that `attr()` read, with the value each had (None:
+    /// not set).
+    pub attrs: Vec<(Atom, Option<Value>)>,
+    /// `sibling-index()` or `sibling-count()`: the place among the siblings.
+    pub siblings: bool,
+}
 
 /// The value has one of the functions (a quick test before the work).
 pub(crate) fn uses_tree(value: &str) -> bool {
@@ -31,8 +43,9 @@ pub(crate) fn needs_cascade(value: &str) -> bool {
 /// `value` with `attr()`, `sibling-index()` and `sibling-count()` put in
 /// for `node`. `None`: an `attr()` names an attribute the node does not
 /// have and gives no fallback, or its value does not fit its type (the
-/// declaration is not valid, as on the web).
-pub(crate) fn substitute(ctx: &Context, node: NodeId, value: &str, counted: &dyn Fn(NodeId) -> bool) -> Option<String> {
+/// declaration is not valid, as on the web). What was read is added to
+/// `reads`.
+pub(crate) fn substitute(ctx: &Context, node: NodeId, value: &str, counted: &dyn Fn(NodeId) -> bool, reads: &mut TreeReads) -> Option<String> {
     let mut out = String::with_capacity(value.len());
     let mut rest = value;
     loop {
@@ -46,12 +59,13 @@ pub(crate) fn substitute(ctx: &Context, node: NodeId, value: &str, counted: &dyn
         let name = &lower[at..open - 1];
         match name {
             "sibling-index" | "sibling-count" => {
+                reads.siblings = true;
                 let parent = ctx.node(node)?.parent.and_then(|p| ctx.node(p));
                 let siblings: Vec<NodeId> = parent.map_or_else(|| vec![node], |p| p.children.iter().copied().filter(|&c| counted(c)).collect());
                 let n = if name == "sibling-count" { siblings.len() } else { siblings.iter().position(|&c| c == node).map_or(1, |i| i + 1) };
                 out.push_str(&n.to_string());
             }
-            _ => out.push_str(&attr(ctx, node, inner)?),
+            _ => out.push_str(&attr(ctx, node, inner, reads)?),
         }
         rest = &rest[close + 1..];
     }
@@ -90,7 +104,7 @@ const UNITS: &[&str] = &["px", "em", "rem", "%", "vw", "vh", "vmin", "vmax", "ch
 /// `type(<length>)` and the other `type()` forms (the value as it is: the
 /// property checks it), a number with a unit (`px`, `%` ...: a number that
 /// gets the unit) or `number`.
-fn attr(ctx: &Context, node: NodeId, inner: &str) -> Option<String> {
+fn attr(ctx: &Context, node: NodeId, inner: &str, reads: &mut TreeReads) -> Option<String> {
     let (head, fallback) = match top_comma(inner) {
         Some(i) => (inner[..i].trim(), Some(inner[i + 1..].trim())),
         None => (inner, None),
@@ -98,7 +112,13 @@ fn attr(ctx: &Context, node: NodeId, inner: &str) -> Option<String> {
     let mut words = head.splitn(2, char::is_whitespace);
     let name = words.next()?.trim();
     let ty = words.next().map(str::trim).unwrap_or("");
-    let found = ctx.lookup_atom(name).and_then(|a| ctx.get_set(node, a)).and_then(text_of);
+    // (the name becomes an atom: the next node that has the attribute is told apart)
+    let a = ctx.intern(name);
+    let set = ctx.get_set(node, a);
+    if !reads.attrs.iter().any(|r| r.0 == a) {
+        reads.attrs.push((a, set.cloned()));
+    }
+    let found = set.and_then(text_of);
     let typed = found.and_then(|v| typed(&v, ty));
     match typed {
         Some(v) => Some(v),

@@ -716,6 +716,10 @@ pub(crate) struct Sets {
     /// Every `:has()` argument of the rules (`Invalidation::has` has
     /// their numbers).
     pub(crate) has_rules: Vec<HasRule>,
+    /// While the arguments of an `:is()`, `:where()` or `:not()` are
+    /// noted: the compound it is in, cut down. The last compound of an
+    /// argument is about the same element (see `add_with`).
+    around: Option<Compound>,
 }
 
 impl Sets {
@@ -815,7 +819,18 @@ impl Sets {
                             of.iter().for_each(|s| self.add_with(s, false, false, &counted));
                         }
                     }
-                    PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().for_each(|s| self.add_with(s, true, false, &inner)),
+                    PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => {
+                        // (a compound without a name of its own, `:is(:has(a), :has(b))`
+                        // in `.x:is(...)`: the element is that of the compound around it)
+                        let cut = crate::cascade::cut_down(c);
+                        let around = match cut == Compound::default() {
+                            true => self.around.clone().filter(|_| same && k + 1 == n),
+                            false => Some(cut),
+                        };
+                        let before = std::mem::replace(&mut self.around, around);
+                        list.iter().for_each(|s| self.add_with(s, true, false, &inner));
+                        self.around = before;
+                    }
                     // a word of the `states` attribute: like an attribute
                     PseudoClass::State(_) => self.attrs.entry("states".to_string()).or_default().merge(&inv),
                     // the root and the limit of `@scope` are the element or
@@ -828,8 +843,18 @@ impl Sets {
                         // what a subject that starts or stops matching restyles
                         // (a `:has()` inside another one: not followed)
                         let at_subject = if inv.has.is_empty() { inv.clone() } else { Invalidation::unknown() };
+                        // The subjects: the elements this compound fits. For
+                        // a compound with no name of its own in an `:is()`
+                        // (`.x:is(:has(svg), :has(.dot))`), those the compound
+                        // around it fits: else every element above a new
+                        // `svg` would be a subject, up to the root.
+                        let named = crate::cascade::cut_down(c) != Compound::default();
+                        let subject = match &self.around {
+                            Some(around) if !named && same && k + 1 == n => around.clone(),
+                            _ => c.clone(),
+                        };
                         for r in list {
-                            let rule = HasRule::new(c, r, at_subject.clone());
+                            let rule = HasRule::new(&subject, r, at_subject.clone());
                             let number = match self.has_rules.iter().position(|x| *x == rule) {
                                 Some(i) => i,
                                 None => {

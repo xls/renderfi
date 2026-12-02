@@ -2410,6 +2410,263 @@ Tests: `src/feed_landing_tests.rs`
 were run with more cases and other seeds before and after: the same
 cases fail in both (they are known).
 
+### 20. A page of new rows, round two: the real app's frame (2026-12-03)
+
+Gap 523 again. Section 19 left the port's probe at 11.3 ms for 20 rows
+that land after 20. The real app took 24.2 to 26.9 ms for the frame of
+the same page, and it was the last frame of News over 8.3 ms. The port
+wrote the zones of that frame, the page around the feed and every write
+of the frame to a file (`out/news-landing-tree.txt` in its repository).
+This round had two questions: what makes the app twice the probe, and
+what is left in the probe.
+
+**How it was measured.** The machine ran other builds all the time, and
+the times of one binary moved by a factor of two between runs. So the
+probe's copy got a counter of the instructions the frame runs in user
+space (`perf_event_open`, read before and after the frame). The count
+is the same to 0.1 % from run to run, whatever else the machine does.
+It is the measure of each change below. The times are the median of 9
+runs of `ui.update`, the baseline and the new build one after the
+other; they are a rough guide only. "Before" is 2d6675a3.
+
+The port made the rows smaller while this round ran (51 fields a row,
+not 172) and recorded the probe again. With that recording, the page
+cut down to the feed as the probe has it:
+
+| Pass | Instructions before | Now | `ui.update` before | Now |
+|---|---|---|---|---|
+| 0: 20 rows land in an empty feed | 162.8 M | 143.9 M | 13.6 ms | 12.0 ms |
+| 1: 20 rows land after 20 | 154.7 M | 130.5 M | 11.6 ms | 9.9 ms |
+| 2: 6 rows land after 40 | 53.5 M | 44.6 M | 4.5 ms | 3.8 ms |
+| 3: 1 row lands after 46 | 23.2 M | 19.2 M | 2.5 ms | 1.9 ms |
+
+And with the app's whole frame around the feed (`--app`, see below):
+
+| Pass | Instructions before | Now |
+|---|---|---|
+| 1: 20 rows land after 20 | 163.5 M | 132.6 M |
+| 2: 6 rows land after 40 | 61.4 M | 46.0 M |
+| 3: 1 row lands after 46 | 30.7 M | 20.4 M |
+
+The `splice_list` itself (`app.calls`, not in `ui.update`), for 20
+rows of 172 fields: 1.36 to 0.64 ms.
+
+The goal was the real frame under 8.3 ms. It is not reached: see
+"Not done" below.
+
+**The app against the probe.** The app's frame of pass 1 is, in ms:
+the app's poll 3.5 (it builds the 172 fields of each row and sends the
+splice), the first update 16.5, the app's after-update 2.9 (pictures,
+its own measures), a second update 1.5, the display list 0.3. The
+probe's first update for the same rows was 12.8 in the port's run. So
+6.4 ms of the 24.2 are the app's own work, and renderfi's part was
+about 1.4 times the probe's.
+
+The probe's copy can mount the app's whole frame now (`--app`: the
+app's `ui/` folder, its shell with the top bar, and the anchors of the
+137 screens, drawers and sheets that are not mounted; 4,184 nodes
+against the app's 4,203). At the baseline that frame cost 7 to 8 M
+instructions more than the page cut down to the feed, for every
+landing, whatever the number of rows: a third more for one row. That
+is one of the costs that grow with the page (the first point below).
+Now the app's frame costs 1 to 2 M more.
+
+That does not explain all of the app's time. The first update of one
+row took 6 ms in the app and 2.9 ms in the probe with the app's frame
+(baseline). What the probe does not have is the app's memory: 134 MB
+of pictures and the app's own data, touched between the updates. The
+same instructions take longer there. That was not measured here (the
+app was not run), so it is the reading that fits the numbers, not a
+finding.
+
+Four things of the app's frame were renderfi's. All four were in the
+probe too; the first one costs more with the app's frame:
+
+- **A walk over the whole page at every landing.** The port's sheets
+  have `.stp-cell-add:is(:has(svg), :has(.stp-cell-dot))`. The nodes
+  that a `:has()` is on (its subjects, asked again when a node that
+  its argument can match comes or goes) are those that fit the
+  compound it is in. Inside the `:is()` that compound is empty, so
+  every node was a subject of `:has(svg)`: each icon of a new row
+  marked every node above it, up to the root. The root then ran
+  `:root:has(.pillnav)`, `html:has(.bottomnav-shell)` and
+  `:root:has(.np-feed--covers)`, each a walk over the page until the
+  class is found. Such a
+  `:has()` is on the element of the compound around the `:is()` now
+  (`.stp-cell-add`), and the nodes above a new icon are not asked.
+- **Every watched row was looked at.** When a node was new to an
+  intersection observer, its pass went through all parents of
+  observed nodes, not those near the view: with `on-intersect` on each
+  row, a page of new rows cost every row of the list. The parent of a
+  new node is among the parents to look at anyway. The allocations of
+  the frame in `tests/feed_landing.rs` grew with the list for this
+  (10,943 after 12 rows, 11,349 after 96); now 10,101 and 10,049.
+
+- **A second update for nothing.** Each row of the feed has
+  `on-intersect`. The observer's first entry for a new row below the
+  view said "not in view", and renderfi wrote `in-view = false` to a
+  node that never had the property. That is a change of a property: the
+  20 new rows were styled once more in the frame's next update, and the
+  layers were built again (`build_layers`, twice a frame). `in-view` is
+  false without being set, so the write is left out (not for a node
+  that binds `in-view` to a signal). The frame of a landing is one
+  update now.
+- **207 nodes styled for one row of 93.** The row of pass 3 has a
+  `span` that holds a block, and anonymous texts with boxes in them.
+  Such a node is a block container, or has a box, by what its children
+  turn out to be, and it is styled before them. It asked for one more
+  round, and in that round it was matched again with all below it; then
+  it laid its children out another way and they were matched a third
+  time with all below them. The node is styled again alone now, from
+  the rules it matched. (Its children are still matched again when it
+  lays them out another way: `restyle_children`. That one must stay as
+  it is for a node that hides and shows what is in it.) The probe
+  styled 183 nodes for the row before, 141 now.
+
+Besides the new nodes, the row that was the last one is styled, and
+the children that `restyle_children` matches a second time (see "Not
+done").
+
+**What was found in the probe**, one commit each, with the
+instructions of pass 1 and pass 3 after it:
+
+| What | Pass 1 | Pass 3 |
+|---|---|---|
+| Before | 161.9 M | 23.5 M |
+| A rule with `:has()` was asked of every node | 150.2 M | 22.5 M |
+| A node with a style property of its own computed its style | 145.1 M | 23.2 M |
+| A text or span that learns of its children was matched again with all in it | 145.1 M | 22.3 M |
+| An icon with `width="24"` made its own sheet | 140.8 M | 22.0 M |
+| The names of signals used the slow hash | 137.5 M | 21.9 M |
+| The table of names held a copy of each path | 136.0 M | 21.9 M |
+| `in-view = false` styled each new row once more | 134.2 M | 20.1 M |
+| Every watched row was looked at | 134.1 M | 19.7 M |
+| A `:has()` in an `:is()` was on every node | 133.8 M | 19.4 M |
+
+(With the first recording, 172 fields a row. The last change shows
+with the app's frame: one row 26.7 to 20.6 M.)
+
+- **Volatile rules.** The rules that look at siblings or children are
+  not in the match memo, and were matched for every node. Three rules
+  of the port's sheets are filed under no class: `:root:has(.np-feed--covers)`,
+  `.news-list:has(.np-feed--covers) > :not([data-section])` and
+  `.np-reel:has(...) :is(.np-reel-stage, .np-post-track, .np-post-page)`.
+  Each new node was asked all three: 5,892 tests for 1,965 nodes. The
+  part of such a selector without what makes it volatile is as stable
+  as a stable rule (`stable_part`: `.news-list > :not([data-section])`
+  of the second one). A node that does not match that part does not
+  match the rule. The match memo keeps, with the stable rules of a
+  chain of alike ancestors, which volatile rules can match
+  (`StyleIndex::volatile_candidates`), and only those are asked: 314
+  tests now. In tests every use is compared with the answer of all
+  volatile rules.
+- **Computed styles.** The style of a node is computed once for alike
+  nodes (`ComputeCache`). A node with a style property set on itself
+  was never alike: every `<show>` (it has `display` set), every picture
+  with a `style`. And one style was kept per type and sheet, so the
+  texts of a row, which stand under parents with other fonts, put each
+  other out. The style properties of the node are part of what is
+  compared now, and 16 styles are kept per type and sheet. Of 1,985
+  nodes styled, 1,077 computed their style before, 237 after this
+  change (120 of them icons: the next one).
+- **`attr()`.** A sheet with a value from `attr()` was the node's own.
+  The HTML preset has `:where([width-hint]) { width: attr(width-hint
+  ...) }` for every node with a `width` attribute: each icon of each
+  row made its cascade again, 120 of the 132 sheets made for the 20
+  rows. Such a sheet is kept with what each `attr()` read, as the
+  sheets with `inherit` are, and an alike node with the same values
+  takes it. With `sibling-index()` a sheet is still the node's own.
+- **Signal names.** `Signals::ids` was a map from the path to the
+  signal with the standard hash, and a copy of each path as its key.
+  A page of 20 rows makes 3,440 names. Each was hashed twice and
+  copied; and when the table grew, every path in it was read again for
+  its hash, each from another place in memory. That last part does not
+  show in the instructions, it shows in the time: 1.36 to 0.64 ms. The
+  table is a map from the hash of the path to the signal now (`Names`);
+  the path is in the signal.
+
+The counts of `src/feed_landing_tests.rs` (five rows land after 12 rows
+and after 96; the page got `:has()` rules that are filed under no
+class, a `span` that holds a block, a node with `attr()`, and rows
+that are watched with `on-intersect`):
+
+| Five rows, 413 nodes | Before | Now |
+|---|---|---|
+| Rounds of style and layout in the frame | 2 | 1 |
+| Nodes styled | 463 | 438 |
+| Rules asked per new node | 23.9 | 15.2 |
+| Styles computed | 318 | 9 |
+| Sheets made | 9 | 8 |
+| Allocations of the frame, after 12 rows | 10,943 | 10,101 |
+| Allocations of the frame, after 96 rows | 11,349 | 10,049 |
+
+**`Ui::frame_work`.** The port asked for it: `Ui::stats` is the last
+update that did work, and after a frame with two or three updates that
+was a small one (20 nodes styled), so the numbers of the big one were
+gone. `FrameWork` has the count of the updates of the frame, their sum
+and the one that took the longest.
+
+**`Ui::select` after a landing.** Also from the port: the tables of
+names for selector matching (`FrameState::names`) were made again
+whenever an atom was new, and new rows bring new atoms. The new names
+are added now. `select(".np-reel-stage")` right after a row landed:
+0.37 to 0.22 ms (0.16 ms of it is the walk over 4,659 nodes).
+
+Not done:
+
+- The real frame is not under 8.3 ms. The port's last run (before
+  this round's changes) has 19.8 to 23.7 ms for 20 rows, of which 2.2
+  are the app's own. renderfi's update for 20 rows of 100 nodes is
+  about 10 ms in the probe: 15 to 20 % less than before, not the half
+  that the goal needs. What is left is spread over every step, about
+  in these shares: the markup of the rows 17 % (the bindings of a row
+  are set up one by one: 24 allocations a node), the style of the new
+  nodes 26 %, layout 11 %, places and text 10 %, the generated nodes
+  4 %, what the new rows change around them 3 %. No part of it grows
+  with the list or the page. To land 20 rows in one frame of 8.3 ms, a
+  row must be built from the row before it (its nodes, sheets, styles
+  and bindings), not from its markup. That is a change of the design
+  and was not started. Until then an app can land a page in parts: 6
+  rows are 3.8 ms in the probe.
+- The app's frame was not run here with these changes. The port's next
+  run will tell what they give there.
+- The key of the match memo is made for every node (0.4 ms for 20
+  rows). A row that is the last child is still a kind of its own
+  (`:last-child` is read), and the port's sheets have
+  `.np-post-page:first-child > ...` rules above other nodes, so the
+  nodes below a first or last child can not share with the others.
+- A `:has()` that looks into a row is run once for each node that asks
+  (6 nodes of a row ask the same `.np-reel:has(...)`): 0.2 ms for 20
+  rows. The answer could be kept for the pass.
+- The rules for the shapes inside an icon are looked up for each icon
+  (`svg_shapes::shape_declarations`, 0.3 ms for 120 icons), and a
+  `transition` is read from its text for each node that has one
+  (102 nodes, 0.1 ms).
+- `build_layers` still walks all lifted nodes after a change of the
+  tree: 0.12 ms with 46 rows. It runs once a frame now, not twice.
+- `restyle_children` matches the children again with all below them
+  when a node lays them out another way. For new rows that is the
+  block in a `span` (4 nodes a row in the test page).
+
+Tests: `src/feed_landing_tests.rs` (the counts above, limits for the
+styles computed and the nodes styled,
+`watched_rows_that_land_cost_the_new_ones`,
+`the_work_of_a_frame_is_the_sum_of_its_updates`,
+`select_knows_the_names_that_came_with_new_rows`),
+`tests/feed_landing.rs` (26 allocations per new node at most, 29
+before), `rf-markup/tests/selectors.rs`
+(`the_candidates_of_volatile_rules`), `rf-markup/tests/invalidation.rs`
+(`a_has_inside_is_takes_the_compound_around_it`),
+`src/tree_values_tests.rs` (`nodes_with_the_same_attr_share_a_sheet`),
+`src/signal_tests.rs` (`names_with_the_same_hash_are_told_apart`). No
+golden changed. The random tests (`incremental_tests`, `bughunt_tests`,
+`template_equivalence_tests`) were run with RF_CASES=600 before and
+after: the same four tests fail in both, at the same case and seeds
+(`bughunt_moving_styles` case 227,
+`selector_changes_match_a_full_restyle`, and the two of
+`template_equivalence_tests` with RF_SEED 14232888736938867754 and
+7873582877288490601). They are known.
+
 ## Tried, and what came of it
 
 | What | Result |
