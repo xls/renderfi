@@ -140,6 +140,9 @@ pub const VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT: VkFlags = 0x2;
 pub const VK_MEMORY_PROPERTY_HOST_COHERENT_BIT: VkFlags = 0x4;
 pub const VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT: VkFlags = 0x1;
 pub const VK_MEMORY_PROPERTY_HOST_CACHED_BIT: VkFlags = 0x8;
+/// Memory the driver gives only when it is needed: for attachments that
+/// live on the tiles of a phone's GPU and are never stored.
+pub const VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT: VkFlags = 0x10;
 
 pub const VK_BUFFER_USAGE_TRANSFER_SRC_BIT: VkFlags = 0x1;
 pub const VK_BUFFER_USAGE_TRANSFER_DST_BIT: VkFlags = 0x2;
