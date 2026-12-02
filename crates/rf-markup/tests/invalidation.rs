@@ -354,3 +354,25 @@ fn a_child_list_change_reaches_the_siblings_after() {
     // no sibling combinator: nothing (also for a `::before` rule)
     assert!(children(".a .b { color: red } .a > .b { color: red } .a::before { content: 'x' }").later.is_none());
 }
+
+/// A `:has()` in an `:is()`, `:where()` or `:not()` with no name next to
+/// it is on the element of the compound around it: only the elements
+/// that compound fits are its subjects. (With no subject of its own it
+/// was on every element: a new `svg` anywhere restyled every node above
+/// it, up to the root.)
+#[test]
+fn a_has_inside_is_takes_the_compound_around_it() {
+    let (t, [root, main, title, b1]) = tree();
+    let ix = index(".panel .btn:is(:has(svg), :has(.dot)) { color: red } .title:not(:has(> i)) { color: red } :is(.btn .x:has(b)) { color: red } :has(u) { color: red }");
+    let subjects = |k: usize| [root, main, title, b1].map(|n| ix.has_rules()[k].is_subject(t.el(n)));
+    // (`:has(svg)` and `:has(.dot)`: on `.btn`)
+    assert_eq!(subjects(0), [false, false, false, true]);
+    assert_eq!(subjects(1), [false, false, false, true]);
+    // (`:not(:has(> i))`: on `.title`)
+    assert_eq!(subjects(2), [false, false, true, false]);
+    // (a compound with a name keeps it: `.x`)
+    assert_eq!(subjects(3), [false; 4]);
+    // (no compound around it: every element)
+    assert_eq!(subjects(4), [true; 4]);
+    assert_eq!(ix.has_rules().len(), 5);
+}
