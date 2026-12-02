@@ -17,7 +17,7 @@
 //!   answers pings itself; a ping it sends has no payload, so its pong
 //!   comes back empty.
 
-use super::{Head, Io, Transport, Wire, WireBody, WsConn, WsFrame, WsWire, time_left, ws_http_url};
+use super::{Head, Io, Transport, Wire, WireBody, WsConn, WsFrame, WsWire, check_before, time_left, ws_http_url};
 use crate::{Error, Headers};
 use rf_objc::{ClassBuilder, Id, NIL, NO, Obj, Pool, Sel, array_items, block1, block2, call_block1, call_block2, class, encoding, error_text, get_ivar, imp, msg, nsstring, sel, set_ivar, string_from};
 use std::ffi::c_void;
@@ -318,17 +318,6 @@ unsafe fn url_request(method: &str, url: &str, headers: &Headers, timeout: Optio
         }
         Ok(r)
     }
-}
-
-/// Looks the host up and checks every address (Foundation cannot say
-/// which one it uses).
-fn check_before(url: &str, check: &mut dyn FnMut(std::net::IpAddr) -> Result<(), Error>) -> Result<(), Error> {
-    use std::net::ToSocketAddrs;
-    let u = rf_http::parse_url(url)?;
-    for a in (u.host, u.port).to_socket_addrs().map_err(|e| Error::Io(format!("cannot resolve {}: {e}", u.host)))? {
-        check(a.ip())?;
-    }
-    Ok(())
 }
 
 /// A task and its session, cancelled and let go on drop.
