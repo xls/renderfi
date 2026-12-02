@@ -186,6 +186,39 @@ pub(crate) fn shape_declarations(index: Option<&rf_markup::StyleIndex>, host: El
         }
     }
     over.sort_by_key(|o| o.0);
+    // the names of the picture's elements: a rule that needs a name that
+    // neither the page nor the picture has is not tested (`StyleIndex::shape_declarations`;
+    // not when bound attributes add names)
+    let picture: rf_util::FastSet<(u8, &str)> = match over.is_empty() && props.is_empty() {
+        false => Default::default(),
+        true => shapes
+            .iter()
+            .flat_map(|s| {
+                let attrs = s.attrs.iter().flat_map(|(k, v)| {
+                    let words: Box<dyn Iterator<Item = (u8, &str)>> = match k.as_str() {
+                        "class" => Box::new(v.split_ascii_whitespace().map(|c| (2, c))),
+                        "id" => Box::new(std::iter::once((1, v.as_str()))),
+                        _ => Box::new(std::iter::empty()),
+                    };
+                    std::iter::once((3, k.as_str())).chain(words)
+                });
+                std::iter::once((0, s.name.as_str())).chain(attrs)
+            })
+            .collect(),
+    };
+    let kind_of = |k: rf_markup::Name| match k {
+        rf_markup::Name::Tag => 0u8,
+        rf_markup::Name::Id => 1,
+        rf_markup::Name::Class => 2,
+        rf_markup::Name::Attr => 3,
+    };
+    let may_have = |k: rf_markup::Name, name: &str| {
+        host.document_may_have(k, name) || match k {
+            rf_markup::Name::Tag => picture.iter().any(|(kk, n)| *kk == 0 && n.eq_ignore_ascii_case(name)),
+            _ => picture.contains(&(kind_of(k), name)),
+        }
+    };
+    let filter: Option<&dyn Fn(rf_markup::Name, &str) -> bool> = if over.is_empty() && props.is_empty() { Some(&may_have) } else { None };
     let mut out = Vec::new();
     // (the custom properties of each element: None, those of the svg node)
     let mut own_vars: Vec<Option<Arc<Vars>>> = vec![None; shapes.len()];
@@ -196,7 +229,7 @@ pub(crate) fn shape_declarations(index: Option<&rf_markup::StyleIndex>, host: El
         }
         let el = ShapeEl { shapes, i, node: host, outside: false, over: &over };
         let classes: Vec<&str> = el.own_attr("class").map(|c| c.split_ascii_whitespace().collect()).unwrap_or_default();
-        let decls = index.map(|ix| ix.shape_declarations(el, &classes, viewport)).unwrap_or_default();
+        let decls = index.map(|ix| ix.shape_declarations(el, &classes, viewport, filter)).unwrap_or_default();
         let live: Vec<&(u32, String, String, bool)> = props.iter().filter(|p| p.0 == i as u32).collect();
         let style = shapes[i].attr("style").unwrap_or("");
         if decls.is_empty() && live.is_empty() && !style.contains("--") {

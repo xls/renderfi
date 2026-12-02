@@ -11,9 +11,10 @@
 //! - The style pass keeps the absolute nodes of a web page that have an
 //!   inset (`top`, `left`, ...): `FrameState::cb_nodes`.
 //! - After the places of all boxes are known, `place_in_containing_blocks`
-//!   looks at each, in tree order: after a change of the tree or of the
-//!   window all of them, else those with a box laid out or moved in this
-//!   update on their way up to their containing block (the node, its
+//!   looks at each, in tree order: after a change of the window all of
+//!   them, else those with a box laid out or moved in this update (a new
+//!   node, the children of a parent whose list changed) on their way up to
+//!   their containing block (the node, its
 //!   parent, the nodes between, the block). A feed of cards with a
 //!   picture placed in each pays for the cards that changed. When its parent is an HTML element that
 //!   is not positioned, it finds the containing block above and places the
@@ -33,12 +34,15 @@ impl FrameState {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn place_in_containing_blocks(&mut self, ctx: &Context, fonts: &FontCollection, font_set: Option<FontSet>, inputs: &StyleInputs, types: TextTypes, root: NodeId, moved: &FastSet<NodeId>) {
         rf_trace::zone!("ui.containing");
-        let key = Some((ctx.structure_version(), self.layout_key.1, self.layout_key.2));
+        // (a new node, one taken out or moved changes the boxes of its
+        // parent's children: those boxes are in `moved`)
+        let key = Some((self.layout_key.1, self.layout_key.2));
         let all = key != self.cb_key;
-        if all {
+        if ctx.structure_version() != self.cb_tree {
             self.cb_nodes.retain(|&n| ctx.node(n).is_some());
-            self.cb_key = key;
+            self.cb_tree = ctx.structure_version();
         }
+        self.cb_key = key;
         let todo: Vec<NodeId> = match all {
             true => self.cb_nodes.iter().copied().collect(),
             false => self.cb_nodes.iter().copied().filter(|&n| self.block_moved(ctx, n, moved)).collect(),

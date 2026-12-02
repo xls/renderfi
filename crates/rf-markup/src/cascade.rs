@@ -276,10 +276,13 @@ struct ShapeRules {
     by_class: FxMap<String, Vec<u32>>,
     by_tag: FxMap<String, Vec<u32>>,
     rest: Vec<u32>,
+    /// Per rule: the names its selector needs (see `needs`).
+    needs: Vec<Box<[(crate::Name, Box<str>)]>>,
 }
 
 impl ShapeRules {
     fn add(&mut self, sel: Selector, key: u64, rule: u32) {
+        self.needs.push(needs(&sel));
         let at = self.rules.len() as u32;
         let last = sel.parts.last().expect("a selector has a compound");
         if let Some(id) = &last.id {
@@ -1080,11 +1083,17 @@ impl Index {
     /// give `el` (an element of a picture with the classes `classes`), in
     /// cascade order: the normal ones, then the `!important` ones. Only
     /// [`SHAPE_PROPERTIES`] and custom properties.
-    pub(crate) fn shape_declarations<E: Element>(&self, el: E, classes: &[&str], viewport: (f32, f32)) -> Vec<&Declaration> {
+    pub(crate) fn shape_declarations<E: Element>(&self, el: E, classes: &[&str], viewport: (f32, f32), may_have: Option<&dyn Fn(crate::Name, &str) -> bool>) -> Vec<&Declaration> {
         let sr = &self.shape_rules;
         let mut hits: Vec<(u64, u32)> = Vec::new();
         let mut test = |list: &[u32]| {
             for &k in list {
+                // (a rule for another screen: a name it needs is nowhere)
+                if let Some(has) = may_have
+                    && !sr.needs[k as usize].iter().all(|(kind, name)| has(*kind, name))
+                {
+                    continue;
+                }
                 let (sel, key, r) = &sr.rules[k as usize];
                 let rule = &self.rules[*r as usize];
                 if rule.container.is_none() && rule.media.as_ref().is_none_or(|m| m.matches(viewport)) && crate::selector::matches(sel, el, Some(rule.scope)) {

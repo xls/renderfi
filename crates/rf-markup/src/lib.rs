@@ -2178,8 +2178,13 @@ impl StyleIndex {
     /// picture whose parents lead to the svg node and on up the tree, with
     /// the classes `classes`: the normal ones in cascade order, then the
     /// `!important` ones. Only [`SHAPE_PROPERTIES`] and custom properties.
-    pub fn shape_declarations<E: Element>(&self, element: E, classes: &[&str], viewport: (f32, f32)) -> Vec<&Declaration> {
-        self.inner.shape_declarations(element, classes, viewport)
+    ///
+    /// `may_have`: whether the document or the picture has an element with
+    /// a name (a tag, an id, a class, an attribute). A rule that needs a
+    /// name that is nowhere is passed over without a test: the rules of a
+    /// large app are mostly for other screens. `None`: every rule is tested.
+    pub fn shape_declarations<E: Element>(&self, element: E, classes: &[&str], viewport: (f32, f32), may_have: Option<&dyn Fn(Name, &str) -> bool>) -> Vec<&Declaration> {
+        self.inner.shape_declarations(element, classes, viewport, may_have)
     }
 
     pub fn cascade_matched<'a>(&'a self, matched: &[(u64, u32)], inline: &'a [Declaration], parent_vars: &Vars, out: &mut Vec<Won<'a>>) -> Option<Vars> {

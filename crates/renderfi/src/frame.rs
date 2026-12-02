@@ -1290,11 +1290,13 @@ pub(crate) struct FrameState {
     /// The absolute nodes of a web page (HTML preset) with an inset: their
     /// containing block may be above their parent (containing.rs).
     cb_nodes: FastSet<NodeId>,
-    /// What the last placing of `cb_nodes` was made with: the structure
-    /// version and the window size. Another one places every node again;
-    /// with the same, only the nodes with a moved box on their way up to
-    /// their containing block (containing.rs).
-    cb_key: Option<(u64, u32, u32)>,
+    /// What the last placing of `cb_nodes` was made with: the window
+    /// size. Another one places every node again; with the same, only the
+    /// nodes with a moved box on their way up to their containing block
+    /// (containing.rs).
+    cb_key: Option<(u32, u32)>,
+    /// The structure version when `cb_nodes` lost its gone nodes.
+    cb_tree: u64,
     /// Of those placed against a block above the parent: the box rf-layout
     /// gave them and the box they got (containing.rs).
     cb_static: FastMap<NodeId, (L::Rect, L::Rect)>,
@@ -9057,9 +9059,8 @@ impl FrameState {
             [i.left, i.right, i.top, i.bottom].iter().any(|d| *d != L::Dimension::Auto)
         };
         if in_block {
-            if self.cb_nodes.insert(id) {
-                self.cb_key = None;
-            }
+            // (a node new here was styled with a layout change: it is laid out)
+            self.cb_nodes.insert(id);
         } else if !self.cb_nodes.is_empty() && self.cb_nodes.remove(&id) {
             self.cb_static.remove(&id);
         }
@@ -9122,7 +9123,9 @@ impl FrameState {
             if let Some(v) = &picture {
                 let mut len = self.len_env(cs.text.font_size, self.root_font, pass.viewport);
                 len.dark = if cs.text.rare != 0 { cs.text.rare().dark(pass.inputs.dark) } else { pass.inputs.dark };
-                let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL, names: None };
+                // (with the names in use: the rules for the shapes that need
+                // a name nowhere on the page or in the picture are passed over)
+                let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL, names: Some(&self.names_in_use) };
                 shapes = crate::svg_shapes::shape_declarations(rules, El { ctx, id, env: &env }, v.shapes(), live.unwrap_or(""), &vars, &len, pass.viewport);
                 if self.animator.move_shapes(id, &mut shapes, v.shapes(), pass.inputs.keyframes, &vars, &len, pass.inputs.now, &mut pass.warnings) {
                     pass.any_running = true;
