@@ -1942,14 +1942,17 @@ impl Sheet {
     }
 }
 
-/// The last style computed per node type and sheet, with what it was
-/// computed from: a node of that type with that sheet, the same inherited
-/// text and the same units (`rem`, viewport, container) gets the same
-/// style when nothing set on the node itself is a style property. Such
-/// nodes share the style without computing or comparing it again.
+/// The styles computed last per node type and sheet, each with what it
+/// was computed from: a node of that type with that sheet, the same
+/// inherited text, the same units (`rem`, viewport, container) and the
+/// same style properties set on the node itself gets the same style.
+/// Such nodes share the style without computing or comparing it again.
+/// A few are kept per type and sheet (`ALIKE_STYLES`): the texts of a
+/// row stand under parents with other fonts, and the row after it has
+/// the same ones.
 #[derive(Default)]
 struct ComputeCache {
-    styles: FastMap<(TypeId, usize), Computed>,
+    styles: FastMap<(TypeId, usize), Vec<Computed>>,
     /// By atom number: 1 = a style property, 2 = not one (it changes no
     /// style: `text`, `class`...), 0 = not known yet. Learned from
     /// `style::compute_layered_own`.
@@ -1962,15 +1965,22 @@ struct Computed {
     parent_text: TextStyle,
     /// `rem`, viewport and container sizes and `rlh`, as bits.
     units: [u32; 6],
+    /// The style properties that were set on the node (`display` of a
+    /// `<show>`, the `style` of a part that every row has), in the
+    /// node's order.
+    own: Box<[(Atom, Value)]>,
     /// The units the style used (`LenEnv::used`).
     used: u8,
     style: Arc<ComputedStyle>,
 }
 
+/// Styles kept per node type and sheet (`ComputeCache`).
+const ALIKE_STYLES: usize = 16;
+
 impl ComputeCache {
     /// (the cache holds the shared values of its styles, see `rf_core::intern`)
     fn clear(&mut self) {
-        for c in self.styles.values() {
+        for c in self.styles.values().flatten() {
             TextStyle::unpin(c.style.text.handles());
         }
         self.styles.clear();
@@ -1984,9 +1994,23 @@ impl ComputeCache {
         self.kinds[i] = if style { 1 } else { 2 };
     }
 
-    /// None of `props` (set on a node) is known to be a style property.
-    fn plain(&self, props: &[(Atom, Value)]) -> bool {
-        props.iter().all(|(a, _)| self.kinds.get(a.0 as usize) == Some(&2))
+    /// It is known of each of `props` (set on a node) whether it is a style property.
+    fn known(&self, props: &[(Atom, Value)]) -> bool {
+        props.iter().all(|(a, _)| self.kinds.get(a.0 as usize).is_some_and(|k| *k != 0))
+    }
+
+    /// The style properties among `props` (set on a node) are `own`, with
+    /// the same values. False when one of `props` is not known yet.
+    fn same_own(&self, props: &[(Atom, Value)], own: &[(Atom, Value)]) -> bool {
+        let mut own = own.iter();
+        for p in props {
+            match self.kinds.get(p.0.0 as usize) {
+                Some(2) => {}
+                Some(1) if own.next() == Some(p) => {}
+                _ => return false,
+            }
+        }
+        own.next().is_none()
     }
 
     fn units(env: &rf_core::LenEnv) -> [u32; 6] {
@@ -1997,18 +2021,34 @@ impl ComputeCache {
         (ty, sheet.map_or(0, |s| Arc::as_ptr(s) as usize))
     }
 
-    fn get(&self, ty: TypeId, sheet: Option<&Arc<Sheet>>, parent_text: &TextStyle, env: &rf_core::LenEnv) -> Option<(Arc<ComputedStyle>, u8)> {
-        let c = self.styles.get(&Self::key(ty, sheet))?;
-        (c.units == Self::units(env) && c.parent_text == *parent_text).then(|| (c.style.clone(), c.used))
+    /// The style kept for a node of type `ty` with `sheet` and the set
+    /// properties `props`, under `parent_text` and the units of `env`.
+    fn get(&self, ty: TypeId, sheet: Option<&Arc<Sheet>>, props: &[(Atom, Value)], parent_text: &TextStyle, env: &rf_core::LenEnv) -> Option<(Arc<ComputedStyle>, u8)> {
+        let list = self.styles.get(&Self::key(ty, sheet))?;
+        let units = Self::units(env);
+        let c = list.iter().find(|c| c.units == units && c.parent_text == *parent_text && self.same_own(props, &c.own))?;
+        Some((c.style.clone(), c.used))
     }
 
-    fn put(&mut self, ty: TypeId, sheet: Option<&Arc<Sheet>>, parent_text: &TextStyle, env: &rf_core::LenEnv, style: &Arc<ComputedStyle>) {
+    /// Keep `style` (see `get`). Call it when `known(props)`.
+    fn put(&mut self, ty: TypeId, sheet: Option<&Arc<Sheet>>, props: &[(Atom, Value)], parent_text: &TextStyle, env: &rf_core::LenEnv, style: &Arc<ComputedStyle>) {
         if self.styles.len() >= SHEET_CACHE_MAX {
             self.clear();
         }
-        let c = Computed { _sheet: sheet.cloned(), parent_text: *parent_text, units: Self::units(env), used: env.used.get(), style: style.clone() };
+        let own: Box<[(Atom, Value)]> = props.iter().filter(|(a, _)| self.kinds.get(a.0 as usize) == Some(&1)).cloned().collect();
+        let c = Computed { _sheet: sheet.cloned(), parent_text: *parent_text, units: Self::units(env), own, used: env.used.get(), style: style.clone() };
         TextStyle::pin(style.text.handles());
-        if let Some(old) = self.styles.insert(Self::key(ty, sheet), c) {
+        let list = self.styles.entry(Self::key(ty, sheet)).or_default();
+        // (the same node again: in its place; else the oldest one goes)
+        let old = match list.iter().position(|o| o.units == c.units && o.parent_text == c.parent_text && o.own == c.own) {
+            Some(i) => Some(std::mem::replace(&mut list[i], c)),
+            None => {
+                let old = (list.len() >= ALIKE_STYLES).then(|| list.remove(0));
+                list.push(c);
+                old
+            }
+        };
+        if let Some(old) = old {
             TextStyle::unpin(old.style.text.handles());
         }
     }
@@ -9024,12 +9064,12 @@ impl FrameState {
         if !self.containers.is_empty() && pass.inputs.index.is_some_and(|i| i.has_container_queries()) {
             env.container = self.container_of(ctx, id).unwrap_or(pass.viewport);
         }
-        // Alike nodes (the same type and sheet, the same inherited text, no
-        // style property set on the node itself) get one shared style: it
-        // is computed once (see `ComputeCache`).
+        // Alike nodes (the same type and sheet, the same inherited text, the
+        // same style properties set on the node itself) get one shared
+        // style: it is computed once (see `ComputeCache`).
         let alike = moved.is_none() && transition.is_none() && animation.is_none() && id != pass.root && (self.contained.is_empty() || !self.contained.contains_key(&id));
-        let found = match alike && self.computed.plain(node_props) {
-            true => self.computed.get(ty, sheet.as_ref(), &parent.text, &env),
+        let found = match alike {
+            true => self.computed.get(ty, sheet.as_ref(), node_props, &parent.text, &env),
             false => None,
         };
         let hit = found.is_some();
@@ -9057,12 +9097,12 @@ impl FrameState {
                     }
                 }
                 // (the first node of a kind teaches which of its values are style properties)
-                if alike && pass.warnings.len() == warned && self.computed.plain(node_props) {
+                if alike && pass.warnings.len() == warned && self.computed.known(node_props) {
                     // (one copy: the style the last node of this kind got, when it is the same)
                     if let Some(c) = self.style_cache.get(&ComputeCache::key(ty, sheet.as_ref())).filter(|c| ***c == *cs) {
                         cs = c.clone();
                     }
-                    self.computed.put(ty, sheet.as_ref(), &parent.text, &env, &cs);
+                    self.computed.put(ty, sheet.as_ref(), node_props, &parent.text, &env, &cs);
                 }
                 cs
             }

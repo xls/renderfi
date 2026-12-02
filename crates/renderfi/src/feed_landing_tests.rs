@@ -60,6 +60,10 @@ fn new_rows_cost_the_same_at_the_end_of_a_long_list() {
     // takes the sheet of the card before; a button with `font: inherit`
     // takes the sheet of a button that read the same font above)
     assert!(short.sheets <= 3 * NEW as u64, "{} sheets made for {NEW} new rows", short.sheets);
+    // (a `<show>` has `display` set on it, a picture a `style`, a text
+    // stands under one of a few fonts: each takes the style of the alike
+    // node of the row before)
+    assert!(short.computed <= 5 * NEW as u64, "{} styles computed for {NEW} new rows", short.computed);
     assert!(short.rule_tests <= RULE_TESTS * nodes, "{} rules asked for {nodes} new nodes: over {RULE_TESTS} per node", short.rule_tests);
     // (the names in use follow the tree: the new nodes, and the nodes around them that changed)
     assert!(short.named <= nodes + 3 * NEW as u64, "the names of {} nodes were read for {nodes} new nodes", short.named);
