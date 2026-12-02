@@ -369,16 +369,22 @@ version = "0.1.0"
 dependencies = [
  "renderfi",
  "rf-inspect",
+ "rf-trace",
+ "rf-util",
 ]
 
 [[package]]
 name = "rf-inspect-ui"
 version = "0.1.0"
 dependencies = [
+ "renderfi",
  "rf-app",
  "rf-inspect",
  "rf-inspector",
  "rf-platform",
+ "rf-profiler",
+ "rf-testkit",
+ "rf-trace",
  "rf-util",
 ]
 
