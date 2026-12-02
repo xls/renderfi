@@ -854,6 +854,9 @@ struct InkGroups {
 const GROUP: usize = if cfg!(test) { 3 } else { 32 };
 /// A node gets groups from this many children on.
 const GROUPED: usize = if cfg!(test) { 7 } else { 256 };
+/// The same for `near_nodes` (the observers of a feed): it runs in each
+/// scroll frame, and a test of a group's box is all it does per group.
+const NEAR_GROUPED: usize = if cfg!(test) { 7 } else { 64 };
 /// With more searches for the group of a child than this, the groups of a
 /// node are forgotten (a search looks through the children; most children
 /// are found at the place noted for them, `Ink::place`).
@@ -1287,6 +1290,11 @@ pub(crate) struct FrameState {
     /// The absolute nodes of a web page (HTML preset) with an inset: their
     /// containing block may be above their parent (containing.rs).
     cb_nodes: FastSet<NodeId>,
+    /// What the last placing of `cb_nodes` was made with: the structure
+    /// version and the window size. Another one places every node again;
+    /// with the same, only the nodes with a moved box on their way up to
+    /// their containing block (containing.rs).
+    cb_key: Option<(u64, u32, u32)>,
     /// Of those placed against a block above the parent: the box rf-layout
     /// gave them and the box they got (containing.rs).
     cb_static: FastMap<NodeId, (L::Rect, L::Rect)>,
@@ -6845,6 +6853,7 @@ impl FrameState {
         self.anchor_named.clear();
         self.cb_nodes.clear();
         self.cb_static.clear();
+        self.cb_key = None;
         self.cb_text.clear();
         self.attached.clear();
         self.layers.clear();
@@ -9045,7 +9054,9 @@ impl FrameState {
             [i.left, i.right, i.top, i.bottom].iter().any(|d| *d != L::Dimension::Auto)
         };
         if in_block {
-            self.cb_nodes.insert(id);
+            if self.cb_nodes.insert(id) {
+                self.cb_key = None;
+            }
         } else if !self.cb_nodes.is_empty() && self.cb_nodes.remove(&id) {
             self.cb_static.remove(&id);
         }
@@ -10208,7 +10219,12 @@ impl FrameState {
         // absolute nodes of a web page whose containing block is above
         // their parent (containing.rs)
         if !self.cb_nodes.is_empty() || !self.cb_text.is_empty() {
-            self.place_in_containing_blocks(ctx, fonts, font_set, inputs, types, root);
+            // (the boxes this update laid out or moved)
+            let mut moved: FastSet<NodeId> = rebuild.iter().copied().collect();
+            moved.extend(relaid.iter().copied());
+            moved.extend(changed.iter().map(|c| c.0));
+            moved.extend(self.local.get_mut().changed.iter().map(|c| c.0));
+            self.place_in_containing_blocks(ctx, fonts, font_set, inputs, types, root, &moved);
         }
         // anchored nodes: placed next to their anchors, now that every
         // other box has its place (anchor_pos.rs)
@@ -10227,8 +10243,15 @@ impl FrameState {
         self.resolve_offsets(ctx);
         self.lift_positioned(ctx);
         // (a new layout may change what the layers read: which nodes have
-        // a box, which are spans)
-        if self.layers_wanted(ctx, true) {
+        // a box, which are spans; only for the nodes it laid out or moved,
+        // and only the ones on `lift_path` count, with the styles there. A picture that lands in
+        // a card of a long feed does not make the layers again)
+        let lift_touched = layers_touched || !self.lift_path.is_empty() && {
+            let path = &self.lift_path;
+            let local = self.local.get_mut();
+            relaid.iter().chain(&todo).chain(changed.iter().map(|c| &c.0)).chain(local.changed.iter().map(|c| &c.0)).any(|n| path.contains(n))
+        };
+        if self.layers_wanted(ctx, lift_touched) {
             self.build_layers(ctx, root);
         }
         self.step_glides(inputs.now);
@@ -11568,6 +11591,8 @@ impl FrameState {
         }
         self.ink_sync(ctx);
         let mut ink = std::mem::take(&mut self.ink.get_mut().at);
+        let mut groups = std::mem::take(&mut self.ink.get_mut().groups);
+        let mut place = std::mem::take(&mut self.ink.get_mut().place);
         // (node, scroll offset above, the clip, nothing is left out below)
         let mut stack: Vec<(NodeId, (f32, f32), Bounds, bool)> = vec![(root, (0.0, 0.0), view, true)];
         while let Some((id, mut off, mut clip, mut cull)) = stack.pop() {
@@ -11577,7 +11602,9 @@ impl FrameState {
             let Some(n) = ctx.node(id).filter(|n| !n.children.is_empty()) else { continue };
             let Some(l) = self.layout(id) else { continue };
             let ps = &l.style.paint;
-            if ps.transform.is_some() || l.transform_animating || l.layout_animating || l.placing().is_some() || l.child_space().is_some() || self.lifted.contains(&id) || self.fixed.contains(&id) || self.sticky.contains(&id) || self.glides.offset(id).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&id)) {
+            // (a box with a `z-index` or an absolute one drawn after its
+            // siblings is drawn at its layout place: it does not count)
+            if ps.transform.is_some() || l.transform_animating || l.layout_animating || l.placing().is_some() || l.child_space().is_some() || self.fixed.contains(&id) || self.sticky.contains(&id) || self.glides.offset(id).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&id)) {
                 cull = false;
             }
             if ps.clip {
@@ -11591,14 +11618,30 @@ impl FrameState {
                     off = (off.0 + s.0, off.1 + s.1);
                 }
             }
-            for &c in n.children.iter().rev() {
-                if cull && outside(self.ink_of(ctx, &mut ink, c), off, clip) {
+            // (many children, a feed's cards: a group of them at a time,
+            // so a scroll frame does not look at every card)
+            let kids = &n.children;
+            let grouped = (cull && kids.len() >= NEAR_GROUPED).then(|| {
+                let kept = groups.remove(&id);
+                self.ink_groups(ctx, &mut ink, &mut place, kept, kids)
+            });
+            for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
+                if grouped.as_ref().is_some_and(|g| outside(g.bounds[k].unwrap_or(ALL), off, clip)) {
                     continue;
                 }
-                stack.push((c, off, clip, cull));
+                for &c in chunk.iter().rev() {
+                    if cull && outside(self.ink_of(ctx, &mut ink, c), off, clip) {
+                        continue;
+                    }
+                    stack.push((c, off, clip, cull));
+                }
+            }
+            if let Some(g) = grouped {
+                groups.insert(id, g);
             }
         }
-        self.ink.get_mut().at = ink;
+        let kept = self.ink.get_mut();
+        (kept.at, kept.groups, kept.place) = (ink, groups, place);
         true
     }
 

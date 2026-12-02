@@ -35,7 +35,7 @@
 use crate::skip::Inside;
 use crate::{Action, Error, NodeId, Rect, Ui, Value, atoms};
 use rf_core::Atom;
-use rf_util::FastMap;
+use rf_util::{FastMap, FastSet};
 use std::sync::Arc;
 
 /// A box as (left, top, right, bottom).
@@ -248,6 +248,14 @@ struct Intersect {
     nodes: FastMap<NodeId, Seen>,
     /// The parents of the nodes, with their groups (`None`: to be made).
     parents: FastMap<NodeId, Option<Groups>>,
+    /// The parents that may have a node in view or past a threshold, or
+    /// groups to be made: each pass looks at them (a node may have left),
+    /// without a look at every parent. It may hold more than those.
+    hot: FastSet<NodeId>,
+    /// The structure version (`Context::structure_version`) when the
+    /// nodes were last filed under their parents: a layout with the same
+    /// tree files none.
+    filed: u64,
     /// A node is new: look at all of them.
     fresh: bool,
 }
@@ -397,6 +405,7 @@ impl Observers {
                 i.fresh = true;
                 if let Some(p) = parent {
                     i.parents.insert(p, None);
+                    i.hot.insert(p);
                 }
             }
         }
@@ -483,7 +492,7 @@ impl Ui {
                 if thresholds.is_empty() {
                     thresholds.push(0.0);
                 }
-                Body::Intersect(Intersect { root: info.root, margin: parse_margin(info.root_margin)?, scroll_margin: parse_margin(info.scroll_margin)?, thresholds, nodes: FastMap::default(), parents: FastMap::default(), fresh: false })
+                Body::Intersect(Intersect { root: info.root, margin: parse_margin(info.root_margin)?, scroll_margin: parse_margin(info.scroll_margin)?, thresholds, nodes: FastMap::default(), parents: FastMap::default(), hot: FastSet::default(), filed: 0, fresh: false })
             }
         };
         Ok(self.observers.add(info.owner, body, used))
@@ -514,6 +523,7 @@ impl Ui {
             Body::Intersect(i) => {
                 i.nodes.clear();
                 i.parents.clear();
+                i.hot.clear();
             }
         }
         self.observers.entries.retain(|e| e.observer != observer);
@@ -812,10 +822,15 @@ impl Ui {
                     for &n in i.nodes.keys() {
                         if let Some(p) = ctx.node(n).and_then(|x| x.parent) {
                             let kept = i.parents.remove(&p).flatten();
+                            if kept.is_none() {
+                                i.hot.insert(p);
+                            }
                             parents.entry(p).or_insert(kept);
                         }
                     }
                     i.parents = parents;
+                    let parents = &i.parents;
+                    i.hot.retain(|p| parents.contains_key(p));
                 }
             }
         }
@@ -969,7 +984,11 @@ impl Ui {
         // (take the state out, so the frame can be read while it changes)
         let mut nodes = std::mem::take(&mut io.nodes);
         let mut parents = std::mem::take(&mut io.parents);
+        let mut hot = std::mem::take(&mut io.hot);
         let (root, margin, scroll_margin, thresholds, fresh) = (io.root, io.margin, io.scroll_margin, std::mem::take(&mut io.thresholds), std::mem::replace(&mut io.fresh, false));
+        let structure = self.ctx.structure_version();
+        let refile = fresh || (relaid && io.filed != structure);
+        io.filed = structure;
         let root_view = self.root_view(root, &margin);
         let view = root_view.map(|v| v.0);
         let grow = root_view.map_or([0.0; 4], |v| v.1);
@@ -1002,8 +1021,9 @@ impl Ui {
         };
         let parent_list: Vec<NodeId> = match near {
             Some(found) => {
-                let hot = parents.iter().filter(|(_, g)| g.as_ref().is_none_or(|g| g.groups.iter().any(|x| x.1 > 0))).map(|(&p, _)| p);
-                let mut list: Vec<NodeId> = hot.chain(found).collect();
+                // (`hot`: kept from pass to pass, so this does not grow
+                // with the number of parents)
+                let mut list: Vec<NodeId> = hot.iter().copied().chain(found).collect();
                 list.sort_unstable();
                 list.dedup();
                 list
@@ -1015,6 +1035,7 @@ impl Ui {
         for parent in parent_list {
             let Some(kids) = self.ctx.node(parent).map(|n| n.children.clone()) else {
                 parents.remove(&parent);
+                hot.remove(&parent);
                 continue;
             };
             let mut groups = match parents.get_mut(&parent).and_then(Option::take).filter(|g| g.children == kids.len() && !relaid) {
@@ -1069,14 +1090,19 @@ impl Ui {
                 }
                 group.1 = hot;
             }
+            match groups.groups.iter().any(|g| g.1 > 0) {
+                true => hot.insert(parent),
+                false => hot.remove(&parent),
+            };
             parents.insert(parent, Some(groups));
         }
         // nodes whose parent is not filed (a node observed before it had
         // one; a node that moved comes with a new layout)
-        let filed: Vec<NodeId> = if fresh || relaid { nodes.keys().copied().filter(|n| self.ctx.node(*n).and_then(|x| x.parent).is_none_or(|p| !parents.contains_key(&p))).collect() } else { Vec::new() };
+        let filed: Vec<NodeId> = if refile { nodes.keys().copied().filter(|n| self.ctx.node(*n).and_then(|x| x.parent).is_none_or(|p| !parents.contains_key(&p))).collect() } else { Vec::new() };
         for n in filed {
             if let Some(p) = self.ctx.node(n).and_then(|x| x.parent) {
                 parents.insert(p, None);
+                hot.insert(p);
                 if let Some(Some(o)) = self.observers.list.get_mut(slot)
                     && let Body::Intersect(io) = &mut o.body
                 {
@@ -1093,12 +1119,23 @@ impl Ui {
         if let Some(Some(o)) = self.observers.list.get_mut(slot)
             && let Body::Intersect(io) = &mut o.body
         {
-            // (nodes observed while the state was out are in `io.nodes`)
-            for (n, s) in nodes {
-                io.nodes.entry(n).or_insert(s);
+            // (nodes observed while the state was out are in `io.nodes`;
+            // nearly always there are none: the maps go back as they are)
+            match io.nodes.is_empty() {
+                true => io.nodes = nodes,
+                false => nodes.into_iter().for_each(|(n, s)| {
+                    io.nodes.entry(n).or_insert(s);
+                }),
             }
-            for (p, g) in parents {
-                io.parents.entry(p).or_insert(g);
+            match io.parents.is_empty() {
+                true => io.parents = parents,
+                false => parents.into_iter().for_each(|(p, g)| {
+                    io.parents.entry(p).or_insert(g);
+                }),
+            }
+            match io.hot.is_empty() {
+                true => io.hot = hot,
+                false => io.hot.extend(hot),
             }
             io.thresholds = thresholds;
         }

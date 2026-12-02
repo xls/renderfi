@@ -11,7 +11,11 @@
 //! - The style pass keeps the absolute nodes of a web page that have an
 //!   inset (`top`, `left`, ...): `FrameState::cb_nodes`.
 //! - After the places of all boxes are known, `place_in_containing_blocks`
-//!   looks at each, in tree order. When its parent is an HTML element that
+//!   looks at each, in tree order: after a change of the tree or of the
+//!   window all of them, else those with a box laid out or moved in this
+//!   update on their way up to their containing block (the node, its
+//!   parent, the nodes between, the block). A feed of cards with a
+//!   picture placed in each pays for the cards that changed. When its parent is an HTML element that
 //!   is not positioned, it finds the containing block above and places the
 //!   node again: on each axis with an inset against that block's padding
 //!   box (a box with both insets and an `auto` size is as large as the room
@@ -26,10 +30,20 @@ use super::*;
 impl FrameState {
     /// Place the absolute nodes of a web page whose containing block is not
     /// their parent (see the module docs).
-    pub(super) fn place_in_containing_blocks(&mut self, ctx: &Context, fonts: &FontCollection, font_set: Option<FontSet>, inputs: &StyleInputs, types: TextTypes, root: NodeId) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn place_in_containing_blocks(&mut self, ctx: &Context, fonts: &FontCollection, font_set: Option<FontSet>, inputs: &StyleInputs, types: TextTypes, root: NodeId, moved: &FastSet<NodeId>) {
         rf_trace::zone!("ui.containing");
-        self.cb_nodes.retain(|&n| ctx.node(n).is_some());
-        for n in tree_order(ctx, self.cb_nodes.iter().copied()) {
+        let key = Some((ctx.structure_version(), self.layout_key.1, self.layout_key.2));
+        let all = key != self.cb_key;
+        if all {
+            self.cb_nodes.retain(|&n| ctx.node(n).is_some());
+            self.cb_key = key;
+        }
+        let todo: Vec<NodeId> = match all {
+            true => self.cb_nodes.iter().copied().collect(),
+            false => self.cb_nodes.iter().copied().filter(|&n| self.block_moved(ctx, n, moved)).collect(),
+        };
+        for n in tree_order(ctx, todo.into_iter()) {
             self.place_in_block(ctx, fonts, font_set, inputs, types, root, n);
         }
         // an absolute node in a text: the text places it when it is built;
@@ -59,6 +73,24 @@ impl FrameState {
         }
         for n in self.local.get_mut().side.drain(..) {
             self.cache.forget(n.index().unwrap());
+        }
+    }
+
+    /// Was a box laid out or moved (`moved`) on the way from the absolute
+    /// node `node` up to its containing block, the block included?
+    fn block_moved(&self, ctx: &Context, node: NodeId, moved: &FastSet<NodeId>) -> bool {
+        let mut cur = node;
+        loop {
+            if moved.contains(&cur) {
+                return true;
+            }
+            if cur != node && self.holds_absolute(ctx, cur) == Some(true) {
+                return false;
+            }
+            match ctx.node(cur).and_then(|n| n.parent) {
+                Some(p) => cur = p,
+                None => return false,
+            }
         }
     }
 
