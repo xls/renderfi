@@ -324,8 +324,10 @@ pub struct AppOptions {
     pub present_mode: Option<PresentMode>,
     /// At most this many frames per second while only an animation asks
     /// for frames; input still gets every display frame
-    /// ([`FrameClock::set_max_fps`]). `None`: `RF_MAX_FPS`, else every
-    /// frame the display has.
+    /// ([`FrameClock::set_max_fps`]). `None`: `RF_MAX_FPS`, else the cap
+    /// of the device profile (60 on a small device,
+    /// `rf_render::gpu::ProfileSettings::max_frame_rate`), else every frame
+    /// the display has.
     pub max_animation_fps: Option<u32>,
 }
 
@@ -370,10 +372,15 @@ impl<U: WindowUi> AppWindow<U> {
             Some(r) => r.for_window(&window),
             None => Renderer::new(&window),
         };
+        // (asked now: the renderer may move to a render thread)
+        let profile_fps = renderer.profile_settings().and_then(|p| p.max_frame_rate);
         let renderer = renderer.with_options(platform, ui.ui().render_threads(), options);
         let mut opened = AppWindow::assemble(platform, window, renderer, desc, ui);
         if options.max_animation_fps.is_some() {
             opened.clock.set_max_fps(options.max_animation_fps);
+        } else if opened.clock.max_fps().is_none() {
+            // neither the app nor `RF_MAX_FPS` set a cap: the device profile's (a small device: 60)
+            opened.clock.set_max_fps(profile_fps);
         }
         Ok(opened)
     }
@@ -1159,6 +1166,19 @@ impl Renderer {
     pub fn gpu(&mut self) -> Option<&mut GpuRenderer> {
         match self {
             Renderer::Gpu { gpu, .. } => Some(gpu),
+            Renderer::Cpu(..) | Renderer::Threaded { .. } => None,
+        }
+    }
+
+    /// The device profile of the GPU renderer and its settings
+    /// (docs/device-profiles.md): the budgets it works with, and the two
+    /// numbers for the layers above it. Give `image_cache_budget` to
+    /// `Ui::set_image_budget`; [`AppWindow::open`] takes `max_frame_rate`
+    /// as the cap of its frame clock. `None` on the CPU renderer and with
+    /// a render thread (ask before the thread starts).
+    pub fn profile_settings(&self) -> Option<rf_render::gpu::ProfileSettings> {
+        match self {
+            Renderer::Gpu { gpu, .. } => Some(gpu.profile_settings()),
             Renderer::Cpu(..) | Renderer::Threaded { .. } => None,
         }
     }

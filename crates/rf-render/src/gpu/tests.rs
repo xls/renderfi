@@ -40,7 +40,7 @@ fn stroke(width: f32) -> StrokeStyle {
 }
 
 fn small() -> Builder {
-    Builder::new(BuilderOptions { page_size: 64, atlas_budget: 64 * 64 * 4, ..Default::default() })
+    Builder::new(BuilderOptions { page_size: 64, atlas_budget: Some(64 * 64 * 4), ..Default::default() })
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn a_page_change_splits_the_batch() {
         dl.rect(Rect::new(0.0, 0.0, 4.0, 4.0), 0.0, Fill::Solid(0xFF00_0000));
         dl.path(path.clone(), [2.0, 0.0, 0.0, 2.0 + i as f32 * 0.01, 0.0, 0.0], Some((Paint::Solid(0xFFFF_FFFF), FillRule::NonZero)), None);
     }
-    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: usize::MAX, ..Default::default() });
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: Some(usize::MAX), ..Default::default() });
     let f = b.build(&dl, &FontCollection::new(), 100, 100, 1.0);
     assert_eq!(
         unmeasured(f.batches),
@@ -308,7 +308,7 @@ fn a_huge_path_is_cut_to_the_clip_and_tiled() {
     // 2000 x 1600 device pixels, far larger than a 64 pixel page
     dl.path(path, [100.0, 0.0, 0.0, 100.0, -500.0, -300.0], Some((Paint::Solid(0xFFFF_FFFF), FillRule::NonZero)), None);
     dl.pop_clip();
-    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: usize::MAX, ..Default::default() });
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: Some(usize::MAX), ..Default::default() });
     let f = b.build(&dl, &FontCollection::new(), 300, 300, 1.0);
     // the clip is 100 x 50: 2 x 1 tiles of at most 64
     let rects: Vec<_> = f.instances.iter().map(|i| i.rect).collect();
@@ -509,7 +509,7 @@ fn images_carry_their_opacity_and_large_ones_join_their_tiles() {
     dl.image_with_opacity(Rect::new(0.0, 0.0, 100.0, 40.0), image.clone(), 0.0); // not seen: no command
     assert_eq!(dl.len(), 4);
     // pages of 64: tiles of 62 with one texel of the next tile
-    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: usize::MAX, ..Default::default() });
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: Some(usize::MAX), ..Default::default() });
     let f = b.build(&dl, &FontCollection::new(), 200, 200, 1.0);
     let got: Vec<_> = f.instances.iter().map(|i| (i.kind, i.color0, i.rect)).collect();
     assert_eq!(
@@ -809,7 +809,7 @@ fn pictures_drawn_again_after_an_atlas_reset_do_not_wait() {
 fn a_reset_of_glyphs_and_paths_keeps_the_pictures() {
     let (fonts, font) = fonts();
     // one page of 64 x 64 for glyphs: the second glyph page is over the budget
-    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: 64 * 64, ..Default::default() });
+    let mut b = Builder::new(BuilderOptions { page_size: 64, atlas_budget: Some(64 * 64), ..Default::default() });
     let picture = Arc::new(crate::Image::new(30, 30, vec![0xFF12_3456; 900]));
     let frame = |b: &mut Builder, word: &str| {
         let mut dl = DisplayList::new();

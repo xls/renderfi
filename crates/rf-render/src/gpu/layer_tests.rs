@@ -477,7 +477,7 @@ fn kept_layers_stay_inside_the_budget_and_the_least_recently_shown_go_first() {
     let none = FontCollection::new();
     let texture = 128 * 128 * 4;
     // room for two pictures
-    let mut b = Builder::new(BuilderOptions { layer_budget: 2 * texture + 100, ..Default::default() });
+    let mut b = Builder::new(BuilderOptions { layer_budget: Some(2 * texture + 100), ..Default::default() });
     // passes that draw a layer's content again
     let drawn = |f: &Frame| f.steps.iter().filter(|s| matches!(s, Step::Draw { target: Some(_), .. })).count();
     let mut build = |shown: &[u64]| {
@@ -501,7 +501,7 @@ fn kept_layers_stay_inside_the_budget_and_the_least_recently_shown_go_first() {
     assert_eq!(build(&[0, 1, 2]), (1, 2, 2 * texture));
     assert_eq!(build(&[0, 1, 2]), (1, 2, 2 * texture));
     // a budget that fits no picture: nothing is kept, every frame draws
-    let mut none_kept = Builder::new(BuilderOptions { layer_budget: texture - 1, ..Default::default() });
+    let mut none_kept = Builder::new(BuilderOptions { layer_budget: Some(texture - 1), ..Default::default() });
     for _ in 0..3 {
         let f = none_kept.build(&kept_layers(&[0, 1]), &none, 800, 200, 1.0);
         assert_eq!((drawn(&f), none_kept.stats().layers_kept, none_kept.stats().layer_bytes), (2, 0, 0));

@@ -749,7 +749,11 @@ impl Builder {
             return Some(pic);
         }
         let edge = if clamp { FLAG_CLAMP } else { 0 };
-        let levels = blur_levels(sigma);
+        // (a profile for small devices blurs a smaller picture: `ProfileSettings::blur_sigma`)
+        let mut levels = blur_levels(sigma);
+        while self.settings.blur_sigma < 4.0 && sigma / (1u32 << levels) as f32 > self.settings.blur_sigma && levels < 12 {
+            levels += 1;
+        }
         for _ in 0..levels {
             let (w, h) = (pic.width.div_ceil(2), pic.height.div_ceil(2));
             let out = self.fx.pool.acquire(w, h)?;
@@ -988,7 +992,7 @@ impl Builder {
         if cache.is_some() && kept.is_none() {
             let texture = size[0].max(1).next_multiple_of(64) as usize * size[1].max(1).next_multiple_of(64) as usize * 4;
             let textures = 1 + layer.mask.is_some() as usize + !ops.is_empty() as usize;
-            if !self.fx.make_room(texture * textures, self.options.layer_budget) {
+            if !self.fx.make_room(texture * textures, self.settings.layer_budget) {
                 cache = None;
             }
         }

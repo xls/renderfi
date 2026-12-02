@@ -351,6 +351,16 @@ A GPU renderer counts what each frame cost in textures. The profiler shows the c
 | `atlas size` | `atlas_bytes` | their bytes now; the CPU and the GPU each hold them |
 | `picture bytes` | `picture_bytes` | the bytes of the pages of pictures now (`picture_budget` is what they may take) |
 | `drawn pixels` | `drawn_pixels` | pixels of the target drawn again (all of them unless the renderer kept the picture of the frame before) |
+| `draw calls recorded` | `draw_calls` | draw calls given to the GPU |
+| `render passes` | `render_passes` | passes into pool textures (effect layers: group opacity, filters, masks, backdrops), the pass into the frame, passes that filled render targets. 1 without effects. A phone's GPU loads and stores the tiles of each pass: keep it small there |
+| `pipeline switches` | `pipeline_switches` | pipelines bound (1 for plain shapes and text) |
+| `texture binds` | `texture_binds` | textures bound for draw calls |
+| `layer copies` | `layer_copies` | copies between pool textures (the pixels behind a backdrop filter or a blend mode) |
+| `instances` | `instances` | quads of the frame |
+| `buffer bytes written` | `buffer_bytes` | bytes of instances and clips written to the GPU's buffers (0 when nothing changed) |
+| `layer bytes` | `layer_bytes` | bytes of the textures that kept layers hold now |
+
+A test harness with no GPU reads the same numbers from `rf_render::gpu::FrameCounter`. It runs the GPU builder on each display list and counts what a GPU renderer would do; it draws nothing. Make one with the options of the renderer, call `counter.frame(list, fonts, width, height, scale, clear)` after `ui.prepare_frame` for each frame, and read the `RenderStats` it gives (the shared GPU test `counts.rs` compares the two frame by frame). Two fields can be a little lower than on a GPU: `buffer_bytes` (a backend writes all of a buffer that it had to make larger) and `upload_bytes` (a backend puts a few bytes between the regions it uploads). `render_passes` has no passes of render targets. The budgets and the profile a renderer uses are in [device-profiles.md](../device-profiles.md).
 
 A healthy scroll makes each picture once, as it comes into view: `pictures made again` and `picture pages cleared` are 0 or rare, and `pictures waiting` goes back to 0 in a few frames. Numbers above 0 in every frame say that the pictures on screen and near it do not fit the picture budget (`BuilderOptions::picture_budget`; by default a sixteenth of the GPU's memory, from 64 MB to 512 MB). `RF_RENDER_LOG=1` prints the budget at the start and a line for each frame that made a picture again or cleared a page.
 - Add your own code: `rf_trace::zone!("scene.update");` times the rest of the scope, `rf_trace::counter!("entities", n)` records a number. Both cost nothing while the profiler is closed.

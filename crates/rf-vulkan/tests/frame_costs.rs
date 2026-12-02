@@ -38,6 +38,7 @@ const BASE: &str = "
 .bar { position: absolute; left: 0; width: 390; height: 88; background-color: #20283080; backdrop-filter: blur(20px); flex-direction: row; align-items: center; padding: 16 }
 .top { top: 0 } .bottom { bottom: 0 }
 .see .card { background-color: #1c232bb0 }
+.sheet { position: absolute; left: 0; top: 0; width: 390; height: 844; background-color: #10141860; backdrop-filter: blur(3px) }
 .bar text { font-size: 20; font-weight: bold; color: #ffffff }
 .para { font-size: 16; color: #d8dee6; line-height: 1.4 }
 .group { flex-direction: column; flex-shrink: 0; border-radius: 12; background-color: #1c232b; overflow: hidden }
@@ -96,6 +97,7 @@ fn scenes() -> Vec<Scene> {
         Scene { name: "feed", what: "60 cards: a picture, two lines of text, a shadow, round corners", markup: page(&cards(60), false), pictures: 60 },
         Scene { name: "glass", what: "the feed under two bars with backdrop-filter: blur(20px)", markup: page(&cards(60), true), pictures: 60 },
         Scene { name: "seethrough", what: "the feed with cards one can see through (the shadow is cut out under the card)", markup: page(&cards(60), false).replacen("class=\"page\"", "class=\"page see\"", 1), pictures: 60 },
+        Scene { name: "frost", what: "the feed under a sheet over all of it with backdrop-filter: blur(3px)", markup: page(&cards(60), false).replacen("</box></box></box>", "</box></box><box class=\"sheet\"/></box>", 1), pictures: 60 },
         Scene { name: "text", what: "120 paragraphs of text", markup: page(&text, false), pictures: 0 },
         Scene { name: "settings", what: "12 groups of 6 rows: an icon, a label, a switch or a value, a line", markup: page(&settings, false), pictures: 0 },
         Scene { name: "opacity", what: "90 tiles with opacity: 0.6 and two things in each (a layer each)", markup: format!(r#"<box class="page"><box id="scroll" class="scroll"><box class="grid">{tiles}</box></box></box>"#), pictures: 0 },
@@ -174,7 +176,7 @@ fn measure(scene: &Scene, full: bool, variant: &str) -> Option<Costs> {
         frame(&mut ui, scroll, &mut gpu, at(n));
     }
     // `RF_COSTS_OUT=<folder>`: the picture of each page, to look at
-    if let Some(folder) = std::env::var_os("RF_COSTS_OUT").filter(|_| !full) {
+    if let Some(folder) = rf_util::env::text("RF_COSTS_OUT").filter(|_| !full) {
         ui.set_scroll_offset(scroll, 0.0, at(40));
         ui.update(SIZE.0, SIZE.1);
         let (list, fonts) = ui.prepare_frame(SIZE.0, SIZE.1);
@@ -240,10 +242,10 @@ fn measure(scene: &Scene, full: bool, variant: &str) -> Option<Costs> {
 #[test]
 #[ignore = "a measurement"]
 fn frame_costs() {
-    let only = std::env::var("RF_COSTS").ok();
-    let compare = std::env::var("RF_COSTS_COMPARE").unwrap_or_else(|_| "now".to_string());
+    let only = rf_util::env::text("RF_COSTS");
+    let compare = rf_util::env::text("RF_COSTS_COMPARE").unwrap_or_else(|| "now".to_string());
     let variants: Vec<&str> = compare.split(',').collect();
-    let rounds: usize = std::env::var("RF_COSTS_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(1);
+    let rounds: usize = rf_util::env::number("RF_COSTS_ROUNDS").unwrap_or(1);
     println!("\nFrame costs, {} x {} px ({} px per pixel)", SIZE.0 * SCALE, SIZE.1 * SCALE, SCALE);
     println!("each page scrolls 7.3 px a frame; numbers are per frame (counts: mean, times: median, in µs)\n");
     for scene in scenes() {
@@ -277,14 +279,29 @@ fn frame_costs() {
 }
 
 /// The renderer options of a variant (`RF_COSTS_COMPARE`).
-fn options(_variant: &str) -> VulkanOptions {
-    VulkanOptions::default()
+fn options(variant: &str) -> VulkanOptions {
+    use rf_render::gpu::DeviceProfile;
+    let mut options = VulkanOptions::default();
+    // the three device profiles (the same on every machine: not the one of this machine)
+    options.builder.profile = Some(match variant {
+        "low" => DeviceProfile::Low,
+        "high" => DeviceProfile::High,
+        _ => DeviceProfile::Normal,
+    });
+    match variant {
+        // large pictures at two pixels per pixel, stretched (`ProfileSettings::picture_density`)
+        "soft-pictures" => options.builder.picture_density = Some(2.0),
+        // blurs from a picture halved once more (`ProfileSettings::blur_sigma`)
+        "small-blur" => options.builder.blur_sigma = Some(2.0),
+        _ => {}
+    }
+    options
 }
 
 /// What a variant sets on the renderer. `now` is the renderer as it is.
 fn setup(variant: &str, gpu: &mut VulkanRenderer) {
     match variant {
-        "now" => {}
+        "now" | "low" | "high" | "soft-pictures" | "small-blur" => {}
         // a shadow under its box as one quad (as before the strips)
         "whole-shadows" => gpu.set_shadow_holes(false),
         // a pass for each cut of the page under backdrop filters (as before)

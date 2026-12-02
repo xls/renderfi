@@ -167,24 +167,19 @@ impl<D: Device> GpuRenderer<D> {
     }
 
     fn with_device(device: D, options: &D::Options) -> Self {
-        // the room for pictures: from the GPU's memory, unless the app set it
-        let mut builder = D::builder_options(options);
-        if builder.picture_budget.is_none() {
-            builder.picture_budget = device.memory().map(super::picture_budget_for);
-        }
+        // The device profile and its budgets: from the memory of the GPU
+        // and of the machine, unless the app or the environment set them.
+        let builder = D::builder_options(options);
+        let system = rf_util::mem::system_memory();
+        let settings = super::ProfileSettings::resolve(&builder, device.memory(), system);
         if rf_util::env::on("RF_RENDER_LOG") {
-            let mb = |bytes: usize| bytes >> 20;
-            eprintln!(
-                "[gpu] {}: memory {}, picture budget {} MB, pages of {} px",
-                device.name(),
-                device.memory().map_or("not known".to_string(), |m| format!("{} MB", m >> 20)),
-                mb(builder.picture_budget.unwrap_or(super::PICTURE_BUDGET)),
-                builder.page_size
-            );
+            let mb = |bytes: Option<u64>| bytes.map_or("not known".to_string(), |m| format!("{} MB", m >> 20));
+            eprintln!("[gpu] {}: GPU memory {}, memory of the machine {}, pages of {} px", device.name(), mb(device.memory()), mb(system), builder.page_size);
+            eprintln!("[gpu] {}", settings.describe());
         }
         GpuRenderer {
             device,
-            builder: Builder::new(builder),
+            builder: Builder::with_settings(builder, settings),
             ring: FrameRing::default(),
             uploads: Vec::new(),
             pages: Vec::new(),
@@ -199,6 +194,19 @@ impl<D: Device> GpuRenderer<D> {
             kept: Kept::default(),
             stats: FrameStats::default(),
         }
+    }
+
+    /// The device profile this renderer chose when it was made (see
+    /// `profile.rs` and docs/device-profiles.md).
+    pub fn device_profile(&self) -> super::DeviceProfile {
+        self.builder.settings().profile
+    }
+
+    /// The budgets and the quality this renderer works with: the
+    /// profile's, with what the app and the environment set. An app gives
+    /// `image_cache_budget` to its UI (`Ui::set_image_budget`).
+    pub fn profile_settings(&self) -> super::ProfileSettings {
+        self.builder.settings()
     }
 
     /// Keep nothing from frame to frame (`false`): every frame is built,
@@ -557,7 +565,9 @@ impl<D: Device> GpuRenderer<D> {
     /// `Scene3d::samples`), depth tested, the same picture as
     /// `Soft3d::render`. Marks the target dirty. The texture may be made
     /// later (by `create_target` or by the first frame that shows it).
-    pub fn set_target_scene(&mut self, name: &str, scene: Scene3d) {
+    pub fn set_target_scene(&mut self, name: &str, mut scene: Scene3d) {
+        // (the profile of a small device has scenes without multisampling)
+        scene.samples = scene.samples.min(self.builder.settings().scene_samples);
         self.targets.set_fill(name, TargetFill::Scene(scene));
     }
 
@@ -695,6 +705,7 @@ impl<D: Device> GpuRenderer<D> {
                 rf_trace::counter!("texture binds", counts.textures);
                 rf_trace::counter!("layer copies", counts.copies);
                 rf_trace::counter!("buffer bytes written", written);
+                rf_trace::counter!("layer bytes", build.layer_bytes);
                 self.stats.atlas_uploads = if atlas_bytes > 0 { self.uploads.len() } else { 0 };
                 self.stats.drawn_pixels = match &damage {
                     Some(rects) => rects.iter().map(PixelRect::area).sum(),

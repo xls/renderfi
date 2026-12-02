@@ -39,20 +39,28 @@ This page lists every variable. The list is made from one table in the code (`rf
 |---|---|---|---|---|
 | `RF_ACCESSIBILITY` | `1` or `0` | on when a screen reader asks | `rf_access::Options::force` | `0` keeps the bridge to screen readers off. `1` starts it at once, also when no screen reader runs. |
 | `RF_ASSETS_DIR` | a path | not set | `Ui::set_assets` | A folder that asset files come from first, with hot reload. The shipped assets come after it. For editing an app's files while it runs. |
+| `RF_ATLAS_BUDGET_MB` | a number | the device profile's (64; 24 on a small device) | `BuilderOptions::atlas_budget` | The megabytes of GPU atlas pages of glyphs and paths before they are dropped and drawn again. |
+| `RF_BLUR_SIGMA` | a number | 4 | `BuilderOptions::blur_sigma` | The largest standard deviation in texels of one pass of a GPU blur (1 to 4). Less than 4 blurs a smaller picture: a little less smooth. |
 | `RF_COLOR_SCHEME` | `dark`, `light` | the system's | `Ui::set_preferred_color_scheme` | The color scheme, whatever the system says: `@media (prefers-color-scheme)` follows it, and so do the example apps' skins. |
 | `RF_CPU_CACHE_MB` | a number | 96 | `rf_util::env::set` | The most megabytes of clip masks that the CPU renderer keeps from one frame for the next. |
 | `RF_CPU_THREADS` | a number | one per CPU core | `Renderer::with_options` (`cpu_threads`) | The threads of the CPU renderer when the app asks for the default. `1` renders on the calling thread. |
+| `RF_DEVICE_PROFILE` | `low`, `normal`, `high` | from the memory of the device | `BuilderOptions::profile` | The device profile of the GPU renderers: the budgets for pictures, glyphs and kept layers, and on `low` 3D scenes without multisampling and animations at 60 frames a second. See docs/device-profiles.md. |
 | `RF_FRAME_CLOCK` | `timer`, `early`, `off` | the display's frame events | `rf_util::env::set` | `timer`: a timer at the refresh rate in place of the display's events. `early`: frames start at the display's frame, never later. `off`: no pacing. |
 | `RF_GPU_LINES` | `1` or `0` | 1 | none | `0`: strokes of paths that change every frame go through the sprite atlas instead of GPU line pieces (to compare). |
+| `RF_IMAGE_BUDGET_MB` | a number | the device profile's (128; 48 on a small device) | `Ui::set_image_budget` | The megabytes of decoded pictures an app should keep: `ProfileSettings::image_cache_budget` has the number, for the app to give to its UI. |
 | `RF_LANG` | text | the system's | `Ui::set_locale` (`language`) | The languages of the UI as if the system had them, best liked first: `de-AT,en`. The UI shows the language table that matches best. |
+| `RF_LAYER_BUDGET_MB` | a number | the device profile's (256; 48 on a small device) | `BuilderOptions::layer_budget` | The megabytes of GPU textures that kept layers may hold. |
 | `RF_LOCALE` | text | the system's regional format | `Ui::set_locale` (`format`) | The locale of numbers and dates as if it were the system's regional format: `de-AT`. |
 | `RF_MAX_FPS` | a number | the display's rate | `AppOptions::max_animation_fps` | The most frames per second for animations (1 to 1000). Input still gets every display frame. On macOS it also caps the display's frame events. |
 | `RF_MODE` | `release`, `debug`, `editor` | debug in a debug build, else release | `Ui::set_mode` | The mode the UI starts in. Debug mode turns the developer tools on. |
+| `RF_PICTURE_BUDGET_MB` | a number | the device profile's (a part of the GPU's memory) | `BuilderOptions::picture_budget` | The megabytes of GPU atlas pages that pictures may take before the pages drawn least recently are used again. |
+| `RF_PICTURE_DENSITY` | a number | the screen's | `BuilderOptions::picture_density` | The most device pixels per logical pixel a large picture is kept at on the GPU (`2`: on a screen with 3, a photo has two thirds of its pixels and is stretched). Less memory, more GPU time. `0`: no limit. |
 | `RF_PLATFORM` | `auto`, `headless`, `wayland`, `x11`, `macos`, `windows`, `ios`, `android`, `web` | auto | `Platform::headless`, `rf_app::run_on` | The window system to use. `headless` opens no window: for tests and servers. |
 | `RF_PRESENT_MODE` | `low-latency`, `vsync`, `immediate` | vsync | `AppOptions::present_mode` | How frames go to the display. |
 | `RF_RENDERER` | `vulkan`, `metal`, `d3d12`, `webgpu`, `cpu` | the best one that works | `Renderer::cpu`, `Renderer::new` | The renderer of a window. `cpu` needs no GPU. |
 | `RF_RENDER_THREAD` | `1` or `0` | 0 | `AppOptions::render_thread` | Record and present on a render thread. |
 | `RF_SCALE` | a number | the screen's | `Ui::update` with the scale of your choice | The scale factor of windows on X11 (1, 1.5, 2). |
+| `RF_SCENE_SAMPLES` | a number | the device profile's (4; 1 on a small device) | `BuilderOptions::scene_samples` | The most samples per pixel of a 3D scene on the GPU: `4`, or `1` for no multisampling. |
 | `RF_SCROLLBAR_JUMP` | `1` or `0` | the system's | `Platform::inject_appearance` | A click on a scroll bar track jumps to that place (`1`) or pages (`0`). |
 | `RF_SMOOTH_WHEEL` | `1` or `0` | 1 | `Ui::set_scroll_config` (`smooth_wheel`) | `0`: a wheel notch jumps to its place at once. `1`: the view glides there. |
 | `RF_SUBPIXEL` | `unknown`, `none`, `rgb`, `bgr`, `vrgb`, `vbgr` | the screen's | `Ui::set_subpixel_order` | The order of the color stripes of the screen, for LCD text. `none` gives gray text. |
@@ -62,7 +70,10 @@ This page lists every variable. The list is made from one table in the code (`rf
 | Variable | Values | Default | API | What it does |
 |---|---|---|---|---|
 | `RF_AUDIO_LOG` | `1` or `0` | 0 | `rf_util::env::set` | rf-audio prints what its devices and streams do. |
+| `RF_GPU_BACKGROUND` | `1` or `0` | 1 | `rf_render::gpu::Builder::set_background_clears` | `0`: an opaque rectangle over the whole window is drawn, not taken as the clear color: the picture is the same (to compare). |
+| `RF_GPU_MERGE_PASSES` | `1` or `0` | 1 | `rf_render::gpu::Builder::set_merge_passes` | `0`: under backdrop filters each cut of the page is a render pass of its own: the picture is the same (to compare). |
 | `RF_GPU_RETAIN` | `1` or `0` | 1 | `rf_render::gpu::Builder::set_keep` | The GPU renderers keep the instances of the parts of a frame that did not change, and draw again only the pixels that changed. `0` builds and draws every frame in full: the picture is the same. |
+| `RF_GPU_SHADOW_HOLES` | `1` or `0` | 1 | `rf_render::gpu::Builder::set_shadow_holes` | `0`: a shadow under its box is one quad over the whole box, not strips around it: the picture is the same (to compare). |
 | `RF_INSPECT` | a list of `0`, `1`, `tcp`, `open`, `window`, `panel`, `no-panel` | on in debug and editor mode | `rf_app::tools::Tools`, `rf_inspector::Options` | The inspector and the inspection protocol. `0`: both off. `1`: both on, also in a release build that allows it. `tcp`: the protocol listens on TCP, not on a Unix socket. `open`: the panel is open at the start. `window` or `panel`: open, in its own window or in a panel of the app. `no-panel`: the protocol without the panel. |
 | `RF_INSPECT_DIR` | a path | `$XDG_RUNTIME_DIR/renderfi-inspect` | `rf_inspect::ServerOptions::dir` | The folder where apps that can be inspected write their endpoint files. |
 | `RF_LAYOUT_CHECKS` | `1` or `0` | 1 | `rf_util::env::set` | The layout ends a change at the first node that keeps its size. `0` lays out every node above a change up to a box of a fixed size: the layout is the same. |
@@ -113,6 +124,10 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_BENCH_ZONES` | a number | 300 | none | The zones per frame of the app in the profiler's open_bench example. |
 | `RF_BLESS` | `1` or `0` | 0 | none | Tests write their golden files new and do not compare. Look at the difference before you commit. |
 | `RF_CASES` | a number | set by each test | none | How many random cases the random tests run. |
+| `RF_COSTS` | text | all pages | none | The frame cost measurement of rf-vulkan (frame_costs) runs only the pages named: `feed,glass`. |
+| `RF_COSTS_COMPARE` | text | now | none | The frame cost measurement of rf-vulkan measures these variants of the renderer in turns: `now,whole-shadows`. The test file lists them. |
+| `RF_COSTS_OUT` | a path | not set | none | The frame cost measurement of rf-vulkan writes a picture of each page into this folder. |
+| `RF_COSTS_ROUNDS` | a number | 1 | none | The frame cost measurement of rf-vulkan measures each variant this many times and prints its best time. |
 | `RF_DUMP` | `1` or `0` | 0 | none | The modeler example of renderfi prints its node tree. |
 | `RF_FULL` | `1` or `0` | 0 | none | The template equivalence test of renderfi also prints the failing case as it was before the reduction. |
 | `RF_FUZZ_DUMP` | `1` or `0` | 0 | none | The document fuzz test of renderfi prints the document of each case. |

@@ -142,6 +142,7 @@ mod boxes;
 mod coverage;
 mod counter;
 mod line;
+mod profile;
 mod device;
 mod keep;
 mod layers;
@@ -155,6 +156,7 @@ pub use sprites::PictureCounts;
 pub use backend::RenderStats;
 pub use background::Background;
 pub use coverage::Coverage;
+pub use profile::{DeviceProfile, ProfileSettings};
 pub use counter::{FrameCounter, StepCounts, count_steps};
 pub use backend::{
     Draw, FRAMES_IN_FLIGHT, FillJob, FrameRing, GPU_QUERIES, GpuZones, MAX_PAGE_TEXTURES, MAX_TARGETS, PageRef, PageUpload, PresentMode, clear_color, draw_count, draws,
@@ -433,7 +435,9 @@ pub struct BuilderOptions {
     /// When the atlas pages of glyphs and paths use more CPU bytes than
     /// this at the start of a frame, these sprites are dropped and drawn
     /// again as needed. The pictures stay: they have a budget of their own.
-    pub atlas_budget: usize,
+    /// `None` (the default): the profile's ([`ProfileSettings`]; 64 MB
+    /// for `Normal`).
+    pub atlas_budget: Option<usize>,
     /// The bytes of atlas pages that pictures (`Cmd::Image`) may take.
     /// Past it, a new picture takes the page drawn least recently
     /// (`Sprites::set_image_budget`), so a scroll through many photos
@@ -441,9 +445,9 @@ pub struct BuilderOptions {
     /// pages grow past the budget (a page that this frame or the frame
     /// before drew from is never taken), and they are given up again when
     /// they were not drawn for a while. A budget that is too small shows
-    /// in [`BuildStats::pictures`]. `None` (the default): from the memory
-    /// of the GPU ([`picture_budget_for`]), or [`PICTURE_BUDGET`] when it
-    /// is not known.
+    /// in [`BuildStats::pictures`]. `None` (the default): the profile's,
+    /// from the memory of the GPU (`Normal`: [`picture_budget_for`], or
+    /// [`PICTURE_BUDGET`] when the memory is not known).
     pub picture_budget: Option<usize>,
     /// The time new still pictures may take per frame (scaled and copied
     /// into the atlas for the upload); the ones after it come in later
@@ -456,13 +460,26 @@ pub struct BuilderOptions {
     /// frame, four bytes a pixel). A new picture that does not fit takes
     /// the place of the ones shown least recently; one that is larger than
     /// the budget is not kept (its layer is drawn again in every frame).
-    /// The pictures are the same with any budget.
-    pub layer_budget: usize,
+    /// The pictures are the same with any budget. `None` (the default):
+    /// the profile's (256 MB for `Normal`).
+    pub layer_budget: Option<usize>,
+    /// The device profile: the defaults of everything that is `None`
+    /// here (see `profile.rs` and docs/device-profiles.md). `None` (the
+    /// default): a renderer picks it from the memory of the device
+    /// ([`DeviceProfile::detect`]); a builder without a device is
+    /// `Normal`. With `None`, `RF_DEVICE_PROFILE` names it.
+    pub profile: Option<DeviceProfile>,
+    /// See [`ProfileSettings::scene_samples`]. `None`: the profile's.
+    pub scene_samples: Option<u8>,
+    /// See [`ProfileSettings::picture_density`]. `None`: the profile's.
+    pub picture_density: Option<f32>,
+    /// See [`ProfileSettings::blur_sigma`]. `None`: the profile's.
+    pub blur_sigma: Option<f32>,
 }
 
 impl Default for BuilderOptions {
     fn default() -> Self {
-        BuilderOptions { page_size: 2048, atlas_budget: 64 << 20, picture_budget: None, upload_budget: None, layer_budget: 256 << 20 }
+        BuilderOptions { page_size: 2048, atlas_budget: None, picture_budget: None, upload_budget: None, layer_budget: None, profile: None, scene_samples: None, picture_density: None, blur_sigma: None }
     }
 }
 
@@ -549,7 +566,8 @@ pub struct BuildStats {
 
 /// Turns display lists into frames. Keeps the sprite atlas between frames.
 pub struct Builder {
-    options: BuilderOptions,
+    /// What the profile and the options come to (`profile.rs`).
+    settings: ProfileSettings,
     sprites: Sprites,
     instances: Vec<Instance>,
     clips: Vec<Clip>,
@@ -622,16 +640,25 @@ static GLYPH_SPRITES: rf_util::mem::Counter = rf_util::mem::Counter::new("text/g
 static SPRITE_TABLES: rf_util::mem::Counter = rf_util::mem::Counter::new("gpu/sprite tables");
 
 impl Builder {
+    /// A builder without a device: its settings are those of `options`,
+    /// and of the `Normal` profile for what `options` leaves open (or of
+    /// `RF_DEVICE_PROFILE`).
     pub fn new(options: BuilderOptions) -> Builder {
+        Builder::with_settings(options, ProfileSettings::resolve(&options, None, None))
+    }
+
+    /// A builder with the settings a renderer worked out for its device
+    /// ([`ProfileSettings::resolve`]).
+    pub fn with_settings(options: BuilderOptions, settings: ProfileSettings) -> Builder {
         // `Instance::uv` is 16 bit, and GPUs limit the texture size
         assert!((16..=16384).contains(&options.page_size), "atlas page size out of range");
         Builder {
-            options,
+            settings,
             sprites: {
                 // pictures may use half of the atlas; the least recently
                 // drawn page makes room for new ones before a full reset
                 let mut s = Sprites::new(options.page_size);
-                s.set_image_budget(options.picture_budget.unwrap_or(PICTURE_BUDGET));
+                s.set_image_budget(settings.picture_budget);
                 s.set_upload_budget(options.upload_budget);
                 s
             },
@@ -737,7 +764,7 @@ impl Builder {
     pub fn build_with_overlay(&mut self, list: &DisplayList, overlay: Option<&mut crate::Overlay>, fonts: &FontCollection, width: u32, height: u32, scale: f32) -> Frame<'_> {
         let t0 = rf_util::time::Instant::now();
         rf_trace::zone!("gpu.build");
-        if self.sprites.sprite_bytes() > self.options.atlas_budget {
+        if self.sprites.sprite_bytes() > self.settings.atlas_budget {
             // Simple eviction: start over. This frame draws the glyphs and
             // paths it needs again. (The pictures stay, see `reset_sprites`.)
             self.sprites.reset_sprites();
@@ -1044,7 +1071,10 @@ impl Builder {
                     let (w, h) = ((r[2] - r[0]) as u32, (r[3] - r[1]) as u32);
                     let nearest = *sampling == crate::Sampling::Nearest;
                     self.picture_key = *key;
-                    if local == 0 {
+                    if local == 0 && scale > self.settings.picture_density && !nearest && w as u64 * h as u64 >= 256 * 256 {
+                        // a small device keeps a large picture with fewer pixels than the screen has
+                        self.push_soft_image(image, r, w, h, scale / self.settings.picture_density, tint);
+                    } else if local == 0 {
                         self.push_image(image, [r[0] as i32, r[1] as i32], w, h, 0, tint, nearest);
                     } else {
                         self.push_filtered_image(image, r, w, h, tint, nearest);
@@ -1117,6 +1147,20 @@ impl Builder {
         self.push_device_transform(&[width as f32 / w as f32, 0.0, 0.0, height as f32 / h as f32, r[0], r[1]], false);
         if self.top().1 != Space::Hidden {
             self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, nearest);
+        }
+        self.pop_transform();
+    }
+
+    /// A picture on the pixel grid that is kept `shrink` times smaller
+    /// than it is on screen (`ProfileSettings::picture_density`): its
+    /// sprite has that size and a group of its own stretches it to the
+    /// box `r`, `width x height` device pixels, with filtering.
+    #[inline(never)]
+    fn push_soft_image(&mut self, image: &crate::Image, r: [f32; 4], width: u32, height: u32, shrink: f32, tint: u32) {
+        let (w, h) = (((width as f32 / shrink).ceil() as u32).max(1), ((height as f32 / shrink).ceil() as u32).max(1));
+        self.push_device_transform(&[width as f32 / w as f32, 0.0, 0.0, height as f32 / h as f32, r[0], r[1]], false);
+        if self.top().1 != Space::Hidden {
+            self.push_image(image, [0, 0], w, h, KIND_LOCAL, tint, false);
         }
         self.pop_transform();
     }
@@ -1465,6 +1509,8 @@ mod feed_tests;
 mod keep_tests;
 #[cfg(test)]
 mod layer_tests;
+#[cfg(test)]
+mod profile_tests;
 #[cfg(test)]
 mod renderer_tests;
 #[cfg(test)]
