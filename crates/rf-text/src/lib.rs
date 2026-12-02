@@ -1231,6 +1231,17 @@ impl TextLayout {
         if !self.overflows(width) {
             return None;
         }
+        self.ellipsize_line(fonts, width)
+    }
+
+    /// [`TextLayout::ellipsize`] for a line that is cut by a line clamp: it
+    /// gets its "…" also when it fits (the text goes on), after its last
+    /// glyph when the "…" fits too, else in place of the glyphs that
+    /// do not leave room for it.
+    fn ellipsize_line(&self, fonts: &FontCollection, width: f32) -> Option<TextLayout> {
+        if self.lines.len() != 1 || !self.runs.is_empty() || !self.inlines.is_empty() {
+            return None;
+        }
         let line = self.lines[0];
         let glyphs = &self.glyphs[line.glyph_start..line.glyph_end];
         let (term, shown) = glyphs.split_last()?;
@@ -1245,6 +1256,10 @@ impl TextLayout {
         let mut keep = 0;
         while keep < shown.len() {
             let g = &shown[keep];
+            // (the spaces at the end of the line hang: the "…" comes before them)
+            if keep > 0 && g.x + 1.2 >= line.x + line.width {
+                break;
+            }
             let end = shown.get(keep + 1).map_or(line.x + line.width, |n| n.x);
             let (_, _, w) = dots_for(g)?;
             if end + w > line.x + width + 0.01 {
@@ -1252,11 +1267,16 @@ impl TextLayout {
             }
             keep += 1;
         }
-        let cut = shown.get(keep).unwrap_or(first);
-        let (font, glyph, w) = dots_for(cut)?;
+        // (all of them stay: the "…" follows the last one)
+        let end_x = line.x + line.width;
+        let cut = match shown.get(keep) {
+            Some(g) => PositionedGlyph { ..*g },
+            None => PositionedGlyph { x: end_x, cluster: term.cluster, ..*shown.last().unwrap_or(first) },
+        };
+        let (font, glyph, w) = dots_for(&cut)?;
         let mut out = TextLayout { glyphs: Vec::with_capacity(keep + 2), lines: vec![line], ..TextLayout::default() };
         out.glyphs.extend_from_slice(&shown[..keep]);
-        out.glyphs.push(PositionedGlyph { font, glyph, ..*cut });
+        out.glyphs.push(PositionedGlyph { font, glyph, ..cut });
         out.glyphs.push(PositionedGlyph { x: cut.x + w, ..*term });
         out.lines[0].glyph_start = 0;
         out.lines[0].glyph_end = out.glyphs.len();
@@ -1296,7 +1316,7 @@ impl TextLayout {
         one.lines[0].glyph_start = 0;
         one.lines[0].glyph_end = one.glyphs.len();
         // (a line that fits still gets its "…": the text goes on)
-        let cut = one.ellipsize(fonts, (width - 0.01).min(last.width - 0.02).max(0.0)).or_else(|| one.ellipsize(fonts, width))?;
+        let cut = one.ellipsize_line(fonts, (width - 0.01).max(0.0))?;
         let mut out = TextLayout { glyphs: self.glyphs[..last.glyph_start].to_vec(), lines: self.lines[..lines].to_vec(), inlines: self.inlines.clone(), text_len: self.text_len, ..TextLayout::default() };
         let start = out.glyphs.len();
         out.glyphs.extend_from_slice(&cut.glyphs);

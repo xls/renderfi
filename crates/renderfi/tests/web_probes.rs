@@ -520,6 +520,8 @@ const PROBES: &[Probe] = &[
     // an absolute chip after a block is drawn also when a <show> (off or on) follows it (gap 361; Chromium:
     // the three chips are white over the grey blocks)
     probe("361-show-after-block-hides-line.rfml", 300.0, 330.0, &["pixel 20 20 = 0xffffff", "pixel 20 128 = 0xffffff", "pixel 20 236 = 0xffffff", "pixel 150 60 = 0x333333"]),
+    // a one-line clamp keeps the whole line when the "..." fits after it (gap 403)
+    probe("403-line-clamp-ellipsis-cut.rfml", 340.0, 80.0, &["no warnings", "#a w = 295.36", "#a lines = 1"]),
 ];
 
 /// The data of the probe of gap 380 (`--set n=6`).

@@ -1334,3 +1334,31 @@ fn a_tail_past_a_line_clamp_has_its_real_size() {
     ];
     steps_like_full_builds(page, 300.0, 400.0, &steps);
 }
+
+/// A line clamp keeps the whole last line when the "…" fits after it
+/// (Chromium: "MARRIED AT FIRST…", not "MARRIED AT FIR…"); when it does not
+/// fit, the glyphs that leave no room for it go.
+#[test]
+fn a_line_clamp_cuts_only_what_the_ellipsis_needs() {
+    let page = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px/1.4 sans-serif">
+      <style>.c { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden }</style>
+      <div id="a" class="c" style="width: 120px">aaa bbb ccc ddd eee fff</div>
+      <div id="b" class="c" style="width: 120px">aaa bbb cccccc ddd eee fff</div>
+    </body>"#;
+    let ui = load(page, 300.0, 200.0);
+    for id in ["a", "b"] {
+        let t = clamp_text(&ui, id);
+        let full = t.unclamped.as_ref().expect("cut").lines[0];
+        let line = t.lines[0];
+        let g = t.glyphs[line.glyph_end - 2];
+        let (_, dots) = ui.fonts().glyph_for('\u{2026}', g.font.face());
+        assert_eq!(g.glyph, dots, "#{id}: ends with the ellipsis");
+        assert!(line.width <= 120.01, "#{id}: it fits: {}", line.width);
+        // the glyphs of the line that stay are the first ones of the line
+        let kept = line.glyph_end - 2 - line.glyph_start;
+        assert!(kept <= full.glyph_end - full.glyph_start);
+        if id == "a" {
+            assert_eq!(kept + 1, full.glyph_end - full.glyph_start, "the whole line stays (but its space) when the ellipsis fits after it");
+        }
+    }
+}

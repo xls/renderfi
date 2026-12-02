@@ -1,0 +1,14 @@
+<!-- Gap 403: a one-line clamp (`-webkit-line-clamp: 1`) cuts the text earlier than Chromium before its "…".
+     Where: Tonight's card title (`.epc--poster .epc-title`, templates.css: Modern Gothic 900, 28px, line-height .95,
+     letter-spacing -0.02em, uppercase, clamped to one line), 295.36px wide, "Married at First Sight S14 E18".
+     Chromium (403-line-clamp-ellipsis-cut.html, the picture): "MARRIED AT FIRST…".
+     renderfi (examples/probe --size 340x80, the picture): "MARRIED AT FIR…". The boxes are the same
+     (#a [0 0 295.36x26.6]).      The test page has no Modern Gothic (a font of the port): the text is in the default font; the cut is tested in season_tests (`a_line_clamp_cuts_only_what_the_ellipsis_needs`). -->
+<link rel="preset" href="html">
+<body style="margin: 0; background: #000; color: #fff">
+<style>
+  #a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; width: 295.36px;
+       font-size: 28px; font-weight: 900; line-height: .95; letter-spacing: -0.02em; text-transform: uppercase; }
+</style>
+<span id="a">Married at First Sight S14 E18</span>
+</body>
