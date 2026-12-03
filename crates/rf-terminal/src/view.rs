@@ -27,8 +27,8 @@
 //! cached by content in renderfi, so a line that only moved costs little,
 //! and a color change is paint only.
 //!
-//! Colors: the palette comes from CSS variables (`--term-fg`, `--term-bg`,
-//! `--term-ansi-0` .. `--term-ansi-15`, ...) read with `Ui::css_var`, with
+//! Colors: the palette comes from CSS variables (`--rf-term-fg`, `--rf-term-bg`,
+//! `--rf-term-ansi-0` .. `--rf-term-ansi-15`, ...) read with `Ui::css_var`, with
 //! the defaults of [`Palette::DEFAULT`]; 256-color and truecolor values are
 //! computed. Images are in [`crate::images`]. Bold and italic text use
 //! the font's bold and italic faces; faint mixes the color halfway to the
@@ -98,9 +98,9 @@ impl Palette {
     };
 
     /// Read the palette from the CSS variables at `node` (after an update):
-    /// `--term-fg`, `--term-bg`, `--term-cursor`, `--term-selection-bg`,
-    /// `--term-selection-fg` (`none`: selected text keeps its color) and
-    /// `--term-ansi-0` .. `--term-ansi-15`. A variable that is not set
+    /// `--rf-term-fg`, `--rf-term-bg`, `--rf-term-cursor`, `--rf-term-selection-bg`,
+    /// `--rf-term-selection-fg` (`none`: selected text keeps its color) and
+    /// `--rf-term-ansi-0` .. `--rf-term-ansi-15`. A variable that is not set
     /// keeps the color of [`Palette::DEFAULT`].
     pub fn from_css(ui: &Ui, node: NodeId) -> Palette {
         let d = Palette::DEFAULT;
@@ -112,15 +112,15 @@ impl Palette {
         };
         let mut ansi = [0; 16];
         for (i, c) in ansi.iter_mut().enumerate() {
-            *c = color(&format!("--term-ansi-{i}"), d.ansi[i]);
+            *c = color(&format!("--rf-term-ansi-{i}"), d.ansi[i]);
         }
-        let selection_fg = match ui.css_var(node, "--term-selection-fg").map(str::trim) {
+        let selection_fg = match ui.css_var(node, "--rf-term-selection-fg").map(str::trim) {
             Some("none") => None,
-            Some(_) => Some(color("--term-selection-fg", 0xFFFF_FFFF)),
+            Some(_) => Some(color("--rf-term-selection-fg", 0xFFFF_FFFF)),
             None => d.selection_fg,
         };
-        let fg = color("--term-fg", d.fg);
-        Palette { fg, bg: color("--term-bg", d.bg), selection_bg: color("--term-selection-bg", d.selection_bg), selection_fg, cursor: color("--term-cursor", d.cursor), ansi }
+        let fg = color("--rf-term-fg", d.fg);
+        Palette { fg, bg: color("--rf-term-bg", d.bg), selection_bg: color("--rf-term-selection-bg", d.selection_bg), selection_fg, cursor: color("--rf-term-cursor", d.cursor), ansi }
     }
 
     pub fn color(&self, c: Color, default: u32) -> u32 {
@@ -266,10 +266,10 @@ pub struct TermView {
     plan: RowPlan,
     /// The cursor as last shown (`Some(None)`: hidden; `None`: unknown).
     cursor_shown: Option<Option<CursorKey>>,
-    /// The cursor shape when the program has not set one (`--term-cursor-style`).
+    /// The cursor shape when the program has not set one (`--rf-term-cursor-style`).
     pub default_cursor: CursorShape,
     blink_on: bool,
-    /// The font family set on the grid (`--term-font-family`).
+    /// The font family set on the grid (`--rf-term-font-family`).
     family: Option<String>,
     /// A light box drawing line, device pixels.
     line_px: f32,
@@ -450,16 +450,16 @@ impl TermView {
     /// Read the palette, the font, the cell size and the cursor style again
     /// (after an update; after a theme change).
     ///
-    /// - the font: `--term-font-family` when it is set, else the root's
+    /// - the font: `--rf-term-font-family` when it is set, else the root's
     ///   `font-family`;
-    /// - the size: `--term-font-size` in points when it is set (px = pt *
+    /// - the size: `--rf-term-font-size` in points when it is set (px = pt *
     ///   96 / 72, as in ghostty), else the root's `font-size`;
-    /// - `--term-cursor-style`: `block`, `bar` or `underline`, the shape
+    /// - `--rf-term-cursor-style`: `block`, `bar` or `underline`, the shape
     ///   until the program asks for one.
     pub fn read_theme(&mut self, ui: &mut Ui) {
         self.palette = Some(Palette::from_css(ui, self.root));
         let var = |ui: &Ui, name: &str| ui.css_var(self.root, name).map(|v| v.trim().trim_matches('"').to_string()).filter(|v| !v.is_empty());
-        let family = var(ui, "--term-font-family");
+        let family = var(ui, "--rf-term-font-family");
         if self.family != family {
             // a generic name is the UI's mono fonts
             let name = family.as_deref().map(|f| if crate::fonts::is_generic(f) { "mono" } else { f }).unwrap_or("mono");
@@ -469,8 +469,8 @@ impl TermView {
         let named = family.as_deref().filter(|f| !crate::fonts::is_generic(f)).and_then(|f| ui.fonts().match_family(f, 400, false));
         self.font = named.or_else(|| ui.text_font(self.root)).or_else(|| ui.font_set().map(|s| s.mono));
         let css_px = ui.layout(self.root).map(|l| l.style.text.font_size).filter(|v| *v > 0.0).unwrap_or(12.0);
-        let points = var(ui, "--term-font-size").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).unwrap_or(css_px * 72.0 / 96.0);
-        self.default_cursor = match var(ui, "--term-cursor-style").as_deref() {
+        let points = var(ui, "--rf-term-font-size").and_then(|v| v.parse::<f32>().ok()).filter(|v| *v > 0.0).unwrap_or(css_px * 72.0 / 96.0);
+        self.default_cursor = match var(ui, "--rf-term-cursor-style").as_deref() {
             Some("bar" | "beam") => CursorShape::Bar,
             Some("underline") => CursorShape::Underline,
             _ => CursorShape::Block,

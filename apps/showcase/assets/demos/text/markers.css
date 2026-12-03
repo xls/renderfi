@@ -7,8 +7,8 @@
 
 .x-markers .row { align-items: flex-start; gap: 16px }
 .x-markers .card { flex-direction: column; gap: 10px; width: 186px; padding: 16px; border-radius: 12px;
-  background-color: var(--panel); border: 1px solid var(--line) }
-.x-markers .title { font-weight: bold; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em }
+  background-color: var(--rf-panel); border: 1px solid var(--rf-line) }
+.x-markers .title { font-weight: bold; color: var(--rf-muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em }
 .x-markers .list { display: block; padding-left: 26px; counter-reset: list-item }
 .x-markers .li { display: list-item; flex-direction: column; margin: 0 0 7px }
 
@@ -16,12 +16,12 @@
 .x-markers .steps .li::marker { color: #7aa2f7; font-size: 16px }
 .x-markers .done { list-style-type: check }
 .x-markers .done .li::marker { color: #9ece6a; font-weight: bold }
-.x-markers .done .li > text { color: var(--muted); text-decoration: line-through }
+.x-markers .done .li > text { color: var(--rf-muted); text-decoration: line-through }
 .x-markers .moon { list-style-type: phases; padding-left: 30px }
 .x-markers .rules { list-style-type: section; padding-left: 34px }
 .x-markers .rules .li::marker { color: #e0af68 }
 .x-markers .sub { list-style-type: paren; margin-top: 6px; padding-left: 22px }
-.x-markers .sub .li::marker { color: var(--muted) }
+.x-markers .sub .li::marker { color: var(--rf-muted) }
 
 /* ::marker with content: a badge made from the item's number */
 .x-markers .faq { padding-left: 38px }

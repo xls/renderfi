@@ -69,10 +69,10 @@ The formula takes `color` and `font-size` from CSS, like text. A math font looks
 .doc { font-size: 14 }
 .doc math { font-size: 16; color: #0b57d0 }
 /* every formula under .report in display style, in another math font */
-.report { --math-style: normal; --math-font: "STIX Two Math" }
+.report { --rf-math-style: normal; --rf-math-font: "STIX Two Math" }
 ```
 
-`math-style` and `math-font` are properties of the node: set them as attributes, in `style="..."` or from code. A stylesheet reaches them through the variables `--math-style` and `--math-font`, which are inherited, as `math-style` is in CSS. The property on the node wins over the variable.
+`math-style` and `math-font` are properties of the node: set them as attributes, in `style="..."` or from code. A stylesheet reaches them through the variables `--rf-math-style` and `--rf-math-font`, which are inherited, as `math-style` is in CSS. The property on the node wins over the variable.
 
 Colours inside a formula come from the source: `\color{red}`, `\textcolor{#0b57d0}{x}` and `mathcolor`.
 
@@ -80,7 +80,7 @@ Colours inside a formula come from the source: `\color{red}`, `\textcolor{#0b57d
 
 The font a formula uses, first match:
 
-1. `math-font` on the node, else `--math-font`: a family name. The font must be in `ui.fonts()` (or installed, with `ui.enable_system_fonts()`) and have a `MATH` table.
+1. `math-font` on the node, else `--rf-math-font`: a family name. The font must be in `ui.fonts()` (or installed, with `ui.enable_system_fonts()`) and have a `MATH` table.
 2. The node's `font-family`, when it names a font with a `MATH` table.
 3. The font the type was registered with.
 
@@ -317,7 +317,7 @@ Measured with `cargo run --release -p rf-math --example math` (11 display formul
 
 - A formula that is not `editable` is selected as a whole: it is not part of a text selection inside it. Text fields cannot hold a formula.
 - The editor edits what it can show: `mmultiscripts`, `mphantom` and the text of `mtext` are one item each; TeX that the writer cannot say (the attributes of an `mo`, `mpadded`) is left out of the linear form.
-- A stylesheet sets `math-style` and `math-font` through the variables `--math-style` and `--math-font`, not as properties (native widgets do not see sheet values of their own properties).
+- A stylesheet sets `math-style` and `math-font` through the variables `--rf-math-style` and `--rf-math-font`, not as properties (native widgets do not see sheet values of their own properties).
 - The font's script forms (`ssty`) are not used; scripts are the normal glyphs made smaller. Primes are drawn at full size instead.
 - A formula does not break across lines. `\\` works only inside environments.
 - `mtable` is basic: no row or column lines, no spans, no per-cell alignment. `menclose` has no `circle`, `longdiv` or `radical`.

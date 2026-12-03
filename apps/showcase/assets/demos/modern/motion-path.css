@@ -3,14 +3,14 @@
    (the default) turns the node along the path. Only the offset values
    animate: the layout never changes. */
 .m-path .row { flex-direction: row; gap: 12 }
-.m-path .cell { width: 160; height: 160; border-radius: 8; background-color: var(--panel); align-items: center; justify-content: flex-end; padding-bottom: 8 }
-.m-path .plane { position: absolute; left: 0; top: 0; width: 26; height: 12; border-radius: 6; background-color: var(--accent); justify-content: flex-end;
+.m-path .cell { width: 160; height: 160; border-radius: 8; background-color: var(--rf-panel); align-items: center; justify-content: flex-end; padding-bottom: 8 }
+.m-path .plane { position: absolute; left: 0; top: 0; width: 26; height: 12; border-radius: 6; background-color: var(--rf-accent); justify-content: flex-end;
                  offset-path: path("M 20 120 C 40 20, 120 20, 140 120"); animation: m-path-along 2.4s ease-in-out infinite alternate }
 .m-path .nose { width: 8; height: 12; border-radius: 6; background-color: #ffffff }
 .m-path .moon { position: absolute; left: 0; top: 0; width: 16; height: 16; border-radius: 8; background-color: #e8c66a;
                 offset-path: circle(50px at 80px 70px); offset-rotate: 0deg; animation: m-path-along 6s linear infinite }
 /* a clock hand: its left end sits at the start of the ray, the ray turns */
-.m-path .hand { position: absolute; left: 0; top: 0; width: 50; height: 4; border-radius: 2; background-color: var(--accent);
+.m-path .hand { position: absolute; left: 0; top: 0; width: 50; height: 4; border-radius: 2; background-color: var(--rf-accent);
                 offset-path: ray(0deg closest-side at 80px 70px); offset-anchor: 0% 50%;
                 animation: m-path-tick 6s steps(12) infinite }
 .m-path .runner { position: absolute; left: 0; top: 0; width: 12; height: 6; border-radius: 3; background-color: #5cc48a;

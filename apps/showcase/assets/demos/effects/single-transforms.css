@@ -1,8 +1,8 @@
 /* Each property animates by itself: the turn of the keyframes and the
    scale of the hover do not get in each other's way. */
 .t-single .cell { width: 150; height: 140; align-items: center; justify-content: center; perspective: 400px;
-                  border-radius: 8; background-color: var(--panel); flex-direction: column; gap: 12 }
-.t-single .shape { width: 56; height: 56; border-radius: 6; background-color: var(--accent) }
+                  border-radius: 8; background-color: var(--rf-panel); flex-direction: column; gap: 12 }
+.t-single .shape { width: 56; height: 56; border-radius: 6; background-color: var(--rf-accent) }
 .t-single .spin { animation: t-single-turn 4s linear infinite }
 .t-single .hop { animation: t-single-hop 1.2s ease-in-out infinite alternate }
 .t-single .grow { transition: scale 300ms ease-out }

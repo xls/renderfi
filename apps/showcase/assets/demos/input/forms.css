@@ -1,11 +1,11 @@
 /* Each skin draws a wrong field (:user-invalid) with its error colour,
-   --danger. The rules here only place the fields and the messages. */
+   --rf-danger. The rules here only place the fields and the messages. */
 .i-forms form { gap: 6; width: 440; padding: 14; border-radius: 8; border-width: 1;
-                border-color: var(--line); background-color: var(--panel) }
+                border-color: var(--rf-line); background-color: var(--rf-panel) }
 .i-forms .field-row { flex-direction: row; gap: 10; align-items: center }
-.i-forms .name { width: 90; color: var(--muted) }
+.i-forms .name { width: 90; color: var(--rf-muted) }
 .i-forms .field-row input, .i-forms .field-row select { flex-grow: 1 }
-.i-forms input:user-invalid, .i-forms select:user-invalid { border-color: var(--danger) }
-.i-forms checkbox:user-invalid { color: var(--danger) }
-.i-forms field-error { color: var(--danger); font-size: 12; margin-left: 100 }
+.i-forms input:user-invalid, .i-forms select:user-invalid { border-color: var(--rf-danger) }
+.i-forms checkbox:user-invalid { color: var(--rf-danger) }
+.i-forms field-error { color: var(--rf-danger); font-size: 12; margin-left: 100 }
 .i-forms checkbox + field-error { margin-left: 0 }

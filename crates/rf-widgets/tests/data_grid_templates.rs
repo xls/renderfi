@@ -356,7 +356,7 @@ fn rows_of_their_own_heights_hold_their_cells() {
 const PICTURE: &str = r#"<box style="flex-direction: column; width: 800; height: 600; padding: 10">
   <component name="task-progress" scoped props="value:float" style="flex-direction: row; align-items: center; gap: 6">
     <style scoped>
-      progress { height: 6; border-radius: 3; flex-grow: 1; background-color: var(--line, #3a3d44) }
+      progress { height: 6; border-radius: 3; flex-grow: 1; background-color: var(--rf-line, #3a3d44) }
       .pct { width: 34; font-size: 12 }
     </style>
     <progress value="{value}" max="100"/>

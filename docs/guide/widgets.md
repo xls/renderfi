@@ -420,11 +420,11 @@ A panel that slides in from an edge (also called a sheet): navigation, filters, 
 | `on-close` | | action sent with the event `"close"` when it closes; its `payload` says why: `"escape"`, `"backdrop"`, `"swipe"` or `"app"` (the app cleared `open`) |
 
 - Escape closes it while the focus is inside. A modal drawer gives the focus to its first control when it opens; with none, keys go to the drawer itself, so Escape still closes it.
-- A swipe: the drawer follows the pointer (or a finger) towards its edge only. It closes when it moved more than half its size, or when the last move was a fling faster than `--drawer-fling-speed` (500 px/s by default); else it springs back. The swipe is a pan recognizer of the core (`on-pan` with `gesture-axis` along its side), so a list inside a left drawer still scrolls up and down; the drawer moves by [motion values](markup.md#motion-values), with no style or layout work per move.
+- A swipe: the drawer follows the pointer (or a finger) towards its edge only. It closes when it moved more than half its size, or when the last move was a fling faster than `--rf-drawer-fling-speed` (500 px/s by default); else it springs back. The swipe is a pan recognizer of the core (`on-pan` with `gesture-axis` along its side), so a list inside a left drawer still scrolls up and down; the drawer moves by [motion values](markup.md#motion-values), with no style or layout work per move.
 - Size it with CSS: `width` (left and right) or `height` (top and bottom), `max-width`, `@media` and `@container` rules. The widget sets its `position` and edges while it is open; keep a gap with a margin.
 - The default look slides it with CSS animations: `drawer.open` slides in, `drawer.closing` slides out (from where a swipe left it).
-- A `push` drawer keeps its size while it slides, so the text in it does not wrap again and its content is not laid out again in any frame. Its margin at the edge of the parent it lies at goes from minus its size to 0: it comes in from beyond that edge, and the content next to it moves aside. The widget gives it the class `edge-left`, `edge-right`, `edge-top` or `edge-bottom` (the edge it lies at, from the layout: in a right-to-left row the first child lies at the right) and sets `--drawer-push` to minus its size. Give its parent `overflow: hidden`, else the drawer shows beyond the parent's edge while it slides.
-- `--drawer-time` is the length of the slide and `--drawer-close-time` the time the widget waits before it hides the drawer; with reduced motion both are 0. While a swipe runs, the drawer has the class `dragging`.
+- A `push` drawer keeps its size while it slides, so the text in it does not wrap again and its content is not laid out again in any frame. Its margin at the edge of the parent it lies at goes from minus its size to 0: it comes in from beyond that edge, and the content next to it moves aside. The widget gives it the class `edge-left`, `edge-right`, `edge-top` or `edge-bottom` (the edge it lies at, from the layout: in a right-to-left row the first child lies at the right) and sets `--rf-drawer-push` to minus its size. Give its parent `overflow: hidden`, else the drawer shows beyond the parent's edge while it slides.
+- `--rf-drawer-time` is the length of the slide and `--rf-drawer-close-time` the time the widget waits before it hides the drawer; with reduced motion both are 0. While a swipe runs, the drawer has the class `dragging`.
 - Roles: `dialog` when modal, `complementary` when not.
 - Parts: `drawer-handle`; the `backdrop` of a modal drawer has the class `drawer-backdrop` and is `drawer::backdrop` (also `drawer::part(backdrop)`).
 
@@ -755,7 +755,7 @@ An outliner like Blender's: a tree of items that is fast with 100 000 items. Onl
 - Opened or closed again while it slides, it turns where it is. Slides that overlap (a second folder opened while the first one slides, a parent closed while a child opens) add up: every slide starts from the picture of the last frame, so nothing jumps.
 - At the end of a scrolled view, the scroll height shrinks with a closing gap: the view scrolls back smoothly instead of jumping when the gap is gone. When rows go away at once (a filter), the view is never left scrolled past them.
 - Under a `filter`, an item you close stays closed when the model changes, until the filter text changes.
-- `--tree-expand-time` (default `150ms`) and `--tree-expand-easing` (default `ease-out`) on the tree-view, or on `:root`, set the slide. `0` turns it off. With reduced motion (`ui.set_reduced_motion(true)`) it does not slide. It does not slide while rows are dragged.
+- `--rf-tree-expand-time` (default `150ms`) and `--rf-tree-expand-easing` (default `ease-out`) on the tree-view, or on `:root`, set the slide. `0` turns it off. With reduced motion (`ui.set_reduced_motion(true)`) it does not slide. It does not slide while rows are dragged.
 - Measured with `cargo run --release -p rf-widgets --example tree_bench` (100,000 items, 90,000 inside the first one): a frame of the slide takes about 50 µs with the built-in rows and 130 µs with a row template of four widgets (90 and 240 µs at worst).
 
 **Events.** The view changes selection, open state, toggles and labels in its own model, and sends the action named by the attribute. `widgets.tree_event(tree)` tells the details while you handle the action:
@@ -777,13 +777,13 @@ Style it with CSS (each part is also `tree-view::part(name)`, for example `tree-
 
 | part | what it is | states and variables |
 |---|---|---|
-| `tree-row` | a row | classes `selected`, `active`, `open`, `leaf`, `odd`, `drop-into`, `loading`, and the item's kind. `--tree-odd`, `--tree-hover`, `--tree-active`, `--selection`, `--selection-fg` |
+| `tree-row` | a row | classes `selected`, `active`, `open`, `leaf`, `odd`, `drop-into`, `loading`, and the item's kind. `--rf-tree-odd`, `--rf-tree-hover`, `--rf-tree-active`, `--rf-selection`, `--rf-selection-fg` |
 | `tree-indent` | the space before the twirl, as wide as the level | |
-| `tree-guide` | an indentation line, one per level, in `tree-indent` (with `guides="true"`) | its `background-color` is the line (`--tree-guide`). `--tree-guide-width` (1) and `--tree-guide-offset` (7: under the middle of the parent's twirl) on the tree-view |
+| `tree-guide` | an indentation line, one per level, in `tree-indent` (with `guides="true"`) | its `background-color` is the line (`--rf-tree-guide`). `--rf-tree-guide-width` (1) and `--rf-tree-guide-offset` (7: under the middle of the parent's twirl) on the tree-view |
 | `tree-twirl` | the arrow | replace it with the CSS `icon` property; `tree-row.open tree-twirl` for the open one |
-| `tree-icon` | the item's icon | `--tree-icon` |
+| `tree-icon` | the item's icon | `--rf-tree-icon` |
 | `tree-label` | the label | |
-| `tree-match` | the part of a label that matches the filter | `--tree-match` |
+| `tree-match` | the part of a label that matches the filter | `--rf-tree-match` |
 | `tree-toggle` | a toggle icon | class `off` |
 | `tree-drop-line` | where dropped rows go | class `before` or `after`. A drop into an item is `tree-row.drop-into` |
 | `tree-rename` | the field for renaming | |
@@ -792,7 +792,7 @@ Rows have the role `treeitem` with `level`, `expanded` and `selected`. Register 
 
 ```css
 /* a skin for the tree: chevrons, guides, a rounded selection */
-tree-view { --tree-guide: #ffffff18; --tree-expand-time: 180ms }
+tree-view { --rf-tree-guide: #ffffff18; --rf-tree-expand-time: 180ms }
 tree-twirl { icon: '<svg viewBox="0 0 16 16"><path d="M6 4 L10 8 L6 12" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>' }
 tree-row.open tree-twirl { icon: '<svg viewBox="0 0 16 16"><path d="M4 6 L8 10 L12 6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>' }
 tree-row.selected { border-radius: 4 }
@@ -1479,15 +1479,15 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 | `loop` | false | after the last slide comes the first one |
 | `autoplay` | 0 | seconds between slides. 0 is off |
 | `pause-on-hover` | true | autoplay waits while the pointer is over the carousel |
-| `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--carousel-effect` decides. `mode` is another name for it |
+| `effect` | | `slide`, `fade`, `coverflow` or `cube`. Empty: the CSS variable `--rf-carousel-effect` decides. `mode` is another name for it |
 | `arrows` | true | show the two arrows |
 | `dots` | true | show one dot per slide |
-| `indicator` | | how the dots show where the slides are: `dots` or `worm` (`blob` is another name). Empty: the CSS variable `--carousel-indicator` decides, else `dots` |
+| `indicator` | | how the dots show where the slides are: `dots` or `worm` (`blob` is another name). Empty: the CSS variable `--rf-carousel-indicator` decides, else `dots` |
 | `lazy` | 1 | how many slides on each side of the current one have a place |
 | `on-change` | | the action sent when the current slide changes (event `emit`, the payload is the index) |
 
 - Every child is a slide: a normal node with its own style and input. The carousel gives it the size of its content box.
-- **Effects come from CSS.** Set `--carousel-effect` on the carousel or above it: a skin or a media query can change it. `slide` moves the slides. `fade` lets the next slide come in over the current one. `coverflow` shows narrower slides, with the neighbours turned at the sides. `cube` turns the slides like the sides of a cube.
+- **Effects come from CSS.** Set `--rf-carousel-effect` on the carousel or above it: a skin or a media query can change it. `slide` moves the slides. `fade` lets the next slide come in over the current one. `coverflow` shows narrower slides, with the neighbours turned at the sides. `cube` turns the slides like the sides of a cube.
 - The 3D effects take the eye distance from CSS `perspective` on the carousel. Without it the distance is three slide widths.
 - **Swipe.** A drag moves the slides with the pointer. On release they fling on with the speed of the drag and rest on a slide. This is the scroll physics of the engine ([scrolling.md](scrolling.md)). A sideways wheel or a two finger swipe works the same way. A vertical wheel scrolls the page. The swipe is the core's pan recognizer locked to x (`renderfi::gesture::Pan`), and the carousel has `touch-action: pan-y`: a drag up or down goes to the scroll container around it ([Gestures](markup.md#gestures)).
 - **Keys.** Left and Right (also Page Up and Page Down) go one slide. Home and End go to the first and the last slide. Space pauses and resumes autoplay.
@@ -1496,14 +1496,14 @@ One slide at a time. The user moves on with a swipe, the arrow keys, the arrows 
 - **Lazy slides.** Only the slides near the current one have a place. The others are hidden and their images are not loaded or decoded. "Near" is `lazy` slides on each side (two for `coverflow`), counted from the current slide and from the slide a motion goes to.
 - **Parts.** The arrows are `carousel-arrow` nodes with the class `prev` or `next`. The dots are `carousel-dot` nodes in a `carousel-dots` row. The dot of the current slide has the class `selected`. The lit dot is three `carousel-blob` nodes over the dots (the classes `tail`, `bridge` and `head`). `Widgets` makes the parts. An app without `Widgets` calls `carousel::sync(ui, node)`.
 - **The lit dot follows the slides in the same frame.** A drag, a fling, a glide, a key or a change from code moves it at once. It does not wait until the slides come to rest. `indicator: dots` moves the light from one dot over to the next one: the lit dot fades out and gets smaller, the next one fades in and grows. `indicator: worm` stretches one blob from the dot to the next one like a drop of liquid: in the first half of the way the head moves on, in the second half the tail follows. Fully stretched, the middle is thinner. From the last dot to the first one (with `loop`) the light fades over. When the user asks for less motion, the nearest dot is lit and nothing stretches.
-- **Style the dots** with the variables `--carousel-dot-size` (8), `--carousel-dot-gap` (6), `--carousel-dot-color` (the dots), `--carousel-dot-active-color` (the lit dot) and `--carousel-dots` (the row behind them). The carousel reads the size and the gap to place the lit dot, so set them with the variables, not with `width` on `carousel-dot`.
+- **Style the dots** with the variables `--rf-carousel-dot-size` (8), `--rf-carousel-dot-gap` (6), `--rf-carousel-dot-color` (the dots), `--rf-carousel-dot-active-color` (the lit dot) and `--rf-carousel-dots` (the row behind them). The carousel reads the size and the gap to place the lit dot, so set them with the variables, not with `width` on `carousel-dot`.
 - **Tools.** The inspector shows the part `indicator` with its `progress` (2.37: a bit past the third dot) and one `blob` part per piece. `carousel::indicator(ui, node)` gives the same to tests.
 - **Screen readers** find the buttons "Previous slide" and "Next slide", one tab per slide ("Slide 2 of 5", the current one selected) and the slides in view as groups with the same names. Give a slide a `label` of its own to name it.
 - **Cost.** While the slides move, each one is a kept picture. A frame of a swipe or a glide does no style and no layout work, and records no slide again. The lit dot is moved the same way. At rest the current slide is drawn in place with sharp text.
 
 ```css
-carousel { --carousel-effect: coverflow; --carousel-indicator: worm; perspective: 900 }
-carousel { --carousel-dot-size: 10; --carousel-dot-gap: 8; --carousel-dot-active-color: #ffcc00 }
+carousel { --rf-carousel-effect: coverflow; --rf-carousel-indicator: worm; perspective: 900 }
+carousel { --rf-carousel-dot-size: 10; --rf-carousel-dot-gap: 8; --rf-carousel-dot-active-color: #ffcc00 }
 carousel.calm { transition-duration: 900ms; transition-timing-function: ease-in-out }
 carousel-arrow { background-color: #00000080; border-radius: 4 }
 carousel::part(dots) { background-color: transparent }
@@ -1696,9 +1696,9 @@ pub fn register(ui: &mut Ui, widgets: &mut Widgets) -> Result<(), Error> {
 }
 
 const STYLE: &str = r#"
-stepper { height: 24; border-radius: 4; background-color: var(--field); border-width: 1; border-color: var(--line) }
-stepper:focus { border-color: var(--accent) }
-stepper-button:hover { color: var(--accent) }
+stepper { height: 24; border-radius: 4; background-color: var(--rf-field); border-width: 1; border-color: var(--rf-line) }
+stepper:focus { border-color: var(--rf-accent) }
+stepper-button:hover { color: var(--rf-accent) }
 stepper-button:disabled { opacity: 0.35 }
 "#;
 
@@ -1799,7 +1799,7 @@ The part names are a public interface: they do not change. A part has two spelli
 
 A `::part()` rule wins over a rule with the type name or the class, whatever their specificity, as for [components](components.md#scoped-style). In a `::part()` selector, a state is a state of the widget: `checkbox:checked::part(box)`. For a state of the part itself (`tree-row.open`), or of a node between the widget and the part, use the type name.
 
-**Icons and room.** Every icon part is a slot of `--icon-size` (`1em` by default): the picture is fitted into it, so a large SVG never makes a control larger. The fixed parts of a field (icons, arrows, buttons) keep their size, the text part gets narrower and ends with an ellipsis, and no two parts lie on each other. See [icon slots](skinning.md#icons).
+**Icons and room.** Every icon part is a slot of `--rf-icon-size` (`1em` by default): the picture is fitted into it, so a large SVG never makes a control larger. The fixed parts of a field (icons, arrows, buttons) keep their size, the text part gets narrower and ends with an ellipsis, and no two parts lie on each other. See [icon slots](skinning.md#icons).
 
 The tables below list the parts per widget. The columns are:
 
@@ -1815,44 +1815,44 @@ The tables below list the parts per widget. The columns are:
 |---|---|---|---|---|---|
 | `button` | `button` (the default look styles it only inside a toolbar. the skins style it) | `:hover`, `:active`, `:focus-visible`, `:disabled`, `:checked` (with `group`) | your own `svg` children | all CSS | nothing |
 | `select` | `select`, `select-text`, `.select-arrow`. the list is a `popup` | `:hover`, `:focus`, `:focus-visible`, `:disabled`, `.open` | `.select-arrow` (`rf-down`) | all CSS. the list is at least as wide as the select | the order of the parts |
-| popups (lists of select and combo-box, menus, the color picker, the calendar) | `popup` (classes `.color-popup`, `.combo-popup`, `.calendar-popup`), `popup-item`, `popup-text`, `popup-separator`, `.popup-check`, `.popup-icon`, `.popup-shortcut` | `popup-item:hover`, `.highlight`, `:disabled` | `.popup-check` (`rf-check`) | `--popup-gap`, `--popup-shadow` | placed next to the owner, inside the window |
+| popups (lists of select and combo-box, menus, the color picker, the calendar) | `popup` (classes `.color-popup`, `.combo-popup`, `.calendar-popup`), `popup-item`, `popup-text`, `popup-separator`, `.popup-check`, `.popup-icon`, `.popup-shortcut` | `popup-item:hover`, `.highlight`, `:disabled` | `.popup-check` (`rf-check`) | `--rf-popup-gap`, `--rf-popup-shadow` | placed next to the owner, inside the window |
 | `menu-bar`, `menu`, `context-menu` | `menu-bar`, `menu`, `menu-title`. the items are `popup-item` rows | `menu:hover`, `.open` | none | all CSS | nothing |
 | `checkbox` | `checkbox`, `check-box`, `.check-mark`, `check-label` | `:hover`, `:focus-visible`, `:checked`, `:disabled`, `.mixed` | `.check-mark` (`rf-check`) | all CSS (the default look shows the mark with `opacity`) | nothing |
 | `toggle` | `toggle`, `toggle-track`, `toggle-knob`, `check-label` | `:hover`, `:focus-visible`, `:checked`, `:disabled` | none | all CSS. move the knob with `toggle:checked toggle-knob { left: ... }` | nothing |
 | `radio`, `radio-group` | `radio-group`, `radio`, `radio-circle`, `radio-dot`, `radio-label` | `:hover`, `:focus`, `:focus-visible`, `:checked`, `:disabled` | none (the dot is a box) | all CSS | nothing |
 | `segmented` | `segmented`, `segment`, `segmented-thumb` | `segment:hover`, `:checked`, `:focus-visible`, `:disabled` | your own `svg` children | all CSS. the thumb's `left` and `width` follow the chosen segment | the thumb is behind the segments |
-| `slider` | `slider`, `slider-track`, `slider-fill`, `slider-rail`, `slider-thumb` | `:hover`, `:active`, `:focus`, `:focus-visible`, `:disabled`, `.mixed` | none | all CSS. `slider-rail { right: <thumb width> }`. `--slider-halo`, `--slider-halo-active`, `--slider-thumb-hover`, `--slider-thumb-shadow` | horizontal only. fill and thumb are placed in percent |
+| `slider` | `slider`, `slider-track`, `slider-fill`, `slider-rail`, `slider-thumb` | `:hover`, `:active`, `:focus`, `:focus-visible`, `:disabled`, `.mixed` | none | all CSS. `slider-rail { right: <thumb width> }`. `--rf-slider-halo`, `--rf-slider-halo-active`, `--rf-slider-thumb-hover`, `--rf-slider-thumb-shadow` | horizontal only. fill and thumb are placed in percent |
 | `number-field` | `number-field`, `number-label`, `number-value`, `number-arrow` (`.dec`, `.inc`), `number-editor` | `:hover`, `:focus`, `:disabled`, `.editing` | `number-arrow.dec > svg` (`rf-left`), `number-arrow.inc > svg` (`rf-right`) | all CSS | the arrows have their own room at the ends |
-| `color-picker` | `color-picker`, `color-swatch`. in the popup `.color-main`, `color-sv`, `color-hue`, `color-cursor` (`.sv`, `.hue`), `.color-bottom`, `.color-preview`, `color-hex` | `:hover`, `:focus-visible`, `.open`, `.mixed` | none | all CSS (sizes of `color-sv` and `color-hue` too). `--color-cursor`, `--color-cursor-shadow` | the colors of the square and the strip are the picked color |
+| `color-picker` | `color-picker`, `color-swatch`. in the popup `.color-main`, `color-sv`, `color-hue`, `color-cursor` (`.sv`, `.hue`), `.color-bottom`, `.color-preview`, `color-hex` | `:hover`, `:focus-visible`, `.open`, `.mixed` | none | all CSS (sizes of `color-sv` and `color-hue` too). `--rf-color-cursor`, `--rf-color-cursor-shadow` | the colors of the square and the strip are the picked color |
 | `combo-box` | `combo-box`, `combo-input`, `combo-arrow`. the list is a `popup.combo-popup` | `:hover`, `.open`, `:disabled` | `combo-arrow` (`rf-down`) | all CSS | nothing |
 | `date-picker` | `date-picker`, `date-input`, `date-button`. in the popup `.calendar-header`, `calendar-nav` (`.prev`, `.next`), `.calendar-title`, `.calendar-grid`, `.calendar-weekday`, `.calendar-week`, `calendar-day`, `calendar-today` | `:hover`, `.open`. `calendar-day:hover`, `.today`, `.selected`, `.cursor`, `.outside`, `:disabled` | `date-button` (`rf-calendar`), `calendar-nav.prev` (`rf-left`), `calendar-nav.next` (`rf-right`) | all CSS | seven days per row |
 | `time-picker` | `time-picker`, `time-segment` (`.hour`, `.minute`, `.second`, `.ampm`), `time-separator` | `:hover`, `time-segment:focus` | none | all CSS | nothing |
 | `search-field` | `search-field`, `search-icon`, `search-input`, `search-clear` | `.focused`, `search-clear:hover` | `search-icon` (`rf-search`), `search-clear > svg` (`rf-close`) | all CSS | nothing |
 | `password-field` | `password-field`, `password-input`, `password-toggle` | `.focused`, `password-toggle:checked` | `password-toggle > svg` (`rf-eye`. `rf-eye-slash` while shown) | all CSS | nothing |
 | `progress`, `spinner` | `progress`, `progress-fill`. `spinner` | `.indeterminate` | `spinner` (`rf-spinner`) | all CSS. the speed is the `animation` of the rule | the fill's width is the value in percent |
-| `tooltip` | `tooltip` and the `text` in it | none | none | `--tooltip-delay`, `--tooltip-gap`, `--tooltip-shadow` | nothing |
+| `tooltip` | `tooltip` and the `text` in it | none | none | `--rf-tooltip-delay`, `--rf-tooltip-gap`, `--rf-tooltip-shadow` | nothing |
 | `toolbar` | `toolbar`, your `button`s, `toolbar-separator`, `toolbar-overflow` | `.vertical`, `[orientation=vertical]`. `button:checked`. `toolbar-overflow.open` | `toolbar-overflow > svg` (`rf-more`), `.popup-icon` in its menu | all CSS | what does not fit goes into the overflow menu |
 | `tabs` | `tabs`, `tab`, `tab-strip`, `tab-list`, `tab-button`, `tab-title`, `tab-close`, `tab-indicator`, `tab-scroll` (`.left`, `.right`) | `tab-button:hover`, `:focus`, `:focus-visible`, `.active`. `tab-scroll.off` | `tab-close` (`rf-close`), `tab-scroll.left > svg` (`rf-left`), `tab-scroll.right > svg` (`rf-right`) | all CSS. the indicator's `left` and `width` follow the active tab | the indicator is in front of the tabs |
 | `accordion` | `accordion`, `accordion-section`, `accordion-header`, `accordion-arrow`, `accordion-title`, `accordion-body` | `accordion-section.closed`. `accordion-header:hover` | `accordion-arrow` (`rf-down`, turned by the default look when closed) | all CSS. the slide is the `transition` of `accordion-body` | nothing |
 | `breadcrumbs` | `breadcrumbs`, `crumb`, `crumb-separator` (`.more`), `crumb-more` | `crumb:hover`, `:focus`, `.current`. `crumb-more.open` | `crumb-separator` (`rf-right`) | all CSS | crumbs that do not fit go into the `crumb-more` menu |
 | `time-ruler` | `time-ruler`, `ruler-ticks`, `ruler-tick` (`.major`), `ruler-label`, `ruler-badge` | none | none | all CSS. `time-ruler { label-room: 64. tick-room: 7 }` | ticks are placed in percent |
-| `dialog` | `dialog`, `dialog::backdrop`, `dialog-header`, `dialog-title`, `dialog-close`, `dialog-message`, `dialog-buttons`, `dialog-button`, `.dialog-input` | `.open`, `.closing`, `.modal`. `dialog-button[default]`, `:focus`, `:focus-visible` | `dialog-close` (`rf-close`) | all CSS. `--dialog-close-time`, `--dialog-shadow`, `--backdrop` | a modal dialog is in the middle of the window |
-| toasts | `toast-stack`, `toast` (`.info`, `.success`, `.warning`, `.error`), `.toast-icon`, `toast-text`, `toast-action`, `toast-close` | `.closing` | `.toast-icon` (`rf-info`, `rf-ok`, `rf-warn`, `rf-error`), `toast-close` (`rf-close`) | all CSS. `--toast-close-time`, `--toast-shadow` | at most 5 show |
+| `dialog` | `dialog`, `dialog::backdrop`, `dialog-header`, `dialog-title`, `dialog-close`, `dialog-message`, `dialog-buttons`, `dialog-button`, `.dialog-input` | `.open`, `.closing`, `.modal`. `dialog-button[default]`, `:focus`, `:focus-visible` | `dialog-close` (`rf-close`) | all CSS. `--rf-dialog-close-time`, `--rf-dialog-shadow`, `--rf-backdrop` | a modal dialog is in the middle of the window |
+| toasts | `toast-stack`, `toast` (`.info`, `.success`, `.warning`, `.error`), `.toast-icon`, `toast-text`, `toast-action`, `toast-close` | `.closing` | `.toast-icon` (`rf-info`, `rf-ok`, `rf-warn`, `rf-error`), `toast-close` (`rf-close`) | all CSS. `--rf-toast-close-time`, `--rf-toast-shadow` | at most 5 show |
 | `tree-view` | `tree-view`, `tree-body`, `tree-row`, `tree-indent`, `tree-guide`, `tree-twirl`, `tree-icon`, `tree-label`, `tree-match`, `tree-toggle`, `tree-drop-line` (`.before`, `.after`), `tree-rename`. with columns `tree-columns`, `tree-column`, `.tree-column-arrow`, `tree-column-grip`, `tree-cell` | `tree-row:hover`, `.selected`, `.active`, `.open`, `.leaf`, `.odd`, `.drop-into`, `.loading`, the item's kind. `tree-toggle.off`. `tree-column[order=asc]`, `[order=desc]` | `tree-twirl` (`rf-right`. `rf-down` in `tree-row.open`), `tree-toggle` (the model's icons), `tree-icon` (the model's icons), `.tree-column-arrow` (`rf-up`, `rf-down`) | `tree-view { row-height: 20. indent: 16 }` (an attribute wins). all CSS on the parts | every row has one height. rows are placed with `top` |
 | `property-grid` | `property-grid`, `prop-search`, `prop-category`, `prop-title`, `.prop-twirl`, `prop-body` (`.nested`), `prop-row` (`.group`, `.read-only`), `prop-label`, `prop-cells`, `.prop-input`, `.prop-browse`. the editors are the widgets above | `.closed`, `.mixed`. `prop-category:focus` | `.prop-twirl` (`rf-down`, turned when closed) | all CSS (the row height is `prop-row { height }`) | which editor a field kind gets |
-| dock | `dock`, `dock-split`, `dock-area`, `dock-panel`, `dock-tabs`, `dock-tab`, `dock-max`, `dock-handle`. while dragging `.dock-ghost`, `.dock-drop`. `.dock-enter` | `dock-tab:hover`, `.active`. `dock-area.maximized`. `dock-handle:hover`, `:active` | none (`dock-max` is a box) | all CSS (the handle's thickness is its `flex-basis`). `--dock-ghost-offset` | nothing. The default look has no rules for the dock: the skins and the app style it |
+| dock | `dock`, `dock-split`, `dock-area`, `dock-panel`, `dock-tabs`, `dock-tab`, `dock-max`, `dock-handle`. while dragging `.dock-ghost`, `.dock-drop`. `.dock-enter` | `dock-tab:hover`, `.active`. `dock-area.maximized`. `dock-handle:hover`, `:active` | none (`dock-max` is a box) | all CSS (the handle's thickness is its `flex-basis`). `--rf-dock-ghost-offset` | nothing. The default look has no rules for the dock: the skins and the app style it |
 
-Scroll bars of every scroll container (`tree-view`, `property-grid`, popups): the variables `--scrollbar-color`, `--scrollbar-size`, `--scrollbar-radius`, and for the pointer over the bar or holding it `--scrollbar-hover-size`, `--scrollbar-hover-color`, `--scrollbar-active-color`, `--scrollbar-track-color` ([skinning](skinning.md#scroll-bars)). The `tab-list` has no bar (`--scrollbar-size: 0`): its arrows and the wheel scroll it.
+Scroll bars of every scroll container (`tree-view`, `property-grid`, popups): the variables `--rf-scrollbar-color`, `--rf-scrollbar-size`, `--rf-scrollbar-radius`, and for the pointer over the bar or holding it `--rf-scrollbar-hover-size`, `--rf-scrollbar-hover-color`, `--rf-scrollbar-active-color`, `--rf-scrollbar-track-color` ([skinning](skinning.md#scroll-bars)). The `tab-list` has no bar (`--rf-scrollbar-size: 0`): its arrows and the wheel scroll it.
 
 ### Widgets that paint in code
 
 | widget | CSS on the node | variables (see [Skinning widgets](skinning.md#native-widgets)) | icons | fixed in code |
 |---|---|---|---|---|
-| `data-grid` | the font, `color`, the box. The cell editor is a node: `.grid-editor` | colors of cells, header, lines, stripes, selection (`--grid-*`). `--grid-row-height`, `--grid-header-height`, `--grid-cell-padding`, `--grid-check-size`, `--grid-check-radius`, `--grid-header-font-weight`. scroll bars `--grid-scrollbar-*` | `--grid-icon-check`, `--grid-icon-sort-asc`, `--grid-icon-sort-desc`, `--grid-icon-group-open`, `--grid-icon-group-closed` | cell lines are 1 px. the active cell's outline is 2 px. the smaller font of row numbers is 1 px less |
-| `terminal` | the font (`font-family`, `font-size`), `padding`, the box. Its cells are nodes inside it: `.term-grid`, `.term-row`, `.term-cursor`, `.term-scrollbar`, `.term-thumb` | `--term-bg`, `--term-fg`, `--term-cursor`, `--term-cursor-text`, `--term-selection-bg`, `--term-selection-fg`, `--term-ansi-0` .. `--term-ansi-15`, `--term-font-family`, `--term-font-size` (points), `--term-cursor-style`, `--term-scrollbar`, `--term-scrollbar-width` | none | 256-color and truecolor values. box drawing and underline shapes. the cell size from the font ([terminal.md](terminal.md#css)) |
-| `code-editor` | the font (`font-family`, `font-size`), the box | every color is a `--code-*` variable. columns `--code-marker-width`, `--code-fold-width`, `--code-change-width`. `--code-scrollbar-size`, `--code-scrollbar-radius`, `--code-popup-radius` | `--code-icon-fold-open`, `--code-icon-fold-closed` | marker shapes (breakpoints, bookmarks). the minimap's width. squiggles |
+| `data-grid` | the font, `color`, the box. The cell editor is a node: `.grid-editor` | colors of cells, header, lines, stripes, selection (`--rf-grid-*`). `--rf-grid-row-height`, `--rf-grid-header-height`, `--rf-grid-cell-padding`, `--rf-grid-check-size`, `--rf-grid-check-radius`, `--rf-grid-header-font-weight`. scroll bars `--rf-grid-scrollbar-*` | `--rf-grid-icon-check`, `--rf-grid-icon-sort-asc`, `--rf-grid-icon-sort-desc`, `--rf-grid-icon-group-open`, `--rf-grid-icon-group-closed` | cell lines are 1 px. the active cell's outline is 2 px. the smaller font of row numbers is 1 px less |
+| `terminal` | the font (`font-family`, `font-size`), `padding`, the box. Its cells are nodes inside it: `.term-grid`, `.term-row`, `.term-cursor`, `.term-scrollbar`, `.term-thumb` | `--rf-term-bg`, `--rf-term-fg`, `--rf-term-cursor`, `--rf-term-cursor-text`, `--rf-term-selection-bg`, `--rf-term-selection-fg`, `--rf-term-ansi-0` .. `--rf-term-ansi-15`, `--rf-term-font-family`, `--rf-term-font-size` (points), `--rf-term-cursor-style`, `--rf-term-scrollbar`, `--rf-term-scrollbar-width` | none | 256-color and truecolor values. box drawing and underline shapes. the cell size from the font ([terminal.md](terminal.md#css)) |
+| `code-editor` | the font (`font-family`, `font-size`), the box | every color is a `--rf-code-*` variable. columns `--rf-code-marker-width`, `--rf-code-fold-width`, `--rf-code-change-width`. `--rf-code-scrollbar-size`, `--rf-code-scrollbar-radius`, `--rf-code-popup-radius` | `--rf-code-icon-fold-open`, `--rf-code-icon-fold-closed` | marker shapes (breakpoints, bookmarks). the minimap's width. squiggles |
 
-Theme variables the default look reads (all have fallbacks): `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`, `--backdrop` (behind modal dialogs), `--ok`, `--warn`, `--danger` (toasts), `--tab-hover`, `--tab-indicator`, `--progress-track`, `--selection`, `--selection-fg`, `--tree-odd`, `--tree-hover`, `--tree-active`, `--tree-icon`, `--tree-guide`, `--tree-match`.
+Theme variables the default look reads (all have fallbacks): `--rf-accent`, `--rf-accent-fg`, `--rf-field`, `--rf-line`, `--rf-fg`, `--rf-muted`, `--rf-button`, `--rf-button-hover`, `--rf-header`, `--rf-panel`, `--rf-popup`, `--rf-tooltip`, `--rf-tooltip-fg`, `--rf-slider-track`, `--rf-slider-thumb`, `--rf-backdrop` (behind modal dialogs), `--rf-ok`, `--rf-warn`, `--rf-danger` (toasts), `--rf-tab-hover`, `--rf-tab-indicator`, `--rf-progress-track`, `--rf-selection`, `--rf-selection-fg`, `--rf-tree-odd`, `--rf-tree-hover`, `--rf-tree-active`, `--rf-tree-icon`, `--rf-tree-guide`, `--rf-tree-match`.
 
 Popups, tooltips and dialogs are in the **top layer** (the core property `top-layer`, as browsers show popovers and modal dialogs): drawn above everything else, placed against the window, not clipped or moved by the nodes they lie in, and hit by the pointer first; the newest one is on top. They stay near their widget in the tree: a popup goes into the nearest plain box at or above its widget (not into a widget that keeps its own children, like a select or a toolbar, and not into text). So a skin or theme scoped to a part of the page (`.panel select`, `.panel popup-item`, variables, `dark` or `light` on a node) styles them as if they were in place. The actions of a node in the top layer go to its own handlers, then to the root's (a click on a list does not reach its select). A widget of a sandboxed document whose policy keeps popups inside gets its popup in the document's container instead. An open popup has the keyboard focus and gives it back when it closes. A press outside, or Escape, closes it.
 

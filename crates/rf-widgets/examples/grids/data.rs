@@ -66,7 +66,7 @@ fn open(theme: &str) -> Harness {
     rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::default()).unwrap();
     ui.set_stylesheet("theme", if theme == "dark" { THEME_DARK } else { THEME_LIGHT }).unwrap();
     ui.set_stylesheet("base", BASE_CSS).unwrap();
-    ui.set_stylesheet("page", ".sheet { flex-grow: 1; border-radius: 6; border-width: 1; border-color: var(--line) }").unwrap();
+    ui.set_stylesheet("page", ".sheet { flex-grow: 1; border-radius: 6; border-width: 1; border-color: var(--rf-line) }").unwrap();
     let mut h = Harness::new(ui, PAGE, (W, H));
     let grid = h.ui.find("grid").unwrap();
     datagrid::set_source(&mut h.ui, grid, Box::new(parts()));

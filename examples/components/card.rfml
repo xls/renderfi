@@ -6,7 +6,7 @@
   <style scoped>
     :host { flex-direction: column; gap: 6; padding: 12; border-radius: 10; width: 180;
             background-color: var(--card, #2a2d34); border-width: 1; border-color: #3a3f48 }
-    :host(.chosen) { border-color: var(--accent, #3c74d6) }
+    :host(.chosen) { border-color: var(--rf-accent, #3c74d6) }
     .picture { width: 156; height: 72; border-radius: 6 }
     .title { font-size: 16; font-weight: bold }
     .sub { color: #8a909a; font-size: 12 }

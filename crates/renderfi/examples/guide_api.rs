@@ -108,15 +108,15 @@ pub fn classes_and_stylesheets() {
     assert_eq!(ui.find_by_class("selected"), [t]); // tree order
 
     // named stylesheets, in cascade order. The same name again replaces the sheet and keeps its place.
-    ui.set_stylesheet("theme", ":root { --accent: #4a8cff }").unwrap();
-    ui.set_stylesheet("app", ".selected { color: var(--accent) }").unwrap();
-    ui.set_stylesheet("theme", ":root { --accent: #ffa040 }").unwrap(); // a theme switch
+    ui.set_stylesheet("theme", ":root { --rf-accent: #4a8cff }").unwrap();
+    ui.set_stylesheet("app", ".selected { color: var(--rf-accent) }").unwrap();
+    ui.set_stylesheet("theme", ":root { --rf-accent: #ffa040 }").unwrap(); // a theme switch
     assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme", "app"]);
     assert!(ui.set_stylesheet("app", ".a { color: ").is_err()); // nothing changes on errors
     ui.remove_stylesheet("app");
     ui.update(200.0, 100.0);
     // a variable in effect at a node, as text: for code that draws with theme colors
-    assert_eq!(ui.css_var(root, "--accent"), Some("#ffa040"));
+    assert_eq!(ui.css_var(root, "--rf-accent"), Some("#ffa040"));
     assert_eq!(ui.css_var(root, "--missing"), None);
 
     // icons for <svg src="name"/>, and a language for text-key

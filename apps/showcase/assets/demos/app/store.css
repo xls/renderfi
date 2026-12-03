@@ -2,10 +2,10 @@
    destroyed when it leaves; the other rows keep their nodes. */
 .a-store .top { align-items: flex-start }
 .a-store .list { flex-direction: column; gap: 6; width: 260; padding: 10; border-radius: 8; border-width: 1;
-                 border-color: var(--line); background-color: var(--panel) }
+                 border-color: var(--rf-line); background-color: var(--rf-panel) }
 .a-store .rows { flex-direction: column; gap: 4 }
 .a-store .task { flex-direction: row; gap: 8; align-items: center; padding: 6 8; border-radius: 6; cursor: pointer }
-.a-store .task:hover { background-color: var(--bg) }
-.a-store .mark { width: 12; height: 12; border-radius: 6; border-width: 2; border-color: var(--accent) }
-.a-store .done .mark { background-color: var(--accent) }
-.a-store .done .task text { color: var(--muted); text-decoration: line-through }
+.a-store .task:hover { background-color: var(--rf-bg) }
+.a-store .mark { width: 12; height: 12; border-radius: 6; border-width: 2; border-color: var(--rf-accent) }
+.a-store .done .mark { background-color: var(--rf-accent) }
+.a-store .done .task text { color: var(--rf-muted); text-decoration: line-through }

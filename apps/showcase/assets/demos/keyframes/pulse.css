@@ -2,7 +2,7 @@
    turns; glows from box-shadow and from filter: drop-shadow(). */
 .k-pulse .row { gap: 14 }
 .k-pulse .cell { width: 180; height: 180; align-items: center; justify-content: center; gap: 18;
-                 flex-direction: column; padding: 0 0 22 0; border-radius: 14; background-color: var(--panel) }
+                 flex-direction: column; padding: 0 0 22 0; border-radius: 14; background-color: var(--rf-panel) }
 .k-pulse .cell > .label { position: absolute; bottom: 12 }
 
 /* radar: rings drawn by a gradient, a turning sweep, blips that ping */
@@ -22,7 +22,7 @@
   animation: k-pulse-beat 1.2s ease-in-out infinite }
 
 /* a badge with a ring of box-shadow that grows and fades */
-.k-pulse .bell svg { width: 44; height: 44; color: var(--fg) }
+.k-pulse .bell svg { width: 44; height: 44; color: var(--rf-fg) }
 .k-pulse .badge { position: absolute; right: -8; top: -6; min-width: 20; height: 20; border-radius: 10; padding: 0 6;
   align-items: center; justify-content: center; background-color: #ef4444; animation: k-pulse-badge 1.6s ease-out infinite }
 .k-pulse .badge text { color: #ffffff; font-size: 11; font-weight: bold }

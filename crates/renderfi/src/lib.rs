@@ -8,7 +8,7 @@
 //! let mut ui = Ui::new();
 //! let root = ui.load_markup(r#"
 //!   <box style="flex-direction: column; padding: 16">
-//!     <style> :root { --fg: #e6e6e6 } text { color: var(--fg) } </style>
+//!     <style> :root { --rf-fg: #e6e6e6 } text { color: var(--rf-fg) } </style>
 //!     <text text-key="hello">Hello</text>
 //!   </box>"#).unwrap();
 //! ui.set_root(root).unwrap();
@@ -1197,10 +1197,10 @@ impl Ui {
 
     /// The system's accent color (0xAARRGGBB; the alpha is not used), as
     /// CSS variables on the root, in a stylesheet named `system-accent`:
-    /// `--system-accent` (the color), `--system-accent-on-dark` (a lighter
-    /// shade for dark backgrounds) and `--system-accent-on-light` (a
+    /// `--rf-system-accent` (the color), `--rf-system-accent-on-dark` (a lighter
+    /// shade for dark backgrounds) and `--rf-system-accent-on-light` (a
     /// darker shade for light ones), as Windows shows its accent. The
-    /// platform skins of rf-widgets take their `--accent` from them.
+    /// platform skins of rf-widgets take their `--rf-accent` from them.
     /// `None` takes them away. rf-app's `AppWindow` sets it from the
     /// platform. Each call with a new value styles the UI again.
     pub fn set_system_accent(&mut self, accent: Option<u32>) {
@@ -1209,7 +1209,7 @@ impl Ui {
             Some(c) => {
                 let c = c & 0x00FF_FFFF;
                 let css = format!(
-                    ":root {{ --system-accent: #{c:06x}; --system-accent-on-dark: color-mix(in oklab, #{c:06x}, #ffffff 40%); --system-accent-on-light: color-mix(in oklab, #{c:06x}, #000000 18%) }}"
+                    ":root {{ --rf-system-accent: #{c:06x}; --rf-system-accent-on-dark: color-mix(in oklab, #{c:06x}, #ffffff 40%); --rf-system-accent-on-light: color-mix(in oklab, #{c:06x}, #000000 18%) }}"
                 );
                 let r = self.set_stylesheet(SHEET, &css);
                 debug_assert!(r.is_ok(), "the accent sheet parses: {r:?}");
@@ -1962,7 +1962,7 @@ impl Ui {
         Some(self.frame.rect_to_screen(&self.ctx, &self.input.scroll, node, rect))
     }
 
-    /// The value of the CSS custom property `name` (like `"--accent"`) in
+    /// The value of the CSS custom property `name` (like `"--rf-accent"`) in
     /// effect at `node`, as written in the stylesheet, after the last
     /// update. For code that draws with theme colors (canvas drawings,
     /// terminal palettes); `Ui::context().convert` turns it into a typed value.

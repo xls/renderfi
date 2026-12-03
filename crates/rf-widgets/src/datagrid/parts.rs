@@ -13,22 +13,22 @@ use super::{DataGrid, RowRef};
 use renderfi::native::{Rect, WidgetCx};
 use renderfi::{InspectBuilder, RegionPath, Value};
 
-const HEADER_VARS: &[&str] = &["--grid-header-bg", "--grid-header-fg", "--grid-header-height", "--grid-header-font-weight", "--grid-line", "--grid-accent", "--grid-icon-sort-asc", "--grid-icon-sort-desc", "--icon-size"];
-const ROW_VARS: &[&str] = &["--grid-row-height", "--grid-bg", "--grid-stripe", "--grid-cell-line"];
-const CELL_VARS: &[&str] = &["--grid-fg", "--grid-cell-padding", "--grid-cell-line", "--grid-selection", "--grid-selection-inactive", "--grid-accent"];
-const CHECK_VARS: &[&str] = &["--grid-check-size", "--grid-check-radius", "--grid-accent-fg", "--grid-icon-check", "--grid-muted"];
-const GROUP_VARS: &[&str] = &["--grid-header-bg", "--grid-line", "--grid-muted", "--grid-selection", "--grid-icon-group-open", "--grid-icon-group-closed", "--icon-size"];
-const FOOTER_VARS: &[&str] = &["--grid-header-bg", "--grid-header-fg", "--grid-muted", "--grid-line"];
+const HEADER_VARS: &[&str] = &["--rf-grid-header-bg", "--rf-grid-header-fg", "--rf-grid-header-height", "--rf-grid-header-font-weight", "--rf-grid-line", "--rf-grid-accent", "--rf-grid-icon-sort-asc", "--rf-grid-icon-sort-desc", "--rf-icon-size"];
+const ROW_VARS: &[&str] = &["--rf-grid-row-height", "--rf-grid-bg", "--rf-grid-stripe", "--rf-grid-cell-line"];
+const CELL_VARS: &[&str] = &["--rf-grid-fg", "--rf-grid-cell-padding", "--rf-grid-cell-line", "--rf-grid-selection", "--rf-grid-selection-inactive", "--rf-grid-accent"];
+const CHECK_VARS: &[&str] = &["--rf-grid-check-size", "--rf-grid-check-radius", "--rf-grid-accent-fg", "--rf-grid-icon-check", "--rf-grid-muted"];
+const GROUP_VARS: &[&str] = &["--rf-grid-header-bg", "--rf-grid-line", "--rf-grid-muted", "--rf-grid-selection", "--rf-grid-icon-group-open", "--rf-grid-icon-group-closed", "--rf-icon-size"];
+const FOOTER_VARS: &[&str] = &["--rf-grid-header-bg", "--rf-grid-header-fg", "--rf-grid-muted", "--rf-grid-line"];
 const THUMB_VARS: &[&str] = &[
-    "--grid-scrollbar-color",
-    "--grid-scrollbar-hover-color",
-    "--grid-scrollbar-active-color",
-    "--grid-scrollbar-track-color",
-    "--grid-scrollbar-size",
-    "--grid-scrollbar-hover-size",
-    "--grid-scrollbar-radius",
-    "--grid-scrollbar-thumb",
-    "--grid-scrollbar-thumb-active",
+    "--rf-grid-scrollbar-color",
+    "--rf-grid-scrollbar-hover-color",
+    "--rf-grid-scrollbar-active-color",
+    "--rf-grid-scrollbar-track-color",
+    "--rf-grid-scrollbar-size",
+    "--rf-grid-scrollbar-hover-size",
+    "--rf-grid-scrollbar-radius",
+    "--rf-grid-scrollbar-thumb",
+    "--rf-grid-scrollbar-thumb-active",
 ];
 const SORTS: &[&str] = &["none", "ascending", "descending"];
 const BARS: [&str; 2] = ["vertical", "horizontal"];

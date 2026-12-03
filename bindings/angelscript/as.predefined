@@ -1354,7 +1354,7 @@ class Widget {
     WidgetState getState();
     // A property of the widget's node (the default when unset). String data is valid until the callback returns.
     Value getProperty(Atom property_);
-    // A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns.
+    // A CSS variable in effect at the node ('--rf-accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns.
     string getVariable(const string &in name);
     // The size of text shaped with the engine's fonts.
     void measureText(const string &in text, const TextStyle &in style, float maxWidth, float &out width, float &out height);
@@ -1382,7 +1382,7 @@ class Widget {
     void setClipboard(const ClipboardContent &in content);
     // Ask for the text of the clipboard (RF_WIDGET_EVENT_COMMAND with paste): it comes as RF_WIDGET_EVENT_TEXT while the widget has the focus. Nothing happens when the app serves the clipboard keys itself.
     void requestPaste();
-    // In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus.
+    // In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --rf-focus-ring (else --rf-accent), the width --rf-focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus.
     bool paintFocusRing(Painter@ painter, const Rect &in rect, float radius);
     // Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.
     void emit(const string &in name, const Value &in payload);
@@ -1519,7 +1519,7 @@ class InspectBuilder {
     void addProperty(const string &in name, const Value &in value, bool editable);
     // A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setRegion gets a STRING.
     void addChoice(const string &in name, const string &in value, const string &in choices, bool editable);
-    // A CSS variable that styles the part begun last ('--grid-row-height'). Tools show its value at the node; a variable that is not set there is left out.
+    // A CSS variable that styles the part begun last ('--rf-grid-row-height'). Tools show its value at the node; a variable that is not set there is left out.
     void addVariable(const string &in name);
     // The part begun last is the accessibility node with this id (rfAccessBegin).
     void setAccessId(uint64 accessId);
@@ -1852,7 +1852,7 @@ class UiEngineTypes {
     PropertyInfo getPropertyInfo(TypeId type, uint index);
     // Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first.
     EventInfo getEventInfo(TypeId type, uint index);
-    // Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing.
+    // Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --rf-term-* colors. A second call does nothing.
     void enableTerminal();
     // Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. The popups (the completion list, signature help, hover) and the find bar need the widgets too: call rfEnableWidgets.
     void registerCodeEditor();

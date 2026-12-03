@@ -1,5 +1,5 @@
 //! Icon slots and parts that never overlap: every icon of a widget is a box
-//! of `--icon-size`, and the picture is fitted inside it. A huge or a very
+//! of `--rf-icon-size`, and the picture is fitted inside it. A huge or a very
 //! wide SVG under a built-in icon name, or as an app's own icon, changes
 //! the size of no control. The parts of a field (text, arrows, buttons)
 //! never lie on each other, in any skin, wide or narrow, while typing too.
@@ -148,7 +148,7 @@ fn a_huge_icon_changes_the_size_of_no_control() {
 
 /// An app's own icons (a huge picture) on a button, a toolbar button, a menu
 /// item and a tree row take the slot's size: 1em by default, the
-/// `--icon-size` a skin or the app sets otherwise.
+/// `--rf-icon-size` a skin or the app sets otherwise.
 #[test]
 fn an_app_icon_fits_its_slot() {
     let mut ui = Ui::with_threads(1);
@@ -156,7 +156,7 @@ fn an_app_icon_fits_its_slot() {
     rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
     rf_widgets::skin::set(&mut ui, Skin::Default).unwrap();
     ui.add_svg("huge", HOSTILE[0]).unwrap();
-    ui.set_stylesheet("app", "#big { --icon-size: 24 }").unwrap();
+    ui.set_stylesheet("app", "#big { --rf-icon-size: 24 }").unwrap();
     let markup = r#"
         <box style="padding: 20; gap: 10; align-items: flex-start">
           <button id="b"><svg id="b-icon" src="huge"/><text>Go</text></button>
@@ -186,7 +186,7 @@ fn an_app_icon_fits_its_slot() {
     };
     let em = ui.layout(ui.find("b").unwrap()).unwrap().style.text.font_size;
     assert_eq!(size(&ui, "b-icon"), (em, em), "1em by default");
-    assert_eq!(size(&ui, "big-icon"), (24.0, 24.0), "--icon-size on the button");
+    assert_eq!(size(&ui, "big-icon"), (24.0, 24.0), "--rf-icon-size on the button");
     assert_eq!(size(&ui, "t-icon"), (16.0, 16.0), "a toolbar's icons are 16");
     assert!(size(&ui, "b").1 < 40.0, "the button stays small: {:?}", size(&ui, "b"));
     // a tree row's icon

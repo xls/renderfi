@@ -987,7 +987,7 @@ const TEXTS: [&[u8]; 22] = [
     b"{{{{",
     b"<box><text>hi</text></box>",
     b"  ",
-    b"--accent",
+    b"--rf-accent",
     b"on-click",
     b"e\xcc\x81\xcc\x81\xcc\x81\xcc\x81 zalgo \xe2\x80\x8f\xe2\x80\xae rtl",
     b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

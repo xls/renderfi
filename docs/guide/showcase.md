@@ -28,7 +28,7 @@ The list at the left has the demos in groups:
 | Widgets | one demo per widget family of rf-widgets, with its states (normal, disabled, invalid, mixed) side by side: buttons, checkbox and toggle, radio and segmented, slider, number field, text fields (`input`, `password-field`, `search-field`, `textarea`), rich text, select and combo-box, date, time and colour pickers, progress and spinner, tabs, accordion, breadcrumbs, menus and context menus, toolbar, tooltips, toasts, dialogs, tree view, data grid, property grid, docking, code editor, node graph, time ruler, carousel, a kanban board (`sortable`: drag and drop inside the app, reorder by keys), splitter and scroll area, charts and Markdown |
 | Images and SVG | image files (PNG, JPEG, animated GIF, APNG and WebP), CSS `object-fit`, `object-position` and `image-rendering: pixelated`, a render target filled from a live panel, inline SVG moved by CSS, icons from SVG files and the `icon` property, `image-set()` and `cross-fade()`, icons styled by CSS (`stroke`, `stroke-width`, `fill`) |
 | Input | swipe gestures written as app code (a card to throw away and list rows that show buttons: `on-pan` and motion values), drops from other apps (`on-drop`, `drop-accept`, `:drop-target`), selecting and copying text (`user-select`, the edit menu), forms with rf-app-kit (`required`, `pattern`, `:user-invalid`, `field-error`), the keyboard (the focus order, `:focus-visible`, shortcuts, menus by keys) |
-| Skinning | theme variables on `:root` (edit `--accent` and the whole app follows), a skin written from nothing in plain CSS, `::part()` rules, new icons with the `icon` property, overrides for one widget or one panel, the dark and the light side next to each other |
+| Skinning | theme variables on `:root` (edit `--rf-accent` and the whole app follows), a skin written from nothing in plain CSS, `::part()` rules, new icons with the `icon` property, overrides for one widget or one panel, the dark and the light side next to each other |
 | App parts | the accessibility tree of a form as text, markup that is not trusted in a sandbox with its policy, a widget written in the app (a native widget), how to open the developer tools, an rf-store list bound to live queries, rf-net requests to a server inside the program, script sections (a pointer to the AngelScript example) |
 
 Some demos use CSS that is still being merged (the effects work, `linear()` easing). The app tries each such demo when it starts, in a UI of its own. When this build gives an error or a warning for the demo's CSS or markup, the demo shows a card that names the missing work, with the problems, in place of a broken picture. The list marks it "soon". When the work lands, the same demo lights up with no change to the app. You can still read and edit its CSS: when an edit makes it work, the stage shows it.
@@ -88,7 +88,7 @@ A demo is two files in `apps/showcase/assets/demos/<group>/`: `name.css` and `na
 
 Give the keyframes a name with the same start too: `@keyframes` names are the same for the whole UI.
 
-The app's sheet gives `.demo` a column layout with padding and gaps, and the classes `row`, `col`, `label` and `hint`; for the widget demos also `widget-card` (a panel), `widget-states` (a row that wraps) and `widget-state` (a label above a widget). The skin's variables (`--fg`, `--muted`, `--panel`, `--line`, `--accent`, `--accent-fg`) follow the skin and its dark or light side.
+The app's sheet gives `.demo` a column layout with padding and gaps, and the classes `row`, `col`, `label` and `hint`; for the widget demos also `widget-card` (a panel), `widget-states` (a row that wraps) and `widget-state` (a label above a widget). The skin's variables (`--rf-fg`, `--rf-muted`, `--rf-panel`, `--rf-line`, `--rf-accent`, `--rf-accent-fg`) follow the skin and its dark or light side.
 
 A demo has no code. Its markup sends actions that the app answers:
 
@@ -116,7 +116,7 @@ The CSS does the rest. Rules such as `.switch.on + .body`, `.demo:has(.switch.on
 ```
 
 ```css
-.t-color .swatch { background-color: var(--panel, #26282d); transition: background-color 700ms ease }
+.t-color .swatch { background-color: var(--rf-panel, #26282d); transition: background-color 700ms ease }
 .t-color:has(.switch.on) .swatch { background-color: #e5534b }
 ```
 

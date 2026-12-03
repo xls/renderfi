@@ -2,10 +2,10 @@
    heading follows the window width (vw) between two limits; the boxes
    take a share of a panel whose width animates, within limits. */
 .m-clamp .fluid { font-size: clamp(16px, 3vw, 44px); font-weight: bold }
-.m-clamp .panel { flex-direction: column; gap: 8; width: 300; padding: 10; border-radius: 8; background-color: var(--panel);
+.m-clamp .panel { flex-direction: column; gap: 8; width: 300; padding: 10; border-radius: 8; background-color: var(--rf-panel);
                   animation: m-clamp-width 5s ease-in-out infinite alternate }
-.m-clamp .bar { height: 28; padding: 0 8; border-radius: 4; align-items: center; background-color: var(--accent) }
-.m-clamp .bar text { color: var(--accent-fg); font-size: 12; white-space: nowrap }
+.m-clamp .bar { height: 28; padding: 0 8; border-radius: 4; align-items: center; background-color: var(--rf-accent) }
+.m-clamp .bar text { color: var(--rf-accent-fg); font-size: 12; white-space: nowrap }
 .m-clamp .a { width: clamp(120px, 50%, 260px) }
 .m-clamp .b { width: min(100%, 200px) }
 .m-clamp .c { width: max(30%, 140px) }

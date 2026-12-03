@@ -25,25 +25,25 @@ const W: f32 = 1480.0;
 const H: f32 = 940.0;
 
 const DARK: &str = r#"
-:root { --bg: #1d1f23; --panel: #26282d; --header: #2f3238; --line: #3a3d44; --fg: #d8dbe0; --muted: #9aa0aa;
-        --accent: #4a8cff; --accent-fg: #ffffff; --button: #383b42; --button-hover: #454953; --field: #1b1d21;
-        --danger: #e5534b; --ok: #3fb950; --warn: #e0b45c }"#;
+:root { --rf-bg: #1d1f23; --rf-panel: #26282d; --rf-header: #2f3238; --rf-line: #3a3d44; --rf-fg: #d8dbe0; --rf-muted: #9aa0aa;
+        --rf-accent: #4a8cff; --rf-accent-fg: #ffffff; --rf-button: #383b42; --rf-button-hover: #454953; --rf-field: #1b1d21;
+        --rf-danger: #e5534b; --rf-ok: #3fb950; --rf-warn: #e0b45c }"#;
 const LIGHT: &str = r#"
-:root { --bg: #f2f3f5; --panel: #ffffff; --header: #e4e6ea; --line: #c9cdd4; --fg: #22252a; --muted: #636a75;
-        --accent: #2f6fe0; --accent-fg: #ffffff; --button: #e1e4e9; --button-hover: #d3d7de; --field: #f7f8fa;
-        --danger: #cf222e; --ok: #1a7f37; --warn: #b7791f }"#;
+:root { --rf-bg: #f2f3f5; --rf-panel: #ffffff; --rf-header: #e4e6ea; --rf-line: #c9cdd4; --rf-fg: #22252a; --rf-muted: #636a75;
+        --rf-accent: #2f6fe0; --rf-accent-fg: #ffffff; --rf-button: #e1e4e9; --rf-button-hover: #d3d7de; --rf-field: #f7f8fa;
+        --rf-danger: #cf222e; --rf-ok: #1a7f37; --rf-warn: #b7791f }"#;
 
 /// The app under test: a small dashboard that changes every frame.
 const APP: &str = r##"
 <box id="app" class="app">
   <style>
-    .app { flex-direction: column; background-color: var(--bg); color: var(--fg); padding: 20; gap: 14; font-size: 13 }
-    .card { flex-direction: column; background-color: var(--panel); border-radius: 8; padding: 14; gap: 8; border-width: 1; border-color: var(--line) }
+    .app { flex-direction: column; background-color: var(--rf-bg); color: var(--rf-fg); padding: 20; gap: 14; font-size: 13 }
+    .card { flex-direction: column; background-color: var(--rf-panel); border-radius: 8; padding: 14; gap: 8; border-width: 1; border-color: var(--rf-line) }
     .row { flex-direction: row; gap: 14; align-items: center }
     .big { font-size: 26; font-weight: bold }
-    .muted { color: var(--muted) }
-    .cell { width: 150; height: 26; border-radius: 4; background-color: var(--field); padding: 0 8; justify-content: center }
-    .bar { height: 8; border-radius: 4; background-color: var(--accent) }
+    .muted { color: var(--rf-muted) }
+    .cell { width: 150; height: 26; border-radius: 4; background-color: var(--rf-field); padding: 0 8; justify-content: center }
+    .bar { height: 8; border-radius: 4; background-color: var(--rf-accent) }
   </style>
   <text class="big">Simulation</text>
   <box class="row">

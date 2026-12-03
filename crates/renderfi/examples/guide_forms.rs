@@ -137,8 +137,8 @@ const SIGN_UP: &str = r##"
 <box class="app">
   <style>
     .hidden { display: none }
-    .error { color: var(--danger); font-size: 12 }
-    .field.bad { border-color: var(--danger) }
+    .error { color: var(--rf-danger); font-size: 12 }
+    .field.bad { border-color: var(--rf-danger) }
   </style>
   <text class="title">Sign up</text>
   <box class="card">
@@ -188,7 +188,7 @@ const FRUIT_LIST: &str = r##"
 <box class="app">
   <style>
     .item { flex-direction: row; gap: 8; height: 26; padding: 0 8; align-items: center; border-radius: 4; cursor: pointer }
-    .item:hover { background-color: var(--button-hover) }
+    .item:hover { background-color: var(--rf-button-hover) }
   </style>
   <input id="search" class="field" placeholder="Search fruit..." on-change="search"/>
   <box class="card grow" style="overflow: scroll">
@@ -253,9 +253,9 @@ const MASTER_DETAIL: &str = r##"
 <box class="app" style="flex-direction: row">
   <style>
     .person { flex-direction: row; gap: 8; height: 30; padding: 0 8; align-items: center; border-radius: 4; cursor: pointer }
-    .person:hover { background-color: var(--button-hover) }
-    .person.selected { background-color: var(--accent); color: var(--accent-fg) }
-    .avatar { width: 20; height: 20; border-radius: 10; background-color: var(--line) }
+    .person:hover { background-color: var(--rf-button-hover) }
+    .person.selected { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
+    .avatar { width: 20; height: 20; border-radius: 10; background-color: var(--rf-line) }
   </style>
   <box class="card" style="width: 190">
     <repeat each={people} style="flex-direction: column; gap: 2">
@@ -327,8 +327,8 @@ fn master_detail() {
 const NOTES_EDITOR: &str = r##"
 <box class="app">
   <style>
-    textarea { padding: 8 10; border-radius: 6; background-color: var(--field); border-width: 1; border-color: var(--line); cursor: text }
-    textarea:focus { border-color: var(--accent) }
+    textarea { padding: 8 10; border-radius: 6; background-color: var(--rf-field); border-width: 1; border-color: var(--rf-line); cursor: text }
+    textarea:focus { border-color: var(--rf-accent) }
     .code { font-family: mono; font-size: 12; white-space: pre }
   </style>
   <text class="title">Notes</text>

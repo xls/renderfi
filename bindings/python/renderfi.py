@@ -4379,7 +4379,7 @@ class Widget:
         return from_value(v)
 
     def var(self, name):
-        """A CSS variable in effect at the node ('--accent'), or None."""
+        """A CSS variable in effect at the node ('--rf-accent'), or None."""
         p, n = utf8(name)
         text = ctypes.POINTER(ctypes.c_char)()
         length = ctypes.c_size_t()
@@ -4572,7 +4572,7 @@ class InspectBuilder:
         _check(self._lib.rfInspectAddChoice(self.handle, p, n, vp, vn, cp, cn, int(editable)), "rfInspectAddChoice")
 
     def var(self, name):
-        """A CSS variable that styles the part ('--grid-row-height')."""
+        """A CSS variable that styles the part ('--rf-grid-row-height')."""
         p, n = utf8(name)
         _check(self._lib.rfInspectAddVariable(self.handle, p, n), "rfInspectAddVariable")
 
@@ -6099,7 +6099,7 @@ class UiEngineTypes:
         return pInfo
 
     def enable_terminal(self):
-        """Register the terminal node type of rf-terminal: <terminal command='bash' args='-l'/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing. (rfEnableTerminal)"""
+        """Register the terminal node type of rf-terminal: <terminal command='bash' args='-l'/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --rf-term-* colors. A second call does nothing. (rfEnableTerminal)"""
         ui = self._ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfEnableTerminal(ui.handle), "rfEnableTerminal")

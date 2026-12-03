@@ -1,8 +1,8 @@
 /* The tooltip is a tooltip node with a text, made by the widgets at the
-   end of the root. --tooltip-delay and --tooltip-gap are read at the
+   end of the root. --rf-tooltip-delay and --rf-tooltip-gap are read at the
    widget the pointer rests on, so a part of the app can have its own. */
 .w-tooltip slider { width: 140 }
-.w-tooltip .fast { --tooltip-delay: 100ms; --tooltip-gap: 10 }
+.w-tooltip .fast { --rf-tooltip-delay: 100ms; --rf-tooltip-gap: 10 }
 /* the tooltips of this card show a little more text: the variables of the
-   skin (--tooltip, --tooltip-fg) give the colours */
+   skin (--rf-tooltip, --rf-tooltip-fg) give the colours */
 .w-tooltip .fast tooltip { font-size: 13; padding: 6 10 }

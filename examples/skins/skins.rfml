@@ -3,9 +3,9 @@
      uses the skin's variables for its own boxes. -->
 <box id="root">
   <style>
-    #root { flex-direction: column; background-color: var(--bg, #1d1f23); color: var(--fg, #d8dbe0) }
+    #root { flex-direction: column; background-color: var(--rf-bg, #1d1f23); color: var(--rf-fg, #d8dbe0) }
     .bar { flex-direction: row; align-items: center; gap: 10; padding: 6 10; flex-shrink: 0;
-           background-color: var(--header, #2f3238); border-width: 0; border-color: var(--line, #3a3d44) }
+           background-color: var(--rf-header, #2f3238); border-width: 0; border-color: var(--rf-line, #3a3d44) }
     .title { font-weight: bold }
     .grow { flex-grow: 1 }
     .body { flex-direction: row; flex-grow: 1; min-height: 0 }
@@ -17,17 +17,17 @@
     .cards { flex-direction: row; gap: 10; flex-shrink: 0; min-width: 730 }
     .cards.rest { flex-grow: 1; min-height: 340 }
     .card { flex-direction: column; gap: 8; padding: 10; flex-grow: 1; flex-basis: 0; min-width: 0;
-            border-radius: var(--radius, 6); border-width: 1; border-color: var(--line, #3a3d44);
-            background-color: var(--panel, #26282d) }
+            border-radius: var(--rf-radius, 6); border-width: 1; border-color: var(--rf-line, #3a3d44);
+            background-color: var(--rf-panel, #26282d) }
     .card.flush { padding: 0; overflow: hidden; gap: 0 }
-    .caption { font-size: 11; color: var(--muted, #9aa0aa) }
+    .caption { font-size: 11; color: var(--rf-muted, #9aa0aa) }
     .card.flush > .caption { padding: 6 10 }
     .row { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8 }
     /* a form: two columns of the same width, whatever is in them */
     .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8; align-items: center }
     .form > * { min-width: 0 }
     .col { flex-direction: column; gap: 6 }
-    .label { width: 64; flex-shrink: 0; color: var(--muted, #9aa0aa) }
+    .label { width: 64; flex-shrink: 0; color: var(--rf-muted, #9aa0aa) }
     .fill { flex-grow: 1; flex-basis: 0; min-width: 0 }
     .tall { flex-grow: 1; min-height: 0 }
   </style>

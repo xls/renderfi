@@ -4,15 +4,15 @@
    square everywhere (--corner). Sizes are in rem, and the root font size
    follows the window, so the whole HUD scales with it. */
 :root {
-  --accent: #5ce1e6;
+  --rf-accent: #5ce1e6;
   --accent-soft: #5ce1e62e;
-  --warn: #ff5a52;
+  --rf-warn: #ff5a52;
   --crit: #ffc54d;
-  --fg: #eef3f7;
-  --dim: #8796a5;
-  --panel: #0b1219c8;
+  --rf-fg: #eef3f7;
+  --rf-dim: #8796a5;
+  --rf-panel: #0b1219c8;
   --panel-end: #060a10e0;
-  --line: #a8e6ff2a;
+  --rf-line: #a8e6ff2a;
   --corner: 3;
   --safe: 2.25rem;
 
@@ -25,7 +25,7 @@
 
   /* 16 px at 1280 x 720, 24 px at 1920 x 1080 */
   font-size: clamp(11px, min(1.25vw, 2.22vh), 30px);
-  color: var(--fg);
+  color: var(--rf-fg);
 }
 
 #hud { width: 100%; height: 100% }
@@ -38,8 +38,8 @@
   padding: 0.7rem 0.9rem;
   border-radius: var(--corner);
   border-width: 1;
-  border-color: var(--line);
-  background-color: var(--panel);
+  border-color: var(--rf-line);
+  background-color: var(--rf-panel);
   background-gradient-to: var(--panel-end);
   /* box-shadow takes pixels: rem in it is not resolved yet */
   box-shadow: 0 5px 19px #00000070;
@@ -52,7 +52,7 @@
   top: -1;
   width: 1.4rem;
   height: 2;
-  background-color: var(--accent);
+  background-color: var(--rf-accent);
 }
 
 .label, .eyebrow, .unit, .weapon, .ability-name, .map-zone, .sheet-title, .menu-eyebrow, .tip-rarity {
@@ -60,39 +60,39 @@
   font-weight: bold;
   text-transform: uppercase;
   letter-spacing: 0.18em;
-  color: var(--dim);
+  color: var(--rf-dim);
 }
 .big {
   font-size: 2.6rem;
   font-weight: bold;
   font-variant-numeric: tabular-nums;
   line-height: 1;
-  color: var(--fg);
+  color: var(--rf-fg);
 }
 /* key hints: a key cap, then what it does */
 .hints { flex-direction: row; align-items: center; justify-content: center; gap: 0.4rem }
-.hints text { font-size: 0.66rem; color: var(--dim); letter-spacing: 0.04em }
-.hints .kbd { padding: 0 0.35rem; border-width: 1; border-color: #ffffff38; border-radius: 2; font-weight: bold; color: var(--fg) }
+.hints text { font-size: 0.66rem; color: var(--rf-dim); letter-spacing: 0.04em }
+.hints .kbd { padding: 0 0.35rem; border-width: 1; border-color: #ffffff38; border-radius: 2; font-weight: bold; color: var(--rf-fg) }
 .hints .kbd.next { margin-left: 0.8rem }
 
 /* ---- wave, score and combo, top left ---- */
 
 .objectives { left: var(--safe); top: var(--safe); width: 18.5rem; flex-direction: column; gap: 0.45rem }
-.eyebrow { color: var(--accent); margin-bottom: 0.15rem }
+.eyebrow { color: var(--rf-accent); margin-bottom: 0.15rem }
 .goal { flex-direction: row; align-items: center; gap: 0.55rem }
-.goal-name { flex-grow: 1; font-size: 0.8rem; color: var(--fg) }
-.goal-meta { font-size: 0.72rem; font-variant-numeric: tabular-nums; color: var(--dim) }
+.goal-name { flex-grow: 1; font-size: 0.8rem; color: var(--rf-fg) }
+.goal-meta { font-size: 0.72rem; font-variant-numeric: tabular-nums; color: var(--rf-dim) }
 .goal.main .goal-name { font-size: 0.95rem; font-weight: bold }
-.goal.main .goal-meta { color: var(--accent); font-weight: bold }
+.goal.main .goal-meta { color: var(--rf-accent); font-weight: bold }
 .check { width: 0.62rem; height: 0.62rem; border-width: 1; border-color: #ffffff60; border-radius: 1 }
-.goal.done .check { background-color: var(--accent); border-color: var(--accent) }
-.goal.done .goal-name { color: var(--dim); text-decoration: line-through }
-.goal.done .goal-meta { color: var(--dim) }
-.goal.main .score { font-size: 1.25rem; color: var(--fg) }
+.goal.done .check { background-color: var(--rf-accent); border-color: var(--rf-accent) }
+.goal.done .goal-name { color: var(--rf-dim); text-decoration: line-through }
+.goal.done .goal-meta { color: var(--rf-dim) }
+.goal.main .score { font-size: 1.25rem; color: var(--rf-fg) }
 /* the combo: a multiplier and a bar that runs out */
 .combo { flex-direction: row; align-items: center; gap: 0.55rem; opacity: 0.35; transition: opacity 200ms ease-out }
 .combo.on { opacity: 1 }
-.combo-text { width: 2.2rem; font-size: 0.95rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--dim) }
+.combo-text { width: 2.2rem; font-size: 0.95rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--rf-dim) }
 .combo.on .combo-text { color: var(--crit) }
 .combo-bar { flex-grow: 1; height: 0.22rem; background-color: #ffffff12 }
 .combo-fill { position: absolute; left: 0; top: 0; height: 100%; width: 0%; background-color: var(--crit) }
@@ -108,20 +108,20 @@
   overflow: hidden;
   border-radius: var(--corner);
   border-width: 1;
-  border-color: var(--line);
+  border-color: var(--rf-line);
   background-color: #0b1219a0;
   background-gradient-to: #060a10c8;
 }
 /* 48 marks, one each 15 degrees from -180; the game moves the row */
 .compass-marks { position: absolute; left: calc(50% - 1rem); top: 0; height: 100%; flex-direction: row }
 .mark { flex-shrink: 0; width: 2rem; height: 100%; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 0.25rem; gap: 0.15rem }
-.mark text { white-space: nowrap; font-size: 0.55rem; color: var(--dim); font-variant-numeric: tabular-nums }
-.mark.cardinal text { font-size: 0.85rem; font-weight: bold; color: var(--fg) }
+.mark text { white-space: nowrap; font-size: 0.55rem; color: var(--rf-dim); font-variant-numeric: tabular-nums }
+.mark.cardinal text { font-size: 0.85rem; font-weight: bold; color: var(--rf-fg) }
 .mark.half text { font-size: 0.66rem; font-weight: bold; color: #c4d0da }
-.mark.north text { color: var(--accent) }
+.mark.north text { color: var(--rf-accent) }
 .mark::after { content: ""; width: 1; height: 0.3rem; background-color: #ffffff40 }
 .mark.cardinal::after { height: 0.45rem; background-color: #ffffffa0 }
-.compass-needle { position: absolute; left: calc(50% - 1px); top: 0; width: 2; height: 0.5rem; background-color: var(--accent); box-shadow: 0 0 6px #5ce1e6b0 }
+.compass-needle { position: absolute; left: calc(50% - 1px); top: 0; width: 2; height: 0.5rem; background-color: var(--rf-accent); box-shadow: 0 0 6px #5ce1e6b0 }
 .compass-heading {
   position: absolute;
   top: calc(var(--safe) + 2.35rem);
@@ -131,7 +131,7 @@
   font-size: 0.66rem;
   font-weight: bold;
   font-variant-numeric: tabular-nums;
-  color: var(--accent);
+  color: var(--rf-accent);
 }
 
 /* ---- minimap and kill feed, top right ---- */
@@ -147,14 +147,14 @@
 .map-dots { position: absolute; left: 0; top: 0; width: 100%; height: 100% }
 /* one dot for each enemy; the game moves them and hides the rest */
 .map-enemy { position: absolute; width: 0; height: 0 }
-.map-enemy::before { content: ""; position: absolute; left: -0.18rem; top: -0.18rem; width: 0.36rem; height: 0.36rem; border-radius: 0.18rem; background-color: var(--warn) }
+.map-enemy::before { content: ""; position: absolute; left: -0.18rem; top: -0.18rem; width: 0.36rem; height: 0.36rem; border-radius: 0.18rem; background-color: var(--rf-warn) }
 .map-enemy.big::before { left: -0.3rem; top: -0.3rem; width: 0.6rem; height: 0.6rem; border-radius: 0.3rem }
 .map-enemy.off { display: none }
 .map-player { position: absolute; left: 50%; top: 50%; width: 0; height: 0 }
-.map-arrow { position: absolute; left: -0.3rem; top: -0.3rem; width: 0.6rem; height: 0.6rem; border-radius: 0.3rem; background-color: var(--fg); box-shadow: 0 0 0 4px #5ce1e650 }
+.map-arrow { position: absolute; left: -0.3rem; top: -0.3rem; width: 0.6rem; height: 0.6rem; border-radius: 0.3rem; background-color: var(--rf-fg); box-shadow: 0 0 0 4px #5ce1e650 }
 .map-footer { flex-direction: row; justify-content: space-between; align-items: baseline; padding: 0 0.15rem }
-.map-zone { color: var(--fg) }
-.map-coords { font-size: 0.6rem; font-variant-numeric: tabular-nums; color: var(--dim) }
+.map-zone { color: var(--rf-fg) }
+.map-coords { font-size: 0.6rem; font-variant-numeric: tabular-nums; color: var(--rf-dim) }
 
 .feed { flex-direction: column; align-items: flex-end; gap: 0.3rem }
 .feed-entry {
@@ -166,17 +166,17 @@
   background-color: #0b1219c0;
   animation: feed-in 280ms cubic-bezier(0.2, 0.9, 0.25, 1);
 }
-.feed-entry::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2; background-color: var(--accent) }
+.feed-entry::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2; background-color: var(--rf-accent) }
 .feed-entry.out { animation: feed-out 320ms cubic-bezier(0.5, 0, 0.75, 0) forwards }
 .feed-entry text { font-size: 0.72rem }
-.feed-who { font-weight: bold; color: var(--accent) }
-.feed-how { padding: 0 0.3rem; border-width: 1; border-color: #ffffff22; border-radius: 2; font-size: 0.56rem; font-weight: bold; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim) }
+.feed-who { font-weight: bold; color: var(--rf-accent) }
+.feed-how { padding: 0 0.3rem; border-width: 1; border-color: #ffffff22; border-radius: 2; font-size: 0.56rem; font-weight: bold; letter-spacing: 0.12em; text-transform: uppercase; color: var(--rf-dim) }
 .feed-entry.crit .feed-how { border-color: #ffc54d66 }
 .feed-entry.crit .feed-how { color: var(--crit) }
 .feed-entry.loot::before { background-color: var(--crit) }
 .feed-entry.loot .feed-whom { color: var(--crit) }
-.feed-whom { color: var(--fg) }
-.feed-score { font-weight: bold; font-variant-numeric: tabular-nums; color: var(--accent) }
+.feed-whom { color: var(--rf-fg) }
+.feed-score { font-weight: bold; font-variant-numeric: tabular-nums; color: var(--rf-accent) }
 @keyframes feed-in {
   from { transform: translateX(40%); opacity: 0 }
   to { transform: translateX(0%); opacity: 1 }
@@ -190,8 +190,8 @@
 
 .banner-layer { position: absolute; left: 0; right: 0; top: 24%; align-items: center; pointer-events: none }
 .banner { position: absolute; flex-direction: column; align-items: center; animation: banner 2.2s cubic-bezier(0.2, 0.8, 0.2, 1) forwards }
-.banner-eyebrow { font-size: 0.7rem; font-weight: bold; letter-spacing: 0.3em; text-transform: uppercase; color: var(--accent) }
-.banner-title { font-size: 3rem; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase; color: var(--fg) }
+.banner-eyebrow { font-size: 0.7rem; font-weight: bold; letter-spacing: 0.3em; text-transform: uppercase; color: var(--rf-accent) }
+.banner-title { font-size: 3rem; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase; color: var(--rf-fg) }
 @keyframes banner {
   0% { transform: scale(1.4); opacity: 0 }
   12% { transform: scale(1); opacity: 1 }
@@ -226,7 +226,7 @@
 /* a number is two texts: a dark copy one pixel down for contrast, and
    the number itself */
 .damage { position: absolute; animation: damage-pop 900ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards }
-.damage text { white-space: nowrap; font-size: 1.35rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--fg) }
+.damage text { white-space: nowrap; font-size: 1.35rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--rf-fg) }
 .damage .shade { position: absolute; left: 2px; top: 2px; color: #000000b0 }
 .damage.crit text { font-size: 2rem; color: var(--crit) }
 .damage.crit .shade { color: #2a1600c0 }
@@ -274,15 +274,15 @@
 /* the lost part stays a moment, then shrinks after the fill */
 .chip { transition: width 450ms cubic-bezier(0.4, 0, 0.2, 1) 550ms }
 .health .fill { background-color: #f2f7fa; background-gradient-to: #c9d6de }
-.health .chip { background-color: var(--warn) }
+.health .chip { background-color: var(--rf-warn) }
 .shield .fill { background-color: #8ef0f3; background-gradient-to: #3fc6cc }
 .shield .chip { background-color: #ffffffd0 }
 /* 10 segments: 9 thin gaps over the bar */
 .ticks { position: absolute; left: 0; top: 0; width: 100%; height: 100%; flex-direction: row; justify-content: space-evenly }
 .tick { width: 2; height: 100%; background-color: #070b10 }
-.vitals.low .big { color: var(--warn) }
-.vitals.low .health .fill { background-color: var(--warn); background-gradient-to: #c7372f; animation: low-pulse 0.9s ease-in-out infinite }
-.vitals.low::before { background-color: var(--warn) }
+.vitals.low .big { color: var(--rf-warn) }
+.vitals.low .health .fill { background-color: var(--rf-warn); background-gradient-to: #c7372f; animation: low-pulse 0.9s ease-in-out infinite }
+.vitals.low::before { background-color: var(--rf-warn) }
 .vitals.low .health .chip { background-color: #ffd9d4 }
 @keyframes low-pulse { 0% { opacity: 1 } 50% { opacity: 0.55 } 100% { opacity: 1 } }
 
@@ -291,16 +291,16 @@
 .abilities { position: absolute; left: 0; right: 0; bottom: var(--safe); flex-direction: row; justify-content: center; gap: 1.6rem; pointer-events: none }
 .ability { flex-direction: column; align-items: center; width: 4.4rem }
 /* charging: the key is dim; a key pressed too early shakes red */
-.ability .key { color: var(--dim); border-color: #ffffff20 }
+.ability .key { color: var(--rf-dim); border-color: #ffffff20 }
 .ability.denied { animation: denied 300ms ease-out }
-.ability.denied .key { border-color: var(--warn); color: var(--warn) }
+.ability.denied .key { border-color: var(--rf-warn); color: var(--rf-warn) }
 @keyframes denied {
   0% { transform: translateX(0px) } 25% { transform: translateX(-5px) } 50% { transform: translateX(5px) } 75% { transform: translateX(-3px) } 100% { transform: translateX(0px) }
 }
 .ability.active .key { border-color: var(--crit); color: var(--crit) }
 .ability.active .ability-name { color: var(--crit) }
 cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: bold }
-.ring-flash { position: absolute; left: 0.5rem; top: 0; width: 3.4rem; height: 3.4rem; border-radius: 1.7rem; border-width: 2; border-color: var(--accent); opacity: 0 }
+.ring-flash { position: absolute; left: 0.5rem; top: 0; width: 3.4rem; height: 3.4rem; border-radius: 1.7rem; border-width: 2; border-color: var(--rf-accent); opacity: 0 }
 .ability.ready .ring-flash { animation: ready-flash 650ms cubic-bezier(0.2, 0.8, 0.3, 1) }
 @keyframes ready-flash {
   from { transform: scale(0.95); opacity: 1 }
@@ -315,29 +315,29 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
   background-color: #0b1219d0;
   font-size: 0.66rem;
   font-weight: bold;
-  color: var(--fg);
+  color: var(--rf-fg);
 }
-.ability.ready .key { border-color: var(--accent); color: var(--accent) }
+.ability.ready .key { border-color: var(--rf-accent); color: var(--rf-accent) }
 .ability-name { margin-top: 0.25rem; font-size: 0.56rem }
 
 /* ---- weapon and ammo, bottom right ---- */
 
 .ammo { right: var(--safe); bottom: var(--safe); flex-direction: column; align-items: flex-end; gap: 0.3rem; min-width: 12rem }
 .ammo-count { flex-direction: row; align-items: baseline; gap: 0.45rem }
-.reserve { font-size: 1.05rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--dim) }
+.reserve { font-size: 1.05rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--rf-dim) }
 .reserve::before { content: "/ "; color: #ffffff40 }
 .pips { flex-direction: row; gap: 0.12rem; margin-top: 0.15rem }
 .pip-ammo { width: 0.2rem; height: 0.65rem; background-color: #eef3f7d0 }
 .pip-ammo.spent { background-color: #ffffff18 }
 .pip-ammo.gone { display: none }
-.ammo.low .big { color: var(--warn) }
-.ammo.low .pip-ammo { background-color: var(--warn) }
+.ammo.low .big { color: var(--rf-warn) }
+.ammo.low .pip-ammo { background-color: var(--rf-warn) }
 .ammo.low .pip-ammo.spent { background-color: #ffffff18 }
 .pip-ammo.gone { display: none }
 .reload { display: none; flex-direction: column; align-items: flex-end; gap: 0.2rem; width: 100% }
-.reload-text, .empty-text { font-size: 0.66rem; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase; color: var(--warn) }
+.reload-text, .empty-text { font-size: 0.66rem; font-weight: bold; letter-spacing: 0.2em; text-transform: uppercase; color: var(--rf-warn) }
 .reload-bar { width: 100%; height: 0.22rem; background-color: #ffffff18 }
-.reload-fill { position: absolute; left: 0; top: 0; height: 100%; width: 0%; background-color: var(--warn) }
+.reload-fill { position: absolute; left: 0; top: 0; height: 100%; width: 0%; background-color: var(--rf-warn) }
 .ammo.reloading .reload { display: flex }
 .ammo.reloading .reload-text { animation: blink 0.6s ease-in-out infinite }
 .ammo.reloading .pips { display: none }
@@ -356,7 +356,7 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 }
 
 .menu { width: 21rem; flex-direction: column; gap: 0.35rem; animation: rise-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) }
-.menu-eyebrow { color: var(--accent) }
+.menu-eyebrow { color: var(--rf-accent) }
 .menu-title { font-size: 2.6rem; font-weight: bold; letter-spacing: 0.24em; text-transform: uppercase; margin-bottom: 1rem }
 .item {
   flex-direction: row;
@@ -368,17 +368,17 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
   cursor: pointer;
   transition: background-color 140ms ease-out, border-color 140ms ease-out;
 }
-.item::before { content: ""; position: absolute; left: -1; top: -1; bottom: -1; width: 0; background-color: var(--accent); transition: width 160ms cubic-bezier(0.2, 0.8, 0.2, 1) }
+.item::before { content: ""; position: absolute; left: -1; top: -1; bottom: -1; width: 0; background-color: var(--rf-accent); transition: width 160ms cubic-bezier(0.2, 0.8, 0.2, 1) }
 .item text { font-size: 0.9rem; font-weight: bold; letter-spacing: 0.12em; text-transform: uppercase; color: #c4d0da; transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), color 140ms }
 .item.focused { background-color: var(--accent-soft); border-color: #5ce1e680 }
 .item.focused::before { width: 3 }
-.item.focused text { color: var(--fg); transform: translateX(6px) }
+.item.focused text { color: var(--rf-fg); transform: translateX(6px) }
 .menu .hints { margin-top: 1.1rem; justify-content: flex-start }
 
 .inventory { position: relative; flex-direction: column; gap: 0.8rem; padding: 1.1rem 1.2rem }
 .sheet-head { flex-direction: row; justify-content: space-between; align-items: baseline }
-.sheet-title { font-size: 0.9rem; color: var(--fg) }
-.sheet-meta { font-size: 0.7rem; font-variant-numeric: tabular-nums; color: var(--dim) }
+.sheet-title { font-size: 0.9rem; color: var(--rf-fg) }
+.sheet-meta { font-size: 0.7rem; font-variant-numeric: tabular-nums; color: var(--rf-dim) }
 /* 6 by 4 slots */
 .slots { width: 27.2rem; flex-direction: row; flex-wrap: wrap; gap: 0.4rem }
 .slot {
@@ -393,12 +393,12 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
   cursor: pointer;
   transition: border-color 120ms ease-out, transform 120ms ease-out;
 }
-.slot-code { font-size: 1.1rem; font-weight: bold; letter-spacing: 0.04em; color: var(--fg) }
-.slot-count { position: absolute; right: 0.3rem; bottom: 0.2rem; font-size: 0.6rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--dim) }
+.slot-code { font-size: 1.1rem; font-weight: bold; letter-spacing: 0.04em; color: var(--rf-fg) }
+.slot-count { position: absolute; right: 0.3rem; bottom: 0.2rem; font-size: 0.6rem; font-weight: bold; font-variant-numeric: tabular-nums; color: var(--rf-dim) }
 .slot.item-slot::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2; background-color: var(--rarity) }
 .slot:hover { border-color: #ffffff50 }
-.slot.equipped::before { content: "E"; position: absolute; left: 0.3rem; top: 0.15rem; font-size: 0.55rem; font-weight: bold; color: var(--accent) }
-.slot.selected { border-width: 2; border-color: var(--accent); box-shadow: 0 0 14px #5ce1e650; transform: scale(1.04) }
+.slot.equipped::before { content: "E"; position: absolute; left: 0.3rem; top: 0.15rem; font-size: 0.55rem; font-weight: bold; color: var(--rf-accent) }
+.slot.selected { border-width: 2; border-color: var(--rf-accent); box-shadow: 0 0 14px #5ce1e650; transform: scale(1.04) }
 .common { --rarity: #a9b4be }
 .uncommon { --rarity: #5fd16a }
 .rare { --rarity: #4c9dff }
@@ -420,7 +420,7 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
   padding: 0.7rem 0.85rem;
   border-radius: var(--corner);
   border-width: 1;
-  border-color: var(--line);
+  border-color: var(--rf-line);
   background-color: #0d151e;
   background-gradient-to: #080d13;
   box-shadow: 0 6px 22px #000000a0;
@@ -429,7 +429,7 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .tooltip.empty { display: none }
 .tip-name { font-size: 0.95rem; font-weight: bold; color: var(--rarity) }
 .tip-text { margin-top: 0.3rem; font-size: 0.74rem; line-height: 1.4; color: #c4d0da }
-.tip-use { margin-top: 0.3rem; font-size: 0.66rem; font-weight: bold; color: var(--accent) }
+.tip-use { margin-top: 0.3rem; font-size: 0.66rem; font-weight: bold; color: var(--rf-accent) }
 
 /* the game over screen: the results in a row */
 .results { flex-direction: row; gap: 0.6rem; margin-bottom: 0.4rem }
@@ -437,7 +437,7 @@ cooldown-dial { width: 3.4rem; height: 3.4rem; font-size: 1.05rem; font-weight: 
 .result-value { font-size: 1.5rem; font-weight: bold; font-variant-numeric: tabular-nums }
 .new-best { display: none; margin-bottom: 0.6rem; font-size: 0.8rem; font-weight: bold; letter-spacing: 0.18em; text-transform: uppercase; color: var(--crit) }
 .over.new .new-best { display: flex }
-.over .menu-title { color: var(--warn) }
+.over .menu-title { color: var(--rf-warn) }
 
 /* less motion when the user asked for it: no animations or transitions */
 #hud.calm * { transition: none; animation: none }

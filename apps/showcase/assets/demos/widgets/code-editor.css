@@ -1,8 +1,8 @@
 /* code-editor paints in code: its font is the CSS font of the node, its
-   colours are the --code-* variables (they follow the skin's dark or
+   colours are the --rf-code-* variables (they follow the skin's dark or
    light side). */
 .w-code .top { align-items: flex-start }
 .w-code .flush { padding: 0 0 4 0; gap: 0; overflow: hidden }
 .w-code .flush > .label { padding: 6 10 }
 .w-code code-editor.shader { width: 470; height: 230; font-size: 13 }
-.w-code code-editor.note { width: 260; height: 90; font-size: 12; --code-bg: transparent }
+.w-code code-editor.note { width: 260; height: 90; font-size: 12; --rf-code-bg: transparent }

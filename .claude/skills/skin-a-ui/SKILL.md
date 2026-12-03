@@ -9,10 +9,12 @@ Everything about the look is CSS. A **theme** is a set of CSS variables. A **ski
 
 Read [skinning.md](../../../docs/guide/skinning.md) and [themes-and-languages.md](../../../docs/guide/themes-and-languages.md). The list of every widget's parts, states, icons and metrics is "Styling each widget" in [widgets.md](../../../docs/guide/widgets.md#styling-each-widget).
 
+**The names.** Every variable that renderfi and its widgets read or set starts with `--rf-` (`--rf-accent`, `--rf-bg`, `--rf-code-keyword`, `--rf-scrollbar-size`). A page's own `--accent` or `--bg` never changes a widget. Before gap 562 the names had no prefix: an old name is now the same name with `rf-` after the two dashes. The full list of old names is in "The names of the theme variables" in [skinning.md](../../../docs/guide/skinning.md#the-names-of-the-theme-variables). `accent-color` (CSS) colors the filled parts of the checkbox, radio, toggle, slider and progress, as in browsers.
+
 ## Steps
 
 1. **Start with a built-in skin**: `skin::set(&mut ui, Skin::Harbor)`, or `widgets.use_platform_skin(&mut ui)` for the skin of the running system. Call it before you add the app's own stylesheets, so the app's rules win.
-2. **Use the theme variables** in the app's own CSS (`var(--bg)`, `var(--fg)`, `var(--accent)`, `var(--panel)`, `var(--line)`). Then the app follows every skin and both sides.
+2. **Use the theme variables** in the app's own CSS (`var(--rf-bg)`, `var(--rf-fg)`, `var(--rf-accent)`, `var(--rf-panel)`, `var(--rf-line)`). Then the app follows every skin and both sides.
 3. **Change single things** with rules on part names in the app's stylesheet.
 4. **Write a skin of your own** only when the whole look differs. Start from a file in `crates/rf-widgets/skins`. The default look is always under your skin, so a skin only says what differs.
 5. **Check every widget in both sides** with the gallery, headless.
@@ -27,35 +29,35 @@ Read [skinning.md](../../../docs/guide/skinning.md) and [themes-and-languages.md
 | `Skin::Mono` | flat, square, monospace |
 | `Skin::Tokyo` | the Tokyo Night colors: navy, soft blue and purple, a gentle glow; Tokyo Night Day on the light side |
 
-The skins use no images of an operating system; they name its fonts, which apply with system fonts on. `Harbor` and `Slate` take the system's accent color from `--system-accent`: `ui.set_system_accent(accent)` sets it, and rf-app does it for you. `RF_SKIN=harbor` picks one in the showcase and the skins app.
+The skins use no images of an operating system; they name its fonts, which apply with system fonts on. `Harbor` and `Slate` take the system's accent color from `--rf-system-accent`: `ui.set_system_accent(accent)` sets it, and rf-app does it for you. `RF_SKIN=harbor` picks one in the showcase and the skins app.
 
 ## Theme variables, dark and light
 
 A skin sets its variables for the dark side on `:root, .dark` and for the light side on `.light`. `skin::set_scheme(&mut ui, Scheme::Light)` puts the class on the root. The class also works on any node, so one window can show both sides.
 
 ```css
-:root, .dark { --bg: #1d1f23; --panel: #26282d; --fg: #d8dbe0; --muted: #9aa0aa; --accent: #4a8cff; --line: #3a3d44 }
-.light { --bg: #f2f3f5; --panel: #ffffff; --fg: #22252a; --muted: #636a75; --accent: #2f6fe0; --line: #c9cdd4 }
-.page { background-color: var(--bg); color: var(--fg) }
-.card { background-color: var(--panel); border-width: 1px; border-color: var(--line); border-radius: 8px }
-.card .note { color: var(--muted) }
-.card a { color: var(--accent) }
+:root, .dark { --rf-bg: #1d1f23; --rf-panel: #26282d; --rf-fg: #d8dbe0; --rf-muted: #9aa0aa; --rf-accent: #4a8cff; --rf-line: #3a3d44 }
+.light { --rf-bg: #f2f3f5; --rf-panel: #ffffff; --rf-fg: #22252a; --rf-muted: #636a75; --rf-accent: #2f6fe0; --rf-line: #c9cdd4 }
+.page { background-color: var(--rf-bg); color: var(--rf-fg) }
+.card { background-color: var(--rf-panel); border-width: 1px; border-color: var(--rf-line); border-radius: 8px }
+.card .note { color: var(--rf-muted) }
+.card a { color: var(--rf-accent) }
 ```
 
 To follow the system, use `@media (prefers-color-scheme: dark)` in CSS, or read `platform.appearance()` and call `set_scheme`. `RF_COLOR_SCHEME=light` forces a side for a test.
 
-`var()` works in stylesheets and `<style>` only. In code, `ui.css_var(node, "--accent")` reads a variable.
+`var()` works in stylesheets and `<style>` only. In code, `ui.css_var(node, "--rf-accent")` reads a variable.
 
 ## Parts
 
 A part is a node that a widget makes, with its own type name (`slider-thumb`) or a part name. The names are a public interface. Style a part like any node, or with `widget::part(name)` when your rule must win.
 
 ```css
-slider-track { height: 4; border-radius: 2; background-color: var(--line, #3a3d44) }
+slider-track { height: 4; border-radius: 2; background-color: var(--rf-line, #3a3d44) }
 slider-thumb { width: 18; border-radius: 9; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3) }
 slider:focus-visible slider-thumb { box-shadow: 0 0 0 3px #3a95ff80 }
-checkbox:checked check-box { background-color: var(--accent, #4a8cff) }
-select::part(arrow) { width: 16; height: 16; border-radius: 4; background-color: var(--accent, #4a8cff) }
+checkbox:checked check-box { background-color: var(--rf-accent, #4a8cff) }
+select::part(arrow) { width: 16; height: 16; border-radius: 4; background-color: var(--rf-accent, #4a8cff) }
 ```
 
 | what a widget shows | how a skin changes it |
@@ -76,16 +78,16 @@ Components of your own have the same hooks: `part="name"` on a node of the templ
 /// metrics. This one is small; the built-in ones in crates/rf-widgets/skins
 /// are complete.
 const CANDY: &str = r##"
-:root, .dark { --bg: #2b1b2e; --fg: #ffe9f5; --accent: #ff5fa2; --accent-fg: #2b1b2e; --field: #3b2540; --line: #6d4a73;
-               --button: #4a2f50; --button-hover: #5b3a62; --muted: #c9a7c4 }
-.light { --bg: #fff3f9; --fg: #4a2040; --accent: #e0347c; --accent-fg: #ffffff; --field: #ffffff; --line: #e6bcd3;
-         --button: #ffd9ea; --button-hover: #ffc4de; --muted: #8a5a78 }
-:root, .dark, .light { color: var(--fg) }
+:root, .dark { --rf-bg: #2b1b2e; --rf-fg: #ffe9f5; --rf-accent: #ff5fa2; --rf-accent-fg: #2b1b2e; --rf-field: #3b2540; --rf-line: #6d4a73;
+               --rf-button: #4a2f50; --rf-button-hover: #5b3a62; --rf-muted: #c9a7c4 }
+.light { --rf-bg: #fff3f9; --rf-fg: #4a2040; --rf-accent: #e0347c; --rf-accent-fg: #ffffff; --rf-field: #ffffff; --rf-line: #e6bcd3;
+         --rf-button: #ffd9ea; --rf-button-hover: #ffc4de; --rf-muted: #8a5a78 }
+:root, .dark, .light { color: var(--rf-fg) }
 
 /* parts: plain CSS on the part names */
-button { height: 26; padding: 0 14; border-radius: 13; background-color: var(--button) }
-button.primary { background-color: var(--accent); color: var(--accent-fg) }
-button:focus-visible { box-shadow: 0 0 0 3px var(--accent) }
+button { height: 26; padding: 0 14; border-radius: 13; background-color: var(--rf-button) }
+button.primary { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
+button:focus-visible { box-shadow: 0 0 0 3px var(--rf-accent) }
 check-box { width: 18; height: 18; border-radius: 9 }
 
 /* icons: the `icon` property replaces the picture of a part */
@@ -98,7 +100,7 @@ slider-thumb { width: 22; border-radius: 11 }
 slider-rail { right: 22 }
 
 /* what the widgets' code needs to know is a variable */
-:root { --tooltip-delay: 200ms; --scrollbar-size: 8 }
+:root { --rf-tooltip-delay: 200ms; --rf-scrollbar-size: 8 }
 "##;
 
 pub fn own_skin(h: &mut Harness) {
@@ -107,7 +109,7 @@ pub fn own_skin(h: &mut Harness) {
     let part = |ui: &Ui, id: &str, ty: &str| find_type(ui, ui.find(id).unwrap(), ty).unwrap();
     assert_eq!(h.ui.layout(part(&h.ui, "strength", "slider-thumb")).unwrap().rect.width, 22.0);
     assert_eq!(h.ui.layout(part(&h.ui, "shadows", "check-box")).unwrap().style.paint.border_radius, 9.0);
-    assert_eq!(tree::var_number(&h.ui, h.ui.find("apply").unwrap(), "--tooltip-delay", 0.5), 0.2);
+    assert_eq!(tree::var_number(&h.ui, h.ui.find("apply").unwrap(), "--rf-tooltip-delay", 0.5), 0.2);
     h.png("skin-own");
 }
 ```

@@ -32,7 +32,7 @@ fn x_ok(x: f64) -> bool {
 pub struct Series {
     pub name: String,
     /// The color, straight alpha `0xAARRGGBB`. `None`: the theme's palette
-    /// (`--chart-1` ... `--chart-8`) by the series' place.
+    /// (`--rf-chart-1` ... `--rf-chart-8`) by the series' place.
     pub color: Option<u32>,
     /// Left out of drawing and the y range (a click on its legend entry).
     pub hidden: bool,

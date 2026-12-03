@@ -1,7 +1,7 @@
 /* mask-image: a gradient fades the end of a list, and a moving mask
    sweeps a shine across a title. The title is as wide as its text
    (align-self), so the mask (200% of its width) sweeps over the text. */
-.e-mask .list { flex-direction: column; width: 300; height: 180; overflow: hidden; border-radius: 8; background-color: var(--panel);
+.e-mask .list { flex-direction: column; width: 300; height: 180; overflow: hidden; border-radius: 8; background-color: var(--rf-panel);
                 mask-image: linear-gradient(to bottom, black 60%, transparent) }
 .e-mask .line { height: 30; padding: 0 12; align-items: center; flex-shrink: 0 }
 .e-mask .shine { font-size: 32; font-weight: bold; align-self: flex-start;

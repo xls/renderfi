@@ -29,7 +29,7 @@ pub fn main() {
 // region: chart
 const CHART: &str = r##"
 <box class="app">
-  <style> .chart { height: 140; border-radius: 6; background-color: var(--field) } </style>
+  <style> .chart { height: 140; border-radius: 6; background-color: var(--rf-field) } </style>
   <box class="row"><text class="title">CPU load</text><box class="grow"/><text class="muted" text={cpu.now}/></box>
   <canvas id="chart" src="cpu" class="chart"/>
 </box>"##;
@@ -232,7 +232,7 @@ pub fn custom_renderer(gpu: &mut VulkanRenderer) {
 // region: view3d
 const VIEW: &str = r##"
 <box class="app">
-  <style> .frame { border-radius: 6; overflow: hidden; border-width: 1; border-color: var(--line) } </style>
+  <style> .frame { border-radius: 6; overflow: hidden; border-width: 1; border-color: var(--rf-line) } </style>
   <box class="row"><text class="title">Perspective</text><box class="grow"/><text class="muted">drag to orbit</text></box>
   <box class="frame grow">
     <image id="view" src="view" fit="fill" class="grow" on-drag="view.drag"/>

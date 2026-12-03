@@ -54,9 +54,9 @@
 //! # Looks
 //!
 //! The widgets set only the styles they need to work. [`STYLE`] is a
-//! default look that uses theme variables with fallbacks (`--accent`,
-//! `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`,
-//! `--header`, `--accent-fg`). Style the types and classes with CSS:
+//! default look that uses theme variables with fallbacks (`--rf-accent`,
+//! `--rf-field`, `--rf-line`, `--rf-fg`, `--rf-muted`, `--rf-button`, `--rf-button-hover`,
+//! `--rf-header`, `--rf-accent-fg`). Style the types and classes with CSS:
 //! `select`, `popup`, `popup-item`, `popup-text`, `checkbox`, `check-label`,
 //! `slider-thumb`, ...
 //! Every part also answers to `widget::part(name)`: `slider::part(thumb)`.
@@ -1927,14 +1927,14 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
             (if rtl { r.x + r.width - w } else { r.x }, y)
         }
         Anchor::Side(r) => {
-            let gap = crate::tree::var_number(ui, node, "--popup-gap", SIDE_GAP as f64) as f32;
+            let gap = crate::tree::var_number(ui, node, "--rf-popup-gap", SIDE_GAP as f64) as f32;
             let (right, left) = (r.x + r.width + gap, r.x - gap - w);
             let fits_right = right + w <= view.x + view.width;
             let x = if rtl { if left >= view.x || !fits_right { left } else { right } } else if !fits_right && left >= view.x { left } else { right };
             (x, r.y + (r.height - h) / 2.0)
         }
         Anchor::Submenu(r) => {
-            let gap = crate::tree::var_number(ui, node, "--popup-gap", 0.0) as f32;
+            let gap = crate::tree::var_number(ui, node, "--rf-popup-gap", 0.0) as f32;
             let (right, left) = (r.x + r.width + gap, r.x - gap - w);
             let fits_right = right + w <= view.x + view.width;
             let x = if rtl { if left >= view.x || !fits_right { left } else { right } } else if !fits_right && left >= view.x { left } else { right };
@@ -1958,7 +1958,7 @@ pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {
 const FRAME_PASSES: usize = 3;
 
 /// Space between a rect and a popup placed at its side. A skin changes
-/// it with the variable `--popup-gap`.
+/// it with the variable `--rf-popup-gap`.
 const SIDE_GAP: f32 = 6.0;
 
 /// `v` snapped to `min + n * step` (no snapping when step is 0) and kept

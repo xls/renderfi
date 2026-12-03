@@ -3,7 +3,7 @@
    follow opacity, so they fade like any text. */
 .x-scripts .emoji { font-size: 34; animation: x-scripts-bob 1.6s ease-in-out infinite alternate }
 .x-scripts .rtl-card { flex-direction: column; gap: 6; width: 420; padding: 12; border-radius: 8;
-                       background-color: var(--panel); direction: rtl }
+                       background-color: var(--rf-panel); direction: rtl }
 .x-scripts .rtl-card text { font-size: 16 }
 .x-scripts .mixed { font-size: 16 }
 .x-scripts .more { font-size: 20 }

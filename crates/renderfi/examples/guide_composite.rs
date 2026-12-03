@@ -120,9 +120,9 @@ pub fn register(ui: &mut Ui, widgets: &mut Widgets) -> Result<(), Error> {
 }
 
 const STYLE: &str = r#"
-stepper { height: 24; border-radius: 4; background-color: var(--field); border-width: 1; border-color: var(--line) }
-stepper:focus { border-color: var(--accent) }
-stepper-button:hover { color: var(--accent) }
+stepper { height: 24; border-radius: 4; background-color: var(--rf-field); border-width: 1; border-color: var(--rf-line) }
+stepper:focus { border-color: var(--rf-accent) }
+stepper-button:hover { color: var(--rf-accent) }
 stepper-button:disabled { opacity: 0.35 }
 "#;
 

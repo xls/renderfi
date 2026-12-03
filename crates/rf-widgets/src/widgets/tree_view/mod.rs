@@ -27,8 +27,8 @@
 //! passes them (see `slide.rs`). Only the rows on screen move, by a
 //! transform and an opacity. Slides that overlap add up, and an item
 //! opened or closed again while it slides turns where it is. The CSS
-//! variables `--tree-expand-time` (default `150ms`; `0` turns the slide
-//! off) and `--tree-expand-easing` (default `ease-out`) set it; with
+//! variables `--rf-tree-expand-time` (default `150ms`; `0` turns the slide
+//! off) and `--rf-tree-expand-easing` (default `ease-out`) set it; with
 //! reduced motion ([`Ui::set_reduced_motion`]) it does not slide.
 //!
 //! # What the user can do
@@ -169,10 +169,10 @@ use std::sync::Arc;
 /// The narrowest a column gets when its edge is dragged.
 const MIN_COLUMN: f32 = 24.0;
 /// Seconds an expand or collapse slides when the skin does not set
-/// `--tree-expand-time`.
+/// `--rf-tree-expand-time`.
 const EXPAND_TIME: f64 = 0.15;
 /// Where the line of a `tree-guide` is, from the start of its level,
-/// when the skin does not set `--tree-guide-offset`: under the middle of
+/// when the skin does not set `--rf-tree-guide-offset`: under the middle of
 /// the parent's twirl.
 const GUIDE_OFFSET: f64 = 7.0;
 
@@ -342,7 +342,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
           ("role", "treeitem"), ("position", "absolute"), ("left", "0"), ("right", "0"), ("flex-direction", "row"), ("align-items", "center"), ("overflow", "hidden")], vec![])?;
     add_type(ctx, "tree-indent", "box", "The space before a row's twirl, as wide as its level. Holds the tree-guide lines. Made by the widget.",
         &[("flex-shrink", "0"), ("align-self", "stretch"), ("flex-direction", "row"), ("pointer-events", "none")], vec![])?;
-    add_type(ctx, "tree-guide", "box", "An indentation guide: the line of one level in a row's tree-indent (tree-view guides='true'). Its background-color is the line's color; --tree-guide-width and --tree-guide-offset on the tree-view set its width and place. Made by the widget.",
+    add_type(ctx, "tree-guide", "box", "An indentation guide: the line of one level in a row's tree-indent (tree-view guides='true'). Its background-color is the line's color; --rf-tree-guide-width and --rf-tree-guide-offset on the tree-view set its width and place. Made by the widget.",
         &[("flex-shrink", "0"), ("align-self", "stretch"), ("pointer-events", "none")], vec![])?;
     add_type(ctx, "tree-twirl", "svg", "The arrow that expands and collapses a row. Replace it with the CSS icon property. Made by the widget.", &[("flex-shrink", "0"), ("width", "16"), ("height", "16")], vec![])?;
     add_type(ctx, "tree-icon", "svg", "The icon of a row. Made by the widget.", &[("flex-shrink", "0"), ("width", "16"), ("height", "16"), ("pointer-events", "none")], vec![])?;
@@ -1033,10 +1033,10 @@ impl TreeView {
             self.stale = true;
         }
         let now = ui.now();
-        let time = if ui.reduced_motion() || self.drag.is_some() { 0.0 } else { var_number(ui, self.node, "--tree-expand-time", EXPAND_TIME) };
+        let time = if ui.reduced_motion() || self.drag.is_some() { 0.0 } else { var_number(ui, self.node, "--rf-tree-expand-time", EXPAND_TIME) };
         self.animate = time > 0.0;
         let sliding = !self.slides.is_empty() && {
-            let easing = ui.css_var(self.node, "--tree-expand-easing").and_then(|e| Easing::parse(e.trim())).unwrap_or(Easing::CubicBezier(0.0, 0.0, 0.58, 1.0));
+            let easing = ui.css_var(self.node, "--rf-tree-expand-easing").and_then(|e| Easing::parse(e.trim())).unwrap_or(Easing::CubicBezier(0.0, 0.0, 0.58, 1.0));
             self.tend_slides(now, time, easing)
         };
         self.clock = now;
@@ -1270,7 +1270,7 @@ impl TreeView {
         if let Some(n) = slot.indent {
             ui.set(n, atoms::WIDTH, depth as f32 * indent)?;
             if guides as usize != slot.guides_shown || (guides > 0 && slot.guide_size.0 != indent) {
-                let line = (var_number(ui, self.node, "--tree-guide-offset", GUIDE_OFFSET) as f32, var_number(ui, self.node, "--tree-guide-width", 1.0) as f32);
+                let line = (var_number(ui, self.node, "--rf-tree-guide-offset", GUIDE_OFFSET) as f32, var_number(ui, self.node, "--rf-tree-guide-width", 1.0) as f32);
                 show_guides(ui, slot, n, guides as usize, indent, line, crate::tree::is_rtl(ui, self.node))?;
             }
         }

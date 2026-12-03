@@ -38,7 +38,7 @@ class BarChart(rf.NativeWidget):
 
     def paint(self, widget, p):
         s = widget.state()
-        accent = int(widget.var("--accent")[1:], 16) | 0xFF000000 if widget.var("--accent") else 0xFF4A8CFF
+        accent = int(widget.var("--rf-accent")[1:], 16) | 0xFF000000 if widget.var("--rf-accent") else 0xFF4A8CFF
         p.rect(0, 0, s.width, s.height, 0xFF1B1D21, radius=6)
         for i, (x, y, w, h) in enumerate(self.bars(s.width, s.height)):
             if i == self.selected:
@@ -88,7 +88,7 @@ def main():
 
     markup = """
     <box style="flex-direction: column; padding: 20; gap: 12; background-color: #101214; color: #d8dbe0">
-      <style> :root { --accent: #ffb43b } </style>
+      <style> :root { --rf-accent: #ffb43b } </style>
       <text style="font-size: 18">A native widget written in Python</text>
       <bar-chart id="chart" values="3 7 4 9 6" labels="Mon Tue Wed Thu Fri" selected="1" style="height: 180; font-size: 12"/>
     </box>

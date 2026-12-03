@@ -204,8 +204,8 @@ fn golden() -> Golden {
 /// with the list's thumb held, then with the pointer over the grid's bar.
 const PAGE: &str = r#"<box id="page">
   <style>
-    #page { flex-direction: row; gap: 8; padding: 8; width: 640; height: 240; background-color: var(--bg, #1d1f23) }
-    #list { flex-direction: column; width: 140; overflow: scroll; background-color: var(--panel, #26282d) }
+    #page { flex-direction: row; gap: 8; padding: 8; width: 640; height: 240; background-color: var(--rf-bg, #1d1f23) }
+    #list { flex-direction: column; width: 140; overflow: scroll; background-color: var(--rf-panel, #26282d) }
   </style>
   <box id="list"/>
   <data-grid id="grid" style="width: 220"/>

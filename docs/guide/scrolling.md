@@ -51,11 +51,11 @@ What the user can do with a bar:
 - **Jump.** Shift+click on the track puts the middle of the thumb at the pointer, and the thumb is then held, so the user can go on dragging. macOS users who chose "Click in the scroll bar to: Jump to the spot" in the system settings get this with a plain click (and page with Shift+click). `RF_SCROLLBAR_JUMP=1` does the same on any system; in code it is `ScrollConfig::jump_to_click` (`ui.set_jump_to_click`).
 - **Hover.** While the pointer is over a bar, the thumb gets thicker and a faint track shows. The thumb has its own color under the pointer and while it is held.
 
-A bar is on top of the content under it: a press there never reaches a row or a button below, and the pointer shows the default arrow. The strip that takes the pointer is as wide as the thickest thumb plus a small gap on both sides (14 px by default). A hidden bar (`--scrollbar-size: 0`) takes nothing; the wheel, touchpads and keys still scroll.
+A bar is on top of the content under it: a press there never reaches a row or a button below, and the pointer shows the default arrow. The strip that takes the pointer is as wide as the thickest thumb plus a small gap on both sides (14 px by default). A hidden bar (`--rf-scrollbar-size: 0`) takes nothing; the wheel, touchpads and keys still scroll.
 
 ### Room for the bar
 
-A bar floats over the content, so a row with something at its right edge (an icon, a number) can lie under it. `scrollbar-gutter: stable` keeps room for the bar: the container adds the width of the bar's strip (14 px by default) to its padding at the end of the lines, also while no bar shows, so the layout does not jump when the bar comes. `scrollbar-gutter: stable both-edges` keeps the same room at the other side too. `auto` (the default) keeps none. With `--scrollbar-size: 0` there is no bar and no room. The `tree-view` widget has `scrollbar-gutter: stable`, so the icons at the right of a row (the eye and the lock of an outliner) stay clear of the bar.
+A bar floats over the content, so a row with something at its right edge (an icon, a number) can lie under it. `scrollbar-gutter: stable` keeps room for the bar: the container adds the width of the bar's strip (14 px by default) to its padding at the end of the lines, also while no bar shows, so the layout does not jump when the bar comes. `scrollbar-gutter: stable both-edges` keeps the same room at the other side too. `auto` (the default) keeps none. With `--rf-scrollbar-size: 0` there is no bar and no room. The `tree-view` widget has `scrollbar-gutter: stable`, so the icons at the right of a row (the eye and the lock of an outliner) stay clear of the bar.
 
 ```css
 .chat-list { overflow: scroll; scrollbar-gutter: stable }
@@ -65,22 +65,22 @@ A stylesheet sets the look with variables, on `:root` or on one container:
 
 | variable | default | what |
 |---|---|---|
-| `--scrollbar-color` | `#ffffff66` | the thumb |
-| `--scrollbar-size` | `5` | the thumb's thickness; `0` hides the bars |
-| `--scrollbar-radius` | half the thickness | the corners |
-| `--scrollbar-hover-size` | the size + 3 | the thickness under the pointer and while held |
-| `--scrollbar-hover-color`, `--scrollbar-active-color` | the color, stronger | the thumb under the pointer, and held |
-| `--scrollbar-track-color` | the color, faint | the track under the pointer |
+| `--rf-scrollbar-color` | `#ffffff66` | the thumb |
+| `--rf-scrollbar-size` | `5` | the thumb's thickness; `0` hides the bars |
+| `--rf-scrollbar-radius` | half the thickness | the corners |
+| `--rf-scrollbar-hover-size` | the size + 3 | the thickness under the pointer and while held |
+| `--rf-scrollbar-hover-color`, `--rf-scrollbar-active-color` | the color, stronger | the thumb under the pointer, and held |
+| `--rf-scrollbar-track-color` | the color, faint | the track under the pointer |
 
 ```css
-:root { --scrollbar-color: #00000055; --scrollbar-size: 6; --scrollbar-hover-size: 10 }
+:root { --rf-scrollbar-color: #00000055; --rf-scrollbar-size: 6; --rf-scrollbar-hover-size: 10 }
 ```
 
 The web's properties work on top of the variables, on the scroll container:
 
 | property | values | what |
 |---|---|---|
-| `scrollbar-width` | `auto`, `thin`, `none` | `thin`: the skin's thin size, `--scrollbar-thin-size` (3 by default). `none`: no bar and no gutter, but the container still scrolls with the wheel, touchpads, keys and code |
+| `scrollbar-width` | `auto`, `thin`, `none` | `thin`: the skin's thin size, `--rf-scrollbar-thin-size` (3 by default). `none`: no bar and no gutter, but the container still scrolls with the wheel, touchpads, keys and code |
 | `scrollbar-color` | `auto`, or two colors | the thumb, then the track. The hover and held colors follow the thumb; the track shows while the pointer is over the bar, as with the variables. It is inherited, so one rule on `:root` colors every bar |
 
 ```css
@@ -95,12 +95,12 @@ The scroll bar pseudo-elements of Chrome and Safari work too. Their rules become
 | rule | property | becomes |
 |---|---|---|
 | `::-webkit-scrollbar` | `display: none` | `scrollbar-width: none` |
-| `::-webkit-scrollbar` | `width` (else `height`) | `--scrollbar-size` and `--scrollbar-hover-size`: one thickness for both bars, also under the pointer |
-| `::-webkit-scrollbar`, `::-webkit-scrollbar-track` | `background-color` (or `background`) | `--scrollbar-track-color` |
-| `::-webkit-scrollbar-thumb` | `background-color` (or `background`) | `--scrollbar-color` |
-| `::-webkit-scrollbar-thumb` | `border-radius` | `--scrollbar-radius` |
-| `::-webkit-scrollbar-thumb:hover` | `background-color` | `--scrollbar-hover-color` |
-| `::-webkit-scrollbar-thumb:active` | `background-color` | `--scrollbar-active-color` |
+| `::-webkit-scrollbar` | `width` (else `height`) | `--rf-scrollbar-size` and `--rf-scrollbar-hover-size`: one thickness for both bars, also under the pointer |
+| `::-webkit-scrollbar`, `::-webkit-scrollbar-track` | `background-color` (or `background`) | `--rf-scrollbar-track-color` |
+| `::-webkit-scrollbar-thumb` | `background-color` (or `background`) | `--rf-scrollbar-color` |
+| `::-webkit-scrollbar-thumb` | `border-radius` | `--rf-scrollbar-radius` |
+| `::-webkit-scrollbar-thumb:hover` | `background-color` | `--rf-scrollbar-hover-color` |
+| `::-webkit-scrollbar-thumb:active` | `background-color` | `--rf-scrollbar-active-color` |
 
 ```css
 .no-bar::-webkit-scrollbar { display: none }
@@ -135,7 +135,7 @@ A native widget that scrolls on its own (the data grid, the code editor) uses th
 | `bar.paint(&geom, &style).rects()` | the rectangles to draw: the track, then the thumb |
 | `geom.describe(builder, id)` | the bar for screen readers; their new value comes as `Event::AccessSetValue` |
 
-`cx.scrollbar_style("grid-", base)` reads the look from the `--grid-scrollbar-*` variables, and `cx.scroll_config()` tells about reduced motion and jumping. The widget only stores the position it gets back. The code editor's bar also shows marks for find matches and problems: a click on a mark jumps there, as Shift+click does.
+`cx.scrollbar_style("grid-", base)` reads the look from the `--rf-grid-scrollbar-*` variables, and `cx.scroll_config()` tells about reduced motion and jumping. The widget only stores the position it gets back. The code editor's bar also shows marks for find matches and problems: a click on a mark jumps there, as Shift+click does.
 
 ## The CSS
 

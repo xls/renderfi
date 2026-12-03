@@ -112,7 +112,7 @@ pub struct Theme {
 
 impl Theme {
     /// Take the app's fonts and the values of `vars` (names like
-    /// `--panel`) at the app's root into `own`, as the stylesheet `sheet`.
+    /// `--rf-panel`) at the app's root into `own`, as the stylesheet `sheet`.
     /// Cheap while nothing changed.
     pub fn follow(&mut self, own: &mut Ui, app: &Ui, vars: &[&str], sheet: &str) {
         if own.fonts().len() != app.fonts().len() {

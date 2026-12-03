@@ -812,16 +812,16 @@ impl WidgetCx<'_> {
     /// Draw the focus ring around a part of the widget (the active cell,
     /// the focused key), when the focus shows ([`WidgetCx::focus_visible`]);
     /// else nothing is drawn. The ring is the skin's: the color
-    /// `--focus-ring` (else `--accent`) and the width `--focus-ring-width`
+    /// `--rf-focus-ring` (else `--rf-accent`) and the width `--rf-focus-ring-width`
     /// (else 2). For a ring around the whole node, use CSS:
     /// `my-widget:focus-visible { outline: ... }`. True when it was drawn.
     pub fn focus_ring(&self, painter: &mut Painter, rect: Rect, radius: f32) -> bool {
         if !self.focus_visible {
             return false;
         }
-        let accent = self.color_var("--accent", 0xFF4A_8CFF);
-        let color = self.color_var("--focus-ring", accent);
-        let width = self.var("--focus-ring-width").and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok()).filter(|w| *w > 0.0).unwrap_or(2.0);
+        let accent = self.color_var("--rf-accent", 0xFF4A_8CFF);
+        let color = self.color_var("--rf-focus-ring", accent);
+        let width = self.var("--rf-focus-ring-width").and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok()).filter(|w| *w > 0.0).unwrap_or(2.0);
         painter.border(rect, radius, width, color);
         true
     }
@@ -849,7 +849,7 @@ impl WidgetCx<'_> {
         self.style.map_or(TextStyle::ROOT, |s| s.text)
     }
 
-    /// A CSS variable in effect at the node (`--accent`): how themes reach
+    /// A CSS variable in effect at the node (`--rf-accent`): how themes reach
     /// native code.
     pub fn var(&self, name: &str) -> Option<&str> {
         self.vars?.get(name).map(|s| s.as_str())

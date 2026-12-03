@@ -41,7 +41,7 @@ impl NativeWidget for Probe {
         let s = cx.size();
         self.say(format!("paint {}x{}", s.width, s.height));
         p.rect(Rect::new(0.0, 0.0, s.width, s.height), 0xFF20_3040);
-        p.rounded_rect(Rect::new(4.0, 4.0, 20.0, 10.0), 3.0, cx.color_var("--accent", 0xFFFF_0000));
+        p.rounded_rect(Rect::new(4.0, 4.0, 20.0, 10.0), 3.0, cx.color_var("--rf-accent", 0xFFFF_0000));
         p.text("probe", &cx.text_style(), 4.0, 16.0);
     }
 
@@ -138,7 +138,7 @@ impl Setup {
 
 const PAGE: &str = r#"
 <box style="flex-direction: column; align-items: flex-start; padding: 10; gap: 10">
-  <style> :root { --accent: #00ff00 } .hot:hover { background-color: #333333 } </style>
+  <style> :root { --rf-accent: #00ff00 } .hot:hover { background-color: #333333 } </style>
   <box id="other" class="hot" style="width: 50; height: 20"/>
   <probe id="p" value="2" style="padding: 5"/>
 </box>"#;
@@ -225,7 +225,7 @@ fn paint_and_measure_are_cached_until_something_changes() {
     s.ui.render(400, 300, 2.0);
     assert_eq!(s.ui.native_stats(p).unwrap().paints, 4);
     // a theme change (CSS variable) too
-    s.ui.set_stylesheet("theme", ":root { --accent: #0000ff }").unwrap();
+    s.ui.set_stylesheet("theme", ":root { --rf-accent: #0000ff }").unwrap();
     s.ui.render(400, 300, 2.0);
     assert_eq!(s.ui.native_stats(p).unwrap().paints, 5);
     // idle: nothing to do

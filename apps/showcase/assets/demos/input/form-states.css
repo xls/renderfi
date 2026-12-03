@@ -1,14 +1,14 @@
 /* each state has its own mark; the field that is out of range blinks */
 .i-states .grid { display: grid; grid-template-columns: 160px 200px; gap: 8; align-items: center }
 .i-states .row { flex-direction: row; gap: 12; align-items: center; margin: 12 0 0 0 }
-.i-states input { border-width: 1; border-color: var(--line); border-radius: 4 }
+.i-states input { border-width: 1; border-color: var(--rf-line); border-radius: 4 }
 .i-states input:required { border-left-width: 4; border-left-color: #e5a53b }
 .i-states input:optional { border-style: dashed }
 .i-states input:in-range { background-color: #2e7d3233 }
 .i-states input:out-of-range { background-color: #c6282833; animation: i-states-blink 0.8s ease-in-out infinite alternate }
 .i-states input:read-only { opacity: 0.6 }
-.i-states input:read-write:placeholder-shown { border-color: var(--accent) }
+.i-states input:read-write:placeholder-shown { border-color: var(--rf-accent) }
 .i-states checkbox:indeterminate { color: #e5a53b }
 .i-states progress:indeterminate { width: 160 }
-.i-states .act:default { border-width: 2; border-color: var(--accent) }
+.i-states .act:default { border-width: 2; border-color: var(--rf-accent) }
 @keyframes i-states-blink { to { background-color: #c6282866 } }

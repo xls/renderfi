@@ -418,7 +418,7 @@ impl Widgets {
     fn close(&mut self, ui: &mut Ui, dialog: NodeId) -> Result<(), Error> {
         let now = ui.now();
         let Some(d) = self.dialogs.iter_mut().find(|d| d.node == dialog && d.closing.is_none()) else { return Ok(()) };
-        let (var, time) = if d.kind == Kind::Drawer { ("--drawer-close-time", super::drawer::CLOSE_TIME) } else { ("--dialog-close-time", CLOSE_TIME) };
+        let (var, time) = if d.kind == Kind::Drawer { ("--rf-drawer-close-time", super::drawer::CLOSE_TIME) } else { ("--rf-dialog-close-time", CLOSE_TIME) };
         d.closing = Some(now + crate::tree::var_number(ui, dialog, var, time));
         d.modal = ui.context().get_set(dialog, atoms::MODAL).cloned();
         let (back, backdrop, drawer) = (d.back, d.backdrop, d.kind == Kind::Drawer);

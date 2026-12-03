@@ -4,7 +4,7 @@
 .k-type .clip { width: 0; overflow: hidden; white-space: nowrap;
                 animation: k-type-in 3.5s steps(28) infinite }
 .k-type .clip text { font-family: mono; font-size: 16; white-space: nowrap }
-.k-type .caret { width: 2; height: 22; background-color: var(--accent);
+.k-type .caret { width: 2; height: 22; background-color: var(--rf-accent);
                  animation: k-type-blink 0.8s steps(2) infinite }
 @keyframes k-type-in { from { width: 0 } 70% { width: 270 } to { width: 270 } }
 @keyframes k-type-blink { from { opacity: 1 } to { opacity: 0 } }

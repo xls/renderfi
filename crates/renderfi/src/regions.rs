@@ -257,7 +257,7 @@ fn clean(text: &str) -> String {
 /// ```ignore
 /// b.begin("row", row_index, row_rect);
 /// b.selected(selected);
-/// b.var("--grid-row-height");
+/// b.var("--rf-grid-row-height");
 ///     b.begin("cell", col, cell_rect);
 ///     b.edit("value", text.as_str());
 ///     b.end();

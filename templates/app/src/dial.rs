@@ -35,8 +35,8 @@ struct DialSkin {
 impl DialSkin {
     fn read(cx: &WidgetCx) -> DialSkin {
         DialSkin {
-            track: skin::color_or(cx, &["--dial-track", "--field"], 0xFF2A_2D34),
-            fill: skin::color_or(cx, &["--dial-fill", "--accent"], 0xFF4A_8CFF),
+            track: skin::color_or(cx, &["--dial-track", "--rf-field"], 0xFF2A_2D34),
+            fill: skin::color_or(cx, &["--dial-fill", "--rf-accent"], 0xFF4A_8CFF),
             width: skin::px_or(cx, "--dial-width", 6.0),
             icon: skin::icon(cx, "--dial-icon"),
             sweep: cx.var("--dial-sweep").and_then(seconds).unwrap_or(0.15),

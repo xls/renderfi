@@ -3,8 +3,8 @@
 .m-aspect .shelf { flex-direction: row; gap: 10; align-items: flex-start; width: 360;
                    animation: m-aspect-width 4s ease-in-out infinite alternate }
 .m-aspect .shape { flex-grow: 1; flex-basis: 0; border-radius: 6; align-items: center; justify-content: center;
-                   background-color: var(--accent) }
-.m-aspect .shape text { color: var(--accent-fg); font-size: 12 }
+                   background-color: var(--rf-accent) }
+.m-aspect .shape text { color: var(--rf-accent-fg); font-size: 12 }
 .m-aspect .wide { aspect-ratio: 16 / 9 }
 .m-aspect .square { aspect-ratio: 1 }
 .m-aspect .photo { aspect-ratio: 4 / 3; background-color: #3fb950 }

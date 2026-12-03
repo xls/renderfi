@@ -34,9 +34,9 @@ const SYNC_BUDGET: usize = 20_000;
 /// Seconds of tokenizing per idle frame.
 const IDLE_BUDGET: f64 = 0.004;
 /// Widths of the columns around the text. A skin sets them with the
-/// variables `--code-marker-width`, `--code-fold-width` and
-/// `--code-change-width`; the scroll bar's column follows from its look
-/// (`--code-scrollbar-size` is the thumb's thickness).
+/// variables `--rf-code-marker-width`, `--rf-code-fold-width` and
+/// `--rf-code-change-width`; the scroll bar's column follows from its look
+/// (`--rf-code-scrollbar-size` is the thumb's thickness).
 #[derive(Clone, Copy, PartialEq)]
 struct Columns {
     /// Breakpoints and other markers, left of the line numbers.
@@ -54,8 +54,8 @@ struct Columns {
 const BAR_SIZE: f32 = 6.0;
 const BAR_GAP: f32 = 1.5;
 
-/// The look of the scroll bars from `--code-scrollbar` (the color) and
-/// the shared `--code-scrollbar-*` variables (see renderfi::scrollbar).
+/// The look of the scroll bars from `--rf-code-scrollbar` (the color) and
+/// the shared `--rf-code-scrollbar-*` variables (see renderfi::scrollbar).
 fn bar_style(cx: &WidgetCx, color: u32) -> ScrollbarStyle {
     cx.scrollbar_style("code-", ScrollbarStyle::from_color_size(color, BAR_SIZE, Some(3.0), BAR_GAP, 20.0))
 }
@@ -158,7 +158,7 @@ struct Colors {
     /// Icons of the fold arrows (names or inline SVG). None: the built-in arrows.
     fold_open: Option<std::sync::Arc<str>>,
     fold_closed: Option<std::sync::Arc<str>>,
-    /// The largest box of a fold icon: `--icon-size` (the icon slots of
+    /// The largest box of a fold icon: `--rf-icon-size` (the icon slots of
     /// the widgets), 12 when it is not set in px.
     icon_size: f32,
     bg: u32,
@@ -189,38 +189,38 @@ fn colors(cx: &WidgetCx) -> Colors {
     }
     let d = Columns::default();
     let px = |name: &str, fallback: f32| crate::skin::px_or(cx, name, fallback).max(0.0);
-    let scrollbar = bar_style(cx, c("--code-scrollbar"));
+    let scrollbar = bar_style(cx, c("--rf-code-scrollbar"));
     Colors {
-        m: Columns { marker: px("--code-marker-width", d.marker), fold: px("--code-fold-width", d.fold), change: px("--code-change-width", d.change), bar: scrollbar.strip().max(4.0) },
+        m: Columns { marker: px("--rf-code-marker-width", d.marker), fold: px("--rf-code-fold-width", d.fold), change: px("--rf-code-change-width", d.change), bar: scrollbar.strip().max(4.0) },
         scrollbar,
         severity: [Severity::Error, Severity::Warning, Severity::Info, Severity::Hint].map(|s| cx.color_var(s.css_var(), 0xFFF1_4C4C)),
-        breakpoint: c("--code-breakpoint"),
-        bookmark: c("--code-info"),
-        stop_arrow: c("--code-warning"),
-        current_stop: cx.color_var("--code-current-stop", 0x33E0_B341),
-        added: c("--code-added"),
-        modified: c("--code-modified"),
-        deleted: c("--code-deleted"),
-        fold_open: crate::skin::icon(cx, "--code-icon-fold-open"),
-        fold_closed: crate::skin::icon(cx, "--code-icon-fold-closed"),
-        icon_size: crate::skin::px_or(cx, "--icon-size", 12.0).clamp(4.0, 64.0),
-        bg: c("--code-bg"),
-        fg: c("--code-fg"),
-        gutter: c("--code-gutter"),
-        num: c("--code-line-number"),
-        num_active: c("--code-line-number-active"),
-        current: c("--code-current-line"),
-        sel: c("--code-selection"),
-        sel_other: c("--code-selection-other"),
+        breakpoint: c("--rf-code-breakpoint"),
+        bookmark: c("--rf-code-info"),
+        stop_arrow: c("--rf-code-warning"),
+        current_stop: cx.color_var("--rf-code-current-stop", 0x33E0_B341),
+        added: c("--rf-code-added"),
+        modified: c("--rf-code-modified"),
+        deleted: c("--rf-code-deleted"),
+        fold_open: crate::skin::icon(cx, "--rf-code-icon-fold-open"),
+        fold_closed: crate::skin::icon(cx, "--rf-code-icon-fold-closed"),
+        icon_size: crate::skin::px_or(cx, "--rf-icon-size", 12.0).clamp(4.0, 64.0),
+        bg: c("--rf-code-bg"),
+        fg: c("--rf-code-fg"),
+        gutter: c("--rf-code-gutter"),
+        num: c("--rf-code-line-number"),
+        num_active: c("--rf-code-line-number-active"),
+        current: c("--rf-code-current-line"),
+        sel: c("--rf-code-selection"),
+        sel_other: c("--rf-code-selection-other"),
         // CSS caret-color wins over the theme's (transparent hides the carets)
-        caret: cx.text_style().rare().caret(c("--code-caret")),
-        matched: c("--code-match"),
-        matched_cur: c("--code-match-current"),
-        bracket: c("--code-bracket"),
-        guide: c("--code-indent-guide"),
-        fold: c("--code-fold"),
-        folded: c("--code-folded"),
-        slider: c("--code-minimap-slider"),
+        caret: cx.text_style().rare().caret(c("--rf-code-caret")),
+        matched: c("--rf-code-match"),
+        matched_cur: c("--rf-code-match-current"),
+        bracket: c("--rf-code-bracket"),
+        guide: c("--rf-code-indent-guide"),
+        fold: c("--rf-code-fold"),
+        folded: c("--rf-code-folded"),
+        slider: c("--rf-code-minimap-slider"),
         tokens,
     }
 }
@@ -413,7 +413,7 @@ impl CodeEditor {
             max_w: 0.0,
             drag: Drag::None,
             bars: [Scrollbar::default(); 2],
-            bar_style: bar_style(cx, rf_syntax::theme::DARK.get("--code-scrollbar").unwrap_or(0x80FF_FFFF)),
+            bar_style: bar_style(cx, rf_syntax::theme::DARK.get("--rf-code-scrollbar").unwrap_or(0x80FF_FFFF)),
             last_click: (-1.0, 0.0, 0.0, 0),
             pointer: None,
             rest_since: 0.0,
@@ -477,7 +477,7 @@ impl CodeEditor {
         self.triggers = cx.prop_string("completion-triggers").to_string();
         self.word_chars = cx.prop_string("completion-word-chars").to_string();
         self.find_bar = &*cx.prop_string("find-bar") != "none";
-        self.minimap_on = cx.prop_bool("minimap") || matches!(cx.var("--code-minimap").map(str::trim), Some("on" | "1" | "true"));
+        self.minimap_on = cx.prop_bool("minimap") || matches!(cx.var("--rf-code-minimap").map(str::trim), Some("on" | "1" | "true"));
     }
 
     pub(crate) fn set_text(&mut self, text: &str) {

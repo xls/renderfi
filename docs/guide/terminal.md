@@ -44,7 +44,7 @@ pub const CSS: &str = r#"
 .panes { flex-direction: row; flex-grow: 1; gap: 4px; min-height: 0; }
 .pane { flex-grow: 1; flex-basis: 0; }
 /* the remote terminal in other colors: only variables */
-#remote { --term-bg: #1b1626; --term-cursor: #c792ea; }
+#remote { --rf-term-bg: #1b1626; --rf-term-cursor: #c792ea; }
 "#;
 ```
 
@@ -212,14 +212,14 @@ The look is CSS on the `terminal` element. The default is the stylesheet `rf_ter
 | CSS | meaning |
 |---|---|
 | `font-family`, `font-size` | the cells' font. The cell is the advance of `M` and the font's line height, rounded to device pixels |
-| `--term-font-family`, `--term-font-size` | the same, the size in points (px = pt * 96 / 72); they win over the two above |
+| `--rf-term-font-family`, `--rf-term-font-size` | the same, the size in points (px = pt * 96 / 72); they win over the two above |
 | `padding`, `border`, `border-radius` | the box around the cells |
-| `--term-bg`, `--term-fg` | the default background and text |
-| `--term-ansi-0` .. `--term-ansi-15` | the 16 colors: black, red, green, yellow, blue, magenta, cyan, white, then the bright ones. The 256-color and truecolor values are computed |
-| `--term-cursor`, `--term-cursor-text` | the cursor and the character in a block cursor |
-| `--term-cursor-style` | `block`, `bar` or `underline`, until the program sets a shape |
-| `--term-selection-bg`, `--term-selection-fg` | the selection (`none`: selected text keeps its color) |
-| `--term-scrollbar`, `--term-scrollbar-width` | the scroll bar, shown while the view is scrolled into the history |
+| `--rf-term-bg`, `--rf-term-fg` | the default background and text |
+| `--rf-term-ansi-0` .. `--rf-term-ansi-15` | the 16 colors: black, red, green, yellow, blue, magenta, cyan, white, then the bright ones. The 256-color and truecolor values are computed |
+| `--rf-term-cursor`, `--rf-term-cursor-text` | the cursor and the character in a block cursor |
+| `--rf-term-cursor-style` | `block`, `bar` or `underline`, until the program sets a shape |
+| `--rf-term-selection-bg`, `--rf-term-selection-fg` | the selection (`none`: selected text keeps its color) |
+| `--rf-term-scrollbar`, `--rf-term-scrollbar-width` | the scroll bar, shown while the view is scrolled into the history |
 
 A variable can be set anywhere above the terminal (`:root`, a theme class). A change of the variables or the font is read at the next frame.
 

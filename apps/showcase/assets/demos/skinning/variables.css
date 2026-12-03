@@ -2,13 +2,13 @@
    fallbacks. Set on :root, they reach the whole app; set on one box, only
    what is inside it. Change a value: it applies as you type. */
 :root {
-  --accent: #e0347c;        /* chosen things, focus rings, the fill of a slider */
-  --accent-fg: #ffffff;     /* text on the accent */
-  --selection: #e0347c55;   /* chosen rows */
-  --tab-indicator: #e0347c; /* the line under the active tab */
+  --rf-accent: #e0347c;        /* chosen things, focus rings, the fill of a slider */
+  --rf-accent-fg: #ffffff;     /* text on the accent */
+  --rf-selection: #e0347c55;   /* chosen rows */
+  --rf-tab-indicator: #e0347c; /* the line under the active tab */
 }
-/* other variables to try: --bg, --fg, --muted, --panel, --header, --line,
-   --field, --button, --button-hover, --popup, --tooltip, --danger */
+/* other variables to try: --rf-bg, --rf-fg, --rf-muted, --rf-panel, --rf-header, --rf-line,
+   --rf-field, --rf-button, --rf-button-hover, --rf-popup, --rf-tooltip, --rf-danger */
 
 .s-vars .top { align-items: flex-start }
 .s-vars .widget-card { width: 220 }

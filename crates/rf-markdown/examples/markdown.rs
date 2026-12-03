@@ -8,19 +8,19 @@ use rf_markdown::Markdown;
 use renderfi::time::Instant;
 
 const DARK: &str = r#"
-:root { --bg: #1d1f23; --panel: #26282d; --header: #2f3238; --line: #3a3d44; --fg: #d8dbe0; --muted: #9aa0aa;
-        --accent: #4a8cff; --accent-fg: #ffffff; --field: #1b1d21; --md-em: #f0d9a8 }
+:root { --rf-bg: #1d1f23; --rf-panel: #26282d; --rf-header: #2f3238; --rf-line: #3a3d44; --rf-fg: #d8dbe0; --rf-muted: #9aa0aa;
+        --rf-accent: #4a8cff; --rf-accent-fg: #ffffff; --rf-field: #1b1d21; --rf-md-em: #f0d9a8 }
 "#;
 const LIGHT: &str = r#"
-:root { --bg: #f2f3f5; --panel: #ffffff; --header: #e4e6ea; --line: #d0d4da; --fg: #22252a; --muted: #636a75;
-        --accent: #2f6fe0; --accent-fg: #ffffff; --field: #f6f7f9;
-        --md-em: #6b3d00; --md-code-fg: #b04a10; --md-tok-kw: #8a3ab9; --md-tok-str: #2f7d32; --md-tok-num: #b35c00; --md-tok-ty: #8a6100 }
+:root { --rf-bg: #f2f3f5; --rf-panel: #ffffff; --rf-header: #e4e6ea; --rf-line: #d0d4da; --rf-fg: #22252a; --rf-muted: #636a75;
+        --rf-accent: #2f6fe0; --rf-accent-fg: #ffffff; --rf-field: #f6f7f9;
+        --rf-md-em: #6b3d00; --rf-md-code-fg: #b04a10; --md-tok-kw: #8a3ab9; --md-tok-str: #2f7d32; --md-tok-num: #b35c00; --md-tok-ty: #8a6100 }
 "#;
 
 // region: page
 const PAGE: &str = r##"
 <box id="page" class="page">
-  <style> .page { flex-direction: column; background-color: var(--bg); padding: 28 40; overflow: scroll } </style>
+  <style> .page { flex-direction: column; background-color: var(--rf-bg); padding: 28 40; overflow: scroll } </style>
   <markdown id="doc" src="docs/guide/README.md" on-link="open-link" style="max-width: 920"/>
 </box>"##;
 // endregion
@@ -152,7 +152,7 @@ fn features() {
     }
     surface.save(&dir.join("gradient.png")).unwrap();
     std::fs::write(dir.join("features.md"), FEATURES).unwrap();
-    let page = r##"<box class="page"><style> .page { flex-direction: column; background-color: var(--bg); padding: 28 40 } </style>
+    let page = r##"<box class="page"><style> .page { flex-direction: column; background-color: var(--rf-bg); padding: 28 40 } </style>
         <markdown id="doc" src="out/markdown-features/features.md" style="max-width: 920"/></box>"##;
     for (name, theme) in [("dark", DARK), ("light", LIGHT)] {
         let (mut ui, mut md) = ui_with(theme, page);
@@ -181,7 +181,7 @@ fn large() {
     }
     let lines: Vec<&str> = text.lines().take(5000).collect();
     let mut text = lines.join("\n");
-    let (mut ui, mut md) = ui_with(DARK, r#"<box class="page"><style> .page { flex-direction: column; background-color: var(--bg); overflow: scroll } </style><markdown id="doc"/></box>"#);
+    let (mut ui, mut md) = ui_with(DARK, r#"<box class="page"><style> .page { flex-direction: column; background-color: var(--rf-bg); overflow: scroll } </style><markdown id="doc"/></box>"#);
     ui.update(W, 800.0);
     let doc = ui.find("doc").unwrap();
 

@@ -8,13 +8,13 @@
 
 .x-feat .rows { flex-direction: column; gap: 10px; max-width: 900px }
 .x-feat .feat { display: grid; grid-template-columns: 170px 300px 1fr; gap: 18px; align-items: center;
-  padding: 12px 16px; border-radius: 12px; background-color: var(--panel); border: 1px solid var(--line) }
+  padding: 12px 16px; border-radius: 12px; background-color: var(--rf-panel); border: 1px solid var(--rf-line) }
 .x-feat .chip { justify-content: center; border-radius: 999px; font-family: mono; font-size: 12px;
   transition: background-color 150ms ease, color 150ms ease }
-.x-feat .chip.on { background-color: var(--accent); color: var(--accent-fg); border-color: var(--accent) }
+.x-feat .chip.on { background-color: var(--rf-accent); color: var(--rf-accent-fg); border-color: var(--rf-accent) }
 .x-feat .big { font-size: 20px }
-.x-feat .note { color: var(--muted); font-size: 12px }
+.x-feat .note { color: var(--rf-muted); font-size: 12px }
 .x-feat .receipt { flex-direction: column; gap: 2px; width: 220px }
 .x-feat .line { justify-content: space-between }
 .x-feat .num { font-size: 15px }
-.x-feat .total { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); font-weight: bold }
+.x-feat .total { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--rf-line); font-weight: bold }

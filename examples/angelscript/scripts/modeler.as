@@ -25,15 +25,15 @@ const uint NO_ITEM = 0xFFFFFFFF;
 // colors are the skin's theme variables, so a skin or a light scheme changes
 // them too. It belongs to this plugin's owner, like everything in load().
 const string STYLE = """
-    #modeler { flex-direction: column; flex-grow: 1; background-color: var(--bg); color: var(--fg); font-size: 12 }
-    #menu { height: 26; flex-shrink: 0; padding: 0 8; gap: 2; background-color: var(--header) }
-    #menu > .brand { font-weight: bold; color: var(--accent); margin: 0 12 0 0; align-self: center }
+    #modeler { flex-direction: column; flex-grow: 1; background-color: var(--rf-bg); color: var(--rf-fg); font-size: 12 }
+    #menu { height: 26; flex-shrink: 0; padding: 0 8; gap: 2; background-color: var(--rf-header) }
+    #menu > .brand { font-weight: bold; color: var(--rf-accent); margin: 0 12 0 0; align-self: center }
     #dock { flex-grow: 1 }
     dock-panel { flex-direction: column }
     #outliner, #props { flex-grow: 1 }
-    #viewport { flex-grow: 1; background-color: var(--bg) }
+    #viewport { flex-grow: 1; background-color: var(--rf-bg) }
     .statusbar { height: 22; flex-shrink: 0; flex-direction: row; align-items: center; gap: 16; padding: 0 10;
-                 background-color: var(--header); color: var(--muted) }
+                 background-color: var(--rf-header); color: var(--rf-muted) }
 """;
 
 void load() {

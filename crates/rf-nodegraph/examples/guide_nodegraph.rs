@@ -214,7 +214,7 @@ impl NativeWidget for LinkBoard {
         // one draw command for all lines, through the same view as the children
         p.push_transform(self.view.transform());
         let style = StrokeStyle { width: 2.0, cap: renderfi::native::LineCap::Round, join: renderfi::native::LineJoin::Round, miter_limit: 4.0, dash: Arc::from([]), dash_offset: 0.0 };
-        p.stroke_path(lines, Paint::Solid(cx.color_var("--accent", 0xFF4A_8CFF)), style);
+        p.stroke_path(lines, Paint::Solid(cx.color_var("--rf-accent", 0xFF4A_8CFF)), style);
         p.pop_transform();
     }
 

@@ -3,12 +3,12 @@
    it are measured. The rows are plain markup and CSS. */
 .s-virtual .bar { flex-direction: row; gap: 8 }
 .s-virtual .list { flex-direction: column; width: 340; height: 300; overflow: scroll;
-                   border-radius: 8; background-color: var(--panel) }
+                   border-radius: 8; background-color: var(--rf-panel) }
 .s-virtual .item { flex-direction: column; gap: 2; padding: 6 12; border-width: 0 0 1 0;
-                   border-color: var(--line) }
-.s-virtual .item:focus-visible { background-color: var(--bg) }
-.s-virtual .head { height: 28; padding: 0 12; justify-content: center; background-color: var(--header) }
-.s-virtual .head .title { font-weight: bold; color: var(--accent) }
+                   border-color: var(--rf-line) }
+.s-virtual .item:focus-visible { background-color: var(--rf-bg) }
+.s-virtual .head { height: 28; padding: 0 12; justify-content: center; background-color: var(--rf-header) }
+.s-virtual .head .title { font-weight: bold; color: var(--rf-accent) }
 .s-virtual .head .body { display: none }
 .s-virtual .item .title { font-weight: bold }
-.s-virtual .item .body { color: var(--muted) }
+.s-virtual .item .body { color: var(--rf-muted) }

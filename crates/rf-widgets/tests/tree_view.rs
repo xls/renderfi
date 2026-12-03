@@ -565,7 +565,7 @@ fn no_slide_with_reduced_motion_or_a_zero_time() {
         if how == "reduced" {
             t.ui.set_reduced_motion(true);
         } else {
-            t.ui.set_stylesheet("no-slide", "tree-view { --tree-expand-time: 0 }").unwrap();
+            t.ui.set_stylesheet("no-slide", "tree-view { --rf-tree-expand-time: 0 }").unwrap();
             t.update();
         }
         let top = drawn(&t, tree, b).unwrap().0;

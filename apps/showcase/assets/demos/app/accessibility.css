@@ -3,4 +3,4 @@
 .a-access .top { align-items: flex-start }
 .a-access .a11y-form { width: 260 }
 .a-access .a11y-out { flex-grow: 1; min-width: 0; padding: 10; border-radius: 6; font-family: mono; font-size: 12;
-                      white-space: pre; user-select: text; background-color: var(--panel); color: var(--fg) }
+                      white-space: pre; user-select: text; background-color: var(--rf-panel); color: var(--rf-fg) }

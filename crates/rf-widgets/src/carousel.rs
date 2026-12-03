@@ -35,7 +35,7 @@
 //!   curve. With no such entry the glide is the one of scroll containers.
 //!   A swipe keeps its own physics: the slides follow the finger, fling
 //!   and spring to rest.
-//! - The effect comes from CSS: the variable `--carousel-effect` is
+//! - The effect comes from CSS: the variable `--rf-carousel-effect` is
 //!   `slide`, `fade`, `coverflow` (the slides turn around the y axis next
 //!   to the one in front) or `cube` (the slides are the sides of a cube).
 //!   A skin or a media query can set it like any variable. The attribute
@@ -46,7 +46,7 @@
 //!   of the current slide lights up, and while the slides move the light
 //!   goes over to the next dot. `worm` (or `blob`): one lit blob stretches
 //!   from the current dot to the next one like a drop of liquid, then
-//!   pulls its tail after it. Empty: the CSS variable `--carousel-indicator`
+//!   pulls its tail after it. Empty: the CSS variable `--rf-carousel-indicator`
 //!   decides (`dots` when it is not set).
 //! - `lazy`: how many slides on each side of the current one have a
 //!   place. Slides further away are hidden, so their images are not
@@ -62,9 +62,9 @@
 //! slide (the current one has the class `selected`), and three
 //! `carousel-blob` nodes (the classes `tail`, `bridge` and `head`) that
 //! draw the lit dot. Style them with CSS (`carousel::part(arrow)`,
-//! `carousel-dot.selected`) and the variables `--carousel-dot-size`,
-//! `--carousel-dot-gap`, `--carousel-dot-color` and
-//! `--carousel-dot-active-color`. The carousel puts the arrows at the
+//! `carousel-dot.selected`) and the variables `--rf-carousel-dot-size`,
+//! `--rf-carousel-dot-gap`, `--rf-carousel-dot-color` and
+//! `--rf-carousel-dot-active-color`. The carousel puts the arrows at the
 //! middle of its left and right edge and the dots at the bottom. Every
 //! other child is a slide.
 //!
@@ -104,7 +104,7 @@ use renderfi::{Error, Key, Kind, NodeId, PointerButton, TypeId, Ui, Value, atoms
 
 type Matrix = [f32; 16];
 
-/// How the slides move from one to the next (`--carousel-effect`).
+/// How the slides move from one to the next (`--rf-carousel-effect`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     Slide,
@@ -173,7 +173,7 @@ pub fn slide_placement(effect: Effect, d: f32, width: f32) -> Option<(Matrix, f3
     }
 }
 
-/// How the dots show where the track is (`--carousel-indicator`).
+/// How the dots show where the track is (`--rf-carousel-indicator`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Indicator {
     /// The light goes from one dot over to the next one.
@@ -311,7 +311,7 @@ struct Types {
 const BLOB_CLASSES: [&str; 3] = ["tail", "bridge", "head"];
 
 /// The CSS variables of the dots.
-const DOT_VARS: [&str; 6] = ["--carousel-indicator", "--carousel-dot-size", "--carousel-dot-gap", "--carousel-dot-color", "--carousel-dot-active-color", "--carousel-dots"];
+const DOT_VARS: [&str; 6] = ["--rf-carousel-indicator", "--rf-carousel-dot-size", "--rf-carousel-dot-gap", "--rf-carousel-dot-color", "--rf-carousel-dot-active-color", "--rf-carousel-dots"];
 
 struct Drag {
     /// The swipe: it starts past [`CLICK_SLOP`] along x; until then the
@@ -428,17 +428,17 @@ impl Carousel {
         if attr.is_empty() {
             attr = cx.prop_string("mode");
         }
-        Effect::parse(if attr.is_empty() { cx.var("--carousel-effect").unwrap_or("") } else { &attr })
+        Effect::parse(if attr.is_empty() { cx.var("--rf-carousel-effect").unwrap_or("") } else { &attr })
     }
 
     /// The kind of indicator (the `indicator` attribute, else the CSS
     /// variable), the size of a dot and the distance between two dots.
     fn indicator_of(cx: &WidgetCx) -> (Indicator, f32, f32) {
         let attr = cx.prop_string("indicator");
-        let kind = Indicator::parse(if attr.is_empty() { cx.var("--carousel-indicator").unwrap_or("") } else { &attr });
+        let kind = Indicator::parse(if attr.is_empty() { cx.var("--rf-carousel-indicator").unwrap_or("") } else { &attr });
         let px = |name: &str, default: f32| cx.var(name).and_then(|v| v.trim().trim_end_matches("px").trim().parse::<f32>().ok()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default);
-        let dot = px("--carousel-dot-size", 8.0);
-        (kind, dot, dot + px("--carousel-dot-gap", 6.0))
+        let dot = px("--rf-carousel-dot-size", 8.0);
+        (kind, dot, dot + px("--rf-carousel-dot-gap", 6.0))
     }
 
     fn read_props(&mut self, cx: &WidgetCx) {
@@ -874,7 +874,7 @@ impl NativeWidget for Carousel {
 
     fn paint(&mut self, cx: &mut WidgetCx, _painter: &mut Painter) {
         // the carousel draws nothing itself. It is painted again when the
-        // CSS variables change: a new `--carousel-effect` needs a layout
+        // CSS variables change: a new `--rf-carousel-effect` needs a layout
         if Carousel::effect_of(cx) != self.effect || Carousel::indicator_of(cx) != (self.indicator, self.dot, self.pitch) {
             cx.request_layout();
         }

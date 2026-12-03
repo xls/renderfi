@@ -1,7 +1,7 @@
 @import "theme.css";
 
-.app { flex-direction: column; padding: 16; gap: 12; background-color: var(--bg) }
+.app { flex-direction: column; padding: 16; gap: 12; background-color: var(--rf-bg) }
 .bar { gap: 8; align-items: center }
-.icon { width: 20; height: 20; color: var(--accent) }
-text { color: var(--fg); font-size: 16 }
-.body { padding: 12; border-radius: 6; background-color: var(--panel) }
+.icon { width: 20; height: 20; color: var(--rf-accent) }
+text { color: var(--rf-fg); font-size: 16 }
+.body { padding: 12; border-radius: 6; background-color: var(--rf-panel) }

@@ -1,41 +1,41 @@
 /* The default look of rf-nodegraph. Every value reads a variable with a
-   fallback, so a theme or a skin changes it. The --graph-* variables are
+   fallback, so a theme or a skin changes it. The --rf-graph-* variables are
    the ones the skins of rf-widgets set:
-   --graph-bg, --graph-grid, --graph-text, --graph-node, --graph-node-line,
-   --graph-node-radius, --graph-header, --graph-title, --graph-shadow,
-   --graph-port, --graph-wire, --graph-wire-width, --graph-panel,
-   --graph-select (the selection box), --graph-lod (a node far away). */
+   --rf-graph-bg, --rf-graph-grid, --rf-graph-text, --rf-graph-node, --rf-graph-node-line,
+   --rf-graph-node-radius, --rf-graph-header, --rf-graph-title, --rf-graph-shadow,
+   --rf-graph-port, --rf-graph-wire, --rf-graph-wire-width, --rf-graph-panel,
+   --rf-graph-select (the selection box), --rf-graph-lod (a node far away). */
 
-@property --edge-dash-offset { syntax: "<number>"; inherits: false; initial-value: 0 }
+@property --rf-edge-dash-offset { syntax: "<number>"; inherits: false; initial-value: 0 }
 
 node-graph {
   overflow: hidden;
-  background-color: var(--graph-bg, var(--bg, #15171b));
-  color: var(--graph-text, var(--text, #d8dbe0));
+  background-color: var(--rf-graph-bg, var(--rf-bg, #15171b));
+  color: var(--rf-graph-text, var(--rf-text, #d8dbe0));
 }
-node-graph:focus-visible { outline: 2px solid var(--focus-ring, var(--accent, #4a8cff)); outline-offset: -2px }
+node-graph:focus-visible { outline: 2px solid var(--rf-focus-ring, var(--rf-accent, #4a8cff)); outline-offset: -2px }
 
 graph-node {
   flex-direction: column;
   min-width: 120px;
   padding: 0 12px 8px 12px;
   gap: 4px;
-  border-radius: var(--graph-node-radius, 8);
-  border: 1px solid var(--graph-node-line, var(--border, #353a43));
-  background-color: var(--graph-node, var(--surface, #23272e));
-  box-shadow: 0 2px 6px var(--graph-shadow, #00000050);
+  border-radius: var(--rf-graph-node-radius, 8);
+  border: 1px solid var(--rf-graph-node-line, var(--rf-border, #353a43));
+  background-color: var(--rf-graph-node, var(--rf-surface, #23272e));
+  box-shadow: 0 2px 6px var(--rf-graph-shadow, #00000050);
   cursor: grab;
 }
-graph-node[selected] { border-color: var(--accent, #4a8cff); box-shadow: 0 0 0 1px var(--accent, #4a8cff), 0 2px 8px var(--graph-shadow, #00000060) }
+graph-node[selected] { border-color: var(--rf-accent, #4a8cff); box-shadow: 0 0 0 1px var(--rf-accent, #4a8cff), 0 2px 8px var(--rf-graph-shadow, #00000060) }
 graph-node[type=group] { background-color: #ffffff0a; border-style: dashed; box-shadow: none }
 
 /* The first child with the class is the title bar. */
 graph-node > .node-title {
   margin: 0 -12px;
   padding: 6px 12px;
-  border-radius: var(--graph-node-radius, 8) var(--graph-node-radius, 8) 0 0;
-  background-color: var(--graph-header, #ffffff10);
-  color: var(--graph-title, inherit);
+  border-radius: var(--rf-graph-node-radius, 8) var(--rf-graph-node-radius, 8) 0 0;
+  background-color: var(--rf-graph-header, #ffffff10);
+  color: var(--rf-graph-title, inherit);
   font-weight: 600;
 }
 /* A row of a node: a port, a label, a widget. */
@@ -47,34 +47,34 @@ node-port {
   height: 10px;
   flex-shrink: 0;
   border-radius: 5px;
-  border: 1px solid var(--graph-port-border, #0c0d10);
-  background-color: var(--graph-port, #8a93a1);
+  border: 1px solid var(--rf-graph-port-border, #0c0d10);
+  background-color: var(--rf-graph-port, #8a93a1);
   cursor: crosshair;
 }
 /* In a row, a port sits on the border of its node. */
 graph-node .node-row > node-port[side=left] { margin-left: -17px }
 graph-node .node-row > node-port[side=right] { margin-right: -17px }
-node-port:hover { background-color: var(--accent, #4a8cff) }
-node-port.connect-ok { background-color: var(--accent, #4a8cff); outline: 2px solid var(--accent, #4a8cff) }
+node-port:hover { background-color: var(--rf-accent, #4a8cff) }
+node-port.connect-ok { background-color: var(--rf-accent, #4a8cff); outline: 2px solid var(--rf-accent, #4a8cff) }
 
 /* A wire: `color` is its stroke. */
 graph-edge {
-  color: var(--graph-wire, #7c8696);
-  --edge-width: var(--graph-wire-width, 2);
+  color: var(--rf-graph-wire, #7c8696);
+  --rf-edge-width: var(--rf-graph-wire-width, 2);
   font-size: 12px;
 }
-graph-edge[selected] { color: var(--accent, #4a8cff); --edge-width: 3 }
-graph-edge[animated] { --edge-dash: 6 4; animation: graph-edge-flow 0.5s linear infinite }
-@keyframes graph-edge-flow { from { --edge-dash-offset: 0 } to { --edge-dash-offset: -10 } }
+graph-edge[selected] { color: var(--rf-accent, #4a8cff); --rf-edge-width: 3 }
+graph-edge[animated] { --rf-edge-dash: 6 4; animation: graph-edge-flow 0.5s linear infinite }
+@keyframes graph-edge-flow { from { --rf-edge-dash-offset: 0 } to { --rf-edge-dash-offset: -10 } }
 
 /* Parts over the graph: they do not pan or zoom. */
 graph-panel, graph-minimap {
   border-radius: 6px;
-  border: 1px solid var(--graph-control-line, var(--border, #353a43));
-  background-color: var(--graph-panel, var(--graph-control-bg, var(--surface, #1d2026)));
+  border: 1px solid var(--rf-graph-control-line, var(--rf-border, #353a43));
+  background-color: var(--rf-graph-panel, var(--rf-graph-control-bg, var(--rf-surface, #1d2026)));
 }
 graph-panel { flex-direction: column; padding: 2px; gap: 2px }
-graph-minimap { width: 160px; height: 110px; --minimap-node: #8a93a180; --minimap-view: var(--accent, #4a8cff); }
+graph-minimap { width: 160px; height: 110px; --rf-minimap-node: #8a93a180; --rf-minimap-view: var(--rf-accent, #4a8cff); }
 
 /* A button of the graph: an icon (or a short text) in a square. */
 graph-button {
@@ -84,33 +84,33 @@ graph-button {
   align-items: center;
   justify-content: center;
   border-radius: 4px;
-  color: var(--graph-control-fg, var(--graph-text, #d8dbe0));
+  color: var(--rf-graph-control-fg, var(--rf-graph-text, #d8dbe0));
   cursor: pointer;
   font-size: 13px;
 }
 graph-button > svg { width: 14px; height: 14px; flex-shrink: 0; pointer-events: none }
-graph-button:hover { background-color: var(--graph-control-hover, #ffffff18) }
-graph-button:active { background-color: var(--graph-control-active, #ffffff28) }
-graph-button:focus-visible { outline: 2px solid var(--focus-ring, var(--accent, #4a8cff)); outline-offset: -2px }
+graph-button:hover { background-color: var(--rf-graph-control-hover, #ffffff18) }
+graph-button:active { background-color: var(--rf-graph-control-active, #ffffff28) }
+graph-button:focus-visible { outline: 2px solid var(--rf-focus-ring, var(--rf-accent, #4a8cff)); outline-offset: -2px }
 graph-button:disabled { opacity: 0.4; cursor: default; background-color: transparent }
-graph-button:checked { color: var(--accent, #4a8cff) }
+graph-button:checked { color: var(--rf-accent, #4a8cff) }
 
 /* The controls, as React Flow's <Controls>: a column of square buttons
    with a line between them. The buttons are inside the component
    (lib.rs, CONTROLS), so its scoped style draws them; the skins set the
-   --graph-control-* variables: --graph-control-bg, --graph-control-fg,
-   --graph-control-line, --graph-control-hover, --graph-control-active,
-   --graph-control-radius, --graph-control-shadow. A page restyles a
+   --graph-control-* variables: --rf-graph-control-bg, --rf-graph-control-fg,
+   --rf-graph-control-line, --rf-graph-control-hover, --rf-graph-control-active,
+   --rf-graph-control-radius, --rf-graph-control-shadow. A page restyles a
    button with graph-controls::part(button). */
 graph-controls {
   flex-direction: column;
   padding: 0;
   gap: 0;
   overflow: hidden;
-  border-radius: var(--graph-control-radius, 6px);
-  border: 1px solid var(--graph-control-line, var(--graph-node-line, var(--border, #353a43)));
-  background-color: var(--graph-control-bg, var(--graph-node, var(--surface, #23272e)));
-  box-shadow: var(--graph-control-shadow, 0 2px 6px #00000040);
+  border-radius: var(--rf-graph-control-radius, 6px);
+  border: 1px solid var(--rf-graph-control-line, var(--rf-graph-node-line, var(--rf-border, #353a43)));
+  background-color: var(--rf-graph-control-bg, var(--rf-graph-node, var(--rf-surface, #23272e)));
+  box-shadow: var(--rf-graph-control-shadow, 0 2px 6px #00000040);
 }
 
 /* A toolbar over a node: shown while the node is hovered or selected. */
@@ -124,8 +124,8 @@ node-toolbar {
   gap: 2px;
   padding: 2px;
   border-radius: 6px;
-  border: 1px solid var(--graph-control-line, var(--border, #353a43));
-  background-color: var(--graph-panel, var(--graph-control-bg, var(--surface, #1d2026)));
+  border: 1px solid var(--rf-graph-control-line, var(--rf-border, #353a43));
+  background-color: var(--rf-graph-panel, var(--rf-graph-control-bg, var(--rf-surface, #1d2026)));
   cursor: default;
 }
 graph-node:hover > node-toolbar, graph-node[selected] > node-toolbar { display: flex }
@@ -138,6 +138,6 @@ node-resizer {
   width: 12px;
   height: 12px;
   cursor: nwse-resize;
-  border-radius: 0 0 var(--graph-node-radius, 8) 0;
-  background: linear-gradient(135deg, transparent 50%, var(--graph-node-line, var(--border, #5a6170)) 50%);
+  border-radius: 0 0 var(--rf-graph-node-radius, 8) 0;
+  background: linear-gradient(135deg, transparent 50%, var(--rf-graph-node-line, var(--rf-border, #5a6170)) 50%);
 }

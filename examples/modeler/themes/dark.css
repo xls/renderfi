@@ -1,18 +1,18 @@
 /* Dark theme. A theme only sets variables; layout lives in modeler.css. */
 :root {
-  --bg: #1d1f23;
-  --panel: #26282d;
-  --header: #2f3238;
-  --line: #3a3d44;
-  --fg: #d8dbe0;
-  --muted: #9aa0aa;
-  --accent: #4a8cff;
-  --accent-fg: #ffffff;
-  --button: #383b42;
-  --button-hover: #454953;
-  --field: #1b1d21;
+  --rf-bg: #1d1f23;
+  --rf-panel: #26282d;
+  --rf-header: #2f3238;
+  --rf-line: #3a3d44;
+  --rf-fg: #d8dbe0;
+  --rf-muted: #9aa0aa;
+  --rf-accent: #4a8cff;
+  --rf-accent-fg: #ffffff;
+  --rf-button: #383b42;
+  --rf-button-hover: #454953;
+  --rf-field: #1b1d21;
   --view: #2c2f36;
   --view-bottom: #26292f;
-  --selection: #4a8cff55;
-  --selection-fg: #ffffff;
+  --rf-selection: #4a8cff55;
+  --rf-selection-fg: #ffffff;
 }

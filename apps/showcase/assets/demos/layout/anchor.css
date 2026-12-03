@@ -4,7 +4,7 @@
 .l-anchor .side { flex-direction: column; align-items: flex-start; gap: 56px; padding-top: 44px }
 
 /* tooltips: above their button, centered on it */
-.l-anchor .toolbar { gap: 4px; padding: 4px; border-radius: 10px; background-color: var(--panel); border: 1px solid var(--line) }
+.l-anchor .toolbar { gap: 4px; padding: 4px; border-radius: 10px; background-color: var(--rf-panel); border: 1px solid var(--rf-line) }
 .l-anchor .tool { width: 34px; height: 34px; padding: 0; justify-content: center; align-items: center }
 .l-anchor .tool > svg { width: 18px; height: 18px }
 .l-anchor .t1 { anchor-name: --bold }
@@ -16,7 +16,7 @@
 .l-anchor .tip {
   position: absolute; position-area: top; margin-bottom: 8px;
   padding: 4px 9px; border-radius: 6px; font-size: 12px; white-space: nowrap;
-  background-color: var(--tooltip); color: var(--tooltip-fg); box-shadow: 0 4px 14px #00000050;
+  background-color: var(--rf-tooltip); color: var(--rf-tooltip-fg); box-shadow: 0 4px 14px #00000050;
   opacity: 0; translate: 0 4px; pointer-events: none;
   transition: opacity 150ms ease-out, translate 150ms ease-out;
 }
@@ -30,25 +30,25 @@
   position: absolute; position-anchor: --sort;
   top: anchor(bottom); left: anchor(left); min-width: anchor-size(width); margin-top: 6px;
   flex-direction: column; padding: 4px; border-radius: 8px;
-  background-color: var(--popup); border: 1px solid var(--line); box-shadow: 0 10px 30px #00000060;
+  background-color: var(--rf-popup); border: 1px solid var(--rf-line); box-shadow: 0 10px 30px #00000060;
   display: none; opacity: 0; translate: 0 -6px;
   transition: opacity 160ms ease-out, translate 160ms ease-out, display 160ms allow-discrete;
 }
 .l-anchor .sort-btn.on + .menu { display: flex; opacity: 1; translate: 0 0 }
 @starting-style { .l-anchor .sort-btn.on + .menu { opacity: 0; translate: 0 -6px } }
 .l-anchor .opt { padding: 6px 10px; border-radius: 5px }
-.l-anchor .opt:hover { background-color: var(--tree-hover) }
-.l-anchor .opt.on { color: var(--accent) }
+.l-anchor .opt:hover { background-color: var(--rf-tree-hover) }
+.l-anchor .opt.on { color: var(--rf-accent) }
 
 /* one popover rule for four buttons: below and to the right first, then
    flipped when that place does not fit in the frame */
-.l-anchor .frame { width: 420px; height: 340px; border-radius: 14px; border: 2px dashed var(--line);
-  background-image: radial-gradient(circle at 50% 50%, color-mix(in oklab, var(--accent) 10%, transparent), transparent 70%) }
+.l-anchor .frame { width: 420px; height: 340px; border-radius: 14px; border: 2px dashed var(--rf-line);
+  background-image: radial-gradient(circle at 50% 50%, color-mix(in oklab, var(--rf-accent) 10%, transparent), transparent 70%) }
 /* the three fixed places are plain labels; only the accent button moves */
 .l-anchor .pin { position: absolute; padding: 5px 10px; border-radius: 6px; font-size: 12px;
-  color: var(--muted); border: 1px dashed var(--line) }
+  color: var(--rf-muted); border: 1px dashed var(--rf-line) }
 .l-anchor .mover { font-size: inherit; gap: 6px; align-items: center; cursor: pointer;
-  color: var(--accent-fg); border: 1px solid var(--accent); transition: right 450ms ease-in-out, bottom 450ms ease-in-out }
+  color: var(--rf-accent-fg); border: 1px solid var(--rf-accent); transition: right 450ms ease-in-out, bottom 450ms ease-in-out }
 .l-anchor .mover > svg { width: 14px; height: 14px }
 .l-anchor .a1 { left: 12px; top: 12px; anchor-name: --a1 }
 .l-anchor .a2 { right: 12px; top: 12px; anchor-name: --a2 }
@@ -63,11 +63,11 @@
   position: absolute; position-area: bottom span-right; margin: 8px 0 0 0; width: 170px;
   position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px;
-  background-color: var(--popup); border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--line));
+  background-color: var(--rf-popup); border: 1px solid color-mix(in oklab, var(--rf-accent) 45%, var(--rf-line));
   box-shadow: 0 8px 24px #00000050;
 }
 .l-anchor .pop .t { font-weight: bold }
-.l-anchor .pop .s { color: var(--muted); font-size: 12px }
+.l-anchor .pop .s { color: var(--rf-muted); font-size: 12px }
 
 @media (prefers-reduced-motion: reduce) {
   .l-anchor .mover, .l-anchor .tip, .l-anchor .menu { transition: none }

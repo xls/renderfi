@@ -40,12 +40,12 @@ pub(crate) const SHEET: &str = "preset:html";
 /// white at 16 px, `line-height: normal` (the height from the font), blue
 /// links. In a layer, so any rule of the app wins,
 /// whatever its selector (`:root { font-size: 13px }` brings back the
-/// app's size). `--select-height: auto`: the select widget of rf-widgets
+/// app's size). `--rf-select-height: auto`: the select widget of rf-widgets
 /// is its line, padding and border high, as in a browser (the skins give
 /// it a fixed height in an app).
 const STYLES: &str = "
 @layer preset-html {
-  :root { font-size: 16px; line-height: normal; color: black; user-select: text; --select-height: auto }
+  :root { font-size: 16px; line-height: normal; color: black; user-select: text; --rf-select-height: auto }
   head, title, meta, base, template, noscript, area, track, colgroup, col, optgroup { display: none }
   html, body, div, section, header, footer, nav, main, article, aside, address, hgroup, search, blockquote, figure, figcaption, ul, ol, menu, dl, dt, dd, p, h1, h2, h3, h4, h5, h6, pre, hr, fieldset, details, summary { display: block }
   body { margin: 8px }

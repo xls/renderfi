@@ -17,10 +17,10 @@ pub fn main() {
 const EDITOR: &str = r##"
 <box class="app">
   <style>
-    .toolbar button.on { background-color: var(--accent); color: var(--accent-fg) }
-    .doc { display: block; min-height: 120; padding: 10 14; border-width: 1; border-color: var(--line); border-radius: 6; background-color: var(--field) }
-    .doc:focus-visible { border-color: var(--accent) }
-    .doc .rf-h2 { color: var(--accent) }
+    .toolbar button.on { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
+    .doc { display: block; min-height: 120; padding: 10 14; border-width: 1; border-color: var(--rf-line); border-radius: 6; background-color: var(--rf-field) }
+    .doc:focus-visible { border-color: var(--rf-accent) }
+    .doc .rf-h2 { color: var(--rf-accent) }
   </style>
   <box class="row toolbar">
     <button id="bold" on-click="fmt.bold"><text>Bold</text></button>

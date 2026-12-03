@@ -2500,7 +2500,7 @@ declare namespace rf {
         getPropertyInfo(type: number, index: number): PropertyInfo;
         /** Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first. */
         getEventInfo(type: number, index: number): EventInfo;
-        /** Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing. (Only in a library with the feature widgets.) */
+        /** Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --rf-term-* colors. A second call does nothing. (Only in a library with the feature widgets.) */
         enableTerminal(): void;
         /** Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. The popups (the completion list, signature help, hover) and the find bar need the widgets too: call rfEnableWidgets. (Only in a library with the feature code-editor.) */
         registerCodeEditor(): void;
@@ -2899,7 +2899,7 @@ declare namespace rf {
         getState(): WidgetState;
         /** A property of the widget's node (the default when unset). String data is valid until the callback returns. */
         getProperty(property: string | number): Value;
-        /** A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns. */
+        /** A CSS variable in effect at the node ('--rf-accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns. */
         getVariable(name: string): string | undefined;
         /** The size of text shaped with the engine's fonts. */
         measureText(text: string, style: Init<TextStyle> | undefined, maxWidth: number): { width: number; height: number };
@@ -2925,7 +2925,7 @@ declare namespace rf {
         setClipboard(content: Init<ClipboardContent>): void;
         /** Ask for the text of the clipboard (RF_WIDGET_EVENT_COMMAND with paste): it comes as RF_WIDGET_EVENT_TEXT while the widget has the focus. Nothing happens when the app serves the clipboard keys itself. */
         requestPaste(): void;
-        /** In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus. */
+        /** In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --rf-focus-ring (else --rf-accent), the width --rf-focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus. */
         paintFocusRing(painter: Painter, rect: Init<Rect>, radius: number): boolean;
         /** Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload. */
         emit(name: string, payload?: Value): void;
@@ -3025,7 +3025,7 @@ declare namespace rf {
         addProperty(name: string, value: Value, editable: boolean): void;
         /** A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setRegion gets a STRING. */
         addChoice(name: string, value: string, choices: string, editable: boolean): void;
-        /** A CSS variable that styles the part begun last ('--grid-row-height'). Tools show its value at the node; a variable that is not set there is left out. */
+        /** A CSS variable that styles the part begun last ('--rf-grid-row-height'). Tools show its value at the node; a variable that is not set there is left out. */
         addVariable(name: string): void;
         /** The part begun last is the accessibility node with this id (rfAccessBegin). */
         setAccessId(accessId: number): void;

@@ -11,8 +11,8 @@
    glides turns around where it is, a card that fades turns around too. */
 .l-filter .chips { flex-direction: row; gap: 6 }
 .l-filter .chip { height: 26; padding: 0 12; border-radius: 13 }
-.l-filter .chip.on { background-color: var(--accent); border-color: var(--accent) }
-.l-filter .chip.on text { color: var(--accent-fg) }
+.l-filter .chip.on { background-color: var(--rf-accent); border-color: var(--rf-accent) }
+.l-filter .chip.on text { color: var(--rf-accent-fg) }
 .l-filter .cards { flex-direction: row; flex-wrap: wrap; width: 600; gap: 0 }
 .l-filter .card {
   width: 92; height: 64; margin: 4; padding: 8; border-radius: 6; overflow: hidden;

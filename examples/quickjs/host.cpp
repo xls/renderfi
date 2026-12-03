@@ -571,7 +571,7 @@ static const char* kShell = R"(
 </box>)";
 
 static const char* kShellStyle = R"(
-#host-root { flex-direction: column; background-color: var(--bg); color: var(--fg); font-size: 12 }
+#host-root { flex-direction: column; background-color: var(--rf-bg); color: var(--rf-fg); font-size: 12 }
 #host-main { flex-direction: column; flex-grow: 1 }
 )";
 

@@ -3,11 +3,11 @@
 .l-masonry .board { display: block; column-width: 190px; column-gap: 16px; max-width: 900px }
 .l-masonry .card {
   display: block; break-inside: avoid; margin: 0 0 16px;
-  padding: 8px 8px 12px; border-radius: 14px; background-color: var(--panel); border: 1px solid var(--line);
+  padding: 8px 8px 12px; border-radius: 14px; background-color: var(--rf-panel); border: 1px solid var(--rf-line);
 }
 .l-masonry .pic { display: block; border-radius: 9px; margin: 0 0 10px }
 .l-masonry .t { display: block; font-weight: bold; padding: 0 4px }
-.l-masonry .s { display: block; color: var(--muted); font-size: 12px; padding: 2px 4px 0 }
+.l-masonry .s { display: block; color: var(--rf-muted); font-size: 12px; padding: 2px 4px 0 }
 /* the pictures are gradients of many heights */
 .l-masonry .p1 { height: 120px; background-image: linear-gradient(#f6d5a8, #e88f6a 55%, #5a6fa3) }
 .l-masonry .p2 { height: 80px; background-image: repeating-radial-gradient(ellipse at 20% 140%, #e8b06b 0 14px, #d18a4b 14px 26px) }

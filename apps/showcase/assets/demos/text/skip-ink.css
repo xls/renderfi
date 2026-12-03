@@ -1,8 +1,8 @@
 /* Underlines that leave room for the letters */
 .x-ink .cards { gap: 16px; flex-wrap: wrap }
 .x-ink .card { flex-direction: column; gap: 10px; padding: 16px 20px; border-radius: 12px;
-  background-color: var(--panel); border: 1px solid var(--line) }
-.x-ink .tag { font-family: mono; font-size: 11px; color: var(--muted) }
+  background-color: var(--rf-panel); border: 1px solid var(--rf-line) }
+.x-ink .tag { font-family: mono; font-size: 11px; color: var(--rf-muted) }
 .x-ink .big { font-size: 30px; text-decoration: underline 3px #f7768e; text-underline-offset: 2px }
 .x-ink .auto { text-decoration-skip-ink: auto }
 .x-ink .none { text-decoration-skip-ink: none }

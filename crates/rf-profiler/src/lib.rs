@@ -165,7 +165,7 @@ const REFRESH: f64 = 0.1;
 /// The theme variables the viewer uses. Over the app (a UI of its own) it
 /// takes their values from the app's root node.
 const THEME_VARS: [&str; 15] =
-    ["--panel", "--header", "--line", "--fg", "--muted", "--accent", "--accent-fg", "--button", "--button-hover", "--field", "--ok", "--warn", "--danger", "--profiler-gpu", "--bg"];
+    ["--rf-panel", "--rf-header", "--rf-line", "--rf-fg", "--rf-muted", "--rf-accent", "--rf-accent-fg", "--rf-button", "--rf-button-hover", "--rf-field", "--rf-ok", "--rf-warn", "--rf-danger", "--rf-profiler-gpu", "--rf-bg"];
 
 const MARKUP: &str = r##"
 <box class="pf-outer">

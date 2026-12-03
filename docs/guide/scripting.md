@@ -821,7 +821,7 @@ depends on a host.
   colors, the dock's tabs and drag preview); a script picks another skin
   with `ui.styles.setSkin(RF_SKIN_HARBOR)` and the light side with
   `ui.styles.setSkinScheme(RF_SKIN_SCHEME_LIGHT)`. Scripts style their own UI with
-  the theme variables (`var(--panel)`, `var(--accent)`, ...), as
+  the theme variables (`var(--rf-panel)`, `var(--rf-accent)`, ...), as
   `modeler.as` does;
 - loads each script file as a **plugin**: an owner (`rfCreateOwner`), a
   module, then the script's `void load()` with the owner current;

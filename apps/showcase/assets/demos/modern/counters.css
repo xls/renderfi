@@ -9,7 +9,7 @@
 .m-counters .group { flex-direction: column; gap: 4 }
 .m-counters .sub { flex-direction: column; counter-reset: section; padding: 0 0 0 16; gap: 4 }
 .m-counters .entry { counter-increment: section }
-.m-counters .entry::before { content: counters(section, "."); margin: 0 6 0 0; color: var(--accent) }
+.m-counters .entry::before { content: counters(section, "."); margin: 0 6 0 0; color: var(--rf-accent) }
 .m-counters .hidden { display: none }
 .m-counters .steps { flex-direction: column; counter-reset: step; gap: 8 }
 .m-counters .step { counter-increment: step; line-height: 28px }
@@ -17,4 +17,4 @@
    line-height needs px here: a plain number is a factor of the font size */
 .m-counters .step::before { content: counter(step, upper-roman); display: inline-block; width: 28; height: 28;
                             margin: 0 8 0 0; border-radius: 14; text-align: center; line-height: 28px;
-                            background-color: var(--accent); color: #ffffff }
+                            background-color: var(--rf-accent); color: #ffffff }

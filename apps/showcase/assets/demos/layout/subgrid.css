@@ -4,18 +4,18 @@
 .l-sub .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 220px)); column-gap: 16px; align-items: start }
 .l-sub .card {
   display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 14px;
-  padding: 18px; border-radius: 14px; border: 1px solid var(--line);
-  background-image: linear-gradient(160deg, color-mix(in oklab, var(--panel), var(--accent) 6%), var(--panel));
+  padding: 18px; border-radius: 14px; border: 1px solid var(--rf-line);
+  background-image: linear-gradient(160deg, color-mix(in oklab, var(--rf-panel), var(--rf-accent) 6%), var(--rf-panel));
 }
-.l-sub .card.best { border-color: var(--accent);
-  box-shadow: 0 10px 30px color-mix(in oklab, var(--accent) 25%, transparent) }
+.l-sub .card.best { border-color: var(--rf-accent);
+  box-shadow: 0 10px 30px color-mix(in oklab, var(--rf-accent) 25%, transparent) }
 .l-sub .head { flex-direction: column; gap: 4px }
 .l-sub .name { font-size: 18px; font-weight: bold }
-.l-sub .tag { color: var(--muted); font-size: 12px }
+.l-sub .tag { color: var(--rf-muted); font-size: 12px }
 .l-sub .list { flex-direction: column; gap: 6px }
-.l-sub .item::before { content: "\2713"; margin-right: 8px; color: var(--accent); font-weight: bold }
+.l-sub .item::before { content: "\2713"; margin-right: 8px; color: var(--rf-accent); font-weight: bold }
 .l-sub .foot { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px;
-  padding-top: 12px; border-top: 1px solid var(--line) }
+  padding-top: 12px; border-top: 1px solid var(--rf-line) }
 .l-sub .price { font-size: 22px; font-weight: bold; font-variant-numeric: tabular-nums }
 
 /* off: each card is a column of its own, so its parts sit where its own

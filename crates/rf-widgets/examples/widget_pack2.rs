@@ -104,24 +104,24 @@ const MARKUP: &str = r##"
 </box>"##;
 
 const LOOK: &str = r##"
-.app { flex-direction: row; background-color: var(--bg); color: var(--fg); font-size: 12; padding: 8; gap: 8 }
-.tools { width: 40; padding: 4; gap: 4; border-radius: 6; background-color: var(--panel) }
-.tools > button { width: 32; height: 32; border-radius: 6; background-color: var(--button) }
-.tools > button:hover { background-color: var(--button-hover) }
-.tools > button:checked { background-color: var(--accent) }
+.app { flex-direction: row; background-color: var(--rf-bg); color: var(--rf-fg); font-size: 12; padding: 8; gap: 8 }
+.tools { width: 40; padding: 4; gap: 4; border-radius: 6; background-color: var(--rf-panel) }
+.tools > button { width: 32; height: 32; border-radius: 6; background-color: var(--rf-button) }
+.tools > button:hover { background-color: var(--rf-button-hover) }
+.tools > button:checked { background-color: var(--rf-accent) }
 .tools > button > svg { width: 18; height: 18 }
 .main, .column, .card, .tabs { flex-direction: column }
 .main { flex-grow: 1; flex-basis: 0; min-width: 0; gap: 8 }
-.bar { width: 400; border-radius: 6; background-color: var(--panel) }
-.path { width: 420; padding: 0 4; border-radius: 6; background-color: var(--panel) }
+.bar { width: 400; border-radius: 6; background-color: var(--rf-panel) }
+.path { width: 420; padding: 0 4; border-radius: 6; background-color: var(--rf-panel) }
 .columns { flex-direction: row; gap: 8; flex-grow: 1; min-height: 0 }
 .column { flex-grow: 1; flex-basis: 0; min-width: 0; gap: 8 }
-.card { padding: 10; gap: 8; border-radius: 6; background-color: var(--panel) }
+.card { padding: 10; gap: 8; border-radius: 6; background-color: var(--rf-panel) }
 .tabs { padding: 0; overflow: hidden; height: 120; width: 400 }
 .title { font-weight: bold }
-.muted { color: var(--muted) }
+.muted { color: var(--rf-muted) }
 .row { flex-direction: row; align-items: center; gap: 8 }
-.label { width: 70; color: var(--muted) }
+.label { width: 70; color: var(--rf-muted) }
 .grow { flex-grow: 1; flex-basis: 0; min-width: 0 }
 "##;
 

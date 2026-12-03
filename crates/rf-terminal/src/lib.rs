@@ -29,7 +29,7 @@
 //! nothing. Output is applied once per frame, at most about 12 ms of it,
 //! so a flood of output (`cat` of a big file) still shows frames and takes
 //! input. CSS gives the look: `font-family`, `font-size`, `padding`, and
-//! the colors through the `--term-*` variables ([`view::Palette`], the
+//! the colors through the `--rf-term-*` variables ([`view::Palette`], the
 //! stylesheet [`STYLE`]).
 
 pub mod boxdraw;

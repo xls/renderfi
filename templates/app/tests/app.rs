@@ -51,7 +51,7 @@ fn the_dial_keeps_the_rules_of_native_widgets() {
 
 // region: css
 /// CSS reaches the drawing: the size follows `font-size`, the fill
-/// follows `--dial-fill` (set by a class) and else `--accent`, the track
+/// follows `--dial-fill` (set by a class) and else `--rf-accent`, the track
 /// follows the light side of the theme.
 #[test]
 fn css_styles_the_dial() {
@@ -62,10 +62,10 @@ fn css_styles_the_dial() {
     assert_eq!(ui.layout(volume).unwrap().rect.width, 65.0 + 8.0);
     assert_eq!(ui.layout(bass).unwrap().rect.width, 80.0 + 8.0);
 
-    assert_eq!(ring_pixel(&mut ui, volume, 0.05), 0xFF4A_8CFF, "the fill is --accent");
+    assert_eq!(ring_pixel(&mut ui, volume, 0.05), 0xFF4A_8CFF, "the fill is --rf-accent");
     ui.set_class(volume, "warn", true).unwrap();
     assert_eq!(ring_pixel(&mut ui, volume, 0.05), 0xFFE5_534B, "dial.warn sets --dial-fill");
-    assert_eq!(ring_pixel(&mut ui, volume, 0.95), 0xFF2F_333B, "the track is --field");
+    assert_eq!(ring_pixel(&mut ui, volume, 0.95), 0xFF2F_333B, "the track is --rf-field");
     let app = ui.find("app").unwrap();
     ui.set_class(app, "light", true).unwrap();
     assert_eq!(ring_pixel(&mut ui, volume, 0.95), 0xFFD5_D9E0, ".light dial sets --dial-track");

@@ -148,7 +148,7 @@ impl TimelineView {
         b.prop("fps", model.fps);
         b.prop("view-start", first);
         b.prop("view-end", last);
-        b.vars(&["--tl-header", "--tl-line", "--fg", "--muted"]);
+        b.vars(&["--tl-header", "--tl-line", "--rf-fg", "--rf-muted"]);
         b.end();
         b.begin("playhead", "", rect(self.n.playhead));
         b.edit("frame", model.playhead);

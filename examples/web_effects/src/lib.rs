@@ -21,7 +21,7 @@ pub fn demos_markup() -> String {
   <style>
     box {{ flex-direction: column }}
     .row {{ flex-direction: row }}
-    #demos {{ --panel: #2a2d33; --accent: #4a8cff }}
+    #demos {{ --rf-panel: #2a2d33; --rf-accent: #4a8cff }}
     {cube}
     {borders}
   </style>

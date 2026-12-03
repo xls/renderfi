@@ -5,7 +5,7 @@
 .p-sets .badge { width: 160px; height: 100px; border-radius: 12px; background-size: 100% 100%;
   box-shadow: 0 6px 18px #00000040 }
 .p-sets .pick { background-image: image-set(url(showcase-1x) 1x, url(showcase-2x) 2x);
-  outline: 2px solid var(--accent); outline-offset: 3px }
+  outline: 2px solid var(--rf-accent); outline-offset: 3px }
 .p-sets .one { background-image: url(showcase-1x) }
 .p-sets .two { background-image: url(showcase-2x) }
 

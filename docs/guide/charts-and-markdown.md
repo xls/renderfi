@@ -114,7 +114,7 @@ Measured on a Ryzen (`cargo run --release -p rf-charts --example charts`):
 
 ### Colors
 
-The palette is the theme variables `--chart-1` ... `--chart-8` (series take them in order; a series' own color wins). `rf_charts::PALETTE_LIGHT` and `rf_charts::PALETTE_DARK` are ready-made sheets with the same hues for each background. Other variables: `--chart-grid`, `--chart-axis`, `--chart-text`, `--chart-muted`, `--chart-tooltip`, `--chart-bg` (the surface around pie slices), with fallbacks to `--line`, `--fg`, `--muted`, `--panel` and `--bg`. Text uses the node's `font-size` (11 by default).
+The palette is the theme variables `--rf-chart-1` ... `--rf-chart-8` (series take them in order; a series' own color wins). `rf_charts::PALETTE_LIGHT` and `rf_charts::PALETTE_DARK` are ready-made sheets with the same hues for each background. Other variables: `--rf-chart-grid`, `--rf-chart-axis`, `--rf-chart-text`, `--rf-chart-muted`, `--rf-chart-tooltip`, `--rf-chart-bg` (the surface around pie slices), with fallbacks to `--rf-line`, `--rf-fg`, `--rf-muted`, `--rf-panel` and `--rf-bg`. Text uses the node's `font-size` (11 by default).
 
 ### Screen readers
 
@@ -150,7 +150,7 @@ pub fn frame(ui: &mut Ui, md: &mut Markdown, events: Vec<Input>, (w, h): (f32, f
 // from: crates/rf-markdown/examples/markdown.rs#page
 const PAGE: &str = r##"
 <box id="page" class="page">
-  <style> .page { flex-direction: column; background-color: var(--bg); padding: 28 40; overflow: scroll } </style>
+  <style> .page { flex-direction: column; background-color: var(--rf-bg); padding: 28 40; overflow: scroll } </style>
   <markdown id="doc" src="docs/guide/README.md" on-link="open-link" style="max-width: 920"/>
 </box>"##;
 ```
@@ -190,7 +190,7 @@ The parser can be used alone: `rf_markdown::parse(text)` gives the blocks, `rf_m
 
 ### Looks
 
-`rf_markdown::STYLE` uses theme variables with fallbacks: `--md-fg`, `--md-heading`, `--md-em`, `--md-muted`, `--md-link`, `--md-code-fg`, `--md-code-bg`, `--md-line`, `--md-quote`, `--md-table-head`, `--md-table-odd`, `--md-accent`, and for code the code editor's variables (`--code-keyword`, `--code-string`, `--code-comment`, ...; see [the code editor](code-editor.md#themes)). They fall back to the usual theme names (`--fg`, `--muted`, `--accent`, `--line`, `--field`, `--header`). Sans text has no italic face yet, so give `--md-em` a color that stands out. Strikethrough is shown muted (there is no `text-decoration` yet).
+`rf_markdown::STYLE` uses theme variables with fallbacks: `--rf-md-fg`, `--rf-md-heading`, `--rf-md-em`, `--rf-md-muted`, `--rf-md-link`, `--rf-md-code-fg`, `--rf-md-code-bg`, `--rf-md-line`, `--rf-md-quote`, `--rf-md-table-head`, `--rf-md-table-odd`, `--rf-md-accent`, and for code the code editor's variables (`--rf-code-keyword`, `--rf-code-string`, `--rf-code-comment`, ...; see [the code editor](code-editor.md#themes)). They fall back to the usual theme names (`--rf-fg`, `--rf-muted`, `--rf-accent`, `--rf-line`, `--rf-field`, `--rf-header`). Sans text has no italic face yet, so give `--rf-md-em` a color that stands out. Strikethrough is shown muted (there is no `text-decoration` yet).
 
 ### Code colors
 

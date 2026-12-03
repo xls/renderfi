@@ -259,7 +259,7 @@ impl NodeLayout {
     }
 
     /// The look of the scroll bars of a scroll container (the skin's
-    /// `--scrollbar-*` variables).
+    /// `--rf-scrollbar-*` variables).
     pub(crate) fn bar(&self) -> ScrollbarStyle {
         self.rare.as_ref().map_or(ScrollbarStyle::DEFAULT, |r| r.bar)
     }
@@ -1673,7 +1673,7 @@ pub(crate) struct FrameState {
     child_vars: FastMap<NodeId, (Arc<Vars>, Arc<Vars>)>,
     /// CSS variables in effect at each node (by node index), for reuse.
     pub(crate) vars: Vec<Option<Arc<Vars>>>,
-    /// `--press-x` and `--press-y` of the nodes a press gave them (see
+    /// `--rf-press-x` and `--rf-press-y` of the nodes a press gave them (see
     /// `press_point`), as declarations set on the node itself. They stay
     /// after the release, so that a fade-out still starts at the point.
     press: FastMap<NodeId, Arc<[Declaration]>>,
@@ -1799,6 +1799,18 @@ fn split_shorthand(ctx: &Context, node: NodeId, name: &str, value: &str) -> Opti
         None => ok = false,
     });
     (expanded == rf_markup::Expanded::Yes && ok && !out.is_empty()).then(|| out.into())
+}
+
+/// Can a longhand that is a string to its node type (it is read when the
+/// node is painted) hold this value? Only the side colors of a border are
+/// asked: a `border-color` that `var()` gave splits into them.
+fn holds_late(prop: Atom, value: &Value) -> bool {
+    match prop {
+        atoms::BORDER_TOP_COLOR | atoms::BORDER_RIGHT_COLOR | atoms::BORDER_BOTTOM_COLOR | atoms::BORDER_LEFT_COLOR => {
+            value.as_str().is_none_or(|s| s.trim().is_empty() || rf_core::value::parse_color_or_current(s).is_some())
+        }
+        _ => true,
+    }
 }
 
 /// The properties `style_node` reads for every node (see there). The
@@ -8407,7 +8419,7 @@ impl FrameState {
     #[allow(clippy::too_many_arguments)]
     fn make_sheet<'a>(&mut self, ctx: &Context, pass: &mut StylePass<'a, '_>, index: &'a StyleIndex, node: NodeId, ty: TypeId, parent_vars: &Arc<Vars>, matched: Vec<(u64, u32)>) -> Arc<Sheet> {
         // (the declarations of the node's own style are part of the key:
-        // the cards of a list that set the same `--accent` share one sheet,
+        // the cards of a list that set the same `--rf-accent` share one sheet,
         // and so their subtrees share theirs)
         let press = match self.press.is_empty() {
             true => None,
@@ -8718,8 +8730,15 @@ impl FrameState {
     /// One declaration the cascade gave `node` (of type `ty`), converted to
     /// its property's kind and pushed to `vals`. `inherits` is set when the
     /// value is read from a node above.
+    ///
+    /// A value that `var()` gave (the cascade's value is owned then) or
+    /// `attr()` gave and that its property cannot hold is invalid at
+    /// computed-value time: the property is unset, with no warning, as in
+    /// browsers (a page's `--accent: 0 156 171` is no mistake where it is
+    /// read as a color). The log has it at the debug level.
     #[allow(clippy::too_many_arguments)]
     fn convert_decl(&mut self, ctx: &Context, node: NodeId, ty: TypeId, name: &str, value: Cow<str>, warnings: &mut Vec<String>, inherits: &mut Reads, vals: &mut Vec<(Atom, Value)>) {
+        let mut substituted = matches!(value, Cow::Owned(_));
         if name == "all" {
             self.all_values(ctx, node, &value, warnings, inherits, vals);
             return;
@@ -8738,6 +8757,7 @@ impl FrameState {
                     inherits.attrs.push(r);
                 }
             }
+            substituted = true;
             match put_in {
                 // a longhand of a shorthand that waited for them: split it now
                 Some(v) if v.starts_with('\u{1}') => match rf_markup::resolve_pending(name, &v) {
@@ -8783,8 +8803,12 @@ impl FrameState {
                     Err(rf_core::Error::UnknownProperty { .. }) => None, // fine: the rule also matched other node types
                     // a shorthand with a value its own property cannot hold: its longhands
                     Err(e) => match split_shorthand(ctx, node, name, &value) {
-                        Some(parts) => Some(Converted::Many(parts)),
-                        None => {
+                        Some(parts) if !substituted || parts.iter().all(|(a, v)| holds_late(*a, v)) => Some(Converted::Many(parts)),
+                        _ if substituted => {
+                            rf_util::log_debug!("css", "{name}: {value}: {e} (var() gave it: the property is unset)");
+                            None
+                        }
+                        _ => {
                             warnings.push(format!("CSS: {name}: {value}: {e}"));
                             None
                         }
@@ -8904,7 +8928,7 @@ impl FrameState {
 
     /// A press at the window point (x, y) on `node`: the nodes from it up
     /// whose `:active` state a rule reacts to (they are restyled for the
-    /// press anyway) get `--press-x` and `--press-y`, the point in px from
+    /// press anyway) get `--rf-press-x` and `--rf-press-y`, the point in px from
     /// the top left corner of their border box, with the scrolling and the
     /// transforms undone. Their subtrees inherit the values. Call it after
     /// the press set the `:active` state (`invalidate_states`).
@@ -8918,8 +8942,8 @@ impl FrameState {
             let (px, py) = self.point_in_box(ctx, scroll, n, x, y);
             // (two decimals: enough for a pixel, and short text)
             let (px, py) = (format!("{}px", (px * 100.0).round() / 100.0), format!("{}px", (py * 100.0).round() / 100.0));
-            self.set_own_var(n, "--press-x", Some(&px));
-            self.set_own_var(n, "--press-y", Some(&py));
+            self.set_own_var(n, "--rf-press-x", Some(&px));
+            self.set_own_var(n, "--rf-press-y", Some(&py));
         }
     }
 
@@ -9760,7 +9784,7 @@ impl FrameState {
         if cs.layout.overflow == L::Overflow::Scroll {
             let colors = if cs.text.rare != 0 { cs.text.rare().scrollbar_color() } else { None };
             if colors.is_some() || cs.scroll.bar_width != style::BarWidth::Auto {
-                let thin = vars.get("--scrollbar-thin-size").and_then(|v| v.trim().trim_end_matches("px").trim().parse::<f32>().ok()).filter(|v| v.is_finite() && *v >= 0.0);
+                let thin = vars.get("--rf-scrollbar-thin-size").and_then(|v| v.trim().trim_end_matches("px").trim().parse::<f32>().ok()).filter(|v| v.is_finite() && *v >= 0.0);
                 bar = bar.with_css(cs.scroll.bar_width, colors, thin);
             }
         }
@@ -13855,7 +13879,7 @@ impl FrameState {
     /// The scroll bars of a scroll container, vertical then horizontal,
     /// in the coordinates of its border box (0, 0 is its top left corner).
     /// `pos`: its scroll offset. None for a bar that does not show (no
-    /// overflow that way, `--scrollbar-size: 0`, not a scroll container).
+    /// overflow that way, `--rf-scrollbar-size: 0`, not a scroll container).
     pub(crate) fn bars(&self, l: &NodeLayout, pos: (f32, f32)) -> [Option<BarGeom>; 2] {
         let t = l.bar().strip();
         if l.style.layout.overflow != L::Overflow::Scroll || t <= 0.0 {

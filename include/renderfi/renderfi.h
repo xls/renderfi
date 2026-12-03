@@ -3793,7 +3793,7 @@ RF_API RfResult RF_CALL rfWidgetGetState(RfWidget widget, RfWidgetState* pState)
  */
 RF_API RfResult RF_CALL rfWidgetGetProperty(RfWidget widget, RfAtom property, RfValue* pValue);
 
-/* A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns. [thread: owner, read] [may return RF_EMPTY]
+/* A CSS variable in effect at the node ('--rf-accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns. [thread: owner, read] [may return RF_EMPTY]
  * name (in, len=nameLength)
  * pValue (out, len=pLength, nullable, life=callback)
  * pLength (out)
@@ -3848,7 +3848,7 @@ RF_API RfResult RF_CALL rfWidgetSetClipboard(RfWidget widget, const RfClipboardC
 /* Ask for the text of the clipboard (RF_WIDGET_EVENT_COMMAND with paste): it comes as RF_WIDGET_EVENT_TEXT while the widget has the focus. Nothing happens when the app serves the clipboard keys itself. [thread: owner] */
 RF_API RfResult RF_CALL rfWidgetRequestPaste(RfWidget widget);
 
-/* In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus. [thread: owner]
+/* In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --rf-focus-ring (else --rf-accent), the width --rf-focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus. [thread: owner]
  * pRect (in): Local coordinates.
  * pDrawn (out, optional): 1 when the ring was drawn.
  */
@@ -4034,7 +4034,7 @@ RF_API RfResult RF_CALL rfInspectAddProperty(RfInspectBuilder builder, const cha
  */
 RF_API RfResult RF_CALL rfInspectAddChoice(RfInspectBuilder builder, const char* name, size_t nameLength, const char* value, size_t valueLength, const char* choices, size_t choicesLength, RfBool32 editable);
 
-/* A CSS variable that styles the part begun last ('--grid-row-height'). Tools show its value at the node; a variable that is not set there is left out. [thread: owner]
+/* A CSS variable that styles the part begun last ('--rf-grid-row-height'). Tools show its value at the node; a variable that is not set there is left out. [thread: owner]
  * name (in, len=nameLength)
  */
 RF_API RfResult RF_CALL rfInspectAddVariable(RfInspectBuilder builder, const char* name, size_t nameLength);
@@ -4673,7 +4673,7 @@ RF_API RfResult RF_CALL rfNodeGraphGetView(RfContext context, RfNode node, RfNod
  */
 RF_API RfResult RF_CALL rfNodeGraphConvertPoint(RfContext context, RfNode node, const RfNodeGraphPointInfo* pInfo, float* pX, float* pY);
 
-/* Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing. [thread: owner] [feature: widgets] */
+/* Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --rf-term-* colors. A second call does nothing. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfEnableTerminal(RfContext context);
 
 /* Give a terminal bytes its transport received: the output of the program on the other side. They are parsed at the next update, at most about 12 ms of them per frame, so a flood of output still shows frames. RF_ERROR_INVALID_HANDLE when the node is not a terminal. The same as rf_terminal::write in Rust. [thread: owner] [feature: widgets]

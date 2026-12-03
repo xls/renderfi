@@ -29,21 +29,21 @@ use sync::SyncEngine;
 pub const MARKUP: &str = r##"
 <box class="app">
   <style>
-    .app { flex-direction: column; background-color: var(--bg); color: var(--fg); padding: 16; gap: 10; width: 100%; height: 100% }
+    .app { flex-direction: column; background-color: var(--rf-bg); color: var(--rf-fg); padding: 16; gap: 10; width: 100%; height: 100% }
     .row { flex-direction: row; align-items: center; gap: 8 }
     .grow { flex-grow: 1 }
     .title { font-size: 18; font-weight: bold }
-    .muted { color: var(--muted) }
-    .btn { height: 26; padding: 0 12; justify-content: center; border-radius: 4; background-color: var(--button) }
-    .btn:hover { background-color: var(--button-hover) }
+    .muted { color: var(--rf-muted) }
+    .btn { height: 26; padding: 0 12; justify-content: center; border-radius: 4; background-color: var(--rf-button) }
+    .btn:hover { background-color: var(--rf-button-hover) }
     .btn.small { height: 22; padding: 0 8 }
-    .field { height: 26; padding: 0 8; border-radius: 4; background-color: var(--field); border-width: 1; border-color: var(--line); justify-content: center; cursor: text }
-    .field:focus { border-color: var(--accent) }
+    .field { height: 26; padding: 0 8; border-radius: 4; background-color: var(--rf-field); border-width: 1; border-color: var(--rf-line); justify-content: center; cursor: text }
+    .field:focus { border-color: var(--rf-accent) }
     .list { flex-direction: column; flex-grow: 1; overflow: scroll; gap: 4 }
-    .issue { flex-direction: row; align-items: center; gap: 8; height: 34; padding: 0 10; border-radius: 6; background-color: var(--panel) }
+    .issue { flex-direction: row; align-items: center; gap: 8; height: 34; padding: 0 10; border-radius: 6; background-color: var(--rf-panel) }
     .issue-title { flex-grow: 1 }
-    .badge { padding: 0 6; border-radius: 3; background-color: var(--header); color: var(--muted); font-size: 12 }
-    .notice { color: var(--danger) }
+    .badge { padding: 0 6; border-radius: 3; background-color: var(--rf-header); color: var(--rf-muted); font-size: 12 }
+    .notice { color: var(--rf-danger) }
   </style>
   <box class="row">
     <text class="title grow">Issues</text>
@@ -72,9 +72,9 @@ pub const MARKUP: &str = r##"
 </box>"##;
 
 pub const THEME: &str = r#"
-:root { --bg: #1d1f23; --panel: #26282d; --header: #2f3238; --line: #3a3d44; --fg: #d8dbe0; --muted: #9aa0aa;
-        --accent: #4a8cff; --accent-fg: #ffffff; --button: #383b42; --button-hover: #454953; --field: #1b1d21;
-        --danger: #e5534b; --ok: #3fb950 }
+:root { --rf-bg: #1d1f23; --rf-panel: #26282d; --rf-header: #2f3238; --rf-line: #3a3d44; --rf-fg: #d8dbe0; --rf-muted: #9aa0aa;
+        --rf-accent: #4a8cff; --rf-accent-fg: #ffffff; --rf-button: #383b42; --rf-button-hover: #454953; --rf-field: #1b1d21;
+        --rf-danger: #e5534b; --rf-ok: #3fb950 }
 "#;
 
 /// The app: the UI, its widgets, the store, the sync engine and the views.

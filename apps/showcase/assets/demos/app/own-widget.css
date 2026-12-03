@@ -1,6 +1,6 @@
-/* The widget paints with the variables --accent and --line of its node,
+/* The widget paints with the variables --rf-accent and --rf-line of its node,
    so a skin, or a rule here, colours it. */
 .a-own .line { flex-direction: row; gap: 12; align-items: center }
-.a-own .name { width: 120; color: var(--muted) }
-.a-own .warm { --accent: #e0803a }
-.a-own .said { font-family: mono; font-size: 13; color: var(--accent) }
+.a-own .name { width: 120; color: var(--rf-muted) }
+.a-own .warm { --rf-accent: #e0803a }
+.a-own .said { font-family: mono; font-size: 13; color: var(--rf-accent) }

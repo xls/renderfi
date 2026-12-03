@@ -32,7 +32,7 @@ pub fn main() {
 // region: app-markup
 const NOTES: &str = r##"
 <box class="app">
-  <style> .note { height: 26; padding: 0 8; border-radius: 4; background-color: var(--panel); align-items: center } </style>
+  <style> .note { height: 26; padding: 0 8; border-radius: 4; background-color: var(--rf-panel); align-items: center } </style>
   <text class="title">Notes</text>
   <input id="note" class="field" placeholder="Type a note and press Enter" on-submit="note.add"/>
   <repeat each={notes} style="flex-direction: column; gap: 4"><box class="note"><text text={item.text}/></box></repeat>
@@ -263,8 +263,8 @@ pub fn run() -> Result<(), pf::Error> {
 const DROP_ZONE: &str = r##"
 <box class="app">
   <style>
-    .zone { height: 80; border-radius: 6; background-color: var(--panel); align-items: center; justify-content: center }
-    .zone:drop-target { background-color: var(--accent) }
+    .zone { height: 80; border-radius: 6; background-color: var(--rf-panel); align-items: center; justify-content: center }
+    .zone:drop-target { background-color: var(--rf-accent) }
   </style>
   <box id="zone" class="zone" on-drop="open.files" drop-accept="files"><text>Drop files here</text></box>
 </box>"##;

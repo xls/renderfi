@@ -2,26 +2,26 @@
      select. The graph draws the wires between the ports. -->
 <box id="root">
   <style>
-    :root { --bg: #16181c; --panel: #23262c; --surface: #2a2e35; --border: #3a404a; --text: #d8dbe0; --muted: #8b93a1; --accent: #4a8cff;
-            --graph-bg: #1b1d21; --graph-grid: #2a2e35; --graph-node: #2a2e35; --graph-wire: #8a93a3 }
-    :root.light { --bg: #e9ebef; --panel: #f6f7f9; --surface: #ffffff; --border: #cfd4dc; --text: #20242b; --muted: #5d6572; --accent: #1f6feb;
-            --graph-bg: #fbfbfc; --graph-grid: #dde0e6; --graph-node: #ffffff; --graph-wire: #7c8696 }
-    #root { flex-direction: column; background-color: var(--bg); color: var(--text); font-size: 13 }
-    .bar { flex-direction: row; align-items: center; gap: 8; padding: 6 10; background-color: var(--panel) }
+    :root { --rf-bg: #16181c; --rf-panel: #23262c; --rf-surface: #2a2e35; --rf-border: #3a404a; --rf-text: #d8dbe0; --rf-muted: #8b93a1; --rf-accent: #4a8cff;
+            --rf-graph-bg: #1b1d21; --rf-graph-grid: #2a2e35; --rf-graph-node: #2a2e35; --rf-graph-wire: #8a93a3 }
+    :root.light { --rf-bg: #e9ebef; --rf-panel: #f6f7f9; --rf-surface: #ffffff; --rf-border: #cfd4dc; --rf-text: #20242b; --rf-muted: #5d6572; --rf-accent: #1f6feb;
+            --rf-graph-bg: #fbfbfc; --rf-graph-grid: #dde0e6; --rf-graph-node: #ffffff; --rf-graph-wire: #7c8696 }
+    #root { flex-direction: column; background-color: var(--rf-bg); color: var(--rf-text); font-size: 13 }
+    .bar { flex-direction: row; align-items: center; gap: 8; padding: 6 10; background-color: var(--rf-panel) }
     .title { font-weight: bold }
     .grow { flex-grow: 1 }
-    .button { padding: 4 10; border-radius: 4; background-color: var(--surface); cursor: pointer }
-    .button:hover { background-color: var(--accent); color: #ffffff }
-    .muted { color: var(--muted) }
-    node-graph { flex-grow: 1; margin: 8; border-radius: 6; border: 1px solid var(--border) }
+    .button { padding: 4 10; border-radius: 4; background-color: var(--rf-surface); cursor: pointer }
+    .button:hover { background-color: var(--rf-accent); color: #ffffff }
+    .muted { color: var(--rf-muted) }
+    node-graph { flex-grow: 1; margin: 8; border-radius: 6; border: 1px solid var(--rf-border) }
     graph-node { width: 170 }
-    graph-node .value { color: var(--accent); font-family: monospace }
+    graph-node .value { color: var(--rf-accent); font-family: monospace }
     graph-node slider { margin: 2 0 }
     .swatch { height: 28; border-radius: 4; background: linear-gradient(90deg, #1d3a6e, #4a8cff, #ffd27a) }
     /* the look of a wire is CSS */
-    graph-edge.signal { color: #e0a13c; --edge-width: 2.5; --edge-marker-end: arrow }
+    graph-edge.signal { color: #e0a13c; --rf-edge-width: 2.5; --rf-edge-marker-end: arrow }
     graph-edge select { min-width: 74 }
-    .note { padding: 2 6; border-radius: 4; background-color: var(--panel); border: 1px solid var(--border) }
+    .note { padding: 2 6; border-radius: 4; background-color: var(--rf-panel); border: 1px solid var(--rf-border) }
   </style>
   <box class="bar">
     <text class="title">Node graph</text>

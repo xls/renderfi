@@ -63,10 +63,10 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
 /// The default look. Colors are theme variables with fallbacks:
-/// `--md-fg`, `--md-heading`, `--md-muted`, `--md-link`, `--md-code-fg`,
-/// `--md-code-bg`, `--md-line`, `--md-quote`, `--md-table-head`,
-/// `--md-table-odd`, `--md-accent`, and for code the code editor's
-/// variables (`--code-keyword`, `--code-string`, ... see
+/// `--rf-md-fg`, `--rf-md-heading`, `--rf-md-muted`, `--rf-md-link`, `--rf-md-code-fg`,
+/// `--rf-md-code-bg`, `--rf-md-line`, `--rf-md-quote`, `--rf-md-table-head`,
+/// `--rf-md-table-odd`, `--rf-md-accent`, and for code the code editor's
+/// variables (`--rf-code-keyword`, `--rf-code-string`, ... see
 /// `rf_syntax::theme`).
 pub const STYLE: &str = include_str!("markdown.css");
 

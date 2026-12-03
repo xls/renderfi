@@ -106,7 +106,7 @@ const TASKS: &str = r##"
   <component name="task-progress" scoped props="value:float done:bool" style="flex-direction: row; align-items: center; gap: 6">
     <style scoped>
       /* the page's rules do not reach inside a component: the bar gets its look here */
-      progress { flex-grow: 1; height: 6; border-radius: 3; background-color: var(--line) }
+      progress { flex-grow: 1; height: 6; border-radius: 3; background-color: var(--rf-line) }
       .pct { width: 34; font-size: 12 }
     </style>
     <progress value="{value}" max="100"/>

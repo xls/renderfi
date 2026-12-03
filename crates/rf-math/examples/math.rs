@@ -194,12 +194,12 @@ pub const FORMULAS: &[(&str, &str)] = &[
 ];
 
 const STYLE: &str = r#"
-.sheet { flex-direction: column; padding: 16; gap: 6; background-color: var(--bg); color: var(--fg); font-size: 18 }
-.title { font-size: 11; color: var(--muted) }
+.sheet { flex-direction: column; padding: 16; gap: 6; background-color: var(--rf-bg); color: var(--rf-fg); font-size: 18 }
+.title { font-size: 11; color: var(--rf-muted) }
 .inline { font-size: 14; line-height: 1.7 }
 .inline math { font-size: 16 }
-.dark { --bg: #17181b; --fg: #e6e6e6; --muted: #8a8f98 }
-.light { --bg: #ffffff; --fg: #111111; --muted: #666a70 }
+.dark { --rf-bg: #17181b; --rf-fg: #e6e6e6; --rf-muted: #8a8f98 }
+.light { --rf-bg: #ffffff; --rf-fg: #111111; --rf-muted: #666a70 }
 "#;
 
 /// The sheet as markup: the formulas in display style, a paragraph with

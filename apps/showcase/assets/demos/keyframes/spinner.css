@@ -1,20 +1,20 @@
 /* Loading spinners: a turning arc, three dots with staggered delays,
    and bars that rise in turn. Each is one @keyframes rule. */
 .k-spinner .cell { width: 140; height: 120; align-items: center; justify-content: center;
-                   border-radius: 8; background-color: var(--panel); flex-direction: column; gap: 12 }
+                   border-radius: 8; background-color: var(--rf-panel); flex-direction: column; gap: 12 }
 .k-spinner .wheel { width: 44; height: 44; animation: k-spin 0.9s linear infinite }
 .k-spinner .wheel .dot { position: absolute; left: 18; top: 0; width: 8; height: 8; border-radius: 4;
-                         background-color: var(--accent) }
+                         background-color: var(--rf-accent) }
 .k-spinner .wheel .dot.b { left: 36; top: 18; opacity: 0.7 }
 .k-spinner .wheel .dot.c { left: 18; top: 36; opacity: 0.45 }
 .k-spinner .wheel .dot.d { left: 0; top: 18; opacity: 0.2 }
 .k-spinner .dots { flex-direction: row; gap: 6 }
-.k-spinner .dots box { width: 10; height: 10; border-radius: 5; background-color: var(--accent);
+.k-spinner .dots box { width: 10; height: 10; border-radius: 5; background-color: var(--rf-accent);
                        animation: k-fade 1.2s ease-in-out infinite }
 .k-spinner .dots box:nth-child(2) { animation: k-fade 1.2s ease-in-out 0.2s infinite }
 .k-spinner .dots box:nth-child(3) { animation: k-fade 1.2s ease-in-out 0.4s infinite }
 .k-spinner .bars { flex-direction: row; gap: 4; height: 36; align-items: flex-end }
-.k-spinner .bars box { width: 6; height: 8; border-radius: 2; background-color: var(--accent);
+.k-spinner .bars box { width: 6; height: 8; border-radius: 2; background-color: var(--rf-accent);
                        animation: k-rise 1s ease-in-out infinite alternate }
 .k-spinner .bars box:nth-child(2) { animation: k-rise 1s ease-in-out 0.15s infinite alternate }
 .k-spinner .bars box:nth-child(3) { animation: k-rise 1s ease-in-out 0.3s infinite alternate }

@@ -55,7 +55,7 @@ impl NativeWidget for Fader {
         let y0 = THUMB / 2.0 + (1.0 - fader_pos(1.0)) * (s.height - THUMB);
         p.rect(Rect::new(2.0, y0, s.width - 4.0, 1.0), 0xFF5A_5E68);
         let y = (1.0 - self.value) * (s.height - THUMB);
-        let accent = cx.color_var("--accent", 0xFF4A_8CFF);
+        let accent = cx.color_var("--rf-accent", 0xFF4A_8CFF);
         p.rounded_rect(Rect::new(0.0, y, s.width, THUMB), 4.0, 0xFF3A_3E47);
         p.rect(Rect::new(3.0, y + THUMB / 2.0 - 1.0, s.width - 6.0, 2.0), if cx.is_focused() { accent } else { 0xFFE0_E2E8 });
     }
@@ -161,7 +161,7 @@ impl NativeWidget for Knob {
         // the pointer: -135 degrees (left) to +135 (right)
         let a = (self.value * 135.0 - 90.0).to_radians();
         let (c, r) = ((x0 + d / 2.0, y0 + d / 2.0), d / 2.0 - 4.0);
-        let accent = cx.color_var("--accent", 0xFF4A_8CFF);
+        let accent = cx.color_var("--rf-accent", 0xFF4A_8CFF);
         p.line(c.0, c.1, c.0 + a.cos() * r, c.1 + a.sin() * r, accent, 2.0);
         // the skin's focus ring, while the focus shows (the engine decides)
         cx.focus_ring(p, Rect::new(x0, y0, d, d), d / 2.0);

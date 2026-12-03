@@ -16,24 +16,24 @@
 
 .k-stagger .side { flex-direction: column; gap: 10; width: 300 }
 .k-stagger .faces { flex-direction: row; padding: 0 0 4 10 }
-.k-stagger .face { width: 40; height: 40; margin: 0 0 0 -10; border-radius: 20; border-width: 3; border-color: var(--bg);
+.k-stagger .face { width: 40; height: 40; margin: 0 0 0 -10; border-radius: 20; border-width: 3; border-color: var(--rf-bg);
   align-items: center; justify-content: center; animation: k-stagger-pop 450ms cubic-bezier(0.34, 1.7, 0.64, 1) backwards }
 .k-stagger .face text { color: #ffffff; font-size: 12; font-weight: bold }
 .k-stagger .face.a { background-image: linear-gradient(135deg, #f472b6, #8b5cf6) }
 .k-stagger .face.b { background-image: linear-gradient(135deg, #38bdf8, #6366f1) }
 .k-stagger .face.c { background-image: linear-gradient(135deg, #34d399, #0d9488) }
 .k-stagger .face.d { background-image: linear-gradient(135deg, #fbbf24, #ea580c) }
-.k-stagger .face.e { background-color: var(--panel) }
-.k-stagger .face.e text { color: var(--fg) }
+.k-stagger .face.e { background-color: var(--rf-panel) }
+.k-stagger .face.e text { color: var(--rf-fg) }
 
 .k-stagger .card { flex-direction: row; align-items: center; gap: 10; padding: 10 12; border-radius: 10;
-  background-color: var(--panel); animation: k-stagger-slide 500ms ease-out backwards }
+  background-color: var(--rf-panel); animation: k-stagger-slide 500ms ease-out backwards }
 .k-stagger .dot { width: 10; height: 10; border-radius: 5; background-color: #22c55e; box-shadow: 0 0 8px #22c55e }
 .k-stagger .dot.b { background-color: #38bdf8; box-shadow: 0 0 8px #38bdf8 }
 .k-stagger .dot.c { background-color: #f59e0b; box-shadow: 0 0 8px #f59e0b }
 .k-stagger .lines { flex-direction: column }
 .k-stagger .t { font-weight: 600 }
-.k-stagger .s { color: var(--muted); font-size: 12 }
+.k-stagger .s { color: var(--rf-muted); font-size: 12 }
 
 @keyframes k-stagger-rise { from { opacity: 0; transform: translateY(24px) scale(0.9) } }
 @keyframes k-stagger-pop { from { opacity: 0; transform: scale(0.2) } }

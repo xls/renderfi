@@ -59,12 +59,12 @@ The example is `<setting-card>` of the app template (`templates/app/assets/compo
 <component name="setting-card" scoped props="title hint=''" actions="reset" role="group">
   <style scoped>
     :host { flex-direction: column; align-items: center; gap: 8; padding: 12; width: 170;
-            border-radius: 10; border-width: 1; border-color: var(--line, #3a3f48);
+            border-radius: 10; border-width: 1; border-color: var(--rf-line, #3a3f48);
             background-color: var(--card, #22252b) }
     .head { flex-direction: row; align-self: stretch; align-items: center; gap: 6 }
     .title { flex-grow: 1; font-weight: bold }
-    .reset { padding: 2 8; border-radius: 4; background-color: var(--field, #2f333b) }
-    .hint { color: var(--muted, #8a909a); font-size: 11 }
+    .reset { padding: 2 8; border-radius: 4; background-color: var(--rf-field, #2f333b) }
+    .hint { color: var(--rf-muted, #8a909a); font-size: 11 }
   </style>
   <box class="head">
     <text class="title" part="title">{title}</text>
@@ -183,8 +183,8 @@ Show state with CSS, not with code that changes styles:
 ```css
 /* from: templates/app/assets/ui.css#card-parts */
 /* The component's parts and states, from outside. */
-setting-card::part(hint) { color: var(--muted) }
-setting-card:state(changed) { border-color: var(--accent) }
+setting-card::part(hint) { color: var(--rf-muted) }
+setting-card:state(changed) { border-color: var(--rf-accent) }
 ```
 
 ## Check it works

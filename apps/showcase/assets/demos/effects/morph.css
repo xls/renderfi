@@ -6,13 +6,13 @@
    for reduced motion at the end can turn them all off. */
 .e-morph .cells { flex-direction: row; flex-wrap: wrap; gap: 14; align-items: flex-start }
 .e-morph .cell { flex-direction: column; gap: 8; padding: 12; width: 230; flex-shrink: 0;
-                 border-radius: 8; background-color: var(--panel) }
+                 border-radius: 8; background-color: var(--rf-panel) }
 .e-morph .wide { width: 280 }
 .e-morph .pad { flex-direction: row; gap: 16; height: 150; align-items: center; justify-content: center }
 
 /* 1. a square that morphs into a pill and into a blob: the width and
    every corner of border-radius animate */
-.e-morph .shape { width: 90; height: 90; background-color: var(--accent); border-radius: 8px;
+.e-morph .shape { width: 90; height: 90; background-color: var(--rf-accent); border-radius: 8px;
                   animation: e-morph 4s ease-in-out infinite alternate }
 @keyframes e-morph {
   from { width: 90; border-radius: 8px }
@@ -23,11 +23,11 @@
 /* 2. button to pill: the corners go round, the colour changes, and a
    check mark takes its place before the text */
 .e-morph .follow { width: 132; height: 40; padding: 0; gap: 0; justify-content: center; border-width: 0;
-                   border-radius: 6; background-color: var(--accent);
+                   border-radius: 6; background-color: var(--rf-accent);
                    transition: width 320ms cubic-bezier(0.3, 1.3, 0.5, 1), border-radius 320ms ease, background-color 320ms ease, gap 320ms ease }
-.e-morph .follow text { color: var(--accent-fg); font-weight: bold }
+.e-morph .follow text { color: var(--rf-accent-fg); font-weight: bold }
 .e-morph .follow.on { width: 116; gap: 6; border-radius: 20; background-color: #2e9d62 }
-.e-morph .tick { width: 0; height: 14; flex-shrink: 0; opacity: 0; color: var(--accent-fg);
+.e-morph .tick { width: 0; height: 14; flex-shrink: 0; opacity: 0; color: var(--rf-accent-fg);
                  icon: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5 L6 10.5 L11 4"/></svg>';
                  transition: width 320ms ease, opacity 320ms ease }
 .e-morph .follow.on .tick { width: 14; opacity: 1 }
@@ -37,22 +37,22 @@
    the start, so its lines do not break again in every frame */
 .e-morph .card { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; padding: 0;
                  width: 150; height: 92; overflow: hidden; border-radius: 10; border-width: 1;
-                 border-color: var(--line); background-color: var(--bg);
+                 border-color: var(--rf-line); background-color: var(--rf-bg);
                  transition: width 420ms cubic-bezier(0.2, 0.8, 0.2, 1), height 420ms cubic-bezier(0.2, 0.8, 0.2, 1), border-radius 420ms ease }
 .e-morph .card.on { width: 250; height: 150; border-radius: 16 }
 .e-morph .art { height: 56; flex-shrink: 0; background: linear-gradient(135deg, #2b6cb0, #d98a3d);
                 transition: height 420ms cubic-bezier(0.2, 0.8, 0.2, 1) }
 .e-morph .card.on .art { height: 64 }
 .e-morph .words { flex-direction: column; gap: 4; padding: 8 12; width: 250; flex-shrink: 0; align-items: flex-start }
-.e-morph .name { font-weight: bold; color: var(--fg) }
-.e-morph .more { font-size: 12; color: var(--muted); opacity: 0; transition: opacity 300ms ease }
+.e-morph .name { font-weight: bold; color: var(--rf-fg) }
+.e-morph .more { font-size: 12; color: var(--rf-muted); opacity: 0; transition: opacity 300ms ease }
 .e-morph .card.on .more { opacity: 1 }
 
 /* 4. icon to icon. The bars of the menu icon turn into a cross; the two
    halves of the play triangle become the bars of pause (clip-path with
    the same number of points blends); the plus turns into a check mark */
-.e-morph .ico { width: 44; height: 44; padding: 0; border-radius: 8; border-width: 0; background-color: var(--bg) }
-.e-morph .bar { position: absolute; left: 11; width: 22; height: 2; border-radius: 1; background-color: var(--fg);
+.e-morph .ico { width: 44; height: 44; padding: 0; border-radius: 8; border-width: 0; background-color: var(--rf-bg) }
+.e-morph .bar { position: absolute; left: 11; width: 22; height: 2; border-radius: 1; background-color: var(--rf-fg);
                 transform: translateY(0px) rotate(0deg);
                 transition: transform 300ms cubic-bezier(0.4, 0, 0.2, 1), opacity 200ms ease }
 .e-morph .b1 { top: 14 }
@@ -62,12 +62,12 @@
 .e-morph .burger.on .b2 { opacity: 0 }
 .e-morph .burger.on .b3 { transform: translateY(-7px) rotate(-45deg) }
 .e-morph .play { gap: 0 }
-.e-morph .half { width: 9; height: 20; flex-shrink: 0; background-color: var(--fg); transition: clip-path 300ms ease }
+.e-morph .half { width: 9; height: 20; flex-shrink: 0; background-color: var(--rf-fg); transition: clip-path 300ms ease }
 .e-morph .h1 { clip-path: polygon(0% 0%, 100% 25%, 100% 75%, 0% 100%) }
 .e-morph .h2 { clip-path: polygon(0% 25%, 100% 50%, 100% 50%, 0% 75%) }
 .e-morph .play.on .h1 { clip-path: polygon(0% 0%, 67% 0%, 67% 100%, 0% 100%) }
 .e-morph .play.on .h2 { clip-path: polygon(33% 0%, 100% 0%, 100% 100%, 33% 100%) }
-.e-morph .arm { position: absolute; height: 2; border-radius: 1; background-color: var(--fg);
+.e-morph .arm { position: absolute; height: 2; border-radius: 1; background-color: var(--rf-fg);
                 transform: translate(0px, 0px) rotate(0deg);
                 transition: transform 300ms cubic-bezier(0.4, 0, 0.2, 1), width 300ms ease, left 300ms ease }
 .e-morph .a1 { left: 12; top: 21; width: 20 }
@@ -80,22 +80,22 @@
    that tab's width; the transition makes it slide */
 .e-morph .mtabs { height: 34; padding: 0; gap: 4; border-width: 0; border-radius: 0; background-color: transparent }
 .e-morph .mtabs segment { padding: 0 12; border-radius: 0 }
-.e-morph .mtabs segmented-thumb { top: 31; bottom: 0; border-radius: 2; background-color: var(--accent);
+.e-morph .mtabs segmented-thumb { top: 31; bottom: 0; border-radius: 2; background-color: var(--rf-accent);
                                   transition: left 280ms cubic-bezier(0.3, 1.2, 0.4, 1), width 280ms cubic-bezier(0.3, 1.2, 0.4, 1) }
-.e-morph .mtabs segment:checked { color: var(--fg) }
+.e-morph .mtabs segment:checked { color: var(--rf-fg) }
 
 /* 6. a menu that opens from its button: closed, the menu is as small
    and as round as the button over it */
 .e-morph .pop { width: 190; height: 140; flex-shrink: 0 }
 .e-morph .menu { position: absolute; left: 0; top: 0; width: 36; height: 36; overflow: hidden; flex-direction: column;
-                 border-radius: 18; background-color: var(--bg); opacity: 0;
+                 border-radius: 18; background-color: var(--rf-bg); opacity: 0;
                  transition: width 300ms cubic-bezier(0.2, 0.8, 0.2, 1), height 300ms cubic-bezier(0.2, 0.8, 0.2, 1), border-radius 300ms ease, opacity 200ms ease }
 .e-morph .pop:has(.dots.on) .menu { width: 190; height: 140; border-radius: 10; opacity: 1 }
 .e-morph .menu-title { height: 36; flex-shrink: 0; padding: 10 0 0 46; font-weight: bold; white-space: nowrap }
-.e-morph .item { height: 30; flex-shrink: 0; padding: 6 14; white-space: nowrap; color: var(--muted) }
+.e-morph .item { height: 30; flex-shrink: 0; padding: 6 14; white-space: nowrap; color: var(--rf-muted) }
 .e-morph .dots { position: absolute; left: 0; top: 0; width: 36; height: 36; padding: 0; gap: 3; border-radius: 18;
-                 border-width: 0; background-color: var(--accent) }
-.e-morph .dot { width: 4; height: 4; border-radius: 2; flex-shrink: 0; background-color: var(--accent-fg);
+                 border-width: 0; background-color: var(--rf-accent) }
+.e-morph .dot { width: 4; height: 4; border-radius: 2; flex-shrink: 0; background-color: var(--rf-accent-fg);
                 transform: translate(0px, 0px); transition: transform 300ms cubic-bezier(0.4, 0, 0.2, 1) }
 /* open: the three dots in a row become three dots in a column */
 .e-morph .dots.on .dot:first-child { transform: translate(7px, -7px) }
@@ -103,11 +103,11 @@
 
 /* 7. a search field that grows out of its icon */
 .e-morph .search { flex-direction: row; align-items: center; width: 38; height: 38; overflow: hidden;
-                   border-radius: 19; border-width: 1; border-color: var(--line); background-color: var(--bg);
+                   border-radius: 19; border-width: 1; border-color: var(--rf-line); background-color: var(--rf-bg);
                    transition: width 360ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 360ms ease }
-.e-morph .search:has(.glass.on) { width: 200; border-color: var(--accent) }
+.e-morph .search:has(.glass.on) { width: 200; border-color: var(--rf-accent) }
 .e-morph .glass { width: 36; height: 36; flex-shrink: 0; padding: 0; border-radius: 18; border-width: 0; background-color: transparent }
-.e-morph .lens { width: 16; height: 16; color: var(--fg);
+.e-morph .lens { width: 16; height: 16; color: var(--rf-fg);
                  icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 L14 14"/></svg>' }
 .e-morph .field { flex-grow: 1; min-width: 0; margin-right: 10; border-width: 0; background-color: transparent;
                   opacity: 0; transition: opacity 300ms ease }

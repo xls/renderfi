@@ -281,7 +281,7 @@ fn css_variables_give_the_colors() {
     frame(&mut ui);
     ui.render(W as u32, H as u32, 1.0);
     // a theme that comes later: the terminal reads it again
-    ui.set_stylesheet("theme", "terminal { --term-bg: #102030; --term-ansi-1: #ff0000; }").unwrap();
+    ui.set_stylesheet("theme", "terminal { --rf-term-bg: #102030; --rf-term-ansi-1: #ff0000; }").unwrap();
     for _ in 0..3 {
         frame(&mut ui);
         ui.render(W as u32, H as u32, 1.0);

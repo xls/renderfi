@@ -72,10 +72,10 @@ pub enum Severity {
 impl Severity {
     pub(crate) fn css_var(self) -> &'static str {
         match self {
-            Severity::Error => "--code-error",
-            Severity::Warning => "--code-warning",
-            Severity::Info => "--code-info",
-            Severity::Hint => "--code-hint",
+            Severity::Error => "--rf-code-error",
+            Severity::Warning => "--rf-code-warning",
+            Severity::Info => "--rf-code-info",
+            Severity::Hint => "--rf-code-hint",
         }
     }
 }

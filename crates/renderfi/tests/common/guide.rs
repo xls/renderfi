@@ -13,33 +13,33 @@ use std::path::PathBuf;
 /// Colors as variables: a theme is only a set of `--names`. The widgets'
 /// default look (`rf_widgets::STYLE`) reads the same names.
 pub const THEME_DARK: &str = r#"
-:root { --bg: #1d1f23; --panel: #26282d; --header: #2f3238; --line: #3a3d44; --fg: #d8dbe0; --muted: #9aa0aa;
-        --accent: #4a8cff; --accent-fg: #ffffff; --button: #383b42; --button-hover: #454953; --field: #1b1d21;
-        --danger: #e5534b; --ok: #3fb950 }
+:root { --rf-bg: #1d1f23; --rf-panel: #26282d; --rf-header: #2f3238; --rf-line: #3a3d44; --rf-fg: #d8dbe0; --rf-muted: #9aa0aa;
+        --rf-accent: #4a8cff; --rf-accent-fg: #ffffff; --rf-button: #383b42; --rf-button-hover: #454953; --rf-field: #1b1d21;
+        --rf-danger: #e5534b; --rf-ok: #3fb950 }
 "#;
 
 pub const THEME_LIGHT: &str = r#"
-:root { --bg: #f2f3f5; --panel: #ffffff; --header: #e4e6ea; --line: #c9cdd4; --fg: #22252a; --muted: #636a75;
-        --accent: #2f6fe0; --accent-fg: #ffffff; --button: #e1e4e9; --button-hover: #d3d7de; --field: #ffffff;
-        --danger: #cf222e; --ok: #1a7f37 }
+:root { --rf-bg: #f2f3f5; --rf-panel: #ffffff; --rf-header: #e4e6ea; --rf-line: #c9cdd4; --rf-fg: #22252a; --rf-muted: #636a75;
+        --rf-accent: #2f6fe0; --rf-accent-fg: #ffffff; --rf-button: #e1e4e9; --rf-button-hover: #d3d7de; --rf-field: #ffffff;
+        --rf-danger: #cf222e; --rf-ok: #1a7f37 }
 "#;
 
 /// Small building blocks the recipes share: `.app`, `.card`, `.row`, `.btn`, `.field`.
 pub const BASE_CSS: &str = r#"
-.app { flex-direction: column; background-color: var(--bg); color: var(--fg); padding: 16; gap: 12 }
-.card { flex-direction: column; background-color: var(--panel); border-radius: 8; padding: 12; gap: 8; border-width: 1; border-color: var(--line) }
+.app { flex-direction: column; background-color: var(--rf-bg); color: var(--rf-fg); padding: 16; gap: 12 }
+.card { flex-direction: column; background-color: var(--rf-panel); border-radius: 8; padding: 12; gap: 8; border-width: 1; border-color: var(--rf-line) }
 .row { flex-direction: row; align-items: center; gap: 8 }
 .grow { flex-grow: 1 }
 .title { font-size: 16; font-weight: bold }
-.muted { color: var(--muted) }
-.btn { height: 26; padding: 0 12; justify-content: center; border-radius: 4; background-color: var(--button) }
-.btn:hover { background-color: var(--button-hover) }
-.btn.primary { background-color: var(--accent); color: var(--accent-fg) }
+.muted { color: var(--rf-muted) }
+.btn { height: 26; padding: 0 12; justify-content: center; border-radius: 4; background-color: var(--rf-button) }
+.btn:hover { background-color: var(--rf-button-hover) }
+.btn.primary { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
 .btn:disabled { opacity: 0.45 }
-.field { height: 24; padding: 0 8; border-radius: 4; background-color: var(--field); border-width: 1; border-color: var(--line);
+.field { height: 24; padding: 0 8; border-radius: 4; background-color: var(--rf-field); border-width: 1; border-color: var(--rf-line);
          justify-content: center; cursor: text; overflow: hidden }
-.field:focus { border-color: var(--accent) }
-.label { width: 110; flex-shrink: 0; color: var(--muted) }
+.field:focus { border-color: var(--rf-accent) }
+.label { width: 110; flex-shrink: 0; color: var(--rf-muted) }
 "#;
 
 /// A `Ui` with the widget types, the default widget look, a theme and the base classes.

@@ -87,23 +87,23 @@ struct Colors {
     palette: [u32; 8],
 }
 
-/// The default palette (light steps; a dark theme sets `--chart-1` ... `--chart-8`).
+/// The default palette (light steps; a dark theme sets `--rf-chart-1` ... `--rf-chart-8`).
 pub const PALETTE: [u32; 8] = [0xFF25_7DE0, 0xFFF4_7230, 0xFF00_B894, 0xFFF2_A600, 0xFFEE_7FAC, 0xFF00_8A17, 0xFF6A_4CE2, 0xFFEC_4647];
 
-const SLOTS: [&str; 8] = ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5", "--chart-6", "--chart-7", "--chart-8"];
+const SLOTS: [&str; 8] = ["--rf-chart-1", "--rf-chart-2", "--rf-chart-3", "--rf-chart-4", "--rf-chart-5", "--rf-chart-6", "--rf-chart-7", "--rf-chart-8"];
 
 impl Colors {
     fn of(cx: &WidgetCx) -> Colors {
         let text = cx.text_style().color;
-        let line = cx.color_var("--line", 0xFF3A_3D44);
+        let line = cx.color_var("--rf-line", 0xFF3A_3D44);
         Colors {
-            text: cx.color_var("--chart-text", cx.color_var("--fg", text)),
-            muted: cx.color_var("--chart-muted", cx.color_var("--muted", text)),
-            grid: cx.color_var("--chart-grid", alpha(line, 0x80)),
-            axis: cx.color_var("--chart-axis", line),
-            tip: cx.color_var("--chart-tooltip", cx.color_var("--panel", 0xFF26_282D)),
+            text: cx.color_var("--rf-chart-text", cx.color_var("--rf-fg", text)),
+            muted: cx.color_var("--rf-chart-muted", cx.color_var("--rf-muted", text)),
+            grid: cx.color_var("--rf-chart-grid", alpha(line, 0x80)),
+            axis: cx.color_var("--rf-chart-axis", line),
+            tip: cx.color_var("--rf-chart-tooltip", cx.color_var("--rf-panel", 0xFF26_282D)),
             tip_line: line,
-            bg: cx.color_var("--chart-bg", cx.color_var("--bg", 0xFF1D_1F23)),
+            bg: cx.color_var("--rf-chart-bg", cx.color_var("--rf-bg", 0xFF1D_1F23)),
             palette: std::array::from_fn(|i| cx.color_var(SLOTS[i], PALETTE[i])),
         }
     }
@@ -1337,11 +1337,11 @@ impl NativeWidget for Chart {
 
         b.begin("plot", "", g.plot);
         b.prop("kind", self.kind.name());
-        b.vars(&["--chart-bg", "--bg", "--chart-grid", "--line"]);
+        b.vars(&["--rf-chart-bg", "--rf-bg", "--rf-chart-grid", "--rf-line"]);
         b.end();
 
         // the axes and their tick labels
-        let axis_vars = ["--chart-axis", "--chart-grid", "--chart-muted", "--line", "--muted"];
+        let axis_vars = ["--rf-chart-axis", "--rf-chart-grid", "--rf-chart-muted", "--rf-line", "--rf-muted"];
         let bottom = g.plot.y + g.plot.height;
         if !self.kind.is_pie() && self.kind != ChartKind::Sparkline {
             b.begin("axis", "x", Rect::new(0.0, bottom, size.width, (size.height - bottom).max(1.0)));
@@ -1467,7 +1467,7 @@ impl NativeWidget for Chart {
         // the legend: a click on an item hides or shows it
         if let Some(rect) = g.legend.iter().map(|e| e.0).reduce(union) {
             b.begin("legend", "", rect);
-            b.vars(&["--chart-text", "--chart-muted", "--fg", "--muted"]);
+            b.vars(&["--rf-chart-text", "--rf-chart-muted", "--rf-fg", "--rf-muted"]);
             for &(r, i) in &g.legend {
                 let Some((name, color, hidden)) = self.entry(i, &c) else { continue };
                 b.begin("item", i, r);
@@ -1485,7 +1485,7 @@ impl NativeWidget for Chart {
         if let Some(r) = self.crosshair() {
             b.begin("crosshair", "", r);
             b.prop("x", g.data_x(r.x));
-            b.vars(&["--chart-text", "--fg"]);
+            b.vars(&["--rf-chart-text", "--rf-fg"]);
             b.end();
         }
         if let Some(rows) = hover.and_then(|h| self.tip_rows(h, &c)) {
@@ -1495,7 +1495,7 @@ impl NativeWidget for Chart {
             for (_, name, value) in &rows.1 {
                 b.prop(name, value.as_str());
             }
-            b.vars(&["--chart-tooltip", "--panel", "--line", "--chart-text", "--chart-muted"]);
+            b.vars(&["--rf-chart-tooltip", "--rf-panel", "--rf-line", "--rf-chart-text", "--rf-chart-muted"]);
             b.end();
         }
     }

@@ -2,13 +2,13 @@
    of the picture's root (stroke-width="2" in the files), and they are
    inherited by its shapes. currentColor is the node's color. */
 .p-cssicons .bar { gap: 6px; padding: 6px; align-self: flex-start; border-radius: 12px;
-  background-color: var(--panel); border: 1px solid var(--line) }
+  background-color: var(--rf-panel); border: 1px solid var(--rf-line) }
 .p-cssicons .icon-btn { width: 42px; height: 42px; padding: 0; justify-content: center; align-items: center;
-  border-width: 0; background-color: transparent; color: var(--muted) }
+  border-width: 0; background-color: transparent; color: var(--rf-muted) }
 .p-cssicons .icon-btn > svg { width: 22px; height: 22px; stroke-width: 1.5;
   transition: stroke-width 200ms ease, color 200ms ease, scale 200ms ease }
-.p-cssicons .icon-btn:hover { background-color: color-mix(in oklab, var(--accent) 14%, transparent) }
-.p-cssicons .icon-btn:hover > svg { stroke-width: 2.5; color: var(--accent); scale: 1.1 }
+.p-cssicons .icon-btn:hover { background-color: color-mix(in oklab, var(--rf-accent) 14%, transparent) }
+.p-cssicons .icon-btn:hover > svg { stroke-width: 2.5; color: var(--rf-accent); scale: 1.1 }
 .p-cssicons .icon-btn.danger:hover > svg { color: #f7768e }
 
 /* fill: none, then currentColor */

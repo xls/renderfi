@@ -22,7 +22,7 @@
 //!   column), so the content next to it gets narrower.
 //! - Escape (while the focus is inside) closes it. So does a drag towards
 //!   its edge (`swipe`, on by default; not for `push`): past half of its
-//!   size, or a fling faster than `--drawer-fling-speed` (px/s). The drag
+//!   size, or a fling faster than `--rf-drawer-fling-speed` (px/s). The drag
 //!   is a pan recognizer (`on-pan` with `gesture-axis` along its side, so
 //!   a list inside it still scrolls the other way); the drawer follows the
 //!   pointer and springs back with motion values, which cost no style and
@@ -50,12 +50,12 @@ use crate::tree::{add_type, flag, is, mark_part, prop, string, type_id, var_numb
 use renderfi::{Action, Atom, Context, Error, Kind, MotionChannel, MotionInfo, MotionKind, NodeId, TypeId, Ui, Value, atoms};
 
 /// Seconds the closing animation of a drawer runs before it goes. A skin
-/// changes it with `--drawer-close-time`.
+/// changes it with `--rf-drawer-close-time`.
 pub const CLOSE_TIME: f64 = 0.2;
 
 /// A fling faster than this (pixels per second, towards the edge) closes
 /// the drawer however far it moved. A skin changes it with
-/// `--drawer-fling-speed`.
+/// `--rf-drawer-fling-speed`.
 pub const FLING_SPEED: f64 = 500.0;
 
 /// The edge a drawer comes from.
@@ -151,10 +151,10 @@ const EDGES: [(Side, &str); 4] = [(Side::Left, "edge-left"), (Side::Right, "edge
 
 /// Get a push drawer ready to slide: the class `edge-left` (`-right`,
 /// `-top`, `-bottom`) names the edge of its parent it lies at, and
-/// `--drawer-push` is minus its size along that edge's axis.
+/// `--rf-drawer-push` is minus its size along that edge's axis.
 ///
 /// A push drawer keeps its size while it opens and closes. Its outer
-/// margin at that edge goes from `--drawer-push` to 0 (the skin's
+/// margin at that edge goes from `--rf-drawer-push` to 0 (the skin's
 /// keyframes): it slides in from beyond the edge and the content next to
 /// it moves aside. Its own subtree keeps its layout in every frame, so no
 /// text wraps again. (A width that grows from 0 would lay the content out
@@ -183,8 +183,8 @@ pub(crate) fn measure_push(ui: &mut Ui, drawer: NodeId) -> Result<bool, Error> {
         }
     }
     let push = format!("{}px", -size);
-    if ui.css_var(drawer, "--drawer-push") != Some(push.as_str()) {
-        ui.set_css_var(drawer, "--drawer-push", Some(&push))?;
+    if ui.css_var(drawer, "--rf-drawer-push") != Some(push.as_str()) {
+        ui.set_css_var(drawer, "--rf-drawer-push", Some(&push))?;
         changed = true;
     }
     Ok(changed)
@@ -317,7 +317,7 @@ impl Widgets {
             "pan" => go(ui, MotionKind::Set, off)?,
             "pan-end" => {
                 let size = ui.layout(drawer).map_or(0.0, |l| if side.horizontal() { l.rect.width } else { l.rect.height });
-                let fling = var_number(ui, drawer, "--drawer-fling-speed", FLING_SPEED);
+                let fling = var_number(ui, drawer, "--rf-drawer-fling-speed", FLING_SPEED);
                 let far = off.abs() > size * 0.5;
                 if far || (f64::from(speed * side.sign()) > fling && off.abs() > 4.0) {
                     // the closing animation starts where the drag left it:

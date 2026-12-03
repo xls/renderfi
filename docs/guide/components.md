@@ -417,14 +417,14 @@ When rules from outside and from inside set the same property, the outside wins,
 ```html
 <box id="page">
   <style>
-    #page { color: #d8dbe0; --accent: #e0a040 }
+    #page { color: #d8dbe0; --rf-accent: #e0a040 }
     card::part(subtitle) { color: #a0b4d0 }
     card.chosen { border-color: #e0a040 }
   </style>
   <component name="card" scoped props="title subtitle">
     <style scoped>
       :host { padding: 10; border-width: 1; border-color: #3a3f48 }
-      .title { font-weight: bold; color: var(--accent) }
+      .title { font-weight: bold; color: var(--rf-accent) }
       .sub { color: #8a909a }
     </style>
     <text class="title">{title}</text>

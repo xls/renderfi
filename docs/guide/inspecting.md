@@ -497,7 +497,7 @@ Parts cost nothing while no tool looks: the widget makes them only when a tool a
 The pick gets the deepest thing at the point. Some widgets with parts also have real nodes inside them: the switches and dropdowns of a timeline row, the widgets of a data grid's template cells. A part can say that it holds such nodes. Then they show in the tree under the part (a timeline `layer` part has its `switch`, `mode`, `track-matte` and `parent` parts, each with its real node), and a pick on one of them gets the node, not the part. On a child node of a native widget the pick always gets the node (the widget paints under its children). In a part host, for a real node that no part holds, the rectangles decide: the node wins when it is smaller than the deepest part at the point (a checkbox in a row), the part wins when it is as small or smaller (a key drawn on a lane). With a part selected:
 
 - **Props** lists its properties. The editable ones are text fields: Enter changes the part through its widget, as a user's change. So the app's undo has it (the timeline's keys, the modeler's objects).
-- **Styles** lists the CSS variables of the part (`--grid-row-height`, `--tl-key`) with their values. Each one is a field, and a change goes to the rule that sets the variable, as any other live edit. The widget's own rules follow.
+- **Styles** lists the CSS variables of the part (`--rf-grid-row-height`, `--tl-key`) with their values. Each one is a field, and a change goes to the rule that sets the variable, as any other live edit. The widget's own rules follow.
 - **Access** shows the screen reader's node for the part, when there is one.
 - **Layout** and **Computed** show the rectangle and the variables.
 

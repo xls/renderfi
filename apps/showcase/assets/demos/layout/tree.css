@@ -1,9 +1,9 @@
 /* The tree-view widget: a row template per kind (folders with a check box,
    files with a size and an upload bar, a loading row for lazy folders),
    guides, the filter mark, and a slide when a folder opens or closes. */
-.l-tree .pane { flex-direction: column; gap: 6; width: 400; padding: 8; border-radius: 8; background-color: var(--panel) }
+.l-tree .pane { flex-direction: column; gap: 6; width: 400; padding: 8; border-radius: 8; background-color: var(--rf-panel) }
 .l-tree .filter { height: 26 }
-.l-tree .files { height: 300; border-radius: 6; --tree-expand-time: 220ms; --tree-guide: #8890a040 }
+.l-tree .files { height: 300; border-radius: 6; --rf-tree-expand-time: 220ms; --rf-tree-guide: #8890a040 }
 /* chevrons instead of triangles, turned by the row's state */
 .l-tree tree-twirl { width: 14; height: 14;
   icon: '<svg viewBox="0 0 16 16"><path d="M6 4 L10 8 L6 12" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>' }
@@ -13,8 +13,8 @@
   icon: '<svg viewBox="0 0 16 16"><path d="M1.5 4 H6 L7.5 5.5 H14.5 V13 H1.5 Z" fill="currentColor"/></svg>' }
 .l-tree tree-row.selected { border-radius: 4 }
 .l-tree tree-match { color: #ffd24a }
-.l-tree .size { width: 44; color: var(--muted) }
+.l-tree .size { width: 44; color: var(--rf-muted) }
 .l-tree .upload { width: 44; height: 4 }
-.l-tree .count { color: var(--muted) }
-.l-tree tree-row.loading tree-label { color: var(--muted) }
+.l-tree .count { color: var(--rf-muted) }
+.l-tree tree-row.loading tree-label { color: var(--rf-muted) }
 .l-tree .busy { width: 60; height: 4; margin: 0 0 0 8 }

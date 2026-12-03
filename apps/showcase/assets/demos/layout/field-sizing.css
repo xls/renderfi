@@ -3,24 +3,24 @@
 .l-fields .sentence { align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 20px }
 .l-fields .word {
   field-sizing: content; min-width: 3em; font-size: 20px; padding: 2px 8px;
-  border-width: 0 0 2px 0; border-radius: 4px 4px 0 0; border-color: var(--accent);
-  background-color: color-mix(in oklab, var(--accent) 12%, transparent); color: var(--accent);
+  border-width: 0 0 2px 0; border-radius: 4px 4px 0 0; border-color: var(--rf-accent);
+  background-color: color-mix(in oklab, var(--rf-accent) 12%, transparent); color: var(--rf-accent);
 }
 .l-fields .tags { gap: 8px; flex-wrap: wrap }
 .l-fields .tag {
   field-sizing: content; min-width: 2em; padding: 4px 12px; border-radius: 999px; font-size: 13px;
-  border: 1px solid #9ece6a80; background-color: #9ece6a1f; color: var(--fg);
+  border: 1px solid #9ece6a80; background-color: #9ece6a1f; color: var(--rf-fg);
 }
 .l-fields .composer {
   align-items: flex-end; gap: 10px; width: 460px; padding: 10px; border-radius: 16px;
-  background-color: var(--panel); border: 1px solid var(--line);
+  background-color: var(--rf-panel); border: 1px solid var(--rf-line);
 }
 .l-fields .message {
   field-sizing: content; flex-grow: 1; min-height: 1lh; max-height: 8lh;
   border-width: 0; background-color: transparent; line-height: 1.4;
 }
 .l-fields .send { width: 36px; height: 36px; padding: 0; border-radius: 18px; justify-content: center; align-items: center;
-  background-color: var(--accent); color: var(--accent-fg); border-width: 0 }
+  background-color: var(--rf-accent); color: var(--rf-accent-fg); border-width: 0 }
 .l-fields .send > svg { width: 18px; height: 18px }
 .l-fields .fixed-row { align-items: center; gap: 12px }
 .l-fields .fixed { field-sizing: fixed }

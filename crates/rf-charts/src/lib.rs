@@ -13,9 +13,9 @@
 //!   the first, smallest, largest and last point of its range, found with
 //!   a min/max pyramid in O(log n) (see [`data::downsample`]).
 //! - [`append`] adds live points: a repaint only, no layout.
-//! - Colors are theme variables: `--chart-1` ... `--chart-8` (the
-//!   palette), `--chart-grid`, `--chart-axis`, `--chart-text`,
-//!   `--chart-muted`, `--chart-tooltip`, `--chart-bg`. [`PALETTE_LIGHT`] and
+//! - Colors are theme variables: `--rf-chart-1` ... `--rf-chart-8` (the
+//!   palette), `--rf-chart-grid`, `--rf-chart-axis`, `--rf-chart-text`,
+//!   `--rf-chart-muted`, `--rf-chart-tooltip`, `--rf-chart-bg`. [`PALETTE_LIGHT`] and
 //!   [`PALETTE_DARK`] are ready-made palettes.
 //! - Screen readers get a summary (the node's `label`) and a list of the
 //!   series, each a list of its points in view.
@@ -52,11 +52,11 @@ pub const TYPE: &str = "chart";
 
 /// The palette for light themes (the default). Add it to your theme sheet.
 pub const PALETTE_LIGHT: &str =
-    ":root { --chart-1: #257de0; --chart-2: #f47230; --chart-3: #00b894; --chart-4: #f2a600; --chart-5: #ee7fac; --chart-6: #008a17; --chart-7: #6a4ce2; --chart-8: #ec4647 }";
+    ":root { --rf-chart-1: #257de0; --rf-chart-2: #f47230; --rf-chart-3: #00b894; --rf-chart-4: #f2a600; --rf-chart-5: #ee7fac; --rf-chart-6: #008a17; --rf-chart-7: #6a4ce2; --rf-chart-8: #ec4647 }";
 
 /// The palette for dark themes: the same hues, stepped for a dark background.
 pub const PALETTE_DARK: &str =
-    ":root { --chart-1: #338ced; --chart-2: #e76624; --chart-3: #00a888; --chart-4: #d28e05; --chart-5: #e24d8b; --chart-6: #0aac23; --chart-7: #9887ef; --chart-8: #eb6263 }";
+    ":root { --rf-chart-1: #338ced; --rf-chart-2: #e76624; --rf-chart-3: #00a888; --rf-chart-4: #d28e05; --rf-chart-5: #e24d8b; --rf-chart-6: #0aac23; --rf-chart-7: #9887ef; --rf-chart-8: #eb6263 }";
 
 /// Register the `chart` type. Call it once, before loading markup that uses it.
 pub fn register(ui: &mut Ui) -> Result<TypeId, Error> {

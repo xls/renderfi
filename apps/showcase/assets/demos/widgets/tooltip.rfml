@@ -1,5 +1,5 @@
 <box class="demo w-tooltip">
-  <text class="hint">Rest the pointer on a widget: after --tooltip-delay its tooltip shows. Any widget takes the tooltip attribute.</text>
+  <text class="hint">Rest the pointer on a widget: after --rf-tooltip-delay its tooltip shows. Any widget takes the tooltip attribute.</text>
   <box class="widget-states">
     <box class="widget-state"><text class="label">A button</text><button class="try" tooltip="Saves the scene (Ctrl+S)"><text>Save</text></button></box>
     <box class="widget-state"><text class="label">A checkbox</text><checkbox tooltip="Shadows cost time on every frame">Shadows</checkbox></box>

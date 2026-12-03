@@ -32,10 +32,10 @@ const MAIN: &str = r##"
 
 /// ui/app.css: its imports come first, so its own rules win over them.
 const APP_CSS: &str = r#"@import "theme.css";
-.logo { width: 32; height: 32; color: var(--accent) }"#;
+.logo { width: 32; height: 32; color: var(--rf-accent) }"#;
 // endregion
 
-const THEME_CSS: &str = ":root { --accent: #e5a50a }";
+const THEME_CSS: &str = ":root { --rf-accent: #e5a50a }";
 const HEADER: &str = r#"<text class="title">Files from a bundle</text>"#;
 const LOGO: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="7" fill="currentColor"/></svg>"#;
 

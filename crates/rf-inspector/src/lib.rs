@@ -126,7 +126,7 @@ const REFRESH: f64 = 0.1;
 
 /// The theme variables the inspector uses. Over the app (a UI of its own)
 /// it takes their values from the app's root node.
-const THEME_VARS: [&str; 11] = ["--panel", "--header", "--line", "--fg", "--muted", "--accent", "--accent-fg", "--button", "--button-hover", "--field", "--danger"];
+const THEME_VARS: [&str; 11] = ["--rf-panel", "--rf-header", "--rf-line", "--rf-fg", "--rf-muted", "--rf-accent", "--rf-accent-fg", "--rf-button", "--rf-button-hover", "--rf-field", "--rf-danger"];
 
 /// How an inspector behaves.
 #[derive(Clone, Debug)]

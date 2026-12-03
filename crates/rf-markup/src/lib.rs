@@ -7,7 +7,7 @@
 //! Markup:
 //! ```html
 //! <box id="root" class="panel dark" style="padding: 8">
-//!   <style> .panel > text { color: var(--fg, #ddd) } </style>
+//!   <style> .panel > text { color: var(--rf-fg, #ddd) } </style>
 //!   <text>Hello &amp; welcome</text>
 //!   Loose text becomes an anonymous text node.
 //!   <viewport-3d camera="persp" on-click="select" items={scene.nodes} />
@@ -866,7 +866,7 @@ pub enum Generated {
     FirstLetter,
     /// `::-webkit-scrollbar` and its parts: like `::placeholder`, their
     /// rules become rules for the scroll container itself, with the
-    /// scroll bar variables (`--scrollbar-size`, `--scrollbar-color` ...)
+    /// scroll bar variables (`--rf-scrollbar-size`, `--rf-scrollbar-color` ...)
     /// and `scrollbar-width`.
     Scrollbar,
     ScrollbarThumb,

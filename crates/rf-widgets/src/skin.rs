@@ -61,7 +61,7 @@ pub const STYLE_SHEET: &str = "widgets";
 pub const STYLE_FILE: &str = "widgets.css";
 /// The name of the stylesheet with the code editor's colors for the dark
 /// and the light side (the themes of `rf_syntax`). It comes before the
-/// skin, so a skin can set any `--code-*` variable itself.
+/// skin, so a skin can set any `--rf-code-*` variable itself.
 pub const CODE_SHEET: &str = "widgets-code";
 /// The name of the skin's stylesheet. It comes after the two above.
 pub const SKIN_SHEET: &str = "widgets-skin";
@@ -275,7 +275,7 @@ pub fn icon(cx: &WidgetCx, name: &str) -> Option<Arc<str>> {
     (!v.is_empty() && v != "none").then(|| Arc::from(v))
 }
 
-/// A variable that is `bold` or `normal` (`--grid-header-font-weight`).
+/// A variable that is `bold` or `normal` (`--rf-grid-header-font-weight`).
 pub fn bold(cx: &WidgetCx, name: &str, fallback: bool) -> bool {
     match cx.var(name).map(str::trim) {
         Some("bold") => true,

@@ -1,7 +1,7 @@
 /* Shadows: inset, several in one value (they grow on hover), a glow
    that pulses. */
 .e-shadows .row { gap: 24; padding: 16 }
-.e-shadows .tile { width: 140; height: 100; border-radius: 12; background-color: var(--panel);
+.e-shadows .tile { width: 140; height: 100; border-radius: 12; background-color: var(--rf-panel);
                    align-items: center; justify-content: center }
 .e-shadows .inset { box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.6) }
 .e-shadows .layers { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 8px rgba(0, 0, 0, 0.25), 0 16px 32px rgba(0, 0, 0, 0.2) }
