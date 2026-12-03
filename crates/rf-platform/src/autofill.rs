@@ -32,8 +32,10 @@ use crate::{Key, Keyboard, TextInputHints};
 /// Android: the id of the virtual child).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
-    /// A new field.
-    Add { slot: i32, id: u64, rect: [f32; 4], text: String, hints: TextInputHints },
+    /// A new field. `readonly`: the system reads its text (a user name
+    /// next to a password) and must not change it; it never takes the
+    /// keyboard.
+    Add { slot: i32, id: u64, rect: [f32; 4], text: String, hints: TextInputHints, readonly: bool },
     /// The field's box moved (logical pixels: x, y, width, height).
     Rect { slot: i32, rect: [f32; 4] },
     /// The field's keyboard or field name changed.
@@ -109,7 +111,8 @@ impl Sync {
         self.form = Some(form.id);
         let mut removed = Vec::new();
         self.fields.retain(|l| {
-            let keep = form.fields.iter().any(|x| x.id == l.field.id && usable(x));
+            // (a field that turns read-only, or back, is a new field)
+            let keep = form.fields.iter().any(|x| x.id == l.field.id && x.readonly == l.field.readonly && usable(x));
             if !keep {
                 removed.push(Op::Remove { slot: l.slot });
             }
@@ -118,7 +121,7 @@ impl Sync {
         for x in form.fields.iter().filter(|x| usable(x)) {
             let Some(l) = self.fields.iter_mut().find(|l| l.field.id == x.id) else {
                 self.last_slot += 1;
-                ops.push(Op::Add { slot: self.last_slot, id: x.id, rect: x.rect, text: x.text.clone(), hints: x.hints.clone() });
+                ops.push(Op::Add { slot: self.last_slot, id: x.id, rect: x.rect, text: x.text.clone(), hints: x.hints.clone(), readonly: x.readonly });
                 self.fields.push(Live { slot: self.last_slot, field: x.clone(), pending: Vec::new(), base: x.text.clone(), selection: None });
                 continue;
             };
@@ -150,7 +153,8 @@ impl Sync {
                 ops.push(Op::Text { slot: l.slot, text: x.text.clone() });
             }
         }
-        let focus = form.focused.and_then(|i| form.fields.get(i)).and_then(|x| self.fields.iter().find(|l| l.field.id == x.id)).map(|l| l.slot);
+        // (a read-only field has no keyboard of the system's: the app's own text input has it)
+        let focus = form.focused.and_then(|i| form.fields.get(i)).and_then(|x| self.fields.iter().find(|l| l.field.id == x.id && !l.field.readonly)).map(|l| l.slot);
         if focus != self.focused {
             // (a field that is gone has no slot any more)
             let from = self.focused.filter(|s| self.fields.iter().any(|l| l.slot == *s));
@@ -176,6 +180,10 @@ impl Sync {
     /// news: the backend then sends [`crate::Event::Autofill`].
     pub fn reported(&mut self, slot: i32, text: &str, selection: Option<(usize, usize)>) -> Option<u64> {
         let l = self.fields.iter_mut().find(|l| l.slot == slot)?;
+        // a fill that aims at a read-only field is dropped
+        if l.field.readonly {
+            return None;
+        }
         let mut news = false;
         if l.field.text != text {
             if l.pending.len() == MAX_PENDING {
@@ -196,6 +204,12 @@ impl Sync {
     /// text), in the order they were added.
     pub fn fields(&self) -> impl Iterator<Item = (i32, &FormField)> {
         self.fields.iter().map(|l| (l.slot, &l.field))
+    }
+
+    /// The text of field `slot` when it is read-only: what the system's
+    /// field must hold, whatever the system put there.
+    pub fn readonly_text(&self, slot: i32) -> Option<&str> {
+        self.fields.iter().find(|l| l.slot == slot && l.field.readonly).map(|l| l.field.text.as_str())
     }
 
     /// The slot of the field that takes the keyboard.
@@ -274,6 +288,9 @@ pub struct VirtualField {
     pub secure: bool,
     pub multiline: bool,
     pub focused: bool,
+    /// The service reads the value (to save a user name with its
+    /// password) and does not fill it in.
+    pub readonly: bool,
 }
 
 /// What to tell Android: the calls of `RenderfiActivity`, in the order to
@@ -319,6 +336,7 @@ pub fn android_structure(sync: &Sync, scale: f32) -> Vec<VirtualField> {
             secure: f.hints.secure,
             multiline: f.hints.multiline,
             focused: sync.focused() == Some(slot),
+            readonly: f.readonly,
         })
         .collect()
 }
@@ -385,7 +403,7 @@ mod tests {
 
     fn field(id: u64, token: &str, text: &str) -> FormField {
         let secure = token.ends_with("password");
-        FormField { id, rect: [10.0, 20.0 * id as f32, 200.0, 18.0], text: text.into(), hints: TextInputHints { secure, autofill: token.into(), ..TextInputHints::default() } }
+        FormField { id, rect: [10.0, 20.0 * id as f32, 200.0, 18.0], text: text.into(), hints: TextInputHints { secure, autofill: token.into(), ..TextInputHints::default() }, readonly: false }
     }
 
     fn login(user: &str, pass: &str, focused: Option<usize>) -> FormState {
@@ -517,6 +535,37 @@ mod tests {
         assert_eq!(s.slot_of(2), None);
     }
 
+    /// The password page of a sign-in in two steps: the user name is
+    /// there, read-only (and not shown), next to the password.
+    #[test]
+    fn a_read_only_field_is_read_and_never_filled_in() {
+        let mut state = login("ada@example.org", "", Some(1));
+        state.form.as_mut().unwrap().fields[0].readonly = true;
+        state.form.as_mut().unwrap().fields[0].rect = [0.0; 4];
+        let mut s = Sync::default();
+        let ops = s.update(&state, all);
+        assert!(matches!(&ops[0], Op::Add { slot: 1, text, readonly: true, .. } if text == "ada@example.org"), "{ops:?}");
+        assert!(matches!(&ops[1], Op::Add { slot: 2, readonly: false, .. }), "{ops:?}");
+        assert_eq!(ops[2], Op::Focus { from: None, to: Some(2) });
+        // a fill that aims at it is dropped, and its text stays the app's
+        assert_eq!(s.reported(1, "someone@else.org", None), None);
+        assert_eq!(s.readonly_text(1), Some("ada@example.org"));
+        assert_eq!(s.readonly_text(2), None);
+        assert_eq!(s.reported(2, "secret", Some((6, 6))), Some(2));
+        // the focus on it: no field of the system has the keyboard
+        state.form.as_mut().unwrap().focused = Some(0);
+        assert_eq!(s.update(&state, all), [Op::Focus { from: Some(2), to: None }]);
+        // Android: the value is there for the service, marked read-only
+        let fields = android_structure(&s, 1.0);
+        assert_eq!((fields[0].hint, fields[0].text.as_str(), fields[0].readonly, fields[1].readonly), ("username", "ada@example.org", true, false));
+        // it becomes a field the user can change: a new field of the system
+        state.form.as_mut().unwrap().fields[0].readonly = false;
+        let ops = s.update(&state, all);
+        assert!(matches!(ops.as_slice(), [Op::Add { slot: 3, id: 1, readonly: false, .. }, Op::Focus { from: None, to: Some(3) }, Op::Remove { slot: 1 }, Op::Select { slot: 3, .. }]), "{ops:?}");
+        // sent and gone: both leave with their text
+        assert_eq!(s.update(&FormState { finished: Some(true), form: None }, all), [Op::End { save: true }]);
+    }
+
     #[test]
     fn utf16_and_byte_offsets() {
         let t = "a\u{e9}\u{1F600}z"; // 1, 2 and 4 bytes; 1, 1 and 2 units
@@ -541,8 +590,8 @@ mod tests {
         let mut s = Sync::default();
         let ops = s.update(&login("me", "", Some(0)), android_usable);
         let calls = android_calls(&ops, &s, 2.0);
-        let user = VirtualField { id: 1, hint: "username", text: "me".into(), rect: [20, 40, 420, 76], keyboard: 0, secure: false, multiline: false, focused: true };
-        let pass = VirtualField { id: 2, hint: "password", text: String::new(), rect: [20, 80, 420, 116], keyboard: 0, secure: true, multiline: false, focused: false };
+        let user = VirtualField { id: 1, hint: "username", text: "me".into(), rect: [20, 40, 420, 76], keyboard: 0, secure: false, multiline: false, focused: true, readonly: false };
+        let pass = VirtualField { id: 2, hint: "password", text: String::new(), rect: [20, 80, 420, 116], keyboard: 0, secure: true, multiline: false, focused: false, readonly: false };
         assert_eq!(calls, [AndroidCall::Structure(vec![user, pass]), AndroidCall::Entered { id: 1, rect: [20, 40, 420, 76] }]);
         // typing in the app: the value, and the structure with it
         let ops = s.update(&login("me2", "", Some(0)), android_usable);

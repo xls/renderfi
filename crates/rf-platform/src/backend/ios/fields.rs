@@ -16,6 +16,11 @@
 //!   message or the contact card above the keyboard. `UITextField` is a
 //!   full `UITextInput`, so marked text (Chinese, Japanese, Korean) and
 //!   autocorrection work in these fields too.
+//! - A read-only field of the form (the user name on the password page
+//!   of a sign-in in two steps, often not shown) has a text field too,
+//!   with its text and content type, so iOS pairs it with the password
+//!   and saves both. It takes no touch and no keyboard, and a change of
+//!   its text is refused (the delegate) or put back (`scan`).
 //! - After every change (`scan`) the text and the selection of each field
 //!   go to the app as `Event::Autofill`: what the user typed, and what iOS
 //!   filled in, also in the fields that do not have the focus.
@@ -155,7 +160,7 @@ pub fn apply(st: &WindowState, ops: &[Op]) {
     unsafe {
         for op in ops {
             match op {
-                Op::Add { slot, rect, text, hints, .. } => {
+                Op::Add { slot, rect, text, hints, readonly, .. } => {
                     trace!("ios: autofill field {slot} ({})", hints.autofill);
                     let field = msg![Id; msg![Id; class!("UITextField"), "alloc"], "initWithFrame:", frame(*rect)];
                     msg![(); field, "setTag:", *slot as NSInteger];
@@ -165,6 +170,12 @@ pub fn apply(st: &WindowState, ops: &[Op]) {
                     msg![(); field, "setBackgroundColor:", clear];
                     set_hints(field, hints);
                     msg![(); field, "setText:", nsstring(text).id()];
+                    // a read-only field is there to be read (the user name
+                    // of a password): no touch, no keyboard, and the
+                    // delegate refuses every change
+                    if *readonly {
+                        msg![(); field, "setUserInteractionEnabled:", rf_objc::NO];
+                    }
                     msg![(); field, "setDelegate:", st.view];
                     msg![(); field, "addTarget:action:forControlEvents:", st.view, sel!("rfFieldChanged:"), CONTROL_EDITING_CHANGED];
                     msg![(); holder(st), "addSubview:", field];
@@ -258,6 +269,13 @@ pub fn scan(st: &WindowState) {
             let selection = if focused == Some(slot) { selection_of(field, &text) } else { None };
             (text, selection)
         };
+        // iOS wrote into a read-only field all the same: the text goes back
+        let keep = st.autofill.borrow().readonly_text(slot).filter(|t| *t != text).map(str::to_string);
+        if let Some(keep) = keep {
+            // SAFETY: as above.
+            unsafe { msg![(); field, "setText:", nsstring(&keep).id()] };
+            continue;
+        }
         let news = st.autofill.borrow_mut().reported(slot, &text, selection);
         if let Some(id) = news {
             trace!("ios: autofill field {slot} changed ({} bytes)", text.len());

@@ -407,6 +407,11 @@ pub fn view_class() -> Class {
                 b.add_method(sel!("textFieldDidChangeSelection:"), imp!(field_changed: WithId), &[VOID, ID]);
                 b.add_method(sel!("textFieldShouldReturn:"), imp!(field_return: extern "C" fn(Id, Sel, Id) -> Bool), &[BOOL, ID]);
                 b.add_method(sel!("textFieldShouldBeginEditing:"), imp!(field_may_begin: extern "C" fn(Id, Sel, Id) -> Bool), &[BOOL, ID]);
+                b.add_method(
+                    sel!("textField:shouldChangeCharactersInRange:replacementString:"),
+                    imp!(field_may_change: extern "C" fn(Id, Sel, Id, rf_objc::NSRange, Id) -> Bool),
+                    &[BOOL, ID, rf_objc::encoding::NSRANGE, ID],
+                );
             }
         }) as usize
     }) as Class
@@ -447,6 +452,13 @@ extern "C" fn field_may_begin(this: Id, _cmd: Sel, field: Id) -> Bool {
     // SAFETY: a live UITextField.
     let slot = unsafe { msg![NSInteger; field, "tag"] } as i32;
     Bool::new(state(this).is_some_and(|st| st.autofill.borrow().focused() == Some(slot)))
+}
+
+/// The text field of a read-only field takes no change.
+extern "C" fn field_may_change(this: Id, _cmd: Sel, field: Id, _range: rf_objc::NSRange, _text: Id) -> Bool {
+    // SAFETY: a live UITextField.
+    let slot = unsafe { msg![NSInteger; field, "tag"] } as i32;
+    Bool::new(!state(this).is_some_and(|st| st.autofill.borrow().readonly_text(slot).is_some()))
 }
 
 extern "C" fn trait_no(_this: Id, _cmd: Sel) -> NSInteger {

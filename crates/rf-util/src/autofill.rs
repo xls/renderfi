@@ -233,6 +233,10 @@ pub struct FormField {
     /// The keyboard, a password, and the field name
     /// ([`TextInputHints::autofill`]).
     pub hints: TextInputHints,
+    /// The user cannot change the field (`readonly`): the system reads
+    /// its text (the user name next to a password, on the second page of
+    /// a sign-in) and puts nothing into it.
+    pub readonly: bool,
 }
 
 /// The fields the system fills in together: the text fields with an
