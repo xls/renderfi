@@ -246,7 +246,7 @@ toast.info .toast-icon, toast.success .toast-icon, toast.warning .toast-icon, to
 calendar-day.today { border-color: var(--rf-fg) }
 calendar-day.cursor { background-color: var(--rf-dim) }
 calendar-day.selected { background-color: var(--rf-fg); color: var(--rf-bg) }
-time-segment:focus { background-color: var(--rf-fg); color: var(--rf-bg) }
+time-segment.focused { background-color: var(--rf-fg); color: var(--rf-bg) }
 
 /* ---- dock --------------------------------------------------------------------- */
 

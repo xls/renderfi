@@ -181,7 +181,7 @@ States are pseudo-classes of the widget, or classes and attributes the widget se
 | state | selector | on |
 |---|---|---|
 | pointer over it, button down on it | `:hover`, `:active` | every widget and part |
-| has the keyboard focus | `:focus` | every widget that takes keys |
+| has the keyboard focus | `:focus` | every widget that takes keys. A `date-picker`, `time-picker`, `combo-box` or `number-field` has it while its inner field takes the keys; the inner part (`date-input`, `combo-input`, `number-editor`, `time-segment`) has no `:focus`, as in a browser |
 | has the focus, and the user should see it: the focus came from the keyboard, or from code after a key press, or the node takes text | `:focus-visible` | the same. Use it for focus rings. A click on a button then shows none |
 | on | `:checked` | `checkbox`, `toggle`, `radio`, `segment`, `password-toggle`, a toolbar `button` with a `group` |
 | cannot be used | `:disabled` | every widget |
@@ -189,7 +189,7 @@ States are pseudo-classes of the widget, or classes and attributes the widget se
 | its popup is open | `.open` | `select`, `menu`, `combo-box`, `date-picker`, `color-picker`, `toolbar-overflow`, `crumb-more`; `dialog.open` |
 | shut | `.closed` | `accordion-section`, `prop-body`, a `prop-category` or group row |
 | the chosen one | `.active`, `.selected`, `.current`, `.highlight` | `tab-button.active`, `dock-tab.active`, `tree-row.selected` and `.active`, `calendar-day.selected`, `crumb.current`, `popup-item.highlight` |
-| being typed in | `.editing`, `.focused` | `number-field.editing`; `search-field.focused`, `password-field.focused` (the focus is in the field inside) |
+| being typed in | `.editing`, `.focused` | `number-field.editing`; `search-field.focused`, `password-field.focused` (the focus is in the field inside); `time-segment.focused` (the segment that takes the keys) |
 | direction | `[orientation=vertical]`, `.vertical` | `toolbar` |
 | sort order | `[order=asc]`, `[order=desc]` | `tree-column` |
 | right to left | `[dir=rtl]` | above the widget (see [right to left](css.md#right-to-left)) |

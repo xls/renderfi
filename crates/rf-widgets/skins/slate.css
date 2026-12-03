@@ -141,8 +141,9 @@ input { height: 32; padding: 6 11; cursor: text; overflow: hidden }
 .dialog-input { padding: 5 10 }
 .prop-input { padding: 3 6 }
 textarea { padding: 6 10; cursor: text }
-combo-box, date-picker, time-picker, search-field, password-field, .dialog-input { height: 32 }
-number-field { height: 32 }
+search-field, password-field, .dialog-input { height: 32 }
+combo-box, date-picker, time-picker { height: var(--rf-field-height, 32) }
+number-field { height: var(--rf-field-height, 32) }
 .prop-input, prop-search { height: 24 }
 combo-box:hover, date-picker:hover, time-picker:hover, prop-search:hover, .prop-input:hover { border-color: var(--rf-button-line) }
 number-field:hover { background-color: var(--rf-button-hover) }
@@ -151,13 +152,14 @@ password-field.focused, color-hex:focus, prop-search:focus, .dialog-input:focus,
   border-color: var(--rf-button-line); box-shadow: 0 2px 0 0 var(--rf-accent) }
 input:user-invalid, textarea:user-invalid { box-shadow: 0 2px 0 0 var(--rf-danger) }
 select:user-invalid, combo-box:user-invalid, number-field:user-invalid, date-picker:user-invalid, time-picker:user-invalid { border-color: var(--rf-danger) }
-combo-input, date-input { padding: 0 10 }
+combo-input { padding: var(--rf-combo-input-padding, 0 10) }
+date-input { padding: var(--rf-date-input-padding, 0 10) }
 combo-arrow, date-button { width: 22; height: 22; padding: 3; border-radius: 4 }
 combo-arrow:hover, date-button:hover, search-clear:hover, password-toggle:hover, password-toggle:focus, number-arrow:hover { background-color: var(--rf-hover) }
 number-arrow { background-color: var(--rf-field) }
 search-field, password-field { padding: 0 4 0 10 }
 time-picker { padding: 0 10 }
-time-segment:focus { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
+time-segment.focused { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
 color-picker { height: 32; border-radius: 4; border-color: var(--rf-button-line); background-color: var(--rf-field) }
 color-picker:hover, color-picker.open { border-color: var(--rf-strong) }
 

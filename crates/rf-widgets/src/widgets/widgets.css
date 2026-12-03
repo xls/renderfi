@@ -117,7 +117,7 @@ ruler-label { margin: 0 0 0 4; font-size: 10; font-family: mono; color: var(--rf
 ruler-badge { border-radius: 3; font-size: 10; font-family: mono; background-color: var(--rf-accent, #4a8cff); color: var(--rf-accent-fg, #ffffff) }
 
 /* number field */
-number-field { height: 20; border-radius: 4; background-color: var(--rf-field, #1b1d21); border-width: 1; border-color: var(--rf-line, #3a3d44);
+number-field { height: var(--rf-field-height, 20); border-radius: 4; background-color: var(--rf-field, #1b1d21); border-width: 1; border-color: var(--rf-line, #3a3d44);
                font-family: mono; font-size: 11 }
 number-field:hover { background-color: var(--rf-button, #383b42) }
 number-field:focus, number-field.editing { border-color: var(--rf-accent, #4a8cff) }
@@ -382,11 +382,16 @@ toast-action:hover { background-color: var(--rf-button-hover, #454953) }
 toast-close { width: 20; height: 20; padding: 3; border-radius: 4; color: var(--rf-muted, #9aa0aa) }
 toast-close:hover { color: var(--rf-fg, #d8dbe0); background-color: var(--rf-button-hover, #454953) }
 
-/* combo-box and date-picker: a field with a button */
-combo-box, date-picker { height: 22; padding: 0 2 0 0; border-radius: 4; border-width: 1; border-color: var(--rf-line, #3a3d44);
+/* combo-box and date-picker: a field with a button. A page of the HTML preset
+   sets --rf-field-height: auto (also for the number field and the time-picker:
+   as tall as the line, the padding and the border, as a text input) and the
+   padding of the inner field (its text starts where the page's padding ends) */
+combo-box, date-picker { height: var(--rf-field-height, 22); padding: 0 2 0 0; border-radius: 4; border-width: 1; border-color: var(--rf-line, #3a3d44);
                          background-color: var(--rf-field, #1b1d21) }
 combo-box:hover, date-picker:hover { border-color: var(--rf-button-hover, #5a5f6a) }
-combo-input, date-input { padding: 0 6; justify-content: center; overflow: hidden }
+combo-input, date-input { justify-content: center; overflow: hidden }
+combo-input { padding: var(--rf-combo-input-padding, 0 6) }
+date-input { padding: var(--rf-date-input-padding, 0 6) }
 combo-box.open, date-picker.open { border-color: var(--rf-accent, #4a8cff) }
 combo-arrow, date-button { width: 18; height: 18; padding: 2; border-radius: 3; color: var(--rf-muted, #9aa0aa); flex-shrink: 0 }
 combo-arrow:hover, date-button:hover { color: var(--rf-fg, #d8dbe0); background-color: var(--rf-button-hover, #454953) }
@@ -415,11 +420,12 @@ calendar-today:hover { background-color: var(--rf-button-hover, #454953); color:
 calendar-today:disabled { opacity: 0.4 }
 
 /* time-picker */
-time-picker { height: 22; padding: 0 6; gap: 1; border-radius: 4; border-width: 1; border-color: var(--rf-line, #3a3d44);
+time-picker { height: var(--rf-field-height, 22); padding: 0 6; gap: 1; border-radius: 4; border-width: 1; border-color: var(--rf-line, #3a3d44);
               background-color: var(--rf-field, #1b1d21); font-variant-numeric: tabular-nums }
 time-picker:hover { border-color: var(--rf-button-hover, #5a5f6a) }
 time-segment { padding: 1 2; border-radius: 3 }
-time-segment:focus { background-color: var(--rf-accent, #4a8cff); color: var(--rf-accent-fg, #ffffff) }
+/* (the time-picker has :focus; the segment that takes the keys has the class `focused`) */
+time-segment.focused { background-color: var(--rf-accent, #4a8cff); color: var(--rf-accent-fg, #ffffff) }
 time-segment.ampm { margin: 0 0 0 2; font-family: sans }
 time-separator { color: var(--rf-muted, #9aa0aa) }
 /* property-grid */
@@ -516,7 +522,7 @@ tree-row.loading tree-label { color: var(--rf-muted, #9aa0aa) }
    --rf-focus-ring, or restyle these rules (:where() keeps them weak). The ring
    is on the part the user looks at: the box of a checkbox, the track of a
    toggle, the circle of a radio, the thumb of a slider. */
-:where(button, select, combo-box, date-picker, segment, tab, dialog-button, accordion-header, crumb, carousel-arrow, carousel):focus-visible,
+:where(button, select, combo-box, date-picker, time-picker, segment, tab, dialog-button, accordion-header, crumb, carousel-arrow, carousel):focus-visible,
 :where(checkbox:focus-visible) check-box,
 :where(toggle:focus-visible) toggle-track,
 :where(radio:focus-visible) radio-circle,
