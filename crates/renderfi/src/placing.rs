@@ -116,16 +116,27 @@ impl FrameState {
         for (index, p) in moves {
             let Some(&child) = children.get(*index) else { continue };
             if let Some(l) = self.layout_mut(child).filter(|l| l.placing() != Some(p)) {
+                let had = l.placing().is_some();
                 l.set_placing(Some(*p));
                 changed = true;
                 self.child_moved(child);
+                // (a node above a lifted node that a widget places now: the
+                // chunks of the lists are not tested as one until the next
+                // update makes the lists again, see lift.rs)
+                if !had {
+                    self.lift_moved_by_widget(child);
+                }
             }
         }
         if let Some(space) = space
             && let Some(l) = self.layout_mut(node).filter(|l| l.child_space() != Some(&space))
         {
+            let had = l.child_space().is_some();
             l.set_child_space(space);
             changed = true;
+            if !had {
+                self.lift_moved_by_widget(node);
+            }
         }
         if changed {
             self.children_moved(ctx, node);

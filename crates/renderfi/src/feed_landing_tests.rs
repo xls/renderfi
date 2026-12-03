@@ -45,6 +45,7 @@ fn landing_after(mut ui: Ui, len: usize, n: usize) -> (Totals, u64) {
         sheets: t.sheets - before.sheets,
         computed: t.computed - before.computed,
         named: t.named - before.named,
+        lifted: t.lifted - before.lifted,
     };
     (work, (ui.stats().nodes - nodes) as u64)
 }
@@ -249,4 +250,69 @@ fn the_generated_nodes_of_new_rows_are_made_with_them() {
     // (the size of a container that was there before is known: one round,
     // and the look after it asks every rule again)
     assert_eq!(land_with_generated(".list { container-type: inline-size } @container (min-width: 100px) { .q::before { content: 'q' !important } }"), 1, "a rule in an @container");
+}
+
+/// A feed of `len` cards in a scroll container, each with two positioned
+/// badges: one with a `z-index`, one drawn after the text that follows
+/// it. Both are lifted, and drawn from the root.
+fn badge_page(len: usize) -> Ui {
+    let page = r#"<link rel="preset" href="html"><style>
+        html, body { margin: 0 }
+        .feed { height: 600px; overflow: auto }
+        .card { position: relative; height: 80px; margin: 4px; background: #eee }
+        .badge { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; z-index: 1; background: #c33 }
+        .tag { position: absolute; left: 4px; top: 4px; width: 10px; height: 10px; background: #33c }
+        </style><div class="feed"><repeat each={cards}><div class="card"><span class="tag"></span><p>{item.title}</p><span class="badge"></span></div></repeat></div>"#;
+    let mut ui = Ui::with_threads(1);
+    // (chunks of the size of a release build)
+    ui.frame.chunk_size = 32;
+    ui.set_list("cards", (0..len).map(badge_card).collect());
+    let root = ui.load_markup(page).unwrap_or_else(|e| panic!("{e:#?}"));
+    ui.set_root(root).unwrap();
+    for _ in 0..3 {
+        feed_page::frame(&mut ui);
+        ui.display_list();
+    }
+    ui
+}
+
+fn badge_card(i: usize) -> Row {
+    Row::new(format!("c{i}")).with("title", format!("Card {i}"))
+}
+
+/// The lists of lifted nodes follow a landing (lift.rs): the work is the
+/// new card's badges, the same for a feed of 10 cards and one of 500.
+/// The display list tests the badges a chunk at a time: a chunk far from
+/// the view is one test.
+#[test]
+fn a_landing_costs_its_own_badges() {
+    let run = |len: usize| -> (u64, u64, u64) {
+        let mut ui = badge_page(len);
+        // (the first landing makes what each landing then has)
+        ui.splice_list("cards", len, 0, vec![badge_card(len)]);
+        feed_page::frame(&mut ui);
+        ui.display_list();
+        let (lifted, tests) = (ui.frame.totals.lifted, ui.frame.far_tests.get());
+        ui.splice_list("cards", len + 1, 0, vec![badge_card(len + 1)]);
+        feed_page::frame(&mut ui);
+        ui.display_list();
+        let landed = (ui.frame.totals.lifted - lifted, ui.frame.far_tests.get() - tests);
+        // a scroll frame in the middle of the feed
+        let feed = ui.select(".feed").unwrap()[0];
+        let tests = ui.frame.far_tests.get();
+        ui.set_scroll_offset(feed, 0.0, len as f32 * 44.0);
+        ui.needs_render(feed_page::W, feed_page::H);
+        ui.display_list();
+        (landed.0, landed.1, ui.frame.far_tests.get() - tests)
+    };
+    let (small, large) = (run(10), run(500));
+    println!("a card lands after 10 cards: {small:?}; after 500: {large:?} (work of the lists, tests in the display list, tests in a scroll frame)");
+    assert_eq!(small.0, large.0, "the lists of lifted nodes follow a landing with the same work for 10 cards and for 500");
+    // (the nodes on the path that the frame styled or laid out are looked
+    // at: the new card and the nodes above it, in each update of the frame)
+    assert!(small.0 <= 24, "{} for one card with two badges", small.0);
+    // (a test per chunk of badges, at most 1004 / 16, and one per badge
+    // of the chunks near the view: not one per badge)
+    assert!(large.1 <= 1004 / 16 + 3 * 32, "{} tests of lifted nodes in the display list, for 1004 badges", large.1);
+    assert!(large.2 <= 1004 / 16 + 3 * 32, "{} tests of lifted nodes in a scroll frame, for 1004 badges", large.2);
 }

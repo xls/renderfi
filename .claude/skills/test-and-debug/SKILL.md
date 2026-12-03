@@ -97,7 +97,7 @@ RF_SEED=12345 cargo test --release -p renderfi --lib hidden_work -- --nocapture
 
 - A failure prints the seed, every counter that grew and the smallest page that still fails, with its markup. `RF_REDUCE=0` keeps the page as it is, `RF_FRAMES=2,4` looks at some kinds of frames, `RF_HW_TRACE=1` prints each frame drawn.
 - Work that grows with what is hidden is a bug: fix it, or add it to `known()` with the place to fix and a seed, and report it. `RF_KNOWN=1` puts the known cases back, to see whether a fix works.
-- First rule out the test: a hidden row that is not hidden (a page rule that beats `display: none`), a wider text that widens a column, a picture that came in another frame. Then add the fix with a named test of its own; docs/perf-log.md section 22 lists what it found.
+- First rule out the test: a hidden row that is not hidden (a page rule that beats `display: none`), a wider text that widens a column, a picture that came in another frame. Then add the fix with a named test of its own; docs/perf-log.md section 23 lists what it found.
 
 ## The profiler
 
