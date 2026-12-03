@@ -14378,10 +14378,7 @@ impl FrameState {
                 break known;
             }
             path.push(cur);
-            match ctx.node(cur).and_then(|n| n.parent) {
-                Some(p) => cur = p,
-                None => return None,
-            }
+            cur = ctx.node(cur).and_then(|n| n.parent)?;
         };
         for &p in path.iter().rev() {
             at = at.and_then(|(mut off, mut clip)| {

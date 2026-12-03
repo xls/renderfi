@@ -2778,6 +2778,114 @@ Not done:
   frame of one row is about 2 ms either way; the app's 6 ms for it is
   not reproduced, as in section 20.
 
+### 22. Positioned nodes cost what changed (2026-12-03)
+
+Gap 523, fourth round: the part of a landing that grew with the
+positioned nodes of the page, not with the rows that land (section 21,
+"not done"). Three things looked at every positioned node after any
+change of the tree:
+
+- `build_layers` made the lists of lifted nodes (a `z-index`, `fixed`,
+  `sticky`, an absolute box drawn after its in-flow siblings) again from
+  all of them: the path above each one, the stacking context of each,
+  the order of all in the tree.
+- `find_escapes` (gap 560) asked every absolute box of a web page for
+  its containing block again, after any change of a style.
+- The display list asked, for each lifted node of a stacking context,
+  whether it is far from the view (`lifted_far`), in every list: a feed
+  of 500 cards with two badges each made 1,004 tests per frame, also in
+  a scroll frame.
+
+**The lists follow the changes** (`src/lift.rs`). `layers` and
+`lift_path` are kept. `lift_path` is a `PathMap`: each node counts the
+lifted nodes and the children on the path that it holds, so a node
+comes or goes with its way up to the first node that stays. Each node
+on the path keeps what the lists read of it (`lift_key`: it has a style
+and a place, is a span, makes a stacking context, clips, fades, moves,
+its opacity). An update looks at:
+
+- the nodes that came into `lifted` or left it (`lift_log`);
+- the nodes on the path that were put under another parent (the tree
+  marks them `SELECTORS`) or taken out;
+- the nodes on the path that were styled again, placed or no longer
+  placed, or that a widget places (`lift_touch`): when the key changed,
+  the lifted nodes below it are made again;
+- the top layer, and the boxes whose escape changed.
+
+The marked nodes are taken out of their lists and put back in at their
+place: in paint order, so that the next new row comes right after the
+one before it (one test of the place). When most of the lifted nodes
+are new (more than 64, and more than half), the lists are made from all
+of them, in one walk. In tests every update checks the lists, the path,
+the skips of gap 560 and their chunks against lists made from all
+lifted nodes, as `lift_positioned` does.
+
+`find_escapes` follows the same way: `abs_path` has the absolute boxes
+of a web page and the nodes above them, with what `escaped_from` reads
+of each (`abs_key`). Only the boxes that came or left, were styled, or
+have a node above them that was moved or whose key changed are asked
+again. The tests check the result against all boxes.
+
+**Chunks far from the view.** Each list of a stacking context is cut
+into chunks of at most 32 nodes that share a frame: the nearest scroll
+container above them (`overflow: scroll` or `auto`), or the context.
+`lift_entry` finds it on the way up, and makes a node one to test on
+its own when a node between moves it or fades it (a transform, an
+opacity, an effect, a widget that places it). The display list tests a
+chunk at its frame first: its ink (kept, made again when `ink_sync`
+drops the ink of one of its nodes) against the clip there. A clip
+between a node and its frame only makes the node's clip smaller, so a
+chunk outside is all outside. What moves a node without an update, a
+glide, a motion pose, a box that clips and was scrolled by a script,
+turns the test off for the chunks above it (`lift_unsettled`). With the
+tree of the last update, the test whether a lifted node is still below
+its layer (`holds`) is not needed either.
+
+The probe (as in section 21: the instructions of the frame, median of
+3 runs; "Before" is d05917a3, "Now" is the same with this change):
+
+| The frame of | Before | Now |
+|---|---|---|
+| Pass 1, 1 row (2,061 nodes on the page) | 12.07 M | 11.07 M |
+| Pass 1, 20 rows | 134.7 M | 135.2 M |
+| Pass 0, 20 rows into an empty feed | 143.6 M | 143.7 M |
+| Pass 2, 6 rows | 48.1 M | 46.4 M |
+| Pass 3, 1 row (4,659 nodes on the page) | 21.42 M | 18.96 M |
+| Pass 3, the same row a second time | 16.91 M | 14.49 M |
+
+So a landing of one row costs 1 M less on the small page and 2.4 M
+less on the large one. A landing of 20 rows costs about the same:
+there the new rows are most of the work, and putting a node into the
+kept lists and paths costs a little more than making it from nothing.
+
+`scale_bench` (a scroll frame of a feed with a chip in each card,
+`RF_SCALE_N=10,400`): the counts are the same, the display list of
+the frame at 400 cards took 6 us, 28 us before (the document scrolls:
+7 us, 30 us before), as at 10 cards.
+
+Count test: `a_landing_costs_its_own_badges` in
+`src/feed_landing_tests.rs`. A feed of 10 cards and one of 500, each
+card with two lifted badges, in a scroll container: one card lands.
+The work of the lists (`Totals::lifted`: nodes looked at on the path
+and entries made) is 16 for both. The display list after it makes 25
+tests of lifted nodes and chunks with 10 cards and 83 with 500 (1,004
+before); a scroll frame in the middle of the feed makes 115 (1,004
+before). The landing test of the feed page
+(`new_rows_cost_the_same_at_the_end_of_a_long_list`) counts the work
+of the lists too: the same for 12 and for 96 rows.
+
+Not done:
+
+- A frame still tests each chunk of a stacking context: a list of
+  1,000 badges is about 32 tests and the badges of the chunks near the
+  view, not only what is near.
+- `place_in_containing_blocks` still asks every absolute box of a web
+  page whether a box on its way up to its containing block moved, in
+  each update with a layout, and `place_anchored` places every anchored
+  node.
+- Each row that lands adds its absolute boxes and the nodes above them
+  to `abs_path` (about 0.3 M for 20 rows of the probe).
+
 ## Tried, and what came of it
 
 | What | Result |

@@ -201,7 +201,7 @@ pub(crate) struct LiftChunk {
     /// A number no other chunk has (`FrameState::lift_at`).
     id: u32,
     /// The nearest scroll container above each node, or the context: none
-    /// of the nodes between moves the node or fades (`lift_frame`). The
+    /// of the nodes between moves the node or fades (`lift_entry`). The
     /// display list tests the chunk as one there. `NodeId::NULL`: each
     /// node is tested on its own.
     frame: NodeId,
@@ -396,7 +396,7 @@ impl FrameState {
 
     /// Put the entry of `n` into the list of `context`, at its place in
     /// paint order, in a chunk of its frame. `hint`: where the entry
-    /// before it in paint order went (`lift_follow` puts the entries of a
+    /// before it in paint order went (`layers_follow` puts the entries of a
     /// list in in that order). Gives back where the entry went: the next
     /// new row of a landing comes after it, one test of the place.
     fn lift_insert(&mut self, ctx: &Context, context: NodeId, e: Lifted, frame: NodeId, hint: Option<(usize, usize)>) -> (usize, usize) {
