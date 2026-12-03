@@ -34,6 +34,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     add_type(ctx, "date-picker", "box", "A date field (ISO 8601, YYYY-MM-DD) with a popup calendar.",
         &[("on-hover", action::TIP), ("flex-direction", "row"), ("align-items", "center")],
         vec![
+            prop("focus-host", Kind::Bool, true, "The widget has :focus and :focus-visible when its field has them (CSS rules of a page, such as `.text-input:focus`, match it)."),
             s("value", "The date, as YYYY-MM-DD, or empty."),
             s("min", "The first date that can be chosen (YYYY-MM-DD), or empty."),
             s("max", "The last date that can be chosen (YYYY-MM-DD), or empty."),

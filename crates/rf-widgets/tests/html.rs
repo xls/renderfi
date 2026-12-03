@@ -437,7 +437,9 @@ fn widgets_on_a_page_keep_their_boxes() {
         ("plain", r#"[("select", 204.0, 66.0, 81.359375, 24.0), ("select-text", 213.0, 67.0, 47.359375, 22.0), ("svg", 264.35938, 70.0, 16.0, 16.0), ("option", 204.0, 66.0, 0.0, 0.0), ("option", 204.0, 66.0, 0.0, 0.0)]"#),
         ("cb", r#"[("checkbox", 290.0, 42.0, 200.0, 42.0), ("check-box", 311.0, 56.0, 14.0, 14.0), ("svg", 310.0, 55.0, 16.0, 16.0), ("check-label", 290.0, 42.0, 0.0, 0.0)]"#),
         ("combo", r#"[("combo-box", 494.0, 62.0, 194.0, 22.0), ("combo-input", 495.0, 62.0, 172.0, 22.0), ("combo-arrow", 667.0, 64.0, 18.0, 18.0), ("option", 494.0, 62.0, 0.0, 0.0)]"#),
-        ("date", r#"[("date-picker", 0.0, 110.0, 154.0, 22.0), ("date-input", 1.0, 112.5, 132.0, 17.0), ("date-button", 133.0, 112.0, 18.0, 18.0)]"#),
+        // (the field has the page's font, as the combo-box has: before gap 592 it was
+        // 12 px monospace, so the placeholder was narrower and the line 17 high)
+        ("date", r#"[("date-picker", 0.0, 110.0, 194.0, 22.0), ("date-input", 1.0, 110.0, 172.0, 22.0), ("date-button", 173.0, 112.0, 18.0, 18.0)]"#),
     ];
     for (id, want) in before {
         assert_eq!(format!("{:?}", boxes_under(&t, id)), want, "#{id}");
@@ -606,4 +608,64 @@ fn a_number_input_asks_for_the_decimal_keyboard() {
     t.ui.update(800.0, 600.0);
     let hints = t.ui.text_input_hints().expect("the inner field takes text");
     assert_eq!((hints.keyboard, hints.enter), (renderfi::Keyboard::Decimal, renderfi::EnterKey::Done));
+}
+
+/// A date field takes its font, color and letter spacing from the page's
+/// rules as a text field does (Litty gap 592: it was monospace), and the
+/// page's `:focus` style, not a skin box, shows the focus.
+#[test]
+fn a_date_input_takes_the_font_and_color_of_the_page() {
+    let t = Test::open(
+        r#"<link rel="preset" href="html">
+<body>
+  <style>
+    .text-input { font: 15px "Noto Serif", serif; font-weight: 600; letter-spacing: 1px; color: #123456; width: 220px }
+    .text-input:focus { outline: none; box-shadow: 0 0 0 3px #ff0000 }
+  </style>
+  <input id="t" class="text-input" type="text" value="x">
+  <input id="d" class="text-input" type="date" value="2026-12-03">
+</body>"#,
+    );
+    for p in ["font-family", "font-size", "font-weight", "letter-spacing", "color"] {
+        let want = t.computed(&css("#t"), p);
+        assert_eq!(t.computed(&css("#d"), p), want, "the picker {p}");
+        assert_eq!(t.computed(&css("#d date-input"), p), want, "the field {p}");
+    }
+}
+
+/// The picker has `:focus` while its field is typed in: a page's rule
+/// shows the focus (and `outline: none` turns the skin's ring off), the
+/// skin's ring shows when the page has no rule; both as on a text input.
+#[test]
+fn a_date_input_shows_the_page_focus_style() {
+    let mut t = Test::open(
+        r#"<link rel="preset" href="html">
+<body>
+  <style>
+    .text-input { width: 220px }
+    .text-input:focus { outline: none; box-shadow: 0 0 0 3px #ff0000 }
+  </style>
+  <input id="t" class="text-input" type="text">
+  <input id="d" class="text-input" type="date">
+  <input id="plain" type="date">
+</body>"#,
+    );
+    let shadow = |t: &Test, sel: &str| t.ui.format_value(&t.computed(&css(sel), "box-shadow"));
+    let none = shadow(&t, "#d");
+    t.focus(&css("#d date-input"));
+    t.frame();
+    assert!(t.is_focused(&css("#d")));
+    let page = shadow(&t, "#t");
+    t.focus(&css("#t"));
+    t.frame();
+    let page_text = shadow(&t, "#t");
+    t.focus(&css("#d date-input"));
+    t.frame();
+    assert_ne!(shadow(&t, "#d"), none, "the page's focus style reaches the date field");
+    assert_eq!(shadow(&t, "#d"), page_text, "as a text input has it ({page})");
+    assert!(shadow(&t, "#d").contains("255") || shadow(&t, "#d").contains("ff0000"), "{}", shadow(&t, "#d"));
+    // no rule of the page: the skin's ring (the same as a button's)
+    t.focus(&css("#plain date-input"));
+    t.frame();
+    assert!(!shadow(&t, "#plain").is_empty() && shadow(&t, "#plain") != "none", "{}", shadow(&t, "#plain"));
 }
