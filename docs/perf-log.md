@@ -2778,6 +2778,64 @@ Not done:
   frame of one row is about 2 ms either way; the app's 6 ms for it is
   not reproduced, as in section 20.
 
+### 22. A guard against hidden work (2026-12-03)
+
+The rule: a frame costs what is on screen, and an idle frame costs
+nothing. Sections 15 to 21 found cases of the rule one by one. The
+guard looks for them at random: `crates/renderfi/src/hidden_work_tests.rs`.
+
+It builds a random page (HTML preset or renderfi markup) from scroll
+containers, the document scroller, 2D, 3D and moving transforms,
+layers, `z-index`, fixed, sticky and absolute boxes, boxes that escape
+a clip, `content-visibility`, `visibility: hidden`, pictures, text,
+intersection observers, animations and transitions. Then it builds the
+same page with 120 rows more in each place that hides them: below the
+fold of a scroll box and of the document, outside a clip, in
+`display: none`, far away under a transform, in a closed `details` and
+`dialog`, in hidden tabs, under `content-visibility: hidden`. Both run
+the same frames: idle, pointer moves with a hover, a small change of
+style in view, scroll frames of the boxes and of the document, and
+animation frames. Counted per kind of frame: nodes styled, rules
+tested, nodes laid out, sizes measured, texts shaped, nodes painted,
+display list commands, pictures placed and decoded, observer checks,
+nodes the hit test visits, and the GPU builder's draw calls, instances,
+passes and pictures (`FrameCounter`). No counter may grow with the
+extra content, and the idle frame must be all zero. The only slack is
+one GPU instance and one draw call per frame drawn (a scroll bar's
+thumb has another length).
+
+60 cases run in the merge gate (1.6 s); `RF_CASES=3000` took 81 s and
+passed. A failure prints the seed, the counters that grew and the
+smallest page that still fails, with its markup.
+
+Found and fixed (each a commit with a named test):
+
+| What | Counter, before | Test |
+|---|---|---|
+| A closed `details` showed rows with a `display` of their own (the preset's rule was in its layer, and a page rule won) | a parity bug: the rows were laid out and painted | `a_closed_details_hides_content_with_a_display_of_its_own` |
+| The image pass placed every picture below a sticky, a fixed or a lifted box one by one; a page with an opacity layer lifts every positioned row | pictures placed per change in view: 60 rows 60, 300 rows 300; now the same | `pictures_in_sticky_hidden_and_lifted_boxes_are_not_placed_by_a_change_in_view` |
+| The intersection observers measured every row of a group near the view (64), every hidden row of a shown parent, and every row below a lifted box | rows measured in four paint frames: 8 rows 32, 200 rows 800; now the same | `rows_far_from_the_view_are_not_measured_in_a_frame_that_paints` |
+
+Found and not fixed (left out of the extra content in `known()`, with
+the place to fix and a seed; `RF_KNOWN=1` puts them back):
+
+- A box with a `z-index` in a `display: none` box is still a lifted
+  box of its stacking context: each repaint walks toward it (layers.rs,
+  `build_layers`). 120 hidden badges: 120 more nodes painted a frame.
+- Boxes with a `z-index` that escape a clip (gap 560) to a place far
+  off the page are painted and hit tested in every frame (`lifted_far`).
+- Below a 3D transform nothing is left out: rows moved far away are
+  painted, lifted boxes far below the view are walked, the image pass
+  places every picture, the observers measure every row.
+- Below a moving transform (an animation) the kept pieces hold all of
+  the subtree: rows far away are in every frame's display list.
+- Below any transform, and below a sticky or a fixed box, the
+  intersection observers measure every row (`near_nodes`,
+  `observer_view`).
+- Animations of nodes that are not on screen run in every frame: styles,
+  layout and paint (120 pulsing rows below the fold: 600 nodes styled
+  and 120 laid out a frame).
+
 ## Tried, and what came of it
 
 | What | Result |

@@ -2246,6 +2246,9 @@ impl Default for Ui {
 mod incremental_tests;
 #[cfg(test)]
 mod feed_landing_tests;
+// the guard against hidden work: extra content off screen costs a frame nothing
+#[cfg(all(test, feature = "html-preset", feature = "observers", feature = "animations", feature = "jpeg"))]
+mod hidden_work_tests;
 #[cfg(test)]
 mod anchor_pos_tests;
 // bug hunt 2026-11-28: more random differential tests (tests only)

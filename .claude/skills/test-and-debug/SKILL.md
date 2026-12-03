@@ -22,6 +22,7 @@ Read [testing.md](../../../docs/guide/testing.md) and [troubleshooting.md](../..
 | does it still look the same? | a golden: a `.txt` file and a `.hash` file |
 | does a page still lay out as in Chromium where a port found a gap? | the web probes: `crates/renderfi/tests/web_probes.rs` |
 | does a change keep every incremental path right? | the random tests with `RF_SEED` and `RF_CASES` |
+| does a frame do work for what is not on screen? | the guard against hidden work: `hidden_work_tests.rs` |
 | why is it slow, where does a frame go? | the profiler, the benches |
 | why does a rule not apply? | the inspector, `rf-inspect` |
 | what does the window system say? | `RF_PLATFORM_LOG=1`, on the user's machine |
@@ -83,6 +84,20 @@ RF_SEED=12345 cargo test --release -p renderfi random_changes_match_a_full_updat
 - After a change to style, layout, text or the display list, run a long case count once.
 - When a random test finds a bug, add the small case as a named test. The seed alone is not a regression test.
 - Other random tests: `crates/renderfi/tests/bughunt_ui_fuzz.rs` (`RF_SECONDS`, `RF_ONLY`, `RF_KNOWN`), `crates/renderfi/tests/fuzz_documents.rs`, `crates/rf-layout/src/tests/incremental.rs`.
+
+## The guard against hidden work
+
+A frame costs what is on screen; an idle frame costs nothing. `crates/renderfi/src/hidden_work_tests.rs` builds a random page twice, the second time with many rows more where they do not show (below the fold, outside a clip, `display: none`, far under a transform, closed `details` and `dialog`, hidden tabs, `content-visibility: hidden`), runs the same frames on both (idle, pointer moves, a style change in view, scroll frames, animation frames) and fails when a count grows: nodes styled, laid out and painted, display list commands, pictures placed and decoded, observer checks, hit test visits, GPU draw calls, instances and passes (`FrameCounter`).
+
+```sh
+cargo test --release -p renderfi --lib hidden_work                    # 60 cases, the merge gate
+RF_CASES=3000 RF_ALL=1 cargo test --release -p renderfi --lib hidden_work   # a long run, every failure
+RF_SEED=12345 cargo test --release -p renderfi --lib hidden_work -- --nocapture
+```
+
+- A failure prints the seed, every counter that grew and the smallest page that still fails, with its markup. `RF_REDUCE=0` keeps the page as it is, `RF_FRAMES=2,4` looks at some kinds of frames, `RF_HW_TRACE=1` prints each frame drawn.
+- Work that grows with what is hidden is a bug: fix it, or add it to `known()` with the place to fix and a seed, and report it. `RF_KNOWN=1` puts the known cases back, to see whether a fix works.
+- First rule out the test: a hidden row that is not hidden (a page rule that beats `display: none`), a wider text that widens a column, a picture that came in another frame. Then add the fix with a named test of its own; docs/perf-log.md section 22 lists what it found.
 
 ## The profiler
 
