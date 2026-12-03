@@ -894,7 +894,7 @@ impl Ui {
                 let slop = self.drag_slop();
                 // a container that the press stopped follows at once, when
                 // the move goes along an axis that it may and can scroll
-                let again = d.caught.filter(|&c| (dx, dy) != (0.0, 0.0) && self.holds_drag(c, d.start, dx, dy));
+                let again = d.caught.filter(|&c| (dx, dy) != (0.0, 0.0) && self.holds_drag(c, d.start, dx, dy) && self.pan_claimant(dx, dy).is_none());
                 if again.is_none() && dx.hypot(dy) < slop {
                     return false;
                 }
@@ -1044,8 +1044,13 @@ impl Ui {
     /// keeps it for its rubber band. `pan` is the innermost pan recognizer
     /// that may take the drag: it takes it when the walk reaches it first.
     /// When nothing takes it, the innermost container that may take this
-    /// pan does (its rubber band).
+    /// pan does (its rubber band). A recognizer that claims the drag
+    /// (`gesture-claim`: the page's `preventDefault`) takes it before
+    /// every container.
     pub(crate) fn drag_owner(&self, start: NodeId, dx: f32, dy: f32, pan: Option<NodeId>) -> Option<DragOwner> {
+        if pan.is_some() && self.pan_claimant(dx, dy).is_some() {
+            return Some(DragOwner::Pan);
+        }
         let tree = self.ctx.tree();
         let vertical = dy.abs() > dx.abs();
         let mut edge = None;

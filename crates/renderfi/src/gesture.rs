@@ -468,6 +468,28 @@ impl Ui {
         a.members.iter().find(|m| !m.out && m.axis.takes(dx, dy)).map(|m| m.node)
     }
 
+    /// The innermost pan recognizer of the press that may still take a
+    /// drag by (dx, dy) and claims it from the scroll containers inside
+    /// it (`gesture-claim`).
+    pub(crate) fn pan_claimant(&self, dx: f32, dy: f32) -> Option<NodeId> {
+        let a = self.input.gesture.as_ref().filter(|a| !a.lost && a.won.is_none() && !a.long_fired)?;
+        a.members.iter().find(|m| !m.out && m.axis.takes(dx, dy) && self.claims_drag(m.node, dx, dy)).map(|m| m.node)
+    }
+
+    /// The `gesture-claim` of `node` names the way of a move by (dx, dy):
+    /// `up`, `down`, `left` or `right`, its axis (`x`, `y`) or `all`.
+    /// Read now, not at the press: the app's "press" action may set it.
+    fn claims_drag(&self, node: NodeId, dx: f32, dy: f32) -> bool {
+        let Some(Value::String(claim)) = self.ctx.get_set(node, atoms::GESTURE_CLAIM) else { return false };
+        let (way, axis) = match (dy.abs() >= dx.abs(), dx < 0.0, dy < 0.0) {
+            (true, _, true) => ("up", "y"),
+            (true, _, false) => ("down", "y"),
+            (false, true, _) => ("left", "x"),
+            (false, false, _) => ("right", "x"),
+        };
+        claim.split_ascii_whitespace().any(|w| w == way || w == axis || w == "all")
+    }
+
     /// The pointer moved with the primary button down. Decides the arena
     /// and sends the pan actions. True when a pan has the pointer.
     pub(crate) fn gesture_move(&mut self, x: f32, y: f32, out: &mut Vec<Action>) -> bool {

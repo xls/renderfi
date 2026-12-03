@@ -235,6 +235,7 @@ A drag that starts in a scroll container goes up the tree to the first node that
 
 - **A container that can scroll that way takes it.** A list that has scrolled down takes a drag down; a list at its top takes a drag up.
 - **A container at its edge that way passes it on**: to the container around it, or to a pan recognizer (`on-pan`, `on-swipe`) around it whose axis takes the move. So a drawer with `on-pan` moves when the finger pulls down in its list and the list is at its top, and the list scrolls in every other case. A recognizer inside the container still comes first: a row that swipes sideways in a vertical list takes the sideways drags.
+- **A recognizer that claims the drag takes it first.** `gesture-claim` on a node with `on-pan` or `on-swipe` names the drags it takes also from a container inside it that could scroll that way: `up`, `down`, `left`, `right` (the way the pointer moves), `x`, `y` or `all`. This is what a web page does with `preventDefault` in its `touchmove` handler. A drawer that rests below its top stop has `gesture-claim="up"`: a push up on its list makes the drawer taller, and the list scrolls only when the drawer is at its top and the app has taken the claim away. The claim is read at the first move past the threshold, so a binding (`gesture-claim={drawer.claim}`) or the app's "press" action can set it for each drag. No claim: nothing changes, and nothing waits.
 - **`overscroll-behavior: contain` or `none` stops the walk** on that axis: the container keeps the drag (its rubber band), and nothing around it moves.
 - **`touch-action`** of the nodes from the press up to a container says which pans the container may take; one it may not take goes on up. The drag then moves the container only along the axes it may take. A recognizer around a list never takes a drag from the list while the list can scroll that way, whatever its own `touch-action` says.
 - **The node under the press does not matter** for a finger or a pen: a button, a link, a video, a node with `on-click`. Only what uses the drag itself keeps it: `on-drag`, a `draggable` node with `drag-data`, a pointer capture, a native widget that used the press. See [Touch and pens](markup.md#touch-and-pens).
@@ -252,6 +253,15 @@ The wheel and the touchpad do not pan: they scroll, and chain from container to 
   <div class="list" style="flex: 1; min-height: 0; overflow-y: auto">...</div>
 </div>
 ```
+
+A drawer with stops claims the push up while it can still grow:
+
+```html
+<link rel="preset" href="html">
+<div id="drawer" on-pan="drawer.pan" gesture-axis="y" gesture-claim={drawer.claim}>...</div>
+```
+
+The app sets `drawer.claim` to `up` while the drawer is below its top stop, and to an empty text at the top stop.
 
 To test it headless, drag with a finger: `TestApp::touch_drag_by(id("list"), 0.0, 80.0)` ([Testing](testing.md)); `crates/rf-testkit/tests/scroll_chain.rs` has the cases.
 

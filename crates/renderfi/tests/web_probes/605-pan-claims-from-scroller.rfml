@@ -1,0 +1,18 @@
+<!-- Gap 605: a pan recognizer claims a drag that starts in a scroll container which could scroll that
+     way. The web's drawers with stops take a finger's upward drag on their list while they rest below
+     their tallest stop, and grow; the list scrolls only once the drawer is at its top. The page does it
+     with `preventDefault` in its own touchmove, decided on the first move.
+     renderfi: `gesture-claim="up"` on the recognizer (the app sets it while the drawer is below its
+     top stop, by a binding or in its "press" action). Without it the list scrolls (70 px).
+     Chromium (a touch drag of 80 px up from the list at its top): the panel grows 80 px (300 to 380),
+     the list stays at 0. The step (web_probes.rs `push_panel`) drags with a finger and sets the
+     panel's height from the pan, as the app does. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<div id="panel" on-pan="panel.pan" gesture-axis="y" gesture-claim="up" style="position: absolute; left: 0; right: 0; bottom: 0; height: 300px; background: #333; display: flex; flex-direction: column">
+  <div style="height: 40px; background: #555"></div>
+  <div id="list" style="flex: 1; min-height: 0; overflow-y: auto">
+    <div id="content" style="height: 800px; background: linear-gradient(#a33, #33a)"></div>
+  </div>
+</div>
+</body>

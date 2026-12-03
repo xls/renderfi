@@ -257,3 +257,111 @@ fn the_wheel_chains_to_the_outer_scroller_and_never_pans() {
         assert_eq!((scroll_top(&app, "list"), scroll_top(&app, "page")), (100.0, page), "contain {contain}");
     }
 }
+
+// ---- gesture-claim (gap 605) ----------------------------------------------------------
+
+/// Gap 605 of the port: a drawer below its top stop takes a push up on
+/// its list, though the list could scroll that way (the web: the page's
+/// `preventDefault` in its touchmove). Chromium: the panel grows 80 px,
+/// the list stays at 0.
+#[test]
+fn a_recognizer_that_claims_up_takes_the_drag_from_a_list_that_could_scroll() {
+    both(r#"gesture-axis="y" gesture-claim="up""#, "", |app, touch| {
+        // the list at its top, up: the panel, all 80 px
+        let a = drag(app, touch, "list", 0.0, -80.0);
+        assert_eq!(pans(&a).first(), Some(&"pan-start"), "touch {touch}: {:?}", a.names());
+        assert_eq!(pans(&a).last(), Some(&"pan-end"));
+        assert_eq!(pan_dy(&a), -80.0);
+        assert_eq!(scroll_top(app, "list"), 0.0, "the list stays");
+        // the list has scrolled, down: not claimed, the list scrolls
+        set_scroll_top(app, "list", 200.0);
+        let a = drag(app, touch, "list", 0.0, 80.0);
+        assert!(pans(&a).is_empty(), "touch {touch}: {:?}", a.names());
+        assert_eq!(scroll_top(app, "list"), 120.0 + slop(touch));
+        // the drawer is at its top stop: the app takes the claim away, and up scrolls the list
+        let panel = app.node(&id("panel"));
+        app.ui.set(panel, "gesture-claim", "").unwrap();
+        set_scroll_top(app, "list", 0.0);
+        let a = drag(app, touch, "list", 0.0, -80.0);
+        assert!(pans(&a).is_empty(), "touch {touch}: {:?}", a.names());
+        assert_eq!(scroll_top(app, "list"), 80.0 - slop(touch));
+    });
+}
+
+/// The claim is read when the press passes the threshold: the app can
+/// make it in its "press" action, drag by drag.
+#[test]
+fn a_claim_made_in_the_press_action_takes_that_drag() {
+    use renderfi::{Input, PointerEvent, PointerKind, PointerPhase};
+    for claim in [true, false] {
+        let mut app = sheet(r#"gesture-axis="y" on-press="panel.press""#, "");
+        let panel = app.node(&id("panel"));
+        let finger = |phase, y: f32| Input::Pointer(PointerEvent { phase, x: 200.0, y, kind: PointerKind::Touch, id: 1, ..Default::default() });
+        let mut seen = app.send(finger(PointerPhase::Down, 450.0)).0;
+        assert!(seen.iter().any(|a| &*a.name == "panel.press"), "the press action comes first");
+        if claim {
+            app.ui.set(panel, "gesture-claim", "up").unwrap();
+        }
+        for i in 1..=4 {
+            seen.extend(app.send(finger(PointerPhase::Move, 450.0 - 20.0 * i as f32)).0);
+        }
+        seen.extend(app.send(finger(PointerPhase::Up, 370.0)).0);
+        app.settle();
+        let seen = Actions(seen);
+        if claim {
+            assert_eq!((pans(&seen).last(), pan_dy(&seen)), (Some(&"pan-end"), -80.0));
+            assert_eq!(scroll_top(&app, "list"), 0.0);
+        } else {
+            assert!(pans(&seen).is_empty());
+            assert_eq!(scroll_top(&app, "list"), 70.0);
+        }
+    }
+}
+
+/// A sideways recognizer in a page that scrolls up and down, around a
+/// list of cards that scrolls sideways: with `gesture-claim="x"` the
+/// sideways drags are the recognizer's, and the page still scrolls.
+#[test]
+fn a_claim_on_a_sideways_pan_takes_the_drag_from_a_sideways_list() {
+    for (claim, touch) in [("x", true), ("x", false), ("left", true), ("", true)] {
+        let mouse = if touch { "" } else { "scroll-drag: mouse;" };
+        let markup = format!(
+            r#"<link rel="preset" href="html">
+<body style="margin: 0">
+<div id="page" style="position: absolute; inset: 0; overflow-y: auto; {mouse}">
+  <div id="swipe" on-pan="panel.pan" gesture-axis="x" gesture-claim="{claim}" style="height: 200px">
+    <div id="rail" style="display: flex; height: 200px; overflow-x: auto; {mouse}"><div style="flex: none; width: 1200px; height: 200px"></div></div>
+  </div>
+  <div style="height: 2000px"></div>
+</div>
+</body>"#
+        );
+        let mut app = TestApp::markup(&markup, (400.0, 600.0));
+        let left = |app: &TestApp<Widgets>| app.ui.scroll_offset(app.node(&id("rail"))).0;
+        // to the left: claimed, or the list of cards scrolls
+        let a = drag(&mut app, touch, "rail", -80.0, 0.0);
+        if claim.is_empty() {
+            assert!(pans(&a).is_empty(), "no claim: {:?}", a.names());
+            assert_eq!(left(&app), 80.0 - slop(touch));
+        } else {
+            assert_eq!(pans(&a).last(), Some(&"pan-end"), "claim {claim}, touch {touch}: {:?}", a.names());
+            assert_eq!((left(&app), scroll_top(&app, "page")), (0.0, 0.0), "claim {claim}: nothing scrolls");
+        }
+        // to the right from a list that has scrolled: `left` does not claim it
+        let rail = app.node(&id("rail"));
+        app.ui.scroll_to(rail, renderfi::ScrollOptions { x: Some(300.0), behavior: renderfi::ScrollBehavior::Instant, ..Default::default() });
+        app.frame();
+        let a = drag(&mut app, touch, "rail", 80.0, 0.0);
+        if claim == "x" {
+            assert_eq!(pans(&a).last(), Some(&"pan-end"), "x claims both ways");
+            assert_eq!(left(&app), 300.0);
+        } else {
+            assert!(pans(&a).is_empty(), "claim {claim:?}: {:?}", a.names());
+            assert_eq!(left(&app), 220.0 + slop(touch));
+        }
+        // up: the page scrolls, whatever the claim
+        let a = drag(&mut app, touch, "rail", 0.0, -80.0);
+        assert!(pans(&a).is_empty());
+        assert_eq!(scroll_top(&app, "page"), 80.0 - slop(touch), "claim {claim:?}, touch {touch}");
+    }
+}

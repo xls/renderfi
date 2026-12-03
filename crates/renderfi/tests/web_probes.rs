@@ -217,6 +217,18 @@ fn drag_from_each(ui: &mut Ui, size: (f32, f32)) {
     assert_eq!((ui.scroll_offset(rail), ui.scroll_offset(list)), ((200.0 - renderfi::TOUCH_SLOP, 0.0), (0.0, 0.0)), "a finger drags a card sideways");
 }
 
+/// Gap 605: a finger pushes 80 px up on the list at its top; the panel
+/// claims the drag (`gesture-claim="up"`) and the app makes it taller by
+/// the pan. The list does not scroll.
+fn push_panel(ui: &mut Ui, size: (f32, f32)) {
+    let acts = touch_drag(ui, size, "list", (0.0, -80.0));
+    let dy = acts.iter().rev().find(|a| &*a.name == "panel.pan").map_or(0.0, |a| a.dy);
+    assert_eq!(ui.scroll_offset(ui.find("list").unwrap()), (0.0, 0.0), "the list stays");
+    let panel = ui.find("panel").unwrap();
+    ui.set_style(panel, &format!("position: absolute; left: 0; right: 0; bottom: 0; height: {}px; background: #333; display: flex; flex-direction: column", 300.0 - dy)).unwrap();
+    ui.update(size.0, size.1);
+}
+
 /// Gap 532: a flick up on the list, and while it still flings a swipe of
 /// 200 px to the left on the box; the app moves the box by the pan.
 fn swipe_during_fling(ui: &mut Ui, size: (f32, f32)) {
@@ -353,6 +365,8 @@ const PROBES: &[Probe] = &[
     // a finger that starts on any element scrolls the page, and a card of a sideways list scrolls the list
     // (gap 533; Chromium: 185 from every box with its slop of 15 px, renderfi 190 with its 10 px)
     probe("533-touch-drag-from-any-element.rfml", 400.0, 800.0, &["#list sy = 0", "#rail sx = 0"]).then(drag_from_each),
+    // a recognizer that claims a push up takes it from its list (gap 605; Chromium: the panel 300 -> 380, the list stays)
+    probe("605-pan-claims-from-scroller.rfml", 400.0, 600.0, &["no warnings", "#panel h = 380", "#panel sy = 220", "#content sy = #list sy"]).then(push_panel),
     // a swipe that starts while the page still flings pans (gap 532): the touch stops the fling
     probe("532-swipe-during-fling.rfml", 400.0, 800.0, &["#swipe sx = -200"]).then(swipe_during_fling),
     // a flex: 1 item keeps its min-content width (Chromium 186, 190 + 190)
