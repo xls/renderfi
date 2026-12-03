@@ -1384,7 +1384,7 @@ fn set_window(e: &mut pf::Event, id: pf::WindowId) {
     use pf::Event::*;
     match e {
         Resized { window, .. } | CloseRequested { window } | RedrawRequested { window } | Focused { window, .. } | PointerMoved { window, .. } | PointerLeft { window }
-        | PointerButton { window, .. } | Pointer { window, .. } | Wheel { window, .. } | Key { window, .. } | Text { window, .. } | ImePreedit { window, .. } | Clipboard { window, .. }
+        | PointerButton { window, .. } | Pointer { window, .. } | Wheel { window, .. } | Key { window, .. } | Text { window, .. } | ImePreedit { window, .. } | Autofill { window, .. } | Clipboard { window, .. }
         | ClipboardData { window, .. } | DragEnter { window, .. } | DragMove { window, .. } | DragLeave { window } | Drop { window, .. } | DragEnded { window, .. }
         | ScrollPhase { window, .. } | Pinch { window, .. } | Frame { window, .. } | Presented { window, .. } | PointerDelta { window, .. } | PointerLockChanged { window, .. } => *window = id,
         // an app-wide change names no window

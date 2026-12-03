@@ -1865,6 +1865,10 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
+    {"kind": "function", "name": "rfFinishAutofill", "group": "ui", "method": "finishAutofill", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "The form that the system fills in (iOS, Android: the fields with an autocomplete field name around the edited field) is over now. save true: its values were sent and taken (a sign-in went through), so the system may offer to save them (iOS: Save password?). False: forget them. Call it when the app sends the values without a submit action of the form, or keeps the form on the screen after it was sent; a form that was sent with a submit action and then goes away is saved without this call. Nothing happens without such a form, and on the desktop.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "save", "type": "RfBool32", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
     {"kind": "function", "name": "rfNextAction", "group": "ui", "method": "nextAction", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Take the next queued action, or RF_EMPTY.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pAction", "type": "RfAction*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""}

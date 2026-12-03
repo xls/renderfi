@@ -4787,6 +4787,7 @@ pub type PFN_rfSetSubpixelOrder = unsafe extern "C" fn(RfContext, RfSubpixelOrde
 pub type PFN_rfSetTextContrast = unsafe extern "C" fn(RfContext, f32) -> RfResult;
 pub type PFN_rfSetClipboardKeys = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
 pub type PFN_rfFocus = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
+pub type PFN_rfFinishAutofill = unsafe extern "C" fn(RfContext, RfBool32) -> RfResult;
 pub type PFN_rfNextAction = unsafe extern "C" fn(RfContext, *mut RfAction) -> RfResult;
 pub type PFN_rfRenderToImage = unsafe extern "C" fn(RfContext, *const RfRenderToImageInfo, *mut *const u8, *mut usize) -> RfResult;
 pub type PFN_rfTraceSetEnabled = unsafe extern "C" fn(u32);
@@ -5182,6 +5183,7 @@ pub struct Api {
     pub rfSetTextContrast: PFN_rfSetTextContrast,
     pub rfSetClipboardKeys: PFN_rfSetClipboardKeys,
     pub rfFocus: PFN_rfFocus,
+    pub rfFinishAutofill: PFN_rfFinishAutofill,
     pub rfNextAction: PFN_rfNextAction,
     pub rfRenderToImage: PFN_rfRenderToImage,
     pub rfTraceSetEnabled: PFN_rfTraceSetEnabled,
@@ -5587,6 +5589,7 @@ impl Api {
             rfSetTextContrast: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetTextContrast>(f("rfSetTextContrast")?) },
             rfSetClipboardKeys: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetClipboardKeys>(f("rfSetClipboardKeys")?) },
             rfFocus: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFocus>(f("rfFocus")?) },
+            rfFinishAutofill: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfFinishAutofill>(f("rfFinishAutofill")?) },
             rfNextAction: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNextAction>(f("rfNextAction")?) },
             rfRenderToImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRenderToImage>(f("rfRenderToImage")?) },
             rfTraceSetEnabled: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTraceSetEnabled>(f("rfTraceSetEnabled")?) },

@@ -6204,6 +6204,13 @@ void g_rfFocus(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfFocus", r); return; }
 }
 
+void g_rfFinishAutofill(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfBool32 v0 = (RfBool32)(gen->GetArgByte(0) != 0);
+    RfResult r = rfFinishAutofill(self, v0);
+    if (r < 0) { fail("rfFinishAutofill", r); return; }
+}
+
 void g_rfNextAction(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfAction o1{};
@@ -11242,6 +11249,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"UiStyles", nullptr, "void setTextContrast(float contrast)", g_rfSetTextContrast, 0},
         {"Context", nullptr, "void setClipboardKeys(bool enabled)", g_rfSetClipboardKeys, 0},
         {"Node", nullptr, "void focus()", g_rfFocus, 0},
+        {"Context", nullptr, "void finishAutofill(bool save)", g_rfFinishAutofill, 0},
         {"Context", nullptr, "bool nextAction(Action &out action)", g_rfNextAction, 0},
         {"Context", nullptr, "array<uint8>@ renderToImage(const RenderToImageInfo &in info)", g_rfRenderToImage, RfFeatureFlags(RF_FEATURE_CPU_RENDERER_BIT)},
         {nullptr, "trace", "void setEnabled(uint enabled)", g_rfTraceSetEnabled, 0},
@@ -12476,6 +12484,7 @@ const DocEntry kDocs[] = {
     {"Context::commitTransaction", "Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction."},
     {"Context::createNode", "Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame."},
     {"Context::enableWidgets", "Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin."},
+    {"Context::finishAutofill", "The form that the system fills in (iOS, Android: the fields with an autocomplete field name around the edited field) is over now. save true: its values were sent and taken (a sign-in went through), so the system may offer to save them (iOS: Save password?). False: forget them. Call it when the app sends the values without a submit action of the form, or keeps the form on the screen after it was sent; a form that was sent with a submit action and then goes away is saved without this call. Nothing happens without such a form, and on the desktop."},
     {"Context::getImeArea", "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none."},
     {"Context::getLastError", "The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread."},
     {"Context::getNodeById", "The node whose id property is `id` (markup: id='save'). Node 0 and RF_EMPTY when there is none."},

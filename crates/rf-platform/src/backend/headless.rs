@@ -67,6 +67,9 @@ struct WindowState {
     redraw_queued: bool,
     last_frame: Option<(Vec<u32>, u32, u32)>,
     ime: ImeState,
+    /// The fields a system would have (`set_autofill`), and every step so far.
+    autofill: crate::autofill::Sync,
+    autofill_log: Vec<crate::autofill::Op>,
     drag: DragState,
     /// The parent of a popup.
     popup_parent: Option<WindowId>,
@@ -345,6 +348,8 @@ impl BackendImpl for HeadlessBackend {
             redraw_queued: false,
             last_frame: None,
             ime: ImeState::default(),
+            autofill: Default::default(),
+            autofill_log: Vec::new(),
             drag: DragState::default(),
             popup_parent: desc.popup.map(|p| p.parent),
             mapped: false,
@@ -406,6 +411,13 @@ impl BackendImpl for HeadlessBackend {
         }
         if let Event::PointerButton { window, pressed: true, .. } = event {
             st.close_popups_outside(window);
+        }
+        // the pretend system filled a field in (or the user typed in it)
+        if let Event::Autofill { window, field, text, selection } = &event
+            && let Some(w) = st.windows.get_mut(&window.0)
+            && let Some(slot) = w.autofill.slot_of(*field)
+        {
+            w.autofill.reported(slot, text, *selection);
         }
         match event {
             Event::Lifecycle { change: Lifecycle::Online, .. } => st.offline = false,
@@ -809,6 +821,23 @@ impl WindowImpl for HeadlessWindow {
 
     fn ime_state(&self) -> Option<ImeState> {
         self.state.borrow().windows.get(&self.id.0).map(|w| w.ime)
+    }
+
+    fn takes_autofill(&self) -> bool {
+        true
+    }
+
+    /// Recorded: every field with a field name gets a field of the
+    /// pretend system.
+    fn set_autofill(&mut self, state: &rf_util::autofill::FormState) {
+        if let Some(w) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
+            let ops = w.autofill.update(state, |_| true);
+            w.autofill_log.extend(ops);
+        }
+    }
+
+    fn autofill_log(&self) -> Option<Vec<crate::autofill::Op>> {
+        self.state.borrow().windows.get(&self.id.0).map(|w| w.autofill_log.clone())
     }
 }
 

@@ -10,6 +10,9 @@
 // - the window's insets: the system bars, the camera cutout, the keyboard
 // - the keyboard on the screen: a hidden text view with an
 //   InputConnection, set up from the focused field's hints
+// - autofill: the fields of the form the user is in are the virtual
+//   children of that view, so the autofill service (Google, a password
+//   manager) fills them in and offers to save them
 // - immersive mode: the system's bars hidden (Window::set_fullscreen)
 // - haptics, the clipboard
 // - the services of rf-services (crates/rf-services/src/backend/android.rs):
@@ -33,6 +36,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
@@ -41,12 +45,16 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.text.InputType;
+import android.util.SparseArray;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewStructure;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.autofill.AutofillManager;
+import android.view.autofill.AutofillValue;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -63,7 +71,12 @@ public class RenderfiActivity extends NativeActivity {
     // the focused field's hints (Window::set_text_input)
     private int keyboard, enter, capitalize;
     private boolean autocorrect, secure, multiline;
-    private String autofill = "";
+    // the fields the autofill service may fill in (Window::set_autofill):
+    // seven numbers per field (FILL_NUMBERS), its hint and its text
+    private int[] fillNumbers = new int[0];
+    private String[] fillHints = new String[0];
+    private String[] fillTexts = new String[0];
+    private static final int FILL_NUMBERS = 7;
     // the requests of the document picker: Android's request code -> ours
     private final HashMap<Integer, Long> picks = new HashMap<>();
     private int nextCode = 1000;
@@ -89,7 +102,10 @@ public class RenderfiActivity extends NativeActivity {
         super.onCreate(saved);
         input = new TextInput(this);
         ViewGroup root = (ViewGroup) getWindow().getDecorView();
-        root.addView(input, new ViewGroup.LayoutParams(1, 1));
+        // as large as the window (it draws nothing, and touches go to
+        // native code): the boxes of its virtual children for autofill
+        // are places in it
+        root.addView(input, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         // the bars, the cutout and the keyboard: the safe area and the
         // keyboard's box of the app
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -186,9 +202,9 @@ public class RenderfiActivity extends NativeActivity {
     }
 
     /** The focused field's hints: the kind of keyboard, the Enter key,
-     *  capitals, corrections, a password, multi-line, autofill. The numbers
-     *  are rf-util's Keyboard, EnterKey and Capitalize, in their order. */
-    public void setHints(int keyboard, int enter, int capitalize, boolean autocorrect, boolean secure, boolean multiline, String autofill) {
+     *  capitals, corrections, a password, multi-line. The numbers are
+     *  rf-util's Keyboard, EnterKey and Capitalize, in their order. */
+    public void setHints(int keyboard, int enter, int capitalize, boolean autocorrect, boolean secure, boolean multiline) {
         runOnUiThread(() -> {
             this.keyboard = keyboard;
             this.enter = enter;
@@ -196,20 +212,123 @@ public class RenderfiActivity extends NativeActivity {
             this.autocorrect = autocorrect;
             this.secure = secure;
             this.multiline = multiline;
-            this.autofill = autofill == null ? "" : autofill;
             if (input.hasFocus()) {
                 ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).restartInput(input);
             }
         });
     }
 
+    /** The input type of a field: the kind of keyboard (rf-util's
+     *  Keyboard, in its order), a password, lines, corrections, capitals
+     *  (rf-util's Capitalize, in its order). */
+    private static int inputType(int keyboard, boolean secure, boolean multiline, boolean autocorrect, int capitalize) {
+        int type;
+        switch (keyboard) {
+            case 2: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
+            case 3: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI; break;
+            case 4: type = InputType.TYPE_CLASS_PHONE; break;
+            case 5: type = InputType.TYPE_CLASS_NUMBER; break;
+            case 6: type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED; break;
+            default: type = InputType.TYPE_CLASS_TEXT; // text and search
+        }
+        if ((type & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT) {
+            if (secure) type |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
+            if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            if (autocorrect) type |= InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
+            else type |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            switch (capitalize) {
+                case 1: type |= InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; break;
+                case 2: type |= InputType.TYPE_TEXT_FLAG_CAP_WORDS; break;
+                case 3: type |= InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS; break;
+                default: break;
+            }
+        } else if (keyboard == 5 && secure) {
+            type |= InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+        }
+        return type;
+    }
+
+    // --- autofill ---
+
+    /** The fields the autofill service may fill in now (none: empty
+     *  arrays). numbers has seven per field: the id of the virtual child,
+     *  its box in the window in pixels (left, top, right, bottom), the
+     *  keyboard (as in setHints), and flags (1: a password, 2: multi-line,
+     *  4: it has the focus). hints and texts have one per field. Android
+     *  reads them when it asks for the structure
+     *  (TextInput.onProvideAutofillVirtualStructure). */
+    public void setAutofillFields(int[] numbers, String[] hints, String[] texts) {
+        if (numbers == null || hints == null || texts == null || numbers.length != hints.length * FILL_NUMBERS || texts.length != hints.length) return;
+        runOnUiThread(() -> {
+            fillNumbers = numbers;
+            fillHints = hints;
+            fillTexts = texts;
+        });
+    }
+
+    /** One thing for the AutofillManager (rf-platform's AndroidCall, in
+     *  its order): 0 the form was sent (commit: Android may offer to save
+     *  the values), 1 the form is over (cancel), 2 the text of field id
+     *  changed, 3 field id lost the focus, 4 field id has the focus, with
+     *  its box in pixels (Android asks the service for values then). */
+    public void autofillNote(int what, int id, String text, int left, int top, int right, int bottom) {
+        runOnUiThread(() -> {
+            AutofillManager m = getSystemService(AutofillManager.class);
+            if (m == null || !m.isEnabled()) return;
+            switch (what) {
+                case 0: m.commit(); break;
+                case 1: m.cancel(); break;
+                case 2: m.notifyValueChanged(input, id, AutofillValue.forText(text == null ? "" : text)); break;
+                case 3: m.notifyViewExited(input, id); break;
+                default: m.notifyViewEntered(input, id, new Rect(left, top, right, bottom)); break;
+            }
+        });
+    }
+
     /** A view that is never seen: the keyboard types into it, and its
-     *  InputConnection hands the text to the app. */
+     *  InputConnection hands the text to the app. The fields that autofill
+     *  may fill in are its virtual children. */
     private class TextInput extends View {
         TextInput(Context c) {
             super(c);
             setFocusable(true);
             setFocusableInTouchMode(true);
+            setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
+        }
+
+        /** The fields of setAutofillFields, for the autofill service. */
+        @Override
+        public void onProvideAutofillVirtualStructure(ViewStructure structure, int flags) {
+            int n = fillHints.length;
+            int first = structure.addChildCount(n);
+            for (int i = 0; i < n; i++) {
+                int o = i * FILL_NUMBERS;
+                int left = fillNumbers[o + 1], top = fillNumbers[o + 2], right = fillNumbers[o + 3], bottom = fillNumbers[o + 4];
+                int bits = fillNumbers[o + 6];
+                boolean password = (bits & 1) != 0;
+                ViewStructure child = structure.newChild(first + i);
+                child.setAutofillId(structure.getAutofillId(), fillNumbers[o]);
+                child.setClassName("android.widget.EditText");
+                child.setAutofillType(View.AUTOFILL_TYPE_TEXT);
+                child.setAutofillHints(new String[] { fillHints[i] });
+                child.setAutofillValue(AutofillValue.forText(fillTexts[i]));
+                child.setInputType(inputType(fillNumbers[o + 5], password, (bits & 2) != 0, false, 0));
+                child.setDataIsSensitive(password);
+                child.setDimens(left, top, 0, 0, Math.max(right - left, 1), Math.max(bottom - top, 1));
+                child.setVisibility(View.VISIBLE);
+                child.setEnabled(true);
+                child.setFocusable(true);
+                child.setFocused((bits & 4) != 0);
+            }
+        }
+
+        /** The service filled fields in: each text goes to the app. */
+        @Override
+        public void autofill(SparseArray<AutofillValue> values) {
+            for (int i = 0; i < values.size(); i++) {
+                AutofillValue v = values.valueAt(i);
+                if (v != null && v.isText()) nativeAutofill(values.keyAt(i), v.getTextValue().toString());
+            }
         }
 
         @Override
@@ -219,31 +338,8 @@ public class RenderfiActivity extends NativeActivity {
 
         @Override
         public InputConnection onCreateInputConnection(EditorInfo info) {
-            int type;
-            switch (keyboard) {
-                case 1: type = InputType.TYPE_CLASS_TEXT; info.imeOptions |= EditorInfo.IME_ACTION_SEARCH; break; // search
-                case 2: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
-                case 3: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI; break;
-                case 4: type = InputType.TYPE_CLASS_PHONE; break;
-                case 5: type = InputType.TYPE_CLASS_NUMBER; break;
-                case 6: type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED; break;
-                default: type = InputType.TYPE_CLASS_TEXT;
-            }
-            if ((type & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT) {
-                if (secure) type |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
-                if (multiline) type |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
-                if (autocorrect) type |= InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
-                else type |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-                switch (capitalize) {
-                    case 1: type |= InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; break;
-                    case 2: type |= InputType.TYPE_TEXT_FLAG_CAP_WORDS; break;
-                    case 3: type |= InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS; break;
-                    default: break;
-                }
-            } else if (keyboard == 5 && secure) {
-                type |= InputType.TYPE_NUMBER_VARIATION_PASSWORD;
-            }
-            info.inputType = type;
+            if (keyboard == 1) info.imeOptions |= EditorInfo.IME_ACTION_SEARCH; // search
+            info.inputType = inputType(keyboard, secure, multiline, autocorrect, capitalize);
             switch (enter) {
                 case 2: info.imeOptions |= EditorInfo.IME_ACTION_DONE; break;
                 case 3: info.imeOptions |= EditorInfo.IME_ACTION_GO; break;
@@ -254,15 +350,6 @@ public class RenderfiActivity extends NativeActivity {
                 default: if (!multiline && keyboard != 1) info.imeOptions |= EditorInfo.IME_ACTION_DONE; break;
             }
             info.imeOptions |= EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
-            // the hint is already Android's (rf_util::autofill::android_hint);
-            // a field without one takes away the hint of the field before
-            if (!autofill.isEmpty()) {
-                setAutofillHints(autofill);
-                setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
-            } else {
-                setAutofillHints((String[]) null);
-                setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-            }
             return new Connection(this);
         }
     }
@@ -663,5 +750,6 @@ public class RenderfiActivity extends NativeActivity {
     private static native void nativeText(String text);
     private static native void nativePreedit(String text);
     private static native void nativeKey(int keyCode);
+    private static native void nativeAutofill(int id, String text);
     private static native void nativeResult(long request, boolean ok, String[] values);
 }

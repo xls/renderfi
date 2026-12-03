@@ -812,7 +812,15 @@ and opening URLs and files with the default app.
 - **Autofill** (feature `autofill`, off by default). HTML `autocomplete`
   is read once, in `rf_util::autofill` (the parser and one table of all
   field names with their iOS content type and Android hint; no OS code,
-  tested everywhere). The mobile keyboards fill fields in by themselves;
+  tested everywhere). iOS and Android fill fields in themselves, and
+  need the whole form for a login: the core has one small primitive for
+  it (`Ui::autofill_form`: the fields with a field name around the edited
+  field, their boxes and texts, and whether a form that went away was
+  sent; `Ui::autofill_input`; `Ui::finish_autofill`), the platform layer
+  turns it into the system's fields (`rf_platform::autofill::Sync`, no OS
+  code, tested everywhere: hidden `UITextField`s on iOS, virtual children
+  of one view on Android), and rf-app joins the two. Nothing of it runs
+  on the desktop;
   the desktop has `rf_services::autofill::Autofill`, a store of what was
   submitted, keyed by field name and group, never holding passwords,
   codes or card numbers. It writes its entries as one secret to a
