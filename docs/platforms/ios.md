@@ -120,7 +120,7 @@ other systems `launch` just calls `main`.
 | Links | URLs the app is opened with (its own schemes, files): `AppEvent::OpenUrls` |
 | Haptics | `Platform::haptic` (C: `rfPlayHaptic`): `UIFeedbackGenerator`; `Platform::prepare_haptic` (C: `rfPrepareHaptic`) calls `prepare` on the generator of a kind ahead of time. A haptic at a set time (`HapticInfo::at`, C: `RfHapticInfo.delayNs`) is played by the app's loop, which wakes for it: about 1 ms exact while the loop waits, late by the rest of a frame's work when a frame is drawn at that time (UIKit plays haptics only on the main thread). Not measured on a device yet |
 | Services (rf-services) | Open: the document picker (the files come as copies the app reads at once); folders: the picker, with access while the app runs; save: a path in the app's Documents folder (no save panel on iOS; the Files app shows the folder); opening URLs: `UIApplication`; sharing (`Services::share`, C `rfShare`): `UIActivityViewController`, on an iPad a popover from the middle of the view, with no arrow (the title is not shown); notifications: UserNotifications, as on macOS |
-| Logins and secrets | rf-services' `credentials::SystemStore`: the Keychain (generic passwords, or internet passwords of a domain that Safari also fills). The password picker (`Services::pick_password`, C `rfRequestPassword`): `ASAuthorizationController` with a password request; `scripts/build_ios.sh --associated-domain` adds the `webcredentials:` entitlement. See [credentials.md](../guide/credentials.md) |
+| Logins and secrets | rf-services' `credentials::SystemStore`: the Keychain (generic passwords, or internet passwords of a domain that Safari also fills). The password picker (`Services::pick_password`, C `rfRequestPassword`): `ASAuthorizationController` with a password request; `scripts/build_ios.sh --associated-domain` adds the `webcredentials:` entitlement. Secrets behind Face ID (`Services::biometric`, C `rfBiometric`): Keychain items with a `biometryCurrentSet` access control; `RF_IOS_FACE_ID` writes `NSFaceIDUsageDescription`. See [credentials.md](../guide/credentials.md) |
 | Fonts | The system's fonts in `/System/Library/Fonts`. Emoji, and text no font that rf-text reads has, are drawn by Core Text (the cluster fallback, as the browser does on the web): the system's emoji font keeps its pictures in a format of Apple's own (`emjc`) |
 | Full screen | `Window::set_fullscreen`: no status bar, the home bar fades, swipes from the edges go to the app first |
 | GPU | Metal; the CPU renderer with the `cpu-renderer` feature. The renderer picks a [device profile](../device-profiles.md) from the working set Metal recommends and the memory of the device: an iPhone with 3 GB or less is `low` (small budgets for pictures, glyphs and kept layers, 3D scenes without multisampling, animations at 60 frames a second at most) |
@@ -180,3 +180,32 @@ The app shows the pairing code in a banner at the top of its screen, below the s
    has a button for each kind; each one feels different.
 9. The modeler: File > Open shows the document picker, a chosen glTF
    file loads; Save writes into the app's folder, which the Files app shows.
+
+### Secrets behind Face ID (not run on a device yet)
+
+Build an app that calls `Services::biometric` (C: `rfBiometric`) with
+`RF_IOS_FACE_ID="… uses Face ID to sign you in."`, so the `Info.plist` has
+`NSFaceIDUsageDescription`. Each step answers with `Event::Biometric` (C:
+`RF_APP_EVENT_BIOMETRIC`) or `Event::Failed`. See
+[credentials.md](../guide/credentials.md#sign-in-with-face-id).
+
+1. Status on an iPhone with Face ID set up: `FaceId`, `saved` false, and
+   no prompt. On an iPhone with Touch ID: `TouchId`. With no face or
+   finger enrolled: `None`.
+2. Set, then status: `Saved` without a prompt; then `saved` true.
+3. Get with a reason: iOS asks the first time for the Face ID permission
+   (the `RF_IOS_FACE_ID` text), then shows Face ID with the reason. A look
+   gives `Secret` with the bytes of the set. The UI keeps drawing while
+   the prompt shows (it runs on a worker thread).
+4. Get, and Cancel on the prompt (or look away until the passcode button
+   shows, then Cancel): `Cancelled`.
+5. Get after the Face ID permission was turned off in Settings: `Failed`
+   with the Keychain's text.
+6. Settings > Face ID > Reset Face ID, enroll again, then get: `Missing`
+   (`biometryCurrentSet` made the item unusable).
+7. Delete: `Deleted`; a second delete: `Missing`. A set, then the plain
+   `SystemStore::delete` (C: `rfRemoveCredential`) of the same service and
+   account: a get gives `Missing`.
+8. A set replaces a plain secret of the same service and account
+   (`SystemStore::set`): the plain get then shows the Face ID prompt.
+9. Without `RF_IOS_FACE_ID`: a get fails, the app does not end.
