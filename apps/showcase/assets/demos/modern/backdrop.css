@@ -1,13 +1,13 @@
 /* ::backdrop: the backdrop node whose first child matches the selector.
    It breathes so that the demo moves; in an app it would only fade in. */
-.m-back .stage { width: 420; height: 240; border-radius: 10; background-color: var(--panel);
+.m-back .stage { width: 420; height: 240; border-radius: 10; background-color: var(--rf-panel);
                  padding: 16; gap: 10; flex-direction: column }
 .m-back .behind { font-size: 18 }
-.m-back .pill { padding: 6 12; border-radius: 12; background-color: var(--accent); align-self: flex-start }
+.m-back .pill { padding: 6 12; border-radius: 12; background-color: var(--rf-accent); align-self: flex-start }
 /* (kept inside the stage for the demo) */
 .m-back .back { top-layer: false; border-radius: 10 }
 .m-back .dlg { width: 240; padding: 16; gap: 8; flex-direction: column; border-radius: 10;
-               background-color: var(--bg); box-shadow: 0 8px 24px #0008 }
+               background-color: var(--rf-bg); box-shadow: 0 8px 24px #0008 }
 .m-back .dlg-title { font-weight: bold }
 .dlg::backdrop { background-color: #10131aaa; backdrop-filter: blur(3px);
                  animation: m-back-breathe 2s ease-in-out infinite alternate }

@@ -8,19 +8,19 @@
   <style scoped>
     :host { flex-direction: row; align-items: center; gap: 6; padding: 4 8; border-radius: 4;
             cursor: pointer; transition: background-color 120ms ease-out }
-    :host(:hover) { background-color: var(--button-hover, #ffffff14) }
-    :host(.on) { background-color: var(--accent); color: var(--accent-fg) }
-    :host(:focus-visible) { box-shadow: 0 0 0 2px var(--accent) }
-    :host(.waits) { color: var(--muted) }
-    :host(.waits.on) { color: var(--accent-fg) }
-    :host(.group) { padding: 10 8 3 8; cursor: default; font-size: 11; font-weight: bold; color: var(--muted);
+    :host(:hover) { background-color: var(--rf-button-hover, #ffffff14) }
+    :host(.on) { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
+    :host(:focus-visible) { box-shadow: 0 0 0 2px var(--rf-accent) }
+    :host(.waits) { color: var(--rf-muted) }
+    :host(.waits.on) { color: var(--rf-accent-fg) }
+    :host(.group) { padding: 10 8 3 8; cursor: default; font-size: 11; font-weight: bold; color: var(--rf-muted);
                     text-transform: uppercase; letter-spacing: 0.06em }
     :host(.group:hover) { background-color: transparent }
     .name { flex-grow: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-    .tag { font-size: 10; padding: 0 5; border-radius: 3; color: var(--muted); border-width: 1; border-color: var(--line) }
+    .tag { font-size: 10; padding: 0 5; border-radius: 3; color: var(--rf-muted); border-width: 1; border-color: var(--rf-line) }
     .tag { display: none }
     :host(.waits) .tag { display: flex }
-    :host(.on) .tag { color: var(--accent-fg); border-color: var(--accent-fg) }
+    :host(.on) .tag { color: var(--rf-accent-fg); border-color: var(--rf-accent-fg) }
   </style>
   <text class="name">{label}</text>
   <text class="tag" part="tag">{tag}</text>
@@ -30,11 +30,11 @@
 <component name="gate-card" scoped props="heading reason details" role="group">
   <style scoped>
     :host { flex-direction: column; gap: 10; margin: 24; padding: 18; max-width: 560; border-radius: 8;
-            border-width: 1; border-color: var(--line); background-color: var(--panel) }
+            border-width: 1; border-color: var(--rf-line); background-color: var(--rf-panel) }
     .heading { font-size: 16; font-weight: bold }
-    .reason { color: var(--fg) }
-    .details { font-family: mono; font-size: 11; color: var(--muted) }
-    .hint { font-size: 12; color: var(--muted) }
+    .reason { color: var(--rf-fg) }
+    .details { font-family: mono; font-size: 11; color: var(--rf-muted) }
+    .hint { font-size: 12; color: var(--rf-muted) }
   </style>
   <text class="heading">{heading}</text>
   <text class="reason">{reason}</text>

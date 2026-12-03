@@ -2,8 +2,8 @@
 .t-flex .strip { flex-direction: row; gap: 4; height: 70; width: 560;
                  transition: gap 400ms ease }
 .t-flex:has(.spread.on) .strip { gap: 24 }
-.t-flex .bar { flex-grow: 1; flex-basis: 0; height: auto; border-radius: 6; background-color: var(--panel);
+.t-flex .bar { flex-grow: 1; flex-basis: 0; height: auto; border-radius: 6; background-color: var(--rf-panel);
                align-items: center; justify-content: center; cursor: pointer;
                transition: flex-grow 450ms ease, background-color 300ms ease }
-.t-flex .bar.on { flex-grow: 4; background-color: var(--accent) }
-.t-flex .bar.on text { color: var(--accent-fg) }
+.t-flex .bar.on { flex-grow: 4; background-color: var(--rf-accent) }
+.t-flex .bar.on text { color: var(--rf-accent-fg) }

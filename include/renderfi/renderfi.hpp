@@ -4608,7 +4608,7 @@ public:
     RfPropertyInfo getPropertyInfo(RfTypeId type, uint32_t index) const { RfPropertyInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO; check(ctx_, rfGetPropertyInfo(ctx_, type, index, &pInfo), "rfGetPropertyInfo"); return pInfo; }
     /// Event `index` (0..eventCount of RfTypeInfo) of a type, base type events first. [The result is valid as long as the context.]
     RfEventInfo getEventInfo(RfTypeId type, uint32_t index) const { RfEventInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_EVENT_INFO; check(ctx_, rfGetEventInfo(ctx_, type, index, &pInfo), "rfGetEventInfo"); return pInfo; }
-    /// Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing.
+    /// Register the terminal node type of rf-terminal: <terminal command="bash" args="-l"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --rf-term-* colors. A second call does nothing.
     RfResult enableTerminal() const { return check(ctx_, rfEnableTerminal(ctx_), "rfEnableTerminal"); }
     /// Register the code-editor node type (syntax colors, many carets, folding, find, a minimap). Its properties: text, language, line-numbers, minimap, read-only, tab-size, use-tabs, multi-cursor-modifier, completion-triggers and the actions on-change, on-cursor, on-save, on-clipboard, on-find, on-request, on-gutter. The same as rf_widgets::code::register in Rust. The popups (the completion list, signature help, hover) and the find bar need the widgets too: call rfEnableWidgets.
     RfResult registerCodeEditor() const { return check(ctx_, rfCodeEditorRegister(ctx_), "rfCodeEditorRegister"); }
@@ -5242,7 +5242,7 @@ public:
     RfWidgetState getState() { RfWidgetState pState{}; pState.sType = RF_STRUCTURE_TYPE_WIDGET_STATE; check(nullptr, rfWidgetGetState(h_, &pState), "rfWidgetGetState"); return pState; }
     /// A property of the widget's node (the default when unset). String data is valid until the callback returns. [The result is valid until the callback returns.]
     RfValue getProperty(RfAtom property) { RfValue pValue{}; check(nullptr, rfWidgetGetProperty(h_, property, &pValue), "rfWidgetGetProperty"); return pValue; }
-    /// A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns. [The result is valid until the callback returns.]
+    /// A CSS variable in effect at the node ('--rf-accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns. [The result is valid until the callback returns.]
     std::string_view getVariable(std::string_view name) { const char* pValue = nullptr; size_t pValueLength = 0; check(nullptr, rfWidgetGetVariable(h_, name.data(), name.size(), &pValue, &pValueLength), "rfWidgetGetVariable"); return std::string_view(pValue, pValueLength); }
     /// How the app runs (as rfGetMode says), for a native widget during a callback: draw editor handles or debug read-outs with it.
     RfMode getMode() { RfMode pMode{}; check(nullptr, rfWidgetGetMode(h_, &pMode), "rfWidgetGetMode"); return pMode; }
@@ -5267,7 +5267,7 @@ public:
     RfResult setClipboard(const rf::ClipboardContent& pContent) { RfClipboardContent pContent_ = pContent.c(); return setClipboard(&pContent_); }
     /// Ask for the text of the clipboard (RF_WIDGET_EVENT_COMMAND with paste): it comes as RF_WIDGET_EVENT_TEXT while the widget has the focus. Nothing happens when the app serves the clipboard keys itself.
     RfResult requestPaste() { return check(nullptr, rfWidgetRequestPaste(h_), "rfWidgetRequestPaste"); }
-    /// In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus.
+    /// In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --rf-focus-ring (else --rf-accent), the width --rf-focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus.
     RfResult paintFocusRing(RfPainter painter, const RfRect* pRect, float radius, RfBool32* pDrawn = nullptr) { return check(nullptr, rfWidgetPaintFocusRing(h_, painter, pRect, radius, pDrawn), "rfWidgetPaintFocusRing"); }
     /// Send an action to the app: rfNextAction returns it with RF_ACTION_EMIT, this name and payload.
     RfResult emit(std::string_view name, const RfValue* pPayload = nullptr) { return check(nullptr, rfWidgetEmit(h_, name.data(), name.size(), pPayload), "rfWidgetEmit"); }
@@ -5492,7 +5492,7 @@ public:
     RfResult addProperty(std::string_view name, const rf::Value& pValue, RfBool32 editable) { RfValue pValue_ = pValue.c(); return addProperty(name, &pValue_, editable); }
     /// A property of the part begun last that is one of some words (an ease: linear, bezier, hold). Editable as in rfInspectAddProperty; setRegion gets a STRING.
     RfResult addChoice(std::string_view name, std::string_view value, std::string_view choices, RfBool32 editable) { return check(nullptr, rfInspectAddChoice(h_, name.data(), name.size(), value.data(), value.size(), choices.data(), choices.size(), editable), "rfInspectAddChoice"); }
-    /// A CSS variable that styles the part begun last ('--grid-row-height'). Tools show its value at the node; a variable that is not set there is left out.
+    /// A CSS variable that styles the part begun last ('--rf-grid-row-height'). Tools show its value at the node; a variable that is not set there is left out.
     RfResult addVariable(std::string_view name) { return check(nullptr, rfInspectAddVariable(h_, name.data(), name.size()), "rfInspectAddVariable"); }
     /// The part begun last is the accessibility node with this id (rfAccessBegin).
     RfResult setAccessId(uint64_t accessId) { return check(nullptr, rfInspectSetAccessId(h_, accessId), "rfInspectSetAccessId"); }

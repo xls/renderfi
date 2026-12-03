@@ -14,23 +14,23 @@ pub const SIZE: (f32, f32) = (1280.0, 800.0);
 const PAGE: &str = r##"
 <box class="app">
   <style>
-    :root { --bg: #15171b; --panel: #1f2227; --line: #30343b; --fg: #dfe2e7; --muted: #8b929d; --up: #2fbf71; --down: #ef5b5b }
-    .app { flex-direction: column; background-color: var(--bg); color: var(--fg); padding: 20; gap: 14; font-size: 13 }
+    :root { --rf-bg: #15171b; --rf-panel: #1f2227; --rf-line: #30343b; --rf-fg: #dfe2e7; --rf-muted: #8b929d; --up: #2fbf71; --down: #ef5b5b }
+    .app { flex-direction: column; background-color: var(--rf-bg); color: var(--rf-fg); padding: 20; gap: 14; font-size: 13 }
     .head { flex-direction: row; align-items: center; gap: 10 }
     .head .title { font-size: 20; font-weight: bold; flex-grow: 1 }
-    .pill { padding: 4 10; border-radius: 999; background-color: var(--panel); color: var(--muted); border-width: 1; border-color: var(--line) }
+    .pill { padding: 4 10; border-radius: 999; background-color: var(--rf-panel); color: var(--rf-muted); border-width: 1; border-color: var(--rf-line) }
     .pill.live { color: var(--up) }
     .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14 }
-    .card { flex-direction: column; background-color: var(--panel); border-radius: 10; padding: 14; gap: 6; border-width: 1; border-color: var(--line) }
+    .card { flex-direction: column; background-color: var(--rf-panel); border-radius: 10; padding: 14; gap: 6; border-width: 1; border-color: var(--rf-line) }
     .tile .value { font-size: 26; font-weight: bold }
     .tile .row { flex-direction: row; align-items: center; gap: 8 }
     .up { color: var(--up) }
     .down { color: var(--down) }
-    .muted { color: var(--muted) }
-    .tile chart { height: 34; flex-grow: 1; --chart-bg: var(--panel) }
+    .muted { color: var(--rf-muted) }
+    .tile chart { height: 34; flex-grow: 1; --rf-chart-bg: var(--rf-panel) }
     .grid { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); gap: 14; flex-grow: 1 }
     .card .name { font-weight: bold; font-size: 14 }
-    .card > chart { flex-grow: 1; --chart-bg: var(--panel) }
+    .card > chart { flex-grow: 1; --rf-chart-bg: var(--rf-panel) }
   </style>
   <box class="head">
     <text class="title">Service health</text>

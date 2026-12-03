@@ -9,7 +9,7 @@
       </box>
     </box>
     <box class="widget-card danger-zone">
-      <text class="label">2. --accent on this card only</text>
+      <text class="label">2. --rf-accent on this card only</text>
       <checkbox checked>Delete the files too</checkbox>
       <toggle checked>Keep a backup</toggle>
       <slider value="0.7"/>

@@ -29,7 +29,7 @@ rf_plugin::plugin! { name: tags, version: "0.1.0", widgets: "tag-chip", provider
 // region: widget
 /// `tag-chip`: a `text` with a look of its own. The defaults are the
 /// lowest layer of the cascade: the app's CSS and skin change every one
-/// (`tag-chip { background-color: var(--accent) }`), and `:hover`,
+/// (`tag-chip { background-color: var(--rf-accent) }`), and `:hover`,
 /// transitions and `::part` work as on any node.
 fn register_chip(p: &Plugin) -> Result<(), RfResult> {
     let field = |name: &'static str, value: &'static str| {

@@ -78,7 +78,7 @@ Values set on the node itself (inline style, attributes, code) beat all sheet ru
 | `:not()` | `.btn:not(.primary, :disabled)` | none of the selectors match |
 | `:is()`, `:where()` | `:is(.card, .panel) > text` | one of the selectors matches; `:where()` adds no specificity |
 | `:has()` | `.card:has(.error)`, `.row:has(> input:focus)`, `.title:has(+ .body)` | a node below matches (with `>`: a child; with `+` or `~`: a sibling after it). See [the cost of :has()](#what-selectors-cost) |
-| `:root` | `:root { --accent: red }` | the node without a parent |
+| `:root` | `:root { --rf-accent: red }` | the node without a parent |
 | `:loading` | `image:loading` | an `image`, `svg` or `include` waits for its file ([assets](assets.md)) |
 | `:host`, `:host(.x)` | `:host(.wide) .title` | in a component's `<style scoped>`: the component node ([components](components.md#scoped-style)) |
 | `::part(name)` | `card::part(subtitle)` | a node inside a component with `part="name"`, styled from outside ([components](components.md#scoped-style)) |
@@ -92,7 +92,7 @@ Compound selectors combine them: `button.primary:hover`, `#save[disabled]`.
 Specificity is the web's: ids, then classes, attributes and pseudo-classes, then types. `:is()`, `:not()` and `:has()` count as their most specific argument.
 
 ```css
-:root { --accent: #4a8cff }
+:root { --rf-accent: #4a8cff }
 box { padding: 8 }
 #save { color: #ffffff }
 .card { background-color: #26282d }
@@ -328,7 +328,7 @@ Not supported: counters on the `::before` and `::after` of a text field or a spa
 | `:visited` | never: an app has no history of visits |
 | `:target` | the node the app named: `ui.set_target(Some(node))` (for a link with `href="#id"`: `ui.set_target(ui.find("id"))`) |
 | `:exiting` | a node removed with `ui.remove(node)` that stays until its exit motion ends (only renderfi has it, see [Exit motion](#exit-motion-of-removed-nodes)) |
-| `dialog::backdrop` | the `backdrop` node around a node in the top layer: it covers the window under the node. The rule matches the backdrop whose first child matches the rest of the selector. rf-widgets puts each modal dialog and modal drawer in one and dims it with `dialog::backdrop { background-color: var(--backdrop) }`; with no rule a backdrop is transparent. It is a real node, so transitions, `@starting-style` and animations work on it. The popups of the widgets have none |
+| `dialog::backdrop` | the `backdrop` node around a node in the top layer: it covers the window under the node. The rule matches the backdrop whose first child matches the rest of the selector. rf-widgets puts each modal dialog and modal drawer in one and dims it with `dialog::backdrop { background-color: var(--rf-backdrop) }`; with no rule a backdrop is transparent. It is a real node, so transitions, `@starting-style` and animations work on it. The popups of the widgets have none |
 
 `::placeholder` and `::selection` rules become rules for the node itself, so they cost what a plain rule costs. A rule that mixes them with other selectors in one list is an error.
 
@@ -573,7 +573,7 @@ The handler properties (`on-click` ...) and the accessibility properties (`role`
 | edges | `margin`, `padding` | `8`, `4 8`, `4 8 2`, `4 8 2 1` |
 | color | colors | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(255, 128, 0)`, `rgba(0, 0, 0, 0.4)`, `rgb(0 128 255 / 50%)`, `hsl(210 50% 40%)`, `hsla()`, `hwb(120 20% 40%)`, `lab(50 20 20)`, `lch(54 107 41)`, `oklch(0.63 0.26 29)`, `oklab(0.63 0.22 0.13)`, `color(display-p3 1 0.5 0)`, `color-mix(in oklab, red 30%, blue)`, `light-dark(black, white)`, `rgb(from red r g b / 50%)`, `transparent`, `currentColor`, and every CSS color name (`navy`, `rebeccapurple` ...) |
 | keyword | enums | `column`, `space-between` |
-| `var()` | any value | `var(--accent)`, `var(--accent, #4a8cff)` |
+| `var()` | any value | `var(--rf-accent)`, `var(--rf-accent, #4a8cff)` |
 
 A bare number is pixels (logical pixels, the same on every screen). Percent is of the containing block.
 The other units are the web's:
@@ -698,7 +698,7 @@ On the web, `normal` is the light side until a page says it supports dark. In re
 
 `accent-color` (inherited; `auto` or a color) colors the filled parts of the built-in `checkbox`, `toggle`, `radio` (and the thumb of a segmented `radio-group`), `slider` and `progress`: the box of a checked checkbox, the track of a toggle that is on, the dot of a checked radio, the fill of a slider and of a progress bar. `auto` keeps the skin's accent.
 
-A skin reads it with renderfi's `-rf-accent(<color>)`: the node's `accent-color`, or the color given when it is `auto`. The built-in skins write `background-color: -rf-accent(var(--accent))` for the filled parts.
+A skin reads it with renderfi's `-rf-accent(<color>)`: the node's `accent-color`, or the color given when it is `auto`; when what is given is not a color (a theme variable with another value), the default accent `#4a8cff`. The built-in skins write `background-color: -rf-accent(var(--rf-accent))` for the filled parts.
 
 `appearance: none` (and `-webkit-appearance: none`) on a `checkbox`, `toggle`, `radio`, `slider`, `progress` or `select` hides its built-in parts (the box, the track, the fill, the thumb, the arrow of a select) but its text: the label, and the chosen option of a select. As in browsers, the text stays laid out and drawn with the node's CSS, so an app can draw its own arrow next to it. Then the node's own CSS draws it: its background, border and radius, and rules with `:checked`. `auto` (the default) and the other values keep the built-in look. A slider without its parts shows no thumb: to change only how a part looks, style it with `::part()` (see [skinning](skinning.md)) and keep `appearance: auto`.
 
@@ -786,9 +786,9 @@ These functions work in every property, shorthands too (`border: attr(data-w px)
 Variables are the way to make themes: see [themes and languages](themes-and-languages.md).
 
 ```css
-:root { --bg: #1d1f23; --fg: #d8dbe0; --accent: #4a8cff; --gap: 8 }
-.app { background-color: var(--bg); color: var(--fg); gap: var(--gap) }
-.link { color: var(--link, var(--accent)) }
+:root { --rf-bg: #1d1f23; --rf-fg: #d8dbe0; --rf-accent: #4a8cff; --gap: 8 }
+.app { background-color: var(--rf-bg); color: var(--rf-fg); gap: var(--gap) }
+.link { color: var(--link, var(--rf-accent)) }
 ```
 
 `var()` works in stylesheets, `<style>`, the `style` attribute and `ui.set_style`, in every property and shorthand, with nested fallbacks and inside `calc()`, `min()`, `max()`, `clamp()` and color functions. In a `style` attribute the declaration is as strong as an inline style on the web, and the attribute can set the custom properties it reads:
@@ -799,9 +799,13 @@ Variables are the way to make themes: see [themes and languages](themes-and-lang
 
 A value with `var()` is worked out when the node is styled, as in a sheet: a missing variable without a fallback drops that declaration. Other attributes (`gap="var(--x)"`) and `ui.set` do not take `var()`: there a value like `var(--x)` is an error. On an `<svg>` of the HTML preset, `color="rgb(var(--ink))"` and the other presentation attributes of the box (`opacity`, `visibility`, `overflow`, `display`) with `var()` are hints that the page's CSS wins over, as on the web.
 
-#### The press point: --press-x and --press-y
+A value that `var()` gives and that the property cannot hold (`--accent: 0 156 171` read as `color: var(--accent)`) is invalid at computed-value time, as in CSS: the property is unset (inherited or its initial value), and there is no warning, as browsers give none. The log has a line at the debug level (source `css`); the inspector's console shows it.
 
-When the primary button goes down, renderfi gives the pressed node two variables: `--press-x` and `--press-y`. They are the press point in px (like `12.5px`), from the top left corner of the node's border box. Scrolling and transforms are undone, so the values are in the node's own box. Children and `::before` / `::after` inherit them, so they can use them in `calc()` for `left`, `top` or `transform-origin`.
+renderfi's own variables (the skins, the widgets, the scroll bars, `--rf-press-x`) all start with `--rf-`, so the variables of a page never change a built-in widget by chance: see [the names of the theme variables](skinning.md#the-names-of-the-theme-variables).
+
+#### The press point: --rf-press-x and --rf-press-y
+
+When the primary button goes down, renderfi gives the pressed node two variables: `--rf-press-x` and `--rf-press-y`. They are the press point in px (like `12.5px`), from the top left corner of the node's border box. Scrolling and transforms are undone, so the values are in the node's own box. Children and `::before` / `::after` inherit them, so they can use them in `calc()` for `left`, `top` or `transform-origin`.
 
 Not every node gets them. A node gets them only when an `:active` rule styles it or its subtree (like `.btn:active::after`). These nodes are styled again for the press anyway, so the variables cost almost nothing: only the pressed node and its subtree are styled again, once per press, and nothing happens per frame. If the pressed node and a node above it both have `:active` rules, each one gets the point in its own box.
 
@@ -816,7 +820,7 @@ A ripple that starts where the button was pressed (the showcase's "Buttons" demo
 .ripple { overflow: hidden; border-radius: 8 }
 .ripple::after {
   content: ""; position: absolute; width: 40; height: 40; border-radius: 20;
-  left: calc(var(--press-x, 50%) - 20px); top: calc(var(--press-y, 50%) - 20px);
+  left: calc(var(--rf-press-x, 50%) - 20px); top: calc(var(--rf-press-y, 50%) - 20px);
   background-color: #ffffff; opacity: 0; transform: scale(8);
   transition: opacity 600ms ease-out;
 }
@@ -902,9 +906,9 @@ The other features:
 | `dynamic-range`, `video-dynamic-range` | `standard`, `high` | `standard` always holds. `high` holds only after `ui.set_high_dynamic_range(true)`: the renderers draw in sRGB, and no platform layer sets it yet |
 
 ```css
-:root { --bg: white; --fg: #222 }
+:root { --rf-bg: white; --rf-fg: #222 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #1d1f23; --fg: #e6e6e6 }
+  :root { --rf-bg: #1d1f23; --rf-fg: #e6e6e6 }
 }
 @media (hover: none) and (pointer: coarse) {
   .button { min-height: 44px }
@@ -1357,13 +1361,13 @@ A change in one child balances the columns of the whole box again; the cost is a
 ### Position and stacking
 
 `position: absolute` takes a node out of the flow and places it with `left`, `top`, `right` and `bottom` against its parent's padding box (any parent, positioned or not).
-On a web page (the HTML preset) it is placed as on the web: against its containing block, the padding box of the nearest ancestor with a `position` other than `static` (or a `transform`), else the root. An HTML element without a `position` (a `div`, a `span` that is a flex row) is not one; a box of renderfi markup (`box`) always is. On an axis with no distance it keeps its static position, where its parent's flow puts it. With both distances on an axis and an `auto` size it fills the containing block less them.
+On a web page (the HTML preset) it is placed as on the web: against its containing block, the padding box of the nearest ancestor with a `position` other than `static`, or with one of the properties that hold fixed nodes (below), else the root. An HTML element without a `position` (a `div`, a `span` that is a flex row) is not one; a box of renderfi markup (`box`) always is. On an axis with no distance it keeps its static position, where its parent's flow puts it. With both distances on an axis and an `auto` size it fills the containing block less them. When a node becomes a containing block, or stops being one, the absolute nodes below it move in the same update, whatever changed its style (a class, a `:has()` rule, a state such as `:hover`, a variable, `@media`).
 `relative` and `static` are the same here: the node is in the flow, and the four distances do nothing.
 
 `position: fixed` places the node against the window: it does not scroll, and no node above it clips it. This holds inside a widget that places its children too.
 On an axis where it has no distance (`left` and `right`, or `top` and `bottom`, are both `auto`), it sits at its static position, as in CSS: where its parent would put it as an absolute node with no distances. So a popup in the top layer with no `left` and `top` opens where its place in the tree is, for example under its button with a `margin-top`.
 It still fades with the opacity of the nodes above it and goes away with their `display: none`. It is drawn above the page (in the root's stacking context).
-As in CSS, a `transform` above a fixed node is its containing block: the node is then placed like an absolute node against its parent's padding box, and moves, scrolls and is clipped with what is around it. When the transform comes or goes, the node changes in the same update.
+As in CSS, a node above a fixed node is its containing block when it has a `transform`, `translate`, `rotate`, `scale`, `perspective`, `transform-style: preserve-3d`, a `filter`, a `backdrop-filter`, `contain: layout`, `paint`, `strict` or `content`, a `container-type` of `size` or `inline-size`, or a `will-change` that names one of these: the node is then placed like an absolute node against its parent's padding box, and moves, scrolls and is clipped with what is around it. When the property comes or goes, the node changes in the same update.
 With a fixed node in the tree, a new window size lays out the whole tree again.
 
 `position: sticky` keeps the node in the flow. While its scroll container (the nearest node above with an `overflow` other than `visible`) scrolls, the node stays at its `top` distance from the top of the view (or `bottom`, `left`, `right`), but never leaves its parent's content box. `top` wins over `bottom`, `left` over `right`.
@@ -2287,7 +2291,7 @@ The page's rules reach the shapes inside the picture too, as for an inline `<svg
 
 ```css
 .icon circle { fill: currentColor }
-.icon .accent { stroke: var(--accent); stroke-width: 3 }
+.icon .accent { stroke: var(--rf-accent); stroke-width: 3 }
 svg path[data-off] { opacity: 0.3 }
 .card:hover .icon .ring { stroke: #4f8cff }
 .sleepy .mood .eye-open { display: none }
@@ -2663,7 +2667,7 @@ const SHEET: &str = r##"
   <style>
     @keyframes sheetIn { from { transform: translateY(100%) } to { transform: translateY(0) } }
     @keyframes sheetOut { from { transform: translateY(0) } to { transform: translateY(100%) } }
-    .sheet { height: 160; padding: 12; background-color: var(--panel); animation: sheetIn 0.3s ease-out }
+    .sheet { height: 160; padding: 12; background-color: var(--rf-panel); animation: sheetIn 0.3s ease-out }
     .sheet--entered { box-shadow: 0 -4px 16px #00000080 }
     .sheet--leaving { animation: sheetOut 0.2s ease-in forwards }
   </style>
@@ -2686,7 +2690,7 @@ const TOAST: &str = r##"
 <box class="app">
   <style>
     @keyframes toastOut { to { opacity: 0 } }
-    .toast { padding: 8; background-color: var(--panel); animation: toastOut 0.4s ease-in 2s forwards }
+    .toast { padding: 8; background-color: var(--rf-panel); animation: toastOut 0.4s ease-in 2s forwards }
   </style>
   <box id="list" on-animationend="toast.gone">
     <box class="toast"><text>Saved</text></box>
@@ -2868,7 +2872,6 @@ Each row says what you write, what happens, and what to use.
 | a box with children that flows across columns | it breaks between its children, one level deep; its background and border are drawn around its first piece only | `break-inside: avoid` on the box (see [columns](#columns)) |
 | `text-orientation: upright`, `mixed` with Chinese, Japanese or Korean | the glyphs are turned with the line, not upright | not supported (see [writing modes](#writing-modes)) |
 | a scroll container in `writing-mode: vertical-rl` | scrolls toward the right only | `vertical-lr`, or a horizontal scroll container around the vertical box |
-| `position: fixed` under a `filter` | placed against the window (a `transform`, `contain: layout` and `contain: paint` do hold it) | see [position and stacking](#position-and-stacking) |
 
 **Selectors and at-rules**
 

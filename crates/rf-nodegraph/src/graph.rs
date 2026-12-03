@@ -1020,18 +1020,18 @@ impl NodeGraph {
 
     fn read_look(cx: &WidgetCx, node: NodeId) -> Look {
         let num = |name: &str| cx.var_of(node, name).and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok());
-        let dash: Vec<f32> = cx.var_of(node, "--edge-dash").map_or(Vec::new(), |v| v.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|p| p.trim_end_matches("px").parse::<f32>().ok()).filter(|d| *d > 0.0).collect());
+        let dash: Vec<f32> = cx.var_of(node, "--rf-edge-dash").map_or(Vec::new(), |v| v.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|p| p.trim_end_matches("px").parse::<f32>().ok()).filter(|d| *d > 0.0).collect());
         Look {
             color: cx.style_of(node).map_or(0xFF7C_8696, |s| s.text.color),
-            width: num("--edge-width").unwrap_or(2.0).max(0.25),
+            width: num("--rf-edge-width").unwrap_or(2.0).max(0.25),
             dash: Arc::from(dash),
-            start: marker_of(cx.var_of(node, "--edge-marker-start")),
-            end: marker_of(cx.var_of(node, "--edge-marker-end")),
+            start: marker_of(cx.var_of(node, "--rf-edge-marker-start")),
+            end: marker_of(cx.var_of(node, "--rf-edge-marker-end")),
         }
     }
 
     fn offset_of(cx: &WidgetCx, node: NodeId) -> f32 {
-        cx.var_of(node, "--edge-dash-offset").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0)
+        cx.var_of(node, "--rf-edge-dash-offset").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0)
     }
 
     /// Read the CSS of the edges whose variables or color changed.
@@ -1850,13 +1850,13 @@ impl NativeWidget for NodeGraph {
         if self.any_animated && !reduced {
             cx.request_frame();
         }
-        // (a skin's --graph-* variable, else the theme's, else a default)
+        // (a skin's --rf-graph-* variable, else the theme's, else a default)
         let color = |name: &str, theme: &str, fallback: u32| cx.var(name).or(cx.var(theme)).and_then(|v| renderfi::parse_color(v.trim())).unwrap_or(fallback);
-        let accent = color("--graph-select", "--accent", 0xFF4A_8CFF);
-        self.grid(p, color("--graph-grid", "--border", 0xFF2A_2E35));
+        let accent = color("--rf-graph-select", "--rf-accent", 0xFF4A_8CFF);
+        self.grid(p, color("--rf-graph-grid", "--rf-border", 0xFF2A_2E35));
         if self.lod {
             // far away: one box per node, no UI
-            let (plain, selected) = (color("--graph-lod", "--graph-wire", 0xFF5A_6170), accent);
+            let (plain, selected) = (color("--rf-graph-lod", "--rf-graph-wire", 0xFF5A_6170), accent);
             let visible = self.visible();
             for n in self.nodes.iter().filter(|n| intersects(n.rect, visible)) {
                 p.rounded_rect(self.view.rect_to_view(n.rect), 2.0, if n.selected { selected } else { plain });
@@ -2032,7 +2032,7 @@ impl NativeWidget for NodeGraph {
             b.prop("from", &*e.from_name);
             b.prop("to", &*e.to_name);
             b.prop("animated", e.animated);
-            b.vars(&["--edge-width", "--edge-dash", "--edge-marker-end"]);
+            b.vars(&["--rf-edge-width", "--rf-edge-dash", "--rf-edge-marker-end"]);
             b.access(k as u64 + 1);
             b.node(e.node);
             b.end();

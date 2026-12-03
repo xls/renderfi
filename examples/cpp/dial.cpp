@@ -56,8 +56,8 @@ public:
     void paint(rf::Widget w, rf::Painter p) override {
         RfWidgetState s = w.getState();  // the computed color and font size, after :hover
         // the skin's variables, with the theme's names and fixed colors as fallbacks
-        uint32_t track = color_var(w, {"--dial-track", "--field"}, 0xFF2A2D34);
-        uint32_t fill = color_var(w, {"--dial-fill", "--accent"}, 0xFF4A8CFF);
+        uint32_t track = color_var(w, {"--dial-track", "--rf-field"}, 0xFF2A2D34);
+        uint32_t fill = color_var(w, {"--dial-fill", "--rf-accent"}, 0xFF4A8CFF);
         float width = 6, radius = std::fmin(s.width, s.height) / 2 - width / 2 - 1;
         arc(p, s, radius, 1.0f, track, width);
         if (value_ > 0) arc(p, s, radius, value_, fill, width);
@@ -160,7 +160,7 @@ int main() {
     register_dial(ui);
     // region: css
     ui.styles.set("skin", R"(
-        :root { --accent: #4a8cff; --field: #2f333b }
+        :root { --rf-accent: #4a8cff; --rf-field: #2f333b }
         dial { padding: 4; border-radius: 50%; color: #d8dbe0; cursor: grab }
         dial:hover { color: #4a8cff }
         dial.warn { --dial-fill: #e5534b }

@@ -95,7 +95,7 @@ unsafe extern "C" fn paint(instance: *mut c_void, widget: RfWidget, painter: RfP
     unsafe {
         assert_eq!(rfPaintGradient(painter, &back, 4.0, 0xFF30_3030, 0xFF20_2020), RF_SUCCESS);
         // the theme's accent color, with a fallback
-        let (name, n) = s("--accent");
+        let (name, n) = s("--rf-accent");
         let (mut v, mut vn) = (std::ptr::null(), 0usize);
         let accent = if rfWidgetGetVariable(widget, name, n, &mut v, &mut vn) == RF_SUCCESS { 0xFF00_FF00 } else { 0xFFFF_0000 };
         assert_eq!(rfPaintPushClip(painter, &back, 4.0), RF_SUCCESS);
@@ -265,7 +265,7 @@ fn a_c_widget_measures_paints_and_handles_input() {
         assert_eq!(rfRegisterType(ctx, &tci, &mut ty), RF_ERROR_INVALID_ARGUMENT);
 
         let markup = r#"<box style="padding: 10; align-items: flex-start; flex-direction: column">
-            <style> :root { --accent: #00ff00 } </style>
+            <style> :root { --rf-accent: #00ff00 } </style>
             <meter id="m" value="0.5"/></box>"#;
         let mut root: RfNode = 0;
         assert_eq!(rfLoadMarkup(ctx, markup.as_ptr() as *const c_char, markup.len(), &mut root), RF_SUCCESS);

@@ -699,8 +699,8 @@ pub fn clipboard_formats() {
 const DROP_ZONE: &str = r##"
 <box class="app">
   <style>
-    .zone { height: 80; border-radius: 6; background-color: var(--panel); align-items: center; justify-content: center }
-    .zone:drop-target { background-color: var(--accent) }
+    .zone { height: 80; border-radius: 6; background-color: var(--rf-panel); align-items: center; justify-content: center }
+    .zone:drop-target { background-color: var(--rf-accent) }
   </style>
   <box id="zone" class="zone" on-drop="open.files" drop-accept="files"><text>Drop files here</text></box>
 </box>"##;
@@ -1169,7 +1169,7 @@ Inside a frame the work is parallel: after the changes are applied the tree is r
 
 ## Fonts and lines in the terminal
 
-`vterm` uses the system's monospace font, as other terminals do: the family is `VTERM_FONT`, else `monospace`, found with `fc-match` (or by file name in the usual font folders), and it becomes the UI's mono fonts; the bundled Noto Sans Mono is the last fallback. The size is in points, like ghostty: `VTERM_FONT_SIZE` (default 9; px = pt * 96 / 72, times the screen scale), given to the terminal as `--term-font-size`. In other apps the terminal's font is its CSS `font-family` and `font-size` ([terminal.md](terminal.md#css)). The cell is the advance of `M` and the font's ascent + descent + line gap, each rounded to whole device pixels (JetBrains Mono at 9 pt: 7 x 16 pixels at scale 1). Bold and italic text use the family's bold and italic files (`FontSet::mono_bold`, `mono_italic`, `mono_bold_italic`, picked by `font-weight` and `font-style`).
+`vterm` uses the system's monospace font, as other terminals do: the family is `VTERM_FONT`, else `monospace`, found with `fc-match` (or by file name in the usual font folders), and it becomes the UI's mono fonts; the bundled Noto Sans Mono is the last fallback. The size is in points, like ghostty: `VTERM_FONT_SIZE` (default 9; px = pt * 96 / 72, times the screen scale), given to the terminal as `--rf-term-font-size`. In other apps the terminal's font is its CSS `font-family` and `font-size` ([terminal.md](terminal.md#css)). The cell is the advance of `M` and the font's ascent + descent + line gap, each rounded to whole device pixels (JetBrains Mono at 9 pt: 7 x 16 pixels at scale 1). Bold and italic text use the family's bold and italic files (`FontSet::mono_bold`, `mono_italic`, `mono_bold_italic`, picked by `font-weight` and `font-style`).
 
 Box drawing (U+2500..257F), block elements, Powerline separators (U+E0B0..E0BF) and braille are drawn as shapes on a `canvas` per row, snapped to device pixels, so lines join with no gaps between cells and rows at any scale. Underlines of every style and strikethrough are drawn on the same canvas. Icons from Nerd Fonts (private use characters) are one cell wide, or two when a space follows.
 

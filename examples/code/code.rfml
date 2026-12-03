@@ -1,34 +1,34 @@
 <box id="root" class="app">
   <style>
-    .app { flex-direction: column; width: 100%; height: 100%; background-color: var(--bg); color: var(--fg); font-size: 13 }
-    .bar { height: 34; flex-shrink: 0; align-items: center; gap: 6; padding: 0 10; background-color: var(--panel); border-bottom-width: 1; border-color: var(--line) }
+    .app { flex-direction: column; width: 100%; height: 100%; background-color: var(--rf-bg); color: var(--rf-fg); font-size: 13 }
+    .bar { height: 34; flex-shrink: 0; align-items: center; gap: 6; padding: 0 10; background-color: var(--rf-panel); border-bottom-width: 1; border-color: var(--rf-line) }
     .title { font-weight: bold; margin-right: 8 }
-    .btn { padding: 3 10; border-radius: 4; background-color: var(--button); cursor: pointer }
-    .btn:hover { background-color: var(--button-hover) }
-    .btn.on { background-color: var(--accent); color: var(--accent-fg) }
+    .btn { padding: 3 10; border-radius: 4; background-color: var(--rf-button); cursor: pointer }
+    .btn:hover { background-color: var(--rf-button-hover) }
+    .btn.on { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
     .grow { flex-grow: 1 }
     .main { flex-grow: 1; min-height: 0 }
-    .files { width: 200; flex-shrink: 0; flex-direction: column; padding: 6 0; background-color: var(--panel); border-right-width: 1; border-color: var(--line); overflow: hidden }
-    .files-title { padding: 2 12 6 12; color: var(--muted); font-size: 11 }
+    .files { width: 200; flex-shrink: 0; flex-direction: column; padding: 6 0; background-color: var(--rf-panel); border-right-width: 1; border-color: var(--rf-line); overflow: hidden }
+    .files-title { padding: 2 12 6 12; color: var(--rf-muted); font-size: 11 }
     .file { padding: 3 12; cursor: pointer; white-space: nowrap }
-    .file:hover { background-color: var(--button-hover) }
-    .file.open { background-color: var(--button) }
-    .folder { padding: 3 12; color: var(--muted) }
+    .file:hover { background-color: var(--rf-button-hover) }
+    .file.open { background-color: var(--rf-button) }
+    .folder { padding: 3 12; color: var(--rf-muted) }
     .work { flex-grow: 1; flex-direction: column; min-width: 0 }
-    .tabs { height: 32; flex-shrink: 0; background-color: var(--panel); border-bottom-width: 1; border-color: var(--line) }
-    .tab { align-items: center; gap: 8; padding: 0 6 0 12; border-right-width: 1; border-color: var(--line); cursor: pointer; color: var(--muted) }
-    .tab.current { background-color: var(--code-bg, #1e1f22); color: var(--fg) }
-    .tab-close { width: 18; height: 18; border-radius: 3; align-items: center; justify-content: center; color: var(--muted) }
-    .tab-close:hover { background-color: var(--button-hover); color: var(--fg) }
-    .findbar { height: 34; flex-shrink: 0; align-items: center; gap: 6; padding: 0 8; background-color: var(--panel); border-bottom-width: 1; border-color: var(--line) }
-    .field { height: 24; width: 200; padding: 0 6; border-radius: 3; background-color: var(--field); border-width: 1; border-color: var(--line) }
-    .field:focus { border-color: var(--accent) }
-    .count { color: var(--muted); min-width: 90 }
+    .tabs { height: 32; flex-shrink: 0; background-color: var(--rf-panel); border-bottom-width: 1; border-color: var(--rf-line) }
+    .tab { align-items: center; gap: 8; padding: 0 6 0 12; border-right-width: 1; border-color: var(--rf-line); cursor: pointer; color: var(--rf-muted) }
+    .tab.current { background-color: var(--rf-code-bg, #1e1f22); color: var(--rf-fg) }
+    .tab-close { width: 18; height: 18; border-radius: 3; align-items: center; justify-content: center; color: var(--rf-muted) }
+    .tab-close:hover { background-color: var(--rf-button-hover); color: var(--rf-fg) }
+    .findbar { height: 34; flex-shrink: 0; align-items: center; gap: 6; padding: 0 8; background-color: var(--rf-panel); border-bottom-width: 1; border-color: var(--rf-line) }
+    .field { height: 24; width: 200; padding: 0 6; border-radius: 3; background-color: var(--rf-field); border-width: 1; border-color: var(--rf-line) }
+    .field:focus { border-color: var(--rf-accent) }
+    .count { color: var(--rf-muted); min-width: 90 }
     .editors { flex-grow: 1; min-height: 0 }
     code-editor { flex-grow: 1; font-size: 13 }
-    .empty { flex-grow: 1; align-items: center; justify-content: center; color: var(--muted) }
+    .empty { flex-grow: 1; align-items: center; justify-content: center; color: var(--rf-muted) }
     .picks { gap: 6; overflow: hidden; min-width: 0 }
-    .status { height: 24; flex-shrink: 0; align-items: center; gap: 16; padding: 0 10; background-color: var(--accent); color: var(--accent-fg); font-size: 12 }
+    .status { height: 24; flex-shrink: 0; align-items: center; gap: 16; padding: 0 10; background-color: var(--rf-accent); color: var(--rf-accent-fg); font-size: 12 }
   </style>
   <box class="bar">
     <text class="title">renderfi code</text>

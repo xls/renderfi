@@ -539,7 +539,7 @@ impl Ui {
                     let active = hit.filter(|_| !self.drag_scroll_holds());
                     self.set_state_chain(active, state::ACTIVE);
                     if let Some(a) = active {
-                        // `--press-x` and `--press-y` for the nodes an `:active` rule styles
+                        // `--rf-press-x` and `--rf-press-y` for the nodes an `:active` rule styles
                         self.frame.press_point(&self.ctx, &self.input.scroll, a, x, y);
                     }
                     self.input.pressed = hit;

@@ -4,23 +4,23 @@
    so a stylesheet styles them like any other markup. */
 .i-rich .toolbar { flex-wrap: wrap; gap: 4 }
 .i-rich .tb { min-width: 30; height: 28; padding: 0 8 }
-.i-rich .tb.on { background-color: var(--accent); color: var(--accent-fg) }
+.i-rich .tb.on { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
 .i-rich .tb .b { font-weight: bold }
 .i-rich .tb .i { font-style: italic }
 .i-rich .tb .u { text-decoration: underline }
 .i-rich .tb .s { text-decoration: line-through }
 .i-rich .tb .c { font-family: mono }
-.i-rich .pick { align-items: center; gap: 4; font-size: 12; color: var(--muted) }
+.i-rich .pick { align-items: center; gap: 4; font-size: 12; color: var(--rf-muted) }
 .i-rich .size { width: 80 }
-.i-rich .sep { width: 1; height: 20; background-color: var(--line); margin: 0 4 }
-.i-rich .doc { display: block; min-height: 240; max-width: 720; padding: 14 18; border-width: 1; border-color: var(--line); border-radius: 8;
-  background-color: var(--field); line-height: 1.5; position: relative }
-.i-rich .doc:focus-visible { border-color: var(--accent) }
+.i-rich .sep { width: 1; height: 20; background-color: var(--rf-line); margin: 0 4 }
+.i-rich .doc { display: block; min-height: 240; max-width: 720; padding: 14 18; border-width: 1; border-color: var(--rf-line); border-radius: 8;
+  background-color: var(--rf-field); line-height: 1.5; position: relative }
+.i-rich .doc:focus-visible { border-color: var(--rf-accent) }
 .i-rich .doc text { margin: 0 0 8 0 }
 .i-rich .doc .rf-li text { margin: 0 }
-.i-rich .doc code { background-color: var(--panel); color: var(--accent) }
-.i-rich .doc .rf-quote { border-color: var(--accent); color: var(--muted) }
+.i-rich .doc code { background-color: var(--rf-panel); color: var(--rf-accent) }
+.i-rich .doc .rf-quote { border-color: var(--rf-accent); color: var(--rf-muted) }
 /* the placeholder: shown while the content is empty */
-.i-rich .doc:placeholder-shown::before { content: attr(data-placeholder); position: absolute; left: 18; top: 14; color: var(--muted) }
-.i-rich .doc::selection { background-color: var(--accent) }
-.i-rich .said { font-family: mono; font-size: 13; color: var(--accent) }
+.i-rich .doc:placeholder-shown::before { content: attr(data-placeholder); position: absolute; left: 18; top: 14; color: var(--rf-muted) }
+.i-rich .doc::selection { background-color: var(--rf-accent) }
+.i-rich .said { font-family: mono; font-size: 13; color: var(--rf-accent) }

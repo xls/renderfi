@@ -20,33 +20,33 @@ Load your markup into it, make `Widgets::new(&mut ui)`, and run frames.
 /// Colors as variables: a theme is only a set of `--names`. The widgets'
 /// default look (`rf_widgets::STYLE`) reads the same names.
 pub const THEME_DARK: &str = r#"
-:root { --bg: #1d1f23; --panel: #26282d; --header: #2f3238; --line: #3a3d44; --fg: #d8dbe0; --muted: #9aa0aa;
-        --accent: #4a8cff; --accent-fg: #ffffff; --button: #383b42; --button-hover: #454953; --field: #1b1d21;
-        --danger: #e5534b; --ok: #3fb950 }
+:root { --rf-bg: #1d1f23; --rf-panel: #26282d; --rf-header: #2f3238; --rf-line: #3a3d44; --rf-fg: #d8dbe0; --rf-muted: #9aa0aa;
+        --rf-accent: #4a8cff; --rf-accent-fg: #ffffff; --rf-button: #383b42; --rf-button-hover: #454953; --rf-field: #1b1d21;
+        --rf-danger: #e5534b; --rf-ok: #3fb950 }
 "#;
 
 pub const THEME_LIGHT: &str = r#"
-:root { --bg: #f2f3f5; --panel: #ffffff; --header: #e4e6ea; --line: #c9cdd4; --fg: #22252a; --muted: #636a75;
-        --accent: #2f6fe0; --accent-fg: #ffffff; --button: #e1e4e9; --button-hover: #d3d7de; --field: #ffffff;
-        --danger: #cf222e; --ok: #1a7f37 }
+:root { --rf-bg: #f2f3f5; --rf-panel: #ffffff; --rf-header: #e4e6ea; --rf-line: #c9cdd4; --rf-fg: #22252a; --rf-muted: #636a75;
+        --rf-accent: #2f6fe0; --rf-accent-fg: #ffffff; --rf-button: #e1e4e9; --rf-button-hover: #d3d7de; --rf-field: #ffffff;
+        --rf-danger: #cf222e; --rf-ok: #1a7f37 }
 "#;
 
 /// Small building blocks the recipes share: `.app`, `.card`, `.row`, `.btn`, `.field`.
 pub const BASE_CSS: &str = r#"
-.app { flex-direction: column; background-color: var(--bg); color: var(--fg); padding: 16; gap: 12 }
-.card { flex-direction: column; background-color: var(--panel); border-radius: 8; padding: 12; gap: 8; border-width: 1; border-color: var(--line) }
+.app { flex-direction: column; background-color: var(--rf-bg); color: var(--rf-fg); padding: 16; gap: 12 }
+.card { flex-direction: column; background-color: var(--rf-panel); border-radius: 8; padding: 12; gap: 8; border-width: 1; border-color: var(--rf-line) }
 .row { flex-direction: row; align-items: center; gap: 8 }
 .grow { flex-grow: 1 }
 .title { font-size: 16; font-weight: bold }
-.muted { color: var(--muted) }
-.btn { height: 26; padding: 0 12; justify-content: center; border-radius: 4; background-color: var(--button) }
-.btn:hover { background-color: var(--button-hover) }
-.btn.primary { background-color: var(--accent); color: var(--accent-fg) }
+.muted { color: var(--rf-muted) }
+.btn { height: 26; padding: 0 12; justify-content: center; border-radius: 4; background-color: var(--rf-button) }
+.btn:hover { background-color: var(--rf-button-hover) }
+.btn.primary { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
 .btn:disabled { opacity: 0.45 }
-.field { height: 24; padding: 0 8; border-radius: 4; background-color: var(--field); border-width: 1; border-color: var(--line);
+.field { height: 24; padding: 0 8; border-radius: 4; background-color: var(--rf-field); border-width: 1; border-color: var(--rf-line);
          justify-content: center; cursor: text; overflow: hidden }
-.field:focus { border-color: var(--accent) }
-.label { width: 110; flex-shrink: 0; color: var(--muted) }
+.field:focus { border-color: var(--rf-accent) }
+.label { width: 110; flex-shrink: 0; color: var(--rf-muted) }
 "#;
 
 /// A `Ui` with the widget types, the default widget look, a theme and the base classes.
@@ -178,8 +178,8 @@ const SIGN_UP: &str = r##"
 <box class="app">
   <style>
     .hidden { display: none }
-    .error { color: var(--danger); font-size: 12 }
-    .field.bad { border-color: var(--danger) }
+    .error { color: var(--rf-danger); font-size: 12 }
+    .field.bad { border-color: var(--rf-danger) }
   </style>
   <text class="title">Sign up</text>
   <box class="card">
@@ -220,8 +220,8 @@ The same checks without app code: rules in the markup, `:user-invalid` for the r
 const SIGN_UP: &str = r##"
 <box class="app">
   <style>
-    .field:user-invalid { border-color: var(--danger) }
-    field-error { color: var(--danger); font-size: 12 }
+    .field:user-invalid { border-color: var(--rf-danger) }
+    field-error { color: var(--rf-danger); font-size: 12 }
   </style>
   <form id="signup" class="card" on-submit="signup">
     <box class="row"><text class="label">Email</text>
@@ -291,8 +291,8 @@ A `textarea` for notes, and a second one as a code field (`white-space: pre`, `t
 const NOTES_EDITOR: &str = r##"
 <box class="app">
   <style>
-    textarea { padding: 8 10; border-radius: 6; background-color: var(--field); border-width: 1; border-color: var(--line); cursor: text }
-    textarea:focus { border-color: var(--accent) }
+    textarea { padding: 8 10; border-radius: 6; background-color: var(--rf-field); border-width: 1; border-color: var(--rf-line); cursor: text }
+    textarea:focus { border-color: var(--rf-accent) }
     .code { font-family: mono; font-size: 12; white-space: pre }
   </style>
   <text class="title">Notes</text>
@@ -336,7 +336,7 @@ const FRUIT_LIST: &str = r##"
 <box class="app">
   <style>
     .item { flex-direction: row; gap: 8; height: 26; padding: 0 8; align-items: center; border-radius: 4; cursor: pointer }
-    .item:hover { background-color: var(--button-hover) }
+    .item:hover { background-color: var(--rf-button-hover) }
   </style>
   <input id="search" class="field" placeholder="Search fruit..." on-change="search"/>
   <box class="card grow" style="overflow: scroll">
@@ -391,9 +391,9 @@ const MASTER_DETAIL: &str = r##"
 <box class="app" style="flex-direction: row">
   <style>
     .person { flex-direction: row; gap: 8; height: 30; padding: 0 8; align-items: center; border-radius: 4; cursor: pointer }
-    .person:hover { background-color: var(--button-hover) }
-    .person.selected { background-color: var(--accent); color: var(--accent-fg) }
-    .avatar { width: 20; height: 20; border-radius: 10; background-color: var(--line) }
+    .person:hover { background-color: var(--rf-button-hover) }
+    .person.selected { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
+    .avatar { width: 20; height: 20; border-radius: 10; background-color: var(--rf-line) }
   </style>
   <box class="card" style="width: 190">
     <repeat each={people} style="flex-direction: column; gap: 2">
@@ -641,7 +641,7 @@ const FILE_VIEW: &str = r##"
     .scrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; justify-content: center; align-items: center;
              background-color: #000000aa }
     .dialog { width: 300; box-shadow: 0 8 24 rgba(0, 0, 0, 0.5) }
-    .btn.danger { background-color: var(--danger); color: var(--accent-fg) }
+    .btn.danger { background-color: var(--rf-danger); color: var(--rf-accent-fg) }
   </style>
   <text class="title">notes.txt</text>
   <box class="card grow"><text class="muted">The file is open.</text></box>
@@ -703,11 +703,11 @@ Icon buttons with `tooltip`. The tooltip shows after the pointer rests for half 
 const TOOLBAR: &str = r##"
 <box class="app">
   <style>
-    .toolbar { height: 36; padding: 0 6; gap: 4; background-color: var(--panel); border-radius: 6 }
+    .toolbar { height: 36; padding: 0 6; gap: 4; background-color: var(--rf-panel); border-radius: 6 }
     .tool { width: 28; height: 28; border-radius: 4; justify-content: center; align-items: center }
-    .tool:hover { background-color: var(--button-hover) }
+    .tool:hover { background-color: var(--rf-button-hover) }
     .tool > svg { width: 18; height: 18 }
-    .sep { width: 1; height: 18; margin: 0 4; background-color: var(--line) }
+    .sep { width: 1; height: 18; margin: 0 4; background-color: var(--rf-line) }
   </style>
   <box class="toolbar row">
     <button id="open" class="tool" on-click="file.open" tooltip="Open (Ctrl+O)" label="Open"><svg src="open"/></button>
@@ -748,9 +748,9 @@ const TABS: &str = r##"
   <style>
     .hidden { display: none }
     .tabs { gap: 2 }
-    .tab { height: 28; padding: 0 14; border-radius: 6; align-items: center; color: var(--muted); cursor: pointer }
-    .tab:hover { color: var(--fg) }
-    .tab.active { background-color: var(--panel); color: var(--fg); font-weight: bold }
+    .tab { height: 28; padding: 0 14; border-radius: 6; align-items: center; color: var(--rf-muted); cursor: pointer }
+    .tab:hover { color: var(--rf-fg) }
+    .tab.active { background-color: var(--rf-panel); color: var(--rf-fg); font-weight: bold }
     .page { flex-direction: column; gap: 8 }
   </style>
   <box class="tabs row" role="tablist">
@@ -793,7 +793,7 @@ A `context-menu` holds `menu-item`s and stays hidden. A right-click on the area 
 // from: crates/renderfi/examples/guide_dialogs.rs#context-menu
 const CANVAS: &str = r##"
 <box class="app">
-  <style> .area { justify-content: center; align-items: center; border-radius: 8; border-width: 1; border-color: var(--line); background-color: var(--panel) } </style>
+  <style> .area { justify-content: center; align-items: center; border-radius: 8; border-width: 1; border-color: var(--rf-line); background-color: var(--rf-panel) } </style>
   <box id="area" class="area grow" on-press="area.press"><text class="muted">Right-click here</text></box>
   <context-menu id="area-menu">
     <menu-item on-click="edit.copy" shortcut="Ctrl+C">Copy</menu-item>
@@ -934,12 +934,12 @@ Panels in tab groups that you can drag onto the edges of other groups, resize an
 const DOCK_APP: &str = r##"
 <box class="app" style="padding: 0; gap: 0">
   <style>
-    dock-area { background-color: var(--panel) }
-    dock-tabs { height: 24; background-color: var(--header) }
-    dock-tab { padding: 0 12; align-items: center; color: var(--muted); cursor: pointer }
-    dock-tab.active { background-color: var(--panel); color: var(--fg); font-weight: bold }
-    dock-handle { background-color: var(--bg) }
-    dock-handle:hover { background-color: var(--accent) }
+    dock-area { background-color: var(--rf-panel) }
+    dock-tabs { height: 24; background-color: var(--rf-header) }
+    dock-tab { padding: 0 12; align-items: center; color: var(--rf-muted); cursor: pointer }
+    dock-tab.active { background-color: var(--rf-panel); color: var(--rf-fg); font-weight: bold }
+    dock-handle { background-color: var(--rf-bg) }
+    dock-handle:hover { background-color: var(--rf-accent) }
     dock-max { display: none }
     .pad { padding: 10; gap: 6 }
   </style>
@@ -976,9 +976,9 @@ A `splitter` resizes the node named by `resizes`, and stops at its `min-width` a
 const SPLIT: &str = r##"
 <box class="app" style="padding: 0; gap: 0; flex-direction: row">
   <style>
-    .side { flex-shrink: 0; background-color: var(--panel); padding: 12; min-width: 80; max-width: 320 }
-    .bar { width: 5; background-color: var(--bg); cursor: ew-resize }
-    .bar:hover, .bar:active { background-color: var(--accent) }
+    .side { flex-shrink: 0; background-color: var(--rf-panel); padding: 12; min-width: 80; max-width: 320 }
+    .bar { width: 5; background-color: var(--rf-bg); cursor: ew-resize }
+    .bar:hover, .bar:active { background-color: var(--rf-accent) }
   </style>
   <box id="side" class="side" style="width: 160"><text class="title">Sidebar</text></box>
   <splitter class="bar" resizes="side" axis="horizontal"/>
@@ -998,10 +998,10 @@ const TASKS: &str = r##"
 <box class="app">
   <style>
     .task { height: 30; padding: 0 10; gap: 8; flex-direction: row; align-items: center; border-radius: 4; border-width: 1;
-            border-color: var(--line); background-color: var(--panel); cursor: grab }
+            border-color: var(--rf-line); background-color: var(--rf-panel); cursor: grab }
     .task.dragging { opacity: 0.5; cursor: grabbing }
-    .task.over { border-color: var(--accent) }
-    .grip { color: var(--muted) }
+    .task.over { border-color: var(--rf-accent) }
+    .grip { color: var(--rf-muted) }
   </style>
   <text class="title">Tasks</text>
   <repeat each={tasks} style="flex-direction: column; gap: 4">
@@ -1067,11 +1067,11 @@ A bar is a box whose `width` is bound to a percent text. A transition animates i
 const PROGRESS: &str = r##"
 <box class="app">
   <style>
-    .bar { height: 8; border-radius: 4; background-color: var(--field); overflow: hidden }
-    .fill { height: 8; border-radius: 4; background-color: var(--accent); transition: width 250ms ease-out }
+    .bar { height: 8; border-radius: 4; background-color: var(--rf-field); overflow: hidden }
+    .fill { height: 8; border-radius: 4; background-color: var(--rf-accent); transition: width 250ms ease-out }
     .busy { width: 30%; position: absolute; top: 0; left: 0; animation: slide 1.2s ease-in-out infinite alternate }
     @keyframes slide { from { left: 0% } to { left: 70% } }
-    .statusbar { height: 24; padding: 0 10; gap: 12; border-radius: 4; background-color: var(--header); color: var(--muted) }
+    .statusbar { height: 24; padding: 0 10; gap: 12; border-radius: 4; background-color: var(--rf-header); color: var(--rf-muted) }
   </style>
   <box class="card">
     <box class="row"><text class="grow" text={job.name}/><text class="muted" text={job.percent}/></box>
@@ -1324,7 +1324,7 @@ A `canvas` with a drawing that you replace on every sample. It repaints without 
 // from: crates/renderfi/examples/guide_draw.rs#chart
 const CHART: &str = r##"
 <box class="app">
-  <style> .chart { height: 140; border-radius: 6; background-color: var(--field) } </style>
+  <style> .chart { height: 140; border-radius: 6; background-color: var(--rf-field) } </style>
   <box class="row"><text class="title">CPU load</text><box class="grow"/><text class="muted" text={cpu.now}/></box>
   <canvas id="chart" src="cpu" class="chart"/>
 </box>"##;
@@ -1522,7 +1522,7 @@ An `image` filled by the CPU 3D renderer. Dragging orbits. Picture: `view3d`.
 // from: crates/renderfi/examples/guide_draw.rs#view3d
 const VIEW: &str = r##"
 <box class="app">
-  <style> .frame { border-radius: 6; overflow: hidden; border-width: 1; border-color: var(--line) } </style>
+  <style> .frame { border-radius: 6; overflow: hidden; border-width: 1; border-color: var(--rf-line) } </style>
   <box class="row"><text class="title">Perspective</text><box class="grow"/><text class="muted">drag to orbit</text></box>
   <box class="frame grow">
     <image id="view" src="view" fit="fill" class="grow" on-drag="view.drag"/>

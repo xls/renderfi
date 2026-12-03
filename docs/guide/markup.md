@@ -151,8 +151,8 @@ A multi-line field. It shares the editing core of `input`: caret, selection, und
 const NOTES_EDITOR: &str = r##"
 <box class="app">
   <style>
-    textarea { padding: 8 10; border-radius: 6; background-color: var(--field); border-width: 1; border-color: var(--line); cursor: text }
-    textarea:focus { border-color: var(--accent) }
+    textarea { padding: 8 10; border-radius: 6; background-color: var(--rf-field); border-width: 1; border-color: var(--rf-line); cursor: text }
+    textarea:focus { border-color: var(--rf-accent) }
     .code { font-family: mono; font-size: 12; white-space: pre }
   </style>
   <text class="title">Notes</text>

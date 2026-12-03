@@ -26,7 +26,7 @@ const PAGE: &str = r##"
 </box>"##;
 
 const CSS: &str = r#"
-.head { height: 28; flex-shrink: 0; padding: 6 10; font-weight: bold; background-color: var(--header); color: var(--fg) }
+.head { height: 28; flex-shrink: 0; padding: 6 10; font-weight: bold; background-color: var(--rf-header); color: var(--rf-fg) }
 "#;
 
 /// What the app edits. The grid never sees this type: only values by id.

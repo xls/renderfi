@@ -4,4 +4,4 @@
 .w-tree .top { align-items: flex-start }
 .w-tree tree-view.plain { width: 220; height: 260 }
 .w-tree tree-view.cols { width: 330; height: 260 }
-.w-tree .size { color: var(--muted) }
+.w-tree .size { color: var(--rf-muted) }

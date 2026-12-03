@@ -26,7 +26,7 @@
 
 /* the chips: a small wheel of the palette's colours */
 .t-color .chip { height: 30; padding: 0 12 0 8; gap: 8; border-radius: 15 }
-.t-color .chip.on { box-shadow: 0 0 0 2px var(--accent) }
+.t-color .chip.on { box-shadow: 0 0 0 2px var(--rf-accent) }
 .t-color .dots { width: 16; height: 16; border-radius: 8;
   background-image: conic-gradient(var(--p1), var(--p3), var(--p4), var(--p5), var(--p6), var(--p1)) }
 

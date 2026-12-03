@@ -3,8 +3,8 @@
 .p-icons button { gap: 6 }
 .p-icons button svg { width: 16; height: 16 }
 .p-icons .big { gap: 18 }
-.p-icons .big svg { width: 40; height: 40; color: var(--fg) }
-.p-icons .big .i1 { color: var(--accent) }
-.p-icons .big .i3 { color: var(--danger) }
+.p-icons .big svg { width: 40; height: 40; color: var(--rf-fg) }
+.p-icons .big .i1 { color: var(--rf-accent) }
+.p-icons .big .i3 { color: var(--rf-danger) }
 /* another picture in place of src */
-.p-icons .big .swap { icon: url(icons/bell.svg); color: var(--accent) }
+.p-icons .big .swap { icon: url(icons/bell.svg); color: var(--rf-accent) }

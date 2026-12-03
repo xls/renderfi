@@ -20,7 +20,7 @@
   padding-right: if(style(--size: sm): 10px; style(--size: lg): 24px; else: 16px);
   font-size: if(style(--size: sm): 12px; style(--size: lg): 17px; else: 14px);
   border-radius: if(style(--size: lg): 14px; else: 8px);
-  background-color: if(style(--tone: danger): #f7768e; else: var(--accent));
-  color: if(style(--tone: danger): #1a1b26; else: var(--accent-fg));
+  background-color: if(style(--tone: danger): #f7768e; else: var(--rf-accent));
+  color: if(style(--tone: danger): #1a1b26; else: var(--rf-accent-fg));
 }
 .m-contrast .sizes { align-items: center; gap: 12px }

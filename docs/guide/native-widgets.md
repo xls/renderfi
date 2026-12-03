@@ -34,7 +34,7 @@ A widget made of nodes (a button, a list) gets the rules of the engine for free.
 | `disabled`, `inert`, a modal that is open in front | the widget gets no pointer, wheel, key, text, drop or paste, no edit command and no focus. CSS dims it (`:disabled`) and sets the cursor (`cursor: not-allowed`). Screen readers hear "disabled" | nothing. `cx.is_disabled()` says so in `paint`, to leave out what only a live widget shows (a caret) |
 | `pointer-events: none` | the pointer goes to what is behind | nothing |
 | Tab and the focus | a press gives the focus to a widget that Tab stops at (`focusable`, or an `on-click` or `on-key` handler), with any mouse button. Tab reaches it and leaves it. The widget is painted again when it gets or loses the focus | the type default `focusable: true`. No `cx.focus()` on a press, no repaint on `FocusIn` and `FocusOut` |
-| the focus ring | `:focus-visible` matches the node when the focus came from the keyboard: CSS draws a ring around the node | for a ring around a part (the active cell): `cx.focus_ring(painter, rect, radius)` in `paint`. It draws the skin's ring (`--focus-ring`, else `--accent`; `--focus-ring-width`, else 2) only while the focus shows |
+| the focus ring | `:focus-visible` matches the node when the focus came from the keyboard: CSS draws a ring around the node | for a ring around a part (the active cell): `cx.focus_ring(painter, rect, radius)` in `paint`. It draws the skin's ring (`--rf-focus-ring`, else `--rf-accent`; `--rf-focus-ring-width`, else 2) only while the focus shows |
 | the edit keys | copy, cut, paste, select all, undo and redo come as `command`, from the keys of the platform (Ctrl+C, Cmd+C, Ctrl+Insert ...), the edit menu and screen readers | `command`, for a widget that edits. No key table |
 | selection and copy | `user-select` decides whether the user may select. The engine starts the selection on a press, joins it with the text selection around the widget, paints it (`::selection`) and copies it: Ctrl+C, the edit menu, Select All, the primary selection on Linux, `Ui::copy_selection` | `selectable` (what it offers) and `copy` (the content) |
 | the cursor | the node's `cursor`; the text cursor over text the user can select | `cursor(x, y)`, only where a part needs another one |
@@ -150,8 +150,8 @@ impl NativeWidget for LevelMeter {
     /// Called only when something changed; the result is kept.
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
         let s = cx.size();
-        let accent = cx.color_var("--accent", 0xFF4A_8CFF); // the theme's color
-        p.rounded_rect(Rect::new(0.0, 0.0, s.width, s.height), 4.0, cx.color_var("--field", 0xFF1B_1D21));
+        let accent = cx.color_var("--rf-accent", 0xFF4A_8CFF); // the theme's color
+        p.rounded_rect(Rect::new(0.0, 0.0, s.width, s.height), 4.0, cx.color_var("--rf-field", 0xFF1B_1D21));
         p.push_clip(Rect::new(0.0, 0.0, s.width, s.height), 4.0);
         p.gradient_rect(Rect::new(0.0, 0.0, s.width * self.value, s.height), 0.0, accent, 0xFF20_4080);
         p.pop_clip();
@@ -1085,7 +1085,7 @@ class BarChart(rf.NativeWidget):
 
     def paint(self, widget, p):
         s = widget.state()
-        accent = int(widget.var("--accent")[1:], 16) | 0xFF000000 if widget.var("--accent") else 0xFF4A8CFF
+        accent = int(widget.var("--rf-accent")[1:], 16) | 0xFF000000 if widget.var("--rf-accent") else 0xFF4A8CFF
         p.rect(0, 0, s.width, s.height, 0xFF1B1D21, radius=6)
         for i, (x, y, w, h) in enumerate(self.bars(s.width, s.height)):
             if i == self.selected:
@@ -1132,7 +1132,7 @@ class BarChart(rf.NativeWidget):
 
     markup = """
     <box style="flex-direction: column; padding: 20; gap: 12; background-color: #101214; color: #d8dbe0">
-      <style> :root { --accent: #ffb43b } </style>
+      <style> :root { --rf-accent: #ffb43b } </style>
       <text style="font-size: 18">A native widget written in Python</text>
       <bar-chart id="chart" values="3 7 4 9 6" labels="Mon Tue Wed Thu Fri" selected="1" style="height: 180; font-size: 12"/>
     </box>

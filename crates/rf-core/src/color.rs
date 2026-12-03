@@ -209,6 +209,10 @@ pub const READ_SCHEME: u8 = 2;
 /// A color read the accent color (`-rf-accent()`).
 pub const READ_ACCENT: u8 = 4;
 
+/// What `-rf-accent(<x>)` gives when `x` is not a color and the node has no
+/// `accent-color`: the accent of the default look (rf-widgets).
+pub const DEFAULT_ACCENT: u32 = 0xFF4A_8CFF;
+
 /// Read colors in `f` with `cx`. Gives what `f` gave and what of `cx` the
 /// colors read ([`READ_CURRENT`], [`READ_SCHEME`], [`READ_ACCENT`]).
 /// Outside of this, the context is [`ColorContext::default`].
@@ -938,11 +942,13 @@ fn parse(s: &str) -> Option<Col> {
     let inner = inner.strip_suffix(')')?;
     match name.trim_end() {
         "color-mix" => color_mix(inner),
-        // renderfi's: the accent color of the node, else the color given
-        "-rf-accent" => {
-            let fallback = operand(inner)?;
-            Some(context(READ_ACCENT).accent.map_or(fallback, Col::srgb))
-        }
+        // renderfi's: the accent color of the node, else the color given,
+        // else (a theme variable that is no color: invalid at computed-value
+        // time) the default accent, so a skin's control keeps its look
+        "-rf-accent" => match context(READ_ACCENT).accent {
+            Some(a) => Some(Col::srgb(a)),
+            None => Some(operand(inner).unwrap_or(Col::srgb(DEFAULT_ACCENT))),
+        },
         // `contrast-color(c)` (CSS Color 5): white or black, the one with
         // more contrast to `c` (WCAG 2), white when they are even
         "contrast-color" => {
@@ -1351,6 +1357,10 @@ mod tests {
         let accent = ColorContext { accent: Some(0xFFFF_0000), ..ColorContext::default() };
         assert_eq!(with_context(accent, || parse_color("-rf-accent(#4a8cff)")), (Some(0xFFFF_0000), READ_ACCENT));
         assert_eq!(with_context(accent, || with_current(0xFF00_FF00, || parse_color("color-mix(in srgb, -rf-accent(blue), currentcolor)"))).0, Some(0xFF80_8000));
+        // what var() put in is no color (a page's `--rf-accent: 0 156 171`):
+        // the accent color, else the default accent
+        assert_eq!(parse_color("-rf-accent(0 156 171)"), Some(DEFAULT_ACCENT));
+        assert_eq!(with_context(accent, || parse_color("-rf-accent(0 156 171)")).0, Some(0xFFFF_0000));
     }
 
     #[test]

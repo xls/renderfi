@@ -10,7 +10,7 @@
     .picture { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none }
     .title-bar { position: absolute; left: 8; top: 6; flex-direction: row; gap: 8 }
     .name { font-weight: bold }
-    .mode { color: var(--muted) }
+    .mode { color: var(--rf-muted) }
   </style>
   <image class="picture" id="{picture}" src="{picture}" fit="fill"/>
   <box class="title-bar"><text class="name">{title}</text><text class="mode">{mode}</text></box>

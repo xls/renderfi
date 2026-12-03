@@ -1,9 +1,9 @@
 /* The picture is 160 x 100 pixels; the boxes change their size. */
 .p-fit .row { flex-wrap: wrap }
 .p-fit .frame { flex-direction: column; gap: 6; width: 170; height: 130; padding: 6; border-radius: 8;
-                border-width: 1; border-color: var(--line); background-color: var(--panel);
+                border-width: 1; border-color: var(--rf-line); background-color: var(--rf-panel);
                 animation: p-fit-size 3s ease-in-out infinite alternate }
-.p-fit image { flex-grow: 1; min-height: 0; border-radius: 4; background-color: var(--bg) }
+.p-fit image { flex-grow: 1; min-height: 0; border-radius: 4; background-color: var(--rf-bg) }
 .p-fit .fill { object-fit: fill }
 .p-fit .contain { object-fit: contain }
 .p-fit .cover { object-fit: cover }

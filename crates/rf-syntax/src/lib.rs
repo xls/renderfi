@@ -11,7 +11,7 @@
 //! - [`highlight`]: incremental highlighting of a document by line: an
 //!   edit tokenizes again only from the changed line until a line ends in
 //!   the same state as before.
-//! - [`theme`]: colors as CSS variables (`--code-keyword`, ...), with
+//! - [`theme`]: colors as CSS variables (`--rf-code-keyword`, ...), with
 //!   dark and light defaults.
 //!
 //! The code editor (`rf_widgets::code`) and the Markdown viewer

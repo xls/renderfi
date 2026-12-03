@@ -2,14 +2,14 @@
    children of its parent. Here they become cells of the form's grid. */
 .l-contents .form {
   display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px 18px; align-items: center;
-  width: 480px; padding: 20px; border-radius: 14px; background-color: var(--panel); border: 1px solid var(--line);
+  width: 480px; padding: 20px; border-radius: 14px; background-color: var(--rf-panel); border: 1px solid var(--rf-line);
 }
 .l-contents .pair { display: contents }
-.l-contents .lab { justify-self: end; color: var(--muted); transition: color 150ms ease }
-.l-contents .pair:hover .lab { color: var(--accent) }
+.l-contents .lab { justify-self: end; color: var(--rf-muted); transition: color 150ms ease }
+.l-contents .pair:hover .lab { color: var(--rf-accent) }
 .l-contents .chips { gap: 6px; flex-wrap: wrap }
 .l-contents .chip { padding: 3px 10px; border-radius: 999px; font-size: 12px;
-  background-color: color-mix(in oklab, var(--accent) 18%, transparent); color: var(--fg) }
+  background-color: color-mix(in oklab, var(--rf-accent) 18%, transparent); color: var(--rf-fg) }
 
 /* off: each row is a box again, one cell of the grid each */
 .l-contents:has(.switch.on) .pair {

@@ -36,7 +36,7 @@ pub const REPEAT_EVERY: f64 = 0.06;
 /// A page keeps a little of the old view in sight (as Page Down does).
 const PAGE: f64 = 0.875;
 /// The thumb of `scrollbar-width: thin` when the skin sets no
-/// `--scrollbar-thin-size` (px).
+/// `--rf-scrollbar-thin-size` (px).
 pub const THIN_SIZE: f32 = 3.0;
 /// Space between the thumb and the ends of the track (px).
 const END_PAD: f32 = 2.0;
@@ -105,24 +105,24 @@ impl ScrollbarStyle {
     }
 
     /// The style from CSS variables (`var` looks one up by name, as
-    /// `WidgetCx::var` does). Each name is `--<prefix>scrollbar-<what>`:
+    /// `WidgetCx::var` does). Each name is `--rf-<prefix>scrollbar-<what>`:
     /// with `prefix` "" these are the variables of scroll containers,
     /// with "grid-" the data grid's own ones.
     ///
     /// | variable | what |
     /// |---|---|
-    /// | `--scrollbar-color` | the thumb |
-    /// | `--scrollbar-hover-color` | the thumb under the pointer (default: the color, stronger) |
-    /// | `--scrollbar-active-color` | the thumb while held (default: the color, stronger still) |
-    /// | `--scrollbar-track-color` | the track under the pointer (default: the color, faint) |
-    /// | `--scrollbar-size` | the thickness (0 hides the bar) |
-    /// | `--scrollbar-hover-size` | the thickness under the pointer (default: the size + 3) |
-    /// | `--scrollbar-radius` | the corner radius (default: half the thickness) |
+    /// | `--rf-scrollbar-color` | the thumb |
+    /// | `--rf-scrollbar-hover-color` | the thumb under the pointer (default: the color, stronger) |
+    /// | `--rf-scrollbar-active-color` | the thumb while held (default: the color, stronger still) |
+    /// | `--rf-scrollbar-track-color` | the track under the pointer (default: the color, faint) |
+    /// | `--rf-scrollbar-size` | the thickness (0 hides the bar) |
+    /// | `--rf-scrollbar-hover-size` | the thickness under the pointer (default: the size + 3) |
+    /// | `--rf-scrollbar-radius` | the corner radius (default: half the thickness) |
     ///
     /// What is not set comes from `base` (the colors and the hover size
     /// follow the color and the size when those are set).
     pub fn read<'a>(var: impl Fn(&str) -> Option<&'a str>, prefix: &str, base: ScrollbarStyle) -> ScrollbarStyle {
-        let get = |what: &str| var(&format!("--{prefix}scrollbar-{what}"));
+        let get = |what: &str| var(&format!("--rf-{prefix}scrollbar-{what}"));
         let px = |what: &str| get(what).and_then(parse_px);
         let color = |what: &str| get(what).and_then(|v| rf_core::value::parse_color(v.trim()));
         let (c, size) = (color("color"), px("size"));
@@ -153,7 +153,7 @@ impl ScrollbarStyle {
 
     /// The style with the CSS `scrollbar-width` and `scrollbar-color` of a
     /// scroll container on top. `thin`: the skin's thin size
-    /// (`--scrollbar-thin-size`), else [`THIN_SIZE`]. The hover and active
+    /// (`--rf-scrollbar-thin-size`), else [`THIN_SIZE`]. The hover and active
     /// colors follow a thumb color of CSS; the track of CSS shows while
     /// the pointer is over the bar, as the skin's track does.
     pub fn with_css(self, width: rf_core::style::BarWidth, colors: Option<(u32, u32)>, thin: Option<f32>) -> ScrollbarStyle {
@@ -848,7 +848,7 @@ mod tests {
 
     #[test]
     fn style_from_variables() {
-        let vars = [("--scrollbar-size", "6"), ("--scrollbar-color", "#00000080"), ("--scrollbar-hover-size", "12px")];
+        let vars = [("--rf-scrollbar-size", "6"), ("--rf-scrollbar-color", "#00000080"), ("--rf-scrollbar-hover-size", "12px")];
         let s = ScrollbarStyle::read(|n| vars.iter().find(|v| v.0 == n).map(|v| v.1), "", ScrollbarStyle::DEFAULT);
         assert_eq!((s.size, s.hover_size, s.color, s.hover_color, s.active_color), (6.0, 12.0, 0x8000_0000, 0xC000_0000, 0xFF00_0000));
         assert_eq!(s.strip(), 18.0);

@@ -7,4 +7,4 @@
 .t-lang .line { flex-direction: row; gap: 10; align-items: center }
 .t-lang .name { min-width: 80 }
 .t-lang .grow { flex-grow: 1 }
-.t-lang .muted { color: var(--muted) }
+.t-lang .muted { color: var(--rf-muted) }

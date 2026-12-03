@@ -13,7 +13,7 @@ use common::{Test, WidgetTest};
 const PAGE: &str = r##"
 <box id="root" style="flex-direction: column; width: 100%; height: 100%; padding: 10; gap: 8; align-items: flex-start">
   <style>
-    .scoped { --accent: #ff0000; color: #00ff00 }
+    .scoped { --rf-accent: #ff0000; color: #00ff00 }
     .scoped popup { background-color: #0000ff }
     .scoped popup-item { background-color: #0000ff }
     .scoped tooltip { background-color: #ff00ff }
@@ -107,7 +107,7 @@ fn dialogs_stay_in_place_in_the_tree_and_show_in_the_top_layer() {
     let backdrop = tree::parent(&t.ui, modal).unwrap();
     assert!(tree::inside(&t.ui, backdrop, scope) && t.ui.in_top_layer(backdrop));
     assert_eq!(t.ui.modal_scope(), Some(modal));
-    assert_eq!(t.ui.css_var(modal, "--accent"), Some("#ff0000"), "the scoped variables reach it");
+    assert_eq!(t.ui.css_var(modal, "--rf-accent"), Some("#ff0000"), "the scoped variables reach it");
     // a list opened inside the modal dialog: in it, styled by the scope, on top of it
     let inner = t.by_id("inner");
     t.click(t.center_of(inner));
@@ -127,7 +127,7 @@ fn dialogs_stay_in_place_in_the_tree_and_show_in_the_top_layer() {
 const KINDS: &str = r##"
 <box id="root" style="flex-direction: column; width: 100%; height: 100%; padding: 10; gap: 8; align-items: flex-start">
   <style>
-    .scoped { --accent: #ff0000; color: #00ff00 }
+    .scoped { --rf-accent: #ff0000; color: #00ff00 }
     .scoped popup { background-color: #0000ff; padding: 6; border-width: 0; border-radius: 0; box-shadow: none }
     .scoped tooltip { background-color: #ff00ff }
     .scoped drawer { background-color: #00ffff }
@@ -171,7 +171,7 @@ fn check_popup(t: &mut Test, what: &str) {
     assert!(t.ui.in_top_layer(popup), "{what}: in the top layer");
     assert_eq!(color(t, popup, "background-color"), BLUE, "{what}: the scoped rule matches");
     assert_eq!(color(t, popup, "color"), GREEN, "{what}: the scoped color is inherited");
-    assert_eq!(t.ui.css_var(popup, "--accent"), Some("#ff0000"), "{what}: the scoped variable reaches it");
+    assert_eq!(t.ui.css_var(popup, "--rf-accent"), Some("#ff0000"), "{what}: the scoped variable reaches it");
     let (p, c) = (t.rect_of(popup), t.rect_of(scope));
     assert!(p.y + p.height > c.y + c.height + 10.0, "{what}: it reaches out of the clip: {p:?} {c:?}");
     // a point in its padding, below the scope's box

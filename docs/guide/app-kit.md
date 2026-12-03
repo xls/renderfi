@@ -301,8 +301,8 @@ An HTML page (the [HTML preset](porting-from-the-web.md#forms)) needs no `on-cli
 const SIGN_UP: &str = r##"
 <box class="app">
   <style>
-    .field:user-invalid { border-color: var(--danger) }
-    field-error { color: var(--danger); font-size: 12 }
+    .field:user-invalid { border-color: var(--rf-danger) }
+    field-error { color: var(--rf-danger); font-size: 12 }
   </style>
   <form id="signup" class="card" on-submit="signup">
     <box class="row"><text class="label">Email</text>

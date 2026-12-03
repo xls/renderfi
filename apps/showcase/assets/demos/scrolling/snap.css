@@ -5,7 +5,7 @@
 .s-snap .strip { width: 520; height: 200; overflow: scroll; gap: 16; padding: 0 110;
                  scroll-snap-type: x mandatory; scroll-behavior: smooth; overscroll-behavior: contain;
                  scroll-drag: mouse; cursor: grab;
-                 border-radius: 10; background-color: var(--panel) }
+                 border-radius: 10; background-color: var(--rf-panel) }
 .s-snap .slide { width: 300; height: 170; margin: 15 0; flex-shrink: 0; border-radius: 10;
                  scroll-snap-align: center; align-items: center; justify-content: center }
 .s-snap .slide text { color: #ffffff; font-size: 22; font-weight: bold }

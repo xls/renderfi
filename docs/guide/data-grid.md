@@ -231,7 +231,7 @@ const TASKS: &str = r##"
   <component name="task-progress" scoped props="value:float done:bool" style="flex-direction: row; align-items: center; gap: 6">
     <style scoped>
       /* the page's rules do not reach inside a component: the bar gets its look here */
-      progress { flex-grow: 1; height: 6; border-radius: 3; background-color: var(--line) }
+      progress { flex-grow: 1; height: 6; border-radius: 3; background-color: var(--rf-line) }
       .pct { width: 34; font-size: 12 }
     </style>
     <progress value="{value}" max="100"/>
@@ -307,7 +307,7 @@ The cells of a template column are a pool of nodes, children of the grid. Row `r
 
 ## Looks and accessibility
 
-Colors come from the theme variables `--field` (background), `--header`, `--line`, `--muted`, `--accent`, `--accent-fg`, and the CSS `color` and font of the node. Style the editor with `.grid-editor`.
+Colors come from the theme variables `--rf-field` (background), `--rf-header`, `--rf-line`, `--rf-muted`, `--rf-accent`, `--rf-accent-fg`, and the CSS `color` and font of the node. Style the editor with `.grid-editor`.
 
 Screen readers see a `grid` with a `row` per row in view; rows hold `columnheader` and `gridcell` nodes with the cell text as value. The actions `select` and `edit` work on cells (`ui.access_action`). A template cell's widgets are inside its `gridcell`.
 

@@ -56,7 +56,7 @@ static void RF_CALL gauge_paint(void* instance, RfWidget widget, RfPainter paint
     if (rfWidgetGetProperty(widget, g_level, &level) < 0) return;
     v = level.number[0] < 0 ? 0 : level.number[0] > 1 ? 1 : level.number[0];
     /* the theme's accent, as a native widget reads the look */
-    if (rfWidgetGetVariable(widget, "--accent", 8, &accent, &accentLength) == RF_SUCCESS && accentLength == 7 && accent[0] == '#') {
+    if (rfWidgetGetVariable(widget, "--rf-accent", 8, &accent, &accentLength) == RF_SUCCESS && accentLength == 7 && accent[0] == '#') {
         unsigned long rgb = 0;
         size_t i;
         for (i = 1; i < 7; i++) {

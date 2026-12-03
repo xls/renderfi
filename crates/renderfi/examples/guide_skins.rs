@@ -22,7 +22,7 @@ pub fn main() {
 // region: use-skin
 const SETTINGS: &str = r##"
 <box id="page">
-  <style> #page { flex-direction: column; gap: 10; padding: 16; background-color: var(--bg, #1d1f23) } </style>
+  <style> #page { flex-direction: column; gap: 10; padding: 16; background-color: var(--rf-bg, #1d1f23) } </style>
   <box style="flex-direction: row; gap: 8; align-items: center">
     <button id="apply" class="primary" on-click="apply"><text>Apply</text></button>
     <button on-click="cancel"><text>Cancel</text></button>
@@ -76,16 +76,16 @@ pub fn built_in_skins(h: &mut Harness) {
 /// metrics. This one is small; the built-in ones in crates/rf-widgets/skins
 /// are complete.
 const CANDY: &str = r##"
-:root, .dark { --bg: #2b1b2e; --fg: #ffe9f5; --accent: #ff5fa2; --accent-fg: #2b1b2e; --field: #3b2540; --line: #6d4a73;
-               --button: #4a2f50; --button-hover: #5b3a62; --muted: #c9a7c4 }
-.light { --bg: #fff3f9; --fg: #4a2040; --accent: #e0347c; --accent-fg: #ffffff; --field: #ffffff; --line: #e6bcd3;
-         --button: #ffd9ea; --button-hover: #ffc4de; --muted: #8a5a78 }
-:root, .dark, .light { color: var(--fg) }
+:root, .dark { --rf-bg: #2b1b2e; --rf-fg: #ffe9f5; --rf-accent: #ff5fa2; --rf-accent-fg: #2b1b2e; --rf-field: #3b2540; --rf-line: #6d4a73;
+               --rf-button: #4a2f50; --rf-button-hover: #5b3a62; --rf-muted: #c9a7c4 }
+.light { --rf-bg: #fff3f9; --rf-fg: #4a2040; --rf-accent: #e0347c; --rf-accent-fg: #ffffff; --rf-field: #ffffff; --rf-line: #e6bcd3;
+         --rf-button: #ffd9ea; --rf-button-hover: #ffc4de; --rf-muted: #8a5a78 }
+:root, .dark, .light { color: var(--rf-fg) }
 
 /* parts: plain CSS on the part names */
-button { height: 26; padding: 0 14; border-radius: 13; background-color: var(--button) }
-button.primary { background-color: var(--accent); color: var(--accent-fg) }
-button:focus-visible { box-shadow: 0 0 0 3px var(--accent) }
+button { height: 26; padding: 0 14; border-radius: 13; background-color: var(--rf-button) }
+button.primary { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
+button:focus-visible { box-shadow: 0 0 0 3px var(--rf-accent) }
 check-box { width: 18; height: 18; border-radius: 9 }
 
 /* icons: the `icon` property replaces the picture of a part */
@@ -98,7 +98,7 @@ slider-thumb { width: 22; border-radius: 11 }
 slider-rail { right: 22 }
 
 /* what the widgets' code needs to know is a variable */
-:root { --tooltip-delay: 200ms; --scrollbar-size: 8 }
+:root { --rf-tooltip-delay: 200ms; --rf-scrollbar-size: 8 }
 "##;
 
 pub fn own_skin(h: &mut Harness) {
@@ -107,7 +107,7 @@ pub fn own_skin(h: &mut Harness) {
     let part = |ui: &Ui, id: &str, ty: &str| find_type(ui, ui.find(id).unwrap(), ty).unwrap();
     assert_eq!(h.ui.layout(part(&h.ui, "strength", "slider-thumb")).unwrap().rect.width, 22.0);
     assert_eq!(h.ui.layout(part(&h.ui, "shadows", "check-box")).unwrap().style.paint.border_radius, 9.0);
-    assert_eq!(tree::var_number(&h.ui, h.ui.find("apply").unwrap(), "--tooltip-delay", 0.5), 0.2);
+    assert_eq!(tree::var_number(&h.ui, h.ui.find("apply").unwrap(), "--rf-tooltip-delay", 0.5), 0.2);
     h.png("skin-own");
 }
 // endregion
@@ -137,8 +137,8 @@ impl GaugeSkin {
     fn read(cx: &WidgetCx) -> GaugeSkin {
         GaugeSkin {
             // the widget's own variable, else the theme's, else a fixed color
-            track: skin::color_or(cx, &["--gauge-track", "--field"], 0xFF1B_1D21),
-            fill: skin::color_or(cx, &["--gauge-fill", "--accent"], 0xFF4A_8CFF),
+            track: skin::color_or(cx, &["--gauge-track", "--rf-field"], 0xFF1B_1D21),
+            fill: skin::color_or(cx, &["--gauge-fill", "--rf-accent"], 0xFF4A_8CFF),
             radius: skin::px_or(cx, "--gauge-radius", 4.0),
         }
     }
@@ -171,7 +171,7 @@ impl NativeWidget for Gauge {
 pub fn native_widget() {
     let mut ui = Ui::with_threads(1);
     ui.register_native("gauge", "box", vec![renderfi::native::prop("value", renderfi::Kind::Float, 0.0)], &[], |_| Box::<Gauge>::default()).unwrap();
-    ui.set_stylesheet("skin", ":root { --accent: #ff5fa2; --gauge-radius: 6 }").unwrap();
+    ui.set_stylesheet("skin", ":root { --rf-accent: #ff5fa2; --gauge-radius: 6 }").unwrap();
     let root = ui.load_markup(r#"<box style="padding: 10"><gauge id="g" value="0.4"/></box>"#).unwrap();
     ui.set_root(root).unwrap();
     let gauge = ui.find("g").unwrap();

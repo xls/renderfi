@@ -1,9 +1,9 @@
 /* A drop zone is any node with on-drop. :drop-target holds while a drag
    from another app that the zone takes is over it. */
 .i-drop .zone { flex-direction: column; gap: 6; width: 190; height: 140; align-items: center; justify-content: center;
-                border-radius: 10; border-width: 2; border-color: var(--line); background-color: var(--panel);
+                border-radius: 10; border-width: 2; border-color: var(--rf-line); background-color: var(--rf-panel);
                 transition: background-color 0.15s, border-color 0.15s }
-.i-drop .zone:drop-target { border-color: var(--accent); background-color: var(--bg) }
+.i-drop .zone:drop-target { border-color: var(--rf-accent); background-color: var(--rf-bg) }
 .i-drop .big { font-size: 16 }
 .i-drop .dropped { width: 80; height: 44 }
-.i-drop .said { font-family: mono; font-size: 12; color: var(--muted); user-select: text }
+.i-drop .said { font-family: mono; font-size: 12; color: var(--rf-muted); user-select: text }

@@ -19,8 +19,8 @@
    is, under the button (margin-top), so the button stays free. */
 .t-enter .popup {
   display: none; position: absolute; margin: 44 0 0 0; width: 260; padding: 12 12 14 14; gap: 6;
-  flex-direction: column; border-radius: 10; background-color: var(--panel);
-  border-width: 1; border-color: var(--line); box-shadow: 0 12px 32px #00000050;
+  flex-direction: column; border-radius: 10; background-color: var(--rf-panel);
+  border-width: 1; border-color: var(--rf-line); box-shadow: 0 12px 32px #00000050;
   opacity: 0; transform: translateY(-6px) scale(0.96); transform-origin: top left;
   transition: opacity 200ms ease, transform 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete;
 }
@@ -28,9 +28,9 @@
 @starting-style { .t-enter:has(.pop-switch.on) .popup { opacity: 0; transform: translateY(-6px) scale(0.96) } }
 .t-enter .popup .top { flex-direction: row; align-items: center; justify-content: space-between }
 .t-enter .popup .title { font-weight: 600 }
-.t-enter .popup .small { color: var(--muted); font-size: 12 }
+.t-enter .popup .small { color: var(--rf-muted); font-size: 12 }
 .t-enter .close { width: 24; height: 24; padding: 0; border-radius: 12; border-width: 0; justify-content: center;
-  background-color: transparent; color: var(--muted) }
-.t-enter .close:hover { background-color: var(--line); color: var(--fg) }
+  background-color: transparent; color: var(--rf-muted) }
+.t-enter .close:hover { background-color: var(--rf-line); color: var(--rf-fg) }
 .t-enter .close svg { width: 10; height: 10;
   icon: '<svg viewBox="0 0 10 10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2 L8 8 M8 2 L2 8"/></svg>' }

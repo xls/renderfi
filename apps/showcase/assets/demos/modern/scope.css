@@ -1,9 +1,9 @@
 /* Two scopes, one set of class names. :scope is the root of the scope. */
 @scope (.m-scope .news) {
   :scope { flex-direction: column; gap: 8px; width: 300px; padding: 18px; border-radius: 14px;
-    background-color: var(--panel); border-top: 4px solid #7aa2f7 }
+    background-color: var(--rf-panel); border-top: 4px solid #7aa2f7 }
   .title { font-size: 18px; font-weight: bold }
-  .body { color: var(--muted) }
+  .body { color: var(--rf-muted) }
   .action { align-self: flex-start; color: #7aa2f7; background-color: transparent; border-width: 0; padding: 0 }
 }
 @scope (.m-scope .shop) {
@@ -22,8 +22,8 @@
 }
 .m-scope .row { align-items: stretch; gap: 18px }
 .m-scope .post { flex-direction: column; gap: 8px; width: 618px; padding: 18px; border-radius: 14px;
-  background-color: var(--panel); border: 1px solid var(--line) }
+  background-color: var(--rf-panel); border: 1px solid var(--rf-line) }
 .m-scope .post .title { font-weight: bold }
 .m-scope .comments { flex-direction: column; gap: 6px; margin-top: 6px; padding: 12px 14px; border-radius: 10px;
-  border: 1px dashed var(--line); background-color: color-mix(in oklab, var(--panel), var(--bg) 50%) }
-.m-scope .comments .body { color: var(--muted) }
+  border: 1px dashed var(--rf-line); background-color: color-mix(in oklab, var(--rf-panel), var(--rf-bg) 50%) }
+.m-scope .comments .body { color: var(--rf-muted) }

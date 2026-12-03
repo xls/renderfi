@@ -26,7 +26,7 @@ const FILE_VIEW: &str = r##"
     .scrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; justify-content: center; align-items: center;
              background-color: #000000aa }
     .dialog { width: 300; box-shadow: 0 8 24 rgba(0, 0, 0, 0.5) }
-    .btn.danger { background-color: var(--danger); color: var(--accent-fg) }
+    .btn.danger { background-color: var(--rf-danger); color: var(--rf-accent-fg) }
   </style>
   <text class="title">notes.txt</text>
   <box class="card grow"><text class="muted">The file is open.</text></box>
@@ -99,11 +99,11 @@ fn modal_dialog() {
 const TOOLBAR: &str = r##"
 <box class="app">
   <style>
-    .toolbar { height: 36; padding: 0 6; gap: 4; background-color: var(--panel); border-radius: 6 }
+    .toolbar { height: 36; padding: 0 6; gap: 4; background-color: var(--rf-panel); border-radius: 6 }
     .tool { width: 28; height: 28; border-radius: 4; justify-content: center; align-items: center }
-    .tool:hover { background-color: var(--button-hover) }
+    .tool:hover { background-color: var(--rf-button-hover) }
     .tool > svg { width: 18; height: 18 }
-    .sep { width: 1; height: 18; margin: 0 4; background-color: var(--line) }
+    .sep { width: 1; height: 18; margin: 0 4; background-color: var(--rf-line) }
   </style>
   <box class="toolbar row">
     <button id="open" class="tool" on-click="file.open" tooltip="Open (Ctrl+O)" label="Open"><svg src="open"/></button>
@@ -148,9 +148,9 @@ const TABS: &str = r##"
   <style>
     .hidden { display: none }
     .tabs { gap: 2 }
-    .tab { height: 28; padding: 0 14; border-radius: 6; align-items: center; color: var(--muted); cursor: pointer }
-    .tab:hover { color: var(--fg) }
-    .tab.active { background-color: var(--panel); color: var(--fg); font-weight: bold }
+    .tab { height: 28; padding: 0 14; border-radius: 6; align-items: center; color: var(--rf-muted); cursor: pointer }
+    .tab:hover { color: var(--rf-fg) }
+    .tab.active { background-color: var(--rf-panel); color: var(--rf-fg); font-weight: bold }
     .page { flex-direction: column; gap: 8 }
   </style>
   <box class="tabs row" role="tablist">
@@ -197,7 +197,7 @@ fn tabs() {
 // region: context-menu
 const CANVAS: &str = r##"
 <box class="app">
-  <style> .area { justify-content: center; align-items: center; border-radius: 8; border-width: 1; border-color: var(--line); background-color: var(--panel) } </style>
+  <style> .area { justify-content: center; align-items: center; border-radius: 8; border-width: 1; border-color: var(--rf-line); background-color: var(--rf-panel) } </style>
   <box id="area" class="area grow" on-press="area.press"><text class="muted">Right-click here</text></box>
   <context-menu id="area-menu">
     <menu-item on-click="edit.copy" shortcut="Ctrl+C">Copy</menu-item>
@@ -281,10 +281,10 @@ const TASKS: &str = r##"
 <box class="app">
   <style>
     .task { height: 30; padding: 0 10; gap: 8; flex-direction: row; align-items: center; border-radius: 4; border-width: 1;
-            border-color: var(--line); background-color: var(--panel); cursor: grab }
+            border-color: var(--rf-line); background-color: var(--rf-panel); cursor: grab }
     .task.dragging { opacity: 0.5; cursor: grabbing }
-    .task.over { border-color: var(--accent) }
-    .grip { color: var(--muted) }
+    .task.over { border-color: var(--rf-accent) }
+    .grip { color: var(--rf-muted) }
   </style>
   <text class="title">Tasks</text>
   <repeat each={tasks} style="flex-direction: column; gap: 4">
@@ -369,11 +369,11 @@ fn drag_reorder() {
 const PROGRESS: &str = r##"
 <box class="app">
   <style>
-    .bar { height: 8; border-radius: 4; background-color: var(--field); overflow: hidden }
-    .fill { height: 8; border-radius: 4; background-color: var(--accent); transition: width 250ms ease-out }
+    .bar { height: 8; border-radius: 4; background-color: var(--rf-field); overflow: hidden }
+    .fill { height: 8; border-radius: 4; background-color: var(--rf-accent); transition: width 250ms ease-out }
     .busy { width: 30%; position: absolute; top: 0; left: 0; animation: slide 1.2s ease-in-out infinite alternate }
     @keyframes slide { from { left: 0% } to { left: 70% } }
-    .statusbar { height: 24; padding: 0 10; gap: 12; border-radius: 4; background-color: var(--header); color: var(--muted) }
+    .statusbar { height: 24; padding: 0 10; gap: 12; border-radius: 4; background-color: var(--rf-header); color: var(--rf-muted) }
   </style>
   <box class="card">
     <box class="row"><text class="grow" text={job.name}/><text class="muted" text={job.percent}/></box>

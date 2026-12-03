@@ -1,5 +1,5 @@
 <box class="demo w-split">
-  <text class="hint">Drag the bar between the two panes. Scroll the list: its bar grows under the pointer (the --scrollbar-* variables).</text>
+  <text class="hint">Drag the bar between the two panes. Scroll the list: its bar grows under the pointer (the --rf-scrollbar-* variables).</text>
   <box class="panes">
     <box id="split-left" class="left">
       <text class="label">overflow: auto</text>

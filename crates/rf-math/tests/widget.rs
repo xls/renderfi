@@ -122,11 +122,11 @@ fn display_and_inline_style() {
     // math-style: on the node, in its style, or as a variable from a stylesheet
     assert_eq!(page(r#"math-style="normal""#, "").0, display);
     assert_eq!(page(r#"style="math-style: normal""#, "").0, display);
-    assert_eq!(page("", "#page { --math-style: normal }").0, display);
+    assert_eq!(page("", "#page { --rf-math-style: normal }").0, display);
     assert_eq!(page("", "math { display: block }").0, display);
     // compact wins over the block
     assert_eq!(page(r#"display="block" math-style="compact""#, "").0, inline);
-    assert_eq!(page(r#"display="block""#, "math { --math-style: compact }").0, inline);
+    assert_eq!(page(r#"display="block""#, "math { --rf-math-style: compact }").0, inline);
     // a block is centred
     let mut ui = ui(r#"<math id="m" display="block" style="font-size: 20; color: #ffffff" tex="x"/>"#);
     let s = ui.render(600, 60, 1.0);

@@ -2,15 +2,15 @@
    animate it. Its picture is drawn again only when its size or colours
    change; a turn or a fade moves the same picture. */
 .p-svg .cell { flex-direction: column; gap: 8; align-items: center; width: 130; padding: 12; border-radius: 8;
-               border-width: 1; border-color: var(--line); background-color: var(--panel) }
+               border-width: 1; border-color: var(--rf-line); background-color: var(--rf-panel) }
 .p-svg svg { width: 64; height: 64 }
-.p-svg .gear { color: var(--accent); animation: p-svg-turn 4s linear infinite }
-.p-svg .heart { color: var(--danger); animation: p-svg-beat 1.2s ease-in-out infinite }
-.p-svg .badge { --badge-back: var(--accent); --badge-mark: #ffffff }
-.p-svg .badge:hover { --badge-back: var(--fg); --badge-mark: var(--bg) }
-.p-svg .wave { width: 96; height: 48; color: var(--accent); animation: p-svg-fade 1.6s ease-in-out infinite alternate }
+.p-svg .gear { color: var(--rf-accent); animation: p-svg-turn 4s linear infinite }
+.p-svg .heart { color: var(--rf-danger); animation: p-svg-beat 1.2s ease-in-out infinite }
+.p-svg .badge { --badge-back: var(--rf-accent); --badge-mark: #ffffff }
+.p-svg .badge:hover { --badge-back: var(--rf-fg); --badge-mark: var(--rf-bg) }
+.p-svg .wave { width: 96; height: 48; color: var(--rf-accent); animation: p-svg-fade 1.6s ease-in-out infinite alternate }
 @keyframes p-svg-turn { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
-@keyframes p-svg-beat { 0%, 100% { transform: scale(1); color: var(--danger) } 50% { transform: scale(1.18); color: var(--accent) } }
+@keyframes p-svg-beat { 0%, 100% { transform: scale(1); color: var(--rf-danger) } 50% { transform: scale(1.18); color: var(--rf-accent) } }
 @keyframes p-svg-fade { from { opacity: 1 } to { opacity: 0.25 } }
 /* with reduced motion the gear and the heart are still; the fade stays */
 @media (prefers-reduced-motion: reduce) {

@@ -718,7 +718,7 @@ fn shrink(mut steps: Vec<Step>) -> Vec<Step> {
 
 /// A number from the environment, for long runs of the random tests:
 /// `RF_SEED`, `RF_CASES`.
-fn env_number(name: &str, default: u64) -> u64 {
+pub(crate) fn env_number(name: &str, default: u64) -> u64 {
     rf_util::env::number(name).unwrap_or(default)
 }
 

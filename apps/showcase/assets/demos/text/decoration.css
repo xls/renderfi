@@ -6,15 +6,15 @@
 .x-deco .under { text-decoration: underline }
 .x-deco .over { text-decoration: overline #3fb950 }
 .x-deco .strike { text-decoration: line-through #e5534b 2px }
-.x-deco .dotted { text-decoration: underline dotted var(--accent) 2px }
+.x-deco .dotted { text-decoration: underline dotted var(--rf-accent) 2px }
 .x-deco .dashed { text-decoration: underline dashed #f0b429 2px }
 .x-deco .double { text-decoration: underline double #8a5cff }
 .x-deco .wavy { text-decoration: underline wavy #e5534b }
 .x-deco .both { text-decoration: underline overline #1fb5b0 }
-.x-deco text:hover { color: var(--accent); text-decoration: underline solid var(--accent) 3px }
+.x-deco text:hover { color: var(--rf-accent); text-decoration: underline solid var(--rf-accent) 3px }
 .x-deco .offset { text-decoration: underline #1fb5b0; text-underline-offset: 6px; text-decoration-thickness: 10% }
 .x-deco .under-pos { text-decoration: underline #f0b429; text-underline-position: under }
-.x-deco .moves { text-decoration: underline var(--accent) 1px; text-underline-offset: 1px; transition: text-underline-offset 400ms ease, text-decoration-thickness 400ms ease }
+.x-deco .moves { text-decoration: underline var(--rf-accent) 1px; text-underline-offset: 1px; transition: text-underline-offset 400ms ease, text-decoration-thickness 400ms ease }
 .x-deco .moves:hover { text-underline-offset: 8px; text-decoration-thickness: 4px }
 .x-deco .ink { text-decoration: underline 2px }
 .x-deco .no-ink { text-decoration: underline 2px; text-decoration-skip-ink: none }

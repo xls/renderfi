@@ -21,7 +21,7 @@ const SHEET: &str = r##"
   <style>
     @keyframes sheetIn { from { transform: translateY(100%) } to { transform: translateY(0) } }
     @keyframes sheetOut { from { transform: translateY(0) } to { transform: translateY(100%) } }
-    .sheet { height: 160; padding: 12; background-color: var(--panel); animation: sheetIn 0.3s ease-out }
+    .sheet { height: 160; padding: 12; background-color: var(--rf-panel); animation: sheetIn 0.3s ease-out }
     .sheet--entered { box-shadow: 0 -4px 16px #00000080 }
     .sheet--leaving { animation: sheetOut 0.2s ease-in forwards }
   </style>
@@ -55,7 +55,7 @@ const TOAST: &str = r##"
 <box class="app">
   <style>
     @keyframes toastOut { to { opacity: 0 } }
-    .toast { padding: 8; background-color: var(--panel); animation: toastOut 0.4s ease-in 2s forwards }
+    .toast { padding: 8; background-color: var(--rf-panel); animation: toastOut 0.4s ease-in 2s forwards }
   </style>
   <box id="list" on-animationend="toast.gone">
     <box class="toast"><text>Saved</text></box>

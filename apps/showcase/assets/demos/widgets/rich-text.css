@@ -1,10 +1,10 @@
 /* Rich text: a text node with span, b, i and code children. Each piece
    takes the text properties (color, font-*, background-color). */
 .w-rich .para { max-width: 560; line-height: 1.5 }
-.w-rich code { font-family: mono; background-color: var(--field); color: var(--accent) }
+.w-rich code { font-family: mono; background-color: var(--rf-field); color: var(--rf-accent) }
 .w-rich .mark { background-color: #f2c94c55 }
 .w-rich .big { font-size: 20 }
-.w-rich .accent { color: var(--accent); font-weight: bold }
-.w-rich .link { color: var(--accent); text-decoration: underline; cursor: pointer }
+.w-rich .accent { color: var(--rf-accent); font-weight: bold }
+.w-rich .link { color: var(--rf-accent); text-decoration: underline; cursor: pointer }
 .w-rich select.inline { width: 90 }
 .w-rich button.inline { height: 22 }

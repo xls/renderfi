@@ -1,7 +1,7 @@
-/* chart (rf-charts) paints in code. Series take the colours --chart-1 to
-   --chart-8 in order; --chart-grid, --chart-text and --chart-muted are the
+/* chart (rf-charts) paints in code. Series take the colours --rf-chart-1 to
+   --rf-chart-8 in order; --rf-chart-grid, --rf-chart-text and --rf-chart-muted are the
    lines and the labels. */
 .w-charts .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12 }
 .w-charts chart { height: 150 }
 .w-charts chart.spark { width: 160; height: 28 }
-.w-charts { --chart-1: #3a95ff; --chart-2: #e0347c }
+.w-charts { --rf-chart-1: #3a95ff; --rf-chart-2: #e0347c }

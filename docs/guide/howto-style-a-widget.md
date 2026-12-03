@@ -16,17 +16,17 @@ Every CSS property works on every part. Use `::part()` when your rule must win o
 
 ```css
 slider-thumb { width: 18; border-radius: 9 }
-select::part(arrow) { width: 16; height: 16; background-color: var(--accent, #4a8cff) }
-checkbox:checked::part(box) { border-color: var(--accent, #4a8cff) }
+select::part(arrow) { width: 16; height: 16; background-color: var(--rf-accent, #4a8cff) }
+checkbox:checked::part(box) { border-color: var(--rf-accent, #4a8cff) }
 ```
 
 ### 3. Change the theme with variables
 
-The widgets read theme variables with fallbacks (`--accent`, `--field`, `--line`, `--fg`): set them on `:root` (and `.dark`, `.light`) to restyle everything at once.
+The widgets read theme variables with fallbacks (`--rf-accent`, `--rf-field`, `--rf-line`, `--rf-fg`): set them on `:root` (and `.dark`, `.light`) to restyle everything at once.
 
 ```css
-:root, .dark { --accent: #ff5fa2; --field: #3b2540; --fg: #ffe9f5 }
-.light { --accent: #e0347c; --field: #ffffff; --fg: #4a2040 }
+:root, .dark { --rf-accent: #ff5fa2; --rf-field: #3b2540; --rf-fg: #ffe9f5 }
+.light { --rf-accent: #e0347c; --rf-field: #ffffff; --rf-fg: #4a2040 }
 ```
 
 ### 4. Make it a skin file

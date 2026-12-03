@@ -1,4 +1,4 @@
 /* menu-bar holds menu nodes (menu-title, .open while open). The open
    menu is a popup at the end of the root: popup-item rows with
    .popup-check, .popup-shortcut and popup-separator. */
-.w-menus menu-bar { border-radius: 6; background-color: var(--header) }
+.w-menus menu-bar { border-radius: 6; background-color: var(--rf-header) }

@@ -4,12 +4,12 @@
 .s-wk .col { gap: 8px }
 .s-wk .title { font-weight: bold; font-size: 13px }
 .s-wk .box { flex-direction: column; width: 230px; height: 260px; overflow: auto; padding: 6px;
-  border-radius: 12px; background-color: var(--panel); border: 1px solid var(--line) }
+  border-radius: 12px; background-color: var(--rf-panel); border: 1px solid var(--rf-line) }
 .s-wk .line { align-items: center; gap: 10px; padding: 7px 10px; border-radius: 6px; flex-shrink: 0 }
-.s-wk .line:hover { background-color: var(--tree-hover) }
-.s-wk .n { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; width: 18px }
+.s-wk .line:hover { background-color: var(--rf-tree-hover) }
+.s-wk .n { color: var(--rf-muted); font-size: 12px; font-variant-numeric: tabular-nums; width: 18px }
 .s-wk .name { flex-grow: 1 }
-.s-wk .time { color: var(--muted); font-size: 12px }
+.s-wk .time { color: var(--rf-muted); font-size: 12px }
 
 /* a slim pill in the accent colour */
 .s-wk .pill::-webkit-scrollbar { width: 6px }
@@ -40,5 +40,5 @@
 .s-wk .none::-webkit-scrollbar { display: none }
 .s-wk .none { gap: 6px; padding: 10px }
 .s-wk .msg { align-self: flex-start; max-width: 80%; padding: 6px 10px; border-radius: 12px 12px 12px 4px;
-  background-color: color-mix(in oklab, var(--panel), var(--fg) 10%); flex-shrink: 0 }
-.s-wk .msg.me { align-self: flex-end; border-radius: 12px 12px 4px 12px; background-color: var(--accent); color: var(--accent-fg) }
+  background-color: color-mix(in oklab, var(--rf-panel), var(--rf-fg) 10%); flex-shrink: 0 }
+.s-wk .msg.me { align-self: flex-end; border-radius: 12px 12px 4px 12px; background-color: var(--rf-accent); color: var(--rf-accent-fg) }

@@ -1137,7 +1137,7 @@ fn rfWidgetGetProperty -> RfResult thread=owner read group=widget "A property of
   out RfValue* pValue life=callback ""
 end
 
-fn rfWidgetGetVariable -> RfResult thread=owner read empty group=widget "A CSS variable in effect at the node ('--accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns."
+fn rfWidgetGetVariable -> RfResult thread=owner read empty group=widget "A CSS variable in effect at the node ('--rf-accent'): how themes reach native code. RF_EMPTY when it is not set. Valid until the callback returns."
   in RfWidget widget ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
@@ -1205,7 +1205,7 @@ fn rfWidgetRequestPaste -> RfResult thread=owner group=widget "Ask for the text 
   in RfWidget widget ""
 end
 
-fn rfWidgetPaintFocusRing -> RfResult thread=owner group=widget "In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --focus-ring (else --accent), the width --focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus."
+fn rfWidgetPaintFocusRing -> RfResult thread=owner group=widget "In paint: draw the focus ring around a part of the widget (the active cell, the focused key) when the focus shows (RfWidgetState.focusVisible); else nothing is drawn. The ring is the skin's: the color --rf-focus-ring (else --rf-accent), the width --rf-focus-ring-width (else 2). For a ring around the whole node use CSS (:focus-visible). The engine paints the widget again when it gets or loses the focus."
   in RfWidget widget ""
   in RfPainter painter ""
   in const RfRect* pRect "Local coordinates."
@@ -1464,7 +1464,7 @@ fn rfInspectAddChoice -> RfResult thread=owner group=inspect "A property of the 
   in RfBool32 editable ""
 end
 
-fn rfInspectAddVariable -> RfResult thread=owner group=inspect "A CSS variable that styles the part begun last ('--grid-row-height'). Tools show its value at the node; a variable that is not set there is left out."
+fn rfInspectAddVariable -> RfResult thread=owner group=inspect "A CSS variable that styles the part begun last ('--rf-grid-row-height'). Tools show its value at the node; a variable that is not set there is left out."
   in RfInspectBuilder builder ""
   in const char* name len=nameLength ""
   in size_t nameLength ""
@@ -2848,7 +2848,7 @@ struct RfTerminalFindInfo stype=RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO feature=wid
   RfTerminalFindFlags flags ""
 end
 
-fn rfEnableTerminal -> RfResult thread=owner feature=widgets group=ui.engine.types as=enableTerminal "Register the terminal node type of rf-terminal: <terminal command=\"bash\" args=\"-l\"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --term-* colors. A second call does nothing."
+fn rfEnableTerminal -> RfResult thread=owner feature=widgets group=ui.engine.types as=enableTerminal "Register the terminal node type of rf-terminal: <terminal command=\"bash\" args=\"-l\"/> runs a program on a pseudo terminal (Linux and macOS: a pty; Windows: ConPTY; the web has none: there it sends term.error), <terminal/> without command takes the bytes of the app's transport (rfTerminalWrite) and sends what the user types as term.input actions. Its look is CSS: font-family, font-size, padding and the --rf-term-* colors. A second call does nothing."
   in RfContext context ""
 end
 
@@ -6177,8 +6177,8 @@ type node "Base of every UI node: CSS box model + flexbox."
   prop scroll-snap-stop enum(normal|always) normal flags= "always: a fling in a snapping container does not pass this item: it stops at the first item with always on its way. normal: a fling can pass it."
   prop overscroll-behavior-x enum(auto|contain|none) auto flags= "overscroll-behavior for horizontal scrolls. In CSS, overscroll-behavior with two values sets x, then y."
   prop overscroll-behavior-y enum(auto|contain|none) auto flags= "overscroll-behavior for vertical scrolls."
-  prop scrollbar-width enum(auto|thin|none) auto flags=layout,paint "The thickness of the built-in scroll bars of this scroll container. auto: the skin's size (--scrollbar-size). thin: the skin's thin size (--scrollbar-thin-size, default 3). none: no bar, but the container still scrolls (wheel, keys, touch, code), and scrollbar-gutter keeps no room."
-  prop scrollbar-color string "auto" flags=paint,inherited "The colors of the built-in scroll bars: the thumb, then the track (the track shows while the pointer is over the bar), e.g. 'red #0002'. auto: the skin's colors (--scrollbar-color). Inherited, as on the web."
+  prop scrollbar-width enum(auto|thin|none) auto flags=layout,paint "The thickness of the built-in scroll bars of this scroll container. auto: the skin's size (--rf-scrollbar-size). thin: the skin's thin size (--rf-scrollbar-thin-size, default 3). none: no bar, but the container still scrolls (wheel, keys, touch, code), and scrollbar-gutter keeps no room."
+  prop scrollbar-color string "auto" flags=paint,inherited "The colors of the built-in scroll bars: the thumb, then the track (the track shows while the pointer is over the bar), e.g. 'red #0002'. auto: the skin's colors (--rf-scrollbar-color). Inherited, as on the web."
   event click handler=on-click "The node (or a child without its own handler) was clicked."
   event press handler=on-press "A pointer button went down on the node."
   event release handler=on-release "A pointer button went up on the node."

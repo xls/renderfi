@@ -77,9 +77,9 @@ fn look(ui: &mut Ui) {
     ui.set_text_contrast(rf_util::env::number::<f32>("VTERM_TEXT_CONTRAST").unwrap_or(0.0));
     let mut css = String::new();
     if let Some(pt) = rf_util::env::number::<f32>("VTERM_FONT_SIZE").filter(|p| *p > 0.0) {
-        css += &format!("terminal {{ --term-font-size: {pt}; }}\n");
+        css += &format!("terminal {{ --rf-term-font-size: {pt}; }}\n");
     } else {
-        css += "terminal { --term-font-size: 9; }\n";
+        css += "terminal { --rf-term-font-size: 9; }\n";
     }
     if let Some(theme) = vterm::termtheme::import_css() {
         css += &theme;

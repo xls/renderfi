@@ -31,18 +31,18 @@ impl CompletionKind {
     /// The letter of its icon and the CSS variable of its color.
     pub(crate) fn icon(self) -> (char, &'static str) {
         match self {
-            CompletionKind::Text => ('t', "--code-fg"),
-            CompletionKind::Keyword => ('k', "--code-keyword"),
-            CompletionKind::Function | CompletionKind::Method => ('f', "--code-function"),
-            CompletionKind::Variable => ('v', "--code-variable"),
-            CompletionKind::Field | CompletionKind::Property => ('p', "--code-property"),
-            CompletionKind::Class | CompletionKind::Struct | CompletionKind::Type => ('T', "--code-type"),
-            CompletionKind::Interface => ('I', "--code-type"),
-            CompletionKind::Enum => ('E', "--code-type"),
-            CompletionKind::Module => ('m', "--code-macro"),
-            CompletionKind::Constant | CompletionKind::Value => ('c', "--code-constant"),
-            CompletionKind::Snippet => ('s', "--code-string"),
-            CompletionKind::File => ('F', "--code-comment"),
+            CompletionKind::Text => ('t', "--rf-code-fg"),
+            CompletionKind::Keyword => ('k', "--rf-code-keyword"),
+            CompletionKind::Function | CompletionKind::Method => ('f', "--rf-code-function"),
+            CompletionKind::Variable => ('v', "--rf-code-variable"),
+            CompletionKind::Field | CompletionKind::Property => ('p', "--rf-code-property"),
+            CompletionKind::Class | CompletionKind::Struct | CompletionKind::Type => ('T', "--rf-code-type"),
+            CompletionKind::Interface => ('I', "--rf-code-type"),
+            CompletionKind::Enum => ('E', "--rf-code-type"),
+            CompletionKind::Module => ('m', "--rf-code-macro"),
+            CompletionKind::Constant | CompletionKind::Value => ('c', "--rf-code-constant"),
+            CompletionKind::Snippet => ('s', "--rf-code-string"),
+            CompletionKind::File => ('F', "--rf-code-comment"),
         }
     }
 

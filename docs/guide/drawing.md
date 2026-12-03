@@ -26,7 +26,7 @@ Four ways to put pictures in a UI. Choose by who makes the picture.
 - `add_svg` returns an error with line and column for broken SVG.
 - Register all names before the first update. A missing name is a warning: `svg: no image named 'x' (register it with Ui::add_svg)`.
 - An SVG file is also a picture for CSS: `background: url(icons/dots.svg)`, `mask: url(icons/star.svg) center / contain no-repeat`, `border-image-source`. It is drawn as vectors at the size CSS gives it, and `currentColor` in it is black, as in browsers. See [Pictures in url()](css.md#pictures-in-url).
-- `var(--name, fallback)` in `fill` or `stroke` reads the custom property `--name` of the node, so a theme can colour parts of an icon: `.logo { --accent: #e0a000 }`. Custom properties set inside the SVG work too.
+- `var(--name, fallback)` in `fill` or `stroke` reads the custom property `--name` of the node, so a theme can colour parts of an icon: `.logo { --rf-accent: #e0a000 }`. Custom properties set inside the SVG work too.
 
 Supported elements: `svg` (also nested), `g`, `a`, `switch`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `use`, `symbol`, `linearGradient`, `radialGradient`, `stop`, `pattern`, `clipPath`, `mask`, `marker`, `filter`, `image` (embedded `data:` URLs only, also SVG), `text` and `tspan` (one line per chunk), `style` (CSS with simple selectors: type, `.class`, `#id`, `[attr]`, descendant and child).
 Filters use the same effect layers as CSS `filter`: blur, offset, flood, colour matrix, linear component transfer, composite, merge, blend and drop shadow work; a part that cannot be drawn (an inner shadow, turbulence) is left out and the content still shows. CSS filter functions work in `style="filter: ..."`.
@@ -50,11 +50,11 @@ Not supported: SMIL animation, `foreignObject`, `textPath`, files or URLs in `im
 const TOOLBAR: &str = r##"
 <box class="app">
   <style>
-    .toolbar { height: 36; padding: 0 6; gap: 4; background-color: var(--panel); border-radius: 6 }
+    .toolbar { height: 36; padding: 0 6; gap: 4; background-color: var(--rf-panel); border-radius: 6 }
     .tool { width: 28; height: 28; border-radius: 4; justify-content: center; align-items: center }
-    .tool:hover { background-color: var(--button-hover) }
+    .tool:hover { background-color: var(--rf-button-hover) }
     .tool > svg { width: 18; height: 18 }
-    .sep { width: 1; height: 18; margin: 0 4; background-color: var(--line) }
+    .sep { width: 1; height: 18; margin: 0 4; background-color: var(--rf-line) }
   </style>
   <box class="toolbar row">
     <button id="open" class="tool" on-click="file.open" tooltip="Open (Ctrl+O)" label="Open"><svg src="open"/></button>
@@ -111,7 +111,7 @@ It is drawn from the top left of the canvas's content box and clipped to it. It 
 // from: crates/renderfi/examples/guide_draw.rs#chart
 const CHART: &str = r##"
 <box class="app">
-  <style> .chart { height: 140; border-radius: 6; background-color: var(--field) } </style>
+  <style> .chart { height: 140; border-radius: 6; background-color: var(--rf-field) } </style>
   <box class="row"><text class="title">CPU load</text><box class="grow"/><text class="muted" text={cpu.now}/></box>
   <canvas id="chart" src="cpu" class="chart"/>
 </box>"##;
@@ -463,7 +463,7 @@ To draw a view in a panel:
 // from: crates/renderfi/examples/guide_draw.rs#view3d
 const VIEW: &str = r##"
 <box class="app">
-  <style> .frame { border-radius: 6; overflow: hidden; border-width: 1; border-color: var(--line) } </style>
+  <style> .frame { border-radius: 6; overflow: hidden; border-width: 1; border-color: var(--rf-line) } </style>
   <box class="row"><text class="title">Perspective</text><box class="grow"/><text class="muted">drag to orbit</text></box>
   <box class="frame grow">
     <image id="view" src="view" fit="fill" class="grow" on-drag="view.drag"/>

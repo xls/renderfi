@@ -74,8 +74,8 @@ const SKIP: &[&str] = &["target", "node_modules", "build", "out", "dist", "__pyc
 /// Most files the tree lists.
 const MAX_FILES: usize = 5000;
 
-const UI_DARK: &str = ":root { --bg: #1d1f23; --panel: #25272c; --fg: #d8dbe0; --muted: #8a909a; --line: #34373e; --button: #33363d; --button-hover: #3d4048; --field: #1b1d21; --accent: #3c74d6; --accent-fg: #ffffff }\n";
-const UI_LIGHT: &str = ":root { --bg: #f4f5f7; --panel: #e9ebef; --fg: #24292f; --muted: #6a717c; --line: #d0d4da; --button: #dcdfe4; --button-hover: #cfd3d9; --field: #ffffff; --accent: #2f6fd6; --accent-fg: #ffffff }\n";
+const UI_DARK: &str = ":root { --rf-bg: #1d1f23; --rf-panel: #25272c; --rf-fg: #d8dbe0; --rf-muted: #8a909a; --rf-line: #34373e; --rf-button: #33363d; --rf-button-hover: #3d4048; --rf-field: #1b1d21; --rf-accent: #3c74d6; --rf-accent-fg: #ffffff }\n";
+const UI_LIGHT: &str = ":root { --rf-bg: #f4f5f7; --rf-panel: #e9ebef; --rf-fg: #24292f; --rf-muted: #6a717c; --rf-line: #d0d4da; --rf-button: #dcdfe4; --rf-button-hover: #cfd3d9; --rf-field: #ffffff; --rf-accent: #2f6fd6; --rf-accent-fg: #ffffff }\n";
 
 /// The theme sheet: the app's colors and the code colors.
 fn theme(dark: bool) -> String {

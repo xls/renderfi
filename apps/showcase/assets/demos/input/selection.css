@@ -5,4 +5,4 @@
 .i-select .contained { user-select: contain }
 .i-select .field { width: 260 }
 /* the selection takes the accent colour (it is inherited) */
-.i-select::selection { background-color: var(--accent) }
+.i-select::selection { background-color: var(--rf-accent) }

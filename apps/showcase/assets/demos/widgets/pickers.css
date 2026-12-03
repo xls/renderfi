@@ -5,4 +5,4 @@
 .w-pickers date-picker { width: 140 }
 .w-pickers color-picker { width: 54 }
 /* a widget made of parts carries the state: style the part inside */
-.w-pickers date-picker:user-invalid date-input { border-color: var(--danger, #e5534b); color: var(--danger, #e5534b) }
+.w-pickers date-picker:user-invalid date-input { border-color: var(--rf-danger, #e5534b); color: var(--rf-danger, #e5534b) }

@@ -19,9 +19,9 @@ use std::sync::Arc;
 #[path = "parts.rs"]
 mod parts;
 
-/// Room left and right of a cell's text (`--grid-cell-padding`).
+/// Room left and right of a cell's text (`--rf-grid-cell-padding`).
 const PAD: f32 = 8.0;
-/// The scroll bars at rest: the thumb's thickness (`--grid-scrollbar-size`)
+/// The scroll bars at rest: the thumb's thickness (`--rf-grid-scrollbar-size`)
 /// and the room between it and the edge. With the hover size (the size + 3)
 /// the bars take a band of 10 px.
 const BAR_SIZE: f32 = 5.0;
@@ -186,7 +186,7 @@ struct Skin {
     scrollbar: ScrollbarStyle,
     check_size: f32,
     check_radius: f32,
-    /// The box of the sort arrows and the group arrows: `--icon-size`
+    /// The box of the sort arrows and the group arrows: `--rf-icon-size`
     /// (the icon slots of the widgets), 12 when it is not set in px.
     icon_size: f32,
     header_bold: bool,
@@ -208,43 +208,43 @@ struct Icons {
 impl Skin {
     fn read(cx: &WidgetCx) -> Skin {
         use crate::skin::{bold, color, color_or, icon, px, px_or};
-        let bg = color_or(cx, &["--grid-bg", "--field"], 0xFF1B_1D21);
+        let bg = color_or(cx, &["--rf-grid-bg", "--rf-field"], 0xFF1B_1D21);
         // light themes get dark stripes, dark themes light ones
         let light = (bg >> 16 & 0xFF) + (bg >> 8 & 0xFF) + (bg & 0xFF) > 384;
-        let line = color_or(cx, &["--grid-line", "--line"], 0xFF3A_3D44);
-        let muted = color_or(cx, &["--grid-muted", "--muted"], 0xFF9A_A0AA);
-        let accent = color_or(cx, &["--grid-accent", "--accent"], 0xFF4A_8CFF);
+        let line = color_or(cx, &["--rf-grid-line", "--rf-line"], 0xFF3A_3D44);
+        let muted = color_or(cx, &["--rf-grid-muted", "--rf-muted"], 0xFF9A_A0AA);
+        let accent = color_or(cx, &["--rf-grid-accent", "--rf-accent"], 0xFF4A_8CFF);
         Skin {
             bg,
-            header: color_or(cx, &["--grid-header-bg", "--header"], 0xFF2F_3238),
-            header_fg: color(cx, &["--grid-header-fg"]),
+            header: color_or(cx, &["--rf-grid-header-bg", "--rf-header"], 0xFF2F_3238),
+            header_fg: color(cx, &["--rf-grid-header-fg"]),
             line,
-            cell_line: color_or(cx, &["--grid-cell-line"], alpha(line, 0x90)),
-            fg: color(cx, &["--grid-fg"]),
+            cell_line: color_or(cx, &["--rf-grid-cell-line"], alpha(line, 0x90)),
+            fg: color(cx, &["--rf-grid-fg"]),
             muted,
             accent,
-            accent_fg: color_or(cx, &["--grid-accent-fg", "--accent-fg"], 0xFFFF_FFFF),
-            stripe: color_or(cx, &["--grid-stripe"], if light { 0x0600_0000 } else { 0x06FF_FFFF }),
-            selection: (color_or(cx, &["--grid-selection"], alpha(accent, 0x38)), color_or(cx, &["--grid-selection-inactive"], alpha(accent, 0x22))),
-            pad: px_or(cx, "--grid-cell-padding", PAD).max(0.0),
+            accent_fg: color_or(cx, &["--rf-grid-accent-fg", "--rf-accent-fg"], 0xFFFF_FFFF),
+            stripe: color_or(cx, &["--rf-grid-stripe"], if light { 0x0600_0000 } else { 0x06FF_FFFF }),
+            selection: (color_or(cx, &["--rf-grid-selection"], alpha(accent, 0x38)), color_or(cx, &["--rf-grid-selection-inactive"], alpha(accent, 0x22))),
+            pad: px_or(cx, "--rf-grid-cell-padding", PAD).max(0.0),
             scrollbar: {
-                // (`--grid-scrollbar-thumb` and `-thumb-active` are the old names of the colors)
-                let mut base = ScrollbarStyle::from_color_size(color_or(cx, &["--grid-scrollbar-thumb"], alpha(muted, 0x80)), BAR_SIZE, Some(3.0), BAR_GAP, 24.0);
-                base.active_color = color_or(cx, &["--grid-scrollbar-thumb-active"], alpha(muted, 0xD0));
+                // (`--rf-grid-scrollbar-thumb` and `-thumb-active` are the old names of the colors)
+                let mut base = ScrollbarStyle::from_color_size(color_or(cx, &["--rf-grid-scrollbar-thumb"], alpha(muted, 0x80)), BAR_SIZE, Some(3.0), BAR_GAP, 24.0);
+                base.active_color = color_or(cx, &["--rf-grid-scrollbar-thumb-active"], alpha(muted, 0xD0));
                 cx.scrollbar_style("grid-", base)
             },
-            check_size: px_or(cx, "--grid-check-size", 14.0).max(4.0),
-            check_radius: px_or(cx, "--grid-check-radius", 3.0).max(0.0),
-            icon_size: px_or(cx, "--icon-size", 12.0).clamp(4.0, 64.0),
-            header_bold: bold(cx, "--grid-header-font-weight", true),
-            row_h: px(cx, "--grid-row-height"),
-            header_h: px(cx, "--grid-header-height"),
+            check_size: px_or(cx, "--rf-grid-check-size", 14.0).max(4.0),
+            check_radius: px_or(cx, "--rf-grid-check-radius", 3.0).max(0.0),
+            icon_size: px_or(cx, "--rf-icon-size", 12.0).clamp(4.0, 64.0),
+            header_bold: bold(cx, "--rf-grid-header-font-weight", true),
+            row_h: px(cx, "--rf-grid-row-height"),
+            header_h: px(cx, "--rf-grid-header-height"),
             icons: Icons {
-                sort_asc: icon(cx, "--grid-icon-sort-asc"),
-                sort_desc: icon(cx, "--grid-icon-sort-desc"),
-                group_open: icon(cx, "--grid-icon-group-open"),
-                group_closed: icon(cx, "--grid-icon-group-closed"),
-                check: icon(cx, "--grid-icon-check"),
+                sort_asc: icon(cx, "--rf-grid-icon-sort-asc"),
+                sort_desc: icon(cx, "--rf-grid-icon-sort-desc"),
+                group_open: icon(cx, "--rf-grid-icon-group-open"),
+                group_closed: icon(cx, "--rf-grid-icon-group-closed"),
+                check: icon(cx, "--rf-grid-icon-check"),
             },
         }
     }

@@ -21,7 +21,7 @@ impl Highlighter for Plain {
 /// The highlighter of the code editor (`rf-syntax`): the grammar of the
 /// fence's language (by name or file extension: `rust`, `rs`, `glsl`,
 /// `tsx`, ...). Classes are the token kinds (`keyword`, `string`,
-/// `comment`, ...), colored by the `--code-*` theme variables. Code
+/// `comment`, ...), colored by the `--rf-code-*` theme variables. Code
 /// without a known language gets no colors.
 pub struct Simple;
 

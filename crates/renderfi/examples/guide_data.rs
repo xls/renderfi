@@ -357,7 +357,7 @@ fn list_from_code() {
     let mut ui = base_ui();
     ui.set_stylesheet(
         "files",
-        ".item { flex-direction: row; height: 26; padding: 0 8; align-items: center; border-radius: 4 } .item.selected { background-color: var(--accent); color: var(--accent-fg) }",
+        ".item { flex-direction: row; height: 26; padding: 0 8; align-items: center; border-radius: 4 } .item.selected { background-color: var(--rf-accent); color: var(--rf-accent-fg) }",
     )
     .unwrap();
     let mut h = Harness::new(ui, r#"<box class="app"><box id="files" class="card" style="flex-direction: column; gap: 2"/></box>"#, (520.0, 170.0));
@@ -407,12 +407,12 @@ fn big_list() {
 const DOCK_APP: &str = r##"
 <box class="app" style="padding: 0; gap: 0">
   <style>
-    dock-area { background-color: var(--panel) }
-    dock-tabs { height: 24; background-color: var(--header) }
-    dock-tab { padding: 0 12; align-items: center; color: var(--muted); cursor: pointer }
-    dock-tab.active { background-color: var(--panel); color: var(--fg); font-weight: bold }
-    dock-handle { background-color: var(--bg) }
-    dock-handle:hover { background-color: var(--accent) }
+    dock-area { background-color: var(--rf-panel) }
+    dock-tabs { height: 24; background-color: var(--rf-header) }
+    dock-tab { padding: 0 12; align-items: center; color: var(--rf-muted); cursor: pointer }
+    dock-tab.active { background-color: var(--rf-panel); color: var(--rf-fg); font-weight: bold }
+    dock-handle { background-color: var(--rf-bg) }
+    dock-handle:hover { background-color: var(--rf-accent) }
     dock-max { display: none }
     .pad { padding: 10; gap: 6 }
   </style>
@@ -464,9 +464,9 @@ fn docking() {
 const SPLIT: &str = r##"
 <box class="app" style="padding: 0; gap: 0; flex-direction: row">
   <style>
-    .side { flex-shrink: 0; background-color: var(--panel); padding: 12; min-width: 80; max-width: 320 }
-    .bar { width: 5; background-color: var(--bg); cursor: ew-resize }
-    .bar:hover, .bar:active { background-color: var(--accent) }
+    .side { flex-shrink: 0; background-color: var(--rf-panel); padding: 12; min-width: 80; max-width: 320 }
+    .bar { width: 5; background-color: var(--rf-bg); cursor: ew-resize }
+    .bar:hover, .bar:active { background-color: var(--rf-accent) }
   </style>
   <box id="side" class="side" style="width: 160"><text class="title">Sidebar</text></box>
   <splitter class="bar" resizes="side" axis="horizontal"/>

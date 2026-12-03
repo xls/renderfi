@@ -102,7 +102,7 @@ fn page(attrs: &str, more: &str) -> String {
 fn css_styles_the_wires_and_an_animation_makes_the_dashes_run() {
     let more = r##"
       <style>
-        graph-edge.hot { color: #ff0000; --edge-width: 4; --edge-marker-end: arrow }
+        graph-edge.hot { color: #ff0000; --rf-edge-width: 4; --rf-edge-marker-end: arrow }
       </style>
       <graph-edge from="a.out" to="b.in" class="hot"/>
       <graph-edge from="a.out" to="c.in" kind="step" animated/>"##;

@@ -1,4 +1,4 @@
 /* The keys of the tools, in a list. */
 .a-tools .line { flex-direction: row; gap: 14; align-items: center }
 .a-tools .key { width: 110; flex-shrink: 0; padding: 2 6; border-radius: 4; font-family: mono; font-size: 12;
-                border-width: 1; border-color: var(--line); background-color: var(--bg) }
+                border-width: 1; border-color: var(--rf-line); background-color: var(--rf-bg) }

@@ -17,7 +17,7 @@ use crate::tree::{ancestors, copy_props, var_number};
 use renderfi::{NodeId, Rect, Ui, Value, atoms};
 
 /// Distance of the tooltip from the pointer, so the cursor does not hide
-/// it. A skin changes it with the variable `--tooltip-gap`.
+/// it. A skin changes it with the variable `--rf-tooltip-gap`.
 const POINTER_GAP: f32 = 18.0;
 
 #[derive(Default)]
@@ -26,7 +26,7 @@ pub(crate) struct Tip {
     owner: Option<NodeId>,
     /// When the pointer came to `owner`.
     since: f64,
-    /// Seconds to wait: `--tooltip-delay` at the owner, else [`TOOLTIP_DELAY`].
+    /// Seconds to wait: `--rf-tooltip-delay` at the owner, else [`TOOLTIP_DELAY`].
     delay: f64,
     shown: Option<NodeId>,
     /// Where the pointer was when the tooltip showed; None once placed.
@@ -73,7 +73,7 @@ impl Widgets {
         let owner = ui.hovered().and_then(|h| self.tip_owner(ui, h));
         if owner != self.tip.owner {
             self.tip.hide(ui);
-            let delay = owner.map_or(TOOLTIP_DELAY, |o| var_number(ui, o, "--tooltip-delay", TOOLTIP_DELAY));
+            let delay = owner.map_or(TOOLTIP_DELAY, |o| var_number(ui, o, "--rf-tooltip-delay", TOOLTIP_DELAY));
             self.tip = Tip { owner, since: ui.now(), delay, ..Tip::default() };
         }
     }
@@ -110,7 +110,7 @@ impl Widgets {
         }
         // under the pointer, or above it: the gap on both sides; at the
         // side of an item of a vertical toolbar
-        let gap = var_number(ui, owner, "--tooltip-gap", POINTER_GAP as f64) as f32;
+        let gap = var_number(ui, owner, "--rf-tooltip-gap", POINTER_GAP as f64) as f32;
         let anchor = match super::toolbar::tip_side(ui, &self.n, owner) {
             Some(r) => Anchor::Side(r),
             None => Anchor::Below(Rect::new(x, y - gap, 0.0, 2.0 * gap)),

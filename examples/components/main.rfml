@@ -5,7 +5,7 @@
   <link rel="component" href="card.rfml"/>
   <style>
     #page { flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 12; padding: 16; background-color: #1d1f23; color: #d8dbe0;
-            --accent: #e0a040 }
+            --rf-accent: #e0a040 }
     .note { font-size: 12 }
     /* reach a marked part of every card from outside */
     card::part(subtitle) { color: #a0b4d0 }

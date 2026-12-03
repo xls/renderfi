@@ -50,8 +50,8 @@ impl NativeWidget for LevelMeter {
     /// Called only when something changed; the result is kept.
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
         let s = cx.size();
-        let accent = cx.color_var("--accent", 0xFF4A_8CFF); // the theme's color
-        p.rounded_rect(Rect::new(0.0, 0.0, s.width, s.height), 4.0, cx.color_var("--field", 0xFF1B_1D21));
+        let accent = cx.color_var("--rf-accent", 0xFF4A_8CFF); // the theme's color
+        p.rounded_rect(Rect::new(0.0, 0.0, s.width, s.height), 4.0, cx.color_var("--rf-field", 0xFF1B_1D21));
         p.push_clip(Rect::new(0.0, 0.0, s.width, s.height), 4.0);
         p.gradient_rect(Rect::new(0.0, 0.0, s.width * self.value, s.height), 0.0, accent, 0xFF20_4080);
         p.pop_clip();

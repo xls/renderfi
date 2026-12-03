@@ -218,7 +218,7 @@ fn a_skin_switches_at_run_time_and_keeps_the_page() {
     // the same nodes: a skin is only a stylesheet
     assert_eq!(ui.context().tree().iter().count(), nodes);
     // the scheme is a class on the root
-    let bg = |ui: &Ui| ui.css_var(button, "--bg").map(str::to_string);
+    let bg = |ui: &Ui| ui.css_var(button, "--rf-bg").map(str::to_string);
     let dark = bg(&ui);
     g.set_scheme(&mut ui, Scheme::Light);
     g.settle(&mut ui);
@@ -238,7 +238,7 @@ fn a_skin_of_your_own_sets_icons_metrics_and_native_parts() {
         .check-mark { icon: my-check; width: 20; height: 10 }
         tree-view { row-height: 30; indent: 24 }
         slider-thumb { width: 24 } slider-rail { right: 24 }
-        :root { --grid-row-height: 40; --tooltip-delay: 2s; --scrollbar-size: 9 }
+        :root { --rf-grid-row-height: 40; --rf-tooltip-delay: 2s; --rf-scrollbar-size: 9 }
     "#;
     skin::set_css(&mut ui, css).unwrap();
     g.settle(&mut ui);

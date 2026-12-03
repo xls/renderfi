@@ -1,20 +1,20 @@
 /* Modeler layout and look. Colors come from the theme variables. */
 
-#root { flex-direction: column; background-color: var(--bg); color: var(--fg); font-size: 12 }
+#root { flex-direction: column; background-color: var(--rf-bg); color: var(--rf-fg); font-size: 12 }
 
 /* bars keep their height when the window is short */
 .menubar, .toolbar, .statusbar { flex-shrink: 0 }
-.menubar { height: 26; padding: 0 8; gap: 2; background-color: var(--header) }
-.menubar > .brand { font-weight: bold; color: var(--accent); margin: 0 12 0 0 }
-.toolbar { height: 38; flex-direction: row; align-items: center; padding: 0 8; gap: 6; background-color: var(--panel) }
-.statusbar { height: 22; flex-direction: row; align-items: center; gap: 16; padding: 0 10; background-color: var(--header); color: var(--muted); user-select: text }
+.menubar { height: 26; padding: 0 8; gap: 2; background-color: var(--rf-header) }
+.menubar > .brand { font-weight: bold; color: var(--rf-accent); margin: 0 12 0 0 }
+.toolbar { height: 38; flex-direction: row; align-items: center; padding: 0 8; gap: 6; background-color: var(--rf-panel) }
+.statusbar { height: 22; flex-direction: row; align-items: center; gap: 16; padding: 0 10; background-color: var(--rf-header); color: var(--rf-muted); user-select: text }
 .spacer { flex-grow: 1 }
-.separator { width: 1; height: 22; background-color: var(--line); margin: 0 6 }
+.separator { width: 1; height: 22; background-color: var(--rf-line); margin: 0 6 }
 
 /* buttons */
-.button { padding: 4 10; border-radius: 4; background-color: var(--button); border-width: 1; border-color: #00000030; align-items: center; cursor: pointer }
-.button:hover { background-color: var(--button-hover) }
-.button:checked { background-color: var(--accent); color: var(--accent-fg) }
+.button { padding: 4 10; border-radius: 4; background-color: var(--rf-button); border-width: 1; border-color: #00000030; align-items: center; cursor: pointer }
+.button:hover { background-color: var(--rf-button-hover) }
+.button:checked { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
 /* toolbar buttons (rf-widgets) are as high as their text */
 .toolbar > .button { height: auto }
 /* a pressed button gets a little smaller */
@@ -24,32 +24,32 @@
 /* dock (rf-widgets): the work area between the toolbar and the status bar.
    Areas hold panels as tabs; handles between areas resize them. */
 #dock { flex-grow: 1 }
-dock-area { background-color: var(--panel) }
-dock-tabs { height: 22; padding: 0 6 0 0; background-color: var(--header) }
-dock-tab { padding: 0 10; align-items: center; color: var(--muted) }
-dock-tab:hover { color: var(--fg) }
-dock-tab.active { background-color: var(--panel); color: var(--fg); font-weight: bold }
-dock-max { width: 10; height: 10; align-self: center; border-radius: 2; border-width: 1; border-color: var(--muted) }
-dock-max:hover, dock-area.maximized dock-max { border-color: var(--accent) }
-dock-area.maximized dock-max { background-color: var(--accent) }
-dock-handle { background-color: var(--bg) }
-dock-handle:hover, dock-handle:active { background-color: var(--accent) }
+dock-area { background-color: var(--rf-panel) }
+dock-tabs { height: 22; padding: 0 6 0 0; background-color: var(--rf-header) }
+dock-tab { padding: 0 10; align-items: center; color: var(--rf-muted) }
+dock-tab:hover { color: var(--rf-fg) }
+dock-tab.active { background-color: var(--rf-panel); color: var(--rf-fg); font-weight: bold }
+dock-max { width: 10; height: 10; align-self: center; border-radius: 2; border-width: 1; border-color: var(--rf-muted) }
+dock-max:hover, dock-area.maximized dock-max { border-color: var(--rf-accent) }
+dock-area.maximized dock-max { background-color: var(--rf-accent) }
+dock-handle { background-color: var(--rf-bg) }
+dock-handle:hover, dock-handle:active { background-color: var(--rf-accent) }
 /* while a tab is dragged: the tab under the pointer, and where it would land */
-.dock-ghost { padding: 3 10; border-radius: 4; background-color: var(--accent); color: var(--accent-fg); opacity: 0.8 }
-.dock-drop { border-radius: 3; border-width: 1; border-color: var(--accent); background-color: var(--selection) }
+.dock-ghost { padding: 3 10; border-radius: 4; background-color: var(--rf-accent); color: var(--rf-accent-fg); opacity: 0.8 }
+.dock-drop { border-radius: 3; border-width: 1; border-color: var(--rf-accent); background-color: var(--rf-selection) }
 /* new areas grow in (the dock has the class dock-animate) */
 .dock-enter { transition: flex-grow 150ms ease-out, flex-basis 150ms ease-out }
 
 /* tools: a vertical toolbar that fills the panel (it hides into a » menu when short) */
 .tools { align-items: center; padding: 8 0 }
 .tool-column { flex-grow: 1; gap: 6; padding: 0 }
-.tool { width: 32; height: 32; border-radius: 6; justify-content: center; align-items: center; background-color: var(--button); font-weight: bold; font-size: 11 }
+.tool { width: 32; height: 32; border-radius: 6; justify-content: center; align-items: center; background-color: var(--rf-button); font-weight: bold; font-size: 11 }
 .tool > .icon { width: 18; height: 18 }
-.tool:hover { background-color: var(--button-hover) }
-.tool:checked { background-color: var(--accent); color: var(--accent-fg) }
+.tool:hover { background-color: var(--rf-button-hover) }
+.tool:checked { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
 
 /* viewports */
-.views { gap: 2; padding: 2; background-color: var(--bg) }
+.views { gap: 2; padding: 2; background-color: var(--rf-bg) }
 /* the layout select sits in the tab strip of the panel (header-slot) */
 .layout-select { width: 120; height: 18; font-size: 11; align-self: center; margin: 0 6 }
 /* the views are a grid: the layout class sets the tracks, the slot class of a view its place */
@@ -70,27 +70,27 @@ dock-handle:hover, dock-handle:active { background-color: var(--accent) }
 .layout-three .slot-3 { grid-column: 2; grid-row: 2 }
 /* a view that is not shown costs nothing */
 .view.hidden { display: none }
-.view { min-width: 0; min-height: 0; overflow: hidden; border-radius: 3; border-width: 1; border-color: var(--line);
+.view { min-width: 0; min-height: 0; overflow: hidden; border-radius: 3; border-width: 1; border-color: var(--rf-line);
         background-color: var(--view); background-gradient-to: var(--view-bottom) }
-.view.active { border-color: var(--accent) }
+.view.active { border-color: var(--rf-accent) }
 .view-title { position: absolute; left: 8; top: 6; flex-direction: row; align-items: center; gap: 8 }
 .view-shading { width: 104; height: 20; font-size: 11 }
 .view-type { width: 110; height: 20; font-size: 11; font-weight: bold }
-.view-title > .mode { color: var(--muted) }
+.view-title > .mode { color: var(--rf-muted) }
 /* the 3D picture is the view's own drawing; the title sits on top */
 
 /* outliner and properties */
 .outliner { padding: 6 8; gap: 4; overflow: hidden }
 /* files dragged from another app over the outliner */
-.outliner:drop-target { background-color: var(--selection) }
+.outliner:drop-target { background-color: var(--rf-selection) }
 /* the outliner's tree scrolls itself and shows only the rows on screen */
-.outliner-tree { flex-grow: 1; min-height: 0; --tree-guide: #8890a040; --tree-expand-time: 160ms }
+.outliner-tree { flex-grow: 1; min-height: 0; --rf-tree-guide: #8890a040; --rf-tree-expand-time: 160ms }
 /* chevrons for the twirls, a soft selection with an accent bar, the search mark */
 .outliner-tree tree-twirl { width: 14; height: 14;
   icon: '<svg viewBox="0 0 16 16"><path d="M6 4 L10 8 L6 12" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>' }
 .outliner-tree tree-row.open tree-twirl {
   icon: '<svg viewBox="0 0 16 16"><path d="M4 6 L8 10 L12 6" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>' }
-.outliner-tree tree-match { color: var(--accent) }
+.outliner-tree tree-match { color: var(--rf-accent) }
 /* an object that is hidden, or below a hidden one: the row is dimmed, the eye stays clear */
 .outliner-tree tree-row.hidden tree-label, .outliner-tree tree-row.hidden tree-icon, .outliner-tree tree-row.hidden tree-twirl { opacity: 0.45 }
 /* the Properties panel is a property-grid (rf-widgets) and the material section: the panel scrolls */
@@ -104,22 +104,22 @@ prop-body.closed { padding: 0 8 }
 prop-label { width: 72 }
 tree-row { border-radius: 3 }
 
-.search { height: 22; flex-shrink: 0; padding: 0 6; margin: 0 0 4 0; border-radius: 3; background-color: var(--field);
-          border-width: 1; border-color: var(--line); justify-content: center; cursor: text; overflow: hidden }
-.search:hover, .search:focus { border-color: var(--accent) }
+.search { height: 22; flex-shrink: 0; padding: 0 6; margin: 0 0 4 0; border-radius: 3; background-color: var(--rf-field);
+          border-width: 1; border-color: var(--rf-line); justify-content: center; cursor: text; overflow: hidden }
+.search:hover, .search:focus { border-color: var(--rf-accent) }
 
 /* animator */
-.anim-bar { height: 30; flex-shrink: 0; flex-direction: row; align-items: center; gap: 6; padding: 0 8; background-color: var(--header) }
-.frame-label { margin: 0 0 0 12; color: var(--muted) }
+.anim-bar { height: 30; flex-shrink: 0; flex-direction: row; align-items: center; gap: 6; padding: 0 8; background-color: var(--rf-header) }
+.frame-label { margin: 0 0 0 12; color: var(--rf-muted) }
 .frame { width: 64 }
 .anim-bar { overflow: hidden }
 .anim-select { width: 140; height: 22 }
-.anim-name { width: 110; height: 22; padding: 0 6; border-radius: 3; background-color: var(--field); border-width: 1; border-color: var(--line); justify-content: center }
+.anim-name { width: 110; height: 22; padding: 0 6; border-radius: 3; background-color: var(--rf-field); border-width: 1; border-color: var(--rf-line); justify-content: center }
 .anim-speed { width: 70; height: 22 }
 .anim-fps { width: 84; height: 22 }
 .anim-bar > .button { flex-shrink: 0 }
-#anim-play.active { background-color: var(--accent); color: var(--accent-fg) }
-.frame-total { font-family: mono; color: var(--muted) }
+#anim-play.active { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
+.frame-total { font-family: mono; color: var(--rf-muted) }
 .mode { width: 120 }
 .short { width: 86 }
 .medium { width: 136 }
@@ -134,20 +134,20 @@ tree-row { border-radius: 3 }
 .mat-tools > .button { padding: 2 8 }
 .mat-list { flex-grow: 1; min-height: 0; flex-direction: column; gap: 1; overflow: auto }
 .mat-row { flex-direction: row; align-items: center; gap: 6; height: 22; padding: 0 6; border-radius: 3; cursor: pointer }
-.mat-row:hover { background-color: var(--button-hover) }
-.mat-row.current { background-color: var(--selection) }
+.mat-row:hover { background-color: var(--rf-button-hover) }
+.mat-row.current { background-color: var(--rf-selection) }
 .mat-swatch { width: 14; height: 14; border-radius: 7; border-width: 1; border-color: #00000060 }
-.mat-row > .mat-users { margin: 0 0 0 auto; color: var(--muted); font-size: 11 }
+.mat-row > .mat-users { margin: 0 0 0 auto; color: var(--rf-muted); font-size: 11 }
 .mat-editor { flex-grow: 1; flex-direction: row; gap: 8; min-width: 0 }
 .mat-props { width: 320; flex-shrink: 0; min-height: 0 }
 .mat-props prop-label { width: 120 }
 .mat-maps { flex-grow: 1; flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 6; overflow: auto; min-width: 0 }
-.mat-map { width: 230; flex-direction: row; align-items: flex-start; gap: 6; padding: 4; border-radius: 4; border-width: 1; border-color: var(--line) }
-.mat-map:drop-target { background-color: var(--selection); border-color: var(--accent) }
-.mat-thumb { width: 56; height: 56; flex-shrink: 0; border-radius: 3; background-color: var(--field) }
+.mat-map { width: 230; flex-direction: row; align-items: flex-start; gap: 6; padding: 4; border-radius: 4; border-width: 1; border-color: var(--rf-line) }
+.mat-map:drop-target { background-color: var(--rf-selection); border-color: var(--rf-accent) }
+.mat-thumb { width: 56; height: 56; flex-shrink: 0; border-radius: 3; background-color: var(--rf-field) }
 .mat-map-side { flex-grow: 1; flex-direction: column; gap: 3; min-width: 0 }
 .mat-map-name { font-weight: bold }
-.mat-map-file { color: var(--muted); font-size: 11; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.mat-map-file { color: var(--rf-muted); font-size: 11; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .mat-map-buttons { flex-direction: row; align-items: flex-start; gap: 4 }
 .mat-map-buttons > .button { padding: 2 8 }
 
@@ -161,14 +161,14 @@ tree-row { border-radius: 3 }
 .prop-material { height: 22 }
 .prop-maps { flex-direction: row; flex-wrap: wrap; gap: 6 }
 .prop-map { width: 130; flex-direction: row; align-items: center; gap: 4 }
-.prop-thumb { width: 28; height: 28; flex-shrink: 0; border-radius: 2; background-color: var(--field) }
+.prop-thumb { width: 28; height: 28; flex-shrink: 0; border-radius: 2; background-color: var(--rf-field) }
 .prop-map-side { flex-grow: 1; min-width: 0 }
 .prop-map-name { font-size: 11 }
-.prop-map-file { color: var(--muted); font-size: 10; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.prop-map-file { color: var(--rf-muted); font-size: 10; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .prop-mat > .button { align-self: flex-start; padding: 2 8 }
 
 /* the element buttons (Vertex, Edge, Face) are off in Object Mode */
 .button:disabled { opacity: 0.45; cursor: default }
-.button:disabled:hover { background-color: var(--button) }
+.button:disabled:hover { background-color: var(--rf-button) }
 /* no active object: the panel shows nothing */
 .properties property-grid.nothing { display: none }

@@ -3207,11 +3207,11 @@ fn css_variables_can_be_read_by_code() {
     let root = ui.add(None, "box", "").unwrap();
     let child = ui.add(Some(root), "box", "").unwrap();
     ui.set_root(root).unwrap();
-    ui.set_stylesheet("theme", ":root { --base: #102030; --accent: var(--base) } box box { --local: 4 }").unwrap();
-    assert_eq!(ui.css_var(child, "--accent"), None); // no update yet
+    ui.set_stylesheet("theme", ":root { --base: #102030; --rf-accent: var(--base) } box box { --local: 4 }").unwrap();
+    assert_eq!(ui.css_var(child, "--rf-accent"), None); // no update yet
     ui.update(100.0, 100.0);
-    assert_eq!(ui.css_var(root, "--accent"), Some("#102030"));
-    assert_eq!(ui.css_var(child, "--accent"), Some("#102030"));
+    assert_eq!(ui.css_var(root, "--rf-accent"), Some("#102030"));
+    assert_eq!(ui.css_var(child, "--rf-accent"), Some("#102030"));
     assert_eq!(ui.css_var(child, "--local"), Some("4"));
     assert_eq!(ui.css_var(root, "--local"), None);
     assert_eq!(ui.context().convert(child, atoms::COLOR, &Value::from("#102030")).unwrap(), Value::Color(0xFF10_2030));
@@ -4149,7 +4149,7 @@ fn a_press_sets_the_press_point_in_the_nodes_own_box() {
          .spacer { height: 100; flex-shrink: 0 }
          .b { width: 80; height: 40; flex-shrink: 0; margin-left: 10; transform: translateX(5px) }
          .b:active { background-color: #ff0000 }
-         .dot { position: absolute; width: 2; height: 2; left: calc(var(--press-x, 0px) - 1px); top: calc(var(--press-y, 0px) - 1px) }",
+         .dot { position: absolute; width: 2; height: 2; left: calc(var(--rf-press-x, 0px) - 1px); top: calc(var(--rf-press-y, 0px) - 1px) }",
     )
     .unwrap();
     let root = ui.load_markup(r#"<box class="scroller"><box class="spacer"/><box class="b" id="b"><box class="dot" id="d"/></box></box>"#).unwrap();
@@ -4158,7 +4158,7 @@ fn a_press_sets_the_press_point_in_the_nodes_own_box() {
     ui.set_scroll_offset(root, 0.0, 60.0);
     ui.update(100.0, 100.0);
     let (b, d) = (ui.find("b").unwrap(), ui.find("d").unwrap());
-    assert_eq!(ui.css_var(b, "--press-x"), None, "no press yet");
+    assert_eq!(ui.css_var(b, "--rf-press-x"), None, "no press yet");
     // the button is at x 10 + 5 (its transform) and y 100 - 60 (the scroll)
     let press = |ui: &mut Ui, x: f32, y: f32| {
         ui.input(Input::PointerMove { x, y });
@@ -4166,17 +4166,17 @@ fn a_press_sets_the_press_point_in_the_nodes_own_box() {
         ui.update(100.0, 100.0);
     };
     press(&mut ui, 35.0, 45.0);
-    assert_eq!((ui.css_var(b, "--press-x"), ui.css_var(b, "--press-y")), (Some("20px"), Some("5px")));
-    assert_eq!(ui.css_var(d, "--press-x"), Some("20px"), "the children inherit it");
-    assert_eq!(ui.css_var(root, "--press-x"), None, "no :active rule styles the scroller: it gets nothing");
+    assert_eq!((ui.css_var(b, "--rf-press-x"), ui.css_var(b, "--rf-press-y")), (Some("20px"), Some("5px")));
+    assert_eq!(ui.css_var(d, "--rf-press-x"), Some("20px"), "the children inherit it");
+    assert_eq!(ui.css_var(root, "--rf-press-x"), None, "no :active rule styles the scroller: it gets nothing");
     let (dot, button) = (ui.layout(d).unwrap().rect, ui.layout(b).unwrap().rect);
     assert_eq!((dot.x - button.x, dot.y - button.y), (19.0, 4.0), "a child is placed at the point");
     // the release keeps the point (a fade-out starts there); the next press moves it
     ui.input(Input::PointerUp { x: 35.0, y: 45.0, button: PointerButton::Primary });
     ui.update(100.0, 100.0);
-    assert_eq!(ui.css_var(d, "--press-x"), Some("20px"));
+    assert_eq!(ui.css_var(d, "--rf-press-x"), Some("20px"));
     press(&mut ui, 80.5, 48.0);
-    assert_eq!((ui.css_var(d, "--press-x"), ui.css_var(d, "--press-y")), (Some("65.5px"), Some("8px")));
+    assert_eq!((ui.css_var(d, "--rf-press-x"), ui.css_var(d, "--rf-press-y")), (Some("65.5px"), Some("8px")));
 }
 
 /// The widest word of a plain text is measured with one layout for all

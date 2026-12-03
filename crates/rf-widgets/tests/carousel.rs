@@ -390,7 +390,7 @@ fn screen_readers_find_the_buttons_the_tabs_and_the_slides() {
 /// A carousel with `effect` from CSS, dragged half way to the next slide.
 fn half_way(effect: &str) -> Test {
     let mut ui = Test::widgets_ui();
-    ui.set_stylesheet("page", &format!("#c {{ --carousel-effect: {effect} }}")).unwrap();
+    ui.set_stylesheet("page", &format!("#c {{ --rf-carousel-effect: {effect} }}")).unwrap();
     let mut t = Test::with_widgets(ui, &markup("", 5, |_| String::new()), (W, H));
     t.expect_no_problems();
     t.send(Input::PointerMove { x: 300.0, y: 100.0 });
@@ -449,7 +449,7 @@ fn the_effect_comes_from_css() {
     assert!(t.ui.display_list().cmds.iter().any(|c| matches!(c, Cmd::PushTransform3d { backface_hidden: true, .. })));
     // CSS perspective on the carousel sets the eye: nearer makes the sides differ more
     let mut near = Test::widgets_ui();
-    near.set_stylesheet("page", "#c { --carousel-effect: cube; perspective: 300 }").unwrap();
+    near.set_stylesheet("page", "#c { --rf-carousel-effect: cube; perspective: 300 }").unwrap();
     let mut n = Test::with_widgets(near, &markup("", 5, |_| String::new()), (W, H));
     n.send(Input::PointerMove { x: 300.0, y: 100.0 });
     n.send(Input::PointerDown { x: 300.0, y: 100.0, button: PointerButton::Primary, mods: Modifiers::default() });
@@ -597,7 +597,7 @@ fn golden_slide() {
 fn golden_coverflow() {
     // coverflow at rest on the third slide: two turned slides on each side
     let mut ui = Test::widgets_ui();
-    ui.set_stylesheet("page", "#c { --carousel-effect: coverflow }").unwrap();
+    ui.set_stylesheet("page", "#c { --rf-carousel-effect: coverflow }").unwrap();
     let mut t = Test::with_widgets(ui, &markup(r#"index="2""#, 5, |i| format!(r#"<text text="Slide {}" style="color: #ffffff; font-size: 24"/>"#, i + 1)), (W, H));
     t.move_to((600.0, 500.0));
     golden().check("carousel-coverflow").hash(&t.ui.render(420, 220, 1.0)).finish();
@@ -662,7 +662,7 @@ fn the_lit_dot_sits_on_the_dots() {
     assert_eq!((shape[1].1, shape[2].1), (0.0, 0.0), "one blob at rest");
     // the dots and the lit dot follow the CSS variables
     let c = t.by_id("c");
-    t.ui.set_stylesheet("page", "#c { --carousel-dot-size: 12; --carousel-dot-gap: 10 }").unwrap();
+    t.ui.set_stylesheet("page", "#c { --rf-carousel-dot-size: 12; --rf-carousel-dot-gap: 10 }").unwrap();
     t.frame();
     let dot3 = dot_rects(&t)[3];
     assert_eq!(dot3.width, 12.0);

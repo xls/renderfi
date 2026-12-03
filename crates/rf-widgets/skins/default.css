@@ -5,83 +5,83 @@
 
    1. variables for the dark side (`:root, .dark`) and the light side (`.light`);
    2. rules for the widgets' parts;
-   3. variables for the widgets that paint in code (--grid-*, --graph-*, --code-*).
+   3. variables for the widgets that paint in code (--rf-grid-*, --rf-graph-*, --rf-code-*).
 
    The class `dark` or `light` is set on the root by rf_widgets::skin::set_scheme.
    It also works on any other node: the nodes below it get that side. */
 
 :root, .dark {
-  --bg: #1d1f23; --panel: #26282d; --header: #2f3238; --line: #3a3d44;
-  --fg: #d8dbe0; --muted: #9aa0aa;
-  --accent: #4a8cff; --accent-fg: #ffffff;
-  --button: #383b42; --button-hover: #454953; --field: #1b1d21;
-  --selection: #4a8cff55; --selection-fg: #ffffff;
-  --tooltip: #2c2f36; --tooltip-fg: #eceef2; --tooltip-line: #ffffff1a;
-  --ok: #3fb950; --warn: #d29922; --danger: #e5534b;
-  --scrollbar-color: #ffffff66;
+  --rf-bg: #1d1f23; --rf-panel: #26282d; --rf-header: #2f3238; --rf-line: #3a3d44;
+  --rf-fg: #d8dbe0; --rf-muted: #9aa0aa;
+  --rf-accent: #4a8cff; --rf-accent-fg: #ffffff;
+  --rf-button: #383b42; --rf-button-hover: #454953; --rf-field: #1b1d21;
+  --rf-selection: #4a8cff55; --rf-selection-fg: #ffffff;
+  --rf-tooltip: #2c2f36; --rf-tooltip-fg: #eceef2; --rf-tooltip-line: #ffffff1a;
+  --rf-ok: #3fb950; --rf-warn: #d29922; --rf-danger: #e5534b;
+  --rf-scrollbar-color: #ffffff66;
   /* the glass of menus, lists that pop up and toasts: a tint over a blur */
-  --glass: #26282dd9; --glass-filter: blur(20px) saturate(1.5); --glass-edge: inset 0 1px 0 #ffffff14;
-  --graph-bg: #1b1d21; --graph-grid: #26292f; --graph-node: #2e3239; --graph-header: #3d4450;
-  --graph-text: #d8dbe0; --graph-wire: #8a93a3;
-  --graph-control-bg: #2e3239; --graph-control-fg: #d8dbe0; --graph-control-line: #3d4250;
-  --graph-control-hover: #3d4450; --graph-control-active: #4a5260; --graph-control-shadow: 0 2px 6px #00000050;
+  --rf-glass: #26282dd9; --rf-glass-filter: blur(20px) saturate(1.5); --rf-glass-edge: inset 0 1px 0 #ffffff14;
+  --rf-graph-bg: #1b1d21; --rf-graph-grid: #26292f; --rf-graph-node: #2e3239; --rf-graph-header: #3d4450;
+  --rf-graph-text: #d8dbe0; --rf-graph-wire: #8a93a3;
+  --rf-graph-control-bg: #2e3239; --rf-graph-control-fg: #d8dbe0; --rf-graph-control-line: #3d4250;
+  --rf-graph-control-hover: #3d4450; --rf-graph-control-active: #4a5260; --rf-graph-control-shadow: 0 2px 6px #00000050;
   /* line numbers the theme draws a little too dim (3:1 at least) */
-  --code-line-number: #737885;
+  --rf-code-line-number: #737885;
 }
 .light {
-  --bg: #e9ebef; --panel: #f6f7f9; --header: #dfe2e8; --line: #c4c8d0;
-  --fg: #20242b; --muted: #5d6470;
-  --accent: #2f6fe0; --accent-fg: #ffffff;
-  --button: #e3e6eb; --button-hover: #d4d8e0; --field: #ffffff;
-  --popup: #ffffff; --tooltip: #20242b; --tooltip-fg: #f6f7f9; --tooltip-line: transparent;
-  --selection: #2f6fe040; --selection-fg: #10306a;
-  --tree-odd: #00000006; --tree-hover: #0000000f; --tree-active: #2f6fe070; --tab-hover: #0000000a;
-  --ok: #2da44e; --warn: #b08800; --danger: #d73a49;
-  --slider-thumb: #ffffff; --slider-halo: rgba(47, 111, 224, 0.25); --slider-halo-active: rgba(47, 111, 224, 0.38);
-  --popup-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); --tooltip-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
-  --dialog-shadow: 0 12px 36px rgba(0, 0, 0, 0.25); --toast-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
-  --backdrop: rgba(0, 0, 0, 0.3);
-  --scrollbar-color: #00000055;
-  --glass: #ffffffd9; --glass-edge: inset 0 1px 0 #ffffff99;
-  --graph-bg: #fbfbfc; --graph-grid: #e6e8ec; --graph-node: #ffffff; --graph-header: #dfe3ea;
-  --graph-text: #20242b; --graph-wire: #7c8696; --graph-shadow: #00000030;
-  --graph-control-bg: #ffffff; --graph-control-fg: #20242b; --graph-control-line: #e1e4ea;
-  --graph-control-hover: #f0f2f5; --graph-control-active: #e3e6eb; --graph-control-shadow: 0 1px 4px #00000026;
-  --code-line-number: #80868f; --code-string: #3f8a3e;
+  --rf-bg: #e9ebef; --rf-panel: #f6f7f9; --rf-header: #dfe2e8; --rf-line: #c4c8d0;
+  --rf-fg: #20242b; --rf-muted: #5d6470;
+  --rf-accent: #2f6fe0; --rf-accent-fg: #ffffff;
+  --rf-button: #e3e6eb; --rf-button-hover: #d4d8e0; --rf-field: #ffffff;
+  --rf-popup: #ffffff; --rf-tooltip: #20242b; --rf-tooltip-fg: #f6f7f9; --rf-tooltip-line: transparent;
+  --rf-selection: #2f6fe040; --rf-selection-fg: #10306a;
+  --rf-tree-odd: #00000006; --rf-tree-hover: #0000000f; --rf-tree-active: #2f6fe070; --rf-tab-hover: #0000000a;
+  --rf-ok: #2da44e; --rf-warn: #b08800; --rf-danger: #d73a49;
+  --rf-slider-thumb: #ffffff; --rf-slider-halo: rgba(47, 111, 224, 0.25); --rf-slider-halo-active: rgba(47, 111, 224, 0.38);
+  --rf-popup-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); --rf-tooltip-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+  --rf-dialog-shadow: 0 12px 36px rgba(0, 0, 0, 0.25); --rf-toast-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  --rf-backdrop: rgba(0, 0, 0, 0.3);
+  --rf-scrollbar-color: #00000055;
+  --rf-glass: #ffffffd9; --rf-glass-edge: inset 0 1px 0 #ffffff99;
+  --rf-graph-bg: #fbfbfc; --rf-graph-grid: #e6e8ec; --rf-graph-node: #ffffff; --rf-graph-header: #dfe3ea;
+  --rf-graph-text: #20242b; --rf-graph-wire: #7c8696; --rf-graph-shadow: #00000030;
+  --rf-graph-control-bg: #ffffff; --rf-graph-control-fg: #20242b; --rf-graph-control-line: #e1e4ea;
+  --rf-graph-control-hover: #f0f2f5; --rf-graph-control-active: #e3e6eb; --rf-graph-control-shadow: 0 1px 4px #00000026;
+  --rf-code-line-number: #80868f; --rf-code-string: #3f8a3e;
 }
-:root, .dark, .light { color: var(--fg) }
+:root, .dark, .light { color: var(--rf-fg) }
 
 /* Menus, lists that pop up, the code editor's lists and toasts are a
    light glass: the page shows through, blurred. Tooltips and dialogs stay
    solid. With prefers-contrast: more they are solid too. */
-popup, native-popup, native-popup-details { background-color: var(--glass); backdrop-filter: var(--glass-filter, blur(20px) saturate(1.5));
-                                            box-shadow: var(--glass-edge), var(--popup-shadow, 0 6px 18px rgba(0, 0, 0, 0.45)) }
-toast { background-color: var(--glass); backdrop-filter: var(--glass-filter, blur(20px) saturate(1.5));
-        box-shadow: var(--glass-edge), var(--toast-shadow, 0 6px 18px rgba(0, 0, 0, 0.4)) }
+popup, native-popup, native-popup-details { background-color: var(--rf-glass); backdrop-filter: var(--rf-glass-filter, blur(20px) saturate(1.5));
+                                            box-shadow: var(--rf-glass-edge), var(--rf-popup-shadow, 0 6px 18px rgba(0, 0, 0, 0.45)) }
+toast { background-color: var(--rf-glass); backdrop-filter: var(--rf-glass-filter, blur(20px) saturate(1.5));
+        box-shadow: var(--rf-glass-edge), var(--rf-toast-shadow, 0 6px 18px rgba(0, 0, 0, 0.4)) }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  popup, native-popup, native-popup-details, toast { background-color: var(--popup, var(--panel)); backdrop-filter: none }
+  popup, native-popup, native-popup-details, toast { background-color: var(--rf-popup, var(--rf-panel)); backdrop-filter: none }
 }
 
 /* button, input, textarea */
 button { height: 24; padding: 0 12; gap: 6; border-radius: 4; border-width: 1;
-         border-color: var(--line); background-color: var(--button) }
-button:hover { background-color: var(--button-hover) }
-button:focus-visible { border-color: var(--accent) }
+         border-color: var(--rf-line); background-color: var(--rf-button) }
+button:hover { background-color: var(--rf-button-hover) }
+button:focus-visible { border-color: var(--rf-accent) }
 button:disabled { opacity: 0.45 }
-button.primary { background-color: var(--accent); border-color: var(--accent); color: var(--accent-fg) }
+button.primary { background-color: var(--rf-accent); border-color: var(--rf-accent); color: var(--rf-accent-fg) }
 toolbar > button { background-color: transparent }
-toolbar > button:hover { background-color: var(--button-hover) }
-toolbar > button:checked { background-color: var(--accent) }
-input, textarea { padding: 0 6; border-radius: 4; border-width: 1; border-color: var(--line);
-                  background-color: var(--field); cursor: text; overflow: hidden }
+toolbar > button:hover { background-color: var(--rf-button-hover) }
+toolbar > button:checked { background-color: var(--rf-accent) }
+input, textarea { padding: 0 6; border-radius: 4; border-width: 1; border-color: var(--rf-line);
+                  background-color: var(--rf-field); cursor: text; overflow: hidden }
 /* (the line of an input sits in the middle of its box, as in browsers) */
 input { height: 22; padding: 2 6 }
 .dialog-input { padding: 4 8 }
 textarea { padding: 4 6 }
-input:focus, textarea:focus { border-color: var(--accent) }
+input:focus, textarea:focus { border-color: var(--rf-accent) }
 input:user-invalid, textarea:user-invalid,
 select:user-invalid, combo-box:user-invalid, number-field:user-invalid, date-picker:user-invalid, time-picker:user-invalid,
-checkbox:user-invalid check-box, toggle:user-invalid toggle-track, radio-group:user-invalid radio-circle { border-color: var(--danger) }
+checkbox:user-invalid check-box, toggle:user-invalid toggle-track, radio-group:user-invalid radio-circle { border-color: var(--rf-danger) }
 
 /* disabled widgets */
 checkbox:disabled, toggle:disabled, radio:disabled, slider:disabled, select:disabled, input:disabled, textarea:disabled,
@@ -89,17 +89,17 @@ number-field:disabled, combo-box:disabled, segmented:disabled, date-picker:disab
 search-field:disabled, password-field:disabled { opacity: 0.45 }
 
 /* dock */
-dock-area { background-color: var(--panel) }
-dock-float { border-width: 1; border-color: var(--line); box-shadow: var(--popup-shadow) }
-dock-tabs { height: 22; padding: 0 6 0 0; background-color: var(--header) }
-dock-tab { padding: 0 10; align-items: center; color: var(--muted) }
-dock-tab:hover { color: var(--fg) }
-dock-tab.active { background-color: var(--panel); color: var(--fg); font-weight: bold }
-dock-max { width: 10; height: 10; align-self: center; border-radius: 2; border-width: 1; border-color: var(--muted) }
-dock-max:hover, dock-area.maximized dock-max { border-color: var(--accent) }
-dock-area.maximized dock-max { background-color: var(--accent) }
-dock-handle { background-color: var(--bg) }
-dock-handle:hover, dock-handle:active { background-color: var(--accent) }
-.dock-ghost { padding: 3 10; border-radius: 4; background-color: var(--accent); color: var(--accent-fg); opacity: 0.8 }
-.dock-drop { border-radius: 3; border-width: 1; border-color: var(--accent); background-color: var(--selection) }
+dock-area { background-color: var(--rf-panel) }
+dock-float { border-width: 1; border-color: var(--rf-line); box-shadow: var(--rf-popup-shadow) }
+dock-tabs { height: 22; padding: 0 6 0 0; background-color: var(--rf-header) }
+dock-tab { padding: 0 10; align-items: center; color: var(--rf-muted) }
+dock-tab:hover { color: var(--rf-fg) }
+dock-tab.active { background-color: var(--rf-panel); color: var(--rf-fg); font-weight: bold }
+dock-max { width: 10; height: 10; align-self: center; border-radius: 2; border-width: 1; border-color: var(--rf-muted) }
+dock-max:hover, dock-area.maximized dock-max { border-color: var(--rf-accent) }
+dock-area.maximized dock-max { background-color: var(--rf-accent) }
+dock-handle { background-color: var(--rf-bg) }
+dock-handle:hover, dock-handle:active { background-color: var(--rf-accent) }
+.dock-ghost { padding: 3 10; border-radius: 4; background-color: var(--rf-accent); color: var(--rf-accent-fg); opacity: 0.8 }
+.dock-drop { border-radius: 3; border-width: 1; border-color: var(--rf-accent); background-color: var(--rf-selection) }
 .dock-enter { transition: flex-grow 150ms ease-out, flex-basis 150ms ease-out }

@@ -40,19 +40,19 @@ use renderfi::time::Instant;
 
 /// The look of the window around the panel.
 const STYLE: &str = r#"
-.rmt-root { width: 100%; height: 100%; flex-direction: row; background-color: var(--panel, #26282d); color: var(--fg, #d8dbe0); font-size: 12 }
+.rmt-root { width: 100%; height: 100%; flex-direction: row; background-color: var(--rf-panel, #26282d); color: var(--rf-fg, #d8dbe0); font-size: 12 }
 .rmt-app { flex-grow: 1; flex-basis: 0; min-width: 0; flex-direction: column; background-color: #15161a }
-.rmt-bar { flex-direction: row; align-items: center; flex-shrink: 0; height: 26; gap: 8; padding: 0 10; background-color: var(--header, #2f3238); white-space: nowrap; overflow: hidden }
+.rmt-bar { flex-direction: row; align-items: center; flex-shrink: 0; height: 26; gap: 8; padding: 0 10; background-color: var(--rf-header, #2f3238); white-space: nowrap; overflow: hidden }
 .rmt-name { font-weight: bold; flex-shrink: 0 }
-.rmt-state { color: var(--muted, #9aa0aa); flex-grow: 1; flex-shrink: 1; min-width: 0; overflow: hidden }
-.rmt-btn { display: none; flex-shrink: 0; padding: 2 10; border-radius: 4; background-color: var(--line, #3a3d44) }
+.rmt-state { color: var(--rf-muted, #9aa0aa); flex-grow: 1; flex-shrink: 1; min-width: 0; overflow: hidden }
+.rmt-btn { display: none; flex-shrink: 0; padding: 2 10; border-radius: 4; background-color: var(--rf-line, #3a3d44) }
 .rmt-btn.has { display: flex }
-.rmt-btn.on { background-color: var(--accent, #3b6fd4) }
-.rmt-extra { display: none; flex-direction: column; flex-shrink: 0; height: 46%; min-height: 0; border-top-width: 1; border-color: var(--line, #3a3d44) }
+.rmt-btn.on { background-color: var(--rf-accent, #3b6fd4) }
+.rmt-extra { display: none; flex-direction: column; flex-shrink: 0; height: 46%; min-height: 0; border-top-width: 1; border-color: var(--rf-line, #3a3d44) }
 .rmt-extra.on { display: flex }
 .rmt-pane { flex-grow: 1; flex-basis: 0; min-height: 0; align-items: center; justify-content: center; overflow: hidden }
 .rmt-shot { flex-shrink: 0; box-shadow: 0 2 16 rgba(0, 0, 0, 0.5) }
-.rmt-side { width: 440; flex-shrink: 0; flex-direction: column; min-height: 0; border-left-width: 1; border-color: var(--line, #3a3d44) }
+.rmt-side { width: 440; flex-shrink: 0; flex-direction: column; min-height: 0; border-left-width: 1; border-color: var(--rf-line, #3a3d44) }
 .rmt-side .ins-detach { display: none }
 "#;
 

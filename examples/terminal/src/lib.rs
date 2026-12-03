@@ -37,7 +37,7 @@ pub const CSS: &str = r#"
 .panes { flex-direction: row; flex-grow: 1; gap: 4px; min-height: 0; }
 .pane { flex-grow: 1; flex-basis: 0; }
 /* the remote terminal in other colors: only variables */
-#remote { --term-bg: #1b1626; --term-cursor: #c792ea; }
+#remote { --rf-term-bg: #1b1626; --rf-term-cursor: #c792ea; }
 "#;
 // endregion
 

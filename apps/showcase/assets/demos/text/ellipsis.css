@@ -1,6 +1,6 @@
 /* text-overflow: ellipsis needs one line (nowrap) and a box that clips.
    The width animates, so the "…" moves as the box grows and shrinks. */
-.x-ellipsis .box { width: 120; padding: 8 12; border-radius: 6; background-color: var(--panel);
+.x-ellipsis .box { width: 120; padding: 8 12; border-radius: 6; background-color: var(--rf-panel);
                    animation: x-ellipsis-width 4s ease-in-out infinite alternate }
 .x-ellipsis .box text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .x-ellipsis .wrap text { white-space: normal }

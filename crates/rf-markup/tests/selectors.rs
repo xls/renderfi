@@ -467,11 +467,11 @@ fn webkit_scrollbar_parts_become_scroll_bar_values() {
     let d = |i: usize| s.rules[i].declarations.iter().map(|d| format!("{}={}", d.name, d.value)).collect::<Vec<_>>().join(" ");
     assert_eq!(s.rules[0].selectors[0].to_string(), ".a");
     assert_eq!(d(0), "scrollbar-width=none");
-    assert_eq!(d(1), "--scrollbar-size=6px --scrollbar-hover-size=6px --scrollbar-track-color=#111");
-    assert_eq!(d(2), "--scrollbar-color=#888 --scrollbar-radius=4px");
-    assert_eq!(d(3), "--scrollbar-hover-color=#999");
-    assert_eq!(d(4), "--scrollbar-active-color=#aaa");
-    assert_eq!(d(5), "--scrollbar-track-color=#222");
+    assert_eq!(d(1), "--rf-scrollbar-size=6px --rf-scrollbar-hover-size=6px --rf-scrollbar-track-color=#111");
+    assert_eq!(d(2), "--rf-scrollbar-color=#888 --rf-scrollbar-radius=4px");
+    assert_eq!(d(3), "--rf-scrollbar-hover-color=#999");
+    assert_eq!(d(4), "--rf-scrollbar-active-color=#aaa");
+    assert_eq!(d(5), "--rf-scrollbar-track-color=#222");
     assert_eq!(d(6), "");
     // the selectors print and parse back; other states are errors
     let sel = parse_selectors(".c:hover::-webkit-scrollbar-thumb:active").unwrap();

@@ -8,24 +8,24 @@
 .i-swipe .row { gap: 32; align-items: flex-start }
 .i-swipe .deck { width: 260; height: 180; z-index: 1 }
 .i-swipe .card { position: absolute; left: 0; top: 0; width: 260; height: 150; flex-direction: column; gap: 6; padding: 16;
-                 justify-content: flex-end; border-radius: 14; background-color: var(--panel); border-width: 1; border-color: var(--line);
+                 justify-content: flex-end; border-radius: 14; background-color: var(--rf-panel); border-width: 1; border-color: var(--rf-line);
                  box-shadow: 0 6 18 rgba(0, 0, 0, 0.25); cursor: grab;
                  transform: translateY(0px) scale(1); transition: transform 260ms ease-out }
 .i-swipe .card:nth-last-child(2) { transform: translateY(18px) scale(0.94) }
 .i-swipe .card:nth-last-child(n+3) { transform: translateY(34px) scale(0.88) }
 .i-swipe .card:not(:last-child) { pointer-events: none }
-.i-swipe .card:dragging { cursor: grabbing; border-color: var(--accent) }
+.i-swipe .card:dragging { cursor: grabbing; border-color: var(--rf-accent) }
 .i-swipe .big { font-size: 18 }
 .i-swipe .list { width: 300; height: 200; overflow: scroll; scroll-drag: mouse; flex-direction: column; gap: 1;
-                 border-radius: 10; background-color: var(--line) }
+                 border-radius: 10; background-color: var(--rf-line) }
 .i-swipe .item { height: 56; flex-shrink: 0; opacity: 1; transition: layout 240ms ease, opacity 200ms ease }
 .i-swipe .item:exiting { position: absolute; left: 0; right: 0; opacity: 0 }
 .i-swipe .actions { position: absolute; right: 0; top: 0; bottom: 0; flex-direction: row }
-.i-swipe .act { width: 70; justify-content: center; background-color: var(--accent); color: var(--accent-fg); border-radius: 0 }
+.i-swipe .act { width: 70; justify-content: center; background-color: var(--rf-accent); color: var(--rf-accent-fg); border-radius: 0 }
 .i-swipe .act.danger { background-color: #c0392b }
 .i-swipe .front { position: absolute; left: 0; top: 0; right: 0; bottom: 0; padding: 0 16; align-items: center;
-                  background-color: var(--panel); cursor: grab }
-.i-swipe .said { font-family: mono; font-size: 12; color: var(--muted) }
+                  background-color: var(--rf-panel); cursor: grab }
+.i-swipe .said { font-family: mono; font-size: 12; color: var(--rf-muted) }
 @media (prefers-reduced-motion: reduce) {
   .i-swipe .card, .i-swipe .item { transition: none }
 }

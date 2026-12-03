@@ -62,18 +62,18 @@ fn parse_ghostty(text: &str, dir: &Path, depth: u32, vars: &mut Vec<(String, Str
                 let v = value.strip_prefix('?').unwrap_or(value).trim_matches('"');
                 read_ghostty(&expand(v, dir), depth + 1, vars);
             }
-            "background" => set(vars, "--term-bg", value),
-            "foreground" => set(vars, "--term-fg", value),
-            "cursor-color" => set(vars, "--term-cursor", value),
-            "cursor-text" => set(vars, "--term-cursor-text", value),
-            "selection-background" => set(vars, "--term-selection-bg", value),
-            "selection-foreground" => set(vars, "--term-selection-fg", value),
+            "background" => set(vars, "--rf-term-bg", value),
+            "foreground" => set(vars, "--rf-term-fg", value),
+            "cursor-color" => set(vars, "--rf-term-cursor", value),
+            "cursor-text" => set(vars, "--rf-term-cursor-text", value),
+            "selection-background" => set(vars, "--rf-term-selection-bg", value),
+            "selection-foreground" => set(vars, "--rf-term-selection-fg", value),
             "palette" => {
                 if let Some((n, color)) = value.split_once('=')
                     && let Ok(n) = n.trim().parse::<u8>()
                     && n < 16
                 {
-                    set(vars, &format!("--term-ansi-{n}"), color.trim());
+                    set(vars, &format!("--rf-term-ansi-{n}"), color.trim());
                 }
             }
             _ => {}
@@ -130,11 +130,11 @@ mod tests {
         std::fs::write(dir.join("theme.conf"), "background = #1a1b26\nforeground = a9b1d6\npalette = 1=#f7768e\npalette = 15=#FFF\n").unwrap();
         std::fs::write(dir.join("config"), "# comment\nconfig-file = ?\"theme.conf\"\nconfig-file = ?missing.conf\nfont-size = 9\nforeground = #c0caf5\n").unwrap();
         let css = ghostty_css(&dir.join("config")).unwrap();
-        assert!(css.contains("--term-bg: #1a1b26;"), "{css}");
+        assert!(css.contains("--rf-term-bg: #1a1b26;"), "{css}");
         // the later line wins
-        assert!(css.contains("--term-fg: #c0caf5;"), "{css}");
-        assert!(css.contains("--term-ansi-1: #f7768e;"), "{css}");
-        assert!(css.contains("--term-ansi-15: #ffffff;"), "{css}");
+        assert!(css.contains("--rf-term-fg: #c0caf5;"), "{css}");
+        assert!(css.contains("--rf-term-ansi-1: #f7768e;"), "{css}");
+        assert!(css.contains("--rf-term-ansi-15: #ffffff;"), "{css}");
         // the CSS parses
         let mut ui = renderfi::Ui::with_threads(1);
         ui.set_stylesheet("t", &css).unwrap();

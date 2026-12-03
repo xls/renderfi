@@ -128,30 +128,30 @@ impl Kind {
         Kind::ALL.into_iter().find(|k| k.name() == name)
     }
 
-    /// The CSS variable that colors it: `--code-keyword`. Plain text uses
-    /// `--code-fg`.
+    /// The CSS variable that colors it: `--rf-code-keyword`. Plain text uses
+    /// `--rf-code-fg`.
     pub fn css_var(self) -> &'static str {
         match self {
-            Kind::Plain => "--code-fg",
-            Kind::Keyword => "--code-keyword",
-            Kind::Type => "--code-type",
-            Kind::Function => "--code-function",
-            Kind::Macro => "--code-macro",
-            Kind::String => "--code-string",
-            Kind::Escape => "--code-escape",
-            Kind::Number => "--code-number",
-            Kind::Constant => "--code-constant",
-            Kind::Comment => "--code-comment",
-            Kind::Operator => "--code-operator",
-            Kind::Punctuation => "--code-punctuation",
-            Kind::Variable => "--code-variable",
-            Kind::Property => "--code-property",
-            Kind::Tag => "--code-tag",
-            Kind::Attribute => "--code-attribute",
-            Kind::Heading => "--code-heading",
-            Kind::Emphasis => "--code-emphasis",
-            Kind::Link => "--code-link",
-            Kind::Invalid => "--code-invalid",
+            Kind::Plain => "--rf-code-fg",
+            Kind::Keyword => "--rf-code-keyword",
+            Kind::Type => "--rf-code-type",
+            Kind::Function => "--rf-code-function",
+            Kind::Macro => "--rf-code-macro",
+            Kind::String => "--rf-code-string",
+            Kind::Escape => "--rf-code-escape",
+            Kind::Number => "--rf-code-number",
+            Kind::Constant => "--rf-code-constant",
+            Kind::Comment => "--rf-code-comment",
+            Kind::Operator => "--rf-code-operator",
+            Kind::Punctuation => "--rf-code-punctuation",
+            Kind::Variable => "--rf-code-variable",
+            Kind::Property => "--rf-code-property",
+            Kind::Tag => "--rf-code-tag",
+            Kind::Attribute => "--rf-code-attribute",
+            Kind::Heading => "--rf-code-heading",
+            Kind::Emphasis => "--rf-code-emphasis",
+            Kind::Link => "--rf-code-link",
+            Kind::Invalid => "--rf-code-invalid",
         }
     }
 }

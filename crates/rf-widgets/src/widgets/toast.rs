@@ -139,7 +139,7 @@ impl Widgets {
     pub fn dismiss_toast(&mut self, ui: &mut Ui, toast: NodeId) {
         let now = ui.now();
         let Some(t) = self.toasts.list.iter_mut().find(|t| t.node == toast && t.closing.is_none()) else { return };
-        t.closing = Some(now + crate::tree::var_number(ui, toast, "--toast-close-time", TOAST_CLOSE_TIME));
+        t.closing = Some(now + crate::tree::var_number(ui, toast, "--rf-toast-close-time", TOAST_CLOSE_TIME));
         let r = ui.add_class(toast, "closing").and_then(|_| ui.set(toast, atoms::INERT, true));
         debug_assert!(r.is_ok(), "dismiss toast: {r:?}");
     }

@@ -8,18 +8,18 @@ use rf_charts::{ChartData, Series};
 use renderfi::time::Instant;
 
 const DARK: &str = r#"
-:root { --bg: #1d1f23; --panel: #26282d; --line: #3a3d44; --fg: #d8dbe0; --muted: #9aa0aa; --accent: #4a8cff }
+:root { --rf-bg: #1d1f23; --rf-panel: #26282d; --rf-line: #3a3d44; --rf-fg: #d8dbe0; --rf-muted: #9aa0aa; --rf-accent: #4a8cff }
 "#;
 const LIGHT: &str = r#"
-:root { --bg: #f2f3f5; --panel: #ffffff; --line: #d5d8de; --fg: #22252a; --muted: #636a75; --accent: #2f6fe0 }
+:root { --rf-bg: #f2f3f5; --rf-panel: #ffffff; --rf-line: #d5d8de; --rf-fg: #22252a; --rf-muted: #636a75; --rf-accent: #2f6fe0 }
 "#;
 const BASE: &str = r#"
-.app { flex-direction: column; background-color: var(--bg); color: var(--fg); padding: 16; gap: 12 }
+.app { flex-direction: column; background-color: var(--rf-bg); color: var(--rf-fg); padding: 16; gap: 12 }
 .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 12; flex-grow: 1 }
-.card { flex-direction: column; background-color: var(--panel); border-radius: 8; padding: 12; gap: 6; border-width: 1; border-color: var(--line) }
+.card { flex-direction: column; background-color: var(--rf-panel); border-radius: 8; padding: 12; gap: 6; border-width: 1; border-color: var(--rf-line) }
 .title { font-size: 14; font-weight: bold }
-.muted { color: var(--muted) }
-chart { flex-grow: 1; --chart-bg: var(--panel) }
+.muted { color: var(--rf-muted) }
+chart { flex-grow: 1; --rf-chart-bg: var(--rf-panel) }
 .spark { flex-direction: row; align-items: center; gap: 8; height: 28 }
 .spark > text { width: 60 }
 .spark > chart { flex-grow: 1; height: 24 }

@@ -835,7 +835,7 @@ fn scrollbar_width_and_color_style_the_bar() {
     assert_eq!(ui.screen_rect(rows[0]).unwrap().width, 100.0);
     // the skin's thin size
     let mut ui = Ui::with_threads(1);
-    ui.set_stylesheet("skin", ":root { --scrollbar-thin-size: 2 }").unwrap();
+    ui.set_stylesheet("skin", ":root { --rf-scrollbar-thin-size: 2 }").unwrap();
     let (l, _) = list(&mut ui, 10, "scrollbar-width: thin", "");
     assert_eq!(ui.frame.layout(l).unwrap().bar().size, 2.0);
 }

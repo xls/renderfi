@@ -1,16 +1,16 @@
 <box class="demo c-card">
   <component name="promo-card" scoped props="title price note=''" focusable>
     <style scoped>
-      :host { flex-direction: column; width: 190; border-radius: 10; overflow: hidden; background-color: var(--panel);
+      :host { flex-direction: column; width: 190; border-radius: 10; overflow: hidden; background-color: var(--rf-panel);
               box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); transform: translateY(0px) scale(1);
               transition: transform 250ms ease-out;
               animation: promo-in 500ms ease-out }
       :host(:hover) { transform: translateY(-6px) scale(1.02); box-shadow: 0 12px 24px rgba(0, 0, 0, 0.4) }
-      :host(:focus-visible) { box-shadow: 0 0 0 3px var(--accent) }
+      :host(:focus-visible) { box-shadow: 0 0 0 3px var(--rf-accent) }
       .art { height: 90; background-image: linear-gradient(var(--tint, #4a8cff), #8a5cff) }
       .body { flex-direction: column; gap: 4; padding: 10 12 }
       .title { font-weight: bold }
-      .note { color: var(--muted); font-size: 12 }
+      .note { color: var(--rf-muted); font-size: 12 }
       .price { font-size: 18; font-weight: bold }
       @keyframes promo-in { from { opacity: 0; transform: translateY(20px) scale(1) } to { opacity: 1; transform: translateY(0px) scale(1) } }
     </style>

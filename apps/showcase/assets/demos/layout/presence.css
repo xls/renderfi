@@ -7,10 +7,10 @@
 .l-presence .rows { flex-direction: column; gap: 4; width: 320 }
 .l-presence .row {
   height: 32; flex-shrink: 0; width: 320; padding: 0 10; border-radius: 6; flex-direction: row; align-items: center; justify-content: space-between;
-  background-color: var(--panel); opacity: 1; transform: translateX(0px);
+  background-color: var(--rf-panel); opacity: 1; transform: translateX(0px);
   transition: layout 300ms ease, opacity 250ms ease, transform 250ms ease;
 }
-.l-presence .row:hover { background-color: var(--accent) }
+.l-presence .row:hover { background-color: var(--rf-accent) }
 .l-presence .x { font-size: 11 }
 .l-presence .row:exiting { position: absolute; opacity: 0; transform: translateX(40px) }
 @starting-style { .l-presence .row { opacity: 0; transform: translateX(-40px) } }

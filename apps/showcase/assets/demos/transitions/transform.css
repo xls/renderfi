@@ -1,9 +1,9 @@
 /* Transforms move, turn and scale what is painted; the layout stays.
    Both states list the same functions in the same order, so they blend. */
 .t-transform .cell { width: 140; height: 140; align-items: center; justify-content: center;
-                     border-radius: 8; background-color: var(--panel); flex-direction: column; gap: 8 }
+                     border-radius: 8; background-color: var(--rf-panel); flex-direction: column; gap: 8 }
 .t-transform .shape {
-  width: 56; height: 56; border-radius: 6; background-color: var(--accent);
+  width: 56; height: 56; border-radius: 6; background-color: var(--rf-accent);
   transform: translate(0, 0) rotate(0deg) scale(1);
   transition: transform 600ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }

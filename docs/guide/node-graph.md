@@ -152,22 +152,22 @@ In a `node-row` the default look puts a port on the border of its node (`side="l
 
 | variable | default | |
 |---|---|---|
-| `--edge-width` | 2 | the width of the line |
-| `--edge-dash` | none | lengths of dashes and gaps: `6 4` |
-| `--edge-dash-offset` | 0 | moves the dashes along the line |
-| `--edge-marker-start`, `--edge-marker-end` | `none` | `arrow` or `dot` at that end |
+| `--rf-edge-width` | 2 | the width of the line |
+| `--rf-edge-dash` | none | lengths of dashes and gaps: `6 4` |
+| `--rf-edge-dash-offset` | 0 | moves the dashes along the line |
+| `--rf-edge-marker-start`, `--rf-edge-marker-end` | `none` | `arrow` or `dot` at that end |
 
 ```css
 graph-edge { color: #7c8696 }
-graph-edge.signal { color: #e0a13c; --edge-width: 3; --edge-marker-end: arrow }
+graph-edge.signal { color: #e0a13c; --rf-edge-width: 3; --rf-edge-marker-end: arrow }
 graph-edge[selected] { color: #4a8cff }
 ```
 
 `animated` is plain CSS too. The default look has this rule, and you can write your own:
 
 ```css
-graph-edge[animated] { --edge-dash: 6 4; animation: graph-edge-flow 0.5s linear infinite }
-@keyframes graph-edge-flow { from { --edge-dash-offset: 0 } to { --edge-dash-offset: -10 } }
+graph-edge[animated] { --rf-edge-dash: 6 4; animation: graph-edge-flow 0.5s linear infinite }
+@keyframes graph-edge-flow { from { --rf-edge-dash-offset: 0 } to { --rf-edge-dash-offset: -10 } }
 ```
 
 While an animated edge is there, the graph draws a frame for each step of the animation. With "reduce motion" on, the dashes stand still.
@@ -376,10 +376,10 @@ pub fn rules(ui: &mut Ui, graph: NodeId) {
 
 ## Styling
 
-Everything is CSS. The default look reads these variables with fallbacks, so a theme or a skin of rf-widgets changes it: `--graph-bg`, `--graph-grid`, `--graph-text`, `--graph-node`, `--graph-node-line`, `--graph-node-radius`, `--graph-header`, `--graph-title`, `--graph-shadow`, `--graph-port`, `--graph-wire`, `--graph-wire-width`, `--graph-panel`, `--graph-select` (the selection box and the wire that is being pulled) and `--graph-lod` (a node far away). `--minimap-node` and `--minimap-view` color the minimap.
+Everything is CSS. The default look reads these variables with fallbacks, so a theme or a skin of rf-widgets changes it: `--rf-graph-bg`, `--rf-graph-grid`, `--rf-graph-text`, `--rf-graph-node`, `--rf-graph-node-line`, `--rf-graph-node-radius`, `--rf-graph-header`, `--rf-graph-title`, `--rf-graph-shadow`, `--rf-graph-port`, `--rf-graph-wire`, `--rf-graph-wire-width`, `--rf-graph-panel`, `--rf-graph-select` (the selection box and the wire that is being pulled) and `--rf-graph-lod` (a node far away). `--rf-minimap-node` and `--rf-minimap-view` color the minimap.
 
 ```css
-node-graph { --graph-grid: #303540; --graph-select: #ffb43b }
+node-graph { --rf-graph-grid: #303540; --rf-graph-select: #ffb43b }
 graph-node { min-width: 160px; border-radius: 4px }
 graph-node[selected] { border-color: #ffb43b }
 node-port[kind=color] { background-color: #e0a13c }
@@ -477,7 +477,7 @@ impl NativeWidget for LinkBoard {
         // one draw command for all lines, through the same view as the children
         p.push_transform(self.view.transform());
         let style = StrokeStyle { width: 2.0, cap: renderfi::native::LineCap::Round, join: renderfi::native::LineJoin::Round, miter_limit: 4.0, dash: Arc::from([]), dash_offset: 0.0 };
-        p.stroke_path(lines, Paint::Solid(cx.color_var("--accent", 0xFF4A_8CFF)), style);
+        p.stroke_path(lines, Paint::Solid(cx.color_var("--rf-accent", 0xFF4A_8CFF)), style);
         p.pop_transform();
     }
 

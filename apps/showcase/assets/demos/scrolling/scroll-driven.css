@@ -3,11 +3,11 @@
    bar above the list use it. Each card runs on its own view timeline,
    only while it comes in (animation-range: entry). */
 .s-driven { flex-direction: column; gap: 8; timeline-scope: --s-driven-list }
-.s-driven .progress { width: 360; height: 6; border-radius: 3; background-color: var(--accent);
+.s-driven .progress { width: 360; height: 6; border-radius: 3; background-color: var(--rf-accent);
                       transform-origin: left; animation: s-driven-grow linear; animation-timeline: --s-driven-list }
 .s-driven .list { flex-direction: column; gap: 8; width: 360; height: 260; overflow: auto; scroll-timeline: --s-driven-list }
 .s-driven .card { height: 48; flex-shrink: 0; padding: 0 12; align-items: center; border-radius: 6;
-                  background-color: var(--panel);
+                  background-color: var(--rf-panel);
                   animation: s-driven-in ease-out both; animation-timeline: view(); animation-range: entry 0% entry 100% }
 @keyframes s-driven-grow { from { transform: scaleX(0) } to { transform: scaleX(1) } }
 @keyframes s-driven-in { from { opacity: 0; translate: 0 24px; scale: 0.96 } to { opacity: 1; translate: 0 0; scale: 1 } }

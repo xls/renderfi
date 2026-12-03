@@ -1,0 +1,12 @@
+<!-- Gap G2-5: renderfi's own checkbox reads the page's custom property --accent. The web's tokens.css sets
+     `--accent: 0 156 171` (a bare triple, used as rgb(var(--accent))). With that on :root, a plain checked
+     checkbox makes renderfi warn: "CSS: background-color: -rf-accent(0 156 171): expected a color value, got string"
+     and "'-rf-accent(0 156 171)' is not a color". In the app (tests/season_ask.rs, Leave season's drawer) the same
+     checkbox also warns "CSS: background-color: 255 255 255: expected a color value, got string" before it is ticked.
+     Chromium: no warning; the checkbox is drawn in the UA's own colours (here it is hidden by the web's CSS anyway).
+     Without the :root line, renderfi does not warn (examples/probe). -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<style>:root { --accent: 0 156 171 }</style>
+<input id="k" type="checkbox" checked>
+</body>

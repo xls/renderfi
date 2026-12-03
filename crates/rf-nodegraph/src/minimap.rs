@@ -76,7 +76,7 @@ impl NativeWidget for Minimap {
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
         let Some(pic) = self.picture(cx) else { return };
         let map = |r: Rect| Rect::new(r.x * pic.scale + pic.offset.0, r.y * pic.scale + pic.offset.1, (r.width * pic.scale).max(1.0), (r.height * pic.scale).max(1.0));
-        let (plain, accent) = (cx.color_var("--minimap-node", 0x808A_93A1), cx.color_var("--minimap-view", 0xFF4A_8CFF));
+        let (plain, accent) = (cx.color_var("--rf-minimap-node", 0x808A_93A1), cx.color_var("--rf-minimap-view", 0xFF4A_8CFF));
         for (r, selected) in &pic.nodes {
             p.rect(map(*r), if *selected { accent } else { plain });
         }

@@ -45,7 +45,7 @@ const MAIN: &str = r##"
 
 /// ui/app.css: its imports come first, so its own rules win over them.
 const APP_CSS: &str = r#"@import "theme.css";
-.logo { width: 32; height: 32; color: var(--accent) }"#;
+.logo { width: 32; height: 32; color: var(--rf-accent) }"#;
 ```
 
 | where | what it does |

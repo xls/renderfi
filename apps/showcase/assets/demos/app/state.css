@@ -8,10 +8,10 @@
 .a-state .hello { flex-grow: 1 }
 .a-state .rows { flex-direction: column; gap: 4 }
 .a-state .todo { flex-direction: row; gap: 8; align-items: center; padding: 4 6; border-radius: 6 }
-.a-state .todo:hover { background-color: var(--bg) }
+.a-state .todo:hover { background-color: var(--rf-bg) }
 .a-state .todo .title { flex-grow: 1 }
-.a-state .todo.done .title { color: var(--muted); text-decoration: line-through }
-.a-state .ok { color: var(--ok, #3fb950) }
+.a-state .todo.done .title { color: var(--rf-muted); text-decoration: line-through }
+.a-state .ok { color: var(--rf-ok, #3fb950) }
 .a-state .more-head { flex-direction: row; gap: 6; align-items: center; cursor: pointer; padding: 4 0 }
 .a-state .more-head .mark { width: 12 }
 .a-state state-more { flex-direction: column }

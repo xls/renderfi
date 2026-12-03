@@ -105,3 +105,93 @@ fn appearance_none_keeps_the_text_of_a_select() {
     t.update();
     assert!(t.ui.layout(arrow).is_some_and(|l| l.rect.width > 0.0));
 }
+
+/// The theme variables of the widgets are `--rf-*` (gap 562). A page's own
+/// variables with the common names (`--accent` as a color, as an RGB triple
+/// for `rgb(var(--accent))`, as a number) do not reach the widgets: their
+/// look stays and nothing warns. Browsers draw their controls the same way.
+#[test]
+fn page_variables_with_common_names_leave_the_widgets_alone() {
+    let mut t = Test::open(PAGE);
+    let parts = |t: &Test| ["plain", "check", "toggle", "radio"].map(|id| background(t, inner(t, id, 1)));
+    let names = ["--accent", "--accent-fg", "--bg", "--fg", "--text", "--surface", "--border", "--line", "--panel", "--field", "--button", "--primary", "--radius", "--gap"];
+    for s in [Skin::Default, Skin::Harbor, Skin::Slate, Skin::Tokyo, Skin::Mono] {
+        skin::set(&mut t.ui, s).unwrap();
+        t.ui.set_stylesheet("page", "").unwrap();
+        t.update();
+        let before = parts(&t);
+        for value in ["0 156 171", "#ff0000", "12", "12px"] {
+            let css = format!(":root {{ {} }}", names.map(|n| format!("{n}: {value};")).join(" "));
+            t.ui.set_stylesheet("page", &css).unwrap();
+            t.update();
+            assert_eq!(parts(&t), before, "{s:?}, {value}");
+            assert_eq!(t.ui.take_warnings(), Vec::<String>::new(), "{s:?}, {value}");
+        }
+    }
+}
+
+/// An app themes the widgets with the `--rf-*` variables; `accent-color`
+/// (CSS) wins over the skin's accent, as in browsers.
+#[test]
+fn the_rf_variables_theme_the_widgets() {
+    let mut t = Test::open(PAGE);
+    t.ui.set_stylesheet("page", ":root { --rf-accent: #00ff00 }").unwrap();
+    t.update();
+    assert_eq!(background(&t, inner(&t, "plain", 1)), 0xFF00_FF00, "--rf-accent");
+    assert_eq!(background(&t, inner(&t, "check", 1)), 0xFFFF_0000, "accent-color wins");
+    assert!(t.ui.take_warnings().is_empty());
+}
+
+/// A `--rf-accent` that is no color: invalid at computed-value time, with
+/// no warning, and the filled parts keep the default accent.
+#[test]
+fn a_theme_variable_that_is_no_color_keeps_the_default_look() {
+    let mut t = Test::open(PAGE);
+    t.update();
+    let plain = background(&t, inner(&t, "plain", 1));
+    for value in ["0 156 171", "12", "nocolor"] {
+        t.ui.set_stylesheet("page", &format!(":root {{ --rf-accent: {value} }}")).unwrap();
+        t.update();
+        assert_eq!(background(&t, inner(&t, "plain", 1)), plain, "{value}");
+        assert_eq!(background(&t, inner(&t, "check", 1)), 0xFFFF_0000, "{value}: accent-color still wins");
+        assert_eq!(t.ui.take_warnings(), Vec::<String>::new(), "{value}");
+    }
+}
+
+/// A value that var() gives and that its property cannot hold is invalid
+/// at computed-value time: the property is unset (here the initial
+/// transparent background, the inherited color), with no warning.
+#[test]
+fn an_invalid_value_from_var_unsets_the_property_quietly() {
+    let mut t = Test::open(
+        r#"<box id="outer" style="color: #00ff00"><box id="b" class="b"/><text id="t" class="t">a</text></box>"#,
+    );
+    t.ui.set_stylesheet("page", ":root { --x: 0 156 171 } .b { background-color: var(--x); border-color: var(--x) } .t { color: var(--x) }").unwrap();
+    t.update();
+    assert_eq!(background(&t, t.by_id("b")), 0, "background-color: initial");
+    assert_eq!(t.ui.layout(t.by_id("t")).unwrap().style.text.color, 0xFF00_FF00, "color: inherited");
+    assert_eq!(t.ui.take_warnings(), Vec::<String>::new());
+}
+
+/// The checkbox, radio and range of the HTML preset take `accent-color`,
+/// as in browsers.
+#[test]
+fn html_controls_take_the_accent_color() {
+    let mut t = Test::open(
+        r#"<link rel="preset" href="html">
+<div>
+  <div style="accent-color: #ff0000">
+    <input id="c" type="checkbox" checked>
+    <input id="r" type="radio" checked>
+    <input id="s" type="range" value="50">
+  </div>
+  <input id="plain" type="checkbox" checked>
+</div>"#,
+    );
+    t.update();
+    assert_eq!(background(&t, inner(&t, "c", 1)), 0xFFFF_0000, "checkbox");
+    assert_eq!(background(&t, inner(&t, "r", 1)), 0xFFFF_0000, "radio");
+    assert_eq!(background(&t, inner(&t, "s", 2)), 0xFFFF_0000, "range: the fill");
+    assert_ne!(background(&t, inner(&t, "plain", 1)), 0xFFFF_0000, "auto: the skin's accent");
+    assert!(t.ui.take_warnings().is_empty());
+}

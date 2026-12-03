@@ -1,5 +1,5 @@
 <box class="demo s-vars">
-  <text class="hint">Change a colour in the CSS tab, for example --accent. The rule is on :root, so the whole app follows: the list at the left, the switches at the top, the editors and every widget here.</text>
+  <text class="hint">Change a colour in the CSS tab, for example --rf-accent. The rule is on :root, so the whole app follows: the list at the left, the switches at the top, the editors and every widget here.</text>
   <box class="row top">
     <box class="widget-card">
       <text class="label">Buttons and choices</text>

@@ -191,11 +191,11 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         box .ins-decl [991 581.4 398x20]
           box #ins-r63 .ins-check .on [995 585.9 11x11] checked=true label="use background-color" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 584.4 112.203125x14] text="background-color:"
-          input #ins-r64 .ins-value [1126.2031 582.4 262.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--accent)"
+          input #ins-r64 .ins-value [1126.2031 582.4 262.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--rf-accent)"
         box .ins-decl [991 601.4 398x20]
           box #ins-r65 .ins-check .on [995 605.9 11x11] checked=true label="use color" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 604.4 39.609375x14] text="color:"
-          input #ins-r66 .ins-value [1053.6094 602.4 335.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--accent-fg)"
+          input #ins-r66 .ins-value [1053.6094 602.4 335.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--rf-accent-fg)"
         box [991 621.4 398x20]
           input #ins-r67 .ins-add [1010 623.4 379x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
         text .ins-selector [991 641.4 398x14] text="}"
@@ -207,12 +207,12 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         box .ins-decl .over [991 683.4 398x20]
           box #ins-r68 .ins-check .on [995 687.9 11x11] checked=true label="use background-color" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 686.4 112.203125x14] text="background-color:"
-          input #ins-r69 .ins-value [1126.2031 684.4 262.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--accent, #4a8cff)"
+          input #ins-r69 .ins-value [1126.2031 684.4 262.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--rf-accent, #4a8cff)"
           box .ins-strike [1011 693.4 374x1]
         box .ins-decl .over [991 703.4 398x20]
           box #ins-r70 .ins-check .on [995 707.9 11x11] checked=true label="use color" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 706.4 39.609375x14] text="color:"
-          input #ins-r71 .ins-value [1053.6094 704.4 335.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--accent-fg, #ffffff)"
+          input #ins-r71 .ins-value [1053.6094 704.4 335.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--rf-accent-fg, #ffffff)"
           box .ins-strike [1011 713.4 374x1]
         box [991 723.4 398x20]
           input #ins-r72 .ins-add [1010 725.4 379x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
@@ -245,7 +245,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         box .ins-decl .over [991 907.4 398x20]
           box #ins-r80 .ins-check .on [995 911.9 11x11] checked=true label="use background-color" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 910.4 112.203125x14] text="background-color:"
-          input #ins-r81 .ins-value [1126.2031 908.4 262.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--button)"
+          input #ins-r81 .ins-value [1126.2031 908.4 262.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--rf-button)"
           box .ins-strike [1011 917.4 374x1]
         box .ins-decl [991 927.4 398x20]
           box #ins-r82 .ins-check .on [995 931.9 11x11] checked=true label="use border-width" on-click="rf-inspector:do" role=checkbox
@@ -317,9 +317,9 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           box .ins-grow [1181.8125 1282.4 108.78125x0]
           text .ins-place [1296.5938 1275.4 92.40625x14] text="widgets.css:24"
         box .ins-decl [991 1291.4 398x20]
-          box #ins-r108 .ins-check .on [995 1295.9 11x11] checked=true label="use --icon-size" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1294.4 79.203125x14] text="--icon-size:"
-          input #ins-r109 .ins-value [1093.2031 1292.4 295.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="16"
+          box #ins-r108 .ins-check .on [995 1295.9 11x11] checked=true label="use --rf-icon-size" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1294.4 99x14] text="--rf-icon-size:"
+          input #ins-r109 .ins-value [1113 1292.4 276x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="16"
         box [991 1311.4 398x20]
           input #ins-r110 .ins-add [1010 1313.4 379x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
         text .ins-selector [991 1331.4 398x14] text="}"
@@ -344,7 +344,7 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         box .ins-decl .over [991 1477.4 398x20]
           box #ins-r114 .ins-check .on [995 1481.9 11x11] checked=true label="use color" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1480.4 39.609375x14] text="color:"
-          input #ins-r115 .ins-value [1053.6094 1478.4 335.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--fg)"
+          input #ins-r115 .ins-value [1053.6094 1478.4 335.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--rf-fg)"
           box .ins-strike [1011 1487.4 374x1]
         box .ins-decl [991 1497.4 398x20]
           box #ins-r116 .ins-check .on [995 1501.9 11x11] checked=true label="use font-size" on-click="rf-inspector:do" role=checkbox
@@ -359,49 +359,49 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           box .ins-grow [1043.2031 1570.4 227.59375x0]
           text .ins-place [1276.7969 1563.4 112.203125x14] text="themes/dark.css:2"
         box .ins-decl [991 1579.4 398x20]
-          box #ins-r119 .ins-check .on [995 1583.9 11x11] checked=true label="use --bg" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1582.4 33x14] text="--bg:"
-          input #ins-r120 .ins-value [1047 1580.4 342x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#1d1f23"
+          box #ins-r119 .ins-check .on [995 1583.9 11x11] checked=true label="use --rf-bg" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1582.4 52.8125x14] text="--rf-bg:"
+          input #ins-r120 .ins-value [1066.8125 1580.4 322.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#1d1f23"
         box .ins-decl [991 1599.4 398x20]
-          box #ins-r121 .ins-check .on [995 1603.9 11x11] checked=true label="use --panel" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1602.4 52.8125x14] text="--panel:"
-          input #ins-r122 .ins-value [1066.8125 1600.4 322.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#26282d"
+          box #ins-r121 .ins-check .on [995 1603.9 11x11] checked=true label="use --rf-panel" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1602.4 72.609375x14] text="--rf-panel:"
+          input #ins-r122 .ins-value [1086.6094 1600.4 302.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#26282d"
         box .ins-decl [991 1619.4 398x20]
-          box #ins-r123 .ins-check .on [995 1623.9 11x11] checked=true label="use --header" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1622.4 59.40625x14] text="--header:"
-          input #ins-r124 .ins-value [1073.4063 1620.4 315.59375x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#2f3238"
+          box #ins-r123 .ins-check .on [995 1623.9 11x11] checked=true label="use --rf-header" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1622.4 79.203125x14] text="--rf-header:"
+          input #ins-r124 .ins-value [1093.2031 1620.4 295.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#2f3238"
         box .ins-decl [991 1639.4 398x20]
-          box #ins-r125 .ins-check .on [995 1643.9 11x11] checked=true label="use --line" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1642.4 46.203125x14] text="--line:"
-          input #ins-r126 .ins-value [1060.2031 1640.4 328.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#3a3d44"
+          box #ins-r125 .ins-check .on [995 1643.9 11x11] checked=true label="use --rf-line" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1642.4 66x14] text="--rf-line:"
+          input #ins-r126 .ins-value [1080 1640.4 309x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#3a3d44"
         box .ins-decl [991 1659.4 398x20]
-          box #ins-r127 .ins-check .on [995 1663.9 11x11] checked=true label="use --fg" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1662.4 33x14] text="--fg:"
-          input #ins-r128 .ins-value [1047 1660.4 342x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#d8dbe0"
+          box #ins-r127 .ins-check .on [995 1663.9 11x11] checked=true label="use --rf-fg" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1662.4 52.8125x14] text="--rf-fg:"
+          input #ins-r128 .ins-value [1066.8125 1660.4 322.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#d8dbe0"
         box .ins-decl [991 1679.4 398x20]
-          box #ins-r129 .ins-check .on [995 1683.9 11x11] checked=true label="use --muted" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1682.4 52.8125x14] text="--muted:"
-          input #ins-r130 .ins-value [1066.8125 1680.4 322.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#9aa0aa"
+          box #ins-r129 .ins-check .on [995 1683.9 11x11] checked=true label="use --rf-muted" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1682.4 72.609375x14] text="--rf-muted:"
+          input #ins-r130 .ins-value [1086.6094 1680.4 302.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#9aa0aa"
         box .ins-decl [991 1699.4 398x20]
-          box #ins-r131 .ins-check .on [995 1703.9 11x11] checked=true label="use --accent" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1702.4 59.40625x14] text="--accent:"
-          input #ins-r132 .ins-value [1073.4063 1700.4 315.59375x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#4a8cff"
+          box #ins-r131 .ins-check .on [995 1703.9 11x11] checked=true label="use --rf-accent" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1702.4 79.203125x14] text="--rf-accent:"
+          input #ins-r132 .ins-value [1093.2031 1700.4 295.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#4a8cff"
         box .ins-decl [991 1719.4 398x20]
-          box #ins-r133 .ins-check .on [995 1723.9 11x11] checked=true label="use --accent-fg" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1722.4 79.203125x14] text="--accent-fg:"
-          input #ins-r134 .ins-value [1093.2031 1720.4 295.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#ffffff"
+          box #ins-r133 .ins-check .on [995 1723.9 11x11] checked=true label="use --rf-accent-fg" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1722.4 99x14] text="--rf-accent-fg:"
+          input #ins-r134 .ins-value [1113 1720.4 276x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#ffffff"
         box .ins-decl [991 1739.4 398x20]
-          box #ins-r135 .ins-check .on [995 1743.9 11x11] checked=true label="use --button" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1742.4 59.40625x14] text="--button:"
-          input #ins-r136 .ins-value [1073.4063 1740.4 315.59375x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#383b42"
+          box #ins-r135 .ins-check .on [995 1743.9 11x11] checked=true label="use --rf-button" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1742.4 79.203125x14] text="--rf-button:"
+          input #ins-r136 .ins-value [1093.2031 1740.4 295.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#383b42"
         box .ins-decl [991 1759.4 398x20]
-          box #ins-r137 .ins-check .on [995 1763.9 11x11] checked=true label="use --button-hover" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1762.4 99x14] text="--button-hover:"
-          input #ins-r138 .ins-value [1113 1760.4 276x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#454953"
+          box #ins-r137 .ins-check .on [995 1763.9 11x11] checked=true label="use --rf-button-hover" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1762.4 118.8125x14] text="--rf-button-hover:"
+          input #ins-r138 .ins-value [1132.8125 1760.4 256.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#454953"
         box .ins-decl [991 1779.4 398x20]
-          box #ins-r139 .ins-check .on [995 1783.9 11x11] checked=true label="use --field" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1782.4 52.8125x14] text="--field:"
-          input #ins-r140 .ins-value [1066.8125 1780.4 322.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#1b1d21"
+          box #ins-r139 .ins-check .on [995 1783.9 11x11] checked=true label="use --rf-field" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1782.4 72.609375x14] text="--rf-field:"
+          input #ins-r140 .ins-value [1086.6094 1780.4 302.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#1b1d21"
         box .ins-decl [991 1799.4 398x20]
           box #ins-r141 .ins-check .on [995 1803.9 11x11] checked=true label="use --view" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1802.4 46.203125x14] text="--view:"
@@ -411,13 +411,13 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
           text .ins-prop [1010 1822.4 92.40625x14] text="--view-bottom:"
           input #ins-r144 .ins-value [1106.4063 1820.4 282.59375x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#26292f"
         box .ins-decl [991 1839.4 398x20]
-          box #ins-r145 .ins-check .on [995 1843.9 11x11] checked=true label="use --selection" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1842.4 79.203125x14] text="--selection:"
-          input #ins-r146 .ins-value [1093.2031 1840.4 295.79688x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#4a8cff55"
+          box #ins-r145 .ins-check .on [995 1843.9 11x11] checked=true label="use --rf-selection" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1842.4 99x14] text="--rf-selection:"
+          input #ins-r146 .ins-value [1113 1840.4 276x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#4a8cff55"
         box .ins-decl [991 1859.4 398x20]
-          box #ins-r147 .ins-check .on [995 1863.9 11x11] checked=true label="use --selection-fg" on-click="rf-inspector:do" role=checkbox
-          text .ins-prop [1010 1862.4 99x14] text="--selection-fg:"
-          input #ins-r148 .ins-value [1113 1860.4 276x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#ffffff"
+          box #ins-r147 .ins-check .on [995 1863.9 11x11] checked=true label="use --rf-selection-fg" on-click="rf-inspector:do" role=checkbox
+          text .ins-prop [1010 1862.4 118.8125x14] text="--rf-selection-fg:"
+          input #ins-r148 .ins-value [1132.8125 1860.4 256.1875x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="#ffffff"
         box [991 1879.4 398x20]
           input #ins-r149 .ins-add [1010 1881.4 379x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="add a property:  name: value" text=""
         text .ins-selector [991 1899.4 398x14] text="}"

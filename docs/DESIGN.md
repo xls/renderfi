@@ -1854,9 +1854,12 @@ renderfi.
   from the window's corner, outside its ancestors' clips and scroll
   offsets; inside a widget that places its children too (rf-layout's
   `compute_layout_sized` takes the window's size for that). A transform
-  above it is its containing block (CSS): the style pass then makes it an
-  absolute node. Which nodes are fixed is kept, so a transform that comes
-  or goes styles the fixed nodes below once more in the same update.
+  above it is its containing block (CSS; also `perspective`, a `filter`,
+  a `backdrop-filter`, `contain: layout` or `paint`, a `container-type`
+  with a size and a `will-change` of these: `holds_fixed`): the style pass
+  then makes it an absolute node. Which nodes are fixed is kept, so such a
+  property that comes or goes styles the fixed nodes below once more in
+  the same update.
   `scroll_into_view` takes sticky nodes where they stick and scrolls
   nothing above a fixed node.
   **`position: sticky`** stays in the flow and is shifted only when drawn,
@@ -1871,7 +1874,13 @@ renderfi.
   axis without insets keeps rf-layout's static position; both insets and
   an `auto` size lay the box out again at the new size). Its local box is
   changed, as the anchor pass does. Cost: nothing without such nodes;
-  with them, a walk up the tree per node and update that lays out.
+  with them, a walk up the tree per node and update that lays out. Only
+  the nodes with a box laid out or moved on their way up to the block are
+  placed again; a node that starts or stops being a containing block
+  counts as moved. The style pass notes it (`cb_moved`) whatever changed
+  its style, since `static` and `relative`, or a transform, change no
+  layout style (gap 590: a `:has()` rule turned a drawer's frame
+  `static`, and the drawer kept its old block until a resize).
 - **Anchor positioning** (`renderfi/src/anchor_pos.rs`, 2026-11-30). The
   values (`anchor()`, `anchor-size()`, `position-area`, fallbacks) are
   kept beside the style (`rf_core::anchoring::AnchorStyle`); the layout
@@ -2236,8 +2245,8 @@ A skin is a stylesheet that gives every widget a whole look. Guide:
   what they need to work as type defaults, which a stylesheet can change.
   Colors, shadows and sizes are rules or variables of the default look.
   What the code must know is read from CSS when something happens, not
-  per frame: `--tooltip-delay`, `--tooltip-gap`, `--popup-gap`,
-  `--dialog-close-time`, `--toast-close-time` (`tree::var_number`), and
+  per frame: `--rf-tooltip-delay`, `--rf-tooltip-gap`, `--rf-popup-gap`,
+  `--rf-dialog-close-time`, `--rf-toast-close-time` (`tree::var_number`), and
   the properties `row-height` and `indent` of a tree-view and `label-room`
   of a time-ruler through `Ui::cascaded` (node, then stylesheet, then type
   default; `Ui::get` does not see stylesheets).
@@ -2256,14 +2265,14 @@ A skin is a stylesheet that gives every widget a whole look. Guide:
   rings use it.
 - **Native widgets** (data grid, node graph, code editor) take the CSS
   font and color of their node, and variables for the rest
-  (`--grid-*`, `--graph-*`, `--code-*`: colors, metrics, icons). They
+  (`--rf-grid-*`, `--rf-graph-*`, `--rf-code-*`: colors, metrics, icons). They
   parse the variables into a struct once per change:
   `WidgetCx::vars_changed` compares the node's variable map by pointer
   (the stamp keeps the map alive, so an address is never reused), and
   `skin::Kept` holds the struct. A paint does no style lookup.
   `Painter::svg` draws the icons a skin hands over.
-- **Scroll bars** of scroll containers read `--scrollbar-color`,
-  `--scrollbar-size` and `--scrollbar-radius` when the node is styled.
+- **Scroll bars** of scroll containers read `--rf-scrollbar-color`,
+  `--rf-scrollbar-size` and `--rf-scrollbar-radius` when the node is styled.
 - **A skin is three sheets**: `widgets` (the default look, unchanged),
   `widgets-code` (the code colors of rf-syntax for both sides),
   `widgets-skin`. Dark and light are the classes `dark` and `light`
@@ -2570,7 +2579,7 @@ that joins the two, as the `<terminal>` element. It was the view of
 - **Cost follows the output.** A hook (`UiHook::before_update`) parses the
   output before each update, at most about 12 ms per frame, so one layout
   shows it; only rows that changed are built again.
-- **CSS styles it**: the colors are `--term-*` variables, the font is
+- **CSS styles it**: the colors are `--rf-term-*` variables, the font is
   `font-family` and `font-size`.
 - **Every binding** has it: `rfEnableTerminal` and the `rfTerminal`
   functions (group `node.terminal`) in the C library's `widgets` feature.
@@ -3909,7 +3918,7 @@ element's content, or a TeX subset in `tex="..."`.
   read (5 µs), and pages are loaded when glyphs are. An app that does not
   register the type has no math font, and `rf-markdown` registers it with
   the first formula of a document. Another math font is chosen with
-  `register_with_font`, `math-font`, `--math-font` or `font-family`.
+  `register_with_font`, `math-font`, `--rf-math-font` or `font-family`.
 - **Selection and copy.** A formula is selected as a whole, by the
   engine's text selection (2.4.4): the widget says `Selectable::Whole`
   and gives its source as text and MathML as HTML in `copy`. `user-select`
@@ -3950,8 +3959,8 @@ What the engine got for this, each small and useful to other widgets:
 
 Stylesheets cannot set a native widget's own properties (the widget does
 not see sheet values), so `math-style` and `math-font` are properties of
-the node, and sheets use the inherited variables `--math-style` and
-`--math-font`.
+the node, and sheets use the inherited variables `--rf-math-style` and
+`--rf-math-font`.
 
 Measured (11 display formulas at 18 px, release, Ryzen,
 `cargo run --release -p rf-math --example math`):

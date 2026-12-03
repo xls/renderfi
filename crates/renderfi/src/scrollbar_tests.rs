@@ -2,7 +2,7 @@
 //! The clock is set by each test: nothing sleeps.
 //!
 //! The containers are 100 x 100 at the top left with 300 px of content:
-//! the vertical bar's strip is x 86..100 (`--scrollbar-size` 5, hover
+//! the vertical bar's strip is x 86..100 (`--rf-scrollbar-size` 5, hover
 //! size 8, a gap of 3 at both sides), its thumb is 33.3 px long, and
 //! 66.7 px of track move 200 px of content (3 px of content per px).
 
@@ -272,7 +272,7 @@ fn screen_readers_see_and_set_the_bars() {
 #[test]
 fn a_hidden_bar_takes_nothing() {
     let mut ui = Ui::with_threads(1);
-    ui.set_stylesheet("skin", ":root { --scrollbar-size: 0 }").unwrap();
+    ui.set_stylesheet("skin", ":root { --rf-scrollbar-size: 0 }").unwrap();
     let (l, items) = scroller(&mut ui, false, "");
     mv(&mut ui, 95.0, 10.0);
     assert_eq!(ui.hovered(), Some(items[0]));
@@ -287,7 +287,7 @@ fn a_hidden_bar_takes_nothing() {
 #[test]
 fn the_scroll_bar_is_drawn_above_a_sticky_header() {
     let mut ui = Ui::with_threads(1);
-    ui.set_stylesheet("bar", "box { --scrollbar-color: #00ff00 }").unwrap();
+    ui.set_stylesheet("bar", "box { --rf-scrollbar-color: #00ff00 }").unwrap();
     let (l, items) = scroller(&mut ui, false, "");
     ui.set_style(items[0], "position: sticky; top: 0; background-color: #ff0000").unwrap();
     let thumb = |ui: &mut Ui| {

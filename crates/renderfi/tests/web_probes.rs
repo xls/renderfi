@@ -235,6 +235,10 @@ fn probe_files(ui: &mut Ui) {
 }
 
 const PROBES: &[Probe] = &[
+    // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
+    // is not read by the built-in checkbox: its theme variables are
+    // --rf-*. No warning; the box keeps the light skin's accent.
+    probe("562-checkbox-reads-page-accent.rfml", 200.0, 60.0, &["no warnings", "pixel 2 6 = 0x2f6fe0", "pixel 7 4 = 0x2f6fe0"]),
     // SVG files in url(): a mask (style attribute, class, data URL) and a
     // background draw the picture, as a PNG does; nothing else asks for the files
     probe(

@@ -18,14 +18,14 @@ The skins are drawn with CSS and their own SVG icons. They use no images or othe
 
 | skin | what is glass |
 |---|---|
-| `Default` | lists that pop up and toasts: a light glass (`--glass`, `--glass-filter`) |
-| `Harbor` | like macOS: menus and lists (`--menu`, `--menu-filter`, `--menu-sheen`), dialogs, sheets, drawers, toasts and floating dock panels (`--sheet`, `--sheet-filter`, `--toast-glass`), and the classes `sidebar`, `titlebar`, `popover` and `command-palette`. In a window with a material of the system (`window-material`), the sidebar lets more of it through |
-| `Slate` | acrylic like Windows 11: lists that pop up, toasts, drawers and the classes `popover` and `command-palette` (`--menu`, `--menu-filter`) |
+| `Default` | lists that pop up and toasts: a light glass (`--rf-glass`, `--rf-glass-filter`) |
+| `Harbor` | like macOS: menus and lists (`--rf-menu`, `--rf-menu-filter`, `--rf-menu-sheen`), dialogs, sheets, drawers, toasts and floating dock panels (`--rf-sheet`, `--rf-sheet-filter`, `--rf-toast-glass`), and the classes `sidebar`, `titlebar`, `popover` and `command-palette`. In a window with a material of the system (`window-material`), the sidebar lets more of it through |
+| `Slate` | acrylic like Windows 11: lists that pop up, toasts, drawers and the classes `popover` and `command-palette` (`--rf-menu`, `--rf-menu-filter`) |
 | `Tokyo` | navy glass: lists that pop up, toasts and the classes `popover` and `command-palette` |
 
 Tooltips stay solid in every skin. With `@media (prefers-contrast: more)` (or `prefers-reduced-transparency: reduce`) the glass parts of the built-in skins are opaque. renderfi answers `prefers-reduced-transparency` with `no-preference` for now: no system setting reaches it yet.
 
-**The system's accent color.** `ui.set_system_accent(Some(0xFFFF2D55))` sets three variables on the root (a stylesheet called `system-accent`): `--system-accent`, `--system-accent-on-dark` (a lighter shade for dark backgrounds) and `--system-accent-on-light` (a darker shade). rf-app's `AppWindow` does it with the accent of `Platform::appearance` when the window opens. `Harbor` takes its `--accent` from `--system-accent`; `Slate` takes the two shades, as Windows shows its accent. Without them both use the blue of their system. The other skins keep their own accent.
+**The system's accent color.** `ui.set_system_accent(Some(0xFFFF2D55))` sets three variables on the root (a stylesheet called `system-accent`): `--rf-system-accent`, `--rf-system-accent-on-dark` (a lighter shade for dark backgrounds) and `--rf-system-accent-on-light` (a darker shade). rf-app's `AppWindow` does it with the accent of `Platform::appearance` when the window opens. `Harbor` takes its `--rf-accent` from `--rf-system-accent`; `Slate` takes the two shades, as Windows shows its accent. Without them both use the blue of their system. The other skins keep their own accent.
 
 **Less motion.** The knob of the switch slides in every skin; in `Harbor`, `Slate` and `Tokyo` the track fades to the accent too. With `ui.set_reduced_motion(true)` (rf-app sets it from the system) it flips at once: the default look has a `@media (prefers-reduced-motion: reduce)` rule for the knob and the track that wins over the skins' rules.
 
@@ -37,7 +37,7 @@ The gallery shows every widget in every skin: `cargo run --release -p skins` (a 
 // from: crates/renderfi/examples/guide_skins.rs#use-skin
 const SETTINGS: &str = r##"
 <box id="page">
-  <style> #page { flex-direction: column; gap: 10; padding: 16; background-color: var(--bg, #1d1f23) } </style>
+  <style> #page { flex-direction: column; gap: 10; padding: 16; background-color: var(--rf-bg, #1d1f23) } </style>
   <box style="flex-direction: row; gap: 8; align-items: center">
     <button id="apply" class="primary" on-click="apply"><text>Apply</text></button>
     <button on-click="cancel"><text>Cancel</text></button>
@@ -101,9 +101,53 @@ pub fn built_in_skins(h: &mut Harness) {
 
 The CSS property `color-scheme` does not choose the side of a skin: it picks the side of `light-dark()` (see [light-dark() and color-scheme](css.md#light-dark-and-color-scheme)). To keep the skin and your own colors in step, set the class with `skin::set_scheme` and write your colors with `light-dark()` under a `color-scheme` that follows the app (the default).
 
-**The accent color.** The filled parts of the checkbox, toggle, radio, slider and progress use `-rf-accent(var(--accent))`: the node's `accent-color` (inherited), or the skin's `--accent` while it is `auto`. In a skin of your own, write the filled parts the same way, so `accent-color` works with it (see [accent-color and appearance](css.md#accent-color-and-appearance)).
+**The accent color.** The filled parts of the checkbox, toggle, radio, slider and progress use `-rf-accent(var(--rf-accent))`: the node's `accent-color` (inherited), or the skin's `--rf-accent` while it is `auto`. In a skin of your own, write the filled parts the same way, so `accent-color` works with it (see [accent-color and appearance](css.md#accent-color-and-appearance)). When `--rf-accent` is not a color (an app sets `--rf-accent: 0 156 171`), `-rf-accent()` gives the default accent `#4a8cff`, with no warning, so the controls keep their look.
 
 **Fonts.** `Harbor`, `Mono` and `Slate` name font families with fallbacks. `Harbor` names the system font of macOS (the file `SFNS.ttf` names it `.SF NS` or `System Font`), then `"SF Pro Text"`, `"Helvetica Neue"`; `Slate` names `"Segoe UI Variable"`, `"Segoe UI"`. The names apply when the app calls `ui.enable_system_fonts()` and the system has one of them. Without that, the built-in fonts are used and the app looks the same on every machine.
+
+## The names of the theme variables
+
+Every CSS variable that renderfi and its widgets read or set starts with `--rf-`: `--rf-accent`, `--rf-bg`, `--rf-code-keyword`, `--rf-scrollbar-size`, `--rf-press-x`. Web pages use short names such as `--accent`, `--bg`, `--text` or `--radius` for their own tokens, often in another form (`--accent: 0 156 171` for `rgb(var(--accent))`). With the prefix, those never reach a widget: the page's checkbox keeps its look, as a browser's does, and nothing warns.
+
+To theme the widgets, set the `--rf-*` variables (`:root { --rf-accent: #e0347c }`), or `accent-color` for the filled parts of the checkbox, radio, toggle, slider and progress. A ported page can map its own tokens: `:root { --rf-accent: rgb(var(--accent)) }`.
+
+**Migration.** Before gap 562 the names had no prefix. Each old name below is now the same name with `rf-` after the two dashes (`--accent` is `--rf-accent`, `--term-ansi-3` is `--rf-term-ansi-3`):
+
+| group | old names |
+|---|---|
+| code | `--code-added`, `--code-attribute`, `--code-bg`, `--code-bracket`, `--code-breakpoint`, `--code-caret`, `--code-change-width`, `--code-comment`, `--code-constant`, `--code-current-line`, `--code-current-stop`, `--code-deleted`, `--code-emphasis`, `--code-error`, `--code-escape`, `--code-fg`, `--code-fold`, `--code-fold-width`, `--code-folded`, `--code-function`, `--code-gutter`, `--code-heading`, `--code-hint`, `--code-icon-fold-closed`, `--code-icon-fold-open`, `--code-indent-guide`, `--code-info`, `--code-invalid`, `--code-keyword`, `--code-line-number`, `--code-line-number-active`, `--code-link`, `--code-macro`, `--code-marker-width`, `--code-match`, `--code-match-current`, `--code-minimap`, `--code-minimap-slider`, `--code-modified`, `--code-number`, `--code-operator`, `--code-popup`, `--code-popup-border`, `--code-popup-fg`, `--code-popup-hover`, `--code-popup-radius`, `--code-popup-selected`, `--code-property`, `--code-punctuation`, `--code-scrollbar`, `--code-scrollbar-active-color`, `--code-scrollbar-color`, `--code-scrollbar-hover-color`, `--code-scrollbar-hover-size`, `--code-scrollbar-radius`, `--code-scrollbar-size`, `--code-scrollbar-track-color`, `--code-selection`, `--code-selection-other`, `--code-string`, `--code-tag`, `--code-type`, `--code-variable`, `--code-warning`, `--code-word` |
+| grid | `--grid-accent`, `--grid-accent-fg`, `--grid-bg`, `--grid-cell-line`, `--grid-cell-padding`, `--grid-check-radius`, `--grid-check-size`, `--grid-fg`, `--grid-header-bg`, `--grid-header-fg`, `--grid-header-font-weight`, `--grid-header-height`, `--grid-icon-check`, `--grid-icon-group-closed`, `--grid-icon-group-open`, `--grid-icon-sort-asc`, `--grid-icon-sort-desc`, `--grid-line`, `--grid-muted`, `--grid-row-height`, `--grid-scrollbar-active-color`, `--grid-scrollbar-color`, `--grid-scrollbar-hover-color`, `--grid-scrollbar-hover-size`, `--grid-scrollbar-radius`, `--grid-scrollbar-size`, `--grid-scrollbar-thumb`, `--grid-scrollbar-thumb-active`, `--grid-scrollbar-track-color`, `--grid-selection`, `--grid-selection-inactive`, `--grid-stripe` |
+| graph | `--graph-bg`, `--graph-control-active`, `--graph-control-bg`, `--graph-control-fg`, `--graph-control-hover`, `--graph-control-line`, `--graph-control-radius`, `--graph-control-shadow`, `--graph-grid`, `--graph-header`, `--graph-label-size`, `--graph-lod`, `--graph-node`, `--graph-node-line`, `--graph-node-radius`, `--graph-panel`, `--graph-port`, `--graph-port-border`, `--graph-select`, `--graph-shadow`, `--graph-text`, `--graph-title`, `--graph-title-size`, `--graph-wire`, `--graph-wire-width` |
+| term | `--term-ansi-0` to `--term-ansi-15`, `--term-bg`, `--term-cursor`, `--term-cursor-style`, `--term-cursor-text`, `--term-fg`, `--term-font-family`, `--term-font-size`, `--term-scrollbar`, `--term-scrollbar-width`, `--term-selection-bg`, `--term-selection-fg` |
+| chart | `--chart-1`, `--chart-2`, `--chart-3`, `--chart-4`, `--chart-5`, `--chart-6`, `--chart-7`, `--chart-8`, `--chart-axis`, `--chart-bg`, `--chart-grid`, `--chart-muted`, `--chart-text`, `--chart-tooltip` |
+| md | `--md-accent`, `--md-accent-fg`, `--md-code-bg`, `--md-code-fg`, `--md-em`, `--md-fg`, `--md-heading`, `--md-line`, `--md-link`, `--md-muted`, `--md-quote`, `--md-table-head`, `--md-table-odd` |
+| carousel | `--carousel-arrow`, `--carousel-arrow-fg`, `--carousel-arrow-hover`, `--carousel-dot-active-color`, `--carousel-dot-color`, `--carousel-dot-gap`, `--carousel-dot-size`, `--carousel-dots`, `--carousel-effect`, `--carousel-indicator` |
+| tree | `--tree-active`, `--tree-expand-easing`, `--tree-expand-time`, `--tree-guide`, `--tree-guide-offset`, `--tree-guide-width`, `--tree-hover`, `--tree-icon`, `--tree-match`, `--tree-odd` |
+| scrollbar | `--scrollbar-active-color`, `--scrollbar-color`, `--scrollbar-hover-color`, `--scrollbar-hover-size`, `--scrollbar-radius`, `--scrollbar-size`, `--scrollbar-thin-size`, `--scrollbar-track-color` |
+| slider | `--slider-halo`, `--slider-halo-active`, `--slider-thumb`, `--slider-thumb-hover`, `--slider-thumb-shadow`, `--slider-track` |
+| tooltip | `--tooltip`, `--tooltip-delay`, `--tooltip-fg`, `--tooltip-gap`, `--tooltip-line`, `--tooltip-shadow` |
+| drawer | `--drawer-close-time`, `--drawer-fling-speed`, `--drawer-push`, `--drawer-shadow`, `--drawer-time` |
+| menu | `--menu`, `--menu-edge`, `--menu-filter`, `--menu-line`, `--menu-separator`, `--menu-sheen` |
+| popup | `--popup`, `--popup-gap`, `--popup-line`, `--popup-shadow` |
+| button | `--button`, `--button-edge`, `--button-fg`, `--button-hover`, `--button-line`, `--button-press` |
+| accent | `--accent`, `--accent-2`, `--accent-3`, `--accent-fg`, `--accent-hover`, `--accent-press`, `--accent-top` |
+| system-accent | `--system-accent`, `--system-accent-on-dark`, `--system-accent-on-light` |
+| sheet | `--sheet`, `--sheet-edge`, `--sheet-filter` |
+| glass | `--glass`, `--glass-edge`, `--glass-filter` |
+| toast | `--toast-close-time`, `--toast-glass`, `--toast-shadow` |
+| dialog | `--dialog-close-time`, `--dialog-shadow` |
+| edge | `--edge`, `--edge-dash`, `--edge-dash-offset`, `--edge-marker-end`, `--edge-marker-start`, `--edge-width` |
+| seg | `--seg-edge`, `--seg-thumb`, `--seg-track` |
+| selection | `--selection`, `--selection-fg` |
+| tab | `--tab-hover`, `--tab-indicator` |
+| minimap | `--minimap-node`, `--minimap-view` |
+| knob | `--knob`, `--knob-edge` |
+| field | `--field`, `--field-edge`, `--field-line` |
+| control | `--control`, `--control-edge`, `--control-line` |
+| math | `--math-font`, `--math-style` |
+| other | `--backdrop`, `--bg`, `--border`, `--chosen`, `--chosen-fg`, `--color-cursor`, `--color-cursor-shadow`, `--danger`, `--default-edge`, `--dim`, `--dock-ghost-offset`, `--fg`, `--focus-ring`, `--focus-ring-width`, `--glow`, `--header`, `--hover`, `--icon-size`, `--line`, `--muted`, `--ok`, `--panel`, `--press-x`, `--press-y`, `--pressed`, `--profiler-gpu`, `--progress-track`, `--radius`, `--select-height`, `--shadow`, `--sidebar`, `--sidebar-clear`, `--strong`, `--surface`, `--switch-off`, `--text`, `--titlebar`, `--track`, `--warn` |
+
+The value of a variable is checked where it is used. A value that `var()` gives and that the property cannot hold (a triple where a color goes) is invalid at computed-value time: the property is unset (inherited or its initial value), as in browsers, with no warning. The log has a line at the debug level (source `css`), which the inspector's console shows.
 
 ## What a skin can change
 
@@ -123,13 +167,13 @@ The parts of every widget, with their states, icons and metrics, are listed in [
 A part is a node with its own type name (`slider-thumb`) or a class (`.check-mark`). The names are a public interface: they do not change. Use them like any selector. `widget::part(name)` reaches the same nodes: `slider::part(thumb)`, `checkbox::part(mark)`. A `::part()` rule wins over the other rules for that node, so use it when your skin must win. The naming rule is in [Styling each widget](widgets.md#styling-each-widget).
 
 ```css
-slider-track { height: 4; border-radius: 2; background-color: var(--line, #3a3d44) }
+slider-track { height: 4; border-radius: 2; background-color: var(--rf-line, #3a3d44) }
 slider-thumb { width: 18; border-radius: 9; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3) }
 slider:focus-visible slider-thumb { box-shadow: 0 0 0 3px #3a95ff80 }
-checkbox:checked check-box { background-color: var(--accent, #4a8cff) }
-tree-row.selected { background-color: var(--selection, #4a8cff55) }
-select::part(arrow) { width: 16; height: 16; border-radius: 4; background-color: var(--accent, #4a8cff) }
-checkbox:checked::part(box) { border-color: var(--accent, #4a8cff) }
+checkbox:checked check-box { background-color: var(--rf-accent, #4a8cff) }
+tree-row.selected { background-color: var(--rf-selection, #4a8cff55) }
+select::part(arrow) { width: 16; height: 16; border-radius: 4; background-color: var(--rf-accent, #4a8cff) }
+checkbox:checked::part(box) { border-color: var(--rf-accent, #4a8cff) }
 ```
 
 States are pseudo-classes of the widget, or classes and attributes the widget sets:
@@ -170,17 +214,17 @@ password-toggle:checked > svg { icon: none }
 
 A state can change the icon, as `tree-row.open` does above. Its color is `color`. The icon parts are in the table of [Styling each widget](widgets.md#styling-each-widget).
 
-**Icon slots.** Every icon of a widget sits in a slot: a square box with the side `--icon-size`. The default is `1em`, the font size where the icon is. The picture is fitted into the slot and centered, whatever its own size, so an icon never makes a control larger and is never cut. A 2000 x 2000 SVG under a built-in icon name, or as an app's own icon in a button, shows as large as the slot.
+**Icon slots.** Every icon of a widget sits in a slot: a square box with the side `--rf-icon-size`. The default is `1em`, the font size where the icon is. The picture is fitted into the slot and centered, whatever its own size, so an icon never makes a control larger and is never cut. A 2000 x 2000 SVG under a built-in icon name, or as an app's own icon in a button, shows as large as the slot.
 
-- Set `--icon-size` on `:root` for all icons, or on one widget or part: `select { --icon-size: 12 }`.
+- Set `--rf-icon-size` on `:root` for all icons, or on one widget or part: `select { --rf-icon-size: 12 }`.
 - A few parts set their own size, because their icons are larger than their text: `toolbar > button` and `tree-row` (16) and `toast` (18). A value on `:root` does not reach below them: set it on them.
 - An app's own `svg` in a `button`, a `menu-item`, a `segment`, a `crumb` or a `tab-button` is a slot too. An svg with a `width` or a `height` of its own (size hints, as in HTML) keeps that size, as in a browser, alone or beside text. A rule of the page wins over both.
-- The painted widgets use the same size for their icons when `--icon-size` is a number of pixels: the sort and group arrows of the data grid and the fold arrows of the code editor (12 when it is not set).
+- The painted widgets use the same size for their icons when `--rf-icon-size` is a number of pixels: the sort and group arrows of the data grid and the fold arrows of the code editor (12 when it is not set).
 - The parts of a field never lie on each other. The icons and buttons of a field keep their size, and the text part gets narrower (`min-width: 0`) and ends with an ellipsis. The arrows of a `number-field` have their own room at the ends; they show on hover and hide while one types.
 
 ```css
-:root { --icon-size: 14 }
-toolbar > button { --icon-size: 20 }
+:root { --rf-icon-size: 14 }
+toolbar > button { --rf-icon-size: 20 }
 ```
 
 ### Metrics
@@ -205,19 +249,19 @@ What the widgets' code needs to know is a CSS variable. The code reads it when s
 
 | variable | default | meaning |
 |---|---|---|
-| `--tooltip-delay` | `0.5s` | how long the pointer rests before a tooltip shows |
-| `--tooltip-gap` | `18` | distance of a tooltip from the pointer |
-| `--popup-gap` | `6` | distance of a popup placed at the side of its owner |
-| `--dialog-close-time` | `120ms` | how long the closing animation of a dialog runs. Set it together with the animation of `dialog.closing` |
-| `--toast-close-time` | `160ms` | the same for `toast.closing` |
-| `--dock-ghost-offset` | `12` | distance of a dragged dock tab from the pointer |
-| `--tree-expand-time`, `--tree-expand-easing` | `150ms`, `ease-out` | the slide of a tree-view item that opens or closes. `0`: no slide |
-| `--tree-guide`, `--tree-guide-width`, `--tree-guide-offset` | `#ffffff1c`, `1`, `7` | the indentation lines of a tree-view with `guides="true"` (`tree-guide` parts): color, width, and where the first one is (under the middle of the parent's twirl) |
-| `--tree-match` | `--accent` | the part of a tree-view label that matches the filter (`tree-match`) |
-| `--scrollbar-color`, `--scrollbar-size`, `--scrollbar-radius` | `#ffffff66`, `5`, half the thickness | the thumb of every scroll container's bars (`overflow: scroll`) at rest. Size 0 hides the bars |
-| `--scrollbar-hover-size` | the size + 3 | the thickness of the thumb and the track while the pointer is over the bar or holds it |
-| `--scrollbar-hover-color`, `--scrollbar-active-color` | the color, stronger | the thumb under the pointer, and the thumb while it is held |
-| `--scrollbar-track-color` | the color, faint | the track while the pointer is over the bar (`transparent`: no track) |
+| `--rf-tooltip-delay` | `0.5s` | how long the pointer rests before a tooltip shows |
+| `--rf-tooltip-gap` | `18` | distance of a tooltip from the pointer |
+| `--rf-popup-gap` | `6` | distance of a popup placed at the side of its owner |
+| `--rf-dialog-close-time` | `120ms` | how long the closing animation of a dialog runs. Set it together with the animation of `dialog.closing` |
+| `--rf-toast-close-time` | `160ms` | the same for `toast.closing` |
+| `--rf-dock-ghost-offset` | `12` | distance of a dragged dock tab from the pointer |
+| `--rf-tree-expand-time`, `--rf-tree-expand-easing` | `150ms`, `ease-out` | the slide of a tree-view item that opens or closes. `0`: no slide |
+| `--rf-tree-guide`, `--rf-tree-guide-width`, `--rf-tree-guide-offset` | `#ffffff1c`, `1`, `7` | the indentation lines of a tree-view with `guides="true"` (`tree-guide` parts): color, width, and where the first one is (under the middle of the parent's twirl) |
+| `--rf-tree-match` | `--rf-accent` | the part of a tree-view label that matches the filter (`tree-match`) |
+| `--rf-scrollbar-color`, `--rf-scrollbar-size`, `--rf-scrollbar-radius` | `#ffffff66`, `5`, half the thickness | the thumb of every scroll container's bars (`overflow: scroll`) at rest. Size 0 hides the bars |
+| `--rf-scrollbar-hover-size` | the size + 3 | the thickness of the thumb and the track while the pointer is over the bar or holds it |
+| `--rf-scrollbar-hover-color`, `--rf-scrollbar-active-color` | the color, stronger | the thumb under the pointer, and the thumb while it is held |
+| `--rf-scrollbar-track-color` | the color, faint | the track while the pointer is over the bar (`transparent`: no track) |
 
 Times are `120ms` or `0.12s`. Lengths are pixels (`12` or `12px`).
 
@@ -227,18 +271,18 @@ A scroll bar is not a node: the engine draws it on top of its scroll container, 
 
 | part | at rest | pointer over the bar | held |
 |---|---|---|---|
-| thumb | `--scrollbar-color`, `--scrollbar-size` | `--scrollbar-hover-color`, `--scrollbar-hover-size` | `--scrollbar-active-color`, `--scrollbar-hover-size` |
-| track | not drawn | `--scrollbar-track-color`, `--scrollbar-hover-size` | the same |
+| thumb | `--rf-scrollbar-color`, `--rf-scrollbar-size` | `--rf-scrollbar-hover-color`, `--rf-scrollbar-hover-size` | `--rf-scrollbar-active-color`, `--rf-scrollbar-hover-size` |
+| track | not drawn | `--rf-scrollbar-track-color`, `--rf-scrollbar-hover-size` | the same |
 
-`--scrollbar-radius` rounds both. Set them on `:root` for every bar, or on one container. The data grid and the code editor read the same names with their prefix (`--grid-scrollbar-hover-size`, `--code-scrollbar-active-color`). How the bars work for the user is in [scrolling](scrolling.md#scroll-bars).
+`--rf-scrollbar-radius` rounds both. Set them on `:root` for every bar, or on one container. The data grid and the code editor read the same names with their prefix (`--rf-grid-scrollbar-hover-size`, `--rf-code-scrollbar-active-color`). How the bars work for the user is in [scrolling](scrolling.md#scroll-bars).
 
 ```css
-:root { --scrollbar-size: 4; --scrollbar-hover-size: 10; --scrollbar-color: #ffffff40;
-        --scrollbar-hover-color: #ffffff80; --scrollbar-active-color: #4a8cff; --scrollbar-track-color: #ffffff14 }
-.log { --scrollbar-size: 0 } /* no bar here: the wheel and the keys still scroll */
+:root { --rf-scrollbar-size: 4; --rf-scrollbar-hover-size: 10; --rf-scrollbar-color: #ffffff40;
+        --rf-scrollbar-hover-color: #ffffff80; --rf-scrollbar-active-color: #4a8cff; --rf-scrollbar-track-color: #ffffff14 }
+.log { --rf-scrollbar-size: 0 } /* no bar here: the wheel and the keys still scroll */
 ```
 
-The shadows and a few colors of the default look are variables too, so a skin can set them without a new rule: `--popup-shadow`, `--dialog-shadow`, `--toast-shadow`, `--tooltip-shadow`, `--slider-thumb-shadow`, `--slider-halo`, `--slider-halo-active`, `--slider-thumb-hover`, `--color-cursor`, `--color-cursor-shadow`. The theme variables are listed in [themes](themes-and-languages.md#themes).
+The shadows and a few colors of the default look are variables too, so a skin can set them without a new rule: `--rf-popup-shadow`, `--rf-dialog-shadow`, `--rf-toast-shadow`, `--rf-tooltip-shadow`, `--rf-slider-thumb-shadow`, `--rf-slider-halo`, `--rf-slider-halo-active`, `--rf-slider-thumb-hover`, `--rf-color-cursor`, `--rf-color-cursor-shadow`. The theme variables are listed in [themes](themes-and-languages.md#themes).
 
 ### Native widgets
 
@@ -248,29 +292,29 @@ The data grid and the code editor paint in code. A skin reaches them in two ways
 - **CSS variables** for everything inside. The widget parses them once when they change, not at every paint.
 
 ```css
-data-grid { font-size: 12; --grid-row-height: 22; --grid-header-bg: #ffffff; --grid-cell-line: transparent; --grid-stripe: #00000009 }
-node-graph { --graph-node-radius: 0; --graph-wire-width: 1; --graph-node-line: #141414 }   /* rf-nodegraph: its nodes are boxes, these feed its default look */
-code-editor { font-family: mono; font-size: 13; --code-scrollbar-size: 8; --code-popup-radius: 8 }
+data-grid { font-size: 12; --rf-grid-row-height: 22; --rf-grid-header-bg: #ffffff; --rf-grid-cell-line: transparent; --rf-grid-stripe: #00000009 }
+node-graph { --rf-graph-node-radius: 0; --rf-graph-wire-width: 1; --rf-graph-node-line: #141414 }   /* rf-nodegraph: its nodes are boxes, these feed its default look */
+code-editor { font-family: mono; font-size: 13; --rf-code-scrollbar-size: 8; --rf-code-popup-radius: 8 }
 ```
 
 **data-grid**
 
 | variable | default | meaning |
 |---|---|---|
-| `--grid-bg` | `--field` | background of the cells |
-| `--grid-fg` | the CSS `color` | text of the cells |
-| `--grid-header-bg`, `--grid-header-fg` | `--header`, the cell text color | the header row, the row numbers, the footer and group rows |
-| `--grid-header-font-weight` | `bold` | `bold` or `normal`: the header and footer text |
-| `--grid-line`, `--grid-cell-line` | `--line`, the line at 56% | strong lines (around the headers), and the lines between cells. `transparent`: none |
-| `--grid-stripe` | a faint light or dark veil | every second row |
-| `--grid-muted` | `--muted` | row numbers, group counts, empty check boxes |
-| `--grid-accent`, `--grid-accent-fg` | `--accent`, `--accent-fg` | the active cell, sort arrows, checked boxes |
-| `--grid-selection`, `--grid-selection-inactive` | the accent at 22% and 13% | the selected cells with and without the focus |
-| `--grid-row-height`, `--grid-header-height` | the attributes (24, 28) | an attribute on the node wins |
-| `--grid-cell-padding` | `8` | room left and right of a cell's text |
-| `--grid-check-size`, `--grid-check-radius` | `14`, `3` | the check box of a yes/no cell |
-| `--grid-scrollbar-color`, `--grid-scrollbar-active-color`, `--grid-scrollbar-size`, `--grid-scrollbar-radius` | muted at 50% and 82%, `5`, `3` | the scroll bars: the thumb at rest and held, its thickness and corners. The bars take a band of the size + 5 px at the edges. The other [scroll bar variables](#scroll-bars) work with the `grid-` prefix. The old names `--grid-scrollbar-thumb` and `--grid-scrollbar-thumb-active` still work |
-| `--grid-icon-check`, `--grid-icon-sort-asc`, `--grid-icon-sort-desc`, `--grid-icon-group-open`, `--grid-icon-group-closed` | built-in shapes | icons: inline SVG in single quotes, or a registered name |
+| `--rf-grid-bg` | `--rf-field` | background of the cells |
+| `--rf-grid-fg` | the CSS `color` | text of the cells |
+| `--rf-grid-header-bg`, `--rf-grid-header-fg` | `--rf-header`, the cell text color | the header row, the row numbers, the footer and group rows |
+| `--rf-grid-header-font-weight` | `bold` | `bold` or `normal`: the header and footer text |
+| `--rf-grid-line`, `--rf-grid-cell-line` | `--rf-line`, the line at 56% | strong lines (around the headers), and the lines between cells. `transparent`: none |
+| `--rf-grid-stripe` | a faint light or dark veil | every second row |
+| `--rf-grid-muted` | `--rf-muted` | row numbers, group counts, empty check boxes |
+| `--rf-grid-accent`, `--rf-grid-accent-fg` | `--rf-accent`, `--rf-accent-fg` | the active cell, sort arrows, checked boxes |
+| `--rf-grid-selection`, `--rf-grid-selection-inactive` | the accent at 22% and 13% | the selected cells with and without the focus |
+| `--rf-grid-row-height`, `--rf-grid-header-height` | the attributes (24, 28) | an attribute on the node wins |
+| `--rf-grid-cell-padding` | `8` | room left and right of a cell's text |
+| `--rf-grid-check-size`, `--rf-grid-check-radius` | `14`, `3` | the check box of a yes/no cell |
+| `--rf-grid-scrollbar-color`, `--rf-grid-scrollbar-active-color`, `--rf-grid-scrollbar-size`, `--rf-grid-scrollbar-radius` | muted at 50% and 82%, `5`, `3` | the scroll bars: the thumb at rest and held, its thickness and corners. The bars take a band of the size + 5 px at the edges. The other [scroll bar variables](#scroll-bars) work with the `grid-` prefix. The old names `--rf-grid-scrollbar-thumb` and `--rf-grid-scrollbar-thumb-active` still work |
+| `--rf-grid-icon-check`, `--rf-grid-icon-sort-asc`, `--rf-grid-icon-sort-desc`, `--rf-grid-icon-group-open`, `--rf-grid-icon-group-closed` | built-in shapes | icons: inline SVG in single quotes, or a registered name |
 
 The editor over a cell is a node with the class `.grid-editor` (an `input`, a `select` or a `color-picker`): style it with rules.
 
@@ -280,25 +324,25 @@ The nodes of a graph are boxes, so rules style them (`graph-node`, `node-port`, 
 
 | variable | default | meaning |
 |---|---|---|
-| `--graph-bg`, `--graph-grid` | dark gray | the background and its grid marks |
-| `--graph-node`, `--graph-header`, `--graph-node-line` | grays | the body of a node, its title bar, its border |
-| `--graph-text`, `--graph-title` | the text color | the text in a graph, and the title of a node |
-| `--graph-wire`, `--graph-port`, `--graph-wire-width` | grays, `2` | wires and ports |
-| `--graph-shadow`, `--graph-node-radius` | black at 31%, `8` | the shadow and the corners of a node |
-| `--graph-select`, `--graph-lod`, `--graph-panel` | `--accent`, the wire color, `--surface` | the selection box, a node far away, the panels over the graph |
-| `--graph-control-bg`, `--graph-control-fg`, `--graph-control-line` | the node colors | the buttons of `graph-controls`, their icons and the lines between them (also the minimap and the panels) |
-| `--graph-control-hover`, `--graph-control-active`, `--graph-control-radius`, `--graph-control-shadow` | light tints, `6`, a soft shadow | a button under the pointer and pressed, the corners and the shadow of the controls |
+| `--rf-graph-bg`, `--rf-graph-grid` | dark gray | the background and its grid marks |
+| `--rf-graph-node`, `--rf-graph-header`, `--rf-graph-node-line` | grays | the body of a node, its title bar, its border |
+| `--rf-graph-text`, `--rf-graph-title` | the text color | the text in a graph, and the title of a node |
+| `--rf-graph-wire`, `--rf-graph-port`, `--rf-graph-wire-width` | grays, `2` | wires and ports |
+| `--rf-graph-shadow`, `--rf-graph-node-radius` | black at 31%, `8` | the shadow and the corners of a node |
+| `--rf-graph-select`, `--rf-graph-lod`, `--rf-graph-panel` | `--rf-accent`, the wire color, `--rf-surface` | the selection box, a node far away, the panels over the graph |
+| `--rf-graph-control-bg`, `--rf-graph-control-fg`, `--rf-graph-control-line` | the node colors | the buttons of `graph-controls`, their icons and the lines between them (also the minimap and the panels) |
+| `--rf-graph-control-hover`, `--rf-graph-control-active`, `--rf-graph-control-radius`, `--rf-graph-control-shadow` | light tints, `6`, a soft shadow | a button under the pointer and pressed, the corners and the shadow of the controls |
 
 **code-editor**
 
-The colors are the `--code-*` variables of [the code editor](code-editor.md) (background, gutter, selection, every token kind). A skin adds:
+The colors are the `--rf-code-*` variables of [the code editor](code-editor.md) (background, gutter, selection, every token kind). A skin adds:
 
 | variable | default | meaning |
 |---|---|---|
-| `--code-marker-width`, `--code-fold-width`, `--code-change-width` | `14`, `14`, `4` | the columns left of the text: markers, fold arrows, changed lines |
-| `--code-scrollbar-size`, `--code-scrollbar-radius` | `6`, `3` | the scroll bars: the thumb's thickness and corners (its color is `--code-scrollbar`). The vertical bar's column, with the marks of find matches and problems, is the size + 6 px wide. The other [scroll bar variables](#scroll-bars) work with the `code-` prefix |
-| `--code-popup-radius` | `4` | the corners of the completion list and the other popups |
-| `--code-icon-fold-open`, `--code-icon-fold-closed` | built-in arrows | the fold arrows: inline SVG in single quotes, or a registered name |
+| `--rf-code-marker-width`, `--rf-code-fold-width`, `--rf-code-change-width` | `14`, `14`, `4` | the columns left of the text: markers, fold arrows, changed lines |
+| `--rf-code-scrollbar-size`, `--rf-code-scrollbar-radius` | `6`, `3` | the scroll bars: the thumb's thickness and corners (its color is `--rf-code-scrollbar`). The vertical bar's column, with the marks of find matches and problems, is the size + 6 px wide. The other [scroll bar variables](#scroll-bars) work with the `code-` prefix |
+| `--rf-code-popup-radius` | `4` | the corners of the completion list and the other popups |
+| `--rf-code-icon-fold-open`, `--rf-code-icon-fold-closed` | built-in arrows | the fold arrows: inline SVG in single quotes, or a registered name |
 
 ## Write a skin
 
@@ -310,16 +354,16 @@ Start from a built-in skin (`crates/rf-widgets/skins/*.css`) or from nothing: th
 /// metrics. This one is small; the built-in ones in crates/rf-widgets/skins
 /// are complete.
 const CANDY: &str = r##"
-:root, .dark { --bg: #2b1b2e; --fg: #ffe9f5; --accent: #ff5fa2; --accent-fg: #2b1b2e; --field: #3b2540; --line: #6d4a73;
-               --button: #4a2f50; --button-hover: #5b3a62; --muted: #c9a7c4 }
-.light { --bg: #fff3f9; --fg: #4a2040; --accent: #e0347c; --accent-fg: #ffffff; --field: #ffffff; --line: #e6bcd3;
-         --button: #ffd9ea; --button-hover: #ffc4de; --muted: #8a5a78 }
-:root, .dark, .light { color: var(--fg) }
+:root, .dark { --rf-bg: #2b1b2e; --rf-fg: #ffe9f5; --rf-accent: #ff5fa2; --rf-accent-fg: #2b1b2e; --rf-field: #3b2540; --rf-line: #6d4a73;
+               --rf-button: #4a2f50; --rf-button-hover: #5b3a62; --rf-muted: #c9a7c4 }
+.light { --rf-bg: #fff3f9; --rf-fg: #4a2040; --rf-accent: #e0347c; --rf-accent-fg: #ffffff; --rf-field: #ffffff; --rf-line: #e6bcd3;
+         --rf-button: #ffd9ea; --rf-button-hover: #ffc4de; --rf-muted: #8a5a78 }
+:root, .dark, .light { color: var(--rf-fg) }
 
 /* parts: plain CSS on the part names */
-button { height: 26; padding: 0 14; border-radius: 13; background-color: var(--button) }
-button.primary { background-color: var(--accent); color: var(--accent-fg) }
-button:focus-visible { box-shadow: 0 0 0 3px var(--accent) }
+button { height: 26; padding: 0 14; border-radius: 13; background-color: var(--rf-button) }
+button.primary { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
+button:focus-visible { box-shadow: 0 0 0 3px var(--rf-accent) }
 check-box { width: 18; height: 18; border-radius: 9 }
 
 /* icons: the `icon` property replaces the picture of a part */
@@ -332,7 +376,7 @@ slider-thumb { width: 22; border-radius: 11 }
 slider-rail { right: 22 }
 
 /* what the widgets' code needs to know is a variable */
-:root { --tooltip-delay: 200ms; --scrollbar-size: 8 }
+:root { --rf-tooltip-delay: 200ms; --rf-scrollbar-size: 8 }
 "##;
 
 pub fn own_skin(h: &mut Harness) {
@@ -341,7 +385,7 @@ pub fn own_skin(h: &mut Harness) {
     let part = |ui: &Ui, id: &str, ty: &str| find_type(ui, ui.find(id).unwrap(), ty).unwrap();
     assert_eq!(h.ui.layout(part(&h.ui, "strength", "slider-thumb")).unwrap().rect.width, 22.0);
     assert_eq!(h.ui.layout(part(&h.ui, "shadows", "check-box")).unwrap().style.paint.border_radius, 9.0);
-    assert_eq!(tree::var_number(&h.ui, h.ui.find("apply").unwrap(), "--tooltip-delay", 0.5), 0.2);
+    assert_eq!(tree::var_number(&h.ui, h.ui.find("apply").unwrap(), "--rf-tooltip-delay", 0.5), 0.2);
     h.png("skin-own");
 }
 ```
@@ -349,7 +393,7 @@ pub fn own_skin(h: &mut Harness) {
 A complete skin has these sections, in this order (see `skins/harbor.css`):
 
 1. **Variables** for the dark side (`:root, .dark`) and the light side (`.light`): the [theme variables](themes-and-languages.md#themes), the variables of the native widgets, and your own. Variables a side does not set keep the value of the other side, or the default look's fallback.
-2. **Text**: `:root, .dark, .light { color: var(--fg); font-family: ...; font-size: ... }`. The font is inherited by every widget, popup, menu and tooltip.
+2. **Text**: `:root, .dark, .light { color: var(--rf-fg); font-family: ...; font-size: ... }`. The font is inherited by every widget, popup, menu and tooltip.
 3. **Rules for the parts**, widget by widget. Where the default look has a rule you do not want (a border color on `:focus`), write the same selector with your value: a later sheet wins.
 4. **The plain `button`, `input` and `textarea`**: the default look leaves them to the app, so a skin styles them. Also the dock (`dock-tabs`, `dock-tab`, `dock-handle`).
 
@@ -359,7 +403,7 @@ Things to know:
 - A property set as an attribute or from code wins over every stylesheet. Do not give a widget sizes in its markup when a skin is to set them.
 - Check a skin with the gallery: `RF_SKIN_FILE=mine.css RF_ASSETS_DIR=folder cargo run --release -p skins`. The window follows the file while you edit it, and prints every warning.
 - `crates/rf-widgets/tests/skins.rs` opens every widget and popup in every built-in skin and fails on a warning. Add your skin to such a test.
-- Text must be readable in every state. A common mistake: a skin's `:hover` rule (`calendar-day:hover { background-color: var(--hover) }`) has the same weight as the default look's rule for the chosen state (`calendar-day.selected`), and comes later, so the chosen item loses its fill under the pointer while its text keeps the color made for that fill. Write the chosen state under the pointer too (`calendar-day.selected:hover`).
+- Text must be readable in every state. A common mistake: a skin's `:hover` rule (`calendar-day:hover { background-color: var(--rf-hover) }`) has the same weight as the default look's rule for the chosen state (`calendar-day.selected`), and comes later, so the chosen item loses its fill under the pointer while its text keeps the color made for that fill. Write the chosen state under the pointer too (`calendar-day.selected:hover`).
 - The test `every_text_is_readable_in_every_skin_and_state` in the same file checks it: in each skin and side it points at every control, presses it, clicks it, moves the keyboard focus through all of them and opens every popup, and fails on any text with a contrast under 3:1 to what is behind it. The check, `rf_testkit::low_contrast`, reads the display list, so it sees the text of native widgets too. Use it on your skin and your app.
 
 ## A native widget of your own
@@ -381,8 +425,8 @@ impl GaugeSkin {
     fn read(cx: &WidgetCx) -> GaugeSkin {
         GaugeSkin {
             // the widget's own variable, else the theme's, else a fixed color
-            track: skin::color_or(cx, &["--gauge-track", "--field"], 0xFF1B_1D21),
-            fill: skin::color_or(cx, &["--gauge-fill", "--accent"], 0xFF4A_8CFF),
+            track: skin::color_or(cx, &["--gauge-track", "--rf-field"], 0xFF1B_1D21),
+            fill: skin::color_or(cx, &["--gauge-fill", "--rf-accent"], 0xFF4A_8CFF),
             radius: skin::px_or(cx, "--gauge-radius", 4.0),
         }
     }
@@ -415,7 +459,7 @@ impl NativeWidget for Gauge {
 pub fn native_widget() {
     let mut ui = Ui::with_threads(1);
     ui.register_native("gauge", "box", vec![renderfi::native::prop("value", renderfi::Kind::Float, 0.0)], &[], |_| Box::<Gauge>::default()).unwrap();
-    ui.set_stylesheet("skin", ":root { --accent: #ff5fa2; --gauge-radius: 6 }").unwrap();
+    ui.set_stylesheet("skin", ":root { --rf-accent: #ff5fa2; --gauge-radius: 6 }").unwrap();
     let root = ui.load_markup(r#"<box style="padding: 10"><gauge id="g" value="0.4"/></box>"#).unwrap();
     ui.set_root(root).unwrap();
     let gauge = ui.find("g").unwrap();

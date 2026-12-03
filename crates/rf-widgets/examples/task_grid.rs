@@ -24,8 +24,8 @@ const MARKUP: &str = r#"<box class="app" style="width: 1200; height: 800">
   <component name="task-progress" scoped props="value:float done:bool" style="flex-direction: row; align-items: center; gap: 8">
     <style scoped>
       /* the page's rules do not reach inside a component: the bar gets its look here */
-      progress { height: 6; border-radius: 3; background-color: var(--line, #3a3d44) }
-      .pct { width: 36; font-size: 12; color: var(--muted, #9aa0aa) }
+      progress { height: 6; border-radius: 3; background-color: var(--rf-line, #3a3d44) }
+      .pct { width: 36; font-size: 12; color: var(--rf-muted, #9aa0aa) }
     </style>
     <progress value="{value}" max="100" style="flex-grow: 1"/>
     <text class="pct">{value}%</text>

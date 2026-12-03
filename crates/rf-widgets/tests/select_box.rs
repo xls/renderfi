@@ -14,7 +14,7 @@ fn rect(t: &TestApp<Widgets>, id: &str) -> renderfi::Rect {
 
 /// A select with padding and a font of the page is as tall as an input
 /// with the same rule: the line, the padding and the border (Chromium:
-/// 43 for both, with Arial). The preset sets `--select-height: auto`; in an
+/// 43 for both, with Arial). The preset sets `--rf-select-height: auto`; in an
 /// app the skin's fixed height stays.
 #[test]
 fn a_select_is_as_tall_as_its_line_and_padding() {

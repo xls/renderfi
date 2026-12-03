@@ -995,12 +995,12 @@ fn rename_for(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn: &mut
 /// | rule | property | becomes |
 /// |---|---|---|
 /// | `::-webkit-scrollbar` | `display: none` | `scrollbar-width: none` |
-/// | `::-webkit-scrollbar` | `width` (else `height`) | `--scrollbar-size` and `--scrollbar-hover-size` |
-/// | `::-webkit-scrollbar`, `-track` | `background-color` | `--scrollbar-track-color` |
-/// | `::-webkit-scrollbar-thumb` | `background-color` | `--scrollbar-color` |
-/// | `::-webkit-scrollbar-thumb` | `border-radius` | `--scrollbar-radius` |
-/// | `::-webkit-scrollbar-thumb:hover` | `background-color` | `--scrollbar-hover-color` |
-/// | `::-webkit-scrollbar-thumb:active` | `background-color` | `--scrollbar-active-color` |
+/// | `::-webkit-scrollbar` | `width` (else `height`) | `--rf-scrollbar-size` and `--rf-scrollbar-hover-size` |
+/// | `::-webkit-scrollbar`, `-track` | `background-color` | `--rf-scrollbar-track-color` |
+/// | `::-webkit-scrollbar-thumb` | `background-color` | `--rf-scrollbar-color` |
+/// | `::-webkit-scrollbar-thumb` | `border-radius` | `--rf-scrollbar-radius` |
+/// | `::-webkit-scrollbar-thumb:hover` | `background-color` | `--rf-scrollbar-hover-color` |
+/// | `::-webkit-scrollbar-thumb:active` | `background-color` | `--rf-scrollbar-active-color` |
 ///
 /// The other parts of `background`, the borders (the inset of a thumb
 /// with a transparent border), margins and shadows are left out quietly;
@@ -1024,15 +1024,15 @@ fn scrollbar_decls(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn:
             (G::ScrollbarOther, _) => &[],
             (G::Scrollbar, "display") if d.value.trim().eq_ignore_ascii_case("none") => &["scrollbar-width"],
             (G::Scrollbar, "display") => &[],
-            (G::Scrollbar, "width") => &["--scrollbar-size", "--scrollbar-hover-size"],
-            (G::Scrollbar, "height") if !has_width => &["--scrollbar-size", "--scrollbar-hover-size"],
+            (G::Scrollbar, "width") => &["--rf-scrollbar-size", "--rf-scrollbar-hover-size"],
+            (G::Scrollbar, "height") if !has_width => &["--rf-scrollbar-size", "--rf-scrollbar-hover-size"],
             (G::Scrollbar, "height") => &[],
-            (G::Scrollbar | G::ScrollbarTrack, "background-color") => &["--scrollbar-track-color"],
-            (G::ScrollbarThumb, "background-color") => &["--scrollbar-color"],
-            (G::ScrollbarThumbHover, "background-color") => &["--scrollbar-hover-color"],
-            (G::ScrollbarThumbActive, "background-color") => &["--scrollbar-active-color"],
+            (G::Scrollbar | G::ScrollbarTrack, "background-color") => &["--rf-scrollbar-track-color"],
+            (G::ScrollbarThumb, "background-color") => &["--rf-scrollbar-color"],
+            (G::ScrollbarThumbHover, "background-color") => &["--rf-scrollbar-hover-color"],
+            (G::ScrollbarThumbActive, "background-color") => &["--rf-scrollbar-active-color"],
             // (one radius for all corners: the first one that is set)
-            (G::ScrollbarThumb, _) if radius && !out.iter().any(|o| o.name == "--scrollbar-radius") => &["--scrollbar-radius"],
+            (G::ScrollbarThumb, _) if radius && !out.iter().any(|o| o.name == "--rf-scrollbar-radius") => &["--rf-scrollbar-radius"],
             _ if quiet || radius => &[],
             _ => {
                 warn(d.pos, format!("'{n}' does nothing in a {what} rule; ::-webkit-scrollbar takes display: none, width, height and background-color, ::-webkit-scrollbar-thumb takes background-color and border-radius (and :hover, :active), ::-webkit-scrollbar-track takes background-color"));

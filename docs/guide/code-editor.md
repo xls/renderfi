@@ -20,7 +20,7 @@ It is a [native widget](native-widgets.md) in `rf-widgets` (`rf_widgets::code`).
 | `language` | | a language name or file extension: `rust`, `rs`, `c`, `cpp`, `json`, `css`, `xml`, `rfml`, `html`, `md`, `glsl`, `hlsl`, `wgsl`, `py`, `js`, `ts`, `tsx`... Empty: plain text |
 | `text` | | the text, for small texts in markup (use `code::set_text` for files) |
 | `line-numbers` | true | the line numbers in the gutter |
-| `minimap` | false | the minimap at the right (also `--code-minimap: on` in CSS) |
+| `minimap` | false | the minimap at the right (also `--rf-code-minimap: on` in CSS) |
 | `read-only` | false | the text cannot change; carets, selection and copy still work |
 | `tab-size` | 4 | spaces per indent level |
 | `use-tabs` | false | Tab inserts a tab character, not spaces |
@@ -130,7 +130,7 @@ Typing has the usual aids:
 - A typed closing bracket or quote steps over the one that is there.
 - Backspace between a pair removes both.
 
-The bracket that matches the one at the caret has a box (`--code-bracket`).
+The bracket that matches the one at the caret has a box (`--rf-code-bracket`).
 
 ## Word wrap
 
@@ -206,7 +206,7 @@ code-editor::part(find-bar) { background-color: #1e1e1e; border-color: #454545 }
 code-find-toggle:checked { border-color: #007fd4 }
 ```
 
-The default look uses the popup colors of the editor: `--code-popup`, `--code-popup-fg` and `--code-popup-border`. It also uses the theme variables of the widgets: `--field`, `--accent` and `--line`.
+The default look uses the popup colors of the editor: `--rf-code-popup`, `--rf-code-popup-fg` and `--rf-code-popup-border`. It also uses the theme variables of the widgets: `--rf-field`, `--rf-accent` and `--rf-line`.
 
 An app with a find bar of its own sets `find-bar="none"`. The keys then only send `on-find` (`find`, `replace`, `goto`) and `CodeEvent::Find` or `CodeEvent::GoToLine`. The `apps/code` example does this. The search also works from code, with or without the bar:
 
@@ -263,16 +263,16 @@ code-editor::part(popup-list) { max-height: 160 }
 code-editor::part(popup-details) { max-width: 520 }
 ```
 
-The default look uses the editor's variables: `--code-popup`, `--code-popup-fg`, `--code-popup-border`, `--code-popup-selected` and `--code-popup-radius`. The popups are a general mechanism of rf-widgets: another native widget gives its popups the same way (`rf_widgets::overlay`, `Widgets::register_overlays`). A spec can have a list, a `width`, a doc and `details` for the window beside it.
+The default look uses the editor's variables: `--rf-code-popup`, `--rf-code-popup-fg`, `--rf-code-popup-border`, `--rf-code-popup-selected` and `--rf-code-popup-radius`. The popups are a general mechanism of rf-widgets: another native widget gives its popups the same way (`rf_widgets::overlay`, `Widgets::register_overlays`). A spec can have a list, a `width`, a doc and `details` for the window beside it.
 
 ## Themes
 
-The editor reads CSS variables, with the dark theme's colors as fallbacks. Token colors are `--code-keyword`, `--code-type`, `--code-function`, `--code-macro`, `--code-string`, `--code-escape`, `--code-number`, `--code-constant`, `--code-comment`, `--code-operator`, `--code-punctuation`, `--code-variable`, `--code-property`, `--code-tag`, `--code-attribute`, `--code-heading`, `--code-emphasis`, `--code-link` and `--code-invalid`. The editor's parts are `--code-bg`, `--code-fg`, `--code-gutter`, `--code-line-number`, `--code-line-number-active`, `--code-current-line`, `--code-selection`, `--code-caret`, `--code-match`, `--code-match-current`, `--code-bracket`, `--code-indent-guide`, `--code-fold`, `--code-error`, `--code-warning`, `--code-info`, `--code-hint`, `--code-added`, `--code-modified`, `--code-deleted`, `--code-breakpoint`, `--code-popup` and a few more.
+The editor reads CSS variables, with the dark theme's colors as fallbacks. Token colors are `--rf-code-keyword`, `--rf-code-type`, `--rf-code-function`, `--rf-code-macro`, `--rf-code-string`, `--rf-code-escape`, `--rf-code-number`, `--rf-code-constant`, `--rf-code-comment`, `--rf-code-operator`, `--rf-code-punctuation`, `--rf-code-variable`, `--rf-code-property`, `--rf-code-tag`, `--rf-code-attribute`, `--rf-code-heading`, `--rf-code-emphasis`, `--rf-code-link` and `--rf-code-invalid`. The editor's parts are `--rf-code-bg`, `--rf-code-fg`, `--rf-code-gutter`, `--rf-code-line-number`, `--rf-code-line-number-active`, `--rf-code-current-line`, `--rf-code-selection`, `--rf-code-caret`, `--rf-code-match`, `--rf-code-match-current`, `--rf-code-bracket`, `--rf-code-indent-guide`, `--rf-code-fold`, `--rf-code-error`, `--rf-code-warning`, `--rf-code-info`, `--rf-code-hint`, `--rf-code-added`, `--rf-code-modified`, `--rf-code-deleted`, `--rf-code-breakpoint`, `--rf-code-popup` and a few more.
 
 `rf_syntax::theme::DARK` and `LIGHT` hold all of them: `LIGHT.css(":root")` is a stylesheet for your theme sheet. The Markdown viewer colors its code blocks with the same variables.
 
 ```css
-:root { --code-keyword: #d73a49; --code-string: #032f62; --code-bg: #fafbfc }
+:root { --rf-code-keyword: #d73a49; --rf-code-string: #032f62; --rf-code-bg: #fafbfc }
 ```
 
 ## Languages

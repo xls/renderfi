@@ -14,7 +14,7 @@
 
    The accent color is the system's when the app sets it
    (Ui::set_system_accent, which rf-app's AppWindow calls):
-   the variable --system-accent. Without it the accent is macOS's blue.
+   the variable --rf-system-accent. Without it the accent is macOS's blue.
    Everything is drawn with CSS and the icons below; no system images are
    used. The fonts are named with fallbacks: they apply when the app turns
    system fonts on (Ui::enable_system_fonts) and the system has them.
@@ -25,130 +25,130 @@
 /* ---- variables: dark, then light ------------------------------------------- */
 
 :root, .dark {
-  --bg: #1e1e1e; --panel: #2a2a2a; --header: #323232; --line: #3d3d3d;
-  --fg: #dfdfdf; --muted: #9b9b9b;
-  --accent: var(--system-accent, #0a84ff); --accent-fg: #ffffff;
-  --accent-top: color-mix(in srgb, var(--accent), #ffffff 10%); --accent-press: color-mix(in srgb, var(--accent), #000000 18%);
-  --focus-ring: color-mix(in srgb, var(--accent) 50%, transparent);
+  --rf-bg: #1e1e1e; --rf-panel: #2a2a2a; --rf-header: #323232; --rf-line: #3d3d3d;
+  --rf-fg: #dfdfdf; --rf-muted: #9b9b9b;
+  --rf-accent: var(--rf-system-accent, #0a84ff); --rf-accent-fg: #ffffff;
+  --rf-accent-top: color-mix(in srgb, var(--rf-accent), #ffffff 10%); --rf-accent-press: color-mix(in srgb, var(--rf-accent), #000000 18%);
+  --rf-focus-ring: color-mix(in srgb, var(--rf-accent) 50%, transparent);
   /* push buttons: a light fill over the window, a highlight at the top edge */
-  --button: #ffffff38; --button-press: #ffffff5c; --button-fg: #ffffffde; --button-hover: #ffffff38;
-  --button-edge: inset 0 0.5px 0 #ffffff2e, 0 0 0 0.5px #00000040, 0 0.5px 1px #00000040;
-  --default-edge: inset 0 0.5px 0 #ffffff40, 0 0 0 0.5px #00000040, 0 0.5px 1px #00000040;
+  --rf-button: #ffffff38; --rf-button-press: #ffffff5c; --rf-button-fg: #ffffffde; --rf-button-hover: #ffffff38;
+  --rf-button-edge: inset 0 0.5px 0 #ffffff2e, 0 0 0 0.5px #00000040, 0 0.5px 1px #00000040;
+  --rf-default-edge: inset 0 0.5px 0 #ffffff40, 0 0 0 0.5px #00000040, 0 0.5px 1px #00000040;
   /* check boxes, radio buttons, the switch when it is off */
-  --control: #ffffff1f; --control-edge: inset 0 0.5px 0 #ffffff26, 0 0 0 0.5px #00000040;
-  --switch-off: #ffffff29; --knob: #ffffff; --knob-edge: 0 0 0 0.5px #00000026, 0 1px 1.5px #00000059;
+  --rf-control: #ffffff1f; --rf-control-edge: inset 0 0.5px 0 #ffffff26, 0 0 0 0.5px #00000040;
+  --rf-switch-off: #ffffff29; --rf-knob: #ffffff; --rf-knob-edge: 0 0 0 0.5px #00000026, 0 1px 1.5px #00000059;
   /* text fields: a dark well with a thin line */
-  --field: #ffffff0d; --field-edge: 0 0 0 0.5px #ffffff26; --field-line: #ffffff26;
+  --rf-field: #ffffff0d; --rf-field-edge: 0 0 0 0.5px #ffffff26; --rf-field-line: #ffffff26;
   /* the glass of menus and lists that pop up: a tint over a blur, a sheen
      at the top and a light line inside the edge */
-  --menu: #2a2a2cb3; --menu-filter: blur(24px) saturate(2); --menu-edge: inset 0 0 0 0.5px #ffffff26, inset 0 1px 0 #ffffff1a;
-  --menu-sheen: linear-gradient(#ffffff12, #ffffff00 45%);
+  --rf-menu: #2a2a2cb3; --rf-menu-filter: blur(24px) saturate(2); --rf-menu-edge: inset 0 0 0 0.5px #ffffff26, inset 0 1px 0 #ffffff1a;
+  --rf-menu-sheen: linear-gradient(#ffffff12, #ffffff00 45%);
   /* the glass of dialogs, sheets, drawers, toasts and floating panels */
-  --sheet: #2b2b2dcc; --sheet-filter: blur(30px) saturate(1.8); --sheet-edge: inset 0 0 0 0.5px #ffffff26, inset 0 1px 0 #ffffff1f;
-  --toast-glass: #2b2b2dbf;
-  --menu-line: #00000099; --menu-separator: #ffffff1a;
-  --popup: #2c2c2c; --popup-line: #4a4a4a;
-  --tooltip: #383838; --tooltip-fg: #dfdfdf;
-  --track: #ffffff26; --slider-track: #ffffff26; --slider-thumb: #e0e0e0; --progress-track: #ffffff26;
-  --seg-track: #ffffff14; --seg-thumb: #ffffff38; --seg-edge: inset 0 0.5px 0 #ffffff26, 0 0 0 0.5px #00000033, 0 1px 1.5px #00000040;
-  --hover: #ffffff14; --pressed: #ffffff26;
-  --selection: color-mix(in srgb, var(--accent), #000000 22%); --selection-fg: #ffffff;
-  --tree-active: color-mix(in srgb, var(--accent), #000000 22%); --tree-odd: transparent; --tree-hover: #ffffff0f;
-  --sidebar: #2a2a2cbf; --sidebar-clear: #2a2a2c66; --titlebar: #323234cc;
-  --ok: #30d158; --warn: #ffd60a; --danger: #ff453a;
-  --shadow: rgba(0, 0, 0, 0.3);
-  --popup-shadow: 0 0 0 0.5px #00000099, 0 10px 30px rgba(0, 0, 0, 0.45); --dialog-shadow: 0 22px 60px rgba(0, 0, 0, 0.6);
-  --toast-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); --tooltip-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
-  --backdrop: rgba(0, 0, 0, 0.4);
-  --tab-indicator: transparent; --tab-hover: transparent;
-  --radius: 10;
-  --scrollbar-color: #ffffff4d; --scrollbar-size: 7; --scrollbar-radius: 3.5;
-  --tooltip-gap: 16; --popup-gap: 4;
+  --rf-sheet: #2b2b2dcc; --rf-sheet-filter: blur(30px) saturate(1.8); --rf-sheet-edge: inset 0 0 0 0.5px #ffffff26, inset 0 1px 0 #ffffff1f;
+  --rf-toast-glass: #2b2b2dbf;
+  --rf-menu-line: #00000099; --rf-menu-separator: #ffffff1a;
+  --rf-popup: #2c2c2c; --rf-popup-line: #4a4a4a;
+  --rf-tooltip: #383838; --rf-tooltip-fg: #dfdfdf;
+  --rf-track: #ffffff26; --rf-slider-track: #ffffff26; --rf-slider-thumb: #e0e0e0; --rf-progress-track: #ffffff26;
+  --rf-seg-track: #ffffff14; --rf-seg-thumb: #ffffff38; --rf-seg-edge: inset 0 0.5px 0 #ffffff26, 0 0 0 0.5px #00000033, 0 1px 1.5px #00000040;
+  --rf-hover: #ffffff14; --rf-pressed: #ffffff26;
+  --rf-selection: color-mix(in srgb, var(--rf-accent), #000000 22%); --rf-selection-fg: #ffffff;
+  --rf-tree-active: color-mix(in srgb, var(--rf-accent), #000000 22%); --rf-tree-odd: transparent; --rf-tree-hover: #ffffff0f;
+  --rf-sidebar: #2a2a2cbf; --rf-sidebar-clear: #2a2a2c66; --rf-titlebar: #323234cc;
+  --rf-ok: #30d158; --rf-warn: #ffd60a; --rf-danger: #ff453a;
+  --rf-shadow: rgba(0, 0, 0, 0.3);
+  --rf-popup-shadow: 0 0 0 0.5px #00000099, 0 10px 30px rgba(0, 0, 0, 0.45); --rf-dialog-shadow: 0 22px 60px rgba(0, 0, 0, 0.6);
+  --rf-toast-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); --rf-tooltip-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  --rf-backdrop: rgba(0, 0, 0, 0.4);
+  --rf-tab-indicator: transparent; --rf-tab-hover: transparent;
+  --rf-radius: 10;
+  --rf-scrollbar-color: #ffffff4d; --rf-scrollbar-size: 7; --rf-scrollbar-radius: 3.5;
+  --rf-tooltip-gap: 16; --rf-popup-gap: 4;
 
-  --grid-bg: #1e1e1e; --grid-stripe: #ffffff0a; --grid-header-bg: #1e1e1e; --grid-header-fg: #9b9b9b;
-  --grid-header-font-weight: normal; --grid-line: #3a3a3a; --grid-cell-line: transparent;
-  --grid-selection: #0a64c8aa; --grid-selection-inactive: #ffffff1f;
-  --grid-row-height: 22; --grid-header-height: 24; --grid-check-radius: 3.5;
-  --grid-scrollbar-size: 6; --grid-scrollbar-radius: 4; --grid-scrollbar-color: #ffffff4d; --grid-scrollbar-active-color: #ffffff80;
-  --grid-icon-sort-asc: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5 L6 4.5 L9 7.5"/></svg>';
-  --grid-icon-sort-desc: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 L6 7.5 L9 4.5"/></svg>';
-  --grid-icon-group-open: '<svg viewBox="0 0 12 12"><path d="M2.5 4 L9.5 4 L6 9 Z" fill="currentColor"/></svg>';
-  --grid-icon-group-closed: '<svg viewBox="0 0 12 12"><path d="M4 2.5 L9 6 L4 9.5 Z" fill="currentColor"/></svg>';
-  --grid-icon-check: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 7.4 L6 9.8 L10.4 4.4"/></svg>';
+  --rf-grid-bg: #1e1e1e; --rf-grid-stripe: #ffffff0a; --rf-grid-header-bg: #1e1e1e; --rf-grid-header-fg: #9b9b9b;
+  --rf-grid-header-font-weight: normal; --rf-grid-line: #3a3a3a; --rf-grid-cell-line: transparent;
+  --rf-grid-selection: #0a64c8aa; --rf-grid-selection-inactive: #ffffff1f;
+  --rf-grid-row-height: 22; --rf-grid-header-height: 24; --rf-grid-check-radius: 3.5;
+  --rf-grid-scrollbar-size: 6; --rf-grid-scrollbar-radius: 4; --rf-grid-scrollbar-color: #ffffff4d; --rf-grid-scrollbar-active-color: #ffffff80;
+  --rf-grid-icon-sort-asc: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5 L6 4.5 L9 7.5"/></svg>';
+  --rf-grid-icon-sort-desc: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 L6 7.5 L9 4.5"/></svg>';
+  --rf-grid-icon-group-open: '<svg viewBox="0 0 12 12"><path d="M2.5 4 L9.5 4 L6 9 Z" fill="currentColor"/></svg>';
+  --rf-grid-icon-group-closed: '<svg viewBox="0 0 12 12"><path d="M4 2.5 L9 6 L4 9.5 Z" fill="currentColor"/></svg>';
+  --rf-grid-icon-check: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 7.4 L6 9.8 L10.4 4.4"/></svg>';
 
-  --graph-bg: #1e1e1e; --graph-grid: #2a2a2a; --graph-node: #383838; --graph-header: #4a4a4a;
-  --graph-text: #dfdfdf; --graph-wire: #9b9b9b; --graph-node-radius: 9; --graph-shadow: #00000070;
-  --graph-control-bg: #383838; --graph-control-fg: #dfdfdf; --graph-control-line: #4a4a4a; --graph-control-radius: 8;
-  --graph-control-hover: #ffffff1c; --graph-control-active: #ffffff2e; --graph-control-shadow: 0 3px 10px #00000066;
+  --rf-graph-bg: #1e1e1e; --rf-graph-grid: #2a2a2a; --rf-graph-node: #383838; --rf-graph-header: #4a4a4a;
+  --rf-graph-text: #dfdfdf; --rf-graph-wire: #9b9b9b; --rf-graph-node-radius: 9; --rf-graph-shadow: #00000070;
+  --rf-graph-control-bg: #383838; --rf-graph-control-fg: #dfdfdf; --rf-graph-control-line: #4a4a4a; --rf-graph-control-radius: 8;
+  --rf-graph-control-hover: #ffffff1c; --rf-graph-control-active: #ffffff2e; --rf-graph-control-shadow: 0 3px 10px #00000066;
 
-  --code-bg: #1e1e1e; --code-gutter: #1e1e1e; --code-current-line: #2a2a2a; --code-selection: #0a4a9a;
+  --rf-code-bg: #1e1e1e; --rf-code-gutter: #1e1e1e; --rf-code-current-line: #2a2a2a; --rf-code-selection: #0a4a9a;
   /* line numbers the theme draws a little too dim (3:1 at least) */
-  --code-line-number: #737885;
-  --code-scrollbar-radius: 4; --code-popup-radius: 7;
-  --code-icon-fold-open: '<svg viewBox="0 0 12 12"><path d="M2.5 4 L9.5 4 L6 9 Z" fill="currentColor"/></svg>';
-  --code-icon-fold-closed: '<svg viewBox="0 0 12 12"><path d="M4 2.5 L9 6 L4 9.5 Z" fill="currentColor"/></svg>';
+  --rf-code-line-number: #737885;
+  --rf-code-scrollbar-radius: 4; --rf-code-popup-radius: 7;
+  --rf-code-icon-fold-open: '<svg viewBox="0 0 12 12"><path d="M2.5 4 L9.5 4 L6 9 Z" fill="currentColor"/></svg>';
+  --rf-code-icon-fold-closed: '<svg viewBox="0 0 12 12"><path d="M4 2.5 L9 6 L4 9.5 Z" fill="currentColor"/></svg>';
 }
 .light {
-  --bg: #f5f5f5; --panel: #ececec; --header: #e3e3e3; --line: #d1d1d1;
-  --fg: #262626; --muted: #6e6e6e;
-  --accent: var(--system-accent, #007aff); --accent-fg: #ffffff;
-  --accent-top: color-mix(in srgb, var(--accent), #ffffff 12%); --accent-press: color-mix(in srgb, var(--accent), #000000 15%);
-  --focus-ring: color-mix(in srgb, var(--accent) 50%, transparent);
-  --button: #ffffff; --button-press: #e2e2e2; --button-fg: #262626; --button-hover: #ffffff;
-  --button-edge: 0 0 0 0.5px #0000002e, 0 0.5px 1px #0000002e;
-  --default-edge: inset 0 0.5px 0 #ffffff33, 0 0 0 0.5px #0000001f, 0 0.5px 1px #00000033;
-  --control: #ffffff; --control-edge: 0 0 0 0.5px #00000047, 0 0.5px 1px #0000001f;
-  --switch-off: #0000001a; --knob: #ffffff; --knob-edge: 0 0 0 0.5px #0000002e, 0 1px 1.5px #00000040;
-  --field: #ffffff; --field-edge: 0 0 0 0.5px #00000038, inset 0 0.5px 0 #0000000f; --field-line: #00000038;
-  --menu: #f4f4f6bf; --menu-edge: inset 0 0 0 0.5px #ffffff80, inset 0 1px 0 #ffffffb3; --menu-line: #0000002e; --menu-separator: #0000001a;
-  --menu-sheen: linear-gradient(#ffffff66, #ffffff00 50%);
-  --sheet: #f6f6f8d4; --sheet-edge: inset 0 0 0 0.5px #ffffff99, inset 0 1px 0 #ffffffcc, 0 0 0 0.5px #0000001f;
-  --toast-glass: #f6f6f8c7;
-  --popup: #f6f6f6; --popup-line: #c9c9c9;
-  --tooltip: #f6f6f6; --tooltip-fg: #262626;
-  --track: #0000001a; --slider-track: #0000001a; --slider-thumb: #ffffff; --progress-track: #0000001a;
-  --seg-track: #0000000f; --seg-thumb: #ffffff; --seg-edge: 0 0 0 0.5px #0000001f, 0 0.5px 1.5px #00000033;
-  --hover: #0000000d; --pressed: #0000001c;
-  --selection: var(--accent); --selection-fg: #ffffff; --tree-active: var(--accent); --tree-odd: transparent; --tree-hover: #0000000a;
-  --sidebar: #e8e8eabf; --sidebar-clear: #e8e8ea66; --titlebar: #ececeecc;
-  --ok: #28a745; --warn: #c79400; --danger: #e0352b;
-  --shadow: rgba(0, 0, 0, 0.14);
-  --popup-shadow: 0 0 0 0.5px #0000002e, 0 10px 30px rgba(0, 0, 0, 0.2); --dialog-shadow: 0 22px 60px rgba(0, 0, 0, 0.3);
-  --toast-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); --tooltip-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
-  --backdrop: rgba(0, 0, 0, 0.25);
-  --scrollbar-color: #0000004d;
+  --rf-bg: #f5f5f5; --rf-panel: #ececec; --rf-header: #e3e3e3; --rf-line: #d1d1d1;
+  --rf-fg: #262626; --rf-muted: #6e6e6e;
+  --rf-accent: var(--rf-system-accent, #007aff); --rf-accent-fg: #ffffff;
+  --rf-accent-top: color-mix(in srgb, var(--rf-accent), #ffffff 12%); --rf-accent-press: color-mix(in srgb, var(--rf-accent), #000000 15%);
+  --rf-focus-ring: color-mix(in srgb, var(--rf-accent) 50%, transparent);
+  --rf-button: #ffffff; --rf-button-press: #e2e2e2; --rf-button-fg: #262626; --rf-button-hover: #ffffff;
+  --rf-button-edge: 0 0 0 0.5px #0000002e, 0 0.5px 1px #0000002e;
+  --rf-default-edge: inset 0 0.5px 0 #ffffff33, 0 0 0 0.5px #0000001f, 0 0.5px 1px #00000033;
+  --rf-control: #ffffff; --rf-control-edge: 0 0 0 0.5px #00000047, 0 0.5px 1px #0000001f;
+  --rf-switch-off: #0000001a; --rf-knob: #ffffff; --rf-knob-edge: 0 0 0 0.5px #0000002e, 0 1px 1.5px #00000040;
+  --rf-field: #ffffff; --rf-field-edge: 0 0 0 0.5px #00000038, inset 0 0.5px 0 #0000000f; --rf-field-line: #00000038;
+  --rf-menu: #f4f4f6bf; --rf-menu-edge: inset 0 0 0 0.5px #ffffff80, inset 0 1px 0 #ffffffb3; --rf-menu-line: #0000002e; --rf-menu-separator: #0000001a;
+  --rf-menu-sheen: linear-gradient(#ffffff66, #ffffff00 50%);
+  --rf-sheet: #f6f6f8d4; --rf-sheet-edge: inset 0 0 0 0.5px #ffffff99, inset 0 1px 0 #ffffffcc, 0 0 0 0.5px #0000001f;
+  --rf-toast-glass: #f6f6f8c7;
+  --rf-popup: #f6f6f6; --rf-popup-line: #c9c9c9;
+  --rf-tooltip: #f6f6f6; --rf-tooltip-fg: #262626;
+  --rf-track: #0000001a; --rf-slider-track: #0000001a; --rf-slider-thumb: #ffffff; --rf-progress-track: #0000001a;
+  --rf-seg-track: #0000000f; --rf-seg-thumb: #ffffff; --rf-seg-edge: 0 0 0 0.5px #0000001f, 0 0.5px 1.5px #00000033;
+  --rf-hover: #0000000d; --rf-pressed: #0000001c;
+  --rf-selection: var(--rf-accent); --rf-selection-fg: #ffffff; --rf-tree-active: var(--rf-accent); --rf-tree-odd: transparent; --rf-tree-hover: #0000000a;
+  --rf-sidebar: #e8e8eabf; --rf-sidebar-clear: #e8e8ea66; --rf-titlebar: #ececeecc;
+  --rf-ok: #28a745; --rf-warn: #c79400; --rf-danger: #e0352b;
+  --rf-shadow: rgba(0, 0, 0, 0.14);
+  --rf-popup-shadow: 0 0 0 0.5px #0000002e, 0 10px 30px rgba(0, 0, 0, 0.2); --rf-dialog-shadow: 0 22px 60px rgba(0, 0, 0, 0.3);
+  --rf-toast-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); --rf-tooltip-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  --rf-backdrop: rgba(0, 0, 0, 0.25);
+  --rf-scrollbar-color: #0000004d;
 
-  --grid-bg: #ffffff; --grid-stripe: #00000009; --grid-header-bg: #ffffff; --grid-header-fg: #6e6e6e;
-  --grid-line: #dedede; --grid-selection: #0a70e855; --grid-selection-inactive: #00000014;
-  --grid-scrollbar-color: #0000004d; --grid-scrollbar-active-color: #00000080;
+  --rf-grid-bg: #ffffff; --rf-grid-stripe: #00000009; --rf-grid-header-bg: #ffffff; --rf-grid-header-fg: #6e6e6e;
+  --rf-grid-line: #dedede; --rf-grid-selection: #0a70e855; --rf-grid-selection-inactive: #00000014;
+  --rf-grid-scrollbar-color: #0000004d; --rf-grid-scrollbar-active-color: #00000080;
 
-  --graph-bg: #f6f6f6; --graph-grid: #e6e6e6; --graph-node: #ffffff; --graph-header: #e9e9e9;
-  --graph-text: #262626; --graph-wire: #8e8e8e; --graph-shadow: #0000002e;
-  --graph-control-bg: #ffffff; --graph-control-fg: #262626; --graph-control-line: #e3e3e3; --graph-control-radius: 8;
-  --graph-control-hover: #0000000f; --graph-control-active: #0000001c; --graph-control-shadow: 0 2px 8px #00000024;
+  --rf-graph-bg: #f6f6f6; --rf-graph-grid: #e6e6e6; --rf-graph-node: #ffffff; --rf-graph-header: #e9e9e9;
+  --rf-graph-text: #262626; --rf-graph-wire: #8e8e8e; --rf-graph-shadow: #0000002e;
+  --rf-graph-control-bg: #ffffff; --rf-graph-control-fg: #262626; --rf-graph-control-line: #e3e3e3; --rf-graph-control-radius: 8;
+  --rf-graph-control-hover: #0000000f; --rf-graph-control-active: #0000001c; --rf-graph-control-shadow: 0 2px 8px #00000024;
 
-  --code-bg: #ffffff; --code-gutter: #ffffff; --code-current-line: #f2f6fc; --code-selection: #b3d7ff;
-  --code-line-number: #80868f; --code-string: #3f8a3e;
+  --rf-code-bg: #ffffff; --rf-code-gutter: #ffffff; --rf-code-current-line: #f2f6fc; --rf-code-selection: #b3d7ff;
+  --rf-code-line-number: #80868f; --rf-code-string: #3f8a3e;
 }
 /* the system font of macOS (SF Pro: the file names it ".SF NS" or
    "System Font"), else Helvetica Neue */
-:root, .dark, .light { color: var(--fg); font-family: ".SF NS", "System Font", "SF Pro Text", "SF Pro", "Helvetica Neue", "Inter", sans; font-size: 13 }
+:root, .dark, .light { color: var(--rf-fg); font-family: ".SF NS", "System Font", "SF Pro Text", "SF Pro", "Helvetica Neue", "Inter", sans; font-size: 13 }
 
 /* ---- push buttons: 20 points high, a flat fill, a radius of 5 ------------- */
 
 button, dialog-button { height: 20; padding: 0 11; gap: 5; border-radius: 5; border-width: 0;
-                        background-color: var(--button); color: var(--button-fg); box-shadow: var(--button-edge) }
+                        background-color: var(--rf-button); color: var(--rf-button-fg); box-shadow: var(--rf-button-edge) }
 dialog-button { min-width: 68; padding: 0 11; justify-content: center }
-button:hover, dialog-button:hover { background-color: var(--button) }
-button:active, dialog-button:active { background-color: var(--button-press) }
-button:focus-visible, dialog-button:focus-visible { box-shadow: var(--button-edge), 0 0 0 3px var(--focus-ring) }
+button:hover, dialog-button:hover { background-color: var(--rf-button) }
+button:active, dialog-button:active { background-color: var(--rf-button-press) }
+button:focus-visible, dialog-button:focus-visible { box-shadow: var(--rf-button-edge), 0 0 0 3px var(--rf-focus-ring) }
 dialog-button:focus { border-color: transparent }
 /* the default button: the accent color with white text */
-button.primary, dialog-button[default] { background-color: var(--accent-top); background-gradient-to: var(--accent);
-                                         color: var(--accent-fg); box-shadow: var(--default-edge) }
-button.primary:hover, dialog-button[default]:hover { background-color: var(--accent-top) }
-button.primary:active, dialog-button[default]:active { background-color: var(--accent-press); background-gradient-to: var(--accent-press) }
-button.primary:focus-visible, dialog-button[default]:focus-visible { box-shadow: var(--default-edge), 0 0 0 3px var(--focus-ring) }
+button.primary, dialog-button[default] { background-color: var(--rf-accent-top); background-gradient-to: var(--rf-accent);
+                                         color: var(--rf-accent-fg); box-shadow: var(--rf-default-edge) }
+button.primary:hover, dialog-button[default]:hover { background-color: var(--rf-accent-top) }
+button.primary:active, dialog-button[default]:active { background-color: var(--rf-accent-press); background-gradient-to: var(--rf-accent-press) }
+button.primary:focus-visible, dialog-button[default]:focus-visible { box-shadow: var(--rf-default-edge), 0 0 0 3px var(--rf-focus-ring) }
 dialog-button[default]:focus { border-color: transparent }
 button:disabled, checkbox:disabled, toggle:disabled, radio:disabled, slider:disabled, select:disabled, input:disabled,
 number-field:disabled, combo-box:disabled, segmented:disabled, date-picker:disabled, time-picker:disabled, color-picker:disabled,
@@ -157,63 +157,63 @@ search-field:disabled, password-field:disabled, textarea:disabled { opacity: 0.4
 /* toolbar: flat buttons that darken */
 toolbar { gap: 3; padding: 3 }
 toolbar > button { height: 24; padding: 0 8; border-radius: 6; background-color: transparent; background-gradient-to: none;
-                   color: var(--fg); box-shadow: none }
-toolbar > button:hover { background-color: var(--hover) }
-toolbar > button:active { background-color: var(--pressed); background-gradient-to: none }
-toolbar > button:checked { background-color: var(--pressed); color: var(--fg) }
+                   color: var(--rf-fg); box-shadow: none }
+toolbar > button:hover { background-color: var(--rf-hover) }
+toolbar > button:active { background-color: var(--rf-pressed); background-gradient-to: none }
+toolbar > button:checked { background-color: var(--rf-pressed); color: var(--rf-fg) }
 toolbar > button:focus { border-color: transparent }
-toolbar > button:focus-visible { box-shadow: 0 0 0 3px var(--focus-ring) }
-toolbar-separator { background-color: var(--line) }
+toolbar > button:focus-visible { box-shadow: 0 0 0 3px var(--rf-focus-ring) }
+toolbar-separator { background-color: var(--rf-line) }
 toolbar-overflow { border-radius: 6 }
-toolbar-overflow:hover, toolbar-overflow.open, toolbar-overflow:focus { background-color: var(--hover) }
+toolbar-overflow:hover, toolbar-overflow.open, toolbar-overflow:focus { background-color: var(--rf-hover) }
 
 /* ---- popup button (select) and combo box: a cap with the up-down chevron -- */
 
-select { height: var(--select-height, 20); padding: 0 2 0 9; gap: 6; border-radius: 5; border-width: 0; background-color: var(--button); color: var(--button-fg);
-         box-shadow: var(--button-edge) }
-select:hover, select.open { background-color: var(--button) }
+select { height: var(--rf-select-height, 20); padding: 0 2 0 9; gap: 6; border-radius: 5; border-width: 0; background-color: var(--rf-button); color: var(--rf-button-fg);
+         box-shadow: var(--rf-button-edge) }
+select:hover, select.open { background-color: var(--rf-button) }
 select:focus { border-color: transparent }
-select:focus-visible { box-shadow: var(--button-edge), 0 0 0 3px var(--focus-ring) }
-select::part(arrow) { width: 16; height: 16; border-radius: 4; background-color: var(--accent-top); background-gradient-to: var(--accent); color: var(--accent-fg);
+select:focus-visible { box-shadow: var(--rf-button-edge), 0 0 0 3px var(--rf-focus-ring) }
+select::part(arrow) { width: 16; height: 16; border-radius: 4; background-color: var(--rf-accent-top); background-gradient-to: var(--rf-accent); color: var(--rf-accent-fg);
                 icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 6.4 L8 3.8 L10.8 6.4 M5.2 9.6 L8 12.2 L10.8 9.6"/></svg>' }
 [dir=rtl] select { padding: 0 9 0 2 }
 
 /* text fields: a well with a thin line; the focus ring is outside, the line stays */
 combo-box, date-picker, time-picker, number-field, search-field, password-field, input, textarea, color-hex, prop-search, tree-rename,
-.dialog-input, .prop-input { border-radius: 3; border-width: 0; background-color: var(--field); box-shadow: var(--field-edge) }
+.dialog-input, .prop-input { border-radius: 3; border-width: 0; background-color: var(--rf-field); box-shadow: var(--rf-field-edge) }
 /* (the line of an input sits in the middle of its box, as in browsers) */
 input { height: 22; padding: 3 6; cursor: text; overflow: hidden }
 .dialog-input { height: 22; padding: 3 6 }
 textarea { padding: 4 6; cursor: text }
 combo-box:hover, date-picker:hover, time-picker:hover { border-color: transparent }
-number-field:hover { background-color: var(--field) }
+number-field:hover { background-color: var(--rf-field) }
 input:focus, textarea:focus, combo-box.open, date-picker.open, number-field:focus, number-field.editing, search-field.focused,
 password-field.focused, color-hex:focus, prop-search:focus, .dialog-input:focus, .prop-input:focus {
-  border-color: transparent; box-shadow: var(--field-edge), 0 0 0 3px var(--focus-ring) }
+  border-color: transparent; box-shadow: var(--rf-field-edge), 0 0 0 3px var(--rf-focus-ring) }
 prop-search:hover, .prop-input:hover { border-color: transparent }
 input:user-invalid, textarea:user-invalid,
 select:user-invalid, combo-box:user-invalid, number-field:user-invalid, date-picker:user-invalid, time-picker:user-invalid {
-  box-shadow: 0 0 0 1px var(--danger) }
+  box-shadow: 0 0 0 1px var(--rf-danger) }
 combo-box { height: 22; padding: 0 3 0 0 }
-combo-box::part(arrow) { width: 16; height: 16; padding: 0; border-radius: 4; background-color: var(--accent-top); background-gradient-to: var(--accent); color: var(--accent-fg);
+combo-box::part(arrow) { width: 16; height: 16; padding: 0; border-radius: 4; background-color: var(--rf-accent-top); background-gradient-to: var(--rf-accent); color: var(--rf-accent-fg);
               icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.8 6.6 L8 9.8 L11.2 6.6"/></svg>' }
-combo-arrow:hover { color: var(--accent-fg); background-color: var(--accent-top) }
+combo-arrow:hover { color: var(--rf-accent-fg); background-color: var(--rf-accent-top) }
 date-button { border-radius: 4 }
-date-button:hover, search-clear:hover, password-toggle:hover, password-toggle:focus { background-color: var(--hover) }
+date-button:hover, search-clear:hover, password-toggle:hover, password-toggle:focus { background-color: var(--rf-hover) }
 /* the search field is round at the ends */
 search-field, password-field { height: 22; border-radius: 6 }
 search-field { border-radius: 11 }
 date-picker, time-picker { height: 22 }
 /* the stepper: two small arrows in a button */
 number-field { height: 22 }
-number-arrow { background-color: var(--button); color: var(--button-fg); border-radius: 4 }
-number-arrow:hover { background-color: var(--button) }
-number-arrow:active { background-color: var(--button-press) }
+number-arrow { background-color: var(--rf-button); color: var(--rf-button-fg); border-radius: 4 }
+number-arrow:hover { background-color: var(--rf-button) }
+number-arrow:active { background-color: var(--rf-button-press) }
 number-field, date-input, time-picker { font-family: "SF Mono", "Menlo", mono }
-time-segment:focus { background-color: var(--accent); color: var(--accent-fg) }
-color-picker { height: 22; border-radius: 5; border-width: 0; background-color: var(--button); box-shadow: var(--button-edge) }
+time-segment:focus { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
+color-picker { height: 22; border-radius: 5; border-width: 0; background-color: var(--rf-button); box-shadow: var(--rf-button-edge) }
 color-picker:hover, color-picker.open { border-color: transparent }
-color-picker:focus-visible { box-shadow: var(--button-edge), 0 0 0 3px var(--focus-ring) }
+color-picker:focus-visible { box-shadow: var(--rf-button-edge), 0 0 0 3px var(--rf-focus-ring) }
 color-swatch { border-radius: 3 }
 color-sv, color-hue { border-radius: 5 }
 
@@ -221,56 +221,56 @@ color-sv, color-hue { border-radius: 5 }
 
 /* The menu material: a tint over a blur of what is behind, a hairline
    inside and a dark line and a shadow outside. */
-popup { padding: 5; border-radius: 8; border-width: 0; background-color: var(--menu); background-image: var(--menu-sheen);
-        backdrop-filter: var(--menu-filter, blur(24px) saturate(2)); box-shadow: var(--menu-edge), var(--popup-shadow) }
+popup { padding: 5; border-radius: 8; border-width: 0; background-color: var(--rf-menu); background-image: var(--rf-menu-sheen);
+        backdrop-filter: var(--rf-menu-filter, blur(24px) saturate(2)); box-shadow: var(--rf-menu-edge), var(--rf-popup-shadow) }
 /* the code editor's lists and the popovers of the app (classes) */
 native-popup, native-popup-details, .popover, .command-palette {
-  border-width: 0; background-color: var(--menu); background-image: var(--menu-sheen);
-  backdrop-filter: var(--menu-filter, blur(24px) saturate(2)); box-shadow: var(--menu-edge), var(--popup-shadow) }
-.popover, .command-palette { border-radius: 10; color: var(--fg) }
+  border-width: 0; background-color: var(--rf-menu); background-image: var(--rf-menu-sheen);
+  backdrop-filter: var(--rf-menu-filter, blur(24px) saturate(2)); box-shadow: var(--rf-menu-edge), var(--rf-popup-shadow) }
+.popover, .command-palette { border-radius: 10; color: var(--rf-fg) }
 popup-item { height: 22; padding: 0 10 0 8; border-radius: 4 }
-popup-item:hover, popup-item.highlight { background-color: var(--accent); color: var(--accent-fg) }
-popup-separator { margin: 5 10; background-color: var(--menu-separator) }
+popup-item:hover, popup-item.highlight { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
+popup-separator { margin: 5 10; background-color: var(--rf-menu-separator) }
 .popup-check { icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.4 L6.8 11.2 L12 5"/></svg>' }
 menu-bar { gap: 0 }
 menu { height: 22; padding: 0 9; border-radius: 5 }
 menu:hover { background-color: transparent }
-menu.open { background-color: var(--pressed) }
+menu.open { background-color: var(--rf-pressed) }
 /* the tooltip of macOS: a small light chip on the light side, a gray one on the dark side */
-tooltip { padding: 3 7; border-radius: 6; border-width: 0; background-color: var(--tooltip); color: var(--tooltip-fg); font-size: 12;
-          box-shadow: 0 0 0 0.5px var(--menu-line), var(--tooltip-shadow) }
+tooltip { padding: 3 7; border-radius: 6; border-width: 0; background-color: var(--rf-tooltip); color: var(--rf-tooltip-fg); font-size: 12;
+          box-shadow: 0 0 0 0.5px var(--rf-menu-line), var(--rf-tooltip-shadow) }
 
 /* ---- checkbox, radio, switch ---------------------------------------------- */
 
 checkbox, radio { gap: 6; height: 18 }
-check-box { width: 14; height: 14; border-radius: 3.5; border-width: 0; background-color: var(--control); box-shadow: var(--control-edge); color: var(--accent-fg) }
+check-box { width: 14; height: 14; border-radius: 3.5; border-width: 0; background-color: var(--rf-control); box-shadow: var(--rf-control-edge); color: var(--rf-accent-fg) }
 checkbox::part(mark) { width: 10; height: 10;
               icon: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3.4 7.4 L6 10 L10.6 4.2"/></svg>' }
 checkbox:hover check-box { border-color: transparent }
-checkbox:checked check-box { background-color: -rf-accent(var(--accent-top)); background-gradient-to: -rf-accent(var(--accent)); box-shadow: var(--default-edge) }
+checkbox:checked check-box { background-color: -rf-accent(var(--rf-accent-top)); background-gradient-to: -rf-accent(var(--rf-accent)); box-shadow: var(--rf-default-edge) }
 /* mixed: the accent with a dash */
-checkbox.mixed check-box, checkbox:indeterminate check-box { background-color: -rf-accent(var(--accent-top)); background-gradient-to: -rf-accent(var(--accent)); border-color: transparent; box-shadow: var(--default-edge) }
+checkbox.mixed check-box, checkbox:indeterminate check-box { background-color: -rf-accent(var(--rf-accent-top)); background-gradient-to: -rf-accent(var(--rf-accent)); border-color: transparent; box-shadow: var(--rf-default-edge) }
 checkbox.mixed::part(mark), checkbox:indeterminate::part(mark) { opacity: 1;
   icon: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M3.8 7 L10.2 7"/></svg>' }
-checkbox:focus-visible check-box { box-shadow: var(--control-edge), 0 0 0 3px var(--focus-ring) }
-radio-circle { width: 14; height: 14; border-radius: 7; border-width: 0; background-color: var(--control); box-shadow: var(--control-edge) }
+checkbox:focus-visible check-box { box-shadow: var(--rf-control-edge), 0 0 0 3px var(--rf-focus-ring) }
+radio-circle { width: 14; height: 14; border-radius: 7; border-width: 0; background-color: var(--rf-control); box-shadow: var(--rf-control-edge) }
 radio-dot { width: 6; height: 6; border-radius: 3 }
 radio:hover radio-circle, radio:focus radio-circle { border-color: transparent }
-radio:checked radio-circle { background-color: -rf-accent(var(--accent-top)); background-gradient-to: -rf-accent(var(--accent)); box-shadow: var(--default-edge) }
-radio:focus-visible radio-circle { box-shadow: var(--control-edge), 0 0 0 3px var(--focus-ring) }
+radio:checked radio-circle { background-color: -rf-accent(var(--rf-accent-top)); background-gradient-to: -rf-accent(var(--rf-accent)); box-shadow: var(--rf-default-edge) }
+radio:focus-visible radio-circle { box-shadow: var(--rf-control-edge), 0 0 0 3px var(--rf-focus-ring) }
 /* (after the checked rules, which are as strong: a wrong value shows on a checked box too) */
-checkbox:user-invalid check-box, toggle:user-invalid toggle-track, radio-group:user-invalid radio-circle { box-shadow: 0 0 0 1px var(--danger) }
+checkbox:user-invalid check-box, toggle:user-invalid toggle-track, radio-group:user-invalid radio-circle { box-shadow: 0 0 0 1px var(--rf-danger) }
 /* the switch: the small size of AppKit, 26 x 15 points; the knob slides
    and the track fades to the accent color */
 toggle { gap: 6; height: 18 }
-toggle-track { width: 26; height: 15; border-radius: 7.5; border-width: 0; background-color: var(--switch-off);
+toggle-track { width: 26; height: 15; border-radius: 7.5; border-width: 0; background-color: var(--rf-switch-off);
                box-shadow: inset 0 0 0 0.5px #0000001a; transition: background-color 200ms ease }
-toggle-knob { top: 1; left: 1; width: 13; height: 13; border-radius: 6.5; background-color: var(--knob); box-shadow: var(--knob-edge);
+toggle-knob { top: 1; left: 1; width: 13; height: 13; border-radius: 6.5; background-color: var(--rf-knob); box-shadow: var(--rf-knob-edge);
               transition: left 200ms ease }
-toggle:checked toggle-track { background-color: -rf-accent(var(--accent)) }
+toggle:checked toggle-track { background-color: -rf-accent(var(--rf-accent)) }
 /* (:where: as weak as a plain `toggle-knob`, so an app's own rule for the knob wins) */
-:where(toggle:checked) toggle-knob { left: 12; background-color: var(--knob) }
-toggle:focus-visible toggle-track { box-shadow: 0 0 0 3px var(--focus-ring) }
+:where(toggle:checked) toggle-knob { left: 12; background-color: var(--rf-knob) }
+toggle:focus-visible toggle-track { box-shadow: 0 0 0 3px var(--rf-focus-ring) }
 [dir=rtl] toggle-knob { left: 12 }
 [dir=rtl] toggle:checked toggle-knob { left: 1 }
 
@@ -279,74 +279,74 @@ toggle:focus-visible toggle-track { box-shadow: 0 0 0 3px var(--focus-ring) }
 slider { height: 20 }
 slider-track { height: 4; border-radius: 2 }
 slider-rail { right: 20 }
-slider-thumb { width: 20; border-radius: 10; border-width: 0; background-color: var(--slider-thumb); box-shadow: var(--knob-edge) }
-slider:hover slider-thumb, slider:focus slider-thumb { background-color: var(--slider-thumb); box-shadow: var(--knob-edge) }
-slider:active slider-thumb { background-color: var(--slider-thumb); box-shadow: var(--knob-edge) }
-slider:focus-visible slider-thumb { box-shadow: var(--knob-edge), 0 0 0 3px var(--focus-ring) }
+slider-thumb { width: 20; border-radius: 10; border-width: 0; background-color: var(--rf-slider-thumb); box-shadow: var(--rf-knob-edge) }
+slider:hover slider-thumb, slider:focus slider-thumb { background-color: var(--rf-slider-thumb); box-shadow: var(--rf-knob-edge) }
+slider:active slider-thumb { background-color: var(--rf-slider-thumb); box-shadow: var(--rf-knob-edge) }
+slider:focus-visible slider-thumb { box-shadow: var(--rf-knob-edge), 0 0 0 3px var(--rf-focus-ring) }
 
 /* ---- segmented control and tabs: a raised segment on a sunken track ------ */
 
-segmented { height: 22; padding: 1; border-radius: 6; border-width: 0; background-color: var(--seg-track) }
-segment { padding: 0 11; border-radius: 5; color: var(--fg) }
-segment:hover { color: var(--fg) }
-segment:checked { color: var(--fg) }
-segment:focus-visible { box-shadow: 0 0 0 3px var(--focus-ring) }
-segmented-thumb { top: 1; bottom: 1; border-radius: 5; background-color: var(--seg-thumb); box-shadow: var(--seg-edge) }
-tab-strip { height: 24; padding: 1; border-radius: 6; background-color: var(--seg-track) }
-tab-button { padding: 0 12; border-radius: 5; color: var(--fg) }
+segmented { height: 22; padding: 1; border-radius: 6; border-width: 0; background-color: var(--rf-seg-track) }
+segment { padding: 0 11; border-radius: 5; color: var(--rf-fg) }
+segment:hover { color: var(--rf-fg) }
+segment:checked { color: var(--rf-fg) }
+segment:focus-visible { box-shadow: 0 0 0 3px var(--rf-focus-ring) }
+segmented-thumb { top: 1; bottom: 1; border-radius: 5; background-color: var(--rf-seg-thumb); box-shadow: var(--rf-seg-edge) }
+tab-strip { height: 24; padding: 1; border-radius: 6; background-color: var(--rf-seg-track) }
+tab-button { padding: 0 12; border-radius: 5; color: var(--rf-fg) }
 tab-button:hover, tab-button:focus { background-color: transparent }
-tab-button.active { background-color: var(--seg-thumb); box-shadow: var(--seg-edge) }
-tab-button:focus-visible { box-shadow: 0 0 0 3px var(--focus-ring) }
+tab-button.active { background-color: var(--rf-seg-thumb); box-shadow: var(--rf-seg-edge) }
+tab-button:focus-visible { box-shadow: 0 0 0 3px var(--rf-focus-ring) }
 tab-indicator { height: 0 }
 tab-close { width: 14; height: 14; border-radius: 7 }
-tab-close:hover { background-color: var(--pressed) }
+tab-close:hover { background-color: var(--rf-pressed) }
 tab { padding: 10 4 }
 
 /* ---- disclosure: filled triangles ------------------------------------------ */
 
 accordion-header { background-color: transparent; border-radius: 5 }
-accordion-header:hover { background-color: var(--hover) }
-accordion-arrow, .prop-twirl { --icon-size: 10;
+accordion-header:hover { background-color: var(--rf-hover) }
+accordion-arrow, .prop-twirl { --rf-icon-size: 10;
   icon: '<svg viewBox="0 0 12 12"><path d="M2.5 4 L9.5 4 L6 9 Z" fill="currentColor"/></svg>' }
-tree-twirl { --icon-size: 14; icon: '<svg viewBox="0 0 14 14"><path d="M5 3.5 L10 7 L5 10.5 Z" fill="currentColor"/></svg>' }
+tree-twirl { --rf-icon-size: 14; icon: '<svg viewBox="0 0 14 14"><path d="M5 3.5 L10 7 L5 10.5 Z" fill="currentColor"/></svg>' }
 tree-row.open tree-twirl { icon: '<svg viewBox="0 0 14 14"><path d="M3.5 5 L10.5 5 L7 10 Z" fill="currentColor"/></svg>' }
 prop-category { background-color: transparent; border-radius: 5 }
-prop-category:focus { background-color: var(--hover) }
-prop-row.group:hover, prop-row.group:focus { background-color: var(--hover) }
-.prop-browse { border-radius: 5; border-width: 0; background-color: var(--button); box-shadow: var(--button-edge) }
-.prop-browse:hover { background-color: var(--button-press) }
+prop-category:focus { background-color: var(--rf-hover) }
+prop-row.group:hover, prop-row.group:focus { background-color: var(--rf-hover) }
+.prop-browse { border-radius: 5; border-width: 0; background-color: var(--rf-button); box-shadow: var(--rf-button-edge) }
+.prop-browse:hover { background-color: var(--rf-button-press) }
 
 /* ---- tree, sidebar ----------------------------------------------------------- */
 
 tree-row { border-radius: 5 }
-tree-row.selected, tree-row.active { background-color: var(--selection); color: var(--selection-fg) }
-tree-row.selected tree-twirl, tree-row.active tree-twirl, tree-row.selected tree-toggle, tree-row.active tree-toggle { color: var(--selection-fg) }
+tree-row.selected, tree-row.active { background-color: var(--rf-selection); color: var(--rf-selection-fg) }
+tree-row.selected tree-twirl, tree-row.active tree-twirl, tree-row.selected tree-toggle, tree-row.active tree-toggle { color: var(--rf-selection-fg) }
 tree-row.drop-into { border-radius: 5 }
-tree-columns { background-color: transparent; color: var(--muted) }
+tree-columns { background-color: transparent; color: var(--rf-muted) }
 /* a sidebar and a title bar of glass (classes for the app to use). In a
    window with a material of the system (the CSS property window-material)
    the sidebar lets more of it through, as the sidebars of macOS do. */
-.sidebar { background-color: var(--sidebar); backdrop-filter: var(--sheet-filter) }
-.titlebar { background-color: var(--titlebar); backdrop-filter: var(--sheet-filter); box-shadow: inset 0 -0.5px 0 var(--line) }
-@media (window-material: any) { .sidebar { background-color: var(--sidebar-clear) } }
+.sidebar { background-color: var(--rf-sidebar); backdrop-filter: var(--rf-sheet-filter) }
+.titlebar { background-color: var(--rf-titlebar); backdrop-filter: var(--rf-sheet-filter); box-shadow: inset 0 -0.5px 0 var(--rf-line) }
+@media (window-material: any) { .sidebar { background-color: var(--rf-sidebar-clear) } }
 
 /* ---- progress, spinner, breadcrumbs, ruler ------------------------------- */
 
 progress { height: 6; border-radius: 3 }
 progress-fill { border-radius: 3 }
-spinner { color: var(--muted);
+spinner { color: var(--rf-muted);
   icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 1.5 L8 4.5"/><path d="M12.6 3.4 L10.5 5.5" opacity="0.88"/><path d="M14.5 8 L11.5 8" opacity="0.76"/><path d="M12.6 12.6 L10.5 10.5" opacity="0.64"/><path d="M8 14.5 L8 11.5" opacity="0.52"/><path d="M3.4 12.6 L5.5 10.5" opacity="0.4"/><path d="M1.5 8 L4.5 8" opacity="0.28"/><path d="M3.4 3.4 L5.5 5.5" opacity="0.16"/></svg>' }
 crumb { border-radius: 5 }
-crumb:hover, crumb:focus, crumb-more:hover, crumb-more.open, crumb-more:focus { background-color: var(--hover) }
-time-ruler { background-color: var(--header) }
+crumb:hover, crumb:focus, crumb-more:hover, crumb-more.open, crumb-more:focus { background-color: var(--rf-hover) }
+time-ruler { background-color: var(--rf-header) }
 ruler-badge { border-radius: 4 }
 
 /* ---- dialogs and toasts ------------------------------------------------------ */
 
 /* dialogs, sheets and drawers: the thick glass of macOS's sheets */
-dialog { padding: 0 20 18 20; gap: 12; border-radius: 12; border-width: 0; background-color: var(--sheet);
-         backdrop-filter: var(--sheet-filter); box-shadow: var(--sheet-edge), var(--dialog-shadow) }
-drawer { background-color: var(--sheet); backdrop-filter: var(--sheet-filter); box-shadow: var(--sheet-edge), var(--drawer-shadow, 0 0 28px rgba(0, 0, 0, 0.45)) }
+dialog { padding: 0 20 18 20; gap: 12; border-radius: 12; border-width: 0; background-color: var(--rf-sheet);
+         backdrop-filter: var(--rf-sheet-filter); box-shadow: var(--rf-sheet-edge), var(--rf-dialog-shadow) }
+drawer { background-color: var(--rf-sheet); backdrop-filter: var(--rf-sheet-filter); box-shadow: var(--rf-sheet-edge), var(--rf-drawer-shadow, 0 0 28px rgba(0, 0, 0, 0.45)) }
 /* the close button is a red dot at the left; its cross shows under the pointer */
 dialog-header { flex-direction: row-reverse; height: 36; margin: 0 -8; gap: 8 }
 dialog-title { padding: 0 20 0 0; text-align: center; font-size: 13 }
@@ -356,39 +356,39 @@ dialog-close:hover { color: #6e1a14; background-color: #ff5f57 }
 [dir=rtl] dialog-title { padding: 0 0 0 20 }
 dialog-buttons { gap: 10 }
 /* toasts: glass cards, like the notifications of macOS */
-toast { padding: 10 10 10 14; border-radius: 14; border-width: 0; background-color: var(--toast-glass);
-        backdrop-filter: var(--sheet-filter); box-shadow: var(--sheet-edge), var(--toast-shadow) }
+toast { padding: 10 10 10 14; border-radius: 14; border-width: 0; background-color: var(--rf-toast-glass);
+        backdrop-filter: var(--rf-sheet-filter); box-shadow: var(--rf-sheet-edge), var(--rf-toast-shadow) }
 toast-action { border-radius: 6; font-weight: normal }
-toast-action:hover, toast-close:hover { background-color: var(--hover) }
+toast-action:hover, toast-close:hover { background-color: var(--rf-hover) }
 toast-close { border-radius: 10 }
 
 /* ---- calendar ---------------------------------------------------------------- */
 
 calendar-day { border-radius: 13 }
 /* the chosen day keeps its accent fill under the pointer (the hover rule above would hide its text) */
-calendar-day.selected:hover { background-color: var(--accent) }
-calendar-day:hover, calendar-nav:hover, calendar-today:hover { background-color: var(--hover) }
+calendar-day.selected:hover { background-color: var(--rf-accent) }
+calendar-day:hover, calendar-nav:hover, calendar-today:hover { background-color: var(--rf-hover) }
 calendar-nav { border-radius: 6 }
 calendar-today { border-radius: 6 }
 
 /* ---- dock --------------------------------------------------------------------- */
 
-dock-area { background-color: var(--panel) }
-dock-float { border-width: 0; background-color: var(--sheet); backdrop-filter: var(--sheet-filter); box-shadow: var(--sheet-edge), var(--popup-shadow) }
-dock-tabs { height: 24; padding: 2 6 2 2; gap: 2; background-color: var(--header) }
-dock-tab { padding: 0 10; align-items: center; border-radius: 5; color: var(--muted) }
-dock-tab:hover { color: var(--fg) }
-dock-tab.active { background-color: var(--pressed); color: var(--fg) }
+dock-area { background-color: var(--rf-panel) }
+dock-float { border-width: 0; background-color: var(--rf-sheet); backdrop-filter: var(--rf-sheet-filter); box-shadow: var(--rf-sheet-edge), var(--rf-popup-shadow) }
+dock-tabs { height: 24; padding: 2 6 2 2; gap: 2; background-color: var(--rf-header) }
+dock-tab { padding: 0 10; align-items: center; border-radius: 5; color: var(--rf-muted) }
+dock-tab:hover { color: var(--rf-fg) }
+dock-tab.active { background-color: var(--rf-pressed); color: var(--rf-fg) }
 dock-max { width: 10; height: 10; align-self: center; border-radius: 5; background-color: #28c840 }
 dock-area.maximized dock-max { background-color: #febc2e }
-dock-handle { background-color: var(--line) }
-dock-handle:hover, dock-handle:active { background-color: var(--accent) }
-.dock-ghost { padding: 3 10; border-radius: 6; background-color: var(--accent); color: var(--accent-fg); opacity: 0.85 }
-.dock-drop { border-radius: 6; border-width: 1; border-color: var(--accent); background-color: var(--focus-ring) }
+dock-handle { background-color: var(--rf-line) }
+dock-handle:hover, dock-handle:active { background-color: var(--rf-accent) }
+.dock-ghost { padding: 3 10; border-radius: 6; background-color: var(--rf-accent); color: var(--rf-accent-fg); opacity: 0.85 }
+.dock-drop { border-radius: 6; border-width: 1; border-color: var(--rf-accent); background-color: var(--rf-focus-ring) }
 .dock-enter { transition: flex-grow 150ms ease-out, flex-basis 150ms ease-out }
 
 /* data-grid editors */
-.grid-editor { border-color: var(--accent-top) }
+.grid-editor { border-color: var(--rf-accent-top) }
 select.grid-editor { background-gradient-to: none; box-shadow: none; border-radius: 0 }
 
 /* ---- less glass ------------------------------------------------------------- */
@@ -397,8 +397,8 @@ select.grid-editor { background-gradient-to: none; box-shadow: none; border-radi
    is opaque. (renderfi answers prefers-reduced-transparency with
    no-preference for now; prefers-contrast follows the system.) */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  popup, native-popup, native-popup-details, .popover, .command-palette { background-color: var(--popup); background-image: none; backdrop-filter: none }
-  dialog, drawer, toast, dock-float { background-color: var(--popup); backdrop-filter: none }
-  .sidebar { background-color: var(--panel); backdrop-filter: none }
-  .titlebar { background-color: var(--header); backdrop-filter: none }
+  popup, native-popup, native-popup-details, .popover, .command-palette { background-color: var(--rf-popup); background-image: none; backdrop-filter: none }
+  dialog, drawer, toast, dock-float { background-color: var(--rf-popup); backdrop-filter: none }
+  .sidebar { background-color: var(--rf-panel); backdrop-filter: none }
+  .titlebar { background-color: var(--rf-header); backdrop-filter: none }
 }

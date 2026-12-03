@@ -6,7 +6,7 @@
    lower part of the window and the app above it keeps working; modal, it
    covers all of it on a dimmed backdrop. */
 .pf-overlay { width: 100%; height: 100%; flex-direction: column; justify-content: flex-end }
-.pf-overlay > .pf-window { flex-grow: 0; height: 66%; min-height: 320; border-width: 1; border-color: var(--line, #3a3d44); box-shadow: 0 -8 32 rgba(0, 0, 0, 0.45) }
+.pf-overlay > .pf-window { flex-grow: 0; height: 66%; min-height: 320; border-width: 1; border-color: var(--rf-line, #3a3d44); box-shadow: 0 -8 32 rgba(0, 0, 0, 0.45) }
 .pf-overlay.pf-modal { padding: 24; background-color: rgba(8, 10, 14, 0.55) }
 .pf-overlay.pf-modal > .pf-window { flex-grow: 1; height: auto; border-radius: 10; border-width: 1; box-shadow: 0 16 48 rgba(0, 0, 0, 0.55) }
 .pf-docked { flex-grow: 1; flex-direction: column; min-height: 0 }
@@ -14,31 +14,31 @@
 .pf-overlay.pf-own { justify-content: flex-start; padding: 0; background-color: rgba(0, 0, 0, 0) }
 .pf-overlay.pf-own > .pf-window { flex-grow: 1; height: auto; min-height: 0; border-width: 0; border-radius: 0; box-shadow: none }
 
-.pf-window { flex-grow: 1; min-height: 0; flex-direction: column; overflow: hidden; background-color: var(--panel, #26282d); color: var(--fg, #d8dbe0); font-size: 12 }
+.pf-window { flex-grow: 1; min-height: 0; flex-direction: column; overflow: hidden; background-color: var(--rf-panel, #26282d); color: var(--rf-fg, #d8dbe0); font-size: 12 }
 
-.pf-bar { flex-direction: row; align-items: center; flex-shrink: 0; gap: 6; height: 38; padding: 0 10; background-color: var(--header, #2f3238) }
+.pf-bar { flex-direction: row; align-items: center; flex-shrink: 0; gap: 6; height: 38; padding: 0 10; background-color: var(--rf-header, #2f3238) }
 .pf-title { font-size: 13; font-weight: bold; margin: 0 8 0 2 }
-.pf-dot { width: 8; height: 8; border-radius: 4; background-color: var(--ok, #3fb950) }
-.pf-dot.paused { background-color: var(--warn, #e0b45c) }
-.pf-state { color: var(--muted, #9aa0aa); margin: 0 8 0 0; white-space: nowrap }
-.pf-lost { color: var(--warn, #e0b45c); margin: 0 8 0 0; white-space: nowrap }
-.pf-btn { height: 24; padding: 0 10; flex-shrink: 0; justify-content: center; align-items: center; border-radius: 5; background-color: var(--button, #383b42); cursor: pointer }
-.pf-btn:hover { background-color: var(--button-hover, #454953) }
-.pf-btn:active { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
-.pf-btn.primary { background-color: var(--accent, #4a8cff); color: var(--accent-fg, #ffffff) }
+.pf-dot { width: 8; height: 8; border-radius: 4; background-color: var(--rf-ok, #3fb950) }
+.pf-dot.paused { background-color: var(--rf-warn, #e0b45c) }
+.pf-state { color: var(--rf-muted, #9aa0aa); margin: 0 8 0 0; white-space: nowrap }
+.pf-lost { color: var(--rf-warn, #e0b45c); margin: 0 8 0 0; white-space: nowrap }
+.pf-btn { height: 24; padding: 0 10; flex-shrink: 0; justify-content: center; align-items: center; border-radius: 5; background-color: var(--rf-button, #383b42); cursor: pointer }
+.pf-btn:hover { background-color: var(--rf-button-hover, #454953) }
+.pf-btn:active { background-color: var(--rf-accent, #4a8cff); color: var(--rf-accent-fg, #ffffff) }
+.pf-btn.primary { background-color: var(--rf-accent, #4a8cff); color: var(--rf-accent-fg, #ffffff) }
 .pf-close { width: 24; padding: 0; font-size: 16; background-color: rgba(0, 0, 0, 0) }
-.pf-sep { width: 1; height: 18; margin: 0 4; flex-shrink: 0; background-color: var(--line, #3a3d44) }
+.pf-sep { width: 1; height: 18; margin: 0 4; flex-shrink: 0; background-color: var(--rf-line, #3a3d44) }
 .pf-grow { flex-grow: 1 }
-.pf-field { height: 24; padding: 0 8; border-radius: 5; border-width: 1; border-color: var(--line, #3a3d44); background-color: var(--field, #1b1d21); color: var(--fg, #d8dbe0); font-size: 12 }
-.pf-field:focus { border-color: var(--accent, #4a8cff) }
+.pf-field { height: 24; padding: 0 8; border-radius: 5; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21); color: var(--rf-fg, #d8dbe0); font-size: 12 }
+.pf-field:focus { border-color: var(--rf-accent, #4a8cff) }
 .pf-path { width: 190; flex-shrink: 1 }
-.pf-status { color: var(--muted, #9aa0aa); margin: 0 6; white-space: nowrap; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.pf-status { color: var(--rf-muted, #9aa0aa); margin: 0 6; white-space: nowrap; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis }
 /* the hint gives up its room first, and shows where it is cut */
-.pf-hint { color: var(--muted, #9aa0aa); font-size: 11; white-space: nowrap; flex-shrink: 10; min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.pf-hint { color: var(--rf-muted, #9aa0aa); font-size: 11; white-space: nowrap; flex-shrink: 10; min-width: 0; overflow: hidden; text-overflow: ellipsis }
 
-.pf-label { flex-direction: row; align-items: center; flex-shrink: 0; gap: 8; height: 26; padding: 0 10; color: var(--muted, #9aa0aa); font-size: 11 }
-.pf-label > .pf-name { color: var(--fg, #d8dbe0); font-weight: bold }
-.pf-rule { height: 1; flex-shrink: 0; background-color: var(--line, #3a3d44) }
+.pf-label { flex-direction: row; align-items: center; flex-shrink: 0; gap: 8; height: 26; padding: 0 10; color: var(--rf-muted, #9aa0aa); font-size: 11 }
+.pf-label > .pf-name { color: var(--rf-fg, #d8dbe0); font-weight: bold }
+.pf-rule { height: 1; flex-shrink: 0; background-color: var(--rf-line, #3a3d44) }
 
 /* the gap graph, and the legend of its parts (the same colors as in
    widgets.rs `part_color`) */
@@ -46,21 +46,21 @@
 .pf-history-stats { white-space: nowrap; flex-shrink: 1; min-width: 0; overflow: hidden; font-family: mono }
 .pf-legend { flex-direction: row; align-items: center; gap: 4; white-space: nowrap; flex-shrink: 10; min-width: 0; overflow: hidden }
 .pf-key { width: 7; height: 7; flex-shrink: 0; margin: 0 0 0 6 }
-.pf-key-wait { background-color: var(--muted, #9aa0aa); opacity: 0.45 }
-.pf-key-input { background-color: var(--accent, #4a8cff) }
-.pf-key-update { background-color: var(--ok, #3fb950) }
-.pf-key-build { background-color: var(--warn, #e0b45c) }
-.pf-key-present { background-color: var(--profiler-gpu, #a78bfa) }
-.pf-key-other { background-color: var(--fg, #d8dbe0); opacity: 0.7 }
-.pf-key-tools { background-color: var(--accent, #4a8cff); opacity: 0.4 }
-.pf-key-untraced { background-color: var(--danger, #e5534b) }
+.pf-key-wait { background-color: var(--rf-muted, #9aa0aa); opacity: 0.45 }
+.pf-key-input { background-color: var(--rf-accent, #4a8cff) }
+.pf-key-update { background-color: var(--rf-ok, #3fb950) }
+.pf-key-build { background-color: var(--rf-warn, #e0b45c) }
+.pf-key-present { background-color: var(--rf-profiler-gpu, #a78bfa) }
+.pf-key-other { background-color: var(--rf-fg, #d8dbe0); opacity: 0.7 }
+.pf-key-tools { background-color: var(--rf-accent, #4a8cff); opacity: 0.4 }
+.pf-key-untraced { background-color: var(--rf-danger, #e5534b) }
 .pf-spike { width: 112; flex-shrink: 1 }
 
 .pf-bars { height: 96; flex-shrink: 0 }
-.pf-ruler { pointer-events: none; height: 22; flex-shrink: 0; background-color: var(--header, #2f3238) }
-.pf-ruler ruler-tick { background-color: var(--muted, #9aa0aa); opacity: 0.45 }
+.pf-ruler { pointer-events: none; height: 22; flex-shrink: 0; background-color: var(--rf-header, #2f3238) }
+.pf-ruler ruler-tick { background-color: var(--rf-muted, #9aa0aa); opacity: 0.45 }
 .pf-ruler ruler-tick.major { height: 9; opacity: 0.8 }
-.pf-ruler ruler-label { margin: 0 0 0 4; font-size: 10; font-family: mono; color: var(--muted, #9aa0aa) }
+.pf-ruler ruler-label { margin: 0 0 0 4; font-size: 10; font-family: mono; color: var(--rf-muted, #9aa0aa) }
 .pf-ruler ruler-badge { display: none }
 .pf-flame { flex-grow: 1; flex-shrink: 1; flex-basis: 200; min-height: 60 }
 
@@ -72,7 +72,7 @@
 .pf-mem-buttons { flex-direction: row; gap: 4 }
 .pf-memory { flex-grow: 1; min-height: 0 }
 .pf-slowest { flex-grow: 1; min-height: 0 }
-.pf-divider { width: 1; flex-shrink: 0; background-color: var(--line, #3a3d44) }
+.pf-divider { width: 1; flex-shrink: 0; background-color: var(--rf-line, #3a3d44) }
 .pf-filter { width: 180; height: 20; font-size: 11 }
 .pf-table { flex-grow: 1; min-height: 0 }
 .pf-counters { flex-grow: 1; min-height: 0 }

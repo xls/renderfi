@@ -36,7 +36,7 @@ pub fn register(ui: &mut Ui) {
 
 ### 2. Read the skin from CSS variables, with fallbacks
 
-Name the widget's own variables after the widget (`--dial-fill`). Fall back to a theme variable (`--accent`), then to a fixed value, so the widget looks right with no skin at all. `skin::Kept` parses them once and again only when the variables at the node change.
+Name the widget's own variables after the widget (`--dial-fill`). Fall back to a theme variable (`--rf-accent`), then to a fixed value, so the widget looks right with no skin at all. `skin::Kept` parses them once and again only when the variables at the node change.
 
 ```rust
 // from: templates/app/src/dial.rs#skin
@@ -56,8 +56,8 @@ struct DialSkin {
 impl DialSkin {
     fn read(cx: &WidgetCx) -> DialSkin {
         DialSkin {
-            track: skin::color_or(cx, &["--dial-track", "--field"], 0xFF2A_2D34),
-            fill: skin::color_or(cx, &["--dial-fill", "--accent"], 0xFF4A_8CFF),
+            track: skin::color_or(cx, &["--dial-track", "--rf-field"], 0xFF2A_2D34),
+            fill: skin::color_or(cx, &["--dial-fill", "--rf-accent"], 0xFF4A_8CFF),
             width: skin::px_or(cx, "--dial-width", 6.0),
             icon: skin::icon(cx, "--dial-icon"),
             sweep: cx.var("--dial-sweep").and_then(seconds).unwrap_or(0.15),
@@ -228,13 +228,13 @@ States are plain CSS: pseudo-classes, a class the app sets (`dial.warn`), a vari
 /* from: templates/app/assets/ui.css#dial */
 /* The engine draws the box (padding, background, border, radius, shadow);
    the dial draws the ring, the value and the icon inside it. */
-dial { padding: 4; border-radius: 50%; color: var(--fg); transition: color 150ms, background-color 150ms;
+dial { padding: 4; border-radius: 50%; color: var(--rf-fg); transition: color 150ms, background-color 150ms;
        --dial-icon: '<svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor"/></svg>' }
-dial:hover { background-color: var(--hover); color: var(--accent) }
+dial:hover { background-color: var(--rf-hover); color: var(--rf-accent) }
 dial:active { --dial-width: 8 }
 dial:disabled { opacity: 0.45 }
 dial.big { font-size: 16 }
-dial.warn { --dial-fill: var(--danger) }
+dial.warn { --dial-fill: var(--rf-danger) }
 .light dial { --dial-track: #d5d9e0 }
 @media (prefers-reduced-motion: reduce) {
   dial { transition: none; --dial-sweep: 0s }
@@ -273,7 +273,7 @@ Then test what CSS does to it: the size from `font-size`, the colors from variab
 ```rust
 // from: templates/app/tests/app.rs#css
 /// CSS reaches the drawing: the size follows `font-size`, the fill
-/// follows `--dial-fill` (set by a class) and else `--accent`, the track
+/// follows `--dial-fill` (set by a class) and else `--rf-accent`, the track
 /// follows the light side of the theme.
 #[test]
 fn css_styles_the_dial() {
@@ -284,10 +284,10 @@ fn css_styles_the_dial() {
     assert_eq!(ui.layout(volume).unwrap().rect.width, 65.0 + 8.0);
     assert_eq!(ui.layout(bass).unwrap().rect.width, 80.0 + 8.0);
 
-    assert_eq!(ring_pixel(&mut ui, volume, 0.05), 0xFF4A_8CFF, "the fill is --accent");
+    assert_eq!(ring_pixel(&mut ui, volume, 0.05), 0xFF4A_8CFF, "the fill is --rf-accent");
     ui.set_class(volume, "warn", true).unwrap();
     assert_eq!(ring_pixel(&mut ui, volume, 0.05), 0xFFE5_534B, "dial.warn sets --dial-fill");
-    assert_eq!(ring_pixel(&mut ui, volume, 0.95), 0xFF2F_333B, "the track is --field");
+    assert_eq!(ring_pixel(&mut ui, volume, 0.95), 0xFF2F_333B, "the track is --rf-field");
     let app = ui.find("app").unwrap();
     ui.set_class(app, "light", true).unwrap();
     assert_eq!(ring_pixel(&mut ui, volume, 0.95), 0xFFD5_D9E0, ".light dial sets --dial-track");
@@ -322,8 +322,8 @@ public:
     void paint(rf::Widget w, rf::Painter p) override {
         RfWidgetState s = w.getState();  // the computed color and font size, after :hover
         // the skin's variables, with the theme's names and fixed colors as fallbacks
-        uint32_t track = color_var(w, {"--dial-track", "--field"}, 0xFF2A2D34);
-        uint32_t fill = color_var(w, {"--dial-fill", "--accent"}, 0xFF4A8CFF);
+        uint32_t track = color_var(w, {"--dial-track", "--rf-field"}, 0xFF2A2D34);
+        uint32_t fill = color_var(w, {"--dial-fill", "--rf-accent"}, 0xFF4A8CFF);
         float width = 6, radius = std::fmin(s.width, s.height) / 2 - width / 2 - 1;
         arc(p, s, radius, 1.0f, track, width);
         if (value_ > 0) arc(p, s, radius, value_, fill, width);

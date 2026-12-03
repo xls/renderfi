@@ -9,7 +9,7 @@
 /* the gradient border of many web pages: an edge box behind the text,
    whose content box is taken away, so its padding (4px) shows */
 .e-layers .ring { align-items: center; justify-content: center; background-image: none;
-  background-color: color-mix(in oklab, var(--panel), #bb9af7 8%) }
+  background-color: color-mix(in oklab, var(--rf-panel), #bb9af7 8%) }
 .e-layers .edge { position: absolute; left: 0; top: 0; width: 100%; height: 100%; padding: 4px; border-radius: 18px;
   background-image: conic-gradient(#7dcfff, #bb9af7, #f7768e, #e0af68, #7dcfff);
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0) }

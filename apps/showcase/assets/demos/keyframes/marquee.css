@@ -1,7 +1,7 @@
 /* Marquee: a line that moves through a clipping box, forever. translateX
    in % is a share of the node's own width. */
 .k-marquee .window { width: 460; height: 40; overflow: hidden; border-radius: 6; align-items: center;
-                     background-color: var(--panel) }
+                     background-color: var(--rf-panel) }
 .k-marquee .ticker { flex-shrink: 0; white-space: nowrap; padding: 0 0 0 460;
                      animation: k-marquee 9s linear infinite }
 .k-marquee .ticker text { white-space: nowrap }

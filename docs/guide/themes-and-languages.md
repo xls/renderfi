@@ -9,22 +9,22 @@ A theme only **sets variables**. The layout and the look use them with `var()`.
 ```css
 /* themes/dark.css */
 :root {
-  --bg: #1d1f23;
-  --panel: #26282d;
-  --fg: #d8dbe0;
-  --muted: #9aa0aa;
-  --accent: #4a8cff;
-  --accent-fg: #ffffff;
+  --rf-bg: #1d1f23;
+  --rf-panel: #26282d;
+  --rf-fg: #d8dbe0;
+  --rf-muted: #9aa0aa;
+  --rf-accent: #4a8cff;
+  --rf-accent-fg: #ffffff;
 }
 ```
 
 ```css
 /* app.css: the look, written once */
-.app { background-color: var(--bg); color: var(--fg) }
-.card { background-color: var(--panel) }
-.muted { color: var(--muted) }
-.btn.primary { background-color: var(--accent); color: var(--accent-fg) }
-.link { color: var(--link, var(--accent)) }
+.app { background-color: var(--rf-bg); color: var(--rf-fg) }
+.card { background-color: var(--rf-panel) }
+.muted { color: var(--rf-muted) }
+.btn.primary { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
+.link { color: var(--link, var(--rf-accent)) }
 ```
 
 Load the theme in its own named sheet, and switch it with the same name:
@@ -34,12 +34,12 @@ ui.set_stylesheet("theme", dark_css)   first time
 ui.set_stylesheet("theme", light_css)  a switch: the sheet keeps its place in the cascade
 ```
 
-- The widgets' default look (`rf_widgets::STYLE`) reads these names, with fallbacks: `--accent`, `--accent-fg`, `--field`, `--line`, `--fg`, `--muted`, `--button`, `--button-hover`, `--header`, `--panel`, `--popup`, `--tooltip`, `--tooltip-fg`, `--slider-track`, `--slider-thumb`. Define them in your theme and the widgets follow.
+- The widgets' default look (`rf_widgets::STYLE`) reads these names, with fallbacks: `--rf-accent`, `--rf-accent-fg`, `--rf-field`, `--rf-line`, `--rf-fg`, `--rf-muted`, `--rf-button`, `--rf-button-hover`, `--rf-header`, `--rf-panel`, `--rf-popup`, `--rf-tooltip`, `--rf-tooltip-fg`, `--rf-slider-track`, `--rf-slider-thumb`. Define them in your theme and the widgets follow. All of renderfi's variables start with `--rf-`, so a page's own `--accent` or `--bg` does not change a widget: see [the names of the theme variables](skinning.md#the-names-of-the-theme-variables), which also lists the old names.
 - A theme switch is a restyle, not a relayout, as long as the variables only hold colors. It is fast.
 - A theme sets colors. A **skin** changes the whole look of the widgets (shapes, icons, sizes, fonts) and has a dark and a light side: see [skinning](skinning.md).
-- Variables are inherited. You can set `--accent` on one panel to recolor only that panel.
+- Variables are inherited. You can set `--rf-accent` on one panel to recolor only that panel.
 - `var()` does not work in `style="..."`, attributes or `ui.set`. Put such values in a stylesheet and give the node a class.
-- A theme can also be a **class** on the root (`.light { --bg: ... }`) if you prefer `ui.set_class(root, "light", true)`.
+- A theme can also be a **class** on the root (`.light { --rf-bg: ... }`) if you prefer `ui.set_class(root, "light", true)`.
 - Transitions on `background-color` and `color` also animate a theme switch. The widgets' default look avoids that on purpose, so a switch shows at once.
 - If a theme stylesheet has an error, `set_stylesheet` returns the problems and the old theme stays.
 
@@ -96,7 +96,7 @@ pub fn look_action(ui: &mut Ui, look: &mut Look, a: &Action) {
 
 ### Reading a variable in code
 
-Code that draws with theme colors (a canvas drawing, a chart, a terminal palette) can ask for a variable: `ui.css_var(node, "--accent")` is the text of the custom property in effect at `node` (`Some("#4a8cff")`), as written in the stylesheet, after the last update. `ui.context().convert(...)` turns the text into a typed value.
+Code that draws with theme colors (a canvas drawing, a chart, a terminal palette) can ask for a variable: `ui.css_var(node, "--rf-accent")` is the text of the custom property in effect at `node` (`Some("#4a8cff")`), as written in the stylesheet, after the last update. `ui.context().convert(...)` turns the text into a typed value.
 Draw again when the theme changes: a new theme changes the answer.
 
 ```rust
@@ -115,15 +115,15 @@ pub fn classes_and_stylesheets() {
     assert_eq!(ui.find_by_class("selected"), [t]); // tree order
 
     // named stylesheets, in cascade order. The same name again replaces the sheet and keeps its place.
-    ui.set_stylesheet("theme", ":root { --accent: #4a8cff }").unwrap();
-    ui.set_stylesheet("app", ".selected { color: var(--accent) }").unwrap();
-    ui.set_stylesheet("theme", ":root { --accent: #ffa040 }").unwrap(); // a theme switch
+    ui.set_stylesheet("theme", ":root { --rf-accent: #4a8cff }").unwrap();
+    ui.set_stylesheet("app", ".selected { color: var(--rf-accent) }").unwrap();
+    ui.set_stylesheet("theme", ":root { --rf-accent: #ffa040 }").unwrap(); // a theme switch
     assert_eq!(ui.stylesheet_names().collect::<Vec<_>>(), ["theme", "app"]);
     assert!(ui.set_stylesheet("app", ".a { color: ").is_err()); // nothing changes on errors
     ui.remove_stylesheet("app");
     ui.update(200.0, 100.0);
     // a variable in effect at a node, as text: for code that draws with theme colors
-    assert_eq!(ui.css_var(root, "--accent"), Some("#ffa040"));
+    assert_eq!(ui.css_var(root, "--rf-accent"), Some("#ffa040"));
     assert_eq!(ui.css_var(root, "--missing"), None);
 
     // icons for <svg src="name"/>, and a language for text-key

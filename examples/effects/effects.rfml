@@ -51,7 +51,7 @@
     .back { background: linear-gradient(135deg, #3ddc97, #0e9f6e); transform: rotateY(180deg); color: #06281c }
 
     /* coverflow */
-    #flow { width: 100%; height: 150; --carousel-effect: coverflow }
+    #flow { width: 100%; height: 150; --rf-carousel-effect: coverflow }
     .slide { align-items: center; justify-content: center; border-radius: 10; font-size: 18; font-weight: 700; color: #ffffff }
 
     /* morphing: a square control that becomes a rounded, shadowed, blurred pill */

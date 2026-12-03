@@ -17,7 +17,7 @@
 //! - **Highlighting** by `rf-syntax`: grammars as small data files, an
 //!   incremental line-state tokenizer (an edit tokenizes from the changed
 //!   line until the state matches again), colors from CSS variables
-//!   (`--code-keyword`, ...; [`rf_syntax::theme`] has dark and light ones).
+//!   (`--rf-code-keyword`, ...; [`rf_syntax::theme`] has dark and light ones).
 //!   The `language` property takes a name or a file extension.
 //! - **Gutter:** line numbers, fold markers, and markers the app sets
 //!   ([`set_markers`]: breakpoints, bookmarks, git changes, the current
@@ -44,7 +44,7 @@
 //!   the find bar. `rf_widgets::install` alone adds only the type: then
 //!   [`set_completions`], [`set_signature`] and [`set_hover`] put the
 //!   warning [`POPUPS_NEED_WIDGETS`] (`Ui::take_warnings`).
-//! - **Minimap** (`minimap` property or `--code-minimap: on` in CSS): one
+//! - **Minimap** (`minimap` property or `--rf-code-minimap: on` in CSS): one
 //!   low-resolution picture, changed only where lines change.
 //! - **Diagnostics** ([`set_diagnostics`]): squiggly lines and messages on
 //!   hover.

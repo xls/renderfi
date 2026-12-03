@@ -2,7 +2,7 @@
 //! demo `app/own-widget`. It is a native widget (`Ui::register_native`, the
 //! same as `rfRegisterType` with callbacks in C): one node whose painting,
 //! input and screen reader text are this code. CSS still sizes and colours
-//! it (`--accent`, `--line`, `color`), so it follows every skin.
+//! it (`--rf-accent`, `--rf-line`, `color`), so it follows every skin.
 
 use renderfi::native::{AccessBuilder, Event, Handled, NativeWidget, Painter, Rect, Size, WidgetCx, prop};
 use renderfi::{Atom, Key, Kind, PointerButton, Ui, Value};
@@ -47,8 +47,8 @@ impl NativeWidget for DotRating {
     }
 
     fn paint(&mut self, cx: &mut WidgetCx, p: &mut Painter) {
-        let accent = cx.color_var("--accent", 0xFF4A_8CFF);
-        let line = cx.color_var("--line", 0xFF55_5A64);
+        let accent = cx.color_var("--rf-accent", 0xFF4A_8CFF);
+        let line = cx.color_var("--rf-line", 0xFF55_5A64);
         let y = ((cx.size().height - DOT) / 2.0).max(0.0);
         for i in 0..self.max {
             let r = Rect::new(i as f32 * (DOT + GAP), y, DOT, DOT);

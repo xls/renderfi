@@ -2,14 +2,14 @@
    position instead of the clock. animation-timeline comes after the
    animation shorthand (the shorthand sets it back to auto). */
 .s-read .page { flex-direction: column; gap: 14px; width: 560px; height: 430px; overflow: auto;
-  padding: 0 24px 24px; border-radius: 14px; background-color: var(--panel); border: 1px solid var(--line) }
+  padding: 0 24px 24px; border-radius: 14px; background-color: var(--rf-panel); border: 1px solid var(--rf-line) }
 
 /* the reading progress: a bar that grows from 0 to the full width */
 @keyframes s-read-grow { from { scale: 0 1 } to { scale: 1 1 } }
 .s-read .head { position: sticky; top: 0; z-index: 1; flex-direction: column; gap: 10px; flex-shrink: 0;
-  margin: 0 -24px; padding: 16px 24px 0; background-color: var(--panel) }
+  margin: 0 -24px; padding: 16px 24px 0; background-color: var(--rf-panel) }
 .s-read .title { font-size: 20px; font-weight: bold }
-.s-read .track { height: 4px; margin: 0 -24px; background-color: var(--line) }
+.s-read .track { height: 4px; margin: 0 -24px; background-color: var(--rf-line) }
 .s-read .progress { flex-grow: 1; transform-origin: left;
   background-image: linear-gradient(90deg, #7aa2f7, #bb9af7, #f7768e);
   animation: s-read-grow linear both; animation-timeline: scroll() }
@@ -27,8 +27,8 @@
   background-image: linear-gradient(#cfe3f5, #8fb3d9);
   animation: s-read-rise linear both; animation-timeline: view(); animation-range: exit }
 
-.s-read .p { line-height: 1.6; color: var(--fg) }
-.s-read .end { color: var(--muted) }
+.s-read .p { line-height: 1.6; color: var(--rf-fg) }
+.s-read .end { color: var(--rf-muted) }
 
 /* pictures and the quote come in as they enter the view */
 @keyframes s-read-in { from { opacity: 0; translate: 0 40px; scale: 0.94 } to { opacity: 1; translate: 0 0; scale: 1 } }
@@ -39,9 +39,9 @@
 .s-read .pic.b { background-image: repeating-linear-gradient(115deg, #ffffff00 0 22px, #ffffffa0 22px 24px, #ffffff00 24px 51px),
   repeating-linear-gradient(35deg, #ffffff00 0 37px, #ffffff70 37px 38px, #ffffff00 38px 70px), linear-gradient(#1d3557, #457b9d) }
 .s-read .pic.c { background-image: radial-gradient(circle at 80% 20%, #ffe8b0, #ffe8b000 30%), linear-gradient(#f9d9b0, #f3f6fa 45%, #e3edf7) }
-.s-read .cap { color: var(--muted); font-size: 12px }
-.s-read .quote { font-size: 22px; font-style: italic; color: var(--accent); padding: 8px 0 8px 16px;
-  border-left: 3px solid var(--accent) }
+.s-read .cap { color: var(--rf-muted); font-size: 12px }
+.s-read .quote { font-size: 22px; font-style: italic; color: var(--rf-accent); padding: 8px 0 8px 16px;
+  border-left: 3px solid var(--rf-accent) }
 
 @media (prefers-reduced-motion: reduce) {
   /* keep the bar (it only shows a place), let the rest stand still */

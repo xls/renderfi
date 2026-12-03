@@ -90,17 +90,17 @@ struct Colors {
 impl Colors {
     fn of(cx: &WidgetCx) -> Colors {
         Colors {
-            bg: cx.color_var("--field", 0xFF1B_1D21),
-            header: cx.color_var("--header", 0xFF2F_3238),
-            line: cx.color_var("--line", 0xFF3A_3D44),
-            fg: cx.color_var("--fg", 0xFFD8_DBE0),
-            muted: cx.color_var("--muted", 0xFF9A_A0AA),
-            accent: cx.color_var("--accent", 0xFF4A_8CFF),
-            ok: cx.color_var("--ok", 0xFF3F_B950),
-            warn: cx.color_var("--warn", 0xFFE0_B45C),
-            bad: cx.color_var("--danger", 0xFFE5_534B),
-            gpu: cx.color_var("--profiler-gpu", 0xFFA7_8BFA),
-            tip: cx.color_var("--panel", 0xFF26_282D),
+            bg: cx.color_var("--rf-field", 0xFF1B_1D21),
+            header: cx.color_var("--rf-header", 0xFF2F_3238),
+            line: cx.color_var("--rf-line", 0xFF3A_3D44),
+            fg: cx.color_var("--rf-fg", 0xFFD8_DBE0),
+            muted: cx.color_var("--rf-muted", 0xFF9A_A0AA),
+            accent: cx.color_var("--rf-accent", 0xFF4A_8CFF),
+            ok: cx.color_var("--rf-ok", 0xFF3F_B950),
+            warn: cx.color_var("--rf-warn", 0xFFE0_B45C),
+            bad: cx.color_var("--rf-danger", 0xFFE5_534B),
+            gpu: cx.color_var("--rf-profiler-gpu", 0xFFA7_8BFA),
+            tip: cx.color_var("--rf-panel", 0xFF26_282D),
         }
     }
 }

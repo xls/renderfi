@@ -57,7 +57,7 @@
 //!
 //! [`STYLE`] is the default look. Every color is a theme variable with a
 //! fallback (`--tl-bg`, `--tl-row`, `--tl-line`, `--tl-accent`, ... and the
-//! rf-widgets ones like `--fg` and `--muted`), so light themes work.
+//! rf-widgets ones like `--rf-fg` and `--rf-muted`), so light themes work.
 //! Curves and waveforms are drawn in code; their colors are read from the
 //! computed style of small nodes (`tl-c-grid`, `tl-c-curve-0`, the `color`
 //! of a `canvas.tl-wave`), so CSS sets them too.

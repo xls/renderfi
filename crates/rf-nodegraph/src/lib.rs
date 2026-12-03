@@ -29,8 +29,8 @@
 //! - **Ports.** `node-port` is a small box that layout places anywhere in
 //!   the node. The graph reads where it is and ends the wires there.
 //! - **Edges.** `graph-edge` names two ports (`node.port`). CSS styles
-//!   the wire: `color`, `--edge-width`, `--edge-dash`,
-//!   `--edge-dash-offset`, `--edge-marker-start` and `--edge-marker-end`.
+//!   the wire: `color`, `--rf-edge-width`, `--rf-edge-dash`,
+//!   `--rf-edge-dash-offset`, `--rf-edge-marker-start` and `--rf-edge-marker-end`.
 //!   A child of the edge is its label, placed at the middle of the wire.
 //! - **Editing.** Every edit comes out of `Ui::input` as an action with
 //!   event "emit" and a name that starts with `graph.` ([`changes`] reads
@@ -82,16 +82,16 @@ const CONTROLS: &str = r#"<component name="graph-controls" scoped base="graph-pa
   <style scoped>
     graph-button {
       width: 28px; height: 28px; flex-shrink: 0; align-items: center; justify-content: center;
-      color: var(--graph-control-fg, var(--graph-text, #d8dbe0)); cursor: pointer;
-      border-bottom: 1px solid var(--graph-control-line, var(--graph-node-line, var(--border, #353a43)));
+      color: var(--rf-graph-control-fg, var(--rf-graph-text, #d8dbe0)); cursor: pointer;
+      border-bottom: 1px solid var(--rf-graph-control-line, var(--rf-graph-node-line, var(--rf-border, #353a43)));
     }
     graph-button:last-child { border-bottom-width: 0 }
     graph-button > svg { width: 14px; height: 14px; flex-shrink: 0; pointer-events: none }
-    graph-button:hover { background-color: var(--graph-control-hover, #ffffff18) }
-    graph-button:active { background-color: var(--graph-control-active, #ffffff28) }
-    graph-button:focus-visible { outline: 2px solid var(--focus-ring, var(--accent, #4a8cff)); outline-offset: -2px }
+    graph-button:hover { background-color: var(--rf-graph-control-hover, #ffffff18) }
+    graph-button:active { background-color: var(--rf-graph-control-active, #ffffff28) }
+    graph-button:focus-visible { outline: 2px solid var(--rf-focus-ring, var(--rf-accent, #4a8cff)); outline-offset: -2px }
     graph-button:disabled { opacity: 0.35; cursor: default; background-color: transparent }
-    graph-button:checked { color: var(--accent, #4a8cff) }
+    graph-button:checked { color: var(--rf-accent, #4a8cff) }
     graph-button:checked > .unlocked, graph-button:not(:checked) > .locked { display: none }
   </style>
   <graph-button class="graph-control" part="button" do="zoom-in" label="Zoom in" tooltip="Zoom in"><svg src="graph-zoom-in"/></graph-button>

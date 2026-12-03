@@ -51,7 +51,7 @@ A widget type here is a node type with defaults: CSS styles it like any node, an
 // from: templates/plugin/src/lib.rs#widget
 /// `tag-chip`: a `text` with a look of its own. The defaults are the
 /// lowest layer of the cascade: the app's CSS and skin change every one
-/// (`tag-chip { background-color: var(--accent) }`), and `:hover`,
+/// (`tag-chip { background-color: var(--rf-accent) }`), and `:hover`,
 /// transitions and `::part` work as on any node.
 fn register_chip(p: &Plugin) -> Result<(), RfResult> {
     let field = |name: &'static str, value: &'static str| {

@@ -15,11 +15,11 @@
 .l-modes .latin { font-size: 11px; letter-spacing: 0.3em; text-transform: uppercase; color: #9aa3c7; margin-block-start: auto }
 
 /* sideways-lr: the label reads from the bottom up, beside the plot */
-.l-modes .chart { gap: 8px; padding: 16px; border-radius: 14px; background-color: var(--panel); border: 1px solid var(--line) }
-.l-modes .axis { writing-mode: sideways-lr; text-align: center; color: var(--muted); font-size: 12px; letter-spacing: 0.06em }
+.l-modes .chart { gap: 8px; padding: 16px; border-radius: 14px; background-color: var(--rf-panel); border: 1px solid var(--rf-line) }
+.l-modes .axis { writing-mode: sideways-lr; text-align: center; color: var(--rf-muted); font-size: 12px; letter-spacing: 0.06em }
 .l-modes .plot { flex-direction: column; gap: 6px; width: 220px }
-.l-modes .bars { height: 220px; align-items: flex-end; gap: 8px; border-bottom: 1px solid var(--line);
-  background-image: repeating-linear-gradient(to top, var(--line) 0 1px, transparent 1px 25%) }
+.l-modes .bars { height: 220px; align-items: flex-end; gap: 8px; border-bottom: 1px solid var(--rf-line);
+  background-image: repeating-linear-gradient(to top, var(--rf-line) 0 1px, transparent 1px 25%) }
 .l-modes .bar { flex-grow: 1; border-radius: 5px 5px 0 0; background-image: linear-gradient(#7aa2f7, #bb9af7) }
 .l-modes .bar:nth-child(1) { height: 35% }
 .l-modes .bar:nth-child(2) { height: 55% }
@@ -28,17 +28,17 @@
 .l-modes .bar:nth-child(5) { height: 92% }
 .l-modes .bar:nth-child(6) { height: 64% }
 .l-modes .bar:nth-child(7) { height: 40% }
-.l-modes .days { justify-content: space-around; color: var(--muted); font-size: 11px }
+.l-modes .days { justify-content: space-around; color: var(--rf-muted); font-size: 11px }
 
 /* logical properties: start and end are left and right, or right and
    left in right-to-left text */
 .l-modes .cards { flex-direction: column; gap: 14px; width: 300px; justify-content: center }
 .l-modes .card {
   align-items: center; gap: 12px; padding-block: 12px; padding-inline: 14px 12px; border-radius: 10px;
-  background-color: var(--panel);
+  background-color: var(--rf-panel);
   border-inline-start: 5px solid #f7768e;
 }
 .l-modes .txt { flex-direction: column; gap: 3px; flex-shrink: 1 }
 .l-modes .name { font-weight: bold }
-.l-modes .line { color: var(--muted); font-size: 12px }
+.l-modes .line { color: var(--rf-muted); font-size: 12px }
 .l-modes .card > svg { width: 20px; height: 20px; flex-shrink: 0; color: #e0af68; margin-inline-start: auto }

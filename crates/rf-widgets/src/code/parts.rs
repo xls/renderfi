@@ -14,12 +14,12 @@ use super::{CodeEditor, MINIMAP_W};
 use renderfi::native::{Rect, WidgetCx};
 use renderfi::{InspectBuilder, RegionPath, Value};
 
-const GUTTER_VARS: &[&str] = &["--code-gutter", "--code-line-number", "--code-line-number-active", "--code-marker-width", "--code-fold-width", "--code-change-width"];
-const LINE_VARS: &[&str] = &["--code-bg", "--code-fg", "--code-current-line", "--code-indent-guide", "--code-folded"];
-const FOLD_VARS: &[&str] = &["--code-fold", "--code-icon-fold-open", "--code-icon-fold-closed", "--icon-size"];
-const SEL_VARS: &[&str] = &["--code-selection", "--code-selection-other"];
-const MINIMAP_VARS: &[&str] = &["--code-minimap", "--code-minimap-slider"];
-const THUMB_VARS: &[&str] = &["--code-scrollbar", "--code-scrollbar-color", "--code-scrollbar-hover-color", "--code-scrollbar-active-color", "--code-scrollbar-track-color", "--code-scrollbar-size", "--code-scrollbar-hover-size", "--code-scrollbar-radius"];
+const GUTTER_VARS: &[&str] = &["--rf-code-gutter", "--rf-code-line-number", "--rf-code-line-number-active", "--rf-code-marker-width", "--rf-code-fold-width", "--rf-code-change-width"];
+const LINE_VARS: &[&str] = &["--rf-code-bg", "--rf-code-fg", "--rf-code-current-line", "--rf-code-indent-guide", "--rf-code-folded"];
+const FOLD_VARS: &[&str] = &["--rf-code-fold", "--rf-code-icon-fold-open", "--rf-code-icon-fold-closed", "--rf-icon-size"];
+const SEL_VARS: &[&str] = &["--rf-code-selection", "--rf-code-selection-other"];
+const MINIMAP_VARS: &[&str] = &["--rf-code-minimap", "--rf-code-minimap-slider"];
+const THUMB_VARS: &[&str] = &["--rf-code-scrollbar", "--rf-code-scrollbar-color", "--rf-code-scrollbar-hover-color", "--rf-code-scrollbar-active-color", "--rf-code-scrollbar-track-color", "--rf-code-scrollbar-size", "--rf-code-scrollbar-hover-size", "--rf-code-scrollbar-radius"];
 const BARS: [&str; 2] = ["vertical", "horizontal"];
 
 /// A word for a value's `Debug` name (`BreakpointDisabled`: "breakpointdisabled").
@@ -132,7 +132,7 @@ impl CodeEditor {
                     b.edit("offset", s.head as i64);
                     b.prop("line", p.line as i64);
                     b.prop("column", p.col as i64);
-                    b.var("--code-caret");
+                    b.var("--rf-code-caret");
                     b.end();
                 }
             }

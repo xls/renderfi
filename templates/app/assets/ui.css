@@ -2,27 +2,27 @@
    side, then rules. A skin file of your own can replace all of it. */
 
 /* region: theme */
-:root, .dark { --bg: #17191d; --fg: #d8dbe0; --card: #22252b; --line: #3a3f48; --muted: #8a909a;
-               --accent: #4a8cff; --field: #2f333b; --hover: #ffffff14; --danger: #e5534b }
-.light { --bg: #f5f6f8; --fg: #1d2026; --card: #ffffff; --line: #d5d9e0; --muted: #5d6470;
-         --accent: #2f6fe0; --field: #e3e6eb; --hover: #0000000f; --danger: #c93c37 }
+:root, .dark { --rf-bg: #17191d; --rf-fg: #d8dbe0; --card: #22252b; --rf-line: #3a3f48; --rf-muted: #8a909a;
+               --rf-accent: #4a8cff; --rf-field: #2f333b; --rf-hover: #ffffff14; --rf-danger: #e5534b }
+.light { --rf-bg: #f5f6f8; --rf-fg: #1d2026; --card: #ffffff; --rf-line: #d5d9e0; --rf-muted: #5d6470;
+         --rf-accent: #2f6fe0; --rf-field: #e3e6eb; --rf-hover: #0000000f; --rf-danger: #c93c37 }
 .app { flex-direction: column; align-items: flex-start; gap: 12; padding: 16;
-       background-color: var(--bg); color: var(--fg); font-size: 13 }
+       background-color: var(--rf-bg); color: var(--rf-fg); font-size: 13 }
 .heading { font-size: 18; font-weight: bold }
 .cards { flex-direction: row; flex-wrap: wrap; gap: 12 }
-.theme { padding: 4 12; border-radius: 4; background-color: var(--field) }
+.theme { padding: 4 12; border-radius: 4; background-color: var(--rf-field) }
 /* endregion */
 
 /* region: dial */
 /* The engine draws the box (padding, background, border, radius, shadow);
    the dial draws the ring, the value and the icon inside it. */
-dial { padding: 4; border-radius: 50%; color: var(--fg); transition: color 150ms, background-color 150ms;
+dial { padding: 4; border-radius: 50%; color: var(--rf-fg); transition: color 150ms, background-color 150ms;
        --dial-icon: '<svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor"/></svg>' }
-dial:hover { background-color: var(--hover); color: var(--accent) }
+dial:hover { background-color: var(--rf-hover); color: var(--rf-accent) }
 dial:active { --dial-width: 8 }
 dial:disabled { opacity: 0.45 }
 dial.big { font-size: 16 }
-dial.warn { --dial-fill: var(--danger) }
+dial.warn { --dial-fill: var(--rf-danger) }
 .light dial { --dial-track: #d5d9e0 }
 @media (prefers-reduced-motion: reduce) {
   dial { transition: none; --dial-sweep: 0s }
@@ -31,6 +31,6 @@ dial.warn { --dial-fill: var(--danger) }
 
 /* region: card-parts */
 /* The component's parts and states, from outside. */
-setting-card::part(hint) { color: var(--muted) }
-setting-card:state(changed) { border-color: var(--accent) }
+setting-card::part(hint) { color: var(--rf-muted) }
+setting-card:state(changed) { border-color: var(--rf-accent) }
 /* endregion */

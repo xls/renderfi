@@ -30,7 +30,7 @@ pub const MASTER: usize = TRACKS + 1;
 
 const CSS: &str = r#"
 box { flex-direction: column }
-.desk { width: 100%; height: 100%; background-color: #17181c; color: #d8dae0; font-size: 11; padding: 8; gap: 6; --accent: #4a8cff }
+.desk { width: 100%; height: 100%; background-color: #17181c; color: #d8dae0; font-size: 11; padding: 8; gap: 6; --rf-accent: #4a8cff }
 .strips { flex-direction: row; gap: 3; flex-grow: 1 }
 .strip { width: 58; padding: 6 4; gap: 6; align-items: center; background-color: #22242a; border-radius: 4 }
 .strip.bus { background-color: #262a35 }

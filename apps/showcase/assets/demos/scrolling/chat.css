@@ -2,8 +2,8 @@
    messages while it is at the end; older ones put in at the start
    (on-start-reached) do not move what you read (scroll anchoring). */
 .s-chat .list { flex-direction: column; width: 320; height: 280; overflow: scroll;
-                border-radius: 8; background-color: var(--panel) }
+                border-radius: 8; background-color: var(--rf-panel) }
 .s-chat .msg { padding: 4 10 }
-.s-chat .msg text { padding: 6 10; border-radius: 10; background-color: var(--header); max-width: 240; overflow-wrap: anywhere }
+.s-chat .msg text { padding: 6 10; border-radius: 10; background-color: var(--rf-header); max-width: 240; overflow-wrap: anywhere }
 .s-chat .msg.me { align-items: flex-end }
-.s-chat .msg.me text { background-color: var(--accent); color: var(--accent-fg) }
+.s-chat .msg.me text { background-color: var(--rf-accent); color: var(--rf-accent-fg) }

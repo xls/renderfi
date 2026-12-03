@@ -599,7 +599,7 @@ fn the_filtered_grid_moves_in_one_step() {
 }
 
 /// The ripple button: a press at its left side starts the ripple there
-/// (`--press-x`), not in the middle. It grows while held, and after the
+/// (`--rf-press-x`), not in the middle. It grows while held, and after the
 /// release it fades out at the same place.
 #[test]
 fn the_ripple_starts_at_the_press_point() {
@@ -744,7 +744,7 @@ fn a_skin_switch_restyles_without_building_again() {
     t.advance(0.5);
     let copies = t.app.0.copies().unwrap();
     let css = t.app.0.css().to_string();
-    let fg = |t: &TestApp<App>| t.ui.css_var(t.app.0.copies().unwrap(), "--fg").map(str::to_string).unwrap_or_default();
+    let fg = |t: &TestApp<App>| t.ui.css_var(t.app.0.copies().unwrap(), "--rf-fg").map(str::to_string).unwrap_or_default();
     let mut seen = HashSet::new();
     seen.insert(fg(&t));
     let mut times = Vec::new();
@@ -771,7 +771,7 @@ fn a_skin_switch_restyles_without_building_again() {
 
 /// The skin written from scratch is scoped to its card (`.retro`): the
 /// list of its select is in the top layer near the select, so it takes
-/// that skin (the cream `--popup`, black text and lines, the mono font,
+/// that skin (the cream `--rf-popup`, black text and lines, the mono font,
 /// the pink accent on the chosen row), not the skin of the switch.
 #[test]
 fn the_custom_skin_styles_the_list_of_its_select() {
@@ -786,7 +786,7 @@ fn the_custom_skin_styles_the_list_of_its_select() {
     assert!(rf_widgets::tree::inside(&t.ui, popup, retro), "the list lies in the retro card");
     let look = |n, p: &str| t.ui.computed(n, p);
     const BLACK: Option<Value> = Some(Value::Color(0xFF11_1111));
-    assert_eq!(look(popup, "background-color"), Some(Value::Color(0xFFFF_F6D6)), "the retro --popup");
+    assert_eq!(look(popup, "background-color"), Some(Value::Color(0xFFFF_F6D6)), "the retro --rf-popup");
     assert_eq!(look(popup, "color"), BLACK);
     assert_eq!(look(popup, "border-color"), BLACK);
     assert_eq!(t.ui.layout(popup).unwrap().style.layout.border.left, 2.0, "the retro border");
@@ -795,7 +795,7 @@ fn the_custom_skin_styles_the_list_of_its_select() {
     let rows = t.ui.context().node(popup).unwrap().children.clone();
     assert_eq!(rows.len(), 2);
     assert_eq!(look(rows[1], "background-color"), Some(Value::Color(0xFFFF_4F9A)), "the chosen row has the retro accent");
-    assert_eq!(look(rows[1], "color"), BLACK, "the retro --accent-fg");
+    assert_eq!(look(rows[1], "color"), BLACK, "the retro --rf-accent-fg");
     assert_eq!(look(rows[0], "color"), BLACK);
     for row in rows {
         let text = t.ui.context().node(row).unwrap().children[0];

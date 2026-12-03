@@ -716,7 +716,7 @@ fn the_app_and_the_viewer_are_drawn_into_one_picture() {
     let under = picture.pixel(50, H as u32 - 50) & 0xFF_FFFF;
     assert_ne!(under, 0x00_FF00, "the viewer covers the bottom button");
     // the viewer follows the app's theme values
-    ui.set_stylesheet("theme", ":root { --panel: #102030; --field: #102030; --header: #102030 }").unwrap();
+    ui.set_stylesheet("theme", ":root { --rf-panel: #102030; --rf-field: #102030; --rf-header: #102030 }").unwrap();
     ui.update(W, H);
     assert!(profiler.frame(&mut ui), "a new theme draws the viewer again");
     let picture = draw(&mut ui, &mut profiler);

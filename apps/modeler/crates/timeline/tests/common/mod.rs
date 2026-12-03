@@ -13,7 +13,7 @@ pub const DARK: &str = include_str!("../../../../../../examples/modeler/themes/d
 pub const LIGHT: &str = include_str!("../../../../../../examples/modeler/themes/light.css");
 
 const PAGE: &str = r#"<box id="root"><timeline id="timeline"/></box>"#;
-const PAGE_STYLE: &str = "#root { flex-direction: column; background-color: var(--bg); color: var(--fg); font-size: 12 } #timeline { flex-grow: 1 }";
+const PAGE_STYLE: &str = "#root { flex-direction: column; background-color: var(--rf-bg); color: var(--rf-fg); font-size: 12 } #timeline { flex-grow: 1 }";
 
 pub struct Harness {
     pub ui: Ui,

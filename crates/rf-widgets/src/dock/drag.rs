@@ -30,7 +30,7 @@ pub(super) struct Resize {
 const OVERLAY: &str = "position: absolute; pointer-events: none";
 
 /// Distance of the ghost from the pointer. A skin changes it with the
-/// variable `--dock-ghost-offset`.
+/// variable `--rf-dock-ghost-offset`.
 const GHOST_OFFSET: f32 = 12.0;
 
 impl Dock {
@@ -47,7 +47,7 @@ impl Dock {
         ui.set(marker, atoms::DISPLAY, atoms::NONE)?;
         let ghost = overlay(ui, "dock-ghost")?;
         self.title_text(ui, ghost, panel)?;
-        let offset = crate::tree::var_number(ui, self.root, "--dock-ghost-offset", GHOST_OFFSET as f64) as f32;
+        let offset = crate::tree::var_number(ui, self.root, "--rf-dock-ghost-offset", GHOST_OFFSET as f64) as f32;
         self.drag = Some(TabDrag { panel, ghost, marker, target: None, offset });
         self.tab_drag_move(ui, a)
     }

@@ -195,7 +195,7 @@ fn bench(template: &str) {
     });
     println!("expand / collapse the first item ({inside} of {all} rows inside it): {us:.0} us");
 
-    // the same with the slide (`--tree-expand-time`, 150 ms): the frames
+    // the same with the slide (`--rf-tree-expand-time`, 150 ms): the frames
     // while it runs, at 120 Hz on the clock
     let (mut frames, mut total, mut worst) = (0, 0.0f64, 0.0f64);
     for run in 0..20 {

@@ -128,13 +128,13 @@ impl MathWidget {
         }
     }
 
-    /// Display style: `math-style` on the node, else the `--math-style`
+    /// Display style: `math-style` on the node, else the `--rf-math-style`
     /// variable of a stylesheet, else what `display` says (a block is in
     /// display style, as `<math display="block">` in HTML).
     fn display(&self, cx: &WidgetCx) -> bool {
         let style = match cx.prop("math-style") {
             Value::Atom(a) if a != self.auto => cx.context().atom_name(a),
-            _ => cx.var("--math-style").map(|v| Arc::from(v.trim())),
+            _ => cx.var("--rf-math-style").map(|v| Arc::from(v.trim())),
         };
         match style.as_deref() {
             Some("normal") => true,
@@ -149,7 +149,7 @@ impl MathWidget {
         let fonts = cx.fonts();
         let is_math = |id: &FontId| fonts.get(*id).is_some_and(|f| f.math().is_some());
         let named = cx.prop_string("math-font");
-        let named = if named.is_empty() { cx.var("--math-font").map(|v| v.trim().trim_matches(['"', '\''])) } else { Some(&*named) };
+        let named = if named.is_empty() { cx.var("--rf-math-font").map(|v| v.trim().trim_matches(['"', '\''])) } else { Some(&*named) };
         let named = named.and_then(|name| fonts.match_family(name, 400, false));
         named.filter(is_math).or_else(|| cx.font(&cx.text_style()).filter(is_math)).unwrap_or(self.shared.font)
     }
@@ -367,7 +367,7 @@ impl MathWidget {
         match (live.ed.selection(), behind) {
             (Some((path, s, e)), true) => {
                 if let Some((a, b, top, bottom)) = live.geo.range(&path, s, e) {
-                    let fill = cx.color_var("--selection", (color & 0x00FF_FFFF) | 0x4D00_0000);
+                    let fill = cx.color_var("--rf-selection", (color & 0x00FF_FFFF) | 0x4D00_0000);
                     p.rect(Rect::new(x0 + a, baseline + top, b - a, bottom - top), fill);
                 }
             }
@@ -643,8 +643,8 @@ pub fn register_with_font(ui: &mut Ui, font: FontId) -> Result<(), Error> {
     let props = vec![
         layout("tex", Kind::String, "".into(), "The formula as TeX math. When set, it is used instead of the MathML content."),
         layout("text", Kind::String, "".into(), "The formula as MathML: the content of the element."),
-        layout("math-style", styles, auto.into(), "normal: display style (big operators, limits above and below). compact: inline style. auto: the --math-style variable of a stylesheet, else normal for a node with display: block and compact for others."),
-        layout("math-font", Kind::String, "".into(), "The family name of a font with a MATH table. Empty: the --math-font variable of a stylesheet, else the font-family when it is a math font, else the registered math font."),
+        layout("math-style", styles, auto.into(), "normal: display style (big operators, limits above and below). compact: inline style. auto: the --rf-math-style variable of a stylesheet, else normal for a node with display: block and compact for others."),
+        layout("math-font", Kind::String, "".into(), "The family name of a font with a MATH table. Empty: the --rf-math-font variable of a stylesheet, else the font-family when it is a math font, else the registered math font."),
         layout("editable", Kind::Bool, false.into(), "An equation editor: a caret that moves through the parts of the formula, typing with templates (/ ^ _ sqrt), undo, the clipboard. Each edit writes the formula back to tex (when it is set) or text (as MathML)."),
         PropDesc::new("alttext", Kind::String, "").with_doc("The text for screen readers. Empty: a spoken form made from the formula."),
     ];

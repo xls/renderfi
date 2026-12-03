@@ -83,6 +83,7 @@ dependencies = [
  "rf-plugin",
  "rf-render",
  "rf-router",
+ "rf-services",
  "rf-store",
  "rf-syslib",
  "rf-terminal",
@@ -169,6 +170,7 @@ dependencies = [
  "rf-editor",
  "rf-markup",
  "rf-testkit",
+ "rf-trace",
  "rf-util",
 ]
 
@@ -187,6 +189,7 @@ dependencies = [
 name = "rf-intl"
 version = "0.1.0"
 dependencies = [
+ "rf-objc",
  "rf-util",
 ]
 
@@ -317,6 +320,7 @@ dependencies = [
  "rf-dbus",
  "rf-jni",
  "rf-objc",
+ "rf-syslib",
 ]
 
 [[package]]

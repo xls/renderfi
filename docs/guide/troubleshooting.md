@@ -174,7 +174,7 @@ The full list of what is and is not supported is in [CSS](css.md#what-is-not-sup
 ### `var()` has no effect
 
 - `var()` works in stylesheets only, not in `style="..."`, attributes or `ui.set`.
-- A variable that is not defined and has no fallback drops the whole declaration, silently. Check the name, and give a fallback: `var(--accent, #4a8cff)`.
+- A variable that is not defined and has no fallback drops the whole declaration, silently. Check the name, and give a fallback: `var(--rf-accent, #4a8cff)`.
 - Variables are inherited from ancestors. A variable defined on a sibling or a child is not visible.
 
 ### missing pictures
