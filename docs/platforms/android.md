@@ -57,6 +57,13 @@ scripts/build_android.sh web-3d --device --run       # on the phone connected ov
 RF_PLATFORM_LOG=1 scripts/build_android.sh modeler --sim --run --log   # and show what the app prints
 ```
 
+On Windows use `scripts\build_android.cmd` (cmd.exe) or
+`scripts\build_android.ps1` (PowerShell) with the same options and
+variables. It uses the SDK's Windows tools (`ANDROID_HOME`, default
+`%LOCALAPPDATA%\Android\Sdk`; the NDK's `windows-x86_64` clang), and needs
+Python 3 and a JDK. It was written as a port of the shell script and has not
+been run on a Windows machine yet.
+
 - The name is a package, a binary or a package's folder (`web-3d`,
   `web_3d`, `examples/web_3d`), as cargo finds them; `--bin` picks a binary
   of a package with several.
