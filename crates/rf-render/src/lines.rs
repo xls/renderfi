@@ -278,7 +278,7 @@ impl Polylines {
             }
         }
         // sweep along x; give up (draw another way) after many comparisons
-        boxes.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        rf_util::sort::sort_by(&mut boxes, |a, b| a[0].total_cmp(&b[0]));
         let mut budget = 4096usize;
         for (i, a) in boxes.iter().enumerate() {
             for b in &boxes[i + 1..] {

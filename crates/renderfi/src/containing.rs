@@ -71,7 +71,7 @@ impl FrameState {
                 }
             }
             if !texts.is_empty() {
-                texts.sort_unstable();
+                rf_util::sort::sort(&mut texts);
                 texts.dedup();
                 let mut rebuild: FastSet<NodeId> = texts.iter().copied().collect();
                 let env = PlaceEnv { ctx, fonts, font_set, inputs, types, svg_type: ctx.registry().find(atoms::SVG) };

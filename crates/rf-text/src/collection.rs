@@ -302,7 +302,7 @@ impl FontCollection {
             all.retain(|o: &([u8; 4], f32)| o.0 != s.0);
             all.push((s.0, snap_axis(font, s.0, s.1)));
         }
-        all.sort_by_key(|s| s.0);
+        rf_util::sort::sort_by_key(&mut all, |s| s.0);
         let flags = base.0 & FontId::STYLE;
         let Some(root_font) = self.get(root) else { return base };
         let id = self.instances.get(root, &all, || root_font.with_variations(&all));

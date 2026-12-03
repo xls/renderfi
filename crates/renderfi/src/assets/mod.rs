@@ -213,7 +213,7 @@ impl AssetSource for DirAssets {
     fn list(&self, dir: &str) -> Vec<String> {
         let mut out = Vec::new();
         list_dir(&self.root, &self.file(dir), &mut out);
-        out.sort();
+        rf_util::sort::sort(&mut out);
         out
     }
 
@@ -303,7 +303,7 @@ impl AssetSource for ChainAssets {
 
     fn list(&self, dir: &str) -> Vec<String> {
         let mut all: Vec<String> = self.sources.iter().flat_map(|s| s.list(dir)).collect();
-        all.sort();
+        rf_util::sort::sort(&mut all);
         all.dedup();
         all
     }

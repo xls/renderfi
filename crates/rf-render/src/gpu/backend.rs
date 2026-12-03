@@ -830,7 +830,7 @@ impl<B> TargetReads<B> {
     /// The answers that are ready, oldest first.
     pub fn take(&mut self) -> Vec<TargetPixels> {
         let mut done = std::mem::take(&mut self.done);
-        done.sort_by_key(|d| d.ticket);
+        rf_util::sort::sort_by_key(&mut done, |d| d.ticket);
         done
     }
 

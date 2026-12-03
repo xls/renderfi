@@ -25,7 +25,8 @@
 //! it is installed) and print its messages to stderr.
 //!
 //! The shaders are `shaders/ui.vert` and `shaders/ui.frag`, compiled to SPIR-V
-//! by `scripts/compile_shaders.sh`. The `.spv` files are checked in.
+//! by `scripts/compile_shaders.sh`. The `.spv` files are checked in; `build.rs`
+//! packs them for the program (`spirv.rs`).
 
 mod drivers;
 mod gpu;
@@ -61,25 +62,18 @@ pub type VulkanRenderer = GpuRenderer<VulkanDevice>;
 /// the bytes are B G R A like `Surface` pixels.
 const OFFSCREEN_FORMAT: VkFormat = VK_FORMAT_B8G8R8A8_UNORM;
 
-/// Include SPIR-V as 32 bit words (the bytes in a `static` have no alignment).
-macro_rules! include_spirv {
-    ($path:literal) => {{
-        #[repr(C, align(4))]
-        struct Aligned<T: ?Sized>(T);
-        static WORDS: &Aligned<[u8]> = &Aligned(*include_bytes!($path));
-        &WORDS.0
-    }};
-}
-// after the macro, which they use
+mod spirv;
+// after spirv, whose macro they use
 mod mesh3d;
 mod targets;
+use spirv::packed_spirv;
 
-static VERTEX_SPIRV: &[u8] = include_spirv!("../../../shaders/ui.vert.spv");
-static FRAGMENT_SPIRV: &[u8] = include_spirv!("../../../shaders/ui.frag.spv");
+static VERTEX_SPIRV: &[u8] = packed_spirv!("ui.vert");
+static FRAGMENT_SPIRV: &[u8] = packed_spirv!("ui.frag");
 /// The fragment shader for batches with a transform (`Batch::transformed`).
-static TRANSFORM_FRAGMENT_SPIRV: &[u8] = include_spirv!("../../../shaders/ui.transform.frag.spv");
+static TRANSFORM_FRAGMENT_SPIRV: &[u8] = packed_spirv!("ui.transform.frag");
 /// The fragment shader for effect instances (`Batch::effect`).
-static EFFECTS_FRAGMENT_SPIRV: &[u8] = include_spirv!("../../../shaders/ui.effects.frag.spv");
+static EFFECTS_FRAGMENT_SPIRV: &[u8] = packed_spirv!("ui.effects.frag");
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VulkanOptions {
@@ -295,8 +289,7 @@ impl VulkanDevice {
             check("vkCreateDescriptorPool", (f.vkCreateDescriptorPool)(device, &info, null(), &mut self.descriptor_pool))?;
 
             for (module, code) in self.shaders.iter_mut().zip([VERTEX_SPIRV, FRAGMENT_SPIRV, TRANSFORM_FRAGMENT_SPIRV, EFFECTS_FRAGMENT_SPIRV]) {
-                let info = VkShaderModuleCreateInfo { codeSize: code.len(), pCode: code.as_ptr() as *const u32, ..Default::default() };
-                check("vkCreateShaderModule", (f.vkCreateShaderModule)(device, &info, null(), module))?;
+                spirv::module(&gpu, code, module)?;
             }
 
             for _ in 0..FRAMES_IN_FLIGHT {

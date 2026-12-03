@@ -684,6 +684,7 @@ name = "rf-vulkan"
 version = "0.1.0"
 dependencies = [
  "renderfi",
+ "rf-image",
  "rf-nodegraph",
  "rf-platform",
  "rf-render",

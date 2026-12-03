@@ -373,7 +373,7 @@ impl Ui {
 
     /// One rule as tools show it: its declarations with the live edits
     /// laid over them. `keep` says which properties to list.
-    fn style_rule(&self, sheet: usize, index: usize, keep: &dyn Fn(&str) -> bool) -> Option<StyleRule> {
+    pub(crate) fn style_rule(&self, sheet: usize, index: usize, keep: &dyn Fn(&str) -> bool) -> Option<StyleRule> {
         let (name, s) = self.sheets.get(sheet)?;
         let rule = s.rules.get(index)?;
         let target = self.rule_target(name, index)?;
@@ -891,7 +891,7 @@ impl Ui {
     fn unknown_style_property(&self, name: &str) -> Error {
         let r = self.ctx.registry();
         let mut names: Vec<Arc<str>> = r.ids().filter_map(|t| r.get(t)).flat_map(|t| t.props.iter().filter_map(|p| self.ctx.atom_name(p.name))).collect();
-        names.sort_unstable();
+        rf_util::sort::sort(&mut names);
         names.dedup();
         Error::unknown_property("", name, names.iter().map(|n| &**n))
     }

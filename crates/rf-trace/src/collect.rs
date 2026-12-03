@@ -246,7 +246,7 @@ impl Capture {
                 None => out.push((a.name, a.count, a.bytes)),
             }
         }
-        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        rf_util::sort::sort_by(&mut out, |a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         out
     }
 }

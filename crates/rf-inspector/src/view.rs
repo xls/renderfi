@@ -398,6 +398,8 @@ impl View {
     /// inside `parent`, or as the root of the inspector's own UI.
     pub fn build(&mut self, ui: &mut Ui, parent: Option<NodeId>, window: bool) -> Result<(), Error> {
         if self.nodes.is_none_or(|n| ui.context().node(n.outer).is_none()) {
+            // (a built-in sheet: its rules are not page rules for the part report)
+            ui.set_types_only_stylesheet("rf-inspector");
             if !ui.stylesheet_names().any(|n| n == "rf-inspector") {
                 ui.set_stylesheet("rf-inspector", STYLE).map_err(|_| Error::InvalidArgument("the inspector stylesheet does not parse"))?;
             }

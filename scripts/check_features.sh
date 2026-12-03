@@ -21,6 +21,11 @@ cd "$(dirname "$0")/.."
 # docs/guide/slim-builds.md. A change that makes a small build bigger
 # fails here: make it smaller, or put the feature behind a Cargo feature,
 # or (when the growth is worth it) raise the limit and update the table.
+# Look first where the bytes went (scripts/bloat.py): code with one copy
+# per type costs the most. 2026-12-03: the limits stayed, the builds went
+# down by 417 KB (the Vulkan shaders are packed, and the sorts that are
+# small or seldom share one sort, rf_util::sort), to hello 5,610,168,
+# slim 6,050,688 and game HUD 5,633,496 bytes.
 HELLO_LIMIT=5800000
 SLIM_LIMIT=6235000
 GAME_HUD_LIMIT=5820000

@@ -345,7 +345,7 @@ impl FontIndex {
 
     fn fallback_data(&self) -> FallbackData {
         let mut names: Vec<&String> = self.families.keys().collect();
-        names.sort_unstable();
+        rf_util::sort::sort(&mut names);
         let mut faces = vec![(0, 0); self.faces.len()];
         for (place, name) in names.into_iter().enumerate() {
             let traits = rank::family_traits(name);
@@ -423,7 +423,7 @@ fn walk(dirs: &[PathBuf]) -> Vec<Found> {
     for dir in dirs {
         walk_dir(dir, 0, false, &mut out);
     }
-    out.sort_unstable_by(|a, b| a.path.as_os_str().as_encoded_bytes().cmp(b.path.as_os_str().as_encoded_bytes()));
+    rf_util::sort::sort_by(&mut out, |a, b| a.path.as_os_str().as_encoded_bytes().cmp(b.path.as_os_str().as_encoded_bytes()));
     out.dedup_by(|a, b| a.path == b.path);
     out
 }
@@ -496,7 +496,7 @@ fn parse_files(found: &[Found], todo: &[usize]) -> Vec<face::FileFaces> {
             .collect();
         workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
     });
-    done.sort_unstable_by_key(|d| d.0);
+    rf_util::sort::sort_by_key(&mut done, |d| d.0);
     done.into_iter().map(|d| d.1).collect()
 }
 

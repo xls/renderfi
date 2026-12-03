@@ -103,6 +103,8 @@ mod vectors;
 pub mod virtual_list;
 mod memory;
 mod page;
+mod part_report;
+pub use part_report::PartReach;
 
 pub use access::{AccessNode, AccessRange, Relation, TableInfo};
 pub use anchor::Anchor3d;
@@ -384,6 +386,14 @@ pub struct Ui {
     type_hooks: HashMap<TypeId, TypeHook>,
     /// `RF_MEMORY_LOG`: a memory summary now and then (memory.rs).
     memory_log: Option<Box<memory::MemoryLog>>,
+    /// The part report, when it is on (part_report.rs): page rules that
+    /// reach the inner parts of built-in widgets.
+    part_report: Option<Box<part_report::PartReport>>,
+    /// The report was turned on: check the parts at the next update even
+    /// when it styles nothing.
+    part_report_due: bool,
+    /// Parts the report checked ([`Ui::part_report_checks`]).
+    part_report_checks: u64,
     /// The host's add-ins (hook.rs).
     hooks: hook::Hooks,
     /// Script sections and their hosts (script.rs).
@@ -474,6 +484,9 @@ impl Ui {
             missing_elements: HashMap::new(),
             type_hooks: HashMap::new(),
             memory_log: memory::MemoryLog::from_env(),
+            part_report: rf_util::env::on("RF_PART_REPORT").then(Box::default),
+            part_report_due: true,
+            part_report_checks: 0,
             hooks: hook::Hooks::default(),
             scripts: Default::default(),
             motions: Default::default(),
@@ -1081,6 +1094,10 @@ impl Ui {
     /// text field; the skin styles the `date-picker`). rf-widgets says so
     /// for its sheets. Holds for the name, also when the sheet is set
     /// again or later.
+    ///
+    /// Such a sheet is a built-in sheet for the part report
+    /// ([`Ui::set_part_reach_report`]): its rules may style the parts of
+    /// widgets. The rules of every other sheet are page rules.
     pub fn set_types_only_stylesheet(&mut self, name: &str) {
         if !self.type_sheets.iter().any(|n| n == name) {
             self.type_sheets.push(name.to_string());
@@ -1418,7 +1435,7 @@ impl Ui {
         }
         // ::before and ::after: the attributes their content reads (generated.rs)
         self.generated_setup(&mut props);
-        props.sort_unstable();
+        rf_util::sort::sort(&mut props);
         props.dedup();
         self.ctx.set_selector_props(props);
     }
@@ -1730,6 +1747,9 @@ impl Ui {
         // (anchored nodes that try other places: did their anchors scroll? anchor_pos.rs)
         self.frame.anchors_scrolled(&self.ctx, &self.input.scroll);
         let stats = self.frame.update(&mut self.ctx, &self.fonts, self.font_set, &inputs, width, height);
+        if self.part_report.is_some() && (stats.styled > 0 || self.part_report_due) {
+            self.part_report_pass(); // page rules that reach widget parts (part_report.rs)
+        }
         // a new layout: scroll offsets past the end of shorter content
         // come back to it (scroll.rs)
         if stats.relayout {

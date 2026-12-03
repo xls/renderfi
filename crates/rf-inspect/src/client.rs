@@ -68,6 +68,10 @@ mod sessions {
     }
 }
 
+/// What a pairing gives the client: the answers of `Inspector.pair` and
+/// `Inspector.attach`, and the client's and the server's nonce.
+type Proved = (Json, Json, ([u8; 16], Vec<u8>));
+
 /// A connection to an app's inspection server. Calls block until the
 /// answer comes; events that arrive meanwhile are kept ([`Client::events`]).
 pub struct Client {
@@ -78,6 +82,8 @@ pub struct Client {
     pub events: VecDeque<Json>,
     /// The start of a message whose end has not come yet.
     partial: String,
+    /// The longest wait for an answer (`None`: for ever).
+    timeout: Option<Duration>,
 }
 
 impl Client {
@@ -86,7 +92,7 @@ impl Client {
     pub fn connect(endpoint: &Endpoint) -> Result<(Client, Json), String> {
         let stream = endpoint.open().map_err(|e| format!("cannot connect to {} (pid {}): {e}", endpoint.app, endpoint.pid))?;
         let reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
-        let mut client = Client { reader, writer: stream, next_id: 0, events: VecDeque::new(), partial: String::new() };
+        let mut client = Client { reader, writer: stream, next_id: 0, events: VecDeque::new(), partial: String::new(), timeout: None };
         let info = client.call("Inspector.attach", Json::obj([("token", endpoint.token.as_str().into())]))?;
         Ok((client, info))
     }
@@ -116,36 +122,74 @@ impl Client {
             }
         }
         let stream = stream.ok_or(failed)?;
-        let _ = stream.set_nodelay(true);
-        let stream = Stream::Tcp(stream);
-        let reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
-        let mut client = Client { reader, writer: stream, next_id: 0, events: VecDeque::new(), partial: String::new() };
+        let mut client = Client::over(stream)?;
         let key: Vec<u8> = match auth {
             Auth::Code(code) => pair::code_digits(code).into_bytes(),
             Auth::Session(token) => token.to_vec(),
         };
-        let client_nonce = pair::random::<16>();
-        let mut params = Json::obj([("clientNonce", pair::hex(&client_nonce).into())]);
-        if let Auth::Session(token) = auth {
-            params.set("sessionId", pair::session_id(token));
-        }
+        let session_id = match auth {
+            Auth::Session(token) => Some(pair::session_id(token)),
+            Auth::Code(_) => None,
+        };
         // A forward (iproxy, adb forward) takes the connection on this
         // computer and closes it when nothing listens on the device: the
         // first call then ends with a reset or the end of the stream.
         let port = with_port.rsplit_once(':').and_then(|(_, p)| p.parse().ok()).unwrap_or(pair::REMOTE_PORT);
         let gone = |e: String| if is_gone(&e) { nothing_answers(port, &e) } else { e };
-        let hello = client.call("Inspector.pair", params).map_err(gone)?;
-        let server_nonce = hello.get("serverNonce").as_str().and_then(pair::unhex).filter(|n| n.len() == 16).ok_or("the app's answer to Inspector.pair has no serverNonce")?;
-        let proof = pair::hex(&pair::proof(&key, "client", &client_nonce, &server_nonce));
-        let info = client.call("Inspector.attach", Json::obj([("proof", proof.into())])).map_err(gone)?;
-        // the app must know the code too: a program that only listens on
-        // the port cannot make this proof
-        let expected = pair::hex(&pair::proof(&key, "server", &client_nonce, &server_nonce));
-        if !pair::same(expected.as_bytes(), info.get("serverProof").as_str().unwrap_or("").as_bytes()) {
-            return Err("the other side did not prove that it knows the pairing code: it is not the app that shows it".into());
-        }
-        let session = info.get("session").as_str().and_then(pair::unhex).and_then(|masked| <[u8; 16]>::try_from(masked).ok()).map(|masked| pair::mask_session(&key, &masked, &client_nonce, &server_nonce).to_vec());
+        let not_the_app = "the other side did not prove that it knows the pairing code: it is not the app that shows it";
+        let (_, info, nonces) = client.prove(&key, session_id, &gone, not_the_app).map_err(|(_, e)| e)?;
+        let session = info.get("session").as_str().and_then(pair::unhex).and_then(|masked| <[u8; 16]>::try_from(masked).ok()).map(|masked| pair::mask_session(&key, &masked, &nonces.0, &nonces.1).to_vec());
         Ok((client, info, session))
+    }
+
+    /// The desktop tool's side of a connection that an app dialed
+    /// (`RF_INSPECT=connect`, [`crate::AppListener`]): prove `key` to the
+    /// app and check the app's proof of it. The key is never sent. A
+    /// call that gets no answer within `timeout` fails. Returns the client,
+    /// the app's name (also when it fails, when the app said it) and what
+    /// the app says about itself.
+    pub fn attach_dialed(stream: std::net::TcpStream, key: &str, timeout: Duration) -> Result<(Client, Json), (Option<String>, String)> {
+        let mut client = Client::over(stream).map_err(|e| (None, e))?;
+        client.timeout = Some(timeout);
+        let gone = |e: String| e;
+        let not_the_app = "the app did not prove that it knows the key: it is not an app that was started with this tool's key";
+        let (_, info, _) = client.prove(key.trim().as_bytes(), None, &gone, not_the_app)?;
+        client.timeout = None;
+        Ok((client, info))
+    }
+
+    /// A client over a TCP connection that is open, before the pairing.
+    fn over(stream: std::net::TcpStream) -> Result<Client, String> {
+        let _ = stream.set_nodelay(true);
+        let stream = Stream::Tcp(stream);
+        let reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
+        Ok(Client { reader, writer: stream, next_id: 0, events: VecDeque::new(), partial: String::new(), timeout: None })
+    }
+
+    /// The pairing as the client: `Inspector.pair`, then `Inspector.attach`
+    /// with the proof of `key`; then the check of the other side's proof.
+    /// Returns the answers of both calls and the two nonces. `gone` words
+    /// a connection that ended; `not_the_app` is the error of a wrong
+    /// proof of the other side.
+    fn prove(&mut self, key: &[u8], session_id: Option<String>, gone: &dyn Fn(String) -> String, not_the_app: &str) -> Result<Proved, (Option<String>, String)> {
+        let client_nonce = pair::random::<16>();
+        let mut params = Json::obj([("clientNonce", pair::hex(&client_nonce).into())]);
+        if let Some(id) = session_id {
+            params.set("sessionId", id);
+        }
+        let hello = self.call("Inspector.pair", params).map_err(|e| (None, gone(e)))?;
+        let app = hello.get("app").as_str().map(str::to_string);
+        let fail = |e: String| (app.clone(), e);
+        let server_nonce = hello.get("serverNonce").as_str().and_then(pair::unhex).filter(|n| n.len() == 16).ok_or_else(|| fail("the app's answer to Inspector.pair has no serverNonce".into()))?;
+        let proof = pair::hex(&pair::proof(key, "client", &client_nonce, &server_nonce));
+        let info = self.call("Inspector.attach", Json::obj([("proof", proof.into())])).map_err(|e| fail(gone(e)))?;
+        // the app must know the key too: a program that only listens on
+        // the port (or only dials it) cannot make this proof
+        let expected = pair::hex(&pair::proof(key, "server", &client_nonce, &server_nonce));
+        if !pair::same(expected.as_bytes(), info.get("serverProof").as_str().unwrap_or("").as_bytes()) {
+            return Err(fail(not_the_app.into()));
+        }
+        Ok((hello, info, (client_nonce, server_nonce)))
     }
 
     /// [`Client::connect_remote`] for a tool: it keeps the session token
@@ -183,7 +227,7 @@ impl Client {
         let request = Json::obj([("id", id.into()), ("method", method.into()), ("params", params)]);
         writeln!(self.writer, "{request}").and_then(|_| self.writer.flush()).map_err(|e| format!("{BROKE}{e}"))?;
         loop {
-            let message = self.read(None)?.ok_or(CLOSED)?;
+            let message = self.read(self.timeout)?.ok_or(if self.timeout.is_some() { NO_ANSWER } else { CLOSED })?;
             if message.get("id").as_i64() != Some(id) {
                 self.events.push_back(message);
                 continue;
@@ -231,6 +275,8 @@ impl Client {
 const BROKE: &str = "the connection broke: ";
 /// The error of a connection that the other side ended.
 const CLOSED: &str = "the app closed the connection";
+/// The error of a call that got no answer in time (or the other side closed).
+const NO_ANSWER: &str = "no answer in time, or the other side closed the connection: it is not a renderfi app";
 
 /// The connection ended without an answer: reset, refused, or the end of
 /// the stream.

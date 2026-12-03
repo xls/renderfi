@@ -775,7 +775,7 @@ impl<'a> CssParser<'a> {
                 }
             }
         }
-        frames.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rf_util::sort::sort_by(&mut frames, |a, b| a.0.total_cmp(&b.0));
         crate::shorthand::expand_keyframes(&mut frames);
         self.keyframes.push(crate::Keyframes { name: name.to_string(), frames, pos, when: None });
     }

@@ -2683,7 +2683,7 @@ impl Ui {
                     }
                 }
                 // (in the order of a walk over all nodes)
-                new.sort_unstable_by_key(|(n, _)| n.index());
+                rf_util::sort::sort_by_key(&mut new, |(n, _)| n.index());
                 new.dedup_by_key(|(n, _)| *n);
             }
             for (node, factory) in new {
@@ -2814,7 +2814,7 @@ impl Ui {
             let ctx = &self.ctx;
             // only the nodes that changed: in the order of the instances
             let mut nodes: Vec<NodeId> = ctx.tree().changed().iter().copied().filter(|&n| store.has(n)).collect();
-            nodes.sort_unstable_by_key(|n| n.index());
+            rf_util::sort::sort_by_key(&mut nodes, |n| n.index());
             nodes.dedup();
             for node in nodes {
                 let Some(slot) = store.slot_mut(node) else { continue };

@@ -117,7 +117,7 @@ fn resolve_opt(g: &[u8]) -> Option<Marks> {
             lookups.push(li);
         }
     }
-    lookups.sort_unstable();
+    rf_util::sort::sort(&mut lookups);
     lookups.dedup();
     lookups.truncate(MAX_LOOKUPS);
 

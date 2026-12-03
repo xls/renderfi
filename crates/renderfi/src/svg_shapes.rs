@@ -185,7 +185,7 @@ pub(crate) fn shape_declarations(index: Option<&rf_markup::StyleIndex>, host: El
             props.push((el, name.to_string(), value.to_string(), bound));
         }
     }
-    over.sort_by_key(|o| o.0);
+    rf_util::sort::sort_by_key(&mut over, |o| o.0);
     // the names of the picture's elements: a rule that needs a name that
     // neither the page nor the picture has is not tested (`StyleIndex::shape_declarations`;
     // not when bound attributes add names)
@@ -280,7 +280,7 @@ pub(crate) fn shape_declarations(index: Option<&rf_markup::StyleIndex>, host: El
         out.extend(over.iter().map(|(el, name, v)| (*el, format!("@{name}"), v.clone())));
         // (by element number, as the picture reads them; stable: the
         // order of one element's declarations stays)
-        out.sort_by_key(|d| d.0);
+        rf_util::sort::sort_by_key(&mut out, |d| d.0);
     }
     out
 }

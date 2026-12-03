@@ -110,7 +110,7 @@ pub fn depth_under(m: &Matrix3d, x: f32, y: f32) -> Option<(f32, (f32, f32))> {
 pub fn paint_order(quads: &[Quad], max_cut: usize) -> Order {
     // by the depth of the middle (stable: equal depths keep their order)
     let mut sorted: Vec<(f32, u32)> = quads.iter().enumerate().map(|(i, q)| (depth(q), i as u32)).collect();
-    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rf_util::sort::sort_by(&mut sorted, |a, b| a.0.total_cmp(&b.0));
     let whole = |sorted: &[(f32, u32)]| sorted.iter().map(|&(_, plane)| Part { plane, cut: None }).collect();
     if quads.len() < 2 || quads.len() > MAX_PLANES {
         return Order { parts: whole(&sorted), crossing: false };

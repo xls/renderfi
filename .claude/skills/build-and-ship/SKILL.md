@@ -128,11 +128,11 @@ scripts/check_features.sh size                # every feature combination, then 
 
 | build | what is in | size (Linux x86-64) |
 |---|---|---|
-| hello | the core, one font, PNG, the GPU renderer only | about 3.9 MB |
-| slim | the core, PNG and JPEG, the basic widgets | about 4.2 MB |
+| hello | the core, one font, PNG and JPEG, the GPU renderer only | about 5.6 MB |
+| slim | the core, PNG and JPEG, the basic widgets | about 6.1 MB |
 | full | the modeler: every feature, every widget, the tools | about 13 MB |
 
-- `scripts/check_features.sh size` fails when hello, slim or the game HUD is over its limit. The limits are at the top of the script. When a change grows a slim build, find out why with `scripts/bloat.py` before you raise a limit.
+- `scripts/check_features.sh size` fails when hello, slim or the game HUD is over its limit. The limits are at the top of the script. When a change grows a slim build, find out why with `scripts/bloat.py` before you raise a limit. Code with one copy per type costs the most: sort with `rf_util::sort` (one copy of the code in the program) unless the sort has many items and runs in every frame.
 - Leave the developer tools out of a release: rf-app without its `tools` feature, or `RF_TOOLS=0`.
 - The `slim` profile uses `panic = "abort"`: a panic ends the program, and the C library cannot turn it into an error code.
 - A new feature of renderfi must not grow the slim builds: put it behind a Cargo feature (the skill `contribute-to-renderfi`).
@@ -145,7 +145,8 @@ scripts/build_ios.sh showcase --sim --run             # a simulator, booted with
 scripts/build_ios.sh showcase --device --run --log    # the connected device; --log shows what the app prints
 ```
 
-- `scripts/build_ios.sh` builds the package, makes `out/ios/<sim|device>/<bin>.app` with its Info.plist (the scene manifest, a launch screen, 120 Hz, the Files app folder), signs it (the simulator ad hoc; a device with the best development profile of Xcode's folder and its certificate, or `RF_IOS_PROFILE` and `RF_IOS_SIGN`) and installs and starts it. `--plist extra.plist` adds keys (usage texts, URL schemes, `UIBackgroundModes`).
+- `scripts/build_ios.sh` builds the package, makes `out/ios/<sim|device>/<bin>.app` with its Info.plist (the scene manifest, a launch screen, 120 Hz, the Files app folder), signs it (the simulator ad hoc; a device with the best development profile of Xcode's folders and its certificate, or `RF_IOS_PROFILE` and `RF_IOS_SIGN`) and installs and starts it. `--plist extra.plist` adds keys (usage texts, URL schemes, `UIBackgroundModes`).
+- Device signing: when no profile fits the bundle id, the device and the capabilities, the script signs automatically. It writes a small Xcode project (`out/ios/signing/<bundle id>/`, automatic signing, the app's entitlements) and runs `xcodebuild -allowProvisioningUpdates -allowProvisioningDeviceRegistration`, which registers the device and downloads a fitting profile. The user needs once: an Apple account in Xcode > Settings > Accounts, Developer Mode on the device, the device paired. `RF_IOS_TEAM` picks the team, `--no-auto-sign` (or `RF_IOS_AUTO_SIGN=0`) stops with what the closest profiles lack, `--auto-sign` forces a new profile. Not run on a Mac yet; `scripts/tests/build_ios_signing.sh` tests it with fake tools (docs/platforms/ios.md, "Signing for a device").
 - The app's icon: `RF_IOS_ICON=icon-1024.png` (1024 x 1024, no alpha channel). `actool` compiles it as an asset catalog with the one 1024 icon (`Assets.car` and the `CFBundleIcons` keys); without `actool`, `sips` makes the home screen PNGs. An icon with an alpha channel gets a warning; `RF_IOS_ICON_BACKGROUND=#ffffff` puts it on white. No variable: the system's default icon.
 - Apps made with `rf_app::run` run as they are. An app with a loop of its own wraps its main code in `rf_platform::launch(app_main)`: UIKit must start first.
 - One window per app (the scene's); renderfi draws menus and pickers inside it. The renderer is Metal; the CPU renderer only with `cpu-renderer`.
@@ -160,6 +161,7 @@ scripts/build_android.sh showcase --sim --run --headless    # agents and CI: the
 scripts/build_android.sh showcase --device --run --log      # the phone over adb; --log shows logcat
 ```
 
+- On Windows run `scripts\build_android.cmd` or `scripts\build_android.ps1`: same options and variables (the SDK's Windows tools; Python 3 and a JDK are needed).
 - `scripts/build_android.sh` builds the package as `lib<bin>.so`, makes `out/android/<bin>.apk` (the manifest, the Java activity of `crates/rf-platform/android` compiled with `javac` and `d8`, no Gradle), signs it with the debug key, and installs and starts it. `RF_*` variables reach the app through the system property `debug.renderfi.env`.
 - The app's icon: `RF_ANDROID_RES=res` (Android Studio's res folder: `mipmap-*/ic_launcher.png`, `ic_launcher_round.png`, the adaptive icon in `mipmap-anydpi-v26`, `values/ic_launcher_background.xml`; the manifest gets `android:icon` and, when there is one, `android:roundIcon`) or `RF_ANDROID_ICON=icon.png` (one square PNG of at least 192 pixels, scaled to the five mipmap sizes by rf-image's `png_icon` example). Not both. No variable: the system's default icon.
 - Every app runs as it is: rf-platform runs the program's `main` on a thread of its own. One window per app; renderfi draws menus and pickers inside it. The renderer is Vulkan; the CPU renderer only with `cpu-renderer`.

@@ -780,8 +780,8 @@ impl FrameState {
             .collect();
         match ast.order {
             TryOrder::Normal => {}
-            TryOrder::MostWidth => tried.sort_by(|a, b| (b.3[0].imcb.1 - b.3[0].imcb.0).total_cmp(&(a.3[0].imcb.1 - a.3[0].imcb.0))),
-            TryOrder::MostHeight => tried.sort_by(|a, b| (b.3[1].imcb.1 - b.3[1].imcb.0).total_cmp(&(a.3[1].imcb.1 - a.3[1].imcb.0))),
+            TryOrder::MostWidth => rf_util::sort::sort_by(&mut tried, |a, b| (b.3[0].imcb.1 - b.3[0].imcb.0).total_cmp(&(a.3[0].imcb.1 - a.3[0].imcb.0))),
+            TryOrder::MostHeight => rf_util::sort::sort_by(&mut tried, |a, b| (b.3[1].imcb.1 - b.3[1].imcb.0).total_cmp(&(a.3[1].imcb.1 - a.3[1].imcb.0))),
         }
         // the option kept from before (when its values did not change)
         let last = match self.anchor_last.get(&node) {
@@ -834,7 +834,7 @@ impl FrameState {
         let watch = ast.visibility & VISIBLE_ANCHORS != 0;
         let used = if tries {
             let mut list: Vec<NodeId> = sc.found.borrow().iter().filter_map(|e| e.1).chain(tried.iter().filter_map(|t| t.1)).collect();
-            list.sort_unstable();
+            rf_util::sort::sort(&mut list);
             list.dedup();
             list.into_iter().map(|a| (a, self.scroll_between(ctx, scroll, a, node, 0))).collect()
         } else {
@@ -884,7 +884,7 @@ impl FrameState {
             // (text laid out again with its boxes is built again)
             let mut rebuild: FastSet<NodeId> = changed.iter().filter(|c| c.1).map(|c| c.0).chain(redo.iter().copied()).collect();
             let mut todo: Vec<NodeId> = changed.iter().map(|c| c.0).chain(redo.iter().copied()).collect();
-            todo.sort_unstable();
+            rf_util::sort::sort(&mut todo);
             todo.dedup();
             for k in 0..todo.len() {
                 if let Some(p) = ctx.node(todo[k]).and_then(|n| n.parent).filter(|&p| text_leaf(ctx, p, types, &self.layouts))

@@ -13,6 +13,12 @@
 //! pairing code the app shows ([`crate::pair`]), never with the token of
 //! the endpoint file. It is only in the program in debug builds and with
 //! the feature `remote` ([`REMOTE_BUILT`]).
+//!
+//! The other way round, the app dials a desktop tool that listens
+//! ([`ServerOptions::connect`], `RF_INSPECT=connect`): one thread dials,
+//! and the connection is served as one of the remote listener's, with the
+//! desktop tool's key in place of the pairing code. When it ends, the
+//! thread dials again, with a wait that grows while the tries fail.
 
 #[cfg(any(debug_assertions, feature = "remote"))]
 #[path = "remote.rs"]
@@ -25,6 +31,7 @@ use rf_util::Json;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, BufRead, BufReader, Write};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -47,8 +54,37 @@ pub struct ServerOptions {
     /// pairing code. Nothing listens there when the build has no remote
     /// listener ([`REMOTE_BUILT`]).
     pub remote: Option<Remote>,
-    /// No local socket and no endpoint file: only the remote listener.
+    /// Dial a desktop tool that listens (`rf-inspect-ui --listen`) and
+    /// serve the protocol over that connection. Nothing is dialed when
+    /// the build has no remote listener ([`REMOTE_BUILT`]).
+    pub connect: Option<Connect>,
+    /// No local socket and no endpoint file: only the remote listener (or
+    /// the connection that the app dials).
     pub no_local: bool,
+}
+
+/// The desktop tool that the app dials ([`ServerOptions::connect`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Connect {
+    /// `host:port` of the desktop tool (`RF_INSPECT_HOST`). Without a port:
+    /// [`crate::pair::LISTEN_PORT`]. Only an address of this device or of
+    /// the local network is dialed.
+    pub host: String,
+    /// The key that the desktop tool printed (`RF_INSPECT_KEY`). It is
+    /// never sent: both sides prove that they know it.
+    pub key: String,
+}
+
+/// The connection that the app dials, as an app shows it
+/// ([`Server::dialing`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dialing {
+    /// What it dials (`RF_INSPECT_HOST`).
+    pub host: String,
+    /// A desktop tool proved the key, and the connection is open.
+    pub connected: bool,
+    /// Why the last try failed, in plain words. The app dials again.
+    pub error: Option<String>,
 }
 
 /// Where the remote listener listens: one address of this device, never
@@ -73,11 +109,7 @@ impl Remote {
     /// default route uses. No packet is sent to find it. `None`: the
     /// device has no network.
     pub fn lan_address() -> Option<std::net::IpAddr> {
-        // (a UDP socket "connected" to an address outside: the system
-        // picks the interface and the source address, and sends nothing)
-        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-        socket.connect("192.0.2.1:9").ok()?;
-        socket.local_addr().ok().map(|a| a.ip()).filter(|ip| !ip.is_unspecified() && !ip.is_loopback())
+        crate::pair::lan_address()
     }
 }
 
@@ -136,7 +168,7 @@ enum Incoming {
     /// A new connection, and the flag its reader looks at: set once the
     /// client showed the token. And the bytes that wait for its socket,
     /// and whether it came in on the remote listener.
-    Open(u64, Sender<String>, Arc<AtomicBool>, Arc<AtomicUsize>, bool),
+    Open(u64, Sender<String>, Arc<AtomicBool>, Arc<AtomicUsize>, Kind),
     Line(u64, String),
     Closed(u64),
 }
@@ -156,10 +188,28 @@ impl Shared {
     fn push(&self, item: Incoming) {
         self.queue.lock().unwrap_or_else(|e| e.into_inner()).push_back(item);
         self.pending.store(true, Ordering::Release);
+        self.wake();
+    }
+
+    /// Make the app's loop turn.
+    fn wake(&self) {
         if let Some(wake) = &*self.waker.lock().unwrap_or_else(|e| e.into_inner()) {
             wake();
         }
     }
+}
+
+/// Where a connection came from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// The local socket: the client shows the token of the endpoint file.
+    Local,
+    /// The remote listener: the client proves the pairing code.
+    #[cfg_attr(not(any(debug_assertions, feature = "remote")), allow(dead_code))]
+    Listener,
+    /// The app dialed a desktop tool: it proves the key.
+    #[cfg_attr(not(any(debug_assertions, feature = "remote")), allow(dead_code))]
+    Dialed,
 }
 
 /// One client.
@@ -178,8 +228,11 @@ struct Conn {
     queued: Arc<AtomicUsize>,
     /// The profiler stream of this client (`Profiler.enable`).
     profile: Option<Box<ProfileSub>>,
-    /// It came in on the remote listener: it attaches with the pairing code.
+    /// It came in on the remote listener (it attaches with the pairing
+    /// code) or the app dialed it (it attaches with the key).
     remote: bool,
+    /// The app dialed it ([`ServerOptions::connect`]).
+    dialed: bool,
     /// Its pairing, between `Inspector.pair` and the proof.
     #[cfg(any(debug_assertions, feature = "remote"))]
     pending: Option<crate::pair::Pending>,
@@ -316,7 +369,10 @@ pub struct Server {
     /// The remote listener, when it is on.
     #[cfg(any(debug_assertions, feature = "remote"))]
     remote: Option<remote::Side>,
-    /// Why the remote listener that was asked for is not there.
+    /// The connection that the app dials, when it is on.
+    #[cfg(any(debug_assertions, feature = "remote"))]
+    dial: Option<remote::Dial>,
+    /// Why the remote listener (or the dialing) that was asked for is not there.
     remote_error: Option<String>,
 }
 
@@ -356,12 +412,12 @@ impl Listener {
         }
     }
 
-    /// Its clients attach with the pairing code.
-    fn is_remote(&self) -> bool {
+    /// Where its connections come from.
+    fn kind(&self) -> Kind {
         match self {
             #[cfg(any(debug_assertions, feature = "remote"))]
-            Listener::Remote(..) => true,
-            _ => false,
+            Listener::Remote(..) => Kind::Listener,
+            _ => Kind::Local,
         }
     }
 }
@@ -396,9 +452,23 @@ impl Server {
         let remote_address = remote.as_ref().map(|r| r.address);
         #[cfg(not(any(debug_assertions, feature = "remote")))]
         let remote_address: Option<std::net::SocketAddr> = None;
-        if options.remote.is_some() && !REMOTE_BUILT {
-            remote_error = Some("this build has no remote listener (a release build without the feature remote-inspect)".into());
+        if (options.remote.is_some() || options.connect.is_some()) && !REMOTE_BUILT {
+            remote_error = Some("this build has no remote inspection (a release build without the feature remote-inspect)".into());
         }
+        let shared = Arc::new(Shared { queue: Mutex::default(), pending: AtomicBool::new(false), waker: Mutex::new(None), stop: AtomicBool::new(false), next_conn: AtomicU64::new(1), open: AtomicU64::new(0) });
+        #[cfg(any(debug_assertions, feature = "remote"))]
+        let dial = match options.connect.as_ref().map(|c| remote::start_dial(c, &shared)) {
+            Some(Ok(dial)) => Some(dial),
+            Some(Err(why)) => {
+                remote_error = Some(why);
+                None
+            }
+            None => None,
+        };
+        #[cfg(any(debug_assertions, feature = "remote"))]
+        let dials = dial.is_some();
+        #[cfg(not(any(debug_assertions, feature = "remote")))]
+        let dials = false;
         let local = if options.no_local { Err(io::Error::other("no local socket was asked for, and the remote listener is not on")) } else { Server::local(&options, pid, &app) };
         let endpoint = match (local, remote_address) {
             (Ok((listener, endpoint)), _) => {
@@ -407,14 +477,18 @@ impl Server {
             }
             // only the remote listener: no file, and nothing to find on this device
             (Err(_), Some(address)) => Endpoint { pid, app, mode: options.mode.clone(), address: Address::Tcp(address), token: token(), file: PathBuf::new() },
-            (Err(e), None) => return Err(match remote_error {
-                Some(why) => io::Error::other(format!("{e}; no remote listener: {why}")),
-                None => e,
-            }),
+            // only the connection that the app dials: no address of its own
+            (Err(_), None) if dials => Endpoint { pid, app, mode: options.mode.clone(), address: Address::Tcp(SocketAddr::from(([127, 0, 0, 1], 0))), token: token(), file: PathBuf::new() },
+            (Err(e), None) => {
+                shared.stop.store(true, Ordering::Release);
+                return Err(match remote_error {
+                    Some(why) => io::Error::other(format!("{e}; no remote inspection: {why}")),
+                    None => e,
+                });
+            }
         };
         // the protocol is on: the app's log lines are kept for tools
         crate::logs::capture();
-        let shared = Arc::new(Shared { queue: Mutex::default(), pending: AtomicBool::new(false), waker: Mutex::new(None), stop: AtomicBool::new(false), next_conn: AtomicU64::new(1), open: AtomicU64::new(0) });
         for listener in listeners {
             let for_thread = shared.clone();
             std::thread::Builder::new().name("rf-inspect".into()).spawn(move || accept_loop(listener, for_thread))?;
@@ -429,6 +503,8 @@ impl Server {
             profile_polls: 0,
             #[cfg(any(debug_assertions, feature = "remote"))]
             remote,
+            #[cfg(any(debug_assertions, feature = "remote"))]
+            dial,
             remote_error,
         })
     }
@@ -473,13 +549,24 @@ impl Server {
     /// and how many remote clients are attached. `None`: there is none.
     pub fn pairing(&self) -> Option<Pairing> {
         #[cfg(any(debug_assertions, feature = "remote"))]
-        return self.remote.as_ref().map(|side| side.pairing(self.conns.values().filter(|c| c.remote && c.attached).count()));
+        return self.remote.as_ref().map(|side| side.pairing(self.conns.values().filter(|c| c.remote && !c.dialed && c.attached).count()));
+        #[cfg(not(any(debug_assertions, feature = "remote")))]
+        None
+    }
+
+    /// The connection that the app dials ([`ServerOptions::connect`]):
+    /// what it dials, whether a desktop tool is attached, and why the last
+    /// try failed. `None`: it does not dial.
+    pub fn dialing(&self) -> Option<Dialing> {
+        #[cfg(any(debug_assertions, feature = "remote"))]
+        return self.dial.as_ref().map(remote::Dial::dialing);
         #[cfg(not(any(debug_assertions, feature = "remote")))]
         None
     }
 
     /// Why the remote listener that [`ServerOptions::remote`] asked for
-    /// is not there (the port is taken, or the build has none).
+    /// is not there (the port is taken, or the build has none), or why the
+    /// app does not dial what [`ServerOptions::connect`] names.
     pub fn remote_error(&self) -> Option<&str> {
         self.remote_error.as_deref()
     }
@@ -583,7 +670,7 @@ impl Server {
             let Some(item) = item else { break };
             worked = true;
             match item {
-                Incoming::Open(conn, out, attached_flag, queued, remote) => {
+                Incoming::Open(conn, out, attached_flag, queued, kind) => {
                     self.conns.insert(
                         conn,
                         Conn {
@@ -596,14 +683,21 @@ impl Server {
                             seen: agent.versions(ui),
                             queued,
                             profile: None,
-                            remote,
+                            remote: kind != Kind::Local,
+                            dialed: kind == Kind::Dialed,
                             #[cfg(any(debug_assertions, feature = "remote"))]
                             pending: None,
                         },
                     );
                 }
                 Incoming::Closed(conn) => {
-                    self.conns.remove(&conn);
+                    let dialed = self.conns.remove(&conn).is_some_and(|c| c.dialed);
+                    #[cfg(any(debug_assertions, feature = "remote"))]
+                    if dialed {
+                        self.dialed_closed();
+                    }
+                    #[cfg(not(any(debug_assertions, feature = "remote")))]
+                    let _ = dialed;
                     self.waits.retain(|w| w.0 != conn);
                     self.count_subscribers();
                 }
@@ -776,7 +870,7 @@ impl Drop for Server {
 
 /// Accept clients until the server stops.
 fn accept_loop(listener: Listener, shared: Arc<Shared>) {
-    let remote = listener.is_remote();
+    let kind = listener.kind();
     loop {
         let stream = listener.accept();
         if shared.stop.load(Ordering::Acquire) {
@@ -790,31 +884,48 @@ fn accept_loop(listener: Listener, shared: Arc<Shared>) {
             stream.shutdown(); // too many at once: this one has to come back later
             continue;
         }
-        let Ok(read_half) = stream.try_clone() else { continue };
-        let conn = shared.next_conn.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = channel::<String>();
-        let attached = Arc::new(AtomicBool::new(false));
-        let queued = Arc::new(AtomicUsize::new(0));
-        shared.open.fetch_add(1, Ordering::AcqRel);
-        shared.push(Incoming::Open(conn, tx, attached.clone(), queued.clone(), remote));
-        // the writer: ends when the server drops the connection's sender
-        let mut write_half = stream;
-        let _ = std::thread::Builder::new().name("rf-inspect-write".into()).spawn(move || {
-            for line in rx {
-                let sent = writeln!(write_half, "{line}").and_then(|_| write_half.flush());
-                queued.fetch_sub(line.len(), Ordering::AcqRel);
-                if sent.is_err() {
-                    break;
-                }
+        open_conn(stream, &shared, kind);
+    }
+}
+
+/// Serve a new connection: a thread reads its lines, one writes them.
+/// Returns the flag that says the client attached, and the reader thread
+/// (it ends with the connection). `None`: no threads could be made.
+fn open_conn(stream: Stream, shared: &Arc<Shared>, kind: Kind) -> Option<(Arc<AtomicBool>, std::thread::JoinHandle<()>)> {
+    let read_half = stream.try_clone().ok()?;
+    let conn = shared.next_conn.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = channel::<String>();
+    let attached = Arc::new(AtomicBool::new(false));
+    let queued = Arc::new(AtomicUsize::new(0));
+    shared.open.fetch_add(1, Ordering::AcqRel);
+    shared.push(Incoming::Open(conn, tx, attached.clone(), queued.clone(), kind));
+    // the writer: ends when the server drops the connection's sender
+    let mut write_half = stream;
+    let _ = std::thread::Builder::new().name("rf-inspect-write".into()).spawn(move || {
+        for line in rx {
+            let sent = writeln!(write_half, "{line}").and_then(|_| write_half.flush());
+            queued.fetch_sub(line.len(), Ordering::AcqRel);
+            if sent.is_err() {
+                break;
             }
-            write_half.shutdown();
-        });
-        let for_reader = shared.clone();
-        let _ = std::thread::Builder::new().name("rf-inspect-read".into()).spawn(move || {
-            read_lines(read_half, conn, &attached, &for_reader);
-            for_reader.open.fetch_sub(1, Ordering::AcqRel);
-            for_reader.push(Incoming::Closed(conn));
-        });
+        }
+        write_half.shutdown();
+    });
+    let for_reader = shared.clone();
+    let flag = attached.clone();
+    let reader = std::thread::Builder::new().name("rf-inspect-read".into()).spawn(move || {
+        read_lines(read_half, conn, &attached, &for_reader);
+        for_reader.open.fetch_sub(1, Ordering::AcqRel);
+        for_reader.push(Incoming::Closed(conn));
+    });
+    match reader {
+        Ok(reader) => Some((flag, reader)),
+        Err(_) => {
+            // (no reader: end the connection here)
+            shared.open.fetch_sub(1, Ordering::AcqRel);
+            shared.push(Incoming::Closed(conn));
+            None
+        }
     }
 }
 

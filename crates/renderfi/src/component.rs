@@ -752,7 +752,7 @@ impl Ui {
         // scoped sheets leave the document's sheets (highest index first)
         let mut scoped: Vec<(usize, rf_markup::Stylesheet)> = Vec::new();
         let mut taken: Vec<usize> = doc.scoped.iter().map(|&(s, _)| s).collect();
-        taken.sort_unstable();
+        rf_util::sort::sort(&mut taken);
         for &s in taken.iter().rev() {
             scoped.push((s, doc.stylesheets.remove(s)));
         }
@@ -1002,7 +1002,7 @@ impl Ui {
                 }
             }
         }
-        spec.slots.sort_by_key(|(i, _)| *i); // document order
+        rf_util::sort::sort_by_key(&mut spec.slots, |(i, _)| *i); // document order
         (errors.len() == first_error).then_some(spec)
     }
 
@@ -1516,7 +1516,7 @@ impl Ui {
         for n in fresh {
             self.component_attach(n);
         }
-        refill.sort_unstable();
+        rf_util::sort::sort(&mut refill);
         refill.dedup();
         for host in refill {
             self.refill(host);

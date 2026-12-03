@@ -22,10 +22,15 @@
 //!   (`Profiler.enable`) only while the profiler's panel is on show, so an
 //!   app that is only inspected records nothing.
 //!
+//! With `--listen` the apps dial the tool (`RF_INSPECT=connect`): a
+//! [`Hub`] takes them as they come, one viewer per app, and shows one at a
+//! time.
+//!
 //! `main.rs` puts the viewer into a window. The tests drive it headless.
 
 use renderfi::{Input, Ui};
-use rf_inspect::{Client, Endpoint, Json};
+use rf_inspect::{AppListener, Arrival, Client, Endpoint, Json};
+use std::net::{IpAddr, SocketAddr};
 use rf_inspector::RemoteInspector;
 use rf_profiler::Profiler;
 use std::time::Duration;
@@ -186,5 +191,126 @@ impl Viewer {
         }
         changed |= self.profiler.frame(self.inspector.ui_mut());
         changed | self.inspector.ui_mut().needs_render(width, height)
+    }
+}
+
+/// One app that dialed the tool.
+pub struct HubApp {
+    /// The app's name (what it said when it attached).
+    pub name: String,
+    /// Where it dialed from.
+    pub peer: IpAddr,
+    pub viewer: Viewer,
+}
+
+/// The apps that dialed a tool that listens (`rf-inspect-ui --listen`):
+/// a viewer for each, one of them on show. An app that dials again (its
+/// connection broke) takes the place of its old viewer: the same name
+/// from the same address.
+pub struct Hub {
+    listener: AppListener,
+    apps: Vec<HubApp>,
+    current: usize,
+    /// Each new viewer shows the profiler at the start (`--profiler`).
+    pub profiler_at_start: bool,
+}
+
+impl Hub {
+    /// Listen on `address` for apps that prove `key` (`None`: a new key).
+    pub fn listen(address: SocketAddr, key: Option<String>) -> Result<Hub, String> {
+        let listener = AppListener::bind(address, key).map_err(|e| format!("cannot listen on {address}: {e}"))?;
+        Ok(Hub { listener, apps: Vec::new(), current: 0, profiler_at_start: false })
+    }
+
+    pub fn listener(&self) -> &AppListener {
+        &self.listener
+    }
+
+    /// Take the apps that came in, and the connections that were
+    /// refused. Returns what to tell the person, one line each.
+    pub fn poll(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        while let Some(arrival) = self.listener.try_next() {
+            match arrival {
+                Arrival::App { client, info, peer } => {
+                    let name = info.get("app").as_str().unwrap_or("app").to_string();
+                    let mut viewer = match Viewer::new(client, info) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            out.push(format!("{name} from {}: no viewer: {e}", peer.ip()));
+                            continue;
+                        }
+                    };
+                    viewer.show_profiler(self.profiler_at_start);
+                    let app = HubApp { name: name.clone(), peer: peer.ip(), viewer };
+                    // the same app again: an app dials one connection at a time, so
+                    // its old one broke (the network dropped). In the old one's place.
+                    match self.apps.iter().position(|a| a.name == name && a.peer == peer.ip()) {
+                        Some(i) => {
+                            self.apps[i] = app;
+                            out.push(format!("{name} from {} dialed in again", peer.ip()));
+                        }
+                        None => {
+                            self.apps.push(app);
+                            out.push(format!("{name} from {} dialed in", peer.ip()));
+                        }
+                    }
+                    if self.apps.len() > 1 {
+                        out.push(self.listing());
+                    }
+                }
+                Arrival::Refused { peer, app, why } => out.push(format!("{} from {} was refused: {why}", app.as_deref().unwrap_or("a connection"), peer.ip())),
+            }
+        }
+        out
+    }
+
+    /// The apps so far.
+    pub fn apps(&self) -> &[HubApp] {
+        &self.apps
+    }
+
+    /// The index of the app on show.
+    pub fn current_index(&self) -> usize {
+        self.current
+    }
+
+    /// The viewer of the app on show. `None` before the first app.
+    pub fn current(&mut self) -> Option<&mut Viewer> {
+        self.apps.get_mut(self.current).map(|a| &mut a.viewer)
+    }
+
+    /// Show app number `i` (from 0).
+    pub fn select(&mut self, i: usize) {
+        if i < self.apps.len() {
+            self.current = i;
+        }
+    }
+
+    /// Show the next app (Ctrl+Tab in the window).
+    pub fn next_app(&mut self) {
+        if !self.apps.is_empty() {
+            self.current = (self.current + 1) % self.apps.len();
+        }
+    }
+
+    /// The title of the window: the app on show, and how many there are.
+    pub fn title(&self) -> String {
+        match self.apps.get(self.current) {
+            None => format!("Inspector: waiting for apps on port {}", self.listener.address().port()),
+            Some(a) if self.apps.len() == 1 => format!("Inspector: {} ({})", a.name, a.peer),
+            Some(a) => format!("Inspector: {} ({}), app {} of {} (Ctrl+Tab: the next)", a.name, a.peer, self.current + 1, self.apps.len()),
+        }
+    }
+
+    /// The apps as a list for the terminal.
+    pub fn listing(&self) -> String {
+        let mut text = String::from("apps (Ctrl+Tab in the window shows the next):");
+        for (i, a) in self.apps.iter().enumerate() {
+            let state = if a.viewer.broken().is_some() { ", gone" } else { "" };
+            let shown = if i == self.current { "  <- on show" } else { "" };
+            text.push_str(&format!("\n  {}. {} ({}{state}){shown}", i + 1, a.name, a.peer));
+        }
+        text
     }
 }

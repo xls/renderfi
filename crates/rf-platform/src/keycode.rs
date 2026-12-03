@@ -294,7 +294,7 @@ mod tests {
         assert_eq!(mac_named_key(0x00), None);
         // every F-key number appears once
         let mut f: Vec<u8> = (0..0x80).filter_map(|c| if let Some(Key::F(n)) = mac_named_key(c) { Some(n) } else { None }).collect();
-        f.sort();
+        rf_util::sort::sort(&mut f);
         assert_eq!(f, (1..=20).collect::<Vec<u8>>());
     }
 

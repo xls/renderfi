@@ -2650,7 +2650,7 @@ fn family_shorthand(name: Atom) -> Option<Atom> {
         for gap in ["row-gap", "column-gap"] {
             t.extend(find(gap).map(|i| (i, a::GAP)));
         }
-        t.sort_unstable_by_key(|p| p.0);
+        rf_util::sort::sort_by_key(&mut t, |p| p.0);
         t
     });
     table.binary_search_by_key(&name.0, |p| p.0).ok().map(|i| table[i].1)
