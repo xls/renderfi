@@ -148,6 +148,20 @@ impl Element for El<'_> {
             rf_markup::Name::Attr => n.attrs.iter().any(|(k, _)| k == name),
         })
     }
+    /// (the cascade asks for the names a rule needs by their hashes)
+    fn document_may_have_hash(&self, hash: u32) -> bool {
+        use rf_markup::{Name, name_hash};
+        if !self.t.knows_names {
+            return true;
+        }
+        self.t.names_asked.set(self.t.names_asked.get() + 1);
+        self.t.nodes.iter().any(|n| {
+            name_hash(Name::Tag, &n.tag) == hash
+                || n.id.as_deref().is_some_and(|i| name_hash(Name::Id, i) == hash)
+                || n.classes.iter().any(|c| name_hash(Name::Class, c) == hash)
+                || n.attrs.iter().any(|(k, _)| name_hash(Name::Attr, k) == hash)
+        })
+    }
     fn rule_states(&self) -> Option<&std::cell::RefCell<Vec<u8>>> {
         self.t.knows_names.then_some(&self.t.rule_states)
     }

@@ -82,6 +82,8 @@ pub(crate) struct MatchMemo {
     edges: bool,
     empty: bool,
     state_bits: u32,
+    /// `StableInputs` (for `edge_counts_below`).
+    inputs: rf_markup::StableInputs,
     /// The viewport size the rules were matched for (`@media`), as bits.
     viewport: (u32, u32),
     /// Own keys by hash, with their numbers.
@@ -126,40 +128,55 @@ impl MatchMemo {
             match name.as_str() {
                 "class" | "id" => {}
                 _ => {
-                    if let Some(a) = ctx.lookup_atom(name) {
-                        match compared {
-                            None => mark(a, READ_ALL),
-                            Some(list) => {
-                                mark(a, READ_VALUES + values.len() as u32);
-                                values.push(list.clone());
-                            }
+                    // (the name is made an atom when it is none yet: else the
+                    // first node that sets the attribute would make this
+                    // list another one, and the memo would start over)
+                    let a = ctx.intern(name);
+                    match compared {
+                        None => mark(a, READ_ALL),
+                        Some(list) => {
+                            mark(a, READ_VALUES + values.len() as u32);
+                            values.push(list.clone());
                         }
                     }
                 }
             }
         }
-        let same = read == self.read && values == self.values && self.edges == inputs.edges && self.empty == inputs.empty && self.state_bits == index.state_bits() && self.viewport == viewport;
+        let same = read == self.read && values == self.values && self.inputs == *inputs && self.state_bits == index.state_bits() && self.viewport == viewport;
         if !same || self.rules.len() > MAX_CHAINS {
             self.clear();
+            if self.inputs != *inputs {
+                self.inputs = inputs.clone();
+            }
             self.read = read;
             self.values = values;
             (self.edges, self.empty, self.state_bits, self.viewport) = (inputs.edges, inputs.empty, index.state_bits(), viewport);
         }
     }
 
-    /// The number of the chain of `el` under the chain `parent`. `NO_CHAIN`
-    /// when the memo leaves it out (also below such a node).
-    pub(crate) fn chain(&mut self, el: El, parent: u32) -> u32 {
+    /// The numbers of the chain of `el` under the chain `parent`: the
+    /// one that its own rules are kept under, and the one that is the
+    /// parent of the chains of its children. They differ for a first or
+    /// a last child whose place no rule reads for the nodes below it
+    /// (`StableInputs::edge_counts_below`): the last row of a list is a
+    /// kind of its own, but what is in it is as in the rows before.
+    /// `NO_CHAIN` when the memo leaves the node out (also below such a
+    /// node).
+    pub(crate) fn chain(&mut self, el: El, parent: u32) -> (u32, u32) {
         if parent == NO_CHAIN {
-            return NO_CHAIN;
+            return (NO_CHAIN, NO_CHAIN);
         }
-        let Some(own) = self.own(el) else { return NO_CHAIN };
-        let next = self.rules.len() as u32 + 1;
-        let id = *self.chains.entry((parent, own)).or_insert(next);
-        if id == next {
-            self.rules.push(None);
-        }
-        id
+        let Some((own, below)) = self.own(el) else { return (NO_CHAIN, NO_CHAIN) };
+        let mut number = |key: u32| {
+            let next = self.rules.len() as u32 + 1;
+            let id = *self.chains.entry((parent, key)).or_insert(next);
+            if id == next {
+                self.rules.push(None);
+            }
+            id
+        };
+        let chain = number(own);
+        (chain, if below == own { chain } else { number(below) })
     }
 
     /// The stable rules kept for `chain`, and the other rules that can match it.
@@ -208,9 +225,11 @@ impl MatchMemo {
         }
     }
 
-    /// The number of the own key of `el`. None for a `::before` or
+    /// The numbers of the own key of `el`: as it is, and as the nodes
+    /// below it see it (without its being the first or the last child,
+    /// when no rule reads that for them). None for a `::before` or
     /// `::after` node (selectors count siblings without them).
-    fn own(&mut self, el: El) -> Option<u32> {
+    fn own(&mut self, el: El) -> Option<(u32, u32)> {
         if el.is_generated(el.id) {
             return None;
         }
@@ -252,6 +271,18 @@ impl MatchMemo {
         if self.empty && el.first_child().is_none() && !el.has_text() {
             flags |= EMPTY;
         }
+        let own = self.key(el, flags);
+        let seen_below = flags & !(FIRST | LAST);
+        let below = match seen_below == flags || flags & ROOT != 0 || self.inputs.edge_counts_below(el) {
+            true => own,
+            false => self.key(el, seen_below),
+        };
+        Some((own, below))
+    }
+
+    /// The number of the own key of `el` with `flags`.
+    fn key(&mut self, el: El, flags: u8) -> u32 {
+        let node = el.node();
         let state = el.state() & self.state_bits;
         let (scope, type_scope) = (el.scope(), el.type_scope());
         let mut h = rf_util::FastHasher::default();
@@ -273,13 +304,13 @@ impl MatchMemo {
             k.ty == node.ty.0 && k.state == state && k.scope == scope && k.type_scope == type_scope && k.flags == flags && k.props.len() == seen().count() && k.props.iter().zip(seen()).all(|((ka, kv), (a, v))| *ka == a && kv.as_ref() == v)
         };
         if let Some((_, n)) = self.keys.get(&hash).and_then(|list| list.iter().find(|(k, _)| same(k))) {
-            return Some(*n);
+            return *n;
         }
         let props = seen().map(|(a, v)| (a, v.cloned())).collect();
         self.key_count += 1;
         let n = self.key_count;
         self.keys.entry(hash).or_default().push((OwnKey { ty: node.ty.0, state, scope, type_scope, flags, props }, n));
-        Some(n)
+        n
     }
 }
 

@@ -1504,6 +1504,8 @@ pub(crate) struct FrameState {
     /// The updates since the last display list (`FrameWork`), and whether
     /// that list was made: then the next update starts a new frame.
     pub(crate) work: FrameWork,
+    /// The window size that `media` (which `@media` rules hold) is for.
+    media_size: Option<(u32, u32)>,
     work_closed: bool,
     force: bool,
     /// Bumped by scrolling and other paint-only changes.
@@ -4754,15 +4756,7 @@ impl NamesInUse {
     }
 
     fn hash(kind: rf_markup::Name, name: &str) -> u32 {
-        // FNV-1a over the kind and the name; tags match in any case
-        let tag = kind == rf_markup::Name::Tag;
-        let mut h: u32 = 0x811c_9dc5 ^ kind as u32;
-        h = h.wrapping_mul(0x0100_0193);
-        for &b in name.as_bytes() {
-            let b = if tag { b.to_ascii_lowercase() } else { b };
-            h = (h ^ b as u32).wrapping_mul(0x0100_0193);
-        }
-        h
+        rf_markup::name_hash(kind, name)
     }
 
     fn slots(h: u32) -> [(usize, u64); 2] {
@@ -4854,9 +4848,11 @@ impl NamesInUse {
         // a node with other properties: its own names
         let own = changed.iter().copied().filter(|&id| ctx.node(id).is_some_and(|n| n.dirty != 0 && !new_here(n)));
         new |= Self::add(names, ctx, type_names, atom_names, own, false);
-        // (a rule that could match nothing may match a new name)
+        // (a rule that could match nothing may match a new name: those
+        // are asked again. A rule that could match still can: the names
+        // only grow here.)
         if new {
-            self.rules.get_mut().clear();
+            self.rules.get_mut().iter_mut().filter(|s| **s == 2).for_each(|s| *s = 0);
         }
     }
 
@@ -4869,6 +4865,16 @@ impl NamesInUse {
             names
         });
         Self::slots(Self::hash(kind, name)).iter().all(|&(i, m)| names.bits[i] & m != 0)
+    }
+
+    /// `may_have` for a name by its hash (`rf_markup::name_hash`).
+    fn may_have_hash(&self, ctx: &Context, type_names: &[Arc<str>], atom_names: &[Arc<str>], hash: u32) -> bool {
+        if self.bits.borrow().is_none() {
+            // (made on the first question)
+            self.may_have(ctx, type_names, atom_names, rf_markup::Name::Tag, "");
+        }
+        let names = self.bits.borrow();
+        names.as_ref().is_none_or(|names| Self::slots(hash).iter().all(|&(i, m)| names.bits[i] & m != 0))
     }
 }
 
@@ -5377,6 +5383,9 @@ impl Element for El<'_> {
     }
     fn document_may_have(&self, kind: rf_markup::Name, name: &str) -> bool {
         self.env.names.is_none_or(|n| n.may_have(self.ctx, self.env.type_names, self.env.atom_names, kind, name))
+    }
+    fn document_may_have_hash(&self, hash: u32) -> bool {
+        self.env.names.is_none_or(|n| n.may_have_hash(self.ctx, self.env.type_names, self.env.atom_names, hash))
     }
     fn rule_states(&self) -> Option<&RefCell<Vec<u8>>> {
         self.env.names.map(|n| &n.rules)
@@ -7557,7 +7566,7 @@ impl FrameState {
                     let el = El { ctx, id, env: &ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL, names: None } };
                     let chain_id = match pass.last_chain {
                         (n, c) if n == id => c,
-                        _ => pass.memo.chain(el, pass.chain_ids.last().copied().unwrap_or(TOP)),
+                        _ => pass.memo.chain(el, pass.chain_ids.last().copied().unwrap_or(TOP)).1,
                     };
                     pass.chain.push(id);
                     pass.chain_ids.push(chain_id);
@@ -7600,7 +7609,7 @@ impl FrameState {
         let env = ElEnv { type_names: &pass.names.types, atom_names: &pass.names.atoms, states: pass.inputs.states, containers: &self.containers, vars: &self.vars, generated: self.generated, starting: rf_core::NodeId::NULL, names: None };
         for &a in &want[keep..] {
             let el = El { ctx, id: a, env: &env };
-            let chain_id = pass.memo.chain(el, pass.chain_ids.last().copied().unwrap_or(TOP));
+            let chain_id = pass.memo.chain(el, pass.chain_ids.last().copied().unwrap_or(TOP)).1;
             pass.chain_ids.push(chain_id);
             pass.filter.push(el);
         }
@@ -8259,13 +8268,28 @@ impl FrameState {
         if !added {
             return;
         }
-        // the new children
+        // The new children. Only the rules whose argument names nothing
+        // that the page does not have are asked: the names in use have
+        // those of the new nodes already (`NamesInUse::follow`), and most
+        // `:has()` rules of an app are for other screens. One look per
+        // rule and update, not one per rule and kind of new node.
+        let live: Vec<usize> = (0..rules.len()).filter(|&k| !fits[k] && rules[k].could_match_some(&|kind, name| self.names_in_use.may_have(ctx, env.type_names, env.atom_names, kind, name))).collect();
+        self.names_in_use.tests.set(self.names_in_use.tests.get() + rules.len());
+        if live.is_empty() {
+            return;
+        }
         let test = |id: NodeId, top: bool, fits: &mut Vec<bool>| {
-            self.names_in_use.tests.set(self.names_in_use.tests.get() + rules.len());
             let e = El { ctx, id, env };
-            for (rule, fit) in rules.iter().zip(fits.iter_mut()) {
-                *fit = *fit || ((top || !rule.shallow) && rule.could_match_with(e.tag(), e.id(), e.attr("class"), &|name| e.attr(name).is_some()));
+            let mut asked = 0;
+            // (a rule that a node before this one fits is not asked again)
+            for &k in &live {
+                if fits[k] || !(top || !rules[k].shallow) {
+                    continue;
+                }
+                asked += 1;
+                fits[k] = rules[k].could_match_with(e.tag(), e.id(), e.attr("class"), &|name| e.attr(name).is_some());
             }
+            self.names_in_use.tests.set(self.names_in_use.tests.get() + asked);
         };
         // Alike nodes get the same answers: a rule asks for the tag, the
         // id, the classes and which properties are set. Of the rows of a
@@ -8305,11 +8329,12 @@ impl FrameState {
         }
         // what is below them (the new nodes are styled anyway: a look at
         // each costs less than restyling what a rule that fits reaches)
-        let mut done = rules.iter().zip(fits.iter()).all(|(rule, fit)| *fit || rule.shallow);
+        let all_known = |fits: &[bool]| live.iter().all(|&k| fits[k] || rules[k].shallow);
+        let mut done = all_known(fits);
         while let Some(id) = stack.pop().filter(|_| !done) {
             if !alike_asked(id, false) {
                 test(id, false, fits);
-                done = rules.iter().zip(fits.iter()).all(|(rule, fit)| *fit || rule.shallow);
+                done = all_known(fits);
             }
             stack.extend(ctx.node(id).iter().flat_map(|n| n.children.iter()));
         }
@@ -8341,11 +8366,12 @@ impl FrameState {
         let filter = pass.synced.then_some(&pass.filter);
         {
             // (the stable rules once per chain of alike ancestors, see match_memo.rs)
-            let chain = match pass.synced {
+            // (`below`: the chain that the nodes below this one hang on)
+            let (chain, below) = match pass.synced {
                 true => pass.memo.chain(el, pass.chain_ids.last().copied().unwrap_or(TOP)),
-                false => NO_CHAIN,
+                false => (NO_CHAIN, NO_CHAIN),
             };
-            pass.last_chain = (node, chain);
+            pass.last_chain = (node, below);
             // (the other rules: only those that can match a node of this chain)
             let mut candidates = std::mem::take(&mut pass.candidates);
             let known = match pass.memo.get(chain) {
@@ -10337,7 +10363,14 @@ impl FrameState {
         // query says, restyle every node. Else only the dirty ones: nodes
         // changed through the API, nodes whose state changed, running
         // animations; after a plain resize the root, which fills the window.
-        let media = inputs.index.map_or(0, |i| i.media_state((width, height)));
+        // (the same sheets and the same size as in the last update: the
+        // same answer, with no look at every rule)
+        let size = (width.to_bits(), height.to_bits());
+        let media = match !fresh && !self.restyle && self.media_size == Some(size) {
+            true => self.media,
+            false => inputs.index.map_or(0, |i| i.media_state((width, height))),
+        };
+        self.media_size = Some(size);
         let all = fresh || self.restyle || media != self.media;
         // A new size and styles that use vw, vh, vmin or vmax: only the
         // nodes with such a style are styled again (what their children

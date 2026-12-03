@@ -19,13 +19,22 @@ const NEW: usize = 5;
 /// `:has()` rules that are filed under no class (`:root:has(.feed)`,
 /// `.page:has(.feed) > :not([data-section])`): those are asked only of
 /// the nodes that the part without the `:has()` fits.
-const RULE_TESTS: u64 = 16;
+const RULE_TESTS: u64 = 5;
 
 /// What the frame of a landing did: the counts, and the nodes that came.
 fn landing(len: usize) -> (Totals, u64) {
-    let mut ui = feed_page::feed(len);
+    landing_of(len, NEW)
+}
+
+/// `landing` for `n` new rows.
+fn landing_of(len: usize, n: usize) -> (Totals, u64) {
+    landing_after(feed_page::feed(len), len, n)
+}
+
+/// `n` rows land in `ui`, which has `len` rows.
+fn landing_after(mut ui: Ui, len: usize, n: usize) -> (Totals, u64) {
     let (before, nodes) = (ui.frame.totals, ui.stats().nodes);
-    feed_page::land(&mut ui, len, NEW);
+    feed_page::land(&mut ui, len, n);
     let t = ui.frame.totals;
     let work = Totals {
         updates: t.updates - before.updates,
@@ -131,6 +140,33 @@ fn land_with_generated(extra: &str) -> u64 {
         assert_eq!(generated_text(&ui, &sel, 1), want_after, "the ::after of row {i} with {extra:?}");
     }
     rounds
+}
+
+/// One row that lands costs about a fifth of five rows, and a small
+/// part that every landing has: no step asks every rule of the sheets
+/// (600 for other screens, 150 with `:has()`) for each kind of new node.
+#[test]
+fn one_new_row_costs_its_share_of_five() {
+    // A page that had a landing before: every kind of row was seen once
+    // as the page is now. (The HTML preset gives `html` its `light`
+    // class after the first frame: what the match memo kept for the
+    // rows of the first frame is for another root.)
+    let warm = || {
+        let mut ui = feed_page::feed(12);
+        feed_page::land(&mut ui, 12, 12);
+        ui
+    };
+    let (one, one_nodes) = landing_after(warm(), 24, 1);
+    let (five, five_nodes) = landing_after(warm(), 24, 5);
+    println!("1 row, {one_nodes} nodes: {one:?}");
+    println!("5 rows, {five_nodes} nodes: {five:?}");
+    assert_eq!(one.updates, 1);
+    // the part of every landing, in rules asked: what one row costs more than its share
+    let fixed = one.rule_tests as i64 - (five.rule_tests as i64 - one.rule_tests as i64) / 4;
+    println!("rules asked for a landing, apart from its rows: about {fixed}");
+    assert!(fixed <= 10 * one_nodes as i64, "{fixed} rules asked for a landing, apart from its rows ({one_nodes} nodes a row)");
+    assert!(one.memo_hits * 10 >= one.matched * 8, "the match memo knew {} of the {} nodes of one new row", one.memo_hits, one.matched);
+    assert!(one.styled <= one_nodes + 12 && one.sheets <= 4 && one.computed <= 6, "one row: {one:?}");
 }
 
 /// The rows are watched (`on-intersect`). New rows get their first entry;

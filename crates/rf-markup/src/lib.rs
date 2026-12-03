@@ -940,6 +940,19 @@ impl Selector {
 /// [`StyleIndex::shape_declarations`]).
 pub type MayHave<'a> = &'a dyn Fn(Name, &str) -> bool;
 
+/// The hash of a name for [`Element::document_may_have_hash`] (FNV-1a
+/// over the kind and the name; tags in any case hash the same).
+pub fn name_hash(kind: Name, name: &str) -> u32 {
+    let tag = kind == Name::Tag;
+    let mut h: u32 = 0x811c_9dc5 ^ kind as u32;
+    h = h.wrapping_mul(0x0100_0193);
+    for &b in name.as_bytes() {
+        let b = if tag { b.to_ascii_lowercase() } else { b };
+        h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
 /// What a name is the name of ([`Element::document_may_have`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Name {
@@ -1750,6 +1763,13 @@ pub trait Element: Copy {
     fn document_may_have(&self, _kind: Name, _name: &str) -> bool {
         true
     }
+    /// [`Element::document_may_have`] for a name by its hash
+    /// ([`name_hash`]). The cascade asks with this one for the names a
+    /// rule needs: it keeps their hashes, so that a rule that is asked
+    /// again reads no text. Default: true.
+    fn document_may_have_hash(&self, _hash: u32) -> bool {
+        true
+    }
     /// A place where the cascade keeps, for each rule of the index it
     /// matches with, whether the rule can match anything in the document
     /// ([`Element::document_may_have`] for the names the rule needs). The
@@ -1910,11 +1930,55 @@ pub struct StableInputs {
     pub edges: bool,
     /// `:empty` is used: whether the element has children counts.
     pub empty: bool,
+    /// The compounds that ask for the first or the last child and are
+    /// not the subject of their selector (`.page:first-child` in
+    /// `.page:first-child > .cover`), with their tag, id and classes
+    /// only. Whether an element is the first or the last child counts
+    /// for the elements below it only when it fits one of these
+    /// ([`StableInputs::edge_counts_below`]). For the element itself it
+    /// always counts (`edges`).
+    pub edges_above: Vec<Compound>,
 }
 
 impl StableInputs {
+    /// Does it count for the elements below `el` whether `el` is the
+    /// first or the last child? False: no stable rule can tell an
+    /// element below a last child from one below another child like it.
+    /// So the rows of a list share what is kept for them, also the last
+    /// row.
+    pub fn edge_counts_below<E: Element>(&self, el: E) -> bool {
+        self.edges_above.iter().any(|c| selector::compound_matches(c, el))
+    }
+
+    /// Note the compounds of `sel` with `:first-child`, `:last-child` or
+    /// `:only-child` that are about an element above the subject
+    /// (`subject`: the last compound of `sel` is the subject of a rule).
+    fn note_edges_above(&mut self, sel: &Selector, subject: bool) {
+        let n = sel.parts.len();
+        for (k, c) in sel.parts.iter().enumerate() {
+            let here = subject && k + 1 == n;
+            if !here && c.pseudo.iter().any(|p| matches!(p, PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::OnlyChild)) {
+                let names = Compound { tag: c.tag.clone(), id: c.id.clone(), classes: c.classes.clone(), ..Compound::default() };
+                if !self.edges_above.contains(&names) {
+                    self.edges_above.push(names);
+                }
+            }
+            for p in &c.pseudo {
+                match p {
+                    // (the last compound of an argument is about the element of this compound)
+                    PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter().for_each(|s| self.note_edges_above(s, here)),
+                    PseudoClass::Has(list) => list.iter().for_each(|r| self.note_edges_above(&r.selector, false)),
+                    PseudoClass::Nth(nth) => nth.of.iter().flatten().for_each(|s| self.note_edges_above(s, false)),
+                    PseudoClass::InScope(s) => s.root.iter().chain(&s.limit).for_each(|s| self.note_edges_above(s, false)),
+                    _ => {}
+                }
+            }
+        }
+    }
+
     /// Note what `sel` (a stable selector) reads.
     pub(crate) fn note(&mut self, sel: &Selector) {
+        self.note_edges_above(sel, true);
         // (`value`: what the selector compares the attribute with; None: it reads all of it)
         fn add(name: &str, value: Option<Option<&str>>, attrs: &mut Vec<String>, values: &mut Vec<Option<Vec<String>>>) {
             let at = attrs.iter().position(|a| a == name).unwrap_or_else(|| {

@@ -849,6 +849,12 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
     if name == "-webkit-user-drag" {
         return Expanded::Yes;
     }
+    // These ask a phone's browser to leave out things renderfi never draws:
+    // the tap highlight, the callout on a long press of a picture or a
+    // link, and the text zoom after the device turns. Read, nothing to do
+    if matches!(name, "-webkit-tap-highlight-color" | "-webkit-touch-callout" | "-webkit-text-size-adjust" | "text-size-adjust") {
+        return Expanded::Yes;
+    }
     if name == "display" && value.contains(char::is_whitespace) {
         return match display_pair(value) {
             Some(v) => {
@@ -1822,6 +1828,10 @@ mod tests {
         assert_eq!(ex("display", "inline flow-root"), "display: inline-block");
         assert_eq!(ex("-webkit-box-orient", "vertical"), "");
         assert_eq!(ex("-webkit-user-drag", "none"), "");
+        assert_eq!(ex("-webkit-touch-callout", "none"), "");
+        assert_eq!(ex("-webkit-tap-highlight-color", "transparent"), "");
+        assert_eq!(ex("-webkit-text-size-adjust", "100%"), "");
+        assert_eq!(ex("text-size-adjust", "100%"), "");
         assert_eq!(ex("margin", "inherit"), "margin-top: inherit; margin-right: inherit; margin-bottom: inherit; margin-left: inherit");
     }
 
