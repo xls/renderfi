@@ -169,6 +169,46 @@ fn a_saved_login_fills_both_fields_and_they_are_autofilled() {
     assert_eq!(text(&ui, "note"), "");
 }
 
+/// The password page of a sign-in in two steps, as the web writes it: the
+/// e-mail address from the first page in a user name field that is
+/// read-only and not shown, next to the password.
+#[test]
+fn a_read_only_user_name_is_in_the_form_and_takes_no_fill() {
+    let mut ui = load(
+        r#"<link rel="preset" href="html">
+           <div>
+             <form id="step2" on-submit="sign-in">
+               <input id="user" autocomplete="username" value="ada@example.org" readonly style="display: none">
+               <input id="seen" autocomplete="email" value="ada@example.org" readonly>
+               <input id="token" type="hidden" name="t" value="1">
+               <input id="gone" autocomplete="tel" disabled>
+               <input id="pass" type="password" autocomplete="current-password">
+             </form>
+           </div>"#,
+    );
+    let state = focus(&mut ui, Some("pass"));
+    let form = state.form.expect("a form");
+    let (user, seen, pass) = (node(&ui, "user"), node(&ui, "seen"), node(&ui, "pass"));
+    // not the hidden input (it is no text field), not the disabled one
+    assert_eq!(form.fields.iter().map(|f| (f.id, f.readonly)).collect::<Vec<_>>(), [(user.0, true), (seen.0, true), (pass.0, false)]);
+    assert_eq!((form.fields[0].hints.autofill.as_str(), form.fields[0].text.as_str()), ("username", "ada@example.org"));
+    assert_eq!(form.fields[0].rect, [0.0; 4], "not shown: no box");
+    assert!(form.fields[1].rect[2] > 0.0);
+    assert_eq!(form.focused, Some(2));
+    // a fill that aims at a read-only field does nothing
+    for n in [user, seen] {
+        assert!(ui.autofill_input(n, "someone@else.org", None).is_empty());
+        assert_eq!(ui.get(n, "text").unwrap().as_str(), Some("ada@example.org"));
+        assert_ne!(ui.get(n, "autofilled").unwrap(), Value::Bool(true));
+    }
+    ui.autofill_input(pass, "secret", Some((6, 6)));
+    assert_eq!(text(&ui, "pass"), "secret");
+    // sent and gone: the system has the user name and the password to save
+    enter(&mut ui);
+    ui.destroy(node(&ui, "step2")).unwrap();
+    assert_eq!(frame(&mut ui).finished, Some(true));
+}
+
 #[test]
 fn max_length_cuts_what_the_system_gives() {
     let mut ui = load(r#"<box><input id="code" autocomplete="one-time-code" max-length="4"/></box>"#);

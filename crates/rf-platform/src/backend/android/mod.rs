@@ -1395,7 +1395,7 @@ impl WindowImpl for AndroidWindow {
                     // seven numbers per field: the id, the box, the keyboard, the flags
                     let numbers: Vec<i32> = fields
                         .iter()
-                        .flat_map(|f| [f.id, f.rect[0], f.rect[1], f.rect[2], f.rect[3], f.keyboard, f.secure as i32 | (f.multiline as i32) << 1 | (f.focused as i32) << 2])
+                        .flat_map(|f| [f.id, f.rect[0], f.rect[1], f.rect[2], f.rect[3], f.keyboard, f.secure as i32 | (f.multiline as i32) << 1 | (f.focused as i32) << 2 | (f.readonly as i32) << 3])
                         .collect();
                     let hints: Vec<&str> = fields.iter().map(|f| f.hint).collect();
                     let texts: Vec<&str> = fields.iter().map(|f| f.text.as_str()).collect();

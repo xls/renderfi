@@ -9,7 +9,11 @@
 //!
 //! - [`Ui::autofill_form`]: the fields of the form around the edited
 //!   field that have an `autocomplete` field name (and its password
-//!   fields), with their boxes and texts. The form is the nearest `form`
+//!   fields), with their boxes and texts. Read-only fields and fields
+//!   that are not shown (`display: none`, moved off the screen) are in it
+//!   too, as in a browser: the system reads the user name from one on the
+//!   password page of a sign-in in two steps. Disabled fields are not.
+//!   The form is the nearest `form`
 //!   above the field, else the nearest node with the attribute
 //!   `autofill-group`, else the field alone. It stays the form while it is
 //!   in the tree, also when the focus moves to a button.
@@ -128,7 +132,8 @@ impl Ui {
     /// at once (a saved login, a code from a message; the system does not
     /// say who put the text there, so a paste counts too).
     pub fn autofill_input(&mut self, node: NodeId, text: &str, selection: Option<(usize, usize)>) -> Vec<Action> {
-        if self.autofill_field(node).is_none() {
+        // (a read-only field is the system's to read, not to fill in)
+        if !matches!(self.autofill_field(node), Some((_, false))) {
             return Vec::new();
         }
         self.input.serial += 1;
@@ -192,18 +197,20 @@ impl Ui {
         self.input.autofill.sent = actions.iter().any(|a| (a.event == "submit" || &*a.name == crate::FORM_SUBMIT) && (tree.is_ancestor(scope, a.node) || tree.is_ancestor(a.node, scope)));
     }
 
-    /// The hints of `node` when the system may fill it in: a text field
-    /// the user can change, with a field name or a password.
-    fn autofill_field(&self, node: NodeId) -> Option<rf_util::TextInputHints> {
+    /// The hints of `node` when it is a field of the system's form: a
+    /// text field with a field name or a password, not disabled. The
+    /// second value: it is read-only (the system reads it, as a browser's
+    /// autofill does, and does not fill it in).
+    fn autofill_field(&self, node: NodeId) -> Option<(rf_util::TextInputHints, bool)> {
         if !self.is_input(node) {
             return None;
         }
         let on = |a| self.ctx.get_set(node, a) == Some(&Value::Bool(true));
-        if on(atoms::DISABLED) || on(atoms::READONLY) {
+        if on(atoms::DISABLED) {
             return None;
         }
         let hints = self.field_hints(node);
-        (!hints.autofill.is_empty() || hints.secure).then_some(hints)
+        (!hints.autofill.is_empty() || hints.secure).then(|| (hints, on(atoms::READONLY)))
     }
 
     /// The node whose fields are filled in with `field`: the nearest form
@@ -237,9 +244,9 @@ impl Ui {
         while let Some(n) = stack.pop() {
             let Some(node) = self.ctx.node(n) else { continue };
             stack.extend(node.children.iter().rev().copied());
-            if let Some(hints) = self.autofill_field(n) {
+            if let Some((hints, readonly)) = self.autofill_field(n) {
                 let rect = self.screen_rect(n).filter(|_| self.is_displayed(n)).map_or([0.0; 4], |r| [r.x, r.y, r.width, r.height]);
-                out.push(FormField { id: n.0, rect, text: self.doc_view(n).text(), hints });
+                out.push(FormField { id: n.0, rect, text: self.doc_view(n).text(), hints, readonly });
             }
         }
         out

@@ -53,9 +53,12 @@ the whole form, not only about the field that has the focus.
   nearest `form` above it that have a field name, and the form's password
   fields. Without a `form`, the nearest node with the attribute
   `autofill-group="true"` is the form; without that, the field is alone.
-  Fields that are disabled or read-only are left out. The form stays the
-  system's while it is on the screen, also when the focus goes to a
-  button.
+  As in a browser, a read-only field is part of the form, and so is a
+  field that is not shown (`display: none`, or moved off the screen): the
+  system reads its text and puts nothing into it. Disabled fields are left
+  out, and so is `<input type="hidden">`, which is no text field. The form
+  stays the system's while it is on the screen, also when the focus goes
+  to a button.
 - **Filling in.** iOS shows the saved logins, the code from a message or
   your contact card above its keyboard; Android shows the values of its
   autofill service next to the field. What the user picks is put into the
@@ -83,10 +86,19 @@ the whole form, not only about the field that has the focus.
   until another field is edited. On the desktop and on the web the call
   does nothing.
 - **A sign-in in two steps** (the user name on one page, the password on
-  the next) is two forms: the system sees no user name next to the
-  password, and saves the password alone. Keep both fields in one form
-  when you can; the user name field of the second step can be read-only
-  text, but then it is not part of the form.
+  the next) is two forms. Give the second one the user name again, as web
+  pages do: a field with `autocomplete="username"` that holds it, with
+  `readonly`, shown or not. The system then sees the user name next to
+  the password, offers the right login, and saves both. Without it the
+  password is saved alone.
+
+```html
+<form on-submit="sign-in">
+  <input autocomplete="username" text="ada@example.org" readonly="true" style="display: none"/>
+  <input type="password" autocomplete="current-password"/>
+  <button>Sign in</button>
+</form>
+```
 - **iOS wants to know the web site** of the login to offer its saved
   passwords: the app's associated domain (`webcredentials:`), which
   `scripts/build_ios.sh --associated-domain` adds, see

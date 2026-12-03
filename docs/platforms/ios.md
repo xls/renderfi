@@ -166,6 +166,13 @@ field. So autofill has views of its own
   text: iOS then asks "Save password?" (it asks only when it saw a
   password, and the text changed). In every other case they are emptied
   first, so iOS asks nothing.
+- A read-only field of the form (the user name on the password page of
+  a sign-in in two steps, shown or not) has a hidden text field too, with
+  its text and content type, so iOS pairs it with the password. It takes
+  no touch and no keyboard (`userInteractionEnabled` is off), the delegate
+  refuses every change, and a text iOS writes into it all the same is put
+  back. The focus on such a field in renderfi leaves the keyboard with
+  `RfView`.
 - Fields with no iOS content type, text areas and fields with
   `inputmode="none"` have no hidden text field: `RfView` takes their text
   as before.
@@ -180,7 +187,7 @@ on Linux; rf-app's test `tests/autofill.rs` runs the whole way on the
 headless backend. The UIKit calls are type-checked (compiled in place of
 the macOS backend for `aarch64-apple-darwin`): **nothing of this ran on a
 device or in the simulator yet.** What to try is in the list at the end
-of this page (10 to 16).
+of this page (10 to 17).
 
 ## Profile and inspect from the desktop
 
@@ -272,6 +279,11 @@ Autofill (a form with `autocomplete="username"`, `current-password` and
 16. A field without `autocomplete` after one with it: the keyboard stays
     up while the focus moves, typing works in both, and a Japanese
     keyboard composes in the field with `autocomplete`.
+17. A sign-in in two pages, the password page with a read-only user name
+    field (`autocomplete="username"`, `readonly`, not shown): the bar
+    offers the login of that user name; after a sign-in with a new
+    password "Save password?" names the user name; the user name's text
+    never changes.
 
 ### Secrets behind Face ID (not run on a device yet)
 

@@ -254,7 +254,8 @@ public class RenderfiActivity extends NativeActivity {
      *  arrays). numbers has seven per field: the id of the virtual child,
      *  its box in the window in pixels (left, top, right, bottom), the
      *  keyboard (as in setHints), and flags (1: a password, 2: multi-line,
-     *  4: it has the focus). hints and texts have one per field. Android
+     *  4: it has the focus, 8: read-only, the service reads its value and
+     *  does not fill it in). hints and texts have one per field. Android
      *  reads them when it asks for the structure
      *  (TextInput.onProvideAutofillVirtualStructure). */
     public void setAutofillFields(int[] numbers, String[] hints, String[] texts) {
@@ -306,6 +307,7 @@ public class RenderfiActivity extends NativeActivity {
                 int left = fillNumbers[o + 1], top = fillNumbers[o + 2], right = fillNumbers[o + 3], bottom = fillNumbers[o + 4];
                 int bits = fillNumbers[o + 6];
                 boolean password = (bits & 1) != 0;
+                boolean readOnly = (bits & 8) != 0;
                 ViewStructure child = structure.newChild(first + i);
                 child.setAutofillId(structure.getAutofillId(), fillNumbers[o]);
                 child.setClassName("android.widget.EditText");
@@ -316,8 +318,10 @@ public class RenderfiActivity extends NativeActivity {
                 child.setDataIsSensitive(password);
                 child.setDimens(left, top, 0, 0, Math.max(right - left, 1), Math.max(bottom - top, 1));
                 child.setVisibility(View.VISIBLE);
-                child.setEnabled(true);
-                child.setFocusable(true);
+                // a read-only field (the user name next to a password):
+                // its value is there to be saved, not to be changed
+                child.setEnabled(!readOnly);
+                child.setFocusable(!readOnly);
                 child.setFocused((bits & 4) != 0);
             }
         }
