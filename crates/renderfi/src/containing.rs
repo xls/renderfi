@@ -15,7 +15,10 @@
 //!   them, else those with a box laid out or moved in this update (a new
 //!   node, the children of a parent whose list changed) on their way up to
 //!   their containing block (the node, its
-//!   parent, the nodes between, the block). A feed of cards with a
+//!   parent, the nodes between, the block). A node that starts or stops
+//!   being a containing block (`position`, a transform, a `filter` ...)
+//!   counts as moved: the style pass notes it (`FrameState::cb_moved`)
+//!   whatever changed its style, a class or a `:has()` rule (gap 590). A feed of cards with a
 //!   picture placed in each pays for the cards that changed. When its parent is an HTML element that
 //!   is not positioned, it finds the containing block above and places the
 //!   node again: on each axis with an inset against that block's padding
@@ -80,6 +83,18 @@ impl FrameState {
         }
     }
 
+    /// The nodes that started or stopped being a containing block in this
+    /// update (`cb_moved`), when one is on the way of an absolute node up
+    /// to its containing block; else none. A card that turns on a hover
+    /// over a badge that its own positioned box holds stays paint only.
+    pub(super) fn cb_moved_reaching(&mut self, ctx: &Context) -> FastSet<NodeId> {
+        let moved: FastSet<NodeId> = self.cb_moved.drain(..).collect();
+        if moved.is_empty() || !self.cb_nodes.iter().chain(self.cb_text.keys()).any(|&n| ctx.node(n).is_some() && self.block_moved(ctx, n, &moved)) {
+            return FastSet::default();
+        }
+        moved
+    }
+
     /// Was a box laid out or moved (`moved`) on the way from the absolute
     /// node `node` up to its containing block, the block included?
     fn block_moved(&self, ctx: &Context, node: NodeId, moved: &FastSet<NodeId>) -> bool {
@@ -108,7 +123,7 @@ impl FrameState {
             return None;
         }
         let root = ctx.node(node).is_none_or(|n| n.parent.is_none());
-        if root || l.style.positioned || l.style.layout.position != L::Position::Relative || holds_fixed(&l.style) || self.placing.contains(&node) {
+        if root || holds_absolute_style(&l.style) || self.placing.contains(&node) {
             return Some(true);
         }
         let ty = ctx.node(node).map(|n| n.ty)?;
@@ -120,7 +135,7 @@ impl FrameState {
     /// node `text` (style `style`), when it is not the text itself: on a
     /// web page the nearest positioned ancestor (None in renderfi markup).
     pub(super) fn text_block(&self, ctx: &Context, text: NodeId, style: &ComputedStyle, types: TextTypes) -> Option<NodeId> {
-        let holds = style.positioned || style.layout.position != L::Position::Relative || holds_fixed(style);
+        let holds = holds_absolute_style(style);
         if types.anonymous.is_none() || holds {
             return None;
         }

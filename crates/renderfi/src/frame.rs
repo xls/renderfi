@@ -1383,6 +1383,10 @@ pub(crate) struct FrameState {
     cb_key: Option<(u32, u32)>,
     /// The structure version when `cb_nodes` lost its gone nodes.
     cb_tree: u64,
+    /// The nodes that started or stopped holding the absolute nodes below
+    /// them in this update (the style pass notes them): the absolute nodes
+    /// below are placed again (containing.rs).
+    cb_moved: Vec<NodeId>,
     /// Of those placed against a block above the parent: the box rf-layout
     /// gave them and the box they got (containing.rs).
     cb_static: FastMap<NodeId, (L::Rect, L::Rect)>,
@@ -2397,10 +2401,20 @@ fn by_depth(ctx: &Context, nodes: impl Iterator<Item = NodeId>) -> Vec<NodeId> {
 const CONTAINS_ORDER: u8 = L::Style::CONTAIN_LAYOUT | style::CONTAIN_PAINT;
 
 /// A node with this style holds the fixed nodes inside it: they are placed
-/// against it, not against the window (CSS: a transform, `contain: layout`
-/// or `paint`).
+/// against it, not against the window (CSS: a transform, `translate`,
+/// `rotate`, `scale`, `perspective`, `contain: layout` or `paint`, a
+/// `container-type` with a size, a `filter`, a `backdrop-filter`, or a
+/// `will-change` of one of these). It holds the absolute nodes too.
 fn holds_fixed(cs: &ComputedStyle) -> bool {
-    cs.paint.transform.is_some() || cs.layout.contain & CONTAINS_ORDER != 0
+    cs.paint.transform.is_some()
+        || cs.layout.contain & (CONTAINS_ORDER | style::CONTAIN_QUERY) != 0
+        || cs.paint.effects.as_ref().is_some_and(|e| !e.filter.is_none() || !e.backdrop.is_none() || e.will_change_block)
+}
+
+/// A node with this style holds the absolute nodes inside it (on a web
+/// page; containing.rs): it is positioned, or it holds the fixed nodes.
+pub(crate) fn holds_absolute_style(cs: &ComputedStyle) -> bool {
+    cs.positioned || cs.layout.position != L::Position::Relative || holds_fixed(cs)
 }
 
 /// True if a layout made for style `old` is still right for `new`.
@@ -7294,6 +7308,7 @@ impl FrameState {
         self.cb_static.clear();
         self.cb_key = None;
         self.cb_text.clear();
+        self.cb_moved.clear();
         self.attached.clear();
         self.layers.clear();
         self.modal_set.clear();
@@ -9915,6 +9930,15 @@ impl FrameState {
             };
         }
         let had_transform = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| holds_fixed(&l.style));
+        // the node starts or stops holding the absolute nodes below it
+        // (`position`, a transform, `filter` ...): those nodes of a web page
+        // whose way up to their containing block passes it are placed again
+        // (containing.rs). The layout style may be the same (`static` and
+        // `relative` lay out alike), so it is noted here, whatever made the
+        // style change (gap 590: a `:has()` rule).
+        if pass.types.anonymous.is_some() && self.layouts[i].as_ref().filter(|l| l.id == id).is_some_and(|l| holds_absolute_style(&l.style) != holds_absolute_style(&cs)) {
+            self.cb_moved.push(id);
+        }
         let was_box = self.layouts[i].as_ref().filter(|l| l.id == id).is_some_and(|l| blockified_box(&l.style));
         // how the node lays out its children changed: those that are
         // blockified, or pieces of its text, are styled again
@@ -10737,7 +10761,10 @@ impl FrameState {
         self.totals.memo_hits += memo_hits as u64;
         self.totals.rule_tests += self.names_in_use.tests.take() as u64;
         self.totals.named += self.names_in_use.bits.get_mut().as_mut().map_or(0, |n| std::mem::take(&mut n.read)) as u64;
-        if relaid.is_empty() && same_size {
+        // (a containing block that came or went places the absolute nodes
+        // again that have it on their way up: only then is this a layout)
+        let cb_moved = self.cb_moved_reaching(ctx);
+        if relaid.is_empty() && same_size && cb_moved.is_empty() {
             // only paint changed: every box stays where it is (but for
             // anchored nodes whose anchors scrolled)
             if self.anchor_again {
@@ -10955,6 +10982,7 @@ impl FrameState {
             moved.extend(relaid.iter().copied());
             moved.extend(changed.iter().map(|c| c.0));
             moved.extend(self.local.get_mut().changed.iter().map(|c| c.0));
+            moved.extend(cb_moved.iter().copied());
             self.place_in_containing_blocks(ctx, fonts, font_set, inputs, types, root, &moved);
         }
         // anchored nodes: placed next to their anchors, now that every

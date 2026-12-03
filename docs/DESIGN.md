@@ -1854,9 +1854,12 @@ renderfi.
   from the window's corner, outside its ancestors' clips and scroll
   offsets; inside a widget that places its children too (rf-layout's
   `compute_layout_sized` takes the window's size for that). A transform
-  above it is its containing block (CSS): the style pass then makes it an
-  absolute node. Which nodes are fixed is kept, so a transform that comes
-  or goes styles the fixed nodes below once more in the same update.
+  above it is its containing block (CSS; also `perspective`, a `filter`,
+  a `backdrop-filter`, `contain: layout` or `paint`, a `container-type`
+  with a size and a `will-change` of these: `holds_fixed`): the style pass
+  then makes it an absolute node. Which nodes are fixed is kept, so such a
+  property that comes or goes styles the fixed nodes below once more in
+  the same update.
   `scroll_into_view` takes sticky nodes where they stick and scrolls
   nothing above a fixed node.
   **`position: sticky`** stays in the flow and is shifted only when drawn,
@@ -1871,7 +1874,13 @@ renderfi.
   axis without insets keeps rf-layout's static position; both insets and
   an `auto` size lay the box out again at the new size). Its local box is
   changed, as the anchor pass does. Cost: nothing without such nodes;
-  with them, a walk up the tree per node and update that lays out.
+  with them, a walk up the tree per node and update that lays out. Only
+  the nodes with a box laid out or moved on their way up to the block are
+  placed again; a node that starts or stops being a containing block
+  counts as moved. The style pass notes it (`cb_moved`) whatever changed
+  its style, since `static` and `relative`, or a transform, change no
+  layout style (gap 590: a `:has()` rule turned a drawer's frame
+  `static`, and the drawer kept its old block until a resize).
 - **Anchor positioning** (`renderfi/src/anchor_pos.rs`, 2026-11-30). The
   values (`anchor()`, `anchor-size()`, `position-area`, fallbacks) are
   kept beside the style (`rf_core::anchoring::AnchorStyle`); the layout

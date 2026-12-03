@@ -1361,13 +1361,13 @@ A change in one child balances the columns of the whole box again; the cost is a
 ### Position and stacking
 
 `position: absolute` takes a node out of the flow and places it with `left`, `top`, `right` and `bottom` against its parent's padding box (any parent, positioned or not).
-On a web page (the HTML preset) it is placed as on the web: against its containing block, the padding box of the nearest ancestor with a `position` other than `static` (or a `transform`), else the root. An HTML element without a `position` (a `div`, a `span` that is a flex row) is not one; a box of renderfi markup (`box`) always is. On an axis with no distance it keeps its static position, where its parent's flow puts it. With both distances on an axis and an `auto` size it fills the containing block less them.
+On a web page (the HTML preset) it is placed as on the web: against its containing block, the padding box of the nearest ancestor with a `position` other than `static`, or with one of the properties that hold fixed nodes (below), else the root. An HTML element without a `position` (a `div`, a `span` that is a flex row) is not one; a box of renderfi markup (`box`) always is. On an axis with no distance it keeps its static position, where its parent's flow puts it. With both distances on an axis and an `auto` size it fills the containing block less them. When a node becomes a containing block, or stops being one, the absolute nodes below it move in the same update, whatever changed its style (a class, a `:has()` rule, a state such as `:hover`, a variable, `@media`).
 `relative` and `static` are the same here: the node is in the flow, and the four distances do nothing.
 
 `position: fixed` places the node against the window: it does not scroll, and no node above it clips it. This holds inside a widget that places its children too.
 On an axis where it has no distance (`left` and `right`, or `top` and `bottom`, are both `auto`), it sits at its static position, as in CSS: where its parent would put it as an absolute node with no distances. So a popup in the top layer with no `left` and `top` opens where its place in the tree is, for example under its button with a `margin-top`.
 It still fades with the opacity of the nodes above it and goes away with their `display: none`. It is drawn above the page (in the root's stacking context).
-As in CSS, a `transform` above a fixed node is its containing block: the node is then placed like an absolute node against its parent's padding box, and moves, scrolls and is clipped with what is around it. When the transform comes or goes, the node changes in the same update.
+As in CSS, a node above a fixed node is its containing block when it has a `transform`, `translate`, `rotate`, `scale`, `perspective`, `transform-style: preserve-3d`, a `filter`, a `backdrop-filter`, `contain: layout`, `paint`, `strict` or `content`, a `container-type` of `size` or `inline-size`, or a `will-change` that names one of these: the node is then placed like an absolute node against its parent's padding box, and moves, scrolls and is clipped with what is around it. When the property comes or goes, the node changes in the same update.
 With a fixed node in the tree, a new window size lays out the whole tree again.
 
 `position: sticky` keeps the node in the flow. While its scroll container (the nearest node above with an `overflow` other than `visible`) scrolls, the node stays at its `top` distance from the top of the view (or `bottom`, `left`, `right`), but never leaves its parent's content box. `top` wins over `bottom`, `left` over `right`.
@@ -2872,7 +2872,6 @@ Each row says what you write, what happens, and what to use.
 | a box with children that flows across columns | it breaks between its children, one level deep; its background and border are drawn around its first piece only | `break-inside: avoid` on the box (see [columns](#columns)) |
 | `text-orientation: upright`, `mixed` with Chinese, Japanese or Korean | the glyphs are turned with the line, not upright | not supported (see [writing modes](#writing-modes)) |
 | a scroll container in `writing-mode: vertical-rl` | scrolls toward the right only | `vertical-lr`, or a horizontal scroll container around the vertical box |
-| `position: fixed` under a `filter` | placed against the window (a `transform`, `contain: layout` and `contain: paint` do hold it) | see [position and stacking](#position-and-stacking) |
 
 **Selectors and at-rules**
 
