@@ -431,6 +431,89 @@ fn rf_request_password_answers_with_an_app_event() {
     }
 }
 
+/// rfBiometric on the memory store (a fake device with strong biometry
+/// whose prompt the user passes): status, set, get, delete, each answered
+/// from a worker thread with RF_APP_EVENT_BIOMETRIC. Never the real
+/// Keychain.
+#[test]
+fn rf_biometric_answers_with_app_events() {
+    unsafe {
+        let app = app();
+        let mut info = RfBiometricInfo {
+            sType: RF_STRUCTURE_TYPE_BIOMETRIC_INFO,
+            pNext: std::ptr::null(),
+            op: RF_BIOMETRIC_OP_STATUS,
+            store: RF_CREDENTIAL_STORE_MEMORY,
+            service: std::ptr::null(),
+            serviceLength: 0,
+            account: std::ptr::null(),
+            accountLength: 0,
+            pSecret: std::ptr::null(),
+            secretLength: 0,
+            reason: std::ptr::null(),
+            reasonLength: 0,
+            label: std::ptr::null(),
+            labelLength: 0,
+            accessGroup: std::ptr::null(),
+            accessGroupLength: 0,
+        };
+        let mut request = 0u64;
+        assert_eq!(rfBiometric(app, &info, &mut request), RF_ERROR_INVALID_ARGUMENT, "no service");
+        (info.service, info.serviceLength) = s("org.example.capi-biometric");
+        (info.account, info.accountLength) = s("ada");
+        assert_eq!(rfBiometric(app, std::ptr::null(), &mut request), RF_ERROR_INVALID_ARGUMENT, "no info");
+        assert_eq!(rfBiometric(app, &info, std::ptr::null_mut()), RF_ERROR_INVALID_ARGUMENT, "no pRequest");
+        assert_eq!(rfBiometric(std::ptr::null_mut(), &info, &mut request), RF_ERROR_INVALID_HANDLE);
+        info.op = RF_BIOMETRIC_OP_GET;
+        assert_eq!(rfBiometric(app, &info, &mut request), RF_ERROR_INVALID_ARGUMENT, "a get without a reason");
+        info.op = 9;
+        assert_eq!(rfBiometric(app, &info, &mut request), RF_ERROR_INVALID_ARGUMENT, "an unknown op");
+
+        // runs one request and waits for its answer
+        let run = |info: &RfBiometricInfo| -> (RfAppEventType, RfBiometricResult, RfBiometry, RfBool32, Vec<u8>) {
+            let mut request = 0u64;
+            assert_eq!(rfBiometric(app, info, &mut request), RF_SUCCESS);
+            for _ in 0..500 {
+                rfPollEvents(app, 10_000_000);
+                let mut e: RfAppEvent = std::mem::zeroed();
+                while rfNextAppEvent(app, &mut e) == RF_SUCCESS {
+                    if e.request == request {
+                        let secret = if e.secret.is_null() { Vec::new() } else { std::slice::from_raw_parts(e.secret.cast::<u8>(), e.secretLength).to_vec() };
+                        return (e.r#type, e.biometric, e.biometry, e.saved, secret);
+                    }
+                }
+            }
+            panic!("no answer for request {request}");
+        };
+        info.op = RF_BIOMETRIC_OP_STATUS;
+        assert_eq!(run(&info), (RF_APP_EVENT_BIOMETRIC, RF_BIOMETRIC_RESULT_STATUS, RF_BIOMETRY_STRONG, 0, vec![]));
+        info.op = RF_BIOMETRIC_OP_SET;
+        (info.pSecret, info.secretLength) = (b"token".as_ptr(), 5);
+        assert_eq!(run(&info).1, RF_BIOMETRIC_RESULT_SAVED);
+        (info.pSecret, info.secretLength) = (std::ptr::null(), 0);
+        info.op = RF_BIOMETRIC_OP_STATUS;
+        assert_eq!(run(&info), (RF_APP_EVENT_BIOMETRIC, RF_BIOMETRIC_RESULT_STATUS, RF_BIOMETRY_STRONG, 1, vec![]));
+        info.op = RF_BIOMETRIC_OP_GET;
+        (info.reason, info.reasonLength) = s("Sign in");
+        assert_eq!(run(&info), (RF_APP_EVENT_BIOMETRIC, RF_BIOMETRIC_RESULT_SECRET, RF_BIOMETRY_NONE, 0, b"token".to_vec()));
+        info.op = RF_BIOMETRIC_OP_DELETE;
+        assert_eq!(run(&info).1, RF_BIOMETRIC_RESULT_DELETED);
+        assert_eq!(run(&info).1, RF_BIOMETRIC_RESULT_MISSING, "gone already");
+        info.op = RF_BIOMETRIC_OP_GET;
+        assert_eq!(run(&info).1, RF_BIOMETRIC_RESULT_MISSING);
+
+        // the system's store on Linux and Windows: no biometry, a set fails
+        if cfg!(any(target_os = "linux", windows)) {
+            info.store = RF_CREDENTIAL_STORE_SYSTEM;
+            info.op = RF_BIOMETRIC_OP_STATUS;
+            assert_eq!(run(&info), (RF_APP_EVENT_BIOMETRIC, RF_BIOMETRIC_RESULT_STATUS, RF_BIOMETRY_NONE, 0, vec![]));
+            info.op = RF_BIOMETRIC_OP_SET;
+            assert_eq!(run(&info).0, RF_APP_EVENT_REQUEST_FAILED);
+        }
+        rfDestroyApp(app);
+    }
+}
+
 /// The credential functions on the memory store: the same calls as on the
 /// system's store, without touching it.
 #[test]

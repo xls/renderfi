@@ -129,6 +129,7 @@ enum StructureType {
     RF_STRUCTURE_TYPE_SHARE_INFO = 100,
     RF_STRUCTURE_TYPE_CREDENTIAL_INFO = 101,
     RF_STRUCTURE_TYPE_HAPTIC_INFO = 102,
+    RF_STRUCTURE_TYPE_BIOMETRIC_INFO = 103,
 }
 
 // Kind of an RfInputEvent.
@@ -503,6 +504,28 @@ enum WindowMaterial {
     RF_WINDOW_MATERIAL_VIBRANCY = 4,
 }
 
+// What can check the user on this device (rfBiometric with RF_BIOMETRIC_OP_STATUS). Apple systems name the kind they have; Android names the kinds of sensor it has.
+enum Biometry {
+    RF_BIOMETRY_NONE = 0,
+    RF_BIOMETRY_FACE_ID = 1,
+    RF_BIOMETRY_TOUCH_ID = 2,
+    RF_BIOMETRY_OPTIC_ID = 3,
+    RF_BIOMETRY_FINGERPRINT = 4,
+    RF_BIOMETRY_FACE = 5,
+    RF_BIOMETRY_IRIS = 6,
+    RF_BIOMETRY_STRONG = 7,
+}
+
+// What RF_APP_EVENT_BIOMETRIC says. A failure is RF_APP_EVENT_REQUEST_FAILED.
+enum BiometricResult {
+    RF_BIOMETRIC_RESULT_STATUS = 0,
+    RF_BIOMETRIC_RESULT_SAVED = 1,
+    RF_BIOMETRIC_RESULT_SECRET = 2,
+    RF_BIOMETRIC_RESULT_DELETED = 3,
+    RF_BIOMETRIC_RESULT_CANCELLED = 4,
+    RF_BIOMETRIC_RESULT_MISSING = 5,
+}
+
 // What an RfAppEvent says.
 enum AppEventType {
     RF_APP_EVENT_CLOSE_REQUESTED = 0,
@@ -519,6 +542,7 @@ enum AppEventType {
     RF_APP_EVENT_LIFECYCLE = 11,
     RF_APP_EVENT_SHARED = 12,
     RF_APP_EVENT_PASSWORD_CHOSEN = 13,
+    RF_APP_EVENT_BIOMETRIC = 14,
 }
 
 // What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.
@@ -654,6 +678,14 @@ enum CredentialStore {
 enum CredentialKind {
     RF_CREDENTIAL_KIND_APP = 0,
     RF_CREDENTIAL_KIND_WEB = 1,
+}
+
+// What rfBiometric does.
+enum BiometricOp {
+    RF_BIOMETRIC_OP_STATUS = 0,
+    RF_BIOMETRIC_OP_SET = 1,
+    RF_BIOMETRIC_OP_GET = 2,
+    RF_BIOMETRIC_OP_DELETE = 3,
 }
 
 // How bad a diagnostic is.
@@ -1470,6 +1502,8 @@ class App {
     uint64 share(const ShareInfo &in info);
     // Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes.
     uint64 requestPassword(Window@ window);
+    // Keep, read or remove a secret behind the user's face or finger ('sign in with Face ID'), or ask what the device has, without waiting: the work runs on a worker thread, so a prompt never blocks the UI thread. The answer is RF_APP_EVENT_BIOMETRIC or RF_APP_EVENT_REQUEST_FAILED with the same request id. A request that fails its checks (no service, a get without a reason) answers RF_APP_EVENT_REQUEST_FAILED at once. docs/guide/credentials.md.
+    uint64 biometric(const BiometricInfo &in info);
     // Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer).
     void wake();
     // End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread.
@@ -2949,14 +2983,20 @@ class AppEvent {
     bool highContrast;
     // Straight alpha 0xAARRGGBB; 0 when the system has none.
     uint accentColor;
-    // The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave.
+    // The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave.
     uint64 request;
     // UTF-8, valid until the next rfNextAppEvent.
     string text;
     // RF_APP_EVENT_LIFECYCLE: what happened.
     Lifecycle lifecycle;
-    // RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed.
+    // RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_SECRET: the secret's bytes. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed.
     string secret;
+    // RF_APP_EVENT_BIOMETRIC: what the answer is.
+    BiometricResult biometric;
+    // RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: what the device has.
+    Biometry biometry;
+    // RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: 1 when a secret is kept for the service and account.
+    bool saved;
     AppEvent();
     AppEvent(const AppEvent &in other);
     AppEvent &opAssign(const AppEvent &in other);
@@ -3141,6 +3181,28 @@ class CredentialInfo {
     CredentialInfo();
     CredentialInfo(const CredentialInfo &in other);
     CredentialInfo &opAssign(const CredentialInfo &in other);
+}
+
+// Parameters for rfBiometric. Strings are UTF-8 without NUL characters.
+class BiometricInfo {
+    BiometricOp op;
+    // RF_CREDENTIAL_STORE_SYSTEM: the system's (the Keychain on macOS and iOS, the Android Keystore with BiometricPrompt on Android; none elsewhere: RF_BIOMETRY_NONE, and a set or a get fails). RF_CREDENTIAL_STORE_MEMORY: a store in this process for tests, a device with RF_BIOMETRY_STRONG whose prompt the user always passes.
+    CredentialStore store;
+    // What the secret is for: the app's id ('org.example.Notes'). Not empty.
+    string service;
+    // The user name.
+    string account;
+    // RF_BIOMETRIC_OP_SET: the secret. Else NULL.
+    array<uint8>@ secret;
+    // RF_BIOMETRIC_OP_GET: why the app asks, as the prompt shows it ('Sign in to Notes'). Not empty for a get. iOS also needs NSFaceIDUsageDescription in the Info.plist (scripts/build_ios.sh writes it from RF_IOS_FACE_ID).
+    string reason;
+    // RF_BIOMETRIC_OP_SET: what the system's password manager shows. Empty: the service.
+    string label;
+    // macOS, iOS: the Keychain access group (as in RfCredentialInfo). Empty: the app's own.
+    string accessGroup;
+    BiometricInfo();
+    BiometricInfo(const BiometricInfo &in other);
+    BiometricInfo &opAssign(const BiometricInfo &in other);
 }
 
 // A place in a code editor's text: line (from 0) and byte column.

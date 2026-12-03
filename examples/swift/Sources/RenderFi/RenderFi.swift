@@ -154,6 +154,7 @@ public enum StructureType: Int32 {
     case shareInfo = 100
     case credentialInfo = 101
     case hapticInfo = 102
+    case biometricInfo = 103
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -985,6 +986,50 @@ public enum WindowMaterial: Int32 {
     public init?(_ c: RfWindowMaterial) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// What can check the user on this device (rfBiometric with RF_BIOMETRIC_OP_STATUS). Apple systems name the kind they have; Android names the kinds of sensor it has.
+public enum Biometry: Int32 {
+    /// None, none that is set up (no face or finger enrolled), or a system without secrets behind biometry (Windows, Linux, the web).
+    case none = 0
+    /// iPhone, iPad.
+    case faceId = 1
+    /// Mac, iPhone, iPad.
+    case touchId = 2
+    /// Apple Vision Pro.
+    case opticId = 3
+    /// Android: a fingerprint sensor.
+    case fingerprint = 4
+    /// Android: a face sensor of the strong class.
+    case face = 5
+    /// Android: an iris sensor.
+    case iris = 6
+    /// Android: strong biometry of more than one kind.
+    case strong = 7
+    /// The C value, for the C functions.
+    public var c: RfBiometry { RfBiometry(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfBiometry) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What RF_APP_EVENT_BIOMETRIC says. A failure is RF_APP_EVENT_REQUEST_FAILED.
+public enum BiometricResult: Int32 {
+    /// RF_BIOMETRIC_OP_STATUS: biometry and saved say what the device has and if a secret is kept.
+    case status = 0
+    /// RF_BIOMETRIC_OP_SET: the secret is kept.
+    case saved = 1
+    /// RF_BIOMETRIC_OP_GET: the user passed the check; secret holds the bytes.
+    case secret = 2
+    /// RF_BIOMETRIC_OP_DELETE: the secret is gone.
+    case deleted = 3
+    /// RF_BIOMETRIC_OP_GET: the user cancelled the prompt.
+    case cancelled = 4
+    /// RF_BIOMETRIC_OP_GET, RF_BIOMETRIC_OP_DELETE: no secret is kept, or a change of the enrolled faces or fingers made it unusable.
+    case missing = 5
+    /// The C value, for the C functions.
+    public var c: RfBiometricResult { RfBiometricResult(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfBiometricResult) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// What an RfAppEvent says.
 public enum AppEventType: Int32 {
     /// window: the user asked to close it (the close button, Alt+F4, a press outside a popup). It stays open until rfDestroyWindow; with quitOnClose rfRun returns.
@@ -1007,7 +1052,7 @@ public enum AppEventType: Int32 {
     case clipboardText = 8
     /// request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled.
     case filesChosen = 9
-    /// request, text: a file dialog, rfOpenUrl, rfShare or rfRequestPassword failed, and why.
+    /// request, text: a file dialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric failed, and why.
     case requestFailed = 10
     /// window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle).
     case lifecycle = 11
@@ -1015,6 +1060,8 @@ public enum AppEventType: Int32 {
     case shared = 12
     /// request, text, secret: the system's password picker of rfRequestPassword closed. text is the account (the user name), secret the password; both are empty when the user cancelled or had no saved password.
     case passwordChosen = 13
+    /// request, biometric, biometry, saved, secret: the answer of rfBiometric.
+    case biometric = 14
     /// The C value, for the C functions.
     public var c: RfAppEventType { RfAppEventType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1298,6 +1345,22 @@ public enum CredentialKind: Int32 {
     public var c: RfCredentialKind { RfCredentialKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfCredentialKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// What rfBiometric does.
+public enum BiometricOp: Int32 {
+    /// Ask what the device has and if a secret is kept. Never prompts. The answer is RF_BIOMETRIC_RESULT_STATUS.
+    case status = 0
+    /// Keep pSecret behind the user's face or finger, in place of the secret (plain or not) kept before. No prompt. The answer is RF_BIOMETRIC_RESULT_SAVED.
+    case set = 1
+    /// Read the secret: the system asks the user (Face ID, Touch ID, Optic ID, BiometricPrompt) with reason. The answer is RF_BIOMETRIC_RESULT_SECRET, RF_BIOMETRIC_RESULT_CANCELLED or RF_BIOMETRIC_RESULT_MISSING.
+    case get = 2
+    /// Remove the secret. No prompt. The answer is RF_BIOMETRIC_RESULT_DELETED or RF_BIOMETRIC_RESULT_MISSING. rfRemoveCredential of the same service and account removes it too.
+    case delete = 3
+    /// The C value, for the C functions.
+    public var c: RfBiometricOp { RfBiometricOp(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfBiometricOp) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// How bad a diagnostic is.
@@ -5985,6 +6048,24 @@ public final class App {
         let r = try requestPassword(window)
         _ = r
         return try await pending.wait(done: Int32(truncatingIfNeeded: RF_APP_EVENT_PASSWORD_CHOSEN.rawValue), fail: Int32(truncatingIfNeeded: RF_APP_EVENT_REQUEST_FAILED.rawValue), key: keyBytes(r)) { keyBytes($0.request) }
+    }
+
+    /// Keep, read or remove a secret behind the user's face or finger ('sign in with Face ID'), or ask what the device has, without waiting: the work runs on a worker thread, so a prompt never blocks the UI thread. The answer is RF_APP_EVENT_BIOMETRIC or RF_APP_EVENT_REQUEST_FAILED with the same request id. A request that fails its checks (no service, a get without a reason) answers RF_APP_EVENT_REQUEST_FAILED at once. docs/guide/credentials.md.
+    public func biometric(_ pInfo: RfBiometricInfo) throws -> UInt64 {
+        var pInfo_ = pInfo
+        pInfo_.sType = RF_STRUCTURE_TYPE_BIOMETRIC_INFO
+        var pRequest_ = UInt64()
+        let res__ = try check(rfBiometric(handle, &pInfo_, &pRequest_), "rfBiometric")
+        _ = res__
+        return pRequest_
+    }
+
+    /// Keep, read or remove a secret behind the user's face or finger ('sign in with Face ID'), or ask what the device has, without waiting: the work runs on a worker thread, so a prompt never blocks the UI thread. The answer is RF_APP_EVENT_BIOMETRIC or RF_APP_EVENT_REQUEST_FAILED with the same request id. A request that fails its checks (no service, a get without a reason) answers RF_APP_EVENT_REQUEST_FAILED at once. docs/guide/credentials.md. Waits for the RF_APP_EVENT_BIOMETRIC event that answers it (RfAppEvent.type).
+    @available(macOS 10.15, iOS 13.0, *)
+    public func biometricAsync(_ pInfo: RfBiometricInfo) async throws -> AppEventAnswer {
+        let r = try biometric(pInfo)
+        _ = r
+        return try await pending.wait(done: Int32(truncatingIfNeeded: RF_APP_EVENT_BIOMETRIC.rawValue), fail: Int32(truncatingIfNeeded: RF_APP_EVENT_REQUEST_FAILED.rawValue), key: keyBytes(r)) { keyBytes($0.request) }
     }
 
     /// For hosts that run their own loop (a game engine, a REPL): wait up to timeoutNs nanoseconds for events (0: do not wait; UINT64_MAX: until something happens), but never longer than the windows need (an animation frame, a tooltip, the developer tools), and give the events to the windows. Then read the actions and app events, and draw with rfRenderWindow. RF_EMPTY once the app should quit (rfQuit, a quitOnClose window was asked to close, RF_AUTOCLOSE_MS passed).

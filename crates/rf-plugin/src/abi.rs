@@ -226,6 +226,7 @@ pub const RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO: RfStructureType = 99;
 pub const RF_STRUCTURE_TYPE_SHARE_INFO: RfStructureType = 100;
 pub const RF_STRUCTURE_TYPE_CREDENTIAL_INFO: RfStructureType = 101;
 pub const RF_STRUCTURE_TYPE_HAPTIC_INFO: RfStructureType = 102;
+pub const RF_STRUCTURE_TYPE_BIOMETRIC_INFO: RfStructureType = 103;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -2013,6 +2014,40 @@ pub struct RfWindowState {
     pub shown: RfBool32,
 }
 
+/// What can check the user on this device (rfBiometric with RF_BIOMETRIC_OP_STATUS). Apple systems name the kind they have; Android names the kinds of sensor it has.
+pub type RfBiometry = i32;
+/// None, none that is set up (no face or finger enrolled), or a system without secrets behind biometry (Windows, Linux, the web).
+pub const RF_BIOMETRY_NONE: RfBiometry = 0;
+/// iPhone, iPad.
+pub const RF_BIOMETRY_FACE_ID: RfBiometry = 1;
+/// Mac, iPhone, iPad.
+pub const RF_BIOMETRY_TOUCH_ID: RfBiometry = 2;
+/// Apple Vision Pro.
+pub const RF_BIOMETRY_OPTIC_ID: RfBiometry = 3;
+/// Android: a fingerprint sensor.
+pub const RF_BIOMETRY_FINGERPRINT: RfBiometry = 4;
+/// Android: a face sensor of the strong class.
+pub const RF_BIOMETRY_FACE: RfBiometry = 5;
+/// Android: an iris sensor.
+pub const RF_BIOMETRY_IRIS: RfBiometry = 6;
+/// Android: strong biometry of more than one kind.
+pub const RF_BIOMETRY_STRONG: RfBiometry = 7;
+
+/// What RF_APP_EVENT_BIOMETRIC says. A failure is RF_APP_EVENT_REQUEST_FAILED.
+pub type RfBiometricResult = i32;
+/// RF_BIOMETRIC_OP_STATUS: biometry and saved say what the device has and if a secret is kept.
+pub const RF_BIOMETRIC_RESULT_STATUS: RfBiometricResult = 0;
+/// RF_BIOMETRIC_OP_SET: the secret is kept.
+pub const RF_BIOMETRIC_RESULT_SAVED: RfBiometricResult = 1;
+/// RF_BIOMETRIC_OP_GET: the user passed the check; secret holds the bytes.
+pub const RF_BIOMETRIC_RESULT_SECRET: RfBiometricResult = 2;
+/// RF_BIOMETRIC_OP_DELETE: the secret is gone.
+pub const RF_BIOMETRIC_RESULT_DELETED: RfBiometricResult = 3;
+/// RF_BIOMETRIC_OP_GET: the user cancelled the prompt.
+pub const RF_BIOMETRIC_RESULT_CANCELLED: RfBiometricResult = 4;
+/// RF_BIOMETRIC_OP_GET, RF_BIOMETRIC_OP_DELETE: no secret is kept, or a change of the enrolled faces or fingers made it unusable.
+pub const RF_BIOMETRIC_RESULT_MISSING: RfBiometricResult = 5;
+
 /// What an RfAppEvent says.
 pub type RfAppEventType = i32;
 /// window: the user asked to close it (the close button, Alt+F4, a press outside a popup). It stays open until rfDestroyWindow; with quitOnClose rfRun returns.
@@ -2035,7 +2070,7 @@ pub const RF_APP_EVENT_REOPEN: RfAppEventType = 7;
 pub const RF_APP_EVENT_CLIPBOARD_TEXT: RfAppEventType = 8;
 /// request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled.
 pub const RF_APP_EVENT_FILES_CHOSEN: RfAppEventType = 9;
-/// request, text: a file dialog, rfOpenUrl, rfShare or rfRequestPassword failed, and why.
+/// request, text: a file dialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric failed, and why.
 pub const RF_APP_EVENT_REQUEST_FAILED: RfAppEventType = 10;
 /// window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle).
 pub const RF_APP_EVENT_LIFECYCLE: RfAppEventType = 11;
@@ -2043,6 +2078,8 @@ pub const RF_APP_EVENT_LIFECYCLE: RfAppEventType = 11;
 pub const RF_APP_EVENT_SHARED: RfAppEventType = 12;
 /// request, text, secret: the system's password picker of rfRequestPassword closed. text is the account (the user name), secret the password; both are empty when the user cancelled or had no saved password.
 pub const RF_APP_EVENT_PASSWORD_CHOSEN: RfAppEventType = 13;
+/// request, biometric, biometry, saved, secret: the answer of rfBiometric.
+pub const RF_APP_EVENT_BIOMETRIC: RfAppEventType = 14;
 
 /// What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.
 pub type RfLifecycle = i32;
@@ -2082,16 +2119,22 @@ pub struct RfAppEvent {
     pub highContrast: RfBool32,
     /// Straight alpha 0xAARRGGBB; 0 when the system has none.
     pub accentColor: u32,
-    /// The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave.
+    /// The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave.
     pub request: u64,
     /// UTF-8, valid until the next rfNextAppEvent.
     pub text: *const c_char,
     pub textLength: usize,
     /// RF_APP_EVENT_LIFECYCLE: what happened.
     pub lifecycle: RfLifecycle,
-    /// RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed.
+    /// RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_SECRET: the secret's bytes. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed.
     pub secret: *const c_char,
     pub secretLength: usize,
+    /// RF_APP_EVENT_BIOMETRIC: what the answer is.
+    pub biometric: RfBiometricResult,
+    /// RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: what the device has.
+    pub biometry: RfBiometry,
+    /// RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: 1 when a secret is kept for the service and account.
+    pub saved: RfBool32,
 }
 
 /// Parameters for rfOpenSavedState.
@@ -2495,6 +2538,46 @@ pub struct RfCredentialInfo {
     pub label: *const c_char,
     pub labelLength: usize,
     /// macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it.
+    pub accessGroup: *const c_char,
+    pub accessGroupLength: usize,
+}
+
+/// What rfBiometric does.
+pub type RfBiometricOp = i32;
+/// Ask what the device has and if a secret is kept. Never prompts. The answer is RF_BIOMETRIC_RESULT_STATUS.
+pub const RF_BIOMETRIC_OP_STATUS: RfBiometricOp = 0;
+/// Keep pSecret behind the user's face or finger, in place of the secret (plain or not) kept before. No prompt. The answer is RF_BIOMETRIC_RESULT_SAVED.
+pub const RF_BIOMETRIC_OP_SET: RfBiometricOp = 1;
+/// Read the secret: the system asks the user (Face ID, Touch ID, Optic ID, BiometricPrompt) with reason. The answer is RF_BIOMETRIC_RESULT_SECRET, RF_BIOMETRIC_RESULT_CANCELLED or RF_BIOMETRIC_RESULT_MISSING.
+pub const RF_BIOMETRIC_OP_GET: RfBiometricOp = 2;
+/// Remove the secret. No prompt. The answer is RF_BIOMETRIC_RESULT_DELETED or RF_BIOMETRIC_RESULT_MISSING. rfRemoveCredential of the same service and account removes it too.
+pub const RF_BIOMETRIC_OP_DELETE: RfBiometricOp = 3;
+
+/// Parameters for rfBiometric. Strings are UTF-8 without NUL characters.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfBiometricInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    pub op: RfBiometricOp,
+    /// RF_CREDENTIAL_STORE_SYSTEM: the system's (the Keychain on macOS and iOS, the Android Keystore with BiometricPrompt on Android; none elsewhere: RF_BIOMETRY_NONE, and a set or a get fails). RF_CREDENTIAL_STORE_MEMORY: a store in this process for tests, a device with RF_BIOMETRY_STRONG whose prompt the user always passes.
+    pub store: RfCredentialStore,
+    /// What the secret is for: the app's id ('org.example.Notes'). Not empty.
+    pub service: *const c_char,
+    pub serviceLength: usize,
+    /// The user name.
+    pub account: *const c_char,
+    pub accountLength: usize,
+    /// RF_BIOMETRIC_OP_SET: the secret. Else NULL.
+    pub pSecret: *const u8,
+    pub secretLength: usize,
+    /// RF_BIOMETRIC_OP_GET: why the app asks, as the prompt shows it ('Sign in to Notes'). Not empty for a get. iOS also needs NSFaceIDUsageDescription in the Info.plist (scripts/build_ios.sh writes it from RF_IOS_FACE_ID).
+    pub reason: *const c_char,
+    pub reasonLength: usize,
+    /// RF_BIOMETRIC_OP_SET: what the system's password manager shows. Empty: the service.
+    pub label: *const c_char,
+    pub labelLength: usize,
+    /// macOS, iOS: the Keychain access group (as in RfCredentialInfo). Empty: the app's own.
     pub accessGroup: *const c_char,
     pub accessGroupLength: usize,
 }
@@ -4893,6 +4976,7 @@ pub type PFN_rfSetCredential = unsafe extern "C" fn(*const RfCredentialInfo, *co
 pub type PFN_rfGetCredential = unsafe extern "C" fn(*const RfCredentialInfo, *mut *const u8, *mut usize) -> RfResult;
 pub type PFN_rfRemoveCredential = unsafe extern "C" fn(*const RfCredentialInfo) -> RfResult;
 pub type PFN_rfListCredentials = unsafe extern "C" fn(*const RfCredentialInfo, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfBiometric = unsafe extern "C" fn(RfApp, *const RfBiometricInfo, *mut u64) -> RfResult;
 pub type PFN_rfNextAppEvent = unsafe extern "C" fn(RfApp, *mut RfAppEvent) -> RfResult;
 pub type PFN_rfRun = unsafe extern "C" fn(RfApp, RfFrameFn, *mut c_void) -> RfResult;
 pub type PFN_rfPollEvents = unsafe extern "C" fn(RfApp, u64) -> RfResult;
@@ -5288,6 +5372,7 @@ pub struct Api {
     pub rfGetCredential: PFN_rfGetCredential,
     pub rfRemoveCredential: PFN_rfRemoveCredential,
     pub rfListCredentials: PFN_rfListCredentials,
+    pub rfBiometric: PFN_rfBiometric,
     pub rfNextAppEvent: PFN_rfNextAppEvent,
     pub rfRun: PFN_rfRun,
     pub rfPollEvents: PFN_rfPollEvents,
@@ -5693,6 +5778,7 @@ impl Api {
             rfGetCredential: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetCredential>(f("rfGetCredential")?) },
             rfRemoveCredential: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRemoveCredential>(f("rfRemoveCredential")?) },
             rfListCredentials: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfListCredentials>(f("rfListCredentials")?) },
+            rfBiometric: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfBiometric>(f("rfBiometric")?) },
             rfNextAppEvent: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfNextAppEvent>(f("rfNextAppEvent")?) },
             rfRun: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfRun>(f("rfRun")?) },
             rfPollEvents: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPollEvents>(f("rfPollEvents")?) },

@@ -251,6 +251,9 @@ cat > "$work/AndroidManifest.xml" <<EOF
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- rf-services' notifications (Android 13+ asks the user at the first one) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- rf-services' secrets behind biometry (BiometricPrompt; granted at
+         install, no question to the user) -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <!-- usesCleartextTraffic: http:// works, as on the other systems
          (rf-net sends it through Java, which refuses it by default) -->
     <application android:label="$name"$icon_attrs android:hasCode="true" android:extractNativeLibs="false"

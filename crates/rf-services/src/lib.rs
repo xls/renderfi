@@ -27,6 +27,11 @@
 //!   picks a saved login of the app's associated domain,
 //!   [`Services::pick_password`]. Apple systems and Android have one:
 //!   [`can_pick_password`].
+//! - **Secrets behind biometry** ("sign in with Face ID"): a secret that
+//!   only the user's face or finger opens, [`Services::biometric`]. The
+//!   Keychain with Face ID, Touch ID or Optic ID on Apple systems, a key
+//!   of the Android Keystore with `BiometricPrompt` on Android (feature
+//!   `credentials`); none elsewhere. See [`biometric`].
 //!
 //! # One async API
 //!
@@ -86,6 +91,7 @@
 #[cfg(feature = "autofill")]
 pub mod autofill;
 mod backend;
+pub mod biometric;
 #[cfg(feature = "credentials")]
 pub mod credentials;
 mod instance;
@@ -93,6 +99,7 @@ mod register;
 mod secret;
 mod uri;
 
+pub use biometric::{BiometricAnswer, BiometricInfo, BiometricOp, BiometricStatus, BiometricStore, Biometry, FakeBiometrics, FakePrompt};
 pub use instance::{Claim, Launch};
 pub use register::{FileType, Registration, register, unregister};
 pub use secret::{MemoryStore, Secret, SecretStore, wipe};
@@ -343,6 +350,9 @@ pub enum Event {
     /// `autocomplete` (`given-name`, `email`, `tel`, `street-address`,
     /// `postal-code`...). Give them to `autofill::Autofill::set_contact`.
     Contact { request: RequestId, fields: Vec<(String, String)> },
+    /// The answer of [`Services::biometric`]. A failure is
+    /// [`Event::Failed`].
+    Biometric { request: RequestId, answer: BiometricAnswer },
 }
 
 /// How the services behave. `Options::new(app_id, name)` gives the
@@ -424,13 +434,23 @@ pub struct Services {
     next: u64,
     /// The first instance listens for later launches while this lives.
     instance: Option<instance::Listener>,
+    /// Where [`Services::biometric`] keeps secrets.
+    biometrics: Arc<dyn BiometricStore>,
+}
+
+/// The store of [`Services::biometric`] until the app sets another.
+fn system_biometrics() -> Arc<dyn BiometricStore> {
+    #[cfg(feature = "credentials")]
+    return Arc::new(credentials::SystemBiometrics::new());
+    #[cfg(not(feature = "credentials"))]
+    Arc::new(biometric::NoBiometrics)
 }
 
 impl Services {
     /// Creates the queue. Nothing else runs until a service is used.
     pub fn new(options: Options) -> Services {
         let (tx, events) = mpsc::channel();
-        Services { options, handle: Handle { tx, wake: Arc::new(RwLock::new(None)) }, events, backend: None, next: 1, instance: None }
+        Services { options, handle: Handle { tx, wake: Arc::new(RwLock::new(None)) }, events, backend: None, next: 1, instance: None, biometrics: system_biometrics() }
     }
 
     pub fn options(&self) -> &Options {
@@ -575,6 +595,40 @@ impl Services {
         id
     }
 
+    /// Runs a biometric request on a worker thread, so a prompt never
+    /// blocks the UI thread: ask what the device has, keep a secret behind
+    /// the user's face or finger, read it (the system asks the user with
+    /// `info.reason`), or remove it. The answer is [`Event::Biometric`] or
+    /// [`Event::Failed`]. A request that fails its checks (no service, a
+    /// get without a reason) fails at once. See [`biometric`].
+    pub fn biometric(&mut self, info: &BiometricInfo) -> RequestId {
+        let id = self.next_id();
+        if let Err(e) = info.check() {
+            self.handle.failed(id, e.0);
+            return id;
+        }
+        let (store, info, handle) = (self.biometrics.clone(), info.clone(), self.handle.clone());
+        let work = move || match store.run(&info) {
+            Ok(answer) => handle.send(Event::Biometric { request: id, answer }),
+            Err(e) => handle.failed(id, e.0),
+        };
+        // the web has no threads, and no store that waits
+        #[cfg(target_arch = "wasm32")]
+        work();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(e) = std::thread::Builder::new().name("rf-biometric".into()).spawn(work) {
+            self.handle.failed(id, format!("cannot start the biometric thread: {e}"));
+        }
+        id
+    }
+
+    /// The store of [`Services::biometric`]: a [`FakeBiometrics`] in
+    /// tests. By default the system's (feature `credentials`), else one
+    /// without biometry.
+    pub fn set_biometric_store(&mut self, store: Arc<dyn BiometricStore>) {
+        self.biometrics = store;
+    }
+
     /// Makes this the only running instance of the app (by
     /// [`Options::app_id`]). Call it at the start, before opening a window.
     ///
@@ -655,6 +709,47 @@ mod tests {
             assert_eq!(services.take_events(), [Event::Failed { request: id, error: "the system's password picker is not available on this system".into() }]);
             assert!(services.backend.is_none(), "nothing was started");
         }
+    }
+
+    /// Waits for the answer of one request (the worker thread sends it).
+    fn wait(s: &mut Services, id: RequestId) -> Event {
+        for _ in 0..500 {
+            if let Some(e) = s.take_events().into_iter().find(|e| matches!(e, Event::Biometric { request, .. } | Event::Failed { request, .. } if *request == id)) {
+                return e;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("no answer for {id:?}");
+    }
+
+    #[test]
+    fn biometric_requests_answer_from_a_worker() {
+        let fake = Arc::new(FakeBiometrics::new(Biometry::FaceId));
+        let mut s = Services::new(Options::default());
+        s.set_biometric_store(fake.clone());
+        let mut run = |info: BiometricInfo| {
+            let id = s.biometric(&info);
+            match wait(&mut s, id) {
+                Event::Biometric { answer, .. } => Ok(answer),
+                Event::Failed { error, .. } => Err(error),
+                e => panic!("{e:?}"),
+            }
+        };
+        let (svc, ada) = ("org.example.Test", "ada");
+        assert_eq!(run(BiometricInfo::status(svc, ada)), Ok(BiometricAnswer::Status(BiometricStatus { biometry: Biometry::FaceId, saved: false })));
+        assert_eq!(run(BiometricInfo::get(svc, ada, "Sign in")), Ok(BiometricAnswer::Missing));
+        assert_eq!(run(BiometricInfo::set(svc, ada, "token")), Ok(BiometricAnswer::Saved));
+        assert_eq!(run(BiometricInfo::status(svc, ada)), Ok(BiometricAnswer::Status(BiometricStatus { biometry: Biometry::FaceId, saved: true })));
+        assert_eq!(run(BiometricInfo::get(svc, ada, "Sign in")), Ok(BiometricAnswer::Secret("token".into())));
+        fake.answer_next(FakePrompt::Cancel);
+        assert_eq!(run(BiometricInfo::get(svc, ada, "Sign in")), Ok(BiometricAnswer::Cancelled));
+        fake.answer_next(FakePrompt::Fail("the sensor is locked".into()));
+        assert_eq!(run(BiometricInfo::get(svc, ada, "Sign in")), Err("the sensor is locked".into()));
+        assert_eq!(run(BiometricInfo::get(svc, ada, "")), Err("a biometric get needs a reason: the text the prompt shows".into()), "checked at once");
+        assert_eq!(run(BiometricInfo::delete(svc, ada)), Ok(BiometricAnswer::Deleted));
+        assert_eq!(run(BiometricInfo::get(svc, ada, "Sign in")), Ok(BiometricAnswer::Missing));
+        assert_eq!(fake.prompts(), ["Sign in", "Sign in", "Sign in"]);
+        assert!(s.backend.is_none(), "no OS backend was started");
     }
 
     #[test]

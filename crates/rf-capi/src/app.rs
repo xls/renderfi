@@ -116,14 +116,16 @@ struct AppEvent {
     request: u64,
     text: String,
     lifecycle: RfLifecycle,
-    /// RF_APP_EVENT_PASSWORD_CHOSEN: the password (zeroed when the event
-    /// is dropped).
+    /// RF_APP_EVENT_PASSWORD_CHOSEN: the password; RF_APP_EVENT_BIOMETRIC:
+    /// the secret (zeroed when the event is dropped).
     secret: rf_services::Secret,
+    /// RF_APP_EVENT_BIOMETRIC: the result, the biometry, saved.
+    biometric: (RfBiometricResult, RfBiometry, bool),
 }
 
 impl AppEvent {
     fn new(ty: RfAppEventType, window: RfWindow) -> AppEvent {
-        AppEvent { ty, window, size: (0, 0), scale: 0.0, pos: (0.0, 0.0), focused: false, appearance: pf::Appearance::default(), request: 0, text: String::new(), lifecycle: 0, secret: rf_services::Secret::default() }
+        AppEvent { ty, window, size: (0, 0), scale: 0.0, pos: (0.0, 0.0), focused: false, appearance: pf::Appearance::default(), request: 0, text: String::new(), lifecycle: 0, secret: rf_services::Secret::default(), biometric: (0, RF_BIOMETRY_NONE, false) }
     }
     fn text(mut self, text: String) -> AppEvent {
         self.text = text;
@@ -1009,6 +1011,59 @@ pub unsafe extern "C" fn rfRequestPassword(app: RfApp, window: RfWindow, pReques
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfBiometric(app: RfApp, pInfo: *const RfBiometricInfo, pRequest: *mut u64) -> RfResult {
+    guard(|| {
+        let a = match unsafe { app_ref(app) } {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        if pRequest.is_null() {
+            return crate::null_arg("pRequest");
+        }
+        let (info, store) = match crate::credentials::biometric_info(pInfo) {
+            Ok(i) => i,
+            Err(r) => return r,
+        };
+        let services = &mut a.st().services;
+        services.set_biometric_store(store);
+        let id = services.biometric(&info);
+        unsafe { *pRequest = id.0 };
+        RF_SUCCESS
+    })
+}
+
+/// The RF_APP_EVENT_BIOMETRIC of an answer.
+fn biometric_event(request: u64, answer: rf_services::BiometricAnswer) -> AppEvent {
+    use rf_services::{BiometricAnswer as A, Biometry as B};
+    let mut e = AppEvent { request, ..AppEvent::new(RF_APP_EVENT_BIOMETRIC, std::ptr::null_mut()) };
+    e.biometric.0 = match answer {
+        A::Status(s) => {
+            let biometry = match s.biometry {
+                B::None => RF_BIOMETRY_NONE,
+                B::FaceId => RF_BIOMETRY_FACE_ID,
+                B::TouchId => RF_BIOMETRY_TOUCH_ID,
+                B::OpticId => RF_BIOMETRY_OPTIC_ID,
+                B::Fingerprint => RF_BIOMETRY_FINGERPRINT,
+                B::Face => RF_BIOMETRY_FACE,
+                B::Iris => RF_BIOMETRY_IRIS,
+                B::Strong => RF_BIOMETRY_STRONG,
+            };
+            (e.biometric.1, e.biometric.2) = (biometry, s.saved);
+            RF_BIOMETRIC_RESULT_STATUS
+        }
+        A::Saved => RF_BIOMETRIC_RESULT_SAVED,
+        A::Secret(secret) => {
+            e.secret = secret;
+            RF_BIOMETRIC_RESULT_SECRET
+        }
+        A::Deleted => RF_BIOMETRIC_RESULT_DELETED,
+        A::Cancelled => RF_BIOMETRIC_RESULT_CANCELLED,
+        A::Missing => RF_BIOMETRIC_RESULT_MISSING,
+    };
+    e
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn rfCanRequestPassword() -> RfBool32 {
     guard_or(0, || rf_services::can_pick_password() as RfBool32)
 }
@@ -1044,6 +1099,9 @@ pub unsafe extern "C" fn rfNextAppEvent(app: RfApp, pEvent: *mut RfAppEvent) -> 
             lifecycle: e.lifecycle,
             secret: if e.secret.is_empty() { std::ptr::null() } else { e.secret.bytes().as_ptr() as *const c_char },
             secretLength: e.secret.bytes().len(),
+            biometric: e.biometric.0,
+            biometry: e.biometric.1,
+            saved: e.biometric.2 as RfBool32,
         };
         st.last_event = Some(e); // keeps the text alive (and zeroes the secret of the one before)
         RF_SUCCESS
@@ -1090,6 +1148,7 @@ fn pump(a: &CApp, limit: Option<Duration>) {
             rf_services::Event::Password { request, account, password } => AppEvent { request: request.0, secret: password, ..AppEvent::new(RF_APP_EVENT_PASSWORD_CHOSEN, std::ptr::null_mut()) }.text(account),
             rf_services::Event::Launch(l) if !l.urls.is_empty() => AppEvent::new(RF_APP_EVENT_OPEN_URLS, std::ptr::null_mut()).text(l.urls.join("\n")),
             rf_services::Event::Reopen => AppEvent::new(RF_APP_EVENT_REOPEN, std::ptr::null_mut()),
+            rf_services::Event::Biometric { request, answer } => biometric_event(request.0, answer),
             _ => continue,
         };
         st.events.push_back(event);
