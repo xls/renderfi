@@ -138,10 +138,12 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_COSTS_OUT` | a path | not set | none | The frame cost measurement of rf-vulkan writes a picture of each page into this folder. |
 | `RF_COSTS_ROUNDS` | a number | 1 | none | The frame cost measurement of rf-vulkan measures each variant this many times and prints its best time. |
 | `RF_DUMP` | `1` or `0` | 0 | none | The modeler example of renderfi prints its node tree. |
+| `RF_FRAMES` | text | all | none | The guard against hidden work of renderfi looks at these kinds of frames alone: their numbers, with commas (`2,4`). |
 | `RF_FULL` | `1` or `0` | 0 | none | The template equivalence test of renderfi also prints the failing case as it was before the reduction. |
 | `RF_FUZZ_DUMP` | `1` or `0` | 0 | none | The document fuzz test of renderfi prints the document of each case. |
 | `RF_GPU_KEEP` | `1` or `0` | 0 | none | The GPU tests keep their pictures, also when they pass. |
 | `RF_GUIDE_SYNC` | `1` or `0` | 0 | none | The guide tests write the code blocks of the guide pages new from the examples (and this page's tables from the variable table). |
+| `RF_HW_TRACE` | `1` or `0` | 0 | none | The guard against hidden work of renderfi prints the numbers of each frame it draws. |
 | `RF_INSPECTOR_SHOTS` | a path | not set | none | The inspector binding tests write the panel and the app as PNG files into this folder. |
 | `RF_INTERACT_ALLOCS` | `1` or `0` | 0 | none | The interaction benchmark of renderfi prints the allocations per frame of each part of the frame. |
 | `RF_INTERACT_COUNT` | a number | 2000 | none | The interaction benchmark of renderfi: how many items its long list has. |
@@ -160,6 +162,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_POINTER_LOCK` | `1` or `0` | 0 | none | The window example of rf-platform locks the pointer. |
 | `RF_PROBE` | text | not set | none | The web probe test of renderfi runs only the probes whose file name has this text, and prints what it found. |
 | `RF_RECORD` | a path | not set | `rf_testkit::Recorder` | rf-testkit writes the steps of a test to this file. |
+| `RF_REDUCE` | `1` or `0` | 1 | none | `0`: the guard against hidden work of renderfi prints a failing page as it is, not the smallest page that still fails. |
 | `RF_SCALE_ALLOCS` | `1` or `0` | 0 | none | The scale benchmark of renderfi counts the callers of each allocation (slow). |
 | `RF_SCALE_DENSITY` | a number | 3 | none | The scale benchmark of renderfi: device pixels per CSS pixel. |
 | `RF_SCALE_DOC` | `1` or `0` | 0 | none | The scale benchmark of renderfi: the document scrolls, not a box in it. |

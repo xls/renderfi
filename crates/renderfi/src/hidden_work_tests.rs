@@ -720,7 +720,7 @@ impl Run {
         w.measured += fw.sum.measured as u64;
         w.shaped += fw.sum.shaped as u64;
         w.painted += self.ui.stats().painted as u64;
-        if std::env::var("RF_HW_TRACE").is_ok() {
+        if rf_util::env::on("RF_HW_TRACE") {
             eprintln!("  frame t={:.3} painted {} commands {} reused {} draws {} instances {} pixels {}", self.t, self.ui.stats().painted, self.ui.stats().commands, self.ui.stats().reused, r.draw_calls, r.instances, r.drawn_pixels);
         }
         w.drawn += 1;
@@ -817,7 +817,7 @@ fn slack(counter: &str, base: &Work) -> u64 {
 /// Every counter that grew. `RF_FRAMES=2,4` looks at these kinds of
 /// frames alone (their numbers in `FRAMES`).
 fn growths(page: &Page, files: &Mem) -> Vec<Grew> {
-    let only: Option<Vec<usize>> = std::env::var("RF_FRAMES").ok().map(|v| v.split(',').filter_map(|k| k.trim().parse().ok()).collect());
+    let only: Option<Vec<usize>> = rf_util::env::text("RF_FRAMES").map(|v| v.split(',').filter_map(|k| k.trim().parse().ok()).collect());
     let small = frames_of(page, false, files);
     let large = frames_of(page, true, files);
     let mut out = Vec::new();
@@ -927,7 +927,7 @@ fn run_cases(first: u64, default_cases: u64) {
         let all_grew = growths(&page, &files);
         if let Some(&grew) = all_grew.first() {
             // (`RF_REDUCE=0`: the page as it is)
-            let (small, (frame, counter, x, y)) = if rf_util::env::number("RF_REDUCE") == Some(0) { (page.clone(), grew) } else { reduce(page.clone(), grew, &files) };
+            let (small, (frame, counter, x, y)) = if rf_util::env::flag("RF_REDUCE") == Some(false) { (page.clone(), grew) } else { reduce(page.clone(), grew, &files) };
             let msg = format!(
                 "RF_SEED={seed}: in the frames \"{}\", {} grew with the extra content: {} without it, {} with it.\n\
                  All that grew: {all_grew:?}\n\
