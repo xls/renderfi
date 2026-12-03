@@ -11,8 +11,9 @@ description = "Desktop and mobile services for renderfi apps: file dialogs, noti
 # macOS contact card (`Services::me_card`). Off by default.
 autofill = ["dep:rf-util"]
 # The system's store of secrets (`credentials::SystemStore`: the Keychain,
-# the Credential Manager, the Secret Service, the Android Keystore) and
-# the system's password picker (`Services::pick_password`). Off by
+# the Credential Manager, the Secret Service, the Android Keystore),
+# the system's password picker (`Services::pick_password`) and the
+# secrets behind biometry (`credentials::SystemBiometrics`). Off by
 # default: an app that does not keep secrets has none of this code.
 credentials = ["dep:rf-syslib"]
 

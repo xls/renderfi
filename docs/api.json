@@ -182,7 +182,8 @@
       {"name": "RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO", "value": 99, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_SHARE_INFO", "value": 100, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_CREDENTIAL_INFO", "value": 101, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_HAPTIC_INFO", "value": 102, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_HAPTIC_INFO", "value": 102, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_BIOMETRIC_INFO", "value": 103, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -2187,6 +2188,24 @@
       {"name": "maximized", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "shown", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "It can be seen and draws: not minimized, not covered or on another virtual desktop (where the system tells), and the app is not frozen. env.visible in markup."}
     ]},
+    {"kind": "enum", "name": "RfBiometry", "type": "int32_t", "doc": "What can check the user on this device (rfBiometric with RF_BIOMETRIC_OP_STATUS). Apple systems name the kind they have; Android names the kinds of sensor it has.", "values": [
+      {"name": "RF_BIOMETRY_NONE", "value": 0, "doc": "None, none that is set up (no face or finger enrolled), or a system without secrets behind biometry (Windows, Linux, the web)."},
+      {"name": "RF_BIOMETRY_FACE_ID", "value": 1, "doc": "iPhone, iPad."},
+      {"name": "RF_BIOMETRY_TOUCH_ID", "value": 2, "doc": "Mac, iPhone, iPad."},
+      {"name": "RF_BIOMETRY_OPTIC_ID", "value": 3, "doc": "Apple Vision Pro."},
+      {"name": "RF_BIOMETRY_FINGERPRINT", "value": 4, "doc": "Android: a fingerprint sensor."},
+      {"name": "RF_BIOMETRY_FACE", "value": 5, "doc": "Android: a face sensor of the strong class."},
+      {"name": "RF_BIOMETRY_IRIS", "value": 6, "doc": "Android: an iris sensor."},
+      {"name": "RF_BIOMETRY_STRONG", "value": 7, "doc": "Android: strong biometry of more than one kind."}
+    ]},
+    {"kind": "enum", "name": "RfBiometricResult", "type": "int32_t", "doc": "What RF_APP_EVENT_BIOMETRIC says. A failure is RF_APP_EVENT_REQUEST_FAILED.", "values": [
+      {"name": "RF_BIOMETRIC_RESULT_STATUS", "value": 0, "doc": "RF_BIOMETRIC_OP_STATUS: biometry and saved say what the device has and if a secret is kept."},
+      {"name": "RF_BIOMETRIC_RESULT_SAVED", "value": 1, "doc": "RF_BIOMETRIC_OP_SET: the secret is kept."},
+      {"name": "RF_BIOMETRIC_RESULT_SECRET", "value": 2, "doc": "RF_BIOMETRIC_OP_GET: the user passed the check; secret holds the bytes."},
+      {"name": "RF_BIOMETRIC_RESULT_DELETED", "value": 3, "doc": "RF_BIOMETRIC_OP_DELETE: the secret is gone."},
+      {"name": "RF_BIOMETRIC_RESULT_CANCELLED", "value": 4, "doc": "RF_BIOMETRIC_OP_GET: the user cancelled the prompt."},
+      {"name": "RF_BIOMETRIC_RESULT_MISSING", "value": 5, "doc": "RF_BIOMETRIC_OP_GET, RF_BIOMETRIC_OP_DELETE: no secret is kept, or a change of the enrolled faces or fingers made it unusable."}
+    ]},
     {"kind": "enum", "name": "RfAppEventType", "type": "int32_t", "doc": "What an RfAppEvent says.", "values": [
       {"name": "RF_APP_EVENT_CLOSE_REQUESTED", "value": 0, "doc": "window: the user asked to close it (the close button, Alt+F4, a press outside a popup). It stays open until rfDestroyWindow; with quitOnClose rfRun returns."},
       {"name": "RF_APP_EVENT_RESIZED", "value": 1, "doc": "window, width, height, scale: the window got a new size."},
@@ -2198,10 +2217,11 @@
       {"name": "RF_APP_EVENT_REOPEN", "value": 7, "doc": "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."},
       {"name": "RF_APP_EVENT_CLIPBOARD_TEXT", "value": 8, "doc": "window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text)."},
       {"name": "RF_APP_EVENT_FILES_CHOSEN", "value": 9, "doc": "request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled."},
-      {"name": "RF_APP_EVENT_REQUEST_FAILED", "value": 10, "doc": "request, text: a file dialog, rfOpenUrl, rfShare or rfRequestPassword failed, and why."},
+      {"name": "RF_APP_EVENT_REQUEST_FAILED", "value": 10, "doc": "request, text: a file dialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric failed, and why."},
       {"name": "RF_APP_EVENT_LIFECYCLE", "value": 11, "doc": "window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle)."},
       {"name": "RF_APP_EVENT_SHARED", "value": 12, "doc": "request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED."},
-      {"name": "RF_APP_EVENT_PASSWORD_CHOSEN", "value": 13, "doc": "request, text, secret: the system's password picker of rfRequestPassword closed. text is the account (the user name), secret the password; both are empty when the user cancelled or had no saved password."}
+      {"name": "RF_APP_EVENT_PASSWORD_CHOSEN", "value": 13, "doc": "request, text, secret: the system's password picker of rfRequestPassword closed. text is the account (the user name), secret the password; both are empty when the user cancelled or had no saved password."},
+      {"name": "RF_APP_EVENT_BIOMETRIC", "value": 14, "doc": "request, biometric, biometry, saved, secret: the answer of rfBiometric."}
     ]},
     {"kind": "enum", "name": "RfLifecycle", "type": "int32_t", "doc": "What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app.", "values": [
       {"name": "RF_LIFECYCLE_SHOWN", "value": 0, "doc": "The window can be seen again (visibilitychange to visible). It draws one frame at once."},
@@ -2228,12 +2248,15 @@
       {"name": "reducedMotion", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "highContrast", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "accentColor", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Straight alpha 0xAARRGGBB; 0 when the system has none."},
-      {"name": "request", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave."},
+      {"name": "request", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave."},
       {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "UTF-8, valid until the next rfNextAppEvent."},
       {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "lifecycle", "type": "RfLifecycle", "array": null, "len": null, "nullable": false, "doc": "RF_APP_EVENT_LIFECYCLE: what happened."},
-      {"name": "secret", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed."},
-      {"name": "secretLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+      {"name": "secret", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_SECRET: the secret's bytes. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed."},
+      {"name": "secretLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "biometric", "type": "RfBiometricResult", "array": null, "len": null, "nullable": false, "doc": "RF_APP_EVENT_BIOMETRIC: what the answer is."},
+      {"name": "biometry", "type": "RfBiometry", "array": null, "len": null, "nullable": false, "doc": "RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: what the device has."},
+      {"name": "saved", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: 1 when a secret is kept for the service and account."}
     ]},
     {"kind": "struct", "name": "RfSavedStateInfo", "sType": "RF_STRUCTURE_TYPE_SAVED_STATE_INFO", "doc": "Parameters for rfOpenSavedState.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -2830,6 +2853,35 @@
       {"name": "pInfo", "type": "const RfCredentialInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pAccounts", "type": "const char**", "dir": "out", "len": "pAccountsLength", "optional": false, "nullable": false, "life": "next", "destroy": null, "doc": ""},
       {"name": "pAccountsLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "enum", "name": "RfBiometricOp", "type": "int32_t", "doc": "What rfBiometric does.", "values": [
+      {"name": "RF_BIOMETRIC_OP_STATUS", "value": 0, "doc": "Ask what the device has and if a secret is kept. Never prompts. The answer is RF_BIOMETRIC_RESULT_STATUS."},
+      {"name": "RF_BIOMETRIC_OP_SET", "value": 1, "doc": "Keep pSecret behind the user's face or finger, in place of the secret (plain or not) kept before. No prompt. The answer is RF_BIOMETRIC_RESULT_SAVED."},
+      {"name": "RF_BIOMETRIC_OP_GET", "value": 2, "doc": "Read the secret: the system asks the user (Face ID, Touch ID, Optic ID, BiometricPrompt) with reason. The answer is RF_BIOMETRIC_RESULT_SECRET, RF_BIOMETRIC_RESULT_CANCELLED or RF_BIOMETRIC_RESULT_MISSING."},
+      {"name": "RF_BIOMETRIC_OP_DELETE", "value": 3, "doc": "Remove the secret. No prompt. The answer is RF_BIOMETRIC_RESULT_DELETED or RF_BIOMETRIC_RESULT_MISSING. rfRemoveCredential of the same service and account removes it too."}
+    ]},
+    {"kind": "struct", "name": "RfBiometricInfo", "sType": "RF_STRUCTURE_TYPE_BIOMETRIC_INFO", "doc": "Parameters for rfBiometric. Strings are UTF-8 without NUL characters.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "op", "type": "RfBiometricOp", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "store", "type": "RfCredentialStore", "array": null, "len": null, "nullable": false, "doc": "RF_CREDENTIAL_STORE_SYSTEM: the system's (the Keychain on macOS and iOS, the Android Keystore with BiometricPrompt on Android; none elsewhere: RF_BIOMETRY_NONE, and a set or a get fails). RF_CREDENTIAL_STORE_MEMORY: a store in this process for tests, a device with RF_BIOMETRY_STRONG whose prompt the user always passes."},
+      {"name": "service", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "What the secret is for: the app's id ('org.example.Notes'). Not empty."},
+      {"name": "serviceLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "account", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The user name."},
+      {"name": "accountLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pSecret", "type": "const uint8_t*", "array": null, "len": "secretLength", "nullable": true, "doc": "RF_BIOMETRIC_OP_SET: the secret. Else NULL."},
+      {"name": "secretLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "reason", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "RF_BIOMETRIC_OP_GET: why the app asks, as the prompt shows it ('Sign in to Notes'). Not empty for a get. iOS also needs NSFaceIDUsageDescription in the Info.plist (scripts/build_ios.sh writes it from RF_IOS_FACE_ID)."},
+      {"name": "reasonLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "label", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "RF_BIOMETRIC_OP_SET: what the system's password manager shows. Empty: the service."},
+      {"name": "labelLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "accessGroup", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "macOS, iOS: the Keychain access group (as in RfCredentialInfo). Empty: the app's own."},
+      {"name": "accessGroupLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfBiometric", "group": "app", "method": "biometric", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": {"channel": "app-event", "done": "RF_APP_EVENT_BIOMETRIC", "fail": "RF_APP_EVENT_REQUEST_FAILED", "keyParam": "pRequest", "keyField": "request"}, "feature": null, "doc": "Keep, read or remove a secret behind the user's face or finger ('sign in with Face ID'), or ask what the device has, without waiting: the work runs on a worker thread, so a prompt never blocks the UI thread. The answer is RF_APP_EVENT_BIOMETRIC or RF_APP_EVENT_REQUEST_FAILED with the same request id. A request that fails its checks (no service, a get without a reason) answers RF_APP_EVENT_REQUEST_FAILED at once. docs/guide/credentials.md.", "params": [
+      {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfBiometricInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pRequest", "type": "uint64_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfNextAppEvent", "group": "app", "method": "nextEvent", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped.", "params": [
       {"name": "app", "type": "RfApp", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

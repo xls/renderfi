@@ -152,7 +152,7 @@ fn layouts_from_the_cache_are_the_layouts_made_from_nothing() {
             let (parts, para, span_styles) = r.pick(&texts);
             let pieces: Vec<Piece> = parts.iter().zip(span_styles).enumerate().map(|(i, (t, st))| Piece { text: Cow::Borrowed(t.as_str()), style: if i == 0 { TextStyle { rise: 0.0, ..*para } } else { *st }, node: NodeId::NULL }).collect();
             let len: usize = parts.iter().map(String::len).sum();
-            let boxes: Vec<rf_text::InlineBox> = if r.one_in(6) { vec![rf_text::InlineBox { offset: if r.one_in(2) { 0 } else { len + 1 }, width: 24.0, height: 18.0, align: rf_text::InlineAlign::Baseline(14.0) }] } else { Vec::new() };
+            let boxes: Vec<rf_text::InlineBox> = if r.one_in(6) { vec![rf_text::InlineBox { offset: if r.one_in(2) { 0 } else { len + 1 }, width: 24.0, height: 18.0, align: rf_text::InlineAlign::Baseline(14.0), kind: rf_text::InlineKind::Atomic }] } else { Vec::new() };
             let width = *r.pick(&[1.0, 40.0, 75.5, 120.0, 260.0, 900.0]);
             let w = match r.below(4) {
                 0 => Widths::default(),

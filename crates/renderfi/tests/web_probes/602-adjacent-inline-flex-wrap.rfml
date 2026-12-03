@@ -1,0 +1,21 @@
+<!-- Gap 602: two inline-flex buttons of width 100% with no white space between them stay on one line in renderfi;
+     Chromium breaks the line between them (an atomic inline is a soft wrap opportunity on each side, CSS Text 3 §5.1),
+     so each button is a line of its own.
+     Where: the Litty port's "Log in with Face ID?" drawer (ui/screens/face-id.rfml): a sheet-footer with two
+     `btn btn-full` buttons, written with no space between them.
+     Chromium (602-adjacent-inline-flex-wrap.html): #f [0 0 300x80], #b1 [0 0 300x40], #b2 [0 40 300x40];
+     #g [0 160 300x48], #s1 [0 160 180x20], #s2 [0 184 180x20] (inline-blocks of 60% with no space: two lines).
+     renderfi (examples/probe): #f [0 0 300x40], #b2 [300 0 300x40] (out of its box, on the same line);
+     #g [0 120 300x24], #s2 [180 120 180x20]. With a space between them (#h) both engines give two lines. -->
+<link rel="preset" href="html">
+<body style="margin: 0; font: 16px/24px sans-serif">
+<style>
+  #f { width: 300px }
+  .b { display: inline-flex; width: 100%; height: 40px; padding: 0; border: 0; font: inherit; align-items: center; justify-content: center }
+  #g, #h { width: 300px }
+  .s { display: inline-block; width: 60%; height: 20px }
+</style>
+<div id="f"><button id="b1" class="b">One</button><button id="b2" class="b">Two</button></div>
+<div id="h"><button id="b3" class="b">One</button> <button id="b4" class="b">Two</button></div>
+<div id="g"><span id="s1" class="s">a</span><span id="s2" class="s">b</span></div>
+</body>

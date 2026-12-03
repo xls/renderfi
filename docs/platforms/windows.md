@@ -542,8 +542,11 @@ written `%2F`, `%25`, `%2A`); the Credential Manager of the Control Panel
 shows them under Windows Credentials. A secret has at most 2560 bytes.
 Windows has no system password picker for apps: `Services::pick_password`
 fails at once. Password managers fill renderfi's fields through UI
-Automation (`IsPassword`, the Value pattern). See
-[credentials.md](../guide/credentials.md).
+Automation (`IsPassword`, the Value pattern). Secrets behind biometry
+(`Services::biometric`, C `rfBiometric`) are not there yet: Windows Hello
+(`KeyCredentialManager`, `UserConsentVerifier`) is a WinRT API, which
+renderfi does not reach. The biometry is `None`, and a set or a get
+fails. See [credentials.md](../guide/credentials.md).
 
 ## CPU renderer: open work
 

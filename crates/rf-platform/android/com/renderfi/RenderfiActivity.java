@@ -431,6 +431,19 @@ public class RenderfiActivity extends NativeActivity {
         return Passwords.available();
     }
 
+    /** The strong biometry of the device (Biometrics.java): 0 none, 4
+     *  fingerprint, 5 face, 6 iris, 7 more than one kind. */
+    public int biometry() {
+        return Biometrics.biometry(this);
+    }
+
+    /** Opens a secret behind biometry with BiometricPrompt (Biometrics.java).
+     *  `request` comes back through nativeResult: "secret" and the bytes as
+     *  hex, "cancelled", "missing", or why it failed. */
+    public void biometricOpen(final long request, final String alias, final byte[] sealed, final byte[] aad, final String reason) {
+        runOnUiThread(() -> Biometrics.open(this, alias, sealed, aad, reason, (ok, values) -> nativeResult(request, ok, values)));
+    }
+
     /** The system's share sheet (the chooser) with a title, text, a link
      *  and files (paths in the app's own folders); empty ones are left
      *  out. Null, or why it failed. The chooser does not say what the
