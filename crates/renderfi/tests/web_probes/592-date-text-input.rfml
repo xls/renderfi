@@ -1,0 +1,20 @@
+<link rel="preset" href="html">
+<style>
+  :root { --accent: 0 150 160; --border: 200 200 210; --field: 245 246 250; --text: 20 20 30; }
+  * { box-sizing: border-box; }
+  .text-input { width: 100%; background: rgb(var(--field)); border: 1px solid rgb(var(--border)); border-radius: 12px; padding: 12px 12px; color: rgb(var(--text)); font-size: 16px; line-height: 1.5; font-family: inherit; }
+  .text-input:focus, .text-input:focus-visible { outline: none; border-color: rgb(var(--accent)); box-shadow: inset 0 0 0 1px rgb(var(--accent)); }
+  :focus-visible { box-shadow: 0 0 0 2px white, 0 0 0 4px black; }
+</style>
+<body style="margin: 0; padding: 10px; font: 16px sans-serif; width: 300px">
+  <!-- Gap 592, part 2 (Litty, Date of birth: ui.css .text-input on an <input type="date">).
+       Chromium 155: the text field is 280 x 50, the date field 280 x 52 (12 px padding, 1 px border);
+       the focused one has a teal border and a 1 px teal inset ring, no outline.
+       renderfi gave the date picker 280 x 26: its top and bottom padding were dropped (the left padding
+       was kept). And with the page rule :focus-visible { box-shadow: ... } a tap on the date field drew
+       the ring round the inner date-input part (part="input"), a black box inside the field.
+       Chromium matches no page rule on the inner parts of a date input: the input itself has the focus. -->
+  <input id="t" class="text-input" type="text" value="1996-01-02">
+  <div style="height: 10px"></div>
+  <input id="d" class="text-input" type="date" value="1996-01-02">
+</body>

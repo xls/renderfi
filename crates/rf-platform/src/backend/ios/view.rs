@@ -10,7 +10,8 @@
 //!   the home bar in full screen, and follows the keyboard's frame.
 //! - `RfView`: the view that shows the frames. Touches, the display link,
 //!   size, safe area and appearance changes, and text input
-//!   (`UIKeyInput`) while a text field has focus.
+//!   (`UIKeyInput`) while a text field has focus. It is also the delegate
+//!   of the hidden text fields of autofill (fields.rs).
 
 use std::ffi::{CStr, c_void};
 use std::rc::Rc;
@@ -20,7 +21,7 @@ use rf_objc::encoding::{BOOL, ID, NSINTEGER, NSUINTEGER, VOID};
 use rf_objc::{Bool, Class, ClassBuilder, Id, NIL, NO, NSInteger, NSPoint, NSRect, NSUInteger, Pool, Sel, YES, array_items, class, imp, msg, msg_stret, msg_super, sel, string_from};
 
 use super::ffi::*;
-use super::{WindowState, shared, trace};
+use super::{WindowState, fields, shared, trace};
 use crate::keycode::{char_key, hid_key};
 use crate::{AppEvent, Event, Key, Lifecycle, Modifiers, MouseButton, PointerKind};
 
@@ -84,6 +85,7 @@ pub unsafe fn observe(st: &WindowState) {
         let add = |name: Id, selector: Sel| msg![(); center, "addObserver:selector:name:object:", st.controller, selector, name, NIL];
         add(UIKeyboardWillChangeFrameNotification, sel!("rfKeyboard:"));
         add(UIKeyboardWillHideNotification, sel!("rfKeyboardHides:"));
+        add(UITextFieldTextDidChangeNotification, sel!("rfFieldText:"));
         add(UIAccessibilityReduceMotionStatusDidChangeNotification, sel!("rfAppearance:"));
         add(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, sel!("rfAppearance:"));
     }
@@ -281,6 +283,7 @@ pub fn controller_class() -> Class {
                 b.add_method(sel!("preferredScreenEdgesDeferringSystemGestures"), imp!(deferred_edges: extern "C" fn(Id, Sel) -> NSUInteger), &[NSUINTEGER]);
                 b.add_method(sel!("rfKeyboard:"), imp!(keyboard_changes: WithId), &[VOID, ID]);
                 b.add_method(sel!("rfKeyboardHides:"), imp!(keyboard_hides: WithId), &[VOID, ID]);
+                b.add_method(sel!("rfFieldText:"), imp!(field_changed: WithId), &[VOID, ID]);
                 b.add_method(sel!("rfAppearance:"), imp!(appearance_changes: WithId), &[VOID, ID]);
             }
         }) as usize
@@ -362,6 +365,7 @@ pub fn view_class() -> Class {
         build(c"RfView", class!("UIView"), |b| {
             b.add_pointer_ivar(STATE);
             b.add_protocol(c"UIKeyInput");
+            b.add_protocol(c"UITextFieldDelegate");
             // SAFETY: each function has the C signature of its selector.
             unsafe {
                 b.add_method(sel!("layoutSubviews"), imp!(layout: Plain), &[VOID]);
@@ -396,9 +400,53 @@ pub fn view_class() -> Class {
                 b.add_method(sel!("smartDashesType"), imp!(trait_no: Number), &[NSINTEGER]);
                 b.add_method(sel!("smartInsertDeleteType"), imp!(trait_no: Number), &[NSINTEGER]);
                 b.add_method(sel!("isAccessibilityElement"), imp!(answer_no: Flag), &[BOOL]);
+                // the hidden text fields of autofill (fields.rs): touches
+                // go to the view, and the view hears what changes in them
+                b.add_method(sel!("hitTest:withEvent:"), imp!(hit_test: extern "C" fn(Id, Sel, NSPoint, Id) -> Id), &[ID, rf_objc::encoding::NSPOINT, ID]);
+                b.add_method(sel!("rfFieldChanged:"), imp!(field_changed: WithId), &[VOID, ID]);
+                b.add_method(sel!("textFieldDidChangeSelection:"), imp!(field_changed: WithId), &[VOID, ID]);
+                b.add_method(sel!("textFieldShouldReturn:"), imp!(field_return: extern "C" fn(Id, Sel, Id) -> Bool), &[BOOL, ID]);
+                b.add_method(sel!("textFieldShouldBeginEditing:"), imp!(field_may_begin: extern "C" fn(Id, Sel, Id) -> Bool), &[BOOL, ID]);
             }
         }) as usize
     }) as Class
+}
+
+/// A touch on a hidden text field of autofill is a touch on the view:
+/// renderfi draws the field and places the caret.
+extern "C" fn hit_test(this: Id, _cmd: Sel, point: NSPoint, event: Id) -> Id {
+    // SAFETY: UIView implements `hitTest:withEvent:`.
+    let hit = unsafe { msg_super![Id; this, class!("UIView"), "hitTest:withEvent:", point, event] };
+    match state(this) {
+        Some(st) if fields::owns(&st, hit) => this,
+        _ => hit,
+    }
+}
+
+/// A hidden text field changed (its text, its selection), or any text
+/// field said so: read them all (iOS fills fields in without the focus).
+/// For the view (the field's delegate and target) and the controller (the
+/// notification).
+extern "C" fn field_changed(this: Id, _cmd: Sel, _sender: Id) {
+    if let Some(st) = state(this) {
+        fields::scan(&st);
+    }
+}
+
+/// Return in a hidden text field: the Enter key, as from the view.
+extern "C" fn field_return(this: Id, _cmd: Sel, _field: Id) -> Bool {
+    if let Some(st) = state(this) {
+        tap_key(&st, Key::Enter);
+    }
+    NO
+}
+
+/// Only the text field of the edited field takes the keyboard: the app
+/// moves the focus (Tab is a key of the app), not UIKit.
+extern "C" fn field_may_begin(this: Id, _cmd: Sel, field: Id) -> Bool {
+    // SAFETY: a live UITextField.
+    let slot = unsafe { msg![NSInteger; field, "tag"] } as i32;
+    Bool::new(state(this).is_some_and(|st| st.autofill.borrow().focused() == Some(slot)))
 }
 
 extern "C" fn trait_no(_this: Id, _cmd: Sel) -> NSInteger {
@@ -411,8 +459,13 @@ fn hints(this: Id) -> crate::TextInputHints {
 }
 
 extern "C" fn keyboard_type(this: Id, _cmd: Sel) -> NSInteger {
+    keyboard_type_of(&hints(this))
+}
+
+/// `UIKeyboardType` for a field's hints.
+pub fn keyboard_type_of(hints: &crate::TextInputHints) -> NSInteger {
     use crate::Keyboard as K;
-    match hints(this).keyboard {
+    match hints.keyboard {
         K::Email => KEYBOARD_EMAIL,
         K::Url => KEYBOARD_URL,
         K::Tel => KEYBOARD_PHONE_PAD,
@@ -424,8 +477,13 @@ extern "C" fn keyboard_type(this: Id, _cmd: Sel) -> NSInteger {
 }
 
 extern "C" fn return_key_type(this: Id, _cmd: Sel) -> NSInteger {
+    return_key_of(&hints(this))
+}
+
+/// `UIReturnKeyType` for a field's hints.
+pub fn return_key_of(hints: &crate::TextInputHints) -> NSInteger {
     use crate::EnterKey as E;
-    match hints(this).enter {
+    match hints.enter {
         E::Done => RETURN_DONE,
         E::Go => RETURN_GO,
         E::Next => RETURN_NEXT,
@@ -437,8 +495,13 @@ extern "C" fn return_key_type(this: Id, _cmd: Sel) -> NSInteger {
 }
 
 extern "C" fn capitalization(this: Id, _cmd: Sel) -> NSInteger {
+    capitalization_of(&hints(this))
+}
+
+/// `UITextAutocapitalizationType` for a field's hints.
+pub fn capitalization_of(hints: &crate::TextInputHints) -> NSInteger {
     use crate::Capitalize as C;
-    match hints(this).capitalize {
+    match hints.capitalize {
         C::None => CAPITALIZE_NONE,
         C::Sentences => CAPITALIZE_SENTENCES,
         C::Words => CAPITALIZE_WORDS,
@@ -469,7 +532,7 @@ extern "C" fn content_type(this: Id, _cmd: Sel) -> Id {
 
 /// The `NSString` in UIKit's constant named `symbol` (`UITextContentTypeName`),
 /// or nil when this iOS has none.
-fn content_type_constant(symbol: &str) -> Id {
+pub fn content_type_constant(symbol: &str) -> Id {
     unsafe extern "C" {
         fn dlsym(handle: *mut std::ffi::c_void, symbol: *const std::ffi::c_char) -> *mut std::ffi::c_void;
     }
@@ -637,9 +700,14 @@ unsafe fn super_presses(this: Id, superclass: Class, cmd: Sel, presses: Id, even
     }
 }
 
-/// Hardware keys (`UIPress.key`, iOS 13.4) become `Event::Key`.
+/// Hardware keys (`UIPress.key`, iOS 13.4) become `Event::Key`. While a
+/// hidden text field of autofill has the keyboard, it does the editing
+/// (letters, arrows, delete, copy and paste) and the app gets its new
+/// text: only the keys it leaves alone (Tab, Escape, Enter, the function
+/// keys) are key events then, else both would edit.
 fn handle_presses(st: &WindowState, cmd: Sel, presses: Id) {
     let pressed = cmd == sel!("pressesBegan:withEvent:");
+    let field_edits = st.ime_allowed.get() && st.autofill.borrow().focused().is_some();
     // SAFETY: main thread; a live set of live presses.
     unsafe {
         for p in array_items(msg![Id; presses, "allObjects"]) {
@@ -662,6 +730,9 @@ fn handle_presses(st: &WindowState, cmd: Sel, presses: Id) {
                 }
             }
             st.mods.set(mods);
+            if field_edits && !crate::autofill::key_is_the_apps(&key) {
+                continue;
+            }
             trace!("ios: key {key:?} (HID 0x{code:02x}) {}", if pressed { "down" } else { "up" });
             st.shared.push(Event::Key { window: st.id, key, pressed, repeat: false, mods });
         }

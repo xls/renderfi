@@ -39,6 +39,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     add_type(ctx, "combo-box", "box", "A text field with a drop-down list of suggestions filtered as you type.",
         &[("on-hover", action::TIP), ("flex-direction", "row"), ("align-items", "center")],
         vec![
+            prop("focus-host", Kind::Bool, true, "The widget has :focus and :focus-visible while its field is typed in (its `combo-input` part matches no :focus rule)."),
             s("value", "The value: the chosen option's value, or the typed text."),
             s("placeholder", "Shown while the field is empty."),
             prop("filter", Kind::String, "contains", "Which options a text suggests: 'contains' or 'prefix' (they start with it). Case is ignored."),

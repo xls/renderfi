@@ -141,7 +141,7 @@ fn fit(doc: &TextBuffer, i: usize) -> usize {
 
 /// `i` clamped to the text and moved back to the start of the character
 /// (grapheme cluster) it is in.
-fn snap(text: &str, i: usize) -> usize {
+pub(crate) fn snap(text: &str, i: usize) -> usize {
     grapheme::floor_boundary(text, i.min(text.len()))
 }
 
@@ -293,7 +293,7 @@ impl Ui {
     }
 
     /// The caret moved without an edit: the next edit is a new undo step.
-    fn seal_history(&mut self, node: NodeId) {
+    pub(crate) fn seal_history(&mut self, node: NodeId) {
         if let Some(h) = self.input.history.get_mut(&node) {
             h.sealed = true;
         }
@@ -529,6 +529,12 @@ impl Ui {
         let Some(node) = self.input.edit.map(|e| e.node).or(self.input.focused) else {
             return Some(rf_util::TextInputHints::from_html(|_| None, false, false));
         };
+        Some(self.field_hints(node))
+    }
+
+    /// The hints of `node` from its attributes (see
+    /// [`Ui::text_input_hints`]).
+    pub(crate) fn field_hints(&self, node: NodeId) -> rf_util::TextInputHints {
         // the attribute on the field, or on the widget around it (the
         // HTML preset makes `<input type="number">` a `number-field` whose
         // inner input is the one edited): the nearest of a few ancestors
@@ -548,7 +554,7 @@ impl Ui {
         };
         let multiline = self.is_textarea(node) || self.is_contenteditable(node);
         let secure = crate::frame::is_password(&self.ctx, node);
-        Some(rf_util::TextInputHints::from_html(attr, multiline, secure))
+        rf_util::TextInputHints::from_html(attr, multiline, secure)
     }
 
     /// Selected byte range of the edited field (empty range = just a caret).
@@ -947,7 +953,7 @@ impl Ui {
     }
 
     /// The action for handler property `prop` on `node` itself (no bubbling).
-    fn handler(&self, node: NodeId, prop: Atom, event: &'static str) -> Option<Action> {
+    pub(crate) fn handler(&self, node: NodeId, prop: Atom, event: &'static str) -> Option<Action> {
         let name = self.handler_of(node, prop)?;
         Some(Action { name, event, node, target: node, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: Modifiers::default(), payload: Value::Null, ..Default::default() })
     }

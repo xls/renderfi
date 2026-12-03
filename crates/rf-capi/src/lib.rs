@@ -2842,6 +2842,17 @@ pub unsafe extern "C" fn rfFocus(context: RfContext, node: RfNode) -> RfResult {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfFinishAutofill(context: RfContext, save: RfBool32) -> RfResult {
+    guard(|| match unsafe { owner_ui(context) } {
+        Ok((_, ui)) => {
+            ui.finish_autofill(save != 0);
+            RF_SUCCESS
+        }
+        Err(r) => r,
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfNextAction(context: RfContext, pAction: *mut RfAction) -> RfResult {
     guard(|| {
         let (c, ui) = match unsafe { owner_ui(context) } {

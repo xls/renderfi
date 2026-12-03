@@ -3634,6 +3634,7 @@ _SIGNATURES = {
     "rfSetTextContrast": (RfResult, [RfContext, ctypes.c_float]),
     "rfSetClipboardKeys": (RfResult, [RfContext, RfBool32]),
     "rfFocus": (RfResult, [RfContext, RfNode]),
+    "rfFinishAutofill": (RfResult, [RfContext, RfBool32]),
     "rfNextAction": (RfResult, [RfContext, ctypes.POINTER(RfAction)]),
     "rfRenderToImage": (RfResult, [RfContext, ctypes.POINTER(RfRenderToImageInfo), ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfTraceSetEnabled": (None, [ctypes.c_uint32]),
@@ -7417,6 +7418,12 @@ class Context:
         ui = self
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfSetClipboardKeys(ui.handle, enabled), "rfSetClipboardKeys")
+
+    def finish_autofill(self, save):
+        """The form that the system fills in (iOS, Android: the fields with an autocomplete field name around the edited field) is over now. save true: its values were sent and taken (a sign-in went through), so the system may offer to save them (iOS: Save password?). False: forget them. Call it when the app sends the values without a submit action of the form, or keeps the form on the screen after it was sent; a form that was sent with a submit action and then goes away is saved without this call. Nothing happens without such a form, and on the desktop. (rfFinishAutofill)"""
+        ui = self
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfFinishAutofill(ui.handle, save), "rfFinishAutofill")
 
     def next_action(self):
         """Take the next queued action, or RF_EMPTY. (rfNextAction)"""

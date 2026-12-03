@@ -23,6 +23,7 @@ mod timeline;
 pub mod canvas;
 mod anchor;
 mod animate;
+mod autofill;
 mod builder;
 // The CPU renderer (fatmap, the feature `cpu-renderer`). The web build
 // draws with WebGPU only.
@@ -484,6 +485,8 @@ impl Ui {
         for name in edit::KEYBOARD_ATTRIBUTES {
             ui.ctx.allow_free_attribute(name);
         }
+        // a group of fields the system fills in together (autofill.rs)
+        ui.ctx.allow_free_attribute(autofill::GROUP_ATTRIBUTE);
         ui.load_default_fonts();
         ui
     }
@@ -2300,6 +2303,8 @@ mod structural_tests;
 mod html_elements_tests;
 #[cfg(test)]
 mod text_input_hints_tests;
+#[cfg(test)]
+mod autofill_tests;
 #[cfg(test)]
 mod html_all_elements_tests;
 #[cfg(test)]

@@ -402,6 +402,16 @@ pub trait WindowImpl {
     fn set_ime_allowed(&mut self, allowed: bool);
     /// See `Window::set_text_input` (only called when the hints changed).
     fn set_text_input(&mut self, _hints: &crate::TextInputHints) {}
+    /// See `Window::takes_autofill`.
+    fn takes_autofill(&self) -> bool {
+        false
+    }
+    /// See `Window::set_autofill` (only called when something changed).
+    fn set_autofill(&mut self, _state: &rf_util::autofill::FormState) {}
+    /// Only the headless backend records this.
+    fn autofill_log(&self) -> Option<Vec<crate::autofill::Op>> {
+        None
+    }
     /// Logical pixels.
     fn set_ime_cursor_area(&mut self, x: f32, y: f32, width: f32, height: f32);
     /// Only the headless backend records this.

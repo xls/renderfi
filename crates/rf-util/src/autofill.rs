@@ -11,6 +11,12 @@
 //! `HintConstants`). A field with no match on an OS gives that OS
 //! nothing to fill in.
 //!
+//! [`Form`] is what iOS and Android need to fill a whole form in and to
+//! offer to save a login: the fields of the form with a field name, with
+//! their boxes and texts. The UI makes it (`renderfi::Ui::autofill_form`),
+//! the platform layer gives it to the system
+//! (`rf_platform::Window::set_autofill`).
+//!
 //! No OS code: the table is tested on every OS, and the platform layer
 //! reads it ([`ios_content_type`], [`android_hint`]).
 
@@ -211,6 +217,51 @@ pub fn android_hint(h: &TextInputHints) -> Option<&'static str> {
         None if h.secure => Some("password"),
         None => None,
     }
+}
+
+/// One field of a [`Form`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FormField {
+    /// The field's node (`NodeId`'s number): the name of the field
+    /// between the UI and the platform.
+    pub id: u64,
+    /// The field's box in the window, in logical pixels: x, y, width,
+    /// height. All zero while the field has no box (`display: none`).
+    pub rect: [f32; 4],
+    /// The field's text now (a password too: the system keeps it).
+    pub text: String,
+    /// The keyboard, a password, and the field name
+    /// ([`TextInputHints::autofill`]).
+    pub hints: TextInputHints,
+}
+
+/// The fields the system fills in together: the text fields with an
+/// `autocomplete` field name (and the password fields) of one form.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Form {
+    /// The form's node (`NodeId`'s number), or the field's own when it
+    /// is in no form.
+    pub id: u64,
+    /// In the order of the document.
+    pub fields: Vec<FormField>,
+    /// The field of `fields` that is edited now. None: the focus is
+    /// somewhere else (a button of the form, nothing).
+    pub focused: Option<usize>,
+    /// The selection in the focused field, as byte offsets in its text:
+    /// start, end (the same: a caret).
+    pub selection: (usize, usize),
+}
+
+/// What the UI tells the platform about autofill after a frame: see
+/// `renderfi::Ui::autofill_form`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FormState {
+    /// The form before this one is over, said once. True: its values
+    /// were sent (a submit, then the form went away, or the app said so):
+    /// the system may offer to save them. False: forget them.
+    pub finished: Option<bool>,
+    /// The form the system may fill in now. None: there is none.
+    pub form: Option<Form>,
 }
 
 #[cfg(test)]

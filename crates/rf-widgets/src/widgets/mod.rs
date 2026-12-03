@@ -488,6 +488,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
             prop("precision", Kind::Int, 3, "Digits after the point."),
             s("unit", "Text after the number, like '°' or ' m'."),
             prop("readonly", Kind::Bool, false, "Like a readonly input: the number shows, and its text can be selected and copied, but the user cannot change it (no dragging, typing, arrows or keys)."),
+            prop("focus-host", Kind::Bool, true, "The field keeps :focus and :focus-visible while its number is typed in (its `number-editor` part matches no :focus rule)."),
             change(),
             validate(),
         ], label()), tip()))?;

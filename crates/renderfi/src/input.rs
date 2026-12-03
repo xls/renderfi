@@ -294,6 +294,10 @@ pub(crate) struct InputState {
     pub focus_chain: Vec<NodeId>,
     /// The node with :focus-visible.
     pub focus_visible: Option<NodeId>,
+    /// The nodes that have :focus and :focus-visible: the focused node,
+    /// or the widget it is a part of (`Ui::focus_target`). Kept: the
+    /// focused part may be destroyed while its widget stays.
+    pub focus_states: [Option<NodeId>; 2],
     /// The focus is being moved by a pointer press (no :focus-visible).
     pub focus_by_pointer: bool,
     /// The last input the user made was a pointer press (mouse, finger,
@@ -326,6 +330,8 @@ pub(crate) struct InputState {
     pub typing: Option<(usize, rf_text::Attrs)>,
     /// IME composition shown in the edited field.
     pub preedit: String,
+    /// The form the system fills in (autofill.rs).
+    pub autofill: crate::autofill::Session,
     /// The IME area of a view that edits text its own way (a terminal),
     /// used while no field is edited: see `Ui::set_ime_area`.
     pub ime_area: Option<crate::Rect>,
@@ -438,6 +444,7 @@ impl Ui {
             self.rich_filter_actions(&mut out); // links in editable content are not followed (rich/)
             self.html_actions(&mut out); // links, details, dialogs and forms of the HTML preset (html_forms.rs)
         }
+        self.autofill_note(&out); // a submit of the form the system fills in (autofill.rs)
         self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
         out
     }
@@ -1057,13 +1064,16 @@ impl Ui {
         if self.html.is_some() {
             self.html_actions(&mut out); // (html_forms.rs)
         }
+        self.autofill_note(&out); // (autofill.rs)
         self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
         out
     }
 
     fn set_focus(&mut self, node: Option<NodeId>) {
         let old = self.input.focused;
-        let mut changed = self.update_bits(self.with_focus_host(old), self.with_focus_host(node), state::FOCUS);
+        let target = node.map(|n| self.focus_target(n));
+        let before = std::mem::replace(&mut self.input.focus_states[0], target);
+        let mut changed = self.update_bits(before.into_iter().collect(), target.into_iter().collect(), state::FOCUS);
         // :focus-visible (as browsers do): the node takes text; or the focus
         // came from the keyboard; or it came from code and the last input
         // was a key (or the old focus showed its ring). A press never shows it
@@ -1078,9 +1088,11 @@ impl Ui {
             let by_code = !self.input.pointer_modality || self.input.focus_visible.is_some();
             node.filter(|&n| takes_text(n) || (!self.input.focus_by_pointer && by_code))
         };
-        if visible != self.input.focus_visible {
-            let before = std::mem::replace(&mut self.input.focus_visible, visible);
-            changed.extend(self.update_bits(self.with_focus_host(before), self.with_focus_host(visible), state::FOCUS_VISIBLE));
+        self.input.focus_visible = visible;
+        let target = visible.map(|n| self.focus_target(n));
+        if target != self.input.focus_states[1] {
+            let before = std::mem::replace(&mut self.input.focus_states[1], target);
+            changed.extend(self.update_bits(before.into_iter().collect(), target.into_iter().collect(), state::FOCUS_VISIBLE));
         }
         self.input.focused = node;
         changed.extend(self.sync_focus_within());
@@ -1092,25 +1104,27 @@ impl Ui {
         self.rich_focus_changed(old, node); // editable nodes (rich/): the caret
     }
 
-    /// A node and the widget that hosts it: a part of a widget that is
-    /// typed in (the field of a date picker) has the focus for the widget
-    /// too, so a page's `.text-input:focus` rule matches the widget. The
-    /// widget's type sets the property `focus-host` to true.
-    fn with_focus_host(&self, n: Option<NodeId>) -> Vec<NodeId> {
-        let Some(n) = n else { return Vec::new() };
+    /// The node that has `:focus` and `:focus-visible` when `n` has the
+    /// keyboard focus: `n` itself, or the widget it is a part of when the
+    /// widget's type sets the property `focus-host` to true (a date picker
+    /// for its field, a time picker for its segments). As with an
+    /// `<input type="date">` in a browser, the widget has the focus, so a
+    /// page's `.text-input:focus` rule matches it, and the inner part
+    /// matches no `:focus` rule. The keys still go to `n` (`Ui::focused`).
+    pub(crate) fn focus_target(&self, n: NodeId) -> NodeId {
         let host = self.ctx.lookup_atom("focus-host").and_then(|a| {
             let p = self.ctx.node(n)?.parent?;
             matches!(self.ctx.get_set(p, a).cloned().or_else(|| self.ctx.type_default(p, a)), Some(Value::Bool(true))).then_some(p)
         });
-        std::iter::once(n).chain(host).collect()
+        host.unwrap_or(n)
     }
 
-    /// Give :focus-within to the focused node and the nodes above it, when
-    /// some rule uses it (else no node has it: nothing is kept). Returns
-    /// the nodes whose state changed.
+    /// Give :focus-within to the node with :focus and the nodes above it,
+    /// when some rule uses it (else no node has it: nothing is kept).
+    /// Returns the nodes whose state changed.
     pub(crate) fn sync_focus_within(&mut self) -> Vec<NodeId> {
         let used = self.style_index.as_ref().is_some_and(|i| i.state_bits() & state::FOCUS_WITHIN != 0);
-        let chain = if used { self.chain(self.input.focused) } else { Vec::new() };
+        let chain = if used { self.chain(self.input.focused.map(|n| self.focus_target(n))) } else { Vec::new() };
         if chain.is_empty() && self.input.focus_chain.is_empty() {
             return Vec::new();
         }

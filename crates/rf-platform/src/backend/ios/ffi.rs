@@ -23,6 +23,7 @@ unsafe extern "C" {
     pub static UIKeyboardWillChangeFrameNotification: Id;
     pub static UIKeyboardWillHideNotification: Id;
     pub static UIKeyboardFrameEndUserInfoKey: Id;
+    pub static UITextFieldTextDidChangeNotification: Id;
     pub static UIAccessibilityReduceMotionStatusDidChangeNotification: Id;
     pub static UIAccessibilityDarkerSystemColorsStatusDidChangeNotification: Id;
 }
@@ -79,6 +80,9 @@ pub const NOTIFY_ERROR: NSInteger = 2;
 // UITextAutocorrectionType, UITextSpellCheckingType, UITextSmartQuotesType
 pub const TRAIT_NO: NSInteger = 1;
 pub const TRAIT_YES: NSInteger = 2;
+
+// UIControlEvents
+pub const CONTROL_EDITING_CHANGED: rf_objc::NSUInteger = 1 << 17;
 
 // UIKeyboardType
 pub const KEYBOARD_DEFAULT: NSInteger = 0;

@@ -29,6 +29,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     add_type(ctx, "time-picker", "box", "A time of day (ISO 8601, HH:MM or HH:MM:SS) in fields for hours, minutes, seconds and AM/PM.",
         &[("on-key", action::KEY), ("on-hover", action::TIP), ("focusable", "false"), ("role", "group"), ("flex-direction", "row"), ("align-items", "center")],
         vec![
+            prop("focus-host", Kind::Bool, true, "The widget has :focus and :focus-visible while one of its segments has the focus (the focused `time-segment` has the class `focused`, and matches no :focus rule)."),
             s("value", "The time, as HH:MM (or HH:MM:SS with seconds), 24 hours, or empty."),
             prop("seconds", Kind::Bool, false, "Show and keep seconds."),
             prop("hour12", Kind::Bool, false, "A 12-hour clock with an AM/PM field (the value stays 24 hours)."),
@@ -46,7 +47,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
 #[derive(Clone, Copy)]
 pub(crate) struct TimeNames {
     pub picker: TypeId,
-    segment: TypeId,
+    pub(crate) segment: TypeId,
     seconds: Atom,
     hour12: Atom,
 }

@@ -106,6 +106,45 @@ fn dates(ui: &mut Ui) {
     ui.set_data("d2", "1996-01-02");
 }
 
+/// Gap 592: a tap on the date field of 592-date-text-input.rfml. The
+/// keys go to its inner field, but the focus is the input's, as in
+/// Chromium: `:focus` and `:focus-visible` match `#d`, and no rule of the
+/// page matches its inner part (the page's `:focus-visible` ring is not
+/// drawn round it). Typing still edits the date.
+fn tap_date(ui: &mut Ui, size: (f32, f32)) {
+    use renderfi::PointerPhase::{Down, Up};
+    let d = node(ui, "#d").unwrap();
+    let r = ui.screen_rect(d).unwrap();
+    let (x, y) = (r.x + 40.0, r.y + r.height / 2.0);
+    // the inner field starts where the padding ends, as the text of #t
+    // does, with 1 px above and below its line (Chromium: 52 = 24 + 2 + 24 + 2)
+    let inner = node(ui, "#d date-input").unwrap();
+    let f = ui.layout(inner).unwrap().rect;
+    assert_eq!((f.x, f.y, f.height), (23.0, 83.0, 26.0), "the inner field");
+    touch(ui, size, Down, x, y);
+    touch(ui, size, Up, x, y);
+    assert_eq!(ui.focused(), Some(inner), "the keys go to the inner field");
+    assert!(ui.matches(d, ":focus").unwrap() && ui.matches(d, ":focus-visible").unwrap(), "the date input has the focus");
+    assert!(!ui.matches(inner, ":focus").unwrap() && !ui.matches(inner, ":focus-visible").unwrap(), "its inner part does not match :focus");
+    let shadow = |ui: &Ui, n| match ui.computed(n, "box-shadow") {
+        Some(renderfi::Value::String(s)) => s.to_string(),
+        Some(v) => ui.format_value(&v),
+        None => String::new(),
+    };
+    let ring = shadow(ui, inner);
+    assert!(ring.is_empty() || ring == "none", "no ring round the inner part: {ring}");
+    // the page's inset ring is on the field (teal: 0 150 160)
+    let field = shadow(ui, d);
+    assert!(field.contains("inset"), "the page's ring on the field: {field}");
+    // typing edits the date
+    let key = |key| renderfi::Input::Key { key, pressed: true, mods: renderfi::Modifiers::default() };
+    ui.input(key(renderfi::Key::End));
+    ui.input(key(renderfi::Key::Backspace));
+    ui.input(renderfi::Input::Text("5".into()));
+    ui.update(size.0, size.1);
+    assert_eq!(ui.get(inner, "text").unwrap().as_str(), Some("1996-01-05"));
+}
+
 /// A finger drags 80 px down from the list at its top, in 8 moves; the
 /// app moves the panel by the pan (`transform`), as the port's drawer does.
 fn pull_panel(ui: &mut Ui, (w, h): (f32, f32)) {
@@ -465,6 +504,10 @@ const PROBES: &[Probe] = &[
     // a date input bound with text={bind d} or value={bind d}: the date-picker takes it
     // (typing and picking: rf-widgets/tests/html.rs)
     probe("date-input-bind.rfml", 412.0, 300.0, &["no warnings", "#d w = 200", "#d2 w = 200"]).with(dates),
+    // gap 592: a date input with the padding and border of a text input is as tall as one
+    // (Chromium: the text field 280 x 50, the date field 280 x 52); a tap focuses the input,
+    // not its inner field: the page's focus rules match the date field, never its inner part
+    probe("592-date-text-input.rfml", 320.0, 200.0, &["no warnings", "#t w = 280", "#t h = 50", "#d w = 280", "#d h = 52"]).then(tap_date),
     // a ::before is no child for selectors: `.s > :not(.pic)` leaves it absolute over the box,
     // its gradient red at the bottom (Chromium: the ::before 280 x 160; gap 130)
     probe(

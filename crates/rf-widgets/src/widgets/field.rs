@@ -28,9 +28,14 @@ pub(crate) fn sync_input(ui: &mut Ui, field: NodeId, input: NodeId) -> Result<()
 }
 
 /// The focus moved: a field whose input has it gets the class `focused`
-/// (CSS has no `:focus-within`).
+/// (CSS has no `:focus-within`). So does the focused segment of a
+/// time-picker: the picker has `:focus`, the segment has none (see
+/// `Ui::focus_target`).
 pub(crate) fn focus_moved(ui: &mut Ui, n: &Names, old: Option<NodeId>, new: Option<NodeId>) -> Result<(), Error> {
     for (node, on) in [(old, false), (new, true)] {
+        if let Some(s) = node.filter(|&s| ui.context().node(s).is_some() && crate::tree::is(ui, s, n.time.segment)) {
+            super::shared::class_if(ui, s, "focused", on)?;
+        }
         let field = node.and_then(|f| crate::tree::parent(ui, f));
         if let Some(f) = field.filter(|&f| crate::tree::is(ui, f, n.pack.search) || crate::tree::is(ui, f, n.pack.password)) {
             super::shared::class_if(ui, f, "focused", on)?;

@@ -436,10 +436,12 @@ fn widgets_on_a_page_keep_their_boxes() {
         ("sel", r#"[("select", 0.0, 46.0, 200.0, 64.0), ("select-text", 21.0, 67.0, 138.0, 22.0), ("svg", 163.0, 70.0, 16.0, 16.0), ("option", 0.0, 46.0, 0.0, 0.0), ("option", 0.0, 46.0, 0.0, 0.0)]"#),
         ("plain", r#"[("select", 204.0, 66.0, 81.359375, 24.0), ("select-text", 213.0, 67.0, 47.359375, 22.0), ("svg", 264.35938, 70.0, 16.0, 16.0), ("option", 204.0, 66.0, 0.0, 0.0), ("option", 204.0, 66.0, 0.0, 0.0)]"#),
         ("cb", r#"[("checkbox", 290.0, 42.0, 200.0, 42.0), ("check-box", 311.0, 56.0, 14.0, 14.0), ("svg", 310.0, 55.0, 16.0, 16.0), ("check-label", 290.0, 42.0, 0.0, 0.0)]"#),
-        ("combo", r#"[("combo-box", 494.0, 62.0, 194.0, 22.0), ("combo-input", 495.0, 62.0, 172.0, 22.0), ("combo-arrow", 667.0, 64.0, 18.0, 18.0), ("option", 494.0, 62.0, 0.0, 0.0)]"#),
+        // (gap 592: the combo-box and the date picker are their line and border high, and
+        // the text of the field starts at the padding, as in a text input)
+        ("combo", r#"[("combo-box", 494.0, 60.0, 182.0, 24.0), ("combo-input", 495.0, 61.0, 160.0, 22.0), ("combo-arrow", 655.0, 63.0, 18.0, 18.0), ("option", 494.0, 60.0, 0.0, 0.0)]"#),
         // (the field has the page's font, as the combo-box has: before gap 592 it was
         // 12 px monospace, so the placeholder was narrower and the line 17 high)
-        ("date", r#"[("date-picker", 0.0, 110.0, 194.0, 22.0), ("date-input", 1.0, 110.0, 172.0, 22.0), ("date-button", 173.0, 112.0, 18.0, 18.0)]"#),
+        ("date", r#"[("date-picker", 0.0, 110.0, 182.0, 26.0), ("date-input", 1.0, 111.0, 160.0, 24.0), ("date-button", 161.0, 114.0, 18.0, 18.0)]"#),
     ];
     for (id, want) in before {
         assert_eq!(format!("{:?}", boxes_under(&t, id)), want, "#{id}");
@@ -668,4 +670,89 @@ fn a_date_input_shows_the_page_focus_style() {
     t.focus(&css("#plain date-input"));
     t.frame();
     assert!(!shadow(&t, "#plain").is_empty() && shadow(&t, "#plain") != "none", "{}", shadow(&t, "#plain"));
+}
+
+/// Gap 592: the focus of a control with an inner field is the control's,
+/// as in a browser. While its inner part takes the keys, the control (the
+/// element the page wrote) has `:focus`, `:focus-visible` and
+/// `:focus-within`, and the inner part matches none of them: a page's
+/// `:focus-visible { box-shadow: ... }` draws no ring round it. The keys
+/// still reach the inner part.
+#[test]
+fn the_focus_of_a_control_is_on_the_control() {
+    let mut t = Test::open(
+        r#"<link rel="preset" href="html">
+<body>
+  <style>
+    :focus-visible { box-shadow: 0 0 0 2px white, 0 0 0 4px black }
+    :focus-within { outline: 1px solid red }
+  </style>
+  <input id="d" type="date" value="2026-12-03">
+  <input id="c" list="fruits">
+  <datalist id="fruits"><option value="Apple"></option><option value="Pear"></option></datalist>
+  <input id="n" type="number" value="3">
+  <input id="tm" type="time" value="07:30">
+</body>"#,
+    );
+    let is = |t: &Test, sel: &str, pseudo: &str| t.ui.matches(t.ui.select(sel).unwrap()[0], pseudo).unwrap();
+    for (host, ty_name, inner) in [("d", "date-picker", "#d date-input"), ("c", "combo-box", "#c combo-input"), ("n", "number-field", "#n number-editor"), ("tm", "time-picker", "#tm time-segment.minute")] {
+        assert_eq!(ty(&t, host), ty_name);
+        let host = format!("#{host}");
+        t.focus(&css(inner));
+        t.frame();
+        assert_eq!(t.ui.focused(), t.ui.select(inner).unwrap().first().copied(), "{inner} takes the keys");
+        for pseudo in [":focus", ":focus-within"] {
+            assert!(is(&t, &host, pseudo), "{host} matches {pseudo}");
+            assert!(!is(&t, inner, pseudo), "{inner} does not match {pseudo}");
+        }
+        assert!(!is(&t, inner, ":focus-visible"), "{inner} does not match :focus-visible");
+        let ring = t.ui.format_value(&t.computed(&css(inner), "box-shadow"));
+        assert!(!ring.contains("4px") && !ring.contains(" 4"), "no page ring round {inner}: {ring}");
+    }
+    // the focused segment of a time picker is shown by its class
+    let seg = |t: &Test, c: &str| t.ui.select(&format!("#tm time-segment.{c}")).unwrap()[0];
+    assert!(t.ui.has_class(seg(&t, "minute"), "focused"));
+    t.key(Key::Left);
+    assert!(t.ui.has_class(seg(&t, "hour"), "focused"));
+    assert!(!t.ui.has_class(seg(&t, "minute"), "focused"));
+    assert!(is(&t, "#tm", ":focus"), "the picker keeps the focus");
+    t.key(Key::Up);
+    assert_eq!(t.ui.get(t.by_id("tm"), "value").unwrap().as_str(), Some("08:30"), "the keys reach the segment");
+}
+
+/// Gap 592: a page's rules for every node (`*`) or for `input` do not
+/// break the inner field of a date field or a combo-box: it keeps its box
+/// and takes typed text. A date field with padding is its line, the
+/// padding and the border high, as a text input (Chromium: 52 and 50 for
+/// 12 px padding, a 1 px border and a 24 px line).
+#[test]
+fn page_rules_for_all_nodes_do_not_break_inner_fields() {
+    let mut t = Test::open(
+        r#"<link rel="preset" href="html">
+<body style="margin: 0; font: 16px sans-serif">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; border: 0 solid; min-width: 0 }
+    input { padding: 20px; border: 3px solid red; background: red }
+    .f { width: 280px; padding: 12px; border: 1px solid #ccc; line-height: 1.5 }
+  </style>
+  <input id="t" class="f" type="text" value="1996-01-02">
+  <input id="d" class="f" type="date" value="1996-01-02">
+  <input id="c" class="f" list="fruits">
+  <datalist id="fruits"><option value="Apple"></option></datalist>
+</body>"#,
+    );
+    let rect = |t: &Test, sel: &str| t.rect_of(t.ui.select(sel).unwrap()[0]);
+    let (d, inner) = (rect(&t, "#d"), rect(&t, "#d date-input"));
+    assert_eq!((d.width, d.height), (280.0, 52.0), "the date field");
+    assert_eq!((inner.x - d.x, inner.y - d.y, inner.height), (13.0, 13.0, 26.0), "its inner field");
+    let (c, cin) = (rect(&t, "#c"), rect(&t, "#c combo-input"));
+    assert_eq!(c.height, rect(&t, "#t").height, "the combo-box is as tall as the text input");
+    assert_eq!(cin.x - c.x, 13.0, "the text of the combo-box starts where the padding ends");
+    // the inner field takes typed text
+    t.focus(&css("#d date-input"));
+    t.key(Key::End);
+    t.key(Key::Backspace);
+    t.type_text("5");
+    t.key(Key::Enter);
+    assert_eq!(t.ui.get(t.by_id("d"), "value").unwrap().as_str(), Some("1996-01-05"));
 }

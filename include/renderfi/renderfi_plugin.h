@@ -192,6 +192,7 @@ typedef struct RfPluginApi {
     PFN_rfSetTextContrast rfSetTextContrast;
     PFN_rfSetClipboardKeys rfSetClipboardKeys;
     PFN_rfFocus rfFocus;
+    PFN_rfFinishAutofill rfFinishAutofill;
     PFN_rfNextAction rfNextAction;
     PFN_rfRenderToImage rfRenderToImage;
     PFN_rfTraceSetEnabled rfTraceSetEnabled;
@@ -596,6 +597,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfSetTextContrast = (PFN_rfSetTextContrast)pContext->getProcAddress("rfSetTextContrast", 17);
     rf_plugin_api.rfSetClipboardKeys = (PFN_rfSetClipboardKeys)pContext->getProcAddress("rfSetClipboardKeys", 18);
     rf_plugin_api.rfFocus = (PFN_rfFocus)pContext->getProcAddress("rfFocus", 7);
+    rf_plugin_api.rfFinishAutofill = (PFN_rfFinishAutofill)pContext->getProcAddress("rfFinishAutofill", 16);
     rf_plugin_api.rfNextAction = (PFN_rfNextAction)pContext->getProcAddress("rfNextAction", 12);
     rf_plugin_api.rfRenderToImage = (PFN_rfRenderToImage)pContext->getProcAddress("rfRenderToImage", 15);
     rf_plugin_api.rfTraceSetEnabled = (PFN_rfTraceSetEnabled)pContext->getProcAddress("rfTraceSetEnabled", 17);
@@ -992,6 +994,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfSetTextContrast rf_plugin_api.rfSetTextContrast
 #define rfSetClipboardKeys rf_plugin_api.rfSetClipboardKeys
 #define rfFocus rf_plugin_api.rfFocus
+#define rfFinishAutofill rf_plugin_api.rfFinishAutofill
 #define rfNextAction rf_plugin_api.rfNextAction
 #define rfRenderToImage rf_plugin_api.rfRenderToImage
 #define rfTraceSetEnabled rf_plugin_api.rfTraceSetEnabled
