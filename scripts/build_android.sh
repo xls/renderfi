@@ -46,6 +46,21 @@
 #   RF_ANDROID_SERIAL   the adb serial to use (default: the first that fits)
 #   RF_ANDROID_KEYSTORE the signing keystore (default: the debug keystore,
 #                       ~/.android/debug.keystore, made when missing)
+#   RF_ANDROID_RES      the app's icon as a res folder, as Android Studio
+#                       makes it: mipmap-*/ic_launcher.png (and
+#                       ic_launcher_round.png, ic_launcher_foreground.png),
+#                       mipmap-anydpi-v26/ic_launcher.xml (the adaptive
+#                       icon), values/ic_launcher_background.xml. aapt2
+#                       compiles all its files into the APK. The manifest
+#                       gets android:icon="@mipmap/ic_launcher", and
+#                       android:roundIcon="@mipmap/ic_launcher_round" when
+#                       the folder has it
+#   RF_ANDROID_ICON     the app's icon as one square PNG of at least 192 x
+#                       192 pixels: it is scaled to mipmap-mdpi 48, hdpi 72,
+#                       xhdpi 96, xxhdpi 144 and xxxhdpi 192 (ic_launcher.png)
+#                       by rf-image's png_icon example (built with cargo).
+#                       Set RF_ANDROID_RES or RF_ANDROID_ICON, not both.
+#                       Without them the app has the system's default icon
 #   RF_*                with --run, the other RF_ variables are given to
 #                       the app (through the system property
 #                       debug.renderfi.env, which rf-platform reads)
@@ -124,6 +139,51 @@ lib=$(echo "$bin" | tr '-' '_')
 app_id="${RF_ANDROID_ID:-com.renderfi.$lib}"
 name="${RF_ANDROID_NAME:-$bin}"
 
+# --- the app's icon: RF_ANDROID_RES or RF_ANDROID_ICON --------------------------
+# (before the build: the icon tool is built for this computer, without the
+# Android flags below)
+work="out/android/$bin"
+rm -rf "$work"
+mkdir -p "$work/lib/$abi"
+res_dir="${RF_ANDROID_RES:-}"
+icon="${RF_ANDROID_ICON:-}"
+if [ -n "$res_dir" ] && [ -n "$icon" ]; then
+    echo "build_android: set RF_ANDROID_RES or RF_ANDROID_ICON, not both" >&2
+    exit 2
+fi
+if [ -n "$res_dir" ]; then
+    [ -d "$res_dir" ] || { echo "build_android: RF_ANDROID_RES: $res_dir is not a folder" >&2; exit 1; }
+    mkdir -p "$work/res"
+    cp -RL "$res_dir/." "$work/res/"
+fi
+if [ -n "$icon" ]; then
+    [ -f "$icon" ] || { echo "build_android: RF_ANDROID_ICON: $icon is not a file" >&2; exit 1; }
+    for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do mkdir -p "$work/res/mipmap-$d"; done
+    echo "== the icon: $icon"
+    CARGO_TARGET_DIR="$target_dir" cargo run --quiet --release --manifest-path "$scripts/../Cargo.toml" \
+        -p rf-image --example png_icon -- scale "$icon" \
+        48 "$work/res/mipmap-mdpi/ic_launcher.png" 72 "$work/res/mipmap-hdpi/ic_launcher.png" \
+        96 "$work/res/mipmap-xhdpi/ic_launcher.png" 144 "$work/res/mipmap-xxhdpi/ic_launcher.png" \
+        192 "$work/res/mipmap-xxxhdpi/ic_launcher.png"
+fi
+# whether a mipmap folder of the res folder has the resource $1
+has_mipmap() {
+    for f in "$work"/res/mipmap*/"$1".*; do
+        [ -e "$f" ] && return 0
+    done
+    return 1
+}
+icon_attrs=""
+if has_mipmap ic_launcher; then
+    icon_attrs=' android:icon="@mipmap/ic_launcher"'
+    if has_mipmap ic_launcher_round; then
+        icon_attrs="$icon_attrs"' android:roundIcon="@mipmap/ic_launcher_round"'
+    fi
+elif [ -n "$res_dir" ]; then
+    echo "build_android: RF_ANDROID_RES: $res_dir has no mipmap*/ic_launcher (name the res folder itself)" >&2
+    exit 1
+fi
+
 # --- build: the program as lib<bin>.so ----------------------------------------
 tc="$ndk/toolchains/llvm/prebuilt/$host/bin"
 upper=$(echo "$target" | tr 'a-z-' 'A-Z_')
@@ -150,29 +210,34 @@ so="$CARGO_TARGET_DIR/$target/$dir/$bin"
 }
 
 # --- the APK ------------------------------------------------------------------
-work="out/android/$bin"
-rm -rf "$work"
-mkdir -p "$work/lib/$abi"
 "$tc/llvm-strip" --strip-debug -o "$work/lib/$abi/lib$lib.so" "$so"
 # --associated-domain: the app's websites (Digital Asset Links), as a
 # string resource that the manifest's asset_statements entry names
 assets_meta=""
-compiled=""
 if [ -n "$domains" ]; then
     statements=""
     for d in $domains; do
         statements="$statements${statements:+, }{\\\"include\\\": \\\"https://$d/.well-known/assetlinks.json\\\"}"
     done
-    mkdir -p "$work/res/values" "$work/compiled"
-    cat > "$work/res/values/strings.xml" <<EOF
+    mkdir -p "$work/res/values"
+    # (a name of its own: the folder of RF_ANDROID_RES may have a strings.xml)
+    cat > "$work/res/values/renderfi_asset_statements.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="asset_statements" translatable="false">[$statements]</string>
 </resources>
 EOF
-    "$build_tools/aapt2" compile -o "$work/compiled" "$work/res/values/strings.xml"
-    compiled=$(find "$work/compiled" -name '*.flat')
     assets_meta='<meta-data android:name="asset_statements" android:resource="@string/asset_statements"/>'
+fi
+# the resources (the icon, the asset statements), compiled one file at a
+# time (resource file names have no spaces; hidden files are skipped)
+compiled=""
+if [ -d "$work/res" ]; then
+    mkdir -p "$work/compiled"
+    for f in $(find "$work/res" -type f ! -name '.*' | sort); do
+        "$build_tools/aapt2" compile -o "$work/compiled" "$f"
+    done
+    compiled=$(find "$work/compiled" -name '*.flat' | sort)
 fi
 cat > "$work/AndroidManifest.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
@@ -188,7 +253,7 @@ cat > "$work/AndroidManifest.xml" <<EOF
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- usesCleartextTraffic: http:// works, as on the other systems
          (rf-net sends it through Java, which refuses it by default) -->
-    <application android:label="$name" android:hasCode="true" android:extractNativeLibs="false"
+    <application android:label="$name"$icon_attrs android:hasCode="true" android:extractNativeLibs="false"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <!-- the app's files for other apps, as content:// URLs with a grant
