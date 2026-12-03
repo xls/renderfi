@@ -1,10 +1,11 @@
 //! The built-in HTTP/1.1 client for `http://` URLs.
 //!
-//! One connection per request (`Connection: close`). Bodies come by
+//! One connection per request (`Connection: close`): plain http is for
+//! local servers and tests, where a connect costs nothing. Bodies come by
 //! Content-Length, chunked encoding, or by reading until the server closes.
 //! Name lookup uses the OS resolver and cannot be cut short by the timeout.
 
-use crate::{Backend, Error, Hop, Request, Response, join, parse_url, push_body, remaining, system};
+use crate::{Error, Headers, Hop, Reply, Request, Url, push_body, remaining};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use rf_util::time::Instant;
@@ -16,42 +17,21 @@ const MAX_HEAD: usize = 64 * 1024;
 /// How often a blocked read wakes up to look at the cancel flag.
 const CANCEL_POLL: Duration = Duration::from_millis(20);
 
-/// Follows redirects from `req.url`. Returns the final response, whatever
-/// its status.
-pub fn get(req: &Request, deadline: Instant) -> Result<Response, Error> {
-    let mut current = req.url.to_string();
-    let mut redirects = 0;
-    loop {
-        let url = parse_url(&current)?;
-        req.allow(Hop::Url(&current))?;
-        if url.scheme == "https" {
-            if req.backend == Backend::Builtin {
-                return Err(Error::Unsupported("https with Backend::Builtin (it is http only)".into()));
-            }
-            return system::get(req, &current, req.max_redirects - redirects, deadline);
-        }
-        let mut conn = Conn::open(req, (url.host, url.port), deadline)?;
-        let request = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: renderfi\r\nAccept: */*\r\n\
-             Accept-Encoding: identity\r\nConnection: close\r\n\r\n",
-            url.path_and_query,
-            url.authority()
-        );
-        conn.write(request.as_bytes())?;
-        let head = conn.read_head()?;
-        if matches!(head.status, 301 | 302 | 303 | 307 | 308)
-            && let Some(location) = &head.location
-        {
-            if redirects >= req.max_redirects {
-                return Err(Error::TooManyRedirects);
-            }
-            redirects += 1;
-            current = join(&current, location)?;
-            continue;
-        }
-        let body = conn.read_body(head.body)?;
-        return Ok(Response { status: head.status, body, url: current, content_type: head.content_type });
+/// One GET of the `http://` URL `url` with the request headers
+/// `headers`. It follows no redirect: a redirect comes back without its
+/// body.
+pub fn once(req: &Request, url: &Url, headers: &Headers, deadline: Instant) -> Result<Reply, Error> {
+    let mut conn = Conn::open(req, (url.host, url.port), deadline)?;
+    let mut request = format!("GET {} HTTP/1.1\r\nHost: {}\r\n", url.path_and_query, url.authority());
+    for (n, v) in headers.iter() {
+        request.push_str(&format!("{n}: {v}\r\n"));
     }
+    request.push_str("Accept-Encoding: identity\r\nConnection: close\r\n\r\n");
+    conn.write(request.as_bytes())?;
+    let head = conn.read_head()?;
+    let redirect = matches!(head.status, 301 | 302 | 303 | 307 | 308) && head.headers.contains("location");
+    let body = if redirect { Vec::new() } else { conn.read_body(head.body)? };
+    Ok(Reply { status: head.status, status_text: head.status_text, headers: head.headers, body })
 }
 
 /// How the body of a response ends.
@@ -65,8 +45,8 @@ enum BodyKind {
 
 struct Head {
     status: u16,
-    location: Option<String>,
-    content_type: Option<String>,
+    status_text: String,
+    headers: Headers,
     body: BodyKind,
 }
 
@@ -174,7 +154,8 @@ impl<'r> Conn<'r> {
         loop {
             let line = self.read_line(&mut budget)?;
             let status = parse_status(&line)?;
-            let mut head = Head { status, location: None, content_type: None, body: BodyKind::UntilClose };
+            let status_text = line.splitn(3, ' ').nth(2).unwrap_or("").trim().to_string();
+            let mut head = Head { status, status_text, headers: Headers::new(), body: BodyKind::UntilClose };
             let (mut length, mut chunked, mut has_te) = (None, false, false);
             loop {
                 let line = self.read_line(&mut budget)?;
@@ -193,11 +174,8 @@ impl<'r> Conn<'r> {
                 } else if name.eq_ignore_ascii_case("transfer-encoding") {
                     has_te = true;
                     chunked = value.rsplit(',').next().is_some_and(|c| c.trim().eq_ignore_ascii_case("chunked"));
-                } else if name.eq_ignore_ascii_case("location") {
-                    head.location = Some(value.to_string());
-                } else if name.eq_ignore_ascii_case("content-type") {
-                    head.content_type = Some(value.to_string());
                 }
+                head.headers.append(name.trim(), value);
             }
             if status == 101 {
                 return Err(Error::Protocol("unexpected 101 Switching Protocols".into()));

@@ -20,12 +20,26 @@
 //! - `/ws`: a WebSocket that says "welcome", echoes text and binary, and
 //!   answers "close" with a close frame (4000, "bye"). `/ws/feed`: a
 //!   message every 200 ms.
+//! - `/cache/fresh` (`max-age=60`), `/cache/etag` (`no-cache` with an
+//!   ETag; 304 when it matches), `/cache/modified` (a `Last-Modified`
+//!   from long ago; 304 for `If-Modified-Since`), `/cache/vary` (`Vary:
+//!   X-Lang`), `/cache/no-store`, `/cache/private`: for the HTTP cache.
+//!   Each body holds how often the server gave the full answer.
+//!   `/cache/api` and `/cache/picture` have the headers of a real API
+//!   behind a CDN (`max-age=0, s-maxage=3600`, a weak ETag, `Vary:
+//!   Origin`) and of a picture on a CDN (`max-age=31536000, immutable`);
+//!   `/cache/moved` is a 301 to `/cache/fresh` that may be kept.
+//! - `/small?ms=`: a few bytes, after ms.
+//!
+//! [`Server::connections`] counts the TCP connections the server took,
+//! [`Server::hits`] the requests for a path.
 
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -34,6 +48,30 @@ use std::time::Duration;
 pub struct Server {
     pub port: u16,
     items: Arc<Mutex<BTreeMap<u64, (String, String)>>>,
+    stats: Arc<Stats>,
+}
+
+/// What the server counts.
+#[derive(Default)]
+struct Stats {
+    connections: AtomicUsize,
+    /// Requests per path (304 answers too).
+    hits: Mutex<BTreeMap<String, usize>>,
+    /// 304 answers.
+    not_modified: AtomicUsize,
+    /// What a new connection waits before its first answer, in ms: the
+    /// cost of a TCP and TLS handshake on a real network.
+    connect_ms: AtomicUsize,
+}
+
+impl Stats {
+    /// Counts a request for `path`: how many there were, this one included.
+    fn hit(&self, path: &str) -> usize {
+        let mut hits = self.hits.lock().unwrap();
+        let n = hits.entry(path.to_string()).or_insert(0);
+        *n += 1;
+        *n
+    }
 }
 
 impl Server {
@@ -47,15 +85,43 @@ impl Server {
         }
         let items = Arc::new(Mutex::new(items));
         let shared = items.clone();
+        let stats = Arc::new(Stats::default());
+        let counted = stats.clone();
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                counted.connections.fetch_add(1, Ordering::Relaxed);
                 let items = shared.clone();
+                let stats = counted.clone();
                 thread::spawn(move || {
-                    let _ = serve(stream, port, &items);
+                    let _ = stream.set_nodelay(true);
+                    thread::sleep(Duration::from_millis(stats.connect_ms.load(Ordering::Relaxed) as u64));
+                    let _ = serve(stream, port, &items, &stats);
                 });
             }
         });
-        Server { port, items }
+        Server { port, items, stats }
+    }
+
+    /// Every new connection waits `ms` before it is served, as if it had
+    /// the TCP and TLS handshakes of a real network (a phone network needs
+    /// 100 to 300 ms for them).
+    pub fn slow_connect(&self, ms: usize) {
+        self.stats.connect_ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// How many TCP connections the server took so far.
+    pub fn connections(&self) -> usize {
+        self.stats.connections.load(Ordering::Relaxed)
+    }
+
+    /// How many requests came for `path` (without the query).
+    pub fn hits(&self, path: &str) -> usize {
+        self.stats.hits.lock().unwrap().get(path).copied().unwrap_or(0)
+    }
+
+    /// How many 304 answers the server gave.
+    pub fn not_modified(&self) -> usize {
+        self.stats.not_modified.load(Ordering::Relaxed)
     }
 
     pub fn url(&self, path: &str) -> String {
@@ -157,8 +223,11 @@ fn respond(s: &mut TcpStream, status: u16, headers: &[(&str, String)], body: &[u
         head.push_str(&format!("{n}: {v}\r\n"));
     }
     head.push_str("\r\n");
-    s.write_all(head.as_bytes())?;
-    s.write_all(body)?;
+    // one write: two small ones on a kept connection wait for each other
+    // (Nagle's algorithm and the delayed ACK), 40 ms per answer
+    let mut all = head.into_bytes();
+    all.extend_from_slice(body);
+    s.write_all(&all)?;
     s.flush()
 }
 
@@ -171,6 +240,7 @@ fn reason(status: u16) -> &'static str {
         301 => "Moved Permanently",
         302 => "Found",
         303 => "See Other",
+        304 => "Not Modified",
         307 => "Temporary Redirect",
         401 => "Unauthorized",
         404 => "Not Found",
@@ -202,13 +272,14 @@ fn item_json(id: u64, name: &str, text: &str) -> String {
     format!("{{\"id\":{id},\"name\":{},\"text\":{}}}", json_str(name), json_str(text))
 }
 
-fn serve(stream: TcpStream, _port: u16, items: &Mutex<BTreeMap<u64, (String, String)>>) -> std::io::Result<()> {
+fn serve(stream: TcpStream, _port: u16, items: &Mutex<BTreeMap<u64, (String, String)>>, stats: &Stats) -> std::io::Result<()> {
     let mut r = BufReader::new(stream.try_clone()?);
     let mut s = stream;
     // keep-alive: libcurl may send several requests on one connection
     while let Some(req) = read_req(&mut r)? {
         let p = req.path.clone();
         let ct_json = [("Content-Type", "application/json".to_string())];
+        let hit = stats.hit(&p);
         match (req.method.as_str(), p.as_str()) {
             // a head without the body it announces
             ("HEAD", _) => s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 10\r\n\r\n")?,
@@ -313,6 +384,50 @@ fn serve(stream: TcpStream, _port: u16, items: &Mutex<BTreeMap<u64, (String, Str
             (_, "/big") => {
                 let n = req.q("n", 100_000) as usize;
                 respond(&mut s, 200, &[], &vec![b'x'; n])?;
+            }
+            (_, "/small") => {
+                thread::sleep(Duration::from_millis(req.q("ms", 0)));
+                respond(&mut s, 200, &[], b"ok")?;
+            }
+            ("GET", "/cache/fresh") => respond(&mut s, 200, &[("Cache-Control", "max-age=60".into())], format!("fresh {hit}").as_bytes())?,
+            ("GET", "/cache/private") => respond(&mut s, 200, &[("Cache-Control", "private, max-age=60".into())], format!("private {hit}").as_bytes())?,
+            ("GET", "/cache/no-store") => respond(&mut s, 200, &[("Cache-Control", "no-store, max-age=60".into())], format!("no-store {hit}").as_bytes())?,
+            ("GET", "/cache/vary") => {
+                let lang = req.header("x-lang").unwrap_or("none").to_string();
+                respond(&mut s, 200, &[("Cache-Control", "max-age=60".into()), ("Vary", "X-Lang".into())], format!("{lang} {hit}").as_bytes())?
+            }
+            ("GET", "/cache/etag") => {
+                if req.header("if-none-match") == Some("\"v1\"") {
+                    stats.not_modified.fetch_add(1, Ordering::Relaxed);
+                    respond(&mut s, 304, &[("ETag", "\"v1\"".into()), ("X-Fresh", format!("{hit}"))], b"")?
+                } else {
+                    respond(&mut s, 200, &[("Cache-Control", "no-cache".into()), ("ETag", "\"v1\"".into()), ("X-Fresh", format!("{hit}"))], format!("etag {hit}").as_bytes())?
+                }
+            }
+            ("GET", "/cache/api") => {
+                let h = |extra: (&'static str, String)| vec![("Cache-Control", "public, max-age=0, s-maxage=3600".to_string()), ("ETag", "W/\"a1\"".to_string()), ("Vary", "Origin".to_string()), extra];
+                if req.header("if-none-match") == Some("W/\"a1\"") {
+                    stats.not_modified.fetch_add(1, Ordering::Relaxed);
+                    respond(&mut s, 304, &h(("X-Fresh", format!("{hit}"))), b"")?
+                } else {
+                    respond(&mut s, 200, &h(("Content-Type", "application/json".into())), format!("{{\"n\":{hit}}}").as_bytes())?
+                }
+            }
+            ("GET", "/cache/picture") => respond(
+                &mut s,
+                200,
+                &[("Cache-Control", "public, max-age=31536000, immutable".into()), ("ETag", "\"p1\"".into()), ("Last-Modified", "Wed, 21 Oct 2015 07:28:00 GMT".into()), ("Vary", "Origin".into()), ("Content-Type", "image/png".into())],
+                format!("picture {hit}").as_bytes(),
+            )?,
+            ("GET", "/cache/moved") => respond(&mut s, 301, &[("Location", "/cache/fresh".into()), ("Cache-Control", "max-age=60".into())], b"")?,
+            ("GET", "/cache/modified") => {
+                const WHEN: &str = "Wed, 21 Oct 2015 07:28:00 GMT";
+                if req.header("if-modified-since") == Some(WHEN) {
+                    stats.not_modified.fetch_add(1, Ordering::Relaxed);
+                    respond(&mut s, 304, &[], b"")?
+                } else {
+                    respond(&mut s, 200, &[("Cache-Control", "max-age=0".into()), ("Last-Modified", WHEN.into())], format!("modified {hit}").as_bytes())?
+                }
             }
             (_, "/upload") => respond(&mut s, 200, &[], format!("{} bytes", req.body.len()).as_bytes())?,
             (_, "/sse") => {

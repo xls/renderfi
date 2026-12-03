@@ -329,6 +329,14 @@ The app shows the pairing code in a banner at the top of its screen, below the s
 
 ## Check by hand (on a device)
 
+The network (kept connections, HTTP/2, the cache): the list
+[What to test on each system](../guide/networking.md#what-to-test-on-each-system),
+with the notes for NSURLSession in [macos.md](macos.md#network-kept-connections-and-the-cache).
+On iOS also: the disk store of the cache is in the app's container
+(`Library/Caches/<app>/http-cache`), and iOS may empty it when the device
+is short of room; go from Wi-Fi to the phone network between two requests:
+the next request must work (a kept connection that died is made again).
+
 1. The product viewer (`web-3d`): the knot turns at the screen's rate; a
    finger turns it; the panel's buttons work; turn the device: the layout
    follows, the panel stays inside the safe area.

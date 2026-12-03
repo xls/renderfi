@@ -23,13 +23,20 @@ pub struct Response {
     /// The whole body. Empty for a streamed response
     /// ([`crate::Request::streaming`]): read it with [`Response::chunk`].
     pub body: Vec<u8>,
+    /// True when the response came from the HTTP cache: nothing was sent,
+    /// or the server said that the kept response is still good (a `304`).
+    pub from_cache: bool,
+    /// The HTTP version the answer came with: 11 for HTTP/1.1, 20 for
+    /// HTTP/2, 30 for HTTP/3. 0 when it is not known (Foundation, the web,
+    /// a response from the cache).
+    pub http_version: u8,
     pub(crate) stream: Option<StreamHandle>,
 }
 
 impl Response {
     pub(crate) fn new(status: u16, status_text: String, url: String, headers: Headers) -> Response {
         let status_text = if status_text.is_empty() { reason(status).to_string() } else { status_text };
-        Response { status, status_text, url, redirected: false, headers, body: Vec::new(), stream: None }
+        Response { status, status_text, url, redirected: false, headers, body: Vec::new(), from_cache: false, http_version: 0, stream: None }
     }
 
     /// True for a status from 200 to 299.

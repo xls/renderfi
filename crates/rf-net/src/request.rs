@@ -1,7 +1,7 @@
 //! What to send: [`Request`] with its [`Method`], headers and [`Body`].
 
 use crate::fetch::Progress;
-use crate::{Check, Error, Headers, Hop, Json};
+use crate::{CacheMode, Check, Error, Headers, Hop, Json};
 use rf_util::cancel::CancelToken;
 use std::fmt;
 use std::io::Read;
@@ -146,6 +146,10 @@ pub struct Request {
     /// with [`Error::Cancelled`] ([`Error::Timeout`] for a token that
     /// timed out). One token can stop a whole group of requests.
     pub signal: Option<CancelToken>,
+    /// How this request uses the HTTP cache (fetch's `cache` option).
+    /// Default: the rules of HTTP. Only a `GET` that is not streamed uses
+    /// the cache at all.
+    pub cache: CacheMode,
     /// A mistake of the builder methods, reported when the request starts.
     pub(crate) error: Option<Error>,
 }
@@ -181,6 +185,7 @@ impl Request {
             check: None,
             on_progress: None,
             signal: None,
+            cache: CacheMode::Default,
             error: None,
         }
     }
@@ -328,6 +333,14 @@ impl Request {
     /// See the field of the same name. Only for test servers.
     pub fn danger_accept_invalid_certs(mut self) -> Request {
         self.danger_accept_invalid_certs = true;
+        self
+    }
+
+    /// How this request uses the HTTP cache, as `fetch(url, { cache })`:
+    /// [`CacheMode::NoStore`] to go around it, [`CacheMode::Reload`] for a
+    /// new copy, [`CacheMode::NoCache`] to check with the server first.
+    pub fn cache(mut self, mode: CacheMode) -> Request {
+        self.cache = mode;
         self
     }
 

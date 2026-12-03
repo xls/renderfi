@@ -1,15 +1,27 @@
-//! A small blocking HTTP client.
+//! HTTP through the OS network stacks, for renderfi and rf-net.
 //!
-//! - `http://` uses a built-in HTTP/1.1 client on every platform.
+//! - [`stack`]: the shared connection layer. One for the process:
+//!   connections are kept and used again (keep-alive, HTTP/2 where the OS
+//!   stack has it), by [`get`] and by rf-net's `fetch`.
+//! - [`cache`]: the HTTP cache (`Cache-Control`, `ETag`, `Last-Modified`,
+//!   `Vary`), in memory and, when the app turns it on, on disk. Shared in
+//!   the same way.
+//! - [`get`]: a small blocking GET for assets and pictures, on top of
+//!   both.
+//!
+//! Which stack [`get`] uses:
 //! - `https://` uses the system stack: libcurl on Linux (see the cargo
-//!   features), NSURLConnection on Apple, WinHTTP on Windows, Java's
+//!   features), NSURLSession on Apple, WinHTTP on Windows, Java's
 //!   `HttpURLConnection` on Android (through JNI, see [`android_sys`]).
-//!
+//! - `http://` uses a built-in HTTP/1.1 client on every platform (one
+//!   connection per request), or the system stack with
+//!   [`Backend::System`].
 //! - The web (WebAssembly): no sockets and no waiting. [`web::fetch`] asks
 //!   the page's `fetch` and gives the answer later; [`get`] fails.
 //!
 //! Only GET. Redirects are followed. A status that is not 2xx after the
-//! redirects is [`Error::Status`].
+//! redirects is [`Error::Status`]. The system stack is asked for
+//! compressed bodies (gzip, and brotli where the stack decodes it).
 //!
 //! A caller that fetches for untrusted content sets [`Request::check`]: it
 //! sees every URL (the first one and each redirect) and every address a
@@ -23,21 +35,23 @@
 //! # Ok::<(), rf_http::Error>(())
 //! ```
 
-use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
 use rf_util::cancel::{CancelReason, CancelToken};
 use rf_util::time::Instant;
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Java's HTTP and TLS through JNI (also used by rf-net).
 #[cfg(target_os = "android")]
 pub mod android_sys;
 mod builtin;
+pub mod cache;
 /// libcurl's table and constants (also used by rf-net).
 #[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
 pub mod curl_sys;
+pub mod headers;
 mod net;
-mod system;
+pub mod stack;
 mod url;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
@@ -45,6 +59,8 @@ pub mod web;
 #[cfg(windows)]
 pub mod winhttp_sys;
 
+pub use cache::parse_http_date;
+pub use headers::{Headers, is_secret_header};
 pub use net::{is_private_address, is_private_host};
 pub use url::{Url, join, origin, parse_url};
 
@@ -93,12 +109,18 @@ pub struct Request<'a> {
     /// Default none: everything is allowed.
     ///
     /// The built-in client and libcurl (7.80 or newer) check the address
-    /// they really connect to. WinHTTP, Foundation and Java (Android)
-    /// cannot tell it: there the name is looked up and checked before the
-    /// request, WinHTTP follows no redirect, and Foundation's redirects
-    /// are checked only after the fact (the final URL). On Android every
-    /// redirect is checked before it is followed.
+    /// they really connect to, for every request (also on a connection
+    /// that is used again). WinHTTP, Foundation and Java (Android) cannot
+    /// tell it: there the name is looked up and checked before each
+    /// request. Every redirect is checked before it is followed, on every
+    /// stack.
+    ///
+    /// A request with a check gets from the cache only what a request
+    /// with a check stored (see [`cache`]).
     pub check: Option<Check<'a>>,
+    /// How to use the HTTP cache ([`cache::shared`]). Default: the rules
+    /// of HTTP.
+    pub cache: cache::Mode,
 }
 
 impl<'a> Request<'a> {
@@ -114,6 +136,7 @@ impl<'a> Request<'a> {
             signal: None,
             backend: Backend::Auto,
             check: None,
+            cache: cache::Mode::Default,
         }
     }
 
@@ -123,23 +146,6 @@ impl<'a> Request<'a> {
             Some(Check(f)) => f(hop).map_err(Error::Blocked),
             None => Ok(()),
         }
-    }
-
-    /// For stacks that do not tell which address they connect to: check
-    /// the URL, then look the host up and check every address it has.
-    #[allow(dead_code)] // used by the WinHTTP, Foundation and Java stacks
-    fn allow_before(&self, url: &str) -> Result<(), Error> {
-        use std::net::ToSocketAddrs;
-        if self.check.is_none() {
-            return Ok(());
-        }
-        self.allow(Hop::Url(url))?;
-        let u = parse_url(url)?;
-        let addrs = (u.host, u.port).to_socket_addrs().map_err(|e| Error::Io(format!("cannot resolve {}: {e}", u.host)))?;
-        for a in addrs {
-            self.allow(Hop::Addr(a.ip()))?;
-        }
-        Ok(())
     }
 
     fn cancelled(&self) -> bool {
@@ -173,7 +179,12 @@ pub struct Response {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidUrl(String),
+    /// The request cannot be made as it is, for example a header with a
+    /// zero byte.
+    InvalidRequest(String),
     Io(String),
+    /// TLS failed, for example a certificate that is not valid.
+    Tls(String),
     Timeout,
     TooLarge,
     TooManyRedirects,
@@ -192,7 +203,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Error::InvalidUrl(u) => write!(f, "invalid URL: {u}"),
+            Error::InvalidRequest(e) => write!(f, "invalid request: {e}"),
             Error::Io(e) => write!(f, "I/O error: {e}"),
+            Error::Tls(e) => write!(f, "TLS error: {e}"),
             Error::Timeout => f.write_str("request timed out"),
             Error::TooLarge => f.write_str("response body too large"),
             Error::TooManyRedirects => f.write_str("too many redirects"),
@@ -212,18 +225,151 @@ impl std::error::Error for Error {}
 pub fn get(req: &Request) -> Result<Response, Error> {
     let deadline = Instant::now() + req.timeout;
     parse_url(req.url)?;
-    let resp = if req.backend == Backend::System { system::get(req, req.url, req.max_redirects, deadline) } else { builtin::get(req, deadline) };
-    let resp = match resp {
+    let resp = match follow(req, deadline) {
         Err(Error::Cancelled) if req.signal.and_then(|s| s.reason()) == Some(CancelReason::Timeout) => return Err(Error::Timeout),
         r => r?,
     };
     if (200..300).contains(&resp.status) { Ok(resp) } else { Err(Error::Status(resp.status)) }
 }
 
+/// One response as a stack gave it.
+struct Reply {
+    status: u16,
+    status_text: String,
+    headers: Headers,
+    body: Vec<u8>,
+}
+
+/// Follows redirects from `req.url` and uses the cache. Returns the final
+/// response, whatever its status.
+fn follow(req: &Request, deadline: Instant) -> Result<Response, Error> {
+    let cache = cache::shared();
+    let headers: Headers = [("User-Agent", "renderfi"), ("Accept", "*/*")].into_iter().collect();
+    let mut current = req.url.to_string();
+    let mut redirects = 0;
+    loop {
+        let url = parse_url(&current)?;
+        req.allow(Hop::Url(&current))?;
+        if req.cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let system = url.scheme == "https" || req.backend == Backend::System;
+        if system && req.backend == Backend::Builtin {
+            return Err(Error::Unsupported("https with Backend::Builtin (it is http only)".into()));
+        }
+        let query = cache::Query { url: &current, headers: &headers, mode: req.cache, checked: req.check.is_some(), partition: 0, account: 0 };
+        let plan = cache.plan(&query);
+        // the answer: a kept one, or the server's
+        let answer = match &plan {
+            cache::Plan::Hit(e) => Ok(e.clone()),
+            // what a browser answers when only the cache may be used
+            cache::Plan::Missing => return Err(Error::Status(504)),
+            cache::Plan::Fetch(_) | cache::Plan::Bypass => {
+                let validated = match &plan {
+                    cache::Plan::Fetch(e) => e.as_ref(),
+                    _ => None,
+                };
+                let mut send = headers.clone();
+                if let Some(e) = validated {
+                    cache::Cache::conditions(e, &mut send);
+                }
+                let reply = if system { system_once(req, &current, &send, deadline)? } else { builtin::once(req, &url, &send, deadline)? };
+                let kept = if matches!(plan, cache::Plan::Fetch(_)) { cache.store(&query, validated, reply.status, &reply.status_text, &reply.headers, &reply.body) } else { None };
+                kept.ok_or(reply)
+            }
+        };
+        let (status, answer_headers) = match &answer {
+            Ok(e) => (e.status, &e.headers),
+            Err(reply) => (reply.status, &reply.headers),
+        };
+        if matches!(status, 301 | 302 | 303 | 307 | 308)
+            && let Some(location) = answer_headers.get("location")
+        {
+            if redirects >= req.max_redirects {
+                return Err(Error::TooManyRedirects);
+            }
+            redirects += 1;
+            current = join(&current, location)?;
+            continue;
+        }
+        let content_type = answer_headers.get("content-type").map(str::to_string);
+        let body = match answer {
+            Ok(e) if e.body.len() > req.max_bytes => return Err(Error::TooLarge),
+            Ok(e) => e.body.to_vec(),
+            Err(reply) => reply.body,
+        };
+        return Ok(Response { status, body, url: current, content_type });
+    }
+}
+
+/// The caller's side of one exchange on the system stack: the body is
+/// collected under the limits of the request.
+struct Collect<'r> {
+    req: &'r Request<'r>,
+    head: Option<stack::Head>,
+    body: Vec<u8>,
+}
+
+impl stack::Io for Collect<'_> {
+    fn read_body(&mut self, _: &mut [u8]) -> Result<usize, Error> {
+        Ok(0)
+    }
+    fn sent(&mut self, _: u64) {}
+    fn head(&mut self, head: stack::Head) -> Result<(), Error> {
+        let plain = head.decoded || !head.headers.contains("content-encoding");
+        let length = head.headers.get("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+        if plain && length.is_some_and(|n| n > self.req.max_bytes as u64) {
+            return Err(Error::TooLarge);
+        }
+        self.head = Some(head);
+        Ok(())
+    }
+    fn data(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        push_body(self.req, &mut self.body, bytes)
+    }
+    fn cancelled(&self) -> bool {
+        self.req.cancelled()
+    }
+    fn check_addr(&mut self, ip: std::net::IpAddr) -> Result<(), Error> {
+        self.req.allow(Hop::Addr(ip))
+    }
+}
+
+/// One GET of `url` on the system stack. It follows no redirect.
+fn system_once(req: &Request, url: &str, headers: &Headers, deadline: Instant) -> Result<Reply, Error> {
+    let stack = stack::system().map_err(Error::Unsupported)?;
+    remaining(deadline)?;
+    let wire = stack::Wire {
+        method: "GET",
+        url,
+        headers,
+        body: stack::WireBody::None,
+        deadline: Some(deadline),
+        connect_timeout: req.connect_timeout,
+        accept_invalid_certs: false,
+        decode: true,
+        check_addr: req.check.is_some(),
+        long: false,
+    };
+    let mut io = Collect { req, head: None, body: Vec::new() };
+    stack.exchange(&wire, &mut io)?;
+    if req.cancelled() {
+        return Err(Error::Cancelled);
+    }
+    let head = io.head.ok_or_else(|| Error::Protocol("the server sent no response".into()))?;
+    // a stack that was told to decode either decodes or asks for no
+    // encoding; a server that encodes all the same broke the rules
+    let encoding = head.headers.get("content-encoding").unwrap_or("").trim().to_ascii_lowercase();
+    if !head.decoded && !io.body.is_empty() && !matches!(encoding.as_str(), "" | "identity") {
+        return Err(Error::Protocol(format!("the body is encoded with {encoding}, which was not asked for")));
+    }
+    Ok(Reply { status: head.status, status_text: head.status_text, headers: head.headers, body: io.body })
+}
+
 /// The name of the https stack, like "libcurl 8.11.0", or why there is
 /// none.
 pub fn system_backend() -> Result<&'static str, String> {
-    system::name()
+    stack::system().map(|s| s.name())
 }
 
 /// Time left until `deadline`, or [`Error::Timeout`] when none is left.

@@ -42,9 +42,18 @@ pub const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
 pub const WINHTTP_OPTION_SECURITY_FLAGS: u32 = 31;
 pub const WINHTTP_OPTION_URL: u32 = 34;
 pub const WINHTTP_OPTION_DISABLE_FEATURE: u32 = 63;
+pub const WINHTTP_OPTION_MAX_CONNS_PER_SERVER: u32 = 73;
+pub const WINHTTP_OPTION_MAX_CONNS_PER_1_0_SERVER: u32 = 74;
 pub const WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS: u32 = 89;
 pub const WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET: u32 = 114;
 pub const WINHTTP_OPTION_DECOMPRESSION: u32 = 118;
+/// Which HTTP versions above 1.1 a session may speak (Windows 10 1607 and
+/// newer for HTTP/2, Windows 11 and Server 2022 for HTTP/3).
+pub const WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL: u32 = 133;
+/// Which of them the answer of a request came with.
+pub const WINHTTP_OPTION_HTTP_PROTOCOL_USED: u32 = 134;
+pub const WINHTTP_PROTOCOL_FLAG_HTTP2: u32 = 0x1;
+pub const WINHTTP_PROTOCOL_FLAG_HTTP3: u32 = 0x2;
 pub const WINHTTP_DISABLE_COOKIES: u32 = 0x1;
 pub const WINHTTP_DISABLE_REDIRECTS: u32 = 0x2;
 pub const WINHTTP_DECOMPRESSION_FLAG_ALL: u32 = 0x3;

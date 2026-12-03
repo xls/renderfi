@@ -227,7 +227,13 @@ fn check_sees_every_step(b: Backend) {
     for step in [url("/redirect-abs"), url("/redirect-rel"), url("/plain")] {
         assert!(seen.contains(&step), "the check saw {step}: {seen:?}");
     }
-    assert_eq!(seen.iter().filter(|s| *s == "127.0.0.1").count(), 3, "one address per connection: {seen:?}");
+    // One address for each request, at the least. This server closes a
+    // connection after one answer without saying so: a stack that keeps
+    // connections tries the old one first (its address is checked), then
+    // makes a new one (checked again).
+    let addresses = seen.iter().filter(|s| *s == "127.0.0.1").count();
+    assert!((3..=6).contains(&addresses), "an address for each request: {seen:?}");
+    assert_eq!(seen.len(), 3 + addresses, "nothing else was asked: {seen:?}");
 }
 
 /// A check that refuses the redirect target, or the address, stops the request.

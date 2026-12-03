@@ -370,6 +370,19 @@ What Windows tells about the app's life (`rf_platform::Lifecycle`, see [the guid
 
 Maximize is `ShowWindow` with `SW_MAXIMIZE` and `SW_RESTORE`, read with `IsZoomed`. `Platform::monitors` gives every monitor of `EnumDisplayMonitors` with its device name (`\\.\DISPLAY1`), its rectangle in device pixels and its DPI from `GetDpiForMonitor`.
 
+
+### Network: kept connections and the cache
+
+rf-http and rf-net keep one WinHTTP session for the process, so connections are
+used again, and they share one HTTP cache. This code is type-checked from Linux and never ran. Run the list
+[What to test on each system](../guide/networking.md#what-to-test-on-each-system) on Windows.
+What is special here: HTTP/2 needs Windows 10 1607 or newer and HTTP/3
+Windows 11 or Server 2022 (an older Windows speaks HTTP/1.1, and
+`res.http_version` is then 0 or 11); WinHTTP has no brotli; requests that
+accept any certificate and streamed requests use sessions of their own.
+Look at the connections with `netstat -n` or Resource Monitor while the
+requests run.
+
 ### Manual test checklist
 
 Run `cargo run --release -p rf-platform --example window` for the input

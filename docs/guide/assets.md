@@ -218,7 +218,11 @@ pub fn on_load(action: &Action) -> Option<String> {
 }
 ```
 
-`HttpAssets` speaks plain HTTP itself (timeouts, redirects, chunked bodies, a size limit). For HTTPS it uses the system's stack: libcurl on Linux, loaded when first needed (cargo features `curl-dynamic`, the default, `curl-static` to link it, `no-curl`), NSURLSession on macOS and iOS, WinHTTP on Windows, Java's `HttpURLConnection` on Android (through JNI). When there is none, HTTPS requests fail with a warning that says so. An app with its own HTTP or TLS stack plugs it in as a source:
+`HttpAssets` speaks plain HTTP itself (timeouts, redirects, chunked bodies, a size limit). For HTTPS it uses the system's stack: libcurl on Linux, loaded when first needed (cargo features `curl-dynamic`, the default, `curl-static` to link it, `no-curl`), NSURLSession on macOS and iOS, WinHTTP on Windows, Java's `HttpURLConnection` on Android (through JNI). When there is none, HTTPS requests fail with a warning that says so.
+
+HTTPS loads work as in a browser. Connections are kept and used again (with HTTP/2 where the system's stack has it), 6 requests run at the same time, and bodies come compressed. Files are kept in an HTTP cache by the rules of their headers (`Cache-Control`, `Expires`, `ETag`, `Last-Modified`, `Vary`): a picture that is still fresh (`max-age`) needs no request, and one that may have changed costs only a `304` answer. The cache is in memory (32 MiB); `rf_http::cache::enable_disk("my-app")` at the start of the app adds a disk store that lives longer than the app, so a picture with a long `max-age` is loaded once, also over restarts. The disk store has a size limit and cleans up after itself. While you work with files from a development server, `RF_HTTP_CACHE=0` turns the cache off. The connections and the cache are those of the process, so rf-net's `fetch` shares them: see [Connections and the cache](networking.md#connections-and-the-cache).
+
+An app with its own HTTP or TLS stack plugs it in as a source:
 
 ```rust
 // from: crates/renderfi/examples/guide_assets.rs#app-fetcher

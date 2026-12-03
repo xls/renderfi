@@ -1,6 +1,7 @@
 //! Cookies (RFC 6265): what `Set-Cookie` stores and what `Cookie` sends.
 //! One jar per [`crate::Client`], in memory.
 
+use rf_http::parse_http_date;
 use std::sync::Mutex;
 
 /// One stored cookie.
@@ -147,53 +148,9 @@ impl CookieJar {
     }
 }
 
-/// Seconds since 1970 of an HTTP date: "Sun, 06 Nov 1994 08:49:37 GMT",
-/// the old forms "Sunday, 06-Nov-94 08:49:37 GMT" and asctime too.
-pub(crate) fn parse_http_date(s: &str) -> Option<u64> {
-    let mut day = None;
-    let mut month = None;
-    let mut year = None;
-    let mut time = None;
-    for tok in s.split([' ', ',', '-']).filter(|t| !t.is_empty()) {
-        if tok.contains(':') {
-            let mut it = tok.split(':').map(|n| n.parse::<u64>().ok());
-            time = Some((it.next()??, it.next()??, it.next().flatten().unwrap_or(0)));
-        } else if let Ok(n) = tok.parse::<u64>() {
-            if day.is_none() && tok.len() <= 2 {
-                day = Some(n);
-            } else {
-                year = Some(if tok.len() <= 2 { if n < 70 { 2000 + n } else { 1900 + n } } else { n });
-            }
-        } else if let Some(m) = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].iter().position(|m| tok.len() >= 3 && tok[..3].eq_ignore_ascii_case(m)) {
-            month = Some(m as u64 + 1);
-        }
-    }
-    let (d, m, y, (hh, mm, ss)) = (day?, month?, year?, time?);
-    if !(1..=31).contains(&d) || y < 1970 || hh > 23 || mm > 59 || ss > 60 {
-        return None;
-    }
-    // days from 1970-01-01 (the civil-from-days algorithm, backwards)
-    let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
-    let era = y / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * m + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = (era * 146097 + doe).checked_sub(719468)?;
-    Some(days * 86400 + hh * 3600 + mm * 60 + ss)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dates() {
-        assert_eq!(parse_http_date("Sun, 06 Nov 1994 08:49:37 GMT"), Some(784111777));
-        assert_eq!(parse_http_date("Sunday, 06-Nov-94 08:49:37 GMT"), Some(784111777));
-        assert_eq!(parse_http_date("Sun Nov  6 08:49:37 1994"), Some(784111777));
-        assert_eq!(parse_http_date("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
-        assert_eq!(parse_http_date("garbage"), None);
-    }
 
     #[test]
     fn jar_rules() {

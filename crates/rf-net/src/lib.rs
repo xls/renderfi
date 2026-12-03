@@ -6,7 +6,11 @@
 //!   bodies (bytes, text, JSON, forms, multipart, streams), the response's
 //!   status, headers and body (bytes, text, JSON), streaming download and
 //!   upload with progress, timeouts, cancel ([`AbortHandle`]), redirects,
-//!   gzip and deflate, a cookie jar per client, basic and bearer auth.
+//!   compressed bodies, a cookie jar per client, basic and bearer auth.
+//!   As in a browser, connections are kept and used again (HTTP/2 where
+//!   the OS stack has it), many requests run at the same time, and an
+//!   HTTP cache keeps what the server allows ([`Client::cache`],
+//!   [`Request::cache`]).
 //! - [`Client::websocket`]: WebSockets (text, binary, ping and pong,
 //!   close codes).
 //! - [`Client::event_source`]: Server-Sent Events, with reconnects.
@@ -20,10 +24,27 @@
 //! `WebSocket` and `EventSource` on the web. [`MockTransport`] answers
 //! requests in tests, with no network at all.
 //!
+//! # Connections and the cache
+//!
+//! All HTTP goes through rf-http's shared connection layer
+//! (`rf_http::stack`). There is one for the process: every [`Client`], and
+//! renderfi's loader for pictures and other assets, use the same kept
+//! connections, DNS answers and TLS sessions. At most 6 connections go to
+//! one host; to an HTTP/2 host many requests are streams of one
+//! connection (libcurl, NSURLSession, WinHTTP; Android speaks HTTP/1.1).
+//! [`Response::http_version`] tells what an answer came with.
+//!
+//! The HTTP cache (`rf_http::cache`) is shared in the same way. It works
+//! by the rules of HTTP for `GET`: `Cache-Control`, `Expires`, `ETag` and
+//! `Last-Modified` with `304` answers, `Vary`. It is in memory; call
+//! `rf_http::cache::enable_disk("my-app")` once to add a disk store.
+//! [`Response::from_cache`] tells where an answer came from.
+//!
 //! # Async without a runtime
 //!
-//! A request returns a [`Fetch`] at once. The work runs on a few worker
-//! threads (or in the OS stack's own queue). A `Fetch` is a `Future`, so it
+//! A request returns a [`Fetch`] at once. The OS stack moves the bytes on
+//! its own thread or queue, and a worker thread waits for the answer (up
+//! to 32 at a time for a client; they end when there is no work). A `Fetch` is a `Future`, so it
 //! works with any executor, and it has blocking and polling methods too.
 //! [`UiExecutor`] is a tiny executor for the UI thread: it wakes the app's
 //! event loop (through the wake callback it is given, for example
@@ -59,7 +80,6 @@ mod client;
 mod cookie;
 mod exec;
 mod fetch;
-mod headers;
 mod request;
 mod response;
 mod sse;
@@ -75,7 +95,6 @@ pub use client::Client;
 pub use cookie::{Cookie, CookieJar};
 pub use exec::{TaskId, UiExecutor, block_on};
 pub use fetch::{AbortHandle, Fetch, Progress};
-pub use headers::{Headers, is_secret_header};
 pub use request::{Body, Method, Multipart, Redirect, Request, encode_component, encode_form};
 pub use response::{Chunk, Response};
 pub use sse::{EventSource, SseEvent, parse_sse};
@@ -84,7 +103,8 @@ pub use transport::Transport;
 pub use transport::mock::{MockRequest, MockResponse, MockSocket, MockTransport};
 pub use ws::{WebSocket, WsEvent, WsRequest, WsState};
 
-pub use rf_http::{Hop, is_private_address, is_private_host};
+pub use rf_http::cache::{Cache, Mode as CacheMode};
+pub use rf_http::{Headers, Hop, is_private_address, is_private_host, is_secret_header};
 pub use rf_util::Json;
 pub use rf_util::cancel::{CancelReason, CancelToken};
 pub use rf_util::promise::{Promise, spawn_blocking};
@@ -158,7 +178,9 @@ impl From<rf_http::Error> for Error {
     fn from(e: rf_http::Error) -> Error {
         match e {
             rf_http::Error::InvalidUrl(u) => Error::InvalidUrl(u),
+            rf_http::Error::InvalidRequest(e) => Error::InvalidRequest(e),
             rf_http::Error::Io(e) => Error::Io(e),
+            rf_http::Error::Tls(e) => Error::Tls(e),
             rf_http::Error::Timeout => Error::Timeout,
             rf_http::Error::TooLarge => Error::TooLarge,
             rf_http::Error::TooManyRedirects => Error::TooManyRedirects,
