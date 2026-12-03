@@ -645,10 +645,28 @@ const PROBES: &[Probe] = &[
             "#s1 y < 34",
         ],
     ),
-    // a line breaks before and after an atomic inline also with no space there: two full-width inline-flex
-    // buttons, inline-blocks, icons (gap 602; Chromium: see the file; the lines of icons depend on the font)
+    // two full-width inline-flex buttons with no space between them are two lines (gap 602, the port's probe;
+    // Chromium: #f [0 0 300x80], #b2 [0 40 300x40], #g [0 160 300x48], #s2 [0 184 180x20])
     probe(
         "602-adjacent-inline-flex-wrap.rfml",
+        400.0,
+        300.0,
+        &[
+            "#f rect = 0 0 300 80",
+            "#b1 rect = 0 0 300 40",
+            "#b2 rect = 0 40 300 40",
+            "#h h = 80",
+            "#b4 x = 0",
+            "#g rect = 0 160 300 48",
+            "#s1 rect = 0 160 180 20",
+            "#s2 rect = 0 184 180 20",
+        ],
+    ),
+    // a line breaks before and after an atomic inline also with no space there: inline-blocks next to
+    // each other and next to letters, icons, nowrap (gap 602; Chromium: see the file; the lines of icons
+    // depend on the font)
+    probe(
+        "602-atomic-inline-breaks.rfml",
         400.0,
         600.0,
         &[
