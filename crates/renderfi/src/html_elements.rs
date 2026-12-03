@@ -73,6 +73,12 @@ pub(crate) fn is_boolean_attr(name: &str) -> bool {
 
 /// Input types that are a text field, with a pattern the whole text must
 /// match when the type asks for one (for form validation, rf-app-kit).
+/// Is `pattern` the one an input type gives a text field (`email`, `url`
+/// ...), not one the page wrote?
+pub(crate) fn is_type_pattern(pattern: &str) -> bool {
+    !pattern.is_empty() && TYPED.iter().any(|t| text_type(t) == Some(pattern))
+}
+
 fn text_type(t: &str) -> Option<&'static str> {
     Some(match t {
         "text" | "search" | "tel" | "password" | "number" => "",
@@ -445,7 +451,7 @@ impl Ui {
             if !first {
                 // the pattern of the type, unless the page wrote its own
                 let now = self.ctx.get_set(node, atoms::PATTERN).and_then(Value::as_str).unwrap_or("");
-                let ours = now.is_empty() || TYPED.iter().any(|t| text_type(t) == Some(now));
+                let ours = now.is_empty() || is_type_pattern(now);
                 if ours {
                     let _ = self.ctx.set(node, atoms::PATTERN, pattern);
                 }

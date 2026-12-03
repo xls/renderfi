@@ -337,9 +337,15 @@ impl Ui {
             return Some(Action { name: self.action_name(form, "on-reset", "reset"), event: "reset", node: form, payload: Value::Null, ..a.clone() });
         }
         let data = encode_form_data(&self.form_data(form));
-        // (the rules of a field are checked by rf-app-kit's forms only)
+        // (the rules of a field are checked by rf-app-kit's forms only; the
+        // pattern an input type gives, `type="email"`, is no rule of the page)
         let rules = [atoms::REQUIRED, atoms::PATTERN, atoms::MIN_LENGTH];
-        if self.ctx.tree().iter().any(|n| self.ctx.tree().is_ancestor(form, n.id) && rules.iter().any(|&r| n.get_set(r).is_some())) {
+        let page_rule = |n: &rf_core::Node, r: Atom| match n.get_set(r) {
+            Some(v) if r == atoms::PATTERN => v.as_str().is_none_or(|p| !p.is_empty() && !crate::html_elements::is_type_pattern(p)),
+            Some(_) => true,
+            None => false,
+        };
+        if self.ctx.tree().iter().any(|n| self.ctx.tree().is_ancestor(form, n.id) && rules.iter().any(|&r| page_rule(n, r))) {
             self.frame.warn("a form with required, pattern or minlength fields was submitted without checking them: form validation is rf-app-kit's (rf_app_kit::form::register, then Forms::filter)".into());
         }
         Some(Action { name: self.action_name(form, "on-submit", "submit"), event: "submit", node: form, payload: Value::from(data), ..a.clone() })

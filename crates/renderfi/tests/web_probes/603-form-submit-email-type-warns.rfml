@@ -1,0 +1,18 @@
+<!-- Gap 603: a submit of a form that has an <input type="email"> warns "a form with required, pattern or minlength
+     fields was submitted without checking them", though the page wrote no required, pattern or minlength.
+     renderfi sets the type's own pattern on the field (html_elements.rs, html_text_type and html_built), and
+     html_forms.rs html_submit then counts any PATTERN that is set as a rule of the page.
+     Where: the Litty port's email step (ui/screens/sign-in.rfml): Enter in the email field, or a click on a
+     type="submit" button with no on-click of its own (the form's submit, which autofill counts as "sent").
+     Steps (headless, renderfi 9a90bbad): load this file, focus #email, press Enter, take_warnings().
+     #email (type="email"): the warning, and the action ("go", "submit"). The same form with <input>, type="text",
+     type="password" or inputmode="email": the action, no warning.
+     Expected: no warning when the only pattern is the type's own (a browser checks type="email" itself on submit,
+     and a page that wants no check writes novalidate; neither is the page's own rule). -->
+<link rel="preset" href="html">
+<body style="margin: 0; font: 16px/24px sans-serif">
+<form id="f" on-submit="go">
+  <input id="email" type="email" autocomplete="username">
+  <button id="b">Go</button>
+</form>
+</body>

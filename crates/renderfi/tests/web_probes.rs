@@ -310,6 +310,9 @@ const PROBES: &[Probe] = &[
             "#time y = #date bottom",
         ],
     ),
+    // Enter in a form with an <input type="email"> submits it with no warning: the type's own pattern is no rule
+    // of the page (gap 603, the Litty port's probe; Chromium: no console message)
+    probe("603-form-submit-email-type-warns.rfml", 320.0, 120.0, &["no warnings"]).then(submit_email),
     // the web's phone rule `input:not([type="range"]):not([type="checkbox"]) { font-size: 16px }` reaches a date
     // field (gap 604, the Litty port's probe; Chromium: #t 280x50, #d 280x52, both 16 px)
     probe("604-date-input-type-selector.rfml", 320.0, 300.0, &["#t fs = 16", "#d fs = 16", "#t w = 280", "#t h = 50", "#d w = 280", "#d h = 52"]),
@@ -909,6 +912,15 @@ const PROBES: &[Probe] = &[
     )
     .then(scroll_sc),
 ];
+
+/// Enter in `#email` of 603-form-submit-email-type-warns.rfml: the form's submit.
+fn submit_email(ui: &mut Ui, (w, h): (f32, f32)) {
+    let email = node(ui, "#email").unwrap();
+    ui.focus(Some(email));
+    let a = ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: true, mods: renderfi::Modifiers::default() });
+    assert!(a.iter().any(|a| &*a.name == "go" && a.event == "submit"), "{a:?}");
+    ui.update(w, h);
+}
 
 /// Scroll `#sc` of 560-clip-chain.rfml down by 50 px.
 fn scroll_sc(ui: &mut Ui, (w, h): (f32, f32)) {

@@ -320,6 +320,38 @@ fn a_form_submits_its_data_and_resets() {
     assert!(ui.take_warnings().iter().any(|w| w.contains("rf-app-kit")));
 }
 
+/// Gap 603: the pattern an input type gives (`type="email"`) is no rule
+/// of the page: a submit does not warn about unchecked rules. A pattern
+/// the page wrote does. (The Litty port's email step.)
+#[test]
+fn a_type_pattern_is_no_page_rule() {
+    let page = |field: &str| {
+        format!(
+            r#"<link rel="preset" href="html">
+<body style="margin: 0; font: 16px/24px sans-serif">
+<form id="f" on-submit="go">
+  {field}
+  <button id="b">Go</button>
+</form>
+</body>"#
+        )
+    };
+    for (field, warns) in [
+        (r#"<input id="email" type="email" autocomplete="username">"#, false),
+        (r#"<input id="email" type="url">"#, false),
+        (r#"<input id="email" type="text" pattern="[0-9]+">"#, true),
+        (r#"<input id="email" type="email" pattern=".+@example\.com">"#, true),
+    ] {
+        let (mut ui, _) = load(&page(field));
+        ui.take_warnings();
+        ui.focus(Some(id(&ui, "email")));
+        let a = key(&mut ui, Key::Enter);
+        assert!(a.iter().any(|a| &*a.name == "go" && a.event == "submit"), "{field}: {a:?}");
+        let w = ui.take_warnings();
+        assert_eq!(w.iter().any(|w| w.contains("without checking")), warns, "{field}: {w:?}");
+    }
+}
+
 // ---- details, dialog, picture, media, inline svg -----------------------------------
 
 const INTERACTIVE: &str = r#"<link rel="preset" href="html">
