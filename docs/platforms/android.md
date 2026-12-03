@@ -69,6 +69,24 @@ RF_PLATFORM_LOG=1 scripts/build_android.sh modeler --sim --run --log   # and sho
   the start (`RF_PLATFORM_LOG=1`, `RF_VERBOSE=1`, `RF_SHOW_FPS=1`, ...).
 - What the app prints goes to logcat with the tag `renderfi` (`--log`
   shows it).
+- The app's icon, in one of two ways (not both):
+  - `RF_ANDROID_RES=path/to/res`: a res folder as Android Studio's Image
+    Asset tool makes it: `mipmap-*/ic_launcher.png`,
+    `ic_launcher_round.png` and `ic_launcher_foreground.png`,
+    `mipmap-anydpi-v26/ic_launcher.xml` (the adaptive icon) and
+    `values/ic_launcher_background.xml`. aapt2 compiles every file of the
+    folder with the script's own resources. The manifest gets
+    `android:icon="@mipmap/ic_launcher"`, and
+    `android:roundIcon="@mipmap/ic_launcher_round"` when the folder has
+    that resource. A folder with no `mipmap*/ic_launcher` is an error.
+  - `RF_ANDROID_ICON=icon.png`: one square PNG of at least 192 x 192
+    pixels. rf-image's `png_icon` example (the script builds it with cargo,
+    so the result is the same on every computer) scales it to
+    `ic_launcher.png` in `mipmap-mdpi` (48), `hdpi` (72), `xhdpi` (96),
+    `xxhdpi` (144) and `xxxhdpi` (192). It makes no round and no adaptive
+    icon; for those use `RF_ANDROID_RES`.
+
+  Without them the app has the default icon of the system.
 - `scripts/check_android.sh` type-checks and lints the Android code on any
   machine (no NDK needed).
 
