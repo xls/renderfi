@@ -995,7 +995,8 @@ fn clip_in_plane(h: &rf_render::effect::Homography, clip: Bounds, margin: f32) -
         }
     }
     // (a corner near the horizon: the box has no sensible end)
-    if !(least > most * 1e-3) || !b.iter().all(|v| v.is_finite()) {
+    let in_front = least > most * 1e-3;
+    if !in_front || !b.iter().all(|v| v.is_finite()) {
         return ALL;
     }
     b
@@ -1153,6 +1154,14 @@ impl ViewStep {
 /// `FrameState::sight_step`: its matrix in the space, and the transforms
 /// around the space.
 type SightSpace = (rf_render::Matrix3d, rf_render::effect::Homography);
+
+/// The transforms above a node and its 3D space (`FrameState::sight_step`).
+type Sight = (Option<rf_render::effect::Homography>, Option<SightSpace>);
+
+/// A node to visit in `FrameState::near_nodes`: its scroll offset above,
+/// the clip in the window, whether something is left out below, and the
+/// transforms above (an index into the walk's list of them).
+type SightNode = (NodeId, (f32, f32), Bounds, bool, u32);
 
 /// A node whose children are drawn in parts (they cross in 3D,
 /// space3d.rs), while the display list is built. Every child is recorded
@@ -12930,6 +12939,7 @@ impl FrameState {
     /// sticky box is moved by its stick, a transform is applied as it is
     /// now. `space`: the 3D space of the node above; it becomes the one
     /// of `p`. The scroll offset of `p` is the caller's.
+    #[allow(clippy::too_many_arguments)]
     fn sight_step(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, p: NodeId, pl: &NodeLayout, off: &mut (f32, f32), turn: &mut Option<rf_render::effect::Homography>, space: &mut Option<SightSpace>) {
         use rf_render::effect as fx;
         if !self.fixed.is_empty() && self.fixed.contains(&p) {
@@ -12986,9 +12996,9 @@ impl FrameState {
         // (node, scroll offset above, the clip in the window, something is
         // left out below, the transforms above: an index into `sights`)
         const PLAIN: u32 = u32::MAX;
-        let mut stack: Vec<(NodeId, (f32, f32), Bounds, bool, u32)> = vec![(root, (0.0, 0.0), view, true, PLAIN)];
+        let mut stack: Vec<SightNode> = vec![(root, (0.0, 0.0), view, true, PLAIN)];
         // the transforms met, with the 3D space of the node (`sight_step`)
-        let mut sights: Vec<(Option<rf_render::effect::Homography>, Option<SightSpace>)> = Vec::new();
+        let mut sights: Vec<Sight> = Vec::new();
         while let Some((id, mut off, mut clip, mut cull, mut sight)) = stack.pop() {
             if want(id) {
                 out.push(id);

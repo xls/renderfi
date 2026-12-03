@@ -59,7 +59,7 @@ fn rows(n: usize, from: usize) -> String {
     (0..n)
         .map(|k| {
             let i = from + k;
-            format!(r#"<box class="row{}"><box class="dot"/><text>Row {i}: the islanders woke up to a text</text><box class="badge"><text>{}</text></box></box>"#, if i % 2 == 0 { "" } else { " alt" }, i % 9 + 1)
+            format!(r#"<box class="row{}"><box class="dot"/><text>Row {i}: the islanders woke up to a text</text><box class="badge"><text>{}</text></box></box>"#, if i.is_multiple_of(2) { "" } else { " alt" }, i % 9 + 1)
         })
         .collect()
 }
