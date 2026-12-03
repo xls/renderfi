@@ -13,7 +13,15 @@
        200, 100.
      #vis: a box 500 x 300 with `visibility: hidden` counts: 500, 300.
      #rot: an absolute box 300 x 20 at the corner, turned by 90deg around its middle (150, 10): x 140 to 160,
-       y -140 to 160. Chromium: 200, 160. -->
+       y -140 to 160. Chromium: 200, 160.
+     #menu (the port's membership page, `.menu-row--set + .menu-row--set::before`): a page 393 px wide with a
+       gutter of 16px (padding), rows with `position: relative`, and between two rows a line drawn by an
+       absolute `::before` with `left: -16px; right: -16px`: it reaches the padding edge. What sticks out of a
+       row gets no padding after it. Chromium: scrollWidth 393 = clientWidth (renderfi before: 409).
+     #sheet (the port's invite drawer, `.sheet-body`): a scroller 368 px wide with a gutter of 16px and a card
+       with `margin: 0 -16px`: the card's border box reaches the padding edge, its margin box ends 16 px
+       inside, and the padding goes after that. Chromium: scrollWidth 368 = clientWidth (renderfi before:
+       384). -->
 <link rel="preset" href="html">
 <body style="margin: 0">
 <style>
@@ -42,5 +50,17 @@
 </div>
 <div id="rot" class="s">
   <div style="position: absolute; left: 0; top: 0; width: 300px; height: 20px; transform: rotate(90deg)"></div>
+</div>
+<style>
+  .row { position: relative; height: 30px }
+  .row + .row::before { content: ""; position: absolute; top: 0; left: -16px; right: -16px; height: 1px; background: #888 }
+</style>
+<div id="menu" style="width: 393px; height: 100px; overflow-y: auto; padding: 0 16px; box-sizing: border-box; margin-bottom: 8px">
+  <div class="row"></div>
+  <div class="row"></div>
+  <div class="row"></div>
+</div>
+<div id="sheet" style="width: 368px; height: 100px; overflow-y: auto; padding: 0 16px; box-sizing: border-box">
+  <div style="margin: 0 -16px; height: 40px; background: #ccc"></div>
 </div>
 </body>

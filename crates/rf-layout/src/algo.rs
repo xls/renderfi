@@ -539,13 +539,13 @@ impl Frame {
 }
 
 /// Furthest extent of the children, for `Layout::content_size` (CSS
-/// scrollable overflow). Two parts: the in-flow content (`right`,
+/// scrollable overflow). Two parts: the in-flow bounds (`right`,
 /// `bottom`: the margin boxes of the in-flow children where the layout put
-/// them, and what sticks out of them), which gets the trailing padding of
-/// the box, and the rest (`over_*`): the border boxes of absolutely
-/// positioned children and the boxes of children with a transform where
-/// they are drawn. As in Chromium, the padding does not go after the
-/// rest, and the margins of an absolute child do not count.
+/// them), which get the trailing padding of a scroll container, and the
+/// rest (`over_*`): the border boxes of all children (of a child with a
+/// transform, where it is drawn) and what sticks out of them. As in
+/// Chromium, the padding does not go after the rest, and the margins of
+/// an absolute child do not count.
 struct Extent {
     right: f32,
     bottom: f32,
@@ -1123,15 +1123,14 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 sticks = Some(Rect { x: x + b.bor.left, y: y + b.bor.top, width: out.content.width - b.pad.right, height: out.content.height - b.pad.bottom });
             }
         }
-        // A child with a transform counts where it is drawn: its boxes go
-        // through its matrix (CSS Overflow 3, as Chromium). An in-flow child
-        // counts where the layout put it too, as with `position: relative`
-        // (the padding goes after that place, as in Chromium).
+        // As in Chromium: the margin box of an in-flow child, where the
+        // layout put it, gets the end padding of a scroll container after
+        // it (with a negative margin that end is inside the border box).
+        // The border box itself and what sticks out of it count with no
+        // padding after them; a child with a transform counts there where
+        // it is drawn: its boxes go through its matrix (CSS Overflow 3).
         if let Some((mr, mb)) = margin_end {
             ext.add(x, y, out.size, mr, mb);
-            if let Some(r) = sticks {
-                ext.add(r.x, r.y, Size { width: r.width, height: r.height }, 0.0, 0.0);
-            }
         }
         match self.tree.transform(node, border) {
             Some(m) => {
@@ -1140,13 +1139,12 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                     ext.over(transformed_bounds(&m, r));
                 }
             }
-            None if margin_end.is_none() => {
+            None => {
                 ext.over(border);
                 if let Some(r) = sticks {
                     ext.over(r);
                 }
             }
-            None => {}
         }
     }
 

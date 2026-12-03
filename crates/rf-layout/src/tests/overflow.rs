@@ -31,8 +31,11 @@ fn a_wrapping_row_in_a_row_breaks_its_lines_at_the_width_it_gets() {
         assert_rect(&t, holder, 12.0, 12.0, 776.0, h);
         assert_rect(&t, cards, 0.0, 0.0, 776.0, h);
         assert_eq!(t.layout(cards).content_size, Size { width: 760.0, height: 978.0 });
-        // the scroll container sees the tiles that stick out of the boxes
-        assert_eq!(t.layout(view).content_size, Size { width: 800.0, height: 12.0 + 978.0 + 12.0 }, "column: {column}");
+        // the scroll container sees the tiles that stick out of the boxes;
+        // as in Chromium its end padding goes after the in-flow boxes, not
+        // after what sticks out of them (gap 531)
+        let end = if column { 12.0 } else { 0.0 };
+        assert_eq!(t.layout(view).content_size, Size { width: 800.0, height: 12.0 + 978.0 + end }, "column: {column}");
     }
 }
 
@@ -102,12 +105,24 @@ fn the_end_padding_goes_after_the_in_flow_content_only() {
     t.run(v, Definite(400.0), Definite(400.0));
     assert_eq!(t.layout(v).content_size, Size { width: 325.0, height: 225.0 });
     // an absolute child in a box that does not clip: what sticks out of
-    // the box keeps its whole extent (the box's own padding is not lost)
+    // the box keeps its whole extent (the box's own padding is not lost),
+    // with no padding after it
     let mut t = Tree::default();
     let a = t.leaf(Style { inset: Edges { left: Px(280.0), top: Px(0.0), right: Auto, bottom: Auto }, ..abs });
     let holder = t.node(Style { position: Position::Relative, padding: Edges::all(Px(7.0)), ..sized(100.0, 20.0) }, &[a]);
     let v = view(&mut t, &[holder]);
     t.run(v, Definite(400.0), Definite(400.0));
-    // 10 + 280 + 50, and the padding after the in-flow box it is in
-    assert_eq!(t.layout(v).content_size.width, 350.0);
+    // 10 + 280 + 50
+    assert_eq!(t.layout(v).content_size.width, 340.0);
+    // an in-flow child wider than the room through negative margins (the
+    // gutter of the padding): its border box counts with no padding after
+    // it, its margin box ends inside, and the padding goes after that
+    let mut t = Tree::default();
+    let neg = Edges { left: Px(-10.0), top: Px(0.0), right: Px(-10.0), bottom: Px(0.0) };
+    let card = t.leaf(Style { margin: neg, size: Size { width: Auto, height: Px(20.0) }, ..s() });
+    let inner = t.node(Style { flex_direction: FlexDirection::Column, align_items: AlignItems::Stretch, flex_grow: 1.0, ..s() }, &[card]);
+    let v = view(&mut t, &[inner]);
+    t.run(v, Definite(400.0), Definite(400.0));
+    assert_rect(&t, card, -10.0, 0.0, 200.0, 20.0);
+    assert_eq!(t.layout(v).content_size.width, 200.0);
 }
