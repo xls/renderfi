@@ -200,3 +200,59 @@ fn in_renderfi_markup_the_parent_clips() {
     assert!(ui.frame.escapes.is_empty() && ui.frame.lift_skips.is_empty());
     assert!(!hits(&ui, 25.0, 25.0, "esc"));
 }
+
+/// Boxes with a `z-index` that escape a clip to a place far off the page
+/// cost a frame nothing: the display list leaves them out by their own
+/// ink, a chunk of them at a time (`chunk_far`, `lifted_far`), and the
+/// hit test does not walk to them. Before, each was painted in every
+/// repaint and visited by every hit test (the hidden work guard: 120 such
+/// boxes, 466 nodes painted in a frame became 6,706).
+#[test]
+fn boxes_that_escape_a_clip_far_off_the_page_cost_nothing() {
+    let run = |n: usize| -> (usize, usize, usize) {
+        let far: String = (0..n).map(|i| format!(r#"<div style="position: absolute; z-index: 2; left: {}px; top: 10px; width: 30px; height: 30px; background: #00f"></div>"#, -7000 - 40 * i as i32)).collect();
+        let mut ui = page(&format!(r#"<div id="near" style="position: absolute; z-index: 2; left: 10px; top: 10px; width: 30px; height: 30px; background: #f00"></div>{far}"#));
+        assert_eq!(ui.frame.lift_skips.len(), n + 1, "the boxes escape");
+        ui.display_list();
+        // a repaint: a change of style in view
+        ui.set_class(id(&ui, "after"), "fade", true).unwrap();
+        ui.update(400.0, 300.0);
+        ui.display_list();
+        let painted = ui.stats().painted;
+        let commands = ui.display_list().cmds.len();
+        ui.frame.hit_visits.set(0);
+        assert!(hits(&ui, 25.0, 25.0, "near"));
+        assert!(!hits(&ui, 300.0, 25.0, "near"));
+        (painted, commands, ui.frame.hit_visits.get())
+    };
+    let (none, many) = (run(0), run(120));
+    println!("a repaint and two hit tests: {none:?} without the boxes far off, {many:?} with 120 (nodes painted, commands, hit test visits)");
+    assert_eq!(none, many, "120 boxes far off the page add work to a frame");
+}
+
+/// A box with a `z-index` in a `display: none` box is in no list of
+/// lifted boxes: no repaint walks toward it. When the box above is shown,
+/// it is in its list again.
+#[test]
+fn lifted_boxes_in_a_hidden_box_are_in_no_list() {
+    let run = |n: usize| -> (usize, usize) {
+        let rows: String = (0..n).map(|_| r#"<div class="rel" style="height: 20px"><div style="position: absolute; z-index: 1; right: 0; width: 10px; height: 10px; background: #f00"></div></div>"#).collect();
+        let mut ui = page(&format!(r#"<div id="none" style="display: none">{rows}</div>"#));
+        ui.display_list();
+        ui.set_class(id(&ui, "after"), "fade", true).unwrap();
+        ui.update(400.0, 300.0);
+        ui.display_list();
+        let (painted, listed) = (ui.stats().painted, ui.frame.lifted_listed());
+        if n > 0 {
+            // shown: the boxes are in the lists again
+            ui.set_style(id(&ui, "none"), "display: block").unwrap();
+            ui.update(400.0, 300.0);
+            let shown = ui.frame.lifted_listed();
+            assert!(shown >= listed + n, "{n} boxes shown: {shown} in the lists, {listed} before");
+        }
+        (painted, listed)
+    };
+    let (none, many) = (run(0), run(120));
+    assert_eq!(none.1, many.1, "120 hidden boxes are in no list");
+    assert_eq!(none.0, many.0, "a repaint with 120 hidden lifted boxes");
+}

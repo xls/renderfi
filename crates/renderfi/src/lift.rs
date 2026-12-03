@@ -4,7 +4,8 @@
 //! box that is drawn after its in-flow siblings) is drawn from its
 //! stacking context: `FrameState::layers` has, per context, its lifted
 //! nodes in paint order. `lift_path` has every lifted node and every node
-//! above one: the display list does not cull these.
+//! above one: the display list does not cull these. A lifted node in a
+//! `display: none` box is in no list.
 //!
 //! The lists follow the changes. An update looks only at:
 //! - the nodes that came into `lifted` or left it (`lift_log`);
@@ -23,8 +24,10 @@
 //! scroll container above them, or their context, with nothing between
 //! them and it that moves them. The display list tests the ink of a whole
 //! chunk against the clip first, and passes over a chunk that is far from
-//! the view. In tests each update checks that the lists are the ones made
-//! from all lifted nodes.
+//! the view; the hit test does the same with the point. A node that the
+//! boxes above it do not clip (gap 560) has a frame too: those boxes do
+//! not scroll it, the frame is above them. In tests each update checks
+//! that the lists are the ones made from all lifted nodes.
 
 use super::*;
 use std::cell::Cell;
@@ -220,6 +223,7 @@ pub(crate) struct LiftList {
 }
 
 impl LiftList {
+    #[cfg(test)]
     pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &Lifted> {
         self.chunks.iter().flat_map(|c| c.entries.iter())
     }
@@ -328,7 +332,7 @@ impl FrameState {
     /// place there (None: it is not drawn), with its frame (see
     /// `LiftChunk::frame`). Reads `lift_skips` of `n`.
     fn lift_entry(&self, ctx: &Context, root: NodeId, n: NodeId) -> Option<(NodeId, Lifted, NodeId)> {
-        let l = self.layout(n)?;
+        let l = self.layout(n).filter(|l| l.style.layout.display != L::Display::None)?;
         let fixed = l.style.layout.position == L::Position::Fixed;
         // (a node that a box above it does not clip is drawn from a
         // stacking context above that box: one between would draw it
@@ -344,14 +348,24 @@ impl FrameState {
         // bar, which is drawn when the container is left.
         let in_scroller = l.style.z_index.is_none() && self.sticky.contains(&n);
         let (mut context, mut opacity, mut shown) = (root, 1.0, n != root);
-        // the frame: found on the way up (NULL: tested on its own)
-        let (mut frame, mut framing) = (NodeId::NULL, !fixed && skips.is_none());
+        // the frame: found on the way up (NULL: tested on its own). The
+        // boxes that do not clip the node (gap 560) do not scroll it
+        // either: they are no frame of it, the walk goes past them.
+        let (mut frame, mut framing) = (NodeId::NULL, !fixed);
+        let skipped = |p: NodeId| skips.is_some_and(|s| s.contains(&p));
         let mut cur = ctx.node(n).and_then(|x| x.parent);
         while let Some(p) = cur {
             let Some(pl) = self.layout_style(p) else {
                 shown = false;
                 break;
             };
+            // (a node in a `display: none` box is in no list: no repaint
+            // walks toward it. The key of each node on the path has its
+            // display, so the lists follow when it changes.)
+            if pl.layout.display == L::Display::None {
+                shown = false;
+                break;
+            }
             if fixed {
                 // nothing above a fixed node holds it, but it fades and
                 // hides with them (a node in the top layer only hides)
@@ -360,7 +374,6 @@ impl FrameState {
                 if top == 0 && p != root {
                     opacity *= pl.paint.opacity;
                 }
-                shown &= pl.layout.display != L::Display::None;
             } else if past_skips.is_some() && p != root {
                 if past_skips == Some(p) {
                     past_skips = None;
@@ -378,7 +391,7 @@ impl FrameState {
                 // (what `lifted_far` steps over: a node that moves what is
                 // in it, or fades, makes the node one to test on its own)
                 match self.layout(p) {
-                    Some(pl) if self.is_frame(pl) => {
+                    Some(pl) if self.is_frame(pl) && !skipped(p) => {
                         frame = p;
                         framing = false;
                     }
@@ -871,6 +884,12 @@ impl FrameState {
             assert!(made == b, "chunk_far: the kept ink of a chunk is {b:?}, made new {made:?}");
         }
         outside(b, off, clip)
+    }
+
+    /// For tests: the entries in all lists.
+    #[cfg(test)]
+    pub(crate) fn lifted_listed(&self) -> usize {
+        self.layers.values().map(|l| l.iter().count()).sum()
     }
 
     /// A widget places `n` now, or gives its children a space, without an

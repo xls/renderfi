@@ -303,17 +303,6 @@ fn known(sec: &Section, mut rows: Rows) -> (Rows, bool, bool) {
     if rf_util::env::on("RF_KNOWN") {
         return (rows, sec.observed, true);
     }
-    // A box lifted with `z-index` inside a `display: none` box is still on
-    // the list of lifted boxes of its stacking context (layers.rs,
-    // `build_layers`): every repaint walks toward it, one node painted per
-    // hidden box (RF_SEED=17368064666056540878).
-    if matches!(sec.hide, Hide::None | Hide::Details | Hide::Dialog | Hide::Tabs) {
-        rows.badge = false;
-    }
-    // Absolute boxes with a `z-index` that escape a clip (gap 560) to a
-    // place far off the page are painted, and visited by the hit test, in
-    // every frame (layers.rs, `lifted_far`; RF_SEED=13353568235399939987).
-    let any = sec.hide != Hide::Escape;
     // An animation in rows moved far away, below a box that turns in an
     // animation, does not sleep: styles (and layout) in every frame. What
     // such a box can reach is a turn by any angle (animate.rs, `Reach`:
@@ -322,6 +311,15 @@ fn known(sec: &Section, mut rows: Rows) -> (Rows, bool, bool) {
     if sec.wraps.contains(&Wrap::Spin) && sec.hide == Hide::Far {
         (rows.spin, rows.pulse) = (false, false);
     }
+    // The ink of a box holds the lifted boxes inside it, also those that
+    // escape a clip (frame.rs, `ink_of`). Below a turned box the boxes far
+    // to the side turn up or down with it: the box around the ink of the
+    // boxes above them reaches the view, and those boxes are walked (one
+    // node each, not one per box far away; RF_SEED=1985573260227007242,
+    // 8469578401497206987). The same below a box that turns in an
+    // animation: all it can reach is a square around the far boxes, so it
+    // is drawn while it is near the view (RF_SEED=1492686054994618611).
+    let any = !(sec.hide == Hide::Escape && sec.wraps.iter().any(|w| matches!(w, Wrap::Rotate | Wrap::Spin)));
     (rows, sec.observed, any)
 }
 
@@ -496,12 +494,18 @@ impl Out<'_> {
                 self.open("esc-clip", None);
                 self.rows(2, rows, obs);
                 // escapes the clip: its containing block is the section
+                // (with a text as the boxes far away have: the ink of the
+                // boxes above holds theirs, a text reaches above its box)
                 self.open("esc", None);
+                self.text("t", "near");
                 self.close();
                 if self.extra {
+                    // (side by side, at the height of the box in view: the
+                    // ink of the boxes above them holds them, and a box that
+                    // holds ink above and below the view is not left out)
                     for i in 0..EXTRA {
                         let tag = if html { "div" } else { "box" };
-                        let _ = write!(self.s, r#"<{tag} class="esc away" style="top: {}px">"#, 40 * i);
+                        let _ = write!(self.s, r#"<{tag} class="esc away" style="left: {}px">"#, -7000 - 200 * i as i32);
                         self.text("t", "far");
                         self.close();
                     }
