@@ -44,12 +44,7 @@ RF_PLATFORM_LOG=1 scripts/build_ios.sh modeler --device --run --log   # and show
 - The name is the package name (`showcase`, `modeler`, `web-3d`, `game-hud`,
   ...); `--bin` picks a binary of a package with several.
 - A device build needs a development provisioning profile and its
-  certificate. The script picks them itself: the profile of Xcode's folder
-  that fits the bundle id best (the same id, a wildcard, `*`), is not
-  expired and lists the device; then a certificate of the profile that is
-  in the keychain. `RF_IOS_PROFILE` and `RF_IOS_SIGN` choose them by hand.
-  Without a profile: open any project in Xcode once with automatic signing
-  and the device connected.
+  certificate. See [Signing for a device](#signing-for-a-device).
 - `RF_*` variables of the shell are given to the app (`RF_PLATFORM_LOG=1`,
   `RF_VERBOSE=1`, `RF_SHOW_FPS=1`, ...).
 - `--plist extra.plist` adds keys to the Info.plist: usage texts
@@ -188,6 +183,95 @@ headless backend. The UIKit calls are type-checked (compiled in place of
 the macOS backend for `aarch64-apple-darwin`): **nothing of this ran on a
 device or in the simulator yet.** What to try is in the list at the end
 of this page (10 to 17).
+
+## Signing for a device
+
+A device build is signed with a development provisioning profile. The
+profile must fit the app: its bundle id (the same id, or a wildcard such as
+`com.renderfi.*`, or `*`), the connected device, every capability the app
+uses (Associated Domains for `--associated-domain`), and a certificate
+whose key is in the keychain. It must not be expired. The script looks in
+Xcode's folders (`~/Library/Developer/Xcode/UserData/Provisioning Profiles`
+and `~/Library/MobileDevice/Provisioning Profiles`) and takes the profile
+that fits best: the same id first, then the newest. It prints the profile
+and the identity it used:
+
+```text
+== profile iOS Team Provisioning Profile: com.example.notes (8c1f0a2e-....mobileprovision)
+== identity 3F2A... (Apple Development: Jane Doe (AB12CD34EF))
+```
+
+**When no profile fits, the script makes one (automatic signing).** An
+Xcode project does this through Xcode's automatic signing; a renderfi app
+has no Xcode project, so the script writes a small one for it in
+`out/ios/signing/<bundle id>/`: one iOS app target with the app's bundle
+id, the team, `CODE_SIGN_STYLE = Automatic`, `RF_IOS_MIN` as the oldest
+iOS, and an entitlements file with exactly the entitlements the script
+adds to the app (the `webcredentials:` domains of `--associated-domain`).
+Then it builds that project once:
+
+```sh
+xcodebuild -project out/ios/signing/<bundle id>/Signing.xcodeproj -scheme Signing \
+    -configuration Debug -destination id=<device UDID> \
+    -allowProvisioningUpdates -allowProvisioningDeviceRegistration build CODE_SIGNING_ALLOWED=YES
+```
+
+Xcode registers the device with the team, adds the capabilities to the
+app id, and puts a new development profile into its folder. The script
+then searches again, takes that profile and signs the renderfi app with
+it. The output of `xcodebuild` goes to
+`out/ios/signing/<bundle id>/xcodebuild.log`; when it fails, the script
+shows the end of the log and the usual causes.
+
+What you do once:
+
+- **An Apple account in Xcode**: Xcode > Settings > Accounts > +. A free
+  account works for development (its profiles expire after 7 days; the
+  script then makes a new one).
+- **Developer Mode on the device**: Settings > Privacy & Security >
+  Developer Mode, then restart the device.
+- **Pair the device**: connect it with a cable, unlock it, and tap Trust.
+
+The team comes from `RF_IOS_TEAM`, else from the "Apple Development"
+certificate in the keychain (the OU of its subject), else from the
+profiles in Xcode's folders. When there are several teams the script
+lists them and asks for `RF_IOS_TEAM`. The team id is in Xcode > Settings
+> Accounts. A bundle id that another team has registered cannot be used:
+set `RF_IOS_BUNDLE_ID` to an id of your own.
+
+| option or variable | what it does |
+|---|---|
+| `--auto-sign`, `RF_IOS_AUTO_SIGN=1` | make a new profile even when one fits |
+| `--no-auto-sign`, `RF_IOS_AUTO_SIGN=0` | never make a profile: stop and say what the closest profiles lack |
+| `RF_IOS_TEAM` | the team for automatic signing |
+| `RF_IOS_PROFILE` | this profile and no search (what it lacks is a warning; no Associated Domains with `--associated-domain` stops the build) |
+| `RF_IOS_SIGN` | this signing identity (its SHA-1 or its name) |
+| `RF_IOS_DEVICE` | the device (its UDID or name); default: the first paired iPhone or iPad |
+| `RF_IOS_BUNDLE_ID` | the bundle id (default `com.renderfi.<bin>`) |
+
+When no profile fits and automatic signing is off or fails, the script
+lists the closest profiles, ranked by how little they lack, and what each
+one lacks:
+
+```text
+build_ios: no development profile fits net.example.notes with the device Jane's iPhone and the Associated Domains capability.
+The closest ones, and what each lacks:
+  net.example.notes development profile cff380d9 (Notes dev): does not list this device (Jane's iPhone)
+  net.example.* development profile 4b1e2a90 (Team wildcard): wildcard, cannot have Associated Domains
+  net.example.notes profile a07c33d1 (Notes Store): a Store (distribution) profile, not a development one; does not list this device (Jane's iPhone)
+```
+
+Other reasons it gives: `expired <date>`, `no Associated Domains
+capability`, `its certificate is not in the keychain`, `of the team <id>,
+not <id> (RF_IOS_TEAM)`. The device is found with `xcrun devicectl list
+devices`; the profile must list its UDID (a device build without a
+connected device does not check the device).
+
+`scripts/ios/signing.py` reads the profiles, picks one, explains the near
+misses and writes the Xcode project. `scripts/tests/build_ios_signing.sh`
+tests all of it on any system with fake Mac tools (a fake `xcodebuild`
+"downloads" a profile). **The real `xcodebuild` step has not been run on
+a Mac yet.**
 
 ## Profile and inspect from the desktop
 
