@@ -661,6 +661,35 @@ fn a_fixed_picture_in_a_scrolled_box_stays_decoded() {
     }
 }
 
+/// Gap 560: a picture in an absolute box inside a scroll box, whose
+/// containing block is outside the scroll box, does not scroll with it
+/// (CSS: the scroll box is not on its containing block chain). The image
+/// cache places it where it is drawn: it stays decoded while the scroll
+/// box scrolls far.
+#[test]
+fn an_escaped_picture_in_a_scrolled_box_stays_decoded() {
+    let net = net();
+    let markup = r#"<link rel="preset" href="html"><body style="margin: 0"><div style="position: relative; width: 412px; height: 839px">
+        <div id="list" style="width: 412px; height: 839px; overflow: scroll">
+            <div style="height: 10000px"></div>
+            <img id="p" src="http://h/0.qoi" style="position: absolute; left: 0; top: 0; width: 412px; height: 300px">
+        </div></div></body>"#;
+    let mut ui = page(&net, markup);
+    ui.set_time(0.0);
+    ui.set_image_unused_time(Some(2.0));
+    let list = ui.find("list").unwrap();
+    let full = |ui: &Ui| ui.image_pixel_size("http://h/0.qoi").is_some_and(|(w, _)| w > 8);
+    settle(&mut ui, &net, |ui| full(ui));
+    assert!(ui.scroll_to(list, crate::ScrollOptions { y: Some(4000.0), behavior: crate::ScrollBehavior::Instant, ..Default::default() }));
+    for f in 1..=300 {
+        ui.set_time(f as f64 / 60.0);
+        ui.update(412.0, 839.0);
+        assert!(full(&ui), "frame {f}: the picture on screen was dropped: {:?}", ui.image_pixel_size("http://h/0.qoi"));
+    }
+    let p = ui.find("p").unwrap();
+    assert_eq!(ui.screen_rect(p).map(|r| r.y), Some(0.0));
+}
+
 /// `Ui::image_state` follows a picture from not known to decoded, dropped
 /// and decoded again.
 #[test]

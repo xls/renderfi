@@ -1,0 +1,15 @@
+<!-- Gap 560: an absolutely positioned box whose containing block is outside an overflow: hidden ancestor is
+     clipped by that ancestor. CSS 2 (11.1.1): overflow clips descendants whose containing block is the
+     element or inside it; an abs box positioned against a relative grandparent is not clipped by a plain
+     (non-positioned) parent with overflow: hidden.
+     Chromium: the red circle shows at the left of the row. renderfi: it is clipped away (nothing shows).
+     The web: the slip's call number (slip.css `.slip-calls .slr-n` inside `.slr-q`, which clamps with overflow: hidden). -->
+<link rel="preset" href="html">
+<body style="margin: 0; background: #eee">
+  <div style="position: relative; margin: 20px; padding: 10px 10px 10px 50px; background: white; width: 260px">
+    <span style="display: block; overflow: hidden; height: 20px">
+      <b id="n" style="position: absolute; left: 10px; top: 6px; width: 28px; height: 28px; border-radius: 14px; background: red"></b>
+      A question on one line
+    </span>
+  </div>
+</body>

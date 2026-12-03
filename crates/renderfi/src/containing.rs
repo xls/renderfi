@@ -226,4 +226,91 @@ impl FrameState {
         let placed = self.local.borrow().rects.get(i).copied().flatten().map_or(want, |l| l.rect);
         self.cb_static.insert(node, (from_layout, placed));
     }
+
+    /// Gap 560: make `escapes` again, after the styles and before the
+    /// layout, when the tree or a style changed (`restyled`). CSS clips a
+    /// box by the boxes on its containing block chain only: an absolute
+    /// box whose containing block is above a box that clips (`overflow`)
+    /// shows outside that box and does not scroll with it. A node that
+    /// comes in or leaves goes into `restyled` with a new layout style
+    /// (its parent's scroll size changes: `placed_later`) and is lifted
+    /// again (`lift_positioned`). Costs the absolute boxes of a web page,
+    /// each up to its containing block (nearly always its parent).
+    pub(super) fn find_escapes(&mut self, ctx: &Context, restyled: &mut Vec<(NodeId, Option<bool>)>) {
+        let version = ctx.structure_version();
+        if restyled.is_empty() && version == self.escapes_tree {
+            return;
+        }
+        if version != self.escapes_tree {
+            self.abs_web.retain(|&n| ctx.node(n).is_some());
+            self.escapes_tree = version;
+        }
+        if self.abs_web.is_empty() && self.escapes.is_empty() {
+            return;
+        }
+        let mut now: FastMap<NodeId, (NodeId, Vec<NodeId>)> = FastMap::default();
+        for &n in &self.abs_web {
+            if let Some(found) = self.escaped_from(ctx, n) {
+                now.insert(n, found);
+            }
+        }
+        if now == self.escapes {
+            return;
+        }
+        let flipped: Vec<NodeId> = now.keys().filter(|n| !self.escapes.contains_key(n)).chain(self.escapes.keys().filter(|n| !now.contains_key(n))).copied().collect();
+        self.escapes = now;
+        for n in flipped {
+            if let Some(l) = n.index().and_then(|i| self.layouts.get_mut(i)).and_then(|l| l.as_mut()).filter(|l| l.id == n) {
+                let later = self.escapes.contains_key(&n) || l.style.anchor.as_ref().is_some_and(|a| a.places());
+                if l.style.layout.placed_later != later {
+                    Arc::make_mut(&mut l.style).layout.placed_later = later;
+                    restyled.push((n, Some(false)));
+                }
+            }
+            self.positioned_dirty = true;
+            self.lift_changed.push(n);
+            self.kept.touch(n);
+        }
+        // (which boxes do not clip a lifted node is found with the layers)
+        self.layers_key = None;
+    }
+
+    /// The containing block of the absolute box `node` of a web page and
+    /// the boxes between them that clip, when there are any (see
+    /// `escapes`). A fixed box under a transform (placed as an absolute
+    /// one) has the nearest box that holds fixed boxes as its block.
+    fn escaped_from(&self, ctx: &Context, node: NodeId) -> Option<(NodeId, Vec<NodeId>)> {
+        // (the styles of this update: a new node has no place yet)
+        let styled = |n: NodeId| n.index().and_then(|i| self.layouts.get(i)).and_then(|l| l.as_ref()).filter(|l| l.id == n);
+        let fixed = !self.declared_fixed.is_empty() && self.declared_fixed.contains(&node);
+        let mut clippers = Vec::new();
+        let mut cur = ctx.node(node)?.parent;
+        while let Some(p) = cur {
+            let parent = ctx.node(p)?.parent;
+            let l = styled(p)?;
+            let no_box = l.is_span || l.style.contents_box || l.style.layout.display == L::Display::Contents;
+            // (as `holds_absolute`)
+            let holds = parent.is_none()
+                || match fixed {
+                    true => holds_fixed(&l.style),
+                    false => {
+                        !no_box && (l.style.positioned || l.style.layout.position != L::Position::Relative || holds_fixed(&l.style) || self.placing.contains(&p) || !ctx.registry().get(ctx.node(p)?.ty).and_then(|t| ctx.atom_name(t.name)).is_some_and(|n| crate::html::is_element(&n)))
+                    }
+                };
+            if holds {
+                return (!clippers.is_empty()).then_some((p, clippers));
+            }
+            if !no_box && clips(&l.style) {
+                clippers.push(p);
+            }
+            cur = parent;
+        }
+        None
+    }
+}
+
+/// Does a box with this style clip what is inside it (`overflow` other
+/// than `visible`, on one axis or both)?
+pub(super) fn clips(cs: &ComputedStyle) -> bool {
+    cs.paint.clip || cs.scroll.axes & (style::ScrollStyle::CLIP_X | style::ScrollStyle::CLIP_Y) != 0
 }

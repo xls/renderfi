@@ -1,0 +1,52 @@
+<!-- Gap 560: a box with overflow clips only the boxes whose containing block is the box or inside it
+     (CSS 2, 11.1.1; CSS Overflow 3). The cases, one per row of 80 px (the last of 120):
+     #e1  absolute, its containing block above the box that clips: drawn whole (Chromium: red at 25 25)
+     #e2  absolute in a box that clips and is positioned itself: clipped (nothing at 25 105)
+     #e3  absolute with its containing block between it and the box that clips: clipped (nothing at 25 185)
+     #e4  fixed in a box that clips: drawn (red at 25 265)
+     #e5  fixed in a box that clips and has a transform (its containing block): clipped (nothing at 25 345)
+     #e6  fixed in a box that clips, under a transform above that box: drawn (red at 25 425)
+     #e7  absolute in a scroll container, its containing block outside it: drawn, it does not scroll with
+          the container, and it adds nothing to the container's scroll width (Chromium: #sc scrollWidth 100).
+          #sc scrolled by 50 px: the green band of #tall at y 480 to 530, #e7 still at y 490 (red at 265 505) -->
+<link rel="preset" href="html">
+<body style="margin: 0; background: #eee">
+  <div style="position: relative; height: 80px">
+    <div id="clip1" style="overflow: hidden; margin-left: 100px; width: 100px; height: 40px; background: white">
+      <div id="e1" style="position: absolute; left: 10px; top: 10px; width: 30px; height: 30px; background: #f00"></div>
+    </div>
+  </div>
+  <div style="height: 80px">
+    <div style="position: relative; overflow: hidden; margin-left: 100px; width: 100px; height: 40px; background: white">
+      <div id="e2" style="position: absolute; left: -90px; top: 10px; width: 30px; height: 30px; background: #f00"></div>
+    </div>
+  </div>
+  <div style="position: relative; height: 80px">
+    <div style="overflow: hidden; margin-left: 100px; width: 100px; height: 40px; background: white">
+      <div style="position: relative; height: 40px">
+        <div id="e3" style="position: absolute; left: -90px; top: 10px; width: 30px; height: 30px; background: #f00"></div>
+      </div>
+    </div>
+  </div>
+  <div style="height: 80px">
+    <div style="overflow: hidden; margin-left: 100px; width: 100px; height: 40px; background: white">
+      <div id="e4" style="position: fixed; left: 10px; top: 250px; width: 30px; height: 30px; background: #f00"></div>
+    </div>
+  </div>
+  <div style="height: 80px">
+    <div style="overflow: hidden; transform: translateX(0); margin-left: 100px; width: 100px; height: 40px; background: white">
+      <div id="e5" style="position: fixed; left: -90px; top: 10px; width: 30px; height: 30px; background: #f00"></div>
+    </div>
+  </div>
+  <div style="height: 80px; transform: translateX(0)">
+    <div style="overflow: hidden; margin-left: 100px; width: 100px; height: 40px; background: white">
+      <div id="e6" style="position: fixed; left: 10px; top: 10px; width: 30px; height: 30px; background: #f00"></div>
+    </div>
+  </div>
+  <div style="position: relative; height: 120px">
+    <div id="sc" style="overflow: auto; margin-left: 100px; width: 100px; height: 60px; background: white">
+      <div id="tall" style="height: 200px; background: linear-gradient(#fff 0 50px, #00a000 50px 100px, #fff 100px)"></div>
+      <div id="e7" style="position: absolute; left: 250px; top: 10px; width: 30px; height: 30px; background: #f00"></div>
+    </div>
+  </div>
+</body>
