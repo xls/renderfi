@@ -815,6 +815,8 @@ struct HitDead {
     at: FastMap<NodeId, u32>,
     /// Nodes marked in this hit test.
     count: usize,
+    /// `lift_unsettled` for this hit test, made when a layer asks first.
+    unsettled: Option<FastSet<NodeId>>,
 }
 
 impl HitDead {
@@ -825,6 +827,7 @@ impl HitDead {
             self.stamp = 1;
         }
         self.count = 0;
+        self.unsettled = None;
     }
 
     fn mark(&mut self, node: NodeId) {
@@ -14354,13 +14357,45 @@ impl FrameState {
     #[allow(clippy::too_many_arguments)]
     fn lifted_far(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, from: NodeId, off: (f32, f32), clip: Bounds, target: NodeId, between: &mut Between, ink: &mut Vec<(u32, Bounds)>) -> bool {
         let Some(parent) = ctx.node(target).and_then(|n| n.parent) else { return false };
-        // (a node that a box between does not clip: not known, gap 560)
-        if !self.lift_skips.is_empty() && self.lift_skips.contains_key(&target) {
-            return false;
-        }
         self.far_tests.set(self.far_tests.get() + 1);
-        let Some((off, clip)) = self.between_at(ctx, scroll, from, off, clip, parent, between) else { return false };
+        // (a node that boxes between do not clip, gap 560: their clips and
+        // scroll offsets are left out, as the walk toward it does)
+        let skips = if self.lift_skips.is_empty() { None } else { self.lift_skips.get(&target) };
+        let at = match skips {
+            None => self.between_at(ctx, scroll, from, off, clip, parent, between),
+            Some(skips) => self.between_skipping(ctx, scroll, from, off, clip, parent, skips, between),
+        };
+        let Some((off, clip)) = at else { return false };
         outside(self.ink_of(ctx, ink, target), off, clip)
+    }
+
+    /// `between_at` for the parent of a lifted node that the boxes of
+    /// `skips` do not clip nor scroll (gap 560; the last is the one at
+    /// the top). The way down to the box above the last is the one the
+    /// other nodes of the layer share; below it each node of the way is
+    /// worked out for this node alone.
+    #[allow(clippy::too_many_arguments)]
+    fn between_skipping(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, from: NodeId, off: (f32, f32), clip: Bounds, parent: NodeId, skips: &[NodeId], between: &mut Between) -> Option<((f32, f32), Bounds)> {
+        let top = *skips.last()?;
+        let above = ctx.node(top)?.parent?;
+        // the nodes from `parent` up to `top` (none of them is `from`)
+        let mut way: Vec<NodeId> = Vec::new();
+        let mut cur = parent;
+        loop {
+            if cur == from {
+                return None;
+            }
+            way.push(cur);
+            if cur == top {
+                break;
+            }
+            cur = ctx.node(cur)?.parent?;
+        }
+        let mut at = self.between_at(ctx, scroll, from, off, clip, above, between)?;
+        for &p in way.iter().rev() {
+            at = self.between_step(ctx, scroll, p, at, !skips.contains(&p))?;
+        }
+        Some(at)
     }
 
     /// The scroll offset and the clip of the children of `node`, drawn
@@ -14386,38 +14421,49 @@ impl FrameState {
             cur = ctx.node(cur).and_then(|n| n.parent)?;
         };
         for &p in path.iter().rev() {
-            at = at.and_then(|(mut off, mut clip)| {
-                let pl = self.layout(p)?;
-                let ps = &pl.style.paint;
-                // (a lifted node between is drawn at its layout place: it
-                // moves nothing)
-                if pl.transform_animating || pl.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || pl.placing().is_some() || pl.child_space().is_some() || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p)) {
-                    return None;
-                }
-                // a transform between: the clip seen from inside it
-                if ps.transform.is_some() {
-                    match self.placement(ctx, scroll, p, pl, off)? {
-                        Placement::Offset(moved) => off = moved,
-                        Placement::Matrix(m) => {
-                            let inv = rf_render::invert(&m)?;
-                            if clip != ALL {
-                                clip = bounds_of(rf_render::map_rect(&inv, &Rect::new(clip[0], clip[1], clip[2] - clip[0], clip[3] - clip[1])));
-                            }
-                        }
-                        Placement::Space { .. } => return None,
-                    }
-                }
-                if !ps.clip {
-                    return Some((off, clip));
-                }
-                let r = pl.rect;
-                let clip = intersection(clip, [r.x - off.0, r.y - off.1, r.x + r.width - off.0, r.y + r.height - off.1]);
-                let off = scroll.get(&p).map_or(off, |s| (off.0 + s.0, off.1 + s.1));
-                Some((off, clip))
-            });
+            at = at.and_then(|at| self.between_step(ctx, scroll, p, at, true));
             between.insert(p, at);
         }
         at
+    }
+
+    /// One node of the way of `between_at`: the scroll offset and the clip
+    /// of the children of `p`, from those of `p`. `clips`: false for a box
+    /// that neither clips nor scrolls the node walked to (gap 560).
+    fn between_step(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, p: NodeId, (mut off, mut clip): ((f32, f32), Bounds), clips: bool) -> Option<((f32, f32), Bounds)> {
+        let pl = self.layout(p)?;
+        // (a span between is passed on the way: it neither moves nor clips
+        // what is drawn from a layer above it, as the walks toward a
+        // lifted node do)
+        if pl.is_span {
+            return Some((off, clip));
+        }
+        let ps = &pl.style.paint;
+        // (a lifted node between is drawn at its layout place: it
+        // moves nothing)
+        if pl.transform_animating || pl.layout_animating || ps.opacity < 1.0 || ps.effects.is_some() || pl.placing().is_some() || pl.child_space().is_some() || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p)) {
+            return None;
+        }
+        // a transform between: the clip seen from inside it
+        if ps.transform.is_some() {
+            match self.placement(ctx, scroll, p, pl, off)? {
+                Placement::Offset(moved) => off = moved,
+                Placement::Matrix(m) => {
+                    let inv = rf_render::invert(&m)?;
+                    if clip != ALL {
+                        clip = bounds_of(rf_render::map_rect(&inv, &Rect::new(clip[0], clip[1], clip[2] - clip[0], clip[3] - clip[1])));
+                    }
+                }
+                Placement::Space { .. } => return None,
+            }
+        }
+        if !ps.clip || !clips {
+            return Some((off, clip));
+        }
+        let r = pl.rect;
+        let clip = intersection(clip, [r.x - off.0, r.y - off.1, r.x + r.width - off.0, r.y + r.height - off.1]);
+        let off = scroll.get(&p).map_or(off, |s| (off.0 + s.0, off.1 + s.1));
+        Some((off, clip))
     }
 
     /// For the image cache (image_cache.rs): the `image` nodes that are on
@@ -14790,6 +14836,35 @@ impl FrameState {
             return toward(to);
         }
         let layer = if layered { self.layers.get(&id) } else { None };
+        // (the chunks of the layer whose ink is far from the point are not
+        // walked to, nor a lifted node whose ink is: as in the display
+        // list, `chunk_far` and `lifted_far` with the point as the clip.
+        // Boxes that escape a clip to a place far off the page cost
+        // nothing. Each node of a chunk that is not far is tested too: what
+        // is walked to does not hang on where the chunks were cut)
+        let point: Bounds = [x, y, x, y];
+        let between: RefCell<Between> = RefCell::new((FastMap::default(), Vec::new()));
+        let far_chunks: Vec<bool> = match layer {
+            Some(layer) if prune && ctx.structure_version() == self.lift_tree && !self.lift_full => {
+                if self.hit_dead.borrow().unsettled.is_none() {
+                    let unsettled = self.lift_unsettled(ctx, scroll);
+                    self.hit_dead.borrow_mut().unsettled = Some(unsettled);
+                }
+                let dead = self.hit_dead.borrow();
+                let unsettled = dead.unsettled.as_ref().expect("made above");
+                let mut ink = std::mem::take(&mut self.ink.borrow_mut().at);
+                let far = layer.chunks.iter().map(|c| self.chunk_far(ctx, scroll, id, child_off, point, c, &mut between.borrow_mut(), &mut ink, unsettled)).collect();
+                self.ink.borrow_mut().at = ink;
+                far
+            }
+            _ => Vec::new(),
+        };
+        let far_one = |e: &Lifted| {
+            let mut ink = std::mem::take(&mut self.ink.borrow_mut().at);
+            let far = self.lifted_far(ctx, scroll, id, child_off, point, e.node, &mut between.borrow_mut(), &mut ink);
+            self.ink.borrow_mut().at = ink;
+            far
+        };
         // (a lifted node below a node this hit test found it cannot hit
         // is not walked to: a feed of cards with a badge each costs one
         // walk to each card near the point, not one to each badge)
@@ -14797,13 +14872,16 @@ impl FrameState {
             true => self.hit(ctx, scroll, e.node, x, y, (0.0, 0.0), all, Visit::Lifted, None),
             // (a box between that does not clip the node: its mark does not count, gap 560)
             false if prune && (self.lift_skips.is_empty() || !self.lift_skips.contains_key(&e.node)) && self.hit_dead.borrow().below(ctx, e.node, id) => None,
+            false if prune && far_one(e) => None,
             false => toward(e.node),
         };
         // (as in the display list: a lifted node moved since the last update
         // is left out where its layer no longer holds)
         let tree = ctx.tree();
         let lifted = |e: &Lifted| if (e.fixed && tree.is_ancestor(e.node, id)) || (!e.fixed && (e.node == id || !tree.is_ancestor(id, e.node))) { None } else { lifted(e) };
-        if let Some(h) = layer.and_then(|layer| layer.iter().rev().filter(|e| e.z >= 0).find_map(lifted)) {
+        // (the entries of the chunks that are not far, last first)
+        let entries = || layer.into_iter().flat_map(|layer| layer.chunks.iter().enumerate().rev().filter(|(k, _)| far_chunks.get(*k) != Some(&true)).flat_map(|(_, c)| c.entries.iter().rev()));
+        if let Some(h) = entries().filter(|e| e.z >= 0).find_map(lifted) {
             return Some(h);
         }
         // children paint after their parent, so the last child is on top
@@ -14859,7 +14937,7 @@ impl FrameState {
                 return Some(h);
             }
         }
-        if let Some(h) = layer.and_then(|layer| layer.iter().rev().filter(|e| e.z < 0).find_map(lifted)) {
+        if let Some(h) = entries().filter(|e| e.z < 0).find_map(lifted) {
             return Some(h);
         }
         // (a hidden node, `visibility`, has a box but nothing to hit; a

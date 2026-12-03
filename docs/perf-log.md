@@ -2944,6 +2944,66 @@ the place to fix and a seed; `RF_KNOWN=1` puts them back):
   layout and paint (120 pulsing rows below the fold: 600 nodes styled
   and 120 laid out a frame).
 
+### 24. Lifted boxes that are hidden or far off the page (2026-12-03)
+
+Two findings of the guard (section 23), fixed, and taken out of
+`known()`: the guard now puts this content into its pages.
+
+**Lifted boxes in `display: none`.** A box with a `z-index` inside a
+`display: none` box stayed on the list of lifted boxes of its stacking
+context. Every repaint walked toward it: one node painted for each
+hidden box (120 hidden badges: 120 more nodes painted in a frame with a
+change). Now `lift_entry` (`src/lift.rs`) stops at a `display: none`
+box on its way up, as it did for a fixed box: the node is in no list.
+The key of each node on the path (`lift_key`) has its display, so the
+lists follow when a box is hidden or shown; the tests compare the lists
+with lists made from all lifted nodes after each update, as before.
+
+**Boxes that escape a clip far off the page.** An absolute box whose
+containing block is above a box that clips (gap 560) was never left
+out: `lifted_far` gave up on it, and its chunk had no frame. 120 such
+boxes 7,000 px to the left: nodes painted 466 -> 6,706 and display list
+commands 1,326 -> 7,566 in a frame; the hit test visited 22 -> 262
+nodes (another page: 25 -> 1,465). Now:
+
+- `lifted_far` works out the clip and the scroll offset of the node's
+  parent without the boxes that do not clip it (`between_skipping`):
+  the way down to the box above the topmost of them is shared with the
+  other nodes of the layer; the rest is walked for the node alone.
+- `lift_entry` finds a frame for such a node too: the boxes it escapes
+  do not scroll it, so they are no frame of it, and the walk goes past
+  them to the next scroll container or the context. So the boxes far
+  off are in chunks of 32, tested as one.
+- The hit test tests the chunks of a layer against the point as the
+  display list tests them against the clip (`chunk_far` with the point
+  as the clip), then each node of a chunk that is not far
+  (`lifted_far`). What the hit test walks to does not hang on where the
+  chunks were cut: a test of the chunk alone gave other counts for the
+  same page after other landings.
+
+The guard's boxes far off now sit side by side at the height of the
+box in view, and that box has a text as they do. The ink of a box holds
+the lifted boxes inside it, also those that escape it: boxes spread
+above and below the view (or a text that reaches 3 px higher) made the
+box above them reach the view, one node painted for the section, not
+one per box.
+
+Count tests: `boxes_that_escape_a_clip_far_off_the_page_cost_nothing`
+and `lifted_boxes_in_a_hidden_box_are_in_no_list` in
+`src/clip_chain_tests.rs` (a repaint and two hit tests: the same nodes
+painted, commands and hit test visits with 0 and with 120 boxes).
+`RF_CASES=2000` of the guard: passed (63 s).
+
+Not done:
+
+- The ink of a box holds the lifted boxes inside it. Below a turned box
+  (a 2D rotation) boxes far to the side turn up or down with it, and the
+  box around the ink of the boxes above them reaches the view: those
+  boxes (one node each) are walked. Left in `known()`
+  (RF_SEED=1985573260227007242).
+- Below a 3D or a moving transform the boxes that escape far off are
+  still painted (the work of section 23's other entries).
+
 ## Tried, and what came of it
 
 | What | Result |

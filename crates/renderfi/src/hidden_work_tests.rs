@@ -300,17 +300,7 @@ fn known(sec: &Section, mut rows: Rows) -> (Rows, bool, bool) {
         return (rows, sec.observed, true);
     }
     let mut observed = sec.observed;
-    // A box lifted with `z-index` inside a `display: none` box is still on
-    // the list of lifted boxes of its stacking context (layers.rs,
-    // `build_layers`): every repaint walks toward it, one node painted per
-    // hidden box (RF_SEED=17368064666056540878).
-    if matches!(sec.hide, Hide::None | Hide::Details | Hide::Dialog | Hide::Tabs) {
-        rows.badge = false;
-    }
-    // Absolute boxes with a `z-index` that escape a clip (gap 560) to a
-    // place far off the page are painted, and visited by the hit test, in
-    // every frame (layers.rs, `lifted_far`; RF_SEED=13353568235399939987).
-    let mut any = sec.hide != Hide::Escape;
+    let mut any = true;
     // Below a 3D transform with `preserve-3d` nothing is left out: the
     // display list paints the rows far out of view (RF_SEED=3540236074420770762),
     // lifted boxes far below the view are walked by every repaint
@@ -324,10 +314,20 @@ fn known(sec: &Section, mut rows: Rows) -> (Rows, bool, bool) {
     // far below the view are walked by every repaint
     // (RF_SEED=872793024414471866) and the image cache places every picture
     // one by one. The display list leaves out nothing there that no box
-    // clips: the rows moved far away are painted (RF_SEED=15937175698344764638).
+    // clips: the rows moved far away are painted (RF_SEED=15937175698344764638),
+    // and so are the boxes that escape a clip to a place far off the page
+    // (RF_SEED=12626616760418514032).
     if sec.wraps.contains(&Wrap::Persp3d) {
         (rows.badge, rows.picture) = (false, false);
-        any &= sec.hide != Hide::Far;
+        any &= !matches!(sec.hide, Hide::Far | Hide::Escape);
+    }
+    // The ink of a box holds the lifted boxes inside it, also those that
+    // escape a clip (frame.rs, `ink_of`). Below a turned box the boxes far
+    // to the side turn up or down with it: the box around the ink of the
+    // boxes above them reaches the view, and those boxes are walked (one
+    // node each, not one per box far away; RF_SEED=1985573260227007242).
+    if sec.wraps.contains(&Wrap::Rotate) {
+        any &= sec.hide != Hide::Escape;
     }
     // Below a transform (2D or 3D, at rest or moving) the intersection
     // observers measure every node: `near_nodes` stops leaving out what is
@@ -345,10 +345,11 @@ fn known(sec: &Section, mut rows: Rows) -> (Rows, bool, bool) {
     // Below a transform that moves (an animation) nothing is left out: the
     // display list holds the rows far out of view in every frame
     // (RF_SEED=8564424913581279706), and lifted boxes below the view are
-    // painted in every frame (RF_SEED=9041309615108247043).
+    // painted in every frame (RF_SEED=9041309615108247043), as are the boxes
+    // that escape a clip to a place far off the page.
     if sec.wraps.contains(&Wrap::Spin) {
         rows.badge = false;
-        any &= sec.hide != Hide::Far;
+        any &= !matches!(sec.hide, Hide::Far | Hide::Escape);
     }
     (known_moving(rows), observed, any)
 }
@@ -535,12 +536,18 @@ impl Out<'_> {
                 self.open("esc-clip", None);
                 self.rows(2, rows, obs);
                 // escapes the clip: its containing block is the section
+                // (with a text as the boxes far away have: the ink of the
+                // boxes above holds theirs, a text reaches above its box)
                 self.open("esc", None);
+                self.text("t", "near");
                 self.close();
                 if self.extra {
+                    // (side by side, at the height of the box in view: the
+                    // ink of the boxes above them holds them, and a box that
+                    // holds ink above and below the view is not left out)
                     for i in 0..EXTRA {
                         let tag = if html { "div" } else { "box" };
-                        let _ = write!(self.s, r#"<{tag} class="esc away" style="top: {}px">"#, 40 * i);
+                        let _ = write!(self.s, r#"<{tag} class="esc away" style="left: {}px">"#, -7000 - 200 * i as i32);
                         self.text("t", "far");
                         self.close();
                     }
