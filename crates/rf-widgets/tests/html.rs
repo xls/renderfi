@@ -607,3 +607,63 @@ fn a_number_input_asks_for_the_decimal_keyboard() {
     let hints = t.ui.text_input_hints().expect("the inner field takes text");
     assert_eq!((hints.keyboard, hints.enter), (renderfi::Keyboard::Decimal, renderfi::EnterKey::Done));
 }
+
+/// A date field takes its font, color and letter spacing from the page's
+/// rules as a text field does (Litty gap 592: it was monospace), and the
+/// page's `:focus` style, not a skin box, shows the focus.
+#[test]
+fn a_date_input_takes_the_font_and_color_of_the_page() {
+    let t = Test::open(
+        r#"<link rel="preset" href="html">
+<body>
+  <style>
+    .text-input { font: 15px "Noto Serif", serif; font-weight: 600; letter-spacing: 1px; color: #123456; width: 220px }
+    .text-input:focus { outline: none; box-shadow: 0 0 0 3px #ff0000 }
+  </style>
+  <input id="t" class="text-input" type="text" value="x">
+  <input id="d" class="text-input" type="date" value="2026-12-03">
+</body>"#,
+    );
+    for p in ["font-family", "font-size", "font-weight", "letter-spacing", "color"] {
+        let want = t.computed(&css("#t"), p);
+        assert_eq!(t.computed(&css("#d"), p), want, "the picker {p}");
+        assert_eq!(t.computed(&css("#d date-input"), p), want, "the field {p}");
+    }
+}
+
+/// The picker has `:focus` while its field is typed in: a page's rule
+/// shows the focus (and `outline: none` turns the skin's ring off), the
+/// skin's ring shows when the page has no rule; both as on a text input.
+#[test]
+fn a_date_input_shows_the_page_focus_style() {
+    let mut t = Test::open(
+        r#"<link rel="preset" href="html">
+<body>
+  <style>
+    .text-input { width: 220px }
+    .text-input:focus { outline: none; box-shadow: 0 0 0 3px #ff0000 }
+  </style>
+  <input id="t" class="text-input" type="text">
+  <input id="d" class="text-input" type="date">
+  <input id="plain" type="date">
+</body>"#,
+    );
+    let shadow = |t: &Test, sel: &str| t.ui.format_value(&t.computed(&css(sel), "box-shadow"));
+    let none = shadow(&t, "#d");
+    t.focus(&css("#d date-input"));
+    t.frame();
+    assert!(t.is_focused(&css("#d")));
+    let page = shadow(&t, "#t");
+    t.focus(&css("#t"));
+    t.frame();
+    let page_text = shadow(&t, "#t");
+    t.focus(&css("#d date-input"));
+    t.frame();
+    assert_ne!(shadow(&t, "#d"), none, "the page's focus style reaches the date field");
+    assert_eq!(shadow(&t, "#d"), page_text, "as a text input has it ({page})");
+    assert!(shadow(&t, "#d").contains("255") || shadow(&t, "#d").contains("ff0000"), "{}", shadow(&t, "#d"));
+    // no rule of the page: the skin's ring (the same as a button's)
+    t.focus(&css("#plain date-input"));
+    t.frame();
+    assert!(!shadow(&t, "#plain").is_empty() && shadow(&t, "#plain") != "none", "{}", shadow(&t, "#plain"));
+}
