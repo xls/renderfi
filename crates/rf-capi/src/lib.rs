@@ -1786,6 +1786,29 @@ pub unsafe extern "C" fn rfWarmImage(context: RfContext, src: *const c_char, src
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfGetImageState(context: RfContext, src: *const c_char, srcLength: usize, pState: *mut RfImageState) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(src) = (unsafe { str_arg(src, srcLength) }) else { return crate::bad_text("src") };
+        let Some(out) = (unsafe { pState.as_mut() }) else { return crate::null_arg("pState") };
+        if src.is_empty() {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfGetImageState: an empty src");
+        }
+        *out = match ui.image_state(src) {
+            renderfi::ImageState::Missing => RF_IMAGE_STATE_MISSING,
+            renderfi::ImageState::Loading => RF_IMAGE_STATE_LOADING,
+            renderfi::ImageState::Dropped => RF_IMAGE_STATE_DROPPED,
+            renderfi::ImageState::Decoded => RF_IMAGE_STATE_DECODED,
+            renderfi::ImageState::Failed => RF_IMAGE_STATE_FAILED,
+        };
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfKeepImage(context: RfContext, src: *const c_char, srcLength: usize) -> RfResult {
     guard(|| {
         let (_, ui) = match unsafe { owner_ui(context) } {

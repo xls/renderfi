@@ -166,6 +166,12 @@ enum RfScrollBehavior
   RF_SCROLL_BEHAVIOR_AUTO 0
   RF_SCROLL_BEHAVIOR_SMOOTH 1
   RF_SCROLL_BEHAVIOR_INSTANT 2
+enum RfImageState
+  RF_IMAGE_STATE_MISSING 0
+  RF_IMAGE_STATE_LOADING 1
+  RF_IMAGE_STATE_DROPPED 2
+  RF_IMAGE_STATE_DECODED 3
+  RF_IMAGE_STATE_FAILED 4
 enum RfScrollAlign
   RF_SCROLL_ALIGN_NEAREST 0
   RF_SCROLL_ALIGN_START 1
@@ -929,6 +935,7 @@ fn rfLoadLanguageFile(RfContext, const char*, size_t, const char*, size_t) -> Rf
 fn rfAssetsPending(RfContext, uint32_t*) -> RfResult
 fn rfSetImageBudget(RfContext, uint64_t) -> RfResult
 fn rfWarmImage(RfContext, const char*, size_t, float, float) -> RfResult
+fn rfGetImageState(RfContext, const char*, size_t, RfImageState*) -> RfResult
 fn rfKeepImage(RfContext, const char*, size_t) -> RfResult
 fn rfReleaseImage(RfContext, const char*, size_t) -> RfResult
 fn rfGetImageStats(RfContext, uint64_t*, uint64_t*, uint64_t*, uint64_t*) -> RfResult

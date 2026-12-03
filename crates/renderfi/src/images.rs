@@ -247,6 +247,11 @@ impl Loader {
     }
 
     /// Cancel the async load of `name`, if there is one.
+    /// Is a decode of `name` on its way?
+    pub(crate) fn is_pending(&self, name: &str) -> bool {
+        self.pending.contains_key(name)
+    }
+
     pub(crate) fn cancel(&mut self, name: &str) {
         if let Some(p) = self.pending.remove(name) {
             p.ticket.cancel();

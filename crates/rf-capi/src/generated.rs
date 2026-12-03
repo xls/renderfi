@@ -945,6 +945,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfAssetsPending = rfAssetsPending;
         const _: $crate::generated::PFN_rfSetImageBudget = rfSetImageBudget;
         const _: $crate::generated::PFN_rfWarmImage = rfWarmImage;
+        const _: $crate::generated::PFN_rfGetImageState = rfGetImageState;
         const _: $crate::generated::PFN_rfKeepImage = rfKeepImage;
         const _: $crate::generated::PFN_rfReleaseImage = rfReleaseImage;
         const _: $crate::generated::PFN_rfGetImageStats = rfGetImageStats;
@@ -1368,6 +1369,7 @@ macro_rules! rf_proc_table {
             ("rfGetEventInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetEventInfo, unsafe extern "C" fn()>(rfGetEventInfo) })),
             ("rfGetFeatures", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetFeatures, unsafe extern "C" fn()>(rfGetFeatures) })),
             ("rfGetFirstChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetFirstChild, unsafe extern "C" fn()>(rfGetFirstChild) })),
+            ("rfGetImageState", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetImageState, unsafe extern "C" fn()>(rfGetImageState) })),
             ("rfGetImageStats", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetImageStats, unsafe extern "C" fn()>(rfGetImageStats) })),
             ("rfGetImeArea", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetImeArea, unsafe extern "C" fn()>(rfGetImeArea) })),
             ("rfGetLastChild", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfGetLastChild, unsafe extern "C" fn()>(rfGetLastChild) })),
@@ -1741,6 +1743,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfAssetsPending", "owner"),
     ("rfSetImageBudget", "owner"),
     ("rfWarmImage", "owner"),
+    ("rfGetImageState", "owner"),
     ("rfKeepImage", "owner"),
     ("rfReleaseImage", "owner"),
     ("rfGetImageStats", "owner"),

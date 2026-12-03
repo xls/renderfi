@@ -1064,6 +1064,11 @@ impl Ui {
         }
         for (node, src) in std::mem::take(&mut self.frame.css_missing) {
             now |= self.load_css_image(node, &src);
+            // a picture that does not load (no source, a bad name): its
+            // nodes do not keep their old backgrounds for it
+            if !self.assets.css.contains(&src) && !self.assets.images.contains_key(&src) && !self.images.contains_key(&src) && !self.vectors.has(&src) {
+                self.frame.css_picture_failed(&src);
+            }
         }
         now
     }
@@ -1292,6 +1297,33 @@ impl Ui {
         Ok(())
     }
 
+    /// How far the picture `src` is from being shown: decoded (a node that
+    /// shows it has it in its first frame), dropped (only its preview and
+    /// its file are left), loading, failed or not known. Cheap: a loader
+    /// that climbs from a small picture to a large one can skip to the
+    /// largest one that is decoded.
+    pub fn image_state(&self, src: &str) -> crate::ImageState {
+        use crate::ImageState as S;
+        if self.assets.has_failed(None, src) {
+            return S::Failed;
+        }
+        let c = &self.loader.cache;
+        let busy = self.loader.is_pending(src) || self.assets.images.contains_key(src);
+        if let Some(e) = c.entries.get(src) {
+            if e.has_failed() {
+                return S::Failed;
+            }
+            if c.standing.contains(src) || e.have == crate::image_cache::Have::Preview || e.have == crate::image_cache::Have::Nothing {
+                return if busy || e.is_fetching() { S::Loading } else if c.standing.contains(src) { S::Dropped } else { S::Missing };
+            }
+            return S::Decoded;
+        }
+        if self.images.contains_key(src) || self.vectors.has(src) {
+            return S::Decoded;
+        }
+        if busy { S::Loading } else { S::Missing }
+    }
+
     /// A `data:` URL: the picture is in it, so it loads at once. Its media
     /// type (or its content) picks SVG or the image decoders.
     fn load_data_url(&mut self, node: NodeId, src: &str, svg: bool) -> bool {
@@ -1439,6 +1471,7 @@ impl Ui {
     pub(crate) fn asset_image_done(&mut self, name: &str, r: Result<(), String>) {
         if !self.assets.css.is_empty() && self.assets.css.remove(name) && r.is_err() {
             self.assets.note_failed(None, name); // (finish_load warned)
+            self.frame.css_picture_failed(name);
         }
         if self.assets.images.contains_key(name) {
             self.image_load_done(name, r, false); // finish_load warned already
@@ -1548,6 +1581,9 @@ impl Ui {
             self.assets.unwait(&l.path, &waiter);
             // (a picture of `warm_image` goes on loading)
             if !self.images.contains_key(&src) && !self.loader.cache.is_warming(&src) {
+                // a load that no node waits for any more (its node has
+                // another `src`): stopped before it ended
+                self.loader.cache.stats.cancelled += 1;
                 self.loader.forget(&src);
             }
         }
@@ -1655,3 +1691,6 @@ pub(crate) mod tests;
 
 #[cfg(test)]
 mod swap_tests;
+
+#[cfg(test)]
+mod blank_tests;

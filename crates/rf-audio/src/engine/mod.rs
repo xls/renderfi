@@ -144,6 +144,44 @@ impl ClipPlayer {
     }
 }
 
+/// One start of a clip player ([`Mixer::play`]).
+///
+/// The voice keeps its speed and gain for its whole life, so a later start
+/// with another pitch or level does not change it. What is heard is the
+/// product: the voice's gain times the track's gain, mute and pan; the
+/// voice's speed times the track's [`Param::Speed`] (and the clip's rate
+/// over the engine's).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayInfo {
+    /// The engine frame to start at (`None`: at once).
+    pub at: Option<u64>,
+    /// The frame of the clip to start from.
+    pub from: u64,
+    /// The voice's own speed (1.0: the clip's pitch; 0 to 16).
+    pub speed: f32,
+    /// The voice's own gain (linear, 1.0 = 0 dB; 0 to 64).
+    pub gain: f32,
+}
+
+impl Default for PlayInfo {
+    fn default() -> PlayInfo {
+        PlayInfo { at: None, from: 0, speed: 1.0, gain: 1.0 }
+    }
+}
+
+impl PlayInfo {
+    /// Now, from the start of the clip, at speed 1 and gain 1.
+    pub fn now() -> PlayInfo {
+        PlayInfo::default()
+    }
+
+    /// At engine frame `frame`, from the start of the clip, at speed 1 and
+    /// gain 1.
+    pub fn at(frame: u64) -> PlayInfo {
+        PlayInfo { at: Some(frame), ..PlayInfo::default() }
+    }
+}
+
 /// A parameter of a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Param {
@@ -335,7 +373,7 @@ impl SharedStats {
 pub(crate) enum Cmd {
     Swap(Box<Compiled>),
     Param { slot: u32, param: u8, event: ParamEvent },
-    Play { slot: u32, at: u64, from: u64 },
+    Play { slot: u32, at: u64, from: u64, rate: f32, gain: f32 },
     Stop { slot: u32, at: u64 },
     ResetLoudness,
 }
@@ -697,14 +735,20 @@ impl Mixer {
         Ok(())
     }
 
-    /// Starts a voice of a clip player at engine frame `at` (`None`: at
-    /// once), from frame `from` of its clip. A start never takes the place
-    /// of another start that waits: each one plays, on a voice of its own
-    /// ([`ClipPlayer`]), unless the player is full ([`Steal`],
+    /// Starts a voice of a clip player: when, from where in the clip, and
+    /// its own speed and gain ([`PlayInfo`]). A start never takes the
+    /// place of another start that waits: each one plays, on a voice of
+    /// its own ([`ClipPlayer`]), unless the player is full ([`Steal`],
     /// [`ClipPlayer::max_starts`]; [`EngineStats`] counts it).
-    pub fn play(&mut self, track: ChannelId, at: Option<u64>, from: u64) -> Result<(), MixError> {
+    /// `WrongKind` for a node that is not a track, or a speed or gain that
+    /// is not a finite number.
+    pub fn play(&mut self, track: ChannelId, info: PlayInfo) -> Result<(), MixError> {
         let NodeModel::Track(_) = self.node(track)? else { return Err(MixError::WrongKind) };
-        self.send(Cmd::Play { slot: track.0, at: at.unwrap_or(0), from: from << 32 });
+        if !info.speed.is_finite() || !info.gain.is_finite() {
+            return Err(MixError::WrongKind);
+        }
+        let (rate, gain) = (info.speed.clamp(0.0, MAX_SPEED), info.gain.clamp(0.0, 64.0));
+        self.send(Cmd::Play { slot: track.0, at: info.at.unwrap_or(0), from: info.from << 32, rate, gain });
         Ok(())
     }
 

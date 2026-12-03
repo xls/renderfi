@@ -130,11 +130,11 @@ impl Processor {
                         self.stats.dropped_events.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-                Cmd::Play { slot, at, from } => {
+                Cmd::Play { slot, at, from, rate, gain } => {
                     if let SlotRef::Track(i) = self.graph.slot(slot)
                         && let Some(t) = self.graph.tracks.get_mut(i as usize)
                         && !t.player.starts.is_empty()
-                        && !queue_start(&mut t.player, Start { at: at.max(now), from, end_at: u64::MAX })
+                        && !queue_start(&mut t.player, Start { at: at.max(now), from, end_at: u64::MAX, rate, gain })
                     {
                         self.stats.starts_dropped.fetch_add(1, Ordering::Relaxed);
                     }
@@ -648,7 +648,7 @@ fn play_clip(k: &ClipRt, p: &mut Player, l: &mut [f32], r: &mut [f32], c: &Ctx, 
                 }
             }
         };
-        p.voices[slot] = Voice { pos: s.from, active: true, born: at, end_at: s.end_at, off: off as u32 };
+        p.voices[slot] = Voice { pos: s.from, active: true, born: at, end_at: s.end_at, off: off as u32, rate: s.rate, gain: s.gain };
     }
     if taken > 0 {
         p.starts.copy_within(taken..p.waiting, 0);
@@ -676,15 +676,17 @@ fn play_voice(k: &ClipRt, v: &mut Voice, l: &mut [f32], r: &mut [f32], stereo: b
         b = (v.end_at.saturating_sub(c.t0) as usize).max(a);
         v.active = false;
     }
-    if a < b && !segment(k, &mut v.pos, l, r, stereo, a, b) {
+    if a < b && !segment(k, v, l, r, stereo, a, b) {
         v.active = false;
     }
     v.off = upto as u32;
 }
 
-/// Adds frames `a..b` of a block, read from clip position `pos`. False
-/// when the clip ended (when it does not loop).
-fn segment(k: &ClipRt, pos: &mut u64, l: &mut [f32], r: &mut [f32], stereo: bool, a: usize, b: usize) -> bool {
+/// Adds frames `a..b` of a block of a voice, at its speed and gain times
+/// the track's. False when the clip ended (when it does not loop).
+fn segment(k: &ClipRt, v: &mut Voice, l: &mut [f32], r: &mut [f32], stereo: bool, a: usize, b: usize) -> bool {
+    let (rate, g) = (v.rate as f64, v.gain);
+    let pos = &mut v.pos;
     let (clip, interp, looping) = (k.clip, k.interp, k.looping);
     let frames = clip.frames() as u64;
     let (ls, le) = looping.unwrap_or((0, frames));
@@ -692,7 +694,7 @@ fn segment(k: &ClipRt, pos: &mut u64, l: &mut [f32], r: &mut [f32], stereo: bool
     let before = interp.before();
     let taps = interp.taps();
     let (d0, d1) = (clip.padded(0), clip.padded(clip.channels() as usize - 1));
-    let fixed_inc = k.speed.map(|v| (v as f64 * k.step) as u64);
+    let fixed_inc = k.speed.map(|s| (s as f64 * rate * k.step) as u64);
     let mut w0 = [0.0f32; SINC_TAPS];
     let mut w1 = [0.0f32; SINC_TAPS];
     for j in a..b {
@@ -709,9 +711,9 @@ fn segment(k: &ClipRt, pos: &mut u64, l: &mut [f32], r: &mut [f32], stereo: bool
         let fast = looping.is_none() || (idx >= ls as usize + before && idx + taps - before <= le as usize);
         if fast {
             let base = PAD + idx - before;
-            l[j] += interp.read(&d0[base..base + taps], frac);
+            l[j] += g * interp.read(&d0[base..base + taps], frac);
             if stereo {
-                r[j] += interp.read(&d1[base..base + taps], frac);
+                r[j] += g * interp.read(&d1[base..base + taps], frac);
             }
         } else {
             // the taps cross the loop's ends: read them around the loop
@@ -722,14 +724,14 @@ fn segment(k: &ClipRt, pos: &mut u64, l: &mut [f32], r: &mut [f32], stereo: bool
                 w0[t] = d0[PAD + s];
                 w1[t] = d1[PAD + s];
             }
-            l[j] += interp.read(&w0[..taps], frac);
+            l[j] += g * interp.read(&w0[..taps], frac);
             if stereo {
-                r[j] += interp.read(&w1[..taps], frac);
+                r[j] += g * interp.read(&w1[..taps], frac);
             }
         }
         *pos += match fixed_inc {
             Some(inc) => inc,
-            None => (k.speeds[j].max(0.0) as f64 * k.step) as u64,
+            None => (k.speeds[j].max(0.0) as f64 * rate * k.step) as u64,
         };
     }
     looping.is_some() || *pos < end_fixed

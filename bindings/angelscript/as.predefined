@@ -165,6 +165,15 @@ enum ScrollBehavior {
     RF_SCROLL_BEHAVIOR_INSTANT = 2,
 }
 
+// How far a picture is from being shown (rfGetImageState).
+enum ImageState {
+    RF_IMAGE_STATE_MISSING = 0,
+    RF_IMAGE_STATE_LOADING = 1,
+    RF_IMAGE_STATE_DROPPED = 2,
+    RF_IMAGE_STATE_DECODED = 3,
+    RF_IMAGE_STATE_FAILED = 4,
+}
+
 // Where rfScrollIntoView puts a node in the view of a scroll container.
 enum ScrollAlign {
     RF_SCROLL_ALIGN_NEAREST = 0,
@@ -1634,6 +1643,8 @@ class UiAssets {
     void setImageBudget(uint64 bytes);
     // Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why.
     void warmImage(const string &in src, float width, float height);
+    // How far a picture is from being shown: decoded, dropped, loading, failed or not known. Cheap: a loader that climbs from a small picture to a large one can skip to the largest one that is decoded. RF_ERROR_INVALID_ARGUMENT for an empty src.
+    ImageState getImageState(const string &in src);
     // Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src.
     void keepImage(const string &in src);
     // Take away one hold of rfKeepImage. After the last one the picture is out of use from now, unless a node shows it. RF_ERROR_INVALID_ARGUMENT when src has no hold.

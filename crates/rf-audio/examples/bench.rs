@@ -70,7 +70,7 @@ fn build(tracks: usize, scene: Scene, level: Option<Level>) -> (Mixer, Processor
     }
     m.commit();
     for &t in &ids {
-        m.play(t, None, 0).unwrap();
+        m.play(t, PlayInfo::now()).unwrap();
     }
     m.commit();
     (m, p, ids)

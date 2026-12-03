@@ -315,6 +315,14 @@ enum RfScrollBehavior int32_t "How rfScrollTo and rfScrollIntoView move the view
   RF_SCROLL_BEHAVIOR_INSTANT 2 "Jump."
 end
 
+enum RfImageState int32_t "How far a picture is from being shown (rfGetImageState)."
+  RF_IMAGE_STATE_MISSING 0 "Not known: no node, rfWarmImage or rfSetImage asked for it."
+  RF_IMAGE_STATE_LOADING 1 "Its file is fetched or decoded now."
+  RF_IMAGE_STATE_DROPPED 2 "It was decoded and its pixels were dropped: only a tiny preview and the file are left. A node that shows it has it again after a decode."
+  RF_IMAGE_STATE_DECODED 3 "Its pixels are there: a node that shows it has it in its first frame."
+  RF_IMAGE_STATE_FAILED 4 "It could not be loaded."
+end
+
 enum RfScrollAlign int32_t "Where rfScrollIntoView puts a node in the view of a scroll container."
   RF_SCROLL_ALIGN_NEAREST 0 "Move as little as possible: not at all when the node shows already."
   RF_SCROLL_ALIGN_START 1 "At the start (top or left) of the view."
@@ -1808,6 +1816,13 @@ fn rfWarmImage -> RfResult thread=owner group=ui.assets "Fetch and decode a pict
   in size_t srcLength ""
   in float width "The width the picture will be shown at, in CSS pixels. 0 for both sides: decode it at its full size; 0 for one side: it follows the picture."
   in float height ""
+end
+
+fn rfGetImageState -> RfResult thread=owner read group=ui.assets "How far a picture is from being shown: decoded, dropped, loading, failed or not known. Cheap: a loader that climbs from a small picture to a large one can skip to the largest one that is decoded. RF_ERROR_INVALID_ARGUMENT for an empty src."
+  in RfContext context ""
+  in const char* src len=srcLength ""
+  in size_t srcLength ""
+  out RfImageState* pState ""
 end
 
 fn rfKeepImage -> RfResult thread=owner group=ui.assets "Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src."

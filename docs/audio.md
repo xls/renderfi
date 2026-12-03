@@ -349,13 +349,20 @@ A `Clip` holds one or two channels of `f32`, with 16 zero samples of
 padding at each end so the interpolators never need bounds checks. The
 player supports:
 
-- start and stop at a set frame (`play(at, from)`, `stop(at)`). Each
+- start and stop at a set frame (`play(track, PlayInfo { at, from, speed,
+  gain })`, `stop(at)`). Each
   start makes a **voice**: the clip plays once (or in its loop) from that
   frame. A start never takes the place of another start that waits, and
   the voices of a player mix. So one track can play a short UI sound many
   times, with overlaps, and many starts can be sent at once for later
   frames. `stop(at)` stops every voice at that frame and cancels the
   starts at that frame or later;
+- a speed and a gain for each voice (`PlayInfo::speed`, `PlayInfo::gain`,
+  1.0 by default). A voice keeps them for its whole life, so a cue at
+  another pitch or level does not bend the tail of the cue before it.
+  What is heard is the product: the voice's gain times the track's gain,
+  mute and pan; the voice's speed times the track's `Param::Speed` and
+  the ratio of the clip's rate to the engine's;
 - `ClipPlayer` (`Source::clip_player`) sets how many voices can play at
   once (`max_voices`, 16 by default) and how many starts can wait
   (`max_starts`, 64). When every voice plays, `steal` decides:

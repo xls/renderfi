@@ -5740,6 +5740,15 @@ void g_rfWarmImage(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfWarmImage", r); return; }
 }
 
+void g_rfGetImageState(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfImageState o3{};
+    RfResult r = rfGetImageState(self, a0.data(), a0.size(), &o3);
+    if (r < 0) { fail("rfGetImageState", r); return; }
+    gen->SetReturnDWord((asDWORD)(o3));
+}
+
 void g_rfKeepImage(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
@@ -8710,6 +8719,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "StructureType",
         "InputType",
         "ScrollBehavior",
+        "ImageState",
         "ScrollAlign",
         "Key",
         "ActionEvent",
@@ -8944,6 +8954,11 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ScrollBehavior", "RF_SCROLL_BEHAVIOR_AUTO", 0},
         {"ScrollBehavior", "RF_SCROLL_BEHAVIOR_SMOOTH", 1},
         {"ScrollBehavior", "RF_SCROLL_BEHAVIOR_INSTANT", 2},
+        {"ImageState", "RF_IMAGE_STATE_MISSING", 0},
+        {"ImageState", "RF_IMAGE_STATE_LOADING", 1},
+        {"ImageState", "RF_IMAGE_STATE_DROPPED", 2},
+        {"ImageState", "RF_IMAGE_STATE_DECODED", 3},
+        {"ImageState", "RF_IMAGE_STATE_FAILED", 4},
         {"ScrollAlign", "RF_SCROLL_ALIGN_NEAREST", 0},
         {"ScrollAlign", "RF_SCROLL_ALIGN_START", 1},
         {"ScrollAlign", "RF_SCROLL_ALIGN_CENTER", 2},
@@ -11179,6 +11194,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"UiAssets", nullptr, "uint pending()", g_rfAssetsPending, 0},
         {"UiAssets", nullptr, "void setImageBudget(uint64 bytes)", g_rfSetImageBudget, 0},
         {"UiAssets", nullptr, "void warmImage(const string &in src, float width, float height)", g_rfWarmImage, 0},
+        {"UiAssets", nullptr, "ImageState getImageState(const string &in src)", g_rfGetImageState, 0},
         {"UiAssets", nullptr, "void keepImage(const string &in src)", g_rfKeepImage, 0},
         {"UiAssets", nullptr, "void releaseImage(const string &in src)", g_rfReleaseImage, 0},
         {"UiAssets", nullptr, "void getImageStats(uint64 &out bytes, uint64 &out peakBytes, uint64 &out decodes, uint64 &out evictions)", g_rfGetImageStats, 0},
@@ -12651,6 +12667,7 @@ const DocEntry kDocs[] = {
     {"HttpMethod", "The method of an HTTP request."},
     {"ImageData", "An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom."},
     {"ImageFormat", "The file format of a picture from rfRenderToImage. Each value is an encoder of the image registry; a new format is a new value."},
+    {"ImageState", "How far a picture is from being shown (rfGetImageState)."},
     {"InputEvent", "One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored."},
     {"InputEvent::button", "The button that went down or up."},
     {"InputEvent::character", "Unicode code point for RF_KEY_CHARACTER."},
@@ -13245,6 +13262,11 @@ const DocEntry kDocs[] = {
     {"RF_IMAGE_FORMAT_PNG", "PNG, lossless, with alpha."},
     {"RF_IMAGE_FORMAT_RAW_RGBA8", "Raw pixels: 4 bytes per pixel (R, G, B, A), straight alpha, rows top to bottom, no header."},
     {"RF_IMAGE_PROVIDER_FIRST_BIT", "Ask its decoder before the built-in ones."},
+    {"RF_IMAGE_STATE_DECODED", "Its pixels are there: a node that shows it has it in its first frame."},
+    {"RF_IMAGE_STATE_DROPPED", "It was decoded and its pixels were dropped: only a tiny preview and the file are left. A node that shows it has it again after a decode."},
+    {"RF_IMAGE_STATE_FAILED", "It could not be loaded."},
+    {"RF_IMAGE_STATE_LOADING", "Its file is fetched or decoded now."},
+    {"RF_IMAGE_STATE_MISSING", "Not known: no node, rfWarmImage or rfSetImage asked for it."},
     {"RF_INCOMPLETE", "The output array was too small; the count holds the number written."},
     {"RF_INPUT_DROP", "x, y, text + textLength = the MIME type, data + dataLength = the bytes: the user dropped"},
     {"RF_INPUT_DROP_ENTER", "x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept"},
@@ -13894,6 +13916,7 @@ const DocEntry kDocs[] = {
     {"UiAssets", "Files, images, SVGs, drawings and markup components: where they come from and the image cache."},
     {"UiAssets::addSvg", "Register an SVG under a name for <svg src='name'/>."},
     {"UiAssets::enumerateComponents", "The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo."},
+    {"UiAssets::getImageState", "How far a picture is from being shown: decoded, dropped, loading, failed or not known. Cheap: a loader that climbs from a small picture to a large one can skip to the largest one that is decoded. RF_ERROR_INVALID_ARGUMENT for an empty src."},
     {"UiAssets::getImageStats", "Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL."},
     {"UiAssets::keepImage", "Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src."},
     {"UiAssets::loadComponents", "Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. A <component scoped> becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. A <component> without scoped has no node of its own: markup uses it by name (also the markup given to rfLoadMarkup), and the nodes of its template take the place of each use; it is no node type and is not in the result of rfEnumerateComponents. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template."},

@@ -227,6 +227,24 @@ public enum ScrollBehavior: Int32 {
     public init?(_ c: RfScrollBehavior) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
+/// How far a picture is from being shown (rfGetImageState).
+public enum ImageState: Int32 {
+    /// Not known: no node, rfWarmImage or rfSetImage asked for it.
+    case missing = 0
+    /// Its file is fetched or decoded now.
+    case loading = 1
+    /// It was decoded and its pixels were dropped: only a tiny preview and the file are left. A node that shows it has it again after a decode.
+    case dropped = 2
+    /// Its pixels are there: a node that shows it has it in its first frame.
+    case decoded = 3
+    /// It could not be loaded.
+    case failed = 4
+    /// The C value, for the C functions.
+    public var c: RfImageState { RfImageState(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfImageState) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// Where rfScrollIntoView puts a node in the view of a scroll container.
 public enum ScrollAlign: Int32 {
     /// Move as little as possible: not at all when the node shows already.
@@ -3717,6 +3735,15 @@ public struct UiAssets {
         let src_ = Array(src.utf8CString)
         let res__ = try ui.check(rfWarmImage(ui.handle, src_, src_.count - 1, width, height), "rfWarmImage")
         return res__
+    }
+
+    /// How far a picture is from being shown: decoded, dropped, loading, failed or not known. Cheap: a loader that climbs from a small picture to a large one can skip to the largest one that is decoded. RF_ERROR_INVALID_ARGUMENT for an empty src.
+    public func getImageState(_ src: String) throws -> RfImageState {
+        let src_ = Array(src.utf8CString)
+        var pState_ = RfImageState(rawValue: 0)
+        let res__ = try ui.check(rfGetImageState(ui.handle, src_, src_.count - 1, &pState_), "rfGetImageState")
+        _ = res__
+        return pState_
     }
 
     /// Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src.

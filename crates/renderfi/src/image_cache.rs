@@ -76,6 +76,23 @@ pub struct ImageStats {
     pub placed: u64,
 }
 
+/// How far a picture is from being shown (`Ui::image_state`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ImageState {
+    /// Not known: no node, `warm_image` or `set_image` asked for it.
+    Missing,
+    /// Its file is fetched or decoded now.
+    Loading,
+    /// It was decoded and its pixels were dropped (out of use, or over the
+    /// budget): only a tiny preview is left, and the file. A node that
+    /// shows it has it again after a decode.
+    Dropped,
+    /// Its pixels are there: a node that shows it has it in its first frame.
+    Decoded,
+    /// It could not be loaded.
+    Failed,
+}
+
 /// Where the cache gets a picture's file again (for a larger copy, or
 /// after the picture was dropped).
 #[derive(Clone)]
@@ -142,6 +159,16 @@ impl Entry {
         self.failed = true;
         self.warm = false;
         self.job_want = None;
+    }
+
+    /// Its file is asked for and not here yet, or here and not decoded.
+    pub(crate) fn is_fetching(&self) -> bool {
+        self.fetching || self.fetched.is_some()
+    }
+
+    /// It could not be decoded.
+    pub(crate) fn has_failed(&self) -> bool {
+        self.failed
     }
 }
 
@@ -215,6 +242,10 @@ pub(crate) struct Cache {
     kept: HashMap<String, u32>,
     /// The image nodes of the frame (`FrameState::image_nodes`), sorted.
     nodes: Vec<NodeId>,
+    /// Pictures whose pixels are only their tiny preview, or nothing (they
+    /// were dropped). A node that shows another picture keeps it until
+    /// such a picture is decoded again (`frame::image_of`).
+    pub(crate) standing: std::collections::HashSet<String>,
     pub(crate) stats: ImageStats,
     /// Time per update for decodes on the UI thread when there are no
     /// worker threads (the web).
@@ -237,6 +268,7 @@ impl Default for Cache {
             left: Default::default(),
             kept: HashMap::new(),
             nodes: Vec::new(),
+            standing: Default::default(),
             stats: ImageStats::default(),
             slice: std::time::Duration::from_millis(6),
         }
@@ -286,6 +318,7 @@ impl Cache {
         if let Some(e) = self.entries.remove(name) {
             self.uncount(&e);
         }
+        self.standing.remove(name);
     }
 
     fn uncount(&mut self, e: &Entry) {
@@ -583,10 +616,21 @@ impl Ui {
             if self.loader.cache.unused_after.is_some() {
                 self.loader.cache.left.push_back((name.clone(), now));
             }
-            let Some(e) = self.loader.cache.entries.get_mut(name) else { continue };
+            let Some(e) = self.loader.cache.entries.get(name) else { continue };
             if e.alive != pass && e.job_want.is_some() {
+                if !self.wanted(name) {
+                    // no node shows it now (its node has another `src`), and
+                    // nobody warms or keeps it: its decode is not done
+                    if let Some(e) = self.loader.cache.entries.get_mut(name) {
+                        e.job_want = None;
+                    }
+                    self.loader.cancel(name);
+                    continue;
+                }
                 // it scrolled away before its decode ran: to the back of the queue
-                e.prio = HELD | DISTANCE;
+                if let Some(e) = self.loader.cache.entries.get_mut(name) {
+                    e.prio = HELD | DISTANCE;
+                }
                 self.loader.set_priority(name, HELD | DISTANCE);
             }
         }
@@ -763,12 +807,26 @@ impl Ui {
             self.image_load_done(name, r, true);
             return true;
         }
+        let wanted = self.wanted(name);
         let Some(e) = self.loader.cache.entries.get_mut(name) else { return false };
         e.fetched = Some(bytes);
         e.fetching = false;
         e.job_want = None;
+        if !wanted {
+            // its node has another `src` now: the file stays here, and a
+            // node that shows it later decodes it (the pass asks)
+            self.loader.cache.stats.cancelled += 1;
+            return true;
+        }
         self.request_decode(name);
         true
+    }
+
+    /// Does anyone want the managed picture `name` decoded: a node whose
+    /// `src` it is, `warm_image` or `keep_image`?
+    fn wanted(&self, name: &str) -> bool {
+        let c = &self.loader.cache;
+        c.entries.get(name).is_some_and(|e| e.warm) || c.kept.contains_key(name) || !self.nodes_showing(name).is_empty()
     }
 
     /// A managed picture could not be loaded.
@@ -787,6 +845,13 @@ impl Ui {
         let c = &mut self.loader.cache;
         let Some(mut e) = c.entries.remove(name) else { return };
         c.uncount(&e);
+        // (decoded again: the nodes that kept another picture meanwhile show it)
+        if c.standing.remove(name)
+            && let Some(id) = self.images.get(name).map(|i| i.id())
+        {
+            self.frame.picture_decoded(&self.ctx, name, id);
+        }
+        let c = &mut self.loader.cache;
         e.job_want = None;
         e.warm = false;
         match size {
@@ -878,6 +943,7 @@ impl Ui {
         let Some(mut e) = c.entries.remove(name) else { return };
         c.uncount(&e);
         c.stats.evictions += 1;
+        c.standing.insert(name.to_string());
         let natural = e.natural.unwrap_or((1, 1));
         match e.preview.clone().filter(|_| c.preview_size > 0) {
             Some(p) => {

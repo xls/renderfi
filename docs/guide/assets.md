@@ -298,6 +298,7 @@ Settings and counters:
 | `ui.image_stats()` | bytes now and at most, pictures decoded, decodes and their time, evictions, cancelled, queued and held decodes. Plain numbers, cheap to read each frame (for the profiler or a status bar). C: `rfGetImageStats`, `rfSetImageBudget` |
 | `ui.warm_image(src, size)` | fetch and decode a picture that no node shows yet (see below). C: `rfWarmImage` |
 | `ui.keep_image(src)`, `ui.release_image(src)` | keep a picture in use while no node shows it: its time out of use does not drop it (see below). C: `rfKeepImage`, `rfReleaseImage` |
+| `ui.image_state(src)` | how far a picture is from being shown: decoded, dropped, loading, failed or not known (see below). C: `rfGetImageState` |
 
 ### Pictures ahead of time: `warm_image`
 
@@ -337,6 +338,37 @@ Over the budget it is still dropped, after every picture that is not
 kept, with a line in the log. `keep_image` does not load the picture:
 call `warm_image` for that. After the last release the picture is out of
 use from that moment.
+
+### A new `src` on the same node
+
+A node whose `src` changes keeps the picture it shows until the new one
+is decoded, as a browser does. No frame shows the box without a picture
+between the two:
+
+- A picture that is decoded shows in the frame of its `src`.
+- A picture that loads, or whose pixels were dropped (only its tiny
+  preview is left), comes when it is decoded. Until then the node shows
+  its old picture, not the preview.
+- Several changes in one update show only the last `src`. A `src` that a
+  later one replaced before it came is not decoded, and it never shows:
+  its load stops (`image_stats().cancelled` counts it), unless another
+  node, `warm_image` or `keep_image` wants it.
+- The same holds for a CSS `background-image: url()` that changes: the
+  box keeps its old backgrounds until the new picture is there. A
+  picture that fails shows no background, as in browsers.
+- An empty `src` shows nothing, and so does a `src` that fails (the node
+  is `:broken`), as in browsers.
+
+A node that is new (made again by a `<show>`, by a `<repeat>` row with a
+new key, by a component) has no old picture. It shows a decoded picture
+in its first frame, the preview of a dropped one, and nothing for one
+that is not loaded yet, as a new `<img>` does in a browser.
+
+A loader that climbs from a small picture to a large one (a ladder of
+sizes) can ask how far each one is, and skip to the largest one that is
+decoded: `ui.image_state(src)` gives `Decoded`, `Dropped` (only the
+preview and the file are left), `Loading`, `Failed` or `Missing`. It is
+cheap. C: `rfGetImageState`.
 
 `ui.assets_pending()` and `ui.images_loading()` do not count the held pictures far from the screen, so "wait until everything is loaded" ends when the screen is complete.
 

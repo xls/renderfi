@@ -284,6 +284,19 @@ pub const RF_SCROLL_BEHAVIOR_SMOOTH: RfScrollBehavior = 1;
 /// Jump.
 pub const RF_SCROLL_BEHAVIOR_INSTANT: RfScrollBehavior = 2;
 
+/// How far a picture is from being shown (rfGetImageState).
+pub type RfImageState = i32;
+/// Not known: no node, rfWarmImage or rfSetImage asked for it.
+pub const RF_IMAGE_STATE_MISSING: RfImageState = 0;
+/// Its file is fetched or decoded now.
+pub const RF_IMAGE_STATE_LOADING: RfImageState = 1;
+/// It was decoded and its pixels were dropped: only a tiny preview and the file are left. A node that shows it has it again after a decode.
+pub const RF_IMAGE_STATE_DROPPED: RfImageState = 2;
+/// Its pixels are there: a node that shows it has it in its first frame.
+pub const RF_IMAGE_STATE_DECODED: RfImageState = 3;
+/// It could not be loaded.
+pub const RF_IMAGE_STATE_FAILED: RfImageState = 4;
+
 /// Where rfScrollIntoView puts a node in the view of a scroll container.
 pub type RfScrollAlign = i32;
 /// Move as little as possible: not at all when the node shows already.
@@ -4727,6 +4740,7 @@ pub type PFN_rfLoadLanguageFile = unsafe extern "C" fn(RfContext, *const c_char,
 pub type PFN_rfAssetsPending = unsafe extern "C" fn(RfContext, *mut u32) -> RfResult;
 pub type PFN_rfSetImageBudget = unsafe extern "C" fn(RfContext, u64) -> RfResult;
 pub type PFN_rfWarmImage = unsafe extern "C" fn(RfContext, *const c_char, usize, f32, f32) -> RfResult;
+pub type PFN_rfGetImageState = unsafe extern "C" fn(RfContext, *const c_char, usize, *mut RfImageState) -> RfResult;
 pub type PFN_rfKeepImage = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
 pub type PFN_rfReleaseImage = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
 pub type PFN_rfGetImageStats = unsafe extern "C" fn(RfContext, *mut u64, *mut u64, *mut u64, *mut u64) -> RfResult;
@@ -5121,6 +5135,7 @@ pub struct Api {
     pub rfAssetsPending: PFN_rfAssetsPending,
     pub rfSetImageBudget: PFN_rfSetImageBudget,
     pub rfWarmImage: PFN_rfWarmImage,
+    pub rfGetImageState: PFN_rfGetImageState,
     pub rfKeepImage: PFN_rfKeepImage,
     pub rfReleaseImage: PFN_rfReleaseImage,
     pub rfGetImageStats: PFN_rfGetImageStats,
@@ -5525,6 +5540,7 @@ impl Api {
             rfAssetsPending: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfAssetsPending>(f("rfAssetsPending")?) },
             rfSetImageBudget: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetImageBudget>(f("rfSetImageBudget")?) },
             rfWarmImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfWarmImage>(f("rfWarmImage")?) },
+            rfGetImageState: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetImageState>(f("rfGetImageState")?) },
             rfKeepImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfKeepImage>(f("rfKeepImage")?) },
             rfReleaseImage: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfReleaseImage>(f("rfReleaseImage")?) },
             rfGetImageStats: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetImageStats>(f("rfGetImageStats")?) },

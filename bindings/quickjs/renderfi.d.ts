@@ -24,6 +24,9 @@ declare namespace rf {
     /** How rfScrollTo and rfScrollIntoView move the view. */
     type ScrollBehavior = "auto" | "smooth" | "instant";
 
+    /** How far a picture is from being shown (rfGetImageState). */
+    type ImageState = "missing" | "loading" | "dropped" | "decoded" | "failed";
+
     /** Where rfScrollIntoView puts a node in the view of a scroll container. */
     type ScrollAlign = "nearest" | "start" | "center" | "end";
 
@@ -2290,6 +2293,8 @@ declare namespace rf {
         setImageBudget(bytes: number): void;
         /** Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why. */
         warmImage(src: string, width: number, height: number): void;
+        /** How far a picture is from being shown: decoded, dropped, loading, failed or not known. Cheap: a loader that climbs from a small picture to a large one can skip to the largest one that is decoded. RF_ERROR_INVALID_ARGUMENT for an empty src. */
+        getImageState(src: string): ImageState;
         /** Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src. */
         keepImage(src: string): void;
         /** Take away one hold of rfKeepImage. After the last one the picture is out of use from now, unless a node shows it. RF_ERROR_INVALID_ARGUMENT when src has no hold. */
