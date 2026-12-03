@@ -35,5 +35,5 @@ pub use dsp::meter::{Ballistics, Loudness, MeterReading, from_db, to_db};
 pub use dsp::pan::PanLaw;
 pub use dsp::param::{Curve, Lane, LanePoint, ParamEvent};
 pub use dsp::tone::Wave;
-pub use engine::{ClipPlayer, EngineStats, Steal, InputFeed, MeterBank, MixError, Mixer, MixerConfig, ChannelId, Param, Processor, SendPoint, Source};
+pub use engine::{ClipPlayer, EngineStats, PlayInfo, Steal, InputFeed, MeterBank, MixError, Mixer, MixerConfig, ChannelId, Param, Processor, SendPoint, Source};
 pub use device::{AudioCategory, CallbackInfo, DeviceEvent, DeviceId, DeviceInfo, Direction, Host, HostKind, InputCallback, OutputCallback, SampleFormat, Stream, StreamConfig, StreamInfo};

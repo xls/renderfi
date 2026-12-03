@@ -16,7 +16,7 @@ pub mod widgets;
 
 use renderfi::{Action, Ui};
 use rf_app::AppWindow;
-use rf_audio::{Ballistics, Clip, Interp, Mixer, MixerConfig, ChannelId, Processor, SendPoint, Source, Wave, from_db, to_db};
+use rf_audio::{Ballistics, Clip, Interp, Mixer, MixerConfig, ChannelId, PlayInfo, Processor, SendPoint, Source, Wave, from_db, to_db};
 use rf_platform as pf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -149,7 +149,7 @@ impl Desk {
         mixer.commit();
         for (i, &t) in tracks.iter().enumerate() {
             if matches!(i, 0 | 1 | 2 | 11) {
-                let _ = mixer.play(t, None, 0);
+                let _ = mixer.play(t, PlayInfo::now());
             }
         }
         mixer.commit();

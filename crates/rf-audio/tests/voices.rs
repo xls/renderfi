@@ -50,8 +50,8 @@ fn linear(clip: Arc<Clip>) -> ClipPlayer {
 fn two_waiting_starts_on_one_player_both_play() {
     let (mut m, mut p) = Mixer::new(cfg());
     let t = m.add_track("tap", Source::clip(flat(480, 0.5), Interp::Linear)).unwrap();
-    m.play(t, Some(1000), 0).unwrap();
-    m.play(t, Some(3000), 0).unwrap();
+    m.play(t, PlayInfo::at(1000)).unwrap();
+    m.play(t, PlayInfo::at(3000)).unwrap();
     m.commit();
     let out = run(&mut p, 4800, 128);
     let heard = |from: usize| out[from..from + 480].iter().all(|s| s.abs() > 1e-3);
@@ -70,7 +70,7 @@ fn twelve_taps_sent_at_once_all_play_at_their_frames() {
     let mut at: Vec<u64> = (0..12).map(|i| 1000 + i * gap).collect();
     at.push(at[11] + gap / 2);
     for &f in &at {
-        m.play(t, Some(f), 0).unwrap();
+        m.play(t, PlayInfo::at(f)).unwrap();
     }
     m.commit();
     let total = (at[12] + 2000) as usize;
@@ -95,7 +95,7 @@ fn twelve_starts_on_one_frame_mix() {
     let (mut m, mut p) = Mixer::new(cfg());
     let t = track(&mut m, linear(flat(1000, 0.05)));
     for _ in 0..12 {
-        m.play(t, Some(200), 0).unwrap();
+        m.play(t, PlayInfo::at(200)).unwrap();
     }
     m.commit();
     let out = run(&mut p, 512, 128);
@@ -120,7 +120,7 @@ fn a_full_player_steals_the_oldest_voice() {
     let (mut m, mut p) = Mixer::new(cfg());
     let t = track(&mut m, ClipPlayer { max_voices: 2, ..linear(ramp(1000)) });
     for at in [0, 100, 200] {
-        m.play(t, Some(at), 0).unwrap();
+        m.play(t, PlayInfo::at(at)).unwrap();
     }
     m.commit();
     let out = run(&mut p, 300, 64);
@@ -140,8 +140,8 @@ fn a_full_player_steals_the_oldest_voice() {
 fn a_voice_that_ended_is_free_before_any_steal() {
     let (mut m, mut p) = Mixer::new(cfg());
     let t = track(&mut m, ClipPlayer { max_voices: 1, ..linear(flat(50, 0.5)) });
-    m.play(t, Some(10), 0).unwrap();
-    m.play(t, Some(100), 0).unwrap();
+    m.play(t, PlayInfo::at(10)).unwrap();
+    m.play(t, PlayInfo::at(100)).unwrap();
     m.commit();
     let out = run(&mut p, 256, 128);
     assert_eq!(out.iter().filter(|s| **s != 0.0).count(), 100);
@@ -154,8 +154,8 @@ fn a_voice_that_ended_is_free_before_any_steal() {
 fn one_voice_restarts_the_clip() {
     let (mut m, mut p) = Mixer::new(cfg());
     let t = track(&mut m, ClipPlayer { max_voices: 1, ..linear(ramp(1000)) });
-    m.play(t, Some(0), 0).unwrap();
-    m.play(t, Some(50), 0).unwrap();
+    m.play(t, PlayInfo::at(0)).unwrap();
+    m.play(t, PlayInfo::at(50)).unwrap();
     m.commit();
     let out = run(&mut p, 128, 128);
     assert_eq!(out[49], 49.0 / 1024.0);
@@ -169,7 +169,7 @@ fn skip_keeps_the_voices_that_play() {
     let (mut m, mut p) = Mixer::new(cfg());
     let t = track(&mut m, ClipPlayer { max_voices: 2, steal: Steal::Skip, ..linear(ramp(1000)) });
     for at in [0, 100, 200] {
-        m.play(t, Some(at), 0).unwrap();
+        m.play(t, PlayInfo::at(at)).unwrap();
     }
     m.commit();
     let out = run(&mut p, 300, 64);
@@ -184,7 +184,7 @@ fn a_full_queue_drops_the_new_start() {
     let (mut m, mut p) = Mixer::new(cfg());
     let t = track(&mut m, ClipPlayer { max_starts: 2, ..linear(flat(10, 0.5)) });
     for at in [100, 200, 300] {
-        m.play(t, Some(at), 0).unwrap();
+        m.play(t, PlayInfo::at(at)).unwrap();
     }
     m.commit();
     let out = run(&mut p, 400, 128);
@@ -200,9 +200,9 @@ fn a_full_queue_drops_the_new_start() {
 fn stop_ends_voices_and_cancels_later_starts() {
     let (mut m, mut p) = Mixer::new(cfg());
     let t = track(&mut m, linear(flat(1000, 0.25)));
-    m.play(t, Some(0), 0).unwrap();
-    m.play(t, Some(50), 0).unwrap();
-    m.play(t, Some(200), 0).unwrap();
+    m.play(t, PlayInfo::at(0)).unwrap();
+    m.play(t, PlayInfo::at(50)).unwrap();
+    m.play(t, PlayInfo::at(200)).unwrap();
     m.stop(t, Some(100)).unwrap();
     m.commit();
     let out = run(&mut p, 256, 64);
@@ -210,7 +210,7 @@ fn stop_ends_voices_and_cancels_later_starts() {
     assert_eq!(out[60], 0.5);
     assert_eq!(out[99], 0.5);
     assert!(out[100..].iter().all(|s| *s == 0.0), "stopped at 100, the start at 200 cancelled");
-    m.play(t, None, 0).unwrap();
+    m.play(t, PlayInfo::now()).unwrap();
     m.commit();
     let out = run(&mut p, 64, 64);
     assert!(out.iter().all(|s| *s == 0.25), "a new start after the stop plays");
@@ -221,8 +221,8 @@ fn stop_ends_voices_and_cancels_later_starts() {
 fn voices_survive_a_new_graph() {
     let (mut m, mut p) = Mixer::new(cfg());
     let t = track(&mut m, linear(flat(1000, 0.25)));
-    m.play(t, Some(0), 0).unwrap();
-    m.play(t, Some(300), 0).unwrap();
+    m.play(t, PlayInfo::at(0)).unwrap();
+    m.play(t, PlayInfo::at(300)).unwrap();
     m.commit();
     run(&mut p, 128, 128);
     m.add_track("other", Source::silence()).unwrap();
@@ -249,4 +249,47 @@ fn instant_of_maps_engine_frames_to_the_clock() {
     let zero = m.instant_of(0).unwrap();
     let ms100 = std::time::Duration::from_millis(100);
     assert!(zero >= before + ms100 && zero <= after + ms100);
+}
+
+/// The port's probe (gap 541): each voice keeps its own level. A cue at
+/// level 1 and a second at level 0.25 while the first still rings: at
+/// frame 1600 both are heard as asked, 0.5 + 0.125 (times the pan law's
+/// 0.707 in the middle), as on the web.
+#[test]
+fn a_voice_keeps_its_own_level_when_another_starts() {
+    let clip = Arc::new(Clip::from_interleaved(RATE, 1, &[0.5f32; 2000]));
+    let cfg = MixerConfig { input_channels: 0, sample_rate: RATE, smoothing_ms: 0.0, ..Default::default() };
+    let (mut m, mut p) = Mixer::new(cfg);
+    let t = m.add_track("tap", Source::clip(clip, Interp::Linear)).unwrap();
+    m.commit();
+    m.play(t, PlayInfo::at(1000)).unwrap();
+    m.play(t, PlayInfo { gain: 0.25, ..PlayInfo::at(1500) }).unwrap();
+    m.commit();
+    let out = run(&mut p, 4800, 512);
+    let first_alone = out[1200];
+    assert!((first_alone - 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3, "{first_alone}");
+    assert!((out[1600] - 0.442).abs() < 1e-3, "{} at frame 1600, the web gives 0.442", out[1600]);
+    assert!((out[1600] - first_alone * 1.25).abs() < 1e-5);
+}
+
+/// Each voice keeps its own speed: a cue a step higher does not bend the
+/// one before it. Speeds and gains multiply with the track's.
+#[test]
+fn a_voice_keeps_its_own_speed_times_the_tracks() {
+    let (mut m, mut p) = Mixer::new(cfg());
+    let t = track(&mut m, linear(ramp(4000)));
+    m.play(t, PlayInfo::at(0)).unwrap();
+    m.play(t, PlayInfo { speed: 2.0, gain: 0.5, ..PlayInfo::at(100) }).unwrap();
+    m.commit();
+    let out = run(&mut p, 200, 64);
+    let v = |x: f32| x / 1024.0;
+    assert_eq!(out[150], v(150.0) + 0.5 * v(100.0), "the first at its speed, the second twice as fast at half the level");
+    // the track's speed and gain multiply every voice's
+    m.set(t, Param::Speed, 0.5).unwrap();
+    m.set_gain(t, 2.0).unwrap();
+    m.commit();
+    let out = run(&mut p, 10, 10);
+    assert_eq!(out[0], 2.0 * (v(200.0) + 0.5 * v(200.0)));
+    assert_eq!(out[2], 2.0 * (v(201.0) + 0.5 * v(202.0)));
+    assert_eq!(m.play(t, PlayInfo { gain: f32::NAN, ..PlayInfo::now() }), Err(MixError::WrongKind));
 }

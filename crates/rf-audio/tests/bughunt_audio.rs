@@ -83,7 +83,7 @@ fn a_speed_lane_with_a_large_value_does_not_panic() {
     m.set_loop(t, Some((0, 4800))).unwrap();
     let lane = Lane::new(vec![LanePoint { time: 0, value: 1.0e12, curve: Curve::Hold }]);
     m.set_lane(t, Param::Speed, Some(lane)).unwrap();
-    m.play(t, None, 1).unwrap();
+    m.play(t, PlayInfo { at: None, from: 1, ..PlayInfo::default() }).unwrap();
     m.commit();
     let r = catch_unwind(AssertUnwindSafe(|| run(&mut p, 512)));
     assert!(r.is_ok(), "the audio callback panicked");
@@ -280,7 +280,7 @@ fn odd_block_sizes_and_channel_counts_do_not_panic() {
         let t = m.add_track("clip", Source::clip(clip.clone(), interp)).unwrap();
         m.set_loop(t, Some((30, 33))).unwrap();
         m.set(t, Param::Speed, 16.0).unwrap();
-        m.play(t, Some(3), 32).unwrap();
+        m.play(t, PlayInfo { at: Some(3), from: 32, ..PlayInfo::default() }).unwrap();
     }
     let i = m.add_track("in", Source::input(5, true)).unwrap();
     let bus = m.add_bus("bus").unwrap();
@@ -297,7 +297,7 @@ fn odd_block_sizes_and_channel_counts_do_not_panic() {
     let empty = Arc::new(Clip::from_interleaved(48_000, 2, &[]));
     let e = m.add_track("empty", Source::clip(empty, Interp::Sinc)).unwrap();
     m.set_loop(e, Some((0, 10))).unwrap();
-    m.play(e, None, 0).unwrap();
+    m.play(e, PlayInfo::now()).unwrap();
     m.commit();
     run(&mut p, 300);
     assert!(run(&mut p, 64).iter().all(|v| v.is_finite()));
