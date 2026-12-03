@@ -50,13 +50,13 @@ use std::ffi::c_void;
 use std::ptr::null;
 use std::sync::Arc;
 
-static VERTEX_SPIRV: &[u8] = include_spirv!("../../../shaders/mesh3d.vert.spv");
-static FRAGMENT_SPIRV: &[u8] = include_spirv!("../../../shaders/mesh3d.frag.spv");
+static VERTEX_SPIRV: &[u8] = crate::spirv::packed_spirv!("mesh3d.vert");
+static FRAGMENT_SPIRV: &[u8] = crate::spirv::packed_spirv!("mesh3d.frag");
 /// For draws with a base color texture.
-static TEXTURED_FRAGMENT_SPIRV: &[u8] = include_spirv!("../../../shaders/mesh3d.textured.frag.spv");
+static TEXTURED_FRAGMENT_SPIRV: &[u8] = crate::spirv::packed_spirv!("mesh3d.textured.frag");
 /// For draws with a material.
-static MATERIAL_VERTEX_SPIRV: &[u8] = include_spirv!("../../../shaders/mesh3d.material.vert.spv");
-static MATERIAL_FRAGMENT_SPIRV: &[u8] = include_spirv!("../../../shaders/mesh3d.material.frag.spv");
+static MATERIAL_VERTEX_SPIRV: &[u8] = crate::spirv::packed_spirv!("mesh3d.material.vert");
+static MATERIAL_FRAGMENT_SPIRV: &[u8] = crate::spirv::packed_spirv!("mesh3d.material.frag");
 
 /// Samples per pixel of the two kinds of scene: smooth, and exact
 /// (`Scene3d::samples` is 1). `Mesh3d::pipelines` and `images` have one
@@ -185,7 +185,7 @@ impl Mesh3d {
     fn init(&mut self, gpu: &Gpu) -> Result<(), Error> {
         let (f, device) = (&gpu.fns, gpu.device);
         for (module, code) in self.shaders.iter_mut().zip([VERTEX_SPIRV, FRAGMENT_SPIRV]) {
-            Self::shader(gpu, code, module)?;
+            crate::spirv::module(gpu, code, module)?;
         }
         unsafe {
             let push = VkPushConstantRange { stageFlags: VK_SHADER_STAGE_VERTEX_BIT, offset: 0, size: size_of::<MeshPush>() as u32 };
@@ -193,13 +193,6 @@ impl Mesh3d {
             check("vkCreatePipelineLayout", (f.vkCreatePipelineLayout)(device, &info, null(), &mut self.layout))?;
         }
         self.pipelines[0] = self.create_pipeline(gpu, SAMPLES[0], self.shaders[0], self.shaders[1], self.layout)?;
-        Ok(())
-    }
-
-    /// Make a shader module from SPIR-V.
-    fn shader(gpu: &Gpu, code: &[u8], module: &mut VkShaderModule) -> Result<(), Error> {
-        let info = VkShaderModuleCreateInfo { codeSize: code.len(), pCode: code.as_ptr() as *const u32, ..Default::default() };
-        check("vkCreateShaderModule", unsafe { (gpu.fns.vkCreateShaderModule)(gpu.device, &info, null(), module) })?;
         Ok(())
     }
 
@@ -236,7 +229,7 @@ impl Mesh3d {
         if self.textured.is_none() {
             // Null handles first: if a step fails, `destroy` frees what exists.
             let t = self.textured.insert(Textured { fragment_shader: VK_NULL_HANDLE, set_layout: VK_NULL_HANDLE, layout: VK_NULL_HANDLE, pipelines: [VK_NULL_HANDLE; 2] });
-            Self::shader(gpu, TEXTURED_FRAGMENT_SPIRV, &mut t.fragment_shader)?;
+            crate::spirv::module(gpu, TEXTURED_FRAGMENT_SPIRV, &mut t.fragment_shader)?;
             unsafe {
                 let binding = VkDescriptorSetLayoutBinding {
                     binding: 0,
@@ -281,8 +274,8 @@ impl Mesh3d {
                 pipelines: [VK_NULL_HANDLE; 2],
                 white: white_texture(),
             });
-            Self::shader(gpu, MATERIAL_VERTEX_SPIRV, &mut m.vertex_shader)?;
-            Self::shader(gpu, MATERIAL_FRAGMENT_SPIRV, &mut m.fragment_shader)?;
+            crate::spirv::module(gpu, MATERIAL_VERTEX_SPIRV, &mut m.vertex_shader)?;
+            crate::spirv::module(gpu, MATERIAL_FRAGMENT_SPIRV, &mut m.fragment_shader)?;
             // binding 0: the uniform buffer; 1 to 5: the maps
             let bindings: [VkDescriptorSetLayoutBinding; 1 + MATERIAL_MAPS] = std::array::from_fn(|i| VkDescriptorSetLayoutBinding {
                 binding: i as u32,
