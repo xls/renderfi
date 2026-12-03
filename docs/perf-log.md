@@ -3442,3 +3442,30 @@ Found on the way, not changed: a kept layer (group opacity, a filter) counts as 
 `RenderStats` (and the profiler, with these names): `draw_calls` ("draw calls recorded"), `render_passes` ("render passes"), `pipeline_switches` ("pipeline switches"), `texture_binds` ("texture binds"), `layer_copies` ("layer copies"), `instances` ("instances"), `buffer_bytes` ("buffer bytes written"), `layer_bytes` ("layer bytes"). `GpuRenderer::coverage()` measures overdraw.
 
 A harness with no GPU gets the same numbers from `rf_render::gpu::FrameCounter`: it runs the GPU builder on each display list and counts what a renderer would do. The shared GPU test `counts.rs` compares it with the real renderer frame by frame.
+
+## The network: kept connections and the HTTP cache (2026-12-04)
+
+Before, every HTTP request made a new connection: a new curl handle on Linux, a new WinHTTP session on Windows, a new NSURLSession on Apple. A request paid a TCP handshake and, for https, a TLS handshake (100 to 300 ms on a phone network), and nothing was cached. Now there is one connection layer for the process (`rf_http::stack`) and one HTTP cache (`rf_http::cache`), for rf-net's `fetch` and for the asset loader.
+
+`cargo test --release -p rf-net --test reuse -- --nocapture --test-threads=1`, against the test's own HTTP/1.1 server on 127.0.0.1 (libcurl 8.23). "Before" is the same binary with `RF_HTTP_REUSE=0` (every request on a new connection); three rounds in turns, the median. The server counts the TCP connections it takes.
+
+| case | connections before | after | time before | after |
+|---|---|---|---|---|
+| 50 requests in a row | 50 | 1 | 4.7 ms | 2.4 ms |
+| 100 small requests at once | 100 | 6 | 16.6 ms | 2.5 ms |
+| 50 requests at once, each answer after 20 ms | 50 | 6 | 41 ms | 182 ms |
+| with 50 ms for each new connection (as a handshake on a real network): 20 requests in a row | 20 | 1 | 1013 ms | 51 ms |
+| the same, then 100 requests at once | 100 | 5 more | 202 ms | 51 ms |
+
+The third row is slower on purpose: at most 6 connections go to one HTTP/1.1 host, as in browsers, so 50 answers of 20 ms take nine rounds. Without the limit an app opens 50 connections to one server at once. (The code before this change had 6 worker threads, so it also took 180 ms there, with 50 connections; and for the last row about 850 ms.) To an HTTP/2 host there is no such wait: the requests are streams of one connection.
+
+The cache (`crates/rf-net/tests/cache.rs`): 6 requests for a response with `max-age`: the server sees 1. 5 requests for an API answer with `max-age=0` and an ETag: 1 full answer and 4 times `304`. A picture with `max-age=31536000, immutable`: 1 request, also after a restart with the disk store.
+
+Against the internet (`-- --ignored`, not in the default run; one machine, one evening): `https://www.cloudflare.com/robots.txt` answers with HTTP/2; the first request took 52 to 90 ms, the next on the kept connection 25 to 56 ms, 30 requests at once 47 to 53 ms in two runs and 1.08 s in one (not explained: the server, or a wake-up that was missed; the thread now wakes at least every 200 ms while transfers run). `https://www.google.com/robots.txt`: HTTP/2, 266 ms, then 108 ms, 30 at once 256 ms.
+
+| Switch | What it does |
+|---|---|
+| `RF_HTTP_REUSE=0` | Every request makes a new connection and closes it (Linux). |
+| `RF_HTTP_CACHE=0` | The HTTP cache of the process keeps nothing. |
+
+Not done: a request still parks one worker thread while it waits (up to 32 for a client). The bytes of all requests move on one thread (libcurl's multi handle), but a client with no thread per request needs a transport interface that does not block.

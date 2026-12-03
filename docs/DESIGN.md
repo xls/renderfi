@@ -4406,9 +4406,40 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
 - **Network.** rf-http: plain HTTP over `TcpStream` everywhere; HTTPS
   through the OS stack (libcurl via rf-syslib on Linux, NSURLSession on
   Apple, WinHTTP on Windows, Java's `HttpURLConnection` on Android through
-  JNI (`rf_http::android_sys`, the Java side `com.renderfi.Net`); Apple,
-  Windows and Android untested so far). Apps with their own TLS plug in an
+  JNI (`rf_http::android_sys`, the Java side `com.renderfi.Net`); Apple
+  and Windows untested so far). Apps with their own TLS plug in an
   async source.
+- **One connection layer and one HTTP cache for the process**
+  (`rf_http::stack`, `rf_http::cache`). The first design made a new
+  connection for every request (a new curl handle, a new WinHTTP session,
+  a new NSURLSession): each request paid a TCP and a TLS handshake, which
+  is most of the time of a small request on a real network. Now the stack
+  of each system is made once and kept: one libcurl multi handle driven by
+  one thread, one NSURLSession with one delegate that routes by task
+  number, one WinHTTP session with a connection handle per host, Java's
+  own pool. The layer is in rf-http and not in rf-net, because the core's
+  asset loader needs it and must not depend on rf-net; rf-net's transports
+  are thin adapters, and a picture and an API call share a connection.
+  A stack does one exchange; redirects, cookies and the cache stay in
+  shared Rust code above it, so they are the same on every system, they
+  are tested on Linux for all, and a `Check` sees every step. For the same
+  reason the OS caches (NSURLCache) are off. The cache is a private cache
+  by RFC 9111 (freshness, validators and `304`, one answer per value of
+  the `Vary` headers), keyed by URL. It guesses a lifetime from
+  `Last-Modified` as Chrome does (a tenth of the age); an app has no
+  reload button, so `RF_HTTP_CACHE=0` and `CacheMode::NoCache` are there
+  for files from a development server. The disk store has no index file
+  (the folder is the index, so a crash or an OS that empties the folder
+  cannot make it wrong), a size limit from the free disk space, and a
+  sweep on its own thread for what is old or of no use. There are
+  two rules for sharing: requests with credentials have a partition
+  of their own (memory only), and a request with a check gets only what a
+  request with a check stored. The disk store is off until the app names
+  itself (the library does not know the app's name, and tests must not
+  write into the user's cache folder). A request still parks one worker
+  thread while the OS stack moves the bytes: a client without any thread
+  per request needs a transport interface that does not block, which is
+  a larger change (the redirect loop would become a state machine).
 - **rf-net (optional, not in the core).** The network layer an app ported
   from the web needs: fetch-style HTTP, WebSockets, Server-Sent Events and
   a small `localStorage` (guide: networking.md). It shares rf-http's OS
@@ -4421,8 +4452,9 @@ through one `AssetSource` (renderfi `assets/`; guide: `docs/guide/assets.md`).
   mode carries rf-net's own framing (RFC 6455). Android has no WebSocket
   client in Java: there a Java `Socket` (`SSLSocket` for wss) carries the
   same framing. Async without a runtime:
-  a request is a `Future` fed by a worker thread (a few threads of
-  `rf_util::pool`; streams get their own), and `UiExecutor` runs tasks on
+  a request is a `Future` fed by a worker thread (up to 32 threads of
+  `rf_util::pool`, started when needed and ended when idle; streams get
+  their own), and `UiExecutor` runs tasks on
   the UI thread when the platform's wake says one can go on. The C API
   polls with the context's wake callback in `rfUpdate`.
 - **Cancel tokens and scopes (rf-util, a small mechanism in the core).**

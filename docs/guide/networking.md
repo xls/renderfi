@@ -9,7 +9,7 @@ The bytes go through the **network stack of the OS**:
 | Linux (and other Unix) | libcurl, opened at run time | libcurl's connect-only mode with rf-net's own WebSocket framing | tested against a local server |
 | Windows | WinHTTP | WinHTTP's WebSocket API (Windows 8 or newer) | type-checked, not run yet |
 | macOS, iOS | NSURLSession | NSURLSessionWebSocketTask (macOS 10.15, iOS 13) | type-checked, not run yet |
-| Android | Java's `HttpURLConnection`, through JNI | a Java `Socket` (`SSLSocket` for `wss://`) with rf-net's own WebSocket framing | type-checked, built into an APK, not run yet |
+| Android | Java's `HttpURLConnection`, through JNI | a Java `Socket` (`SSLSocket` for `wss://`) with rf-net's own WebSocket framing | ran in the emulator before the shared connection layer; not checked since |
 | The web | the browser's `fetch` | the browser's `WebSocket` | type-checked, not run yet |
 | Tests | `MockTransport`: no network at all | the same | tested |
 
@@ -17,7 +17,7 @@ On Linux without libcurl every request fails with `Error::Unsupported`, and the 
 
 On Android, native code has no TLS library, so Java does the HTTP and the TLS (`com.renderfi.Net`, which `scripts/build_android.sh` puts into every APK). The app needs the `INTERNET` permission. Android refuses plain `http://` through Java unless the manifest allows cleartext traffic; the APKs of `build_android.sh` allow it (`android:usesCleartextTraffic="true"`), as renderfi allows `http://` on the other systems. When your app only talks HTTPS, take that line out of the manifest that `build_android.sh` writes. `HttpURLConnection` sends only GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS and TRACE: another method fails with `Error::Unsupported`.
 
-Contents: [setup](#setup), [the event loop](#requests-in-the-event-loop), [porting fetch and axios](#porting-fetch-and-axios), [streams, progress, cancel](#streams-progress-and-cancel), [WebSockets](#websockets), [event streams](#server-sent-events), [storage](#storage), [security](#security), [tests](#tests), [the C API](#the-c-api), [limits](#limits).
+Contents: [setup](#setup), [the event loop](#requests-in-the-event-loop), [porting fetch and axios](#porting-fetch-and-axios), [connections and the cache](#connections-and-the-cache), [streams, progress, cancel](#streams-progress-and-cancel), [WebSockets](#websockets), [event streams](#server-sent-events), [storage](#storage), [security](#security), [tests](#tests), [the C API](#the-c-api), [what to test on each system](#what-to-test-on-each-system), [limits](#limits).
 
 ## Setup
 
@@ -36,7 +36,7 @@ cargo run --release -p net-demo
 
 ## Requests in the event loop
 
-A request returns a `Fetch` at once. The work runs on a few worker threads (or in the OS stack's own queue); the UI thread never waits. A `Fetch` is a `Future`, so it works with any executor. rf-net brings a tiny one for the UI thread, `UiExecutor<M>`: its tasks end with a message `M` for your app, and it wakes your event loop when a task can go on.
+A request returns a `Fetch` at once. The OS stack moves the bytes on its own thread or queue, and a worker thread waits for the answer; the UI thread never waits. A `Fetch` is a `Future`, so it works with any executor. rf-net brings a tiny one for the UI thread, `UiExecutor<M>`: its tasks end with a message `M` for your app, and it wakes your event loop when a task can go on.
 
 Make the executor with the loop's waker, and give your async work a message type:
 
@@ -136,6 +136,7 @@ Dropping a `Fetch` before the answer came cancels the request (`fetch.detach()` 
 | `res.url`, `res.redirected` | the same names |
 | `redirect: "manual"` / `"error"` | `.redirect(Redirect::Manual)` / `Redirect::Error` |
 | `credentials: "omit"` | `.no_cookies()` |
+| `cache: "no-store"`, `"reload"`, `"no-cache"`, `"force-cache"`, `"only-if-cached"` | `.cache(CacheMode::NoStore)` and the others: [the cache](#connections-and-the-cache) |
 | `AbortController` | `fetch.abort_handle()`, then `.abort()` from anywhere; for many requests a `CancelToken` and `.signal(&token)` ([async work](async.md)) |
 | `AbortSignal.timeout(5000)` | `.timeout(Duration::from_secs(5))`, or `.signal(&CancelToken::with_timeout(..))` |
 | axios `baseURL`, default `headers`, `timeout` | `Client::new().base_url(..).default_header(..).timeout(..)` |
@@ -149,7 +150,105 @@ What the client does for you, as a browser does:
 
 - **Redirects**: followed (20 at most). A `POST` after 301, 302 or 303 goes on as a `GET` without a body; 307 and 308 keep the method and the body. A redirect to another origin drops the `Authorization` and `Cookie` headers you set.
 - **Cookies**: one jar per `Client` (clones share it). `Set-Cookie` is stored with its domain, path, expiry and `Secure`; the matching cookies go with each request. `client.cookies()` shows and clears them.
-- **Compression**: gzip and deflate. The OS stack asks for them and decodes them. When you set `Accept-Encoding` yourself, rf-net decodes gzip and deflate with renderfi's own inflate code; a body that decodes larger than `max_bytes` is stopped.
+- **Compression**: the OS stack asks for compressed bodies and decodes them: gzip and deflate everywhere (Android: gzip), and brotli where the stack can decode it (NSURLSession; libcurl when it was built with brotli, which also adds zstd on new builds; WinHTTP has no brotli). When you set `Accept-Encoding` yourself, rf-net decodes gzip and deflate with renderfi's own inflate code and gives other encodings to you as they are; a body that decodes larger than `max_bytes` is stopped.
+- **Kept connections, HTTP/2 and an HTTP cache**: see the next section.
+
+## Connections and the cache
+
+rf-net loads like a browser does: connections are kept, many requests run at the same time, and what the server allows is kept in an HTTP cache.
+
+**Connections are kept and used again.** A new connection costs a TCP handshake and a TLS handshake: 100 to 300 ms on a phone network. rf-net pays that once per host, not once per request. There is one connection layer for the whole process (`rf_http::stack`): every `Client`, and renderfi's own loader for pictures, fonts and CSS (`HttpAssets`), share its connections, its DNS answers and its TLS sessions.
+
+| System | Kept connections | Per host | HTTP/2 | HTTP/3 |
+|---|---|---|---|---|
+| Linux (libcurl) | one multi handle for the process, driven by one thread | 6 | yes, when libcurl has nghttp2 (the usual build): many requests are streams of one connection | no |
+| macOS, iOS (NSURLSession) | one session for the process | 6 | yes | yes, where the server offers it |
+| Windows (WinHTTP) | one session for the process, one connection handle per host | 6 | yes (Windows 10 1607 and newer) | where Windows has it (Windows 11, Server 2022) |
+| Android (`HttpURLConnection`) | Java's keep-alive pool (5 idle connections per host, 5 minutes) | no limit | no: HTTP/1.1 only | no |
+| The web | the browser's | the browser's | the browser's | the browser's |
+
+`res.http_version` tells what an answer came with (11, 20, 30; 0 when the stack does not tell).
+
+**Many requests run at the same time.** Up to 32 requests of a client are under way at once; more wait in a queue. The OS stack moves the bytes for all of them on its own thread or queue (libcurl's multi handle, NSURLSession's queue); each request only parks a worker thread that waits for its answer, and the threads end when there is no work. To an HTTP/1.1 host at most 6 connections are open, as in browsers, and the other requests wait for a free one. To an HTTP/2 host all of them go over one connection. A streamed request (`Request::streaming()`, an event stream, an upload from a stream) gets a thread and a connection of its own (on Linux and Windows; on Apple it is one more task of the session), so it never takes a place from the others.
+
+**The HTTP cache** works by the rules of HTTP, for `GET` requests that are not streamed:
+
+- A response with `Cache-Control: max-age=N` (or `Expires`) is fresh for that long: the next request for it gets the kept response with no network at all. `s-maxage` is for shared caches (a CDN) and is ignored; `Age` and `Date` count. With only a `Last-Modified`, a response is fresh for a tenth of the time since that date, as in Chrome.
+- A response that is not fresh any more, or that says `no-cache`, is checked with the server: rf-net sends `If-None-Match` (its `ETag`) and `If-Modified-Since`. The server answers `304 Not Modified` without a body, and you get the kept body as a `200`.
+- What is kept: answers with the status 200, 203, 204, 301, 308, 404 and 410. A kept 301 or 308 is followed without a request. Partial answers (206) are not kept.
+- `Cache-Control: no-store` and `Vary: *` are never kept. `Vary: Origin` (or any other header) keeps one response for each value of that request header. `private` is fine: this is the cache of one user. A stale response is never used without a check, so `must-revalidate` always holds, and `immutable` needs nothing more.
+- An app has no reload button. A file from a development server that sends only `Last-Modified` can stay for a while after you change it (the guess above): load it with `CacheMode::NoCache`, or start the app with `RF_HTTP_CACHE=0`.
+- `Set-Cookie` headers are not kept: a response from the cache sets no cookie again.
+- A `POST`, `PUT`, `PATCH` or `DELETE` that the server accepts forgets what is kept for its URL.
+- `res.from_cache` is true for a response that came from the cache (also after a `304`).
+
+```rust
+// from: crates/rf-net/tests/cache.rs#cache
+#[test]
+fn a_fresh_response_needs_no_request() {
+    let mock = MockTransport::new();
+    let served = Arc::new(AtomicUsize::new(0));
+    let count = served.clone();
+    mock.on("GET", "/logo.png", move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        MockResponse::text("the picture").header("Cache-Control", "max-age=3600")
+    });
+    let client = Client::with_transport(mock.clone());
+
+    let first = client.get("http://cdn.test/logo.png").wait().unwrap();
+    assert!(!first.from_cache);
+    // the second answer comes from the cache: the server is not asked
+    let second = client.get("http://cdn.test/logo.png").wait().unwrap();
+    assert!(second.from_cache);
+    assert_eq!(second.text(), "the picture");
+    assert_eq!(served.load(Ordering::SeqCst), 1);
+
+    // a request can go around the cache, as fetch's `cache` option
+    let again = client.fetch(Request::get("http://cdn.test/logo.png").cache(CacheMode::Reload)).wait().unwrap();
+    assert!(!again.from_cache);
+    assert_eq!(served.load(Ordering::SeqCst), 2);
+}
+```
+
+A request can say more, as the `cache` option of `fetch`:
+
+| JavaScript | rf-net | |
+|---|---|---|
+| `cache: "default"` | `CacheMode::Default` | the rules above |
+| `cache: "no-store"` | `.cache(CacheMode::NoStore)` | neither read nor write the cache |
+| `cache: "reload"` | `.cache(CacheMode::Reload)` | always load from the server, and keep the answer |
+| `cache: "no-cache"` | `.cache(CacheMode::NoCache)` | always check with the server (a `304` uses the kept body) |
+| `cache: "force-cache"` | `.cache(CacheMode::ForceCache)` | use what is kept, also when it is old |
+| `cache: "only-if-cached"` | `.cache(CacheMode::OnlyIfCached)` | only the cache; a `504` response when nothing is kept |
+
+A `Cache-Control` header you set on the request (`no-cache`, `no-store`, `max-age=0`, `only-if-cached`) does the same. A request with `Range`, or with a condition of its own (`If-None-Match`, `If-Modified-Since`), goes around the cache.
+
+Where the cache is:
+
+- **In memory**, always: 32 MiB (`cache.set_memory_limit`), the least recently used responses go first. A response larger than an eighth of the limit is not kept in memory.
+- **On disk**, when the app turns it on: `rf_http::cache::enable_disk("my-app")?` once at the start. The folder is `http-cache` in the app's cache folder (`~/.cache/my-app/` on Linux, `%LOCALAPPDATA%\my-app\cache\` on Windows, `~/Library/Caches/my-app/` on macOS and iOS), one file per response. On Android, give `Context.getCacheDir()` to `rf_http::cache::shared().set_disk(Some(dir), rf_http::cache::default_disk_limit(dir))`. With the disk store, a picture with a long `max-age` is loaded once, also over restarts of the app.
+
+The disk store cannot fill the disk:
+
+| Rule | Default | Set it with |
+|---|---|---|
+| A limit in bytes. Over it, the files that were not used for the longest time are deleted, until a tenth of the room is free. | a tenth of the free disk space, but 100 MiB to 1 GiB on a desktop and 50 to 250 MiB on iOS and Android. Where the free space is not known (macOS, iOS): 250 MiB, and 100 MiB on iOS | the second argument of `set_disk` |
+| One response is at most an eighth of the limit. | | |
+| A response that nobody used for a time is deleted, fresh or not. | 30 days | `cache.set_unused_days(n)` |
+| A response that is stale and has no `ETag` and no `Last-Modified` (so the server cannot be asked about it) is deleted. | | |
+| What a write that did not end left is deleted (a file is written under another name and then renamed, so a crash leaves no half response). | after 10 minutes | |
+
+The last three run in a sweep on a thread of its own: when the store is set, and then at most once an hour while the cache is in use (`cache.sweep()` runs it at a time you choose, on a worker thread). There is no index file that could go wrong: the folder is read when the store is first used. iOS and Android may empty a cache folder when the device is short of room; a file that is gone is a miss, never an error.
+
+`cache.disk_size()` and `cache.stats()` (hits, `304` checks, misses, stored, `bytes_saved`, `evicted`, the bytes in memory and on disk) tell what the cache does; `cache.clear()` empties it. `client.http_cache()` gives the cache of a client.
+
+- All clients use the cache of the process (`rf_http::cache::shared()`), and so does `HttpAssets`: a picture that `fetch` loaded is there for an `<img>`. `Client::cache(Some(Arc::new(Cache::new())))` gives a client a cache of its own, `Client::cache(None)` none. A client on a `MockTransport` has its own cache in memory.
+- On the web the browser's cache does this work.
+
+Who gets what from a shared cache:
+
+- **Credentials.** A request with an `Authorization` header, or with cookies, is cached as in a browser, but it gets only responses that a request with the same `Authorization` value and the same cookie jar stored: one user's token never gets another user's response. These responses are kept in memory only, never on disk. When the user signs out, `client.forget_account("Bearer <token>")` forgets the responses of that token (`cache.clear()` forgets everything).
+- **Sandboxed documents.** A request with a check (see [security](#security)) gets only responses that a request with a check stored: each of them passed the address check when it was loaded. A response that the app loaded from the local network is never given to a remote document.
 
 ## Streams, progress and cancel
 
@@ -157,7 +256,7 @@ What the client does for you, as a browser does:
 - **Upload from a stream**: `Request::post(url).stream(reader, Some(len))` (without a length it is sent chunked). On WinHTTP and Foundation a stream of unknown length is read into memory first. On Android it is sent in pieces, also without a length.
 - **Progress**: `fetch.progress()` (bytes sent and received, with the totals when known), or a callback with `Request::on_progress`.
 - **Cancel**: `fetch.abort()`, an `AbortHandle`, or drop the `Fetch`. To stop a group (a screen, a route) with one call, give the requests a cancel token: `Request::signal(&token)`; see [async work](async.md).
-- **Time limits**: `Request::timeout` for the whole request (default 30 s, from the client), `connect_timeout` for each connect. `no_timeout()` for long streams.
+- **Time limits**: `Request::timeout` for the whole request (default 30 s, from the client), `connect_timeout` for each connect. `no_timeout()` for long streams. The time a request waits for a free connection (the seventh request to an HTTP/1.1 host) counts, as it does for a `timeout` in a browser.
 
 ## WebSockets
 
@@ -237,21 +336,50 @@ fn get_json_with_base_url_and_default_headers() {
 }
 ```
 
-`crates/rf-net/tests/local.rs` runs the same kinds of requests through libcurl against a tiny HTTP and WebSocket server of the test on 127.0.0.1 (`crates/rf-net/tests/server/mod.rs`; the example uses it too). No test ever contacts another host.
+`crates/rf-net/tests/local.rs` runs the same kinds of requests through libcurl against a tiny HTTP and WebSocket server of the test on 127.0.0.1 (`crates/rf-net/tests/server/mod.rs`; the example uses it too). `tests/reuse.rs` counts the connections that server takes (1 for 50 requests in a row, 6 for 50 at once) and prints times; `tests/cache.rs` tests the cache with the mock and with the server. No test of the default run ever contacts another host. One test needs the internet and is marked `#[ignore]`: it checks TLS and HTTP/2 against a public server.
+
+```text
+cargo test --release -p rf-net --test reuse -- --nocapture
+cargo test --release -p rf-net --test reuse -- --ignored --nocapture   # needs the internet
+```
 
 ## The C API
 
 The C API has the same layer, behind the Cargo feature `net` of rf-capi (in the default build; `RF_FEATURE_NET_BIT`):
 
+- Requests of the C API use the kept connections and the HTTP cache too. There is no cache field in `RfFetchInfo`: set the request header `Cache-Control: no-store` (or `no-cache`) to go around the cache.
 - `rfFetch(ctx, &info, callback, userData, freeData, &fetch)` with an `RfFetchInfo` (URL, method, headers, a body as bytes, text, JSON, a form or multipart, auth, time limit, flags). Events come on the owner thread in `rfUpdate`: to the callback (`RfFetchEvent`: progress, head, data, done), and as `RF_ACTION_NET` actions when `actionName` is set. Read the result with `rfFetchGetState`, `rfFetchGetHeader`, `rfFetchGetBody`; stop it with `rfFetchCancel`, or a group of requests with `RfFetchInfo.cancelGroup` and `rfCancel` ([async work](async.md)); free it with `rfFetchRelease`. The bindings also have an awaitable form: `fetch_async` (Python), `rf::fetchAsync` (C++), `fetchAsync` (Swift).
 - `rfSocketOpen` with an `RfSocketInfo` opens a WebSocket (`RF_SOCKET_WEBSOCKET`) or an event stream (`RF_SOCKET_EVENT_SOURCE`); `rfSocketSend`, `rfSocketPing`, `rfSocketClose`, `rfSocketNextEvent` (without a callback), `rfSocketRelease`.
 - `rfStorageOpen`, `rfStorageGetItem`, `rfStorageSetItem`, `rfStorageRemoveItem`, `rfStorageClear`, `rfStorageGetKey`, `rfStorageGetCount`.
 
 rf-gen makes the C++, Python, Swift and AngelScript bindings from the same spec. `rfRun` wakes up for network events by itself (the context's wake callback); with your own loop, call `rfUpdate` when your loop wakes.
 
+## What to test on each system
+
+Only Linux runs in the tests (`crates/rf-net/tests/reuse.rs`, `cache.rs`, `local.rs`). The code for macOS, iOS and Windows is type-checked and never ran. Android's ran in the emulator before the shared connection layer; it was not type-checked or run since. Run this list once on each system, with an app that uses `rf_net::Client` (for example `net-demo`, or a few lines in `main`):
+
+1. **The stack**: `rf_net::system_name()` gives the name of the table at the top of this page.
+2. **Kept connections**: 20 `GET` requests in a row to one HTTPS URL. The first takes the time of the handshakes, the others are much faster. In a packet tool (Wireshark; `nettop` on macOS; Resource Monitor on Windows; `adb shell ss -t` on Android) there is one connection, not 20.
+3. **HTTP/2**: against a server that speaks it, `res.http_version` is 20 (Linux, Windows) or 0 on Apple, where the packet tool or the server's log shows one connection for 30 requests that were started at once. On Android it is 11, with one connection per request under way.
+4. **Six per host**: 30 requests at once to an HTTP/1.1 server open at most 6 connections (not on Android).
+5. **A stream does not block**: while 6 event streams to one HTTP/1.1 host are open, a normal `GET` to that host still answers (Linux, Windows). On Apple it waits: note it.
+6. **The cache**: the second `GET` of a URL with `Cache-Control: max-age=60` has `res.from_cache == true` and the server's log shows one request. A URL with only an `ETag` shows a second request that is answered with `304`.
+7. **The disk store**: call `rf_http::cache::enable_disk("test-app")`, load a `max-age` URL, start the app again without a network: the response is there. Look at the folder: one file per response.
+8. **Compression**: a `GET` of a text file from a server with brotli has the plain text in `res.text()`. `res.header("content-encoding")` is `br` on Linux (a libcurl with brotli) and `gzip` on Windows and Android; Apple hides the header.
+9. **Certificates**: `https://expired.badssl.com/` and `https://wrong.host.badssl.com/` fail with `Error::Tls`. With `danger_accept_invalid_certs()` they answer; after that, a normal request to the same host still fails (the two kinds share no connection).
+10. **Cookies and redirects**: a login that sets a cookie and redirects works as before (rf-net keeps the cookies; the OS stack must not add its own: no `Cookie` header twice in the server's log).
+11. **Cancel and time limits**: `fetch.abort()` on a slow download returns within a tenth of a second; a `timeout` of 1 s on a server that never answers gives `Error::Timeout` after 1 s. The next request to the same host works.
+12. **A check**: a client with a check that refuses private addresses cannot load `http://127.0.0.1:.../`, also when a client without a check loaded the same URL just before.
+13. **Pictures**: an `<img>` of an HTTPS URL (`HttpAssets`) and a `fetch` of the same host use one connection; the picture comes from the cache when the node is made a second time.
+14. **Idle**: after the requests, with the app idle, the process uses no CPU (on Linux the thread `rf-http-curl` sleeps, and the `rf-net-N` threads end after 10 s).
+
 ## Limits
 
-- WinHTTP, Foundation, Java (Android) and the browser are type-checked but have not run.
-- HTTP/1.1 and HTTP/2 are what the OS stack speaks; there is no HTTP/3 switch.
+- WinHTTP, Foundation and the browser are type-checked but have not run. Java (Android) ran in the emulator before the shared connection layer and is not checked since.
+- HTTP/1.1, HTTP/2 and HTTP/3 are what the OS stack speaks (see [the table](#connections-and-the-cache)); there is no switch to force a version. Android speaks HTTP/1.1 only.
+- Each request under way parks one worker thread (at most 32 per client) while the OS stack moves the bytes; it is not one thread for all requests.
+- Two requests for the same URL that start at the same time both go to the server; the cache does not join them.
+- The cache keeps answers to `GET` only, and no partial content (`Range`, 206). Responses to requests with credentials do not live longer than the app (they are not written to disk).
+- `rf_http::get` uses the built-in client for plain `http://` (one connection per request); only HTTPS, and rf-net, use the kept connections.
 - There is no proxy setting of rf-net's own: the OS stacks use the system's proxy (libcurl reads the usual `http_proxy` variables).
 - A cookie jar lives in memory; it is not saved when the app ends.

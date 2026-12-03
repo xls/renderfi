@@ -174,6 +174,18 @@ The app shows the pairing code in a banner at the top. A debug build (`--profile
 
 ## Check by hand (on a phone)
 
+The network (kept connections, the cache): the list
+[What to test on each system](../guide/networking.md#what-to-test-on-each-system).
+The network code ran in the emulator before the shared connection layer
+(`rf_http::stack`); after it, the Rust side was not type-checked (the
+Android target was not there) and `Net.java` did not change. What is
+special here: `HttpURLConnection` speaks HTTP/1.1 only, so
+`res.http_version` is 11 and 30 requests at once open up to 30
+connections; a connection is kept only when its body was read to the end
+(`adb shell ss -t` shows whether 20 requests in a row use one); the disk
+store of the cache needs the folder from `Context.getCacheDir()`
+(`rf_http::cache::shared().set_disk`).
+
 1. The product viewer (`web-3d`): the knot turns at the display's rate; a
    finger turns it; turn the phone: the layout follows, upright.
 2. The showcase: the list scrolls with a finger; the text demo shows emoji;

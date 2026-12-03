@@ -67,6 +67,7 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | web | renderfi | read |
 |---|---|---|
 | `fetch`, axios | `rf_net::Client`, `Request` | [networking.md](../../../docs/guide/networking.md#porting-fetch-and-axios) |
+| `fetch(url, { cache: "no-store" })`, the browser's HTTP cache, kept connections | `Request::cache(CacheMode::NoStore)` and the other modes; the HTTP cache and kept connections work by themselves; `rf_http::cache::enable_disk("my-app")` at the start keeps pictures over restarts; `client.forget_account(..)` at sign-out | [networking.md](../../../docs/guide/networking.md#connections-and-the-cache) |
 | `AbortController`, `AbortSignal`, `AbortSignal.timeout`, `AbortSignal.any` | `CancelToken` (`cancel`, `with_timeout`, `child`, `any`), `Request::signal(&token)`, `exec.spawn_in(&token, ..)`; in C `rfCreateCancelGroup` and `RfFetchInfo.cancelGroup` | [async.md](../../../docs/guide/async.md) |
 | the History API, `location`, `popstate` | rf-router's history: `router.back`, `router.location()`; on the web the browser's own (`Router::browser`) | [navigation.md](../../../docs/guide/navigation.md#the-web) |
 | `WebSocket` | `client.websocket(url)` | [networking.md](../../../docs/guide/networking.md#websockets) |

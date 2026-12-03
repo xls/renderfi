@@ -165,3 +165,18 @@ managers fill renderfi's fields through AT-SPI (the role `password text`
 for password fields). Linux has no secrets behind biometry:
 `Services::biometric` (C: `rfBiometric`) answers a biometry of `None`,
 and a set or a get fails. See [credentials.md](../guide/credentials.md).
+
+## The network: libcurl
+
+rf-http and rf-net do HTTP through libcurl (`libcurl.so.4`, opened at run
+time). One multi handle for the process, driven by the thread
+`rf-http-curl`, keeps the connections: at most 6 to one host, and many
+HTTP/2 requests as streams of one connection (libcurl needs nghttp2 for
+that, as the builds of the distributions have). Streamed requests run on
+a thread and a connection of their own. libcurl older than 7.68 has no
+`curl_multi_poll`: there every request uses its own connection, as before.
+The address check of sandboxed documents needs libcurl 7.80.
+
+This is the one system where the network runs in the tests
+(`crates/rf-net/tests/reuse.rs`, `cache.rs`, `local.rs`). The list for a
+check by hand is [What to test on each system](../guide/networking.md#what-to-test-on-each-system).

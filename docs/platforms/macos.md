@@ -287,6 +287,18 @@ Maximize is the window's zoom (`zoom:`, `isZoomed`). `Platform::monitors` gives 
 - `Popup::grab` popups do not become the key window (the parent keeps its
   active look); they get the keys through the event loop.
 
+
+### Network: kept connections and the cache
+
+rf-http and rf-net keep one NSURLSession for the process, so connections are
+used again, and they share one HTTP cache. This code is type-checked from Linux and never ran. Run the list
+[What to test on each system](../guide/networking.md#what-to-test-on-each-system) on a Mac.
+What is special here: `res.http_version` is always 0 (look at the server's
+log for HTTP/2 or HTTP/3); the session's own cookies, URL cache and
+password store must stay off (no `Cookie` header that rf-net did not set);
+an event stream is one more task of the shared session and counts for the
+6 connections per host.
+
 ### Manual test list
 
 Run each with `RF_PLATFORM_LOG=1` the first time and keep the output when
