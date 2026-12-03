@@ -249,7 +249,7 @@ impl ShapeMotion {
                     }
                 };
                 let mut names: Vec<&str> = kf.frames.iter().flat_map(|(_, ds)| ds.iter().map(|d| d.name.as_str())).collect();
-                names.sort_unstable();
+                rf_util::sort::sort(&mut names);
                 names.dedup();
                 for name in names {
                     let under = value_of(decls, p.el, name);
@@ -283,7 +283,7 @@ impl ShapeMotion {
                 names.extend(MOVING.iter().filter(|n| decls.iter().any(|d| d.0 == *el && d.1.strip_prefix('!').unwrap_or(&d.1) == **n)));
                 names.extend(m.targets.iter().filter(|t| t.0 == *el).map(|t| t.1.as_str()));
             }
-            names.sort_unstable();
+            rf_util::sort::sort(&mut names);
             names.dedup();
             for name in names {
                 let Some(new) = value_of(decls, *el, name) else { continue };
@@ -320,7 +320,7 @@ impl ShapeMotion {
         m.moving = moving;
         if !moved.is_empty() {
             decls.extend(moved);
-            decls.sort_by_key(|d| d.0);
+            rf_util::sort::sort_by_key(decls, |d| d.0);
         }
         if m.tracks.is_empty() && m.playing.is_empty() && m.targets.is_empty() {
             self.nodes.remove(&node);

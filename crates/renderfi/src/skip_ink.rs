@@ -73,7 +73,7 @@ impl InkCache {
                 cuts.push((g.x + a - gap, g.x + z + gap));
             }
         }
-        cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rf_util::sort::sort_by(&mut cuts, |a, b| a.0.total_cmp(&b.0));
         let mut at = x0;
         for (a, z) in cuts {
             if a > at {

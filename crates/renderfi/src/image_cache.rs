@@ -916,7 +916,7 @@ impl Ui {
         }
         let kept = &c.kept;
         let mut old: Vec<((bool, u64), &str, usize)> = c.entries.iter().filter(|(_, e)| matches!(e.have, Have::Full(..)) && (e.seen < pass || e.seen == 0)).map(|(n, e)| ((kept.contains_key(n.as_str()), e.seen), n.as_str(), e.bytes)).collect();
-        old.sort_unstable_by_key(|o| o.0);
+        rf_util::sort::sort_by_key(&mut old, |o| o.0);
         let mut drop = Vec::new();
         let mut bytes = c.stats.bytes;
         for ((is_kept, _), name, size) in old {

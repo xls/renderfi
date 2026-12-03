@@ -140,7 +140,7 @@ pub fn find(path: &Path) -> std::io::Result<Vec<PathBuf>> {
             out.extend(inner.flatten().map(|e| e.path()).filter(|q| is_manifest(q)));
         }
     }
-    out.sort();
+    crate::sort::sort(&mut out);
     Ok(out)
 }
 

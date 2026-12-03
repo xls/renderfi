@@ -562,7 +562,7 @@ impl Bidi {
                     depth = d;
                 }
             }
-            self.pairs.sort_unstable();
+            rf_util::sort::sort(&mut self.pairs);
             let cls = &mut self.cls;
             // EN and AN count as R here
             let strong_of = |c: u8| match c {

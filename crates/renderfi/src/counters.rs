@@ -222,7 +222,7 @@ impl Ui {
                 list.push((path, n));
             }
         }
-        list.sort_unstable();
+        rf_util::sort::sort(&mut list);
         let order: Vec<NodeId> = list.into_iter().map(|(_, n)| n).collect();
         let ops: Vec<Ops> = order.iter().map(|&n| self.counter_ops(n)).collect();
         // 3. walk; a reversed counter without a number needs its items counted first

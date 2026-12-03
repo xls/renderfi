@@ -173,7 +173,7 @@ impl Ranges<'_> {
             return;
         }
         let tail = &mut self.out[self.base..];
-        tail.sort_unstable();
+        rf_util::sort::sort(tail);
         let mut w = 0;
         for r in 1..tail.len() {
             if tail[r].0 <= tail[w].1.saturating_add(1) {

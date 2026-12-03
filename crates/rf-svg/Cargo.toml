@@ -5,7 +5,6 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-
-[dev-dependencies]
-# Random Unicode text for the fuzz tests.
+# The shared sort (one copy of the code in the program); the tests also
+# take random Unicode text from it. rf-util has no dependencies.
 rf-util = { path = "../rf-util" }

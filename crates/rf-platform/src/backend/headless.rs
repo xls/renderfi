@@ -181,7 +181,7 @@ impl State {
             return;
         }
         let mut ready: Vec<u64> = self.windows.iter().filter(|(_, c)| c.waiting && c.popup_parent == Some(id)).map(|(k, _)| *k).collect();
-        ready.sort_unstable();
+        rf_util::sort::sort(&mut ready);
         for k in ready {
             if let Some(c) = self.windows.get_mut(&k) {
                 c.waiting = false;
@@ -194,7 +194,7 @@ impl State {
     /// not in (once each).
     fn close_popups_outside(&mut self, pressed: WindowId) {
         let mut popups: Vec<(WindowId, WindowId)> = self.windows.iter().filter_map(|(k, w)| Some((WindowId(*k), w.popup_parent?))).collect();
-        popups.sort_unstable_by_key(|p| p.0.0);
+        rf_util::sort::sort_by_key(&mut popups, |p| p.0.0);
         for id in popup::popups_to_close(&popups, Some(pressed)) {
             if let Some(w) = self.windows.get_mut(&id.0)
                 && !std::mem::replace(&mut w.close_sent, true)
@@ -219,7 +219,7 @@ impl State {
         let v = *v;
         // (in the order of the ids: the same events in every run)
         let mut ids: Vec<u64> = self.windows.keys().copied().collect();
-        ids.sort_unstable();
+        rf_util::sort::sort(&mut ids);
         for id in ids {
             let frame = self.windows.get_mut(&id).and_then(|w| w.clock.as_mut()).and_then(|c| c.poll(v.now()));
             if let Some(time) = frame {
@@ -555,7 +555,7 @@ impl BackendImpl for HeadlessBackend {
         // Like a real backend: every window gets a redraw.
         let State { windows, events, .. } = &mut *st;
         let mut ids: Vec<u64> = windows.keys().copied().collect();
-        ids.sort_unstable();
+        rf_util::sort::sort(&mut ids);
         for id in ids {
             let w = windows.get_mut(&id).unwrap();
             if !w.redraw_queued {

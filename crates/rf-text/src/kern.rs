@@ -64,7 +64,7 @@ fn resolve(g: &[u8]) -> Option<Vec<Vec<u32>>> {
             lookup_indices.push(li);
         }
     }
-    lookup_indices.sort_unstable();
+    rf_util::sort::sort(&mut lookup_indices);
     lookup_indices.dedup();
     lookup_indices.truncate(MAX_LOOKUPS);
 

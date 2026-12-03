@@ -933,7 +933,7 @@ impl Sprites {
     /// A still picture is in the atlas with all its tiles: keep it.
     fn keep_picture(&mut self, key: ImageKey, mut tiles: Vec<Tile>) {
         // (by page: a batch reads one page of color, and tiles next to each other are often in two)
-        tiles.sort_by_key(|t| t.region.page);
+        rf_util::sort::sort_by_key(&mut tiles, |t| t.region.page);
         for t in &tiles {
             self.atlas.touch(t.region.page, self.frame);
             let on_page = self.page_images.entry(t.region.page).or_default();
@@ -998,7 +998,7 @@ impl Sprites {
             out.extend_from_slice(&making.tiles);
             // (in the order of `keep_picture`)
             let at = out.len() - making.tiles.len();
-            out[at..].sort_by_key(|t| t.region.page);
+            rf_util::sort::sort_by_key(&mut out[at..], |t| t.region.page);
             self.keep_picture(key, making.tiles);
             return None;
         }

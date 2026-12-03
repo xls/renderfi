@@ -4195,7 +4195,7 @@ fn item_gaps(out: &mut Pieces, gap: f32, out_of_flow: impl Fn(NodeId) -> bool) {
     let mut gaps = out.gaps.iter();
     let none = (0.0, InlineKind::Lead);
     let mut all: Vec<(usize, NodeId, (f32, InlineKind))> = out.inlines.iter().map(|&(at, c)| (at, c, if c == NodeId::NULL { gaps.next().copied().unwrap_or(none) } else { none })).collect();
-    all.sort_by_key(|e| e.0);
+    rf_util::sort::sort_by_key(&mut all, |e| e.0);
     let words = |a: usize, b: usize| text.get(a.min(b)..b).is_some_and(|t| !t.trim_ascii().is_empty());
     let mut with = Vec::with_capacity(all.len() * 2);
     let (mut cursor, mut item) = (0, false);
@@ -4219,7 +4219,7 @@ fn item_gaps(out: &mut Pieces, gap: f32, out_of_flow: impl Fn(NodeId) -> bool) {
         with.push((cursor, NodeId::NULL, (gap, InlineKind::Lead)));
     }
     // (stable: a room after a box at the same place stays after it)
-    with.sort_by_key(|e| e.0);
+    rf_util::sort::sort_by_key(&mut with, |e| e.0);
     out.inlines = with.iter().map(|e| (e.0, e.1)).collect();
     out.gaps = with.iter().filter(|e| e.1 == NodeId::NULL).map(|e| e.2).collect();
 }
@@ -8736,7 +8736,7 @@ impl FrameState {
         self.first.hosts.retain(|&h, _| ctx.node(h).is_some());
         let mut hosts: Vec<NodeId> = self.first.hosts.keys().copied().collect();
         // (outer nodes first: their parts apply first)
-        hosts.sort_by_key(|&h| std::iter::successors(Some(h), |&n| ctx.node(n)?.parent).count());
+        rf_util::sort::sort_by_key(&mut hosts, |&h| std::iter::successors(Some(h), |&n| ctx.node(n)?.parent).count());
         let mut targets: FastMap<NodeId, Vec<Arc<crate::first_line::HostParts>>> = FastMap::default();
         for h in hosts {
             if let Some(t) = self.first_text(ctx, types, h) {
@@ -10693,7 +10693,7 @@ impl FrameState {
             let mut modals = tree_order(ctx, self.modal_set.iter().copied());
             // (one in a newer top layer comes later: it is drawn on top)
             if !self.top.is_empty() {
-                modals.sort_by_key(|&m| self.top_of(ctx, m));
+                rf_util::sort::sort_by_key(&mut modals, |&m| self.top_of(ctx, m));
             }
             self.modals = modals;
         }
@@ -12178,7 +12178,7 @@ impl FrameState {
         let mut xs: Vec<f32> = items.iter().flat_map(|r| [r.x, r.x + r.width]).chain([content.x, content.x + content.width]).collect();
         let mut ys: Vec<f32> = items.iter().flat_map(|r| [r.y, r.y + r.height]).chain([content.y, content.y + content.height]).collect();
         for v in [&mut xs, &mut ys] {
-            v.sort_by(f32::total_cmp);
+            rf_util::sort::sort_by(v, f32::total_cmp);
             v.dedup_by(|a, b| (*a - *b).abs() < 0.25);
         }
         // (many items: only the outlines, the cells would be too many)
@@ -14971,7 +14971,7 @@ impl FrameState {
                 .filter(|(a, _)| *a != atoms::ID && *a != atoms::CLASS && *a != atoms::SIZE_TEXT)
                 .map(|(a, v)| (ctx.atom_name(*a).unwrap_or_default(), *a, v))
                 .collect();
-            props.sort_by(|x, y| x.0.cmp(&y.0));
+            rf_util::sort::sort_by(&mut props, |x, y| x.0.cmp(&y.0));
             let password = is_password(ctx, id);
             for (name, atom, v) in props {
                 // (the text of a password field: dots)

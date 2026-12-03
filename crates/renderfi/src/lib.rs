@@ -1418,7 +1418,7 @@ impl Ui {
         }
         // ::before and ::after: the attributes their content reads (generated.rs)
         self.generated_setup(&mut props);
-        props.sort_unstable();
+        rf_util::sort::sort(&mut props);
         props.dedup();
         self.ctx.set_selector_props(props);
     }
