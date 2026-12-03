@@ -47,6 +47,7 @@ That changes no setting. The scripts need no administrator rights.
 | `build_pages.sh` | `build_pages.ps1` | `build_pages.cmd` | Builds the website into `out/pages`: the landing page of `site/` and the web apps of `site/apps.txt` under `demos/`. GitHub Pages gets the same site. |
 | `web_env.sh` | `web_env.ps1` | `web_env.cmd` | Finds the Rust toolchain for the web and sets `PATH`, `RUSTC` and `WEB_TARGET` in the session that runs it. The other web scripts use it. |
 | `check_web.sh` | `check_web.ps1` | `check_web.cmd` | `cargo check` (or `clippy`) of the web build. |
+| `build_android.sh` | `build_android.ps1` | `build_android.cmd` | Builds an app as an APK for Android (no Gradle), and installs and runs it in the emulator or on a device. See docs/platforms/android.md. |
 | `check_android.sh` | `check_android.ps1` | `check_android.cmd` | `cargo check` (or `clippy`) of the Android code, without the NDK. |
 | `remote_android.sh` | `remote_android.ps1` | `remote_android.cmd` | Forwards the remote inspection port of an app on an Android device over USB (`adb forward`), so that `rf-inspect-ui --connect 127.0.0.1:47815` and `rf-inspect --connect` reach it. `--start ID` starts the app with `RF_INSPECT=remote`, `--code` prints the pairing code from its log, `--remove` takes the forward away. See docs/guide/inspecting.md, "Remote devices". |
 | `test_web.sh` | `test_web.ps1` | `test_web.cmd` | Builds the web apps and tests them with Node or Deno, without a browser. |
