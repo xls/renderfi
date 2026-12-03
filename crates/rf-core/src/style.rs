@@ -4898,7 +4898,10 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
             a::FILTER => read(FilterList::parse_as("filter", text).map(|l| e.filter = l)),
             a::BACKDROP_FILTER => read(FilterList::parse_as("backdrop-filter", text).map(|l| e.backdrop = l)),
             a::CLIP_PATH => read(ClipPath::parse(text).map(|c| e.clip_path = c)),
-            a::WILL_CHANGE => e.will_change = NodeEffects::parse_will_change(text),
+            a::WILL_CHANGE => {
+                e.will_change = NodeEffects::parse_will_change(text);
+                e.will_change_block = NodeEffects::will_change_makes_block(text);
+            }
             a::MIX_BLEND_MODE => {
                 if let Value::Atom(x) = value {
                     e.blend = blend_of(*x);

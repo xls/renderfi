@@ -854,6 +854,11 @@ pub struct NodeEffects {
     /// `will-change: transform`, `opacity` or `filter`: keep the node's
     /// picture as a layer, so these can change without drawing it again.
     pub will_change: bool,
+    /// `will-change` names a property that makes the node the containing
+    /// block of the absolute and fixed boxes below it (`transform`,
+    /// `translate`, `rotate`, `scale`, `perspective`, `transform-style`,
+    /// `filter`, `backdrop-filter`, `contain`), as that property would.
+    pub will_change_block: bool,
     /// `isolation: isolate`: the node is a stacking context and a group
     /// for the `mix-blend-mode` of what is inside.
     pub isolate: bool,
@@ -1001,12 +1006,18 @@ impl NodeEffects {
     /// Is `will-change` all there is (or nothing)? It is a hint: it
     /// changes nothing that is drawn (not a group, not a flat 3D space).
     pub fn only_hint(&self) -> bool {
-        *self == NodeEffects { will_change: self.will_change, ..Default::default() }
+        *self == NodeEffects { will_change: self.will_change, will_change_block: self.will_change_block, ..Default::default() }
     }
 
     /// `will-change`: `auto`, or a comma list. True when it names
     /// `transform`, `opacity` or `filter`.
     pub fn parse_will_change(s: &str) -> bool {
         s.split(',').any(|w| matches!(w.trim(), "transform" | "opacity" | "filter"))
+    }
+
+    /// `will-change`: does it name a property that makes a containing
+    /// block for the absolute and fixed boxes below?
+    pub fn will_change_makes_block(s: &str) -> bool {
+        s.split(',').any(|w| matches!(w.trim(), "transform" | "translate" | "rotate" | "scale" | "perspective" | "transform-style" | "filter" | "backdrop-filter" | "contain"))
     }
 }

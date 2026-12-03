@@ -91,3 +91,48 @@ fn in_renderfi_markup_the_parent_is_the_containing_block() {
     ui.update(400.0, 600.0);
     assert_eq!(rect(&ui, "a"), (238.0, 100.0, 50.0, 30.0));
 }
+
+/// Gap 590 (the Litty port's story drawer in the phone frame): the
+/// positioned ancestor of an absolute box turns `position: static`, or
+/// back to `relative`, through a `:has()` that a class on a node below
+/// changed. The box takes the new containing block in the same update, as
+/// when the class is on the ancestor itself. Chromium: the layer is the
+/// body's box [0 76 390x564] while the body is relative, the frame's
+/// [0 0 390x640] while it is static.
+#[test]
+fn a_containing_block_that_a_has_rule_makes_or_unmakes_is_used_at_once() {
+    const DRAWER: &str = r#"<link rel="preset" href="html">
+<style>
+  body { margin: 0 }
+  .frame { position: relative; width: 390px; height: 640px; background: #ddd; }
+  .bar { height: 76px; background: #888; }
+  .body { position: relative; height: 564px; background: #eee; }
+  .body:has(.panel.full), .body.flat { position: static; }
+  .layer { position: absolute; inset: 0; background: rgb(0 0 0 / 0.3); display: flex; flex-direction: column; justify-content: flex-end; }
+  .panel { height: 100%; max-height: 80%; background: #fff; }
+  .panel.full { max-height: 100%; }
+</style>
+<div class="frame">
+  <div class="bar"></div>
+  <div class={["body", flat && "flat"]}>
+    <div id="layer" class="layer"><div id="panel" class={["panel", full && "full"]}></div></div>
+  </div>
+</div>"#;
+    let mut ui = Ui::with_threads(1);
+    ui.set_data("full", false);
+    ui.set_data("flat", false);
+    let root = ui.load_markup(DRAWER).unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(500.0, 700.0);
+    let body = (0.0, 76.0, 390.0, 564.0);
+    let frame = (0.0, 0.0, 390.0, 640.0);
+    assert_eq!(rect(&ui, "layer"), body);
+    for flip in ["full", "flat", "full"] {
+        ui.set_data(flip, true);
+        ui.update(500.0, 700.0);
+        assert_eq!(rect(&ui, "layer"), frame, "{flip}: static");
+        ui.set_data(flip, false);
+        ui.update(500.0, 700.0);
+        assert_eq!(rect(&ui, "layer"), body, "{flip}: relative again");
+    }
+}
