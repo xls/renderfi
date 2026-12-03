@@ -66,8 +66,9 @@
 #   RF_ANDROID_TARGET_DIR  the Cargo target folder of the Android build
 #                       (default: the project's target folder, then android)
 #   RF_*                with --run, the other RF_ variables are given to
-#                       the app (through the system property
-#                       debug.renderfi.env, which rf-platform reads)
+#                       the app (through the system properties
+#                       debug.renderfi.env and debug.renderfi.env2, 91
+#                       bytes each, which rf-platform reads)
 #
 # On Windows the tools are the Windows ones: the NDK's
 # toolchains\llvm\prebuilt\windows-x86_64 (clang as <triple><min>-clang.cmd),
@@ -519,10 +520,23 @@ if (-not $serial) {
 [void](Invoke-Quiet $adb @("-s", $serial, "install", "-r", (Join-Path $here $apk)))
 if ($LASTEXITCODE -ne 0) { Write-Err "build_android: adb could not install $apk"; exit 1 }
 # the RF_ variables of this shell, for the app: the system property that
-# rf-platform reads at start (`NAME=value;...`, at most 91 bytes)
+# rf-platform reads at start (`NAME=value;...`, at most 91 bytes); what does
+# not fit goes into debug.renderfi.env2 ("-" when nothing: no old value stays)
 $vars = @(Get-ChildItem Env: | Where-Object { $_.Name -match '^RF_' -and $_.Name -notmatch '^RF_ANDROID_' } | Sort-Object Name | ForEach-Object { $_.Name + "=" + $_.Value })
-$app_env = $vars -join ";"
+$app_env = ""
+$app_env2 = ""
+foreach ($kv in $vars) {
+    if (-not $app_env2 -and ($app_env.Length + $kv.Length + 1) -le 91) {
+        if ($app_env) { $app_env += ";" }
+        $app_env += $kv
+    } else {
+        if ($app_env2) { $app_env2 += ";" }
+        $app_env2 += $kv
+    }
+}
+if (-not $app_env2) { $app_env2 = "-" }
 Invoke-Tool $adb @("-s", $serial, "shell", "setprop", "debug.renderfi.env", "'$app_env'")
+Invoke-Tool $adb @("-s", $serial, "shell", "setprop", "debug.renderfi.env2", "'$app_env2'")
 Invoke-Tool $adb @("-s", $serial, "logcat", "-c")
 [void](Invoke-Quiet $adb @("-s", $serial, "shell", "am", "start", "-S", "-n", "$app_id/com.renderfi.RenderfiActivity"))
 Write-Output "== $app_id runs on $serial"

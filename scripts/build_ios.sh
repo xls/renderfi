@@ -24,6 +24,10 @@
 #   --run            install and start the app: in a simulator (one that
 #                    this script makes, "renderfi <device type>"; booted
 #                    without the Simulator app) or on the connected device
+#   --auto-sign      device builds: make a fitting development profile
+#                    with Xcode even when one fits already (see below)
+#   --no-auto-sign   device builds: never make a profile; stop and say
+#                    what the closest profiles lack
 #   --log            with --run: wait for the app and show what it prints
 #                    (stdout and stderr; with RF_INSPECT=remote also the
 #                    pairing code. Without --log, scripts/remote_ios.sh
@@ -61,19 +65,39 @@
 #                      the Info.plist has no such key
 #   RF_IOS_SIM_TYPE    the simulator's device type (default: the newest iPhone)
 #   RF_IOS_PROFILE     device builds: the .mobileprovision file. Default:
-#                      the development profile of Xcode's folder that fits
-#                      the bundle id best (the same id, then a wildcard
-#                      such as com.renderfi.*, then *), is not expired and
-#                      lists the device of --run. Its entitlements are used.
+#                      the development profile of Xcode's folders that
+#                      fits best: the same bundle id, then a wildcard such
+#                      as com.renderfi.*, then *. It must not be expired,
+#                      must list the connected device, must allow
+#                      Associated Domains (with --associated-domain) and
+#                      must have a certificate in the keychain. Its
+#                      entitlements are used.
 #   RF_IOS_SIGN        device builds: the signing identity (its SHA-1 or
 #                      its name, security find-identity -v -p codesigning).
 #                      Default: a certificate of the profile that is in the
 #                      keychain.
+#   RF_IOS_AUTO_SIGN   device builds: 0 turns automatic signing off (as
+#                      --no-auto-sign), 1 forces it (as --auto-sign).
+#   RF_IOS_TEAM        automatic signing: the team id (10 characters, in
+#                      Xcode > Settings > Accounts). Default: the team of
+#                      the "Apple Development" certificate in the keychain,
+#                      else of the profiles in Xcode's folders
 #   RF_*               with --run, the other RF_ variables (RF_PLATFORM_LOG,
 #                      RF_VERBOSE, RF_RENDERER, ...) are given to the app.
-#   RF_IOS_DEVICE      --device --run: the device (its UDID or name).
+#   RF_IOS_DEVICE      device builds: the device (its UDID or name).
 #                      Default: the first paired iPhone or iPad
 #                      (xcrun devicectl list devices).
+#
+# Automatic signing (device builds): when no profile fits, the script does
+# what Xcode's automatic signing does for a project of its own. It writes a
+# small Xcode project with the bundle id, the team and the entitlements of
+# the app (out/ios/signing/<bundle id>/) and builds it once with xcodebuild
+# -allowProvisioningUpdates -allowProvisioningDeviceRegistration. Xcode
+# then registers the device, adds the capabilities to the app id and puts
+# a new development profile in its folder; the script takes that profile.
+# Once per Mac: add your Apple account in Xcode > Settings > Accounts. Once
+# per device: turn on Developer Mode (Settings > Privacy & Security) and
+# trust the Mac.
 #
 # Apps carry their files in the binary (rf-bundle in build.rs, see
 # docs/guide/assets.md): the bundle needs nothing else. The Metal shaders
@@ -95,6 +119,7 @@ extra_plist=""
 domains=""
 run=0
 log=0
+auto_sign="${RF_IOS_AUTO_SIGN:-}"
 while [ $# -gt 0 ]; do
     case "$1" in
         --sim) kind=sim ;;
@@ -106,6 +131,8 @@ while [ $# -gt 0 ]; do
         --associated-domain) domains="$domains $2"; shift ;;
         --run) run=1 ;;
         --log) log=1 ;;
+        --auto-sign) auto_sign=1 ;;
+        --no-auto-sign) auto_sign=0 ;;
         -h|--help) usage 0 ;;
         -*) echo "build_ios: unknown option $1" >&2; usage 2 ;;
         *) package="$1" ;;
@@ -191,7 +218,9 @@ rm -rf "$app"
 mkdir -p "$app"
 cp "$exe" "$app/$bin"
 plist="$app/Info.plist"
-pb() { /usr/libexec/PlistBuddy -c "$1" "$plist" >/dev/null; }
+# PlistBuddy is not on PATH on a Mac; one on PATH comes first (the tests)
+plistbuddy=$(command -v PlistBuddy || echo /usr/libexec/PlistBuddy)
+pb() { "$plistbuddy" -c "$1" "$plist" >/dev/null; }
 cat > "$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -250,11 +279,12 @@ cat > "$plist" <<EOF
 </dict>
 </plist>
 EOF
-# RF_INSPECT=lan: the app listens for the desktop tools on the local network
-# (docs/guide/inspecting.md, "Remote devices"). iOS then asks the user, and
-# wants a text that says why. USB (RF_INSPECT=remote) needs none.
+# RF_INSPECT=lan: the app listens for the desktop tools on the local network;
+# RF_INSPECT=connect: it dials the desktop tool there (docs/guide/inspecting.md,
+# "Remote devices"). iOS then asks the user, and wants a text that says why.
+# USB (RF_INSPECT=remote) needs none.
 case ",$(echo "${RF_INSPECT:-}" | tr " " ",")," in
-    *,lan,*) pb "Add :NSLocalNetworkUsageDescription string The renderfi developer tools on your computer connect to this app." ;;
+    *,lan,*|*,connect,*) pb "Add :NSLocalNetworkUsageDescription string The renderfi developer tools on your computer connect to this app." ;;
 esac
 # RF_IOS_FACE_ID: the app reads secrets behind Face ID (rf-services'
 # Services::biometric); iOS wants a text that says why
@@ -332,11 +362,11 @@ plutil -lint "$plist" >/dev/null
 # --associated-domain: webcredentials:<domain> in the entitlements file $1
 add_domains() {
     [ -n "$domains" ] || return 0
-    /usr/libexec/PlistBuddy -c "Delete :com.apple.developer.associated-domains" "$1" >/dev/null 2>&1 || true
-    /usr/libexec/PlistBuddy -c "Add :com.apple.developer.associated-domains array" "$1"
+    "$plistbuddy" -c "Delete :com.apple.developer.associated-domains" "$1" >/dev/null 2>&1 || true
+    "$plistbuddy" -c "Add :com.apple.developer.associated-domains array" "$1"
     i=0
     for d in $domains; do
-        /usr/libexec/PlistBuddy -c "Add :com.apple.developer.associated-domains:$i string webcredentials:$d" "$1"
+        "$plistbuddy" -c "Add :com.apple.developer.associated-domains:$i string webcredentials:$d" "$1"
         i=$((i + 1))
     done
 }
@@ -351,76 +381,172 @@ if [ "$kind" = sim ]; then
         codesign --force --sign - --timestamp=none "$app"
     fi
 else
+    # a device: a development profile, its certificate and its entitlements.
+    # scripts/ios/signing.py reads the profiles, picks one and says what the
+    # others lack
     work="out/ios/$kind"
-    profile_plist() { security cms -D -i "$1" 2>/dev/null; }
-    pget() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null; }
-    # the device of --run, for picking a profile that lists it
+    signing() { python3 -I "$scripts/ios/signing.py" "$@"; }
+    tab=$(printf '\t')
+    xcode_profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+    device_profiles="$HOME/Library/MobileDevice/Provisioning Profiles"
+
+    # the device: RF_IOS_DEVICE, else the first paired iPhone or iPad. Its
+    # UDID (not the CoreDevice id) is what profiles list
     device=""
-    if [ "$run" = 1 ]; then
-        device="${RF_IOS_DEVICE:-$(xcrun devicectl list devices 2>/dev/null | grep -E 'physical' | grep -E 'available|connected' | grep -oE '[0-9A-F]{8}-[0-9A-F]{16}|[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | head -1)}"
+    device_name=""
+    rm -f "$work/devices.json"
+    xcrun devicectl list devices --json-output "$work/devices.json" >/dev/null 2>&1 || :
+    if line=$(signing device --json "$work/devices.json" --want "${RF_IOS_DEVICE:-}"); then
+        device="${line%%"$tab"*}"
+        rest="${line#*"$tab"}"
+        device_name="${rest%%"$tab"*}"
+        if [ "${rest#*"$tab"}" = disabled ]; then
+            echo "build_ios: warning: Developer Mode is off on $device_name: turn it on in Settings > Privacy & Security > Developer Mode" >&2
+        fi
+    elif [ -n "${RF_IOS_DEVICE:-}" ]; then
+        device="$RF_IOS_DEVICE"
     fi
-    profile="${RF_IOS_PROFILE:-}"
-    if [ -z "$profile" ]; then
-        # the best development profile: 3 the same id, 2 a wildcard of a
-        # prefix, 1 the wildcard *; it must not be expired and must list
-        # the device
-        best=0
-        now=$(date +%s)
-        for f in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision "$HOME/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision; do
-            [ -f "$f" ] || continue
-            profile_plist "$f" > "$work/try.plist" || continue
-            [ "$(pget "$work/try.plist" Entitlements:get-task-allow)" = true ] || continue
-            expires=$(date -j -f "%a %b %d %T %Z %Y" "$(pget "$work/try.plist" ExpirationDate)" +%s 2>/dev/null || echo 0)
-            [ "$expires" -gt "$now" ] || continue
-            if [ -n "$device" ] && ! grep -q "$device" "$work/try.plist"; then continue; fi
-            # --associated-domain: the profile must allow the entitlement
-            if [ -n "$domains" ] && ! pget "$work/try.plist" Entitlements:com.apple.developer.associated-domains >/dev/null; then continue; fi
-            id=$(pget "$work/try.plist" Entitlements:application-identifier); id="${id#*.}"
-            case "$bundle_id" in
-                "$id") score=3 ;;
-                *) case "$id" in
-                       '*') score=1 ;;
-                       *'*') case "$bundle_id" in ${id%\*}*) score=2 ;; *) score=0 ;; esac ;;
-                       *) score=0 ;;
-                   esac ;;
-            esac
-            if [ "$score" -gt "$best" ]; then best=$score; profile="$f"; fi
+
+    # the identities whose keys are in the keychain
+    security find-identity -v -p codesigning > "$work/identities.txt" 2>/dev/null || :
+    grep -oE '[0-9A-F]{40}' "$work/identities.txt" > "$work/identity-shas.txt" || :
+
+    # prints "<profile>\t<certificate SHA-1>"; what the profiles lack goes
+    # to $work/near.txt
+    find_profile() {
+        set -- find --bundle-id "$bundle_id" --device "$device" --device-name "$device_name" \
+            --domains "$domains" --team "${RF_IOS_TEAM:-}" "$@"
+        if [ -n "${RF_IOS_SIGN:-}" ]; then
+            set -- "$@" --any-cert
+        else
+            set -- "$@" --identities "$work/identity-shas.txt"
+        fi
+        signing "$@" "$xcode_profiles" "$device_profiles" 2> "$work/near.txt"
+    }
+
+    # the team for automatic signing: RF_IOS_TEAM, else the OU of the
+    # "Apple Development" certificates whose keys are in the keychain, else
+    # the teams of the profiles
+    find_team() {
+        if [ -n "${RF_IOS_TEAM:-}" ]; then echo "$RF_IOS_TEAM"; return 0; fi
+        rm -rf "$work/certs"
+        mkdir -p "$work/certs"
+        for cn in "Apple Development" "iPhone Developer"; do
+            security find-certificate -a -c "$cn" -p 2>/dev/null || :
+        done | awk -v dir="$work/certs" '
+            /BEGIN CERTIFICATE/ { n++; f = dir "/" n ".pem" }
+            f { print > f }
+            /END CERTIFICATE/ { close(f); f = "" }'
+        teams=""
+        for pem in "$work/certs"/*.pem; do
+            [ -f "$pem" ] || continue
+            sha=$(openssl x509 -noout -fingerprint -sha1 -in "$pem" 2>/dev/null | sed 's/.*=//; s/://g' | tr 'a-f' 'A-F')
+            grep -qx "$sha" "$work/identity-shas.txt" || continue
+            ou=$(openssl x509 -noout -subject -in "$pem" 2>/dev/null | grep -oE 'OU ?= ?[A-Z0-9]{10}' | grep -oE '[A-Z0-9]{10}$' || :)
+            teams="$teams $ou"
         done
-        [ -n "$profile" ] || {
-            if [ -n "$domains" ]; then
-                echo "build_ios: no development profile fits $bundle_id${device:+ and the device $device} with the Associated Domains capability, which --associated-domain needs (a wildcard profile never has it). In Xcode: a project with the bundle id $bundle_id, automatic signing, Signing & Capabilities > + Capability > Associated Domains, then build it once so Xcode makes the profile. Or leave out --associated-domain" >&2
+        teams=$(echo $teams | tr ' ' '\n' | grep . | sort -u || :)
+        [ -n "$teams" ] || teams=$(signing teams "$xcode_profiles" "$device_profiles" | cut -f1)
+        case "$(echo "$teams" | grep -c .)" in
+            0) echo "build_ios: automatic signing: no team found (no Apple Development certificate in the keychain and no profile). Add your Apple account in Xcode > Settings > Accounts, or set RF_IOS_TEAM to your team id" >&2
+               return 1 ;;
+            1) echo "$teams" ;;
+            *) echo "build_ios: automatic signing: there are several teams; set RF_IOS_TEAM to one of them:" >&2
+               names=$(signing teams "$xcode_profiles" "$device_profiles")
+               for t in $teams; do
+                   n=$(echo "$names" | sed -n "s/^$t$tab//p" | head -1)
+                   echo "  $t${n:+ ($n)}" >&2
+               done
+               return 1 ;;
+        esac
+    }
+
+    # automatic signing: a throwaway Xcode project with the app's bundle id,
+    # team and entitlements, built once so that Xcode registers the device
+    # and puts a fitting development profile in its folder
+    sdir="out/ios/signing/$bundle_id"
+    auto_sign_run() {
+        command -v xcodebuild >/dev/null || { echo "build_ios: automatic signing needs xcodebuild (install Xcode)" >&2; return 1; }
+        team=$(find_team) || return 1
+        rm -rf "$sdir"
+        signing project --dir "$sdir" --bundle-id "$bundle_id" --team "$team" --min "$min" --domains "$domains" >/dev/null
+        if command -v plutil >/dev/null; then
+            plutil -lint "$sdir/Signing.xcodeproj/project.pbxproj" >/dev/null || { echo "build_ios: the generated Xcode project is not valid (a bug of build_ios.sh)" >&2; return 1; }
+        fi
+        if [ -n "$device" ]; then
+            dest="id=$device"
+        else
+            dest="generic/platform=iOS"
+            echo "build_ios: warning: no paired device found: the new profile lists only the devices the team has already" >&2
+        fi
+        echo "== automatic signing: xcodebuild makes a development profile for $bundle_id (team $team${device:+, device ${device_name:-$device}}); the log is $sdir/xcodebuild.log"
+        if xcodebuild -project "$sdir/Signing.xcodeproj" -scheme Signing -configuration Debug \
+            -destination "$dest" -derivedDataPath "$sdir/build" \
+            -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+            build CODE_SIGNING_ALLOWED=YES > "$sdir/xcodebuild.log" 2>&1; then
+            return 0
+        fi
+        {
+            echo "build_ios: automatic signing failed. The end of $sdir/xcodebuild.log:"
+            tail -n 20 "$sdir/xcodebuild.log" | sed 's/^/  | /'
+            xlog="$sdir/xcodebuild.log"
+            if grep -qiE 'no account|no accounts|not signed in|sign in to|account .*(expired|invalid)' "$xlog"; then
+                echo "Most likely: Xcode has no Apple account for the team $team."
+            elif grep -qi 'developer mode' "$xlog"; then
+                echo "Most likely: Developer Mode is off on the device."
+            elif grep -qiE 'cannot be registered|not available\. please enter a different|failed registering bundle identifier|already (in use|taken)' "$xlog"; then
+                echo "Most likely: another team has the bundle id $bundle_id: set RF_IOS_BUNDLE_ID to an id of your own (such as com.yourname.$bin)."
+            elif grep -qiE 'unable to find a destination|not paired|is locked|not trusted|unavailable|is not available' "$xlog"; then
+                echo "Most likely: the device is not ready: connect it, unlock it, and trust this Mac on it."
+            fi
+            echo "The usual causes:"
+            echo "  - no Apple account in Xcode: Xcode > Settings > Accounts > + (a free account works for development)"
+            echo "  - Developer Mode is off on the phone: Settings > Privacy & Security > Developer Mode, then restart it"
+            echo "  - the device is not paired: connect it with a cable, unlock it, tap Trust on it"
+            echo "  - another team has the bundle id: set RF_IOS_BUNDLE_ID to an id of your own"
+        } >&2
+        return 1
+    }
+
+    embedded="$sdir/build/Build/Products/Debug-iphoneos/Signing.app/embedded.mobileprovision"
+    profile="${RF_IOS_PROFILE:-}"
+    if [ -n "$profile" ]; then
+        # the profile of RF_IOS_PROFILE: what it lacks is a warning
+        found=$(find_profile --only "$profile") || { cat "$work/near.txt" >&2; exit 1; }
+        cat "$work/near.txt" >&2
+    else
+        found=""
+        if [ "$auto_sign" != 1 ]; then
+            found=$(find_profile) || found=""
+        fi
+        if [ -z "$found" ]; then
+            if [ "$auto_sign" = 0 ]; then
+                cat "$work/near.txt" >&2
+                echo "Automatic signing is off (--no-auto-sign or RF_IOS_AUTO_SIGN=0). Without it: make a fitting profile in Xcode, or set RF_IOS_PROFILE" >&2
                 exit 1
             fi
-            echo "build_ios: no development profile fits $bundle_id${device:+ and the device $device}. Make one in Xcode (any project, automatic signing, this device), or set RF_IOS_PROFILE and RF_IOS_BUNDLE_ID" >&2
-            exit 1
-        }
+            [ "$auto_sign" = 1 ] || echo "== no development profile fits $bundle_id: automatic signing"
+            if auto_sign_run; then
+                found=$(find_profile --extra "$embedded") || {
+                    cat "$work/near.txt" >&2
+                    echo "build_ios: automatic signing ran, but the new profile does not fit either (see above)" >&2
+                    exit 1
+                }
+            else
+                find_profile --extra "$embedded" >/dev/null || :
+                cat "$work/near.txt" >&2
+                exit 1
+            fi
+        fi
     fi
-    profile_plist "$profile" > "$work/profile.plist"
-    echo "== profile $(pget "$work/profile.plist" Name) ($(basename "$profile"))"
-    if [ -n "$domains" ] && ! pget "$work/profile.plist" Entitlements:com.apple.developer.associated-domains >/dev/null; then
-        echo "build_ios: the profile $(pget "$work/profile.plist" Name) has no Associated Domains capability, so iOS would refuse to install the app signed with --associated-domain. Add the capability to the app id (Xcode: Signing & Capabilities > + Capability > Associated Domains) and use the new profile, or leave out --associated-domain" >&2
-        exit 1
-    fi
-    sign="${RF_IOS_SIGN:-}"
-    if [ -z "$sign" ]; then
-        # a certificate of the profile whose key is in the keychain
-        ids=$(security find-identity -v -p codesigning | grep -oE '[0-9A-F]{40}')
-        n=$(plutil -extract DeveloperCertificates raw "$work/profile.plist" 2>/dev/null || echo 0)
-        i=0
-        while [ "$i" -lt "$n" ]; do
-            sha=$(plutil -extract "DeveloperCertificates.$i" raw "$work/profile.plist" | base64 -d | openssl dgst -sha1 | awk '{print toupper($NF)}')
-            if echo "$ids" | grep -qx "$sha"; then sign="$sha"; break; fi
-            i=$((i + 1))
-        done
-        [ -n "$sign" ] || { echo "build_ios: no certificate of the profile is in the keychain: set RF_IOS_SIGN" >&2; exit 1; }
-    fi
+    profile="${found%%"$tab"*}"
+    sign="${RF_IOS_SIGN:-${found#*"$tab"}}"
+    info=$(signing info --profile "$profile")
+    echo "== profile ${info%%"$tab"*} ($(basename "$profile"))"
+    echo "== identity $sign $(grep -F "$sign" "$work/identities.txt" | sed -n 's/.*"\(.*\)".*/(\1)/p' | head -1)"
     cp "$profile" "$app/embedded.mobileprovision"
     ents="$work/$bin.entitlements"
-    /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$work/profile.plist" > "$ents"
-    # a wildcard profile: the app's own id
-    team=$(pget "$work/profile.plist" Entitlements:com.apple.developer.team-identifier)
-    /usr/libexec/PlistBuddy -c "Set :application-identifier $team.$bundle_id" "$ents"
-    add_domains "$ents"
+    signing entitlements --profile "$profile" --bundle-id "$bundle_id" --domains "$domains" --out "$ents"
     codesign --force --sign "$sign" --entitlements "$ents" --timestamp=none "$app"
 fi
 echo "== $app"
@@ -443,6 +569,7 @@ if [ "$kind" = device ]; then
     fi
     xcrun devicectl device process launch "$@" --device "$device" "$bundle_id"
     case "${RF_INSPECT:-}" in
+        *connect*) echo "== the app dials ${RF_INSPECT_HOST:-RF_INSPECT_HOST (not set)}: rf-inspect-ui --listen must run there; the first time iOS asks to allow the local network" ;;
         *remote*|*lan*) echo "== the pairing code: in the banner at the top of the app's screen, or scripts/remote_ios.sh --code" ;;
     esac
     exit 0

@@ -62,8 +62,9 @@
 #                       Set RF_ANDROID_RES or RF_ANDROID_ICON, not both.
 #                       Without them the app has the system's default icon
 #   RF_*                with --run, the other RF_ variables are given to
-#                       the app (through the system property
-#                       debug.renderfi.env, which rf-platform reads)
+#                       the app (through the system properties
+#                       debug.renderfi.env and debug.renderfi.env2, 91
+#                       bytes each, which rf-platform reads)
 set -eu
 # cargo runs in the current folder: the renderfi workspace or an app's own
 # project (out/ goes there too); the helpers come from renderfi's scripts
@@ -349,9 +350,18 @@ fi
 [ -n "$serial" ] || { echo "build_android: no $kind found (adb devices)" >&2; exit 1; }
 "$adb" -s "$serial" install -r "$apk" >/dev/null
 # the RF_ variables of this shell, for the app: the system property that
-# rf-platform reads at start (`NAME=value;...`, at most 91 bytes)
-app_env=$(env | grep -E '^RF_' | grep -v '^RF_ANDROID_' | tr '\n' ';' | sed 's/;$//')
+# rf-platform reads at start (`NAME=value;...`, at most 91 bytes); what does
+# not fit goes into debug.renderfi.env2 ("-" when nothing: no old value stays)
+app_env=""
+app_env2=""
+while IFS= read -r kv; do
+    [ -n "$kv" ] || continue
+    if [ -z "$app_env2" ] && [ $((${#app_env} + ${#kv} + 1)) -le 91 ]; then app_env="${app_env:+$app_env;}$kv"; else app_env2="${app_env2:+$app_env2;}$kv"; fi
+done <<EOF
+$(env | grep -E '^RF_' | grep -v '^RF_ANDROID_')
+EOF
 "$adb" -s "$serial" shell setprop debug.renderfi.env "'$app_env'"
+"$adb" -s "$serial" shell setprop debug.renderfi.env2 "'${app_env2:--}'"
 set -- shell am start -S -n "$app_id/com.renderfi.RenderfiActivity"
 "$adb" -s "$serial" logcat -c
 "$adb" -s "$serial" "$@" >/dev/null

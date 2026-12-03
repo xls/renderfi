@@ -130,7 +130,20 @@ fn no_remote_listener_without_the_feature() {
         let mut app = App::new(Tools::default());
         app.turn();
         assert!(rf_app::tools::pairing(&mut app.ui).is_none() && rf_app::tools::endpoint(&mut app.ui).is_none());
+        // and with `connect`: nothing dials
+        let listener = rf_inspect::AppListener::bind("127.0.0.1:0".parse().unwrap(), None).unwrap();
+        rf_util::env::set("RF_INSPECT", Some("connect"));
+        rf_util::env::set("RF_INSPECT_HOST", Some(listener.address().to_string().as_str()));
+        rf_util::env::set("RF_INSPECT_KEY", Some(listener.key()));
+        let mut app = App::new(Tools::default());
+        for _ in 0..50 {
+            app.turn();
+        }
+        assert!(rf_app::tools::dialing(&mut app.ui).is_none() && app.banner().is_none());
+        assert!(listener.next(Duration::from_millis(500)).is_none(), "a release build without the feature dials nothing");
         rf_util::env::set("RF_INSPECT", None);
+        rf_util::env::set("RF_INSPECT_HOST", None);
+        rf_util::env::set("RF_INSPECT_KEY", None);
         return;
     }
 
@@ -227,6 +240,43 @@ fn no_remote_listener_without_the_feature() {
     assert!(banner.contains(&rf_inspect::pair::code_text(&now.code)), "{banner}");
     assert!(!rf_trace::enabled(), "the subscriber left: tracing is off");
     drop(app);
+
+    // ---- RF_INSPECT=connect: the app dials the desktop tool ----
+    // first nothing listens: the banner says what it dials and why it fails
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let key = rf_inspect::pair::new_key();
+    rf_util::env::set("RF_INSPECT", Some("connect"));
+    rf_util::env::set("RF_INSPECT_HOST", Some(free.to_string().as_str()));
+    rf_util::env::set("RF_INSPECT_KEY", Some(key.as_str()));
+    let mut app = App::new(Tools::default());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !app.banner().unwrap_or_default().contains("nothing listens") {
+        assert!(Instant::now() < deadline, "the banner never says why: {:?}", app.banner());
+        app.turn();
+    }
+    let banner = app.banner().unwrap();
+    assert!(banner.contains(&format!("dialing {free}")), "{banner}");
+    assert!(rf_app::tools::pairing(&mut app.ui).is_none(), "no listening port");
+    // now the desktop tool listens there, with the key: the app dials it again
+    let listener = rf_inspect::AppListener::bind(free, Some(key.clone())).expect("the port is free again");
+    let mut client = app.run_while(|| match listener.next(Duration::from_secs(30)).expect("the app dials in") {
+        rf_inspect::Arrival::App { client, info, .. } => {
+            assert_eq!(info.get("app").as_str(), Some("phone-app"));
+            client
+        }
+        rf_inspect::Arrival::Refused { why, .. } => panic!("refused: {why}"),
+    });
+    let snapshot = app.run_while(|| client.call("Renderfi.snapshot", Json::Null).unwrap());
+    assert!(snapshot.get("snapshot").as_str().unwrap().contains("Hello phone"), "{snapshot}");
+    app.turn();
+    let dialing = rf_app::tools::dialing(&mut app.ui).expect("it dials");
+    assert!(dialing.connected && dialing.error.is_none(), "{dialing:?}");
+    assert_eq!(app.banner().as_deref(), Some(""), "the banner goes while a desktop tool is attached");
+    drop(client);
+    drop(listener);
+    drop(app);
+    rf_util::env::set("RF_INSPECT_HOST", None);
+    rf_util::env::set("RF_INSPECT_KEY", None);
 
     // ---- RF_INSPECT=0 and Protocol::Off keep it shut ----
     rf_util::env::set("RF_INSPECT", Some("0,remote"));
