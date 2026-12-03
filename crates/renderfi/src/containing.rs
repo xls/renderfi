@@ -227,38 +227,119 @@ impl FrameState {
         self.cb_static.insert(node, (from_layout, placed));
     }
 
-    /// Gap 560: make `escapes` again, after the styles and before the
-    /// layout, when the tree or a style changed (`restyled`). CSS clips a
-    /// box by the boxes on its containing block chain only: an absolute
-    /// box whose containing block is above a box that clips (`overflow`)
-    /// shows outside that box and does not scroll with it. A node that
-    /// comes in or leaves goes into `restyled` with a new layout style
-    /// (its parent's scroll size changes: `placed_later`) and is lifted
-    /// again (`lift_positioned`). Costs the absolute boxes of a web page,
-    /// each up to its containing block (nearly always its parent).
+    /// Gap 560: make `escapes` follow the tree and the styles, after the
+    /// styles and before the layout (`restyled`: the nodes styled in this
+    /// update). CSS clips a box by the boxes on its containing block
+    /// chain only: an absolute box whose containing block is above a box
+    /// that clips (`overflow`) shows outside that box and does not scroll
+    /// with it. A node that comes in or leaves goes into `restyled` with a
+    /// new layout style (its parent's scroll size changes: `placed_later`)
+    /// and is lifted again (`lift_positioned`).
+    ///
+    /// Only these absolute boxes are looked at again: the ones that came
+    /// or left (`abs_log`), were styled, or have a node on their way up
+    /// that was moved or whose key (`abs_key`: what `escaped_from` reads)
+    /// changed. `abs_path` has the absolute boxes and every node above
+    /// them. A row that lands in a feed of cards with a badge each costs
+    /// its own badges.
     pub(super) fn find_escapes(&mut self, ctx: &Context, restyled: &mut Vec<(NodeId, Option<bool>)>) {
         let version = ctx.structure_version();
         if restyled.is_empty() && version == self.escapes_tree {
             return;
         }
-        if version != self.escapes_tree {
-            self.abs_web.retain(|&n| ctx.node(n).is_some());
-            self.escapes_tree = version;
-        }
-        if self.abs_web.is_empty() && self.escapes.is_empty() {
+        self.escapes_tree = version;
+        let log = std::mem::take(&mut self.abs_log);
+        let touch = std::mem::take(&mut self.abs_touch);
+        if self.abs_web.is_empty() && self.escapes.is_empty() && self.abs_path.is_empty() {
+            self.abs_counted.clear();
             return;
         }
-        let mut now: FastMap<NodeId, (NodeId, Vec<NodeId>)> = FastMap::default();
-        for &n in &self.abs_web {
-            if let Some(found) = self.escaped_from(ctx, n) {
-                now.insert(n, found);
+        // the absolute boxes to look at again
+        let mut look: Vec<NodeId> = Vec::new();
+        let mut path = std::mem::take(&mut self.abs_path);
+        if std::mem::take(&mut self.abs_full) {
+            path = super::lift::PathMap::of(ctx, self.abs_web.iter().copied(), &|p| self.abs_key(ctx, p));
+            self.abs_counted = self.abs_web.clone();
+            look.extend(self.abs_web.iter().copied());
+            look.extend(self.escapes.keys().copied());
+            self.totals.lifted += look.len() as u64;
+        } else {
+            let mut work = 0u64;
+            // (the boxes below a node that was put under another parent:
+            // before the boxes that came, whose new nodes are not moved ones)
+            let key = |p: NodeId| self.abs_key(ctx, p);
+            path.follow_moves(ctx, &key, |path, n, moved| {
+                if moved {
+                    work += path.below(ctx, n, |c| if self.abs_counted.contains(&c) { look.push(c) });
+                }
+            });
+            let key = |p: NodeId| self.abs_key(ctx, p);
+            let counted = &self.abs_counted;
+            // (the boxes styled, and those below a node whose key changed)
+            for n in restyled.iter().map(|r| r.0).chain(touch) {
+                if counted.contains(&n) {
+                    look.push(n);
+                }
+                if path.contains(&n) {
+                    work += 1;
+                    if path.rekey(n, key(n)) {
+                        work += path.below(ctx, n, |c| if counted.contains(&c) { look.push(c) });
+                    }
+                }
+            }
+            // (the boxes that came or left: after the keys, the new nodes
+            // on the path have new keys)
+            let mut log = log;
+            log.sort_unstable();
+            log.dedup();
+            for n in log {
+                let (now, was) = (self.abs_web.contains(&n), self.abs_counted.contains(&n));
+                if now && !was {
+                    self.abs_counted.insert(n);
+                    work += path.add(ctx, n, &|p| self.abs_key(ctx, p));
+                } else if was && !now {
+                    self.abs_counted.remove(&n);
+                    path.sub(n);
+                }
+                look.push(n);
+            }
+            self.totals.lifted += work + look.len() as u64;
+        }
+        self.abs_path = path;
+        look.sort_unstable();
+        look.dedup();
+        let mut flipped: Vec<NodeId> = Vec::new();
+        for n in look {
+            let now = if self.abs_web.contains(&n) { self.escaped_from(ctx, n) } else { None };
+            if self.escapes.get(&n) == now.as_ref() {
+                continue;
+            }
+            if self.escapes.contains_key(&n) != now.is_some() {
+                flipped.push(n);
+            }
+            match now {
+                Some(found) => self.escapes.insert(n, found),
+                None => self.escapes.remove(&n),
+            };
+            self.escapes_changed.push(n);
+            // (which boxes do not clip a lifted node is found with the layers)
+            self.layers_key = None;
+        }
+        // (tests: the same as from all the absolute boxes)
+        #[cfg(test)]
+        {
+            let mut all: FastMap<NodeId, (NodeId, Vec<NodeId>)> = FastMap::default();
+            for &n in &self.abs_web {
+                if let Some(found) = self.escaped_from(ctx, n) {
+                    all.insert(n, found);
+                }
+            }
+            assert!(all == self.escapes, "find_escapes: the boxes with a change gave {:?}, all the boxes give {all:?}", self.escapes);
+            let made = super::lift::PathMap::of(ctx, self.abs_web.iter().copied(), &|p| self.abs_key(ctx, p));
+            if let Some(d) = self.abs_path.differs(&made) {
+                panic!("find_escapes: the path that followed the changes differs: {d}");
             }
         }
-        if now == self.escapes {
-            return;
-        }
-        let flipped: Vec<NodeId> = now.keys().filter(|n| !self.escapes.contains_key(n)).chain(self.escapes.keys().filter(|n| !now.contains_key(n))).copied().collect();
-        self.escapes = now;
         for n in flipped {
             if let Some(l) = n.index().and_then(|i| self.layouts.get_mut(i)).and_then(|l| l.as_mut()).filter(|l| l.id == n) {
                 let later = self.escapes.contains_key(&n) || l.style.anchor.as_ref().is_some_and(|a| a.places());
@@ -271,8 +352,27 @@ impl FrameState {
             self.lift_changed.push(n);
             self.kept.touch(n);
         }
-        // (which boxes do not clip a lifted node is found with the layers)
-        self.layers_key = None;
+    }
+
+    /// What `escaped_from` reads of a node above an absolute box: it has
+    /// a style, is a span or no box, is positioned, holds fixed boxes, is
+    /// placed by a widget, clips, is a root. One bit each.
+    pub(super) fn abs_key(&self, ctx: &Context, p: NodeId) -> u64 {
+        let Some(l) = p.index().and_then(|i| self.layouts.get(i)).and_then(|l| l.as_ref()).filter(|l| l.id == p) else { return 0 };
+        let s = &l.style;
+        let bits = [
+            true,
+            l.is_span,
+            s.contents_box,
+            s.layout.display == L::Display::Contents,
+            s.positioned,
+            s.layout.position != L::Position::Relative,
+            holds_fixed(s),
+            self.placing.contains(&p),
+            clips(s),
+            ctx.node(p).is_none_or(|n| n.parent.is_none()),
+        ];
+        bits.iter().enumerate().fold(0u64, |k, (i, &b)| k | (b as u64) << i)
     }
 
     /// The containing block of the absolute box `node` of a web page and

@@ -25,6 +25,8 @@ use rf_util::time::Instant;
 mod anchor_pos;
 #[path = "containing.rs"]
 mod containing;
+#[path = "lift.rs"]
+mod lift;
 
 /// The work of all updates so far, as counts. A frame can be more than
 /// one update (`FrameStats` has the last one), and a test of what a
@@ -53,6 +55,9 @@ pub(crate) struct Totals {
     /// Nodes whose names (tag, id, classes, properties) were read for the
     /// set of names in use (`NamesInUse`).
     pub named: u64,
+    /// The work of the lists of lifted nodes (lift.rs): nodes looked at on
+    /// the path and lifted nodes whose entry was made.
+    pub lifted: u64,
 }
 
 /// What all updates of one frame did ([`crate::Ui::frame_work`]). A
@@ -883,6 +888,9 @@ struct Ink {
     /// when the parent's groups were made. A hint: `ink_sync` checks it,
     /// and looks through the children only when it is wrong.
     place: Vec<u32>,
+    /// The chunks of the lists of lifted nodes whose ink is to be made
+    /// again (lift.rs, `chunk_far`).
+    stale: FastSet<u32>,
 }
 
 /// The ink bounds of a node's children, `GROUP` children at a time: the box
@@ -1342,6 +1350,16 @@ pub(crate) struct FrameState {
     pub(crate) escapes: FastMap<NodeId, (NodeId, Vec<NodeId>)>,
     /// `Context::structure_version` when `escapes` was made.
     escapes_tree: u64,
+    /// The absolute boxes of `abs_web` that `abs_path` counts, with every
+    /// node above them (containing.rs, `find_escapes`).
+    abs_counted: FastSet<NodeId>,
+    abs_path: lift::PathMap,
+    /// The nodes that came into `abs_web` or left it since `find_escapes`.
+    abs_log: Vec<NodeId>,
+    /// Nodes on `abs_path` that are spans now, or no longer.
+    abs_touch: Vec<NodeId>,
+    /// `escapes` are made from all of `abs_web` in the next update.
+    abs_full: bool,
     /// Per lifted node: the boxes above it that clip but do not clip it,
     /// nor scroll it (see `escapes`). Made with the layers. A node not in
     /// it is clipped by every box above it that clips (a fixed node: by
@@ -1407,12 +1425,39 @@ pub(crate) struct FrameState {
     /// the shape (`None`: no such `clipPath`).
     clip_urls: RefCell<ClipUrls>,
     /// Per stacking context: its lifted nodes, in paint order (by z-index,
-    /// then tree order). Made in `update` when `lifted` is not empty.
-    layers: FastMap<NodeId, Vec<Lifted>>,
+    /// then tree order). Made in `update` when `lifted` is not empty, and
+    /// kept: it follows the changes (lift.rs).
+    layers: FastMap<NodeId, lift::LiftList>,
     /// The lifted nodes and every node above them. The display list does
     /// not cull these: a lifted node is drawn from its stacking context,
     /// which is above it, and not always inside the clip around it.
-    lift_path: FastSet<NodeId>,
+    lift_path: lift::PathMap,
+    /// Where each lifted node is in `layers` (lift.rs).
+    lift_at: FastMap<NodeId, lift::LiftAt>,
+    /// The nodes that came into `lifted` or left it since `layers` were made.
+    lift_log: Vec<NodeId>,
+    /// Nodes that were styled again, laid out, placed or no longer placed
+    /// since `layers` were made: those on `lift_path` are looked at again.
+    lift_touch: Vec<NodeId>,
+    /// `layers` are made from all lifted nodes in the next update.
+    lift_full: bool,
+    /// The root `layers` were made for.
+    lift_root: Option<NodeId>,
+    /// `Context::structure_version` when `layers` were made or followed.
+    lift_tree: u64,
+    /// `top` when `layers` were made.
+    layers_top: FastMap<NodeId, u64>,
+    /// The last number given to a chunk of `layers`.
+    lift_next: u32,
+    /// The absolute nodes whose escape (gap 560) changed since `layers`
+    /// were made.
+    escapes_changed: Vec<NodeId>,
+    /// Tests of lifted nodes and of chunks of them that the display lists
+    /// made (`lifted_far`, `chunk_far`): a count for tests.
+    pub(crate) far_tests: std::cell::Cell<u64>,
+    /// For tests: the most lifted nodes in a chunk (0: `lift::CHUNK`).
+    #[cfg(test)]
+    pub(crate) chunk_size: usize,
     /// Caches for layouts on the side (see `Adapter::side`), emptied in
     /// every update but kept for their memory.
     scratch: RefCell<Vec<L::LayoutCache<NodeId>>>,
@@ -6753,7 +6798,7 @@ impl FrameState {
         let local = self.local.borrow();
         let boxes = vec_bytes(&self.layouts) + vec_bytes(&local.rects) + vec_bytes(&local.changed) + vec_bytes(&self.styled_at) + vec_bytes(&self.content_at) + vec_bytes(&self.type_defaults);
         let sets = [&self.boxed, &self.placing, &self.lifted, &self.fixed, &self.declared_fixed, &self.sticky, &self.modal_set].map(set_bytes).iter().sum::<usize>() + map_bytes(&self.inheriting);
-        out.usage.add("layout/boxes", boxes + sets + map_bytes(&self.inline) + map_bytes(&self.layers), self.count);
+        out.usage.add("layout/boxes", boxes + sets + map_bytes(&self.inline) + map_bytes(&self.layers) + map_bytes(&self.lift_at) + self.lift_path.bytes(), self.count);
         let scratch: usize = self.scratch.borrow().iter().map(|c| c.heap_bytes()).sum();
         out.usage.add("layout/cache", self.cache.heap_bytes() + scratch, 1);
 
@@ -7337,6 +7382,11 @@ impl FrameState {
         self.lift_all = true;
         self.abs_web.clear();
         self.escapes.clear();
+        self.abs_counted.clear();
+        self.abs_path.clear();
+        self.abs_log.clear();
+        self.abs_touch.clear();
+        self.abs_full = true;
         self.lift_skips.clear();
         self.skip_path.clear();
         self.skip_clippers.clear();
@@ -7353,6 +7403,13 @@ impl FrameState {
         self.cb_moved.clear();
         self.attached.clear();
         self.layers.clear();
+        self.lift_path.clear();
+        self.lift_at.clear();
+        self.lift_log.clear();
+        self.lift_touch.clear();
+        self.layers_top.clear();
+        self.escapes_changed.clear();
+        self.lift_full = true;
         self.modal_set.clear();
         self.modals.clear();
         self.top.clear();
@@ -7461,7 +7518,9 @@ impl FrameState {
                     self.attached.remove(&n);
                 }
                 if !self.lifted.is_empty() {
-                    self.lifted.remove(&n);
+                    if self.lifted.remove(&n) {
+                        self.lift_log.push(n);
+                    }
                     self.fixed.remove(&n);
                     self.sticky.remove(&n);
                 }
@@ -7469,8 +7528,8 @@ impl FrameState {
                     self.positioned.remove(&n);
                     self.auto_lifted.remove(&n);
                 }
-                if !self.abs_web.is_empty() {
-                    self.abs_web.remove(&n);
+                if !self.abs_web.is_empty() && self.abs_web.remove(&n) {
+                    self.abs_log.push(n);
                 }
                 if !self.declared_fixed.is_empty() {
                     self.declared_fixed.remove(&n);
@@ -9788,13 +9847,15 @@ impl FrameState {
         // its parent, and past a box that clips (`escapes`, gap 560)
         let abs_web = pass.types.anonymous.is_some() && id != pass.root && cs.layout.position == L::Position::Absolute && cs.layout.display != L::Display::None;
         if abs_web {
-            self.abs_web.insert(id);
+            if self.abs_web.insert(id) {
+                self.abs_log.push(id);
+            }
             // (placed by containing.rs: no part of its parent's scroll size)
             if !self.escapes.is_empty() && self.escapes.contains_key(&id) && !cs.layout.placed_later {
                 Arc::make_mut(&mut cs).layout.placed_later = true;
             }
-        } else if !self.abs_web.is_empty() {
-            self.abs_web.remove(&id);
+        } else if !self.abs_web.is_empty() && self.abs_web.remove(&id) {
+            self.abs_log.push(id);
         }
         let has_transform = holds_fixed(&cs);
         // (a sticky node is drawn above what scrolls under it: it is lifted
@@ -9835,6 +9896,9 @@ impl FrameState {
             }
         }
         let lifted = stacked || (positioned && self.auto_lifted.contains(&id));
+        if lifted != self.lifted.contains(&id) {
+            self.lift_log.push(id);
+        }
         let attached = cs.paint.deco.as_ref().is_some_and(|d| !d.attach.is_empty());
         for (set, on) in [(&mut self.lifted, lifted), (&mut self.fixed, fixed), (&mut self.sticky, sticky), (&mut self.declared_fixed, declared_fixed), (&mut self.attached, attached)] {
             if on {
@@ -10521,6 +10585,7 @@ impl FrameState {
         // version above moved: make `paint_state` differ so the app redraws.
         self.visual_version += 1;
         let Some(root) = root else {
+            self.tree_seen(ctx);
             ctx.clear_dirty();
             self.stats = FrameStats { relayout: true, ..Default::default() };
             return self.stats;
@@ -10540,6 +10605,9 @@ impl FrameState {
             });
             for node in rested {
                 self.touch(ctx, node, false);
+                if self.lift_path.contains(&node) {
+                    self.lift_touch.push(node);
+                }
             }
         }
         let cap = ctx.tree().capacity();
@@ -10685,7 +10753,7 @@ impl FrameState {
         }
         // absolute boxes that a box with `overflow` between them and their
         // containing block does not clip (gap 560)
-        if !self.abs_web.is_empty() || !self.escapes.is_empty() {
+        if !self.abs_web.is_empty() || !self.escapes.is_empty() || !self.abs_path.is_empty() {
             self.find_escapes(ctx, &mut restyled);
         }
         // the focus scopes, in tree order
@@ -10801,7 +10869,13 @@ impl FrameState {
         }
         // (the layers follow the styles of the lifted nodes and of the
         // nodes above them: a node styled elsewhere changes none)
-        let layers_touched = !self.lifted.is_empty() && restyled.iter().any(|(id, _)| self.lift_path.contains(id) || self.lifted.contains(id));
+        // (the lists of lifted nodes look at the nodes on their path that
+        // were styled again; a node styled elsewhere changes none)
+        if !self.lift_path.is_empty() {
+            let path = &self.lift_path;
+            self.lift_touch.extend(restyled.iter().map(|r| r.0).filter(|id| path.contains(id)));
+        }
+        let layers_touched = !self.lift_touch.is_empty();
         drop(restyled);
         // (every node has its style: the frame before is not looked at again)
         if !self.before.is_empty() {
@@ -10830,6 +10904,7 @@ impl FrameState {
                 self.build_layers(ctx, root);
             }
             self.step_glides(inputs.now);
+            self.tree_seen(ctx);
             ctx.clear_dirty();
             self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, memo_hits, passed, ..Default::default() };
             self.note_update();
@@ -11054,19 +11129,17 @@ impl FrameState {
         }
         self.resolve_offsets(ctx);
         self.lift_positioned(ctx);
-        // (a new layout may change what the layers read: which nodes have
-        // a box, which are spans; only for the nodes it laid out or moved,
-        // and only the ones on `lift_path` count, with the styles there. A picture that lands in
-        // a card of a long feed does not make the layers again)
-        let lift_touched = layers_touched || !self.lift_path.is_empty() && {
-            let path = &self.lift_path;
-            let local = self.local.get_mut();
-            relaid.iter().chain(&todo).chain(changed.iter().map(|c| &c.0)).chain(local.changed.iter().map(|c| &c.0)).any(|n| path.contains(n))
-        };
+        // (what a new layout changes that the layers read, which nodes have
+        // a box, which are spans, which a widget places, is in
+        // `lift_touch`: `place`, `unplace` and `take_clips` put the nodes
+        // there. A picture that lands in a card of a long feed does not
+        // make the layers again)
+        let lift_touched = layers_touched || !self.lift_touch.is_empty();
         if self.layers_wanted(ctx, lift_touched) {
             self.build_layers(ctx, root);
         }
         self.step_glides(inputs.now);
+        self.tree_seen(ctx);
         ctx.clear_dirty();
         let total = t0.elapsed().as_micros();
         if rf_trace::startup::on() {
@@ -11189,6 +11262,9 @@ impl FrameState {
                 if l.placing() != placing.as_ref() {
                     l.set_placing(placing);
                     self.kept.touch(id);
+                    if self.lift_path.contains(&id) {
+                        self.lift_touch.push(id);
+                    }
                     // the pictures of the layers above hold the old place
                     self.touch(ctx, id, false);
                 }
@@ -11199,6 +11275,9 @@ impl FrameState {
                 l.set_child_space(space);
                 self.kept.touch(id);
                 self.touch(ctx, id, true);
+                if self.lift_path.contains(&id) {
+                    self.lift_touch.push(id);
+                }
             }
         }
     }
@@ -11447,6 +11526,7 @@ impl FrameState {
             for c in self.box_children(ctx, n) {
                 if self.auto_lifted.remove(&c) {
                     self.lifted.remove(&c);
+                    self.lift_log.push(c);
                     moved = true;
                 }
             }
@@ -11455,6 +11535,7 @@ impl FrameState {
         for &n in &changed {
             if self.box_of(ctx, n) != Some(n) && self.auto_lifted.remove(&n) {
                 self.lifted.remove(&n);
+                self.lift_log.push(n);
                 moved = true;
             }
         }
@@ -11464,10 +11545,12 @@ impl FrameState {
                 if want.contains(&c) {
                     if self.auto_lifted.insert(c) {
                         self.lifted.insert(c);
+                        self.lift_log.push(c);
                         moved = true;
                     }
                 } else if self.auto_lifted.remove(&c) {
                     self.lifted.remove(&c);
+                    self.lift_log.push(c);
                     moved = true;
                 }
             }
@@ -11495,121 +11578,41 @@ impl FrameState {
 
     /// Must `build_layers` run? Not when nothing it reads changed: the
     /// tree's structure, the sets of lifted and top layer nodes, the
-    /// styles of the nodes on `lift_path` and the layout (`touched`: one
-    /// was styled again, or the update laid out). A page with hundreds of positioned boxes (a feed of cards)
-    /// then pays nothing for them when one label changes.
+    /// escapes, the styles of the nodes on `lift_path` and the layout
+    /// (`touched`: such a node was styled again, or laid out). A page with
+    /// hundreds of positioned boxes (a feed of cards) then pays nothing
+    /// for them when one label changes.
     fn layers_wanted(&mut self, ctx: &Context, touched: bool) -> bool {
         if self.lifted.is_empty() && self.layers.is_empty() {
+            // (nothing is lifted: what is kept for the lists goes, and the
+            // next list is made from all lifted nodes)
+            if !self.lift_at.is_empty() || !self.lift_path.is_empty() {
+                self.lift_full = true;
+            }
+            self.lift_log.clear();
+            self.lift_touch.clear();
+            self.escapes_changed.clear();
             return false;
         }
         let key = Some((ctx.structure_version(), self.lifted.len(), self.auto_lifted.len(), self.top.len()));
-        if !touched && key == self.layers_key {
+        if !touched && key == self.layers_key && self.lift_log.is_empty() && self.escapes_changed.is_empty() && self.top == self.layers_top && !self.lift_full {
             return false;
         }
         self.layers_key = key;
         true
     }
 
-    fn build_layers(&mut self, ctx: &Context, root: NodeId) {
-        let mut layers = std::mem::take(&mut self.layers);
-        layers.clear();
-        // the nodes that culling must not skip (see `lift_path`)
-        let mut path = std::mem::take(&mut self.lift_path);
-        path.clear();
-        for &n in &self.lifted {
-            let mut cur = Some(n);
-            while let Some(p) = cur {
-                if !path.insert(p) {
-                    break;
-                }
-                cur = ctx.node(p).and_then(|x| x.parent);
-            }
+    /// Before the tree's changes are forgotten (`clear_dirty`): when the
+    /// lists of lifted nodes did not see a change of the structure, the
+    /// next update makes them from all lifted nodes.
+    fn tree_seen(&mut self, ctx: &Context) {
+        if self.lift_tree != ctx.structure_version() && (!self.lift_path.is_empty() || !self.lift_at.is_empty()) {
+            self.lift_full = true;
         }
-        self.lift_path = path;
-        // the boxes above each lifted node that do not clip it (gap 560)
-        let mut skips = std::mem::take(&mut self.lift_skips);
-        skips.clear();
-        if !self.escapes.is_empty() {
-            for &n in &self.lifted {
-                let found = self.skips_above(ctx, n);
-                if !found.is_empty() {
-                    skips.insert(n, found);
-                }
-            }
+        // (and `escapes`, the same)
+        if self.escapes_tree != ctx.structure_version() && !self.abs_path.is_empty() {
+            self.abs_full = true;
         }
-        let clippers: FastSet<NodeId> = skips.values().flatten().copied().collect();
-        if clippers != self.skip_clippers {
-            // (their ink is another now; what is drawn in another order)
-            self.kept.drop_all();
-            self.skip_clippers = clippers;
-        }
-        self.skip_path.clear();
-        for &n in skips.keys() {
-            let mut cur = Some(n);
-            while let Some(p) = cur {
-                if !self.skip_path.insert(p) {
-                    break;
-                }
-                cur = ctx.node(p).and_then(|x| x.parent);
-            }
-        }
-        self.lift_skips = skips;
-        // (tree order, so that equal z-indexes keep it)
-        for n in tree_order(ctx, self.lifted.iter().copied()) {
-            let Some(l) = self.layout(n) else { continue };
-            let fixed = l.style.layout.position == L::Position::Fixed;
-            // (a node that a box above it does not clip is drawn from a
-            // stacking context above that box: one between would draw it
-            // inside that box's clip)
-            let mut past_skips = self.lift_skips.get(&n).and_then(|s| s.last().copied());
-            let top = if self.top.is_empty() { 0 } else { self.top.get(&n).copied().unwrap_or(0) };
-            // (the top layer is above every z-index)
-            let z = if top > 0 { i32::MAX } else { l.style.z_index.unwrap_or(0) };
-            // A sticky node without a z-index stays in its scroll container
-            // (the nearest clipping node above it): drawn above the rest of
-            // the container's content, but below the container's scroll
-            // bar, which is drawn when the container is left.
-            let in_scroller = l.style.z_index.is_none() && self.sticky.contains(&n);
-            let (mut context, mut opacity, mut shown) = (root, 1.0, n != root);
-            let mut cur = ctx.node(n).and_then(|x| x.parent);
-            while let Some(p) = cur {
-                let Some(pl) = self.layout_style(p) else {
-                    shown = false;
-                    break;
-                };
-                if fixed {
-                    // nothing above a fixed node holds it, but it fades and
-                    // hides with them (a node in the top layer only hides)
-                    // (the root's opacity is applied where the node is drawn:
-                    // by the root's layer when it has one, else there)
-                    if top == 0 && p != root {
-                        opacity *= pl.paint.opacity;
-                    }
-                    shown &= pl.layout.display != L::Display::None;
-                } else if past_skips.is_some() && p != root {
-                    if past_skips == Some(p) {
-                        past_skips = None;
-                    }
-                } else if p == root
-                    // (a span, or a node with no box in a text, is drawn by
-                    // its text: it holds no layer, the walk goes past it)
-                    || (!self.layout(p).is_some_and(|l| l.is_span)
-                        && ((self.lifted.contains(&p) && !self.auto_lifted.contains(&p)) || pl.paint.opacity < 1.0 || pl.paint.transform.is_some() || pl.paint.effects.is_some() || (in_scroller && pl.paint.clip) || pl.layout.contain & CONTAINS_ORDER != 0))
-                {
-                    context = p;
-                    break;
-                }
-                cur = ctx.node(p).and_then(|x| x.parent);
-            }
-            if shown {
-                layers.entry(context).or_default().push(Lifted { node: n, z, fixed, opacity, top });
-            }
-        }
-        for list in layers.values_mut() {
-            // (stable; the top layer last, the newest on top)
-            list.sort_by_key(|e| (e.top, e.z));
-        }
-        self.layers = layers;
     }
 
     /// Is `node` the root as the viewport ([`is_viewport`])? It scrolls,
@@ -11780,6 +11783,13 @@ impl FrameState {
             }
         }
         let content = content_box(rect, &nl.style.layout);
+        // (a node placed now, or a box now: the lists of lifted nodes look at it again)
+        if (!nl.placed || nl.is_span) && self.lift_path.contains(&id) {
+            self.lift_touch.push(id);
+        }
+        if nl.is_span && self.abs_path.contains(&id) {
+            self.abs_touch.push(id);
+        }
         (nl.rect, nl.content, nl.placed, nl.is_span) = (rect, content, true, false);
         let is_text = text_leaf_styled(ctx, id, types, &self.layouts, Some(&nl.style));
         if full {
@@ -11980,6 +11990,13 @@ impl FrameState {
                 if let Some(s) = self.layouts.get_mut(sp.index().unwrap()).and_then(|s| s.as_mut()).filter(|s| s.id == sp) {
                     self.kept.touch(sp);
                     let run = runs.get(k).copied().flatten().unwrap_or(rect);
+                    // (a node that is a span now: the lists of lifted nodes look at it again)
+                    if !(s.placed && s.is_span) && self.lift_path.contains(&sp) {
+                        self.lift_touch.push(sp);
+                    }
+                    if !s.is_span && self.abs_path.contains(&sp) {
+                        self.abs_touch.push(sp);
+                    }
                     (s.rect, s.content, s.placed, s.is_span) = (run, run, true, true);
                     // nothing of a box (it may have been one, elsewhere).
                     // (`transform_animating` and `layout_animating` stay:
@@ -12125,6 +12142,9 @@ impl FrameState {
             l.placed = false;
             self.kept.touch(n);
             self.glides.unplaced(n);
+            if self.lift_path.contains(&n) {
+                self.lift_touch.push(n);
+            }
             if let Some(n) = ctx.node(n) {
                 stack.extend(n.children.iter().copied());
             }
@@ -13022,6 +13042,8 @@ impl FrameState {
             ink.groups.clear();
             ink.at.clear();
             changed.clear();
+            ink.stale.clear();
+            Self::lift_ink_all(&self.layers);
             return;
         }
         if changed.is_empty() {
@@ -13049,6 +13071,10 @@ impl FrameState {
                     Some(e) => e.0 = round,
                     // (no bounds yet; a node above may have some)
                     None => {}
+                }
+                // (the ink of a chunk of lifted nodes with it)
+                if !self.lift_at.is_empty() {
+                    Self::lift_ink_dropped(&self.lift_at, &mut ink.stale, n);
                 }
                 at = ctx.node(n).and_then(|n| n.parent);
                 // the group of `n` among its parent's children holds no more
@@ -13353,6 +13379,10 @@ impl FrameState {
             // The last field: the lifted node an entry with PASS leads to.
             // nodes drawn out of tree order (z-index, fixed): none in most apps
             let layered = !self.lifted.is_empty();
+            // (the lists of lifted nodes stand for the tree as it is: their
+            // chunks can be tested as one; see `lift_unsettled`)
+            let lift_fresh = layered && ctx.structure_version() == self.lift_tree && !self.lift_full;
+            let unsettled = if lift_fresh { self.lift_unsettled(ctx, scroll) } else { FastSet::default() };
             // (a subtree is painted from its top node also when that is a lifted one)
             let first = if layered && self.lifted.contains(&root) { LIFTED } else { 0 };
             // The field after it, `quiet`: nothing is kept of the node or
@@ -13901,9 +13931,9 @@ impl FrameState {
                     continue;
                 }
                 let Some(n) = ctx.node(id) else { continue };
-                let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
+                let layer = if layered { self.layers.get(&id) } else { None };
                 // (a node at a fixed place does not scroll with the rest)
-                if layer.is_some_and(|l| l.iter().any(|e| e.fixed)) {
+                if layer.is_some_and(|l| l.fixed > 0) {
                     kept.unmovable();
                 }
                 // (the stack gives back the last entry first)
@@ -13913,13 +13943,24 @@ impl FrameState {
                 // node that is not below the layer's node any more (or, for
                 // a fixed one, that is above it now): else the walk could go
                 // from the layer to the node and back to the layer for ever.
+                // (with the tree of the last update every entry holds)
                 let tree = ctx.tree();
-                let holds = |e: &&Lifted| if e.fixed { !tree.is_ancestor(e.node, id) } else { e.node != id && tree.is_ancestor(id, e.node) };
+                let holds = |e: &&Lifted| lift_fresh || if e.fixed { !tree.is_ancestor(e.node, id) } else { e.node != id && tree.is_ancestor(id, e.node) };
                 // (a lifted node that draws only outside the clip of the
-                // nodes between: not entered, see `lifted_far`)
+                // nodes between: not entered, see `lifted_far`; nor a
+                // chunk of them, see `chunk_far`)
                 let mut between: Between = (FastMap::default(), Vec::new());
+                let mut far_chunks: Vec<bool> = Vec::new();
                 if let Some(layer) = layer {
-                    stack.extend(layer.iter().rev().filter(|e| e.z >= 0).filter(holds).filter(|e| e.fixed || clip == ALL || !self.lifted_far(ctx, scroll, id, child_off, clip, e.node, &mut between, &mut ink)).map(lifted));
+                    if clip != ALL && lift_fresh {
+                        far_chunks.extend(layer.chunks.iter().map(|c| self.chunk_far(ctx, scroll, id, child_off, clip, c, &mut between, &mut ink, &unsettled)));
+                    }
+                    for (k, c) in layer.chunks.iter().enumerate().rev() {
+                        if far_chunks.get(k) == Some(&true) {
+                            continue;
+                        }
+                        stack.extend(c.entries.iter().rev().filter(|e| e.z >= 0).filter(holds).filter(|e| e.fixed || clip == ALL || !self.lifted_far(ctx, scroll, id, child_off, clip, e.node, &mut between, &mut ink)).map(lifted));
+                    }
                 }
                 // the order of the children: the one their widget asked for,
                 // in a 3D space from back to front, else the tree's
@@ -14017,7 +14058,12 @@ impl FrameState {
                     self.ink.borrow_mut().groups.insert(id, groups);
                 }
                 if let Some(layer) = layer {
-                    stack.extend(layer.iter().rev().filter(|e| e.z < 0).filter(holds).filter(|e| e.fixed || clip == ALL || !self.lifted_far(ctx, scroll, id, child_off, clip, e.node, &mut between, &mut ink)).map(lifted));
+                    for (k, c) in layer.chunks.iter().enumerate().rev() {
+                        if far_chunks.get(k) == Some(&true) {
+                            continue;
+                        }
+                        stack.extend(c.entries.iter().rev().filter(|e| e.z < 0).filter(holds).filter(|e| e.fixed || clip == ALL || !self.lifted_far(ctx, scroll, id, child_off, clip, e.node, &mut between, &mut ink)).map(lifted));
+                    }
                 }
             }
             self.walk = stack;
@@ -14307,11 +14353,23 @@ impl FrameState {
         if !self.lift_skips.is_empty() && self.lift_skips.contains_key(&target) {
             return false;
         }
+        self.far_tests.set(self.far_tests.get() + 1);
+        let Some((off, clip)) = self.between_at(ctx, scroll, from, off, clip, parent, between) else { return false };
+        outside(self.ink_of(ctx, ink, target), off, clip)
+    }
+
+    /// The scroll offset and the clip of the children of `node`, drawn
+    /// from the layer of `from` (`off` and `clip`: those of the children
+    /// of `from`): the nodes from `from` down to `node` add their scroll
+    /// offsets and clips. None when that is not known (see `lifted_far`).
+    /// `between` keeps what each node gives, for the other nodes of the layer.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn between_at(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, from: NodeId, off: (f32, f32), clip: Bounds, node: NodeId, between: &mut Between) -> Option<((f32, f32), Bounds)> {
         // (each node between is worked out once per layer: the cards of a
         // feed share all but their own)
         let (between, path) = (&mut between.0, &mut between.1);
         path.clear();
-        let mut cur = parent;
+        let mut cur = node;
         let mut at = loop {
             if cur == from {
                 break Some((off, clip));
@@ -14322,7 +14380,7 @@ impl FrameState {
             path.push(cur);
             match ctx.node(cur).and_then(|n| n.parent) {
                 Some(p) => cur = p,
-                None => return false,
+                None => return None,
             }
         };
         for &p in path.iter().rev() {
@@ -14357,8 +14415,7 @@ impl FrameState {
             });
             between.insert(p, at);
         }
-        let Some((off, clip)) = at else { return false };
-        outside(self.ink_of(ctx, ink, target), off, clip)
+        at
     }
 
     /// For the image cache (image_cache.rs): the `image` nodes that are on
@@ -14716,7 +14773,7 @@ impl FrameState {
         if let Visit::Toward(to) = visit {
             return toward(to);
         }
-        let layer = if layered { self.layers.get(&id).map(Vec::as_slice) } else { None };
+        let layer = if layered { self.layers.get(&id) } else { None };
         // (a lifted node below a node this hit test found it cannot hit
         // is not walked to: a feed of cards with a badge each costs one
         // walk to each card near the point, not one to each badge)
