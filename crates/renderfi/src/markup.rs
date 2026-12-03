@@ -329,6 +329,13 @@ impl Ui {
             }
         };
         created.push(node);
+        // (an element the HTML preset made as another type, `<input
+        // type="date">` as a `date-picker`: page selectors find it by
+        // its HTML name too, `input`)
+        if made != tag.as_str() {
+            let alias = self.ctx.intern(tag);
+            let _ = self.ctx.set_alias(node, alias);
+        }
         self.note_source(node, doc, i);
         self.note_site(node, doc, i);
         if self.html_preset() && tag == "br" {

@@ -89,6 +89,9 @@ impl AncestorFilter {
     pub fn push<E: Element>(&mut self, el: E) {
         self.starts.push(self.hashes.len() as u32);
         self.add(hash(TAG, el.tag()));
+        if let Some(alias) = el.tag_alias() {
+            self.add(hash(TAG, alias));
+        }
         if let Some(id) = el.id() {
             self.add(hash(ID, id));
         }
@@ -214,7 +217,7 @@ impl Targets {
                 }
             }
         }
-        if !self.tags.is_empty() && self.tags.contains(&el.tag().to_ascii_lowercase()) {
+        if !self.tags.is_empty() && (self.tags.contains(&el.tag().to_ascii_lowercase()) || el.tag_alias().is_some_and(|a| self.tags.contains(&a.to_ascii_lowercase()))) {
             return true;
         }
         self.attrs.iter().any(|a| el.attr(a).is_some() || (a == "id" && el.id().is_some()))

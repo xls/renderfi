@@ -13,6 +13,7 @@
 //!   the right side a number, or a value of a node with `+`, `-` or `*`
 //!   and a number.
 //! - `<`, `>` in place of `=`: smaller or larger.
+//! - A number may be a color, `0xRRGGBB` (for `color` and `bg`).
 //! - `#a rect = 0 0 187 20`: the layout box (x y w h).
 //! - `#a screen = 8 8 184 184`: the box of the tree dump, where it is on
 //!   screen (scrolled, transformed, stuck).
@@ -31,6 +32,8 @@
 //! middle in x), `sx sy sw sh smid` (the box of the dump; `smid` is its middle in x), `lines` (lines of
 //! text; of a box with no text of its own: of the texts in it), `twide`
 //! (the width of its widest line), `color` (the text color, 0xRRGGBB),
+//! `bg` (the background color, 0xRRGGBB), `bl` and `pl` (the width of
+//! the left border and the left padding), `fs` (the font size),
 //! `scrollw scrollh` (the scroll size, as `scrollWidth` and `scrollHeight`).
 //!
 //! A probe may run a step after the page is laid out (`.then`): input, as
@@ -274,6 +277,46 @@ fn probe_files(ui: &mut Ui) {
 }
 
 const PROBES: &[Probe] = &[
+    // a page's `input` rules reach every <input>, whatever widget shows it (gap 604; Chromium's values, see the file)
+    probe(
+        "604-input-rules-every-type.rfml",
+        400.0,
+        400.0,
+        &[
+            "no warnings",
+            "#text bl = 2",
+            "#text pl = 10",
+            "#text fs = 16",
+            "#date bl = 2",
+            "#date pl = 10",
+            "#date fs = 16",
+            "#date color = 0x008000",
+            "#date bg = 0xffff00",
+            "#time bl = 2",
+            "#time pl = 10",
+            "#time fs = 16",
+            "#num bl = 2",
+            "#num pl = 10",
+            "#num color = 0x0000ff",
+            "#num h = #text h",
+            "#list bl = 2",
+            "#list pl = 10",
+            "#list h = #text h",
+            "#date h = #text h + 2",
+            "#range bl = 2",
+            "#range pl = 10",
+            "#range fs = 16",
+            "#date y = #text bottom",
+            "#time y = #date bottom",
+        ],
+    ),
+    // the web's phone rule `input:not([type="range"]):not([type="checkbox"]) { font-size: 16px }` reaches a date
+    // field (gap 604, the Litty port's probe; Chromium: #t 280x50, #d 280x52, both 16 px)
+    probe("604-date-input-type-selector.rfml", 320.0, 300.0, &["#t fs = 16", "#d fs = 16", "#t w = 280", "#t h = 50", "#d w = 280", "#d h = 52"]),
+    // the checkbox (appearance: auto) leaves out the page's border and padding in Chromium; the range input is
+    // its track, padding and border high (gap 604)
+    probe("604-checkbox-range-box.rfml", 400.0, 200.0, &["#cb rect = 0 0 13 13", "#cb bl = 0", "#cb pl = 0", "#range bl = 2", "#range pl = 10", "#range h = 40", "#range y = #cb bottom"])
+        .open("a checkbox with appearance: auto takes the page's border and padding; the slider keeps the skin's height"),
     // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
     // is not read by the built-in checkbox: its theme variables are
     // --rf-*. No warning; the box keeps the light skin's accent.
@@ -986,6 +1029,13 @@ fn value(ui: &Ui, sel: &str, prop: &str) -> Result<f32, String> {
         "twide" => lines.ok_or_else(|| format!("{sel} has no text"))?.iter().map(|l| l.0).fold(0.0, f32::max),
         // 0xRRGGBB, exact in an f32 (the alpha is left out)
         "color" => (l.style.text.color & 0xff_ffff) as f32,
+        "bg" => (l.style.paint.background & 0xff_ffff) as f32,
+        "bl" => l.style.layout.border.left,
+        "pl" => match l.style.layout.padding.left {
+            rf_layout::Dimension::Px(v) => v,
+            d => return Err(format!("{sel}: padding-left is {d:?}")),
+        },
+        "fs" => l.style.text.font_size,
         // the scroll size, as `scrollWidth` and `scrollHeight` (what the
         // box scrolls over, and at least its padding box)
         "scrollw" => l.content_size.0.max(r.width - l.style.layout.border.left - l.style.layout.border.right),
@@ -997,6 +1047,8 @@ fn value(ui: &Ui, sel: &str, prop: &str) -> Result<f32, String> {
 /// The right side: a number, or `<sel> <prop> [+|-|* <number>]`.
 fn rhs(ui: &Ui, words: &[&str]) -> Result<f32, String> {
     match words {
+        // (a color as 0xRRGGBB)
+        [n] if n.starts_with("0x") => u32::from_str_radix(&n[2..], 16).map(|v| v as f32).map_err(|_| format!("not a number: {n}")),
         [n] => n.parse().map_err(|_| format!("not a number: {n}")),
         [sel, prop] => value(ui, sel, prop),
         [sel, prop, op, n] => {
@@ -1083,7 +1135,7 @@ fn check(ui: &mut Ui, line: &str, size: (f32, f32)) -> Result<(), String> {
             };
             match (ok, prop) {
                 (true, _) => Ok(()),
-                (false, "color") => Err(format!("got #{:06x}, want #{:06x}", a as u32, b as u32)),
+                (false, "color" | "bg") => Err(format!("got #{:06x}, want #{:06x}", a as u32, b as u32)),
                 (false, _) => Err(format!("got {a}, want {op} {b}")),
             }
         }

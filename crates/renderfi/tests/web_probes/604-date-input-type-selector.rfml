@@ -1,0 +1,21 @@
+<!-- Gap 604: a page rule with the type selector `input` does not match an <input type="date">: renderfi makes it a
+     `date-picker` element, so `input { ... }` and `input:not([type="range"])` miss it. Chromium matches it (an
+     <input> of any type is an `input`).
+     Where: the Litty port's Date of birth drawer (ui/screens/account-sheets.rfml). The web's base.css (in
+     @media (max-width: 520px)) gives every field 16 px: `html input:not([type="range"]):not([type="checkbox"])
+     :not([type="radio"]):not([type="file"]) { font-size: var(--t-field) }`. The birthday field stays at 14 px:
+     354x49 in the port against 354x52 on the web (out/app-dob-r).
+     Chromium 155 (this file as HTML): #t 280x50, #d 280x52 (both 16 px).
+     renderfi f4ef7bd4 (examples/probe --size 320x300): #t 280x50, #d 280x49 (the date field keeps 14 px).
+     The same for a date picker's time, number and other typed inputs that become their own element. -->
+<link rel="preset" href="html">
+<style>
+  * { box-sizing: border-box; }
+  .text-input { width: 100%; border: 1px solid #ccd; border-radius: 12px; padding: 12px; font-size: 14px; line-height: 1.5; font-family: inherit; }
+  input:not([type="range"]):not([type="checkbox"]) { font-size: 16px; }
+</style>
+<body style="margin: 0; padding: 10px; font: 14px sans-serif; width: 300px">
+  <input id="t" class="text-input" type="text" value="1996-01-02">
+  <div style="height: 10px"></div>
+  <input id="d" class="text-input" type="date" value="1996-01-02">
+</body>

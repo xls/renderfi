@@ -143,6 +143,7 @@ pub fn install(ui: &mut renderfi::Ui, info: &WidgetsInfo) -> Result<(), renderfi
         dock::register(ui)?;
     }
     missing::explain(ui);
+    skin::types_only(ui);
     // the widgets' words, under the app's language tables
     #[cfg(feature = "basic")]
     if !ui.language_layers().iter().any(|l| l.name == LANGUAGE_LAYER.name) {

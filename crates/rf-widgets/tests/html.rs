@@ -756,3 +756,96 @@ fn page_rules_for_all_nodes_do_not_break_inner_fields() {
     t.key(Key::Enter);
     assert_eq!(t.ui.get(t.by_id("d"), "value").unwrap().as_str(), Some("1996-01-05"));
 }
+
+/// Gap 604: the page's rules for `input` reach every `<input>`, whatever
+/// widget shows it, as in a browser: type selectors, attributes (the
+/// `type` is kept), descendants, `:is()`, the form pseudo-classes and
+/// `:nth-of-type()`. A skin's `input` stays the text field's: the skin
+/// styles the widgets by their own names.
+#[test]
+fn page_input_rules_reach_every_input() {
+    let mut t = Test::open(
+        r##"<link rel="preset" href="html">
+<style>
+  input { border-width: 3px; border-style: solid }
+  input[type=number] { padding-left: 7px }
+  form input[name="day"] { padding-left: 9px }
+  :is(input, select)[required] { border-left-width: 5px }
+  input:required:invalid { border-right-width: 6px }
+  input:checked { padding-left: 4px }
+  input:disabled { padding-top: 2px }
+  input:nth-of-type(3) { margin-left: 11px }
+  meter { margin-left: 12px }
+  input:placeholder-shown { margin-right: 14px }
+  input::placeholder { color: #ff0000 }
+</style>
+<form>
+  <input id="text">
+  <input id="num" type="number" value="1">
+  <input id="day" name="day" type="date" required>
+  <input id="cb" type="checkbox" checked>
+  <input id="range" type="range" disabled>
+  <input id="city" list="cities" placeholder="City">
+  <datalist id="cities"><option value="Berlin"></option></datalist>
+  <meter id="m" value="0.5"></meter>
+</form>"##,
+    );
+    let px = |t: &Test, n: &str, p: &str| t.ui.format_value(&t.computed(&css(&format!("#{n}")), p));
+    for n in ["text", "num", "day", "cb", "range", "city"] {
+        assert_eq!(px(&t, n, "border-top-width"), "3px", "{n}: input {{ border-width: 3px }}");
+    }
+    // the type is kept for attribute selectors
+    assert_eq!(t.ui.get(t.by_id("num"), "type").unwrap(), Value::from("number"));
+    assert_eq!(px(&t, "num", "padding-left"), "7px");
+    assert_eq!(px(&t, "day", "padding-left"), "9px");
+    assert_eq!(px(&t, "day", "border-left-width"), "5px", ":is(input, select)[required]");
+    // (the validity comes from rf-app-kit's forms; here it is set as they set it)
+    let day = t.by_id("day");
+    t.ui.set(day, "validity", "invalid").unwrap();
+    t.update();
+    assert_eq!(px(&t, "day", "border-right-width"), "6px", "input:required:invalid");
+    assert_eq!(px(&t, "cb", "padding-left"), "4px", ":checked");
+    assert_eq!(px(&t, "range", "padding-top"), "2px", ":disabled");
+    assert_eq!(px(&t, "day", "margin-left"), "11px", "the third input of its parent");
+    assert_eq!(px(&t, "m", "margin-left"), "12px", "a meter is a progress widget");
+    assert_eq!(px(&t, "city", "margin-right"), "14px", ":placeholder-shown");
+    assert_eq!(px(&t, "city", "placeholder-color"), px(&t, "text", "placeholder-color"));
+    // querySelectorAll finds them by the HTML name too; the widget keeps its own name
+    assert_eq!(t.ui.select("form input").unwrap().len(), 6);
+    assert_eq!(t.ui.select("date-picker").unwrap(), [t.by_id("day")]);
+    // the page's display does not undo the widget's inside: a block date field is still a row
+    t.ui.set_stylesheet("page2", "input { display: block }").unwrap();
+    t.update();
+    let parts: Vec<_> = t.ui.select("#day > *").unwrap().iter().map(|&p| t.rect_of(p)).filter(|r| r.height > 0.0).collect();
+    assert!(parts.len() >= 2 && parts.windows(2).all(|w| w[1].x >= w[0].x + w[0].width - 0.01), "{parts:?}");
+    // a skin's `input` is the text field only
+    rf_widgets::skin::set_css(&mut t.ui, "input { margin-top: 13px }").unwrap();
+    t.update();
+    assert_eq!(px(&t, "text", "margin-top"), "13px");
+    for n in ["num", "day", "cb", "city"] {
+        assert_ne!(px(&t, n, "margin-top"), "13px", "{n}: the skin's input rule");
+    }
+}
+
+/// Gap 604: an `<input type="date">` in a component's template is an
+/// `input` for the page's rules in every instance (the instances are
+/// copies of the first).
+#[test]
+fn input_rules_reach_inputs_in_components() {
+    let t = Test::open(
+        r##"<link rel="preset" href="html">
+<style>input { border-width: 4px; border-style: solid }</style>
+<component name="when-field">
+  <label>When <input type="date"></label>
+</component>
+<div>
+  <when-field id="a"></when-field>
+  <when-field id="b"></when-field>
+</div>"##,
+    );
+    let pickers = t.ui.select("date-picker").unwrap();
+    assert_eq!(pickers.len(), 2);
+    for p in pickers {
+        assert_eq!(t.ui.layout(p).expect("laid out").style.layout.border.top, 4.0);
+    }
+}

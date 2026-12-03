@@ -16,6 +16,8 @@ pub struct Node {
     pub host: Option<usize>,
     /// Non-zero for component nodes: the scope of their inside.
     pub type_scope: u32,
+    /// The element name it was written with, when not `tag` (`Element::tag_alias`).
+    pub alias: Option<String>,
 }
 
 #[derive(Default)]
@@ -118,6 +120,9 @@ impl El<'_> {
 impl Element for El<'_> {
     fn tag(&self) -> &str {
         &self.node().tag
+    }
+    fn tag_alias(&self) -> Option<&str> {
+        self.node().alias.as_deref()
     }
     fn id(&self) -> Option<&str> {
         self.node().id.as_deref()

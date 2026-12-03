@@ -123,6 +123,12 @@ pub struct Node {
     /// The component node whose template made this node (its inside, for
     /// scoped styles and actions); null for every other node.
     pub host: NodeId,
+    /// The element name the markup wrote, when it is not the name of the
+    /// type: the HTML preset makes `<input type="date">` a `date-picker`,
+    /// whose alias is `input`. Type selectors match it as well as the
+    /// type's name (`rf_markup::Element::tag_alias`). `Atom::NONE` for
+    /// nearly every node.
+    pub alias: Atom,
 }
 
 impl Node {
@@ -167,6 +173,8 @@ pub struct RemovedChild {
     /// Its place among the parent's children then.
     pub index: u32,
     pub ty: TypeId,
+    /// Its `Node::alias`.
+    pub alias: Atom,
     /// Its `id` and `class` values (null: not set).
     pub id: Value,
     pub class: Value,
@@ -189,6 +197,8 @@ pub struct RemovedChild {
 #[derive(Clone, Debug)]
 pub struct RemovedNode {
     pub ty: TypeId,
+    /// Its `Node::alias`.
+    pub alias: Atom,
     /// Its `id` and `class` values (null: not set).
     pub id: Value,
     pub class: Value,
@@ -277,6 +287,7 @@ impl Tree {
             props,
             dirty: dirty::LAYOUT | dirty::PAINT | dirty::SUBTREE | dirty::SELECTORS,
             host,
+            alias: Atom::NONE,
         });
         self.changed.push(id);
         self.count += 1;
@@ -329,7 +340,7 @@ impl Tree {
                 return None;
             }
             let value = |a| n.get_set(a).cloned().unwrap_or_default();
-            out.push(RemovedNode { ty: n.ty, id: value(atoms::ID), class: value(atoms::CLASS), attrs: attr_bits(n) });
+            out.push(RemovedNode { ty: n.ty, alias: n.alias, id: value(atoms::ID), class: value(atoms::CLASS), attrs: attr_bits(n) });
             stack.extend(n.children.iter().copied());
         }
         Some(out.into_boxed_slice())
@@ -347,7 +358,7 @@ impl Tree {
                     false => self.removed_below(id),
                 };
                 let value = |a| n.get_set(a).cloned().unwrap_or_default();
-                let child = RemovedChild { parent: p, index, ty: n.ty, id: value(atoms::ID), class: value(atoms::CLASS), attrs: attr_bits(n), deep: !n.children.is_empty(), below, changed: n.dirty & dirty::ATTRS != 0 };
+                let child = RemovedChild { parent: p, index, ty: n.ty, alias: n.alias, id: value(atoms::ID), class: value(atoms::CLASS), attrs: attr_bits(n), deep: !n.children.is_empty(), below, changed: n.dirty & dirty::ATTRS != 0 };
                 self.removed_children.push(child);
             } else {
                 self.removed_more = true;

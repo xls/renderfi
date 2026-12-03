@@ -194,6 +194,8 @@ impl Ui {
     /// `input` by its `type`, `meter`, `select` and the like. Widgets of
     /// rf-widgets where they fit; without them the controls that need one
     /// are errors that say so, and date and time fields are text fields.
+    /// Such a node keeps its HTML name as its alias (`Node::alias`, set
+    /// in markup.rs): the page's `input` rules match it, as in a browser.
     pub(crate) fn html_type(&self, tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, String> {
         // (a placeholder of a page without the widgets is not the widget)
         let placeholders = self.html.as_ref().map(|h| &h.placeholders);
@@ -301,7 +303,9 @@ impl Ui {
         };
         let flag = matches!(a.value, AttrValue::Flag);
         match (tag, name) {
-            ("input", "type") if widget => Some(Ok(())), // (made as its widget by `html_type`)
+            // (made as its widget by `html_type`; kept as written, for
+            // `input[type=date]` rules and the keyboard on the screen)
+            ("input", "type") if widget => Some(self.ctx.set(node, "type", v.as_str()).map_err(|e| e.to_string())),
             // (kept as written too, for `input[type=search]` rules)
             ("input", "type") => match self.ctx.set(node, "type", v.as_str()) {
                 Ok(()) => Some(self.html_text_type(node, &v, true)),

@@ -50,6 +50,8 @@ type KeptRef<'a> = (&'a [(u64, u32)], &'a [u32]);
 #[derive(PartialEq)]
 struct OwnKey {
     ty: u32,
+    /// `Node::alias` (the HTML name of a node made as another type).
+    alias: u32,
     state: u32,
     scope: u32,
     type_scope: u32,
@@ -287,6 +289,7 @@ impl MatchMemo {
         let (scope, type_scope) = (el.scope(), el.type_scope());
         let mut h = rf_util::FastHasher::default();
         h.write_u32(node.ty.0);
+        h.write_u32(node.alias.0);
         h.write_u32(state);
         h.write_u32(scope);
         h.write_u32(type_scope);
@@ -301,7 +304,7 @@ impl MatchMemo {
         }
         let hash = h.finish();
         let same = |k: &OwnKey| {
-            k.ty == node.ty.0 && k.state == state && k.scope == scope && k.type_scope == type_scope && k.flags == flags && k.props.len() == seen().count() && k.props.iter().zip(seen()).all(|((ka, kv), (a, v))| *ka == a && kv.as_ref() == v)
+            k.ty == node.ty.0 && k.alias == node.alias.0 && k.state == state && k.scope == scope && k.type_scope == type_scope && k.flags == flags && k.props.len() == seen().count() && k.props.iter().zip(seen()).all(|((ka, kv), (a, v))| *ka == a && kv.as_ref() == v)
         };
         if let Some((_, n)) = self.keys.get(&hash).and_then(|list| list.iter().find(|(k, _)| same(k))) {
             return *n;
@@ -309,7 +312,7 @@ impl MatchMemo {
         let props = seen().map(|(a, v)| (a, v.cloned())).collect();
         self.key_count += 1;
         let n = self.key_count;
-        self.keys.entry(hash).or_default().push((OwnKey { ty: node.ty.0, state, scope, type_scope, flags, props }, n));
+        self.keys.entry(hash).or_default().push((OwnKey { ty: node.ty.0, alias: node.alias.0, state, scope, type_scope, flags, props }, n));
         n
     }
 }

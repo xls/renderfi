@@ -2796,6 +2796,8 @@ fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeI
         }
         if base.is_some_and(|b| b.button) {
             button_box(&mut cs, all());
+        } else if base.is_some_and(|b| b.style.layout.display == L::Display::Flex) && ctx.node(node).is_some_and(|n| !n.alias.is_none()) {
+            control_box(&mut cs, all());
         }
         finish(&mut cs, late, &local, parent_text.writing(), warnings);
     })
@@ -2914,6 +2916,24 @@ fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom
         }
     } else if !align {
         cs.layout.align_items = L::AlignItems::Stretch;
+    }
+}
+
+/// A form control of a web page that a flex box of the engine shows (the
+/// HTML preset makes `<input type="date">` a `date-picker`, see
+/// `Node::alias`): in a browser the page's `display` sets only how the
+/// control sits among its neighbours, not how its insides are laid out.
+/// So `block` and `flow-root` keep it a flex box, block-level; `inline`
+/// and `inline-block` make it an inline flex box.
+fn control_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom, Value)>) {
+    let Some(display) = values.filter(|(name, _)| *name == a::DISPLAY).last().map(|(_, v)| atom(v.clone())) else { return };
+    if display == a::BLOCK || display == a::FLOW_ROOT {
+        cs.layout.display = L::Display::Flex;
+    } else if display == a::INLINE || display == a::INLINE_BLOCK {
+        cs.inline = false;
+        cs.inline_box = true;
+        cs.layout.inline_level = true;
+        cs.layout.display = L::Display::Flex;
     }
 }
 

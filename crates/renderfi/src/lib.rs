@@ -278,6 +278,9 @@ pub struct Ui {
     /// The file a sheet given as text was read from ([`Ui::set_stylesheet_from`]):
     /// sheet name, file. For tools only (the inspector says `harbor.css:133`).
     sheet_files: Vec<(String, Arc<str>)>,
+    /// The sheets whose type selectors name node types only
+    /// ([`Ui::set_types_only_stylesheet`]).
+    type_sheets: Vec<String>,
     /// A sheet changed after the style index was made: `sync_styles`
     /// makes the index again, once, before the next update styles.
     styles_stale: bool,
@@ -417,6 +420,7 @@ impl Ui {
             renderer: None,
             threads,
             sheets: Vec::new(),
+            type_sheets: Vec::new(),
             sheet_files: Vec::new(),
             styles_stale: false,
             gates: Vec::new(),
@@ -1068,6 +1072,22 @@ impl Ui {
         self.sheet_files.iter().find(|(n, _)| n == name).map(|(_, f)| &**f)
     }
 
+    /// Say that the type selectors of the sheet `name` name node types
+    /// only, as a skin's do: there `input` is the text field type. In the
+    /// other sheets a type selector also matches an element by the HTML
+    /// name it was written with: the HTML preset makes `<input
+    /// type="date">` a `date-picker`, and a page's `input` rule styles it,
+    /// as in a browser. The skin's `input` rule does not (it is for the
+    /// text field; the skin styles the `date-picker`). rf-widgets says so
+    /// for its sheets. Holds for the name, also when the sheet is set
+    /// again or later.
+    pub fn set_types_only_stylesheet(&mut self, name: &str) {
+        if !self.type_sheets.iter().any(|n| n == name) {
+            self.type_sheets.push(name.to_string());
+            self.rebuild_style_index();
+        }
+    }
+
     pub fn remove_stylesheet(&mut self, name: &str) {
         self.forget_sheet_file(name);
         self.assets.sheets.remove(name);
@@ -1346,6 +1366,8 @@ impl Ui {
         self.generated.forget_early();
         self.style_index = (!sheets.is_empty() || self.frame.any_own_decls()).then(|| {
             let mut index = rf_markup::StyleIndex::with_supports_of(&sheets, env, viewport, &supports);
+            let types_only: Vec<usize> = self.sheets.iter().enumerate().filter(|(_, (n, _))| self.type_sheets.contains(n)).map(|(i, _)| i).collect();
+            index.set_types_only(&types_only);
             index.check_values(custom::fits);
             index
         });

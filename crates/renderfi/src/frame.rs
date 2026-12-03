@@ -4838,6 +4838,13 @@ impl NamesInUse {
                     None => blind = true,
                 }
             }
+            // (the HTML name of `<input type="date">`, a `date-picker`: `input`)
+            if !n.alias.is_none() {
+                match atom_names.get(n.alias.0 as usize) {
+                    Some(name) => set(Self::hash(rf_markup::Name::Tag, name)),
+                    None => blind = true,
+                }
+            }
             for (a, v) in n.props.iter() {
                 if *a == atoms::CLASS {
                     v.as_str().iter().flat_map(|c| c.split_whitespace()).for_each(|c| set(Self::hash(rf_markup::Name::Class, c)));
@@ -5276,6 +5283,12 @@ fn place_in(list: &[NodeId], id: NodeId, at: &mut usize) -> Option<usize> {
 impl Element for El<'_> {
     fn tag(&self) -> &str {
         self.env.type_names.get(self.node().ty.0 as usize).map(|s| &**s).unwrap_or("")
+    }
+    /// The HTML name of a node the HTML preset made as another type
+    /// (`<input type="date">` is a `date-picker`): `Node::alias`.
+    fn tag_alias(&self) -> Option<&str> {
+        let a = self.node().alias;
+        if a.is_none() { None } else { self.env.atom_names.get(a.0 as usize).map(|s| &**s) }
     }
     fn id(&self) -> Option<&str> {
         self.node().get_set(atoms::ID).and_then(Value::as_str)
@@ -8195,14 +8208,20 @@ impl FrameState {
         let tag = |ty: TypeId| env.type_names.get(ty.0 as usize).map_or("", |s| &**s);
         list.iter().filter(|c| c.parent == parent).any(|c| {
             // (a `<show>` or a `<repeat>` that went: the children selectors saw were below it)
-            c.changed || (c.deep && matches!(tag(c.ty), "show" | "repeat" | crate::html::ANONYMOUS)) || rule.left_could_be(tag(c.ty), c.id.as_str(), c.class.as_str(), &|name| {
+            let has = |name: &str| {
                 let a = match name {
                     "class" => Some(atoms::CLASS),
                     "id" => Some(atoms::ID),
                     _ => ctx.lookup_atom(name),
                 };
                 a.is_some_and(|a| c.attrs & 1 << (a.0 % 64) != 0)
-            })
+            };
+            // (`<input type="date">` is a `date-picker` whose alias is `input`)
+            let alias = (!c.alias.is_none()).then(|| env.atom_names.get(c.alias.0 as usize).map_or("", |s| &**s));
+            c.changed
+                || (c.deep && matches!(tag(c.ty), "show" | "repeat" | crate::html::ANONYMOUS))
+                || rule.left_could_be(tag(c.ty), c.id.as_str(), c.class.as_str(), &has)
+                || alias.is_some_and(|a| rule.left_could_be(a, c.id.as_str(), c.class.as_str(), &has))
         })
     }
 
@@ -8296,6 +8315,7 @@ impl FrameState {
             None => fits.fill(true),
             Some(list) => {
                 let tag = |ty: TypeId| env.type_names.get(ty.0 as usize).map_or("", |s| &**s);
+                let atom = |a: Atom| env.atom_names.get(a.0 as usize).map_or("", |s| &**s);
                 // (what the bits of the properties say: see `rf_core::tree::attr_bits`)
                 let has = |bits: u64| {
                     move |name: &str| {
@@ -8314,9 +8334,10 @@ impl FrameState {
                         *fit = *fit
                             || c.changed
                             || rule.could_match_with(tag(c.ty), c.id.as_str(), c.class.as_str(), &has(c.attrs))
+                            || (!c.alias.is_none() && rule.could_match_with(atom(c.alias), c.id.as_str(), c.class.as_str(), &has(c.attrs)))
                             || (c.deep
                                 && !rule.shallow
-                                && c.below.as_ref().is_none_or(|below| below.iter().any(|b| rule.could_match_with(tag(b.ty), b.id.as_str(), b.class.as_str(), &has(b.attrs)))));
+                                && c.below.as_ref().is_none_or(|below| below.iter().any(|b| rule.could_match_with(tag(b.ty), b.id.as_str(), b.class.as_str(), &has(b.attrs)) || (!b.alias.is_none() && rule.could_match_with(atom(b.alias), b.id.as_str(), b.class.as_str(), &has(b.attrs))))));
                     }
                 }
             }
@@ -8343,7 +8364,8 @@ impl FrameState {
                     continue;
                 }
                 asked += 1;
-                fits[k] = rules[k].could_match_with(e.tag(), e.id(), e.attr("class"), &|name| e.attr(name).is_some());
+                let has = |name: &str| e.attr(name).is_some();
+                fits[k] = rules[k].could_match_with(e.tag(), e.id(), e.attr("class"), &has) || e.tag_alias().is_some_and(|a| rules[k].could_match_with(a, e.id(), e.attr("class"), &has));
             }
             self.names_in_use.tests.set(self.names_in_use.tests.get() + asked);
         };
@@ -8358,6 +8380,7 @@ impl FrameState {
             let Some(n) = ctx.node(id) else { return true };
             let mut h = rf_util::FastHasher::default();
             h.write_u32(n.ty.0 << 1 | top as u32);
+            h.write_u32(n.alias.0);
             for (a, v) in &n.props {
                 h.write_u32(a.0 << 1 | unset(v) as u32);
                 if named(*a)
@@ -8366,7 +8389,7 @@ impl FrameState {
                     h.write(text.as_bytes());
                 }
             }
-            let same = |o: &rf_core::Node| o.ty == n.ty && o.props.len() == n.props.len() && o.props.iter().zip(&n.props).all(|(x, y)| x.0 == y.0 && if named(x.0) { x.1 == y.1 } else { unset(&x.1) == unset(&y.1) });
+            let same = |o: &rf_core::Node| o.ty == n.ty && o.alias == n.alias && o.props.len() == n.props.len() && o.props.iter().zip(&n.props).all(|(x, y)| x.0 == y.0 && if named(x.0) { x.1 == y.1 } else { unset(&x.1) == unset(&y.1) });
             let list = asked.entry(h.finish()).or_default();
             if list.iter().any(|&(o, o_top)| o_top == top && ctx.node(o).is_some_and(same)) {
                 return true;
@@ -9397,7 +9420,8 @@ impl FrameState {
         // Alike nodes (the same type and sheet, the same inherited text, the
         // same style properties set on the node itself) get one shared
         // style: it is computed once (see `ComputeCache`).
-        let alike = moved.is_none() && transition.is_none() && animation.is_none() && id != pass.root && (self.contained.is_empty() || !self.contained.contains_key(&id));
+        // (not a form control of a page made as a widget: its alias changes its style, see `rf_core::style::control_box`)
+        let alike = moved.is_none() && transition.is_none() && animation.is_none() && id != pass.root && (self.contained.is_empty() || !self.contained.contains_key(&id)) && ctx.node(id).is_none_or(|n| n.alias.is_none());
         let found = match alike {
             true => self.computed.get(ty, sheet.as_ref(), node_props, &parent.text, &env),
             false => None,

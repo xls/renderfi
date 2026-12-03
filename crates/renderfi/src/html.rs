@@ -112,6 +112,7 @@ const STYLES: &str = "
   iframe { border-width: 2px; border-style: inset }
   iframe:not([width-hint]) { width: 300px }
   iframe:not([height-hint]) { height: 150px }
+  hidden-input { display: none !important }
   file-input { padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; white-space: nowrap }
   progress, meter { width: 10em; height: 1em }
 }
@@ -394,6 +395,9 @@ impl Ui {
         styles.push_str(&self.html_content_box(first_own));
         let (sheet, _) = rf_markup::parse_stylesheet_partial(&styles);
         self.sheets.insert(0, (SHEET.to_string(), Arc::new(sheet)));
+        // (its `input` is the text field: it names types, as a skin does;
+        // the widgets made of an `<input>` have their own rules)
+        self.set_types_only_stylesheet(SHEET);
         self.rebuild_style_index();
         // (the page is white, or the color of body: frame.rs, `Canvas`)
         let body = self.type_of("body");

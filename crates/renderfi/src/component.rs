@@ -68,6 +68,8 @@ enum Piece {
 /// One node of a prototype.
 struct PNode {
     ty: TypeId,
+    /// `Node::alias`: the HTML name of a node made as another type.
+    alias: Atom,
     /// Converted and sorted, ready for `Context::create_prepared`.
     props: Vec<(Atom, Value)>,
     children: Vec<PItem>,
@@ -1189,7 +1191,7 @@ impl Ui {
         }
         let i = def.nodes.len() as u32;
         index.insert(n, i);
-        def.nodes.push(PNode { ty: node.ty, props: node.props.clone(), children: Vec::new(), data: Vec::new(), vars: self.frame.own_vars(n) });
+        def.nodes.push(PNode { ty: node.ty, alias: node.alias, props: node.props.clone(), children: Vec::new(), data: Vec::new(), vars: self.frame.own_vars(n) });
         let items = children.iter().map(|&c| self.snap_node(def, c, slot_of, index)).collect();
         def.nodes[i as usize].children = items;
         PItem::Node(i)
@@ -1248,7 +1250,12 @@ impl Ui {
         let mut nodes = Vec::with_capacity(def.nodes.len());
         for p in &def.nodes {
             match self.ctx.create_prepared(p.ty, p.props.clone(), host) {
-                Ok(n) => nodes.push(n),
+                Ok(n) => {
+                    if !p.alias.is_none() {
+                        let _ = self.ctx.set_alias(n, p.alias);
+                    }
+                    nodes.push(n)
+                }
                 Err(_) => nodes.push(NodeId::NULL),
             }
         }

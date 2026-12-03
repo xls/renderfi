@@ -153,6 +153,15 @@ impl Scheme {
     }
 }
 
+/// The widgets' sheets name node types, not HTML elements: their `input`
+/// is the text field, not the `date-picker` that the HTML preset makes of
+/// an `<input type="date">` (see `Ui::set_types_only_stylesheet`).
+pub(crate) fn types_only(ui: &mut Ui) {
+    for name in [STYLE_SHEET, CODE_SHEET, SKIN_SHEET] {
+        ui.set_types_only_stylesheet(name);
+    }
+}
+
 #[cfg(feature = "skins")]
 /// Use a built-in skin: loads the default look (if it is not loaded yet)
 /// and the skin on top of it.
@@ -173,6 +182,7 @@ pub fn set_css(ui: &mut Ui, css: &str) -> Result<(), Vec<Diagnostic>> {
 /// The sheets under every skin, added once: the default look, and the code
 /// editor's colors for both sides.
 fn base_sheets(ui: &mut Ui) -> Result<(), Vec<Diagnostic>> {
+    types_only(ui);
     let has = |ui: &Ui, name: &str| ui.stylesheet_names().any(|n| n == name);
     if !has(ui, STYLE_SHEET) {
         ui.set_stylesheet_from(STYLE_SHEET, Some(STYLE_FILE), crate::STYLE)?;

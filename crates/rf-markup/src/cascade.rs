@@ -656,6 +656,9 @@ impl Index {
         if let Some(list) = b.by_tag.get(host.tag()) {
             test(list);
         }
+        if let Some(list) = host.tag_alias().and_then(|a| b.by_tag.get(a)) {
+            test(list);
+        }
         test(&b.universal);
         matched.sort_unstable();
         matched.dedup();
@@ -907,6 +910,20 @@ impl Index {
         conds.update(viewport, &mut rf_util::FastHasher::default());
         ix.conds = std::sync::Arc::new(conds);
         ix
+    }
+
+    /// See `StyleIndex::set_types_only`. (The gates of volatile entries
+    /// and the invalidation sets keep the alias: they may say "maybe" for
+    /// an element the rule does not match, never the other way.)
+    pub(crate) fn set_types_only(&mut self, sheets: &[usize]) {
+        if sheets.is_empty() {
+            return;
+        }
+        for entry in &mut self.entries {
+            if sheets.contains(&(self.rules[entry.rule as usize].origin.0 as usize)) {
+                entry.selector.set_types_only();
+            }
+        }
     }
 
     /// Does the nearest container of `el` fit query number `c`?
@@ -1299,6 +1316,10 @@ impl Index {
             }
         }
         if let Some(list) = b.by_tag.get(el.tag()) {
+            f(list);
+        }
+        // (`<input type="date">` made as a `date-picker`: the rules for `input` too)
+        if let Some(list) = el.tag_alias().and_then(|a| b.by_tag.get(a)) {
             f(list);
         }
         f(&b.universal);

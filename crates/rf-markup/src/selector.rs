@@ -1100,7 +1100,7 @@ fn nth_matches<E: Element>(nth: &Nth, el: E, scope: Option<u32>) -> bool {
     } else {
         let counts = |x: E| match &nth.of {
             Some(of) => any_matches(of, x, scope),
-            None => x.tag().eq_ignore_ascii_case(el.tag()),
+            None => x.element_name().eq_ignore_ascii_case(el.element_name()),
         };
         if !counts(el) {
             return false;
@@ -1115,7 +1115,7 @@ fn nth_matches<E: Element>(nth: &Nth, el: E, scope: Option<u32>) -> bool {
 /// A sibling of the same type before (`back`) or after the element.
 fn has_type_sibling<E: Element>(el: E, back: bool) -> bool {
     let step = |x: &E| if back { prev_el(*x) } else { next_el(*x) };
-    std::iter::successors(step(&el), step).any(|x| x.tag().eq_ignore_ascii_case(el.tag()))
+    std::iter::successors(step(&el), step).any(|x| x.element_name().eq_ignore_ascii_case(el.element_name()))
 }
 
 fn attr_op_matches(op: AttrOp, have: &str, want: &str, any_case: bool) -> bool {
@@ -1190,6 +1190,7 @@ fn compound_part<E: Element>(c: &Compound, el: E, scope: Option<u32>, part: Part
     }
     if let Some(tag) = &c.tag
         && !el.tag().eq_ignore_ascii_case(tag)
+        && (c.types_only || !el.tag_alias().is_some_and(|a| a.eq_ignore_ascii_case(tag)))
     {
         return false;
     }

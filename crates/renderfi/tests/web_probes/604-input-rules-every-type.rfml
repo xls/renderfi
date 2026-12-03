@@ -1,0 +1,36 @@
+<!-- Gap 604: a page's `input { ... }` rule (and `input[type=date]`, `form input:focus`, `:is(input, select)[required]`)
+     did not reach <input type=date|time|number|range>, <input list> or a checkbox: the HTML preset makes them
+     widgets (date-picker, time-picker, number-field, slider, combo-box, checkbox), whose type name is not `input`, and
+     it dropped their `type` attribute. Chromium applies these rules to every <input>, whatever its type.
+     Now an element written as <input> matches the type selector `input` in the page's sheets (the skins' `input` is
+     still the text field only) and keeps its attributes.
+     Chromium (604-input-rules-every-type.html, the same page; 400 px wide):
+       #text  [0 0 224x42]          border 2px red, padding 10px, black text
+       #date  [0 42 148x44]         border 2px, padding 10px, color rgb(0,128,0), background yellow (required)
+       #time  [0 86 126.8x46.8]     border 2px, padding 10px
+       #num   [0 132.8 224x42]      border 2px, padding 10px, color rgb(0,0,255)
+       #list  [0 174.8 224x42]      border 2px, padding 10px
+       #range [0 216.8 153x40]      border 2px, padding 10px (a 129 x 16 track)
+     All have font-size 16px and font-family serif. The heights depend on the font's line: the number field and the
+     combo-box are as high as the text input, the date field 2 px higher. (Chromium keeps the intrinsic width of a
+     control with display: block; renderfi stretches it, for the text input too. The range input's height is in
+     604-checkbox-range-box.rfml.) -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<style>
+  input { border: 2px solid red; padding: 10px; font: 16px serif; margin: 0; display: block }
+  input[type=date] { color: rgb(0, 128, 0) }
+  input[type="number"] { color: rgb(0, 0, 255) }
+  form input:focus { outline: 0 }
+  :is(input, select)[required] { background-color: rgb(255, 255, 0) }
+</style>
+<form>
+  <input id="text" value="Hi">
+  <input id="date" type="date" value="2026-12-03" required>
+  <input id="time" type="time" value="10:30">
+  <input id="num" type="number" value="5">
+  <input id="list" list="dl" value="a">
+  <input id="range" type="range">
+</form>
+<datalist id="dl"><option value="a"></option></datalist>
+</body>

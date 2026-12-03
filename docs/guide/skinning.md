@@ -348,6 +348,8 @@ The colors are the `--rf-code-*` variables of [the code editor](code-editor.md) 
 
 Start from a built-in skin (`crates/rf-widgets/skins/*.css`) or from nothing: the default look is always under your skin, so a skin only says what differs.
 
+A skin names node types. Its `input` is the text field type, also on a page of the HTML preset, where a page's own `input` rule also reaches the `date-picker` of an `<input type="date">` (and the other widgets made of an `<input>`). The skin sheets of rf-widgets say so themselves. A skin of your own that is a sheet of another name says so with `ui.set_types_only_stylesheet("my-skin")`.
+
 ```rust
 // from: crates/renderfi/examples/guide_skins.rs#own-skin
 /// A skin is CSS: variables for both sides, rules for the parts, icons and

@@ -838,6 +838,12 @@ pub struct Compound {
     /// `::before` or `::after`: the generated node of an element. The rest
     /// of the compound must match that element (the node's parent).
     pub generated: Option<Generated>,
+    /// The tag names a node type only: it does not match an element by its
+    /// [`Element::tag_alias`]. The parser never sets it; a [`StyleIndex`]
+    /// sets it on the rules of the sheets that name types only (a skin's
+    /// `input` is the text field, not the date picker of an `<input
+    /// type="date">`), see [`StyleIndex::set_types_only`].
+    pub types_only: bool,
 }
 
 /// The pseudo-elements. `::before` and `::after` are generated nodes: the
@@ -928,11 +934,34 @@ impl Compound {
     }
 }
 
+impl Compound {
+    /// Mark this compound and the ones inside its pseudo-classes as
+    /// naming node types only (see [`Compound::types_only`]).
+    fn set_types_only(&mut self) {
+        self.types_only = true;
+        for p in &mut self.pseudo {
+            match p {
+                PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter_mut().for_each(Selector::set_types_only),
+                PseudoClass::Has(list) => list.iter_mut().for_each(|r| r.selector.set_types_only()),
+                PseudoClass::Nth(n) => n.of.iter_mut().flatten().for_each(Selector::set_types_only),
+                PseudoClass::InScope(s) => s.root.iter_mut().chain(&mut s.limit).for_each(Selector::set_types_only),
+                _ => {}
+            }
+        }
+    }
+}
+
 impl Selector {
     /// Call `f` for every compound of the selector, also the ones inside
     /// the arguments of pseudo-classes.
     pub fn visit<'a>(&'a self, f: &mut dyn FnMut(&'a Compound)) {
         self.parts.iter().for_each(|c| c.visit(f));
+    }
+
+    /// Mark every compound as naming node types only (see
+    /// [`Compound::types_only`]).
+    pub(crate) fn set_types_only(&mut self) {
+        self.parts.iter_mut().for_each(Compound::set_types_only);
     }
 }
 
@@ -1662,6 +1691,19 @@ pub mod state {
 /// the cascade asks `has_class` for every class used in the stylesheets.
 pub trait Element: Copy {
     fn tag(&self) -> &str;
+    /// The element name the markup wrote, when it is not `tag`: the HTML
+    /// preset makes `<input type="date">` a `date-picker`, whose alias is
+    /// `input`. A type selector matches either name (but see
+    /// [`Compound::types_only`]), with the same specificity. Default: none.
+    fn tag_alias(&self) -> Option<&str> {
+        None
+    }
+    /// The name `:nth-of-type()` and the like count by: the alias when
+    /// there is one (an `<input type="date">` is an `input` among inputs),
+    /// else the tag.
+    fn element_name(&self) -> &str {
+        self.tag_alias().unwrap_or(self.tag())
+    }
     fn id(&self) -> Option<&str>;
     fn has_class(&self, class: &str) -> bool;
     fn attr(&self, name: &str) -> Option<&str>;
@@ -2061,6 +2103,17 @@ impl StyleIndex {
     /// makes a new index when such an answer changes.
     pub fn with_supports_of(sheets: &[&Stylesheet], env: MediaEnv, viewport: (f32, f32), supports: &dyn Fn(&str, &str) -> bool) -> StyleIndex {
         StyleIndex { inner: cascade::Index::new(sheets, env, viewport, supports) }
+    }
+
+    /// Say that the type selectors of the sheets with these numbers (their
+    /// places in the list the index was made from) name node types only:
+    /// they do not match an element by its [`Element::tag_alias`]. A skin
+    /// written for the engine's types says so: its `input` is the text
+    /// field type, not the `date-picker` that the HTML preset makes of an
+    /// `<input type="date">`. The type selectors of the other sheets match
+    /// both names, as a page's `input` matches every input in a browser.
+    pub fn set_types_only(&mut self, sheets: &[usize]) {
+        self.inner.set_types_only(sheets);
     }
 
     /// Check the values of the custom properties that `@property` gives a

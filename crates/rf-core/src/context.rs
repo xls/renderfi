@@ -535,6 +535,18 @@ impl Context {
         Ok(())
     }
 
+    /// Give `node` the element name the markup wrote when it is not its
+    /// type's name (see `Node::alias`); `Atom::NONE` takes it back.
+    pub fn set_alias(&mut self, node: NodeId, alias: Atom) -> Result<(), Error> {
+        let n = self.tree.get_mut(node).ok_or(Error::InvalidHandle { node })?;
+        if n.alias != alias {
+            n.alias = alias;
+            self.tree.mark(node, dirty::PAINT | dirty::SUBTREE | dirty::SELECTORS);
+            self.paint_version += 1;
+        }
+        Ok(())
+    }
+
     /// Make `node` the container of a sandboxed document: the nodes whose
     /// `host` it is are styled by the sheets with this scope number only
     /// (and by the app's sheets too when `open`). None takes it back.

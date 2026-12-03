@@ -151,6 +151,32 @@ fn color(css: &[&str], inline: &str) -> String {
     get(&c, "color").unwrap_or("<none>").to_string()
 }
 
+/// A node written as `<input type="date">` and made as a `date-picker`
+/// (its alias is `input`): the type selector `input` matches it with the
+/// same specificity, `:nth-of-type()` counts it among the inputs, and in a
+/// sheet that names types only (a skin) `input` does not match it.
+#[test]
+fn a_type_selector_matches_the_html_name() {
+    let mut t = Tree::new();
+    let form = t.add(None, "form", None, "");
+    let text = t.add(Some(form), "input", None, "");
+    let date = t.add(Some(form), "date-picker", None, "");
+    t.nodes[date].alias = Some("input".into());
+    t.set_attr(date, "type", "date");
+    let skin = "input { color: red } date-picker { background-color: blue }";
+    let page = "input { border-color: green } form input[type=date] { width: 9px } input:nth-of-type(2) { height: 2px } date-picker { opacity: 0.1 } input { opacity: 0.3 }";
+    let sheets: Vec<_> = [skin, page].iter().map(|s| parse_stylesheet(s).unwrap()).collect();
+    let mut ix = StyleIndex::new(&sheets);
+    ix.set_types_only(&[0]);
+    let c = cascade(&ix, &t, date, "", &Vars::new());
+    assert_eq!([get(&c, "color"), get(&c, "background-color"), get(&c, "border-color")], [None, Some("blue"), Some("green")]);
+    assert_eq!([get(&c, "width"), get(&c, "height")], [Some("9px"), Some("2px")]);
+    // (0,0,1) both: the later rule wins
+    assert_eq!(get(&c, "opacity"), Some("0.3"));
+    let c = cascade(&ix, &t, text, "", &Vars::new());
+    assert_eq!([get(&c, "color"), get(&c, "border-color"), get(&c, "height")], [Some("red"), Some("green"), None]);
+}
+
 #[test]
 fn specificity_beats_order() {
     assert_eq!(color(&[".panel { color: red } box { color: blue }"], ""), "red");
