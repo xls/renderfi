@@ -785,12 +785,17 @@ fn an_inline_flex_button_updates_like_a_full_build() {
 /// An inline-flex, inline-block or inline-grid span that holds only a
 /// block, alone in a div, is as wide as its content (CSS: it sits in a
 /// line, shrink-to-fit), not as wide as the div. Chromium: .a and .b of
-/// the probe 80 wide (16 + 48 + 16); they were 412.
+/// the probe 80 wide (16 + 48 + 16); they were 412. The line has the
+/// strut: the box (no baseline in it) stands on the baseline. Chromium:
+/// #a [0 4 80x10], #b [0 22 80x10], each div 18 high (its font).
 #[test]
 fn an_inline_flex_span_with_a_block_is_as_wide_as_its_content() {
     let ui = load(BTN_GAP, 412.0, 900.0);
-    assert_eq!(rect(&ui, "a"), (0.0, 0.0, 80.0, 10.0));
-    assert_eq!(rect(&ui, "b"), (0.0, 10.0, 80.0, 10.0));
+    let (a, b) = (rect(&ui, "a"), rect(&ui, "b"));
+    let line = ui.layout(ui.context().node(ui.find("a").unwrap()).unwrap().parent.unwrap()).unwrap().rect.height;
+    assert_eq!((a.0, a.2, a.3), (0.0, 80.0, 10.0), "{a:?}");
+    assert!(a.1 > 0.0 && a.1 + 10.0 < line, "on the baseline, above the descent: {a:?} {line}");
+    assert_eq!((b.0, b.1 - a.1, b.2, b.3), (0.0, line, 80.0, 10.0), "{b:?}");
     let ui = load(r#"<link rel="preset" href="html"><body style="margin: 0">
   <div><span id="ib" style="display: inline-block; padding: 0 16px"><span style="display: block; width: 48px; height: 10px"></span></span></div>
   <div><span id="ig" style="display: inline-grid; padding: 0 16px"><span style="display: block; width: 48px; height: 10px"></span></span></div>

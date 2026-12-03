@@ -2802,9 +2802,10 @@ struct InlineChild {
 fn inline_corner(content: Rect, text: &TextStyle, at: &rf_text::InlinePos, b: Option<&InlineChild>, page_pixels: bool) -> (f32, f32) {
     let m = b.map_or((0.0, 0.0), |b| b.margin);
     let (x, y) = match text.vertical() {
-        // (the box is not turned: its corner goes where the turned box's would)
+        // (the box is not turned: its corner goes where the turned box's
+        // would; along the line it takes its height, see `along_line`)
         true => {
-            let r = b.map_or(rf_render::Rect::new(0.0, 0.0, 0.0, 0.0), |b| rf_render::Rect::new(at.x, at.y, b.bx.width, b.bx.height));
+            let r = b.map_or(rf_render::Rect::new(0.0, 0.0, 0.0, 0.0), |b| rf_render::Rect::new(at.x, at.y, b.bx.height, b.bx.width));
             let r = rf_render::map_rect(&text_turn(content, text), &r);
             (r.x - content.x + m.0, r.y - content.y + m.1)
         }
@@ -2816,6 +2817,14 @@ fn inline_corner(content: Rect, text: &TextStyle, at: &rf_text::InlinePos, b: Op
         return ((content.x + x).round(), (content.y + y).round());
     }
     (content.x + x.round(), content.y + y.round())
+}
+
+/// The box of an atomic inline as the lines of text `text` see it: in
+/// vertical text the lines run down the box, so the box takes its height
+/// along the line and its width across it (it is not turned), centred on
+/// the line.
+fn along_line(bx: InlineBox, text: &TextStyle) -> InlineBox {
+    if text.vertical() { InlineBox { width: bx.height, height: bx.width, align: InlineAlign::Middle, ..bx } } else { bx }
 }
 
 /// The boxes of a text node for rf-text: each child's box at its offset.
@@ -5718,7 +5727,7 @@ impl<'a> Adapter<'a> {
         // (a block in a line that does not wrap, `white-space: nowrap`: as
         // wide as the line all the same)
         let room = |c: NodeId| if w.wrap.is_none() && self.computed(c).is_some_and(block_box) { w.align } else { w.wrap };
-        let boxes = boxes_at(&p.inlines, &p.gaps, |c| Some(self.inline_child(c, room(c), text.font_size).bx));
+        let boxes = boxes_at(&p.inlines, &p.gaps, |c| Some(along_line(self.inline_child(c, room(c), text.font_size).bx, text)));
         match self.first.of(node) {
             Some(parts) => crate::first_line::lay_parts(&mut self.text_cache.borrow_mut(), self.fonts, set, &p.list, &boxes, text, w, parts).layout,
             None => self.text_cache.borrow_mut().layout(self.fonts, set, &p.list, &boxes, text, w),
@@ -11773,7 +11782,7 @@ impl FrameState {
                     // ::first-line and ::first-letter (first_line.rs): the
                     // text laid out with their styles
                     let parts = if is_kind(ctx, id, types.input) { None } else { self.first.of(id) };
-                    let boxes = boxes_at(&p.inlines, &p.gaps, |c| self.inline.get(&c).map(|b| b.bx));
+                    let boxes = boxes_at(&p.inlines, &p.gaps, |c| self.inline.get(&c).map(|b| along_line(b.bx, &own)));
                     let laid = parts.map(|parts| crate::first_line::lay_parts(&mut self.text_cache.borrow_mut(), fonts, &set, &p.list, &boxes, &own, w, parts));
                     if let (Some(l), Some(parts)) = (&laid, parts) {
                         first = Some(Arc::new(crate::first_line::paint_of(l, parts)));
@@ -11915,7 +11924,12 @@ impl FrameState {
             // (each piece's box: the box around its run of letters and
             // those of the pieces inside it, on all its lines, as
             // getBoundingClientRect gives)
+            // (a line of a web page with nothing in it, only empty spans,
+            // is no line (`measure_text`): its pieces have no size, at its
+            // start, as in Chromium)
+            let no_line = content.height == 0.0 && is_kind(ctx, id, types.anonymous) && nl.inlines().is_empty();
             let runs = match font_set {
+                Some(_) if no_line => vec![Some(Rect::new(content.x, content.y, 0.0, 0.0)); nl.spans().len()],
                 Some(set) if nl.style.layout.display != L::Display::None => {
                     let style = |n: NodeId| self.layout_style(n).map(piece_room);
                     // (the boxes in the flow of the text: atomic inlines)

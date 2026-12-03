@@ -611,15 +611,44 @@ impl Ui {
     /// span or a link with words: on the web they all share the line), a
     /// picture, a field or a button (an atomic inline box: it sits in a
     /// line also without words, as wide as it wants, at the start; boxes
-    /// like it share the line), or a bare template with words or such a
-    /// box in it (its rows share the line too, however many there are).
+    /// like it share the line), a bare template with words or such a
+    /// box in it (its rows share the line too, however many there are),
+    /// or an empty span (see [`Ui::html_empty_inline`]: it may be an
+    /// inline-block, which the markup does not tell).
     fn html_line_run(&self, doc: &Document, run: &[usize]) -> bool {
         let members = run.iter().filter(|&&c| !matches!(&doc.nodes[c].kind, NodeKind::Text(t) if t.trim_ascii().is_empty())).count();
         let text = |c: usize| match &doc.nodes[c].kind {
             NodeKind::Text(t) => !t.trim_ascii().is_empty(),
             NodeKind::Element { tag, .. } => tag == "text" || (bare_template(doc, c) && self.html_words(doc, c)),
         };
-        run.iter().any(|&c| text(c) || self.html_atomic(doc, c)) || (members >= 2 && run.iter().any(|&c| self.html_words(doc, c)))
+        run.iter().any(|&c| text(c) || self.html_atomic(doc, c) || self.html_empty_inline(doc, c)) || (members >= 2 && run.iter().any(|&c| self.html_words(doc, c)))
+    }
+
+    /// Is markup node `c` a span or a link with nothing in it but white
+    /// space, atomic inline boxes and such spans (also in bare templates)?
+    /// It is a piece of a line:
+    /// with `display: inline-block` (`inline-flex`, `inline-grid`) it is an
+    /// atomic inline box that sits in the line with the strut, beside the
+    /// boxes next to it, and the line breaks around it (gap 602). With
+    /// `display: inline` and no room at its sides it makes no line (frame.rs:
+    /// `measure_text`), and out of the flow it takes no room in the line.
+    fn html_empty_inline(&self, doc: &Document, c: usize) -> bool {
+        let NodeKind::Element { tag, .. } = &doc.nodes[c].kind else { return false };
+        if bare_template(doc, c) || tag == "text" || !(tag == "a" || tag == "label" || self.html_span(tag)) {
+            return false;
+        }
+        self.html_no_words_in(doc, c)
+    }
+
+    /// Is all that markup node `c` holds white space, atomic inline boxes,
+    /// empty spans and bare templates of these (a `<repeat>` that holds
+    /// nothing, say)?
+    fn html_no_words_in(&self, doc: &Document, c: usize) -> bool {
+        doc.nodes[c].children.iter().all(|&k| match &doc.nodes[k].kind {
+            NodeKind::Text(t) => t.trim_ascii().is_empty(),
+            NodeKind::Element { .. } if bare_template(doc, k) => self.html_no_words_in(doc, k),
+            NodeKind::Element { .. } => self.html_atomic(doc, k) || self.html_empty_inline(doc, k),
+        })
     }
 
     /// Is markup node `c` an atomic inline box (a picture, a field, a

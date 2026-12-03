@@ -984,7 +984,14 @@ fn flow_node(doc: &mut Document, i: usize, wait: &dyn Fn(&str) -> bool, flow: &m
     };
     let children = doc.nodes[i].children.clone();
     match kind {
-        // inline: its texts are part of the flow
+        // inline: its texts are part of the flow. An empty one (not a
+        // `<text>` or a `<slot>`) may be a box in the line (`display:
+        // inline-block`, an icon drawn by its `::before`), which the markup
+        // does not tell: the spaces around it stay, and the page collapses
+        // them as it runs when it is no box (renderfi's frame.rs, gap 602)
+        0 if children.is_empty() && !matches!(&doc.nodes[i].kind, NodeKind::Element { tag, .. } if tag.eq_ignore_ascii_case("text") || tag.eq_ignore_ascii_case("slot")) => {
+            *flow = Flow { space: false, trailing: None };
+        }
         0 => {
             for c in children {
                 flow_node(doc, c, wait, flow, waited);

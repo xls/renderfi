@@ -192,6 +192,17 @@ fn html_spaces_collapse_along_the_flow() {
     assert_eq!(text(&doc, "h1"), "Season 7\nEpisode 22");
     let doc = html("<h1>a  \n  b</h1>");
     assert_eq!(text(&doc, "h1"), "a\nb");
+    // an empty span may be an inline-block: the spaces around it stay (the
+    // page collapses them when it is no box), at the ends of a line too
+    let doc = html("<div><span class=\"b\"></span> <span class=\"b\"></span>\n <span></span></div>");
+    let div = doc.nodes.iter().position(|n| matches!(&n.kind, NodeKind::Element { tag, .. } if tag == "div")).unwrap();
+    assert_eq!(texts(&doc, div), vec![" ", " "], "a space between empty spans");
+    let doc = html("<div> <span></span> </div>");
+    let div = doc.nodes.iter().position(|n| matches!(&n.kind, NodeKind::Element { tag, .. } if tag == "div")).unwrap();
+    assert!(texts(&doc, div).is_empty(), "no space at the ends of a line");
+    let doc = html("<p>a <text></text> b</p>");
+    let p = doc.nodes.iter().position(|n| matches!(&n.kind, NodeKind::Element { tag, .. } if tag == "p")).unwrap();
+    assert_eq!(texts(&doc, p), vec!["a ", "b"], "an empty <text> is no box");
 }
 
 #[test]

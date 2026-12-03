@@ -1,0 +1,30 @@
+<!-- Gap 602 (wordless runs): a run of inline content with no words in it: empty inline-blocks (inline-flex, inline-grid),
+     pictures, or a mix. On the web they lie side by side on a line box (with the strut of the block), and
+     the line breaks before and after each of them (gap 602). renderfi stacked the empty spans as blocks.
+     White space between them collapses to one space; a run of only white space and empty spans makes no line.
+     Where: found by the gap 602 work (the letters in the spans of its probe hid it).
+     Chromium (getBoundingClientRect): #a [0 0 100x90], #a1 [0 0 40x40], #a2 [40 0 40x40], #a3 [0 45 40x40];
+     #s [0 90 100x90], #s1 [0 90 40x40], #s2 [44.45 90 40x40] (one space of the font), #s3 [0 135 40x40];
+     #c as #a (inline-flex, inline-grid); #m as #a (pictures); #x as #a (a mix, a space before #x3);
+     #e [0 450 100x0] (only white space and an empty span), #z [0 450 100x0] (only a space);
+     #o [0 450 100x45], #o1 [0 450 40x40] (one box: the line is 40 + the strut under the baseline).
+     renderfi before: #a, #s, #c [100x80] (no strut), #s2 at x 40 (the space went), #o [100x40]. -->
+<link rel="preset" href="html">
+<body style="margin: 0; font: 16px/20px sans-serif">
+<style>
+  .w { width: 100px }
+  .b { display: inline-block; width: 40px; height: 40px; background: #888 }
+  .f { display: inline-flex; width: 40px; height: 40px; background: #888 }
+  .g { display: inline-grid; width: 40px; height: 40px; background: #888 }
+  .i { width: 40px; height: 40px; background: #888 }
+</style>
+<div id="a" class="w"><span id="a1" class="b"></span><span id="a2" class="b"></span><span id="a3" class="b"></span></div>
+<div id="s" class="w"><span id="s1" class="b"></span> <span id="s2" class="b"></span>
+  <span id="s3" class="b"></span></div>
+<div id="c" class="w"><span id="c1" class="f"></span><span id="c2" class="g"></span><span id="c3" class="f"></span></div>
+<div id="m" class="w"><img id="m1" class="i" alt=""><img id="m2" class="i" alt=""><img id="m3" class="i" alt=""></div>
+<div id="x" class="w"><span id="x1" class="b"></span><img id="x2" class="i" alt=""> <span id="x3" class="b"></span></div>
+<div id="e" class="w">  <span id="e1"></span>  </div>
+<div id="z" class="w"> </div>
+<div id="o" class="w"><span id="o1" class="b"></span></div>
+</body>
