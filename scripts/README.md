@@ -73,6 +73,8 @@ Not for Windows (no twins):
 | `compile_metal_shaders.sh` | Metal is on macOS only. |
 | `remote_ios.sh` | Forwards the remote inspection port of an app on an iPhone or iPad over USB (`iproxy` of libimobiledevice), for `rf-inspect-ui --connect 127.0.0.1:47815`. `--wifi --start ID` starts `rf-inspect-ui --listen` and the app with `RF_INSPECT=connect`: the app dials the Mac. iOS apps are run from a Mac only. |
 | `build_ios.sh` | Builds an app for iOS as an `.app` bundle, signs it and runs it in a simulator or on a device (docs/platforms/ios.md). iOS apps are built on a Mac only. |
+| `ios/signing.py` | A helper of `build_ios.sh` for device builds: it picks the provisioning profile, says what the near misses lack and writes the small Xcode project of automatic signing. |
+| `tests/build_ios_signing.sh` | Tests the device signing of `build_ios.sh` with fake Mac tools (runs on Linux and macOS). |
 | `cargo_bin.py` | A helper of `build_ios.sh` and `build_android.sh` (it finds the package of a name in `cargo metadata`); Python runs on every system. |
 | `sign_bundle.sh` | It only runs the `rf-bundle` tool. On Windows run the tool: `cargo run -q --release -p rf-bundle -- keygen -o mykey`, `... -- sign ui.rfb --key mykey.key`, `... -- verify ui.rfb --pub mykey.pub`. |
 | `check-apple.sh`, `check_windows.sh` | They check the code of another system from Linux or macOS (`check-apple.sh`: macOS and iOS). On Windows, `cargo check` checks the Windows code. |
