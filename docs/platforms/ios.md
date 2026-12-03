@@ -52,6 +52,20 @@ RF_PLATFORM_LOG=1 scripts/build_ios.sh modeler --device --run --log   # and show
 - `--plist extra.plist` adds keys to the Info.plist: usage texts
   (`NSMicrophoneUsageDescription` to record), `UIBackgroundModes` with
   `audio` to play in the background, URL schemes, fewer orientations.
+- The app's icon: `RF_IOS_ICON=icon-1024.png` (a PNG of 1024 x 1024
+  pixels). The script puts it in an asset catalog with the one 1024 icon
+  (Xcode 14 and later) and compiles it with `actool` into the bundle:
+  `Assets.car`, the smaller PNGs, and the `CFBundleIcons` and
+  `CFBundleIconName` keys, which go into the Info.plist. Without `actool`
+  it makes the PNGs of the home screen with `sips` (`AppIcon60x60@2x`,
+  `@3x`, `AppIcon76x76@2x~ipad`, `AppIcon83.5x83.5@2x~ipad`) and writes
+  `CFBundleIconFiles`; that is good for tests, but the App Store wants an
+  asset catalog. The App Store also refuses an icon with an alpha channel:
+  the script warns, and `RF_IOS_ICON_BACKGROUND=#ffffff` puts such an icon
+  on white (or on another colour). rf-image's `png_icon` example checks the
+  size and the alpha channel and does the flattening; the script builds it
+  with cargo. Without `RF_IOS_ICON` the app has the blank icon of the
+  system. Simulator and device builds both get the icon.
 - Apps carry their files in the binary (rf-bundle, see
   [assets.md](../guide/assets.md#ship-a-single-binary)); the bundle needs
   nothing else. The Metal shaders are compiled at the start unless

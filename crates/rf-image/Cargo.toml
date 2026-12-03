@@ -28,3 +28,9 @@ dds = []
 
 [dev-dependencies]
 rf-util = { path = "../rf-util" }
+
+# The icon tool of the phone build scripts: `cargo test -p rf-image` runs
+# its tests too.
+[[example]]
+name = "png_icon"
+test = true
