@@ -85,6 +85,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_INSPECT_PORT` | a number | 47815 | `rf_inspect::Remote::port` | With `RF_INSPECT=remote` or `lan`: the TCP port of the remote listener. |
 | `RF_LAYOUT_CHECKS` | `1` or `0` | 1 | `rf_util::env::set` | The layout ends a change at the first node that keeps its size. `0` lays out every node above a change up to a box of a fixed size: the layout is the same. |
 | `RF_MEMORY_LOG` | a number | off | `Ui::set_memory_log` | Print the memory use every so many seconds (`1` means every 5 seconds). |
+| `RF_PAINT_CULL` | `1` or `0` | 1 | none | `0`: nothing is left out of a display list for the clip around it: every node that is shown is in the list, in view or not. It tells whether a wrong picture comes from a node that was left out. |
 | `RF_PAINT_FLAT` | `1` or `0` | 0 | `rf_util::env::set` | Build every display list in one piece, with no kept pieces. It tells whether a wrong picture comes from a kept piece. |
 | `RF_PAINT_MOVES` | `1` or `0` | 1 | none | A kept run of children that only scrolled by whole pixels is used again with an offset; the picture is the same. `0` records it again (to measure). |
 | `RF_PAINT_RUNS` | `1` or `0` | 1 | none | `0`: long child lists are not kept in runs of children in the display list (to measure). |

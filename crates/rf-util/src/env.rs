@@ -172,6 +172,7 @@ pub const VARS: &[Var] = &[
     var(Tools, "RF_INSPECT_PORT", Number, "47815", "`rf_inspect::Remote::port`", "With `RF_INSPECT=remote` or `lan`: the TCP port of the remote listener."),
     var(Tools, "RF_LAYOUT_CHECKS", Flag, "1", SET, "The layout ends a change at the first node that keeps its size. `0` lays out every node above a change up to a box of a fixed size: the layout is the same."),
     var(Tools, "RF_MEMORY_LOG", Number, "off", "`Ui::set_memory_log`", "Print the memory use every so many seconds (`1` means every 5 seconds)."),
+    var(Tools, "RF_PAINT_CULL", Flag, "1", "none", "`0`: nothing is left out of a display list for the clip around it: every node that is shown is in the list, in view or not. It tells whether a wrong picture comes from a node that was left out."),
     var(Tools, "RF_PAINT_FLAT", Flag, "0", SET, "Build every display list in one piece, with no kept pieces. It tells whether a wrong picture comes from a kept piece."),
     var(Tools, "RF_PAINT_MOVES", Flag, "1", "none", "A kept run of children that only scrolled by whole pixels is used again with an offset; the picture is the same. `0` records it again (to measure)."),
     var(Tools, "RF_PAINT_RUNS", Flag, "1", "none", "`0`: long child lists are not kept in runs of children in the display list (to measure)."),
