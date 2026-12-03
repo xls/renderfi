@@ -1328,6 +1328,31 @@ pub(crate) struct FrameState {
     lift_all: bool,
     /// `Context::structure_version` when `auto_lifted` was made.
     positioned_version: u64,
+    /// The absolute boxes of a web page (the HTML preset): the ones whose
+    /// containing block may be above their parent (containing.rs).
+    abs_web: FastSet<NodeId>,
+    /// Gap 560. The absolute boxes of `abs_web` that a box between them and
+    /// their containing block clips (`overflow`), with that block and the
+    /// boxes between that clip, from the nearest up. CSS: a
+    /// box clips only the boxes whose containing block is it or inside
+    /// it, so these are not clipped there, and do not scroll with it.
+    /// Each is lifted (`lift_in`), so it can be drawn from above that box,
+    /// and adds nothing to its parent's scroll size (`placed_later`).
+    /// Empty in nearly every page.
+    pub(crate) escapes: FastMap<NodeId, (NodeId, Vec<NodeId>)>,
+    /// `Context::structure_version` when `escapes` was made.
+    escapes_tree: u64,
+    /// Per lifted node: the boxes above it that clip but do not clip it,
+    /// nor scroll it (see `escapes`). Made with the layers. A node not in
+    /// it is clipped by every box above it that clips (a fixed node: by
+    /// none). See `clip_skips`.
+    pub(crate) lift_skips: FastMap<NodeId, Vec<NodeId>>,
+    /// The keys of `lift_skips` and every node above them: walks that
+    /// leave out what is far (`near_nodes`, `near_images`) go down these.
+    skip_path: FastSet<NodeId>,
+    /// The boxes in the lists of `lift_skips`: their ink holds what is
+    /// inside them (`ink_of`), as a box that does not clip.
+    skip_clippers: FastSet<NodeId>,
     /// What `layers` were made from: the structure version and the sizes
     /// of `lifted`, `auto_lifted` and `top`. With the same, and no node
     /// on `lift_path` styled again, the layers are the same
@@ -7254,6 +7279,11 @@ impl FrameState {
         self.auto_lifted.clear();
         self.lift_changed.clear();
         self.lift_all = true;
+        self.abs_web.clear();
+        self.escapes.clear();
+        self.lift_skips.clear();
+        self.skip_path.clear();
+        self.skip_clippers.clear();
         self.fixed.clear();
         self.declared_fixed.clear();
         self.sticky.clear();
@@ -7381,6 +7411,9 @@ impl FrameState {
                 if !self.positioned.is_empty() {
                     self.positioned.remove(&n);
                     self.auto_lifted.remove(&n);
+                }
+                if !self.abs_web.is_empty() {
+                    self.abs_web.remove(&n);
                 }
                 if !self.declared_fixed.is_empty() {
                     self.declared_fixed.remove(&n);
@@ -9683,6 +9716,18 @@ impl FrameState {
             cs.layout.reorient();
         }
         let fixed = cs.layout.position == L::Position::Fixed && id != pass.root;
+        // an absolute box of a web page: its containing block may be above
+        // its parent, and past a box that clips (`escapes`, gap 560)
+        let abs_web = pass.types.anonymous.is_some() && id != pass.root && cs.layout.position == L::Position::Absolute && cs.layout.display != L::Display::None;
+        if abs_web {
+            self.abs_web.insert(id);
+            // (placed by containing.rs: no part of its parent's scroll size)
+            if !self.escapes.is_empty() && self.escapes.contains_key(&id) && !cs.layout.placed_later {
+                Arc::make_mut(&mut cs).layout.placed_later = true;
+            }
+        } else if !self.abs_web.is_empty() {
+            self.abs_web.remove(&id);
+        }
         let has_transform = holds_fixed(&cs);
         // (a sticky node is drawn above what scrolls under it: it is lifted
         // too; so is a node that an anchor places, which moves with it)
@@ -10508,7 +10553,7 @@ impl FrameState {
         pass.filter.clear();
         self.filter = std::mem::take(&mut pass.filter);
         self.memo = std::mem::take(&mut pass.memo);
-        let StylePass { warnings, restyled, any_running, types, matched, memo_hits, passed, running, .. } = pass;
+        let StylePass { warnings, mut restyled, any_running, types, matched, memo_hits, passed, running, .. } = pass;
         let mut running = running;
         running.sort_unstable();
         self.ran_spare = std::mem::replace(&mut self.ran, running);
@@ -10560,6 +10605,11 @@ impl FrameState {
         // ::first-line and ::first-letter: their styles, and the text they style
         if !self.first.hosts.is_empty() || inputs.index.is_some_and(|i| i.has_text_pseudo()) {
             self.sync_first_lines(ctx, inputs, &restyled, types, (width, height));
+        }
+        // absolute boxes that a box with `overflow` between them and their
+        // containing block does not clip (gap 560)
+        if !self.abs_web.is_empty() || !self.escapes.is_empty() {
+            self.find_escapes(ctx, &mut restyled);
         }
         // the focus scopes, in tree order
         if !self.modal_set.is_empty() || !self.modals.is_empty() {
@@ -11217,14 +11267,18 @@ impl FrameState {
             all = all.into_iter().flat_map(|c| std::iter::once(c).chain(if is_anon(c) { self.box_children(ctx, c) } else { Vec::new() }.into_iter().filter(|n| self.positioned.contains(n)))).collect();
         }
         kids.extend(all.iter().copied().filter(|c| self.positioned.contains(c)));
+        // (a box that a box with `overflow` above it does not clip is drawn
+        // from above that box: gap 560)
+        let escapes = |c: &NodeId| !self.escapes.is_empty() && self.escapes.contains_key(c);
         // (the boxes in a text flow with it)
         if kids.is_empty() || text.is_some_and(|t| ctx.node(parent).is_some_and(|pn| ctx.registry().is_a(pn.ty, t))) {
+            want.extend(kids.iter().copied().filter(escapes));
             return;
         }
         let mut flow_after = false;
         for &c in all.iter().rev() {
             if self.positioned.contains(&c) {
-                if flow_after {
+                if flow_after || escapes(&c) {
                     want.push(c);
                 }
             } else if !self.lifted.contains(&c) {
@@ -11391,10 +11445,42 @@ impl FrameState {
             }
         }
         self.lift_path = path;
+        // the boxes above each lifted node that do not clip it (gap 560)
+        let mut skips = std::mem::take(&mut self.lift_skips);
+        skips.clear();
+        if !self.escapes.is_empty() {
+            for &n in &self.lifted {
+                let found = self.skips_above(ctx, n);
+                if !found.is_empty() {
+                    skips.insert(n, found);
+                }
+            }
+        }
+        let clippers: FastSet<NodeId> = skips.values().flatten().copied().collect();
+        if clippers != self.skip_clippers {
+            // (their ink is another now; what is drawn in another order)
+            self.kept.drop_all();
+            self.skip_clippers = clippers;
+        }
+        self.skip_path.clear();
+        for &n in skips.keys() {
+            let mut cur = Some(n);
+            while let Some(p) = cur {
+                if !self.skip_path.insert(p) {
+                    break;
+                }
+                cur = ctx.node(p).and_then(|x| x.parent);
+            }
+        }
+        self.lift_skips = skips;
         // (tree order, so that equal z-indexes keep it)
         for n in tree_order(ctx, self.lifted.iter().copied()) {
             let Some(l) = self.layout(n) else { continue };
             let fixed = l.style.layout.position == L::Position::Fixed;
+            // (a node that a box above it does not clip is drawn from a
+            // stacking context above that box: one between would draw it
+            // inside that box's clip)
+            let mut past_skips = self.lift_skips.get(&n).and_then(|s| s.last().copied());
             let top = if self.top.is_empty() { 0 } else { self.top.get(&n).copied().unwrap_or(0) };
             // (the top layer is above every z-index)
             let z = if top > 0 { i32::MAX } else { l.style.z_index.unwrap_or(0) };
@@ -11419,6 +11505,10 @@ impl FrameState {
                         opacity *= pl.paint.opacity;
                     }
                     shown &= pl.layout.display != L::Display::None;
+                } else if past_skips.is_some() && p != root {
+                    if past_skips == Some(p) {
+                        past_skips = None;
+                    }
                 } else if p == root
                     // (a span, or a node with no box in a text, is drawn by
                     // its text: it holds no layer, the walk goes past it)
@@ -12320,7 +12410,7 @@ impl FrameState {
         if self.lift_path.contains(&id) {
             return false;
         }
-        let Some((clip, off)) = self.clip_of(scroll, &path) else { return false };
+        let Some((clip, off)) = self.clip_of(scroll, &path, self.clip_skips(ctx, id)) else { return false };
         outside(self.ink_of(ctx, ink, id), off, clip)
     }
 
@@ -12408,7 +12498,8 @@ impl FrameState {
             let ps = &l.style.paint;
             // (a box with a `z-index` or an absolute one drawn after its
             // siblings is drawn at its layout place: it does not count)
-            if ps.transform.is_some() || l.transform_animating || l.layout_animating || l.placing().is_some() || l.child_space().is_some() || self.fixed.contains(&id) || self.sticky.contains(&id) || self.glides.offset(id).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&id)) {
+            // (nor a box that a box above does not clip: gap 560)
+            if ps.transform.is_some() || l.transform_animating || l.layout_animating || l.placing().is_some() || l.child_space().is_some() || self.fixed.contains(&id) || self.sticky.contains(&id) || self.glides.offset(id).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&id)) || (!self.lift_skips.is_empty() && self.lift_skips.contains_key(&id)) {
                 cull = false;
             }
             if ps.clip {
@@ -12429,12 +12520,16 @@ impl FrameState {
                 let kept = groups.remove(&id);
                 self.ink_groups(ctx, &mut ink, &mut place, kept, kids)
             });
+            // (the way down to a box that a box above does not clip is
+            // never left out: gap 560)
+            let escape = |c: &NodeId| !self.skip_path.is_empty() && self.skip_path.contains(c);
             for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
                 if grouped.as_ref().is_some_and(|g| outside(g.bounds[k].unwrap_or(ALL), off, clip)) {
+                    stack.extend(chunk.iter().rev().filter(|c| escape(c)).map(|&c| (c, off, clip, cull)));
                     continue;
                 }
                 for &c in chunk.iter().rev() {
-                    if cull && outside(self.ink_of(ctx, &mut ink, c), off, clip) {
+                    if cull && !escape(&c) && outside(self.ink_of(ctx, &mut ink, c), off, clip) {
                         continue;
                     }
                     stack.push((c, off, clip, cull));
@@ -12508,13 +12603,72 @@ impl FrameState {
         !self.skips.is_empty() && std::iter::successors(ctx.node(node).and_then(|n| n.parent), |&n| ctx.node(n).and_then(|n| n.parent)).any(|p| self.skips.skipped(p))
     }
 
+    /// Gap 560: the boxes above the lifted node `node` that clip but do not
+    /// clip it, from the nearest up. CSS: a box clips the boxes whose
+    /// containing block chain it is on. Going up, an absolute box that a box
+    /// between it and its containing block does not clip (`escapes`) leaves
+    /// out the boxes up to that block; the block and the boxes above it
+    /// clip again, until the next such box. Above a fixed box nothing
+    /// clips (it is drawn from the window's corner).
+    fn skips_above(&self, ctx: &Context, node: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            if n != node && self.fixed.contains(&n) {
+                break;
+            }
+            match self.escapes.get(&n) {
+                // (on from its containing block: the boxes between are not
+                // on its containing block chain)
+                Some((block, clippers)) => {
+                    out.extend_from_slice(clippers);
+                    cur = Some(*block);
+                }
+                None => cur = ctx.node(n).and_then(|x| x.parent),
+            }
+        }
+        out
+    }
+
+    /// The clip chain of `node` (gap 560): the boxes above it that clip but
+    /// do not clip it, nor move it when they scroll. Every walk that
+    /// applies the clips and the scroll offsets of the boxes above a node
+    /// leaves these out: the display list and the hit test (on the way to
+    /// a lifted node), `to_screen`, `clip_of`, the image cache and the
+    /// intersection observers. Empty in nearly every page: then this is
+    /// one test. (A fixed node is clipped by none of the boxes above it:
+    /// the walks know that on their own.)
+    pub(crate) fn clip_skips(&self, ctx: &Context, node: NodeId) -> &[NodeId] {
+        if self.lift_skips.is_empty() {
+            return &[];
+        }
+        // (the nearest lifted node at or above: only lifted nodes leave a
+        // clip out, and the list of one holds the ones above it)
+        let mut cur = Some(node);
+        while let Some(n) = cur {
+            if self.lifted.contains(&n) {
+                return self.lift_skips.get(&n).map_or(&[], Vec::as_slice);
+            }
+            cur = ctx.node(n).and_then(|x| x.parent);
+        }
+        &[]
+    }
+
+    /// Does the clip of `node` hold for what is drawn on the way to the
+    /// lifted node `target` (`Visit::Toward`)? See `clip_skips`.
+    #[inline]
+    fn clips_toward(&self, target: NodeId, node: NodeId) -> bool {
+        self.lift_skips.is_empty() || self.lift_skips.get(&target).is_none_or(|s| !s.contains(&node))
+    }
+
     /// What the nodes of `path` (a node and the nodes above it, up to the
     /// root) leave to see of what is inside the first: the window cut by
     /// every node of the path that clips, and the scroll offsets of those
     /// nodes. A box inside shows where it is inside `clip` once it is
     /// moved back by `off`. `None`: not known, because the display list
-    /// does not cull there (see `unseen`) or a node has no box.
-    fn clip_of(&self, scroll: &HashMap<NodeId, (f32, f32)>, path: &[NodeId]) -> Option<(Bounds, (f32, f32))> {
+    /// does not cull there (see `unseen`) or a node has no box. `skips`:
+    /// the boxes that do not clip it (`clip_skips`).
+    fn clip_of(&self, scroll: &HashMap<NodeId, (f32, f32)>, path: &[NodeId], skips: &[NodeId]) -> Option<(Bounds, (f32, f32))> {
         let mut clip: Bounds = [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)];
         let mut off = (0.0f32, 0.0f32);
         for &p in path.iter().rev() {
@@ -12530,7 +12684,7 @@ impl FrameState {
             if ps.transform.is_some() || pl.transform_animating || pl.layout_animating || ps.effects.as_ref().is_some_and(|e| !e.filter.is_none()) || pl.placing().is_some() || pl.child_space().is_some() || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p)) {
                 return None;
             }
-            if ps.clip {
+            if ps.clip && !skips.contains(&p) {
                 let r = pl.rect;
                 clip = intersection(clip, [r.x - off.0, r.y - off.1, r.x + r.width - off.0, r.y + r.height - off.1]);
                 if let Some(s) = scroll.get(&p) {
@@ -12564,7 +12718,7 @@ impl FrameState {
                 if self.lift_path.contains(&p) {
                     return Inside::All;
                 }
-                match self.clip_of(scroll, &path) {
+                match self.clip_of(scroll, &path, self.clip_skips(ctx, p)) {
                     Some((clip, off)) => Inside::Clip { clip, off, origin: (l.rect.x, l.rect.y) },
                     None => Inside::All,
                 }
@@ -12733,7 +12887,8 @@ impl FrameState {
             // (a clipping node's children draw inside its box; a piece of
             // text draws nothing itself, but a box inside it does, also
             // when the piece has `overflow`: it has no box to clip with)
-            let below = l.is_some_and(|l| l.style.layout.display != L::Display::None && (!l.style.paint.clip || l.is_span));
+            // (nor one that does not clip a node inside: gap 560)
+            let below = l.is_some_and(|l| l.style.layout.display != L::Display::None && (!l.style.paint.clip || l.is_span || (!self.skip_clippers.is_empty() && self.skip_clippers.contains(&n))));
             let children = ctx.node(n).map_or(&[][..], |x| &x.children);
             if !done && below && children.iter().any(|&c| get(ink, c).is_none()) {
                 todo.push((n, true));
@@ -13588,12 +13743,15 @@ impl FrameState {
                     }
                 }
                 let mut child_off = off;
+                // (on the way to a node whose containing block is above this
+                // node, this node neither clips nor scrolls it: gap 560)
+                let clips = !pass || self.clips_toward(target, id);
                 // a clip along one axis, or one with a margin (`overflow-clip-margin`)
-                if !ps.clip && let Some(c) = axis_clip(l, &r) {
+                if clips && !ps.clip && let Some(c) = axis_clip(l, &r) {
                     dl.push_clip(c, 0.0);
                     leave |= POP_CLIP;
                 }
-                if ps.clip {
+                if ps.clip && clips {
                     // (the viewport's clip is the window: it clips, and
                     // draws its scroll bar, only when it can scroll)
                     if self.viewport != Some(id) || scroll_range(l.content_size.0, l.rect.width) > 0.0 || scroll_range(l.content_size.1, l.rect.height) > 0.0 {
@@ -13637,7 +13795,7 @@ impl FrameState {
                     if ps.clip { intersection(bounds_of(r), layer_view) } else { layer_view }
                 } else if leave & POP_TRANSFORM != 0 {
                     if ps.clip && turned_clip != ALL { intersection(turned_clip, bounds_of(r)) } else { turned_clip }
-                } else if ps.clip {
+                } else if ps.clip && clips {
                     intersection(clip, bounds_of(r))
                 } else {
                     clip
@@ -13955,6 +14113,8 @@ impl FrameState {
         }
         // boxes are drawn at their layout place minus `off`, through `turns`
         let (mut off, mut turns) = ((0.0, 0.0), rf_render::IDENTITY);
+        // (a box that does not clip the node does not scroll it: gap 560)
+        let skips = self.clip_skips(ctx, node);
         for &id in chain.iter().rev() {
             let Some(l) = self.layout(id) else { continue };
             // a fixed node is drawn from the window's corner, whatever is above it
@@ -13974,6 +14134,7 @@ impl FrameState {
             }
             if id != node
                 && l.style.paint.clip
+                && !skips.contains(&id)
                 && let Some(s) = scroll.get(&id)
             {
                 off = (off.0 + s.0, off.1 + s.1);
@@ -14056,6 +14217,10 @@ impl FrameState {
     #[allow(clippy::too_many_arguments)]
     fn lifted_far(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, from: NodeId, off: (f32, f32), clip: Bounds, target: NodeId, between: &mut Between, ink: &mut Vec<(u32, Bounds)>) -> bool {
         let Some(parent) = ctx.node(target).and_then(|n| n.parent) else { return false };
+        // (a node that a box between does not clip: not known, gap 560)
+        if !self.lift_skips.is_empty() && self.lift_skips.contains_key(&target) {
+            return false;
+        }
         // (each node between is worked out once per layer: the cards of a
         // feed share all but their own)
         let (between, path) = (&mut between.0, &mut between.1);
@@ -14199,17 +14364,23 @@ impl FrameState {
             // Gap 535: a fixed picture in a scroll box that scrolled far was
             // left out as far away, and dropped while on screen.)
             let pinned = |c: &NodeId| (!self.fixed.is_empty() && self.fixed.contains(c)) || (!self.sticky.is_empty() && self.sticky.contains(c));
+            // (nor is the way down to a box that a box above does not clip:
+            // gap 560; that box is lifted, so it goes to `slow`)
+            let escape = |c: &NodeId| !self.skip_path.is_empty() && self.skip_path.contains(c);
             for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
                 if groups.as_ref().and_then(|g| g.get(k).copied().flatten()).is_some_and(|b| outside(b, off, near)) {
                     for c in chunk.iter().filter(|c| pinned(c)) {
                         self.images_below(ctx, *c, slow);
                     }
+                    stack.extend(chunk.iter().rev().filter(|c| escape(c) && !pinned(c)).map(|&c| (c, off, near, view, open, turns)));
                     continue;
                 }
                 for &c in chunk.iter().rev() {
                     if outside(self.ink_of(ctx, &mut ink, c), off, near) {
                         if pinned(&c) {
                             self.images_below(ctx, c, slow);
+                        } else if escape(&c) {
+                            stack.push((c, off, near, view, open, turns));
                         }
                         continue;
                     }
@@ -14247,13 +14418,17 @@ impl FrameState {
         for id in nodes {
             let Some(l) = self.layout(id) else { continue };
             let Some(p) = ctx.node(id).and_then(|n| n.parent) else { continue };
-            let (near, view, open) = *parents.entry(p).or_insert_with(|| {
+            // (the boxes above that do not clip it: gap 560. Those of a
+            // lifted or fixed node are its own, not its parent's)
+            let skips = self.clip_skips(ctx, id);
+            let own = self.fixed.contains(&id) || (!self.lift_skips.is_empty() && self.lifted.contains(&id));
+            let place = || {
                 let mut clips = Vec::new();
                 // (a fixed box is not cut by the boxes above it, and does
                 // not scroll with them: gap 535)
                 let mut cur = (!self.fixed.contains(&id)).then_some(p);
                 while let Some(c) = cur {
-                    if let Some(cl) = self.layout(c).filter(|cl| cl.style.paint.clip && self.viewport != Some(c)) {
+                    if let Some(cl) = self.layout(c).filter(|cl| cl.style.paint.clip && self.viewport != Some(c) && !skips.contains(&c)) {
                         let r = self.rect_to_screen(ctx, scroll, c, cl.rect);
                         clips.push([r.x, r.y, r.x + r.width, r.y + r.height]);
                     }
@@ -14270,7 +14445,8 @@ impl FrameState {
                     }
                 }
                 (near, view, open)
-            });
+            };
+            let (near, view, open) = if own { place() } else { *parents.entry(p).or_insert_with(place) };
             let r = self.rect_to_screen(ctx, scroll, id, l.content);
             f(id, r, ImageSeen::of(r, view, near, open));
         }
@@ -14388,13 +14564,20 @@ impl FrameState {
                 x >= x0 && x < x0 + r.width && y >= y0 && y < y1
             });
         }
+        // (on the way to a node whose containing block is above this node,
+        // this node neither clips nor scrolls it: gap 560)
+        let clips = match visit {
+            Visit::Toward(to) => self.clips_toward(to, id),
+            _ => true,
+        };
         // (outside a clip: nothing below is hit, also not a lifted node
         // that a walk from its layer comes to through this node)
-        if l.style.paint.clip && !inside && self.viewport != Some(id) {
+        if clips && l.style.paint.clip && !inside && self.viewport != Some(id) {
             self.hit_dead.borrow_mut().mark(id);
             return None;
         }
-        if let Some(c) = axis_clip(l, &r)
+        if clips
+            && let Some(c) = axis_clip(l, &r)
             && !(x >= c.x && y >= c.y && x < c.x + c.width && y < c.y + c.height)
         {
             self.hit_dead.borrow_mut().mark(id);
@@ -14419,6 +14602,7 @@ impl FrameState {
         }
         let mut child_off = off;
         if l.style.paint.clip
+            && clips
             && let Some(s) = scroll.get(&id) {
                 child_off = (off.0 + s.0, off.1 + s.1);
             }
@@ -14452,7 +14636,8 @@ impl FrameState {
         // walk to each card near the point, not one to each badge)
         let lifted = |e: &Lifted| match e.fixed {
             true => self.hit(ctx, scroll, e.node, x, y, (0.0, 0.0), all, Visit::Lifted, None),
-            false if prune && self.hit_dead.borrow().below(ctx, e.node, id) => None,
+            // (a box between that does not clip the node: its mark does not count, gap 560)
+            false if prune && (self.lift_skips.is_empty() || !self.lift_skips.contains_key(&e.node)) && self.hit_dead.borrow().below(ctx, e.node, id) => None,
             false => toward(e.node),
         };
         // (as in the display list: a lifted node moved since the last update

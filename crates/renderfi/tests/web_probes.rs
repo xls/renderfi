@@ -649,7 +649,46 @@ const PROBES: &[Probe] = &[
             "#sheet scrollh = 100",
         ],
     ),
+    // an absolute box whose containing block is above a box with `overflow: hidden` is not clipped by that
+    // box (gap 560; Chromium: the red circle shows at the left of the row, and a press there reaches it)
+    probe("560-abs-child-clipped-by-overflow-parent.rfml", 400.0, 120.0, &["pixel 44 40 = 0xff0000", "top 44 40 = #n", "hit 44 40 = #n"]),
+    // the clip chain: which boxes clip which (gap 560; the values of Chromium, see the file). #sc is scrolled
+    // by 50 px: the green band of #tall moves up to y 480, #e7 stays at y 490.
+    probe(
+        "560-clip-chain.rfml",
+        400.0,
+        600.0,
+        &[
+            "pixel 25 25 = 0xff0000",
+            "top 25 25 = #e1",
+            "hit 25 25 = #e1",
+            "pixel 25 105 = 0xeeeeee",
+            "pixel 25 185 = 0xeeeeee",
+            "pixel 25 265 = 0xff0000",
+            "hit 25 265 = #e4",
+            "pixel 25 345 = 0xeeeeee",
+            "pixel 25 425 = 0xff0000",
+            "hit 25 425 = #e6",
+            "#sc scrollw = 100",
+            "#sc scrollh = 200",
+            "pixel 150 485 = 0x00a000",
+            "pixel 150 535 = 0xffffff",
+            "pixel 265 505 = 0xff0000",
+            "pixel 265 460 = 0xeeeeee",
+            "top 265 505 = #e7",
+            "hit 265 505 = #e7",
+        ],
+    )
+    .then(scroll_sc),
 ];
+
+/// Scroll `#sc` of 560-clip-chain.rfml down by 50 px.
+fn scroll_sc(ui: &mut Ui, (w, h): (f32, f32)) {
+    let sc = node(ui, "#sc").unwrap();
+    ui.set_scroll_offset(sc, 0.0, 50.0);
+    ui.update(w, h);
+    assert_eq!(ui.scroll_offset(sc), (0.0, 50.0));
+}
 
 /// The data of the probe of gap 380 (`--set n=6`).
 fn n_is_6(ui: &mut Ui) {

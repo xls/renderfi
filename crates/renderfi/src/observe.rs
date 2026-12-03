@@ -936,6 +936,8 @@ impl Ui {
         let mut cur = node;
         let mut under_root = root.is_none();
         let mut clipped = true; // (a fixed node is not clipped by the boxes above it)
+        // (nor is a node by a box above its containing block: gap 560)
+        let skips = self.frame.clip_skips(&self.ctx, node);
         while let Some(p) = self.ctx.node(cur).and_then(|n| n.parent) {
             if Some(p) == root {
                 under_root = true;
@@ -948,6 +950,7 @@ impl Ui {
                 && let Some(pl) = self.frame.layout(p)
                 && pl.style.paint.clip
                 && !self.frame.is_viewport(p)
+                && !skips.contains(&p)
             {
                 let b = pl.style.layout.border;
                 let (w, h) = ((pl.rect.width - b.left - b.right).max(0.0), (pl.rect.height - b.top - b.bottom).max(0.0));
