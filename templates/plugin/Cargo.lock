@@ -200,6 +200,9 @@ version = "0.1.0"
 [[package]]
 name = "rf-layout"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-lsp"
@@ -337,6 +340,9 @@ dependencies = [
 [[package]]
 name = "rf-svg"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-syntax"
@@ -383,6 +389,9 @@ dependencies = [
 [[package]]
 name = "rf-text"
 version = "0.1.0"
+dependencies = [
+ "rf-util",
+]
 
 [[package]]
 name = "rf-tool"
@@ -407,6 +416,7 @@ version = "0.1.0"
 name = "rf-vulkan"
 version = "0.1.0"
 dependencies = [
+ "rf-image",
  "rf-render",
  "rf-text",
  "rf-trace",
