@@ -86,6 +86,7 @@ template <> inline RfToolsInfo init<RfToolsInfo>() { RfToolsInfo v{}; v.sType = 
 template <> inline RfHapticInfo init<RfHapticInfo>() { RfHapticInfo v{}; v.sType = RF_STRUCTURE_TYPE_HAPTIC_INFO; return v; }
 template <> inline RfShareInfo init<RfShareInfo>() { RfShareInfo v{}; v.sType = RF_STRUCTURE_TYPE_SHARE_INFO; return v; }
 template <> inline RfCredentialInfo init<RfCredentialInfo>() { RfCredentialInfo v{}; v.sType = RF_STRUCTURE_TYPE_CREDENTIAL_INFO; return v; }
+template <> inline RfBiometricInfo init<RfBiometricInfo>() { RfBiometricInfo v{}; v.sType = RF_STRUCTURE_TYPE_BIOMETRIC_INFO; return v; }
 template <> inline RfCodeDiagnostic init<RfCodeDiagnostic>() { RfCodeDiagnostic v{}; v.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC; return v; }
 template <> inline RfCodeMarker init<RfCodeMarker>() { RfCodeMarker v{}; v.sType = RF_STRUCTURE_TYPE_CODE_MARKER; return v; }
 template <> inline RfCodeEvent init<RfCodeEvent>() { RfCodeEvent v{}; v.sType = RF_STRUCTURE_TYPE_CODE_EVENT; return v; }
@@ -1684,14 +1685,20 @@ struct AppEvent {
     RfBool32 highContrast{};
     /// Straight alpha 0xAARRGGBB; 0 when the system has none.
     uint32_t accentColor{};
-    /// The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave.
+    /// The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave.
     uint64_t request{};
     /// UTF-8, valid until the next rfNextAppEvent.
     std::string_view text{};
     /// RF_APP_EVENT_LIFECYCLE: what happened.
     RfLifecycle lifecycle{};
-    /// RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed.
+    /// RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_SECRET: the secret's bytes. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed.
     std::string_view secret{};
+    /// RF_APP_EVENT_BIOMETRIC: what the answer is.
+    RfBiometricResult biometric{};
+    /// RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: what the device has.
+    RfBiometry biometry{};
+    /// RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: 1 when a secret is kept for the service and account.
+    RfBool32 saved{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfAppEvent c() const {
         RfAppEvent v{};
@@ -1713,6 +1720,9 @@ struct AppEvent {
         v.text = text.data(); v.textLength = text.size();
         v.lifecycle = lifecycle;
         v.secret = secret.data(); v.secretLength = secret.size();
+        v.biometric = biometric;
+        v.biometry = biometry;
+        v.saved = saved;
         return v;
     }
     operator RfAppEvent() const { return c(); }
@@ -2041,6 +2051,46 @@ struct CredentialInfo {
         return v;
     }
     operator RfCredentialInfo() const { return c(); }
+};
+
+/// Parameters for rfBiometric. Strings are UTF-8 without NUL characters.
+/// The C++ form of RfBiometricInfo: `c()` gives the C struct.
+struct BiometricInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_BIOMETRIC_INFO;
+    const void* pNext = nullptr;
+    RfBiometricOp op{};
+    /// RF_CREDENTIAL_STORE_SYSTEM: the system's (the Keychain on macOS and iOS, the Android Keystore with BiometricPrompt on Android; none elsewhere: RF_BIOMETRY_NONE, and a set or a get fails). RF_CREDENTIAL_STORE_MEMORY: a store in this process for tests, a device with RF_BIOMETRY_STRONG whose prompt the user always passes.
+    RfCredentialStore store{};
+    /// What the secret is for: the app's id ('org.example.Notes'). Not empty.
+    std::string_view service{};
+    /// The user name.
+    std::string_view account{};
+    /// RF_BIOMETRIC_OP_SET: the secret. Else NULL.
+    const uint8_t* pSecret = nullptr;
+    size_t secretLength{};
+    /// RF_BIOMETRIC_OP_GET: why the app asks, as the prompt shows it ('Sign in to Notes'). Not empty for a get. iOS also needs NSFaceIDUsageDescription in the Info.plist (scripts/build_ios.sh writes it from RF_IOS_FACE_ID).
+    std::string_view reason{};
+    /// RF_BIOMETRIC_OP_SET: what the system's password manager shows. Empty: the service.
+    std::string_view label{};
+    /// macOS, iOS: the Keychain access group (as in RfCredentialInfo). Empty: the app's own.
+    std::string_view accessGroup{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfBiometricInfo c() const {
+        RfBiometricInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.op = op;
+        v.store = store;
+        v.service = service.data(); v.serviceLength = service.size();
+        v.account = account.data(); v.accountLength = account.size();
+        v.pSecret = pSecret;
+        v.secretLength = secretLength;
+        v.reason = reason.data(); v.reasonLength = reason.size();
+        v.label = label.data(); v.labelLength = label.size();
+        v.accessGroup = accessGroup.data(); v.accessGroupLength = accessGroup.size();
+        return v;
+    }
+    operator RfBiometricInfo() const { return c(); }
 };
 
 /// A problem in the text: a squiggly line with a message on hover.
@@ -5457,6 +5507,9 @@ public:
     uint64_t share(const rf::ShareInfo& pInfo) { RfShareInfo pInfo_ = pInfo.c(); return share(&pInfo_); }
     /// Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes.
     uint64_t requestPassword(RfWindow window) { uint64_t pRequest{}; check(nullptr, rfRequestPassword(h_, window, &pRequest), "rfRequestPassword"); return pRequest; }
+    /// Keep, read or remove a secret behind the user's face or finger ('sign in with Face ID'), or ask what the device has, without waiting: the work runs on a worker thread, so a prompt never blocks the UI thread. The answer is RF_APP_EVENT_BIOMETRIC or RF_APP_EVENT_REQUEST_FAILED with the same request id. A request that fails its checks (no service, a get without a reason) answers RF_APP_EVENT_REQUEST_FAILED at once. docs/guide/credentials.md.
+    uint64_t biometric(const RfBiometricInfo* pInfo) { uint64_t pRequest{}; check(nullptr, rfBiometric(h_, pInfo, &pRequest), "rfBiometric"); return pRequest; }
+    uint64_t biometric(const rf::BiometricInfo& pInfo) { RfBiometricInfo pInfo_ = pInfo.c(); return biometric(&pInfo_); }
     /// Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped. [The result is valid until the next call of this function.]
     std::optional<RfAppEvent> nextEvent() { RfAppEvent pEvent{}; pEvent.sType = RF_STRUCTURE_TYPE_APP_EVENT; if (check(nullptr, rfNextAppEvent(h_, &pEvent), "rfNextAppEvent") == RF_EMPTY) return std::nullopt; return pEvent; }
     /// Run the app until rfQuit, a frame callback returns 0, a quitOnClose window is asked to close, or no window is left. Each turn waits for events (the thread sleeps while nothing changes: no CPU is used), gives them to the windows, calls frame, then draws the windows whose picture changed. Animations, the next frame of an animated image, tooltips and the developer tools wake it in time. RF_AUTOCLOSE_MS in the environment ends it after that many milliseconds (for checks without a person). RF_ERROR_BUSY when called from inside frame.
@@ -5921,6 +5974,11 @@ public:
     std::future<AppEventAnswer> requestPassword(RfApp app, RfWindow window) {
         uint64_t pRequest{}; check(nullptr, rfRequestPassword(app, window, &pRequest), "rfRequestPassword");
         return wait<RfAppEvent, AppEventAnswer>(appevent_, RF_APP_EVENT_PASSWORD_CHOSEN, RF_APP_EVENT_REQUEST_FAILED, keyBytes(pRequest), [](const RfAppEvent& e) { return keyBytes(e.request); });
+    }
+    /// Keep, read or remove a secret behind the user's face or finger ('sign in with Face ID'), or ask what the device has, without waiting: the work runs on a worker thread, so a prompt never blocks the UI thread. The answer is RF_APP_EVENT_BIOMETRIC or RF_APP_EVENT_REQUEST_FAILED with the same request id. A request that fails its checks (no service, a get without a reason) answers RF_APP_EVENT_REQUEST_FAILED at once. docs/guide/credentials.md. The future completes with the RF_APP_EVENT_BIOMETRIC event (rf::Error for RF_APP_EVENT_REQUEST_FAILED).
+    std::future<AppEventAnswer> biometric(RfApp app, const RfBiometricInfo* pInfo) {
+        uint64_t pRequest{}; check(nullptr, rfBiometric(app, pInfo, &pRequest), "rfBiometric");
+        return wait<RfAppEvent, AppEventAnswer>(appevent_, RF_APP_EVENT_BIOMETRIC, RF_APP_EVENT_REQUEST_FAILED, keyBytes(pRequest), [](const RfAppEvent& e) { return keyBytes(e.request); });
     }
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. The future completes with the RF_ACTION_TIMER event.
     std::future<ActionAnswer> setTimer(RfContext context, std::string_view name, uint32_t intervalMs, RfBool32 repeat) {

@@ -162,4 +162,6 @@ prompt; a list never does. The test in
 skips when no Secret Service runs (it never starts one). Linux has no
 system password picker: `Services::pick_password` fails at once. Password
 managers fill renderfi's fields through AT-SPI (the role `password text`
-for password fields). See [credentials.md](../guide/credentials.md).
+for password fields). Linux has no secrets behind biometry:
+`Services::biometric` (C: `rfBiometric`) answers a biometry of `None`,
+and a set or a get fails. See [credentials.md](../guide/credentials.md).

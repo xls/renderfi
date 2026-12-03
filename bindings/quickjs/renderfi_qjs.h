@@ -136,6 +136,7 @@ JSValue toJS(JSContext* js, const RfToolsInfo& value);
 JSValue toJS(JSContext* js, const RfHapticInfo& value);
 JSValue toJS(JSContext* js, const RfShareInfo& value);
 JSValue toJS(JSContext* js, const RfCredentialInfo& value);
+JSValue toJS(JSContext* js, const RfBiometricInfo& value);
 JSValue toJS(JSContext* js, const RfCodePosition& value);
 JSValue toJS(JSContext* js, const RfCodeDiagnostic& value);
 JSValue toJS(JSContext* js, const RfCodeMarker& value);

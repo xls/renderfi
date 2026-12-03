@@ -4,14 +4,17 @@
 //! memory store of the process (tests). The answers stay in buffers of the
 //! calling thread until the next call; the secret's buffer is overwritten
 //! with zeros first.
+//!
+//! [`biometric_info`] reads the RfBiometricInfo of rfBiometric (in
+//! app.rs: it needs the app's services, which run it on a worker).
 
 use crate::generated::*;
 use crate::{fail, guard, null_arg, str_arg};
-use rf_services::credentials::{Kind, SystemStore};
-use rf_services::{MemoryStore, SecretStore};
+use rf_services::credentials::{Kind, SystemBiometrics, SystemStore};
+use rf_services::{BiometricInfo, BiometricOp, BiometricStore, Biometry, FakeBiometrics, MemoryStore, SecretStore};
 use std::cell::RefCell;
 use std::ffi::c_char;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 thread_local! {
     /// The secret of the last rfGetCredential of this thread.
@@ -42,23 +45,79 @@ impl Named {
     }
 }
 
+/// A string field of an info struct: UTF-8 without NUL characters.
+fn text(f: &str, p: *const c_char, n: usize, what: &str) -> Result<String, RfResult> {
+    // SAFETY: a caller's string of n bytes, or NULL with 0.
+    match unsafe { str_arg(p, n) } {
+        Some(s) if !s.contains('\0') => Ok(s.to_string()),
+        _ => Err(fail(RF_ERROR_INVALID_ARGUMENT, format!("{f}: pInfo->{what} is not valid text: NULL with a length above 0, not UTF-8, or with a NUL character"))),
+    }
+}
+
+/// The service field, which must not be empty.
+fn service(f: &str, p: *const c_char, n: usize) -> Result<String, RfResult> {
+    let service = text(f, p, n, "service")?;
+    if service.is_empty() {
+        return Err(fail(RF_ERROR_INVALID_ARGUMENT, format!("{f}: pInfo->service is empty: name what the secret is for, like the app's id 'org.example.Notes'")));
+    }
+    Ok(service)
+}
+
+/// The fake biometric store of the process (RF_CREDENTIAL_STORE_MEMORY):
+/// a device with strong biometry whose prompt the user always passes.
+fn fake_biometrics() -> Arc<FakeBiometrics> {
+    static STORE: OnceLock<Arc<FakeBiometrics>> = OnceLock::new();
+    STORE.get_or_init(|| Arc::new(FakeBiometrics::new(Biometry::Strong))).clone()
+}
+
+/// Reads the RfBiometricInfo of rfBiometric: the request and its store.
+pub(crate) fn biometric_info(info: *const RfBiometricInfo) -> Result<(BiometricInfo, Arc<dyn BiometricStore>), RfResult> {
+    let f = "rfBiometric";
+    // SAFETY: NULL or a caller's struct.
+    let Some(i) = (unsafe { info.as_ref() }) else { return Err(null_arg("pInfo")) };
+    if i.sType != RF_STRUCTURE_TYPE_BIOMETRIC_INFO {
+        return Err(fail(RF_ERROR_INVALID_ARGUMENT, format!("{f}: pInfo->sType must be RF_STRUCTURE_TYPE_BIOMETRIC_INFO")));
+    }
+    let op = match i.op {
+        RF_BIOMETRIC_OP_STATUS => BiometricOp::Status,
+        RF_BIOMETRIC_OP_SET => BiometricOp::Set,
+        RF_BIOMETRIC_OP_GET => BiometricOp::Get,
+        RF_BIOMETRIC_OP_DELETE => BiometricOp::Delete,
+        o => return Err(fail(RF_ERROR_INVALID_ARGUMENT, format!("{f}: pInfo->op {o} is not an RfBiometricOp (STATUS, SET, GET or DELETE)"))),
+    };
+    let service = service(f, i.service, i.serviceLength)?;
+    let account = text(f, i.account, i.accountLength, "account")?;
+    let reason = text(f, i.reason, i.reasonLength, "reason")?;
+    if op == BiometricOp::Get && reason.trim().is_empty() {
+        return Err(fail(RF_ERROR_INVALID_ARGUMENT, format!("{f}: pInfo->reason is empty: a get needs the text that the prompt shows, like 'Sign in to Notes'")));
+    }
+    let label = text(f, i.label, i.labelLength, "label")?;
+    let access_group = text(f, i.accessGroup, i.accessGroupLength, "accessGroup")?;
+    let secret = if i.pSecret.is_null() {
+        if i.secretLength > 0 {
+            return Err(fail(RF_ERROR_INVALID_ARGUMENT, format!("{f}: pInfo->pSecret is NULL with a secretLength above 0")));
+        }
+        Vec::new()
+    } else {
+        // SAFETY: the caller's secretLength bytes.
+        unsafe { std::slice::from_raw_parts(i.pSecret, i.secretLength) }.to_vec()
+    };
+    let store: Arc<dyn BiometricStore> = match i.store {
+        RF_CREDENTIAL_STORE_SYSTEM => Arc::new(SystemBiometrics { label, access_group }),
+        RF_CREDENTIAL_STORE_MEMORY => fake_biometrics(),
+        s => return Err(fail(RF_ERROR_INVALID_ARGUMENT, format!("{f}: pInfo->store {s} is not an RfCredentialStore (SYSTEM or MEMORY)"))),
+    };
+    Ok((BiometricInfo { op, service, account, secret: secret.into(), reason }, store))
+}
+
 fn read(f: &str, info: *const RfCredentialInfo) -> Result<Named, RfResult> {
     // SAFETY: NULL or a caller's struct.
     let Some(i) = (unsafe { info.as_ref() }) else { return Err(null_arg("pInfo")) };
     if i.sType != RF_STRUCTURE_TYPE_CREDENTIAL_INFO {
         return Err(fail(RF_ERROR_INVALID_ARGUMENT, format!("{f}: pInfo->sType must be RF_STRUCTURE_TYPE_CREDENTIAL_INFO")));
     }
-    let text = |p: *const c_char, n: usize, what: &str| -> Result<String, RfResult> {
-        // SAFETY: a caller's string of n bytes, or NULL with 0.
-        match unsafe { str_arg(p, n) } {
-            Some(s) if !s.contains('\0') => Ok(s.to_string()),
-            _ => Err(fail(RF_ERROR_INVALID_ARGUMENT, format!("{f}: pInfo->{what} is not valid text: NULL with a length above 0, not UTF-8, or with a NUL character"))),
-        }
-    };
-    let service = text(i.service, i.serviceLength, "service")?;
-    if service.is_empty() {
-        return Err(fail(RF_ERROR_INVALID_ARGUMENT, format!("{f}: pInfo->service is empty: name what the secret is for, like the app's id 'org.example.Notes'")));
-    }
+    let text = |p: *const c_char, n: usize, what: &str| text(f, p, n, what);
+    let service = service(f, i.service, i.serviceLength)?;
     let account = text(i.account, i.accountLength, "account")?;
     let label = text(i.label, i.labelLength, "label")?;
     let access_group = text(i.accessGroup, i.accessGroupLength, "accessGroup")?;

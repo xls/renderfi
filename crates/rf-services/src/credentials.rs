@@ -26,8 +26,22 @@
 //!
 //! The system's password picker, which lets the user pick a saved login
 //! of the app's domain, is [`crate::Services::pick_password`].
+//!
+//! [`SystemBiometrics`] keeps secrets behind the user's face or finger
+//! (see [`crate::biometric`]):
+//!
+//! | system | store |
+//! |---|---|
+//! | macOS, iOS | a generic password of the Keychain with an access control of `biometryCurrentSet`, kept only while the device has a passcode, on this device only; reading it shows the Face ID, Touch ID or Optic ID prompt |
+//! | Android | a key pair of the Android Keystore that only `BiometricPrompt` (strong biometry) unlocks, made invalid when the user enrolls another face or finger; the secret is sealed with it in a file of the app's private folder |
+//! | Windows, Linux, the web | none: the biometry is `None`, a set and a get fail |
+//!
+//! It is the same item as the plain one of the same service and account:
+//! a set replaces a plain secret, and [`SystemStore`]'s `delete` removes
+//! a secret behind biometry too.
 
 use crate::Error;
+use crate::biometric::{BiometricAnswer, BiometricInfo, BiometricStore};
 use crate::secret::{SecretStore, check};
 
 /// What kind of secret, where the system makes a difference (Apple's
@@ -93,6 +107,43 @@ impl SecretStore for SystemStore {
         check(service, "")?;
         os::list(self, service)
     }
+}
+
+/// The system's store of secrets behind biometry. Its fields say how
+/// items are written; [`SystemBiometrics::new`] gives the defaults.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SystemBiometrics {
+    /// What the system's password manager shows. Empty: the service.
+    pub label: String,
+    /// Apple: the Keychain access group (see [`SystemStore`]). Empty: the
+    /// app's own.
+    pub access_group: String,
+}
+
+impl SystemBiometrics {
+    pub fn new() -> SystemBiometrics {
+        SystemBiometrics::default()
+    }
+}
+
+impl BiometricStore for SystemBiometrics {
+    fn run(&self, info: &BiometricInfo) -> Result<BiometricAnswer, Error> {
+        info.check()?;
+        biometric_os(self, info)
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use crate::backend::apple::keychain::biometric as biometric_os;
+#[cfg(target_os = "android")]
+use crate::backend::android_secrets::biometric as biometric_os;
+
+/// Systems without secrets behind biometry. Windows Hello
+/// (`KeyCredentialManager`) is a WinRT API, which renderfi does not reach
+/// yet.
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+fn biometric_os(_: &SystemBiometrics, info: &BiometricInfo) -> Result<BiometricAnswer, Error> {
+    crate::biometric::no_biometry(info)
 }
 
 #[cfg(target_os = "linux")]
