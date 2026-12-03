@@ -1086,8 +1086,15 @@ impl Ui {
                 let mut hot = 0;
                 for &c in chunk {
                     let Some(seen) = nodes.get_mut(&c) else { continue };
-                    let v = if away && *seen != Seen::NEW {
-                        // (all of the group is out of view: no need to measure)
+                    // (in a group near the view: a node that is not shown,
+                    // or whose own box is far, needs no measure either; a
+                    // frame costs the nodes near the view, not the group)
+                    let gone = || {
+                        self.frame.layout(c).is_none_or(|l| l.style.layout.display == rf_layout::Display::None)
+                            || matches!(&inside, Inside::Clip { clip, off, origin } if self.frame.rect_in_parent(c).is_some_and(|r| far(r, *origin, *off, *clip)))
+                    };
+                    let v = if *seen != Seen::NEW && (away || gone()) {
+                        // (out of view: no need to measure)
                         View { bounding: Rect::default(), inter: Rect::default(), ratio: 0.0, hit: false }
                     } else {
                         checked += 1;

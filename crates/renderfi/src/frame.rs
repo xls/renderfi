@@ -12550,7 +12550,9 @@ impl FrameState {
             return Inside::All;
         }
         let Some(origin) = self.layout(parent).map(|l| (l.rect.x, l.rect.y)) else { return Inside::Nothing };
-        if self.lift_path.contains(&parent) || state.moves {
+        // (a lifted node inside is drawn at its place and cut by the clips
+        // above it, unless one of them does not clip it: gap 560)
+        if (!self.skip_path.is_empty() && self.skip_path.contains(&parent)) || state.moves {
             return Inside::All;
         }
         Inside::Clip { clip: state.clip, off: state.off, origin }
@@ -12648,7 +12650,9 @@ impl FrameState {
         if root.is_some() && !s.inside_root && Some(p) != root && (self.fixed.contains(&p) || moving) {
             s.above_moves = true;
         }
-        if s.inside_root && (moving || pl.layout_animating || pl.placing().is_some() || pl.child_space().is_some() || self.lifted.contains(&p) || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p))) {
+        // (a lifted box is drawn at its place, clipped by the boxes above
+        // it, unless one of them does not clip it: gap 560)
+        if s.inside_root && (moving || pl.layout_animating || pl.placing().is_some() || pl.child_space().is_some() || (!self.lift_skips.is_empty() && self.lift_skips.contains_key(&p)) || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p))) {
             s.moves = true;
         }
         let off = s.off;
@@ -12673,10 +12677,11 @@ impl FrameState {
     /// For observers: the border box of `node` from its parent's corner
     /// (left, top, right, bottom), as the last layout placed it. `None`:
     /// no box, or a box that may be drawn elsewhere (a transform, a motion,
-    /// position fixed or sticky): look at the node itself.
+    /// position fixed or sticky, a lifted box that a box above does not
+    /// clip: gap 560): look at the node itself.
     pub(crate) fn rect_in_parent(&self, node: NodeId) -> Option<Bounds> {
         let l = self.layout(node)?;
-        if l.style.paint.transform.is_some() || l.transform_animating || l.layout_animating || self.fixed.contains(&node) || self.sticky.contains(&node) || self.lifted.contains(&node) || (!self.poses.is_empty() && self.poses.contains_key(&node)) {
+        if l.style.paint.transform.is_some() || l.transform_animating || l.layout_animating || self.fixed.contains(&node) || self.sticky.contains(&node) || (!self.lift_skips.is_empty() && self.lift_skips.contains_key(&node)) || (!self.poses.is_empty() && self.poses.contains_key(&node)) {
             return None;
         }
         let local = self.local.borrow();

@@ -615,3 +615,43 @@ fn intersections_follow_a_screen_that_slides_in() {
         }
     }
 }
+
+/// What a frame with a change of paint in view costs the intersection
+/// observers when many observed rows are not near the view: rows in a
+/// closed `details` (shown parent, hidden rows), rows below the bottom of
+/// a clip (in the group of rows that reaches into the view), and rows
+/// with a `z-index` badge (lifted rows). Each row was measured in each
+/// pass. Found by the guard against hidden work (hidden_work_tests.rs).
+#[test]
+fn rows_far_from_the_view_are_not_measured_in_a_frame_that_paints() {
+    let html = |rows: &str| format!(r#"<!DOCTYPE html><link rel="preset" href="html"><html><body style="margin: 0"><div id="top" style="height: 40px">top</div><details><summary>More</summary>{rows}</details></body></html>"#);
+    let clip = |rows: &str| format!(r#"<box style="flex-direction: column"><box id="top" style="height: 40; flex-shrink: 0"/><box style="height: 140; overflow: hidden; flex-direction: column; flex-shrink: 0">{rows}</box></box>"#);
+    type Page<'a> = &'a dyn Fn(&str) -> String;
+    let pages: [(&str, Page, &str); 3] = [
+        ("in a closed details", &html, r#"<div class="obs" style="display: flex; height: 40px">row</div>"#),
+        ("below a clip", &clip, r#"<box class="obs" style="height: 40; flex-shrink: 0"/>"#),
+        ("lifted, below a clip", &clip, r#"<box class="obs" style="position: relative; height: 40; flex-shrink: 0"><box style="position: absolute; z-index: 1; width: 10; height: 10"/></box>"#),
+    ];
+    for (name, page, row) in pages {
+        let checked = |n: usize| {
+            let mut ui = ui_of(&page(&row.repeat(n)));
+            let o = intersection_observer(&mut ui, None, "", &[0.0]);
+            for r in ui.find_by_class("obs") {
+                ui.observe(o, r).unwrap();
+            }
+            ui.update(W, H);
+            ui.display_list();
+            ui.take_observer_entries();
+            let top = id(&ui, "top");
+            let before = ui.observer_stats().checked;
+            for k in 0..4 {
+                ui.set_style(top, &format!("background-color: #{:02x}0000", 40 + k * 20)).unwrap();
+                ui.update(W, H);
+                ui.display_list();
+            }
+            ui.observer_stats().checked - before
+        };
+        let (few, many) = (checked(8), checked(200));
+        assert!(many <= few, "{name}: four frames measured {few} nodes with 8 rows, {many} with 200");
+    }
+}
