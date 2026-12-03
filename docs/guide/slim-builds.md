@@ -160,6 +160,24 @@ inline SVG, scroll offsets that follow the content, baselines of empty
 items, and paint order through nodes without a box. The limits went up
 with them (hello 5,800,000, slim 6,235,000, the game HUD 5,820,000 bytes).
 
+The small builds got smaller on 2026-12-03, with the limits as they were.
+They had grown by about 270 KB since the last limits (hello to 6,027,688
+bytes, slim to 6,467,056, the game HUD to 6,050,216): layout and style
+parity fixes, the work per frame that follows what changed, the layers of
+positioned boxes, the management of pictures on the GPU, and the form
+hooks of the platforms. All of it is what a page or a port needs, so none
+of it moved behind a feature. Two changes of the build took out 417 KB:
+
+| change | saves in each small build |
+|---|---|
+| the Vulkan shaders are packed in the program (`crates/rf-vulkan/build.rs` packs the SPIR-V with deflate, 318 KB become 91 KB; a shader is unpacked when its module is made) | 226 KB |
+| one sort for the sorts that are small or seldom (`rf_util::sort`): the standard library compiles its sort again for every type and closure, about 3.5 KB per call, 205 KB in hello | 191 KB |
+
+Now hello has 5,610,168 bytes, slim 6,050,688 and the game HUD 5,633,496.
+In code that is new, sort with `rf_util::sort::sort`, `sort_by` or
+`sort_by_key` (stable, one copy of the code in the program) unless the
+sort has many items and runs in every frame.
+
 The headless platform has no GPU, so the builds without the CPU renderer
 draw no pixels there: their resident memory is without a frame buffer.
 

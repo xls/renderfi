@@ -128,11 +128,11 @@ scripts/check_features.sh size                # every feature combination, then 
 
 | build | what is in | size (Linux x86-64) |
 |---|---|---|
-| hello | the core, one font, PNG, the GPU renderer only | about 3.9 MB |
-| slim | the core, PNG and JPEG, the basic widgets | about 4.2 MB |
+| hello | the core, one font, PNG and JPEG, the GPU renderer only | about 5.6 MB |
+| slim | the core, PNG and JPEG, the basic widgets | about 6.1 MB |
 | full | the modeler: every feature, every widget, the tools | about 13 MB |
 
-- `scripts/check_features.sh size` fails when hello, slim or the game HUD is over its limit. The limits are at the top of the script. When a change grows a slim build, find out why with `scripts/bloat.py` before you raise a limit.
+- `scripts/check_features.sh size` fails when hello, slim or the game HUD is over its limit. The limits are at the top of the script. When a change grows a slim build, find out why with `scripts/bloat.py` before you raise a limit. Code with one copy per type costs the most: sort with `rf_util::sort` (one copy of the code in the program) unless the sort has many items and runs in every frame.
 - Leave the developer tools out of a release: rf-app without its `tools` feature, or `RF_TOOLS=0`.
 - The `slim` profile uses `panic = "abort"`: a panic ends the program, and the C library cannot turn it into an error code.
 - A new feature of renderfi must not grow the slim builds: put it behind a Cargo feature (the skill `contribute-to-renderfi`).
