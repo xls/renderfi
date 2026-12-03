@@ -374,6 +374,8 @@ else
             expires=$(date -j -f "%a %b %d %T %Z %Y" "$(pget "$work/try.plist" ExpirationDate)" +%s 2>/dev/null || echo 0)
             [ "$expires" -gt "$now" ] || continue
             if [ -n "$device" ] && ! grep -q "$device" "$work/try.plist"; then continue; fi
+            # --associated-domain: the profile must allow the entitlement
+            if [ -n "$domains" ] && ! pget "$work/try.plist" Entitlements:com.apple.developer.associated-domains >/dev/null; then continue; fi
             id=$(pget "$work/try.plist" Entitlements:application-identifier); id="${id#*.}"
             case "$bundle_id" in
                 "$id") score=3 ;;
@@ -386,12 +388,20 @@ else
             if [ "$score" -gt "$best" ]; then best=$score; profile="$f"; fi
         done
         [ -n "$profile" ] || {
+            if [ -n "$domains" ]; then
+                echo "build_ios: no development profile fits $bundle_id${device:+ and the device $device} with the Associated Domains capability, which --associated-domain needs (a wildcard profile never has it). In Xcode: a project with the bundle id $bundle_id, automatic signing, Signing & Capabilities > + Capability > Associated Domains, then build it once so Xcode makes the profile. Or leave out --associated-domain" >&2
+                exit 1
+            fi
             echo "build_ios: no development profile fits $bundle_id${device:+ and the device $device}. Make one in Xcode (any project, automatic signing, this device), or set RF_IOS_PROFILE and RF_IOS_BUNDLE_ID" >&2
             exit 1
         }
     fi
     profile_plist "$profile" > "$work/profile.plist"
     echo "== profile $(pget "$work/profile.plist" Name) ($(basename "$profile"))"
+    if [ -n "$domains" ] && ! pget "$work/profile.plist" Entitlements:com.apple.developer.associated-domains >/dev/null; then
+        echo "build_ios: the profile $(pget "$work/profile.plist" Name) has no Associated Domains capability, so iOS would refuse to install the app signed with --associated-domain. Add the capability to the app id (Xcode: Signing & Capabilities > + Capability > Associated Domains) and use the new profile, or leave out --associated-domain" >&2
+        exit 1
+    fi
     sign="${RF_IOS_SIGN:-}"
     if [ -z "$sign" ]; then
         # a certificate of the profile whose key is in the keychain
