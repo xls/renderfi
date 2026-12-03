@@ -21,7 +21,7 @@ fn unpack(packed: &[u8]) -> Result<Vec<u32>, Error> {
     let bytes = u32::from_le_bytes(*head) as usize;
     let planes = rf_image::inflate::deflate(stream, bytes, bytes).map_err(|_| bad())?;
     let words = bytes / 4;
-    if planes.len() != bytes || bytes % 4 != 0 {
+    if planes.len() != bytes || !bytes.is_multiple_of(4) {
         return Err(bad());
     }
     Ok((0..words).map(|i| u32::from_le_bytes([planes[i], planes[words + i], planes[2 * words + i], planes[3 * words + i]])).collect())

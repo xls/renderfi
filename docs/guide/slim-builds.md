@@ -50,7 +50,7 @@ and degrades in a clear way:
 
 ## Sizes
 
-Linux x86-64, 2026-11-30. The small builds use the `slim` profile
+Linux x86-64, 2026-12-03. The small builds use the `slim` profile
 (`cargo build --profile slim`: LTO, one codegen unit, no symbols,
 `opt-level = "z"`, `panic = "abort"`), the modeler and the full C library
 the `dist` profile. "Resident" is the peak memory of the app in its first
@@ -60,10 +60,10 @@ when hello, slim or the game HUD grows over its limit.
 
 | build | what is in | binary (MiB) | resident (MiB) |
 |---|---|---|---|
-| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.23 | 8 |
-| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 5.26 | 8 |
-| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.64 | 14 |
-| full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 16.52 | 28 |
+| hello | core only: `font-sans`, PNG and JPEG (it shares its package with slim); rf-app without tools, GPU renderer only | 5.35 | 8 |
+| game HUD | core only: `font-sans`, `animations`, PNG; rf-app without tools, GPU renderer only; its own native widget | 5.37 | 9 |
+| slim | core with `font-sans`, PNG and JPEG; rf-widgets `basic`; rf-app without tools, GPU renderer only | 5.77 | 15 |
+| full | the modeler: every default feature (no CPU renderer), every widget, the tools (`dist`) | 17.37 | 30 |
 
 The C library: `librenderfi_c.so` is 22.8 MB with the default features
 (`dist`; every feature but the CPU renderer, which adds about 1 MB) and

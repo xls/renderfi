@@ -175,7 +175,7 @@ mod tests {
                 let mut got = items.clone();
                 sort_by(&mut got, |a, b| b.0.cmp(&a.0));
                 let mut want = items;
-                want.sort_by(|a, b| b.0.cmp(&a.0));
+                want.sort_by_key(|item| std::cmp::Reverse(item.0));
                 assert_eq!(got, want, "len {len}, {keys} keys, the other way");
             }
         }
