@@ -38,6 +38,9 @@
 //! - **Native widgets**: [`check_native_widgets`] runs every native widget
 //!   type of a `Ui` through the checklist of the engine's rules (Tab, the
 //!   focus ring, disabled, `user-select`, copy, the cursor, screen readers).
+//! - **Page rules and widget parts**: [`assert_no_page_rules_reach_parts`]
+//!   fails when a rule of the page reaches an inner part of a built-in
+//!   widget (the part report of `Ui::set_part_reach_report`).
 //! - **Recording**: [`Recorder`] writes a live app's input as a script that
 //!   [`TestApp::replay`] plays.
 
@@ -49,6 +52,7 @@ mod expect;
 mod golden;
 pub mod keys;
 mod locator;
+mod parts;
 pub mod record;
 mod report;
 
@@ -59,5 +63,6 @@ pub use driver::Driver;
 pub use expect::Expect;
 pub use golden::{BLESS, Check, Golden, crop};
 pub use locator::{Found, Locator, Need, aim, css, id, is_disabled, is_visible, node, role, scroll_into_view, text, text_contains};
+pub use parts::assert_no_page_rules_reach_parts;
 pub use record::Recorder;
 pub use report::{describe, excerpt, overview};

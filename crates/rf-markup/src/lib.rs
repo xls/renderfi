@@ -958,6 +958,12 @@ impl Selector {
         self.parts.iter().for_each(|c| c.visit(f));
     }
 
+    /// Does the selector match `el`? For tools (renderfi's part report);
+    /// the limits of an `@scope` block are not looked at.
+    pub fn matches<E: Element>(&self, el: E) -> bool {
+        selector::matches(self, el, None)
+    }
+
     /// Mark every compound as naming node types only (see
     /// [`Compound::types_only`]).
     pub(crate) fn set_types_only(&mut self) {

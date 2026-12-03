@@ -341,6 +341,62 @@ A modal scope (`modal`, or `role="dialog" aria-modal="true"`) moves the focus in
 
 `<details>` shows only its `<summary>` until it is `open`. A click on the summary (or Enter on it) toggles `open` and sends the details' `on-toggle` (default `toggle`), event `"toggle"`, with the new state as payload. The summary shows a triangle (`summary::before`).
 
+## Page rules and widget parts
+
+A widget is made of parts. The text field of a date field is a `date-input`. The thumb of a range is a `slider-thumb`, and the arrow of a combo-box is a `combo-arrow`. Each part has a `part` attribute with its names (`input`, `thumb`, `arrow`). In a browser the page's CSS does not reach the inside of a form control. In renderfi it does: there is no wall around the parts, so a skin, an app and a port can style every piece with plain CSS. The cost: a page rule for the page's own elements can also change a part, and then the control looks wrong.
+
+What reaches parts:
+
+- The universal selector, alone or after a combinator: `*`, `body *`, `.app *`, the reset `*, *::before, *::after { padding: 0; border: 0 solid }`.
+- A bare pseudo-class. `:hover { ... }` reaches the button of a date field and the arrow of a combo-box under the pointer. `:focus-visible { box-shadow: ... }` reaches a part that takes the focus. Before gap 592 it drew a ring inside the date field, round its inner `date-input`. Now the focus of a date, time or number field and of a combo-box is on the control, as in a browser (see [Forms](#forms)).
+- An attribute selector that a part has: `[part]`, `[class]`.
+- A type selector that names the type of a part: `slider-thumb`, `date-input`.
+
+HTML names do not reach parts. `div`, `span` and `input` match what the page wrote, and a part is a renderfi node type, not an HTML element. The skins and the HTML preset are built-in sheets: they name node types only (`Ui::set_types_only_stylesheet`). Their rules style the parts on purpose.
+
+The fixes, in the port's CSS:
+
+```css
+/* keep a rule for every node out of the parts */
+*:not([part]) { margin: 0; padding: 0 }
+body *:not([part]) { box-sizing: border-box }
+:focus-visible:not([part]) { box-shadow: 0 0 0 2px #2563eb }
+:hover:not([part]) { background-color: #f3f4f6 }
+/* style a piece on purpose by its part name */
+date-picker::part(input) { padding: 0 8px }
+slider::part(thumb) { background-color: #2563eb }
+```
+
+`:not([part])` has the specificity of an attribute selector, (0,1,0). So `*:not([part])` is a little stronger than `*`. The names of a part are its type without the first word (`date-input` is `input`) and its classes. The inspector shows the `part` attribute of each node.
+
+**The part report finds these rules.** Turn it on with `ui.set_part_reach_report(true)` or `RF_PART_REPORT=1`. Then every update that styles nodes checks the parts against the rules that match them. A rule of a page or app sheet that reaches a part of a built-in widget is a note, once per rule, part and widget. A note goes to the log, with the source `css`. The console of the inspector shows it, with a link to the line. The note also goes to `ui.rules_reaching_parts()`, a list of `PartReach`. Each has the selector, the sheet, the file and the line, the part, its type, the widget and the properties that the rule sets. The text of a note:
+
+```text
+app.css:12: `body * { padding: 0 }` reaches the part `input` (a date-input) of `date-picker`; add :not([part]) to keep it out, or style it on purpose as date-picker::part(input)
+```
+
+A rule that names a part on purpose is not a note: `::part()`, `[part]` in the last compound, or the type of the part. To find a state rule (`:hover`, `:focus-visible`, `:checked`), put the part in that state: hover, focus and open the controls. With the report off it does no work, so normal apps pay nothing.
+
+In the tests of a port, rf-testkit's `assert_no_page_rules_reach_parts` fails with all the notes:
+
+```rust
+// from: crates/rf-widgets/tests/part_report.rs#part-report
+    // a port's test: the report on, then each screen and its states
+    t.ui.set_part_reach_report(true);
+    t.frame();
+    t.focus(&css("#d date-input"));
+    t.frame();
+    // fails with a note for each page rule that reaches a part
+    assert_no_page_rules_reach_parts(&t.ui);
+```
+
+A checklist:
+
+1. Turn on the report.
+2. Load each main screen. Hover, focus and open its controls.
+3. Fix each note in the port's CSS. Add `:not([part])`, or write the rule for the part on purpose by its part name.
+4. Do it again until the report is empty. Then keep `assert_no_page_rules_reach_parts` in the test of the screen.
+
 ## Attributes
 
 | HTML | in renderfi |
@@ -425,9 +481,10 @@ What to do with the script of a web page, in this order:
 2. Remove `<script>` elements, or port them ([script sections and JavaScript](#script-sections-and-javascript)). Turn every handler into an action: `onclick="..."` becomes `on-click="name"`.
 3. Close every element (`</li>`, `</p>`), and quote every attribute value.
 4. Load it. The errors name the line and column and say what to write instead.
-5. Call `ui.take_warnings()` after the first update: it lists every CSS property or value that was skipped, every attribute that was left out, and the elements that are placeholders (`video`) or fallbacks (`input type="date"` without rf-widgets).
-6. Replace floats and table tricks with Flex or Grid.
-7. The page looks like a browser's (16 px, black on white, content boxes); set a root font size and colors for the app's theme.
-8. Forms: register rf-widgets (date, time, color, number, checkbox, radio, range, select, progress) and rf-app-kit's forms (validation) before loading. Handle the form's `on-submit` action: its payload is the form's data. With rf-app, give the actions to `HtmlFiles` for file inputs.
-9. Video: add rf-video and call `rf_video::install` before the preset; the `<video>` markup stays ([Video](video.md)). Turn `<audio>` into the app's own code with rf-audio.
-10. React output: `className` becomes `class`, `htmlFor` becomes `for`, and `style={{...}}` becomes CSS text. JSX that the build turned into HTML is the input of this page, not the JSX.
+5. Turn on the part report (`ui.set_part_reach_report(true)`) and fix each page rule that reaches a part of a widget ([page rules and widget parts](#page-rules-and-widget-parts)).
+6. Call `ui.take_warnings()` after the first update: it lists every CSS property or value that was skipped, every attribute that was left out, and the elements that are placeholders (`video`) or fallbacks (`input type="date"` without rf-widgets).
+7. Replace floats and table tricks with Flex or Grid.
+8. The page looks like a browser's (16 px, black on white, content boxes); set a root font size and colors for the app's theme.
+9. Forms: register rf-widgets (date, time, color, number, checkbox, radio, range, select, progress) and rf-app-kit's forms (validation) before loading. Handle the form's `on-submit` action: its payload is the form's data. With rf-app, give the actions to `HtmlFiles` for file inputs.
+10. Video: add rf-video and call `rf_video::install` before the preset; the `<video>` markup stays ([Video](video.md)). Turn `<audio>` into the app's own code with rf-audio.
+11. React output: `className` becomes `class`, `htmlFor` becomes `for`, and `style={{...}}` becomes CSS text. JSX that the build turned into HTML is the input of this page, not the JSX.

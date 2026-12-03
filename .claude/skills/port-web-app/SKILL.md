@@ -19,7 +19,7 @@ Read first: [start-here.md](../../../docs/guide/start-here.md) (each part of a w
 6. **Port the components.** A React component is a markup `<component>` with no node of its own: this is the default kind. A use is replaced by the nodes of the template, and the web's CSS styles the inside as in the browser. The props are props (an object is a `record`, an array is a `list`). The callbacks are actions. The children are slots. `className` and `style` of a use go to the root element. Follow [Make a reusable component in markup](../../../docs/guide/howto-markup-component.md) and the table in [porting-from-the-web.md](../../../docs/guide/porting-from-the-web.md#components). Use one file for each component in a folder, and one `<link rel="components" href="parts/"/>`. Add `scoped` only in two cases. One is a web component with a shadow root. The other is a component that needs state of its own (`state=`) or a script. A component that draws on a canvas or an SVG it computes (a gauge, a chart, a knob) becomes a native widget that follows CSS: [Make a CSS-aware native widget](../../../docs/guide/howto-css-aware-native-widget.md). Not sure which: [Choose](../../../docs/guide/howto-choose-widget-kind.md).
 7. **Port the state** with [react-state.md](react-state.md): every hook and what it becomes. State is in signals; derived values are expressions; only what happens to the state on an event is code (one `match` over the actions).
 8. **Port the platform calls** with [mapping.md](mapping.md): `fetch` and axios to rf-net, `localStorage` to rf-net's `Storage`, WebSocket and EventSource to rf-net. Logic that stays TypeScript keeps `fetch` and `AbortController` (see below).
-9. **Compare each screen with the browser** at the same size, fix the differences, and record every gap in `PORTING_GAPS.md` with the template [PORTING_GAPS.template.md](PORTING_GAPS.template.md).
+9. **Compare each screen with the browser** at the same size, turn on the part report and clear its notes ([widget-parts.md](widget-parts.md)), fix the differences, and record every gap in `PORTING_GAPS.md` with the template [PORTING_GAPS.template.md](PORTING_GAPS.template.md).
 
 ## Keep the logic in TypeScript, or port it to Rust
 
@@ -190,6 +190,7 @@ Common causes of a difference are listed in "What is different from a browser" o
 ## Rules
 
 - **Read the warnings.** `ui.take_warnings()` after the first update names every CSS property, value and attribute that was skipped. A port with warnings is not done.
+- **Keep page rules out of widget parts.** renderfi has no wall around the inner parts of a control: `body * { padding: 0 }` or `:hover { ... }` reach the `date-input` of a date field. A port is not done while the part report (`ui.set_part_reach_report(true)`, `RF_PART_REPORT=1`) has notes. What reaches parts, the fixes and the checklist: [widget-parts.md](widget-parts.md).
 - **Do not hide a gap.** When a feature is missing, do not fake it without a note. Write it to `PORTING_GAPS.md`: what, the workaround you used, a minimal example. These files are how renderfi learns what to build next.
 - **No legacy.** Replace floats and table tricks with Flex and Grid. Do not ask for legacy features.
 - **The input is the built HTML and CSS**, or JSX that you read as HTML: `className` is `class`, `htmlFor` is `for`, `style={{...}}` is CSS text.

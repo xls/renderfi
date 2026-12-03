@@ -175,6 +175,7 @@ pub const VARS: &[Var] = &[
     var(Tools, "RF_PAINT_FLAT", Flag, "0", SET, "Build every display list in one piece, with no kept pieces. It tells whether a wrong picture comes from a kept piece."),
     var(Tools, "RF_PAINT_MOVES", Flag, "1", "none", "A kept run of children that only scrolled by whole pixels is used again with an offset; the picture is the same. `0` records it again (to measure)."),
     var(Tools, "RF_PAINT_RUNS", Flag, "1", "none", "`0`: long child lists are not kept in runs of children in the display list (to measure)."),
+    var(Tools, "RF_PART_REPORT", Flag, "0", "`Ui::set_part_reach_report`", "Report the rules of page and app sheets that reach the inner parts of built-in widgets (`body * { padding: 0 }` on the field of a date picker): once per rule, part and widget, in the log (source `css`) and in `Ui::rules_reaching_parts`."),
     var(Tools, "RF_PLATFORM_LOG", Flag, "0", SET, "rf-platform prints what the window system says."),
     var(Tools, "RF_PROFILE", Choice(&["0", "1", "open", "window", "panel"]), "0", "`rf_profiler::Options::background`", "The profiler records from the start. `open`, `window` and `panel` also show it."),
     var(Tools, "RF_RENDER_LOG", Flag, "0", SET, "The renderers print what they choose: the device, the swapchain, the present mode."),

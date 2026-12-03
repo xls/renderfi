@@ -187,6 +187,8 @@ pub fn install(ui: &mut Ui) -> Result<(), Error> {
         ui.add_svg(name, &svg).map_err(|_| Error::InvalidArgument("a node graph icon does not parse"))?;
     }
     ui.load_components(CONTROLS).map_err(|_| Error::InvalidArgument("the graph-controls component does not load"))?;
+    // (a built-in sheet: its rules are not page rules for the part report)
+    ui.set_types_only_stylesheet(STYLE_SHEET);
     if !ui.stylesheet_names().any(|n| n == STYLE_SHEET) {
         ui.set_stylesheet(STYLE_SHEET, STYLE).map_err(|_| Error::InvalidArgument("the node graph stylesheet does not parse"))?;
     }
