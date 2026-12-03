@@ -138,6 +138,7 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_SHARE_INFO 100
   RF_STRUCTURE_TYPE_CREDENTIAL_INFO 101
   RF_STRUCTURE_TYPE_HAPTIC_INFO 102
+  RF_STRUCTURE_TYPE_BIOMETRIC_INFO 103
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -1226,6 +1227,22 @@ struct RfWindowState size=72 align=8
   material offset=60 size=4
   maximized offset=64 size=4
   shown offset=68 size=4
+enum RfBiometry
+  RF_BIOMETRY_NONE 0
+  RF_BIOMETRY_FACE_ID 1
+  RF_BIOMETRY_TOUCH_ID 2
+  RF_BIOMETRY_OPTIC_ID 3
+  RF_BIOMETRY_FINGERPRINT 4
+  RF_BIOMETRY_FACE 5
+  RF_BIOMETRY_IRIS 6
+  RF_BIOMETRY_STRONG 7
+enum RfBiometricResult
+  RF_BIOMETRIC_RESULT_STATUS 0
+  RF_BIOMETRIC_RESULT_SAVED 1
+  RF_BIOMETRIC_RESULT_SECRET 2
+  RF_BIOMETRIC_RESULT_DELETED 3
+  RF_BIOMETRIC_RESULT_CANCELLED 4
+  RF_BIOMETRIC_RESULT_MISSING 5
 enum RfAppEventType
   RF_APP_EVENT_CLOSE_REQUESTED 0
   RF_APP_EVENT_RESIZED 1
@@ -1241,6 +1258,7 @@ enum RfAppEventType
   RF_APP_EVENT_LIFECYCLE 11
   RF_APP_EVENT_SHARED 12
   RF_APP_EVENT_PASSWORD_CHOSEN 13
+  RF_APP_EVENT_BIOMETRIC 14
 enum RfLifecycle
   RF_LIFECYCLE_SHOWN 0
   RF_LIFECYCLE_HIDDEN 1
@@ -1250,7 +1268,7 @@ enum RfLifecycle
   RF_LIFECYCLE_QUIT_REQUESTED 5
   RF_LIFECYCLE_ONLINE 6
   RF_LIFECYCLE_OFFLINE 7
-struct RfAppEvent size=120 align=8
+struct RfAppEvent size=136 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   type offset=16 size=4
@@ -1271,6 +1289,9 @@ struct RfAppEvent size=120 align=8
   lifecycle offset=96 size=4
   secret offset=104 size=8
   secretLength offset=112 size=8
+  biometric offset=120 size=4
+  biometry offset=124 size=4
+  saved offset=128 size=4
 struct RfSavedStateInfo size=56 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -1545,6 +1566,29 @@ fn rfSetCredential(const RfCredentialInfo*, const uint8_t*, size_t) -> RfResult
 fn rfGetCredential(const RfCredentialInfo*, const uint8_t**, size_t*) -> RfResult
 fn rfRemoveCredential(const RfCredentialInfo*) -> RfResult
 fn rfListCredentials(const RfCredentialInfo*, const char**, size_t*) -> RfResult
+enum RfBiometricOp
+  RF_BIOMETRIC_OP_STATUS 0
+  RF_BIOMETRIC_OP_SET 1
+  RF_BIOMETRIC_OP_GET 2
+  RF_BIOMETRIC_OP_DELETE 3
+struct RfBiometricInfo size=120 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  op offset=16 size=4
+  store offset=20 size=4
+  service offset=24 size=8
+  serviceLength offset=32 size=8
+  account offset=40 size=8
+  accountLength offset=48 size=8
+  pSecret offset=56 size=8
+  secretLength offset=64 size=8
+  reason offset=72 size=8
+  reasonLength offset=80 size=8
+  label offset=88 size=8
+  labelLength offset=96 size=8
+  accessGroup offset=104 size=8
+  accessGroupLength offset=112 size=8
+fn rfBiometric(RfApp, const RfBiometricInfo*, uint64_t*) -> RfResult
 fn rfNextAppEvent(RfApp, RfAppEvent*) -> RfResult
 fn rfRun(RfApp, RfFrameFn, void*) -> RfResult
 fn rfPollEvents(RfApp, uint64_t) -> RfResult

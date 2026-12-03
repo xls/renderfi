@@ -299,6 +299,7 @@ typedef struct RfPluginApi {
     PFN_rfGetCredential rfGetCredential;
     PFN_rfRemoveCredential rfRemoveCredential;
     PFN_rfListCredentials rfListCredentials;
+    PFN_rfBiometric rfBiometric;
     PFN_rfNextAppEvent rfNextAppEvent;
     PFN_rfRun rfRun;
     PFN_rfPollEvents rfPollEvents;
@@ -703,6 +704,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfGetCredential = (PFN_rfGetCredential)pContext->getProcAddress("rfGetCredential", 15);
     rf_plugin_api.rfRemoveCredential = (PFN_rfRemoveCredential)pContext->getProcAddress("rfRemoveCredential", 18);
     rf_plugin_api.rfListCredentials = (PFN_rfListCredentials)pContext->getProcAddress("rfListCredentials", 17);
+    rf_plugin_api.rfBiometric = (PFN_rfBiometric)pContext->getProcAddress("rfBiometric", 11);
     rf_plugin_api.rfNextAppEvent = (PFN_rfNextAppEvent)pContext->getProcAddress("rfNextAppEvent", 14);
     rf_plugin_api.rfRun = (PFN_rfRun)pContext->getProcAddress("rfRun", 5);
     rf_plugin_api.rfPollEvents = (PFN_rfPollEvents)pContext->getProcAddress("rfPollEvents", 12);
@@ -1099,6 +1101,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfGetCredential rf_plugin_api.rfGetCredential
 #define rfRemoveCredential rf_plugin_api.rfRemoveCredential
 #define rfListCredentials rf_plugin_api.rfListCredentials
+#define rfBiometric rf_plugin_api.rfBiometric
 #define rfNextAppEvent rf_plugin_api.rfNextAppEvent
 #define rfRun rf_plugin_api.rfRun
 #define rfPollEvents rf_plugin_api.rfPollEvents

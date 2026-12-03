@@ -52,6 +52,13 @@
 #                      alpha channel is put on it. Without it such an icon
 #                      is used as it is, with a warning (the App Store
 #                      refuses it)
+#   RF_IOS_FACE_ID     the text iOS shows when the app asks for Face ID the
+#                      first time (NSFaceIDUsageDescription of the
+#                      Info.plist), such as "Notes uses Face ID to sign you
+#                      in." Needed for rf-services' secrets behind biometry
+#                      (Services::biometric, docs/guide/credentials.md):
+#                      without it iOS refuses Face ID. Without the variable
+#                      the Info.plist has no such key
 #   RF_IOS_SIM_TYPE    the simulator's device type (default: the newest iPhone)
 #   RF_IOS_PROFILE     device builds: the .mobileprovision file. Default:
 #                      the development profile of Xcode's folder that fits
@@ -249,6 +256,11 @@ EOF
 case ",$(echo "${RF_INSPECT:-}" | tr " " ",")," in
     *,lan,*) pb "Add :NSLocalNetworkUsageDescription string The renderfi developer tools on your computer connect to this app." ;;
 esac
+# RF_IOS_FACE_ID: the app reads secrets behind Face ID (rf-services'
+# Services::biometric); iOS wants a text that says why
+if [ -n "${RF_IOS_FACE_ID:-}" ]; then
+    pb "Add :NSFaceIDUsageDescription string $RF_IOS_FACE_ID"
+fi
 # RF_IOS_ICON: the icon files in the bundle, and their keys in the Info.plist
 if [ -n "$icon" ]; then
     icon_dir="out/ios/$kind/icon"

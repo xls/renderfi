@@ -1921,6 +1921,9 @@ struct M_RfAppEvent {
     std::string text;
     RfLifecycle lifecycle{};
     std::string secret;
+    RfBiometricResult biometric{};
+    RfBiometry biometry{};
+    bool saved{};
 };
 [[maybe_unused]] inline void toC(const M_RfAppEvent& m, RfAppEvent& c, Scratch& s) {
     (void)s;
@@ -1944,6 +1947,9 @@ struct M_RfAppEvent {
     c.lifecycle = m.lifecycle;
     c.secret = m.secret.data();
     c.secretLength = m.secret.size();
+    c.biometric = m.biometric;
+    c.biometry = m.biometry;
+    c.saved = (RfBool32)((m.saved) ? 1 : 0);
 }
 [[maybe_unused]] inline void fromC(const RfAppEvent& c, M_RfAppEvent& m) {
     m.type = c.type;
@@ -1962,6 +1968,9 @@ struct M_RfAppEvent {
     m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
     m.lifecycle = c.lifecycle;
     m.secret.assign(c.secret ? c.secret : "", c.secret ? c.secretLength : 0);
+    m.biometric = c.biometric;
+    m.biometry = c.biometry;
+    m.saved = (c.saved) != 0;
 }
 
 // Parameters for rfOpenSavedState.
@@ -2299,6 +2308,50 @@ struct M_RfCredentialInfo {
     m.kind = c.kind;
     m.service.assign(c.service ? c.service : "", c.service ? c.serviceLength : 0);
     m.account.assign(c.account ? c.account : "", c.account ? c.accountLength : 0);
+    m.label.assign(c.label ? c.label : "", c.label ? c.labelLength : 0);
+    m.accessGroup.assign(c.accessGroup ? c.accessGroup : "", c.accessGroup ? c.accessGroupLength : 0);
+}
+
+// Parameters for rfBiometric. Strings are UTF-8 without NUL characters.
+struct M_RfBiometricInfo {
+    RfBiometricOp op{};
+    RfCredentialStore store{};
+    std::string service;
+    std::string account;
+    ArrRef pSecret;
+    std::string reason;
+    std::string label;
+    std::string accessGroup;
+};
+[[maybe_unused]] inline void toC(const M_RfBiometricInfo& m, RfBiometricInfo& c, Scratch& s) {
+    c.sType = RF_STRUCTURE_TYPE_BIOMETRIC_INFO;
+    c.pNext = nullptr;
+    c.op = m.op;
+    c.store = m.store;
+    c.service = m.service.data();
+    c.serviceLength = m.service.size();
+    c.account = m.account.data();
+    c.accountLength = m.account.size();
+    if (m.pSecret.p && m.pSecret.p->GetSize()) {
+        asUINT n = m.pSecret.p->GetSize();
+        uint8_t* p = s.alloc<uint8_t>(n);
+        for (asUINT i = 0; i < n; i++) p[i] = (uint8_t)(*static_cast<const uint8_t*>(m.pSecret.p->At(i)));
+        c.pSecret = p;
+        c.secretLength = (size_t)n;
+    }
+    c.reason = m.reason.data();
+    c.reasonLength = m.reason.size();
+    c.label = m.label.data();
+    c.labelLength = m.label.size();
+    c.accessGroup = m.accessGroup.data();
+    c.accessGroupLength = m.accessGroup.size();
+}
+[[maybe_unused]] inline void fromC(const RfBiometricInfo& c, M_RfBiometricInfo& m) {
+    m.op = c.op;
+    m.store = c.store;
+    m.service.assign(c.service ? c.service : "", c.service ? c.serviceLength : 0);
+    m.account.assign(c.account ? c.account : "", c.account ? c.accountLength : 0);
+    m.reason.assign(c.reason ? c.reason : "", c.reason ? c.reasonLength : 0);
     m.label.assign(c.label ? c.label : "", c.label ? c.labelLength : 0);
     m.accessGroup.assign(c.accessGroup ? c.accessGroup : "", c.accessGroup ? c.accessGroupLength : 0);
 }
@@ -4181,6 +4234,11 @@ void fa_RfNodeBox_toScreen_set(asIScriptGeneric* gen) {
     asUINT i = gen->GetArgDWord(0);
     if (i >= 6) { setException("index out of range"); return; }
     m->toScreen[i] = (float)((float)gen->GetArgFloat(1));
+}
+
+void ctor_RfBiometricInfo(asIScriptGeneric* gen) {
+    M_RfBiometricInfo* m = new (gen->GetObject()) M_RfBiometricInfo();
+    m->pSecret.p = CScriptArray::Create(arrayType(gen->GetEngine(), "array<uint8>"));
 }
 
 void ctor_RfCodePosition_fields(asIScriptGeneric* gen) {
@@ -7224,6 +7282,17 @@ void g_rfListCredentials(asIScriptGeneric* gen) {
     gen->SetReturnObject(&rv);
 }
 
+void g_rfBiometric(asIScriptGeneric* gen) {
+    RfApp self = static_cast<RfApp>(gen->GetObject());
+    Scratch s;
+    RfBiometricInfo c0{};
+    toC(*static_cast<const M_RfBiometricInfo*>(gen->GetArgAddress(0)), c0, s);
+    uint64_t o2{};
+    RfResult r = rfBiometric(self, &c0, &o2);
+    if (r < 0) { fail("rfBiometric", r); return; }
+    gen->SetReturnQWord((asQWORD)(o2));
+}
+
 void g_rfRenderWindow(asIScriptGeneric* gen) {
     RfWindow self = static_cast<RfWindow>(gen->GetObject());
     RfResult r = rfRenderWindow(self);
@@ -8752,6 +8821,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "CommandType",
         "RendererPreference",
         "WindowMaterial",
+        "Biometry",
+        "BiometricResult",
         "AppEventType",
         "Lifecycle",
         "FileDialogType",
@@ -8769,6 +8840,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "Haptic",
         "CredentialStore",
         "CredentialKind",
+        "BiometricOp",
         "CodeSeverity",
         "CodeMarkerKind",
         "CodeEventType",
@@ -8935,6 +9007,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_SHARE_INFO", 100},
         {"StructureType", "RF_STRUCTURE_TYPE_CREDENTIAL_INFO", 101},
         {"StructureType", "RF_STRUCTURE_TYPE_HAPTIC_INFO", 102},
+        {"StructureType", "RF_STRUCTURE_TYPE_BIOMETRIC_INFO", 103},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -9195,6 +9268,20 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"WindowMaterial", "RF_WINDOW_MATERIAL_MICA", 2},
         {"WindowMaterial", "RF_WINDOW_MATERIAL_ACRYLIC", 3},
         {"WindowMaterial", "RF_WINDOW_MATERIAL_VIBRANCY", 4},
+        {"Biometry", "RF_BIOMETRY_NONE", 0},
+        {"Biometry", "RF_BIOMETRY_FACE_ID", 1},
+        {"Biometry", "RF_BIOMETRY_TOUCH_ID", 2},
+        {"Biometry", "RF_BIOMETRY_OPTIC_ID", 3},
+        {"Biometry", "RF_BIOMETRY_FINGERPRINT", 4},
+        {"Biometry", "RF_BIOMETRY_FACE", 5},
+        {"Biometry", "RF_BIOMETRY_IRIS", 6},
+        {"Biometry", "RF_BIOMETRY_STRONG", 7},
+        {"BiometricResult", "RF_BIOMETRIC_RESULT_STATUS", 0},
+        {"BiometricResult", "RF_BIOMETRIC_RESULT_SAVED", 1},
+        {"BiometricResult", "RF_BIOMETRIC_RESULT_SECRET", 2},
+        {"BiometricResult", "RF_BIOMETRIC_RESULT_DELETED", 3},
+        {"BiometricResult", "RF_BIOMETRIC_RESULT_CANCELLED", 4},
+        {"BiometricResult", "RF_BIOMETRIC_RESULT_MISSING", 5},
         {"AppEventType", "RF_APP_EVENT_CLOSE_REQUESTED", 0},
         {"AppEventType", "RF_APP_EVENT_RESIZED", 1},
         {"AppEventType", "RF_APP_EVENT_SCALE_CHANGED", 2},
@@ -9209,6 +9296,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEventType", "RF_APP_EVENT_LIFECYCLE", 11},
         {"AppEventType", "RF_APP_EVENT_SHARED", 12},
         {"AppEventType", "RF_APP_EVENT_PASSWORD_CHOSEN", 13},
+        {"AppEventType", "RF_APP_EVENT_BIOMETRIC", 14},
         {"Lifecycle", "RF_LIFECYCLE_SHOWN", 0},
         {"Lifecycle", "RF_LIFECYCLE_HIDDEN", 1},
         {"Lifecycle", "RF_LIFECYCLE_FREEZE", 2},
@@ -9280,6 +9368,10 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CredentialStore", "RF_CREDENTIAL_STORE_MEMORY", 1},
         {"CredentialKind", "RF_CREDENTIAL_KIND_APP", 0},
         {"CredentialKind", "RF_CREDENTIAL_KIND_WEB", 1},
+        {"BiometricOp", "RF_BIOMETRIC_OP_STATUS", 0},
+        {"BiometricOp", "RF_BIOMETRIC_OP_SET", 1},
+        {"BiometricOp", "RF_BIOMETRIC_OP_GET", 2},
+        {"BiometricOp", "RF_BIOMETRIC_OP_DELETE", 3},
         {"CodeSeverity", "RF_CODE_SEVERITY_ERROR", 0},
         {"CodeSeverity", "RF_CODE_SEVERITY_WARNING", 1},
         {"CodeSeverity", "RF_CODE_SEVERITY_INFO", 2},
@@ -9798,6 +9890,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"HapticInfo", (int)sizeof(M_RfHapticInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfHapticInfo>()},
         {"ShareInfo", (int)sizeof(M_RfShareInfo), asOBJ_VALUE | asGetTypeTraits<M_RfShareInfo>()},
         {"CredentialInfo", (int)sizeof(M_RfCredentialInfo), asOBJ_VALUE | asGetTypeTraits<M_RfCredentialInfo>()},
+        {"BiometricInfo", (int)sizeof(M_RfBiometricInfo), asOBJ_VALUE | asGetTypeTraits<M_RfBiometricInfo>()},
         {"CodePosition", (int)sizeof(M_RfCodePosition), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCodePosition>()},
         {"CodeDiagnostic", (int)sizeof(M_RfCodeDiagnostic), asOBJ_VALUE | asGetTypeTraits<M_RfCodeDiagnostic>()},
         {"CodeMarker", (int)sizeof(M_RfCodeMarker), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCodeMarker>()},
@@ -10042,6 +10135,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CredentialInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCredentialInfo>},
         {"CredentialInfo", asBEHAVE_CONSTRUCT, "void f(const CredentialInfo &in other)", valueCopy<M_RfCredentialInfo>},
         {"CredentialInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfCredentialInfo>},
+        {"BiometricInfo", asBEHAVE_CONSTRUCT, "void f()", ctor_RfBiometricInfo},
+        {"BiometricInfo", asBEHAVE_CONSTRUCT, "void f(const BiometricInfo &in other)", valueCopy<M_RfBiometricInfo>},
+        {"BiometricInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfBiometricInfo>},
         {"CodePosition", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodePosition>},
         {"CodePosition", asBEHAVE_CONSTRUCT, "void f(uint line, uint column)", ctor_RfCodePosition_fields},
         {"CodeDiagnostic", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCodeDiagnostic>},
@@ -10554,6 +10650,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEvent", "string text", asOFFSET(M_RfAppEvent, text)},
         {"AppEvent", "Lifecycle lifecycle", asOFFSET(M_RfAppEvent, lifecycle)},
         {"AppEvent", "string secret", asOFFSET(M_RfAppEvent, secret)},
+        {"AppEvent", "BiometricResult biometric", asOFFSET(M_RfAppEvent, biometric)},
+        {"AppEvent", "Biometry biometry", asOFFSET(M_RfAppEvent, biometry)},
+        {"AppEvent", "bool saved", asOFFSET(M_RfAppEvent, saved)},
         {"SavedStateInfo", "string folder", asOFFSET(M_RfSavedStateInfo, folder)},
         {"SavedStateInfo", "string path", asOFFSET(M_RfSavedStateInfo, path)},
         {"SavedStateInfo", "uint autosaveMs", asOFFSET(M_RfSavedStateInfo, autosaveMs)},
@@ -10614,6 +10713,14 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CredentialInfo", "string account", asOFFSET(M_RfCredentialInfo, account)},
         {"CredentialInfo", "string label", asOFFSET(M_RfCredentialInfo, label)},
         {"CredentialInfo", "string accessGroup", asOFFSET(M_RfCredentialInfo, accessGroup)},
+        {"BiometricInfo", "BiometricOp op", asOFFSET(M_RfBiometricInfo, op)},
+        {"BiometricInfo", "CredentialStore store", asOFFSET(M_RfBiometricInfo, store)},
+        {"BiometricInfo", "string service", asOFFSET(M_RfBiometricInfo, service)},
+        {"BiometricInfo", "string account", asOFFSET(M_RfBiometricInfo, account)},
+        {"BiometricInfo", "array<uint8>@ secret", asOFFSET(M_RfBiometricInfo, pSecret)},
+        {"BiometricInfo", "string reason", asOFFSET(M_RfBiometricInfo, reason)},
+        {"BiometricInfo", "string label", asOFFSET(M_RfBiometricInfo, label)},
+        {"BiometricInfo", "string accessGroup", asOFFSET(M_RfBiometricInfo, accessGroup)},
         {"CodePosition", "uint line", asOFFSET(M_RfCodePosition, line)},
         {"CodePosition", "uint column", asOFFSET(M_RfCodePosition, column)},
         {"CodeDiagnostic", "CodePosition start", asOFFSET(M_RfCodeDiagnostic, start)},
@@ -11000,6 +11107,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ToolsInfo", nullptr, "ToolsInfo &opAssign(const ToolsInfo &in other)", valueAssign<M_RfToolsInfo>, 0},
         {"ShareInfo", nullptr, "ShareInfo &opAssign(const ShareInfo &in other)", valueAssign<M_RfShareInfo>, 0},
         {"CredentialInfo", nullptr, "CredentialInfo &opAssign(const CredentialInfo &in other)", valueAssign<M_RfCredentialInfo>, 0},
+        {"BiometricInfo", nullptr, "BiometricInfo &opAssign(const BiometricInfo &in other)", valueAssign<M_RfBiometricInfo>, 0},
         {"CodeDiagnostic", nullptr, "CodeDiagnostic &opAssign(const CodeDiagnostic &in other)", valueAssign<M_RfCodeDiagnostic>, 0},
         {"CodeTextEdit", nullptr, "CodeTextEdit &opAssign(const CodeTextEdit &in other)", valueAssign<M_RfCodeTextEdit>, 0},
         {"CodeEvent", nullptr, "CodeEvent &opAssign(const CodeEvent &in other)", valueAssign<M_RfCodeEvent>, 0},
@@ -11353,6 +11461,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {nullptr, "credentials", "bool get(const CredentialInfo &in info, array<uint8>@ &out ppSecret)", g_rfGetCredential, 0},
         {nullptr, "credentials", "bool remove(const CredentialInfo &in info)", g_rfRemoveCredential, 0},
         {nullptr, "credentials", "string list(const CredentialInfo &in info)", g_rfListCredentials, 0},
+        {"App", nullptr, "uint64 biometric(const BiometricInfo &in info)", g_rfBiometric, 0},
         {"Window", nullptr, "bool render()", g_rfRenderWindow, 0},
         {"App", nullptr, "void wake()", g_rfWakeApp, 0},
         {"App", nullptr, "void quit()", g_rfQuit, 0},
@@ -11931,6 +12040,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfCredentialInfo & value
     return context->SetArgAddress(arg, m);
 }
 
+int setArg(asIScriptContext* context, asUINT arg, const RfBiometricInfo & value, Holder& holder) {
+    M_RfBiometricInfo* m = new M_RfBiometricInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfBiometricInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
 int setArg(asIScriptContext* context, asUINT arg, const RfCodePosition & value, Holder& holder) {
     M_RfCodePosition* m = new M_RfCodePosition();
     fromC(value, *m);
@@ -12386,6 +12502,7 @@ const DocEntry kDocs[] = {
     {"Action::x", "Pointer position, logical pixels."},
     {"ActionEvent", "What triggered an RfAction."},
     {"App", "A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread). [own: caller, destroy: rfDestroyApp]"},
+    {"App::biometric", "Keep, read or remove a secret behind the user's face or finger ('sign in with Face ID'), or ask what the device has, without waiting: the work runs on a worker thread, so a prompt never blocks the UI thread. The answer is RF_APP_EVENT_BIOMETRIC or RF_APP_EVENT_REQUEST_FAILED with the same request id. A request that fails its checks (no service, a get without a reason) answers RF_APP_EVENT_REQUEST_FAILED at once. docs/guide/credentials.md."},
     {"App::getSavedValue", "A value of the saved state (a dock layout from rfDockSaveLayout, a setting). RF_EMPTY when there is none, or no saved state is open. Window places are under 'window.<stateKey>'."},
     {"App::openSavedState", "Read the app's saved state (window places, dock layouts, values of the app's own): a small text file in the user's settings folder, or localStorage on the web. Windows with a stateKey open where they were and are followed from then on. A missing or damaged file gives an empty state. A second call replaces the state."},
     {"App::openUrl", "Open a URL (http, https, mailto, file) in the app the user chose for it. RF_ERROR_INVALID_ARGUMENT for another scheme. A failure later comes as RF_APP_EVENT_REQUEST_FAILED."},
@@ -12406,9 +12523,12 @@ const DocEntry kDocs[] = {
     {"AppCreateInfo::version", "The app's own version, as RF_MAKE_VERSION (for logs and the about box)."},
     {"AppEvent", "Something that happened to the app or a window. Fields not used by the type are 0."},
     {"AppEvent::accentColor", "Straight alpha 0xAARRGGBB; 0 when the system has none."},
+    {"AppEvent::biometric", "RF_APP_EVENT_BIOMETRIC: what the answer is."},
+    {"AppEvent::biometry", "RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: what the device has."},
     {"AppEvent::lifecycle", "RF_APP_EVENT_LIFECYCLE: what happened."},
-    {"AppEvent::request", "The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave."},
-    {"AppEvent::secret", "RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed."},
+    {"AppEvent::request", "The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave."},
+    {"AppEvent::saved", "RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: 1 when a secret is kept for the service and account."},
+    {"AppEvent::secret", "RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_SECRET: the secret's bytes. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed."},
     {"AppEvent::text", "UTF-8, valid until the next rfNextAppEvent."},
     {"AppEventType", "What an RfAppEvent says."},
     {"BeforeInput", "An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn."},
@@ -12416,6 +12536,17 @@ const DocEntry kDocs[] = {
     {"BeforeInput::pData", "The text it inserts (insertText, insertFromPaste as plain text, insertLink: the target), else NULL."},
     {"BeforeInput::target", "The range it changes (the web's getTargetRanges): from the anchor to the focus, in text order."},
     {"BeforeInputFn", "Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library."},
+    {"BiometricInfo", "Parameters for rfBiometric. Strings are UTF-8 without NUL characters."},
+    {"BiometricInfo::accessGroup", "macOS, iOS: the Keychain access group (as in RfCredentialInfo). Empty: the app's own."},
+    {"BiometricInfo::account", "The user name."},
+    {"BiometricInfo::label", "RF_BIOMETRIC_OP_SET: what the system's password manager shows. Empty: the service."},
+    {"BiometricInfo::reason", "RF_BIOMETRIC_OP_GET: why the app asks, as the prompt shows it ('Sign in to Notes'). Not empty for a get. iOS also needs NSFaceIDUsageDescription in the Info.plist (scripts/build_ios.sh writes it from RF_IOS_FACE_ID)."},
+    {"BiometricInfo::secret", "RF_BIOMETRIC_OP_SET: the secret. Else NULL."},
+    {"BiometricInfo::service", "What the secret is for: the app's id ('org.example.Notes'). Not empty."},
+    {"BiometricInfo::store", "RF_CREDENTIAL_STORE_SYSTEM: the system's (the Keychain on macOS and iOS, the Android Keystore with BiometricPrompt on Android; none elsewhere: RF_BIOMETRY_NONE, and a set or a get fails). RF_CREDENTIAL_STORE_MEMORY: a store in this process for tests, a device with RF_BIOMETRY_STRONG whose prompt the user always passes."},
+    {"BiometricOp", "What rfBiometric does."},
+    {"BiometricResult", "What RF_APP_EVENT_BIOMETRIC says. A failure is RF_APP_EVENT_REQUEST_FAILED."},
+    {"Biometry", "What can check the user on this device (rfBiometric with RF_BIOMETRIC_OP_STATUS). Apple systems name the kind they have; Android names the kinds of sensor it has."},
     {"BoolSignal", "A typed handle of a signal that holds a bool: `BoolSignal n(ui, \"count\", false); n = n.get() + 1;`. A signal that has a value keeps it; one with no value gets the initial value."},
     {"BoolSignal::get", "The value now. A signal with no value gives 0, false or an empty text."},
     {"BoolSignal::opAssign", "The same as set."},
@@ -13048,6 +13179,7 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_TRANSITION_RUN", "on-transitionrun: a CSS transition was made (its delay may still run); payload the property name, dx the elapsed time (rfUpdate queues it)"},
     {"RF_ACTION_TRANSITION_START", "on-transitionstart: a transition left its delay; payload the property name, dx the elapsed time (rfUpdate queues it)"},
     {"RF_APP_EVENT_APPEARANCE_CHANGED", "dark, accentColor, reducedMotion, highContrast: the user changed the system's look."},
+    {"RF_APP_EVENT_BIOMETRIC", "request, biometric, biometry, saved, secret: the answer of rfBiometric."},
     {"RF_APP_EVENT_CLIPBOARD_TEXT", "window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text)."},
     {"RF_APP_EVENT_CLOSE_REQUESTED", "window: the user asked to close it (the close button, Alt+F4, a press outside a popup). It stays open until rfDestroyWindow; with quitOnClose rfRun returns."},
     {"RF_APP_EVENT_FILES_CHOSEN", "request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled."},
@@ -13057,11 +13189,29 @@ const DocEntry kDocs[] = {
     {"RF_APP_EVENT_OPEN_URLS", "text: URLs the system asks the app to open (files as file://), one per line."},
     {"RF_APP_EVENT_PASSWORD_CHOSEN", "request, text, secret: the system's password picker of rfRequestPassword closed. text is the account (the user name), secret the password; both are empty when the user cancelled or had no saved password."},
     {"RF_APP_EVENT_REOPEN", "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."},
-    {"RF_APP_EVENT_REQUEST_FAILED", "request, text: a file dialog, rfOpenUrl, rfShare or rfRequestPassword failed, and why."},
+    {"RF_APP_EVENT_REQUEST_FAILED", "request, text: a file dialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric failed, and why."},
     {"RF_APP_EVENT_RESIZED", "window, width, height, scale: the window got a new size."},
     {"RF_APP_EVENT_SCALE_CHANGED", "window, scale: the window moved to a screen with another scale (RESIZED comes too)."},
     {"RF_APP_EVENT_SHARED", "request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED."},
     {"RF_APP_HEADLESS_BIT", "Invisible windows that only get the events you inject (tests, CI): the headless backend and the CPU renderer. RF_PLATFORM=headless does the same."},
+    {"RF_BIOMETRIC_OP_DELETE", "Remove the secret. No prompt. The answer is RF_BIOMETRIC_RESULT_DELETED or RF_BIOMETRIC_RESULT_MISSING. rfRemoveCredential of the same service and account removes it too."},
+    {"RF_BIOMETRIC_OP_GET", "Read the secret: the system asks the user (Face ID, Touch ID, Optic ID, BiometricPrompt) with reason. The answer is RF_BIOMETRIC_RESULT_SECRET, RF_BIOMETRIC_RESULT_CANCELLED or RF_BIOMETRIC_RESULT_MISSING."},
+    {"RF_BIOMETRIC_OP_SET", "Keep pSecret behind the user's face or finger, in place of the secret (plain or not) kept before. No prompt. The answer is RF_BIOMETRIC_RESULT_SAVED."},
+    {"RF_BIOMETRIC_OP_STATUS", "Ask what the device has and if a secret is kept. Never prompts. The answer is RF_BIOMETRIC_RESULT_STATUS."},
+    {"RF_BIOMETRIC_RESULT_CANCELLED", "RF_BIOMETRIC_OP_GET: the user cancelled the prompt."},
+    {"RF_BIOMETRIC_RESULT_DELETED", "RF_BIOMETRIC_OP_DELETE: the secret is gone."},
+    {"RF_BIOMETRIC_RESULT_MISSING", "RF_BIOMETRIC_OP_GET, RF_BIOMETRIC_OP_DELETE: no secret is kept, or a change of the enrolled faces or fingers made it unusable."},
+    {"RF_BIOMETRIC_RESULT_SAVED", "RF_BIOMETRIC_OP_SET: the secret is kept."},
+    {"RF_BIOMETRIC_RESULT_SECRET", "RF_BIOMETRIC_OP_GET: the user passed the check; secret holds the bytes."},
+    {"RF_BIOMETRIC_RESULT_STATUS", "RF_BIOMETRIC_OP_STATUS: biometry and saved say what the device has and if a secret is kept."},
+    {"RF_BIOMETRY_FACE", "Android: a face sensor of the strong class."},
+    {"RF_BIOMETRY_FACE_ID", "iPhone, iPad."},
+    {"RF_BIOMETRY_FINGERPRINT", "Android: a fingerprint sensor."},
+    {"RF_BIOMETRY_IRIS", "Android: an iris sensor."},
+    {"RF_BIOMETRY_NONE", "None, none that is set up (no face or finger enrolled), or a system without secrets behind biometry (Windows, Linux, the web)."},
+    {"RF_BIOMETRY_OPTIC_ID", "Apple Vision Pro."},
+    {"RF_BIOMETRY_STRONG", "Android: strong biometry of more than one kind."},
+    {"RF_BIOMETRY_TOUCH_ID", "Mac, iPhone, iPad."},
     {"RF_CANCEL_REASON_CANCELLED", "rfCancel (an AbortError on the web)."},
     {"RF_CANCEL_REASON_GONE", "Its node was destroyed (the screen or the route went away)."},
     {"RF_CANCEL_REASON_NONE", "It has not ended."},

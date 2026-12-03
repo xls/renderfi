@@ -178,6 +178,7 @@ RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO = 99
 RF_STRUCTURE_TYPE_SHARE_INFO = 100
 RF_STRUCTURE_TYPE_CREDENTIAL_INFO = 101
 RF_STRUCTURE_TYPE_HAPTIC_INFO = 102
+RF_STRUCTURE_TYPE_BIOMETRIC_INFO = 103
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1451,6 +1452,24 @@ class RfWindowState(_Struct):
     ]
     _stype_ = RF_STRUCTURE_TYPE_WINDOW_STATE
 
+RfBiometry = ctypes.c_int32
+RF_BIOMETRY_NONE = 0
+RF_BIOMETRY_FACE_ID = 1
+RF_BIOMETRY_TOUCH_ID = 2
+RF_BIOMETRY_OPTIC_ID = 3
+RF_BIOMETRY_FINGERPRINT = 4
+RF_BIOMETRY_FACE = 5
+RF_BIOMETRY_IRIS = 6
+RF_BIOMETRY_STRONG = 7
+
+RfBiometricResult = ctypes.c_int32
+RF_BIOMETRIC_RESULT_STATUS = 0
+RF_BIOMETRIC_RESULT_SAVED = 1
+RF_BIOMETRIC_RESULT_SECRET = 2
+RF_BIOMETRIC_RESULT_DELETED = 3
+RF_BIOMETRIC_RESULT_CANCELLED = 4
+RF_BIOMETRIC_RESULT_MISSING = 5
+
 RfAppEventType = ctypes.c_int32
 RF_APP_EVENT_CLOSE_REQUESTED = 0
 RF_APP_EVENT_RESIZED = 1
@@ -1466,6 +1485,7 @@ RF_APP_EVENT_REQUEST_FAILED = 10
 RF_APP_EVENT_LIFECYCLE = 11
 RF_APP_EVENT_SHARED = 12
 RF_APP_EVENT_PASSWORD_CHOSEN = 13
+RF_APP_EVENT_BIOMETRIC = 14
 
 RfLifecycle = ctypes.c_int32
 RF_LIFECYCLE_SHOWN = 0
@@ -1501,6 +1521,9 @@ class RfAppEvent(_Struct):
         ("lifecycle", RfLifecycle),
         ("secret", ctypes.POINTER(ctypes.c_char)),
         ("secretLength", ctypes.c_size_t),
+        ("biometric", RfBiometricResult),
+        ("biometry", RfBiometry),
+        ("saved", RfBool32),
     ]
     _stype_ = RF_STRUCTURE_TYPE_APP_EVENT
     _strings_ = ("text", "secret",)
@@ -1814,6 +1837,37 @@ class RfCredentialInfo(_Struct):
     ]
     _stype_ = RF_STRUCTURE_TYPE_CREDENTIAL_INFO
     _strings_ = ("service", "account", "label", "accessGroup",)
+    __setattr__ = _Struct._set_field
+
+RfBiometricOp = ctypes.c_int32
+RF_BIOMETRIC_OP_STATUS = 0
+RF_BIOMETRIC_OP_SET = 1
+RF_BIOMETRIC_OP_GET = 2
+RF_BIOMETRIC_OP_DELETE = 3
+
+
+class RfBiometricInfo(_Struct):
+    """Parameters for rfBiometric. Strings are UTF-8 without NUL characters."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("op", RfBiometricOp),
+        ("store", RfCredentialStore),
+        ("service", ctypes.POINTER(ctypes.c_char)),
+        ("serviceLength", ctypes.c_size_t),
+        ("account", ctypes.POINTER(ctypes.c_char)),
+        ("accountLength", ctypes.c_size_t),
+        ("pSecret", ctypes.POINTER(ctypes.c_uint8)),
+        ("secretLength", ctypes.c_size_t),
+        ("reason", ctypes.POINTER(ctypes.c_char)),
+        ("reasonLength", ctypes.c_size_t),
+        ("label", ctypes.POINTER(ctypes.c_char)),
+        ("labelLength", ctypes.c_size_t),
+        ("accessGroup", ctypes.POINTER(ctypes.c_char)),
+        ("accessGroupLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_BIOMETRIC_INFO
+    _strings_ = ("service", "account", "reason", "label", "accessGroup",)
     __setattr__ = _Struct._set_field
 
 RfCodeSeverity = ctypes.c_int32
@@ -3687,6 +3741,7 @@ _SIGNATURES = {
     "rfGetCredential": (RfResult, [ctypes.POINTER(RfCredentialInfo), ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfRemoveCredential": (RfResult, [ctypes.POINTER(RfCredentialInfo)]),
     "rfListCredentials": (RfResult, [ctypes.POINTER(RfCredentialInfo), ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfBiometric": (RfResult, [RfApp, ctypes.POINTER(RfBiometricInfo), ctypes.POINTER(ctypes.c_uint64)]),
     "rfNextAppEvent": (RfResult, [RfApp, ctypes.POINTER(RfAppEvent)]),
     "rfRun": (RfResult, [RfApp, RfFrameFn, ctypes.c_void_p]),
     "rfPollEvents": (RfResult, [RfApp, ctypes.c_uint64]),
@@ -4210,6 +4265,12 @@ class Pending:
         pRequest = ctypes.c_uint64()
         _ok(lib, None, lib.rfRequestPassword(app, window, ctypes.byref(pRequest)), "rfRequestPassword")
         return self._wait(RfAppEvent, RF_APP_EVENT_PASSWORD_CHOSEN, RF_APP_EVENT_REQUEST_FAILED, lambda e: _key(e.request), pRequest.value)
+
+    def biometric(self, lib, app, pInfo):
+        """Keep, read or remove a secret behind the user's face or finger ('sign in with Face ID'), or ask what the device has, without waiting: the work runs on a worker thread, so a prompt never blocks the UI thread. The answer is RF_APP_EVENT_BIOMETRIC or RF_APP_EVENT_REQUEST_FAILED with the same request id. A request that fails its checks (no service, a get without a reason) answers RF_APP_EVENT_REQUEST_FAILED at once. docs/guide/credentials.md. A future of the RfAppEvent type RF_APP_EVENT_BIOMETRIC (RenderFiError for RF_APP_EVENT_REQUEST_FAILED)."""
+        pRequest = ctypes.c_uint64()
+        _ok(lib, None, lib.rfBiometric(app, ctypes.byref(pInfo), ctypes.byref(pRequest)), "rfBiometric")
+        return self._wait(RfAppEvent, RF_APP_EVENT_BIOMETRIC, RF_APP_EVENT_REQUEST_FAILED, lambda e: _key(e.request), pRequest.value)
 
     def set_timer(self, lib, context, name, intervalMs, repeat):
         """Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. A future of the RfAction event RF_ACTION_TIMER."""
@@ -7573,6 +7634,14 @@ class App:
         lib = self.lib
         pRequest = ctypes.c_uint64()
         _ok(lib, None, lib.rfRequestPassword(self.handle, handle_of(window), ctypes.byref(pRequest)), "rfRequestPassword")
+        return pRequest.value
+
+    def biometric(self, pInfo):
+        """Keep, read or remove a secret behind the user's face or finger ('sign in with Face ID'), or ask what the device has, without waiting: the work runs on a worker thread, so a prompt never blocks the UI thread. The answer is RF_APP_EVENT_BIOMETRIC or RF_APP_EVENT_REQUEST_FAILED with the same request id. A request that fails its checks (no service, a get without a reason) answers RF_APP_EVENT_REQUEST_FAILED at once. docs/guide/credentials.md. (rfBiometric)"""
+        pass
+        lib = self.lib
+        pRequest = ctypes.c_uint64()
+        _ok(lib, None, lib.rfBiometric(self.handle, ctypes.byref(pInfo), ctypes.byref(pRequest)), "rfBiometric")
         return pRequest.value
 
     def next_event(self):

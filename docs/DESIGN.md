@@ -846,6 +846,19 @@ and opening URLs and files with the default app.
   them: `RfFeatureFlags` has no bit left, and the code is small. The
   picker is async like the other services (`Event::Password`). Guide:
   `docs/guide/credentials.md`.
+- **Secrets behind biometry** ("sign in with Face ID", gap 601). One
+  call, `Services::biometric(&BiometricInfo { op, .. })` (C: `rfBiometric`
+  with an `RfBiometricInfo`), for status, set, get and delete. It is async
+  (`Event::Biometric`) because a get waits for the user: each request runs
+  on a short worker thread, never on the UI thread. The store is a trait,
+  `BiometricStore` with one `run(&info)`; `FakeBiometrics` scripts the
+  prompt in tests, so no test touches a keychain. The item is the plain
+  item of the same service and account (Apple: one generic password with
+  an access control; Android: the plain delete removes the biometric file
+  and key too), so a sign out with `SecretStore::delete` cannot leave a
+  token behind. Android seals with the public half of a key pair, so a set
+  needs no prompt, as on Apple systems. Windows Hello needs WinRT, which
+  renderfi does not reach: Windows and Linux answer a biometry of `None`.
 - **Tests** run on a private `dbus-daemon` with fake portal and
   notification services written in the test, single instance in a
   temporary runtime folder, registration into temporary XDG folders.

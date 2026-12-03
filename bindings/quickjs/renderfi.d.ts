@@ -16,7 +16,7 @@ declare namespace rf {
     type Result = "success" | "incomplete" | "queued" | "empty" | "errorInvalidArgument" | "errorInvalidHandle" | "errorWrongThread" | "errorUnknownType" | "errorUnknownProperty" | "errorTypeMismatch" | "errorIncompatibleVersion" | "errorIo" | "errorCycle" | "errorReadOnly" | "errorInternal" | "errorParse" | "errorBusy" | "errorFeatureNotPresent";
 
     /** Identifies extensible structs (sType). */
-    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo" | "terminalInfo" | "terminalFindInfo" | "measureTextInfo" | "shareInfo" | "credentialInfo" | "hapticInfo";
+    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo" | "terminalInfo" | "terminalFindInfo" | "measureTextInfo" | "shareInfo" | "credentialInfo" | "hapticInfo" | "biometricInfo";
 
     /** Kind of an RfInputEvent. */
     type InputType = "pointerMove" | "pointerDown" | "pointerUp" | "pointerLeave" | "wheel" | "keyDown" | "keyUp" | "text" | "imePreedit" | "dropEnter" | "dropMove" | "dropLeave" | "drop" | "pointerCancel" | "scrollWheel" | "scrollTouch" | "scrollBegin" | "scrollEnd" | "momentumBegin" | "momentumEnd" | "pinchBegin" | "pinch" | "pinchEnd";
@@ -134,8 +134,14 @@ declare namespace rf {
     /** What the OS draws behind the clear parts of a transparent window. Each window system has some of them: it gives the closest one it has, or none. */
     type WindowMaterial = "none" | "blur" | "mica" | "acrylic" | "vibrancy";
 
+    /** What can check the user on this device (rfBiometric with RF_BIOMETRIC_OP_STATUS). Apple systems name the kind they have; Android names the kinds of sensor it has. */
+    type Biometry = "none" | "faceId" | "touchId" | "opticId" | "fingerprint" | "face" | "iris" | "strong";
+
+    /** What RF_APP_EVENT_BIOMETRIC says. A failure is RF_APP_EVENT_REQUEST_FAILED. */
+    type BiometricResult = "status" | "saved" | "secret" | "deleted" | "cancelled" | "missing";
+
     /** What an RfAppEvent says. */
-    type AppEventType = "closeRequested" | "resized" | "scaleChanged" | "focusChanged" | "appearanceChanged" | "fileDrop" | "openUrls" | "reopen" | "clipboardText" | "filesChosen" | "requestFailed" | "lifecycle" | "shared" | "passwordChosen";
+    type AppEventType = "closeRequested" | "resized" | "scaleChanged" | "focusChanged" | "appearanceChanged" | "fileDrop" | "openUrls" | "reopen" | "clipboardText" | "filesChosen" | "requestFailed" | "lifecycle" | "shared" | "passwordChosen" | "biometric";
 
     /** What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app. */
     type Lifecycle = "shown" | "hidden" | "freeze" | "resume" | "lowMemory" | "quitRequested" | "online" | "offline";
@@ -192,6 +198,9 @@ declare namespace rf {
 
     /** What kind of secret, where the system makes a difference (the Keychain of macOS and iOS); elsewhere both are the same. */
     type CredentialKind = "app" | "web";
+
+    /** What rfBiometric does. */
+    type BiometricOp = "status" | "set" | "get" | "delete";
 
     /** How bad a diagnostic is. */
     type CodeSeverity = "error" | "warning" | "info" | "hint";
@@ -1088,14 +1097,20 @@ declare namespace rf {
         highContrast: boolean;
         /** Straight alpha 0xAARRGGBB; 0 when the system has none. */
         accentColor: number;
-        /** The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave. */
+        /** The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave. */
         request: number;
         /** UTF-8, valid until the next rfNextAppEvent. */
         text: string;
         /** RF_APP_EVENT_LIFECYCLE: what happened. */
         lifecycle: Lifecycle;
-        /** RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed. */
+        /** RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_SECRET: the secret's bytes. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed. */
         secret: string;
+        /** RF_APP_EVENT_BIOMETRIC: what the answer is. */
+        biometric: BiometricResult;
+        /** RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: what the device has. */
+        biometry: Biometry;
+        /** RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: 1 when a secret is kept for the service and account. */
+        saved: boolean;
     }
 
     /** Parameters for rfOpenSavedState. */
@@ -1249,6 +1264,25 @@ declare namespace rf {
         /** rfSetCredential: what the system's password manager shows. Empty: the service. */
         label: string;
         /** macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it. */
+        accessGroup: string;
+    }
+
+    /** Parameters for rfBiometric. Strings are UTF-8 without NUL characters. */
+    interface BiometricInfo {
+        op: BiometricOp;
+        /** RF_CREDENTIAL_STORE_SYSTEM: the system's (the Keychain on macOS and iOS, the Android Keystore with BiometricPrompt on Android; none elsewhere: RF_BIOMETRY_NONE, and a set or a get fails). RF_CREDENTIAL_STORE_MEMORY: a store in this process for tests, a device with RF_BIOMETRY_STRONG whose prompt the user always passes. */
+        store: CredentialStore;
+        /** What the secret is for: the app's id ('org.example.Notes'). Not empty. */
+        service: string;
+        /** The user name. */
+        account: string;
+        /** RF_BIOMETRIC_OP_SET: the secret. Else NULL. */
+        secret: number[];
+        /** RF_BIOMETRIC_OP_GET: why the app asks, as the prompt shows it ('Sign in to Notes'). Not empty for a get. iOS also needs NSFaceIDUsageDescription in the Info.plist (scripts/build_ios.sh writes it from RF_IOS_FACE_ID). */
+        reason: string;
+        /** RF_BIOMETRIC_OP_SET: what the system's password manager shows. Empty: the service. */
+        label: string;
+        /** macOS, iOS: the Keychain access group (as in RfCredentialInfo). Empty: the app's own. */
         accessGroup: string;
     }
 
@@ -2850,6 +2884,8 @@ declare namespace rf {
         share(info: Init<ShareInfo>): number;
         /** Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. */
         requestPassword(window?: Window): number;
+        /** Keep, read or remove a secret behind the user's face or finger ('sign in with Face ID'), or ask what the device has, without waiting: the work runs on a worker thread, so a prompt never blocks the UI thread. The answer is RF_APP_EVENT_BIOMETRIC or RF_APP_EVENT_REQUEST_FAILED with the same request id. A request that fails its checks (no service, a get without a reason) answers RF_APP_EVENT_REQUEST_FAILED at once. docs/guide/credentials.md. */
+        biometric(info: Init<BiometricInfo>): number;
         /** Make a waiting rfRun or rfPollEvents return soon. Callable from any thread (a worker that finished, a network answer). */
         wake(): void;
         /** End rfRun after the current turn (and rfPollEvents then says the app should quit). Callable from any thread. */
@@ -2862,6 +2898,8 @@ declare namespace rf {
         shareAsync(info: Init<ShareInfo>): Promise<AppEvent>;
         /** Show the system's password picker without waiting for it: the user picks a saved login of the app's associated domains (the Associated Domains entitlement on macOS and iOS, Digital Asset Links on Android; docs/guide/credentials.md). The answer is RF_APP_EVENT_PASSWORD_CHOSEN (empty when cancelled) or RF_APP_EVENT_REQUEST_FAILED with the same request id. macOS 10.15 and iOS 13 or later, Android 14 or later (or with androidx.credentials in the app) have one (rfCanRequestPassword); elsewhere RF_APP_EVENT_REQUEST_FAILED comes. The Promise form: it resolves with the AppEvent of the answer (the host gives them to rfqjs::onAppEvent). */
         requestPasswordAsync(window?: Window): Promise<AppEvent>;
+        /** Keep, read or remove a secret behind the user's face or finger ('sign in with Face ID'), or ask what the device has, without waiting: the work runs on a worker thread, so a prompt never blocks the UI thread. The answer is RF_APP_EVENT_BIOMETRIC or RF_APP_EVENT_REQUEST_FAILED with the same request id. A request that fails its checks (no service, a get without a reason) answers RF_APP_EVENT_REQUEST_FAILED at once. docs/guide/credentials.md. The Promise form: it resolves with the AppEvent of the answer (the host gives them to rfqjs::onAppEvent). */
+        biometricAsync(info: Init<BiometricInfo>): Promise<AppEvent>;
     }
 
     /** A native window: size, place, title, fullscreen, the clipboard. */

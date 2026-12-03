@@ -281,6 +281,7 @@ enum RfStructureType int32_t "Identifies extensible structs (sType)."
   RF_STRUCTURE_TYPE_SHARE_INFO 100 ""
   RF_STRUCTURE_TYPE_CREDENTIAL_INFO 101 ""
   RF_STRUCTURE_TYPE_HAPTIC_INFO 102 ""
+  RF_STRUCTURE_TYPE_BIOMETRIC_INFO 103 ""
 end
 
 enum RfInputType int32_t "Kind of an RfInputEvent."
@@ -2626,6 +2627,26 @@ struct RfWindowState stype=RF_STRUCTURE_TYPE_WINDOW_STATE "What rfGetWindowState
   RfBool32 shown "It can be seen and draws: not minimized, not covered or on another virtual desktop (where the system tells), and the app is not frozen. env.visible in markup."
 end
 
+enum RfBiometry int32_t "What can check the user on this device (rfBiometric with RF_BIOMETRIC_OP_STATUS). Apple systems name the kind they have; Android names the kinds of sensor it has."
+  RF_BIOMETRY_NONE 0 "None, none that is set up (no face or finger enrolled), or a system without secrets behind biometry (Windows, Linux, the web)."
+  RF_BIOMETRY_FACE_ID 1 "iPhone, iPad."
+  RF_BIOMETRY_TOUCH_ID 2 "Mac, iPhone, iPad."
+  RF_BIOMETRY_OPTIC_ID 3 "Apple Vision Pro."
+  RF_BIOMETRY_FINGERPRINT 4 "Android: a fingerprint sensor."
+  RF_BIOMETRY_FACE 5 "Android: a face sensor of the strong class."
+  RF_BIOMETRY_IRIS 6 "Android: an iris sensor."
+  RF_BIOMETRY_STRONG 7 "Android: strong biometry of more than one kind."
+end
+
+enum RfBiometricResult int32_t "What RF_APP_EVENT_BIOMETRIC says. A failure is RF_APP_EVENT_REQUEST_FAILED."
+  RF_BIOMETRIC_RESULT_STATUS 0 "RF_BIOMETRIC_OP_STATUS: biometry and saved say what the device has and if a secret is kept."
+  RF_BIOMETRIC_RESULT_SAVED 1 "RF_BIOMETRIC_OP_SET: the secret is kept."
+  RF_BIOMETRIC_RESULT_SECRET 2 "RF_BIOMETRIC_OP_GET: the user passed the check; secret holds the bytes."
+  RF_BIOMETRIC_RESULT_DELETED 3 "RF_BIOMETRIC_OP_DELETE: the secret is gone."
+  RF_BIOMETRIC_RESULT_CANCELLED 4 "RF_BIOMETRIC_OP_GET: the user cancelled the prompt."
+  RF_BIOMETRIC_RESULT_MISSING 5 "RF_BIOMETRIC_OP_GET, RF_BIOMETRIC_OP_DELETE: no secret is kept, or a change of the enrolled faces or fingers made it unusable."
+end
+
 enum RfAppEventType int32_t "What an RfAppEvent says."
   RF_APP_EVENT_CLOSE_REQUESTED 0 "window: the user asked to close it (the close button, Alt+F4, a press outside a popup). It stays open until rfDestroyWindow; with quitOnClose rfRun returns."
   RF_APP_EVENT_RESIZED 1 "window, width, height, scale: the window got a new size."
@@ -2637,10 +2658,11 @@ enum RfAppEventType int32_t "What an RfAppEvent says."
   RF_APP_EVENT_REOPEN 7 "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."
   RF_APP_EVENT_CLIPBOARD_TEXT 8 "window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text)."
   RF_APP_EVENT_FILES_CHOSEN 9 "request, text: a file dialog closed; the chosen paths one per line, empty when it was cancelled."
-  RF_APP_EVENT_REQUEST_FAILED 10 "request, text: a file dialog, rfOpenUrl, rfShare or rfRequestPassword failed, and why."
+  RF_APP_EVENT_REQUEST_FAILED 10 "request, text: a file dialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric failed, and why."
   RF_APP_EVENT_LIFECYCLE 11 "window (NULL for the whole app), lifecycle: the window was shown or hidden, or the app was frozen, resumed, asked to quit, went on or off line, or is low on memory (the web's Page Visibility and Page Lifecycle)."
   RF_APP_EVENT_SHARED 12 "request: the system's share sheet of rfShare was shown. It does not say whether the user shared (Android does not tell). On the web it comes when navigator.share is done; a cancel there is RF_APP_EVENT_REQUEST_FAILED."
   RF_APP_EVENT_PASSWORD_CHOSEN 13 "request, text, secret: the system's password picker of rfRequestPassword closed. text is the account (the user name), secret the password; both are empty when the user cancelled or had no saved password."
+  RF_APP_EVENT_BIOMETRIC 14 "request, biometric, biometry, saved, secret: the answer of rfBiometric."
 end
 
 enum RfLifecycle int32_t "What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app."
@@ -2669,12 +2691,15 @@ struct RfAppEvent stype=RF_STRUCTURE_TYPE_APP_EVENT "Something that happened to 
   RfBool32 reducedMotion ""
   RfBool32 highContrast ""
   uint32_t accentColor "Straight alpha 0xAARRGGBB; 0 when the system has none."
-  uint64_t request "The id rfShowFileDialog, rfOpenUrl, rfShare or rfRequestPassword gave."
+  uint64_t request "The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave."
   const char* text "UTF-8, valid until the next rfNextAppEvent."
   size_t textLength ""
   RfLifecycle lifecycle "RF_APP_EVENT_LIFECYCLE: what happened."
-  const char* secret "RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed."
+  const char* secret "RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_SECRET: the secret's bytes. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed."
   size_t secretLength ""
+  RfBiometricResult biometric "RF_APP_EVENT_BIOMETRIC: what the answer is."
+  RfBiometry biometry "RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: what the device has."
+  RfBool32 saved "RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: 1 when a secret is kept for the service and account."
 end
 
 struct RfSavedStateInfo stype=RF_STRUCTURE_TYPE_SAVED_STATE_INFO "Parameters for rfOpenSavedState."
@@ -3397,6 +3422,38 @@ fn rfListCredentials -> RfResult thread=free read group=credentials "The account
   in const RfCredentialInfo* pInfo ""
   out const char** pAccounts len=pAccountsLength life=next ""
   out size_t* pAccountsLength ""
+end
+
+enum RfBiometricOp int32_t "What rfBiometric does."
+  RF_BIOMETRIC_OP_STATUS 0 "Ask what the device has and if a secret is kept. Never prompts. The answer is RF_BIOMETRIC_RESULT_STATUS."
+  RF_BIOMETRIC_OP_SET 1 "Keep pSecret behind the user's face or finger, in place of the secret (plain or not) kept before. No prompt. The answer is RF_BIOMETRIC_RESULT_SAVED."
+  RF_BIOMETRIC_OP_GET 2 "Read the secret: the system asks the user (Face ID, Touch ID, Optic ID, BiometricPrompt) with reason. The answer is RF_BIOMETRIC_RESULT_SECRET, RF_BIOMETRIC_RESULT_CANCELLED or RF_BIOMETRIC_RESULT_MISSING."
+  RF_BIOMETRIC_OP_DELETE 3 "Remove the secret. No prompt. The answer is RF_BIOMETRIC_RESULT_DELETED or RF_BIOMETRIC_RESULT_MISSING. rfRemoveCredential of the same service and account removes it too."
+end
+
+struct RfBiometricInfo stype=RF_STRUCTURE_TYPE_BIOMETRIC_INFO "Parameters for rfBiometric. Strings are UTF-8 without NUL characters."
+  RfStructureType sType ""
+  const void* pNext ""
+  RfBiometricOp op ""
+  RfCredentialStore store "RF_CREDENTIAL_STORE_SYSTEM: the system's (the Keychain on macOS and iOS, the Android Keystore with BiometricPrompt on Android; none elsewhere: RF_BIOMETRY_NONE, and a set or a get fails). RF_CREDENTIAL_STORE_MEMORY: a store in this process for tests, a device with RF_BIOMETRY_STRONG whose prompt the user always passes."
+  const char* service "What the secret is for: the app's id ('org.example.Notes'). Not empty."
+  size_t serviceLength ""
+  const char* account "The user name."
+  size_t accountLength ""
+  const uint8_t* pSecret len=secretLength nullable "RF_BIOMETRIC_OP_SET: the secret. Else NULL."
+  size_t secretLength ""
+  const char* reason "RF_BIOMETRIC_OP_GET: why the app asks, as the prompt shows it ('Sign in to Notes'). Not empty for a get. iOS also needs NSFaceIDUsageDescription in the Info.plist (scripts/build_ios.sh writes it from RF_IOS_FACE_ID)."
+  size_t reasonLength ""
+  const char* label "RF_BIOMETRIC_OP_SET: what the system's password manager shows. Empty: the service."
+  size_t labelLength ""
+  const char* accessGroup "macOS, iOS: the Keychain access group (as in RfCredentialInfo). Empty: the app's own."
+  size_t accessGroupLength ""
+end
+
+fn rfBiometric -> RfResult thread=owner async=app-event done=RF_APP_EVENT_BIOMETRIC fail=RF_APP_EVENT_REQUEST_FAILED key=pRequest:request group=app "Keep, read or remove a secret behind the user's face or finger ('sign in with Face ID'), or ask what the device has, without waiting: the work runs on a worker thread, so a prompt never blocks the UI thread. The answer is RF_APP_EVENT_BIOMETRIC or RF_APP_EVENT_REQUEST_FAILED with the same request id. A request that fails its checks (no service, a get without a reason) answers RF_APP_EVENT_REQUEST_FAILED at once. docs/guide/credentials.md."
+  in RfApp app ""
+  in const RfBiometricInfo* pInfo ""
+  out uint64_t* pRequest ""
 end
 
 fn rfNextAppEvent -> RfResult thread=owner empty group=app "Take the next app or window event, or RF_EMPTY. The window of an event is alive: the events of a destroyed window are dropped."

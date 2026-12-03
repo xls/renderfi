@@ -124,7 +124,7 @@ running and gets a new window surface.
 | GPU | Vulkan; the CPU renderer with the `cpu-renderer` feature (`ANativeWindow_lock`). The renderer picks a [device profile](../device-profiles.md) from the memory of the Vulkan device and `MemTotal`: a phone with 3 GB or less is `low` (small budgets for pictures, glyphs and kept layers, 3D scenes without multisampling, animations at 60 frames a second at most). The attachments of a 3D scene that are never stored ask for lazily allocated memory |
 | Sound | rf-audio's AAudio host (`libaaudio.so`, API 26 functions and the usage of API 28): one output and one input, the route the system picks; low latency, `f32`, the device's rate; AAudio's own real-time thread. An output's usage comes from `StreamConfig::category`: `MEDIA` by default, `ASSISTANCE_SONIFICATION` for `Ambient` (the sounds of a UI). When the device goes away (headphones out, Bluetooth) a watcher thread opens the stream again with the same format: `DevicesChanged` and `DefaultChanged`, else `StreamLost`. Recording needs `RECORD_AUDIO` (in the manifest); asking the user for it at run time is not done yet. `RF_AUDIO_LOG=1` shows what the host does |
 | Network | rf-net (`fetch`, WebSockets, event streams) and rf-http's HTTPS through Java's stack (`com.renderfi.Net`, `HttpURLConnection`; a TCP connection made TLS, with the host name checked, for `wss://`): Android gives native code no TLS. The blocking calls run on rf-net's threads, attached to the VM and detached when they end. The manifest has `INTERNET` and `usesCleartextTraffic` (so `http://` works as on the other systems; take it out for an app that talks only HTTPS). Methods: GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS, TRACE. See [networking.md](../guide/networking.md) |
-| Logins and secrets | rf-services' `credentials::SystemStore`: secrets sealed with an AES key of the Android Keystore, in files of the app's private folder (`Secrets.java`). The password picker (`Services::pick_password`, C `rfRequestPassword`): the platform's Credential Manager on Android 14 and later, androidx.credentials when it is in the APK (`--jar`). `--associated-domain` adds the app's website (Digital Asset Links). See [credentials.md](../guide/credentials.md) |
+| Logins and secrets | rf-services' `credentials::SystemStore`: secrets sealed with an AES key of the Android Keystore, in files of the app's private folder (`Secrets.java`). The password picker (`Services::pick_password`, C `rfRequestPassword`): the platform's Credential Manager on Android 14 and later, androidx.credentials when it is in the APK (`--jar`). `--associated-domain` adds the app's website (Digital Asset Links). Secrets behind biometry (`Services::biometric`, C `rfBiometric`): a Keystore key pair that only `BiometricPrompt` unlocks (`Biometrics.java`, Android 11 and later). See [credentials.md](../guide/credentials.md) |
 | Languages | The user's languages and regional format (`LocaleList`), read again when the configuration changes |
 | Time zones | rf-intl's `TimeZone::local()` is the zone the user picked (the system property `persist.sys.timezone`, an IANA name such as `Europe/Berlin`); `TZ` comes first when it is set. The zone data is Android's packed `tzdata` file, read in the order of Android's C library: the tzdata module (`/apex/com.android.tzdata/etc/tz/tzdata`), then `/system/usr/share/zoneinfo/tzdata`; before Android 12 first the updates in `/data/misc/zoneinfo/current/tzdata`. A change of the zone shows at the next call |
 
@@ -188,3 +188,33 @@ or a password manager's, with a login saved for the app):
 13. Everything else is as before the text view filled the window: taps and
     drags reach the app, the insets and the keyboard's box are right,
     immersive mode holds, TalkBack is not worse.
+
+### Secrets behind biometry (not run on a phone yet)
+
+An app that calls `Services::biometric` (C: `rfBiometric`). The APK of
+`scripts/build_android.sh` has the `USE_BIOMETRIC` permission and
+`Biometrics.java`. Each step answers with `Event::Biometric` (C:
+`RF_APP_EVENT_BIOMETRIC`) or `Event::Failed`. See
+[credentials.md](../guide/credentials.md#sign-in-with-face-id). The Java
+side was not compiled here (no JDK on the machine that wrote it): build an
+APK first.
+
+1. Status on a phone with a fingerprint enrolled: `Fingerprint`, `saved`
+   false, no prompt. A phone with a strong face sensor too: `Strong`. No
+   finger enrolled, or Android 10 and older: `None`.
+2. Set, then status: `Saved` without a prompt; then `saved` true. The file
+   is in `files/.rf-secrets-bio/` (`adb shell run-as <package> ls -R files`).
+3. Get with a reason: `BiometricPrompt` shows the app's name and the
+   reason; a finger gives `Secret` with the bytes of the set. The UI keeps
+   drawing while the prompt shows.
+4. Get, and Cancel (or back): `Cancelled`. A wrong finger: the prompt says
+   so and stays. Five wrong fingers: `Failed` (locked out).
+5. Enroll another finger in Settings, then status: `saved` false; get:
+   `Missing`, and the file is gone. A new set works again.
+6. Delete: `Deleted`; a second delete: `Missing`. A set, then the plain
+   `SystemStore::delete` (C: `rfRemoveCredential`): a get gives `Missing`,
+   and the key (`renderfi.biometric.*`) is gone.
+7. A set replaces a plain secret of the same service and account
+   (`SystemStore::set`), and the other way round.
+8. In the emulator: Settings > Security > Fingerprint, then
+   `adb -e emu finger touch 1` passes the prompt.

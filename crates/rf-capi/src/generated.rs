@@ -1099,6 +1099,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfGetCredential = rfGetCredential;
         const _: $crate::generated::PFN_rfRemoveCredential = rfRemoveCredential;
         const _: $crate::generated::PFN_rfListCredentials = rfListCredentials;
+        const _: $crate::generated::PFN_rfBiometric = rfBiometric;
         const _: $crate::generated::PFN_rfNextAppEvent = rfNextAppEvent;
         const _: $crate::generated::PFN_rfRun = rfRun;
         const _: $crate::generated::PFN_rfPollEvents = rfPollEvents;
@@ -1259,6 +1260,7 @@ macro_rules! rf_proc_table {
             ("rfBeginTransaction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBeginTransaction, unsafe extern "C" fn()>(rfBeginTransaction) })),
             ("rfBindProperty", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBindProperty, unsafe extern "C" fn()>(rfBindProperty) })),
             ("rfBindStoreQuery", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBindStoreQuery, unsafe extern "C" fn()>(rfBindStoreQuery) })),
+            ("rfBiometric", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfBiometric, unsafe extern "C" fn()>(rfBiometric) })),
             ("rfCanRequestPassword", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCanRequestPassword, unsafe extern "C" fn()>(rfCanRequestPassword) })),
             ("rfCanShare", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCanShare, unsafe extern "C" fn()>(rfCanShare) })),
             ("rfCancel", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCancel, unsafe extern "C" fn()>(rfCancel) })),
@@ -1899,6 +1901,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfGetCredential", "free"),
     ("rfRemoveCredential", "free"),
     ("rfListCredentials", "free"),
+    ("rfBiometric", "owner"),
     ("rfNextAppEvent", "owner"),
     ("rfRun", "owner"),
     ("rfPollEvents", "owner"),
@@ -2566,7 +2569,7 @@ const _: () = {
     assert!(offset_of!(RfWindowState, material) == 60);
     assert!(offset_of!(RfWindowState, maximized) == 64);
     assert!(offset_of!(RfWindowState, shown) == 68);
-    assert!(size_of::<RfAppEvent>() == 120 && align_of::<RfAppEvent>() == 8);
+    assert!(size_of::<RfAppEvent>() == 136 && align_of::<RfAppEvent>() == 8);
     assert!(offset_of!(RfAppEvent, sType) == 0);
     assert!(offset_of!(RfAppEvent, pNext) == 8);
     assert!(offset_of!(RfAppEvent, r#type) == 16);
@@ -2587,6 +2590,9 @@ const _: () = {
     assert!(offset_of!(RfAppEvent, lifecycle) == 96);
     assert!(offset_of!(RfAppEvent, secret) == 104);
     assert!(offset_of!(RfAppEvent, secretLength) == 112);
+    assert!(offset_of!(RfAppEvent, biometric) == 120);
+    assert!(offset_of!(RfAppEvent, biometry) == 124);
+    assert!(offset_of!(RfAppEvent, saved) == 128);
     assert!(size_of::<RfSavedStateInfo>() == 56 && align_of::<RfSavedStateInfo>() == 8);
     assert!(offset_of!(RfSavedStateInfo, sType) == 0);
     assert!(offset_of!(RfSavedStateInfo, pNext) == 8);
@@ -2703,6 +2709,23 @@ const _: () = {
     assert!(offset_of!(RfCredentialInfo, labelLength) == 64);
     assert!(offset_of!(RfCredentialInfo, accessGroup) == 72);
     assert!(offset_of!(RfCredentialInfo, accessGroupLength) == 80);
+    assert!(size_of::<RfBiometricInfo>() == 120 && align_of::<RfBiometricInfo>() == 8);
+    assert!(offset_of!(RfBiometricInfo, sType) == 0);
+    assert!(offset_of!(RfBiometricInfo, pNext) == 8);
+    assert!(offset_of!(RfBiometricInfo, op) == 16);
+    assert!(offset_of!(RfBiometricInfo, store) == 20);
+    assert!(offset_of!(RfBiometricInfo, service) == 24);
+    assert!(offset_of!(RfBiometricInfo, serviceLength) == 32);
+    assert!(offset_of!(RfBiometricInfo, account) == 40);
+    assert!(offset_of!(RfBiometricInfo, accountLength) == 48);
+    assert!(offset_of!(RfBiometricInfo, pSecret) == 56);
+    assert!(offset_of!(RfBiometricInfo, secretLength) == 64);
+    assert!(offset_of!(RfBiometricInfo, reason) == 72);
+    assert!(offset_of!(RfBiometricInfo, reasonLength) == 80);
+    assert!(offset_of!(RfBiometricInfo, label) == 88);
+    assert!(offset_of!(RfBiometricInfo, labelLength) == 96);
+    assert!(offset_of!(RfBiometricInfo, accessGroup) == 104);
+    assert!(offset_of!(RfBiometricInfo, accessGroupLength) == 112);
     assert!(size_of::<RfCodePosition>() == 8 && align_of::<RfCodePosition>() == 4);
     assert!(offset_of!(RfCodePosition, line) == 0);
     assert!(offset_of!(RfCodePosition, column) == 4);
