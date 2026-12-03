@@ -2667,6 +2667,117 @@ after: the same four tests fail in both, at the same case and seeds
 `template_equivalence_tests` with RF_SEED 14232888736938867754 and
 7873582877288490601). They are known.
 
+### 21. What a landing costs apart from its rows (2026-12-03)
+
+Gap 523, third round. The port's real app at 7b95e8f3: one story that
+lands styles 163 nodes in 3.8 to 4.4 ms, about 25 us a node, where a
+page of 20 stories is about 3 us a node. So a landing has a large part
+that is not its rows. The probe shows it too.
+
+**How it was taken apart.** The probe's copy got two switches. `ROWS=n`
+lands only the first n rows of the recorded page, so the slope (one
+more row) and the rest (a landing with no row) come apart. `TWICE=1`
+lands the rows, takes them out and lands them again, and measures the
+second time: what a landing costs when rows like these were seen
+before. The measure is the instructions of the frame, as in section
+20. "Before" is 8394e69b.
+
+| The frame of | Before | Now |
+|---|---|---|
+| Pass 1 with 0 rows | 0.02 M | 0.02 M |
+| Pass 1 with 1 row (2,061 nodes on the page) | 11.5 M | 10.1 M |
+| Pass 1 with 2 rows | 17.7 M | |
+| Pass 1 with 5 rows | 34.9 M | |
+| Pass 1, 20 rows | 130.6 M | 129.2 M |
+| Pass 0, 20 rows into an empty feed | 144.0 M | 139.0 M |
+| Pass 2, 6 rows | 44.7 M | 43.4 M |
+| Pass 3, 1 row (4,659 nodes on the page) | 19.2 M | 17.2 M |
+| Pass 3, the same row a second time | 14.1 M | 12.8 M |
+
+One more row is 6.3 M. So the frame of one row had 5.3 M that are not
+the row's on a page of 2,061 nodes, and about 8 M on a page of 4,659;
+and the row of pass 3 costs 5 M more the first time than the second.
+That is three different things.
+
+**1. A row of a new kind.** The story of pass 3 is the first one with
+a text cover. Rules with `:has(> .np-cv-cover--text)` match its row,
+its stage, its track and its page, so 11 of its nodes have sets of
+rules that no node had before: their rules are matched one by one (42
+of 126 nodes are not in the match memo) and their sheets are made (11
+cascades, each with a copy of the page's map of variables). This is
+the row's own work, done once for a kind of row. It is most of what
+the port sees: its run starts the app anew for each landing, so each
+story it lands is the first of its kind. In an app that runs on, the
+next story of that kind takes its rules and sheets from the first.
+Cut here:
+- The names that a rule needs somewhere on the page are asked by
+  their hashes (`Entry::needs`, `Element::document_may_have_hash`). A
+  rule that was asked again read the text of each name from another
+  place in memory: 2 % of the frame's time, for few instructions.
+- When a new name comes to the page, only the rules that could match
+  nothing are asked again. All rules were.
+- A rule whose subject is `:is(ul, menu)` or `:where(.a, .b)` with no
+  name next to it is filed under each of those names. It was asked of
+  every node that the memo did not know.
+
+**2. Work per kind of new node, times all `:has()` rules.** When
+children come, each `:has()` rule of the sheets is asked whether a new
+node can fit its argument (`has_rules_of_children`). Alike nodes were
+asked once, but each kind of node was asked every rule (150 rules in
+the test page), the same for one row as for five. Now the rules are sorted out once per update: a rule whose
+argument names something that the page does not have is not asked
+(the names in use have the new nodes' names already), and a rule that
+one new node fits is not asked again. Rules asked for one new row of
+the test page: 3,330 before, 786 now.
+
+**3. Work that grows with the page.** Two more things were asked in
+every update: which `@media` rules hold (a look at every rule; kept
+now while the sheets and the window's size stay), and whether a
+`::before` rule reads a variable (a look at every such rule; found
+once now, when the index is made).
+
+**The last row of a list.** Not in the port's page, where the rows
+are not the last children of their parent, but in the test page and
+in most lists: the match memo took a row that is the last child as a
+kind of its own, with all in it, because a rule may read
+`:last-child`. So the last row of each landing was matched rule by
+rule, and a landing of one row was that row. A rule can tell a node
+below a last child from another only when a compound that is not its
+subject asks for the place (`.page:first-child > .cover`). The index
+lists those compounds (`StableInputs::edges_above`), and a first or
+last child that fits none of them is, for the nodes below it, as its
+siblings are (`MatchMemo::chain` gives two numbers: the node's own,
+and the one its children hang on). One new row of the test page: 57
+of 93 nodes known to the memo before, 91 now.
+
+Count test: `one_new_row_costs_its_share_of_five` in
+`src/feed_landing_tests.rs`. On a page that had a landing, one row
+and five rows land; what one row costs more than a fifth of five, in
+rules asked, has a limit (736 now, 3,190 before), and the memo must
+know the row. The limit of rules asked per new node is 5 (16 before).
+
+A thing found on the way: the HTML preset gives `html` its `light`
+class after the first frame. What the match memo kept in the first
+frame is then for another root, so the first rows that land after it
+are matched rule by rule once. The test lands rows once before it
+counts.
+
+Not done:
+
+- The frame of one row is still 10.1 M on the small page, where a
+  row's share is 6.3 M. What is left grows with the positioned nodes
+  of the page, not with the rows that land: `build_layers` makes the
+  list of lifted nodes again after any change of the tree (1.2 M with
+  46 rows), and the display list asks for each lifted node whether it
+  is far from the view (`lifted_far`, 1.1 M). Both want a list that
+  follows the changes, which is a larger change.
+- A row of a new kind: its rules and its sheets are still made. A
+  sheet copies the map of variables of the page for a node that sets
+  one (`resolve_vars`).
+- The times of the real app were not taken here. In the probe the
+  frame of one row is about 2 ms either way; the app's 6 ms for it is
+  not reproduced, as in section 20.
+
 ## Tried, and what came of it
 
 | What | Result |

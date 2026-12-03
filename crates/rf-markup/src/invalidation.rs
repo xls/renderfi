@@ -491,6 +491,24 @@ impl HasRule {
         self.could_match_with(tag, id, classes, &|_| true)
     }
 
+    /// False when no element of a document can fit the argument:
+    /// `may_have(kind, name)` says whether some element of the document
+    /// has the name (it may say yes for one that none has). An engine
+    /// asks this once for a change, and then asks only the rules that are
+    /// left about each element that came ([`HasRule::could_match_with`]):
+    /// the sheets of a large app have `:has()` rules for every screen,
+    /// and most name a class that the page does not have.
+    pub fn could_match_some(&self, may_have: &dyn Fn(crate::Name, &str) -> bool) -> bool {
+        use crate::Name;
+        let Some(arg) = &self.arg else { return true };
+        arg.iter().any(|c| {
+            c.tag.as_ref().is_none_or(|t| may_have(Name::Tag, t))
+                && c.id.as_ref().is_none_or(|i| may_have(Name::Id, i))
+                && c.classes.iter().all(|class| may_have(Name::Class, class))
+                && c.attrs.iter().filter(|a| !matches!(a.name(), "class" | "id")).all(|a| may_have(Name::Attr, a.name()))
+        })
+    }
+
     /// [`HasRule::could_match`] for an element whose attributes are known
     /// too: `has_attr(name)` says whether it has the attribute `name` (it
     /// may say yes for one it does not have). `:has([data-x])` then

@@ -38,8 +38,9 @@ pub(crate) struct Entry {
     /// Names some ancestor must have (see `AncestorFilter`); 0 = none.
     ancestors: [u32; 4],
     /// Names that some element of the document must have for the
-    /// selector to match anything (see `needs`).
-    needs: Box<[(crate::Name, Box<str>)]>,
+    /// selector to match anything (see `needs`), as their hashes
+    /// (`crate::name_hash`): a rule that is asked reads no text.
+    needs: Box<[u32]>,
     /// Of a volatile entry: what the stable inputs decide of its selector
     /// (see `stable_part`). An element that does not match this does not
     /// match the selector. None: every element can.
@@ -54,6 +55,10 @@ pub(crate) struct Entry {
 /// ([`Element::document_may_have`]), and are not tested at all.
 /// The names a selector needs (see `needs`).
 type Needs = Box<[(crate::Name, Box<str>)]>;
+
+fn need_hashes(sel: &Selector) -> Box<[u32]> {
+    needs(sel).iter().map(|(kind, name)| crate::name_hash(*kind, name)).collect()
+}
 
 fn needs(sel: &Selector) -> Needs {
     use crate::Name;
@@ -106,6 +111,40 @@ struct Buckets {
     parts: Vec<u32>,
 }
 
+/// What an entry is filed under in `Buckets`.
+enum Key {
+    Id(String),
+    Class(String),
+    Tag(String),
+}
+
+impl Key {
+    fn of(c: &Compound) -> Option<Key> {
+        let id = c.id.clone().map(Key::Id);
+        id.or_else(|| c.classes.first().cloned().map(Key::Class)).or_else(|| c.tag.clone().map(Key::Tag))
+    }
+
+    fn list<'a>(&self, b: &'a mut Buckets) -> &'a mut Vec<u32> {
+        match self {
+            Key::Id(id) => b.by_id.entry(id.clone()).or_default(),
+            Key::Class(class) => b.by_class.entry(class.clone()).or_default(),
+            Key::Tag(tag) => b.by_tag.entry(tag.clone()).or_default(),
+        }
+    }
+}
+
+/// For a compound with no id, class or tag of its own: the names of an
+/// `:is()` or `:where()` in it, when each of its arguments ends in a
+/// compound with a name (`:is(ul, ol .x, #a)`: `ul`, `.x`, `#a`). An
+/// element that the compound matches has one of them. None: there is no
+/// such pseudo-class (the entry is asked of every element).
+fn keys_of_is(c: &Compound) -> Option<Vec<Key>> {
+    c.pseudo.iter().find_map(|p| match p {
+        PseudoClass::Is(list) | PseudoClass::Where(list) if !list.is_empty() => list.iter().map(|s| s.parts.last().filter(|c| c.part.is_none() && c.generated.is_none() && !c.host).and_then(Key::of)).collect::<Option<Vec<Key>>>(),
+        _ => None,
+    })
+}
+
 impl Buckets {
     /// Every entry in the buckets.
     fn all(&self) -> impl Iterator<Item = &u32> {
@@ -137,6 +176,8 @@ pub(crate) struct Index {
     pub(crate) reach: Reach,
     /// Every compound with a `:has()`, cut down (see `cut_down`).
     has_subjects: Vec<Compound>,
+    /// See `generated_reads_styles`.
+    generated_reads: bool,
     /// Every compound with a state that stands left of a `+` or `~`, cut
     /// down (see `cut_down`).
     sibling_sources: Vec<Compound>,
@@ -625,8 +666,13 @@ impl Index {
     }
 
     /// Is a `::before` or `::after` rule in an `@container`, or does the
-    /// `content` of one read a variable?
+    /// `content` of one read a variable? (Found once, when the index is
+    /// made: it is asked in every update that has new nodes.)
     pub(crate) fn generated_reads_styles(&self) -> bool {
+        self.generated_reads
+    }
+
+    fn find_generated_reads(&self) -> bool {
         let rule = |e: &u32| &self.rules[self.entries[*e as usize].rule as usize];
         self.generated.iter().flat_map(|b| b.all()).map(rule).any(|r| r.container.is_some() || r.declarations.iter().any(|d| d.name == "content" && has_var(&d.value)))
     }
@@ -800,7 +846,7 @@ impl Index {
                 if let Some(g) = last.generated.filter(|g| g.is_text_part()) {
                     // (no node has the tag: the engine asks for these per element)
                     ix.text_pseudo[(g == crate::Generated::FirstLetter) as usize].push(e);
-                    ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel), needs: needs(sel), gate: None });
+                    ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel), needs: need_hashes(sel), gate: None });
                     ix.note_selector(sel);
                     ix.sets.add(sel);
                     continue;
@@ -834,6 +880,13 @@ impl Index {
                     b.by_class.entry(class.clone()).or_default()
                 } else if let Some(tag) = &last.tag {
                     b.by_tag.entry(tag.clone()).or_default()
+                } else if let Some(keys) = keys_of_is(last) {
+                    // (`:is(ul, menu)`, `:where(.a, .b)` with no name next
+                    // to it: under each name, not asked of every element)
+                    for key in &keys[1..] {
+                        key.list(b).push(e);
+                    }
+                    keys[0].list(b)
                 } else {
                     &mut b.universal
                 };
@@ -843,11 +896,12 @@ impl Index {
                 if let Some(g) = &gate {
                     ix.inputs.note(g);
                 }
-                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel), needs: needs(sel), gate });
+                ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel), needs: need_hashes(sel), gate });
                 ix.note_selector(sel);
                 ix.sets.add(sel);
             }
         }
+        ix.generated_reads = ix.find_generated_reads();
         ix.style_queries = ix.containers.iter().any(|q| std::iter::successors(Some(q), |q| q.outer.as_deref()).any(|q| q.size.reads_style()));
         // (the first answers of the `media()` conditions)
         conds.update(viewport, &mut rf_util::FastHasher::default());
@@ -916,7 +970,7 @@ impl Index {
                 }
                 let state = &mut states[e as usize];
                 if *state == 0 {
-                    *state = if entry.needs.iter().all(|(kind, name)| el.document_may_have(*kind, name)) { 1 } else { 2 };
+                    *state = if entry.needs.iter().all(|&h| el.document_may_have_hash(h)) { 1 } else { 2 };
                 }
                 if *state == 2 {
                     continue;

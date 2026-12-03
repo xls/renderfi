@@ -591,12 +591,12 @@ fn the_candidates_of_volatile_rules() {
         assert_eq!(all, some, "node {i}: the rules with the candidates are all the rules");
         counts.push(candidates.len());
     }
-    // list: the root rule, and the last one (`:is()` with a volatile
-    // argument is left out, so nothing is known of it).
+    // list: the root rule. (The last rule is filed under `item` and
+    // `.zzz`, the names of its `:is()`: it is asked of no other element.)
     // item.a: child, is, even, both. item.b: child, even, both (not
     // `after`: nothing of `.a + .b ~` is known from above, so `item` is
-    // asked). note: child, both. item.c (it has `lang`): after, even, both.
+    // asked). note: child. item.c (it has `lang`): after, even, both.
     // item.d: child, is, after, even, both. side (a root too): the root
-    // rule, its own rule, and both.
-    assert_eq!(counts, [2, 5, 4, 2, 3, 5, 3]);
+    // rule and its own rule.
+    assert_eq!(counts, [1, 5, 4, 1, 3, 5, 2]);
 }
