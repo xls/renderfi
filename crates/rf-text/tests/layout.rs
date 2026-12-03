@@ -502,7 +502,7 @@ fn tabs_and_controls() {
 // ---- inline boxes ----------------------------------------------------------
 
 fn boxed(offset: usize, width: f32, height: f32, align: InlineAlign) -> InlineBox {
-    InlineBox { offset, width, height, align }
+    InlineBox { offset, width, height, align, kind: InlineKind::Lead }
 }
 
 fn lay_boxes(fc: &FontCollection, text: &str, boxes: &[InlineBox], max_width: Option<f32>, align: TextAlign) -> TextLayout {
@@ -578,6 +578,99 @@ fn boxes_alone_break_when_nothing_else_fits() {
     assert_eq!(at, [(0, 0.0, 0.0), (0, 40.0, 0.0), (1, 0.0, 12.0)]);
     // lines of boxes only are as tall as the boxes
     assert_eq!((l.width, l.height), (80.0, 24.0));
+}
+
+fn atomic(offset: usize, width: f32) -> InlineBox {
+    InlineBox { offset, width, height: 12.0, align: InlineAlign::Baseline(12.0), kind: InlineKind::Atomic }
+}
+
+fn room(offset: usize, width: f32, kind: InlineKind) -> InlineBox {
+    InlineBox { offset, width, height: 0.0, align: InlineAlign::Baseline(0.0), kind }
+}
+
+fn box_lines(l: &TextLayout) -> Vec<usize> {
+    l.inlines.iter().map(|p| p.line).collect()
+}
+
+// Gap 602: a line breaks before and after an atomic inline (CSS Text 3,
+// 5.1), also with no space there.
+#[test]
+fn atomic_boxes_with_no_space_wrap() {
+    let fc = coll();
+    let b: Vec<InlineBox> = (0..3).map(|_| atomic(0, 40.0)).collect();
+    let opts = |w: f32, word_break: WordBreak| LayoutOptions { max_width: Some(w), word_break, align: TextAlign::Start, align_width: None, ..Default::default() };
+    let l = layout_inline(&fc, &[], &b, &opts(50.0, WordBreak::Normal));
+    assert_eq!(box_lines(&l), [0, 1, 2]);
+    let l = layout_inline(&fc, &[], &b, &opts(90.0, WordBreak::Normal));
+    assert_eq!(box_lines(&l), [0, 0, 1]);
+    // word-break and overflow-wrap do not change the places to break
+    for wb in [WordBreak::KeepAll, WordBreak::BreakAll] {
+        assert_eq!(box_lines(&layout_inline(&fc, &[], &b, &opts(50.0, wb))), [0, 1, 2]);
+    }
+    let l = layout_inline(&fc, &[], &b, &LayoutOptions { keep_words: true, ..opts(50.0, WordBreak::Normal) });
+    assert_eq!(box_lines(&l), [0, 1, 2]);
+    // with no width to break at (white-space: nowrap) they stay on one line
+    let l = layout_inline(&fc, &[], &b, &LayoutOptions { max_width: None, align: TextAlign::Start, align_width: None, ..Default::default() });
+    assert_eq!(box_lines(&l), [0, 0, 0]);
+}
+
+#[test]
+fn atomic_box_breaks_from_letters_with_no_space() {
+    let fc = coll();
+    let text = "abc";
+    let w = width_of(&fc, text);
+    // after the letters
+    let l = lay_boxes(&fc, text, &[atomic(3, 40.0)], Some(w + 10.0), TextAlign::Start);
+    assert_eq!(l.lines.len(), 2);
+    assert_eq!(line_text(text, &l.lines[0]), "abc");
+    assert_eq!((l.inlines[0].line, l.inlines[0].x), (1, 0.0));
+    // before the letters
+    let l = lay_boxes(&fc, text, &[atomic(0, 40.0)], Some(w + 10.0), TextAlign::Start);
+    assert_eq!(l.lines.len(), 2);
+    assert_eq!(l.inlines[0].line, 0);
+    assert_eq!(line_text(text, &l.lines[1]), "abc");
+}
+
+#[test]
+fn atomic_box_holds_on_to_punctuation() {
+    let fc = coll();
+    // "aaa x[box]. yyy": a break between x and the box, none before the full stop
+    let text = "aaa x. yyy";
+    let l = lay_boxes(&fc, text, &[atomic(5, 40.0)], Some(width_of(&fc, "aaa x") + 20.0), TextAlign::Start);
+    assert_eq!(line_text(text, &l.lines[0]), "aaa x");
+    assert_eq!((l.inlines[0].line, l.inlines[0].x), (1, 0.0));
+    assert!(line_text(text, &l.lines[1]).starts_with(". "));
+    // no break after an opening bracket or a no-break space, or before a
+    // hyphen or a no-break space (the first line: where the line breaks
+    // before the box)
+    let room = Some(width_of(&fc, "aaa ") + 30.0);
+    for (text, at, first, holds) in [("aaa (x", 5, "aaa ", false), ("aaa x-y", 5, "aaa x", true), ("aaa x\u{a0}y", 6, "aaa ", false), ("aaa x\u{a0}y", 5, "aaa x", true), ("aaa x\"y", 5, "aaa x", true)] {
+        let l = lay_boxes(&fc, text, &[atomic(at, 40.0)], room, TextAlign::Start);
+        assert_eq!(line_text(text, &l.lines[0]), first, "{text:?}");
+        // the box and the character after it are on one line
+        if holds {
+            let next = l.lines.iter().position(|li| li.start <= at && at < li.end).unwrap();
+            assert_eq!(l.inlines[0].line, next, "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn room_of_spans_goes_with_its_side() {
+    let fc = coll();
+    let text = "ab";
+    let w = width_of(&fc, "a");
+    // "a</span>[box]": the end of the span stays with the a
+    let l = lay_boxes(&fc, text, &[room(1, 5.0, InlineKind::Trail), atomic(1, 40.0)], Some(w + 20.0), TextAlign::Start);
+    assert_eq!(box_lines(&l), [0, 1]);
+    // "[box]<span>b": the start of the span goes with the b
+    let l = lay_boxes(&fc, text, &[atomic(1, 40.0), room(1, 5.0, InlineKind::Lead)], Some(w + 41.0), TextAlign::Start);
+    assert_eq!(box_lines(&l), [0, 1]);
+    assert_eq!(line_text(text, &l.lines[1]), "b");
+    // "<span>[box]</span>b": the box keeps the room on both sides
+    let l = lay_boxes(&fc, text, &[room(1, 5.0, InlineKind::Lead), atomic(1, 40.0), room(1, 5.0, InlineKind::Trail)], Some(w + 51.0), TextAlign::Start);
+    assert_eq!(box_lines(&l), [0, 0, 0]);
+    assert_eq!(line_text(text, &l.lines[1]), "b");
 }
 
 #[test]

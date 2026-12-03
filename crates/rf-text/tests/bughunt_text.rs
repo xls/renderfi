@@ -243,6 +243,7 @@ fn fuzz_layout_nasty_values() {
                     width: *r.pick(&[0.0, 10.0, 500.0, -5.0, f32::NAN]),
                     height: *r.pick(&[0.0, 10.0, 500.0, -5.0, f32::NAN]),
                     align: *r.pick(&[InlineAlign::Top, InlineAlign::Bottom, InlineAlign::Middle, InlineAlign::Baseline(5.0), InlineAlign::Baseline(f32::NAN)]),
+                    kind: *r.pick(&[InlineKind::Lead, InlineKind::Trail, InlineKind::Atomic]),
                 })
                 .collect();
             v.sort_by_key(|b| b.offset);

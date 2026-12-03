@@ -1035,6 +1035,30 @@ pub struct InlineBox {
     pub width: f32,
     pub height: f32,
     pub align: InlineAlign,
+    /// How lines break around the box.
+    pub kind: InlineKind,
+}
+
+/// How a line may break around an [`InlineBox`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InlineKind {
+    /// Room with no place to break of its own, that goes with the text
+    /// after it: the margin, border and padding at the start of an inline
+    /// span, a box out of the flow.
+    #[default]
+    Lead,
+    /// Room with no place to break of its own, that goes with the text
+    /// before it: the margin, border and padding at the end of an inline
+    /// span.
+    Trail,
+    /// An atomic inline (an `inline-block`, an `inline-flex` box, an
+    /// image): a line may break before it and after it, also with no space
+    /// there, as at U+FFFC in UAX #14 (CSS Text 3, 5.1). Not next to
+    /// characters that never start or end a line: a line does not break
+    /// before a `,` `.` `)` `-` `"` or a no-break space after the box, or
+    /// after a `(` `"` or a no-break space before it. Text that does not
+    /// wrap (no width to break at) stays one line.
+    Atomic,
 }
 
 /// Where an [`InlineBox`] ended up.

@@ -1,0 +1,30 @@
+<!-- Gap 602: two buttons with display: inline-flex and width: 100% and no space between them. CSS Text 3 (5.1) has
+     a place to break before and after an atomic inline (an inline-block, an inline-flex box, an image), also
+     with no space there, as UAX #14 has at U+FFFC. renderfi kept both buttons on one line.
+     Where: the Litty port (two full-width buttons, one after the other in the markup).
+     Chromium (the same page): #f [0 0 300x80], #b2 [0 40 300x40]; #g the same with a space; #t [100x60], #t2 and
+     #t3 at x 0, each on a line of its own; #u and #v [100x40], #u1 and #v1 at x 0 on the other line than the
+     letters; #n [100x20], #n1 to #n3 on one line at x 0, 60, 120 (nowrap); the icons #i1 to #i3 at x 0, 32, 64,
+     #i4 and #i5 on the next line at x 0, 32; #p [100x40], #p1 at x 0 on the second line with the full stop (no
+     break before it); #q [100x40], #q2 at x 0 on the second line (word-break and overflow-wrap do not change the
+     places to break). (The spans have a letter: a run of spans with no words is no line in the HTML preset.)
+     renderfi before: #f [0 0 300x40], #b2 at 300,0; #t, #u, #v, #i, #p and #q one line. -->
+<link rel="preset" href="html">
+<body style="margin: 0; font: 16px/20px sans-serif">
+<style>
+  .box { width: 300px }
+  .full { display: inline-flex; width: 100%; height: 40px; padding: 0; border: 0; font: inherit; align-items: center }
+  .narrow { width: 100px }
+  .ib { display: inline-block; width: 60px; height: 20px; background: #888 }
+  .icon { width: 32px; height: 32px; background: #888 }
+</style>
+<div id="f" class="box"><button id="b1" class="full">One</button><button id="b2" class="full">Two</button></div>
+<div id="g" class="box"><button id="c1" class="full">One</button> <button id="c2" class="full">Two</button></div>
+<div id="t" class="narrow"><span id="t1" class="ib">A</span><span id="t2" class="ib">A</span><span id="t3" class="ib">A</span></div>
+<div id="u" class="narrow">abcdef<span id="u1" class="ib">A</span></div>
+<div id="v" class="narrow"><span id="v1" class="ib">A</span>abcdef</div>
+<div id="n" class="narrow" style="white-space: nowrap"><span id="n1" class="ib">A</span><span id="n2" class="ib">A</span><span id="n3" class="ib">A</span></div>
+<div id="i" class="narrow"><img id="i1" class="icon" alt=""><img id="i2" class="icon" alt=""><img id="i3" class="icon" alt=""><img id="i4" class="icon" alt=""><img id="i5" class="icon" alt=""></div>
+<div id="p" class="narrow">abcdef<span id="p1" class="ib">A</span>.</div>
+<div id="q" class="narrow" style="word-break: break-all; overflow-wrap: anywhere"><span id="q1" class="ib">A</span><span id="q2" class="ib">A</span></div>
+</body>

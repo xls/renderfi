@@ -39,47 +39,50 @@
 
 use crate::*;
 
-const F_SPACE: u16 = 1;
-const F_BREAK_AFTER: u16 = 2;
-const F_NO_BREAK_BEFORE: u16 = 4;
-const F_CJK: u16 = 8;
-const F_MARK: u16 = 16;
-const F_TERM: u16 = 32;
-const F_DIGIT: u16 = 64;
+const F_SPACE: u32 = 1;
+const F_BREAK_AFTER: u32 = 2;
+const F_NO_BREAK_BEFORE: u32 = 4;
+const F_CJK: u32 = 8;
+const F_MARK: u32 = 16;
+const F_TERM: u32 = 32;
+const F_DIGIT: u32 = 64;
 /// Continuation glyph: a later character of a ligature.
-const F_LIG: u16 = 128;
+const F_LIG: u32 = 128;
 /// Never part of a substitution (tabs, controls).
-const F_NOSUB: u16 = 256;
+const F_NOSUB: u32 = 256;
 /// An inline box (no glyph). The boxes are in text order, so the n-th such
 /// item is the n-th box.
-const F_INLINE: u16 = 512;
+const F_INLINE: u32 = 512;
 /// Items that end a substitution run.
 /// Most system fonts one layout call can use.
 const MAX_SYSTEM_FONTS: usize = 32;
 /// (`F_LIG` is in it for the clusters of the cluster fallback, which are
 /// joined before the substitutions.)
-const NOSUB_MASK: u16 = F_SPACE | F_MARK | F_TERM | F_NOSUB | F_SMALL | F_LIG;
+const NOSUB_MASK: u32 = F_SPACE | F_MARK | F_TERM | F_NOSUB | F_SMALL | F_LIG;
 /// A later character of a grapheme cluster that is not a combining mark
 /// (part of an emoji sequence, a Hangul jamo, a spacing mark).
-const F_CONT: u16 = 1024;
+const F_CONT: u32 = 1024;
 /// A joiner or variation selector: never drawn.
-const F_IGNORABLE: u16 = 2048;
+const F_IGNORABLE: u32 = 2048;
 /// With `F_IGNORABLE`: a ligature may form across it (all but U+200C, the
 /// non-joiner, which is there to stop that).
-const F_SKIP: u16 = 4096;
+const F_SKIP: u32 = 4096;
 /// Items that can not start a line or a caret unit.
-const INNER_MASK: u16 = F_MARK | F_LIG | F_CONT | F_HYPH;
+const INNER_MASK: u32 = F_MARK | F_LIG | F_CONT | F_HYPH;
 /// A tab: its advance is the distance of the tab stops, and where it ends
 /// is found when its line is placed (`tab_to_stop`).
-const F_TAB: u16 = 8192;
+const F_TAB: u32 = 8192;
 /// A capital letter drawn at [`SMALL_CAPS_SCALE`] of the size: a small
 /// capital made for a font that has none (`caps_glyph`).
-const F_SMALL: u16 = 16384;
+const F_SMALL: u32 = 16384;
 /// A place to break inside a word that `hyphens: auto` found: an item
 /// with no width and no text of its own after a letter (it has the
 /// letter's cluster). A line that breaks after it shows a hyphen, as at a
 /// soft hyphen (`hyphenate`).
-const F_HYPH: u16 = 32768;
+const F_HYPH: u32 = 32768;
+/// A line may break before this item: it is next to an atomic inline box
+/// ([`InlineKind::Atomic`], see `atomic_breaks`).
+const F_BOX_BREAK: u32 = 1 << 16;
 
 #[derive(Clone, Copy)]
 struct Item {
@@ -91,7 +94,7 @@ struct Item {
     /// Index into `spans`, or `spans.len()` for the default style.
     style: u32,
     glyph: u16,
-    flags: u16,
+    flags: u32,
 }
 
 struct FontData<'a> {
@@ -148,7 +151,7 @@ fn is_cjk(c: char) -> bool {
 }
 
 #[inline]
-fn classify(c: char) -> u16 {
+fn classify(c: char) -> u32 {
     if c.is_ascii_alphabetic() {
         return 0;
     }
@@ -190,7 +193,7 @@ fn is_small_kana(c: char) -> bool {
 /// gets here.
 #[cold]
 #[inline(never)]
-fn line_break_flags(ch: char, flags: u16, mode: LineBreak) -> u16 {
+fn line_break_flags(ch: char, flags: u32, mode: LineBreak) -> u32 {
     match mode {
         // (break-all does the rest: `Rules::all`)
         LineBreak::Anywhere => flags & !F_NO_BREAK_BEFORE,
@@ -205,7 +208,7 @@ fn line_break_flags(ch: char, flags: u16, mode: LineBreak) -> u16 {
 struct Rules {
     /// The flags that allow a break between two items when either has
     /// one: `F_CJK`; none with `keep-all`; every item with `break-all`.
-    between: u16,
+    between: u32,
     /// Every item may be broken before (`break-all`).
     all: bool,
     keep_words: bool,
@@ -232,7 +235,7 @@ fn can_break_before(rules: Rules, prev: &Item, cur: &Item) -> bool {
         // (with `break-spaces` a line may break after every space)
         return rules.break_spaces && prev.flags & F_SPACE != 0 && cur.flags & (F_TERM | INNER_MASK) == 0;
     }
-    if prev.flags & F_SPACE != 0 {
+    if (prev.flags & F_SPACE) | (cur.flags & F_BOX_BREAK) != 0 {
         return true;
     }
     if prev.flags & F_BREAK_AFTER != 0 && cur.flags & F_DIGIT == 0 {
@@ -706,6 +709,9 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
     push_inlines(&mut items, usize::MAX, end_style);
     push_term(&mut items, text_len, end_style, ctx);
     para_ends.push(items.len());
+    if inlines.iter().any(|b| b.kind == InlineKind::Atomic) {
+        atomic_breaks(spans, inlines, &mut items);
+    }
     // `hyphens: auto`: the places to break inside words (text with
     // right-to-left parts is not hyphenated)
     if options.hyphenate && !bidi_on && hyphenate(ctx, spans, &mut items, &mut para_ends) {
@@ -724,6 +730,89 @@ fn shape(ctx: &Ctx, options: &LayoutOptions) -> Parts {
     let attached = if marks || clusters { attach_marks(ctx, &mut items) } else { Vec::new() };
     apply_kerning(ctx, &mut items);
     Parts { items, para_ends, bidi: bidi_text, attached, text_len, shy, bidi_on }
+}
+
+/// Mark the places to break around atomic inline boxes with `F_BOX_BREAK`
+/// (CSS Text 3, 5.1: a soft wrap opportunity before and after an atomic
+/// inline; UAX #14 treats it as U+FFFC, class CB). The room at the start
+/// of a span goes with what follows it and the room at the end of a span
+/// with what is before it, so a break goes before the one and after the
+/// other. A line does not break next to characters that hold on to their
+/// neighbours: after an opening bracket, a quotation mark or a no-break
+/// space; before a closing mark, a hyphen, a quotation mark or a no-break
+/// space.
+#[cold]
+#[inline(never)]
+fn atomic_breaks(spans: &[Span], inlines: &[InlineBox], items: &mut [Item]) {
+    // the kind of each box item (`None`: text)
+    let mut kinds = Vec::with_capacity(items.len());
+    let mut next = 0usize;
+    for it in items.iter() {
+        kinds.push((it.flags & F_INLINE != 0).then(|| {
+            next += 1;
+            inlines.get(next - 1).map_or(InlineKind::Lead, |b| b.kind)
+        }));
+    }
+    let ch = |at: usize| -> Option<char> {
+        let mut base = 0;
+        for s in spans {
+            if at < base + s.text.len() {
+                return s.text.get(at - base..)?.chars().next();
+            }
+            base += s.text.len();
+        }
+        None
+    };
+    let lead = |i: usize| matches!(kinds[i], Some(InlineKind::Lead));
+    let trail = |i: usize| matches!(kinds[i], Some(InlineKind::Trail));
+    // (opening brackets and quotation marks: UAX #14 classes OP and QU)
+    let holds_after = |x: char| matches!(x, '(' | '[' | '{' | '\u{2018}' | '\u{201C}' | '\u{00AB}' | '\u{00BB}' | '"' | '\'') || glue(x);
+    // (quotation marks; the closing brackets and marks have F_NO_BREAK_BEFORE)
+    let holds_before = |x: char| matches!(x, '"' | '\'' | '\u{2019}' | '\u{201D}' | '\u{00AB}' | '\u{00BB}') || glue(x);
+    let n = items.len();
+    for k in 0..n {
+        if kinds[k] != Some(InlineKind::Atomic) {
+            continue;
+        }
+        // before the box and the room of spans that start with it
+        let mut j = k;
+        while j > 0 && lead(j - 1) {
+            j -= 1;
+        }
+        let mut q = j;
+        while q > 0 && trail(q - 1) {
+            q -= 1;
+        }
+        let before_ok = q > 0 && {
+            let p = &items[q - 1];
+            p.flags & F_TERM == 0 && (kinds[q - 1].is_some() || ch(p.cluster).is_none_or(|x| !holds_after(x)))
+        };
+        if j > 0 && before_ok {
+            items[j].flags |= F_BOX_BREAK;
+        }
+        // after the box and the room of spans that end with it
+        let mut j = k + 1;
+        while j < n && trail(j) {
+            j += 1;
+        }
+        let mut q = j;
+        while q < n && lead(q) {
+            q += 1;
+        }
+        let Some(it) = items.get(q) else { continue };
+        let after_ok = kinds[q].is_some()
+            || (it.flags & (F_SPACE | F_TERM | F_NO_BREAK_BEFORE | F_BREAK_AFTER | INNER_MASK) == 0 && ch(it.cluster).is_none_or(|x| !holds_before(x)));
+        if j < n && after_ok {
+            items[j].flags |= F_BOX_BREAK;
+        }
+    }
+}
+
+/// No-break spaces and joiners (UAX #14 class GL and WJ): no line break on
+/// either side.
+#[inline]
+fn glue(c: char) -> bool {
+    matches!(c, '\u{00A0}' | '\u{202F}' | '\u{2007}' | '\u{2060}' | '\u{FEFF}' | '\u{034F}' | '\u{180E}')
 }
 
 /// Break shaped text into lines and place them: the wrap width, the

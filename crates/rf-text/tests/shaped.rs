@@ -5,7 +5,7 @@
 //! breaks), several spans, boxes in the text, every option.
 //! `RF_SEED` and `RF_CASES` run other cases.
 
-use rf_text::{Caps, Direction, Features, Font, FontCollection, InlineAlign, InlineBox, LayoutOptions, Span, TextAlign, TabSize, TextStyle, WordBreak, layout_inline_features, shape};
+use rf_text::{Caps, Direction, Features, Font, FontCollection, InlineAlign, InlineBox, InlineKind, LayoutOptions, Span, TextAlign, TabSize, TextStyle, WordBreak, layout_inline_features, shape};
 use rf_util::Rng;
 
 fn font(path: &str) -> Font {
@@ -70,7 +70,7 @@ fn lines_of_shaped_text_are_the_lines_of_a_layout() {
         let all: String = texts.concat();
         let boxes: Vec<InlineBox> = offsets
             .into_iter()
-            .map(|o| InlineBox { offset: if o >= all.len() { o } else { all.floor_char_boundary(o) }, width: 10.0 + r.below(40) as f32, height: 8.0 + r.below(30) as f32, align: *r.pick(&[InlineAlign::Baseline(12.0), InlineAlign::Top, InlineAlign::Bottom, InlineAlign::Middle]) })
+            .map(|o| InlineBox { offset: if o >= all.len() { o } else { all.floor_char_boundary(o) }, width: 10.0 + r.below(40) as f32, height: 8.0 + r.below(30) as f32, align: *r.pick(&[InlineAlign::Baseline(12.0), InlineAlign::Top, InlineAlign::Bottom, InlineAlign::Middle]), kind: *r.pick(&[InlineKind::Lead, InlineKind::Trail, InlineKind::Atomic]) })
             .collect();
         let base = LayoutOptions {
             direction: *r.pick(&[Direction::Ltr, Direction::Ltr, Direction::Rtl, Direction::Auto]),

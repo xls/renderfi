@@ -12,7 +12,7 @@ use rf_core::{Atom, Context, NodeId, TypeId, Value, atoms};
 use rf_layout as L;
 use rf_markup::{AncestorFilter, Change, Declaration, Element, Invalidation, StyleIndex, Targets, Vars};
 use rf_render::{DisplayList, Fill, GlyphInstance, Rect, Transform, with_opacity};
-use rf_text::{FontCollection, FontId, InlineAlign, InlineBox, LayoutOptions, Span, TextLayout};
+use rf_text::{FontCollection, FontId, InlineAlign, InlineBox, InlineKind, LayoutOptions, Span, TextLayout};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -2731,7 +2731,9 @@ struct Pieces<'a> {
     /// node). `NodeId::NULL` is the room at one end of a span with a
     /// margin, a border or padding: its width is the next of `gaps`.
     inlines: Vec<(usize, NodeId)>,
-    gaps: Vec<f32>,
+    /// The width of each such room, and the side it goes with when a line
+    /// breaks there (the start of a span goes with what follows it).
+    gaps: Vec<(f32, InlineKind)>,
     /// The spans that draw a box (a background or a border): (node, first
     /// byte, end byte of their text and the text of what is inside them).
     boxed: Vec<(NodeId, usize, usize)>,
@@ -2817,13 +2819,16 @@ fn inline_corner(content: Rect, text: &TextStyle, at: &rf_text::InlinePos, b: Op
 }
 
 /// The boxes of a text node for rf-text: each child's box at its offset.
-fn boxes_at(inlines: &[(usize, NodeId)], gaps: &[f32], get: impl Fn(NodeId) -> Option<InlineBox>) -> Vec<InlineBox> {
+fn boxes_at(inlines: &[(usize, NodeId)], gaps: &[(f32, InlineKind)], get: impl Fn(NodeId) -> Option<InlineBox>) -> Vec<InlineBox> {
     let mut gaps = gaps.iter();
     inlines
         .iter()
         .filter_map(|&(offset, c)| match c {
             // (the room at an end of a span: a box with no height)
-            NodeId::NULL => Some(InlineBox { offset, width: *gaps.next()?, height: 0.0, align: InlineAlign::Baseline(0.0) }),
+            NodeId::NULL => {
+                let &(width, kind) = gaps.next()?;
+                Some(InlineBox { offset, width, height: 0.0, align: InlineAlign::Baseline(0.0), kind })
+            }
             c => Some(InlineBox { offset, ..get(c)? }),
         })
         .collect()
@@ -3581,7 +3586,8 @@ impl TextCache {
             sig.extend_from_slice(&(b.offset as u64).to_le_bytes());
             sig.extend_from_slice(&b.width.to_bits().to_le_bytes());
             sig.extend_from_slice(&b.height.to_bits().to_le_bytes());
-            sig.push(kind);
+            // (the align in the low bits, how lines break around it above)
+            sig.push(kind | (b.kind as u8) << 2);
             sig.extend_from_slice(&up.to_bits().to_le_bytes());
         }
         (sig, extra)
@@ -4065,7 +4071,7 @@ fn add_pieces<'a>(
         // the room at the start of a span with a margin, a border or padding
         if edges[0] > 0.0 {
             out.inlines.push((begin, NodeId::NULL));
-            out.gaps.push(edges[0]);
+            out.gaps.push((edges[0], InlineKind::Lead));
         }
         *at += text.len();
         out.list.push(Piece { text, style, node: c });
@@ -4074,7 +4080,7 @@ fn add_pieces<'a>(
         }
         if edges[1] > 0.0 {
             out.inlines.push((*at, NodeId::NULL));
-            out.gaps.push(edges[1]);
+            out.gaps.push((edges[1], InlineKind::Trail));
         }
         if boxed {
             out.boxed.push((c, begin, *at));
@@ -4178,7 +4184,8 @@ fn item_gaps(out: &mut Pieces, gap: f32, out_of_flow: impl Fn(NodeId) -> bool) {
     }
     let text: String = out.list.iter().map(|p| &*p.text).collect();
     let mut gaps = out.gaps.iter();
-    let mut all: Vec<(usize, NodeId, f32)> = out.inlines.iter().map(|&(at, c)| (at, c, if c == NodeId::NULL { gaps.next().copied().unwrap_or(0.0) } else { 0.0 })).collect();
+    let none = (0.0, InlineKind::Lead);
+    let mut all: Vec<(usize, NodeId, (f32, InlineKind))> = out.inlines.iter().map(|&(at, c)| (at, c, if c == NodeId::NULL { gaps.next().copied().unwrap_or(none) } else { none })).collect();
     all.sort_by_key(|e| e.0);
     let words = |a: usize, b: usize| text.get(a.min(b)..b).is_some_and(|t| !t.trim_ascii().is_empty());
     let mut with = Vec::with_capacity(all.len() * 2);
@@ -4187,20 +4194,20 @@ fn item_gaps(out: &mut Pieces, gap: f32, out_of_flow: impl Fn(NodeId) -> bool) {
         if e.1 != NodeId::NULL && !out_of_flow(e.1) {
             if words(cursor, e.0) {
                 if item {
-                    with.push((cursor, NodeId::NULL, gap));
+                    with.push((cursor, NodeId::NULL, (gap, InlineKind::Lead)));
                 }
                 item = true;
             }
             cursor = e.0;
             if item {
-                with.push((e.0, NodeId::NULL, gap));
+                with.push((e.0, NodeId::NULL, (gap, InlineKind::Lead)));
             }
             item = true;
         }
         with.push(e);
     }
     if item && words(cursor, text.len()) {
-        with.push((cursor, NodeId::NULL, gap));
+        with.push((cursor, NodeId::NULL, (gap, InlineKind::Lead)));
     }
     // (stable: a room after a box at the same place stays after it)
     with.sort_by_key(|e| e.0);
@@ -5892,7 +5899,15 @@ impl<'a> Adapter<'a> {
         // (an absolute or fixed box takes no room: the line only says
         // where it would be, its static position)
         let out = self.computed(child).is_some_and(|cs| cs.layout.position.out_of_flow());
-        let bx = if out { InlineBox { offset: 0, width: 0.0, height: 0.0, align: InlineAlign::Top } } else { InlineBox { offset: 0, width: w, height: h, align } };
+        // (a box in the flow of a line is an atomic inline: a line may
+        // break before and after it, also with no space there (gap 602);
+        // the items of a flex row keep the breaks they had)
+        let kind = if item.is_some() { InlineKind::Lead } else { InlineKind::Atomic };
+        let bx = if out {
+            InlineBox { offset: 0, width: 0.0, height: 0.0, align: InlineAlign::Top, kind: InlineKind::Lead }
+        } else {
+            InlineBox { offset: 0, width: w, height: h, align, kind }
+        };
         let c = InlineChild { bx, margin: (px(m.left), px(m.top)), across: px(m.left) + px(m.right), natural: natural.unwrap_or(r.width), limit, fill };
         self.inline.borrow_mut().insert(child, c);
         c
