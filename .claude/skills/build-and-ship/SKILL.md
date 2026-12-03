@@ -160,6 +160,7 @@ scripts/build_android.sh showcase --sim --run --headless    # agents and CI: the
 scripts/build_android.sh showcase --device --run --log      # the phone over adb; --log shows logcat
 ```
 
+- On Windows run `scripts\build_android.cmd` or `scripts\build_android.ps1`: same options and variables (the SDK's Windows tools; Python 3 and a JDK are needed).
 - `scripts/build_android.sh` builds the package as `lib<bin>.so`, makes `out/android/<bin>.apk` (the manifest, the Java activity of `crates/rf-platform/android` compiled with `javac` and `d8`, no Gradle), signs it with the debug key, and installs and starts it. `RF_*` variables reach the app through the system property `debug.renderfi.env`.
 - The app's icon: `RF_ANDROID_RES=res` (Android Studio's res folder: `mipmap-*/ic_launcher.png`, `ic_launcher_round.png`, the adaptive icon in `mipmap-anydpi-v26`, `values/ic_launcher_background.xml`; the manifest gets `android:icon` and, when there is one, `android:roundIcon`) or `RF_ANDROID_ICON=icon.png` (one square PNG of at least 192 pixels, scaled to the five mipmap sizes by rf-image's `png_icon` example). Not both. No variable: the system's default icon.
 - Every app runs as it is: rf-platform runs the program's `main` on a thread of its own. One window per app; renderfi draws menus and pickers inside it. The renderer is Vulkan; the CPU renderer only with `cpu-renderer`.
