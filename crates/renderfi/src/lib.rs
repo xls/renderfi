@@ -2283,6 +2283,8 @@ mod observe_tests;
 #[cfg(test)]
 mod motion_events_tests;
 #[cfg(test)]
+mod sleep_tests;
+#[cfg(test)]
 mod columns_tests;
 #[cfg(test)]
 mod display_tests;

@@ -252,6 +252,17 @@ impl Easing {
         })
     }
 
+    /// The output never leaves 0 to 1: a value in between stays between
+    /// the two values it blends (no curve that overshoots).
+    pub fn stays_between(self) -> bool {
+        match self {
+            Easing::Linear | Easing::Steps(_) | Easing::StepsStart(_) => true,
+            // (a cubic Bezier stays inside the hull of its points)
+            Easing::CubicBezier(_, y1, _, y2) => (0.0..=1.0).contains(&y1) && (0.0..=1.0).contains(&y2),
+            Easing::Points(_) => self.points().iter().all(|p| (0.0..=1.0).contains(&p.1)),
+        }
+    }
+
     /// The points of a `linear(...)` easing as (input, output) pairs;
     /// empty for the other kinds.
     pub fn points(self) -> Vec<(f32, f32)> {
@@ -1901,7 +1912,7 @@ pub(crate) struct VarInputs<'a> {
 }
 
 /// What `apply` found.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Running {
     pub any: bool,
     pub layout: bool,
@@ -1912,6 +1923,110 @@ pub(crate) struct Running {
     /// The fields (bits by their index in `FIELDS`) that keyframes set in
     /// this frame.
     pub fields: u128,
+    /// How far the moving transform can take the node (see [`Reach`]).
+    pub moves: Moves,
+    /// An animation in its delay will move the transform or the layout.
+    pub waits_to_move: bool,
+}
+
+/// How far a moving transform can take a node, over all its values.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Moves {
+    /// Nothing moves the transform.
+    #[default]
+    Still,
+    /// One animation or transition moves the `transform` list, within this.
+    Within(Reach),
+    /// Not known: more than one moves it, or it moves in a way that
+    /// `Reach` does not know.
+    Anywhere,
+}
+
+impl Moves {
+    pub(crate) fn and(self, other: Moves) -> Moves {
+        match (self, other) {
+            (Moves::Still, m) | (m, Moves::Still) => m,
+            _ => Moves::Anywhere,
+        }
+    }
+
+    /// For the values `values` of a `transform` list, blended with `easing`.
+    fn of<'a>(values: impl Iterator<Item = &'a Val> + Clone, easing: Easing) -> Moves {
+        let lists = values.clone().map(|v| match v {
+            Val::T(l) => Some(&**l),
+            _ => None,
+        });
+        if !easing.stays_between() || lists.clone().any(|l| l.is_none()) {
+            return Moves::Anywhere;
+        }
+        Reach::of(lists.flatten()).map_or(Moves::Anywhere, Moves::Within)
+    }
+}
+
+/// What a `transform` list that moves between some values can do to the
+/// node's box: per place in the list, the longest move, the largest scale,
+/// or a turn (by any angle). Blended lists of one shape (the same kind of
+/// function in each place) have numbers between those of the values, so
+/// this holds for every frame. A node that sleeps because it cannot be
+/// seen (frame.rs, `sleep_pass`) can be left alone while all it can reach
+/// is out of view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Reach([Step; TransformList::MAX]);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Step {
+    #[default]
+    None,
+    /// The largest move of each part (px, and % of the border box).
+    Move { x: f32, y: f32, x_percent: f32, y_percent: f32 },
+    Turn,
+    /// The largest scale, on either axis.
+    Scale(f32),
+}
+
+impl Reach {
+    /// `None`: a value has a function of another kind (skew, a matrix, 3D),
+    /// or the lists do not have one shape (they blend through matrices).
+    fn of<'a>(lists: impl Iterator<Item = &'a TransformList>) -> Option<Reach> {
+        let mut steps = [Step::None; TransformList::MAX];
+        for list in lists {
+            for (step, f) in steps.iter_mut().zip(&list.0) {
+                *step = match (*step, *f) {
+                    (s, TransformFn::None) => s,
+                    (Step::None | Step::Move { .. }, TransformFn::Translate { x, y, x_percent, y_percent }) => {
+                        let (a, b, c, d) = match *step {
+                            Step::Move { x, y, x_percent, y_percent } => (x, y, x_percent, y_percent),
+                            _ => (0.0, 0.0, 0.0, 0.0),
+                        };
+                        Step::Move { x: a.max(x.abs()), y: b.max(y.abs()), x_percent: c.max(x_percent.abs()), y_percent: d.max(y_percent.abs()) }
+                    }
+                    (Step::None | Step::Turn, TransformFn::Rotate(_)) => Step::Turn,
+                    (Step::None, TransformFn::Scale(x, y)) => Step::Scale(x.abs().max(y.abs()).max(1.0)),
+                    (Step::Scale(s), TransformFn::Scale(x, y)) => Step::Scale(s.max(x.abs()).max(y.abs())),
+                    _ => return None,
+                };
+            }
+        }
+        // (a place that some lists leave out is still, `1` for a scale:
+        // the max with 1 above holds it)
+        Some(Reach(steps))
+    }
+
+    /// (a, b) for a border box `width x height`: every point at a distance
+    /// `d` from the transform's origin is, in every frame, at most
+    /// `a * d + b` from it.
+    pub(crate) fn factors(&self, width: f32, height: f32) -> (f32, f32) {
+        // the list reads like nested boxes: the last function applies first
+        let (mut a, mut b) = (1.0f32, 0.0f32);
+        for step in self.0.iter().rev() {
+            match *step {
+                Step::None | Step::Turn => {}
+                Step::Move { x, y, x_percent, y_percent } => b += (x + x_percent * width / 100.0).hypot(y + y_percent * height / 100.0),
+                Step::Scale(s) => (a, b) = (a * s, b * s),
+            }
+        }
+        (a, b)
+    }
 }
 
 /// The transitions `old` of `node` were dropped before their end.
@@ -2117,6 +2232,10 @@ impl Animator {
                     running.any = true;
                     running.layout |= is_layout(t.field);
                     running.transform |= is_transform(t.field);
+                    if is_transform(t.field) {
+                        let moves = if FIELDS[t.field].name == "transform" { Moves::of([&t.from, &t.to].into_iter(), t.easing) } else { Moves::Anywhere };
+                        running.moves = running.moves.and(moves);
+                    }
                 }
                 !done
             });
@@ -2236,6 +2355,9 @@ impl Animator {
             let (p, finished) = match phase {
                 Phase::Waiting => {
                     running.any |= !a.paused;
+                    // (when its delay ends it may move the node: a node that
+                    // sleeps would not see that)
+                    running.waits_to_move |= !a.paused && kf.frames.iter().flat_map(|(_, ds)| ds).any(|d| FIELDS.iter().position(|x| x.name == d.name).is_some_and(|f| is_transform(f) || is_layout(f)));
                     continue;
                 }
                 Phase::Over => continue,
@@ -2246,6 +2368,9 @@ impl Animator {
             apply_keyframes(cs, kf, p, a.easing, a.composition, env, &mut fields);
             running.layout |= fields.layout;
             running.transform |= fields.transform && !finished;
+            if fields.transform && !finished {
+                running.moves = running.moves.and(fields.moves);
+            }
             running.origin |= fields.origin;
             running.fields |= fields.fields;
         }
@@ -3022,6 +3147,12 @@ fn apply_keyframes(cs: &mut ComputedStyle, kf: &rf_markup::Keyframes, p: f32, ea
             points.push((1.0, own));
         }
         let (i, t) = segment(&points, p);
+        if is_transform(f) {
+            // (only a `transform` list is known; its origin, the single
+            // properties and a motion path may move it anywhere)
+            let moves = if name == "transform" { Moves::of(points.iter().map(|p| &p.1), easing) } else { Moves::Anywhere };
+            running.moves = running.moves.and(moves);
+        }
         let value = lerp(&points[i - 1].1, &points[i].1, easing.apply(t));
         let unknown = value.is_unknown();
         (FIELDS[f].set)(cs, value);

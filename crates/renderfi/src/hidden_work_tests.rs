@@ -350,18 +350,7 @@ fn known(sec: &Section, mut rows: Rows) -> (Rows, bool, bool) {
         rows.badge = false;
         any &= sec.hide != Hide::Far;
     }
-    (known_moving(rows), observed, any)
-}
-
-/// `known` for what moves.
-fn known_moving(mut rows: Rows) -> Rows {
-    if rf_util::env::on("RF_KNOWN") {
-        return rows;
-    }
-    // Animations of nodes that are not on screen run in every frame: their
-    // styles, layouts and paint (RF_SEED=6628638513270761569).
-    (rows.spin, rows.pulse) = (false, false);
-    rows
+    (rows, observed, any)
 }
 
 /// Writes a page in its language.
@@ -576,8 +565,8 @@ impl Out<'_> {
         }
         o.open("sec", Some("tail"));
         let extra_tail = if extra && page.tail { 3 * EXTRA } else { 0 };
-        for i in 0..FILLER + extra_tail {
-            let rows = if i < FILLER { page.tail_rows } else { known_moving(page.tail_rows) };
+        for _ in 0..FILLER + extra_tail {
+            let rows = page.tail_rows;
             if page.tail_cv {
                 o.open("tail-cv", None);
             }

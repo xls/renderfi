@@ -938,6 +938,18 @@ fn intersection(a: Bounds, b: Bounds) -> Bounds {
     [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
 }
 
+/// All that `b` can reach under a transform that moves within `reach`
+/// (`FrameState::reach_of`): a square around the transform's origin.
+fn reach_square(b: Bounds, reach: [f32; 4]) -> Bounds {
+    let [a, shift, x, y] = reach;
+    let d = (b[0] - x).abs().max((b[2] - x).abs()).hypot((b[1] - y).abs().max((b[3] - y).abs()));
+    let r = a * d + shift;
+    if !r.is_finite() {
+        return ALL;
+    }
+    [x - r, y - r, x + r, y + r]
+}
+
 /// True when `ink` (layout coordinates), moved by `off`, is all outside `clip`.
 fn outside(ink: Bounds, off: (f32, f32), clip: Bounds) -> bool {
     ink[0] - off.0 - CULL_MARGIN >= clip[2] || ink[2] - off.0 + CULL_MARGIN <= clip[0] || ink[1] - off.1 - CULL_MARGIN >= clip[3] || ink[3] - off.1 + CULL_MARGIN <= clip[1]
@@ -1679,6 +1691,13 @@ pub(crate) struct FrameState {
     /// Nodes whose custom properties move (`move_vars`): what those change
     /// below the node is not known, so such a node does not sleep.
     var_movers: FastSet<NodeId>,
+    /// Nodes whose `transform` list moves in an animation or a transition
+    /// in a known way: how far it can take them (`reach_of`). Their ink
+    /// (`ink_of`) holds every frame, so they may sleep out of view.
+    reaches: FastMap<NodeId, crate::animate::Reach>,
+    /// Nodes with an animation in its delay that will move their transform
+    /// or layout: they do not sleep.
+    will_move: FastSet<NodeId>,
     /// Transforms the app changes from code in frame after frame.
     code_moves: crate::animate::CodeMoves,
     /// Nodes that glide to a new place (`transition: layout ...`).
@@ -7474,6 +7493,12 @@ impl FrameState {
                 if !self.poses.is_empty() {
                     self.poses.remove(&n);
                 }
+                if !self.reaches.is_empty() {
+                    self.reaches.remove(&n);
+                }
+                if !self.will_move.is_empty() {
+                    self.will_move.remove(&n);
+                }
                 self.count -= 1;
                 self.vars[i] = None;
                 self.sheets[i] = None;
@@ -9606,6 +9631,8 @@ impl FrameState {
         }
         let now = pass.inputs.now;
         let (mut transform_animating, mut origin_animated, mut layout_animating) = (false, false, false);
+        let mut moves = crate::animate::Moves::Still;
+        let mut waits_to_move = false;
         let no_transform = cs.paint.transform.is_none();
         // the sheets have `@starting-style` rules (few do)
         let starting = pass.inputs.index.is_some_and(|x| x.state_bits() & rf_markup::state::STARTING != 0);
@@ -9646,6 +9673,8 @@ impl FrameState {
                 layout_animating |= r.layout;
                 origin_animated = r.origin;
                 animated = r.fields;
+                moves = moves.and(r.moves);
+                waits_to_move = r.waits_to_move;
             }
             _ => self.animator.stop_animations(id, now),
         }
@@ -9676,6 +9705,7 @@ impl FrameState {
                 }
                 transform_animating |= r.transform;
                 layout_animating |= r.layout;
+                moves = moves.and(r.moves);
                 let glide = crate::animate::layout_glide(&specs);
                 // (the box a placed node has in its parent now)
                 let placed = || {
@@ -9732,6 +9762,20 @@ impl FrameState {
                 Some(before) if *before != cs.paint.transform => self.code_moves.changed(id, now),
                 _ => !self.code_moves.is_empty() && self.code_moves.is_moving(id, now),
             };
+        }
+        if waits_to_move {
+            self.will_move.insert(id);
+        } else if !self.will_move.is_empty() {
+            self.will_move.remove(&id);
+        }
+        match moves {
+            crate::animate::Moves::Within(reach) if transform_animating => {
+                self.reaches.insert(id, reach);
+            }
+            _ if !self.reaches.is_empty() => {
+                self.reaches.remove(&id);
+            }
+            _ => {}
         }
         // `content-visibility` on a box (nearly no node has it): what is
         // inside may be skipped. Text, pictures and native widgets have
@@ -12457,14 +12501,16 @@ impl FrameState {
     /// True when nothing of the subtree of `id` can be seen in the window
     /// (for a pass that works per frame: it can leave the subtree alone).
     /// That is: a node at or above `id` is `display: none`, or `id` is
-    /// `visibility: hidden` and has no children (a child can be `visible`),
+    /// `visibility: hidden` and no node inside it is `visible`,
     /// or all the subtree draws is outside the window or outside a box
     /// above it that clips (a scroll container). The last test is the one
-    /// the display list culls with (`ink_of`, `outside`). Where the
-    /// display list does not cull, the answer is false: at and below a
-    /// transform, a layer (group opacity, an effect), a node drawn out of
-    /// tree order (`z-index`, fixed, sticky) or placed by a widget, and
-    /// everywhere when a 3D space is in the tree.
+    /// the display list culls with (`ink_of`, `outside`), walked up from
+    /// the node (`outside_through`): a 2D transform at rest, one that moves
+    /// within a known reach, a filter and a sticky box move what is inside
+    /// in a known way. Where that is not known, the answer is false: below
+    /// a 3D space, a fixed box or a node placed by a widget (unless a box
+    /// that clips below it hides all), and for a node with a lifted node
+    /// inside that a box above does not clip.
     pub(crate) fn unseen(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId) -> bool {
         // (the tree changed since the last update: not known)
         if !self.tree_fresh(ctx) {
@@ -12501,7 +12547,7 @@ impl FrameState {
         if path.iter().any(|&p| self.layout(p).is_none()) {
             return false;
         }
-        if l.style.text.hidden && ctx.node(id).is_none_or(|n| n.children.is_empty()) {
+        if l.style.text.hidden && self.all_hidden(ctx, id) {
             return true;
         }
         // a span has no box: its glyphs are drawn by the text node it is in
@@ -12513,11 +12559,143 @@ impl FrameState {
         }
         // (the node itself is culled by its ink, which is `ALL` when it is drawn
         // somewhere else than its box: `own_ink`)
-        if self.lift_path.contains(&id) {
+        // A lifted node at or below `id` (a badge with a `z-index`) is drawn
+        // from its stacking context, but at its layout place and inside the
+        // clips above it (`lifted_far`), so the ink of `id` holds it. Not so
+        // for one that a box above does not clip (gap 560), nor for a fixed
+        // node, which is drawn from the window's corner.
+        if self.lift_path.contains(&id) && ((!self.skip_path.is_empty() && self.skip_path.contains(&id)) || self.fixed_below(ctx, id)) {
             return false;
         }
-        let Some((clip, off)) = self.clip_of(scroll, &path, self.clip_skips(ctx, id)) else { return false };
-        outside(self.ink_of(ctx, ink, id), off, clip)
+        let r = self.ink_of(ctx, ink, id);
+        self.outside_through(ctx, scroll, &path, self.clip_skips(ctx, id), r)
+    }
+
+    /// Is all of `r` (what a node draws, in layout coordinates) out of
+    /// view, seen through the nodes of `path` (the nodes above the node,
+    /// from its parent up)? Going up, each box that clips cuts `r` (after
+    /// its scroll offset), and a transform moves what is left with it: a
+    /// plain 2D one at rest (`turn_of`), or one that moves within a known
+    /// reach (`reach_of`); a filter spreads it, a sticky box moves it by
+    /// what it sticks now. Where a box is drawn elsewhere in a way that is
+    /// not known (a 3D space, a fixed box, a node placed by a widget),
+    /// false: unless a box below it clipped all of `r` away. `skips`: the
+    /// boxes that do not clip the node (`clip_skips`).
+    fn outside_through(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, path: &[NodeId], skips: &[NodeId], mut r: Bounds) -> bool {
+        for &p in path {
+            if r == ALL {
+                return false;
+            }
+            let Some(pl) = self.layout(p) else { return false };
+            let ps = &pl.style.paint;
+            if ps.clip && !skips.contains(&p) {
+                if let Some(s) = scroll.get(&p) {
+                    r = [r[0] - s.0, r[1] - s.1, r[2] - s.0, r[3] - s.1];
+                }
+                let c = bounds_of(pl.rect);
+                if outside(r, (0.0, 0.0), c) {
+                    return true;
+                }
+                // (with the room `outside` gives: what is left is not empty)
+                r = intersection(r, [c[0] - CULL_MARGIN, c[1] - CULL_MARGIN, c[2] + CULL_MARGIN, c[3] + CULL_MARGIN]);
+            }
+            // (the box's clip moves with it: it was applied first)
+            if let Some(e) = ps.effects.as_deref()
+                && !e.filter.is_none()
+            {
+                // a blur or a shadow spreads what is inside; the other
+                // filters change only its colors
+                let spread = e.filter.0.iter().fold(0.0f32, |s, f| match *f {
+                    rf_core::effects::FilterFn::Blur(b) => s + 3.0 * b.abs(),
+                    rf_core::effects::FilterFn::DropShadow { dx, dy, blur, .. } => s + dx.abs().max(dy.abs()) + 3.0 * blur.abs(),
+                    _ => s,
+                });
+                r = [r[0] - spread, r[1] - spread, r[2] + spread, r[3] + spread];
+            }
+            if self.moved_unknown(p, pl) {
+                return false;
+            }
+            if !self.sticky.is_empty() && self.sticky.contains(&p) {
+                // where it sticks now (`sleep_pass` looks again after each scroll)
+                let (x, y) = self.sticky_off(ctx, scroll, p, pl, (0.0, 0.0));
+                r = [r[0] - x, r[1] - y, r[2] - x, r[3] - y];
+            }
+            if ps.transform.is_some() || pl.transform_animating {
+                r = match self.turn_of(ctx, p, pl) {
+                    Some(m) => bounds_of(rf_render::map_rect(&m, &Rect::new(r[0], r[1], r[2] - r[0], r[3] - r[1]))),
+                    None => match self.reach_of(p, pl) {
+                        Some(reach) => reach_square(r, reach),
+                        None => return false,
+                    },
+                };
+            }
+        }
+        outside(r, (0.0, 0.0), [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)])
+    }
+
+    /// The boxes inside `p` may be drawn elsewhere than their layout place
+    /// in a way that is not a transform, a filter or a sticky box (see
+    /// `clip_of`).
+    fn moved_unknown(&self, p: NodeId, pl: &NodeLayout) -> bool {
+        pl.layout_animating || pl.placing().is_some() || pl.child_space().is_some() || self.fixed.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p))
+    }
+
+    /// For a node whose `transform` list moves within a known reach
+    /// (`reaches`): (a, b, x, y), where (x, y) is the transform's origin
+    /// and a point at a distance `d` from it is, in every frame, at most
+    /// `a * d + b` from it (`Reach::factors`). `None` when that is not
+    /// known: the node also moves by a single `translate`, `rotate` or
+    /// `scale`, a motion path, in 3D, or by its layout.
+    fn reach_of(&self, id: NodeId, l: &NodeLayout) -> Option<[f32; 4]> {
+        if self.reaches.is_empty() || !l.transform_animating || l.layout_animating || l.placing().is_some() || (!self.poses.is_empty() && self.poses.contains_key(&id)) {
+            return None;
+        }
+        let reach = self.reaches.get(&id)?;
+        let t = l.style.paint.transform.as_deref()?;
+        if t.single != [rf_core::style::TransformFn::None; 3] || t.path().is_some() || t.is_3d() || t.preserve_3d || t.content_box || l.child_space().is_some() {
+            return None;
+        }
+        let (w, h) = (l.rect.width, l.rect.height);
+        let (a, b) = reach.factors(w, h);
+        let o = &t.origin;
+        Some([a, b, l.rect.x + o.x + o.x_percent * w / 100.0, l.rect.y + o.y + o.y_percent * h / 100.0])
+    }
+
+    /// Nothing of the subtree of `id` (which is `visibility: hidden`) is
+    /// `visible`: each node is hidden or not shown. False for a large
+    /// subtree (not worth the walk), or where a node has no box yet.
+    fn all_hidden(&self, ctx: &Context, id: NodeId) -> bool {
+        const MOST: usize = 64;
+        let Some(n) = ctx.node(id) else { return true };
+        let mut todo: Vec<NodeId> = n.children.to_vec();
+        let mut seen = 0;
+        while let Some(c) = todo.pop() {
+            seen += 1;
+            if seen > MOST {
+                return false;
+            }
+            let Some(l) = self.layout(c) else { return false };
+            if l.style.layout.display == L::Display::None {
+                continue;
+            }
+            if !l.style.text.hidden {
+                return false;
+            }
+            todo.extend(ctx.node(c).map_or(&[][..], |x| &x.children).iter().copied());
+        }
+        true
+    }
+
+    /// A `position: fixed` node is at or below `id`. True when that is not
+    /// known cheaply (many fixed nodes).
+    fn fixed_below(&self, ctx: &Context, id: NodeId) -> bool {
+        if self.fixed.is_empty() {
+            return false;
+        }
+        if self.fixed.len() > 8 {
+            return true;
+        }
+        self.fixed.iter().any(|&f| std::iter::successors(Some(f), |&n| ctx.node(n).and_then(|x| x.parent)).any(|n| n == id))
     }
 
     /// For intersection observers (observe.rs): what of the inside of
@@ -12792,7 +12970,7 @@ impl FrameState {
             // so they do not count. Nor does a `z-index`: such a box is
             // drawn at its layout place, inside the clips above it, as the
             // display list draws it (`lifted_far`).
-            if ps.transform.is_some() || pl.transform_animating || pl.layout_animating || ps.effects.as_ref().is_some_and(|e| !e.filter.is_none()) || pl.placing().is_some() || pl.child_space().is_some() || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p)) {
+            if ps.transform.is_some() || pl.transform_animating || ps.effects.as_ref().is_some_and(|e| !e.filter.is_none()) || self.sticky.contains(&p) || self.moved_unknown(p, pl) {
                 return None;
             }
             if ps.clip && !skips.contains(&p) {
@@ -12852,9 +13030,11 @@ impl FrameState {
     /// clock runs on: the values come from the time alone, so the first
     /// frame after it woke has the values of that time.
     ///
-    /// A node sleeps only when its motion cannot bring it into view: no
-    /// transform, no layout property and no custom property moves (they
-    /// change where things are), or a node above it is `display: none`.
+    /// A node sleeps only when its motion cannot bring it into view: a
+    /// transform moves only within a known reach (`reach_of`), no layout
+    /// property and no custom property moves (they change where things
+    /// are), or a node above it is `display: none` or skipped
+    /// (`content-visibility`).
     ///
     /// `view_changed`: something moved on screen since the last call (a
     /// layout, a scroll offset, the window size; a transform, a clip or a
@@ -12935,7 +13115,14 @@ impl FrameState {
             };
             // (a node that is `display: none` itself cannot be seen either)
             let none = l.style.layout.display == L::Display::None;
-            if (l.transform_animating || l.layout_animating || self.var_movers.contains(&id)) && !none && !above_none() {
+            // A moving transform may sleep: its ink is all that it can
+            // reach in any frame (`reach_of`), or `ALL` when that is not
+            // known. A layout that moves can push the boxes around it, and
+            // custom properties can change anything below: those run on,
+            // unless nothing of them is laid out (`display: none`, or
+            // inside a box whose content is skipped).
+            let skipped = || !self.skips.is_empty() && std::iter::successors(ctx.node(id).and_then(|n| n.parent), |&n| ctx.node(n).and_then(|n| n.parent)).any(|p| self.skips.skipped(p));
+            if (l.layout_animating || self.var_movers.contains(&id) || (!self.will_move.is_empty() && self.will_move.contains(&id))) && !none && !above_none() && !skipped() {
                 return false;
             }
         }
@@ -13009,15 +13196,24 @@ impl FrameState {
             // (a node turned or moved by a plain 2D transform at rest: what
             // it and its subtree draw, turned with it)
             let turn = l.and_then(|l| self.turn_of(ctx, n, l));
+            // (a transform that moves within a known reach: all it can
+            // reach in any frame)
+            let reach = if turn.is_none() { l.and_then(|l| self.reach_of(n, l)) } else { None };
             let mut b = match l {
                 None => NO_INK,
                 Some(l) if l.style.layout.display == L::Display::None || l.is_span => NO_INK,
-                Some(l) => self.own_ink(ctx, n, l, canvas, turn.is_some()),
+                Some(l) => self.own_ink(ctx, n, l, canvas, turn.is_some() || reach.is_some()),
             };
             if below && b != ALL {
                 for &c in children {
                     b = union(b, get(ink, c).unwrap_or(ALL));
                 }
+            }
+            if let Some(reach) = reach
+                && b != ALL
+                && b[0] <= b[2]
+            {
+                b = reach_square(b, reach);
             }
             if let Some(m) = turn
                 && b != ALL
@@ -13230,7 +13426,7 @@ impl FrameState {
             || l.clip().is_some()
             || l.child_space().is_some()
             || l.layout_animating
-            || l.transform_animating
+            || (l.transform_animating && !turned)
             || self.glides.offset(id).is_some()
             || (!self.poses.is_empty() && self.poses.contains_key(&id))
             || (!self.sticky.is_empty() && self.sticky.contains(&id))
