@@ -2956,36 +2956,34 @@ fn final_widths(ctx: &Context, node: NodeId, types: TextTypes, text: &TextStyle,
 
 /// The spans rf-text shapes for `pieces`.
 fn spans_of<'a>(fonts: &FontCollection, set: &FontSet, pieces: &'a [Piece], para_rare: u32) -> Vec<Span<'a>> {
-    pieces
-        .iter()
-        .map(|p| {
-            let rare = if p.style.rare != 0 { p.style.rare() } else { rf_core::style::TextRare::default() };
-            Span {
-                text: &p.text,
-                style: rf_text::TextStyle {
-                    font: font_for(fonts, set, &p.style),
-                    size: p.style.font_size,
-                    line_height: p.style.line_height,
-                    letter_spacing: p.style.letter_spacing,
-                    color: p.style.color,
-                    rise: p.style.rise,
-                    tabular: p.style.bits & TextStyle::TABULAR != 0,
-                    word_spacing: rare.word_spacing,
-                    caps: caps_of(p.style.caps()),
-                    kerning: p.style.bits & TextStyle::NO_KERNING == 0,
-                    no_caps_synthesis: rare.variants & rf_core::style::TextRare::NO_SYNTH_CAPS != 0,
-                    // (the text node's own text is not a span on a line of
-                    // another text: it keeps its baseline)
-                    line_top: rare.text4 & rf_core::style::TextRare::LINE_TOP != 0 && p.style.rare != para_rare,
-                    // (the families after the first: for the characters it lacks)
-                    family: match p.style.family {
-                        FontFamily::SANS | FontFamily::MONO => rf_text::FamilyList::default(),
-                        FontFamily(list) => rf_text::FamilyList { key: list.0, weight: p.style.weight, italic: p.style.italic },
-                    },
-                },
-            }
-        })
-        .collect()
+    pieces.iter().map(|p| Span { text: &p.text, style: text_style(fonts, set, &p.style, para_rare) }).collect()
+}
+
+/// The style rf-text lays out text of style `st` in (`para_rare`: the rare
+/// values of the paragraph it is in).
+fn text_style(fonts: &FontCollection, set: &FontSet, st: &TextStyle, para_rare: u32) -> rf_text::TextStyle {
+    let rare = if st.rare != 0 { st.rare() } else { rf_core::style::TextRare::default() };
+    rf_text::TextStyle {
+        font: font_for(fonts, set, st),
+        size: st.font_size,
+        line_height: st.line_height,
+        letter_spacing: st.letter_spacing,
+        color: st.color,
+        rise: st.rise,
+        tabular: st.bits & TextStyle::TABULAR != 0,
+        word_spacing: rare.word_spacing,
+        caps: caps_of(st.caps()),
+        kerning: st.bits & TextStyle::NO_KERNING == 0,
+        no_caps_synthesis: rare.variants & rf_core::style::TextRare::NO_SYNTH_CAPS != 0,
+        // (the text node's own text is not a span on a line of
+        // another text: it keeps its baseline)
+        line_top: rare.text4 & rf_core::style::TextRare::LINE_TOP != 0 && st.rare != para_rare,
+        // (the families after the first: for the characters it lacks)
+        family: match st.family {
+            FontFamily::SANS | FontFamily::MONO => rf_text::FamilyList::default(),
+            FontFamily(list) => rf_text::FamilyList { key: list.0, weight: st.weight, italic: st.italic },
+        },
+    }
 }
 
 /// `font-variant-caps` by its number (see `TextStyle::CAPS_SHIFT`).
@@ -3130,8 +3128,8 @@ pub(crate) fn text_shape(fonts: &FontCollection, set: &FontSet, pieces: &[Piece]
 
 /// The lines of shaped text for the widths `w`: what [`text_layout`]
 /// gives for the same pieces, boxes, style and widths.
-pub(crate) fn text_lines(fonts: &FontCollection, shaped: &rf_text::ShapedText, para: &TextStyle, w: Widths) -> TextLayout {
-    let options = layout_options(para, w);
+pub(crate) fn text_lines(fonts: &FontCollection, set: &FontSet, shaped: &rf_text::ShapedText, para: &TextStyle, w: Widths) -> TextLayout {
+    let options = LayoutOptions { strut: Some(text_style(fonts, set, para, para.rare)), ..layout_options(para, w) };
     if para.rare == 0 {
         return shaped.layout(fonts, &options);
     }
@@ -3141,7 +3139,7 @@ pub(crate) fn text_lines(fonts: &FontCollection, shaped: &rf_text::ShapedText, p
 /// Lay out pieces and boxes. `para` (the text node's style) gives the alignment.
 pub(crate) fn text_layout(fonts: &FontCollection, set: &FontSet, pieces: &[Piece], boxes: &[InlineBox], para: &TextStyle, w: Widths) -> TextLayout {
     let mut spans = spans_of(fonts, set, pieces, para.rare);
-    let options = layout_options(para, w);
+    let options = LayoutOptions { strut: Some(text_style(fonts, set, para, para.rare)), ..layout_options(para, w) };
     if para.rare == 0 {
         return rf_text::layout_inline(fonts, &spans, boxes, &options);
     }
@@ -3515,6 +3513,10 @@ impl TextCache {
         // (the widths are in the key at a fixed place: after the two bytes above)
         sig.extend_from_slice(&w.wrap.map_or(u32::MAX, f32::to_bits).to_le_bytes());
         sig.extend_from_slice(&w.align.map_or(u32::MAX, f32::to_bits).to_le_bytes());
+        // (the strut: the paragraph's own font and line height)
+        sig.extend_from_slice(&font_for(fonts, set, para).0.to_le_bytes());
+        sig.extend_from_slice(&para.font_size.to_bits().to_le_bytes());
+        sig.extend_from_slice(&para.line_height.to_bits().to_le_bytes());
         if extra {
             sig.extend_from_slice(&rules.to_le_bytes());
             sig.extend_from_slice(&indent.to_bits().to_le_bytes());
@@ -3699,7 +3701,7 @@ impl TextCache {
         };
         sig[0] = kind;
         sig[2..10].copy_from_slice(&widths);
-        text_lines(fonts, &shaped, para, w)
+        text_lines(fonts, set, &shaped, para, w)
     }
 
     /// `tl` (the layout of this text for `w`) cut to `width` with "…" at
@@ -4256,7 +4258,8 @@ fn atomic(cs: &ComputedStyle) -> bool {
 /// Is a node with style `cs` a block-level box that is in a line of text:
 /// one with `display: flex` or `grid` (see [`atomic`]), or with `display:
 /// block` set by the page. It stands on a line of its own, as wide as the
-/// line, with no line of text around it (CSS has no line box there).
+/// line (a button: as wide as its content), with no line of text around it
+/// (CSS has no line box there).
 fn block_box(cs: &ComputedStyle) -> bool {
     (cs.items || cs.block) && !cs.inline_box && !cs.inline && !cs.layout.position.out_of_flow() && cs.layout.display != L::Display::None
 }
@@ -5798,8 +5801,10 @@ impl<'a> Adapter<'a> {
         // (an absolute box takes no room in the line: it is as wide as it wants)
         let room = room.filter(|_| !self.computed(child).is_some_and(|cs| cs.layout.position.out_of_flow()));
         // (fractions of a pixel count: a box as wide as the room fits; a
-        // flex or grid box with an auto width is as wide as the line)
-        let wide = !self.natural_blocks.get() && self.computed(child).is_some_and(|cs| block_box(cs) && cs.layout.size.width == L::Dimension::Auto);
+        // flex or grid box with an auto width is as wide as the line, but
+        // a button is as wide as its content, as in a block: HTML gives it
+        // the fit-content width; gap 591)
+        let wide = !self.natural_blocks.get() && self.computed(child).is_some_and(|cs| block_box(cs) && cs.layout.size.width == L::Dimension::Auto && !cs.layout.fit_in_block);
         let limit = room.map(|r| (r - margins).max(0.0)).filter(|&r| wide || c.natural > r + 0.01);
         if c.limit == limit { c } else { self.lay_inline(child, limit, Some(c.natural), em, fill) }
     }

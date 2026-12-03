@@ -614,6 +614,33 @@ const PROBES: &[Probe] = &[
     // own after them, and the first block's margin collapses through its parent (gap 400; Chromium: #a
     // [0 16 140x92], #cta at y 88; the height of the last line depends on the font: renderfi's is 2 px
     // deeper under the baseline)
+    // a button with display: flex, block or grid is as wide as its content, and the line of a span after it (or
+    // before it) has the strut: the paragraph's line height (gap 591; Chromium: each button 37.34 wide, #a1 to
+    // #a4 50 high, #b2 at y 74, #a5 and #a6 26, #a7 24, #s1 at y 33; the button's width depends on the font)
+    probe(
+        "591-button-then-inline-span.rfml",
+        400.0,
+        300.0,
+        &[
+            "#b1 w < 60",
+            "#b1 w = #b5 w",
+            "#b2 w = #b5 w",
+            "#b3 w = #b5 w",
+            "#b4 w = #b5 w",
+            "#b6 w = #b5 w",
+            "#b1 h = 26",
+            "#a1 h = 50",
+            "#a2 h = 50",
+            "#b2 y = 74",
+            "#a3 h = 50",
+            "#a4 h = 50",
+            "#a5 h = 26",
+            "#a6 h = 26",
+            "#a7 h = 24",
+            "#s1 y > 31",
+            "#s1 y < 34",
+        ],
+    ),
     probe("400-inline-after-blocks-wraps-them.rfml", 300.0, 200.0, &["#a x = 0", "#a y = 16", "#a w = 140", "#a h > 91.9", "#a h < 95", "#cta y = 88", "#cta h = 20"]).with(story_rows),
     // a box moved by a transform counts where it is drawn in the scroll width (gap 531; Chromium: #page
     // scrollWidth 400, scrollHeight 2040)

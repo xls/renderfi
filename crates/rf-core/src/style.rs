@@ -2900,7 +2900,7 @@ fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom
         cs.inline = false;
         cs.layout.display = L::Display::Flex;
         // (a button with `display: block` is a block-level box: in a line
-        // of text it stands on a line of its own, as wide as the line, and
+        // of text it stands on a line of its own, as wide as its content, and
         // with only boxes around it CSS takes it out of the line; that is
         // what a flex box set by the page does, see `items`)
         if display.is_some_and(|x| x == a::BLOCK || x == a::FLOW_ROOT) {

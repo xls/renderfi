@@ -911,6 +911,13 @@ pub struct LayoutOptions {
     /// the next stop, counted from the start of the line box. In lines
     /// with right-to-left parts a tab is one tab size wide.
     pub tab_size: TabSize,
+    /// The paragraph's own font and line height (CSS's strut): each line
+    /// with text on its baseline is at least as high as a line of text in
+    /// this style, on the same baseline, though all its text is in spans
+    /// with a smaller font or line height. A line of boxes only takes the
+    /// height of the text around each box (see [`InlineAlign::Baseline`]).
+    /// `None`: the line is as high as what is on it.
+    pub strut: Option<TextStyle>,
 }
 
 impl LayoutOptions {

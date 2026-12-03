@@ -254,6 +254,8 @@ struct Ctx<'a> {
     extra: FeatureList,
     missing: FontData<'a>,
     default_style: TextStyle,
+    /// `LayoutOptions::strut`: the paragraph's own font and line height.
+    strut: Option<TextStyle>,
     /// `LayoutOptions`: the first line's indent and the breaking rules.
     indent: f32,
     /// `LayoutOptions::hyphen`: what a line that breaks inside a word ends with.
@@ -420,15 +422,18 @@ impl<'a> Ctx<'a> {
             extra,
             missing: FontData::new(None, 0, &[]),
             default_style: TextStyle::default(),
+            strut: None,
             indent: 0.0,
             hyphen: ['\0'; 4],
             rules,
         }
     }
 
-    /// The indent of the first line (text with right-to-left parts has none).
+    /// The indent of the first line (text with right-to-left parts has
+    /// none), the hyphen and the strut.
     fn set_indent(&mut self, options: &LayoutOptions, bidi_on: bool) {
         self.hyphen = options.hyphen;
+        self.strut = options.strut;
         self.indent = if options.indent != 0.0 && !bidi_on && options.indent.is_finite() { options.indent } else { 0.0 };
     }
 }
@@ -1642,6 +1647,8 @@ struct LineBox {
     /// Text with `line_top` is on the line: its letters are placed from
     /// the top of the line (see [`LineBox::finish`]).
     tops: bool,
+    /// Text on the baseline is on the line: the strut counts.
+    text: bool,
     glyph_start: usize,
     inline_start: usize,
 }
@@ -1657,6 +1664,7 @@ impl LineBox {
             last_metrics: u32::MAX,
             only_term,
             tops: false,
+            text: false,
             glyph_start: out.glyphs.len(),
             inline_start: out.inlines.len(),
         }
@@ -1699,6 +1707,7 @@ impl LineBox {
             }
             self.max_top = self.max_top.max(hl + a + st.rise);
             self.max_bottom = self.max_bottom.max(hl + d - st.rise);
+            self.text = true;
         }
     }
 
@@ -1707,6 +1716,16 @@ impl LineBox {
     #[inline]
     #[allow(clippy::too_many_arguments)]
     fn finish(mut self, ctx: &Ctx, items: &[Item], ls: usize, le: usize, pe: usize, out: &mut TextLayout, width: f32, rtl: bool) {
+        // a line with text is as high as the strut at least: the
+        // paragraph's own font and line height, on the same baseline (a
+        // line of small spans only, in a paragraph with a larger font)
+        if self.text
+            && let Some(st) = &ctx.strut
+        {
+            let (a, d, hl) = line_metrics(ctx, st);
+            self.max_top = self.max_top.max(hl + a);
+            self.max_bottom = self.max_bottom.max(hl + d);
+        }
         if !self.max_top.is_finite() || !self.max_bottom.is_finite() {
             self.max_top = 0.0;
             self.max_bottom = 0.0;

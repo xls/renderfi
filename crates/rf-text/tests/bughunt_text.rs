@@ -167,6 +167,7 @@ fn options(r: &mut Rng) -> LayoutOptions {
         line_break: *r.pick(&[LineBreak::Normal, LineBreak::Loose, LineBreak::Strict, LineBreak::Anywhere]),
         align_last: *r.pick(&[None, None, Some(TextAlign::Center), Some(TextAlign::Justify), Some(TextAlign::End)]),
         pretty: r.below(3) == 0,
+        strut: if r.below(3) == 0 { Some(style(r, false)) } else { None },
         trim: TextBoxTrim { start: r.below(3) == 0, end: r.below(3) == 0, over: *r.pick(&[TrimOver::Text, TrimOver::Cap, TrimOver::Ex]), alphabetic: r.below(2) == 0 },
     }
 }

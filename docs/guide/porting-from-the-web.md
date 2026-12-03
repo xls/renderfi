@@ -172,6 +172,8 @@ In HTML text can stand anywhere. In renderfi text is in text nodes. The preset c
 - Inline elements nest as they are written. `<b>bold <i>both</i></b>` is a `b` that holds a span (`bold `) and an `i`; the `i` inherits from the `b` as on the web, also what a rule gives the `b` (`.note b { color: red }` makes the `i` red too).
 - A link (`a`) and a `label` have `display: inline`: in text they are pieces of it and break across lines. A link is one link on all its lines: hover, click, focus and the accessibility tree see one node. An element inside a link (`<a><b>Docs</b></a>`) is the link: a click on it sends the link's action. With another `display` (`a.btn { display: inline-block; padding: 4px 8px }`) the link is a box in the line.
 - A `button` is a box in the line (`inline-block`): it does not break.
+- A `button` with `display: flex`, `grid` or `block` and no `width` is as wide as its content, as HTML says, not as wide as the block: alone in a block, and on a line of its own before or after text (`<button style="display: flex">Go</button><span>after</span>`).
+- Each line of text is as high as a line in the font and `line-height` of its block at least (the strut of CSS), also when all its text is in spans with a smaller font or line height: `<div style="line-height: 24px"><span style="font-size: 11px; line-height: 12px">small</span></div>` is 24 px high.
 - A box inside a piece of text (`<a><svg>...</svg> Docs</a>`, `<span><img></span>`) flows where it stands.
 
 Nodes made from code are not rearranged: add a `text` node for text.

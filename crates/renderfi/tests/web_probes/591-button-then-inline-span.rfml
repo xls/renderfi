@@ -1,0 +1,23 @@
+<!-- Gap 591: a button with display: flex, then a bare inline span. renderfi made the button as wide as the line
+     (HTML gives a button with an auto width the fit-content width, whatever its display), and the span's line had
+     no strut: a line with only small spans was as high as the spans, not as the paragraph's own font and line height.
+     Where: the Litty port (a flex button, then a span of smaller text, in an article).
+     Chromium (591-button-then-inline-span.html, the same page): every button 37.34x26 (as wide as its content);
+     #a1, #a2, #a3, #a4 [300x50] (the button, then a line of 24: the strut); #b2 at y 74; #a5 [300x26] (an inline-flex
+     button on the line); #a6 [300x26]; #a7 [300x24]; #s1 at y 33 (the small text on the strut's baseline).
+     renderfi before: #b1 to #b4 [300x26]; #a1 to #a4 [300x38] and #a7 [300x12]: the line only 12 high, the span's. -->
+<link rel="preset" href="html">
+<body style="margin: 0; font: 16px/24px sans-serif">
+<style>
+  article { width: 300px }
+  button { height: 26px; padding: 0 8px; border: 0; font: inherit }
+  .small { font-size: 11px; line-height: 12px }
+</style>
+<article id="a1"><button id="b1" style="display: flex">Go</button><span id="s1" class="small">after</span></article>
+<article id="a2"><span id="s2" class="small">before</span><button id="b2" style="display: flex">Go</button></article>
+<article id="a3"><button id="b3" style="display: block">Go</button><span id="s3" class="small">after</span></article>
+<article id="a4"><button id="b4" style="display: grid">Go</button><span id="s4" class="small">after</span></article>
+<article id="a5"><button id="b5" style="display: inline-flex">Go</button><span id="s5" class="small">after</span></article>
+<article id="a6"><button id="b6" style="display: flex">Go</button></article>
+<article id="a7"><span id="s7" class="small">alone</span></article>
+</body>
