@@ -16,12 +16,12 @@ pub fn is_secret_header(name: &str) -> bool {
 }
 
 /// A header name is a token (RFC 9110): letters, digits and `!#$%&'*+-.^_`|~`.
-pub(crate) fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
 /// A value has no line breaks or other control characters (but tabs).
-pub(crate) fn valid_value(value: &str) -> bool {
+pub fn valid_value(value: &str) -> bool {
     value.bytes().all(|b| b == b'\t' || (b >= 0x20 && b != 0x7f))
 }
 
@@ -75,7 +75,7 @@ impl Headers {
     }
 
     /// The first header that is not valid, as an error text.
-    pub(crate) fn invalid(&self) -> Option<String> {
+    pub fn invalid(&self) -> Option<String> {
         self.0.iter().find_map(|(n, v)| {
             if !valid_name(n) {
                 Some(format!("bad header name {n:?}"))

@@ -70,7 +70,7 @@ impl From<Failure> for crate::Error {
     fn from(f: Failure) -> crate::Error {
         match f.kind {
             Kind::Timeout => crate::Error::Timeout,
-            Kind::Tls => crate::Error::Io(format!("TLS: {}", f.text)),
+            Kind::Tls => crate::Error::Tls(f.text),
             Kind::InvalidUrl => crate::Error::InvalidUrl(f.text),
             Kind::Unsupported => crate::Error::Unsupported(f.text),
             Kind::Io => crate::Error::Io(f.text),

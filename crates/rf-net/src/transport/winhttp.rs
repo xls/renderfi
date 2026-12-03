@@ -1,19 +1,17 @@
-//! Windows: WinHTTP, in its synchronous mode on the client's worker
-//! threads. UNTESTED: type-checked from Linux (scripts/check_windows.sh),
-//! never run.
+//! Windows: WinHTTP. UNTESTED: type-checked from Linux
+//! (scripts/check_windows.sh), never run.
 //!
-//! - Redirects and cookies are turned off here (the client does both).
-//! - WinHTTP decodes gzip and deflate (Windows 8.1 and newer) when the app
-//!   set no `Accept-Encoding`.
-//! - WinHTTP does not tell which address it connects to: with a check, the
-//!   host is looked up and every address is checked before the request.
-//! - An upload stream of unknown length is read into memory first
-//!   (WinHTTP needs the length, or chunks made by hand).
-//! - WebSockets use WinHTTP's own API (Windows 8 and newer). It answers
-//!   pings itself and cannot send one: `ping` is [`Error::Unsupported`].
+//! - HTTP goes through rf-http's shared stack (`rf_http::stack`): one
+//!   WinHTTP session for the process, with kept connections and HTTP/2.
+//! - WebSockets use WinHTTP's own API (Windows 8 and newer), each in a
+//!   session of its own. It answers pings itself and cannot send one:
+//!   `ping` is [`Error::Unsupported`]. WinHTTP does not tell which address
+//!   it connects to: with a check, the host is looked up and every
+//!   address is checked before.
 
-use super::{Head, Io, Transport, Wire, WireBody, WsConn, WsFrame, WsWire, time_left, ws_http_url};
+use super::{Io, Transport, Wire, WsConn, WsFrame, WsWire, check_before, time_left, ws_http_url};
 use crate::{Error, Headers};
+use rf_http::stack::winhttp::read_head;
 use rf_http::winhttp_sys::*;
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -22,17 +20,14 @@ use std::time::Duration;
 
 pub(crate) struct WinHttp;
 
-fn error_of(code: u32, what: &str) -> Error {
-    match code {
-        ERROR_WINHTTP_TIMEOUT => Error::Timeout,
-        ERROR_WINHTTP_INVALID_URL | ERROR_WINHTTP_UNRECOGNIZED_SCHEME => Error::InvalidUrl(what.into()),
-        ERROR_WINHTTP_NAME_NOT_RESOLVED => Error::Io(format!("{what}: cannot resolve the host")),
-        ERROR_WINHTTP_CANNOT_CONNECT => Error::Io(format!("{what}: cannot connect")),
-        ERROR_WINHTTP_CONNECTION_ERROR => Error::Io(format!("{what}: the connection broke")),
-        ERROR_WINHTTP_SECURE_FAILURE => Error::Tls(format!("{what}: the certificate is not valid")),
-        ERROR_WINHTTP_OPERATION_CANCELLED => Error::Cancelled,
-        code => Error::Io(format!("{what}: WinHTTP error {code}")),
+impl WinHttp {
+    pub(crate) fn new() -> WinHttp {
+        WinHttp
     }
+}
+
+fn error_of(code: u32, what: &str) -> Error {
+    rf_http::stack::winhttp::error_of(code, what).into()
 }
 
 fn last_error(what: &str) -> Error {
@@ -91,112 +86,13 @@ fn header_block(headers: &Headers, extra: &[String]) -> Vec<u16> {
     wide(&text)
 }
 
-/// Looks the host up and checks every address (WinHTTP cannot say which
-/// one it uses).
-fn check_before(url: &str, check: &mut dyn FnMut(std::net::IpAddr) -> Result<(), Error>) -> Result<(), Error> {
-    use std::net::ToSocketAddrs;
-    let u = rf_http::parse_url(url)?;
-    let addrs = (u.host, u.port).to_socket_addrs().map_err(|e| Error::Io(format!("cannot resolve {}: {e}", u.host)))?;
-    for a in addrs {
-        check(a.ip())?;
-    }
-    Ok(())
-}
-
-/// The status, its text and the headers of a received response.
-fn read_head(h: Handle) -> Result<(u16, String, Headers), Error> {
-    let mut status: u32 = 0;
-    let mut len = 4u32;
-    // SAFETY: a number into a u32.
-    ok(unsafe { WinHttpQueryHeaders(h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, std::ptr::null(), (&raw mut status).cast(), &raw mut len, std::ptr::null_mut()) }, "status code")?;
-    // SAFETY: strings into the buffers query_string gives.
-    let text = query_string(|b, l| unsafe { WinHttpQueryHeaders(h, WINHTTP_QUERY_STATUS_TEXT, std::ptr::null(), b, l, std::ptr::null_mut()) }).unwrap_or_default();
-    let raw = query_string(|b, l| unsafe { WinHttpQueryHeaders(h, WINHTTP_QUERY_RAW_HEADERS_CRLF, std::ptr::null(), b, l, std::ptr::null_mut()) }).unwrap_or_default();
-    Ok((u16::try_from(status).map_err(|_| Error::Protocol(format!("bad status {status}")))?, text, Headers::parse_lines(&raw)))
-}
-
 impl Transport for WinHttp {
     fn name(&self) -> String {
         "WinHTTP".into()
     }
 
     fn exchange(&self, req: &Wire, io: &mut dyn Io) -> Result<(), Error> {
-        if req.check_addr {
-            check_before(req.url, &mut |ip| io.check_addr(ip))?;
-        }
-        let o = open(req.method, req.url, req.deadline, req.connect_timeout, req.accept_invalid_certs)?;
-        let h = o.request.0;
-        let mut decoded = false;
-        if req.decode {
-            let all = WINHTTP_DECOMPRESSION_FLAG_ALL;
-            // SAFETY: a u32 option; older Windows says no, which is fine.
-            decoded = unsafe { WinHttpSetOption(h, WINHTTP_OPTION_DECOMPRESSION, (&raw const all).cast(), 4) } != 0;
-        }
-        // a stream of unknown length is read first
-        let mut whole = Vec::new();
-        let (body, stream_len): (&[u8], Option<u64>) = match req.body {
-            WireBody::None => (&[], None),
-            WireBody::Bytes(b) => (b, None),
-            WireBody::Stream(Some(n)) => (&[], Some(n)),
-            WireBody::Stream(None) => {
-                let mut buf = vec![0u8; 64 << 10];
-                loop {
-                    let n = io.read_body(&mut buf)?;
-                    if n == 0 {
-                        break;
-                    }
-                    whole.extend_from_slice(&buf[..n]);
-                }
-                (&whole[..], None)
-            }
-        };
-        let total = stream_len.unwrap_or(body.len() as u64);
-        let total32 = u32::try_from(total).map_err(|_| Error::InvalidRequest("WinHTTP sends at most 4 GiB".into()))?;
-        let headers = header_block(req.headers, &[]);
-        // SAFETY: the header block and the body live through the call.
-        unsafe {
-            ok(WinHttpSendRequest(h, headers.as_ptr(), u32::MAX, if body.is_empty() { std::ptr::null() } else { body.as_ptr().cast() }, body.len() as u32, total32, 0), req.url)?;
-        }
-        if !body.is_empty() {
-            io.sent(body.len() as u64);
-        }
-        if stream_len.is_some() {
-            let mut buf = vec![0u8; 64 << 10];
-            let mut sent = 0u64;
-            loop {
-                if io.cancelled() {
-                    return Err(Error::Cancelled);
-                }
-                time_left(req.deadline)?;
-                let n = io.read_body(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                let mut written = 0u32;
-                // SAFETY: n bytes of buf are filled.
-                ok(unsafe { WinHttpWriteData(h, buf.as_ptr().cast(), n as u32, &raw mut written) }, req.url)?;
-                sent += n as u64;
-                io.sent(sent);
-            }
-        }
-        // SAFETY: an open request that was sent.
-        ok(unsafe { WinHttpReceiveResponse(h, std::ptr::null_mut()) }, req.url)?;
-        let (status, status_text, headers) = read_head(h)?;
-        io.head(Head { status, status_text, headers, decoded })?;
-        let mut buf = vec![0u8; 64 << 10];
-        loop {
-            if io.cancelled() {
-                return Err(Error::Cancelled);
-            }
-            time_left(req.deadline)?;
-            let mut n = 0u32;
-            // SAFETY: buf is writable for its length.
-            ok(unsafe { WinHttpReadData(h, buf.as_mut_ptr().cast(), buf.len() as u32, &raw mut n) }, req.url)?;
-            if n == 0 {
-                return Ok(());
-            }
-            io.data(&buf[..n as usize])?;
-        }
+        super::exchange(rf_http::stack::system().map_err(Error::Unsupported)?, req, io)
     }
 
     fn websocket(&self, req: &WsWire) -> Result<Box<dyn WsConn>, Error> {
@@ -214,7 +110,8 @@ impl Transport for WinHttp {
             ok(WinHttpSendRequest(h, headers.as_ptr(), u32::MAX, std::ptr::null(), 0, 0, 0), req.url)?;
             ok(WinHttpReceiveResponse(h, std::ptr::null_mut()), req.url)?;
         }
-        let (status, _, headers) = read_head(h)?;
+        // SAFETY: the response of this open request was received.
+        let (status, _, headers) = unsafe { read_head(h)? };
         if status != 101 {
             return Err(Error::Protocol(format!("the server refused the WebSocket (status {status})")));
         }

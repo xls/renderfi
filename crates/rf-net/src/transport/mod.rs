@@ -2,12 +2,18 @@
 //! trait for other ones (a mock for tests, an app's own stack).
 //!
 //! A transport does one HTTP exchange at a time and nothing more: it
-//! follows no redirect and keeps no cookies (the client does both, so they
-//! work the same everywhere and the [`crate::Check`] sees every step). It
-//! may decode gzip and deflate bodies itself ([`Head::decoded`]).
+//! follows no redirect and keeps no cookies and no cache (the client does
+//! all three, so they work the same everywhere and the [`crate::Check`]
+//! sees every step). It may decode compressed bodies itself
+//! ([`Head::decoded`]).
 //!
 //! A transport call blocks its thread: the client runs it on a worker
 //! thread. On the web there are no transports: the browser does the work.
+//!
+//! The transports of this crate do their HTTP through rf-http's shared
+//! connection layer (`rf_http::stack`): one for the process, so every
+//! client, and renderfi's asset loader, use the same kept connections.
+//! The WebSocket code of each system is here.
 
 use crate::{Error, Headers};
 use rf_util::time::Instant;
@@ -17,55 +23,16 @@ use std::time::Duration;
 
 pub mod mock;
 
-#[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
-mod curl;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(target_vendor = "apple")]
 mod apple;
+#[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
+mod curl;
 #[cfg(windows)]
 mod winhttp;
 
-/// One HTTP exchange as the transport sends it. Headers are final: the
-/// client added cookies, the content type and its defaults.
-#[derive(Debug)]
-pub struct Wire<'a> {
-    pub method: &'a str,
-    /// An absolute `http://` or `https://` URL.
-    pub url: &'a str,
-    pub headers: &'a Headers,
-    pub body: WireBody<'a>,
-    /// When the whole exchange must be done. `None`: no limit.
-    pub deadline: Option<Instant>,
-    pub connect_timeout: Duration,
-    pub accept_invalid_certs: bool,
-    /// The transport may ask the server for gzip and deflate and decode
-    /// them (the app set no `Accept-Encoding` of its own).
-    pub decode: bool,
-    /// The client wants [`Io::check_addr`] calls (a check is set).
-    pub check_addr: bool,
-}
-
-/// The body of a [`Wire`].
-#[derive(Debug)]
-pub enum WireBody<'a> {
-    None,
-    Bytes(&'a [u8]),
-    /// Pull it with [`Io::read_body`]. The length, when known.
-    Stream(Option<u64>),
-}
-
-/// The status line and the headers of a response.
-#[derive(Clone, Debug)]
-pub struct Head {
-    pub status: u16,
-    /// The reason phrase, or empty.
-    pub status_text: String,
-    pub headers: Headers,
-    /// The transport decoded the body (gzip, deflate): the bytes given to
-    /// [`Io::data`] are the plain body.
-    pub decoded: bool,
-}
+pub use rf_http::stack::{Head, Wire, WireBody};
 
 /// The client's side of one exchange: what the transport reads from and
 /// writes to. Every method may return an error; the transport then stops
@@ -81,9 +48,63 @@ pub trait Io {
     fn data(&mut self, bytes: &[u8]) -> Result<(), Error>;
     /// True when the app cancelled; stop as soon as you can.
     fn cancelled(&self) -> bool;
-    /// The address a connection goes to, before anything is sent (only
-    /// when [`Wire::check_addr`]; a stack that cannot tell does not call it).
+    /// The address a connection goes to, before the request is sent on it
+    /// (only when [`Wire::check_addr`]; a stack that cannot tell does not
+    /// call it).
     fn check_addr(&mut self, ip: IpAddr) -> Result<(), Error>;
+}
+
+/// The client's [`Io`] as the one of rf-http's stack. The two differ in
+/// the error type: an error of the client is kept here and given back
+/// when the stack has stopped.
+struct Bridge<'a> {
+    io: &'a mut dyn Io,
+    error: Option<Error>,
+}
+
+impl Bridge<'_> {
+    fn keep<T>(&mut self, r: Result<T, Error>) -> Result<T, rf_http::Error> {
+        r.map_err(|e| {
+            self.error.get_or_insert(e);
+            rf_http::Error::Cancelled
+        })
+    }
+}
+
+impl rf_http::stack::Io for Bridge<'_> {
+    fn read_body(&mut self, buf: &mut [u8]) -> Result<usize, rf_http::Error> {
+        let r = self.io.read_body(buf);
+        self.keep(r)
+    }
+    fn sent(&mut self, bytes: u64) {
+        self.io.sent(bytes);
+    }
+    fn head(&mut self, head: Head) -> Result<(), rf_http::Error> {
+        let r = self.io.head(head);
+        self.keep(r)
+    }
+    fn data(&mut self, bytes: &[u8]) -> Result<(), rf_http::Error> {
+        let r = self.io.data(bytes);
+        self.keep(r)
+    }
+    fn cancelled(&self) -> bool {
+        self.io.cancelled()
+    }
+    fn check_addr(&mut self, ip: IpAddr) -> Result<(), rf_http::Error> {
+        let r = self.io.check_addr(ip);
+        self.keep(r)
+    }
+}
+
+/// One HTTP exchange on rf-http's shared stack.
+#[allow(dead_code)] // not on targets without a stack
+pub(crate) fn exchange(stack: &dyn rf_http::stack::Stack, req: &Wire, io: &mut dyn Io) -> Result<(), Error> {
+    let mut bridge = Bridge { io, error: None };
+    let r = stack.exchange(req, &mut bridge);
+    match (bridge.error, r) {
+        (Some(e), _) => Err(e),
+        (None, r) => r.map_err(Error::from),
+    }
 }
 
 /// A WebSocket connection to open.
@@ -141,9 +162,9 @@ pub fn system() -> Result<Arc<dyn Transport>, String> {
     #[cfg(target_vendor = "apple")]
     return Ok(Arc::new(apple::Foundation::new()));
     #[cfg(windows)]
-    return Ok(Arc::new(winhttp::WinHttp));
+    return Ok(Arc::new(winhttp::WinHttp::new()));
     #[cfg(target_os = "android")]
-    return Ok(Arc::new(android::Java));
+    return Ok(Arc::new(android::Java::new()));
     #[allow(unreachable_code)]
     Err(if cfg!(target_arch = "wasm32") { "the web has no transport: the browser does the work".into() } else { "this system has no HTTP stack for rf-net yet".into() })
 }
@@ -157,17 +178,11 @@ pub fn websocket_accept(key: &str) -> String {
 /// The time left until `deadline`, or [`Error::Timeout`]. `None`: no limit.
 #[allow(dead_code)] // not every stack uses it
 pub(crate) fn time_left(deadline: Option<Instant>) -> Result<Option<Duration>, Error> {
-    match deadline {
-        None => Ok(None),
-        Some(d) => match d.checked_duration_since(Instant::now()) {
-            Some(left) if !left.is_zero() => Ok(Some(left)),
-            _ => Err(Error::Timeout),
-        },
-    }
+    Ok(rf_http::stack::time_left(deadline)?)
 }
 
 /// For stacks that cannot say which address they connect to (Foundation,
-/// Java's `HttpURLConnection`): look the host up and check every address.
+/// WinHTTP): look the host up and check every address.
 #[allow(dead_code)] // not every stack uses it
 pub(crate) fn check_before(url: &str, check: &mut dyn FnMut(IpAddr) -> Result<(), Error>) -> Result<(), Error> {
     use std::net::ToSocketAddrs;

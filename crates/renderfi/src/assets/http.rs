@@ -3,8 +3,17 @@
 //! Requests run on a few worker threads (they never block the Ui) through
 //! rf-http: plain HTTP is built in on every platform; HTTPS uses the
 //! system's stack (libcurl on Linux, NSURLSession on Apple, WinHTTP on
-//! Windows). Apps with their own HTTP/TLS stack implement an async
-//! [`super::AssetSource`] instead and pass it to `Ui::set_url_source`.
+//! Windows, `HttpURLConnection` on Android). Apps with their own HTTP/TLS
+//! stack implement an async [`super::AssetSource`] instead and pass it to
+//! `Ui::set_url_source`.
+//!
+//! As in a browser, HTTPS connections are kept and used again (with
+//! HTTP/2 where the system's stack has it), and files are kept in an HTTP
+//! cache by the rules of their headers (`Cache-Control`, `ETag`,
+//! `Last-Modified`): a picture that is still fresh needs no request at
+//! all. The connections and the cache are those of the process: rf-net's
+//! `fetch` uses the same ones. The cache is in memory; one call turns on
+//! its disk store (`rf_http::cache::enable_disk("my-app")`).
 //!
 //! On the web the page's `fetch` does the work (`rf_http::web`): no
 //! threads, and the browser's rules. There a path with no scheme is a URL
@@ -29,9 +38,10 @@ pub struct HttpAssets {
 }
 
 impl HttpAssets {
-    /// 30 s timeout, 64 MiB at most per file, 5 redirects, 4 requests at a time.
+    /// 30 s timeout, 64 MiB at most per file, 5 redirects, 6 requests at a
+    /// time (what a browser allows to one host).
     pub fn new() -> HttpAssets {
-        HttpAssets { pool: Pool::new("renderfi-http", 4), timeout: Duration::from_secs(30), max_bytes: 64 << 20, max_redirects: 5, backend: rf_http::Backend::Auto }
+        HttpAssets { pool: Pool::new("renderfi-http", 6), timeout: Duration::from_secs(30), max_bytes: 64 << 20, max_redirects: 5, backend: rf_http::Backend::Auto }
     }
 
     /// The longest a request may take.

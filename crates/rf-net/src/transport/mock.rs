@@ -222,7 +222,7 @@ impl Transport for MockTransport {
         if let Some(e) = resp.error {
             return Err(e);
         }
-        io.head(Head { status: resp.status, status_text: String::new(), headers: resp.headers, decoded: false })?;
+        io.head(Head { status: resp.status, status_text: String::new(), headers: resp.headers, decoded: false, version: 0 })?;
         for (i, c) in resp.chunks.iter().enumerate() {
             if i > 0 {
                 pause(resp.pause, io, req.deadline)?;

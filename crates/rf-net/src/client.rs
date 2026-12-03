@@ -5,6 +5,7 @@ use crate::fetch::{Shared, StreamHandle};
 use crate::request::Body;
 use crate::transport::{Head, Io, Transport, Wire, WireBody};
 use crate::{Check, CookieJar, Error, EventSource, Fetch, Headers, Hop, Request, Response, WebSocket, WsRequest};
+use rf_http::cache::{Cache, Entry, Plan, Query};
 use rf_util::pool::Pool;
 use rf_util::time::Instant;
 use std::io::Read;
@@ -19,6 +20,8 @@ pub(crate) struct Config {
     pub(crate) headers: Headers,
     pub(crate) timeout: Duration,
     pub(crate) check: Option<Check>,
+    /// The HTTP cache, or none.
+    pub(crate) cache: Option<Arc<Cache>>,
 }
 
 /// What every copy of a client shares.
@@ -29,12 +32,19 @@ pub(crate) struct Parts {
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) browser: bool,
     pub(crate) jar: CookieJar,
+    /// A number for this jar: responses to requests with its cookies are
+    /// kept apart in the cache.
+    jar_id: u64,
     pool: Pool,
 }
 
 /// An HTTP client: settings, a cookie jar and the network stack. Cheap to
 /// clone; clones share the jar. Make one per app (or per server) and keep
 /// it.
+///
+/// All clients of a process share the kept connections (keep-alive,
+/// HTTP/2 where the OS stack has it) and, unless a client says otherwise,
+/// the HTTP cache ([`Client::cache`]).
 ///
 /// ```no_run
 /// let client = rf_net::Client::new().base_url("https://example.com/api/");
@@ -59,24 +69,57 @@ impl std::fmt::Debug for Client {
     }
 }
 
-/// Worker threads for requests that end soon (not streamed).
-const POOL_THREADS: usize = 6;
+/// The most requests of one client that run at the same time (streamed
+/// ones do not count). Each waits on a worker thread of its own while the
+/// OS stack moves the bytes; the threads start when they are needed and
+/// end when there is no work. The OS stack limits the connections: 6 to
+/// one host, with many HTTP/2 requests on one of them.
+const POOL_THREADS: usize = 32;
 
 impl Client {
     /// A client on the OS network stack (opened at the first request).
     pub fn new() -> Client {
-        Client::make(OnceLock::new(), cfg!(target_arch = "wasm32"))
+        Client::make(OnceLock::new(), cfg!(target_arch = "wasm32"), rf_http::cache::shared().clone())
     }
 
     /// A client on another stack, for example a [`crate::MockTransport`].
+    /// It has an HTTP cache of its own, in memory.
     pub fn with_transport(transport: Arc<dyn Transport>) -> Client {
-        Client::make(OnceLock::from(Ok(transport)), false)
+        Client::make(OnceLock::from(Ok(transport)), false, Arc::new(Cache::new()))
     }
 
-    fn make(transport: OnceLock<Result<Arc<dyn Transport>, String>>, browser: bool) -> Client {
+    fn make(transport: OnceLock<Result<Arc<dyn Transport>, String>>, browser: bool, cache: Arc<Cache>) -> Client {
         Client {
-            cfg: Arc::new(Config { base_url: None, headers: Headers::new(), timeout: Duration::from_secs(30), check: None }),
-            parts: Arc::new(Parts { transport, browser, jar: CookieJar::new(), pool: Pool::new("rf-net", POOL_THREADS) }),
+            cfg: Arc::new(Config { base_url: None, headers: Headers::new(), timeout: Duration::from_secs(30), check: None, cache: Some(cache) }),
+            parts: Arc::new(Parts { transport, browser, jar: CookieJar::new(), jar_id: crate::request::random_u64() | 1, pool: Pool::new("rf-net", POOL_THREADS) }),
+        }
+    }
+
+    /// The HTTP cache of this client; `None`: no cache. A new client uses
+    /// the cache of the process (`rf_http::cache::shared()`, which
+    /// renderfi's asset loader uses too): in memory, and on disk once the
+    /// app called `rf_http::cache::enable_disk("my-app")`. Only `GET`
+    /// requests that are not streamed use it, by the rules of HTTP
+    /// (`Cache-Control`, `ETag`, `Last-Modified`, `Vary`); a request can
+    /// say more ([`Request::cache`]). Not used on the web (the browser has
+    /// its own cache).
+    pub fn cache(mut self, cache: Option<Arc<Cache>>) -> Client {
+        Arc::make_mut(&mut self.cfg).cache = cache;
+        self
+    }
+
+    /// The HTTP cache this client uses.
+    pub fn http_cache(&self) -> Option<&Arc<Cache>> {
+        self.cfg.cache.as_ref()
+    }
+
+    /// Forgets the kept answers to requests with this `Authorization`
+    /// value (the whole header value, like `"Bearer abc"`). Call it when
+    /// the user signs out. `client.http_cache()` has more: `clear()`
+    /// forgets everything, `stats()` and `disk_size()` tell what is there.
+    pub fn forget_account(&self, authorization: &str) {
+        if let Some(cache) = &self.cfg.cache {
+            cache.clear_account(rf_http::cache::account_of(authorization));
         }
     }
 
@@ -220,13 +263,47 @@ impl Client {
     }
 }
 
-/// Runs one request to its end: redirects, cookies, decoding. The answer
-/// goes into `shared`; an `Err` is given there by the caller.
+/// The cache partition of a request: 0 without credentials, else a
+/// number for the `Authorization` value and for whose cookies were sent.
+/// And the account: the number of the `Authorization` value, or 0.
+fn partition(headers: &Headers, jar_cookie: bool, jar_id: u64) -> (u64, u64) {
+    use std::hash::{Hash, Hasher};
+    let auth = headers.get("authorization");
+    let cookie = headers.get("cookie");
+    if auth.is_none() && cookie.is_none() {
+        return (0, 0);
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    auth.hash(&mut h);
+    match cookie {
+        // the jar's cookies change (a new session id): the jar counts
+        Some(_) if jar_cookie => jar_id.hash(&mut h),
+        own => own.hash(&mut h),
+    }
+    (h.finish() | 1, auth.map_or(0, rf_http::cache::account_of))
+}
+
+/// A kept response as the answer to a request.
+fn from_cache(entry: &Entry, url: &str, redirects: u32, req: &Request, shared: &Shared) -> Result<Response, Error> {
+    if entry.body.len() > req.max_bytes {
+        return Err(Error::TooLarge);
+    }
+    let n = entry.body.len() as u64;
+    shared.set_progress(|p| (p.received, p.receive_total) = (n, Some(n)));
+    let mut resp = Response::new(entry.status, entry.status_text.clone(), url.to_string(), entry.headers.clone());
+    resp.redirected = redirects > 0;
+    resp.from_cache = true;
+    resp.body = entry.body.to_vec();
+    Ok(resp)
+}
+
+/// Runs one request to its end: redirects, cookies, the cache, decoding.
+/// The answer goes into `shared`; an `Err` is given there by the caller.
 fn drive(client: &Client, transport: &dyn Transport, mut req: Request, shared: &Arc<Shared>) -> Result<(), Error> {
     if let Some(bad) = req.headers.invalid().or_else(|| client.cfg.headers.invalid()) {
         return Err(Error::InvalidRequest(bad));
     }
-    if req.method.as_str().is_empty() || !crate::headers::valid_name(req.method.as_str()) {
+    if req.method.as_str().is_empty() || !rf_http::headers::valid_name(req.method.as_str()) {
         return Err(Error::InvalidRequest(format!("bad method {:?}", req.method.as_str())));
     }
     let check = client.merged_check(req.check.take());
@@ -253,11 +330,13 @@ fn drive(client: &Client, transport: &dyn Transport, mut req: Request, shared: &
                 wire_headers.remove(h);
             }
         }
+        let mut jar_cookie = false;
         if req.cookies
             && !wire_headers.contains("cookie")
             && let Some(c) = client.parts.jar.header(&url)
         {
             wire_headers.set("Cookie", c);
+            jar_cookie = true;
         }
         if !wire_headers.contains("user-agent") {
             wire_headers.set("User-Agent", "renderfi");
@@ -266,6 +345,52 @@ fn drive(client: &Client, transport: &dyn Transport, mut req: Request, shared: &
             wire_headers.set("Accept", "*/*");
         }
         let decode = !wire_headers.contains("accept-encoding");
+        // the cache: only for a GET whose answer comes in one piece
+        let cache = client.cfg.cache.as_ref().filter(|_| method == "GET" && !req.streaming && matches!(body, Body::Empty));
+        let (partition, account) = partition(&wire_headers, jar_cookie, client.parts.jar_id);
+        let query = Query { url: &url, headers: &wire_headers, mode: req.cache, checked: check.is_some(), partition, account };
+        // `Some`: the answer goes to the cache, with the entry it checks
+        let mut validated = None;
+        match cache.map(|c| c.plan(&query)) {
+            Some(Plan::Hit(entry)) => {
+                // a kept redirect (301, 308) is followed as one from the server
+                let location = entry.headers.get("location").filter(|_| matches!(entry.status, 301 | 308));
+                if let (Some(location), crate::Redirect::Follow(max)) = (location, req.redirect) {
+                    if redirects >= max {
+                        return Err(Error::TooManyRedirects);
+                    }
+                    let next = rf_http::join(&url, location)?;
+                    redirects += 1;
+                    cross_origin |= rf_http::origin(&next) != first_origin;
+                    url = next;
+                    continue;
+                }
+                if location.is_some() && req.redirect == crate::Redirect::Error {
+                    return Err(Error::TooManyRedirects);
+                }
+                shared.finish(Ok(from_cache(&entry, &url, redirects, &req, shared)?));
+                return Ok(());
+            }
+            Some(Plan::Missing) => {
+                // what a browser answers when only the cache may be used
+                let mut resp = Response::new(504, String::new(), url, Headers::new());
+                resp.redirected = redirects > 0;
+                shared.finish(Ok(resp));
+                return Ok(());
+            }
+            Some(Plan::Fetch(entry)) => validated = Some(entry),
+            Some(Plan::Bypass) | None => {}
+        }
+        let conditional;
+        let send_headers = match &validated {
+            Some(Some(entry)) => {
+                let mut h = wire_headers.clone();
+                Cache::conditions(entry, &mut h);
+                conditional = h;
+                &conditional
+            }
+            _ => &wire_headers,
+        };
         let resendable = !matches!(body, Body::Stream(..));
         let (wire_body, reader): (WireBody, Option<&mut (dyn Read + Send)>) = match &mut body {
             Body::Empty => (WireBody::None, None),
@@ -281,13 +406,14 @@ fn drive(client: &Client, transport: &dyn Transport, mut req: Request, shared: &
         let wire = Wire {
             method: &method,
             url: &url,
-            headers: &wire_headers,
+            headers: send_headers,
             body: wire_body,
             deadline,
             connect_timeout: req.connect_timeout,
             accept_invalid_certs: req.danger_accept_invalid_certs,
             decode,
             check_addr: check.is_some(),
+            long: req.streaming || !resendable,
         };
         let mut io = Exchange {
             client,
@@ -309,6 +435,10 @@ fn drive(client: &Client, transport: &dyn Transport, mut req: Request, shared: &
         let Exchange { head, follow, body: data, .. } = io;
         let head = head.ok_or_else(|| Error::Protocol("the server sent no response".into()))?;
         if let Some(next) = follow {
+            // a redirect for good may be kept
+            if let (Some(cache), Some(validated), 301 | 308) = (cache, &validated, head.status) {
+                cache.store(&query, validated.as_ref(), head.status, &head.status_text, &head.headers, &[]);
+            }
             redirects += 1;
             // 303, and 301/302 after a POST, go on as GET without a body
             // (what browsers do); 307 and 308 keep both
@@ -327,8 +457,22 @@ fn drive(client: &Client, transport: &dyn Transport, mut req: Request, shared: &
             return Ok(());
         }
         let body = decode_body(&head, data, req.max_bytes)?;
+        if let (Some(cache), Some(validated)) = (cache, &validated) {
+            // a 304 to our conditions: the kept response is the answer
+            if let Some(entry) = cache.store(&query, validated.as_ref(), head.status, &head.status_text, &head.headers, &body) {
+                shared.finish(Ok(from_cache(&entry, &url, redirects, &req, shared)?));
+                return Ok(());
+            }
+        } else if let Some(cache) = &client.cfg.cache
+            && !matches!(method.as_str(), "GET" | "HEAD")
+            && head.status < 400
+        {
+            // the request changed what the URL names
+            cache.invalidate(&url);
+        }
         let mut resp = Response::new(head.status, head.status_text, url, head.headers);
         resp.redirected = redirects > 0;
+        resp.http_version = head.version;
         resp.body = body;
         shared.finish(Ok(resp));
         return Ok(());
@@ -428,6 +572,7 @@ impl Io for Exchange<'_> {
         if self.req.streaming {
             let mut resp = Response::new(head.status, head.status_text.clone(), self.url.to_string(), head.headers.clone());
             resp.redirected = self.redirects > 0;
+            resp.http_version = head.version;
             resp.stream = Some(StreamHandle(self.shared.clone()));
             self.shared.finish(Ok(resp));
         }

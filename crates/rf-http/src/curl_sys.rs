@@ -7,7 +7,10 @@
 //! Android). In a build with the `no-curl` feature [`lib`] says that there
 //! is no libcurl, and nothing is opened.
 
-use std::ffi::{CStr, c_char, c_int, c_long, c_void};
+use crate::Error;
+use rf_util::time::Instant;
+use std::ffi::{CStr, c_char, c_int, c_long, c_uint, c_void};
+use std::time::Duration;
 
 rf_syslib::syslib! {
     /// The libcurl functions renderfi uses. All of them are in libcurl
@@ -29,6 +32,50 @@ rf_syslib::syslib! {
         fn curl_version() -> *const c_char;
     }
 }
+
+rf_syslib::syslib! {
+    /// libcurl's multi interface: many transfers on one thread. It needs
+    /// libcurl 7.68 or newer (`curl_multi_poll`, `curl_multi_wakeup`);
+    /// with an older libcurl this table does not load and every transfer
+    /// runs on its own with the easy interface.
+    pub struct CurlMulti {
+        dynamic: ["libcurl.so.4", "libcurl.so", "libcurl-gnutls.so.4"],
+        linked_if: rf_curl_static,
+        fn curl_multi_init() -> *mut c_void;
+        fn curl_multi_cleanup(m: *mut c_void) -> c_int;
+        fn curl_multi_setopt(m: *mut c_void, opt: c_int, ...) -> c_int;
+        fn curl_multi_add_handle(m: *mut c_void, easy: *mut c_void) -> c_int;
+        fn curl_multi_remove_handle(m: *mut c_void, easy: *mut c_void) -> c_int;
+        fn curl_multi_perform(m: *mut c_void, running: *mut c_int) -> c_int;
+        fn curl_multi_poll(m: *mut c_void, extra_fds: *mut c_void, extra_n: c_uint, timeout_ms: c_int, ready: *mut c_int) -> c_int;
+        fn curl_multi_wakeup(m: *mut c_void) -> c_int;
+        fn curl_multi_info_read(m: *mut c_void, left: *mut c_int) -> *const CurlMsg;
+    }
+}
+
+/// `CURLMsg`: what `curl_multi_info_read` gives.
+#[repr(C)]
+pub struct CurlMsg {
+    /// [`CURLMSG_DONE`] for a transfer that ended.
+    pub msg: c_int,
+    pub easy: *mut c_void,
+    pub data: CurlMsgData,
+}
+
+#[repr(C)]
+pub union CurlMsgData {
+    pub whatever: *mut c_void,
+    /// The transfer's result (a `CURLcode`) for [`CURLMSG_DONE`].
+    pub result: c_int,
+}
+
+pub const CURLMSG_DONE: c_int = 1;
+pub const CURLM_OK: c_int = 0;
+pub const CURLMOPT_PIPELINING: c_int = 3;
+pub const CURLMOPT_MAXCONNECTS: c_int = 6;
+pub const CURLMOPT_MAX_HOST_CONNECTIONS: c_int = 7;
+/// `CURLMOPT_PIPELINING`: many HTTP/2 streams on one connection.
+pub const CURLPIPE_MULTIPLEX: c_long = 2;
 
 // Values from curl/curl.h (checked against libcurl 8.x headers).
 pub const CURL_GLOBAL_DEFAULT: c_long = 3;
@@ -57,7 +104,19 @@ pub const CURLOPT_MAXREDIRS: c_int = 68;
 pub const CURLOPT_HEADERFUNCTION: c_int = 20079;
 pub const CURLOPT_HTTPGET: c_int = 80;
 pub const CURLOPT_SSL_VERIFYHOST: c_int = 81;
+pub const CURLOPT_HTTP_VERSION: c_int = 84;
+/// `CURLOPT_HTTP_VERSION`: HTTP/2 for https (when the server has it),
+/// HTTP/1.1 for http.
+pub const CURL_HTTP_VERSION_2TLS: c_long = 4;
+/// `CURLOPT_HTTP_VERSION`: HTTP/1.1 only.
+pub const CURL_HTTP_VERSION_1_1: c_long = 2;
 pub const CURLOPT_NOSIGNAL: c_int = 99;
+pub const CURLOPT_PRIVATE: c_int = 10103;
+pub const CURLOPT_COPYPOSTFIELDS: c_int = 10165;
+pub const CURLOPT_TCP_KEEPALIVE: c_int = 213;
+/// Wait for a connection that can take one more HTTP/2 stream before a
+/// new connection is made.
+pub const CURLOPT_PIPEWAIT: c_int = 237;
 pub const CURLOPT_ACCEPT_ENCODING: c_int = 10102;
 pub const CURLOPT_INFILESIZE_LARGE: c_int = 30115;
 pub const CURLOPT_POSTFIELDSIZE_LARGE: c_int = 30120;
@@ -75,6 +134,11 @@ pub const CURLOPT_REDIR_PROTOCOLS_STR: c_int = 10319;
 pub const CURLINFO_EFFECTIVE_URL: c_int = 0x100000 + 1;
 pub const CURLINFO_RESPONSE_CODE: c_int = 0x200000 + 2;
 pub const CURLINFO_CONTENT_TYPE: c_int = 0x100000 + 18;
+pub const CURLINFO_PRIVATE: c_int = 0x100000 + 21;
+/// How many new connections the transfer made (0: it used an old one).
+pub const CURLINFO_NUM_CONNECTS: c_int = 0x200000 + 26;
+/// 2 for HTTP/1.1, 3 for HTTP/2, 30 for HTTP/3.
+pub const CURLINFO_HTTP_VERSION: c_int = 0x200000 + 46;
 pub const CURLINFO_REDIRECT_URL: c_int = 0x100000 + 31;
 pub const CURLINFO_PRIMARY_IP: c_int = 0x100000 + 32;
 /// A `curl_socket_t` (an int on Unix).
@@ -155,4 +219,82 @@ pub fn name() -> Result<&'static str, String> {
 pub fn strerror(lib: &Curl, rc: c_int) -> String {
     // SAFETY: curl_easy_strerror returns a static C string.
     unsafe { CStr::from_ptr((lib.curl_easy_strerror)(rc)) }.to_string_lossy().into_owned()
+}
+
+/// An easy handle, cleaned up on drop.
+pub struct Easy {
+    pub lib: &'static Curl,
+    pub h: *mut c_void,
+}
+
+// SAFETY: an easy handle may move between threads; it is used by one
+// thread at a time (a mutex guards it where threads share it).
+unsafe impl Send for Easy {}
+
+impl Easy {
+    pub fn new(lib: &'static Curl) -> Result<Easy, Error> {
+        // SAFETY: no needs.
+        let h = unsafe { (lib.curl_easy_init)() };
+        if h.is_null() { Err(Error::Io("curl_easy_init failed".into())) } else { Ok(Easy { lib, h }) }
+    }
+}
+
+impl Drop for Easy {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from curl_easy_init and is freed only here.
+        unsafe { (self.lib.curl_easy_cleanup)(self.h) }
+    }
+}
+
+/// A curl error as our error. `errbuf`: the handle's error buffer.
+pub fn error_of(lib: &Curl, rc: c_int, errbuf: &[c_char], url: &str) -> Error {
+    // SAFETY: curl writes a C string into the error buffer.
+    let detail = unsafe { CStr::from_ptr(errbuf.as_ptr()) }.to_string_lossy().into_owned();
+    let msg = if detail.is_empty() { strerror(lib, rc) } else { detail };
+    match rc {
+        CURLE_OPERATION_TIMEDOUT => Error::Timeout,
+        CURLE_ABORTED_BY_CALLBACK => Error::Cancelled,
+        CURLE_URL_MALFORMAT => Error::InvalidUrl(url.into()),
+        CURLE_UNSUPPORTED_PROTOCOL => Error::Unsupported(msg),
+        CURLE_TOO_MANY_REDIRECTS => Error::TooManyRedirects,
+        CURLE_SSL_CONNECT_ERROR | CURLE_PEER_FAILED_VERIFICATION | 51 | 53 | 54 | 58 | 59 | 64 | 66 | 77 | 80 | 82 | 83 | 90 | 91 => Error::Tls(msg),
+        CURLE_GOT_NOTHING => Error::Protocol(msg),
+        _ => Error::Io(msg),
+    }
+}
+
+/// The options every handle gets: the URL, time limits, TLS, protocols,
+/// HTTP/2 for https and TCP keep-alive.
+///
+/// # Safety
+/// `easy` is a live handle; `url` and `errbuf` live until it is done.
+pub unsafe fn common(lib: &Curl, easy: *mut c_void, url: &CStr, errbuf: *mut c_char, deadline: Option<Instant>, connect: Duration, insecure: bool) -> Result<(), Error> {
+    let ms = |d: Duration| d.as_millis().clamp(1, c_long::MAX as u128) as c_long;
+    let left = crate::stack::time_left(deadline)?;
+    let rcs = unsafe {
+        [
+            (lib.curl_easy_setopt)(easy, CURLOPT_URL, url.as_ptr()),
+            (lib.curl_easy_setopt)(easy, CURLOPT_ERRORBUFFER, errbuf),
+            (lib.curl_easy_setopt)(easy, CURLOPT_NOSIGNAL, 1 as c_long),
+            (lib.curl_easy_setopt)(easy, CURLOPT_FOLLOWLOCATION, 0 as c_long),
+            (lib.curl_easy_setopt)(easy, CURLOPT_TIMEOUT_MS, left.map_or(0, ms)),
+            (lib.curl_easy_setopt)(easy, CURLOPT_CONNECTTIMEOUT_MS, ms(left.map_or(connect, |l| l.min(connect)))),
+            (lib.curl_easy_setopt)(easy, CURLOPT_SSL_VERIFYPEER, (!insecure) as c_long),
+            (lib.curl_easy_setopt)(easy, CURLOPT_SSL_VERIFYHOST, if insecure { 0 } else { 2 } as c_long),
+        ]
+    };
+    if let Some(&bad) = rcs.iter().find(|&&rc| rc != CURLE_OK) {
+        return Err(Error::Io(format!("curl_easy_setopt: {}", strerror(lib, bad))));
+    }
+    // Only http and https; libcurl before 7.85 does not know these
+    // options, and its defaults are safe too. HTTP/2 needs a libcurl built
+    // with it: one without says no here and speaks HTTP/1.1.
+    unsafe {
+        (lib.curl_easy_setopt)(easy, CURLOPT_PROTOCOLS_STR, c"http,https".as_ptr());
+        (lib.curl_easy_setopt)(easy, CURLOPT_REDIR_PROTOCOLS_STR, c"http,https".as_ptr());
+        (lib.curl_easy_setopt)(easy, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
+        (lib.curl_easy_setopt)(easy, CURLOPT_PIPEWAIT, 1 as c_long);
+        (lib.curl_easy_setopt)(easy, CURLOPT_TCP_KEEPALIVE, 1 as c_long);
+    }
+    Ok(())
 }
