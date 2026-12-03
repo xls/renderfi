@@ -314,18 +314,15 @@ fn known(sec: &Section, mut rows: Rows) -> (Rows, bool, bool) {
     // place far off the page are painted, and visited by the hit test, in
     // every frame (layers.rs, `lifted_far`; RF_SEED=13353568235399939987).
     let any = sec.hide != Hide::Escape;
-    (known_moving(rows), sec.observed, any)
-}
-
-/// `known` for what moves.
-fn known_moving(mut rows: Rows) -> Rows {
-    if rf_util::env::on("RF_KNOWN") {
-        return rows;
+    // An animation in rows moved far away, below a box that turns in an
+    // animation, does not sleep: styles (and layout) in every frame. What
+    // such a box can reach is a turn by any angle (animate.rs, `Reach`:
+    // `Step::Turn`), so rows 9000 px away can come into view
+    // (RF_SEED=3029406296970508695). The display list leaves them out.
+    if sec.wraps.contains(&Wrap::Spin) && sec.hide == Hide::Far {
+        (rows.spin, rows.pulse) = (false, false);
     }
-    // Animations of nodes that are not on screen run in every frame: their
-    // styles, layouts and paint (RF_SEED=6628638513270761569).
-    (rows.spin, rows.pulse) = (false, false);
-    rows
+    (rows, sec.observed, any)
 }
 
 /// Writes a page in its language.
@@ -540,8 +537,8 @@ impl Out<'_> {
         }
         o.open("sec", Some("tail"));
         let extra_tail = if extra && page.tail { 3 * EXTRA } else { 0 };
-        for i in 0..FILLER + extra_tail {
-            let rows = if i < FILLER { page.tail_rows } else { known_moving(page.tail_rows) };
+        for _ in 0..FILLER + extra_tail {
+            let rows = page.tail_rows;
             if page.tail_cv {
                 o.open("tail-cv", None);
             }

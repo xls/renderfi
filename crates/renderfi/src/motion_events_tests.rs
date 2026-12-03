@@ -226,6 +226,29 @@ fn a_node_that_sleeps_still_ends_on_time() {
 }
 
 #[test]
+fn a_turn_that_sleeps_below_the_fold_sends_its_iterations_and_end_on_time() {
+    // (a turn moves the box only around its center: below the fold of the
+    // scroll box it cannot be seen, so it sleeps; sleep_tests.rs)
+    let mut ui = ui_with(
+        r#"<box style="width: 400; height: 300; flex-direction: column">
+          <style>@keyframes turn { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
+            .list { height: 300; overflow: scroll; flex-direction: column; flex-shrink: 0 }
+            .a { width: 50; height: 50; flex-shrink: 0; animation: turn 0.2s linear 3 }</style>
+          <box class="list">
+            <box style="height: 2000; flex-shrink: 0"/>
+            <box id="a" class="a" on-animationstart="a" on-animationiteration="a" on-animationend="a"/>
+          </box>
+        </box>"#,
+    );
+    let a = ui.find("a").unwrap();
+    let mut got = run(&mut ui, 0.0, 0.1);
+    assert!(ui.frame.is_asleep(a), "out of view, it sleeps");
+    assert_eq!(ui.frame.stats.styled, 0, "and is not styled");
+    got.extend(run(&mut ui, 0.15, 1.0));
+    assert_eq!(got, vec![ev("animationstart", "turn", 0.0), ev("animationiteration", "turn", 0.2), ev("animationiteration", "turn", 0.4), ev("animationend", "turn", 0.6)]);
+}
+
+#[test]
 fn with_no_handler_nothing_is_watched() {
     let mut ui = ui_with(&format!(
         r#"<box style="width: 400; height: 300">

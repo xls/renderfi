@@ -2943,7 +2943,216 @@ the place to fix and a seed; `RF_KNOWN=1` puts them back):
   `observer_view`).
 - Animations of nodes that are not on screen run in every frame: styles,
   layout and paint (120 pulsing rows below the fold: 600 nodes styled
-  and 120 laid out a frame).
+  and 120 laid out a frame). Fixed in section 24.
+
+### 24. Animations that no one sees sleep (2026-12-03)
+
+The guard of section 23 found that animations of rows that are not on
+screen ran in every frame. A moving node that cannot be seen sleeps
+(sections 7 and 18): it is not styled, so it is not laid out or painted
+either, and its clock runs on. But three cases kept it awake:
+
+| What | Counter in the animation frames, before | Now |
+|---|---|---|
+| A pulsing row (opacity) with a badge (`z-index`) below the fold of a scroll box or of the document | 400 more nodes styled a frame for 360 rows (RF_SEED=6628638513270761569, 10151462480403174602) | 0 |
+| A pulsing row in a box moved far away by a transform, also under a sticky box or a filter | 120 more nodes styled a frame | 0 |
+| A turning picture (`transform: rotate`) in any row out of view | 120 more nodes styled a frame | 0 |
+
+What was done (in `crates/renderfi/src/`):
+
+- **A node with a lifted node inside never slept** (frame.rs, `unseen`).
+  Such a node is on `lift_path`, and that alone said "may be seen". A
+  lifted node is drawn from its stacking context, but at its layout place
+  and inside the clips above it, so the ink of the node holds it. Now
+  only a lifted node that a box above does not clip (gap 560), or a fixed
+  node inside, keeps it awake.
+- **A box above that is drawn elsewhere stopped the test** (`clip_of`
+  gave up at any transform, filter or sticky box). The test now walks up
+  from the node (`outside_through`): each box that clips cuts what the
+  node draws, a 2D transform at rest moves it, a filter spreads it by its
+  blur and shadow, a sticky box moves it by what it sticks now
+  (`sleep_pass` looks again after each scroll). A box that clips below a
+  3D space or a fixed box still hides all.
+- **A moving transform never slept**: its motion could bring it into
+  view. Now the keyframes and transitions of a `transform` list give how
+  far it can go (animate.rs, `Reach`): per place of the list, the longest
+  move, the largest scale, or a turn by any angle. Lists of one shape
+  blend place by place, so every frame stays inside. An easing that
+  overshoots (a Bezier curve with a y out of 0 to 1), skew, matrices, 3D,
+  the single `translate`, `rotate` and `scale`, a motion path and a
+  moving origin give no reach. With a reach, the ink of the node
+  (`ink_of`) is a square around the transform's origin that holds every
+  frame; the display list culls with it too. A slide of 1000 px from
+  below the fold can reach the view, so it runs.
+- **A layout that moves runs on**, as in browsers: it can push the boxes
+  that are seen. It sleeps only where nothing of it is laid out:
+  `display: none`, or inside a box whose content is skipped
+  (`content-visibility: hidden`, or `auto` far from the view).
+- **A `visibility: hidden` node with children** slept only when it had
+  no children. Now it sleeps when no node inside is `visible` (a walk of
+  at most 64 nodes).
+
+What browsers do: Chromium does not run the main thread work of
+animations of composited properties (transform, opacity) that are off
+screen, nor anything under `content-visibility: hidden` or in a hidden
+frame. Animations of layout properties keep running. renderfi now does
+the same, also for colors and other paint properties, which have no
+compositor.
+
+The events of a node that sleeps (`animationiteration`, `animationend`,
+`transitionend`) still come on time: they are worked out from the clock
+(animate/events.rs), and `next_frame_in` wakes the loop for them.
+
+An animation in its delay did not count as moving: a slide that waits
+below the fold slept, and when the delay ended nothing looked at it
+again until the view changed. Now a node whose animation in its delay
+will move its transform or layout does not sleep (`will_move`).
+
+The guard now puts pulsing and turning rows in every place that hides
+extra content (`known_moving` is gone). `RF_CASES=2000` passed (55 s).
+
+Tests: `sleep_tests.rs` (`an_off_screen_pulsing_row_costs_no_style_or_layout_per_frame`,
+`a_layout_animation_that_pushes_visible_content_still_runs`,
+`a_hidden_pulse_sleeps_until_a_child_shows`,
+`a_slide_in_its_delay_does_not_sleep`), `motion_events_tests.rs`
+(`a_turn_that_sleeps_below_the_fold_sends_its_iterations_and_end_on_time`).
+
+Not done:
+
+- A turn is bounded by a circle, whatever its angles. A small wobble
+  (`rotate(0deg)` to `rotate(1deg)`) of a large section reaches as far
+  as a full turn, so rows far away under it stay awake.
+- A moving transform of a box that also has a static `translate`,
+  `rotate` or `scale`, or a motion path, never sleeps.
+
+### 25. Far content below 3D and moving transforms, and in pinned boxes (2026-12-03)
+
+The guard of section 23 had four findings of one kind. Nothing was left
+out below a 3D transform or below a transform that moves. The observers
+left nothing out below any transform, nor in a sticky or fixed box. The
+work of a frame grew with the content that was not on screen. They are
+fixed, and the guard runs without these cases in `known()`.
+
+Counts per scroll frame of `crates/renderfi/tests/scroll_scale.rs`, a
+feed of 40 and of 320 cards (nodes painted, display list commands,
+pictures placed). "Before" is a254ab33.
+
+| The feed | painted before, 40 and 320 | now | commands before | now | placed before | now |
+|---|---|---|---|---|---|---|
+| below `perspective()` and a turn | 327, 2,567 | 28, 28 | 408, 3,209 | 34, 35 | 40, 320 | 7, 7 |
+| in a `preserve-3d` space | 327, 2,567 | 28, 28 | 408, 3,208 | 35, 35 | 40, 320 | 7, 7 |
+| below a transform that moves | 327, 2,567 | 64, 64 | 409, 3,209 | 80, 80 | 7, 7 | 7, 7 |
+| cards with `translateZ(0)` each | 287, 2,247 | 26, 26 | 406, 3,206 | 35, 35 | 40, 320 | 7, 7 |
+
+The intersection observers were counted too: the rows measured in
+twelve frames (four changes in view, eight scroll steps). The page has
+30 or 400 observed rows. The rows are below a moved, a turned, a
+`perspective()`, a `preserve-3d` or a moving box, or in a sticky or a
+fixed box. Before, 360 and 4,800 rows were measured in each case. Now
+it is 84 to 97 for both lengths.
+
+What was done (in `crates/renderfi/src/frame.rs` unless named):
+
+- **The clip is mapped into the plane of a 3D node** (`clip_in_plane`).
+  The matrix of the node's plane is a 3 x 3 matrix with a division by w.
+  The four corners of the clip go back through its inverse. The box
+  around them holds every point of the plane that can show in the clip.
+  A child whose ink is outside that box is not visited. A point of the
+  plane behind the eye is not drawn, and it does not come from a point
+  of the clip. A plane can pass the eye inside the clip: then a corner
+  of the clip is at the horizon of the plane or past it. Such a plane
+  has no box. Nothing is left out below that node, and only there. A
+  child can stay in the 3D space of its parent (`preserve-3d`). It is
+  drawn through both matrices, so its clip is the one around the space.
+- **A transform that moves keeps a clip for some frames**
+  (`steady_clip`). A kept piece holds for one clip. With the clip of
+  each frame, every piece below the node is made again in each frame. So
+  the children get the frame's clip grown by its size. It stays while
+  the frame's clip is inside it, as a layer keeps its part
+  (`Chunk::view`). The lifted boxes of such a node are tested against
+  it too.
+- **A 3D transform at rest has ink bounds** (`turn_of`). A node with
+  `translateZ(0)`, or with `perspective()` and a turn, makes its subtree
+  flat. Its ink is the box around the corners of its subtree seen
+  through the matrix. So the nodes above it are left out as a whole, and
+  a card with `translateZ(0)` is no longer drawn in every frame. A
+  `preserve-3d` node has bounds when all that is inside it is in its
+  plane. Three cases have no bounds, as before. One is a node in the 3D
+  space of its parent. One is a node whose matrix holds the
+  `perspective` of its parent. One is a node with a corner behind the
+  eye. The test for sleeping animations (section 24) uses the same
+  bounds, so an animation far away below a 3D transform sleeps.
+- **The hit test prunes inside a 3D space.** The point is in the plane
+  of the node, where the children without a transform are. A child with
+  a matrix of its own has no bounds and is always visited.
+- **The image pass follows 3D transforms** (`near_images`). The near
+  area and the view are mapped into the plane. Only a plane that passes
+  the eye sends its pictures to `image_boxes`.
+- **The observers follow transforms and pinned boxes** (`sight_step`,
+  `near_nodes`, `view_step`, `Inside::Turned`). The walk takes the steps
+  that a measure takes (`to_screen`, `node_homography`): a fixed box
+  starts from the window's corner, a sticky box is moved by its stick, a
+  transform is applied as it is now. Below a transform a box is tested
+  where a measure puts it: the box in the window around its four
+  corners, against the clips in the window. So the rows that are left
+  out are rows for which a measure says "not in view".
+- `node_homography` (space3d.rs) now places fixed and sticky boxes as
+  `to_screen` does. A sticky box above a 3D transform was measured at
+  its layout place.
+- **The children of a 3D space that are all in its plane are not
+  sorted** (`paint_order`). Their order is the tree's. Before, a scroll
+  frame made the planes of all children and sorted them.
+
+Checks:
+
+- `leaving_out_what_is_far_changes_no_picture_and_no_observer_entry`
+  (hidden_work_tests.rs) draws the random pages of the guard twice: as
+  they are, and with a display list that holds every node
+  (`RF_PAINT_CULL=0`) and observers that measure every node. The
+  observer entries are the same (in view, ratio, the part in view). The
+  CPU pictures are the same but for 1 of 255 at a few edges of text.
+  300 cases passed.
+- `crates/rf-vulkan/tests/culled3d.rs` draws eight scenes on Vulkan
+  with both lists. The scenes are `perspective()`, the `perspective` of
+  a parent, `preserve-3d` with children at their own depth, a plane
+  through the eye, and 2D and 3D transforms that move. Each is drawn at
+  two scales, three scroll offsets and six times. The pictures are the
+  same, pixel for pixel.
+- `rows_below_a_transform_or_in_a_pinned_box_are_measured_only_near_the_view`
+  (observe_tests.rs) has the counts above, and the same entries as a
+  pass that measures every row.
+- `plane_tests` (frame.rs): 4,000 random planes and clips. No point of a
+  plane outside its box shows in the clip.
+- Two faults were put in to try the tests. With the box of
+  `clip_in_plane` half as tall, both picture tests fail. With the
+  observers' test moved by 60 px, the entry test fails.
+- The guard: `RF_CASES=2000` passes. The goldens and the web probes are
+  the same.
+
+Found on the way, in the CPU renderer (not changed):
+
+- A plane with perspective is drawn as a flat picture of the commands
+  in it, which is then warped. How sharp it is follows the size of that
+  picture. With fewer commands in the list the picture is smaller, so
+  the pixels differ a little from a list that holds every node. The
+  GPUs work out each shape per pixel and do not have this.
+- The picture of a layer below a transform is not cut to the window. It
+  holds the first 8,192 px of the layer. A layer below a transform with
+  content 9,000 px away was drawn empty. With the far content left out
+  it is drawn.
+
+Not done:
+
+- A child with a matrix of its own in a `preserve-3d` space, and a child
+  of a node with the `perspective` property, still has no ink bounds.
+  Each one is visited (one node, two commands), and what is inside it
+  is left out. A carousel of 300 such cards costs 300 nodes a frame.
+- Below a plane that passes the eye inside the view nothing is left out.
+- An animation in rows far away, below a box that turns in an
+  animation, does not sleep. What such a box can reach is a turn by any
+  angle (`Reach`, `Step::Turn` in animate.rs), so the far rows can come
+  into view. The guard leaves this case out (`known()`, with a seed).
+  The display list leaves the rows out.
 
 ## Tried, and what came of it
 
