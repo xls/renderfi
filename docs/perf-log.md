@@ -3024,7 +3024,7 @@ Not done:
 - A moving transform of a box that also has a static `translate`,
   `rotate` or `scale`, or a motion path, never sleeps.
 
-### 24. Lifted boxes that are hidden or far off the page (2026-12-03)
+### 25. Lifted boxes that are hidden or far off the page (2026-12-03)
 
 Two findings of the guard (section 23), fixed, and taken out of
 `known()`: the guard now puts this content into its pages.
