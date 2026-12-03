@@ -26,6 +26,10 @@
 //! Hidden work that is known and not fixed yet is left out of the extra
 //! content (`known`, with the place to fix and a seed for each).
 //!
+//! What is left out must not show: a second test draws the pages with a
+//! display list that holds every node, and lets the observers measure
+//! every node. The pictures and the observer entries are the same.
+//!
 //!   cargo test --release -p renderfi --lib hidden_work -- --nocapture
 //!   RF_CASES=2000 cargo test --release -p renderfi --lib hidden_work
 //!   RF_SEED=1234 cargo test --release -p renderfi --lib hidden_work -- --nocapture
@@ -299,7 +303,6 @@ fn known(sec: &Section, mut rows: Rows) -> (Rows, bool, bool) {
     if rf_util::env::on("RF_KNOWN") {
         return (rows, sec.observed, true);
     }
-    let mut observed = sec.observed;
     // A box lifted with `z-index` inside a `display: none` box is still on
     // the list of lifted boxes of its stacking context (layers.rs,
     // `build_layers`): every repaint walks toward it, one node painted per
@@ -310,47 +313,8 @@ fn known(sec: &Section, mut rows: Rows) -> (Rows, bool, bool) {
     // Absolute boxes with a `z-index` that escape a clip (gap 560) to a
     // place far off the page are painted, and visited by the hit test, in
     // every frame (layers.rs, `lifted_far`; RF_SEED=13353568235399939987).
-    let mut any = sec.hide != Hide::Escape;
-    // Below a 3D transform with `preserve-3d` nothing is left out: the
-    // display list paints the rows far out of view (RF_SEED=3540236074420770762),
-    // lifted boxes far below the view are walked by every repaint
-    // (RF_SEED=16066105182415284426), the image cache places every picture
-    // one by one (frame.rs, `near_images`: `Placement::Space`), and the
-    // intersection observers measure every node (RF_SEED=9090803785507600351).
-    if sec.wraps.contains(&Wrap::Preserve3d) {
-        any = false;
-    }
-    // Below a 3D transform (`perspective()`, no `preserve-3d`) lifted boxes
-    // far below the view are walked by every repaint
-    // (RF_SEED=872793024414471866) and the image cache places every picture
-    // one by one. The display list leaves out nothing there that no box
-    // clips: the rows moved far away are painted (RF_SEED=15937175698344764638).
-    if sec.wraps.contains(&Wrap::Persp3d) {
-        (rows.badge, rows.picture) = (false, false);
-        any &= sec.hide != Hide::Far;
-    }
-    // Below a transform (2D or 3D, at rest or moving) the intersection
-    // observers measure every node: `near_nodes` stops leaving out what is
-    // far, and `observer_view` gives `Inside::All` (frame.rs;
-    // RF_SEED=12626616760418514032, 16687310867908327576, 9172986271523529841).
-    if sec.hide == Hide::Far || sec.wraps.iter().any(|w| matches!(w, Wrap::Rotate | Wrap::Spin | Wrap::Persp3d | Wrap::Preserve3d)) {
-        observed = false;
-    }
-    // Below a sticky or a fixed box the intersection observers measure
-    // every node too (`near_nodes` and `view_step` take them as boxes that
-    // move; RF_SEED=10991822457376375872, 3843864199622644093).
-    if sec.wraps.iter().any(|w| matches!(w, Wrap::Sticky | Wrap::Fixed)) {
-        observed = false;
-    }
-    // Below a transform that moves (an animation) nothing is left out: the
-    // display list holds the rows far out of view in every frame
-    // (RF_SEED=8564424913581279706), and lifted boxes below the view are
-    // painted in every frame (RF_SEED=9041309615108247043).
-    if sec.wraps.contains(&Wrap::Spin) {
-        rows.badge = false;
-        any &= sec.hide != Hide::Far;
-    }
-    (known_moving(rows), observed, any)
+    let any = sec.hide != Hide::Escape;
+    (known_moving(rows), sec.observed, any)
 }
 
 /// `known` for what moves.
@@ -986,4 +950,196 @@ fn run_cases(first: u64, default_cases: u64) {
 #[test]
 fn hidden_content_adds_no_work_to_a_frame() {
     run_cases(0x41D0_E40C_0FFE, 60);
+}
+
+/// What the frames of a page with the extra content show and tell: the
+/// picture after each kind of frame, and the entries of the intersection
+/// observers of each frame (the node, whether it is in view, the ratio and
+/// the part in view). `all`: nothing is left out. The display list holds
+/// every node that is shown (`RF_PAINT_CULL=0`) and the observers measure
+/// every node they watch.
+fn shown_and_told(page: &Page, files: &Mem, all: bool) -> (Vec<Vec<u32>>, Vec<String>) {
+    let mut ui = Ui::with_threads(1);
+    ui.set_assets(files.clone());
+    ui.set_time(0.0);
+    ui.frame.no_cull = all;
+    ui.observers.measure_all = all;
+    let src = Out::write(page, true);
+    let root = ui.load_markup(&src).unwrap_or_else(|e| panic!("the page does not load: {e:?}\n{src}"));
+    ui.set_root(root).unwrap();
+    let rows = ui.find_by_class("obs");
+    if !rows.is_empty() {
+        let o = ui.create_observer(&ObserverInfo { kind: ObserverKind::Intersection, thresholds: &[0.0, 0.5, 1.0], ..Default::default() }).unwrap();
+        for n in rows {
+            ui.observe(o, n).unwrap();
+        }
+    }
+    let (mut pictures, mut told) = (Vec::new(), Vec::new());
+    let mut t = 0.0;
+    // one frame: the update, and what the observers tell
+    let mut frame = |ui: &mut Ui, told: &mut Vec<String>| {
+        t += 1.0 / 60.0;
+        ui.set_time(t);
+        ui.update(W, H);
+        ui.display_list();
+        for e in ui.take_observer_entries() {
+            let r = e.intersection_rect;
+            told.push(format!("frame {}: {:?} in view {} ratio {:.4} part {:.2} {:.2} {:.2} {:.2}", (t * 60.0f64).round(), e.node, e.is_intersecting, e.ratio, r.x, r.y, r.width, r.height));
+        }
+    };
+    // the picture, with every picture near the view decoded
+    let picture = |ui: &mut Ui| {
+        let end = rf_util::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            ui.update(W, H);
+            let i = ui.image_stats();
+            if !(ui.images_loading() > 0 || ui.assets_pending() > 0 || i.queued > 0 || i.running > 0) || rf_util::time::Instant::now() > end {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        ui.render(W as u32, H as u32, 1.0).pixels().0.to_vec()
+    };
+    for _ in 0..3 {
+        frame(&mut ui, &mut told);
+    }
+    pictures.push(picture(&mut ui));
+    // the pointer on a row, a change of style in view
+    if let Some(n) = ui.find("h1")
+        && let Some(r) = ui.screen_rect(n)
+    {
+        ui.input(Input::PointerMove { x: (r.x + r.width * 0.3).clamp(1.0, W - 1.0), y: (r.y + r.height * 0.5).clamp(1.0, H - 1.0) });
+    }
+    if let Some(n) = ui.find("chg") {
+        ui.set_class(n, "on", true).unwrap();
+    }
+    for _ in 0..16 {
+        frame(&mut ui, &mut told);
+    }
+    pictures.push(picture(&mut ui));
+    // the scroll containers, then the document, by steps of a finger
+    let boxes: Vec<NodeId> = (0..page.sections.len()).filter_map(|k| ui.find(&format!("sc{k}"))).collect();
+    for b in boxes {
+        for k in 0..4 {
+            ui.set_scroll_offset(b, 0.0, 31.3 * (k + 1) as f32);
+            frame(&mut ui, &mut told);
+        }
+    }
+    pictures.push(picture(&mut ui));
+    let doc = ui.context().root().unwrap();
+    for k in 0..12 {
+        ui.set_scroll_offset(doc, 0.0, 47.3 * (k + 1) as f32);
+        frame(&mut ui, &mut told);
+        if k % 4 == 3 {
+            pictures.push(picture(&mut ui));
+        }
+    }
+    // the animations run
+    for n in ui.find_by_class("anim") {
+        ui.set_class(n, "run", true).unwrap();
+    }
+    for k in 0..24 {
+        frame(&mut ui, &mut told);
+        if k % 8 == 7 {
+            pictures.push(picture(&mut ui));
+        }
+    }
+    // and the document goes back up while they run
+    for k in 0..6 {
+        ui.set_scroll_offset(doc, 0.0, 47.3 * (10 - 2 * k) as f32);
+        frame(&mut ui, &mut told);
+    }
+    pictures.push(picture(&mut ui));
+    (pictures, told)
+}
+
+/// `shown_and_told` with and without leaving out what is far: what
+/// differs (its kind and a text), and the number of observer entries.
+fn left_out_shows(page: &Page, files: &Mem) -> (Option<(&'static str, String)>, usize) {
+    let (pics, told) = shown_and_told(page, files, false);
+    let (all_pics, all_told) = shown_and_told(page, files, true);
+    if told != all_told {
+        let first = told.iter().zip(&all_told).position(|(a, b)| a != b).unwrap_or(told.len().min(all_told.len()));
+        let msg = format!("the observers tell {} entries, and {} when they measure every node. The first that differs: {:?} and {:?}", told.len(), all_told.len(), told.get(first), all_told.get(first));
+        return (Some(("entries", msg)), told.len());
+    }
+    // (Not the pictures of a page with `perspective()`: the CPU renderer
+    // draws such a plane as a flat picture of the commands in it and
+    // warps that. How sharp the picture is follows its size, and with
+    // less in the list it is smaller. A GPU works out each shape per
+    // pixel: rf-vulkan/tests/culled3d.rs compares those pictures.)
+    let warped = page.sections.iter().any(|s| s.wraps.contains(&Wrap::Persp3d));
+    // (Nor the pictures of a page with a layer below a transform that
+    // holds the rows moved far away. The CPU renderer does not cut the
+    // picture of a layer below a transform to the window: it makes the
+    // first 8192 px of the layer, and the rows in view are past that. So
+    // the list that holds every node shows the section empty, and the
+    // list without the far rows shows it.)
+    let layer_far = page.sections.iter().any(|s| {
+        let any = |of: &[Wrap]| s.wraps.iter().any(|w| of.contains(w));
+        s.hide == Hide::Far && any(&[Wrap::Opacity, Wrap::Filter, Wrap::WillChange, Wrap::Isolate]) && any(&[Wrap::Rotate, Wrap::Spin, Wrap::Preserve3d])
+    });
+    // The pixels that differ by more than 2 of 255 in a channel. (Below a
+    // transform the CPU renderer draws a clip or a layer as a picture
+    // that it reads back with a filter; with other commands in the list
+    // that picture starts at another place, and a few pixels at the edges
+    // of text come out 1 of 255 lighter or darker. A node left out that
+    // shows is a box of pixels of another color.)
+    let far = |a: &[u32], b: &[u32]| a.iter().zip(b).filter(|(a, b)| a != b && (0..4).any(|k| ((*a >> (8 * k)) & 255).abs_diff((*b >> (8 * k)) & 255) > 2)).count();
+    let differ: Vec<(usize, usize)> = (0..pics.len()).map(|k| (k, far(&pics[k], &all_pics[k]))).filter(|d| d.1 > 0 && !warped && !layer_far).collect();
+    if !differ.is_empty() {
+        return (Some(("pictures", format!("of {} pictures, these differ from the ones of a display list that holds every node (the picture, the pixels that differ): {differ:?}", pics.len()))), told.len());
+    }
+    (None, told.len())
+}
+
+/// What is left out because it is far from the view changes nothing that
+/// can be seen: the pictures (of the CPU renderer) are the same as with a
+/// display list that holds every node (see `left_out_shows`), and the
+/// intersection observers tell the same as when they measure every node
+/// (in view or not, the ratio, the part in view). On the random pages of
+/// the guard, with all the extra content: below 2D and 3D transforms,
+/// `perspective()`, `preserve-3d`, transforms that move, sticky and fixed
+/// boxes.
+///
+///   RF_CASES=300 cargo test --release -p renderfi --lib leaving_out
+///   RF_SEED=1234 cargo test --release -p renderfi --lib leaving_out -- --nocapture
+///
+/// A failure prints the smallest page that still fails the same way.
+#[test]
+fn leaving_out_what_is_far_changes_no_picture_and_no_observer_entry() {
+    let files = pictures();
+    let seeds: Vec<u64> = match rf_util::env::number("RF_SEED") {
+        Some(s) => vec![s],
+        None => {
+            let mut r = Rng::new(0x5EE_7411);
+            (0..rf_util::env::number("RF_CASES").unwrap_or(24)).map(|_| r.bits()).collect()
+        }
+    };
+    let (mut entries, mut transformed) = (0, 0);
+    for seed in seeds {
+        let page = random_page(seed);
+        let (what, told) = left_out_shows(&page, &files);
+        if let Some((kind, msg)) = what {
+            // the smallest page that fails the same way
+            let (mut small, mut last) = (page.clone(), msg.clone());
+            'outer: loop {
+                for p in simpler(&small) {
+                    if let (Some((k, m)), _) = left_out_shows(&p, &files)
+                        && k == kind
+                    {
+                        (small, last) = (p, m);
+                        continue 'outer;
+                    }
+                }
+                break;
+            }
+            panic!("RF_SEED={seed}: {msg}\nSmallest page that fails the same way: {last}\n{small:#?}\n--- the page:\n{}", Out::write(&small, true));
+        }
+        entries += told;
+        transformed += page.sections.iter().any(|s| s.observed && s.wraps.iter().any(|w| matches!(w, Wrap::Rotate | Wrap::Persp3d | Wrap::Preserve3d | Wrap::Spin | Wrap::Sticky | Wrap::Fixed))) as usize;
+    }
+    if rf_util::env::number::<u64>("RF_SEED").is_none() {
+        assert!(entries > 100 && transformed > 2, "the cases tell too little: {entries} entries, {transformed} pages with observed rows below a transform or a sticky or fixed box");
+    }
 }

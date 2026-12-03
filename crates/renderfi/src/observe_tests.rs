@@ -655,3 +655,69 @@ fn rows_far_from_the_view_are_not_measured_in_a_frame_that_paints() {
         assert!(many <= few, "{name}: four frames measured {few} nodes with 8 rows, {many} with 200");
     }
 }
+
+/// A frame measures the observed rows near the view, not every row, also
+/// below a transform (2D, 3D, with perspective, one that moves) and in a
+/// sticky or a fixed box. The walk for the rows near the view stopped
+/// leaving rows out there, and the view inside such a box was not known:
+/// every row was measured in each pass. Now the rows are tested where
+/// they are in the window (`FrameState::sight_step`). What the observers
+/// tell is what a pass that measures every row tells. Found by the guard
+/// against hidden work (hidden_work_tests.rs).
+#[test]
+fn rows_below_a_transform_or_in_a_pinned_box_are_measured_only_near_the_view() {
+    let wraps = [
+        ("moved", "transform: translate(10px, 5px)"),
+        ("turned", "transform: rotate(2deg); transform-origin: 0 0"),
+        ("perspective", "transform: perspective(800px) rotateX(1deg); transform-origin: 50% 0"),
+        ("preserve-3d", "transform-style: preserve-3d; transform: rotateY(3deg)"),
+        ("moving", "animation: wob 2s linear infinite; transform-origin: 0 0"),
+        ("sticky", "position: sticky; top: 0"),
+        ("fixed", "position: fixed; left: 0; top: 40px; width: 300px; height: 300px; overflow: hidden"),
+    ];
+    let page = |wrap: &str, n: usize| {
+        let rows: String = (0..n).map(|_| r#"<box class="obs" style="height: 40; flex-shrink: 0"/>"#).collect();
+        format!(
+            r#"<box id="doc" style="height: 100vh; overflow-y: auto; flex-direction: column; align-items: stretch"><style>@keyframes wob {{ from {{ transform: rotate(0deg) }} to {{ transform: rotate(2deg) }} }}</style><box id="top" style="height: 40; flex-shrink: 0"/><box style="flex-direction: column; flex-shrink: 0; align-items: stretch; {wrap}">{rows}</box><box style="height: 3000; flex-shrink: 0"/></box>"#
+        )
+    };
+    // the frames: a change in view, then the document scrolls
+    let run = |wrap: &str, n: usize, all: bool| {
+        let mut ui = ui_of(&page(wrap, n));
+        ui.set_time(0.0);
+        ui.observers.measure_all = all;
+        let o = intersection_observer(&mut ui, None, "", &[0.0, 0.5, 1.0]);
+        let rows = ui.find_by_class("obs");
+        for &r in &rows {
+            ui.observe(o, r).unwrap();
+        }
+        ui.update(W, H);
+        ui.display_list();
+        let row = |n: NodeId| rows.iter().position(|r| *r == n).unwrap();
+        let mut told: Vec<String> = ui.take_observer_entries().iter().map(|e| format!("first: row {} {} {:.3}", row(e.node), e.is_intersecting, e.ratio)).collect();
+        let (top, doc) = (id(&ui, "top"), id(&ui, "doc"));
+        let before = ui.observer_stats().checked;
+        for k in 0..12 {
+            ui.set_time(0.05 * (k + 1) as f64);
+            if k < 4 {
+                ui.set_style(top, &format!("background-color: #{:02x}0000", 40 + k * 20)).unwrap();
+            } else {
+                ui.set_scroll_offset(doc, 0.0, 37.0 * (k - 3) as f32);
+            }
+            ui.update(W, H);
+            ui.display_list();
+            told.extend(ui.take_observer_entries().iter().map(|e| format!("frame {k}: row {} {} {:.3}", row(e.node), e.is_intersecting, e.ratio)));
+        }
+        (ui.observer_stats().checked - before, told)
+    };
+    for (name, wrap) in wraps {
+        let ((few, _), (many, told)) = (run(wrap, 30, false), run(wrap, 400, false));
+        println!("{name}: twelve frames measured {few} rows of 30, and {many} of 400");
+        // (a few more: with more rows another group of rows reaches into the view)
+        assert!(many <= few + 8, "{name}: twelve frames measured {few} rows of 30, and {many} of 400");
+        assert!(many < 400, "{name}: {many} rows measured in twelve frames");
+        let (_, all) = run(wrap, 400, true);
+        assert_eq!(told, all, "{name}: the entries differ from those of a pass that measures every row");
+        assert!(told.iter().any(|t| t.contains("true")) && told.len() >= 400, "{name}: {told:?}");
+    }
+}

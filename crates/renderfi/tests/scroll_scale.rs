@@ -12,7 +12,10 @@
 //! - the feed below a transform (nothing was culled below one);
 //! - the feed in a layer (`will-change`, or a fade: the layer held all of
 //!   the feed);
-//! - the document as the scroller, with a sticky top bar.
+//! - the document as the scroller, with a sticky top bar;
+//! - the feed below `perspective()`, in a `preserve-3d` space and below a
+//!   transform that moves (nothing was left out below these), and cards
+//!   with `transform: translateZ(0)` each (such a card was always drawn).
 //!
 //!   cargo test --release -p renderfi --test scroll_scale -- --nocapture
 
@@ -44,6 +47,14 @@ enum Shape {
     Layer,
     /// The document scrolls, under a sticky top bar.
     Document,
+    /// The feed's list below `perspective()` and a small turn.
+    Perspective,
+    /// The feed's list is a 3D space (`preserve-3d`) that is turned.
+    Space,
+    /// The feed's list below a transform that moves (an animation).
+    Moving,
+    /// Each card has `transform: translateZ(0)`, a habit of web pages.
+    Cards3d,
 }
 
 fn page(n: usize, shape: Shape) -> String {
@@ -54,6 +65,10 @@ fn page(n: usize, shape: Shape) -> String {
     let list = match shape {
         Shape::Turned => ".list { transform: scale(0.98) }",
         Shape::Layer => ".list { will-change: opacity; opacity: 0.99 }",
+        Shape::Perspective => ".list { transform-origin: 50% 0; transform: perspective(900px) rotateX(0.2deg) }",
+        Shape::Space => ".list { transform-style: preserve-3d; transform: rotateY(2deg) }",
+        Shape::Moving => ".list { transform-origin: 0 0; animation: wob 2s linear infinite alternate } @keyframes wob { from { transform: rotate(-0.3deg) } to { transform: rotate(0.3deg) } }",
+        Shape::Cards3d => ".card { transform: translateZ(0) }",
         _ => list,
     };
     let mut s = format!(
@@ -155,20 +170,30 @@ fn a_scroll_frame_costs_what_is_in_view_not_the_page() {
         })
         .collect();
     let files = Mem(Arc::new(files));
-    for shape in [Shape::Box, Shape::Turned, Shape::Layer, Shape::Document] {
+    // (every shape is measured and printed before any of them fails)
+    let mut failed: Vec<String> = Vec::new();
+    for shape in [Shape::Box, Shape::Turned, Shape::Layer, Shape::Document, Shape::Perspective, Shape::Space, Shape::Moving, Shape::Cards3d] {
         let small = work(&files, 40, shape, 30);
         let large = work(&files, 320, shape, 30);
         println!("{shape:?}: 40 cards {small:?}\n{:>w$}320 cards {large:?}", "", w = format!("{shape:?}: ").len());
+        let mut check = |ok: bool, what: String| {
+            if !ok {
+                failed.push(format!("{shape:?}: {what}"));
+            }
+        };
         // (a few more for a frame in which a card comes into view at
         // another step of the scroll)
-        let near = |a: f64, b: f64, what: &str| assert!(b <= a * 1.15 + 4.0, "{shape:?}: {what} grows with the page: {a} for 40 cards, {b} for 320");
+        let mut near = |a: f64, b: f64, what: &str| check(b <= a * 1.15 + 4.0, format!("{what} grows with the page: {a} for 40 cards, {b} for 320"));
         near(small.painted, large.painted, "nodes painted");
         near(small.commands, large.commands, "commands");
         near(small.placed, large.placed, "pictures placed");
-        assert_eq!((large.styled, large.laid_out), (0.0, 0.0), "{shape:?}: a scroll frame styles or lays out");
+        // (the list that moves is styled and placed in each frame: one node)
+        let moving = if matches!(shape, Shape::Moving) { 1.0 } else { 0.0 };
+        check(large.styled <= moving && large.laid_out <= moving, format!("a scroll frame styles or lays out: {large:?}"));
         // what a scroll frame does is small: a phone's screen of cards
-        assert!(large.painted < 400.0, "{shape:?}: {large:?}");
+        check(large.painted < 400.0, format!("{large:?}"));
     }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 /// What a page puts around its rows.

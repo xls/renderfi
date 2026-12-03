@@ -254,8 +254,19 @@ impl FrameState {
         let mut turns = fx::homography_from_2d(&rf_render::IDENTITY);
         // the 3D space of the node above, and the matrix around that space
         let mut space: Option<(Space, Homography)> = None;
+        // (a box that does not clip the node does not scroll it: gap 560)
+        let skips = self.clip_skips(ctx, node);
         for &id in chain.iter().rev() {
             let Some(l) = self.layout(id) else { continue };
+            // as the display list draws them (and `to_screen` places them):
+            // a fixed node from the window's corner, whatever is above it,
+            // and a sticky node moved by its stick
+            if self.is_fixed(id) {
+                (off, turns, space) = ((0.0, 0.0), fx::homography_from_2d(&rf_render::IDENTITY), None);
+            }
+            if self.is_sticky(id) {
+                off = self.sticky_off(ctx, scroll, id, l, off);
+            }
             let mut inner = None;
             match self.placement(ctx, scroll, id, l, off) {
                 None => {}
@@ -281,6 +292,7 @@ impl FrameState {
             }
             if id != node
                 && l.style.paint.clip
+                && !skips.contains(&id)
                 && let Some(s) = scroll.get(&id)
             {
                 off = (off.0 + s.0, off.1 + s.1);

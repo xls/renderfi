@@ -69,6 +69,10 @@ pub(crate) enum Inside {
     Nothing,
     /// Not known (a transform above, a node drawn out of order): all of it counts as seen.
     All,
+    /// `Clip` below a transform (the observers make it,
+    /// `FrameState::observer_view`): `clip` is in the window, and a box
+    /// inside is there at its place less `off`, seen through `turn`.
+    Turned { clip: Bounds, off: (f32, f32), origin: (f32, f32), turn: [f32; 9] },
     /// What is inside `clip` once it is moved by the scroll offsets `off`.
     /// `origin`: the node's corner, which the boxes of its children count from.
     Clip { clip: Bounds, off: (f32, f32), origin: (f32, f32) },
@@ -220,7 +224,7 @@ impl Skips {
                     let Some(s) = self.nodes.get_mut(&c) else { continue };
                     let near = |margin: f32| match (&seen, rect(c)) {
                         (Inside::Nothing, _) => false,
-                        (Inside::All, _) => true,
+                        (Inside::All | Inside::Turned { .. }, _) => true,
                         (Inside::Clip { clip, off, origin }, Some(b)) => !outside([b[0] + origin.0, b[1] + origin.1, b[2] + origin.0, b[3] + origin.1], *off, *clip, margin),
                         // (no box yet: it stays as it is)
                         (Inside::Clip { .. }, None) => !s.skipped,

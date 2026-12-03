@@ -318,6 +318,11 @@ struct Marks {
 /// The observers of a `Ui`.
 #[derive(Default)]
 pub(crate) struct Observers {
+    /// For tests: an intersection pass measures every node it watches,
+    /// near the view or not (what the passes that leave nodes out must
+    /// give too).
+    #[cfg(test)]
+    pub(crate) measure_all: bool,
     list: Vec<Option<Observer>>,
     generations: Vec<u32>,
     /// Entries for the app, oldest first.
@@ -1016,7 +1021,12 @@ impl Ui {
         // new node (`hot`). The others stay out of view: nothing to tell.
         // A feed of cards with an observed picture each costs the cards
         // near the view, and a page of new cards costs the new ones.
+        #[cfg(test)]
+        let measure_all = self.observers.measure_all;
+        #[cfg(not(test))]
+        let measure_all = false;
         let near = match (root, view) {
+            _ if measure_all => None,
             (None, Some(v)) => {
                 let mut found = Vec::new();
                 let want = |n: NodeId| parents.contains_key(&n);
@@ -1066,6 +1076,7 @@ impl Ui {
             };
             let inside = match view {
                 None => Inside::Nothing,
+                Some(_) if measure_all => Inside::All,
                 Some(_) => self.frame.observer_view(&self.ctx, &self.input.scroll, parent, root, grow, &|size| resolve_margin(&scroll_margin, size), &mut memo),
             };
             for (chunk, group) in kids.chunks(GROUP).zip(&mut groups.groups) {
@@ -1076,6 +1087,7 @@ impl Ui {
                     Inside::Nothing => true,
                     Inside::All => false,
                     Inside::Clip { clip, off, origin } => far(group.0, *origin, *off, *clip),
+                    Inside::Turned { clip, off, origin, turn } => crate::frame::FrameState::far_turned(turn, group.0, *origin, *off, *clip),
                 };
                 // (a group with a new node counts it as one to look at:
                 // it gets its first entry wherever it is)
@@ -1090,8 +1102,13 @@ impl Ui {
                     // or whose own box is far, needs no measure either; a
                     // frame costs the nodes near the view, not the group)
                     let gone = || {
-                        self.frame.layout(c).is_none_or(|l| l.style.layout.display == rf_layout::Display::None)
-                            || matches!(&inside, Inside::Clip { clip, off, origin } if self.frame.rect_in_parent(c).is_some_and(|r| far(r, *origin, *off, *clip)))
+                        !measure_all
+                            && (self.frame.layout(c).is_none_or(|l| l.style.layout.display == rf_layout::Display::None)
+                                || match &inside {
+                                    Inside::Clip { clip, off, origin } => self.frame.rect_in_parent(c).is_some_and(|r| far(r, *origin, *off, *clip)),
+                                    Inside::Turned { clip, off, origin, turn } => self.frame.rect_in_parent(c).is_some_and(|r| crate::frame::FrameState::far_turned(turn, r, *origin, *off, *clip)),
+                                    _ => false,
+                                })
                     };
                     let v = if *seen != Seen::NEW && (away || gone()) {
                         // (out of view: no need to measure)

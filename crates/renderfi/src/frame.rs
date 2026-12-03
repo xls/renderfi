@@ -956,6 +956,66 @@ fn grow(b: Bounds, by: f32) -> Bounds {
     [b[0] - w, b[1] - h, b[2] + w, b[3] + h]
 }
 
+/// The box around the part of a plane that can show inside `clip`. `h`
+/// takes the points of the plane to the coordinates of `clip` (a 3D
+/// transform, also with perspective), and `clip` is grown by `margin`
+/// first. `ALL` when that is not known: `clip` has no end on a side, the
+/// plane has no inverse, or it passes the eye inside the clip (a corner of
+/// the clip is at the horizon of the plane or past it).
+///
+/// It is exact for what shows: a point of the plane outside the box is
+/// drawn outside the clip, or it is behind the eye and not drawn.
+fn clip_in_plane(h: &rf_render::effect::Homography, clip: Bounds, margin: f32) -> Bounds {
+    use rf_render::effect as fx;
+    if !clip.iter().all(|v| v.is_finite()) {
+        return ALL;
+    }
+    let Some(back) = fx::invert_homography(h) else { return ALL };
+    let c = [clip[0] - margin, clip[1] - margin, clip[2] + margin, clip[3] + margin];
+    let (mut b, mut least, mut most) = (NO_INK, f32::INFINITY, 0.0f32);
+    for (x, y) in [(c[0], c[1]), (c[2], c[1]), (c[2], c[3]), (c[0], c[3])] {
+        // (w is 1 / the w of the point of the plane: more than 0 in front
+        // of the eye, and 0 at the horizon)
+        let (px, py, w) = fx::homography_point(&back, x, y);
+        (least, most) = (least.min(w), most.max(w));
+        if w > 0.0 {
+            b = union(b, [px / w, py / w, px / w, py / w]);
+        }
+    }
+    // (a corner near the horizon: the box has no sensible end)
+    if !(least > most * 1e-3) || !b.iter().all(|v| v.is_finite()) {
+        return ALL;
+    }
+    b
+}
+
+/// The box in the window around `b` seen through `h` (its four corners).
+/// `None` when a corner is behind the eye, or `b` has no end on a side.
+fn project(h: &rf_render::effect::Homography, b: Bounds) -> Option<Bounds> {
+    if !b.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let mut out = NO_INK;
+    for (x, y) in [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])] {
+        let (px, py) = rf_render::effect::map_point3d(h, x, y)?;
+        out = union(out, [px, py, px, py]);
+    }
+    out.iter().all(|v| v.is_finite()).then_some(out)
+}
+
+/// `outside` for boxes below a transform: `ink` (layout coordinates),
+/// moved by `off` and seen through `h`, is all outside `clip` (window
+/// coordinates) by `margin` or more. False when that is not known.
+fn outside_turned(h: &rf_render::effect::Homography, ink: Bounds, off: (f32, f32), clip: Bounds, margin: f32) -> bool {
+    if ink[0] > ink[2] || ink[1] > ink[3] {
+        return true; // (nothing is drawn)
+    }
+    match project(h, [ink[0] - off.0, ink[1] - off.1, ink[2] - off.0, ink[3] - off.1]) {
+        Some(b) => b[0] - margin >= clip[2] || b[2] + margin <= clip[0] || b[1] - margin >= clip[3] || b[3] + margin <= clip[1],
+        None => false,
+    }
+}
+
 /// Where an `image` node is for the image cache (`FrameState::near_images`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ImageSeen {
@@ -992,9 +1052,53 @@ impl ImageSeen {
 type Between = (FastMap<NodeId, Option<((f32, f32), Bounds)>>, Vec<NodeId>);
 
 /// A node to visit in `FrameState::near_images`: its scroll offset above,
-/// the near area, the view, whether the view is not empty, and the 2D
-/// transforms above.
-type NearStep = (NodeId, (f32, f32), Bounds, Bounds, bool, Option<Transform>);
+/// the near area, the view, whether the view is not empty, the
+/// transforms above, and the 3D space it may be in (an index into the
+/// walk's list of spaces, `u32::MAX` for none).
+type NearStep = (NodeId, (f32, f32), Bounds, Bounds, bool, Turn, u32);
+
+/// The transforms above a node, for a walk that follows them: the node's
+/// coordinates to the window.
+#[derive(Clone, Copy)]
+enum Turn {
+    No,
+    Flat(Transform),
+    /// A 3D transform is among them.
+    Plane(rf_render::effect::Homography),
+}
+
+impl Turn {
+    /// With the 2D transform `m` below.
+    fn flat(self, m: &Transform) -> Turn {
+        use rf_render::effect as fx;
+        match self {
+            Turn::No => Turn::Flat(*m),
+            Turn::Flat(t) => Turn::Flat(rf_render::mul(&t, m)),
+            Turn::Plane(h) => Turn::Plane(fx::mul_homography(&h, &fx::homography_from_2d(m))),
+        }
+    }
+
+    /// With the plane `h` below.
+    fn plane(self, h: &rf_render::effect::Homography) -> Turn {
+        use rf_render::effect as fx;
+        match self {
+            Turn::No => Turn::Plane(*h),
+            Turn::Flat(t) => Turn::Plane(fx::mul_homography(&fx::homography_from_2d(&t), h)),
+            Turn::Plane(b) => Turn::Plane(fx::mul_homography(&b, h)),
+        }
+    }
+}
+
+/// An open `preserve-3d` node of `FrameState::near_images`: its matrix in
+/// the 3D space, and the near area, the view and the transforms around
+/// the space.
+struct NearSpace {
+    node: NodeId,
+    total: rf_render::Matrix3d,
+    near: Bounds,
+    view: Bounds,
+    turns: Turn,
+}
 
 /// What the nodes above a node give to the view of an intersection
 /// observer (`FrameState::observer_view`): kept per node for one pass.
@@ -1008,13 +1112,25 @@ pub(crate) struct ViewStep {
     moves: bool,
     /// The root is at or above.
     inside_root: bool,
+    /// What the boxes above leave of the root's view. In the window's
+    /// coordinates: a box inside is there at its layout place less `off`,
+    /// seen through `turn`.
     clip: Bounds,
     off: (f32, f32),
+    /// The transforms above (`sight_step`). `None`: none.
+    turn: Option<rf_render::effect::Homography>,
+    /// The 3D space of the node (`sight_step`).
+    space: Option<SightSpace>,
 }
 
 impl ViewStep {
-    const START: ViewStep = ViewStep { nothing: false, above_moves: false, moves: false, inside_root: false, clip: ALL, off: (0.0, 0.0) };
+    const START: ViewStep = ViewStep { nothing: false, above_moves: false, moves: false, inside_root: false, clip: ALL, off: (0.0, 0.0), turn: None, space: None };
 }
+
+/// The 3D space a `preserve-3d` node gives its children, for
+/// `FrameState::sight_step`: its matrix in the space, and the transforms
+/// around the space.
+type SightSpace = (rf_render::Matrix3d, rf_render::effect::Homography);
 
 /// A node whose children are drawn in parts (they cross in 3D,
 /// space3d.rs), while the display list is built. Every child is recorded
@@ -1455,6 +1571,10 @@ pub(crate) struct FrameState {
     /// Tests of lifted nodes and of chunks of them that the display lists
     /// made (`lifted_far`, `chunk_far`): a count for tests.
     pub(crate) far_tests: std::cell::Cell<u64>,
+    /// For the nodes whose transform moves from frame to frame (an
+    /// animation, a motion): the part of the node's plane its children were
+    /// culled with, and the list that used it last (`steady_clip`).
+    turn_views: RefCell<FastMap<NodeId, (Bounds, u64)>>,
     /// For tests: the most lifted nodes in a chunk (0: `lift::CHUNK`).
     #[cfg(test)]
     pub(crate) chunk_size: usize,
@@ -1549,6 +1669,10 @@ pub(crate) struct FrameState {
     viewport: Option<NodeId>,
     /// Build the list in one piece, with nothing kept (see `flat_list`).
     flat: bool,
+    /// Leave nothing out of the list for the clip around it
+    /// (`RF_PAINT_CULL=0`): for tests, and for telling whether a wrong
+    /// picture comes from a node that was left out.
+    pub(crate) no_cull: bool,
     pub(crate) stats: FrameStats,
     /// The updates since the last display list (`FrameWork`), and whether
     /// that list was made: then the next update starts a new frame.
@@ -6830,10 +6954,13 @@ impl FrameState {
     /// `RF_PAINT_FLAT=1` in the environment builds every display list in
     /// one piece, with nothing kept from the frame before: for measuring,
     /// and for telling whether a wrong picture comes from a kept piece.
+    /// `RF_PAINT_CULL=0` leaves nothing out of a display list for the clip
+    /// around it: every node that is shown is in the list, in view or not.
     pub(crate) fn new() -> FrameState {
         // (FrameState has a Drop: no struct update syntax)
         let mut frame = FrameState::default();
         frame.flat = rf_util::env::on("RF_PAINT_FLAT");
+        frame.no_cull = rf_util::env::flag("RF_PAINT_CULL") == Some(false);
         frame.kept.set_runs(rf_util::env::flag("RF_PAINT_RUNS") != Some(false));
         // (kept runs of children used again at an offset, see kept.rs)
         frame.kept.set_moves(rf_util::env::flag("RF_PAINT_MOVES") != Some(false));
@@ -7156,6 +7283,7 @@ impl FrameState {
     pub fn invalidate_paint(&mut self) {
         self.visual_version += 1;
         self.kept.drop_all();
+        self.turn_views.get_mut().clear();
         self.layers_stale();
     }
 
@@ -11626,6 +11754,11 @@ impl FrameState {
         !self.fixed.is_empty() && self.fixed.contains(&node)
     }
 
+    /// Is `node` a sticky box (or one that follows an anchor)?
+    pub(crate) fn is_sticky(&self, node: NodeId) -> bool {
+        !self.sticky.is_empty() && self.sticky.contains(&node)
+    }
+
     /// Is `node` in the top layer (`top-layer`, last update)?
     pub(crate) fn in_top_layer(&self, node: NodeId) -> bool {
         !self.top.is_empty() && self.top.contains_key(&node)
@@ -11670,7 +11803,7 @@ impl FrameState {
     /// `bottom`, `left`, `right`) distance from the edge of the nearest
     /// scroll container's view while that scrolls, but never leaves its
     /// parent's content box.
-    fn sticky_off(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> (f32, f32) {
+    pub(crate) fn sticky_off(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, off: (f32, f32)) -> (f32, f32) {
         // (an anchored node moves with its anchor: anchor_pos.rs)
         if !self.anchors.is_empty()
             && let Some(a) = self.anchors.get(&id)
@@ -12526,8 +12659,11 @@ impl FrameState {
     /// shrinks) and the box of each scroll container in between grown by
     /// `scroll_grow` (its size, in that order; the `scrollMargin` of the web). Like `clip_of`, but only geometry counts (opacity and
     /// effects do not move boxes), and the boxes that clip above the root
-    /// do not cut its view, as on the web. `Inside::All` where it is not
-    /// known (a transform, a node drawn out of tree order).
+    /// do not cut its view, as on the web. Transforms (2D, 3D, at rest or
+    /// moving), sticky boxes and, with the window as the root, fixed boxes
+    /// are followed (`Inside::Turned` below a transform). `Inside::All`
+    /// where it is not known (a box that moves on its own, a plane that
+    /// passes the eye, a transform above the root).
     ///
     /// `memo` keeps what the nodes above give, per node, for the other
     /// parents of the same pass (same `root`, `grow` and `scroll_grow`):
@@ -12575,17 +12711,73 @@ impl FrameState {
         if (!self.skip_path.is_empty() && self.skip_path.contains(&parent)) || state.moves {
             return Inside::All;
         }
-        Inside::Clip { clip: state.clip, off: state.off, origin }
+        match state.turn {
+            None => Inside::Clip { clip: state.clip, off: state.off, origin },
+            Some(turn) => Inside::Turned { clip: state.clip, off: state.off, origin, turn },
+        }
+    }
+
+    /// For observers: the box `b` of a child (from the corner `origin` of
+    /// its parent) is all outside what `Inside::Turned` leaves to see. The
+    /// box in the window is the one a measure makes (`rect_to_screen`: the
+    /// box around the four corners). Half a pixel of room: the measure
+    /// multiplies the matrices in another order. False when not known.
+    pub(crate) fn far_turned(turn: &rf_render::effect::Homography, b: Bounds, origin: (f32, f32), off: (f32, f32), clip: Bounds) -> bool {
+        b[0] <= b[2] && b[1] <= b[3] && outside_turned(turn, [b[0] + origin.0, b[1] + origin.1, b[2] + origin.0, b[3] + origin.1], off, clip, 0.5)
+    }
+
+    /// One node of the way down, for the walks of the observers: where the
+    /// boxes inside `p` are. A box at the layout place `b` is in the
+    /// window at `b` less `off`, seen through `turn` (`None`: as it is).
+    /// These are the steps of `to_screen` and `node_homography`, which
+    /// measure a node: a fixed box starts from the window's corner, a
+    /// sticky box is moved by its stick, a transform is applied as it is
+    /// now. `space`: the 3D space of the node above; it becomes the one
+    /// of `p`. The scroll offset of `p` is the caller's.
+    fn sight_step(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, p: NodeId, pl: &NodeLayout, off: &mut (f32, f32), turn: &mut Option<rf_render::effect::Homography>, space: &mut Option<SightSpace>) {
+        use rf_render::effect as fx;
+        if !self.fixed.is_empty() && self.fixed.contains(&p) {
+            (*off, *turn, *space) = ((0.0, 0.0), None, None);
+        }
+        if !self.sticky.is_empty() && self.sticky.contains(&p) {
+            *off = self.sticky_off(ctx, scroll, p, pl, *off);
+        }
+        let mut inner = None;
+        match self.placement(ctx, scroll, p, pl, *off) {
+            None => {}
+            Some(Placement::Offset(moved)) => *off = moved,
+            Some(Placement::Matrix(m)) => {
+                let h = fx::homography_from_2d(&m);
+                *turn = Some(turn.map_or(h, |t| fx::mul_homography(&t, &h)));
+            }
+            Some(Placement::Space { matrix, flatten, .. }) => {
+                let (total, base) = match &*space {
+                    Some((m, base)) if !flatten => (rf_core::transform3d::mul(m, &matrix), *base),
+                    _ => (matrix, turn.unwrap_or(fx::homography_from_2d(&rf_render::IDENTITY))),
+                };
+                *turn = Some(fx::mul_homography(&base, &fx::homography(&total)));
+                if crate::space3d::shares(pl) {
+                    inner = Some((total, base));
+                }
+            }
+        }
+        if !self.passes_space(ctx, p, pl) {
+            *space = inner;
+        }
     }
 
     /// For intersection observers with the window as the root: the nodes
     /// for which `want` is true whose subtree draws inside `view` (window
     /// coordinates, grown by the observer's margin), with each scroll
     /// container's box grown by `scroll_grow` as `observer_view` grows it.
-    /// A subtree whose ink (`ink_of`) is all outside is not entered; below
-    /// a node drawn elsewhere than its layout place (a transform, also a
-    /// 3D one) nothing is left out. False when that is not known (the tree
-    /// changed since the update): then nothing was found.
+    /// A subtree whose ink (`ink_of`) is all outside is not entered. A
+    /// transform (2D or 3D, at rest or moving), a sticky and a fixed box
+    /// are followed: below them the ink is tested where it is in the
+    /// window (`sight_step`, `outside_turned`). Below a box that moves on
+    /// its own (a glide, a motion, a widget that places it) and below a
+    /// plane that passes the eye nothing is left out. False when that is
+    /// not known (the tree changed since the update): then nothing was
+    /// found.
     pub(crate) fn near_nodes(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, view: Bounds, scroll_grow: &dyn Fn((f32, f32)) -> Bounds, want: &dyn Fn(NodeId) -> bool, out: &mut Vec<NodeId>) -> bool {
         let Some(root) = self.root else { return false };
         if !self.tree_fresh(ctx) {
@@ -12595,32 +12787,72 @@ impl FrameState {
         let mut ink = std::mem::take(&mut self.ink.get_mut().at);
         let mut groups = std::mem::take(&mut self.ink.get_mut().groups);
         let mut place = std::mem::take(&mut self.ink.get_mut().place);
-        // (node, scroll offset above, the clip, nothing is left out below)
-        let mut stack: Vec<(NodeId, (f32, f32), Bounds, bool)> = vec![(root, (0.0, 0.0), view, true)];
-        while let Some((id, mut off, mut clip, mut cull)) = stack.pop() {
+        // (node, scroll offset above, the clip in the window, something is
+        // left out below, the transforms above: an index into `sights`)
+        const PLAIN: u32 = u32::MAX;
+        let mut stack: Vec<(NodeId, (f32, f32), Bounds, bool, u32)> = vec![(root, (0.0, 0.0), view, true, PLAIN)];
+        // the transforms met, with the 3D space of the node (`sight_step`)
+        let mut sights: Vec<(Option<rf_render::effect::Homography>, Option<SightSpace>)> = Vec::new();
+        while let Some((id, mut off, mut clip, mut cull, mut sight)) = stack.pop() {
             if want(id) {
                 out.push(id);
             }
             let Some(n) = ctx.node(id).filter(|n| !n.children.is_empty()) else { continue };
             let Some(l) = self.layout(id) else { continue };
             let ps = &l.style.paint;
+            // a fixed box is drawn from the window's corner, cut by no box
+            // above it: the walk goes on from there
+            let fixed = !self.fixed.is_empty() && self.fixed.contains(&id);
+            if fixed {
+                (off, clip, cull, sight) = ((0.0, 0.0), view, true, PLAIN);
+            }
             // (a box with a `z-index` or an absolute one drawn after its
             // siblings is drawn at its layout place: it does not count)
             // (nor a box that a box above does not clip: gap 560)
-            if ps.transform.is_some() || l.transform_animating || l.layout_animating || l.placing().is_some() || l.child_space().is_some() || self.fixed.contains(&id) || self.sticky.contains(&id) || self.glides.offset(id).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&id)) || (!self.lift_skips.is_empty() && self.lift_skips.contains_key(&id)) {
+            if l.layout_animating || l.placing().is_some() || l.child_space().is_some() || self.glides.offset(id).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&id)) || (!self.lift_skips.is_empty() && self.lift_skips.contains_key(&id)) {
                 cull = false;
+            }
+            // the transforms at and above the node, and its stick
+            let mut turn = None;
+            if cull {
+                let before = sights.get(sight as usize).copied().unwrap_or((None, None));
+                let (mut t, mut space) = before;
+                if t.is_some() || space.is_some() || ps.transform.is_some() || l.transform_animating || fixed || (!self.sticky.is_empty() && self.sticky.contains(&id)) {
+                    self.sight_step(ctx, scroll, id, l, &mut off, &mut t, &mut space);
+                    if (t, space) != before {
+                        sight = if t.is_none() && space.is_none() {
+                            PLAIN
+                        } else {
+                            sights.push((t, space));
+                            sights.len() as u32 - 1
+                        };
+                    }
+                }
+                turn = t;
             }
             if ps.clip {
                 if cull && self.viewport != Some(id) {
                     let b = l.style.layout.border;
                     let pad = [l.rect.x + b.left - off.0, l.rect.y + b.top - off.1, l.rect.x + l.rect.width - b.right - off.0, l.rect.y + l.rect.height - b.bottom - off.1];
                     let g = scroll_grow((pad[2] - pad[0], pad[3] - pad[1]));
-                    clip = intersection(clip, [pad[0] - g[0], pad[1] - g[1], pad[2] + g[2], pad[3] + g[3]]);
+                    let grown = [pad[0] - g[0], pad[1] - g[1], pad[2] + g[2], pad[3] + g[3]];
+                    match &turn {
+                        None => clip = intersection(clip, grown),
+                        // (the box in the window, as a measure cuts with it)
+                        Some(h) => match project(h, grown) {
+                            Some(b) => clip = intersection(clip, b),
+                            None => cull = false,
+                        },
+                    }
                 }
                 if let Some(s) = scroll.get(&id) {
                     off = (off.0 + s.0, off.1 + s.1);
                 }
             }
+            let far = |b: Bounds| match &turn {
+                None => outside(b, off, clip),
+                Some(h) => outside_turned(h, b, off, clip, CULL_MARGIN),
+            };
             // (many children, a feed's cards: a group of them at a time,
             // so a scroll frame does not look at every card)
             let kids = &n.children;
@@ -12631,16 +12863,18 @@ impl FrameState {
             // (the way down to a box that a box above does not clip is
             // never left out: gap 560)
             let escape = |c: &NodeId| !self.skip_path.is_empty() && self.skip_path.contains(c);
+            // (a fixed box is not where its layout puts it: never left out)
+            let pinned = |c: &NodeId| !self.fixed.is_empty() && self.fixed.contains(c);
             for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
-                if grouped.as_ref().is_some_and(|g| outside(g.bounds[k].unwrap_or(ALL), off, clip)) {
-                    stack.extend(chunk.iter().rev().filter(|c| escape(c)).map(|&c| (c, off, clip, cull)));
+                if grouped.as_ref().is_some_and(|g| far(g.bounds[k].unwrap_or(ALL))) {
+                    stack.extend(chunk.iter().rev().filter(|c| escape(c) || pinned(c)).map(|&c| (c, off, clip, cull, sight)));
                     continue;
                 }
                 for &c in chunk.iter().rev() {
-                    if cull && !escape(&c) && outside(self.ink_of(ctx, &mut ink, c), off, clip) {
+                    if cull && !escape(&c) && !pinned(&c) && far(self.ink_of(ctx, &mut ink, c)) {
                         continue;
                     }
-                    stack.push((c, off, clip, cull));
+                    stack.push((c, off, clip, cull, sight));
                 }
             }
             if let Some(g) = grouped {
@@ -12656,7 +12890,6 @@ impl FrameState {
     /// view of the nodes inside it (`observer_view`).
     #[allow(clippy::too_many_arguments)]
     fn view_step(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, mut s: ViewStep, p: NodeId, root: Option<NodeId>, grow: Bounds, scroll_grow: &dyn Fn((f32, f32)) -> Bounds) -> ViewStep {
-        let _ = ctx;
         if self.layout_style(p).is_none_or(|st| st.layout.display == L::Display::None) || (!self.skips.is_empty() && self.skips.skipped(p)) {
             s.nothing = true;
         }
@@ -12666,25 +12899,44 @@ impl FrameState {
         };
         let ps = &pl.style.paint;
         let moving = ps.transform.is_some() || pl.transform_animating;
+        let fixed = !self.fixed.is_empty() && self.fixed.contains(&p);
         // (the nodes above the root move the root and the nodes inside alike)
-        if root.is_some() && !s.inside_root && Some(p) != root && (self.fixed.contains(&p) || moving) {
+        if root.is_some() && !s.inside_root && Some(p) != root && (fixed || moving) {
             s.above_moves = true;
         }
-        // (a lifted box is drawn at its place, clipped by the boxes above
-        // it, unless one of them does not clip it: gap 560)
-        if s.inside_root && (moving || pl.layout_animating || pl.placing().is_some() || pl.child_space().is_some() || (!self.lift_skips.is_empty() && self.lift_skips.contains_key(&p)) || self.fixed.contains(&p) || self.sticky.contains(&p) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p))) {
+        // A box that moves on its own: not known. (A lifted box is drawn
+        // at its place, clipped by the boxes above it, unless one of them
+        // does not clip it: gap 560. A transform and a sticky box are
+        // followed below; so is a fixed box with the window as the root.)
+        if s.inside_root && (pl.layout_animating || pl.placing().is_some() || pl.child_space().is_some() || (!self.lift_skips.is_empty() && self.lift_skips.contains_key(&p)) || (fixed && root.is_some()) || self.glides.offset(p).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&p))) {
             s.moves = true;
         }
+        if fixed && root.is_none() {
+            // drawn from the window's corner, cut by no box above it
+            s.clip = [-grow[0], -grow[1], f32::from_bits(self.layout_key.1) + grow[2], f32::from_bits(self.layout_key.2) + grow[3]];
+        }
+        self.sight_step(ctx, scroll, p, pl, &mut s.off, &mut s.turn, &mut s.space);
         let off = s.off;
         let b = pl.style.layout.border;
         let pad = [pl.rect.x + b.left - off.0, pl.rect.y + b.top - off.1, pl.rect.x + pl.rect.width - b.right - off.0, pl.rect.y + pl.rect.height - b.bottom - off.1];
+        // (below a transform: the box in the window, as a measure makes it)
+        let window = |b: Bounds| match &s.turn {
+            None => Some(b),
+            Some(h) => project(h, b),
+        };
         if Some(p) == root {
-            s.clip = [pad[0] - grow[0], pad[1] - grow[1], pad[2] + grow[2], pad[3] + grow[3]];
+            match window(pad) {
+                Some(w) => s.clip = [w[0] - grow[0], w[1] - grow[1], w[2] + grow[2], w[3] + grow[3]],
+                None => s.moves = true,
+            }
             s.inside_root = true;
         } else if s.inside_root && ps.clip && !(root.is_none() && self.viewport == Some(p)) {
             // (the window is the clip of the viewport: the margin grows it, so it cuts nothing here)
             let g = scroll_grow((pad[2] - pad[0], pad[3] - pad[1]));
-            s.clip = intersection(s.clip, [pad[0] - g[0], pad[1] - g[1], pad[2] + g[2], pad[3] + g[3]]);
+            match window([pad[0] - g[0], pad[1] - g[1], pad[2] + g[2], pad[3] + g[3]]) {
+                Some(w) => s.clip = intersection(s.clip, w),
+                None => s.moves = true,
+            }
         }
         if ps.clip
             && let Some(sc) = scroll.get(&p)
@@ -13006,8 +13258,9 @@ impl FrameState {
                 todo.extend(children.iter().map(|&c| (c, false)));
                 continue;
             }
-            // (a node turned or moved by a plain 2D transform at rest: what
-            // it and its subtree draw, turned with it)
+            // (a node turned or moved by a transform at rest: what it and
+            // its subtree draw, turned with it; with a 3D transform the box
+            // around the corners of that, seen through the matrix)
             let turn = l.and_then(|l| self.turn_of(ctx, n, l));
             let mut b = match l {
                 None => NO_INK,
@@ -13019,11 +13272,16 @@ impl FrameState {
                     b = union(b, get(ink, c).unwrap_or(ALL));
                 }
             }
-            if let Some(m) = turn
+            if let Some(turn) = turn
                 && b != ALL
                 && b[0] <= b[2]
             {
-                b = bounds_of(rf_render::map_rect(&m, &Rect::new(b[0], b[1], b[2] - b[0], b[3] - b[1])));
+                b = match turn {
+                    Turn::No => b,
+                    Turn::Flat(m) => bounds_of(rf_render::map_rect(&m, &Rect::new(b[0], b[1], b[2] - b[0], b[3] - b[1]))),
+                    // (a corner behind the eye: not known)
+                    Turn::Plane(h) => project(&h, b).unwrap_or(ALL),
+                };
             }
             if ink.len() <= i {
                 ink.resize(i + 1, (0, NO_INK));
@@ -13178,6 +13436,34 @@ impl FrameState {
         }
     }
 
+    /// The clip of the children of `id`, a node whose transform moves from
+    /// frame to frame: `turned` is the clip around the node seen from
+    /// inside it in this frame. The clip of each frame would make every
+    /// kept piece below the node again in each frame (a piece holds for
+    /// one clip: `kept::Above`). So the children get a larger clip that
+    /// stays: `turned` grown by its size, kept while `turned` is inside it
+    /// and it is not much too large (as a layer does, `Chunk::view`). What
+    /// shows is inside it, so the picture is the same.
+    fn steady_clip(&self, id: NodeId, turned: Bounds) -> Bounds {
+        let clock = self.paint_clock;
+        let mut views = self.turn_views.borrow_mut();
+        let (w, h) = (turned[2] - turned[0], turned[3] - turned[1]);
+        if let Some((kept, used)) = views.get_mut(&id)
+            && kept[0] <= turned[0]
+            && kept[1] <= turned[1]
+            && kept[2] >= turned[2]
+            && kept[3] >= turned[3]
+            && kept[2] - kept[0] <= 8.0 * w.max(1.0)
+            && kept[3] - kept[1] <= 8.0 * h.max(1.0)
+        {
+            *used = clock;
+            return *kept;
+        }
+        let grown = grow(turned, 1.0);
+        views.insert(id, (grown, clock));
+        grown
+    }
+
     /// False in a test that wants the hit test to visit every node.
     #[inline]
     fn hit_prunes(&self) -> bool {
@@ -13203,18 +13489,27 @@ impl FrameState {
         Some(self.own_ink(ctx, node, l, ctx.registry().find(atoms::CANVAS), false)).filter(|b| *b != ALL)
     }
 
-    /// The matrix of a node with a plain 2D transform at rest, in layout
-    /// coordinates (for its ink: `ink_of`). `None` without one, and where
-    /// it is not known from the node alone (it moves from frame to frame,
-    /// a widget placed it, a pose, 3D).
-    fn turn_of(&self, ctx: &Context, id: NodeId, l: &NodeLayout) -> Option<Transform> {
+    /// The matrix of a node with a transform at rest, in layout
+    /// coordinates (for its ink: `ink_of`). A 2D transform, or a 3D one
+    /// that makes its subtree flat (`translateZ(0)`, `perspective()` and a
+    /// turn): then the matrix of the node's plane. `None` without one, and
+    /// where it is not known from the node alone: it moves from frame to
+    /// frame, a widget placed it, a pose, its children stay in 3D
+    /// (`preserve-3d`), it is in the 3D space of its parent, or the
+    /// `perspective` of its parent is in its matrix (that follows the
+    /// parent's box and scroll offset).
+    fn turn_of(&self, ctx: &Context, id: NodeId, l: &NodeLayout) -> Option<Turn> {
         let t = l.style.paint.transform.as_deref()?;
-        if l.transform_animating || l.layout_animating || l.placing().is_some() || t.preserve_3d || t.backface_hidden || t.is_3d() || (!self.poses.is_empty() && self.poses.contains_key(&id)) {
+        if l.transform_animating || l.layout_animating || l.placing().is_some() || t.preserve_3d || t.backface_hidden || (!self.poses.is_empty() && self.poses.contains_key(&id)) {
             return None;
         }
         match self.placement(ctx, &HashMap::new(), id, l, (0.0, 0.0))? {
-            Placement::Offset((x, y)) => Some([1.0, 0.0, 0.0, 1.0, -x, -y]),
-            Placement::Matrix(m) => Some(m),
+            Placement::Offset((x, y)) => Some(Turn::Flat([1.0, 0.0, 0.0, 1.0, -x, -y])),
+            Placement::Matrix(m) => Some(Turn::Flat(m)),
+            Placement::Space { matrix, flatten: true, backface_hidden: false } => {
+                let seen = self.space_parent(ctx, id).and_then(|p| self.layout(p)).is_some_and(|pl| crate::space3d::eye(&pl.style.paint).is_some());
+                (!seen).then(|| Turn::Plane(rf_render::effect::homography(&matrix)))
+            }
             Placement::Space { .. } => None,
         }
     }
@@ -13351,7 +13646,9 @@ impl FrameState {
         let mut versions = self.chunk_versions;
         // the open `preserve-3d` nodes with their matrix in the 3D space
         // (space3d.rs). Empty in a frame without one.
-        let mut spaces: Vec<(NodeId, rf_render::Matrix3d)> = Vec::new();
+        // With each: the clip around the space (in the coordinates the
+        // matrix leads to), and whether the matrix moves from frame to frame.
+        let mut spaces: Vec<(NodeId, rf_render::Matrix3d, Bounds, bool)> = Vec::new();
         // the open nodes whose children are drawn in parts (space3d.rs):
         // nearly always empty
         let mut parted: Vec<Parted> = Vec::new();
@@ -13400,7 +13697,7 @@ impl FrameState {
             // tree order and the nodes above them are always visited
             // (`lift_path`); inside a transform, a layer or a lifted node
             // nothing is culled (the clip there is `ALL`).
-            let cull = self.paint_root.is_none();
+            let cull = self.paint_root.is_none() && !self.no_cull;
             let view = if cull { [0.0, 0.0, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)] } else { ALL };
             let mut stack = std::mem::take(&mut self.walk);
             stack.clear();
@@ -13506,7 +13803,7 @@ impl FrameState {
                     }
                     if leave & POP_TRANSFORM != 0 {
                         dl.pop_transform();
-                        if spaces.last().is_some_and(|(n, _)| *n == id) {
+                        if spaces.last().is_some_and(|s| s.0 == id) {
                             spaces.pop();
                         }
                     }
@@ -13608,11 +13905,14 @@ impl FrameState {
                     None => {}
                     Some(Placement::Offset(moved)) => off = moved,
                     Some(Placement::Matrix(m)) => {
-                        // (a transform that moves from frame to frame keeps
-                        // its kept pieces: they hold all of the subtree)
-                        if clip != ALL && !animating && let Some(inv) = rf_render::invert(&m) {
+                        if clip != ALL && let Some(inv) = rf_render::invert(&m) {
                             let r = rf_render::map_rect(&inv, &Rect::new(clip[0], clip[1], clip[2] - clip[0], clip[3] - clip[1]));
                             turned_clip = bounds_of(r);
+                            // (a transform that moves from frame to frame:
+                            // a clip that stays, so the kept pieces hold)
+                            if animating {
+                                turned_clip = self.steady_clip(id, turned_clip);
+                            }
                         }
                         dl.push_transform(m, animating);
                         leave |= POP_TRANSFORM;
@@ -13625,10 +13925,25 @@ impl FrameState {
                         leave |= POP_TRANSFORM;
                         kept.unmovable();
                         snapping = false;
+                        // The clip seen from the node's plane. A node that
+                        // stays in the 3D space of its parent is drawn
+                        // through both matrices: the clip is the one around
+                        // the space. (A node that should be in a space that
+                        // is not open: not known.)
+                        let outer = if flatten { None } else { spaces.last().filter(|s| self.space_parent(ctx, id) == Some(s.0)).copied() };
+                        let (total, base, moves) = match outer {
+                            Some((_, m, base, moves)) => (rf_core::transform3d::mul(&m, &matrix), base, moves || animating),
+                            None => (matrix, if flatten { clip } else { ALL }, animating),
+                        };
+                        if base != ALL {
+                            turned_clip = clip_in_plane(&rf_render::effect::homography(&total), base, CULL_MARGIN);
+                            if moves && turned_clip != ALL {
+                                turned_clip = self.steady_clip(id, turned_clip);
+                            }
+                        }
                         // a `preserve-3d` node: its children are sorted by depth
                         if crate::space3d::shares(l) {
-                            let outer = spaces.last().filter(|(parent, _)| !flatten && self.space_parent(ctx, id) == Some(*parent)).map(|(_, m)| crate::space3d::Space { matrix: *m, point: (0.0, 0.0) });
-                            spaces.push((id, crate::space3d::total(outer.as_ref(), &matrix, flatten)));
+                            spaces.push((id, total, base, moves));
                         }
                     }
                 }
@@ -13901,10 +14216,12 @@ impl FrameState {
                 if leave & (POPS | CLOSE_KEPT) != 0 {
                     stack.push((id, op, off, leave, snapping, NodeId::NULL, quiet, ALL));
                 }
-                // the clip of the children: below a 2D transform the clip
+                // the clip of the children: below a transform the clip
                 // around the node seen from inside it (the box around the
-                // turned clip; nothing is culled below a 3D one or one that
-                // moves). A layer's picture is kept while the clips above
+                // turned clip; below a 3D one the box around the part of
+                // the node's plane that shows in the clip, `clip_in_plane`;
+                // below one that moves a box that stays for some frames,
+                // `steady_clip`). A layer's picture is kept while the clips above
                 // it move, so it holds the part of its subtree near the view
                 // (`Chunk::view`; all of it when that fits), and the layer
                 // node's own clip moves with it (`r` is at its corner now):
@@ -13912,7 +14229,9 @@ impl FrameState {
                 // recorded (as without the layer: a node asleep out there
                 // must not be drawn with old values when its parent becomes
                 // a layer).
-                let clip = if leave & POP_LAYER != 0 {
+                let clip = if self.no_cull {
+                    ALL
+                } else if leave & POP_LAYER != 0 {
                     if ps.clip { intersection(bounds_of(r), layer_view) } else { layer_view }
                 } else if leave & POP_TRANSFORM != 0 {
                     if ps.clip && turned_clip != ALL { intersection(turned_clip, bounds_of(r)) } else { turned_clip }
@@ -13969,7 +14288,7 @@ impl FrameState {
                 }
                 // the order of the children: the one their widget asked for,
                 // in a 3D space from back to front, else the tree's
-                let ordered = self.paint_order(ctx, scroll, id, l, child_off, spaces.last().filter(|(node, _)| *node == id).map(|(_, m)| m));
+                let ordered = self.paint_order(ctx, scroll, id, l, child_off, spaces.last().filter(|s| s.0 == id).map(|s| &s.1));
                 if let Some(parts) = ordered.as_ref().and_then(|o| o.parts()) {
                     // Children that cross in 3D: each child is recorded
                     // once, and the entry below puts the parts in order.
@@ -14091,6 +14410,11 @@ impl FrameState {
         // picture is still shown, and holds while its node is there.)
         if !chunks.is_empty() {
             chunks.retain(|id, c| c.used == clock || (keep && ctx.node(*id).is_some()));
+        }
+        // (the same for the clips below the transforms that move)
+        let views = self.turn_views.get_mut();
+        if !views.is_empty() {
+            views.retain(|id, v| v.1 == clock || (keep && clock - v.1 < 600 && ctx.node(*id).is_some()));
         }
         self.chunks = chunks;
         self.chunk_versions = versions;
@@ -14427,11 +14751,13 @@ impl FrameState {
     /// hidden`) and the window count as near up to `prefetch` times their
     /// own size around them. `f(node, content box on screen, seen)` for
     /// each node the walk meets. A 2D transform, a fixed and a sticky box
-    /// are followed: the walk goes on from where they are drawn. The
+    /// are followed: the walk goes on from where they are drawn. So is a
+    /// 3D transform: the near area and the view are the boxes around the
+    /// parts of the node's plane that show in them (`clip_in_plane`). The
     /// nodes below a box that moves on its own (a motion, a glide, a
-    /// widget that places it), a 3D transform and a lifted box that a box
-    /// above does not clip (gap 560) go to `slow`: `image_boxes` places
-    /// them one by one. A frame costs the nodes near the view, not the
+    /// widget that places it), a plane that passes the eye in the view
+    /// and a lifted box that a box above does not clip (gap 560) go to
+    /// `slow`: `image_boxes` places them one by one. A frame costs the nodes near the view, not the
     /// length of the page, nor what is in a fixed or sticky box or below
     /// a positioned one. False when that is not known (the tree changed
     /// since the update): then nothing was called.
@@ -14444,16 +14770,20 @@ impl FrameState {
         let mut ink = std::mem::take(&mut self.ink.get_mut().at);
         let win: Bounds = [0.0, 0.0, window.0, window.1];
         // (node, scroll offset above, the near area, the view, the view
-        // is not empty, the 2D transforms above: the area and the view are
-        // seen from inside them, as boxes around the turned ones)
-        let mut stack: Vec<NearStep> = vec![(root, (0.0, 0.0), grow(win, prefetch), win, true, None)];
+        // is not empty, the transforms above: the area and the view are
+        // seen from inside them, as boxes around the turned ones; the 3D
+        // space of the node above)
+        const NO_SPACE: u32 = u32::MAX;
+        let mut stack: Vec<NearStep> = vec![(root, (0.0, 0.0), grow(win, prefetch), win, true, Turn::No, NO_SPACE)];
+        // the `preserve-3d` nodes met (none in nearly every page)
+        let mut spaces: Vec<NearSpace> = Vec::new();
         let turned = |m: &Transform, b: Bounds| -> Bounds {
             match rf_render::invert(m) {
                 Some(inv) => bounds_of(rf_render::map_rect(&inv, &Rect::new(b[0], b[1], b[2] - b[0], b[3] - b[1]))),
                 None => NO_INK,
             }
         };
-        while let Some((id, mut off, mut near, mut view, mut open, mut turns)) = stack.pop() {
+        while let Some((id, mut off, mut near, mut view, mut open, mut turns, mut space)) = stack.pop() {
             let Some(l) = self.layout(id) else { continue };
             if l.style.layout.display == L::Display::None {
                 continue;
@@ -14464,7 +14794,7 @@ impl FrameState {
             // walk goes on from there, as `display_list` draws them.
             let fixed = !self.fixed.is_empty() && self.fixed.contains(&id);
             if fixed {
-                (off, near, view, open, turns) = ((0.0, 0.0), grow(win, prefetch), win, true, None);
+                (off, near, view, open, turns, space) = ((0.0, 0.0), grow(win, prefetch), win, true, Turn::No, NO_SPACE);
             } else if !self.sticky.is_empty() && self.sticky.contains(&id) {
                 off = self.sticky_off(ctx, scroll, id, l, off);
             }
@@ -14481,11 +14811,33 @@ impl FrameState {
                     Some(Placement::Matrix(m)) => {
                         near = turned(&m, near);
                         view = turned(&m, view);
-                        turns = Some(turns.map_or(m, |t| rf_render::mul(&t, &m)));
+                        turns = turns.flat(&m);
                     }
-                    Some(Placement::Space { .. }) => {
-                        self.images_below(ctx, id, slow);
-                        continue;
+                    Some(Placement::Space { matrix, flatten, .. }) => {
+                        // (a node that stays in the 3D space of its parent
+                        // is drawn through both matrices, from the place
+                        // around the space)
+                        let outer = if flatten { None } else { spaces.get(space as usize).filter(|s| self.space_parent(ctx, id) == Some(s.node)) };
+                        let around = match outer {
+                            Some(s) => Some((rf_core::transform3d::mul(&s.total, &matrix), s.near, s.view, s.turns)),
+                            None if flatten => Some((matrix, near, view, turns)),
+                            None => None,
+                        };
+                        let inside = around.and_then(|(total, n, v, t)| {
+                            let h = rf_render::effect::homography(&total);
+                            let (near, view) = (clip_in_plane(&h, n, 0.0), clip_in_plane(&h, v, 0.0));
+                            (near != ALL && view != ALL).then_some((total, n, v, t, h, near, view))
+                        });
+                        // (not known: the plane passes the eye in the view)
+                        let Some((total, n, v, t, h, near_in, view_in)) = inside else {
+                            self.images_below(ctx, id, slow);
+                            continue;
+                        };
+                        (near, view, turns) = (near_in, view_in, t.plane(&h));
+                        if crate::space3d::shares(l) {
+                            space = spaces.len() as u32;
+                            spaces.push(NearSpace { node: id, total, near: n, view: v, turns: t });
+                        }
                     }
                 }
             }
@@ -14493,7 +14845,15 @@ impl FrameState {
                 let c = l.content;
                 let local = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
                 let seen = ImageSeen::of(local, view, near, open);
-                f(id, turns.map_or(local, |t| rf_render::map_rect(&t, &local)), seen);
+                let on_screen = match turns {
+                    Turn::No => local,
+                    Turn::Flat(t) => rf_render::map_rect(&t, &local),
+                    Turn::Plane(h) => match project(&h, bounds_of(local)) {
+                        Some(b) => Rect::new(b[0], b[1], b[2] - b[0], b[3] - b[1]),
+                        None => self.rect_to_screen(ctx, scroll, id, c),
+                    },
+                };
+                f(id, on_screen, seen);
             }
             let kids = match ctx.node(id) {
                 Some(n) if !n.children.is_empty() && !(!self.skips.is_empty() && self.skips.skipped(id)) => &n.children[..],
@@ -14528,14 +14888,14 @@ impl FrameState {
             let escape = |c: &NodeId| !self.skip_path.is_empty() && self.skip_path.contains(c);
             for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
                 if groups.as_ref().and_then(|g| g.get(k).copied().flatten()).is_some_and(|b| outside(b, off, near)) {
-                    stack.extend(chunk.iter().rev().filter(|c| pinned(c) || escape(c)).map(|&c| (c, off, near, view, open, turns)));
+                    stack.extend(chunk.iter().rev().filter(|c| pinned(c) || escape(c)).map(|&c| (c, off, near, view, open, turns, space)));
                     continue;
                 }
                 for &c in chunk.iter().rev() {
                     if outside(self.ink_of(ctx, &mut ink, c), off, near) && !pinned(&c) && !escape(&c) {
                         continue;
                     }
-                    stack.push((c, off, near, view, open, turns));
+                    stack.push((c, off, near, view, open, turns, space));
                 }
             }
         }
@@ -14630,9 +14990,17 @@ impl FrameState {
             return Some(order);
         }
         let space = space?;
+        let n = ctx.node(id)?;
+        // No child has a transform of its own: all are in the node's
+        // plane, at the same depth, so their order is the tree's. A look
+        // at each child, and nothing is made: a long list in a 3D space is
+        // not sorted again in each frame that scrolls it.
+        let in_plane = |c: &NodeId| self.layout(*c).is_none_or(|cl| cl.style.paint.transform.is_none() && cl.placing().is_none() && !no_box(&cl.style)) && (self.poses.is_empty() || !self.poses.contains_key(c));
+        if n.children.iter().all(in_plane) {
+            return None;
+        }
         // (the children of a child without a box, a `<show>`, are in the
         // space as children of their own: sorted with the others)
-        let n = ctx.node(id)?;
         let flat;
         let children: &[NodeId] = if n.children.iter().any(|&c| self.layout_style(c).is_some_and(no_box)) {
             flat = self.box_children(ctx, id);
@@ -14767,12 +15135,12 @@ impl FrameState {
             }
         // A child whose subtree draws nowhere near the point is not
         // visited (the ink bounds are in layout coordinates; they hold the
-        // nodes drawn out of tree order too). Not inside a 3D space, as in
-        // the display list (a child there is hit through its own matrix,
-        // not at the point of this node's plane), and not while a change
-        // waits for `ink_sync`. A 3D space elsewhere on the page changes
-        // nothing here.
-        let prune = inner.is_none() && self.kept.ink_clean() && self.tree_fresh(ctx) && self.hit_prunes();
+        // nodes drawn out of tree order too). Also inside a 3D space: the
+        // point is in this node's plane, where the children without a
+        // transform are; a child that is hit through a matrix of its own
+        // has no bounds (`turn_of`), so it is always visited. Not while a
+        // change waits for `ink_sync`.
+        let prune = self.kept.ink_clean() && self.tree_fresh(ctx) && self.hit_prunes();
         let at = (x + child_off.0, y + child_off.1);
         let away = |b: Bounds| at.0 < b[0] - CULL_MARGIN || at.0 > b[2] + CULL_MARGIN || at.1 < b[1] - CULL_MARGIN || at.1 > b[3] + CULL_MARGIN;
         // a lifted node below `id`: straight to it when it is a child,
@@ -15189,3 +15557,82 @@ pub(crate) fn deco_reach(d: &rf_core::deco::BoxDeco) -> Option<[f32; 4]> {
     reach.iter().all(|v| v.is_finite()).then(|| reach.map(|v| v + 1.0))
 }
 
+
+#[cfg(test)]
+mod plane_tests {
+    use super::*;
+    use rf_render::effect as fx;
+
+    /// `clip_in_plane` is exact for what shows: a point of the plane
+    /// outside the box it gives is drawn outside the clip, or is behind
+    /// the eye. Random planes (turned about x, y and z, moved, with and
+    /// without perspective) and random clips.
+    #[test]
+    fn a_point_outside_the_clip_in_a_plane_does_not_show_in_the_clip() {
+        let mut r = rf_util::Rng::new(rf_util::env::number("RF_SEED").unwrap_or(0x3D_C11F));
+        let (mut boxes, mut unknown) = (0, 0);
+        for case in 0..4000 {
+            let mut num = |lo: f32, hi: f32| lo + (hi - lo) * (r.below(10_001) as f32 / 10_000.0);
+            let (cx, cy) = (num(-200.0, 900.0), num(-200.0, 900.0));
+            let mut m = fx::mul3d(&fx::rotate3d(1.0, 0.0, 0.0, num(-85.0, 85.0)), &fx::rotate3d(0.0, 1.0, 0.0, num(-85.0, 85.0)));
+            m = fx::mul3d(&m, &fx::rotate3d(0.0, 0.0, 1.0, num(-180.0, 180.0)));
+            m = fx::mul3d(&fx::translate3d(num(-300.0, 300.0), num(-300.0, 300.0), num(-400.0, 200.0)), &m);
+            if case % 3 != 0 {
+                m = fx::mul3d(&fx::perspective3d(num(150.0, 1500.0)), &m);
+            }
+            let m = fx::mul3d(&fx::translate3d(cx, cy, 0.0), &fx::mul3d(&m, &fx::translate3d(-cx, -cy, 0.0)));
+            let h = fx::homography(&m);
+            let (x0, y0) = (num(-100.0, 400.0), num(-100.0, 600.0));
+            let clip = [x0, y0, x0 + num(1.0, 500.0), y0 + num(1.0, 700.0)];
+            let b = clip_in_plane(&h, clip, 0.0);
+            if b == ALL {
+                unknown += 1;
+                continue;
+            }
+            boxes += 1;
+            assert!(b[0] <= b[2] && b[1] <= b[3], "case {case}: {b:?}");
+            // points of the plane: around the box, and far from it
+            for k in 0..200 {
+                let far = if k % 2 == 0 { 0.5 } else { 20.0 };
+                let (w, hh) = ((b[2] - b[0]).max(1.0), (b[3] - b[1]).max(1.0));
+                let (x, y) = (num(b[0] - far * w, b[2] + far * w), num(b[1] - far * hh, b[3] + far * hh));
+                // (a little room for the rounding of the numbers)
+                let room = 1e-3 * (w + hh);
+                if x >= b[0] - room && x <= b[2] + room && y >= b[1] - room && y <= b[3] + room {
+                    continue;
+                }
+                let (px, py, pw) = fx::homography_point(&h, x, y);
+                if pw <= 0.0 {
+                    continue; // behind the eye: not drawn
+                }
+                let (sx, sy) = (px / pw, py / pw);
+                assert!(!(sx > clip[0] && sx < clip[2] && sy > clip[1] && sy < clip[3]), "case {case}: the point {x} {y} of the plane is outside {b:?} and shows at {sx} {sy}, in the clip {clip:?}");
+            }
+            // the corners of the clip come from points in the box
+            if let Some(back) = fx::invert_homography(&h) {
+                for (x, y) in [(clip[0], clip[1]), (clip[2], clip[1]), (clip[2], clip[3]), (clip[0], clip[3])] {
+                    let (px, py) = fx::map_point3d(&back, x, y).expect("the box is known: the corner is in front of the eye");
+                    let room = 1e-3 * (b[2] - b[0] + b[3] - b[1]).max(1.0);
+                    assert!(px >= b[0] - room && px <= b[2] + room && py >= b[1] - room && py <= b[3] + room, "case {case}: the corner {x} {y} of the clip shows the point {px} {py} of the plane, outside {b:?}");
+                }
+            }
+        }
+        assert!(boxes > 1000 && unknown > 10, "{boxes} boxes, {unknown} not known");
+    }
+
+    /// A plane that passes the eye inside the clip has no box: nothing is
+    /// left out there.
+    #[test]
+    fn a_plane_through_the_eye_in_the_clip_has_no_box() {
+        // turned 80 degrees about the x axis at the middle of the clip,
+        // seen from 100 px: its top edge comes to the eye and past it
+        let m = fx::mul3d(&fx::perspective3d(100.0), &fx::rotate3d(1.0, 0.0, 0.0, 80.0));
+        let m = fx::mul3d(&fx::translate3d(200.0, 300.0, 0.0), &fx::mul3d(&m, &fx::translate3d(-200.0, -300.0, 0.0)));
+        assert_eq!(clip_in_plane(&fx::homography(&m), [0.0, 0.0, 400.0, 600.0], 0.0), ALL);
+        // a clip with no end, and a plane squashed to a line
+        assert_eq!(clip_in_plane(&fx::homography(&fx::IDENTITY3D), ALL, 0.0), ALL);
+        assert_eq!(clip_in_plane(&fx::homography(&fx::scale3d(0.0, 1.0, 1.0)), [0.0, 0.0, 400.0, 600.0], 0.0), ALL);
+        // flat: the clip itself
+        assert_eq!(clip_in_plane(&fx::homography(&fx::IDENTITY3D), [0.0, 0.0, 400.0, 600.0], 0.0), [0.0, 0.0, 400.0, 600.0]);
+    }
+}
