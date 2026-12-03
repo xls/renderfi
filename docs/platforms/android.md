@@ -112,7 +112,8 @@ running and gets a new window surface.
 | Touch | Fingers as `Event::Pointer` (kind `Touch`, one id per finger), a stylus as `Pen`, a mouse as mouse events. Two fingers over a node with `on-pinch` pinch it (the modeler's 3D views zoom) |
 | Keys | Hardware keys as `Event::Key` (`keycode::android_key`), with Shift, Control, Alt and Meta |
 | Text | The keyboard on the screen while a field takes text: a hidden view with an `InputConnection` gives typed text, the composing text (the pre-edit), deletes and the action key |
-| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the input type, the action key, capitals, suggestions, a password field and autofill: `autocomplete` becomes the view's autofill hint (`View.AUTOFILL_HINT_*`, else androidx's `HintConstants`: `postalCode`, `smsOTPCode`, `birthDateFull`...); every field name and its hint is in [autofill.md](../guide/autofill.md#the-field-names-on-ios-and-android) |
+| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the input type, the action key, capitals, suggestions and a password field |
+| Autofill | The fields of the form around the edited field that have an `autocomplete` field name ([what the form is](../guide/autofill.md#whole-forms-on-ios-and-android)) are the virtual children of the activity's text view (`onProvideAutofillVirtualStructure`), each with its autofill hint (`View.AUTOFILL_HINT_*`, else androidx's `HintConstants`: `postalCode`, `smsOTPCode`, `birthDateFull`...; [the table](../guide/autofill.md#the-field-names-on-ios-and-android)), its box, its text and its input type. The `AutofillManager` hears which child has the focus (`notifyViewEntered` with its box, `notifyViewExited`), each change of a text (`notifyValueChanged`), and the end of the form: `commit` when a sent form goes away or the app calls `Ui::finish_autofill(true)` (the service may offer to save), else `cancel`. What the service fills in (`View.autofill`) is typed into renderfi's fields. Which calls to make comes from `rf_platform::autofill` (no Android code, tested on Linux). The Rust side is type-checked; the Java side was not compiled on the machine that wrote it (no `javac` there), and **nothing of it ran on a phone or in the emulator yet**: see the list at the end (9 to 13) |
 | Keyboard frame | `Window::keyboard_rect` from the IME inset (`env(keyboard-inset-*)`) |
 | Frame clock | `AChoreographer`, at the display's rate; it stops when the app is idle |
 | Appearance | Dark mode from the configuration; a change redraws |
@@ -169,6 +170,24 @@ The app shows the pairing code in a banner at the top. A debug build (`--profile
 8. Haptics: `examples/haptics` has a button for each kind; each one feels
    different. In the emulator (no motor) `adb shell dumpsys vibrator_manager`
    lists what the app played.
+
+Autofill (a form with `autocomplete="username"` and `current-password`
+fields; an autofill service turned on in the system's settings, Google's
+or a password manager's, with a login saved for the app):
+
+9. `scripts/build_android.sh` builds: `RenderfiActivity.java` compiles
+   (its autofill part was written without a compiler).
+10. Tap the user name field: the keyboard comes up as before, and the
+    service shows its login next to the field (or in the keyboard's bar).
+    `adb shell dumpsys autofill` lists the virtual children with their
+    hints and boxes.
+11. Pick the login: both fields fill, `input:autofill` styles apply,
+    `on-change` came for both.
+12. Type a new login and send the form; the app takes the form away: the
+    service offers to save it. Leave the form unsent: no offer.
+13. Everything else is as before the text view filled the window: taps and
+    drags reach the app, the insets and the keyboard's box are right,
+    immersive mode holds, TalkBack is not worse.
 
 ### Secrets behind biometry (not run on a phone yet)
 

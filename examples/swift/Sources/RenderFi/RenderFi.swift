@@ -3300,6 +3300,12 @@ public final class Context {
         return res__
     }
 
+    /// The form that the system fills in (iOS, Android: the fields with an autocomplete field name around the edited field) is over now. save true: its values were sent and taken (a sign-in went through), so the system may offer to save them (iOS: Save password?). False: forget them. Call it when the app sends the values without a submit action of the form, or keeps the form on the screen after it was sent; a form that was sent with a submit action and then goes away is saved without this call. Nothing happens without such a form, and on the desktop.
+    @discardableResult public func finishAutofill(_ save: RfBool32) throws -> Int32 {
+        let res__ = try ui.check(rfFinishAutofill(ui.handle, save), "rfFinishAutofill")
+        return res__
+    }
+
     /// Take the next queued action, or RF_EMPTY.
     public func nextAction() throws -> RfAction? {
         var pAction_ = RfAction()

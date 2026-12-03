@@ -330,6 +330,8 @@ pub(crate) struct InputState {
     pub typing: Option<(usize, rf_text::Attrs)>,
     /// IME composition shown in the edited field.
     pub preedit: String,
+    /// The form the system fills in (autofill.rs).
+    pub autofill: crate::autofill::Session,
     /// The IME area of a view that edits text its own way (a terminal),
     /// used while no field is edited: see `Ui::set_ime_area`.
     pub ime_area: Option<crate::Rect>,
@@ -442,6 +444,7 @@ impl Ui {
             self.rich_filter_actions(&mut out); // links in editable content are not followed (rich/)
             self.html_actions(&mut out); // links, details, dialogs and forms of the HTML preset (html_forms.rs)
         }
+        self.autofill_note(&out); // a submit of the form the system fills in (autofill.rs)
         self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
         out
     }
@@ -1061,6 +1064,7 @@ impl Ui {
         if self.html.is_some() {
             self.html_actions(&mut out); // (html_forms.rs)
         }
+        self.autofill_note(&out); // (autofill.rs)
         self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
         out
     }

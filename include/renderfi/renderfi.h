@@ -3562,6 +3562,7 @@ typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixel
 typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
 typedef RfResult (RF_CALL *PFN_rfSetClipboardKeys)(RfContext context, RfBool32 enabled);
 typedef RfResult (RF_CALL *PFN_rfFocus)(RfContext context, RfNode node);
+typedef RfResult (RF_CALL *PFN_rfFinishAutofill)(RfContext context, RfBool32 save);
 typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
 typedef RfResult (RF_CALL *PFN_rfRenderToImage)(RfContext context, const RfRenderToImageInfo* pInfo, const uint8_t** ppData, size_t* pSize);
 typedef void (RF_CALL *PFN_rfTraceSetEnabled)(uint32_t enabled);
@@ -4519,6 +4520,9 @@ RF_API RfResult RF_CALL rfSetClipboardKeys(RfContext context, RfBool32 enabled);
 
 /* Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus. [thread: owner] */
 RF_API RfResult RF_CALL rfFocus(RfContext context, RfNode node);
+
+/* The form that the system fills in (iOS, Android: the fields with an autocomplete field name around the edited field) is over now. save true: its values were sent and taken (a sign-in went through), so the system may offer to save them (iOS: Save password?). False: forget them. Call it when the app sends the values without a submit action of the form, or keeps the form on the screen after it was sent; a form that was sent with a submit action and then goes away is saved without this call. Nothing happens without such a form, and on the desktop. [thread: owner] */
+RF_API RfResult RF_CALL rfFinishAutofill(RfContext context, RfBool32 save);
 
 /* Take the next queued action, or RF_EMPTY. [thread: owner] [may return RF_EMPTY]
  * pAction (out, life=next)

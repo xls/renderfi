@@ -72,6 +72,7 @@
 //! headers, so apps can go to the App Store.
 
 mod ffi;
+mod fields;
 mod view;
 
 use std::cell::{Cell, RefCell};
@@ -419,6 +420,15 @@ pub(super) struct WindowState {
     /// text system must not give it a second time).
     pub keys_down: RefCell<Vec<crate::Key>>,
     pub mods: Cell<Modifiers>,
+    // autofill (fields.rs)
+    /// What the hidden text fields are, and the steps to the next form.
+    pub autofill: RefCell<crate::autofill::Sync>,
+    /// The hidden text fields: the slot and the `UITextField` (owned).
+    pub fields: RefCell<Vec<(i32, Id)>>,
+    /// The view the text fields are in (owned), nil until the first one.
+    pub field_holder: Cell<Id>,
+    /// The text fields are being changed by us: their callbacks wait.
+    pub applying: Cell<bool>,
 }
 
 impl WindowState {
@@ -722,6 +732,10 @@ impl BackendImpl for IosBackend {
                 hints: RefCell::default(),
                 keys_down: RefCell::default(),
                 mods: Cell::default(),
+                autofill: RefCell::default(),
+                fields: RefCell::default(),
+                field_holder: Cell::new(NIL),
+                applying: Cell::new(false),
             });
             view::attach(&st);
             self.shared.windows.borrow_mut().push(st.clone());
@@ -980,21 +994,26 @@ impl WindowImpl for IosWindow {
         self.st.shared.push(Event::DragEnded { window: self.st.id, action: None });
     }
 
-    /// On: the view becomes the first responder and the keyboard shows.
-    /// Off: the controller takes the keys back and the keyboard hides.
+    /// On: the view becomes the first responder and the keyboard shows
+    /// (the hidden text field of the edited field instead, when autofill
+    /// has one: fields.rs). Off: the controller takes the keys back and the
+    /// keyboard hides.
     fn set_ime_allowed(&mut self, allowed: bool) {
         if self.st.ime_allowed.replace(allowed) == allowed {
             return;
         }
-        // SAFETY: live view and controller; main thread.
-        unsafe {
-            if allowed {
-                msg![Bool; self.st.view, "becomeFirstResponder"];
-            } else {
-                msg![Bool; self.st.view, "resignFirstResponder"];
-                msg![Bool; self.st.controller, "becomeFirstResponder"];
-            }
-        }
+        fields::first_responder(&self.st);
+    }
+
+    fn takes_autofill(&self) -> bool {
+        true
+    }
+
+    /// One hidden `UITextField` per field of the form that iOS can fill
+    /// in: see fields.rs.
+    fn set_autofill(&mut self, state: &rf_util::autofill::FormState) {
+        let ops = self.st.autofill.borrow_mut().update(state, fields::usable);
+        fields::apply(&self.st, &ops);
     }
 
     fn set_ime_cursor_area(&mut self, _x: f32, _y: f32, _width: f32, _height: f32) {}
@@ -1019,6 +1038,7 @@ impl Drop for IosWindow {
         // reaches the state any more.
         unsafe {
             st.stop_link();
+            fields::remove_all(st);
             view::detach(st);
             msg![(); st.window, "setHidden:", YES];
         }

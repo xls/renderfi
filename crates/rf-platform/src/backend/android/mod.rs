@@ -79,6 +79,9 @@ enum Note {
     Preedit(String),
     /// A key the keyboard sent (an Android key code: delete, Enter).
     Key(i32),
+    /// The autofill service filled a field in: the id of the virtual
+    /// child and its text (`RenderfiActivity.nativeAutofill`).
+    Autofill(i32, String),
 }
 
 /// Shared by the two threads. Raw pointers as `usize`, so it is `Send`.
@@ -238,12 +241,17 @@ unsafe fn register_natives(env: *mut c_void, activity: *mut c_void) {
     unsafe extern "C" fn surface_size(_env: *mut c_void, _class: *mut c_void, width: i32, height: i32) {
         note(Note::SurfaceSize(width, height));
     }
+    unsafe extern "C" fn autofill(env: *mut c_void, _class: *mut c_void, id: i32, s: *mut c_void) {
+        // SAFETY: Java gives its env and a String.
+        note(Note::Autofill(id, unsafe { java_text(env, s) }));
+    }
     let natives = [
         Native { name: c"nativeInsets", signature: c"(IIIII)V", function: insets as *mut c_void },
         Native { name: c"nativeText", signature: c"(Ljava/lang/String;)V", function: text as *mut c_void },
         Native { name: c"nativePreedit", signature: c"(Ljava/lang/String;)V", function: preedit as *mut c_void },
         Native { name: c"nativeKey", signature: c"(I)V", function: key as *mut c_void },
         Native { name: c"nativeSurfaceSize", signature: c"(II)V", function: surface_size as *mut c_void },
+        Native { name: c"nativeAutofill", signature: c"(ILjava/lang/String;)V", function: autofill as *mut c_void },
     ];
     // SAFETY: the env of this thread and the live activity's class.
     unsafe {
@@ -637,6 +645,15 @@ impl Shared {
                         self.tap(w.id, key);
                     }
                 }
+                Note::Autofill(slot, text) => {
+                    if let Some(w) = self.windows.borrow().first() {
+                        let field = w.autofill.borrow_mut().reported(slot, &text, None);
+                        if let Some(field) = field {
+                            trace!("android: autofill filled field {slot} in");
+                            self.push(Event::Autofill { window: w.id, field, text, selection: None });
+                        }
+                    }
+                }
                 // The activity goes; the app does not. Android makes a new
                 // activity in the same process (a relaunch, or the user
                 // opens the app again): it gets this app thread and its
@@ -858,6 +875,8 @@ struct WindowState {
     ime_allowed: Cell<bool>,
     /// The focused field's hints (`set_text_input`).
     hints: RefCell<crate::TextInputHints>,
+    /// The fields Android's autofill knows (`set_autofill`).
+    autofill: RefCell<crate::autofill::Sync>,
     /// The system's bars are hidden (immersive mode, `set_fullscreen`).
     fullscreen: Cell<bool>,
     /// The frame being presented is the one `on_redraw_needed` waits for.
@@ -1078,6 +1097,7 @@ impl BackendImpl for AndroidBackend {
             posted: Cell::new(false),
             ime_allowed: Cell::new(false),
             hints: RefCell::default(),
+            autofill: RefCell::default(),
             fullscreen: Cell::new(false),
             redraw_frame: Cell::new(false),
             cpu_geometry: Cell::new((0, 0)),
@@ -1335,20 +1355,72 @@ impl WindowImpl for AndroidWindow {
         }
     }
 
+    fn takes_autofill(&self) -> bool {
+        true
+    }
+
+    /// The fields with an autofill hint become the virtual children of
+    /// the activity's text view, and the `AutofillManager` hears which one
+    /// has the focus, what their texts are, and when the form is over
+    /// (`crate::autofill::android_calls`; `RenderfiActivity.setAutofillFields`
+    /// and `autofillNote`). What the service fills in comes back as
+    /// `Note::Autofill`.
+    fn set_autofill(&mut self, state: &rf_util::autofill::FormState) {
+        use crate::autofill::AndroidCall;
+        use rf_jni::Value::{Int, Object};
+        let scale = self.st.size.get().2.max(0.01);
+        let calls = {
+            let mut sync = self.st.autofill.borrow_mut();
+            let ops = sync.update(state, crate::autofill::android_usable);
+            crate::autofill::android_calls(&ops, &sync, scale)
+        };
+        for call in calls {
+            let note = |what: i32, id: i32, text: &str, rect: [i32; 4]| {
+                rf_jni::call_built(
+                    "autofillNote",
+                    "(IILjava/lang/String;IIII)V",
+                    rf_jni::Ret::Void,
+                    |env| vec![Int(what), Int(id), Object(env.string(text)), Int(rect[0]), Int(rect[1]), Int(rect[2]), Int(rect[3])],
+                    |_, _| (),
+                )
+            };
+            // (the numbers RenderfiActivity.autofillNote reads)
+            let r = match &call {
+                AndroidCall::Commit => note(0, 0, "", [0; 4]),
+                AndroidCall::Cancel => note(1, 0, "", [0; 4]),
+                AndroidCall::Value { id, text } => note(2, *id, text, [0; 4]),
+                AndroidCall::Exited { id } => note(3, *id, "", [0; 4]),
+                AndroidCall::Entered { id, rect } => note(4, *id, "", *rect),
+                AndroidCall::Structure(fields) => {
+                    // seven numbers per field: the id, the box, the keyboard, the flags
+                    let numbers: Vec<i32> = fields
+                        .iter()
+                        .flat_map(|f| [f.id, f.rect[0], f.rect[1], f.rect[2], f.rect[3], f.keyboard, f.secure as i32 | (f.multiline as i32) << 1 | (f.focused as i32) << 2])
+                        .collect();
+                    let hints: Vec<&str> = fields.iter().map(|f| f.hint).collect();
+                    let texts: Vec<&str> = fields.iter().map(|f| f.text.as_str()).collect();
+                    rf_jni::call_built(
+                        "setAutofillFields",
+                        "([I[Ljava/lang/String;[Ljava/lang/String;)V",
+                        rf_jni::Ret::Void,
+                        // (no array: Java keeps the fields it has)
+                        |env| vec![Object(env.int_array(&numbers).unwrap_or(std::ptr::null_mut())), Object(env.strings(&hints)), Object(env.strings(&texts))],
+                        |_, _| (),
+                    )
+                }
+            };
+            if let Err(e) = r {
+                trace!("android: autofill: {e}");
+            }
+        }
+    }
+
     /// The field's hints, for the keyboard's next start.
     fn set_text_input(&mut self, hints: &crate::TextInputHints) {
-        use crate::{Capitalize, EnterKey, Keyboard};
+        use crate::{Capitalize, EnterKey};
         *self.st.hints.borrow_mut() = hints.clone();
         // the numbers RenderfiActivity.setHints reads
-        let keyboard = match hints.keyboard {
-            Keyboard::Text | Keyboard::None => 0,
-            Keyboard::Search => 1,
-            Keyboard::Email => 2,
-            Keyboard::Url => 3,
-            Keyboard::Tel => 4,
-            Keyboard::Numeric => 5,
-            Keyboard::Decimal => 6,
-        };
+        let keyboard = crate::autofill::android_keyboard(hints.keyboard);
         let enter = match hints.enter {
             EnterKey::Default => 0,
             EnterKey::Enter => 1,
@@ -1366,15 +1438,9 @@ impl WindowImpl for AndroidWindow {
             Capitalize::Characters => 3,
         };
         trace!("android: keyboard {keyboard}, enter key {enter}, capitals {capitalize}, autocorrect {}", hints.autocorrect);
-        use rf_jni::Value::{Bool, Int, Object};
-        let r = rf_jni::call_built(
-            "setHints",
-            "(IIIZZZLjava/lang/String;)V",
-            rf_jni::Ret::Void,
-            // the field's Android autofill hint (`rf_util::autofill::FIELDS`)
-            |env| vec![Int(keyboard), Int(enter), Int(capitalize), Bool(hints.autocorrect), Bool(hints.secure), Bool(hints.multiline), Object(env.string(rf_util::autofill::android_hint(hints).unwrap_or("")))],
-            |_, _| (),
-        );
+        use rf_jni::Value::{Bool, Int};
+        // (autofill has its own call: `set_autofill`)
+        let r = rf_jni::call_void("setHints", "(IIIZZZ)V", &[Int(keyboard), Int(enter), Int(capitalize), Bool(hints.autocorrect), Bool(hints.secure), Bool(hints.multiline)]);
         if let Err(e) = r {
             trace!("android: keyboard hints: {e}");
         }

@@ -451,7 +451,7 @@ impl<U: WindowUi> AppWindow<U> {
         // next frame, so the web page can show the on-screen keyboard while
         // it still handles the tap (browsers allow it only then)
         if matches!(event, pf::Event::Pointer { phase: pf::PointerPhase::Up, .. }) {
-            follow_text_input(self.ui.ui(), &mut self.window);
+            follow_text_input(self.ui.ui_mut(), &mut self.window);
         }
         actions
     }
@@ -476,6 +476,9 @@ impl<U: WindowUi> AppWindow<U> {
             }
             // typed text only goes to a node that takes it (Ui::takes_text)
             pf::Event::Text { .. } if !self.ui.ui().takes_text() => Vec::new(),
+            // the system filled a field in, or the user typed in the
+            // system's own field for it (Window::set_autofill)
+            pf::Event::Autofill { field, text, selection, .. } => self.ui.ui_mut().autofill_input(renderfi::NodeId(*field), text, *selection),
             _ => {
                 let mut actions = map_event(event).map(|i| self.ui.input(i)).unwrap_or_default();
                 answer_drag(self.ui.ui(), &mut self.window, event);
@@ -648,8 +651,14 @@ pub(crate) fn key_mods(key: &pf::Key, pressed: bool, mods: pf::Modifiers) -> Mod
 
 /// The input method follows the UI: on while a field takes text, with the
 /// field's keyboard hints (`Ui::text_input_hints`) given first, so the
-/// keyboard on the screen comes up as the field wants it.
-fn follow_text_input(ui: &Ui, window: &mut pf::Window) {
+/// keyboard on the screen comes up as the field wants it. Where the system
+/// fills forms in (iOS, Android), the form around the field comes before
+/// that (`Ui::autofill_form`): the system's own field for the edited one
+/// takes the keyboard then.
+fn follow_text_input(ui: &mut Ui, window: &mut pf::Window) {
+    if window.takes_autofill() {
+        window.set_autofill(&ui.autofill_form());
+    }
     let hints = ui.text_input_hints();
     if let Some(h) = &hints {
         window.set_text_input(h);

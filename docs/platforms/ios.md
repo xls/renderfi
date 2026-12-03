@@ -17,7 +17,10 @@ Metal (`crates/rf-metal`), sound is CoreAudio with an `AVAudioSession`
   demos.
 - **Compiled, tested headless, not yet seen on a device:** the keyboard
   hints (`Ui::text_input_hints` has tests; the keyboard on the screen does
-  not), haptics, the document picker and the other services, the clipboard,
+  not), autofill of whole forms (the hidden text fields: the steps are
+  tested headless, the UIKit calls are type-checked only; see
+  [Autofill](#autofill-of-whole-forms)), haptics, the document picker and
+  the other services, the clipboard,
   hardware keys, background and foreground, audio (RemoteIO and the
   session). The list at the end of this page is what to try.
 
@@ -111,7 +114,7 @@ other systems `launch` just calls `main`.
 | Mouse, touchpad | On an iPad: buttons and moves as mouse events |
 | Keys | Hardware keyboards: every key as `Event::Key` (the USB HID code; `keycode::hid_key`), with Shift, Control, Option and Command |
 | Text | The keyboard on the screen while a field takes text (`UIKeyInput`): typed text, dictation, the suggestion bar; Return is Enter, delete is Backspace |
-| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the keyboard, the Return key's label, capitals, corrections, a secure field and autofill (passwords, one-time codes, the contact card, addresses, cards): `autocomplete` becomes the field's `UITextContentType`, looked up by name, so the iOS 17 types (cards, birthdays) are nothing on an older iOS; every field name and its type is in [autofill.md](../guide/autofill.md#the-field-names-on-ios-and-android); see [app-loop.md](../guide/app-loop.md#input-methods-ime) |
+| Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the keyboard, the Return key's label, capitals, corrections, a secure field and autofill (passwords, one-time codes, the contact card, addresses, cards; see [Autofill](#autofill-of-whole-forms)): `autocomplete` becomes the field's `UITextContentType`, looked up by name, so the iOS 17 types (cards, birthdays) are nothing on an older iOS; every field name and its type is in [autofill.md](../guide/autofill.md#the-field-names-on-ios-and-android); see [app-loop.md](../guide/app-loop.md#input-methods-ime) |
 | Keyboard frame | `Window::keyboard_rect`: the part the keyboard covers (CSS `env(keyboard-inset-*)`) |
 | Frame clock | `CADisplayLink`, at the screen's rate (120 Hz with ProMotion); it pauses when the app is idle |
 | Appearance | Dark mode, the tint colour as the accent, reduced motion, more contrast (darker system colours); a change redraws |
@@ -126,6 +129,58 @@ other systems `launch` just calls `main`.
 | GPU | Metal; the CPU renderer with the `cpu-renderer` feature. The renderer picks a [device profile](../device-profiles.md) from the working set Metal recommends and the memory of the device: an iPhone with 3 GB or less is `low` (small budgets for pictures, glyphs and kept layers, 3D scenes without multisampling, animations at 60 frames a second at most) |
 | Sound | CoreAudio (RemoteIO) with an `AVAudioSession`, opened with the first stream. Its category comes from `StreamConfig::category`: `Playback` by default, `Ambient` for the sounds of a UI (they mix with the music of other apps, and the silent switch mutes them) |
 | Time zones | rf-intl's `TimeZone::local()` is `NSTimeZone.localTimeZone` (an IANA name such as `Europe/Berlin`); `TZ` comes first when it is set. A zone is read from the zoneinfo files when the app can read them, else from the TZif data of `NSTimeZone` (`timeZoneWithName:`, `data`) |
+
+## Autofill of whole forms
+
+iOS shows saved logins, codes from Messages and Mail, and the contact
+card above the keyboard only for a real text input view (`UITextField`,
+`UITextView`, or a view with all of `UITextInput`), and it fills a login
+in only when it sees a user name field and a password field in the
+window. `RfView` is `UIKeyInput` only, and it is one view for every
+field. So autofill has views of its own
+(`crates/rf-platform/src/backend/ios/fields.rs`):
+
+- While a field with an `autocomplete` field name (or a password field)
+  is edited, the window has one hidden `UITextField` for each such field
+  of its form ([what the form is](../guide/autofill.md#whole-forms-on-ios-and-android)),
+  at the field's box, with its content type, secure entry, keyboard,
+  Return key and text. They sit in a holder view with alpha 0.02, and
+  their text, caret and background are clear: nothing of them is seen,
+  and renderfi draws the field as before. Touches go to `RfView`
+  (`hitTest:withEvent:`), so a tap places renderfi's caret.
+- The text field of the edited field is the first responder. The user
+  types into it, and after every change its text and selection go to the
+  app (`Event::Autofill`, then `Ui::autofill_input`): renderfi's field
+  shows the same text and caret, and sends `on-change`. What the app does
+  to the text or the caret goes the other way. The other text fields are
+  read at the same time, because iOS fills them in without the focus.
+- A `UITextField` is a full `UITextInput`: in these fields marked text
+  (Chinese, Japanese, Korean), autocorrection and dictation work as in any
+  iOS app.
+- While such a text field has the keyboard, it does the editing keys of a
+  hardware keyboard itself (letters, arrows, delete, Command+C, V, X, A,
+  Z). Only Tab, Escape, Enter and the function keys are still key events
+  of the app.
+- When a form that was sent goes away, or the app calls
+  `Ui::finish_autofill(true)`, the text fields leave the window with their
+  text: iOS then asks "Save password?" (it asks only when it saw a
+  password, and the text changed). In every other case they are emptied
+  first, so iOS asks nothing.
+- Fields with no iOS content type, text areas and fields with
+  `inputmode="none"` have no hidden text field: `RfView` takes their text
+  as before.
+- iOS offers the logins of a web site only to an app with that site in
+  its associated domains (`scripts/build_ios.sh --associated-domain`,
+  [credentials.md](../guide/credentials.md)) and a provisioning profile
+  that has the capability.
+
+The steps (which text fields to make, move, fill and remove, and when)
+come from `rf_platform::autofill::Sync`, which has no UIKit and is tested
+on Linux; rf-app's test `tests/autofill.rs` runs the whole way on the
+headless backend. The UIKit calls are type-checked (compiled in place of
+the macOS backend for `aarch64-apple-darwin`): **nothing of this ran on a
+device or in the simulator yet.** What to try is in the list at the end
+of this page (10 to 16).
 
 ## Profile and inspect from the desktop
 
@@ -147,8 +202,18 @@ The app shows the pairing code in a banner at the top of its screen, below the s
   `padding-bottom: env(keyboard-inset-height)`.
 - **Input methods with marked text** (Chinese, Japanese, Korean
   composition) and the system's text editing around the caret (autocorrect
-  that replaces a word, the loupe, selection handles): they need
-  `UITextInput`. `UIKeyInput` gives typed text only.
+  that replaces a word) in fields without an `autocomplete` field name:
+  `RfView` itself is still `UIKeyInput`, which gives typed text only. The
+  fields that autofill serves have them, through their hidden
+  `UITextField` ([Autofill](#autofill-of-whole-forms)). The way to the rest:
+  `UITextInput` on `RfView` (positions, ranges, marked text and the
+  caret's box from renderfi's field), or a hidden text field for every
+  field.
+- **The loupe, the selection handles and the edit menu** of iOS in any
+  field: touches go to renderfi, which draws its own caret and selection.
+- **The yellow box of a strong password** that iOS suggests in a
+  `new-password` field: the hidden text field is not seen, so only the
+  bar above the keyboard shows the suggestion.
 - **Key repeat** of hardware keys: a held arrow key moves once.
 - **Drag and drop** between apps, a cursor on an iPad, `UIMenu` and the
   context menu of the system.
@@ -180,6 +245,33 @@ The app shows the pairing code in a banner at the top of its screen, below the s
    has a button for each kind; each one feels different.
 9. The modeler: File > Open shows the document picker, a chosen glTF
    file loads; Save writes into the app's folder, which the Files app shows.
+
+Autofill (a form with `autocomplete="username"`, `current-password` and
+`one-time-code` fields, for example the port's probe
+`600-ios-autofill-text-input.rfml`; the app built with
+`--associated-domain` for a site that has a saved password on the phone):
+
+10. Tap the user name field: the keyboard comes up once (no flicker), the
+    bar above it shows the saved login or the key button. Nothing of the
+    hidden text fields is seen: no second caret, no second text, also in
+    dark mode.
+11. Pick the login: both fields fill, renderfi's fields show the text (the
+    password as dots), `input:autofill` styles apply, `on-change` came for
+    both.
+12. Type in the field, delete, move the caret with a tap and with the
+    space bar's trackpad, select all with a hardware keyboard (Command+A)
+    and type: renderfi's field shows the same text and caret each time.
+    No letter comes twice, none is lost when typing fast.
+13. Return in the password field sends the form. Tab on a hardware
+    keyboard moves to the next field; Escape reaches the app.
+14. A code sent by SMS: the bar offers it in the `one-time-code` field; a
+    pick fills it, and `max-length` holds.
+15. Sign in with a new password, and let the app take the form away: iOS
+    asks "Save password?" with the user name. Leave the form without
+    sending it: iOS does not ask.
+16. A field without `autocomplete` after one with it: the keyboard stays
+    up while the focus moves, typing works in both, and a Japanese
+    keyboard composes in the field with `autocomplete`.
 
 ### Secrets behind Face ID (not run on a device yet)
 

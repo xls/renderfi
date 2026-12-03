@@ -421,6 +421,23 @@ impl Env {
         }
     }
 
+    /// A new Java `int[]` with a copy of `items` (a local reference).
+    pub fn int_array(&self, items: &[i32]) -> Result<JObject, Error> {
+        // 179 NewIntArray, 211 SetIntArrayRegion
+        // SAFETY: slots of jni.h with their C types; the new array holds
+        // `items.len()` ints.
+        unsafe {
+            let new: unsafe extern "C" fn(*mut c_void, i32) -> JObject = self.func(179);
+            let set: unsafe extern "C" fn(*mut c_void, JObject, i32, i32, *const i32) = self.func(211);
+            let a = new(self.0, items.len().min(i32::MAX as usize) as i32);
+            if a.is_null() {
+                return Err(self.take_exception().unwrap_or_else(|| Error("NewIntArray failed".into())));
+            }
+            set(self.0, a, 0, items.len() as i32, items.as_ptr());
+            Ok(a)
+        }
+    }
+
     /// A Java `String[]` of `items` (a local reference).
     pub fn strings(&self, items: &[&str]) -> JObject {
         // 6 FindClass, 172 NewObjectArray, 174 SetObjectArrayElement, 23 DeleteLocalRef

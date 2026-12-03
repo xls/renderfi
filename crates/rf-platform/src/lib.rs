@@ -100,6 +100,7 @@ use std::sync::Arc;
 
 mod app_mode;
 mod appearance;
+pub mod autofill;
 mod backend;
 mod data;
 mod keycode;
@@ -629,6 +630,15 @@ pub enum Event {
     /// method commits, `ImePreedit` with empty text comes first, then
     /// `Text`. Only sent while [`Window::set_ime_allowed`] is on.
     ImePreedit { window: WindowId, text: String, cursor: Option<(usize, usize)> },
+    /// The system changed a field of the form it fills in
+    /// ([`Window::set_autofill`]): a saved login, a code from a message, an
+    /// address; on iOS also what the user typed, because the system's own
+    /// field has the keyboard there. `field` is the field's id
+    /// (`FormField::id`), `text` its whole text now, `selection` the caret
+    /// or the selection in it (byte offsets: start, end) when the system
+    /// has one. Give it to the UI (`renderfi::Ui::autofill_input`; rf-app
+    /// does it).
+    Autofill { window: WindowId, field: u64, text: String, selection: Option<(usize, usize)> },
     /// The answer to [`Window::request_clipboard`]. `None` when the
     /// clipboard is empty, holds no text, or the other app did not answer.
     Clipboard { window: WindowId, text: Option<String> },
@@ -766,6 +776,7 @@ impl Event {
             | Event::Key { window, .. }
             | Event::Text { window, .. }
             | Event::ImePreedit { window, .. }
+            | Event::Autofill { window, .. }
             | Event::Clipboard { window, .. }
             | Event::ClipboardData { window, .. }
             | Event::DragEnter { window, .. }
@@ -878,6 +889,8 @@ pub struct Window {
     material_asked: Material,
     /// The hints given last (`set_text_input` does nothing for the same).
     text_input: TextInputHints,
+    /// The form given last (`set_autofill` does nothing for the same).
+    autofill: Option<rf_util::autofill::Form>,
     /// The window system the window belongs to ([`Window::platform`]).
     platform: Weak<RefCell<Shared>>,
 }
@@ -1034,7 +1047,7 @@ impl Platform {
         let imp = shared.backend.create_window(id, desc)?;
         shared.next_id += 1;
         drop(shared);
-        let mut window = Window { imp, material_asked: desc.material, text_input: TextInputHints::default(), platform: Rc::downgrade(&self.shared) };
+        let mut window = Window { imp, material_asked: desc.material, text_input: TextInputHints::default(), autofill: None, platform: Rc::downgrade(&self.shared) };
         if desc.fullscreen && desc.popup.is_none() {
             window.set_fullscreen(true);
         }
@@ -1707,6 +1720,34 @@ impl Window {
             self.text_input = hints.clone();
             self.imp.set_text_input(hints);
         }
+    }
+    /// Does the system fill in forms on this backend? True on iOS and
+    /// Android (and on the headless backend, which records the steps). An
+    /// app loop makes the form only then (`renderfi::Ui::autofill_form`).
+    pub fn takes_autofill(&self) -> bool {
+        self.imp.takes_autofill()
+    }
+    /// The form the system may fill in now: the fields with an
+    /// `autocomplete` field name around the focused field, with their
+    /// boxes and texts (`renderfi::Ui::autofill_form` makes it; rf-app
+    /// gives it after each frame). iOS keeps a hidden text field of its own
+    /// for each field, so it offers saved logins and codes above the
+    /// keyboard and offers to save a new login when a sent form goes away
+    /// (`FormState::finished`). Android gets the fields as the virtual
+    /// children of its view. What the system puts into a field comes back
+    /// as [`Event::Autofill`]. See [`autofill`]. Giving the same form again
+    /// costs a comparison; backends without autofill ignore the call.
+    pub fn set_autofill(&mut self, state: &rf_util::autofill::FormState) {
+        if state.finished.is_none() && self.autofill == state.form {
+            return;
+        }
+        self.autofill.clone_from(&state.form);
+        self.imp.set_autofill(state);
+    }
+    /// Headless only: every step [`Window::set_autofill`] asked of the
+    /// system so far. `None` on real backends.
+    pub fn autofill_log(&self) -> Option<Vec<autofill::Op>> {
+        self.imp.autofill_log()
     }
     /// Where the caret (or the text being edited) is, in logical pixels
     /// relative to the window. The input method shows its candidate list

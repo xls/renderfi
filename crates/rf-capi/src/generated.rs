@@ -992,6 +992,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetTextContrast = rfSetTextContrast;
         const _: $crate::generated::PFN_rfSetClipboardKeys = rfSetClipboardKeys;
         const _: $crate::generated::PFN_rfFocus = rfFocus;
+        const _: $crate::generated::PFN_rfFinishAutofill = rfFinishAutofill;
         const _: $crate::generated::PFN_rfNextAction = rfNextAction;
         const _: $crate::generated::PFN_rfRenderToImage = rfRenderToImage;
         const _: $crate::generated::PFN_rfTraceSetEnabled = rfTraceSetEnabled;
@@ -1355,6 +1356,7 @@ macro_rules! rf_proc_table {
             ("rfFetchRelease", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFetchRelease, unsafe extern "C" fn()>(rfFetchRelease) })),
             ("rfFindFunction", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFindFunction, unsafe extern "C" fn()>(rfFindFunction) })),
             ("rfFindType", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFindType, unsafe extern "C" fn()>(rfFindType) })),
+            ("rfFinishAutofill", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFinishAutofill, unsafe extern "C" fn()>(rfFinishAutofill) })),
             ("rfFinishTransitions", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFinishTransitions, unsafe extern "C" fn()>(rfFinishTransitions) })),
             ("rfFlushStore", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFlushStore, unsafe extern "C" fn()>(rfFlushStore) })),
             ("rfFocus", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfFocus, unsafe extern "C" fn()>(rfFocus) })),
@@ -1792,6 +1794,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetTextContrast", "owner"),
     ("rfSetClipboardKeys", "owner"),
     ("rfFocus", "owner"),
+    ("rfFinishAutofill", "owner"),
     ("rfNextAction", "owner"),
     ("rfRenderToImage", "owner"),
     ("rfTraceSetEnabled", "free"),

@@ -1050,6 +1050,7 @@ fn rfSetSubpixelOrder(RfContext, RfSubpixelOrder) -> RfResult
 fn rfSetTextContrast(RfContext, float) -> RfResult
 fn rfSetClipboardKeys(RfContext, RfBool32) -> RfResult
 fn rfFocus(RfContext, RfNode) -> RfResult
+fn rfFinishAutofill(RfContext, RfBool32) -> RfResult
 fn rfNextAction(RfContext, RfAction*) -> RfResult
 fn rfRenderToImage(RfContext, const RfRenderToImageInfo*, const uint8_t**, size_t*) -> RfResult
 fn rfTraceSetEnabled(uint32_t) -> void
