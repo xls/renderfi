@@ -35,6 +35,23 @@
 #   RF_IOS_BUNDLE_ID   the bundle id (default: com.renderfi.<bin>)
 #   RF_IOS_NAME        the name under the icon (default: <bin>)
 #   RF_IOS_MIN         the oldest iOS the app runs on (default 16.0)
+#   RF_IOS_ICON        the app's icon: a PNG of 1024 x 1024 pixels with no
+#                      alpha channel. It goes into an asset catalog with
+#                      the one 1024 icon (Xcode 14 and later), which actool
+#                      compiles into the bundle (Assets.car, the smaller
+#                      PNGs and the CFBundleIcons keys of the Info.plist).
+#                      Without actool, sips makes the PNGs of the iPhone
+#                      and the iPad home screen (120, 180, 152, 167), with
+#                      CFBundleIconFiles keys; that is for tests only, the
+#                      App Store wants an asset catalog. The size and the
+#                      alpha channel are checked by rf-image's png_icon
+#                      example (built with cargo). Without RF_IOS_ICON the
+#                      app has the system's blank icon
+#   RF_IOS_ICON_BACKGROUND
+#                      a colour (#rrggbb, such as #ffffff): an icon with an
+#                      alpha channel is put on it. Without it such an icon
+#                      is used as it is, with a warning (the App Store
+#                      refuses it)
 #   RF_IOS_SIM_TYPE    the simulator's device type (default: the newest iPhone)
 #   RF_IOS_PROFILE     device builds: the .mobileprovision file. Default:
 #                      the development profile of Xcode's folder that fits
@@ -116,6 +133,37 @@ rustup target list --installed 2>/dev/null | grep -qx "$target" || {
     echo "build_ios: the Rust target $target is missing: rustup target add $target" >&2
     exit 1
 }
+
+# --- the app's icon: RF_IOS_ICON -------------------------------------------
+# (before the build: the icon tool is built for the Mac, without the iOS
+# SDK set below)
+icon="${RF_IOS_ICON:-}"
+if [ -n "$icon" ]; then
+    [ -f "$icon" ] || { echo "build_ios: RF_IOS_ICON: $icon is not a file" >&2; exit 1; }
+    png_icon() {
+        CARGO_TARGET_DIR="$target_dir" cargo run --quiet --release --manifest-path "$scripts/../Cargo.toml" \
+            -p rf-image --example png_icon -- "$@"
+    }
+    # "<width> <height> <none|opaque|transparent>"
+    info=$(png_icon info "$icon") || exit 1
+    read -r icon_w icon_h icon_alpha <<EOF
+$info
+EOF
+    if [ "$icon_w" != 1024 ] || [ "$icon_h" != 1024 ]; then
+        echo "build_ios: RF_IOS_ICON: $icon is $icon_w x $icon_h pixels; it must be 1024 x 1024" >&2
+        exit 1
+    fi
+    if [ "$icon_alpha" != none ]; then
+        if [ -n "${RF_IOS_ICON_BACKGROUND:-}" ]; then
+            mkdir -p "out/ios/$kind"
+            png_icon scale "$icon" --background "$RF_IOS_ICON_BACKGROUND" 1024 "out/ios/$kind/$bin-icon.png"
+            echo "== the icon has an alpha channel: put on $RF_IOS_ICON_BACKGROUND"
+            icon="out/ios/$kind/$bin-icon.png"
+        else
+            echo "build_ios: warning: $icon has an alpha channel ($icon_alpha pixels); the App Store refuses it. RF_IOS_ICON_BACKGROUND=#ffffff puts it on white" >&2
+        fi
+    fi
+fi
 
 # --- build -----------------------------------------------------------------
 export IPHONEOS_DEPLOYMENT_TARGET="$min"
@@ -201,6 +249,68 @@ EOF
 case ",$(echo "${RF_INSPECT:-}" | tr " " ",")," in
     *,lan,*) pb "Add :NSLocalNetworkUsageDescription string The renderfi developer tools on your computer connect to this app." ;;
 esac
+# RF_IOS_ICON: the icon files in the bundle, and their keys in the Info.plist
+if [ -n "$icon" ]; then
+    icon_dir="out/ios/$kind/icon"
+    rm -rf "$icon_dir"
+    mkdir -p "$icon_dir"
+    if xcrun --find actool >/dev/null 2>&1; then
+        # an asset catalog with the one 1024 x 1024 icon; actool writes
+        # Assets.car and the smaller PNGs into the bundle, and the keys
+        # (CFBundleIcons, CFBundleIconName) into partial.plist
+        iconset="$icon_dir/Assets.xcassets/AppIcon.appiconset"
+        mkdir -p "$iconset"
+        cp "$icon" "$iconset/icon.png"
+        printf '{"info": {"author": "xcode", "version": 1}}\n' > "$icon_dir/Assets.xcassets/Contents.json"
+        cat > "$iconset/Contents.json" <<EOF
+{
+  "images": [{"filename": "icon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"}],
+  "info": {"author": "xcode", "version": 1}
+}
+EOF
+        xcrun actool "$icon_dir/Assets.xcassets" --compile "$app" --platform "$sdk" \
+            --minimum-deployment-target "$min" --app-icon AppIcon \
+            --target-device iphone --target-device ipad \
+            --output-partial-info-plist "$icon_dir/partial.plist" \
+            --errors --warnings --output-format human-readable-text
+    else
+        # no actool: the PNGs of the home screen, made with sips
+        echo "build_ios: warning: actool not found: the icon PNGs are made with sips (no asset catalog; the App Store wants one)" >&2
+        for spec in "120 AppIcon60x60@2x.png" "180 AppIcon60x60@3x.png" "152 AppIcon76x76@2x~ipad.png" "167 AppIcon83.5x83.5@2x~ipad.png"; do
+            size="${spec%% *}"
+            sips -z "$size" "$size" "$icon" --out "$app/${spec#* }" >/dev/null
+        done
+        cat > "$icon_dir/partial.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIcons</key>
+    <dict>
+        <key>CFBundlePrimaryIcon</key>
+        <dict>
+            <key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array>
+        </dict>
+    </dict>
+    <key>CFBundleIcons~ipad</key>
+    <dict>
+        <key>CFBundlePrimaryIcon</key>
+        <dict>
+            <key>CFBundleIconFiles</key>
+            <array>
+                <string>AppIcon60x60</string>
+                <string>AppIcon76x76</string>
+                <string>AppIcon83.5x83.5</string>
+            </array>
+        </dict>
+    </dict>
+</dict>
+</plist>
+EOF
+    fi
+    pb "Merge $icon_dir/partial.plist"
+    echo "== the icon: $icon (iOS keeps home screen icons in a cache: if the old icon still shows, delete the app from the device and install it again)"
+fi
 if [ -n "$extra_plist" ]; then
     pb "Merge $extra_plist"
 fi
