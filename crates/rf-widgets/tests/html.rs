@@ -437,7 +437,9 @@ fn widgets_on_a_page_keep_their_boxes() {
         ("plain", r#"[("select", 204.0, 66.0, 81.359375, 24.0), ("select-text", 213.0, 67.0, 47.359375, 22.0), ("svg", 264.35938, 70.0, 16.0, 16.0), ("option", 204.0, 66.0, 0.0, 0.0), ("option", 204.0, 66.0, 0.0, 0.0)]"#),
         ("cb", r#"[("checkbox", 290.0, 42.0, 200.0, 42.0), ("check-box", 311.0, 56.0, 14.0, 14.0), ("svg", 310.0, 55.0, 16.0, 16.0), ("check-label", 290.0, 42.0, 0.0, 0.0)]"#),
         ("combo", r#"[("combo-box", 494.0, 62.0, 194.0, 22.0), ("combo-input", 495.0, 62.0, 172.0, 22.0), ("combo-arrow", 667.0, 64.0, 18.0, 18.0), ("option", 494.0, 62.0, 0.0, 0.0)]"#),
-        ("date", r#"[("date-picker", 0.0, 110.0, 154.0, 22.0), ("date-input", 1.0, 112.5, 132.0, 17.0), ("date-button", 133.0, 112.0, 18.0, 18.0)]"#),
+        // (the field has the page's font, as the combo-box has: before gap 592 it was
+        // 12 px monospace, so the placeholder was narrower and the line 17 high)
+        ("date", r#"[("date-picker", 0.0, 110.0, 194.0, 22.0), ("date-input", 1.0, 110.0, 172.0, 22.0), ("date-button", 173.0, 112.0, 18.0, 18.0)]"#),
     ];
     for (id, want) in before {
         assert_eq!(format!("{:?}", boxes_under(&t, id)), want, "#{id}");

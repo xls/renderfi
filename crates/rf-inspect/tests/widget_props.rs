@@ -57,6 +57,7 @@ const BEHAVIOUR: &[(&str, &str)] = &[
     ("resizes", "which node a splitter's drag resizes"),
     ("invert", "the direction of a splitter's drag"),
     ("axis", "the direction of a splitter's drag"),
+    ("focus-host", "it gives the widget :focus and :focus-visible while a part has the focus, and the default look has no rule for it"),
     ("week-start", "the calendar shows it when it is open"),
     ("week-numbers", "the calendar shows it when it is open"),
     ("today", "the calendar shows it when it is open"),
