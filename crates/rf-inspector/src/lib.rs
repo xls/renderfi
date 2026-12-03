@@ -175,6 +175,9 @@ pub struct InspectEnv {
     pub remote: bool,
     /// `lan`: the same over the local network.
     pub lan: bool,
+    /// `connect`: the app dials a desktop tool that listens
+    /// (`RF_INSPECT_HOST`, `RF_INSPECT_KEY`; `rf-inspect-ui --listen`).
+    pub connect: bool,
 }
 
 impl InspectEnv {
@@ -189,7 +192,17 @@ impl InspectEnv {
         } else {
             Mode::Overlay
         };
-        InspectEnv { off, asked: !off && !words.is_empty(), tcp: has("tcp"), no_panel: has("no-panel"), open: has("open") || mode != Mode::Overlay, mode, remote: !off && has("remote"), lan: !off && has("lan") }
+        InspectEnv {
+            off,
+            asked: !off && !words.is_empty(),
+            tcp: has("tcp"),
+            no_panel: has("no-panel"),
+            open: has("open") || mode != Mode::Overlay,
+            mode,
+            remote: !off && has("remote"),
+            lan: !off && has("lan"),
+            connect: !off && has("connect"),
+        }
     }
 
     /// May the inspector panel be there at all?

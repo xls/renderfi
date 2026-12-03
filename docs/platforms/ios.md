@@ -191,7 +191,19 @@ of this page (10 to 17).
 
 ## Profile and inspect from the desktop
 
-The profiler and the inspector of the desktop (`rf-inspect-ui`, `rf-inspect`) work on an app on the device, over USB:
+The profiler and the inspector of the desktop (`rf-inspect-ui`, `rf-inspect`) work on an app on the device.
+
+**Over Wi-Fi the app dials the desktop tool**, and nothing is typed:
+
+1. Build and install the app with `RF_INSPECT=connect` in the environment, so that `build_ios.sh` writes `NSLocalNetworkUsageDescription` into the `Info.plist`: `RF_INSPECT=connect scripts/build_ios.sh showcase --device --features rf-app/remote-inspect`.
+2. Put the iPhone and the Mac on the same Wi-Fi.
+3. Run `scripts/remote_ios.sh --wifi --start com.renderfi.showcase`. It starts `rf-inspect-ui --listen` (port 47816), reads the address and the key that it prints, and starts the app with `RF_INSPECT=connect`, `RF_INSPECT_HOST` and `RF_INSPECT_KEY` (`xcrun devicectl`). The window opens when the app has dialed in.
+4. The first time, iOS asks whether the app may use the local network: allow it (Settings > Privacy & Security > Local Network). macOS asks once whether `rf-inspect-ui` may take incoming connections: allow it too. The app dials again by itself.
+5. Keep the app in the foreground and the phone unlocked. When it cannot reach the Mac, its banner says why.
+
+In the simulator `scripts/remote_ios.sh --wifi --sim --start <bundle id>` makes the app dial `127.0.0.1`.
+
+**Over USB the app listens** and the Mac connects to it through `iproxy`, with a pairing code:
 
 ```sh
 # the app listens on its own 127.0.0.1:47815 (a release build needs the feature)

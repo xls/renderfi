@@ -18,6 +18,14 @@ usage: rf-inspect [--pid N | --app NAME] [--json] <command> [arguments]
   --code CODE                   the pairing code that the app shows. Without it the tool
                                 asks; after one pairing it is not needed again while the
                                 app runs
+  --listen [PORT]               the other way round: listen (default port 47816), print
+                                this computer's address and a new key, and wait for the
+                                first app that dials in. Start the app with
+                                RF_INSPECT=connect RF_INSPECT_HOST=<address>:<port>
+                                RF_INSPECT_KEY=<key> (scripts/remote_ios.sh --wifi and
+                                scripts/remote_android.sh --wifi do that). Then run the
+                                command on that app
+  --key KEY                     with --listen: this key, not a new one
 
   list                          the apps that can be inspected
   info                          app, mode, viewport, node count
@@ -993,6 +1001,7 @@ fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let (mut pid, mut app, mut json) = (None, None, false);
     let (mut connect, mut code) = (None, None);
+    let (mut listen, mut key) = (None, None);
     // options come before the command
     while args.first().is_some_and(|a| a.starts_with("--")) {
         let option = args.remove(0);
@@ -1007,6 +1016,15 @@ fn main() -> ExitCode {
             "--app" => app = value(&mut args),
             "--connect" => connect = value(&mut args),
             "--code" => code = value(&mut args),
+            "--listen" => {
+                // (the port is optional: a number right after it)
+                let port = args.first().and_then(|a| a.parse::<u16>().ok());
+                if port.is_some() {
+                    args.remove(0);
+                }
+                listen = Some(port.unwrap_or(rf_inspect::pair::LISTEN_PORT));
+            }
+            "--key" => key = value(&mut args),
             other => {
                 eprintln!("rf-inspect: no option '{other}' (see --help)");
                 return ExitCode::from(2);
@@ -1020,6 +1038,11 @@ fn main() -> ExitCode {
     if command == "help" {
         println!("{HELP}");
         return ExitCode::SUCCESS;
+    }
+    if let Some(port) = listen {
+        // the app dials this tool: wait for the first one that proves the key
+        let result = wait_for_app(port, key).and_then(|client| Cli { client, json }.run(&command, &args[1..]));
+        return finish(result);
     }
     if let Some(address) = &connect {
         // an app on another device: pair with the code it shows (or the session kept from before)
@@ -1044,6 +1067,26 @@ fn main() -> ExitCode {
         Cli { client, json }.run(&command, &args[1..])
     });
     finish(result)
+}
+
+/// `--listen`: listen on `port` of every IPv4 address, say how to start
+/// the app (on stderr: stdout is the command's answer), and wait for the
+/// first app that proves the key.
+fn wait_for_app(port: u16, key: Option<String>) -> Result<Client, String> {
+    let listener = rf_inspect::AppListener::bind(std::net::SocketAddr::from(([0, 0, 0, 0], port)), key).map_err(|e| format!("cannot listen: {e}"))?;
+    for line in listener.banner("rf-inspect") {
+        eprintln!("{line}");
+    }
+    loop {
+        match listener.next(std::time::Duration::from_secs(3600)) {
+            Some(rf_inspect::Arrival::App { client, info, peer }) => {
+                eprintln!("rf-inspect: {} dialed in from {}", info.get("app").as_str().unwrap_or("an app"), peer.ip());
+                return Ok(client);
+            }
+            Some(rf_inspect::Arrival::Refused { peer, app, why }) => eprintln!("rf-inspect: {} from {} was refused: {why}", app.as_deref().unwrap_or("a connection"), peer.ip()),
+            None => {}
+        }
+    }
 }
 
 /// Print what a command gave, or why it failed.

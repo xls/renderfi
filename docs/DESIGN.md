@@ -5135,6 +5135,62 @@ was run on a phone: the mobile Rust targets are not on the build
 machine, and there is no device. The banner's place (56 pixels from the
 top, to stay clear of a status bar) is a guess until it is seen on one.
 
+**The app dials the desktop tool (2026-12-03, the user's decision).** USB
+worked on a phone; Wi-Fi with the app listening needed the phone's
+address and the code typed by hand, and an open port on the phone. So
+for Wi-Fi the connection goes the other way:
+
+- `rf-inspect-ui --listen [PORT]` (and `rf-inspect --listen`) listens on
+  every IPv4 address of the computer, port 47816
+  (`rf_inspect::pair::LISTEN_PORT`), makes a new key (16 random bytes as
+  hex), prints the computer's address in the local network and one line
+  `RF_INSPECT=connect RF_INSPECT_HOST=... RF_INSPECT_KEY=...` that the
+  scripts read. `rf_inspect::AppListener` takes the connections; each
+  one is checked on a thread of its own with a 5 second limit, so a
+  stray peer holds up nothing. Only peers of the local network.
+- The app (`RF_INSPECT=connect`, `ServerOptions::connect`) has a thread
+  that dials, and hands the socket to the server as one more connection
+  (the same reader and writer threads as an accepted one). Its first
+  lines are the pairing of the remote listener with the key in place of
+  the code (`pair::Pending::keyed`, `check_keyed`): the desktop tool
+  proves first, the app checks, then the app proves. Same labels, same
+  HMAC, the key is never sent. No session token (the key works again on
+  the next dial) and no lock (128 bits cannot be guessed). After the
+  connection ends the thread dials again: 0.5 s, doubling to 30 s,
+  back to 0.5 s after a connection that attached. No listening port on
+  the phone.
+- Why not keep only `lan`: the phone's address changes, iOS suspends
+  apps, and typing a code on each start is the work the user did not
+  want. Why the key and not a code: nothing is typed, so it can be long,
+  and a recorded exchange cannot be tried offline as six digits can.
+  The traffic is still plain text.
+- The app dials only addresses of the device and of the local network,
+  and errors are for a person (refused: start the tool; no answer: same
+  Wi-Fi and the firewall, macOS asks once; no route: on iOS the local
+  network permission). They are in the banner while no desktop tool is
+  attached, and in the log. The desktop tool prints why it refused a
+  peer (`wrong key`, with the app's name from `Inspector.pair`).
+- Several apps dial one tool: `rf_inspect_ui::Hub` keeps a viewer per
+  app and shows one (Ctrl+Tab). The same app from the same address takes
+  its old viewer's place, since an app dials one connection at a time.
+- Android over USB works the same way with `adb reverse` and
+  `RF_INSPECT_HOST=127.0.0.1:47816`. The variables reach the app through
+  `debug.renderfi.env`, which holds at most 91 bytes; rf-platform now
+  also reads `debug.renderfi.env2`, and `build_android.sh` puts what does
+  not fit there. iOS: `build_ios.sh` writes `NSLocalNetworkUsageDescription`
+  for `connect` too.
+- Scripts: `remote_ios.sh --wifi`, `remote_android.sh --wifi` and
+  `--reverse` (with twins) start `rf-inspect-ui --listen`, read its line,
+  and start the app with the variables.
+- Where: `rf-inspect/src/listen.rs`, `remote.rs` (`start_dial`,
+  `dial_loop`, `dialed_request`), `server.rs` (`open_conn`, `Connect`,
+  `Dialing`), `client.rs` (`attach_dialed`, `prove`), `rf-app/src/tools.rs`
+  (`connect_options`, `follow_dialing`, `dialing`). Tests:
+  `rf-inspect/tests/dial.rs` (right and wrong key, nothing listens,
+  dialing again after a restart, several apps, the key not on the wire,
+  checked on the bytes of a relay), `tools/rf-inspect-ui/tests/hub.rs`.
+  Not run on a phone or over a real Wi-Fi.
+
 ### 8.3 Against other toolkits (`bench/`)
 
 `bench/` has seven scenarios (hello, a 10,000-row list, a 50-field form,

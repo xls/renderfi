@@ -326,7 +326,8 @@ unsafe extern "C" fn on_low_memory(_a: *mut ANativeActivity) {
 }
 
 /// An Android app has no environment of its own: the variables come from
-/// the system property `debug.renderfi.env`, `NAME=value;NAME=value`
+/// the system properties `debug.renderfi.env` and `debug.renderfi.env2`
+/// (for what does not fit into the first: 91 bytes each), `NAME=value;NAME=value`
 /// (`adb shell setprop debug.renderfi.env "RF_PLATFORM_LOG=1"`;
 /// `scripts/build_android.sh` sets it from the shell's `RF_` variables).
 /// Read once, before the app's code runs.
@@ -336,21 +337,25 @@ fn env_from_property() {
         unsafe extern "C" {
             fn __system_property_get(name: *const c_char, value: *mut c_char) -> c_int;
         }
-        let mut value = [0 as c_char; 92]; // PROP_VALUE_MAX
-        // SAFETY: a NUL-terminated name and a buffer of PROP_VALUE_MAX bytes.
-        let n = unsafe { __system_property_get(c"debug.renderfi.env".as_ptr(), value.as_mut_ptr()) };
-        if n <= 0 {
-            return;
-        }
-        // SAFETY: the property call wrote a NUL-terminated string.
-        let text = unsafe { std::ffi::CStr::from_ptr(value.as_ptr()) }.to_string_lossy().into_owned();
-        for pair in text.split(';') {
-            if let Some((k, v)) = pair.split_once('=')
-                && !k.trim().is_empty()
-            {
-                // SAFETY: before the app thread starts, on Android's main
-                // thread: nothing else reads the environment yet.
-                unsafe { std::env::set_var(k.trim(), v.trim()) };
+        // (a property holds at most 91 bytes: what does not fit goes into
+        // the second one, as scripts/build_android.sh does it)
+        for name in [c"debug.renderfi.env", c"debug.renderfi.env2"] {
+            let mut value = [0 as c_char; 92]; // PROP_VALUE_MAX
+            // SAFETY: a NUL-terminated name and a buffer of PROP_VALUE_MAX bytes.
+            let n = unsafe { __system_property_get(name.as_ptr(), value.as_mut_ptr()) };
+            if n <= 0 {
+                continue;
+            }
+            // SAFETY: the property call wrote a NUL-terminated string.
+            let text = unsafe { std::ffi::CStr::from_ptr(value.as_ptr()) }.to_string_lossy().into_owned();
+            for pair in text.split(';') {
+                if let Some((k, v)) = pair.split_once('=')
+                    && !k.trim().is_empty()
+                {
+                    // SAFETY: before the app thread starts, on Android's main
+                    // thread: nothing else reads the environment yet.
+                    unsafe { std::env::set_var(k.trim(), v.trim()) };
+                }
             }
         }
     });

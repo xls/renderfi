@@ -77,9 +77,18 @@
 //! the token of the endpoint file. The traffic is not encrypted: the
 //! module text of [`pair`] says what that means. Guide:
 //! docs/guide/inspecting.md, "Remote devices".
+//!
+//! Or the other way round, which suits Wi-Fi: the desktop tool listens
+//! ([`AppListener`], `rf-inspect-ui --listen`) and prints a key, and the
+//! app dials it ([`ServerOptions::connect`], `RF_INSPECT=connect` with
+//! `RF_INSPECT_HOST` and `RF_INSPECT_KEY`). Both sides prove the key with
+//! the same exchange as the pairing code; the key is never sent. The app
+//! has no listening port then, and it dials again when the connection
+//! ends. The same build rule holds ([`REMOTE_BUILT`]).
 
 mod client;
 mod endpoint;
+mod listen;
 pub mod eval;
 pub mod frames;
 pub mod pair;
@@ -105,6 +114,7 @@ mod signals;
 
 pub use client::{Auth, Client};
 pub use endpoint::{Address, Endpoint, Stream, dir, list};
+pub use listen::{AppListener, Arrival};
 pub use eval::Eval;
 pub use frames::FrameBuffer;
 pub use rf_util::Json;
@@ -115,4 +125,4 @@ pub use rf_util::json::{base64, base64_decode};
 #[cfg(feature = "agent")]
 pub use agent::{Agent, EVENTS, Error, METHODS, Outcome, PROTOCOL_VERSION, Versions, Wait, WaitState};
 #[cfg(feature = "agent")]
-pub use server::{Pairing, REMOTE_BUILT, Remote, Server, ServerOptions};
+pub use server::{Connect, Dialing, Pairing, REMOTE_BUILT, Remote, Server, ServerOptions};

@@ -250,11 +250,12 @@ cat > "$plist" <<EOF
 </dict>
 </plist>
 EOF
-# RF_INSPECT=lan: the app listens for the desktop tools on the local network
-# (docs/guide/inspecting.md, "Remote devices"). iOS then asks the user, and
-# wants a text that says why. USB (RF_INSPECT=remote) needs none.
+# RF_INSPECT=lan: the app listens for the desktop tools on the local network;
+# RF_INSPECT=connect: it dials the desktop tool there (docs/guide/inspecting.md,
+# "Remote devices"). iOS then asks the user, and wants a text that says why.
+# USB (RF_INSPECT=remote) needs none.
 case ",$(echo "${RF_INSPECT:-}" | tr " " ",")," in
-    *,lan,*) pb "Add :NSLocalNetworkUsageDescription string The renderfi developer tools on your computer connect to this app." ;;
+    *,lan,*|*,connect,*) pb "Add :NSLocalNetworkUsageDescription string The renderfi developer tools on your computer connect to this app." ;;
 esac
 # RF_IOS_FACE_ID: the app reads secrets behind Face ID (rf-services'
 # Services::biometric); iOS wants a text that says why
@@ -433,6 +434,7 @@ if [ "$kind" = device ]; then
     fi
     xcrun devicectl device process launch "$@" --device "$device" "$bundle_id"
     case "${RF_INSPECT:-}" in
+        *connect*) echo "== the app dials ${RF_INSPECT_HOST:-RF_INSPECT_HOST (not set)}: rf-inspect-ui --listen must run there; the first time iOS asks to allow the local network" ;;
         *remote*|*lan*) echo "== the pairing code: in the banner at the top of the app's screen, or scripts/remote_ios.sh --code" ;;
     esac
     exit 0

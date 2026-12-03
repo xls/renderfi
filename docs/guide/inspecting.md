@@ -276,23 +276,73 @@ From Rust, `rf_inspector::RemoteInspector::connect(&endpoint)` gives the same as
 
 ## Remote devices
 
-An app on a phone or a tablet (iOS, Android) can be profiled and inspected from the desktop. The app serves the same protocol on a TCP port. The desktop tools connect to it over **USB** (a forwarded port) or over the **local network** (Wi-Fi). The desktop shows the same inspector panel and the same profiler as in the app, at full size.
+An app on a phone or a tablet (iOS, Android) can be profiled and inspected from the desktop. The app serves the same protocol over TCP. The desktop shows the same inspector panel and the same profiler as in the app, at full size. There are two ways to make the connection:
+
+- **The app dials the desktop tool** (`RF_INSPECT=connect`): the desktop tool listens and prints a key, the app connects to it and proves the key. This is the way for **Wi-Fi**, and on Android it works over USB too (`adb reverse`). Nothing to type: the scripts pass the address and the key.
+- **The desktop tool connects to the app** (`RF_INSPECT=remote` or `lan`): the app listens and shows a pairing code. This is the way for **USB** on iOS (`iproxy`) and Android (`adb forward`).
 
 ```text
  phone: the app                              desktop
 +----------------------------+             +---------------------------------+
-| rf-trace rings             |    USB      | rf-inspect-ui --connect ...     |
-| rf-inspect server          | <---------> |   the inspector panel           |
-|   remote listener (TCP)    |  or Wi-Fi   |   the profiler (Profiler.data)  |
-|   pairing code on screen   |             | rf-inspect --connect ... <cmd>  |
-+----------------------------+             +---------------------------------+
+| rf-trace rings             |  Wi-Fi: the | rf-inspect-ui --listen          |
+| rf-inspect server          |  app dials  |   (prints the address, a key)   |
+|   dials RF_INSPECT_HOST    | ----------> |   the inspector panel           |
+|   or: remote listener      | <---------- |   the profiler (Profiler.data)  |
+|   and pairing code (USB)   |  USB: the   | rf-inspect-ui --connect ...     |
++----------------------------+  tool dials +---------------------------------+
 ```
+
+### Wi-Fi: the app dials the desktop tool
+
+On the computer, one command starts the desktop tool and the app:
+
+```sh
+# Android: build and install once with the feature, then:
+scripts/remote_android.sh --wifi --start com.renderfi.showcase
+# iOS (on a Mac): build with RF_INSPECT=connect, so the Info.plist asks for the local network
+RF_INSPECT=connect scripts/build_ios.sh showcase --device --features rf-app/remote-inspect
+scripts/remote_ios.sh --wifi --start com.renderfi.showcase
+```
+
+The script starts `rf-inspect-ui --listen`, reads the address and the key that it prints, and starts the app with three variables. The inspector and profiler window opens when the app has dialed in. Ctrl+C ends it. Step by step, this is:
+
+```sh
+rf-inspect-ui --listen            # listens on port 47816 and prints:
+# rf-inspect-ui: listening for apps on port 47816; start the app with:
+# RF_INSPECT=connect RF_INSPECT_HOST=192.168.1.20:47816 RF_INSPECT_KEY=3f9a0c...
+RF_INSPECT=connect RF_INSPECT_HOST=192.168.1.20:47816 RF_INSPECT_KEY=3f9a0c... \
+  scripts/build_android.sh showcase --device --run --features rf-app/remote-inspect
+```
+
+- `rf-inspect-ui --listen [PORT]` listens on every IPv4 address of the computer (default port 47816). It makes a new **key** at each start (16 random bytes as hex; `--key KEY` gives one), prints the computer's address in the local network and the line for the app, and waits. `rf-inspect --listen [PORT] <command>` does the same and runs one command on the first app.
+- `RF_INSPECT=connect`: the app dials `RF_INSPECT_HOST` (`host:port`; without a port 47816) and proves `RF_INSPECT_KEY`. It opens **no listening port** on the phone.
+- **The key is never sent.** The same exchange as the pairing code (`Inspector.pair`, `Inspector.attach` with a proof, see [Pairing](#pairing)) goes from the desktop tool to the app, with the key in place of the code. The app checks the desktop tool's proof, then the desktop tool checks the app's. A wrong key gets one error, and the connection ends. There is no session token and no lock: the key is too long to guess.
+- **Several apps** may dial one desktop tool. The terminal lists them; Ctrl+Tab in the window shows the next one. An app that dials again takes the place of its old viewer.
+- **It dials again.** When the desktop tool restarts or the network drops, the app dials again: first after half a second, then with a wait that doubles, up to 30 seconds. A desktop tool started again with the same `--key` gets the app back by itself.
+- Until a desktop tool is attached, the app's banner says what it dials and why the last try failed. The log has the same lines (`inspect: dialing 192.168.1.20:47816 for remote inspection: ...`). `rf_app::tools::dialing(&mut ui)` gives it to an app that wants to show it itself.
+- The same build rule as for the listener holds: a debug build, or a release build with rf-app's feature `remote-inspect`. A release build without the feature dials nothing.
+- The app dials only addresses of the device itself and of the local network (private, link-local, loopback). The desktop tool takes only peers of the local network.
+- **iOS** asks the person once whether the app may use the local network. The app's `Info.plist` needs `NSLocalNetworkUsageDescription`: `scripts/build_ios.sh` writes it when `RF_INSPECT` has `connect` (or `lan`) at build time. The first try may fail until the person allows it; the app dials again.
+- **macOS** asks once whether `rf-inspect-ui` may take incoming connections (the application firewall). Allow it, else no phone reaches it. On Linux and Windows a firewall may block port 47816 too.
+- **Android over USB**: `adb reverse tcp:47816 tcp:47816` makes port 47816 of the phone's `127.0.0.1` reach the computer. Then the app dials `RF_INSPECT_HOST=127.0.0.1:47816`, and nothing goes over the air: `scripts/remote_android.sh --reverse --start com.renderfi.showcase` does it all. On Android the variables reach the app through the system properties `debug.renderfi.env` and `debug.renderfi.env2` (91 bytes each, so the key goes into the second one). Other apps on the phone can read them while the app starts: with the key they could dial the desktop tool, never the app.
+- **The traffic is not encrypted**, as with the pairing code. Use Wi-Fi only on a network you trust.
+
+Errors in plain words, on both sides:
+
+| What happens | The app's banner and log | The desktop tool |
+|---|---|---|
+| the keys differ | `the desktop tool at ... has another key: RF_INSPECT_KEY must be the key that rf-inspect-ui --listen printed` | `notes from 192.168.1.5 was refused: wrong key: ...` |
+| nothing listens there | `nothing listens on ...: start rf-inspect-ui --listen on the computer ...` | (nothing) |
+| no answer (a firewall, another network) | `... does not answer: is the computer on the same Wi-Fi, and does its firewall let rf-inspect-ui take connections on port 47816?` | (nothing) |
+| no way to the address (iOS without the local network permission) | `there is no way to ... from this device ...`, on iOS with where to allow it | (nothing) |
+| an address on the internet | `RF_INSPECT_HOST=... is not an address of this device or of the local network` | (nothing) |
+| the key is missing or too short | `inspect: no remote inspection (RF_INSPECT_KEY is too short: ...)` | (nothing) |
 
 ### When the remote listener is there
 
 | Build | The remote listener |
 |---|---|
-| a debug build | in the program; it opens only when `RF_INSPECT` has `remote` or `lan` |
+| a debug build | in the program; it opens only when `RF_INSPECT` has `remote` or `lan` (or dials with `connect`) |
 | a release build with rf-app's feature `remote-inspect` | the same |
 | a release build without the feature | **not in the program**. No environment variable and no code can open it |
 
@@ -411,14 +461,18 @@ rf-inspect-ui --connect 127.0.0.1:47815      # asks for the code
 - its log shows `inspect: remote inspection on ..., pairing code ...` (`scripts/remote_ios.sh --code`, `scripts/remote_android.sh --code`);
 - the forward runs (`scripts/remote_ios.sh`, `scripts/remote_android.sh`).
 
-### Over Wi-Fi
+With `RF_INSPECT=connect` it is the app that says what went wrong: see the table of errors in [Wi-Fi: the app dials the desktop tool](#wi-fi-the-app-dials-the-desktop-tool). When `rf-inspect-ui --listen` shows nothing at all, the app does not reach the computer: check the banner of the app, the firewall of the computer (macOS asks once), and that both are on the same network.
+
+### Over Wi-Fi, the app listening
+
+The easy way over Wi-Fi is the other one: [the app dials the desktop tool](#wi-fi-the-app-dials-the-desktop-tool). With `RF_INSPECT=lan` the app listens on its Wi-Fi address instead, and you type the address and the code:
 
 ```sh
 RF_INSPECT=lan scripts/build_android.sh showcase --device --run --features rf-app/remote-inspect
 rf-inspect-ui --connect 192.168.1.20:47815   # the address is in the banner and in the log
 ```
 
-- There is no discovery yet: type the address that the banner shows.
+- There is no discovery: type the address that the banner shows.
 - **iOS** asks the user for the local network permission. The app's `Info.plist` needs `NSLocalNetworkUsageDescription` (a text that says why): `scripts/build_ios.sh` writes it when `RF_INSPECT` has `lan` at build time. `NSBonjourServices` is needed only for discovery, which is not there yet. This path was not run on a device yet: when no client gets through, use USB.
 - A peer must have an address of the local network (private, link-local or loopback). A client from the internet is refused.
 - **Android** needs `INTERNET`. Many guest and company networks stop devices from reaching each other: use USB there.
@@ -454,6 +508,7 @@ A client asks for the app's trace records with `Profiler.enable`. From then on t
 
 - `rf-inspect-ui --connect HOST:PORT [--code 418207] [--profiler]`: the inspector panel, and under the app's picture the **profiler** (the Profiler button, or `--profiler`): the same viewer as in the app, with its frame gaps, frame bars, flame chart, zone table, counters, Pause, Save, Load and Export JSON (Chrome trace events, for Perfetto). It asks the app for the stream only while the profiler is on show: an app that is only inspected records nothing.
 - `rf-inspect --connect HOST:PORT [--code 418207] <command>`: every command of the command-line tool.
+- `rf-inspect-ui --listen [PORT] [--key KEY] [--profiler]` and `rf-inspect --listen [PORT] [--key KEY] <command>`: the apps dial the tool ([Wi-Fi: the app dials the desktop tool](#wi-fi-the-app-dials-the-desktop-tool)).
 - `rf-inspect profile [--frames N] [--seconds S] [--no-zones] [--save file.rftrace]`: frame times and the zones that take the most time, as text or with `--json`. `--save` writes a capture that the profiler's **Load** reads. It works on local apps too.
 
 Without `--code` a tool asks for the code on the terminal, and says where the app shows it. After one pairing it uses the session it kept, and needs the code again only when the app started again. A script gives `--code`.
@@ -475,11 +530,13 @@ counter frame work ms: 0.300573 (61 samples)
 
 The app's picture (`Page.captureFrame`) is drawn by the CPU renderer. A phone build without the feature `cpu-renderer` has no picture: the bar says so, and the panel and the profiler work without it.
 
-From Rust: `rf_inspect::Client::connect_device(address, code, ask)` (it keeps the session) and `Client::connect_remote(address, &auth)`; `rf_trace::Collector::remote(seconds)` with `feed`; `rf_profiler::Profiler::set_remote` with `feed`; `rf_inspect_ui::Viewer` puts them together.
+From Rust: `rf_inspect::Client::connect_device(address, code, ask)` (it keeps the session) and `Client::connect_remote(address, &auth)`; `rf_inspect::AppListener` (the desktop side of `RF_INSPECT=connect`) and `ServerOptions::connect` (the app's side); `rf_trace::Collector::remote(seconds)` with `feed`; `rf_profiler::Profiler::set_remote` with `feed`; `rf_inspect_ui::Viewer` puts them together, and `rf_inspect_ui::Hub` holds the viewers of the apps that dialed in.
+
+The tests of the dialing run headless, in one process: `cargo test --release -p rf-inspect --test dial` (the right and a wrong key, dialing again after the desktop tool restarts, several apps, the key not on the wire) and `cargo test --release -p rf-inspect-ui --test hub`. Not tested here: a real phone on a real Wi-Fi, the iOS local network prompt, the macOS firewall prompt.
 
 ### What is left for remote devices
 
-- **Discovery** on the local network (DNS-SD): the address is typed by hand.
+- **Discovery** on the local network (DNS-SD): the scripts pass the address of `rf-inspect-ui --listen`; by hand it is typed.
 - **TLS**, or another encrypted channel with a key agreed from the pairing code.
 - **Perfetto export** of a remote capture straight from the stream (today: `profile --save`, then Load and Export JSON in the profiler).
 - The memory tab of the remote profiler, keys over the picture, GPU render targets in the picture.
