@@ -38,7 +38,9 @@ pub(crate) const SHEET: &str = "preset:html";
 
 /// What browsers have built in, as far as it matters here: black text on
 /// white at 16 px, `line-height: normal` (the height from the font), blue
-/// links. In a layer, so any rule of the app wins,
+/// links. In a layer, so any rule of the app wins (but for the content
+/// of a closed `details`: `!important` in the layer keeps it hidden, as
+/// the hidden slot of a browser does),
 /// whatever its selector (`:root { font-size: 13px }` brings back the
 /// app's size). `--rf-select-height: auto`: the select widget of rf-widgets
 /// is its line, padding and border high, as in a browser (the skins give
@@ -101,7 +103,7 @@ const STYLES: &str = "
   form { display: block }
   fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border-width: 2px; border-color: #c0c0c0 }
   legend { padding: 0 2px }
-  details:not([open]) > :not(summary) { display: none }
+  details:not([open]) > :not(summary) { display: none !important }
   summary { cursor: pointer }
   summary::before { content: '\\25B8  ' }
   details[open] > summary::before { content: '\\25BE  ' }

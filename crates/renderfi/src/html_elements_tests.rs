@@ -381,6 +381,25 @@ fn details_open_and_close() {
     assert!(!shown(&ui, "body"));
 }
 
+/// A closed `details` hides its content whatever display the page gives
+/// it, as in a browser (there the content is in a slot that is hidden).
+/// The guard against hidden work (hidden_work_tests.rs) found it: rows
+/// with `display: flex` showed in a closed `details`.
+#[test]
+fn a_closed_details_hides_content_with_a_display_of_its_own() {
+    let (mut ui, _) = load(
+        r#"<link rel="preset" href="html">
+<div><style>.row { display: flex } .grid { display: grid }</style>
+  <details id="d"><summary id="s">More</summary><div class="row" id="row">A row</div><div class="grid" id="grid">A grid</div></details>
+</div>"#,
+    );
+    assert!(!shown(&ui, "row") && !shown(&ui, "grid"), "the content of a closed details shows");
+    ui.set(id(&ui, "d"), "open", true).unwrap();
+    ui.update(600.0, 900.0);
+    assert!(shown(&ui, "row") && shown(&ui, "grid"));
+    assert!(rect(&ui, "row").height > 0.0);
+}
+
 #[test]
 fn a_modal_dialog_is_a_focus_scope_that_escape_closes() {
     let (mut ui, _) = load(INTERACTIVE);
