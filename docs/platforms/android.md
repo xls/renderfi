@@ -57,6 +57,13 @@ scripts/build_android.sh web-3d --device --run       # on the phone connected ov
 RF_PLATFORM_LOG=1 scripts/build_android.sh modeler --sim --run --log   # and show what the app prints
 ```
 
+On Windows use `scripts\build_android.cmd` (cmd.exe) or
+`scripts\build_android.ps1` (PowerShell) with the same options and
+variables. It uses the SDK's Windows tools (`ANDROID_HOME`, default
+`%LOCALAPPDATA%\Android\Sdk`; the NDK's `windows-x86_64` clang), and needs
+Python 3 and a JDK. It was written as a port of the shell script and has not
+been run on a Windows machine yet.
+
 - The name is a package, a binary or a package's folder (`web-3d`,
   `web_3d`, `examples/web_3d`), as cargo finds them; `--bin` picks a binary
   of a package with several.
@@ -130,7 +137,18 @@ running and gets a new window surface.
 
 ## Profile and inspect from the desktop
 
-The profiler and the inspector of the desktop (`rf-inspect-ui`, `rf-inspect`) work on an app on the phone or in the emulator, over USB:
+The profiler and the inspector of the desktop (`rf-inspect-ui`, `rf-inspect`) work on an app on the phone or in the emulator.
+
+**Over Wi-Fi the app dials the desktop tool**, and nothing is typed:
+
+1. Build and install the app once with the feature: `scripts/build_android.sh showcase --device --features rf-app/remote-inspect`.
+2. Put the phone and the computer on the same Wi-Fi.
+3. Run `scripts/remote_android.sh --wifi --start com.renderfi.showcase`. It starts `rf-inspect-ui --listen` (port 47816), reads the address and the key that it prints, and starts the app with `RF_INSPECT=connect`, `RF_INSPECT_HOST` and `RF_INSPECT_KEY`. The window opens when the app has dialed in.
+4. Keep the app in the foreground. When it cannot reach the computer, its banner says why (another key, nothing listens, no answer: a firewall on the computer).
+
+`--reverse` in place of `--wifi` does the same over USB: `adb reverse tcp:47816 tcp:47816`, and the app dials `127.0.0.1:47816` of the phone, which is the computer. Windows: `scripts\remote_android.cmd`. The variables reach the app through the system properties `debug.renderfi.env` and `debug.renderfi.env2` (91 bytes each).
+
+**Over USB the app can also listen** and the computer connect to it, with a pairing code:
 
 ```sh
 # the app listens on its own 127.0.0.1:47815 (a release build needs the feature)

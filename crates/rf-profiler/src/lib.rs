@@ -1108,6 +1108,8 @@ impl View {
         if rf_widgets::tree::type_id(ui, widgets::BARS).is_err() {
             widgets::register(ui, &self.shared)?;
         }
+        // (a built-in sheet: its rules are not page rules for the part report)
+        ui.set_types_only_stylesheet("rf-profiler");
         if !ui.stylesheet_names().any(|n| n == "rf-profiler") {
             ui.set_stylesheet("rf-profiler", STYLE).map_err(|_| Error::InvalidArgument("the profiler stylesheet does not parse"))?;
         }

@@ -55,6 +55,14 @@
 //! [`Protocol::LocalOnlyInRelease`], only the variable. See
 //! docs/guide/inspecting.md, "Remote devices".
 //!
+//! **The other way round** (Wi-Fi, or USB with `adb reverse`): with
+//! `RF_INSPECT=connect` the app listens nowhere; it dials the desktop tool
+//! at `RF_INSPECT_HOST` (`host:port`, which `rf-inspect-ui --listen`
+//! prints) and proves `RF_INSPECT_KEY`, the key the tool printed. It
+//! dials again when the connection ends. The banner shows what it dials
+//! and why it failed until a desktop tool is attached ([`dialing`]). The
+//! same build rule holds.
+//!
 //! **Measurement.** A tool over the app or in its own window is a UI of
 //! its own: its style, layout, drawing and present run on the tool's trace
 //! lane ("profiler", "inspector"), with no frame mark; its GPU time goes to
@@ -144,10 +152,11 @@ pub fn install_with(ui: &mut Ui, tools: Tools) {
             options.edit_at_start = false;
         }
         let banner = Rc::new(RefCell::new(String::new()));
-        let inspector = InspectorTool { tool: ToolAddIn::new(Inspector::with_options(options)), protocol: tools.protocol, server: None, server_decided: false, banner: banner.clone(), told: String::new() };
+        let inspector = InspectorTool { tool: ToolAddIn::new(Inspector::with_options(options)), protocol: tools.protocol, server: None, server_decided: false, banner: banner.clone(), told: String::new(), told_dial: String::new() };
         crate::add_in(ui, inspector);
         // the banner with the pairing code, only when a remote listener can come
-        if tools.protocol != Protocol::Off && remote_options(&rf_inspector::InspectEnv::read()).is_some() {
+        let env = rf_inspector::InspectEnv::read();
+        if tools.protocol != Protocol::Off && (remote_options(&env).is_some() || connect_options(&env).is_some()) {
             crate::add_in(ui, PairingBanner { line: banner, shown: String::new(), own: None, lane: std::sync::Mutex::new(rf_trace::Lane::new("pairing banner", rf_trace::LaneKind::Tool)) });
         }
     }
@@ -203,6 +212,25 @@ pub fn endpoint(ui: &mut Ui) -> Option<rf_inspect::Endpoint> {
 /// it there.
 pub fn pairing(ui: &mut Ui) -> Option<rf_inspect::Pairing> {
     with_inspector(ui, |i, _| i.pairing()).flatten()
+}
+
+/// The connection that the app dials (`RF_INSPECT=connect`, see the module
+/// text): what it dials, whether a desktop tool is attached, and why the
+/// last try failed. The app shows the same in its banner and its log.
+pub fn dialing(ui: &mut Ui) -> Option<rf_inspect::Dialing> {
+    with_inspector(ui, |i, _| i.dialing()).flatten()
+}
+
+/// The desktop tool that the environment asks the app to dial, when this
+/// build has remote inspection: `RF_INSPECT=connect` with `RF_INSPECT_HOST`
+/// and `RF_INSPECT_KEY`. A missing variable gives empty text: the server
+/// says what is missing.
+fn connect_options(env: &rf_inspector::InspectEnv) -> Option<rf_inspect::Connect> {
+    if !rf_inspect::REMOTE_BUILT || env.off || !env.connect {
+        return None;
+    }
+    let var = |name: &str| rf_util::env::text(name).unwrap_or_default();
+    Some(rf_inspect::Connect { host: var("RF_INSPECT_HOST"), key: var("RF_INSPECT_KEY") })
 }
 
 /// The remote listener that the environment asks for, when this build has
@@ -431,6 +459,8 @@ pub struct InspectorTool {
     banner: Rc<RefCell<String>>,
     /// The pairing code that was written to the log last.
     told: String,
+    /// The state of the dialing that was written to the log last.
+    told_dial: String,
 }
 
 impl InspectorTool {
@@ -450,9 +480,14 @@ impl InspectorTool {
         self.server.as_ref().and_then(|s| s.pairing())
     }
 
+    /// The connection that the app dials, when it does: see [`dialing`].
+    pub fn dialing(&self) -> Option<rf_inspect::Dialing> {
+        self.server.as_ref().and_then(|s| s.dialing())
+    }
+
     /// Start the protocol's sockets when they should be on (see the module
     /// text). `RF_INSPECT=tcp` listens on TCP; `remote` and `lan` add the
-    /// remote listener.
+    /// remote listener; `connect` dials the desktop tool.
     fn start_server(&mut self, cx: &mut FrameContext) {
         self.server_decided = true;
         let env = rf_inspector::InspectEnv::read();
@@ -469,10 +504,11 @@ impl InspectorTool {
         let local = local_allowed && (env.asked || (debug && platform.backend() != pf::Backend::Headless));
         // (a build without the remote listener gives none here, whatever the variable says)
         let remote = remote_options(&env);
-        if !local && remote.is_none() {
+        let connect = connect_options(&env);
+        if !local && remote.is_none() && connect.is_none() {
             return;
         }
-        let options = rf_inspect::ServerOptions { app: self.tool.tool.agent.app.clone(), mode, dir: None, tcp: env.tcp, remote, no_local: !local };
+        let options = rf_inspect::ServerOptions { app: self.tool.tool.agent.app.clone(), mode, dir: None, tcp: env.tcp, remote, connect, no_local: !local };
         match rf_inspect::Server::start(options) {
             Ok(server) => {
                 let waker = platform.waker();
@@ -482,7 +518,7 @@ impl InspectorTool {
                     note!("inspect: {} (pid {}) can be inspected: rf-inspect --pid {} tree", e.app, e.pid, e.pid);
                 }
                 if let Some(why) = server.remote_error() {
-                    note!("inspect: no remote listener ({why})");
+                    note!("inspect: no remote inspection ({why})");
                 }
                 self.server = Some(server);
             }
@@ -494,6 +530,9 @@ impl InspectorTool {
     /// and the code while no remote client is attached, nothing while one
     /// is. A new code also goes to the log.
     fn follow_pairing(&mut self) {
+        if let Some(d) = self.dialing() {
+            return self.follow_dialing(&d);
+        }
         let Some(p) = self.pairing() else { return };
         let line = if p.clients > 0 { String::new() } else { banner_line(&p) };
         if self.told != p.code {
@@ -503,6 +542,28 @@ impl InspectorTool {
             }
             self.told = p.code;
         }
+        if *self.banner.borrow() != line {
+            *self.banner.borrow_mut() = line;
+        }
+    }
+
+    /// The banner and the log follow the connection that the app dials:
+    /// what it dials and why it failed while no desktop tool is attached,
+    /// nothing while one is.
+    fn follow_dialing(&mut self, d: &rf_inspect::Dialing) {
+        let state = match (&d.error, d.connected) {
+            (_, true) => format!("inspect: the desktop tool at {} is attached", d.host),
+            (Some(why), false) => format!("inspect: dialing {} for remote inspection: {why}", d.host),
+            (None, false) => format!("inspect: dialing {} for remote inspection (RF_INSPECT=connect)", d.host),
+        };
+        if self.told_dial != state {
+            note!("{state}");
+            if !d.connected && self.told_dial.is_empty() && !d.host.starts_with("127.") && !d.host.starts_with("localhost") {
+                note!("inspect: the connection is not encrypted: use it on a network you trust, or use USB");
+            }
+            self.told_dial = state;
+        }
+        let line = if d.connected { String::new() } else { dial_banner_line(d) };
         if *self.banner.borrow() != line {
             *self.banner.borrow_mut() = line;
         }
@@ -593,6 +654,13 @@ fn banner_line(p: &rf_inspect::Pairing) -> String {
     } else {
         format!("Remote inspection over Wi-Fi \u{b7} {code}\nConnect to {}", p.address)
     }
+}
+
+/// The two lines of the banner while the app dials and no desktop tool is
+/// attached: what it dials, then why the last try failed.
+fn dial_banner_line(d: &rf_inspect::Dialing) -> String {
+    let why = d.error.as_deref().unwrap_or("waiting for rf-inspect-ui --listen on the computer");
+    format!("Remote inspection \u{b7} dialing {}\n{why}", d.host)
 }
 
 const BANNER: &str = r##"<box style="flex-direction: column; align-items: center; width: 100%; height: 100%; padding-top: calc(env(safe-area-inset-top) + 8px); padding-right: calc(env(safe-area-inset-right) + 8px); padding-bottom: 8px; padding-left: calc(env(safe-area-inset-left) + 8px)">
