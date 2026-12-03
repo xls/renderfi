@@ -75,7 +75,7 @@ fn raw_font_dirs() -> Vec<PathBuf> {
     if let Ok(rd) = std::fs::read_dir("/etc/fonts/conf.d") {
         let mut more: Vec<PathBuf> =
             rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "conf")).collect();
-        more.sort();
+        rf_util::sort::sort(&mut more);
         confs.extend(more);
     }
     confs.push(PathBuf::from("/etc/fonts/local.conf"));

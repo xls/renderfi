@@ -1096,7 +1096,7 @@ impl Ui {
         }
         self.input.focused = node;
         changed.extend(self.sync_focus_within());
-        changed.sort_unstable();
+        rf_util::sort::sort(&mut changed);
         changed.dedup();
         // (one pass over the rules for the three states)
         self.restyle(&changed, state::FOCUS | state::FOCUS_VISIBLE | state::FOCUS_WITHIN);

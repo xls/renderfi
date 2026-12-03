@@ -353,7 +353,7 @@ impl Walker<'_> {
         if stops.is_empty() {
             return None;
         }
-        stops.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+        rf_util::sort::sort_by(&mut stops, |a, b| a.offset.total_cmp(&b.offset));
         Some((stops, extend))
     }
 }

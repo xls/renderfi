@@ -206,7 +206,7 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
         let mask = feat_mask(fi);
         picked.extend(feature_lookups(fi).map(|li| (li, mask)));
     }
-    picked.sort_unstable();
+    rf_util::sort::sort(&mut picked);
     // Merge duplicates, OR-ing their masks.
     let mut merged: Vec<(u16, u8)> = Vec::new();
     for (li, m) in picked {
@@ -235,14 +235,14 @@ pub(crate) fn parse(g: &[u8], gdef: &[u8], num_glyphs: u16) -> Option<Gsub> {
         }
     }
     for o in &mut out.others {
-        o.1.sort_unstable();
+        rf_util::sort::sort(&mut o.1);
         o.1.dedup();
     }
     out.others.retain(|o| !o.1.is_empty());
     // The lookups of the features kept apart, in lookup-list order: single
     // substitutions only.
     for (list, out) in singles.iter_mut().zip(out.singles.iter_mut()) {
-        list.sort_unstable();
+        rf_util::sort::sort(list);
         list.dedup();
         for &li in list.iter() {
             if let Some((_, subs)) = subtables(g, lookup_list, lookup_count, li as usize, false) {
@@ -459,7 +459,7 @@ impl Gsub {
                 picked.extend(o.1.iter().map(|&li| (li, v)));
             }
         }
-        picked.sort_by_key(|p| p.0);
+        rf_util::sort::sort_by_key(&mut picked, |p| p.0);
         picked.dedup_by_key(|p| p.0);
         for (li, value) in picked {
             let (flag, subs) = match self.lookups.iter().find(|lk| lk.index == li) {

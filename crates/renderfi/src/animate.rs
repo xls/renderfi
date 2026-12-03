@@ -2462,7 +2462,7 @@ impl Animator {
                 if names.is_empty() {
                     continue;
                 }
-                names.sort_unstable();
+                rf_util::sort::sort(&mut names);
                 names.dedup();
                 let p = match if a.driven() { a.driven_phase(progress.get(i).copied().flatten()) } else { a.phase(played) } {
                     Phase::Waiting | Phase::Over => continue,
@@ -2755,7 +2755,7 @@ impl Animator {
                 let elapsed = c.paused.unwrap_or(now) - c.start;
                 let kf = keyframes.get(&a.name);
                 let mut properties: Vec<String> = kf.map(|k| k.frames.iter().flat_map(|(_, ds)| ds).map(|d| d.name.clone()).collect()).unwrap_or_default();
-                properties.sort_unstable();
+                rf_util::sort::sort(&mut properties);
                 properties.dedup();
                 let played = (elapsed - a.delay).max(0.0) / a.duration;
                 let (progress, finished) = match a.phase(elapsed) {
@@ -2807,7 +2807,7 @@ impl Animator {
             }
         }
         // (the same order every time: by node, then by start and name)
-        out.sort_by(|a, b| a.node.0.cmp(&b.node.0).then(a.start.total_cmp(&b.start)).then_with(|| a.name.cmp(&b.name)));
+        rf_util::sort::sort_by(&mut out, |a, b| a.node.0.cmp(&b.node.0).then(a.start.total_cmp(&b.start)).then_with(|| a.name.cmp(&b.name)));
         out
     }
 
@@ -3000,7 +3000,7 @@ fn apply_keyframes(cs: &mut ComputedStyle, kf: &rf_markup::Keyframes, p: f32, ea
     // The fields the keyframes mention, in the order of `FIELDS`: the
     // transform is set before its origin, however the frames list them.
     let mut fields: Vec<usize> = kf.frames.iter().flat_map(|(_, decls)| decls).filter_map(|d| FIELDS.iter().position(|x| x.name == d.name)).collect();
-    fields.sort_unstable();
+    rf_util::sort::sort(&mut fields);
     fields.dedup();
     for f in fields {
         let name = FIELDS[f].name;

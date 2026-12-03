@@ -177,7 +177,7 @@ impl Ui {
         let order = self.frame.vt.order.take().map(|o| o.into_inner()).unwrap_or_default();
         // (a lifted node is met twice: in tree order, where it waits, and
         // where it is drawn; the last one counts)
-        named.sort_by_key(|&(_, n)| if n == root { 0 } else { order.iter().rposition(|&o| o == n).map_or(usize::MAX, |i| i + 1) });
+        rf_util::sort::sort_by_key(&mut named, |&(_, n)| if n == root { 0 } else { order.iter().rposition(|&o| o == n).map_or(usize::MAX, |i| i + 1) });
         let mut root_list = root_list;
         let mut old = Vec::new();
         let mut root_old = None;

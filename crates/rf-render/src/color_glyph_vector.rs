@@ -115,7 +115,7 @@ fn sweep_stops(stops: &[ColorStop], start: f32, end: f32, extend: Extend) -> Vec
                 }
                 out.extend(copy);
             }
-            out.sort_by(|a, b| a.0.total_cmp(&b.0));
+            rf_util::sort::sort_by(&mut out, |a, b| a.0.total_cmp(&b.0));
             out.retain(|s| (0.0..=1.0).contains(&s.0));
         }
     }

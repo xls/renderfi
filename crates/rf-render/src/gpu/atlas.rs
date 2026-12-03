@@ -363,7 +363,7 @@ impl Atlas {
     /// The picture pages touched since `mark` (from `note_pages`), each once.
     pub fn noted_pages(&mut self, mark: usize) -> Vec<u32> {
         let mut pages = self.noted[mark.min(self.noted.len())..].to_vec();
-        pages.sort_unstable();
+        rf_util::sort::sort(&mut pages);
         pages.dedup();
         self.notes = self.notes.saturating_sub(1);
         if self.notes == 0 {

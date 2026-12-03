@@ -119,7 +119,7 @@ pub fn text() -> String {
     use std::fmt::Write;
     let total = now();
     let mut spans = std::mem::take(&mut *SPANS.lock().unwrap_or_else(|e| e.into_inner()));
-    spans.sort_by_key(|s| (s.2, s.1));
+    rf_util::sort::sort_by_key(&mut spans, |s| (s.2, s.1));
     let ms = |ns: u64| ns as f64 / 1e6;
     let mut out = format!("startup: {:.1} ms to the first frame\n", ms(total));
     for (name, depth, start, end) in spans {

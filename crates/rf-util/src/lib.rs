@@ -13,6 +13,7 @@ pub mod paths;
 pub mod plugin;
 pub mod pool;
 pub mod promise;
+pub mod sort;
 pub mod suggest;
 pub mod text;
 mod text_input;

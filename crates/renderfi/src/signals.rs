@@ -636,7 +636,7 @@ impl Signals {
         let free_at_end = |sigs: &[Sig], free: &[Sid]| sigs.last().is_some_and(|s| s.path.is_empty()) && free.contains(&((sigs.len() - 1) as Sid));
         if self.free.len() * 2 >= self.sigs.len() && free_at_end(&self.sigs, &self.free) {
             let mut free: Vec<Sid> = std::mem::take(&mut self.free);
-            free.sort_unstable();
+            rf_util::sort::sort(&mut free);
             while let (Some(last), Some(&f)) = (self.sigs.last(), free.last())
                 && f as usize == self.sigs.len() - 1
                 && last.path.is_empty()
@@ -1021,7 +1021,7 @@ impl Ui {
     /// offers them inside `{...}`.
     pub fn data_paths(&self) -> Vec<String> {
         let mut out: Vec<String> = self.signals.sigs.iter().filter(|s| !s.path.is_empty()).map(|s| s.path.to_string()).collect();
-        out.sort_unstable();
+        rf_util::sort::sort(&mut out);
         out
     }
 
@@ -1251,7 +1251,7 @@ impl Ui {
                 }
             }
         }
-        out.sort();
+        rf_util::sort::sort(&mut out);
         out
     }
 
@@ -1601,7 +1601,7 @@ impl Ui {
         }
         self.forget_destroyed(); // the readers that this flush destroyed
         let mut unused = std::mem::take(&mut self.signals.unused);
-        unused.sort_unstable();
+        rf_util::sort::sort(&mut unused);
         unused.dedup();
         for s in unused {
             let ctx = &self.ctx;
@@ -2069,7 +2069,7 @@ impl Ui {
             };
             out.push(SignalInfo { path: path.to_string(), kind, value, stale, readers, reads, runs, computed_at });
         }
-        out.sort_by(|a, b| a.path.cmp(&b.path));
+        rf_util::sort::sort_by(&mut out, |a, b| a.path.cmp(&b.path));
         out
     }
 

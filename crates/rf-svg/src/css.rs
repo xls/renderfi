@@ -268,7 +268,7 @@ fn match_all<'a>(el: &'a Element, up: &mut Vec<&'a Element>, rules: &[Rule], out
         return;
     }
     let mut hits: Vec<&Rule> = rules.iter().filter(|r| matches(&r.selector, r.selector.len() - 1, el, up, budget)).collect();
-    hits.sort_by_key(|r| (r.specificity, r.order));
+    rf_util::sort::sort_by_key(&mut hits, |r| (r.specificity, r.order));
     let mut normal = Vec::new();
     let mut important = Vec::new();
     for r in hits {

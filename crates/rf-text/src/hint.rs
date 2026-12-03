@@ -322,7 +322,7 @@ fn edges(o: &Outline, upem: f32) -> Vec<Edge> {
             }
         }
     }
-    segments.sort_by(|a, b| a.y.total_cmp(&b.y));
+    rf_util::sort::sort_by(&mut segments, |a, b| a.y.total_cmp(&b.y));
 
     // flat parts of one kind at (nearly) one height are one edge
     let merge = upem / 128.0;
@@ -338,7 +338,7 @@ fn edges(o: &Outline, upem: f32) -> Vec<Edge> {
             None => edges.push(s),
         }
     }
-    edges.sort_by(|a, b| a.y.total_cmp(&b.y));
+    rf_util::sort::sort_by(&mut edges, |a, b| a.y.total_cmp(&b.y));
 
     // a stem: a bottom edge and the nearest top edge above it
     let max_stem = upem * 0.3;
@@ -446,7 +446,7 @@ fn fit(edges: &[Edge], zones: &Zones, upem: f32, k: f32) -> Vec<Anchor> {
     }
     // 2. stems, the long ones first
     let mut stems: Vec<(usize, usize)> = edges.iter().enumerate().filter_map(|(b, e)| (!e.top).then_some((b, e.partner?))).collect();
-    stems.sort_by(|a, b| (edges[b.0].len + edges[b.1].len).total_cmp(&(edges[a.0].len + edges[a.1].len)));
+    rf_util::sort::sort_by(&mut stems, |a, b| (edges[b.0].len + edges[b.1].len).total_cmp(&(edges[a.0].len + edges[a.1].len)));
     for (b, t) in stems {
         let (eb, et) = (&edges[b], &edges[t]);
         let width = (et.y - eb.y) * k;
@@ -528,7 +528,7 @@ fn embolden(o: &mut Outline, ax: f32, ay: f32) {
 
 /// Median of the values (0 when empty).
 fn median(mut v: Vec<f32>) -> Option<f32> {
-    v.sort_by(f32::total_cmp);
+    rf_util::sort::sort_by(&mut v, f32::total_cmp);
     v.get(v.len() / 2).copied()
 }
 

@@ -335,7 +335,7 @@ impl Ui {
             }
         }
         // (in markup order; the text of an element comes after its attributes)
-        out.sort_by_key(|b| b.place.as_ref().map_or((u32::MAX, true, u32::MAX), |p| (p.1, b.kind == BindingKind::Text, p.2)));
+        rf_util::sort::sort_by_key(&mut out, |b| b.place.as_ref().map_or((u32::MAX, true, u32::MAX), |p| (p.1, b.kind == BindingKind::Text, p.2)));
         out
     }
 }

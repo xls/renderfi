@@ -1889,7 +1889,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
         if ordered {
             let tree = self.tree;
-            items.sort_by_key(|it| tree.st(it.node).order); // (stable: equal orders keep tree order)
+            rf_util::sort::sort_by_key(items, |it| tree.st(it.node).order); // (stable: equal orders keep tree order)
         }
 
         let inner_c_known = cross(row, inner_known);

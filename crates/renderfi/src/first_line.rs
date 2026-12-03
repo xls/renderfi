@@ -177,7 +177,7 @@ fn styled<'b>(pieces: &'b [Piece<'b>], parts: &[Arc<HostParts>], line_end: usize
         at = end;
         let mut from = start;
         let mut stops: Vec<usize> = cuts.iter().copied().filter(|&c| c > start && c < end && p.text.is_char_boundary(c - start)).collect();
-        stops.sort_unstable();
+        rf_util::sort::sort(&mut stops);
         stops.dedup();
         stops.push(end);
         for to in stops {

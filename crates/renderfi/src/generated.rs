@@ -213,7 +213,7 @@ impl Ui {
         let settles = early && self.style_index.as_ref().is_some_and(|i| !i.generated_reads_styles());
         // the same order whatever was styled first: node ids then come out
         // the same in every UI that shows the same tree
-        styled.sort_unstable();
+        rf_util::sort::sort(&mut styled);
         styled.dedup();
         let version = self.ctx.structure_version();
         if version != self.generated.structure {
@@ -295,7 +295,7 @@ impl Ui {
         }
         // a node that shows counters: it and its generated nodes take part
         // in the next walk; one without values yet asks for one more pass
-        users.sort_by_key(|u| u.1); // (true wins: it comes last)
+        rf_util::sort::sort_by_key(&mut users, |u| u.1); // (true wins: it comes last)
         for (n, user) in users {
             self.counters.set_user(n, crate::counters::user::CONTENT, user);
         }

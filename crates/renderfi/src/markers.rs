@@ -194,7 +194,7 @@ impl Ui {
             }
         }
         // (the same order in every run: node ids come out the same)
-        items.sort_unstable();
+        rf_util::sort::sort(&mut items);
         items.dedup();
         self.markers.looked += items.len() as u64;
         let mut changed = false;

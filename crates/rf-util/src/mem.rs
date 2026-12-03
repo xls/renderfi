@@ -338,14 +338,14 @@ impl Usage {
                 None => out.push((e.group().to_string(), e.bytes)),
             }
         }
-        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        crate::sort::sort_by(&mut out, |a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         out
     }
 
     /// The entries sorted by category name.
     pub fn sorted(&self) -> Vec<&Entry> {
         let mut v: Vec<&Entry> = self.entries.iter().collect();
-        v.sort_by(|a, b| a.category.cmp(&b.category));
+        crate::sort::sort_by(&mut v, |a, b| a.category.cmp(&b.category));
         v
     }
 
@@ -494,7 +494,7 @@ impl Snapshot {
                 put(&d.category, &d.key, before, (0, 0));
             }
         }
-        out.sort_by(|a, b| b.bytes().cmp(&a.bytes()).then_with(|| b.count().cmp(&a.count())).then_with(|| (&a.category, &a.key).cmp(&(&b.category, &b.key))));
+        crate::sort::sort_by(&mut out, |a, b| b.bytes().cmp(&a.bytes()).then_with(|| b.count().cmp(&a.count())).then_with(|| (&a.category, &a.key).cmp(&(&b.category, &b.key))));
         out
     }
 

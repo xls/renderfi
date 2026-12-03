@@ -426,7 +426,7 @@ fn axis<'a>(gt: &'a crate::GridTemplate, a: usize, room: Option<f32>, gap: f32, 
         names.push((hash[1], s));
         names.push((hash[2], e));
     }
-    names.sort_by_key(|n| n.1);
+    rf_util::sort::sort_by_key(&mut names, |n| n.1);
     Axis { tracks: out, names, repeat }
 }
 
@@ -696,7 +696,7 @@ fn lent_axis(gt: &crate::GridTemplate, a: usize, l: &LentAxis) -> Axis<'static> 
             }
         }
     }
-    names.sort_by_key(|n| n.1);
+    rf_util::sort::sort_by_key(&mut names, |n| n.1);
     Axis { tracks: vec![TrackSize::Auto; l.count].into(), names, repeat: None }
 }
 
@@ -775,7 +775,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         });
         if ordered {
             let tree = self.tree;
-            items.sort_by_key(|it: &GridItem<T::NodeId>| tree.st(it.node).order); // (stable)
+            rf_util::sort::sort_by_key(&mut items, |it: &GridItem<T::NodeId>| tree.st(it.node).order); // (stable)
         }
         // a subgrid makes no implicit tracks in its lent axes: the items
         // stay within its lines
@@ -1049,7 +1049,7 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
             }
         }
         // 11.5 step 3: spanning items, smallest span first.
-        spanning.sort_by_key(|&i| items[i].span[a].1 - items[i].span[a].0);
+        rf_util::sort::sort_by_key(&mut spanning, |&i| items[i].span[a].1 - items[i].span[a].0);
         for group in spanning
             .chunk_by(|&x, &y| items[x].span[a].1 - items[x].span[a].0 == items[y].span[a].1 - items[y].span[a].0)
         {

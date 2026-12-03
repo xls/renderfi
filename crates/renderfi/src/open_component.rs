@@ -543,7 +543,7 @@ impl crate::Ui {
     /// The names of the components with no node of their own, sorted.
     pub fn open_components(&self) -> Vec<String> {
         let mut names: Vec<String> = self.components.open.keys().cloned().collect();
-        names.sort();
+        rf_util::sort::sort(&mut names);
         names
     }
 

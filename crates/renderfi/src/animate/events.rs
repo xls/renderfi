@@ -240,7 +240,7 @@ impl Animator {
     pub fn take_events(&mut self) -> Vec<MotionEvent> {
         let mut out = std::mem::take(&mut self.events);
         self.events_made += out.len() as u64;
-        out.sort_by(|a, b| a.at.total_cmp(&b.at).then_with(|| a.node.index().cmp(&b.node.index())));
+        rf_util::sort::sort_by(&mut out, |a, b| a.at.total_cmp(&b.at).then_with(|| a.node.index().cmp(&b.node.index())));
         out
     }
 

@@ -359,7 +359,7 @@ pub fn name_spans(src: &str, handler: bool) -> Result<Vec<NameSpan>, ExprError> 
     let mut spans = Some(Vec::new());
     Expr::parse_with(src, handler, &mut spans)?;
     let mut spans = spans.unwrap_or_default();
-    spans.sort_by_key(|s| s.at);
+    rf_util::sort::sort_by_key(&mut spans, |s| s.at);
     Ok(spans)
 }
 
