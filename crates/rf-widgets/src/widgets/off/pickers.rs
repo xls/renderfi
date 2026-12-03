@@ -84,11 +84,12 @@ pub(crate) mod time_picker {
     #[derive(Clone, Copy)]
     pub(crate) struct TimeNames {
         pub picker: TypeId,
+        pub(crate) segment: TypeId,
     }
 
     impl TimeNames {
         pub(crate) fn new(_ui: &Ui) -> Result<TimeNames, Error> {
-            Ok(TimeNames { picker: NO_TYPE })
+            Ok(TimeNames { picker: NO_TYPE, segment: NO_TYPE })
         }
     }
 }
