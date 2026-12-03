@@ -170,3 +170,66 @@ fn a_scroll_frame_costs_what_is_in_view_not_the_page() {
         assert!(large.painted < 400.0, "{shape:?}: {large:?}");
     }
 }
+
+/// What a page puts around its rows.
+type Around = fn(&str) -> String;
+
+/// The pass of the image cache after a small change in view places the
+/// pictures near the view, not all of them, also when they are in a sticky
+/// box, in a `display: none` box in a fixed box, or in positioned rows that
+/// a layer on the page lifts. It placed every picture below such a box in
+/// each pass (found by the guard against hidden work, src/hidden_work_tests.rs).
+#[test]
+fn pictures_in_sticky_hidden_and_lifted_boxes_are_not_placed_by_a_change_in_view() {
+    let files: HashMap<String, Vec<u8>> = (0..4u32)
+        .map(|k| {
+            let px = (0..48 * 32).map(|i| 0xFF00_0000 | ((i * 7 + k * 40) & 0xFF) << 8).collect();
+            (format!("p/{k}.jpg"), rf_image::jpeg::encode(&rf_image::ImageBuf::new(48, 32, px).unwrap(), 80).unwrap())
+        })
+        .collect();
+    let files = Mem(Arc::new(files));
+    let rows = |n: usize| (0..n).map(|i| format!(r#"<div class="row"><img src="p/{}.jpg" alt="">Row {i:04}</div>"#, i % 4)).collect::<String>();
+    let shapes: [(&str, Around); 3] = [
+        ("sticky", |r| format!(r#"<div class="stick"><div class="clip">{r}</div></div>"#)),
+        ("hidden in a fixed box", |r| format!(r#"<div class="fix"><div class="row">shown</div><div class="none">{r}</div></div>"#)),
+        ("lifted by a layer", |r| format!(r#"<div class="lay row">a layer</div><div class="list">{r}</div>"#)),
+    ];
+    let placed = |n: usize, shape: Around| {
+        let page = format!(
+            r#"<!DOCTYPE html><link rel="preset" href="html"><html><head><style>
+body {{ margin: 0 }} .row {{ position: relative; display: flex; height: 40px; gap: 8px }} .row img {{ width: 48px; height: 32px }}
+.stick {{ position: sticky; top: 0 }} .clip {{ height: 140px; overflow: hidden }} .fix {{ position: fixed; right: 0; bottom: 0; width: 200px; height: 200px; overflow: hidden }}
+.none {{ display: none }} .lay {{ opacity: 0.9 }} .list {{ margin-top: 900px }} #chg.on {{ background-color: #ff0000 }}
+</style></head><body><div id="chg" class="row">change</div>{}</body></html>"#,
+            shape(&rows(n))
+        );
+        let mut ui = Ui::with_threads(1);
+        ui.set_assets(files.clone());
+        ui.set_time(0.0);
+        let root = ui.load_markup(&page).unwrap();
+        ui.set_root(root).unwrap();
+        ui.update(W, H);
+        let end = rf_util::time::Instant::now() + std::time::Duration::from_secs(20);
+        while (ui.images_loading() > 0 || ui.assets_pending() > 0) && rf_util::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            ui.update(W, H);
+        }
+        // (the frames after the last picture came: its node is laid out at its size)
+        for _ in 0..3 {
+            ui.update(W, H);
+            ui.display_list();
+        }
+        let before = ui.image_stats().placed;
+        let chg = ui.find("chg").unwrap();
+        ui.set_class(chg, "on", true).unwrap();
+        ui.set_time(0.1);
+        ui.update(W, H);
+        ui.display_list();
+        ui.image_stats().placed - before
+    };
+    for (name, shape) in shapes {
+        // (60 rows fill the room around the view in which pictures count as near)
+        let (few, many) = (placed(60, shape), placed(300, shape));
+        assert!(many <= few, "{name}: a change in view placed {few} pictures with 60 rows, {many} with 300");
+    }
+}

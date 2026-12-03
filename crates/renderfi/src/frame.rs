@@ -14367,13 +14367,15 @@ impl FrameState {
     /// box that clips (a scroll container, a card with `overflow:
     /// hidden`) and the window count as near up to `prefetch` times their
     /// own size around them. `f(node, content box on screen, seen)` for
-    /// each node the walk meets; the nodes below a box that is drawn
-    /// somewhere else than its layout place (a transform, a motion, a
-    /// fixed or sticky box, a lifted box) go to `slow`: `image_boxes`
-    /// places them one by one (also the nodes below a 3D transform). A
-    /// scroll frame costs the nodes near the view, not the length of the
-    /// page. False when that is not known (the tree changed since the
-    /// update): then nothing was called.
+    /// each node the walk meets. A 2D transform, a fixed and a sticky box
+    /// are followed: the walk goes on from where they are drawn. The
+    /// nodes below a box that moves on its own (a motion, a glide, a
+    /// widget that places it), a 3D transform and a lifted box that a box
+    /// above does not clip (gap 560) go to `slow`: `image_boxes` places
+    /// them one by one. A frame costs the nodes near the view, not the
+    /// length of the page, nor what is in a fixed or sticky box or below
+    /// a positioned one. False when that is not known (the tree changed
+    /// since the update): then nothing was called.
     pub(crate) fn near_images(&mut self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, window: (f32, f32), prefetch: f32, slow: &mut Vec<NodeId>, mut f: impl FnMut(NodeId, Rect, ImageSeen)) -> bool {
         let Some(root) = self.root else { return false };
         if !self.tree_fresh(ctx) {
@@ -14392,13 +14394,24 @@ impl FrameState {
                 None => NO_INK,
             }
         };
-        while let Some((id, mut off, mut near, mut view, open, mut turns)) = stack.pop() {
+        while let Some((id, mut off, mut near, mut view, mut open, mut turns)) = stack.pop() {
             let Some(l) = self.layout(id) else { continue };
             if l.style.layout.display == L::Display::None {
                 continue;
             }
             let ps = &l.style.paint;
-            if l.layout_animating || l.placing().is_some() || l.child_space().is_some() || self.lifted.contains(&id) || self.fixed.contains(&id) || self.sticky.contains(&id) || self.glides.offset(id).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&id)) {
+            // a fixed box is drawn from the window's corner, cut by no box
+            // above it (gap 535); a sticky one is moved by its stick. The
+            // walk goes on from there, as `display_list` draws them.
+            let fixed = !self.fixed.is_empty() && self.fixed.contains(&id);
+            if fixed {
+                (off, near, view, open, turns) = ((0.0, 0.0), grow(win, prefetch), win, true, None);
+            } else if !self.sticky.is_empty() && self.sticky.contains(&id) {
+                off = self.sticky_off(ctx, scroll, id, l, off);
+            }
+            // (a lifted box is drawn at its place too, but for one that a
+            // box above does not clip: gap 560)
+            if l.layout_animating || l.placing().is_some() || l.child_space().is_some() || (!fixed && !self.lift_skips.is_empty() && self.lift_skips.contains_key(&id)) || self.glides.offset(id).is_some() || (!self.poses.is_empty() && self.poses.contains_key(&id)) {
                 self.images_below(ctx, id, slow);
                 continue;
             }
@@ -14446,28 +14459,21 @@ impl FrameState {
             // list made the groups)
             let groups = self.ink.get_mut().groups.get(&id).filter(|g| g.children == kids.len()).map(|g| g.bounds.clone());
             // (a fixed or sticky box is not where its layout and the scroll
-            // offsets put it: it is placed on its own, never left out here.
-            // Gap 535: a fixed picture in a scroll box that scrolled far was
-            // left out as far away, and dropped while on screen.)
+            // offsets put it: it is never left out here, the walk places it
+            // where it is drawn. Gap 535: a fixed picture in a scroll box
+            // that scrolled far was left out as far away, and dropped while
+            // on screen.)
             let pinned = |c: &NodeId| (!self.fixed.is_empty() && self.fixed.contains(c)) || (!self.sticky.is_empty() && self.sticky.contains(c));
             // (nor is the way down to a box that a box above does not clip:
             // gap 560; that box is lifted, so it goes to `slow`)
             let escape = |c: &NodeId| !self.skip_path.is_empty() && self.skip_path.contains(c);
             for (k, chunk) in kids.chunks(GROUP).enumerate().rev() {
                 if groups.as_ref().and_then(|g| g.get(k).copied().flatten()).is_some_and(|b| outside(b, off, near)) {
-                    for c in chunk.iter().filter(|c| pinned(c)) {
-                        self.images_below(ctx, *c, slow);
-                    }
-                    stack.extend(chunk.iter().rev().filter(|c| escape(c) && !pinned(c)).map(|&c| (c, off, near, view, open, turns)));
+                    stack.extend(chunk.iter().rev().filter(|c| pinned(c) || escape(c)).map(|&c| (c, off, near, view, open, turns)));
                     continue;
                 }
                 for &c in chunk.iter().rev() {
-                    if outside(self.ink_of(ctx, &mut ink, c), off, near) {
-                        if pinned(&c) {
-                            self.images_below(ctx, c, slow);
-                        } else if escape(&c) {
-                            stack.push((c, off, near, view, open, turns));
-                        }
+                    if outside(self.ink_of(ctx, &mut ink, c), off, near) && !pinned(&c) && !escape(&c) {
                         continue;
                     }
                     stack.push((c, off, near, view, open, turns));
@@ -14483,8 +14489,16 @@ impl FrameState {
     fn images_below(&self, ctx: &Context, id: NodeId, out: &mut Vec<NodeId>) {
         let mut todo = vec![id];
         while let Some(n) = todo.pop() {
+            // (as `near_images`: nothing below a `display: none` box or a
+            // box whose content is skipped shows)
+            if self.layout(n).is_some_and(|l| l.style.layout.display == L::Display::None) {
+                continue;
+            }
             if self.image_nodes.contains(&n) {
                 out.push(n);
+            }
+            if !self.skips.is_empty() && self.skips.skipped(n) {
+                continue;
             }
             if let Some(node) = ctx.node(n) {
                 todo.extend(node.children.iter().copied());
