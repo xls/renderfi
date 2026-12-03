@@ -949,11 +949,12 @@ pub trait LayoutTree {
 ///   extent of the children's margin boxes plus trailing padding, and of
 ///   what sticks out of a child with `overflow: visible` (its content, as
 ///   CSS scrollable overflow). In a box that clips (a scroll container),
-///   the trailing padding goes only after the in-flow children; the border
-///   boxes of absolute children (not their margins) and of children with a
-///   transform ([`LayoutTree::transform`], where they are drawn) count with
-///   no padding after them, as in Chromium. For leaves it is the
-///   padding-box size.
+///   the trailing padding goes only after the margin boxes of the in-flow
+///   children where the layout put them; their border boxes, what sticks
+///   out of them, the border boxes of absolute children (not their
+///   margins) and children with a transform ([`LayoutTree::transform`],
+///   where they are drawn) count with no padding after them, as in
+///   Chromium. For leaves it is the padding-box size.
 /// - Percentages resolve only against definite sizes: a container size that
 ///   came from its own content (auto height of a row, flexed size inside an
 ///   auto-sized container) makes child percentages behave as `Auto`.

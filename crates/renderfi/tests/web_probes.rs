@@ -622,7 +622,7 @@ const PROBES: &[Probe] = &[
     probe(
         "531-scrollable-overflow-parts.rfml",
         400.0,
-        900.0,
+        1100.0,
         &[
             "#absend scrollw = 300",
             "#absend scrollh = 200",
@@ -640,6 +640,9 @@ const PROBES: &[Probe] = &[
             "#vis scrollh = 300",
             "#rot scrollw = 200",
             "#rot scrollh = 160",
+            "#menu scrollw = 393",
+            "#sheet scrollw = 368",
+            "#sheet scrollh = 100",
         ],
     ),
 ];
