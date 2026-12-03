@@ -1067,7 +1067,7 @@ impl Ui {
 
     fn set_focus(&mut self, node: Option<NodeId>) {
         let old = self.input.focused;
-        let mut changed = self.update_bits(old.into_iter().collect(), node.into_iter().collect(), state::FOCUS);
+        let mut changed = self.update_bits(self.with_focus_host(old), self.with_focus_host(node), state::FOCUS);
         // :focus-visible (as browsers do): the node takes text; or the focus
         // came from the keyboard; or it came from code and the last input
         // was a key (or the old focus showed its ring). A press never shows it
@@ -1084,7 +1084,7 @@ impl Ui {
         };
         if visible != self.input.focus_visible {
             let before = std::mem::replace(&mut self.input.focus_visible, visible);
-            changed.extend(self.update_bits(before.into_iter().collect(), visible.into_iter().collect(), state::FOCUS_VISIBLE));
+            changed.extend(self.update_bits(self.with_focus_host(before), self.with_focus_host(visible), state::FOCUS_VISIBLE));
         }
         self.input.focused = node;
         changed.extend(self.sync_focus_within());
@@ -1094,6 +1094,19 @@ impl Ui {
         self.restyle(&changed, state::FOCUS | state::FOCUS_VISIBLE | state::FOCUS_WITHIN);
         self.native_focus_changed(old, node); // native widgets (native.rs)
         self.rich_focus_changed(old, node); // editable nodes (rich/): the caret
+    }
+
+    /// A node and the widget that hosts it: a part of a widget that is
+    /// typed in (the field of a date picker) has the focus for the widget
+    /// too, so a page's `.text-input:focus` rule matches the widget. The
+    /// widget's type sets the property `focus-host` to true.
+    fn with_focus_host(&self, n: Option<NodeId>) -> Vec<NodeId> {
+        let Some(n) = n else { return Vec::new() };
+        let host = self.ctx.lookup_atom("focus-host").and_then(|a| {
+            let p = self.ctx.node(n)?.parent?;
+            matches!(self.ctx.get_set(p, a).cloned().or_else(|| self.ctx.type_default(p, a)), Some(Value::Bool(true))).then_some(p)
+        });
+        std::iter::once(n).chain(host).collect()
     }
 
     /// Give :focus-within to the focused node and the nodes above it, when

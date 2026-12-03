@@ -219,12 +219,12 @@ box #root .dark [0 0 1360x860]
               slider-rail [778.99994 155 157.33333x20] part="rail"
                 slider-thumb [889.1333 155 16x20] left=70% part="thumb"
             date-picker #date [597.6666 183 173.33333x28] value="2026-11-27" week-start=1
-              date-input [598.6666 189.5 147.33333x15] part="input" text="2026-11-27"
+              date-input [598.6666 188.5 147.33333x17] part="input" text="2026-11-27"
               date-button [745.99994 186 22x22] part="button" src="rf-calendar"
             time-picker #time [778.99994 183 173.33333x28] value="14:05"
-              time-segment .hour [789.99994 188.5 18.40625x17] label="hour" part="segment hour" text="14" value-text="14"
-              time-separator [809.4062 189.5 7.203125x15] part="separator" text=":"
-              time-segment .minute [817.6093 188.5 18.40625x17] label="minute" part="segment minute" text="05" value-text="05"
+              time-segment .hour [789.99994 187.5 18.875x19] label="hour" part="segment hour" text="14" value-text="14"
+              time-separator [809.87494 188.5 3.484375x17] part="separator" text=":"
+              time-segment .minute [814.3593 187.5 18.875x19] label="minute" part="segment minute" text="05" value-text="05"
             color-picker #color [597.6666 219 54x28] value=#b87333ff value-text="#b87333" width=54px
               color-swatch [600.6666 222 48x22] background-color=#b87333ff part="swatch"
             spinner [778.99994 225 16x16] src="rf-spinner"

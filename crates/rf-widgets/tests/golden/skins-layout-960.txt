@@ -203,12 +203,12 @@ box #root .dark [0 0 960x860]
               slider-rail [579 141 92.666664x14] part="rail"
                 slider-thumb [643.8667 141 14x14] left=70% part="thumb"
             date-picker #date [464.3333 163 106.666664x22] value="2026-11-27" week-start=1
-              date-input [465.3333 166.5 84.666664x15] part="input" text="2026-11-27"
+              date-input [465.3333 165.5 84.666664x17] part="input" text="2026-11-27"
               date-button [550 165 18x18] part="button" src="rf-calendar"
             time-picker #time [579 163 106.666664x22] value="14:05"
-              time-segment .hour [586 165.5 18.40625x17] label="hour" part="segment hour" text="14" value-text="14"
-              time-separator [605.40625 166.5 7.203125x15] part="separator" text=":"
-              time-segment .minute [613.6094 165.5 18.40625x17] label="minute" part="segment minute" text="05" value-text="05"
+              time-segment .hour [586 164.5 18.875x19] label="hour" part="segment hour" text="14" value-text="14"
+              time-separator [605.875 165.5 3.484375x17] part="separator" text=":"
+              time-segment .minute [610.3594 164.5 18.875x19] label="minute" part="segment minute" text="05" value-text="05"
             color-picker #color [464.3333 193 54x20] value=#b87333ff value-text="#b87333" width=54px
               color-swatch [467.3333 196 48x14] background-color=#b87333ff part="swatch"
             spinner [579 195 16x16] src="rf-spinner"
