@@ -294,6 +294,8 @@ pub(crate) fn prepare(ui: &mut Ui) {
         return;
     }
     // from the assets when the app has the file (RF_ASSETS_DIR edits it live)
+    // (a built-in sheet: its rules are not page rules for the part report)
+    ui.set_types_only_stylesheet(crate::STYLE_SHEET);
     if ui.read_asset(THEME_ASSET).is_some() {
         ui.set_stylesheet_file(crate::STYLE_SHEET, THEME_ASSET).expect("rf-terminal.css");
     } else {

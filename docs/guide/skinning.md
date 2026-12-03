@@ -164,7 +164,7 @@ The parts of every widget, with their states, icons and metrics, are listed in [
 
 ### Parts and states
 
-A part is a node with its own type name (`slider-thumb`) or a class (`.check-mark`). The names are a public interface: they do not change. Use them like any selector. `widget::part(name)` reaches the same nodes: `slider::part(thumb)`, `checkbox::part(mark)`. A `::part()` rule wins over the other rules for that node, so use it when your skin must win. The naming rule is in [Styling each widget](widgets.md#styling-each-widget).
+A part is a node with its own type name (`slider-thumb`) or a class (`.check-mark`). The names are a public interface: they do not change. Use them like any selector. `widget::part(name)` reaches the same nodes: `slider::part(thumb)`, `checkbox::part(mark)`. A `::part()` rule wins over the other rules for that node, so use it when your skin must win. The naming rule is in [Styling each widget](widgets.md#styling-each-widget). The names work from any sheet, also from the page: there is no wall around the parts, as there is around a browser's form controls. So a page rule such as `body * { padding: 0 }` reaches them too. The part report (`Ui::set_part_reach_report`) lists such page rules: see [Page rules and widget parts](porting-from-the-web.md#page-rules-and-widget-parts).
 
 ```css
 slider-track { height: 4; border-radius: 2; background-color: var(--rf-line, #3a3d44) }
