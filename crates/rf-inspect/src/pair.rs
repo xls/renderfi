@@ -25,6 +25,16 @@
 //!   lock pairing for 30 seconds; the wait doubles each time, up to 15
 //!   minutes. A code works once.
 //!
+//! **The other way round** (`RF_INSPECT=connect`): the desktop tool
+//! listens (`rf-inspect-ui --listen`, [`crate::AppListener`]) and the app
+//! dials out to it. The same two lines go from the desktop tool to the
+//! app, with the **key** that the desktop tool printed in place of the
+//! code: 16 random bytes as hex ([`new_key`]); its ASCII text is the HMAC
+//! key. The app checks the desktop tool's proof, and the desktop tool
+//! checks the app's. No session token is made (the key works again when
+//! the app dials again), and a wrong proof locks nothing: nobody can try
+//! every key. The key itself is never sent.
+//!
 //! **This is not encryption.** The lines after the pairing are plain
 //! text. Somebody who can read the network can record a pairing, try
 //! every code against the proof (there are a million), and then knows the
@@ -39,6 +49,46 @@ use std::fmt::Write as _;
 
 /// The port of the remote listener when `RF_INSPECT_PORT` names none.
 pub const REMOTE_PORT: u16 = 47815;
+
+/// The port of the desktop tool that listens for apps (`rf-inspect-ui
+/// --listen`), when none is named.
+pub const LISTEN_PORT: u16 = 47816;
+
+/// The shortest key an app takes for `RF_INSPECT=connect` (a key from
+/// [`new_key`] has 32 characters).
+pub const MIN_KEY_LEN: usize = 16;
+
+/// The error of a dialed connection whose key is not the app's: what the
+/// app answers, and what the desktop tool shows.
+pub const WRONG_KEY: &str = "wrong key: the app's RF_INSPECT_KEY is not the key that this desktop tool printed";
+
+/// A new key for the desktop tool that listens: 16 random bytes as hex.
+pub fn new_key() -> String {
+    hex(&random::<16>())
+}
+
+/// An address of this computer or of the local network: private (RFC
+/// 1918), link-local, unique local (IPv6) or loopback.
+pub fn is_local_network(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local(),
+        IpAddr::V6(a) => match a.to_ipv4_mapped() {
+            Some(v4) => is_local_network(IpAddr::V4(v4)),
+            None => a.is_loopback() || a.segments()[0] & 0xfe00 == 0xfc00 || a.segments()[0] & 0xffc0 == 0xfe80,
+        },
+    }
+}
+
+/// The address of this device on the local network that its default
+/// route uses (IPv4). No packet is sent to find it. `None`: no network.
+pub fn lan_address() -> Option<std::net::IpAddr> {
+    // (a UDP socket "connected" to an address outside: the system picks
+    // the interface and the source address, and sends nothing)
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    socket.local_addr().ok().map(|a| a.ip()).filter(|ip| !ip.is_unspecified() && !ip.is_loopback())
+}
 
 /// Where a person finds the pairing code: what the desktop tools say when
 /// they ask for it.
@@ -253,6 +303,28 @@ mod server {
         code: Option<u64>,
     }
 
+    impl Pending {
+        /// `Inspector.pair` on a connection that the app dialed
+        /// (`RF_INSPECT=connect`): the desktop tool's key is the key.
+        /// Returns the pairing and the server's nonce (hex).
+        pub fn keyed(client_nonce: &str, key: &[u8]) -> Result<(Pending, String), String> {
+            let client: [u8; 16] = unhex(client_nonce).and_then(|n| n.try_into().ok()).ok_or("clientNonce must be 16 random bytes as hex")?;
+            let server = random::<16>();
+            Ok((Pending { client, server, key: key.to_vec(), code: None }, hex(&server)))
+        }
+
+        /// `Inspector.attach` with the desktop tool's proof (hex) on a
+        /// dialed connection. Returns the app's own proof (hex). A wrong
+        /// proof counts nothing: the key is too long to guess.
+        pub fn check_keyed(&self, shown: &str) -> Result<String, String> {
+            let expected = hex(&proof(&self.key, "client", &self.client, &self.server));
+            if !same(expected.as_bytes(), shown.as_bytes()) {
+                return Err(WRONG_KEY.into());
+            }
+            Ok(hex(&proof(&self.key, "server", &self.client, &self.server)))
+        }
+    }
+
     /// The pairing code of an app, the wrong tries, and the session tokens.
     /// Times are seconds on any clock that only goes forward.
     pub(crate) struct State {
@@ -379,6 +451,26 @@ mod tests {
         assert_eq!(code_text("418207"), "418 207");
         assert!(same(b"abc", b"abc") && !same(b"abc", b"abd") && !same(b"abc", b"ab"));
         assert_ne!(random::<16>(), random::<16>());
+    }
+
+    #[cfg(all(feature = "agent", any(debug_assertions, feature = "remote")))]
+    #[test]
+    fn a_dialed_pairing_proves_the_key_both_ways() {
+        let key = new_key();
+        assert_eq!(key.len(), 32);
+        let nonce = random::<16>();
+        let (pending, server) = Pending::keyed(&hex(&nonce), key.as_bytes()).unwrap();
+        let server = unhex(&server).unwrap();
+        // the desktop tool's proof with the right key: the app's proof comes back
+        let shown = hex(&proof(key.as_bytes(), "client", &nonce, &server));
+        assert_eq!(pending.check_keyed(&shown).unwrap(), hex(&proof(key.as_bytes(), "server", &nonce, &server)));
+        // another key: refused, and as often as it is tried (nothing locks)
+        let wrong = hex(&proof(new_key().as_bytes(), "client", &nonce, &server));
+        for _ in 0..10 {
+            assert_eq!(pending.check_keyed(&wrong).unwrap_err(), WRONG_KEY);
+        }
+        assert!(pending.check_keyed(&shown).is_ok());
+        assert!(Pending::keyed("abcd", key.as_bytes()).is_err());
     }
 
     #[cfg(all(feature = "agent", any(debug_assertions, feature = "remote")))]
