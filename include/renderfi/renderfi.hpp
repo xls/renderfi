@@ -280,6 +280,10 @@ struct CssEnvInfo {
     RfBool32 hasKeyboardArea{};
     /// Logical pixels, from the window's top-left corner.
     RfRect keyboardArea{};
+    /// How long the keyboard slides to keyboardArea (or away, with hasKeyboardArea 0), as the platform tells it. 0: it jumps. env(keyboard-inset-*) and the scroll that shows the focused field above the keyboard move with this time.
+    float keyboardSlideSeconds{};
+    /// The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out.
+    float keyboardSlideCurve[4]{};
     /// The C struct (the strings are not copied: keep them alive while it is used).
     RfCssEnvInfo c() const {
         RfCssEnvInfo v{};
@@ -293,6 +297,8 @@ struct CssEnvInfo {
         v.titlebarArea = titlebarArea;
         v.hasKeyboardArea = hasKeyboardArea;
         v.keyboardArea = keyboardArea;
+        v.keyboardSlideSeconds = keyboardSlideSeconds;
+        for (size_t i = 0; i < 4; ++i) v.keyboardSlideCurve[i] = keyboardSlideCurve[i];
         return v;
     }
     operator RfCssEnvInfo() const { return c(); }

@@ -597,7 +597,7 @@ These units become pixels when the style is computed, so layout pays nothing for
 A stylesheet that uses `vw`, `vh`, `vmin` or `vmax` (in any form) makes a window resize restyle every node (as a media query that changes does); without them a resize restyles only the root.
 On the web build the canvas has the size of the visible page, so the viewport units measure what a browser calls the dynamic viewport.
 
-`env(name)` and `env(name, fallback)` give a length that the platform reports. `safe-area-inset-top`, `-right`, `-bottom` and `-left` are the parts of the window that a notch, round corners or a home bar cover; they are 0 on a desktop window. `titlebar-area-x`, `-y`, `-width` and `-height` are the title bar area of a window whose content goes under its title bar; while there is none, `env()` gives the fallback (0 without one). `keyboard-inset-top`, `-right`, `-bottom`, `-left`, `-width` and `-height` are the box the keyboard on the screen covers (the web's VirtualKeyboard API: the edges and the size of its box); they are 0 while no such keyboard shows (iOS reports it). A name that renderfi does not know gives the fallback; without a fallback the value is an error. `env()` goes in every length, also inside `calc()`, `min()`, `max()` and `clamp()`.
+`env(name)` and `env(name, fallback)` give a length that the platform reports. `safe-area-inset-top`, `-right`, `-bottom` and `-left` are the parts of the window that a notch, round corners or a home bar cover; they are 0 on a desktop window. `titlebar-area-x`, `-y`, `-width` and `-height` are the title bar area of a window whose content goes under its title bar; while there is none, `env()` gives the fallback (0 without one). `keyboard-inset-top`, `-right`, `-bottom`, `-left`, `-width` and `-height` are the box the keyboard on the screen covers (the web's VirtualKeyboard API: the edges and the size of its box); they are 0 while no such keyboard shows (iOS, Android and the web build report it; see [the keyboard on the screen](#the-keyboard-on-the-screen)). A name that renderfi does not know gives the fallback; without a fallback the value is an error. `env()` goes in every length, also inside `calc()`, `min()`, `max()` and `clamp()`.
 The host sets the values with `ui.set_css_env(CssEnv { safe_area, titlebar_area, keyboard })` (C: `rfSetCssEnv` with an `RfCssEnvInfo`). rf-app's window sets the safe area and the keyboard's box from the platform (`Window::safe_area`, `Window::keyboard_rect`): the web build reads the browser's own `env(safe-area-inset-*)`, and a desktop window has none. A change styles again only the nodes whose styles read `env()`.
 
 ```css
@@ -608,6 +608,17 @@ The host sets the values with `ui.set_css_env(CssEnv { safe_area, titlebar_area,
 }
 .titlebar { height: env(titlebar-area-height, 32px) }
 ```
+
+### The keyboard on the screen
+
+On a phone or a tablet the keyboard on the screen covers the lower part of the window, as in a browser: the layout keeps its size, and renderfi scrolls the focused field above the keyboard.
+
+- When the keyboard shows or changes its height, and when the focus moves to another node while it is up, the scroll containers around the focused node scroll it so that its bottom is `KEYBOARD_MARGIN` (12 px) above the keyboard's top, or its `scroll-margin-bottom` when that is larger. The innermost container scrolls first. A node that shows already does not move. The top of a node that is taller than the room stays in view.
+- A field low in a short page cannot scroll up. Then the scroll container that the keyboard covers gets room past its end, as in iOS Safari. When the keyboard hides, that container scrolls back to its real end, and the room goes with it. Other scroll positions stay where they are when the keyboard hides.
+- The scroll moves with the keyboard's own slide: the same time and curve, from the same frame. `env(keyboard-inset-*)` follows the slide frame by frame. The host tells the slide in `CssEnv::keyboard_slide` (`KeyboardSlide { seconds, curve }`, a cubic Bézier; C: `keyboardSlideSeconds`, `keyboardSlideCurve` of `RfCssEnvInfo`). With 0 seconds the keyboard jumps, and the scroll is a plain smooth scroll. rf-app passes what the platform tells (`Window::keyboard_slide`): iOS gives the time and the curve of its keyboard notification; Android gives the time of its insets animation; the web gives no time, so it slides 0.25 s with ease-out. With reduced motion nothing slides.
+- `ui.keyboard_top()` is the keyboard's top where it comes to rest (`None` without a keyboard).
+
+The web build reports the keyboard too: Chrome's VirtualKeyboard API (the page sets `overlaysContent`, so the page keeps its size), or the visual viewport of Safari.
 
 `currentColor` is the node's text color (for `color` itself: the parent's).
 

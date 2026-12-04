@@ -1272,7 +1272,8 @@ impl Renderer {
         // the platform reports (nothing is styled again while it stays the
         // same). The tools over the app read the same values, so a banner
         // keeps out from under a phone's status bar.
-        let env = renderfi::CssEnv { safe_area: window.safe_area(), keyboard: window.keyboard_rect(), ..ui.css_env() };
+        let (seconds, curve) = window.keyboard_slide();
+        let env = renderfi::CssEnv { safe_area: window.safe_area(), keyboard: window.keyboard_rect(), keyboard_slide: renderfi::KeyboardSlide { seconds, curve }, ..ui.css_env() };
         ui.set_css_env(env);
         for o in &mut overlays {
             o.ui.set_css_env(env);

@@ -46,6 +46,32 @@ pub struct CssEnv {
     /// `navigator.virtualKeyboard.boundingRect`). `None` while no such
     /// keyboard is shown: then `keyboard-inset-*` are all 0.
     pub keyboard: Option<[f32; 4]>,
+    /// How the keyboard moved to `keyboard`: the time and the curve of its
+    /// slide, as the platform tells it. All 0: it jumped. The UI moves
+    /// `env(keyboard-inset-*)` and the scroll that shows the focused field
+    /// above the keyboard with the same time and curve.
+    pub keyboard_slide: KeyboardSlide,
+}
+
+/// The slide of the keyboard on the screen when it shows, hides or changes
+/// its height (see [`CssEnv::keyboard_slide`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct KeyboardSlide {
+    /// How long the slide takes, in seconds. 0: no slide.
+    pub seconds: f32,
+    /// The curve, as `cubic-bezier(x1, y1, x2, y2)`. All 0: `ease-out`.
+    pub curve: [f32; 4],
+}
+
+impl KeyboardSlide {
+    /// The slide of the keyboard of iOS: its own curve (UIKit's curve 7, a
+    /// spring) as near as a cubic Bézier gets.
+    pub const IOS_CURVE: [f32; 4] = [0.38, 0.7, 0.125, 1.0];
+    /// The slide of the keyboard of Android (the system's
+    /// `FAST_OUT_SLOW_IN`-like curve of the IME insets).
+    pub const ANDROID_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
+    /// `ease-out`: the curve when the platform gives none (the web).
+    pub const EASE_OUT: [f32; 4] = [0.0, 0.0, 0.58, 1.0];
 }
 
 /// The names `env()` knows, in the order of [`CssEnv`].

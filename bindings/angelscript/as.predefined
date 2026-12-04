@@ -2284,7 +2284,12 @@ class CssEnvInfo {
     bool hasKeyboardArea;
     // Logical pixels, from the window's top-left corner.
     Rect keyboardArea;
+    // How long the keyboard slides to keyboardArea (or away, with hasKeyboardArea 0), as the platform tells it. 0: it jumps. env(keyboard-inset-*) and the scroll that shows the focused field above the keyboard move with this time.
+    float keyboardSlideSeconds;
     CssEnvInfo();
+    // The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out. (4 values)
+    float get_keyboardSlideCurve(uint index) const property;
+    void set_keyboardSlideCurve(uint index, float value) property;
 }
 
 // How rfScrollToIndex shows a row of a virtual repeat.

@@ -18,14 +18,15 @@
 //! (rf-intl's CLDR names of the language), the same as `{d:date}`
 //! placeholders use (see [`crate::LANGUAGES`]).
 //!
-//! Parts: `date-input` and `date-button`. The popup has the class
-//! `calendar-popup`, with `.calendar-header` (`calendar-nav` buttons and a
+//! Parts: `date-input` and `date-button`. The popup has the classes
+//! `calendar-popup` and `ui-font` (it shows the skin's font, not the
+//! page's, as a browser's calendar), with `.calendar-header` (`calendar-nav` buttons and a
 //! `.calendar-title`), `.calendar-grid` (`.calendar-weekday`,
 //! `.calendar-week` and `calendar-day` cells: classes `outside`, `today`,
 //! `selected`, `cursor`) and a `calendar-today` button.
 
 use super::date::{Date, Weekday};
-use super::{Anchor, Names, Popup, PopupBody, Widgets, action, lang, parts};
+use super::{Anchor, Names, Popup, PopupBody, Widgets, action, lang, own_ui, parts};
 use crate::tree::{add_type, flag, number, parent, prop, screen_rect, string, type_id};
 use renderfi::{Atom, Context, Error, Key, Kind, Modifiers, NodeId, TypeId, Ui, Value, atoms};
 
@@ -177,6 +178,7 @@ impl Widgets {
         let d = self.n.date;
         let anchor = Anchor::Below(screen_rect(ui, picker).ok_or(Error::InvalidHandle { node: picker })?);
         let popup = self.new_popup(ui, picker, "calendar-popup", "dialog", anchor)?;
+        own_ui(ui, popup)?;
         ui.set(popup, atoms::LABEL, "Calendar")?;
         ui.set(popup, atoms::LABEL_KEY, "rf.calendar")?;
         let header = ui.add(Some(popup), "box", "flex-direction: row; align-items: center")?;

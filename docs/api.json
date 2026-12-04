@@ -493,7 +493,9 @@
       {"name": "hasTitlebarArea", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback."},
       {"name": "titlebarArea", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "hasKeyboardArea", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0."},
-      {"name": "keyboardArea", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": "Logical pixels, from the window's top-left corner."}
+      {"name": "keyboardArea", "type": "RfRect", "array": null, "len": null, "nullable": false, "doc": "Logical pixels, from the window's top-left corner."},
+      {"name": "keyboardSlideSeconds", "type": "float", "array": null, "len": null, "nullable": false, "doc": "How long the keyboard slides to keyboardArea (or away, with hasKeyboardArea 0), as the platform tells it. 0: it jumps. env(keyboard-inset-*) and the scroll that shows the focused field above the keyboard move with this time."},
+      {"name": "keyboardSlideCurve", "type": "float", "array": 4, "len": null, "nullable": false, "doc": "The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out."}
     ]},
     {"kind": "struct", "name": "RfScrollToIndexInfo", "sType": "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", "doc": "How rfScrollToIndex shows a row of a virtual repeat.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},

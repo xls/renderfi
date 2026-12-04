@@ -2118,7 +2118,7 @@ const _: () = {
     assert!(offset_of!(RfScrollToInfo, setX) == 24);
     assert!(offset_of!(RfScrollToInfo, setY) == 28);
     assert!(offset_of!(RfScrollToInfo, behavior) == 32);
-    assert!(size_of::<RfCssEnvInfo>() == 72 && align_of::<RfCssEnvInfo>() == 8);
+    assert!(size_of::<RfCssEnvInfo>() == 96 && align_of::<RfCssEnvInfo>() == 8);
     assert!(offset_of!(RfCssEnvInfo, sType) == 0);
     assert!(offset_of!(RfCssEnvInfo, pNext) == 8);
     assert!(offset_of!(RfCssEnvInfo, safeAreaInsetTop) == 16);
@@ -2129,6 +2129,8 @@ const _: () = {
     assert!(offset_of!(RfCssEnvInfo, titlebarArea) == 36);
     assert!(offset_of!(RfCssEnvInfo, hasKeyboardArea) == 52);
     assert!(offset_of!(RfCssEnvInfo, keyboardArea) == 56);
+    assert!(offset_of!(RfCssEnvInfo, keyboardSlideSeconds) == 72);
+    assert!(offset_of!(RfCssEnvInfo, keyboardSlideCurve) == 76);
     assert!(size_of::<RfScrollToIndexInfo>() == 32 && align_of::<RfScrollToIndexInfo>() == 8);
     assert!(offset_of!(RfScrollToIndexInfo, sType) == 0);
     assert!(offset_of!(RfScrollToIndexInfo, pNext) == 8);

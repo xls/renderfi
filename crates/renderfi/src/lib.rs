@@ -91,6 +91,7 @@ pub use locales::{LocaleChoice, LocaleInfo, negotiate_language, plural_form};
 mod markup;
 mod measure;
 mod media;
+mod keyboard;
 mod material;
 pub mod links;
 pub mod native;
@@ -143,8 +144,9 @@ pub use input::{Action, ContextMenuRequest, Input, Key, Modifiers, PointerButton
 pub use gesture::{Axis, Pan, PanStep, PinchPhase};
 pub use motion::{MotionChannel, MotionInfo, MotionKind};
 pub use scroll::{ScrollAlign, ScrollBehavior, ScrollConfig, ScrollIntoView, ScrollOptions, ScrollPhase, ScrollSource};
+pub use keyboard::KEYBOARD_MARGIN;
 pub use rf_core::{
-    Atom, Color, Context, CssEnv, Error, EventDesc, EventInfo, IntoAtom, Kind, Length, LengthUnit, Node, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
+    Atom, Color, Context, CssEnv, Error, KeyboardSlide, EventDesc, EventInfo, IntoAtom, Kind, Length, LengthUnit, Node, NodeId, Op, OpError, PropDesc, PropertyInfo, Registry, Remote,
     Transaction, TypeDesc, TypeId, TypeInfo, Value, atoms, flags, style,
 };
 pub use rf_markup::Diagnostic;
@@ -296,6 +298,9 @@ pub struct Ui {
     gates_seen: Option<((f32, f32), rf_markup::MediaEnv)>,
     /// The viewport the gates are asked for (the one of this update).
     gate_viewport: (f32, f32),
+    /// The keyboard on the screen: its slide and the field it keeps in
+    /// view (keyboard.rs).
+    keyboard: keyboard::Keyboard,
     /// The `@font-face` rules of the sheets and their loads (fontface.rs).
     font_faces: fontface::FontFaces,
     style_index: Option<rf_markup::StyleIndex>,
@@ -438,6 +443,7 @@ impl Ui {
             gates: Vec::new(),
             gates_seen: None,
             gate_viewport: (0.0, 0.0),
+            keyboard: keyboard::Keyboard::default(),
             font_faces: Default::default(),
             style_index: None,
             window_material: rf_util::Material::None,
@@ -1717,6 +1723,7 @@ impl Ui {
         if self.input.gesture.is_some() {
             self.gesture_tick(); // a long press that is due (gesture.rs)
         }
+        self.keyboard_tick(); // the keyboard's slide: env(keyboard-inset-*) on its way (keyboard.rs)
         self.scroll_tick(); // glides, flings, bounces and snaps (scroll.rs): offsets only
         self.motions_tick(); // motion values (motion.rs): poses only
         if self.input.drag_out.is_some() {
@@ -1757,6 +1764,8 @@ impl Ui {
         if stats.relayout {
             self.clamp_scroll_offsets();
         }
+        // the focused field above the keyboard on the screen (keyboard.rs)
+        self.keyboard_after_layout();
         if self.exits_pending() {
             self.exits_after_update();
         }
@@ -1942,7 +1951,7 @@ impl Ui {
     /// (scroll.rs) or a drag selection scrolls its field: draw another frame soon.
     pub fn is_animating(&self) -> bool {
         // (a clock a tool paused moves nothing: the loop may sleep)
-        (self.frame.is_animating() && !self.anim_clock.is_some_and(|c| c.paused())) || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling() || self.motions_running() || self.drag_out_scrolling() || self.exits_pending() || self.view_transition_running() || self.observers.waiting()
+        (self.frame.is_animating() && !self.anim_clock.is_some_and(|c| c.paused())) || self.input.autoscroll.is_some() || self.native_animating() || self.is_scrolling() || self.motions_running() || self.drag_out_scrolling() || self.exits_pending() || self.view_transition_running() || self.observers.waiting() || self.keyboard_sliding()
     }
 
     /// Layout of a node from the last update (absolute border box, not
@@ -2103,13 +2112,20 @@ impl Ui {
     /// default (a desktop window). rf-app sets it from the platform. Only
     /// the nodes whose styles read `env()` are styled again. (The C API
     /// calls it `rfSetCssEnv`.)
+    ///
+    /// A new keyboard box (`keyboard`) slides as `keyboard_slide` says:
+    /// `env(keyboard-inset-*)` moves frame by frame, and the focused node
+    /// scrolls above the keyboard with the same time and curve (see
+    /// [`Ui::keyboard_top`]).
     pub fn set_css_env(&mut self, env: CssEnv) {
-        self.frame.set_css_env(env);
+        self.keyboard_env(env);
     }
 
-    /// What CSS `env()` reads now (see [`Ui::set_css_env`]).
+    /// What CSS `env()` reads (see [`Ui::set_css_env`]): what the host
+    /// set last. While the keyboard slides, `env(keyboard-inset-*)` reads
+    /// a box on the way to this one.
     pub fn css_env(&self) -> CssEnv {
-        self.frame.css_env()
+        self.keyboard.target
     }
 
     /// How the color stripes of the screen's pixels are laid out; `None`

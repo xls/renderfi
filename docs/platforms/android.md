@@ -121,7 +121,7 @@ running and gets a new window surface.
 | Text | The keyboard on the screen while a field takes text: a hidden view with an `InputConnection` gives typed text, the composing text (the pre-edit), deletes and the action key |
 | Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the input type, the action key, capitals, suggestions and a password field |
 | Autofill | The fields of the form around the edited field that have an `autocomplete` field name ([what the form is](../guide/autofill.md#whole-forms-on-ios-android-and-the-web)) are the virtual children of the activity's text view (`onProvideAutofillVirtualStructure`), each with its autofill hint (`View.AUTOFILL_HINT_*`, else androidx's `HintConstants`: `postalCode`, `smsOTPCode`, `birthDateFull`...; [the table](../guide/autofill.md#the-field-names-on-ios-and-android)), its box, its text and its input type. The `AutofillManager` hears which child has the focus (`notifyViewEntered` with its box, `notifyViewExited`), each change of a text (`notifyValueChanged`), and the end of the form: `commit` when a sent form goes away or the app calls `Ui::finish_autofill(true)` (the service may offer to save), else `cancel`. A read-only field of the form (the user name on the password page of a sign-in in two steps, shown or not) is a child too, with its value and hint, not enabled and not focusable: the service reads it to save the user name with the password, and a fill that aims at it is dropped. What the service fills in (`View.autofill`) is typed into renderfi's fields. Which calls to make comes from `rf_platform::autofill` (no Android code, tested on Linux). The Rust side is type-checked; the Java side was not compiled on the machine that wrote it (no `javac` there), and **nothing of it ran on a phone or in the emulator yet**: see the list at the end (9 to 14) |
-| Keyboard frame | `Window::keyboard_rect` from the IME inset (`env(keyboard-inset-*)`) |
+| Keyboard frame | `Window::keyboard_rect` from the IME inset (`env(keyboard-inset-*)`); `Window::keyboard_slide`: the time of the insets animation (`WindowInsetsAnimation`, in `onPrepare`) with `KEYBOARD_CURVE_ANDROID`. The focused field scrolls above the keyboard with the same slide ([keyboard](../guide/css.md#the-keyboard-on-the-screen)) |
 | Frame clock | `AChoreographer`, at the display's rate; it stops when the app is idle |
 | Appearance | Dark mode from the configuration; a change redraws |
 | Life cycle | Stop: `Hidden` and `Freeze`, the window surface goes (no GPU work); start: `Shown` and `Resume`, and the renderer draws into the new surface; `LowMemory`; focus |
@@ -161,9 +161,6 @@ The app shows the pairing code in a banner at the top. A debug build (`--profile
 
 ## Not done yet
 
-- **Keyboard avoidance:** nothing scrolls a focused field above the
-  keyboard yet. A page can leave room itself with
-  `padding-bottom: env(keyboard-inset-height)`.
 - **The render thread** (`AppOptions::render_thread`) does not follow a new
   window surface yet.
 - **Screen readers** (TalkBack): the tree is not given to Android yet.

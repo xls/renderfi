@@ -132,7 +132,8 @@
 }
 /* the system font of macOS (SF Pro: the file names it ".SF NS" or
    "System Font"), else Helvetica Neue */
-:root, .dark, .light { color: var(--rf-fg); font-family: ".SF NS", "System Font", "SF Pro Text", "SF Pro", "Helvetica Neue", "Inter", sans; font-size: 13 }
+:root, .dark, .light { color: var(--rf-fg) }
+:root, .dark, .light, .ui-font { font-family: ".SF NS", "System Font", "SF Pro Text", "SF Pro", "Helvetica Neue", "Inter", sans; font-size: 13 }
 
 /* ---- push buttons: 20 points high, a flat fill, a radius of 5 ------------- */
 

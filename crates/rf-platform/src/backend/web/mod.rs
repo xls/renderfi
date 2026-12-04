@@ -248,6 +248,8 @@ struct State {
     scale: f32,
     /// The page's `env(safe-area-inset-top, -right, -bottom, -left)`.
     safe_area: [f32; 4],
+    /// The box the keyboard on the screen covers (`rf_web_keyboard`).
+    keyboard: Option<[f32; 4]>,
     appearance: Appearance,
     clock: DisplayClock,
     /// The page was asked for an animation frame.
@@ -278,6 +280,7 @@ thread_local! {
         height: 150,
         scale: 1.0,
         safe_area: [0.0; 4],
+        keyboard: None,
         appearance: Appearance::default(),
         clock: DisplayClock::new(DEFAULT_FRAME_INTERVAL, FrameSource::Display),
         frame_asked: false,
@@ -486,6 +489,29 @@ pub mod exports {
                 return false;
             }
             s.safe_area = area;
+            if let Some(window) = s.window {
+                s.events.push_back(Event::Resized { window, width: s.width, height: s.height, scale: s.scale });
+            }
+            s.window.is_some()
+        });
+        if changed {
+            drive();
+        }
+    }
+
+    /// The box the keyboard on the screen covers, in CSS pixels of the
+    /// page (a height of 0: none). The page calls it when the keyboard
+    /// comes, goes or changes (the VirtualKeyboard API, or the visual
+    /// viewport).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn rf_web_keyboard(x: f32, y: f32, width: f32, height: f32) {
+        let r = [x, y, width, height];
+        let keyboard = (r.iter().all(|v| v.is_finite()) && height > 0.0).then_some(r);
+        let changed = with(|s| {
+            if s.keyboard == keyboard {
+                return false;
+            }
+            s.keyboard = keyboard;
             if let Some(window) = s.window {
                 s.events.push_back(Event::Resized { window, width: s.width, height: s.height, scale: s.scale });
             }
@@ -914,6 +940,13 @@ impl WindowImpl for WebWindow {
     }
     fn safe_area(&self) -> [f32; 4] {
         with(|s| s.safe_area)
+    }
+    fn keyboard_rect(&self) -> Option<[f32; 4]> {
+        with(|s| s.keyboard)
+    }
+    fn keyboard_slide(&self) -> (f32, [f32; 4]) {
+        // (a browser tells no time)
+        (crate::KEYBOARD_SLIDE_WEB, [0.0, 0.0, 0.58, 1.0])
     }
     fn set_title(&mut self, title: &str) {
         js_str(js::rf_web_set_title, title);

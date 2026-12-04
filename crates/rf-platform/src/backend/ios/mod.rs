@@ -399,6 +399,8 @@ pub(super) struct WindowState {
     /// The part of the view that the on-screen keyboard covers: x, y,
     /// width, height in points. `None` while it is not shown.
     pub keyboard: Cell<Option<[f32; 4]>>,
+    /// How the keyboard slid to `keyboard`: seconds and a cubic Bezier.
+    pub keyboard_slide: Cell<(f32, [f32; 4])>,
     /// `Window::set_fullscreen`: the status bar and the home bar hide.
     pub fullscreen: Cell<bool>,
     redraw: Cell<bool>,
@@ -607,8 +609,11 @@ impl WindowState {
     }
 
     /// The keyboard came, moved or went: `frame` is its frame on the
-    /// screen (`None`: hidden).
-    pub fn set_keyboard(&self, rect: Option<[f32; 4]>) {
+    /// screen (`None`: hidden), `slide` how it slides there.
+    pub fn set_keyboard(&self, rect: Option<[f32; 4]>, slide: (f32, [f32; 4])) {
+        if self.keyboard.get() != rect {
+            self.keyboard_slide.set(slide);
+        }
         if self.keyboard.replace(rect) != rect {
             trace!("ios: the keyboard covers {rect:?}");
             self.refresh_size(true);
@@ -718,6 +723,7 @@ impl BackendImpl for IosBackend {
                 size: Cell::new((0, 0, 0.0)),
                 safe_area: Cell::new([0.0; 4]),
                 keyboard: Cell::new(None),
+                keyboard_slide: Cell::new((0.0, [0.0; 4])),
                 fullscreen: Cell::new(false),
                 redraw: Cell::new(false),
                 last_redraw: Cell::new(None),
@@ -856,6 +862,10 @@ impl WindowImpl for IosWindow {
 
     fn keyboard_rect(&self) -> Option<[f32; 4]> {
         self.st.keyboard.get()
+    }
+
+    fn keyboard_slide(&self) -> (f32, [f32; 4]) {
+        self.st.keyboard_slide.get()
     }
 
     /// Phone and tablet screens are OLED or have no LCD text.

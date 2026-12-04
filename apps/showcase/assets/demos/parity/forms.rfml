@@ -10,7 +10,7 @@
         <box class="field"><text class="name">Time</text><time-picker value="09:30"/></box>
         <box class="field"><text class="name">Combo</text><combo-box value="Lisbon"><option>Lisbon</option><option>Oslo</option><option>Riga</option></combo-box></box>
       </box>
-      <text class="pc-web">In a browser: every field shows the page's font, and the ring goes around the whole field. Here: the same. Before the fix the date and time fields kept a mono font.</text>
+      <text class="pc-web">In a browser: every field shows the page's font, and the ring goes around the whole field. Here: the same. Before the fix the date and time fields kept a mono font. Their calendar and the combo list keep the skin's font, as a browser's do.</text>
     </box>
     <box class="pcard">
       <text class="pc-title">accent-color</text>
