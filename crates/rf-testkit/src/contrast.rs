@@ -227,6 +227,25 @@ fn text_runs(dl: &DisplayList, faded: f32) -> (Vec<Run>, Vec<Area>) {
             }
             _ => 0,
         };
+        // (the glass material: each shape is a box of the color behind its
+        // middle, moved toward the tint as the glass does)
+        let sheets: Vec<(Rect, u32)> = match cmd {
+            Cmd::Glass(g) => g
+                .shapes
+                .iter()
+                .map(|s| {
+                    let r = map_rect(&t, &s.rect);
+                    let (cx, cy) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+                    let behind = areas.iter().filter(|a| a.holds(cx, cy)).fold(0x000000, |bg, a| over(bg, a.color));
+                    let ch = |c: u32, shift: u32| ((c >> shift) & 0xFF) as f32 / 255.0;
+                    let lum = |c: u32| 0.2126 * ch(c, 16) + 0.7152 * ch(c, 8) + 0.0722 * ch(c, 0);
+                    let amount = (ch(g.tint, 24) + g.adapt * (lum(behind) - lum(g.tint)).abs()).clamp(0.0, 1.0);
+                    let tint = (g.tint & 0x00FF_FFFF) | (((amount * 255.0).round() as u32) << 24);
+                    (s.rect, 0xFF00_0000 | over(behind, tint))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         let mut add = |rect: Rect, hole: Option<Rect>, color: u32| {
             let r = map_rect(&t, &rect).intersect(&clip);
             if !r.is_empty() && color >> 24 != 0 {
@@ -252,6 +271,7 @@ fn text_runs(dl: &DisplayList, faded: f32) -> (Vec<Run>, Vec<Area>) {
             // own mean color, so it counts as a box of the color behind its
             // middle; the text under it is not seen on purpose
             Cmd::Backdrop { rect, .. } => add(*rect, None, glass),
+            Cmd::Glass(_) => sheets.into_iter().for_each(|(rect, color)| add(rect, None, color)),
             Cmd::Border { rect, width, color, .. } if *width > 0.0 => {
                 let hole = Rect::new(rect.x + width, rect.y + width, rect.width - 2.0 * width, rect.height - 2.0 * width);
                 add(*rect, (!hole.is_empty()).then_some(hole), *color);

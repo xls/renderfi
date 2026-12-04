@@ -62,6 +62,13 @@ The parity matrix [docs/parity.md](../../../docs/parity.md) has the full lists w
 | `document.startViewTransition(() => update())`, `::view-transition-old(root)` | `ui.start_view_transition(\|ui\| update(ui))`, the same pseudo-elements | [css.md](../../../docs/guide/css.md#view-transitions) |
 | `useReducedMotion`, `@media (prefers-reduced-motion)` | `@media (prefers-reduced-motion: reduce)`; view transitions and glides follow the setting by themselves | [css.md](../../../docs/guide/css.md#media) |
 
+## Effects that only renderfi has
+
+| web | renderfi | read |
+|---|---|---|
+| Apple's Liquid Glass built from `backdrop-filter: url(#filter)` with an SVG displacement map, inset shadows for the edge light, and script for a light that moves | `material: liquid-glass` with the `glass-` properties: the GPU computes the glass from the box. Keep `backdrop-filter: blur() saturate()` | [css.md](../../../docs/guide/css.md#liquid-glass) |
+| an SVG "goo" filter that melts buttons together | `glass-merge` on the container of the glass buttons | [css.md](../../../docs/guide/css.md#liquid-glass) |
+
 ## Platform calls
 
 | web | renderfi | read |

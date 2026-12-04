@@ -203,6 +203,7 @@
       <segment value="mono"><text>Mono</text></segment>
       <segment value="slate"><text>Slate</text></segment>
       <segment value="tokyo"><text>Tokyo</text></segment>
+      <segment value="liquid-glass" tooltip="Harbor with menus, sheets, toasts and bars of glass"><text>Liquid Glass</text></segment>
       <segment value="platform" tooltip="The skin made for this system: Harbor on macOS, Slate on Windows, else Default"><text>Platform</text></segment>
     </segmented>
     <button id="copycss" on-click="app.copycss" tooltip="Copy the CSS of this skin"><svg/><text>Copy CSS</text></button>
@@ -287,6 +288,7 @@
         <option value="mono">Mono</option>
         <option value="slate">Slate</option>
         <option value="tokyo">Tokyo</option>
+        <option value="liquid-glass">Liquid Glass</option>
         <option value="platform">Platform</option>
       </select>
     </box>

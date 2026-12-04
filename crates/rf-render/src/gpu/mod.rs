@@ -144,6 +144,7 @@ mod counter;
 mod line;
 mod profile;
 mod device;
+mod glass;
 mod keep;
 mod layers;
 mod renderer;
@@ -176,6 +177,7 @@ pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixel
 pub use device::{CopySource, Device, PassTarget, PresentHook};
 pub use keep::Changed;
 pub use line::KIND_LINE;
+pub use glass::KIND_GLASS;
 pub use renderer::GpuRenderer;
 
 use crate::cpu::clamp_radius;
@@ -487,11 +489,13 @@ pub struct BuilderOptions {
     pub picture_density: Option<f32>,
     /// See [`ProfileSettings::blur_sigma`]. `None`: the profile's.
     pub blur_sigma: Option<f32>,
+    /// See [`ProfileSettings::glass_reduced`]. `None`: the profile's.
+    pub glass_reduced: Option<bool>,
 }
 
 impl Default for BuilderOptions {
     fn default() -> Self {
-        BuilderOptions { page_size: 2048, atlas_budget: None, picture_budget: None, upload_budget: None, layer_budget: None, profile: None, scene_samples: None, picture_density: None, blur_sigma: None }
+        BuilderOptions { page_size: 2048, atlas_budget: None, picture_budget: None, upload_budget: None, layer_budget: None, profile: None, scene_samples: None, picture_density: None, blur_sigma: None, glass_reduced: None }
     }
 }
 
@@ -576,6 +580,9 @@ pub struct BuildStats {
     /// and the texels they wrote.
     pub effect_passes: usize,
     pub effect_texels: u64,
+    /// Sheets of glass drawn in this frame (`Cmd::Glass`: one instance
+    /// each, however many shapes it has).
+    pub glass: usize,
     /// Instances that were not made again: they came from parts of the
     /// display list that the frame before had too (see `keep.rs`).
     pub kept_instances: usize,
@@ -899,6 +906,7 @@ impl Builder {
             layers_in_sheets: self.fx.sheet_layers,
             effect_passes: self.fx.effect_passes,
             effect_texels: self.fx.effect_texels,
+            glass: self.fx.glass,
             kept_instances: self.keep.kept_instances(),
             stored_instances: self.keep.stored_instances(),
             micros: t0.elapsed().as_micros(),
@@ -908,6 +916,7 @@ impl Builder {
         rf_trace::counter!("layers drawn", self.stats.layers_drawn);
         rf_trace::counter!("layers in sheets", self.stats.layers_in_sheets);
         rf_trace::counter!("effect passes", self.stats.effect_passes);
+        rf_trace::counter!("glass", self.stats.glass);
         self.frame()
     }
 
@@ -997,6 +1006,7 @@ impl Builder {
                 }
                 Cmd::PopLayer => {}
                 Cmd::Backdrop { rect, radii, filter, cache } => self.backdrop(rect, radii, filter, *cache, off, scale),
+                Cmd::Glass(glass) => self.glass(glass, off, scale),
                 Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, cut } => self.open_3d(matrix, *flatten, *backface_hidden, *animating, cut.as_deref(), off, scale),
                 Cmd::PopClip => {
                     if self.clip_stack.len() > 1 {

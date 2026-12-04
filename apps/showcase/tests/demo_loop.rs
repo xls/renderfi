@@ -711,3 +711,60 @@ fn the_code_pane_hides_shows_and_resizes() {
     let after = t.ui().screen_rect(code).unwrap().height;
     assert!((after - before - 80.0).abs() < 2.0, "the pane is {after}, was {before}");
 }
+
+/// The glass commands of the frame's list, with the nested lists.
+fn glass_cmds(list: &rf_render::DisplayList) -> Vec<rf_render::Glass> {
+    list.flatten().cmds.iter().filter_map(|c| if let rf_render::Cmd::Glass(g) = c { Some((**g).clone()) } else { None }).collect()
+}
+
+/// Liquid Glass: the card with renderfi's glass material, in every skin.
+/// It has four glasses (the toast, the group of three buttons, the tab
+/// bar, the lens); the buttons of the group flow together and part while
+/// their animation runs; Vulkan (when the machine has a device) and the
+/// CPU draw the same picture: at most 1% of the pixels differ by more
+/// than 6 of 255 (edges of text and of the pictures behind the bent rim).
+/// Pictures: out/liquid-glass-<skin>-<vulkan|cpu>.png.
+#[test]
+fn the_liquid_glass_card_in_every_skin() {
+    let mut gpu = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()).ok();
+    if gpu.is_none() {
+        eprintln!("NOTE: no Vulkan device: the CPU only");
+    }
+    let (w, h) = (1280u32, 720u32);
+    let skins = [("default", Scheme::Dark), ("harbor", Scheme::Dark), ("liquid-glass", Scheme::Dark), ("liquid-glass", Scheme::Light), ("mono", Scheme::Dark), ("slate", Scheme::Dark), ("tokyo", Scheme::Dark)];
+    for (skin, scheme) in skins {
+        let name = format!("{skin}{}", if scheme == Scheme::Light { "-light" } else { "" });
+        let mut t = T::open("effects/liquid-glass");
+        t.skin(skin, scheme);
+        t.turns(20);
+        // the group's gaps over four seconds of its animation
+        let (mut least, mut most) = (f32::MAX, f32::MIN);
+        for _ in 0..40 {
+            t.turns(12);
+            let (list, _) = t.ui().prepare_frame(w as f32, h as f32);
+            let found = glass_cmds(list);
+            // (the bars of the Liquid Glass skin are glass too)
+            assert!(if skin == "liquid-glass" { found.len() > 4 } else { found.len() == 4 }, "{name}: the toast, the group, the tab bar and the lens: {}", found.len());
+            let group = found.iter().find(|g| g.shapes.len() == 3).unwrap_or_else(|| panic!("{name}: the group of three buttons"));
+            assert_eq!(group.merge, 18.0);
+            let gap = group.shapes[1].rect.x - (group.shapes[0].rect.x + group.shapes[0].rect.width);
+            (least, most) = (least.min(gap), most.max(gap));
+        }
+        assert!(least < 0.0 && most > 18.0, "{name}: the buttons touch and part: gaps from {least} to {most}");
+        let (list, fonts) = t.ui().prepare_frame(w as f32, h as f32);
+        let mut cpu = renderfi::Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(list, fonts, &mut cpu, 1.0, 0xFF00_0000);
+        std::fs::create_dir_all("../../out").ok();
+        let _ = cpu.save(std::path::Path::new(&format!("../../out/liquid-glass-{name}-cpu.png")));
+        if let Some(gpu) = &mut gpu {
+            let v = gpu.render_to_surface(list, fonts, w, h, 1.0, 0xFF00_0000).expect("Vulkan renders");
+            let _ = v.save(std::path::Path::new(&format!("../../out/liquid-glass-{name}-vulkan.png")));
+            let far = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| {
+                let (a, b) = (v.pixel(x, y), cpu.pixel(x, y));
+                (0..3).any(|k| ((a >> (k * 8)) & 0xFF).abs_diff((b >> (k * 8)) & 0xFF) > 6)
+            });
+            let far = far.count();
+            assert!(far * 100 <= (w * h) as usize, "{name}: {far} pixels differ between Vulkan and the CPU");
+        }
+    }
+}
