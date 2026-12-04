@@ -88,6 +88,11 @@ impl rf_app::App for App {
         let mut desc = pf::WindowDesc { title: "renderfi Showcase".into(), width: 1280, height: 820, app_id: "renderfi.showcase".into(), fullscreen: cfg!(target_os = "android"), ..Default::default() };
         let placement = saved.restore_window("main", &mut desc, &platform.monitors());
         show.remember(saved);
+        // the AutoFill demo keeps what the user sent in the system's
+        // secret store (not in tests: a headless platform keeps it in memory)
+        if platform.backend() != pf::Backend::Headless {
+            show.use_system_store();
+        }
         if let Some(i) = showcase::demos::find(&start_demo()) {
             show.open(&mut ui, i);
         }

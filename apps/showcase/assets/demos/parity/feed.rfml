@@ -1,0 +1,19 @@
+<box class="demo p-feed">
+  <text class="hint">A frame costs what is on screen. The numbers under the feed come from the app: Ui::stats after each scroll frame, the most in the last quarter second. The fix was found by a port of a React app.</text>
+  <box class="pcards">
+    <box class="pcard">
+      <text class="pc-title">A long feed at a flat cost</text>
+      <text class="pc-what">Pick how many posts the feed has, then scroll it. A scroll frame styles, lays out and paints the posts near the view, so its cost does not grow with the feed.</text>
+      <box class="pc-picks">
+        <button class="pc-pick on try" on-click="parity.feed:100"><text>100 posts</text></button>
+        <button class="pc-pick" on-click="parity.feed:1000"><text>1000</text></button>
+        <button class="pc-pick" on-click="parity.feed:3000"><text>3000</text></button>
+      </box>
+      <box class="feed">
+        <repeat each={parity.posts}><box class="post"><box class="avatar"/><box class="body"><text class="who">{item.who}</text><text class="words">{item.words}</text></box></box></repeat>
+      </box>
+      <text class="pc-out feed-out">-</text>
+      <text class="pc-web">In a browser: a scroll frame costs what is in view. Here: the same, without a virtual list (that is repeat virtual, for 100 000 rows).</text>
+    </box>
+  </box>
+</box>

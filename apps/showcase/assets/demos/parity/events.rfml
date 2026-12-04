@@ -1,0 +1,23 @@
+<box class="demo p-events">
+  <text class="hint">The events of CSS animations and transitions, as React's onAnimationEnd and onTransitionEnd. The handlers here are one line of markup that writes a signal; no app code runs.</text>
+  <box class="pcards">
+    <box class="pcard">
+      <text class="pc-title">on-transitionend</text>
+      <text class="pc-what">Each press moves the ball with a transition of 600 ms. When it arrives, on-transitionend adds one to the count.</text>
+      <button class="play go try" on-click="toggle"><svg/><text>Move the ball</text></button>
+      <box class="track"><box class="ball" on-transitionend={parity.moved = (parity.moved ?? 0) + 1}/></box>
+      <text class="pc-out">{"transitionend: " + (parity.moved ?? 0)}</text>
+      <text class="pc-web">In a browser: transitionend comes once per property when it ends. Here: the same; a handler reads event.propertyName and event.elapsedTime.</text>
+    </box>
+    <box class="pcard">
+      <text class="pc-title">on-animationiteration and on-animationend</text>
+      <text class="pc-what">The badge pops three times. Each new round sends animationiteration to the badge. The end sends animationend, which bubbles to the box around the badge: that box has the nearest handler of the kind, and reads the animation's name. Press Play again to start it over.</text>
+      <button class="play" on-click="replay"><svg/><text>Play again</text></button>
+      <box class="stage-row" on-animationend={parity.ended = event.animationName + " ended"}>
+        <box class="badge" on-animationiteration={parity.rounds = (parity.rounds ?? 0) + 1}><text>3</text></box>
+      </box>
+      <text class="pc-out">{"animationiteration: " + (parity.rounds ?? 0) + "   animationend: " + (parity.ended ?? "not yet")}</text>
+      <text class="pc-web">In a browser: the events come on time, also when the page does not draw. Here: the same; an animation that no one sees still sends them.</text>
+    </box>
+  </box>
+</box>

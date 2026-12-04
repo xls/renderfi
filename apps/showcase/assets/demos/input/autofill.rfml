@@ -1,0 +1,85 @@
+<box class="demo i-autofill">
+  <text class="hint">The autocomplete attribute says what a field holds (username, current-password, new-password, email, postal-code ...). On Linux, Windows and macOS, renderfi shows its own list under the field: what you sent before, kept in the system's secret store. On iOS, Android and the web, renderfi gives the system hidden native fields for the form, and the system's AutoFill fills them in. When a sent form goes away, the system may offer to save the password. A filled field matches :autofill: here it gets a tint of the skin's warning colour.</text>
+  <box class="cards">
+    <box class="af-card">
+      <text class="title">Sign in</text>
+      <form on-submit="af.signin">
+        <text class="name">Email</text>
+        <input class="af-user try" type="email" autocomplete="username" required placeholder="ada@example.org"/>
+        <text class="name">Password</text>
+        <input class="af-password" type="password" password="true" autocomplete="current-password" required placeholder="Password"/>
+        <button class="primary" on-click="form:submit"><text>Sign in</text></button>
+      </form>
+      <box class="af-done">
+        <text class="af-said"/>
+        <button on-click="af.again"><text>Sign out</text></button>
+      </box>
+    </box>
+    <box class="af-card two-step">
+      <text class="title">Sign in, in two steps</text>
+      <form class="step-1" on-submit="af.next">
+        <text class="name">Email</text>
+        <input class="af-email" type="email" autocomplete="username" required placeholder="ada@example.org"/>
+        <button class="primary" on-click="form:submit"><text>Next</text></button>
+      </form>
+      <form class="step-2" on-submit="af.signin">
+        <text class="name">Email (read-only: the system sees the user name next to the password)</text>
+        <input class="af-user" type="email" autocomplete="username" readonly="true"/>
+        <text class="name">Password</text>
+        <input class="af-password" type="password" password="true" autocomplete="current-password" required placeholder="Password"/>
+        <box class="row">
+          <button on-click="af.back"><text>Back</text></button>
+          <button class="primary" on-click="form:submit"><text>Sign in</text></button>
+        </box>
+      </form>
+      <box class="af-done">
+        <text class="af-said"/>
+        <button on-click="af.again"><text>Sign out</text></button>
+      </box>
+    </box>
+    <box class="af-card">
+      <text class="title">New account</text>
+      <form on-submit="af.signup">
+        <text class="name">Email</text>
+        <input class="af-user" type="email" autocomplete="username" required placeholder="ada@example.org"/>
+        <text class="name">New password (iOS and Chrome suggest a strong one)</text>
+        <input class="af-password" type="password" password="true" autocomplete="new-password" required min-length="8" placeholder="8 or more characters"/>
+        <button class="primary" on-click="form:submit"><text>Make the account</text></button>
+      </form>
+      <box class="af-done">
+        <text class="af-said"/>
+        <button on-click="af.again"><text>Start again</text></button>
+      </box>
+    </box>
+    <box class="af-card wide">
+      <text class="title">Contact and address</text>
+      <form on-submit="af.contact">
+        <box class="pair">
+          <box class="col"><text class="name">Full name</text><input class="af-name" autocomplete="name" required placeholder="Ada Lovelace"/></box>
+          <box class="col"><text class="name">Organization</text><input autocomplete="organization" placeholder="Analytical Engines Ltd"/></box>
+        </box>
+        <box class="pair">
+          <box class="col"><text class="name">Given name</text><input autocomplete="given-name" placeholder="Ada"/></box>
+          <box class="col"><text class="name">Family name</text><input autocomplete="family-name" placeholder="Lovelace"/></box>
+        </box>
+        <box class="pair">
+          <box class="col"><text class="name">Email</text><input type="email" autocomplete="email" placeholder="ada@example.org"/></box>
+          <box class="col"><text class="name">Phone</text><input type="tel" autocomplete="tel" placeholder="+44 20 7946 0000"/></box>
+        </box>
+        <text class="name">Street address</text>
+        <input autocomplete="street-address" placeholder="12 St James's Square"/>
+        <box class="pair">
+          <box class="col"><text class="name">Postal code</text><input autocomplete="postal-code" placeholder="SW1Y 4JH"/></box>
+          <box class="col"><text class="name">Country</text><input autocomplete="country-name" placeholder="United Kingdom"/></box>
+        </box>
+        <text class="name">Code from a message (one-time-code: never kept)</text>
+        <input class="code" inputmode="numeric" autocomplete="one-time-code" max-length="6" placeholder="123456"/>
+        <button class="primary" on-click="form:submit"><text>Send</text></button>
+      </form>
+      <box class="af-done">
+        <text class="af-said"/>
+        <button on-click="af.again"><text>Fill in again</text></button>
+      </box>
+    </box>
+  </box>
+</box>

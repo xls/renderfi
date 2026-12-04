@@ -1,0 +1,32 @@
+<box class="demo p-forms">
+  <text class="hint">Form fields that take the page's own CSS, as in Chromium. Each card is a fix that a port of a React app found.</text>
+  <box class="pcards">
+    <box class="pcard">
+      <text class="pc-title">Fields take the page's font</text>
+      <text class="pc-what">One rule gives the panel a larger italic font with wider letters, and a focus ring. The date, time and combo fields follow it, as a text field does. Press Tab to move the ring.</text>
+      <box class="page">
+        <box class="field"><text class="name">Text</text><input class="try" text="Ada Lovelace"/></box>
+        <box class="field"><text class="name">Date</text><date-picker value="2026-12-04"/></box>
+        <box class="field"><text class="name">Time</text><time-picker value="09:30"/></box>
+        <box class="field"><text class="name">Combo</text><combo-box value="Lisbon"><option>Lisbon</option><option>Oslo</option><option>Riga</option></combo-box></box>
+      </box>
+      <text class="pc-web">In a browser: every field shows the page's font, and the ring goes around the whole field. Here: the same. Before the fix the date and time fields kept a mono font.</text>
+    </box>
+    <box class="pcard">
+      <text class="pc-title">accent-color</text>
+      <text class="pc-what">accent-color on a box colours the checkboxes, radios, switches, sliders and progress bars inside it. Pick a colour.</text>
+      <box class="pc-picks">
+        <button class="pc-pick on" on-click="pick"><text>skin</text></button>
+        <button class="pc-pick k-green" on-click="pick"><text>green</text></button>
+        <button class="pc-pick k-pink" on-click="pick"><text>pink</text></button>
+        <button class="pc-pick k-amber" on-click="pick"><text>amber</text></button>
+      </box>
+      <box class="accented">
+        <box class="line"><checkbox checked>Checkbox</checkbox><radio checked>Radio</radio><toggle checked>Switch</toggle></box>
+        <slider value="0.6"/>
+        <progress value="0.4"/>
+      </box>
+      <text class="pc-web">In a browser: the controls take the colour. Here: the same. A page's own --accent variable does not change them: renderfi's variables start with --rf-.</text>
+    </box>
+  </box>
+</box>
