@@ -21,7 +21,7 @@ The skins are drawn with CSS and their own SVG icons. They use no images or othe
 |---|---|
 | `Default` | lists that pop up and toasts: a light glass (`--rf-glass`, `--rf-glass-filter`) |
 | `Harbor` | like macOS: menus and lists (`--rf-menu`, `--rf-menu-filter`, `--rf-menu-sheen`), dialogs, sheets, drawers, toasts and floating dock panels (`--rf-sheet`, `--rf-sheet-filter`, `--rf-toast-glass`), and the classes `sidebar`, `titlebar`, `popover` and `command-palette`. In a window with a material of the system (`window-material`), the sidebar lets more of it through |
-| `LiquidGlass` | the parts of `Harbor`, and the title bar, `toolbar`, `tab-strip` and `segmented`: all with the glass material, and the fills `--rf-menu-liquid`, `--rf-sheet-liquid`, `--rf-toast-liquid` and `--rf-bar-liquid` over it |
+| `LiquidGlass` | the parts of `Harbor`, and the title bar, `toolbar`, `tab-strip` and `segmented`: all with the glass material. Each toast card is glass, also the cards of a pile, and the close button, the count of a pile and the buttons of a group are small glass drops. Over the glass lie the fills `--rf-menu-liquid`, `--rf-sheet-liquid`, `--rf-toast-liquid` and `--rf-bar-liquid` |
 | `Slate` | acrylic like Windows 11: lists that pop up, toasts, drawers and the classes `popover` and `command-palette` (`--rf-menu`, `--rf-menu-filter`) |
 | `Tokyo` | navy glass: lists that pop up, toasts and the classes `popover` and `command-palette` |
 

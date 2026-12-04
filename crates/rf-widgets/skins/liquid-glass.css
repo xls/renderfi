@@ -43,7 +43,20 @@ popup, native-popup, native-popup-details, .popover, .command-palette, dialog, d
   glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint) }
 popup, native-popup, native-popup-details, .popover, .command-palette { background-color: var(--rf-menu-liquid) }
 dialog, drawer, dock-float { background-color: var(--rf-sheet-liquid) }
+/* toasts: each card is glass, and so are the cards of a pile: their
+   edges below the newest card show as thin glass rims. The small round
+   parts on the cards (the close button, the count of a pile) and the
+   buttons of a group's head (show less, clear) are small glass drops,
+   with a thin rim that bends less. */
 toast { background-color: var(--rf-toast-liquid) }
+toast-group.stacked > toast.behind, toast-group.stacked > toast.behind-2, toast-group.stacked > toast.behind-far {
+  glass-highlight: calc(var(--rf-glass-highlight) * 0.6) }
+toast-close, toast-count, toast-less, toast-clear {
+  material: liquid-glass; background-color: var(--rf-toast-liquid);
+  glass-refraction: calc(var(--rf-glass-refraction) * 0.6); glass-edge: 4px; glass-dispersion: 0;
+  glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-shade: var(--rf-glass-shade);
+  glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint) }
+toast-close:hover, toast-less:hover, toast-clear:hover { background-color: var(--rf-toast-liquid); glass-highlight: calc(var(--rf-glass-highlight) + 0.25) }
 /* bars: a clear glass, the buttons and segments on it are as before */
 toolbar { border-radius: 9; background-color: var(--rf-bar-liquid); backdrop-filter: var(--rf-menu-filter) }
 tab-strip, segmented { backdrop-filter: var(--rf-menu-filter) }
@@ -55,6 +68,7 @@ toast:active, segmented:active, tab-strip:active { glass-highlight: calc(var(--r
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   popup, native-popup, native-popup-details, .popover, .command-palette, dialog, drawer, toast, dock-float, .titlebar, toolbar, tab-strip, segmented { material: none }
+  toast-close, toast-count, toast-less, toast-clear { material: none; background-color: var(--rf-popup) }
   popup, native-popup, native-popup-details, .popover, .command-palette, dialog, drawer, toast, dock-float { background-color: var(--rf-popup) }
   toolbar { background-color: transparent; backdrop-filter: none }
   tab-strip, segmented { backdrop-filter: none }
