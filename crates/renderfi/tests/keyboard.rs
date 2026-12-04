@@ -197,3 +197,148 @@ fn a_keyboard_without_a_slide_scrolls_at_once_at_the_end() {
     frames(&mut t, 1.0);
     assert!(bottom(&t, "c") <= KEYBOARD[1] - KEYBOARD_MARGIN + 0.5);
 }
+
+// ---- gap 609: the scroll is decided at the end of the slide ----------------
+
+// The probe of the port (litty-native-app, probes/609-keyboard-avoidance-before-env-moves.rs),
+// as it is: a fixed drawer that stands on the keyboard (`bottom: env(keyboard-inset-height)`)
+// with a body that scrolls and a field near its foot.
+
+const PROBE_609: &str = r#"<box id="root" style="width: 100%; height: 100%">
+  <box id="drawer" style="position: fixed; left: 0; right: 0; bottom: env(keyboard-inset-height, 0px); flex-direction: column; max-height: 80%">
+    <box style="height: 50; flex-shrink: 0"/>
+    <box id="body" style="overflow: auto; flex-direction: column; flex-shrink: 1; min-height: 0">
+      <box style="height: 120; flex-shrink: 0"/>
+      <box id="field" focusable style="height: 40; flex-shrink: 0"/>
+      <box style="height: 60; flex-shrink: 0"/>
+    </box>
+  </box>
+</box>"#;
+
+/// The field's top before the keyboard, and at rest after it came; the body's scroll at rest.
+fn probe_609() -> (f32, f32, f32) {
+    use renderfi::{CssEnv, KeyboardSlide, Ui};
+    let mut ui = Ui::new();
+    ui.set_time(0.0);
+    let root = ui.load_markup(PROBE_609).unwrap();
+    ui.set_root(root).unwrap();
+    let mut t = rf_testkit::TestApp::new(ui, (), (390.0, 844.0));
+    t.settle();
+    let field = t.ui.find("field").unwrap();
+    let body = t.ui.find("body").unwrap();
+    t.ui.focus(Some(field));
+    t.settle();
+    let before = t.ui.screen_rect(field).unwrap().y;
+    t.ui.set_css_env(CssEnv { keyboard: Some([0.0, 544.0, 390.0, 300.0]), keyboard_slide: KeyboardSlide { seconds: 0.3, curve: KeyboardSlide::IOS_CURVE }, ..t.ui.css_env() });
+    for _ in 0..60 {
+        t.advance(1.0 / 60.0);
+    }
+    (before, t.ui.screen_rect(field).unwrap().y, t.ui.scroll_offset(body).1)
+}
+
+#[test]
+fn probe_609_a_field_on_a_box_that_stands_on_the_keyboard_moves_once() {
+    let (before, after, scrolled) = probe_609();
+    assert_eq!(before, 744.0);
+    assert_eq!(after, 444.0, "the drawer lifts the field by the keyboard's height, and nothing more");
+    assert_eq!(scrolled, 0.0, "the body does not scroll");
+}
+
+/// The field's top in each frame, and the scroll offsets of the scroll
+/// containers at the end, while the keyboard comes and while it goes.
+fn slide_both_ways(markup: &str, field: &str, scrollers: &[&str]) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
+    let mut t = app(markup);
+    let f = node(&t, field);
+    t.ui.focus(Some(f));
+    t.settle();
+    let ys = |t: &mut TestApp<()>| {
+        (0..40)
+            .map(|_| {
+                t.advance(FRAME);
+                t.ui.screen_rect(f).unwrap().y
+            })
+            .collect::<Vec<_>>()
+    };
+    let offsets = |t: &TestApp<()>| scrollers.iter().map(|s| t.ui.scroll_offset(node(t, s)).1).collect::<Vec<_>>();
+    keyboard(&mut t, Some(KEYBOARD), SLIDE);
+    let up = ys(&mut t);
+    let up_offsets = offsets(&t);
+    keyboard(&mut t, None, SLIDE);
+    let down = ys(&mut t);
+    (up, up_offsets, down, offsets(&t))
+}
+
+/// A field in a fixed box with `bottom: env(keyboard-inset-height)` and no
+/// scroll container: the box lifts it, frame by frame; it goes back down
+/// with the keyboard.
+#[test]
+fn a_fixed_box_on_the_keyboard_lifts_its_field() {
+    let markup = r#"<box id="root" style="width: 100%; height: 100%">
+      <box id="bar" style="position: fixed; left: 0; right: 0; bottom: env(keyboard-inset-height); height: 60; padding: 10">
+        <box id="field" focusable style="height: 40; flex-grow: 1"/>
+      </box>
+    </box>"#;
+    let (up, _, down, _) = slide_both_ways(markup, "field", &[]);
+    assert!(monotonic(&up, false), "{up:?}");
+    assert_eq!(*up.last().unwrap(), 794.0 - 300.0, "lifted by the keyboard only");
+    assert!(monotonic(&down, true), "{down:?}");
+    assert_eq!(*down.last().unwrap(), 794.0);
+}
+
+/// A field in a fixed box without env() and without a scroll container:
+/// nothing can move it, so nothing moves (a browser pans its visual
+/// viewport; an app binds the box's bottom to env(keyboard-inset-height)).
+#[test]
+fn a_fixed_box_that_does_not_follow_the_keyboard_stays() {
+    let markup = r#"<box id="root" style="width: 100%; height: 100%; flex-direction: column">
+      <box id="page" style="overflow: scroll; flex-grow: 1; min-height: 0; flex-direction: column">
+        <box style="height: 2000; flex-shrink: 0"/>
+      </box>
+      <box id="bar" style="position: fixed; left: 0; right: 0; bottom: 0; height: 60; padding: 10">
+        <box id="field" focusable style="height: 40; flex-grow: 1"/>
+      </box>
+    </box>"#;
+    let (up, offsets, _, _) = slide_both_ways(markup, "field", &["page"]);
+    assert!(up.iter().all(|&y| y == 794.0), "{up:?}");
+    assert_eq!(offsets, vec![0.0], "the page behind does not scroll");
+}
+
+/// A fixed drawer that does not follow the keyboard but has a scroll
+/// container of its own: that container scrolls the field above the
+/// keyboard; the drawer stays.
+#[test]
+fn a_fixed_drawer_scrolls_its_own_body() {
+    let markup = r#"<box id="root" style="width: 100%; height: 100%">
+      <box id="drawer" style="position: fixed; left: 0; right: 0; bottom: 0; height: 500; flex-direction: column">
+        <box style="height: 50; flex-shrink: 0"/>
+        <box id="body" style="overflow: auto; flex-grow: 1; min-height: 0; flex-direction: column">
+          <box style="height: 300; flex-shrink: 0"/>
+          <box id="field" focusable style="height: 40; flex-shrink: 0"/>
+          <box style="height: 400; flex-shrink: 0"/>
+        </box>
+      </box>
+    </box>"#;
+    let (up, offsets, _, _) = slide_both_ways(markup, "field", &["body"]);
+    assert!(monotonic(&up, false), "{up:?}");
+    let end = *up.last().unwrap();
+    assert!(end + 40.0 <= KEYBOARD[1] - KEYBOARD_MARGIN + 0.5, "the field is above the keyboard: {end}");
+    assert!(end >= 344.0 + 50.0 - 0.5, "it stays inside the drawer's body: {end}");
+    assert!(offsets[0] > 0.0, "the drawer's body scrolled");
+}
+
+/// The page scroller as before, with a box on the keyboard in the same
+/// page: the page scrolls by what the field needs at the end of the slide.
+#[test]
+fn the_page_scrolls_by_what_the_end_of_the_slide_needs() {
+    let mut t = app(FORM);
+    let page = node(&t, "page");
+    t.ui.focus(Some(node(&t, "c")));
+    frames(&mut t, 0.2);
+    keyboard(&mut t, Some(KEYBOARD), SLIDE);
+    frames(&mut t, 0.6);
+    // (FORM's page ends on a box as high as env(keyboard-inset-height): at
+    // the end the page is 300 px shorter)
+    let end = bottom(&t, "c");
+    assert!((KEYBOARD[1] - KEYBOARD_MARGIN - 1.0..=KEYBOARD[1] - KEYBOARD_MARGIN + 0.5).contains(&end), "just above the keyboard, not higher: {end}");
+    assert!(t.ui.scroll_offset(page).1 > 0.0);
+}

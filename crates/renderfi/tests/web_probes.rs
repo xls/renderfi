@@ -94,6 +94,11 @@ fn story_rows(ui: &mut Ui) {
     ui.set_list("rows", ["1", "2", "3"].iter().map(|n| Row::new(*n).with("n", *n)).collect());
 }
 
+/// The empty list `none` of the probe of gap 608.
+fn no_rows(ui: &mut Ui) {
+    ui.set_list("none", Vec::new());
+}
+
 /// The shows of the empty flex shows probe: off.
 fn shows_off(ui: &mut Ui) {
     ui.set_data("shown", false);
@@ -872,6 +877,29 @@ const PROBES: &[Probe] = &[
             "#o1 w = 40",
         ],
     ),
+    // white space next to a template that shows nothing (a false `<show>`, an empty `<repeat>`, nested
+    // ones; in block, flex and grid containers) collapses as if the template were not there: no line
+    // (gap 608, the port's probe; Chromium: the page with those parts left out)
+    probe(
+        "608-space-after-a-false-show.rfml",
+        400.0,
+        800.0,
+        &[
+            "#a rect = 8 8 56 56",
+            "#d rect = 8 72 56 56",
+            "#c rect = 8 136 56 56",
+            "#e rect = 8 200 56 56",
+            "#g rect = 8 264 56 56",
+            "#n rect = 8 328 56 56",
+            "#fl rect = 8 392 20 56",
+            "#gd rect = 8 456 56 56",
+            "#bl rect = 8 520 56 56",
+            "#w x = 8",
+            "#w y = 584",
+            "#p rect = 8 648 56 56",
+        ],
+    )
+    .with(no_rows),
     // collapsible white space next to a block with `height: 100%` makes no line box: the block takes the
     // full height of its container; before it, after it, between blocks, after a newline, a picture, two
     // empty spans; in a flex and a grid container the white space is no item; an inline-block and a block
