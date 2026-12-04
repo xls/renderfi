@@ -44,7 +44,7 @@ use renderfi::{Action, Input, NodeId, Row, ScrollAlign, ScrollBehavior, ScrollIn
 use rf_widgets::code::{self, CodeEvent, Diagnostic, Pos, Severity};
 use rf_widgets::skin::{self, Scheme, Skin};
 use rf_widgets::toast::ToastKind;
-use rf_widgets::{Widgets, check, radio, slider};
+use rf_widgets::{Widgets, check, radio, select, slider};
 use std::collections::{HashMap, VecDeque};
 use renderfi::time::Instant;
 use std::time::Duration;
@@ -62,6 +62,18 @@ pub const SIZE: (f32, f32) = (1280.0, 820.0);
 const CHECK_SIZE: (f32, f32) = (900.0, 500.0);
 /// The media signals the app keeps (the modern/media demo reads them).
 pub const MEDIA_SIGNALS: [(&str, &str); 3] = [("compact", "(width < 900px)"), ("portrait", "(orientation: portrait)"), ("touch", "(pointer: coarse)")];
+/// A narrow screen (a phone, a narrow window): the list of demos is in a
+/// drawer, and Copy CSS and Dark are in that drawer too (with a select
+/// for the skin: the switch of the header is too wide).
+/// The `@media` rules of showcase.rfml use the same width. It is the
+/// width of the window, never the platform: a narrow desktop window and
+/// a phone's browser get the same layout.
+pub const NARROW: &str = "(max-width: 720px)";
+/// The media signal of [`NARROW`] (its value is at `media.showcase.narrow`).
+const NARROW_SIGNAL: &str = "showcase.narrow";
+/// The nodes that go into the drawer `#nav` on a narrow screen, and the
+/// node they go into.
+const NARROW_MOVES: [(&str, &str); 3] = [("side", "nav"), ("copycss", "nav-look"), ("dark", "nav-look")];
 
 /// Something only the window can do. (Copy and paste in the editors need
 /// nothing here: the window's `AppWindow` serves the clipboard.)
@@ -174,6 +186,11 @@ pub struct Showcase {
     /// The name of the chosen skin in the switch: a skin's name, or
     /// `platform` (the skin made for the running system).
     skin_choice: String,
+    /// The window is narrow ([`NARROW`]): the list is in the drawer.
+    narrow: bool,
+    /// The nodes moved into the drawer, with their parent and their place
+    /// in it before the move.
+    homes: Vec<(NodeId, NodeId, usize)>,
 }
 
 /// The skin with this name: a built-in skin's name, or `platform` (the
@@ -260,6 +277,7 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
     let widgets = Widgets::new(ui).expect("widgets");
     let skin_choice = if skin_named(skin_name).is_some() { skin_name } else { skin.name() };
     radio::set_value(ui, find(ui, "skin"), skin_choice).expect("skin switch");
+    select::set_value(ui, find(ui, "skin-pick"), skin_choice).expect("skin select");
     check::set_checked(ui, find(ui, "dark"), scheme == Scheme::Dark).expect("scheme switch");
     let reduced = ui.reduced_motion();
     check::set_checked(ui, find(ui, "reduced"), reduced).expect("reduced motion switch");
@@ -290,6 +308,8 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
         extras,
         parity: parity_demo::ParityDemo::default(),
         skin_choice: skin_choice.to_string(),
+        narrow: false,
+        homes: Vec::new(),
     };
     show.set_reduced(ui, reduced);
     show.assist.attach(ui, show.nodes.css, rf_complete::Language::Css);
@@ -306,6 +326,9 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
     for (name, query) in MEDIA_SIGNALS {
         ui.set_media_signal(name, query).expect("a media signal");
     }
+    // (the layout follows it after the first update, in `frame`: before
+    // it the window has no size yet)
+    ui.set_media_signal(NARROW_SIGNAL, NARROW).expect("the narrow signal");
     math_demo::init(ui);
     show.open(ui, 0);
     show
@@ -464,6 +487,9 @@ impl Showcase {
         (self.skin, self.scheme, self.skin_choice) = (skin, scheme, name.to_string());
         if let Some(n) = ui.find("skin") {
             let _ = radio::set_value(ui, n, name);
+        }
+        if let Some(n) = ui.find("skin-pick") {
+            let _ = select::set_value(ui, n, name);
         }
         if let Some(n) = ui.find("dark") {
             let _ = check::set_checked(ui, n, scheme == Scheme::Dark);
@@ -784,6 +810,11 @@ impl Showcase {
         changed |= self.parity.frame(ui);
         changed |= self.widgets.frame(ui);
         changed |= self.show_idle(ui);
+        let narrow = ui.data(&format!("media.{NARROW_SIGNAL}")) == Some(&renderfi::Value::Bool(true));
+        if narrow != self.narrow {
+            self.set_narrow(ui, narrow);
+            changed = true;
+        }
         let made = self.widgets.take_actions();
         let made: Vec<Action> = made.into_iter().chain(ui.take_actions()).collect();
         if !made.is_empty() {
@@ -814,6 +845,8 @@ impl Showcase {
         if let Some(id) = name.strip_prefix("open:") {
             if let Some(i) = demos::find(id) {
                 self.open(ui, i);
+                // a narrow screen: the drawer and the code sheet close, the demo shows
+                self.close_overlays(ui);
             }
             return true;
         }
@@ -876,7 +909,8 @@ impl Showcase {
                 self.set_reduced(ui, on);
             }
             ("app.skin", "change") => {
-                let name = radio::value(ui, a.node);
+                // the switch of the header, or the select of the drawer
+                let name = if ui.find("skin-pick") == Some(a.node) { select::value(ui, a.node) } else { radio::value(ui, a.node) };
                 self.set_skin(ui, &name, self.scheme);
             }
             ("app.copycss", "click") => {
@@ -910,11 +944,74 @@ impl Showcase {
                 }
             }
             ("app.inspector", "click") => self.effects.push(Effect::Inspector),
+            // a narrow screen: the menu button and the drawer's close button
+            ("app.menu", "click") => {
+                if let Some(nav) = ui.find("nav") {
+                    let open = !rf_widgets::drawer::is_open(ui, nav);
+                    let _ = self.widgets.set_drawer_open(ui, nav, open);
+                }
+            }
+            // a narrow screen: the code as a sheet over the window
+            ("app.code-sheet", "click") => {
+                if let Some(main) = ui.find("main") {
+                    let _ = ui.toggle_class(main, "sheet");
+                }
+            }
             ("edit.css", _) => self.edited(ui, Source::Css),
             ("edit.markup", _) => self.edited(ui, Source::Markup),
             _ => return false,
         }
         true
+    }
+
+    /// The window is narrow ([`NARROW`]) or no longer: the list of demos
+    /// and the skin switch, Copy CSS and Dark go into the drawer `#nav`,
+    /// or back to their places. The rest of the narrow layout is CSS (the
+    /// `@media` rules of showcase.rfml).
+    fn set_narrow(&mut self, ui: &mut Ui, narrow: bool) {
+        self.narrow = narrow;
+        if narrow {
+            // (the places first: the moves change them)
+            self.homes = NARROW_MOVES
+                .iter()
+                .filter_map(|(id, _)| {
+                    let node = ui.find(id)?;
+                    let home = ui.context().node(node)?.parent?;
+                    Some((node, home, siblings(ui, node).iter().position(|&c| c == node)?))
+                })
+                .collect();
+            for (id, into) in NARROW_MOVES {
+                let (Some(node), Some(into)) = (ui.find(id), ui.find(into)) else { continue };
+                // the list after the drawer's head, the rest at the end
+                let r = if id == "side" { ui.insert_child(into, 1, node) } else { ui.append_child(into, node) };
+                debug_assert!(r.is_ok(), "move #{id}: {r:?}");
+            }
+        } else {
+            self.close_overlays(ui);
+            let mut homes = std::mem::take(&mut self.homes);
+            homes.sort_by_key(|&(_, _, at)| at);
+            for (node, home, at) in homes {
+                let r = ui.insert_child(home, at, node);
+                debug_assert!(r.is_ok(), "move back: {r:?}");
+            }
+        }
+    }
+
+    /// The window is narrow (see [`NARROW`]).
+    pub fn is_narrow(&self) -> bool {
+        self.narrow
+    }
+
+    /// Close the drawer of the list and the code sheet (a narrow screen).
+    fn close_overlays(&mut self, ui: &mut Ui) {
+        if let Some(nav) = ui.find("nav")
+            && rf_widgets::drawer::is_open(ui, nav)
+        {
+            let _ = self.widgets.set_drawer_open(ui, nav, false);
+        }
+        if let Some(main) = ui.find("main") {
+            let _ = ui.set_class(main, "sheet", false);
+        }
     }
 
     /// An editor's events: a change waits for [`DEBOUNCE`] seconds of

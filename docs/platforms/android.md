@@ -188,8 +188,10 @@ store of the cache needs the folder from `Context.getCacheDir()`
 
 1. The product viewer (`web-3d`): the knot turns at the display's rate; a
    finger turns it; turn the phone: the layout follows, upright.
-2. The showcase: the list scrolls with a finger; the text demo shows emoji;
-   the filter field shows a keyboard with a Search key.
+2. The showcase: the menu button opens the list of demos as a drawer (a
+   swipe, a tap beside it, Back or a choice closes it); the list scrolls
+   with a finger; the text demo shows emoji; the filter field shows a
+   keyboard with a Search key.
 3. A text field: `type="email"` shows `@`, `inputmode="numeric"` the number
    pad, a password field hides the text.
 4. Dark mode in the quick settings: the app follows.
