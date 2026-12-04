@@ -599,7 +599,7 @@ box #root [0 0 860x640]
             toggle #anim-autokey [1056.1094 273 58.6875x20] on-change="anim.autokey" text="Auto Key" text-key="anim.autokey" tooltip="Moving, turning or scaling an object puts keys at the current frame" tooltip-key="tip.anim-autokey" shown="Auto Key"
               toggle-track [1056.1094 276 26x14] part="track"
                 toggle-knob [1057.1094 277 12x12] part="knob"
-              check-label [1088.1094 268 26.6875x30] part="label" text="Auto Key" text-key="anim.autokey" shown="Auto Key"
+              check-label [1088.1094 275.5 26.6875x15] part="label" text="Auto Key" text-key="anim.autokey" shown="Auto Key"
           timeline #timeline .tl-plain .tl [0 298 860x320]
             box #tl-left-300 .tl-left [0 298 420x320]
               box .tl-info [0 298 420x30]
