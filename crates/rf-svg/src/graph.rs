@@ -180,6 +180,9 @@ pub struct Primitive {
 pub struct FilterGraph {
     /// The filter region `[x, y, w, h]` in px.
     pub region: [f32; 4],
+    /// Where the user space starts: the corner of the box (for a CSS box
+    /// its border box). Noise is made in user space.
+    pub user: [f32; 2],
     pub prims: Vec<Primitive>,
 }
 
@@ -271,7 +274,8 @@ impl Units {
             // (in f64: 120% of 100 is 120, not 120.00001)
             Some((part * self.bbox[2 + axis] as f64 + if position { self.bbox[axis] as f64 } else { 0.0 }) as f32)
         } else {
-            length(v, self.viewport[axis] as f64).map(|v| v as f32)
+            // (the user space of a CSS box starts at its corner)
+            length(v, self.viewport[axis] as f64).map(|v| v as f32 + if position { self.bbox[axis] } else { 0.0 })
         }
     }
 
@@ -289,7 +293,7 @@ impl Units {
     /// A point of a light source.
     fn point(&self, el: &Raw, names: [&str; 3]) -> [f32; 3] {
         let v = names.map(|n| el.num(n).unwrap_or(0.0));
-        if self.prim_box { [self.bbox[0] + v[0] * self.bbox[2], self.bbox[1] + v[1] * self.bbox[3], self.len_any(v[2])] } else { v }
+        if self.prim_box { [self.bbox[0] + v[0] * self.bbox[2], self.bbox[1] + v[1] * self.bbox[3], self.len_any(v[2])] } else { [self.bbox[0] + v[0], self.bbox[1] + v[1], v[2]] }
     }
 }
 
@@ -584,7 +588,7 @@ impl FilterDef {
             }
             prims.push(Primitive { kind, rect, linear: linear_of(el, filter_linear) });
         }
-        FilterGraph { region, prims }
+        FilterGraph { region, user: [bbox[0], bbox[1]], prims }
     }
 }
 
@@ -675,7 +679,9 @@ mod tests {
         assert!(!g.prims[0].linear);
 
         let g = graph("<filter id='f' filterUnits='userSpaceOnUse' x='5' y='6' width='50%' height='40'><feFlood flood-color='#ff0000' flood-opacity='0.5'/></filter>", [10.0, 20.0, 100.0, 50.0]);
-        assert_eq!(g.region, [5.0, 6.0, 400.0, 40.0]);
+        // (the user space of the box starts at its corner)
+        assert_eq!(g.region, [15.0, 26.0, 400.0, 40.0]);
+        assert_eq!(g.user, [10.0, 20.0]);
         assert_eq!(g.prims[0].kind, Kind::Flood { color: [1.0, 0.0, 0.0, 0.5] });
     }
 

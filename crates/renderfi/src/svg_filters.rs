@@ -41,6 +41,9 @@ pub(crate) struct Def {
     source: Arc<str>,
 }
 
+/// The picture of an element for `feImage href="#id"`. `None`: no such element.
+type ElementPicture = Option<Arc<Picture>>;
+
 /// What a graph was made for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct GraphKey {
@@ -69,7 +72,7 @@ pub(crate) struct SvgFilters {
     graphs: RefCell<FastMap<GraphKey, Arc<GraphOp>>>,
     /// The pictures of elements that `feImage href="#id"` draws, by the
     /// document's number and the id. `None`: no such element.
-    elements: RefCell<FastMap<(u64, String), Option<Arc<Picture>>>>,
+    elements: RefCell<FastMap<(u64, String), ElementPicture>>,
 }
 
 impl SvgFilters {

@@ -488,7 +488,7 @@ impl Compiler<'_> {
                 let mut freq = *base;
                 let stitch = stitch.then(|| {
                     // the frequencies that fit the tile a whole number of times
-                    let tile = p.rect;
+                    let tile = [p.rect[0] - graph.user[0], p.rect[1] - graph.user[1], p.rect[2], p.rect[3]];
                     for (f, size) in freq.iter_mut().zip([tile[2], tile[3]]) {
                         if *f != 0.0 && size > 0.0 {
                             let lo = (size * *f).floor() / size;
@@ -500,7 +500,9 @@ impl Compiler<'_> {
                     [tile[0] * freq[0] + PERLIN_N + w, tile[1] * freq[1] + PERLIN_N + h, w, h]
                 });
                 let seed = seed.round().clamp(-2.0e9, 2.0e9) as i32;
-                self.push(Op::Turbulence { origin: o, freq: [freq[0] / s, freq[1] / s], octaves: (*octaves).min(MAX_OCTAVES), seed, fractal: *fractal, stitch }, None, None, rect, mine)
+                // (the noise's point (0, 0) is where the user space starts)
+                let origin = [o[0] + graph.user[0] * s, o[1] + graph.user[1] * s];
+                self.push(Op::Turbulence { origin, freq: [freq[0] / s, freq[1] / s], octaves: (*octaves).min(MAX_OCTAVES), seed, fractal: *fractal, stitch }, None, None, rect, mine)
             }
             Kind::DisplacementMap { input, map, scale, x, y } => {
                 let (a, b) = (self.input(*input), self.input(*map));

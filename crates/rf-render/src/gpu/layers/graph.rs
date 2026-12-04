@@ -257,8 +257,8 @@ impl Builder {
             *slot = out;
             Some(())
         };
-        for axis in 0..2 {
-            for _ in 0..levels[axis] {
+        for (axis, &n) in levels.iter().enumerate() {
+            for _ in 0..n {
                 let (nw, nh, scale) = if axis == 0 { (w.div_ceil(2), h, [2.0, 1.0]) } else { (w, h.div_ceil(2), [1.0, 2.0]) };
                 let param = self.params([scale[0], scale[1], 0.0, 0.0], texels(w, h), [0.0; 4], [0.0; 4], None)?;
                 pass(self, &mut slot, [nw, nh], Instance { rect: texels(nw, nh), color0: UNTINTED, kind: KIND_LAYER, uv: [param, edge], ..Instance::default() })?;
