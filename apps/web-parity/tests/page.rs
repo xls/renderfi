@@ -39,7 +39,7 @@ fn page_in(size: (f32, f32), scheme: ColorScheme) -> Ui {
 }
 
 fn flag(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|v| !v.is_empty() && v != "0")
+    rf_util::env::flag(name) == Some(true)
 }
 
 fn node(ui: &Ui, id: &str) -> NodeId {
@@ -375,7 +375,7 @@ fn the_last_field_scrolls_above_the_keyboard() {
 /// The picture of the page, for a look (not a golden).
 #[test]
 fn picture() {
-    if let Ok(png) = std::env::var("RF_PAGE_PNG") {
+    if let Some(png) = rf_util::env::text("RF_PAGE_PNG") {
         let mut ui = page_in(TALL, if flag("RF_PAGE_DARK") { ColorScheme::Dark } else { ColorScheme::Light });
         let h = ui.layout(ui.select("html").unwrap()[0]).unwrap().content_size.1.ceil() as u32;
         ui.render_to_image(std::path::Path::new(&png), &renderfi::ImageOptions::new(TALL.0 as u32, h)).unwrap();

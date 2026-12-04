@@ -869,5 +869,6 @@ dependencies = [
  "rf-bundle",
  "rf-layout",
  "rf-platform",
+ "rf-util",
  "rf-widgets",
 ]

@@ -27,3 +27,4 @@ rf-app = { path = "../../crates/rf-app" }
 [dev-dependencies]
 renderfi = { path = "../../crates/renderfi", features = ["cpu-renderer"] }
 rf-layout = { path = "../../crates/rf-layout" }
+rf-util = { path = "../../crates/rf-util" }
