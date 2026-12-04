@@ -53,8 +53,10 @@ fn run(t: &mut Test, seconds: f64) {
     }
 }
 
+/// The slide out of every closing toast ends (a pile that is cleared
+/// staggers its toasts).
 fn finish_closing(t: &mut Test) {
-    t.advance(TOAST_CLOSE_TIME + 0.01);
+    t.advance(TOAST_CLOSE_TIME + 4.0 * rf_widgets::toast::CLEAR_STAGGER);
     t.frame();
 }
 
@@ -80,6 +82,7 @@ fn toasts_of_one_group_make_a_pile_that_opens_and_clears() {
     assert!(events(&a.0, "mail").is_empty(), "the click opened the pile: {:?}", a.names());
     assert!(t.ui.has_class(pile, "expanded") && !t.ui.has_class(pile, "stacked"));
     assert_eq!(t.ui.get(pile, "expanded"), Ok(Value::Bool(true)));
+    run(&mut t, 0.6); // (the toasts slide to their places)
     let ys: Vec<f32> = ids.iter().map(|&n| t.ui.screen_rect(n).unwrap().y).collect();
     assert!(ys[2] < ys[1] && ys[1] < ys[0], "a list, newest at the top: {ys:?}");
     // a click on a toast of the open pile is the app's
@@ -350,6 +353,157 @@ fn every_skin_draws_the_toaster_dark_and_light() {
                     assert!(warnings.is_empty(), "{name} open: {warnings:#?}");
                 }
             }
+        }
+    }
+}
+
+// ---- motion -----------------------------------------------------------------------
+
+/// Where `n` is drawn now (glides, motion values and transforms count).
+fn drawn_y(t: &Test, n: NodeId) -> f32 {
+    renderfi::map_rect(&t.ui.node_to_screen(n).unwrap(), &t.ui.layout(n).unwrap().rect).y
+}
+
+/// Frames of 16 ms for `seconds`; `f` sees each frame.
+fn frames(t: &mut Test, seconds: f64, mut f: impl FnMut(&Test)) {
+    for _ in 0..(seconds / 0.016) as usize {
+        t.advance(0.016);
+        f(t);
+    }
+}
+
+/// The values only grow (`up`), or only shrink, with a little room for rounding.
+fn monotonic(values: &[f32], up: bool) -> bool {
+    values.windows(2).all(|w| if up { w[1] >= w[0] - 0.5 } else { w[1] <= w[0] + 0.5 })
+}
+
+fn opacity(t: &Test, n: NodeId) -> f32 {
+    t.ui.computed(n, "opacity").and_then(|v| v.as_f32()).unwrap()
+}
+
+#[test]
+fn a_pile_slides_open_and_closed() {
+    let mut t = open((800.0, 600.0));
+    let ids: Vec<NodeId> = ["one", "two", "three"].iter().map(|s| mail(&mut t, s)).collect();
+    run(&mut t, 1.0);
+    let pile = t.app.toast_group_of(ids[0]).unwrap();
+    let head = child(&t, pile, "toast-group-head");
+    // open: the oldest slides down from under the newest; the order stays; the header fades in
+    t.click(center(&t, ids[2]));
+    let mut rel = vec![drawn_y(&t, ids[0]) - drawn_y(&t, ids[2])];
+    let mut fade = vec![opacity(&t, head)];
+    frames(&mut t, 0.8, |t| {
+        let (a, b, c) = (drawn_y(t, ids[0]), drawn_y(t, ids[1]), drawn_y(t, ids[2]));
+        assert!(c <= b + 0.5 && b <= a + 0.5, "the order of the list holds in every frame: {a} {b} {c}");
+        rel.push(a - c);
+        fade.push(opacity(t, head));
+    });
+    assert!(rel.len() > 10 && rel[1] < rel[rel.len() - 1] - 20.0, "it moves over frames: {rel:?}");
+    assert!(monotonic(&rel, true), "down only: {rel:?}");
+    let still = t.ui.screen_rect(ids[0]).unwrap().y - t.ui.screen_rect(ids[2]).unwrap().y;
+    assert!((rel[rel.len() - 1] - still).abs() < 0.5, "it ends at its place in the list: {rel:?} {still}");
+    assert!(monotonic(&fade, true) && fade[0] < 0.5 && fade[fade.len() - 1] == 1.0, "the header fades in: {fade:?}");
+    // close: back under the newest; the header fades out
+    let less = child(&t, head, "toast-less");
+    t.click(center(&t, less));
+    let mut rel = vec![drawn_y(&t, ids[0]) - drawn_y(&t, ids[2])];
+    let mut fade = vec![];
+    frames(&mut t, 0.8, |t| {
+        rel.push(drawn_y(t, ids[0]) - drawn_y(t, ids[2]));
+        fade.push(opacity(t, head));
+    });
+    assert!(rel[1] > rel[rel.len() - 1] + 20.0, "it moves over frames: {rel:?}");
+    assert!(monotonic(&rel, false), "up only: {rel:?}");
+    assert!(rel[rel.len() - 1] < 16.0, "it ends under the newest, peeking out: {rel:?}");
+    assert!(monotonic(&fade, false) && fade[fade.len() - 1] == 0.0, "the header fades out: {fade:?}");
+}
+
+#[test]
+fn toasts_glide_into_the_gap_and_make_room() {
+    let mut t = open((800.0, 600.0));
+    let spec = ToastSpec { text: "Saved", on_event: "saved", ..Default::default() };
+    let a = t.app.show_toast(&mut t.ui, &spec).unwrap();
+    run(&mut t, 0.6);
+    // a new toast: the one there moves up to make room (bottom right: the newest at the bottom)
+    let b = t.app.show_toast(&mut t.ui, &spec).unwrap();
+    let mut ys = vec![drawn_y(&t, a)];
+    frames(&mut t, 0.6, |t| ys.push(drawn_y(t, a)));
+    assert!(ys[1] > ys[ys.len() - 1] + 10.0 && monotonic(&ys, false), "up only, over frames: {ys:?}");
+    assert!((ys[ys.len() - 1] - t.ui.screen_rect(a).unwrap().y).abs() < 0.5);
+    // the new one closes: the other moves down into its place; the close event comes once
+    t.take_log();
+    t.click(center(&t, child(&t, b, "toast-close")));
+    assert_eq!(t.ui.get(b, "inert"), Ok(Value::Bool(true)), "a closing toast takes no input");
+    let mut ys = vec![drawn_y(&t, a)];
+    frames(&mut t, 0.6, |t| ys.push(drawn_y(t, a)));
+    assert!(ys[1] < ys[ys.len() - 1] - 10.0 && monotonic(&ys, true), "down only, over frames: {ys:?}");
+    assert!((ys[ys.len() - 1] - t.ui.screen_rect(a).unwrap().y).abs() < 0.5);
+    assert!(t.ui.context().node(b).is_none());
+    let closes = t.take_log().iter().filter(|x| &*x.name == "saved" && x.event == "close").count();
+    assert_eq!(closes, 1, "one close event");
+    // Clear all: the cards leave one after the other, the newest first; the first toast moves back
+    let ids: Vec<NodeId> = ["one", "two", "three"].iter().map(|s| mail(&mut t, s)).collect();
+    assert!(t.app.expand_toast_group(&mut t.ui, "mail", true));
+    run(&mut t, 0.6);
+    let pile = t.app.toast_group_of(ids[0]).unwrap();
+    let head = child(&t, pile, "toast-group-head");
+    t.click(center(&t, child(&t, head, "toast-clear")));
+    let delays: Vec<Value> = ids.iter().map(|&n| t.ui.get(n, "animation-delay").unwrap_or(Value::Null)).collect();
+    assert!(delays[2] != delays[1] && delays[1] != delays[0], "staggered: {delays:?}");
+    let mut ys = vec![drawn_y(&t, a)];
+    frames(&mut t, 0.8, |t| ys.push(drawn_y(t, a)));
+    assert!(monotonic(&ys, true), "the first toast moves back down without a jump: {ys:?}");
+    assert_eq!(t.app.toasts(), [a]);
+    assert!(ids.iter().all(|&n| t.ui.context().node(n).is_none()) && t.ui.context().node(pile).is_none());
+}
+
+#[test]
+fn less_motion_puts_toasts_in_place_at_once() {
+    let mut t = open((800.0, 600.0));
+    t.ui.set_reduced_motion(true);
+    let ids: Vec<NodeId> = ["one", "two", "three"].iter().map(|s| mail(&mut t, s)).collect();
+    t.frame();
+    t.click(center(&t, ids[2]));
+    t.advance(0.016);
+    let rel = drawn_y(&t, ids[0]) - drawn_y(&t, ids[2]);
+    let still = t.ui.screen_rect(ids[0]).unwrap().y - t.ui.screen_rect(ids[2]).unwrap().y;
+    assert!((rel - still).abs() < 0.5 && still > 100.0, "open at once: {rel} {still}");
+    // a toast that closes goes at once
+    t.app.dismiss_toast(&mut t.ui, ids[1]);
+    t.advance(0.016);
+    assert!(t.ui.context().node(ids[1]).is_none());
+}
+
+/// Every skin, dark and light, over a busy background: an open pile shows
+/// its header as pills with a backing, and its close button does not
+/// cover them. The pictures go to out/toasts.
+#[test]
+fn the_header_of_an_open_pile_is_readable_in_every_skin() {
+    let busy = r#"<box id="root" style="flex-direction: column; padding: 10; gap: 4; background-color: var(--rf-bg, #1e1f22)">
+        <box style="flex-direction: row; gap: 6; justify-content: flex-end"><button>Default</button><button>Harbor</button><button>Liquid Glass</button><button>Platform</button><checkbox checked="true">Dark</checkbox></box>
+        <text style="font-size: 28; align-self: flex-end">Busy header text under the toasts</text></box>"#;
+    for s in Skin::ALL {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let mut t = TestApp::markup(busy, (900.0, 600.0));
+            skin::set(&mut t.ui, s).unwrap();
+            skin::set_scheme(&mut t.ui, scheme);
+            t.app.set_toast_placement(&mut t.ui, Some(ToastPlacement::TopRight)).unwrap();
+            let ids: Vec<NodeId> = ["one", "two", "three"].iter().map(|s| mail(&mut t, s)).collect();
+            run(&mut t, 0.5);
+            t.click(center(&t, ids[2]));
+            run(&mut t, 0.8);
+            let pile = t.app.toast_group_of(ids[0]).unwrap();
+            let head = child(&t, pile, "toast-group-head");
+            let title_node = child(&t, head, "toast-group-title");
+            let title = t.ui.screen_rect(title_node).unwrap();
+            let close = t.ui.screen_rect(child(&t, ids[2], "toast-close")).unwrap();
+            let apart = close.y >= title.y + title.height || close.x >= title.x + title.width || close.y + close.height <= title.y;
+            assert!(apart, "{} {}: the close button covers the title: {close:?} {title:?}", s.name(), scheme.class());
+            let bg = t.ui.computed(title_node, "background-color").unwrap();
+            assert!(matches!(bg, Value::Color(c) if c & 0xff != 0), "{} {}: the title has a backing: {bg:?}", s.name(), scheme.class());
+            t.save_screenshot(&out_dir().join(format!("pile-header-{}-{}.png", s.name(), scheme.class())));
+            let w = t.ui.take_warnings();
+            assert!(w.is_empty(), "{}: {w:#?}", s.name());
         }
     }
 }

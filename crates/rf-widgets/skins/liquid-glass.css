@@ -180,7 +180,7 @@ dialog, drawer, dock-float { background-color: var(--rf-sheet-liquid) }
 toast { background-color: var(--rf-toast-liquid) }
 toast-group.stacked > toast.behind, toast-group.stacked > toast.behind-2, toast-group.stacked > toast.behind-far {
   glass-highlight: calc(var(--rf-glass-highlight) * 0.6) }
-toast-close, toast-count, toast-less, toast-clear {
+toast-close, toast-count, toast-group-title, toast-less, toast-clear {
   material: liquid-glass; background-color: var(--rf-toast-liquid);
   glass-refraction: calc(var(--rf-glass-refraction) * 0.6); glass-edge: 4px; glass-dispersion: 0;
   glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-shade: var(--rf-glass-shade);
@@ -191,13 +191,15 @@ toolbar { background-color: var(--rf-bar-liquid); backdrop-filter: var(--rf-menu
 tab-strip, segmented { backdrop-filter: var(--rf-menu-filter) }
 /* a pressed glass lights up */
 toast, segmented, tab-strip { transition: glass-highlight 150ms ease-out }
+/* (the toasts keep their glides: one transition list) */
+toast-group > toast { transition: transform var(--rf-toast-move-time) var(--rf-toast-move-easing), glass-highlight 150ms ease-out }
 toast:active, segmented:active, tab-strip:active { glass-highlight: calc(var(--rf-glass-highlight) + 0.35) }
 
 /* ---- less glass ------------------------------------------------------------- */
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   popup, native-popup, native-popup-details, .popover, .command-palette, dialog, drawer, toast, dock-float, .titlebar, toolbar, tab-strip, segmented { material: none }
-  toast-close, toast-count, toast-less, toast-clear { material: none; background-color: var(--rf-popup) }
+  toast-close, toast-count, toast-group-title, toast-less, toast-clear { material: none; background-color: var(--rf-popup) }
   popup, native-popup, native-popup-details, .popover, .command-palette, dialog, drawer, toast, dock-float { background-color: var(--rf-popup) }
   toolbar { background-color: transparent; backdrop-filter: none }
   .sidebar { material: none }
