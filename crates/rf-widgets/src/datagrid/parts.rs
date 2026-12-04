@@ -15,7 +15,7 @@ use renderfi::{InspectBuilder, RegionPath, Value};
 
 const HEADER_VARS: &[&str] = &["--rf-grid-header-bg", "--rf-grid-header-fg", "--rf-grid-header-height", "--rf-grid-header-font-weight", "--rf-grid-line", "--rf-grid-accent", "--rf-grid-icon-sort-asc", "--rf-grid-icon-sort-desc", "--rf-icon-size"];
 const ROW_VARS: &[&str] = &["--rf-grid-row-height", "--rf-grid-bg", "--rf-grid-stripe", "--rf-grid-cell-line"];
-const CELL_VARS: &[&str] = &["--rf-grid-fg", "--rf-grid-cell-padding", "--rf-grid-cell-line", "--rf-grid-selection", "--rf-grid-selection-inactive", "--rf-grid-accent"];
+const CELL_VARS: &[&str] = &["--rf-grid-fg", "--rf-grid-cell-padding", "--rf-grid-cell-line", "--rf-grid-selection", "--rf-grid-selection-inactive", "--rf-grid-selection-radius", "--rf-grid-accent"];
 const CHECK_VARS: &[&str] = &["--rf-grid-check-size", "--rf-grid-check-radius", "--rf-grid-accent-fg", "--rf-grid-icon-check", "--rf-grid-muted"];
 const GROUP_VARS: &[&str] = &["--rf-grid-header-bg", "--rf-grid-line", "--rf-grid-muted", "--rf-grid-selection", "--rf-grid-icon-group-open", "--rf-grid-icon-group-closed", "--rf-icon-size"];
 const FOOTER_VARS: &[&str] = &["--rf-grid-header-bg", "--rf-grid-header-fg", "--rf-grid-muted", "--rf-grid-line"];
