@@ -9668,6 +9668,11 @@ impl FrameState {
         }
     }
 
+    /// True when a style reads `env()`.
+    pub(crate) fn reads_env(&self) -> bool {
+        !self.env_nodes.is_empty()
+    }
+
     /// Set what CSS `env()` reads. Only the nodes whose styles read
     /// `env()` are styled again.
     pub(crate) fn set_css_env(&mut self, css_env: rf_core::CssEnv) {

@@ -1760,11 +1760,14 @@ impl Ui {
         }
         // a new layout: scroll offsets past the end of shorter content
         // come back to it (scroll.rs)
-        if stats.relayout {
+        // (not to the layout at the end of the keyboard's slide: keyboard.rs)
+        if stats.relayout && !self.keyboard_ahead() {
             self.clamp_scroll_offsets();
         }
         // the focused field above the keyboard on the screen (keyboard.rs)
-        self.keyboard_after_layout();
+        if self.keyboard_after_layout() {
+            return self.update(width, height);
+        }
         if self.exits_pending() {
             self.exits_after_update();
         }
