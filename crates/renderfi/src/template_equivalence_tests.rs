@@ -954,6 +954,19 @@ fn templates_that_show_nothing_are_nothing() {
     same("<b class=\"e\"><repeat each={l0}></repeat></b>", &empty, "<b class=\"e\"></b>");
     same("<ul class=\"e\"></ul><show when={s0}>ab</show><p class=\"e\"></p>", &empty, "<ul class=\"e\"></ul><p class=\"e\"></p>");
     same("<div class=\"gr\"><repeat each={l0}><b class=\"e\">x</b></repeat><i class=\"e\">y</i></div>", &empty, "<div class=\"gr\"><i class=\"e\">y</i></div>");
+    // the white space next to it makes no line: the block after it starts
+    // at the top (gap 608), in a span made a block and in a div, also with
+    // the empty template in another one
+    let some = state(&[], &[false, true], &[&[]]);
+    for (twin, plain) in [
+        ("<span class=\"bk\">\n  <show when={s0}><div class=\"w\">ab</div></show>\n  <show when={s1}><div class=\"w\">cd</div></show>\n</span>", "<span class=\"bk\"><div class=\"w\">cd</div></span>"),
+        ("<span class=\"bk\"><repeat each={l0}><div class=\"w\">ab</div></repeat> <div class=\"w\">cd</div></span>", "<span class=\"bk\"><div class=\"w\">cd</div></span>"),
+        ("<span class=\"bk\"><show when={s1}><show when={s0}><b>x</b></show> <repeat each={l0}><i>y</i></repeat></show> <show when={s1}><div class=\"w\">cd</div></show></span>", "<span class=\"bk\"><div class=\"w\">cd</div></span>"),
+        ("<div class=\"k\"> <show when={s0}><b>x</b></show> <show when={s1}><div class=\"w\">cd</div></show> </div>", "<div class=\"k\"><div class=\"w\">cd</div></div>"),
+        ("<span class=\"bk\"><show when={s1}><div class=\"w\">cd</div></show> <show when={s0}><div class=\"w\">ab</div></show></span>", "<span class=\"bk\"><div class=\"w\">cd</div></span>"),
+    ] {
+        same(twin, &some, plain);
+    }
 }
 
 
@@ -984,7 +997,7 @@ impl Gen<'_> {
         self.budget = self.budget.saturating_sub(1);
         // (a flex row only among blocks and text, not in a template: a
         // template of only it is a block, see the module docs)
-        Some(match self.r.below(if ctx == Ctx::Block { 9 } else { 3 }) {
+        Some(match self.r.below(if ctx == Ctx::Block { 10 } else { 3 }) {
             0 => {
                 // (with inline content beside the blocks: a template of
                 // only blocks among text is a block, see the module docs)
@@ -1004,6 +1017,7 @@ impl Gen<'_> {
             5 => self.empty_value_row(),
             6 => self.chip_after_block(),
             7 => self.lone_chip(),
+            8 => self.blank_between_blocks(),
             _ => self.blocks_then_inline_rows(),
         })
     }
@@ -1073,6 +1087,28 @@ impl Gen<'_> {
         // (no `.e`: the parser takes the spaces alone in a box away, so the
         // written-out box would be `:empty`, which a browser's is not)
         N::El("div", if self.r.chance(50) { "fx" } else { "gr" }.into(), kids)
+    }
+
+    /// A block (a span with `display: block` or a div) of templates of one
+    /// block each with white space between them: while a template shows
+    /// nothing, the space next to it makes no line, and the next block
+    /// starts at the top (gap 608).
+    fn blank_between_blocks(&mut self) -> N {
+        let mut kids = Vec::new();
+        for i in 0..2 + self.r.below(2) {
+            if i > 0 || self.r.chance(50) {
+                kids.push(N::Txt(if self.r.chance(50) { " " } else { "\n  " }.into()));
+            }
+            let kid = N::El("div", "w".into(), vec![N::Txt(self.words())]);
+            kids.push(self.hard_template(vec![kid]));
+        }
+        if self.r.chance(50) {
+            kids.push(N::Txt(" ".into()));
+        }
+        // (no `.e`: the parser takes the spaces alone in a box away, so the
+        // written-out box would be `:empty`, which a browser's is not)
+        let (tag, c) = if self.r.chance(60) { ("span", "bk") } else { ("div", "k") };
+        N::El(tag, c.into(), kids)
     }
 
     /// A show or a repeat of `kids`.
