@@ -1122,6 +1122,8 @@ public enum Skin: Int32 {
     case platform = 4
     /// The colors of the Tokyo Night theme: deep navy with soft blue, purple and cyan.
     case tokyo = 5
+    /// The look of macOS 26: Harbor with menus, sheets, toasts and bars of glass (the glass material of renderfi, material: liquid-glass).
+    case liquidGlass = 6
     /// The C value, for the C functions.
     public var c: RfSkin { RfSkin(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.

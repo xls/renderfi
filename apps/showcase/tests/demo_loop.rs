@@ -731,7 +731,7 @@ fn the_liquid_glass_card_in_every_skin() {
         eprintln!("NOTE: no Vulkan device: the CPU only");
     }
     let (w, h) = (1280u32, 720u32);
-    let skins = [("default", Scheme::Dark), ("harbor", Scheme::Dark), ("harbor", Scheme::Light), ("mono", Scheme::Dark), ("slate", Scheme::Dark), ("tokyo", Scheme::Dark)];
+    let skins = [("default", Scheme::Dark), ("harbor", Scheme::Dark), ("liquid-glass", Scheme::Dark), ("liquid-glass", Scheme::Light), ("mono", Scheme::Dark), ("slate", Scheme::Dark), ("tokyo", Scheme::Dark)];
     for (skin, scheme) in skins {
         let name = format!("{skin}{}", if scheme == Scheme::Light { "-light" } else { "" });
         let mut t = T::open("effects/liquid-glass");
@@ -743,8 +743,8 @@ fn the_liquid_glass_card_in_every_skin() {
             t.turns(12);
             let (list, _) = t.ui().prepare_frame(w as f32, h as f32);
             let found = glass_cmds(list);
-            // (Harbor's own bars are glass too)
-            assert!(if skin == "harbor" { found.len() > 4 } else { found.len() == 4 }, "{name}: the toast, the group, the tab bar and the lens: {}", found.len());
+            // (the bars of the Liquid Glass skin are glass too)
+            assert!(if skin == "liquid-glass" { found.len() > 4 } else { found.len() == 4 }, "{name}: the toast, the group, the tab bar and the lens: {}", found.len());
             let group = found.iter().find(|g| g.shapes.len() == 3).unwrap_or_else(|| panic!("{name}: the group of three buttons"));
             assert_eq!(group.merge, 18.0);
             let gap = group.shapes[1].rect.x - (group.shapes[0].rect.x + group.shapes[0].rect.width);
