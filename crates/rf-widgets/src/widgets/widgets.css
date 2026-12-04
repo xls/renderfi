@@ -233,6 +233,11 @@ radio:checked radio-dot { opacity: 1; transform: scale(1) }
    the control's box. (:where keeps the button rule weak.) */
 :where(button) > text, check-label, radio-label, accordion-title, menu-title, select-text {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
+/* With a large font, a text or an icon that is higher than its control
+   (most controls have a fixed height) is cut at the control's content box
+   instead of running out above and below it. */
+:where(button) > text, check-label, radio-label, accordion-title, menu-title, select-text, select-arrow,
+combo-input, date-input, time-segment, time-separator { max-height: 100% }
 
 /* segmented: a thumb slides under the chosen segment (the segments are
    positioned, so they are drawn after the absolute thumb, as on the web) */
