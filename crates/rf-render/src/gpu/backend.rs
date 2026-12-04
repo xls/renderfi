@@ -184,6 +184,11 @@ pub struct RenderStats {
     pub buffer_bytes: usize,
     /// "layer bytes": bytes of the textures that kept layers hold now.
     pub layer_bytes: usize,
+    /// "glass": sheets of the glass material drawn (`material:
+    /// liquid-glass`: one for a node, one for a glass group with all its
+    /// shapes). Each is one instance; it adds passes only for the blur of
+    /// its backdrop, and none while that backdrop is kept.
+    pub glass: usize,
 }
 
 impl FrameStats {
@@ -213,6 +218,7 @@ impl FrameStats {
             instances: b.instances,
             buffer_bytes: self.bytes_written,
             layer_bytes: b.layer_bytes,
+            glass: b.glass,
         }
     }
 
