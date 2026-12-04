@@ -113,9 +113,35 @@ fn functions<'a>(property: &str, s: &'a str) -> Result<Vec<(&'a str, &'a str)>, 
 /// picture is the same: such a blur is far wider than any window.
 pub const MAX_BLUR: f32 = 10_000.0;
 
+/// The text of a `url()` in a `filter` list (`#glass`, `effects.svg#goo`),
+/// as a number: a filter function stays a small `Copy` value. The texts
+/// are kept for the life of the program (a page names few filters).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FilterUrl(u32);
+
+static FILTER_URLS: std::sync::RwLock<Vec<std::sync::Arc<str>>> = std::sync::RwLock::new(Vec::new());
+
+impl FilterUrl {
+    pub fn new(url: &str) -> FilterUrl {
+        let mut urls = FILTER_URLS.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = urls.iter().position(|u| &**u == url) {
+            return FilterUrl(i as u32);
+        }
+        urls.push(url.into());
+        FilterUrl(urls.len() as u32 - 1)
+    }
+
+    /// The text between the brackets, without quotes.
+    pub fn text(self) -> std::sync::Arc<str> {
+        FILTER_URLS.read().unwrap_or_else(|e| e.into_inner())[self.0 as usize].clone()
+    }
+}
+
 /// One function of a `filter` or `backdrop-filter` list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FilterFn {
+    /// `url(#id)` or `url(file.svg#id)`: an SVG `<filter>` element.
+    Url(FilterUrl),
     /// The standard deviation in px.
     Blur(f32),
     Brightness(f32),
@@ -136,6 +162,7 @@ impl FilterFn {
     /// missing function counts as in a transition).
     pub fn identity(&self) -> FilterFn {
         match self {
+            FilterFn::Url(u) => FilterFn::Url(*u),
             FilterFn::Blur(_) => FilterFn::Blur(0.0),
             FilterFn::Brightness(_) => FilterFn::Brightness(1.0),
             FilterFn::Contrast(_) => FilterFn::Contrast(1.0),
@@ -153,6 +180,8 @@ impl FilterFn {
     fn mix(&self, to: &FilterFn, t: f32) -> Option<FilterFn> {
         use FilterFn::*;
         Some(match (*self, *to) {
+            // (the same filter: nothing to blend; another one switches)
+            (Url(a), Url(b)) if a == b => Url(a),
             (Blur(a), Blur(b)) => Blur(lerp(a, b, t).max(0.0)),
             (Brightness(a), Brightness(b)) => Brightness(lerp(a, b, t).max(0.0)),
             (Contrast(a), Contrast(b)) => Contrast(lerp(a, b, t).max(0.0)),
@@ -183,7 +212,9 @@ impl FilterList {
     /// `none`, or functions separated by spaces: `blur(4px)`,
     /// `brightness(1.2)`, `contrast(90%)`, `grayscale(1)`, `sepia(50%)`,
     /// `saturate(1.8)`, `hue-rotate(90deg)`, `invert(1)`, `opacity(0.5)`,
-    /// `drop-shadow(2px 4px 6px #0008)`. The error says what is wrong.
+    /// `drop-shadow(2px 4px 6px #0008)`, and `url(#id)` or
+    /// `url(file.svg#id)` for an SVG `<filter>` element. The error says
+    /// what is wrong.
     pub fn parse_as(property: &str, s: &str) -> Result<FilterList, String> {
         let s = s.trim();
         if s.is_empty() || s.eq_ignore_ascii_case("none") {
@@ -205,6 +236,13 @@ impl FilterList {
             };
             let px = |t: &str| t.strip_suffix("px").unwrap_or(t).trim().parse::<f32>().ok().filter(|v| v.is_finite());
             list.push(match name {
+                "url" => {
+                    let url = args.trim_matches(['"', '\'']).trim();
+                    if !url.contains('#') || url.ends_with('#') {
+                        return Err(format!("{property}: 'url({args})' names no element: write url(#id) or url(file.svg#id)"));
+                    }
+                    FilterFn::Url(FilterUrl::new(url))
+                }
                 "blur" => FilterFn::Blur(if args.is_empty() { 0.0 } else { px(args).filter(|v| *v >= 0.0).ok_or_else(bad)?.min(MAX_BLUR) }),
                 "brightness" => FilterFn::Brightness(amount(1.0, f32::MAX)?),
                 "contrast" => FilterFn::Contrast(amount(1.0, f32::MAX)?),
@@ -227,7 +265,7 @@ impl FilterList {
                     }
                     FilterFn::DropShadow { dx: nums[0], dy: nums[1], blur: nums.get(2).copied().unwrap_or(0.0).clamp(0.0, MAX_BLUR), color: color.unwrap_or_else(crate::color::current) }
                 }
-                _ => return Err(format!("{property}: '{name}' is not one of blur, brightness, contrast, grayscale, sepia, saturate, hue-rotate, invert, opacity, drop-shadow")),
+                _ => return Err(format!("{property}: '{name}' is not one of blur, brightness, contrast, grayscale, sepia, saturate, hue-rotate, invert, opacity, drop-shadow, url")),
             });
         }
         Ok(FilterList(list))

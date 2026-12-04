@@ -1629,6 +1629,9 @@ pub(crate) struct FrameState {
     attached: FastSet<NodeId>,
     /// SVG documents with a `clipPath`, by name, for `clip-path: url()`.
     pub(crate) clip_svgs: FastMap<String, Arc<str>>,
+    /// The SVG `<filter>` elements that `filter: url(#id)` and
+    /// `backdrop-filter: url(#id)` can name (svg_filters.rs).
+    pub(crate) svg_filters: crate::svg_filters::SvgFilters,
     /// The shapes of `clip-path: url()` made so far: (url, box size) to
     /// the shape (`None`: no such `clipPath`).
     clip_urls: RefCell<ClipUrls>,
@@ -10390,7 +10393,7 @@ impl FrameState {
         if cs.paint.deco.is_some() || cs.paint.effects.is_some() {
             let known = crate::vectors::Pictures { pixels: pass.inputs.images, vectors: pass.inputs.vectors };
             let (missing, names, waiting) = (&mut self.css_missing, &mut self.css_names, &mut self.waiting);
-            crate::deco::css_urls(&cs.paint, self.pixel_scale, &mut |name| {
+            let mut want = |name: &str| {
                 if !names.contains(name) {
                     names.insert(name.to_string());
                 }
@@ -10399,7 +10402,10 @@ impl FrameState {
                     missing.push((id, name.to_string()));
                     wait_for(waiting, ctx, id, name);
                 }
-            });
+            };
+            crate::deco::css_urls(&cs.paint, self.pixel_scale, &mut want);
+            // (the SVG file of `filter: url(file.svg#id)`, the pictures of `feImage`)
+            crate::svg_filters::urls(&cs.paint, &self.svg_filters, &mut want);
         }
         if lacks || !self.held_decos.is_empty() {
             self.hold_decos(ctx, id, lacks, pass.inputs.images, pass.inputs.vectors);
@@ -12912,6 +12918,13 @@ impl FrameState {
                     _ => s,
                 });
                 r = [r[0] - spread, r[1] - spread, r[2] + spread, r[3] + spread];
+                // an SVG filter can put what is inside anywhere in its
+                // region (an offset, a tile, a displacement map)
+                if e.filter.0.iter().any(|f| matches!(f, rf_core::effects::FilterFn::Url(_))) {
+                    let size = (pl.rect.width, pl.rect.height);
+                    let b = self.svg_filters.bounds(&e.filter, [0.0, 0.0, size.0, size.1], size, self.window_size());
+                    r = [r[0].min(pl.rect.x + b[0]), r[1].min(pl.rect.y + b[1]), r[2].max(pl.rect.x + b[2]), r[3].max(pl.rect.y + b[3])];
+                }
             }
             if self.moved_unknown(p, pl) {
                 return false;
@@ -13959,6 +13972,44 @@ impl FrameState {
         shape
     }
 
+    /// The size of the window in px (what the last layout was made for).
+    pub(crate) fn window_size(&self) -> (f32, f32) {
+        (f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2))
+    }
+
+    /// The filter of the layer of a node and the layer's bounds: `bounds`
+    /// is the box around what the node draws (x0, y0, x1, y1 from the
+    /// corner of its border box). With an SVG filter (`filter: url(#id)`)
+    /// the bounds hold the filter's region too, and the filter's graph is
+    /// in coordinates from their corner (svg_filters.rs).
+    pub(crate) fn layer_filter(&self, l: &NodeLayout, bounds: [f32; 4], images: crate::vectors::Pictures) -> (Option<rf_render::Filter>, [f32; 4]) {
+        let Some(e) = l.style.paint.effects.as_deref().filter(|e| !e.filter.is_none()) else { return (None, bounds) };
+        if !e.filter.0.iter().any(|f| matches!(f, rf_core::effects::FilterFn::Url(_))) {
+            return (Some(crate::svg_filters::plain_filter(&e.filter)), bounds);
+        }
+        let (size, viewport) = ((l.rect.width, l.rect.height), self.window_size());
+        let b = self.svg_filters.bounds(&e.filter, bounds, size, viewport);
+        let filter = self.svg_filters.filter(&e.filter, [-b[0], -b[1], size.0, size.1], viewport, l.style.text.color, images, self.pixel_scale);
+        ((!filter.is_empty()).then_some(filter), b)
+    }
+
+    /// The `backdrop-filter` of a node with the border box `l.rect`.
+    pub(crate) fn backdrop_filter(&self, l: &NodeLayout, e: &rf_core::effects::NodeEffects, images: crate::vectors::Pictures) -> rf_render::Filter {
+        if !e.backdrop.0.iter().any(|f| matches!(f, rf_core::effects::FilterFn::Url(_))) {
+            return crate::svg_filters::plain_filter(&e.backdrop);
+        }
+        self.svg_filters.filter(&e.backdrop, [0.0, 0.0, l.rect.width, l.rect.height], self.window_size(), l.style.text.color, images, self.pixel_scale)
+    }
+
+    /// An SVG document named `name` that has a `<filter>` element (for
+    /// `filter: url()` and `backdrop-filter: url()`): the nodes are drawn
+    /// again when it is new.
+    pub(crate) fn add_filter_svg(&mut self, name: &str, source: &str) {
+        if self.svg_filters.add_source(name, source) {
+            self.invalidate();
+        }
+    }
+
     /// An SVG document named `name` that has a `clipPath` (for
     /// `clip-path: url()`).
     pub(crate) fn add_clip_svg(&mut self, name: &str, source: &str) {
@@ -14161,7 +14212,7 @@ impl FrameState {
                             versions += 1;
                             let grid = snapping.then_some(self.pixel_scale);
                             let chunk = crate::layers::Chunk { list: Arc::new(list), bounds, mask, version: versions, recorded: clock, used: clock, grid, phase, view };
-                            crate::layers::emit(&mut dl, id, &chunk, at, ps, opacity);
+                            crate::layers::emit(&mut dl, id, &chunk, at, ps, opacity, self.layer_filter(l, chunk.bounds, images));
                             chunks.insert(id, chunk);
                         }
                     }
@@ -14336,7 +14387,10 @@ impl FrameState {
                     if let Some(e) = ps.effects.as_deref() {
                         if !e.backdrop.is_none() && !l.style.text.hidden {
                             // the node names the backdrop: a GPU keeps its picture while nothing behind it changes
-                            dl.backdrop(r, crate::deco::radii(ps, &r), crate::layers::to_filter(&e.backdrop), Some(id.0));
+                            let filter = self.backdrop_filter(l, e, images);
+                            if !filter.is_empty() {
+                                dl.backdrop(r, crate::deco::radii(ps, &r), filter, Some(id.0));
+                            }
                             kept.unmovable();
                         }
                         // inset() and circle() are rounded clips
@@ -14372,7 +14426,7 @@ impl FrameState {
                             // nothing inside changed: the kept picture, and the
                             // subtree is not visited
                             chunk.used = clock;
-                            crate::layers::emit(&mut dl, id, chunk, at, ps, op);
+                            crate::layers::emit(&mut dl, id, chunk, at, ps, op, self.layer_filter(l, chunk.bounds, images));
                             kept.unmovable();
                             // (the layer's commands can be part of a kept piece)
                             if piece {

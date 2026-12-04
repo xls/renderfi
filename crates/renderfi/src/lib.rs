@@ -78,6 +78,7 @@ mod motion_events;
 mod observe;
 pub use observe::{ObserverEntry, ObserverId, ObserverInfo, ObserverKind, ObserverStats, ResizeBox};
 mod layers;
+mod svg_filters;
 mod placing;
 mod space3d;
 mod inspect;
@@ -1450,6 +1451,10 @@ impl Ui {
         if source.contains("clipPath") {
             self.frame.add_clip_svg(name, source);
         }
+        // (and a `filter` its `filter: url()` or `backdrop-filter: url()`)
+        if crate::svg_filters::has_filter(source) {
+            self.frame.add_filter_svg(name, source);
+        }
         Ok(())
     }
 
@@ -2299,6 +2304,8 @@ mod inline_box_tests;
 mod deco_tests;
 #[cfg(test)]
 mod layer_tests;
+#[cfg(test)]
+mod svg_filter_tests;
 #[cfg(test)]
 mod placing_tests;
 #[cfg(test)]

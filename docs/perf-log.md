@@ -3469,3 +3469,23 @@ Against the internet (`-- --ignored`, not in the default run; one machine, one e
 | `RF_HTTP_CACHE=0` | The HTTP cache of the process keeps nothing. |
 
 Not done: a request still parks one worker thread while it waits (up to 32 for a client). The bytes of all requests move on one thread (libcurl's multi handle), but a client with no thread per request needs a transport interface that does not block.
+
+## SVG filter graphs: `filter: url(#id)` (2026-12-04, work in progress)
+
+Status of the branch. The work stopped before it was finished: this is what another agent needs to go on.
+
+Done, with tests:
+
+- **Reading a filter** (`crates/rf-svg/src/graph.rs`): `FilterDef::parse` and `resolve` for a box. Every primitive of SVG 1.1 and `feDropShadow`, the filter region, primitive subregions, `filterUnits`, `primitiveUnits`, `color-interpolation-filters`, `in`, `in2`, `result`. Names are read without case.
+- **The plan and the CPU definition** (`crates/rf-render/src/filter_graph.rs`): `compile` makes the passes of a graph for one picture, `run` does them on the CPU. `FilterOp::Graph` is a step of a filter list, so a list can mix a graph with `blur()` and the other functions. The CPU renderer runs it for layers and for backdrops.
+- **The GPU passes** (`crates/rf-render/src/gpu/layers/graph.rs`, the `FILTERS` part of `shaders/ui.frag`): one pass per step, a new variant of the fragment shader and `PipelineKind::Filter`, so the shader of styled boxes did not grow. The code that reads pool textures is the part `POOL`, shared by `EFFECTS` and `FILTERS`. HLSL, MSL and WGSL are generated; the four backends pick the new variant. Vulkan is tested against the CPU for every primitive (`crates/rf-render/tests/gpu/filter_graph.rs`, 14 tests), and the HLSL passes the same tests through `scripts/check_hlsl_on_vulkan.sh --run`.
+- **What is kept**: a plan by graph, size and scale; the pictures of steps that do not read the source (noise, an image, and what is made of them) from frame to frame; a kept layer and a kept backdrop run no step. `BuildStats::filter_passes` and `RenderStats::filter_passes` count the steps (tests: `the_steps_that_do_not_read_the_source_run_once`, `a_kept_layer_runs_its_graph_once`). A glass over content that moves costs one pass per frame for a displacement map, not the noise and the blur again.
+- **CSS and the page** (`crates/rf-core/src/effects.rs`, `crates/renderfi/src/svg_filters.rs`): `url(#id)` and `url(file.svg#id)` in `filter` and `backdrop-filter`, the `<filter>` of an inline `<svg>` (also one with `display: none`) or of an SVG that was registered or loaded, `feImage` with a picture of the page or a `data:` URL, the layer's bounds with the filter region, culling with the region. Tests: `crates/renderfi/src/svg_filter_tests.rs` (8 tests).
+
+Not done:
+
+1. **Web probes and the comparison with Chromium.** No probe is written. Plan: four pages in `crates/renderfi/tests/web_probes/` (liquid glass with `feImage` + `feDisplacementMap` + `feSpecularLighting` as a `backdrop-filter`, a drop shadow, a duotone, the goo), a check `pixel x y ~ 0xRRGGBB n` (within n per channel) in `web_probes.rs`, and the samples from `chromium --headless=new --screenshot`. Noise will not match Chromium pixel for pixel (Skia's Perlin code differs): compare it by its mean, not by samples.
+2. **Docs.** The row of `docs/parity.md` still says "not planned"; `docs/guide/css.md` (Effects) says nothing of `url()`. The showcase has no "SVG filters" card.
+3. **Checks not run**: the whole test suites (renderfi goldens, web_probes, guide, rf-widgets, showcase, modeler, rf-math), clippy, the cross checks (apple, windows, web), `scripts/check_features.sh size`, `rf-gen --check`. The WGSL and the MSL were generated and not compiled by a real compiler; Metal, Direct3D 12 and WebGPU were not run. If a slim build is over its limit, put `svg_filters.rs`, `filter_graph.rs` and `gpu/layers/graph.rs` behind a Cargo feature.
+4. **Small gaps**: `feImage href="#element"` draws nothing; an inline `<svg>` of a sandboxed document does not give its filters; `clip-path` and filters of an SVG file loaded through CSS `url()` share no code yet; the change that cuts the source to the filter region (`Compiler::rect_of`) has only the tests above.
+

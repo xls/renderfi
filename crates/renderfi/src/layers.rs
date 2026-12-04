@@ -26,7 +26,7 @@
 //! `cache` pair tells a GPU backend the same thing, so it keeps the texture.
 
 use rf_core::deco::BgBox;
-use rf_core::effects::{Blend, ClipShape, Composite, FilterFn, FilterList, MaskImage, MaskLayer, MaskMode, NodeEffects};
+use rf_core::effects::{Blend, ClipShape, Composite, MaskImage, MaskLayer, MaskMode, NodeEffects};
 use rf_core::style::PaintStyle;
 use rf_core::NodeId;
 use rf_render::{BlendMode, Cmd, ColorMatrix, DisplayList, FillRule, Filter, FilterOp, Layer, Paint, Path, PathVerb, Radii, Rect, Spread};
@@ -94,23 +94,6 @@ pub(crate) fn effect_layer(e: &NodeEffects, shape: Option<&ClipShape>) -> bool {
         (None, None) => false,
     };
     !e.filter.is_none() || e.blend != Blend::Normal || !e.masks.is_empty() || e.mask_border.is_some() || e.will_change || e.isolate || masked
-}
-
-/// A CSS filter list as the renderer's filter (neighbour colour functions
-/// become one matrix).
-pub(crate) fn to_filter(list: &FilterList) -> Filter {
-    rf_render::effect::filter(list.0.iter().map(|f| match *f {
-        FilterFn::Blur(sigma) => FilterOp::Blur(sigma),
-        FilterFn::Brightness(v) => FilterOp::Color(ColorMatrix::brightness(v)),
-        FilterFn::Contrast(v) => FilterOp::Color(ColorMatrix::contrast(v)),
-        FilterFn::Grayscale(v) => FilterOp::Color(ColorMatrix::grayscale(v)),
-        FilterFn::Sepia(v) => FilterOp::Color(ColorMatrix::sepia(v)),
-        FilterFn::Saturate(v) => FilterOp::Color(ColorMatrix::saturate(v)),
-        FilterFn::HueRotate(degrees) => FilterOp::Color(ColorMatrix::hue_rotate(degrees)),
-        FilterFn::Invert(v) => FilterOp::Color(ColorMatrix::invert(v)),
-        FilterFn::Opacity(v) => FilterOp::Color(ColorMatrix::opacity(v)),
-        FilterFn::DropShadow { dx, dy, blur, color } => FilterOp::DropShadow { dx, dy, blur, color },
-    }))
 }
 
 pub(crate) fn blend_mode(b: Blend) -> BlendMode {
@@ -442,15 +425,14 @@ fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32) -> Path {
     ])
 }
 
-/// Add the layer of `node` to `dl`: the chunk, placed with its corner at `at`.
-pub(crate) fn emit(dl: &mut DisplayList, node: NodeId, chunk: &Chunk, at: (f32, f32), ps: &PaintStyle, opacity: f32) {
-    let b = chunk.bounds;
+/// Add the layer of `node` to `dl`: the chunk, placed with its corner at
+/// `at`. `filter`: the node's filter and the layer's bounds from the
+/// corner (`FrameState::layer_filter`).
+pub(crate) fn emit(dl: &mut DisplayList, node: NodeId, chunk: &Chunk, at: (f32, f32), ps: &PaintStyle, opacity: f32, (filter, b): (Option<Filter>, [f32; 4])) {
     let mut layer = Layer::new(Rect::new(b[0] + at.0, b[1] + at.1, b[2] - b[0], b[3] - b[1]));
     layer.opacity = opacity;
+    layer.filter = filter;
     if let Some(e) = ps.effects.as_deref() {
-        if !e.filter.is_none() {
-            layer.filter = Some(to_filter(&e.filter));
-        }
         layer.blend = blend_mode(e.blend);
     }
     layer.mask = chunk.mask.as_ref().map(|(_, list)| Arc::new(DisplayList { cmds: vec![Cmd::List { list: list.clone(), offset: at }] }));

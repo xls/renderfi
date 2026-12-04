@@ -1464,6 +1464,10 @@ impl Ui {
             None => crate::VectorImage::parse(text),
         };
         self.add_vector(name, parsed.map_err(|e| format!("{}:{}: {}", e.line, e.col, e.message))?);
+        // (a `filter` in it can be the `filter: url(file.svg#id)` of a node)
+        if crate::svg_filters::has_filter(text) {
+            self.frame.add_filter_svg(name, text);
+        }
         Ok(())
     }
 

@@ -16,7 +16,8 @@
 //!   results of earlier steps. A read can move the picture by whole
 //!   pixels and change its colour space. Outside the rectangle of the
 //!   picture it reads, a read gives transparent black (or the nearest
-//!   pixel, for the source of a backdrop filter).
+//!   pixel, for the source of a backdrop filter). The source counts
+//!   inside the filter region.
 //! - Colour spaces: a primitive works on linear colour unless it has
 //!   `color-interpolation-filters: sRGB`. Each result knows its space;
 //!   a read converts when the reader wants the other one. The last
@@ -305,7 +306,10 @@ impl Compiler<'_> {
 
     fn rect_of(&self, r: Ref) -> [i32; 4] {
         match r {
-            Ref::Source => self.whole,
+            // (the source counts inside the filter region; behind a
+            // backdrop's box there is no more of it than the picture)
+            Ref::Source if self.place.backdrop => self.whole,
+            Ref::Source => self.px_rect(self.graph.region),
             Ref::Step(i) => self.steps[i as usize].rect,
         }
     }
@@ -328,7 +332,7 @@ impl Compiler<'_> {
     /// it has the full size.
     fn exact_step(&self, r: Ref) -> bool {
         match r {
-            Ref::Source => true,
+            Ref::Source => self.rect_of(r) == self.whole,
             Ref::Step(i) => !matches!(self.steps[i as usize].op, Op::Blur { .. } | Op::Image { .. }),
         }
     }
@@ -344,7 +348,7 @@ impl Compiler<'_> {
                         let mut m = [0.0; 20];
                         m[18] = 1.0;
                         let read = self.plain(Ref::Source);
-                        let s = self.push(Op::Matrix { m }, Some(read), None, self.whole, Space::Any);
+                        let s = self.push(Op::Matrix { m }, Some(read), None, read.rect, Space::Any);
                         self.source_alpha = Some(s);
                         s
                     }
