@@ -13,6 +13,11 @@
 //!   menus); the platform skin there.
 //! - [`TOKYO`]: the colors of the Tokyo Night theme (deep navy, soft
 //!   blue, purple and cyan, a gentle glow); Tokyo Night Day on the light side.
+//! - [`LIQUID_GLASS`]: the look of macOS 26. It builds on Harbor: menus,
+//!   sheets, toasts and bars are renderfi's glass material.
+//!
+//! A skin is a list of sheets ([`Skin::sheets`]): most skins have one;
+//! Liquid Glass has Harbor's sheet and its own on top.
 //!
 //! ```no_run
 //! use renderfi::Ui;
@@ -54,6 +59,10 @@ pub const SLATE: &str = include_str!("../skins/slate.css");
 /// The skin with the colors of Tokyo Night.
 pub const TOKYO: &str = include_str!("../skins/tokyo.css");
 
+#[cfg(feature = "skins")]
+/// The rules Liquid Glass adds to Harbor (see [`Skin::LiquidGlass`]).
+pub const LIQUID_GLASS: &str = include_str!("../skins/liquid-glass.css");
+
 /// The name of the default look's stylesheet ([`crate::STYLE`]).
 pub const STYLE_SHEET: &str = "widgets";
 /// The file of the default look ([`crate::STYLE`], `src/widgets/widgets.css`),
@@ -65,6 +74,10 @@ pub const STYLE_FILE: &str = "widgets.css";
 pub const CODE_SHEET: &str = "widgets-code";
 /// The name of the skin's stylesheet. It comes after the two above.
 pub const SKIN_SHEET: &str = "widgets-skin";
+/// The name of the stylesheet with what a skin adds to the skin it builds
+/// on (Liquid Glass on Harbor: [`Skin::sheets`]). It comes right after
+/// [`SKIN_SHEET`] and is empty for a skin of one sheet.
+pub const SKIN_MORE_SHEET: &str = "widgets-skin-more";
 
 #[cfg(feature = "skins")]
 /// The built-in skins.
@@ -81,16 +94,36 @@ pub enum Skin {
     Slate,
     /// The colors of Tokyo Night.
     Tokyo,
+    /// The look of macOS 26: Harbor with menus, sheets, toasts and bars of
+    /// glass (renderfi's glass material, `material: liquid-glass`).
+    LiquidGlass,
 }
 
 #[cfg(feature = "skins")]
 impl Skin {
-    pub const ALL: [Skin; 5] = [Skin::Default, Skin::Harbor, Skin::Mono, Skin::Slate, Skin::Tokyo];
+    pub const ALL: [Skin; 6] = [Skin::Default, Skin::Harbor, Skin::Mono, Skin::Slate, Skin::Tokyo, Skin::LiquidGlass];
 
-    /// The skin's stylesheet. The default look has none of its own: its
+    /// The sheets of the skin, in the order of the cascade: the file of
+    /// each (as [`Skin::file`]) and its CSS text. One sheet for most
+    /// skins. A skin that builds on another has that skin's sheet first:
+    /// Liquid Glass is `harbor.css`, then `liquid-glass.css`.
+    pub fn sheets(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Skin::Default => &[("default.css", include_str!("../skins/default.css"))],
+            Skin::Harbor => &[("harbor.css", HARBOR)],
+            Skin::Mono => &[("mono.css", MONO)],
+            Skin::Slate => &[("slate.css", SLATE)],
+            Skin::Tokyo => &[("tokyo.css", TOKYO)],
+            Skin::LiquidGlass => &[("harbor.css", HARBOR), ("liquid-glass.css", LIQUID_GLASS)],
+        }
+    }
+
+    /// The skin's stylesheet: all its sheets as one text
+    /// ([`Skin::sheets`]). The default look has none of its own: its
     /// sheet only gives the light scheme its colors.
     pub fn css(self) -> &'static str {
         match self {
+            Skin::LiquidGlass => concat!(include_str!("../skins/harbor.css"), "\n", include_str!("../skins/liquid-glass.css")),
             Skin::Default => include_str!("../skins/default.css"),
             Skin::Harbor => HARBOR,
             Skin::Mono => MONO,
@@ -99,10 +132,12 @@ impl Skin {
         }
     }
 
-    /// The file of the skin's stylesheet in `skins/`, as tools show it:
-    /// the inspector says `harbor.css:133` for its rules.
+    /// The file of the skin's own stylesheet in `skins/` (the last of
+    /// [`Skin::sheets`]), as tools show it: the inspector says
+    /// `harbor.css:133` for its rules.
     pub fn file(self) -> &'static str {
         match self {
+            Skin::LiquidGlass => "liquid-glass.css",
             Skin::Default => "default.css",
             Skin::Harbor => "harbor.css",
             Skin::Mono => "mono.css",
@@ -111,9 +146,11 @@ impl Skin {
         }
     }
 
-    /// A short name: `default`, `harbor`, `mono`, `slate`, `tokyo`.
+    /// A short name: `default`, `harbor`, `mono`, `slate`, `tokyo`,
+    /// `liquid-glass`.
     pub fn name(self) -> &'static str {
         match self {
+            Skin::LiquidGlass => "liquid-glass",
             Skin::Default => "default",
             Skin::Harbor => "harbor",
             Skin::Mono => "mono",
@@ -157,7 +194,7 @@ impl Scheme {
 /// is the text field, not the `date-picker` that the HTML preset makes of
 /// an `<input type="date">` (see `Ui::set_types_only_stylesheet`).
 pub(crate) fn types_only(ui: &mut Ui) {
-    for name in [STYLE_SHEET, CODE_SHEET, SKIN_SHEET] {
+    for name in [STYLE_SHEET, CODE_SHEET, SKIN_SHEET, SKIN_MORE_SHEET] {
         ui.set_types_only_stylesheet(name);
     }
 }
@@ -167,7 +204,23 @@ pub(crate) fn types_only(ui: &mut Ui) {
 /// and the skin on top of it.
 pub fn set(ui: &mut Ui, skin: Skin) -> Result<(), Vec<Diagnostic>> {
     base_sheets(ui)?;
-    ui.set_stylesheet_from(SKIN_SHEET, Some(skin.file()), skin.css())
+    let sheets = skin.sheets();
+    ui.set_stylesheet_from(SKIN_SHEET, Some(sheets[0].0), sheets[0].1)?;
+    // (the second sheet is always there, so it keeps its place right
+    // after the first one when the skin changes later)
+    match sheets.get(1) {
+        Some((file, css)) => ui.set_stylesheet_from(SKIN_MORE_SHEET, Some(file), css),
+        None => ui.set_stylesheet(SKIN_MORE_SHEET, ""),
+    }
+}
+
+#[cfg(feature = "skins")]
+/// A skin of one sheet takes the place of a built-in skin: what the last
+/// skin added on top (`SKIN_MORE_SHEET`) goes.
+fn one_sheet(ui: &mut Ui) {
+    if ui.stylesheet_names().any(|n| n == SKIN_MORE_SHEET) {
+        let _ = ui.set_stylesheet(SKIN_MORE_SHEET, "");
+    }
 }
 
 #[cfg(feature = "skins")]
@@ -175,7 +228,9 @@ pub fn set(ui: &mut Ui, skin: Skin) -> Result<(), Vec<Diagnostic>> {
 /// A bad sheet changes nothing and returns the problems.
 pub fn set_css(ui: &mut Ui, css: &str) -> Result<(), Vec<Diagnostic>> {
     base_sheets(ui)?;
-    ui.set_stylesheet(SKIN_SHEET, css)
+    ui.set_stylesheet(SKIN_SHEET, css)?;
+    one_sheet(ui);
+    Ok(())
 }
 
 #[cfg(feature = "skins")]
@@ -200,7 +255,9 @@ fn base_sheets(ui: &mut Ui) -> Result<(), Vec<Diagnostic>> {
 /// when it changes, so a skin can be edited while the app runs.
 pub fn set_file(ui: &mut Ui, path: &str) -> Result<(), String> {
     base_sheets(ui).map_err(|_| "the default widget style does not parse".to_string())?;
-    ui.set_stylesheet_file(SKIN_SHEET, path)
+    ui.set_stylesheet_file(SKIN_SHEET, path)?;
+    one_sheet(ui);
+    Ok(())
 }
 
 /// Show the light or the dark side of the skin: sets the class `light` or

@@ -264,7 +264,7 @@ fn hash_cmd(cmd: &Cmd) -> Option<Hash128> {
         Cmd::StyledBox(b) => h = hash_styled_box(b),
         Cmd::BoxShadow(s) => h = hash_box_shadow(s),
         Cmd::PushClip { .. } | Cmd::PopClip | Cmd::PushTransform { .. } | Cmd::PopTransform | Cmd::List { .. } => return None,
-        Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Backdrop { .. } | Cmd::PushTransform3d { .. } => return None,
+        Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Backdrop { .. } | Cmd::Glass(_) | Cmd::PushTransform3d { .. } => return None,
     }
     Some(h)
 }
@@ -423,6 +423,13 @@ fn hash_scope(h: &mut Hash128, cmds: &[Cmd]) -> u8 {
                     has |= HAS_BACKDROP;
                 }
             }
+            Cmd::Glass(glass) => {
+                h.u64(40);
+                hash_glass(h, glass);
+                if layers == 0 {
+                    has |= HAS_BACKDROP;
+                }
+            }
             Cmd::Image { image, .. } if image.target_name().is_some() => {
                 has |= HAS_TARGET;
                 h.hash(hash_cmd(cmd).expect("draws"));
@@ -456,6 +463,21 @@ fn hash_backdrop(h: &mut Hash128, rect: &Rect, radii: &Radii, filter: &[FilterOp
     hash_filter(h, filter);
 }
 
+/// What decides the pixels of a `Cmd::Glass` but what is behind it.
+fn hash_glass(h: &mut Hash128, glass: &crate::Glass) {
+    for s in &glass.shapes {
+        h.rect(&s.rect);
+        h.f32s(s.radii[0], s.radii[1]);
+        h.f32s(s.radii[2], s.radii[3]);
+    }
+    hash_filter(h, &glass.filter);
+    h.f32s(glass.merge, glass.refraction);
+    h.f32s(glass.edge, glass.dispersion);
+    h.f32s(glass.highlight, glass.light);
+    h.f32s(glass.adapt, glass.shade);
+    h.u32s(glass.tint, glass.shapes.len() as u32);
+}
+
 /// A record that reads the pixels drawn before it: a `Cmd::Backdrop`, or
 /// a 3D transform with one inside.
 #[derive(Clone, Copy, Debug)]
@@ -467,6 +489,11 @@ struct Reader {
     /// Something drawn before it that can touch its box changed since the
     /// frame before (or the record itself did).
     changed: bool,
+    /// A change of the record itself does not count for `changed`: a
+    /// glass, whose own numbers (the light, the tint) change what it
+    /// draws, not what it reads. Who keeps its backdrop compares the box
+    /// and the filter.
+    reads_only: bool,
 }
 
 /// What a tracker knows about one drawing command of a frame.
@@ -699,7 +726,15 @@ impl Walk<'_> {
                     let mut h = Hash128::seed(22);
                     hash_backdrop(&mut h, rect, radii, filter);
                     let b = device_box(&at(rect), self.device(), scale);
-                    self.readers.push(Reader { cache: *cache, item: self.items.len() as u32, changed: true });
+                    self.readers.push(Reader { cache: *cache, item: self.items.len() as u32, changed: true, reads_only: false });
+                    self.push(h, (dx, dy), b);
+                }
+                // (a glass reads and writes like a backdrop)
+                Cmd::Glass(glass) => {
+                    let mut h = Hash128::seed(24);
+                    hash_glass(&mut h, glass);
+                    let b = device_box(&at(&glass.bounds()), self.device(), scale);
+                    self.readers.push(Reader { cache: glass.cache, item: self.items.len() as u32, changed: true, reads_only: true });
                     self.push(h, (dx, dy), b);
                 }
                 // What is inside a 3D transform is one record that can
@@ -716,7 +751,7 @@ impl Walk<'_> {
                     let has = hash_scope(&mut h, &cmds[i + 1..end]);
                     self.new_target(&mut h, has);
                     if has & HAS_BACKDROP != 0 {
-                        self.readers.push(Reader { cache: None, item: self.items.len() as u32, changed: true });
+                        self.readers.push(Reader { cache: None, item: self.items.len() as u32, changed: true, reads_only: false });
                     }
                     let bounds = self.clip;
                     self.push(h, (dx, dy), bounds);
@@ -897,9 +932,10 @@ impl DamageTracker {
         for i in 0..self.readers.len() {
             let item = self.readers[i].item;
             let region = self.items[item as usize].bounds;
-            let changed = self.changes.iter().any(|(at, r)| *at <= item && r.intersects(&region));
+            let own = !self.readers[i].reads_only;
+            let changed = self.changes.iter().any(|(at, r)| (*at < item || (own && *at == item)) && r.intersects(&region));
             self.readers[i].changed = changed;
-            if changed {
+            if changed && !self.changes.contains(&(item, region)) {
                 self.changes.push((item, region));
             }
         }

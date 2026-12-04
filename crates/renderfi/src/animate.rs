@@ -518,6 +518,8 @@ enum Val {
     Weight(f32),
     /// A `font-stretch` as a percentage (100 is normal).
     Stretch(f32),
+    /// An angle in degrees (`glass-light-angle`).
+    Deg(f32),
     TextShadows(Vec<rf_core::deco::TextShadow>),
     /// The `mask-image` of each mask layer (empty: no mask).
     Mask(Vec<MaskImage>),
@@ -567,6 +569,7 @@ impl Val {
         match self {
             Val::F(v) | Val::Weight(v) => n(*v),
             Val::Stretch(v) => format!("{}%", n(*v)),
+            Val::Deg(v) => format!("{}deg", n(*v)),
             Val::C(c) => format!("#{:06x}{}", c & 0xFF_FFFF, if c >> 24 == 0xFF { String::new() } else { format!("{:02x}", c >> 24) }),
             Val::D(v) => d(v),
             Val::E(e) => e.iter().map(|v| format!("{}px", n(*v))).collect::<Vec<_>>().join(" "),
@@ -665,6 +668,7 @@ fn lerp(a: &Val, b: &Val, t: f32) -> Val {
         (Val::Radius(x), Val::Radius(y)) => Val::Radius([x[0].mix(y[0], t), x[1].mix(y[1], t)]),
         (Val::Weight(x), Val::Weight(y)) => Val::Weight(l(*x, *y)),
         (Val::Stretch(x), Val::Stretch(y)) => Val::Stretch(l(*x, *y)),
+        (Val::Deg(x), Val::Deg(y)) => Val::Deg(l(*x, *y)),
         (Val::TextShadows(x), Val::TextShadows(y)) => Val::TextShadows(TextShadows::mix_lists(x, y, t)),
         // image by image while the lists have the same length and the images blend
         (Val::Mask(x), Val::Mask(y)) if x.len() == y.len() && !x.is_empty() => {
@@ -745,6 +749,7 @@ fn composite(under: &Val, v: Val, how: Composition) -> Val {
         (Val::F(a), Val::F(b)) => Val::F(a + b),
         (Val::Weight(a), Val::Weight(b)) => Val::Weight((a + b).clamp(1.0, 1000.0)),
         (Val::Stretch(a), Val::Stretch(b)) => Val::Stretch(a + b),
+        (Val::Deg(a), Val::Deg(b)) => Val::Deg(a + b),
         (Val::C(a), Val::C(b)) => {
             let ch = |c: u32, s: u32| (c >> s) & 0xFF;
             Val::C([24, 16, 8, 0].iter().fold(0, |out, &s| out | ((ch(*a, s) + ch(*b, s)).min(255) << s)))
@@ -1112,6 +1117,87 @@ static FIELDS: &[Field] = &[
         },
     },
     Field {
+        name: "glass-refraction",
+        get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().refraction),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.paint.effects_mut().glass_mut().refraction = x;
+            }
+        },
+    },
+    Field {
+        name: "glass-edge",
+        get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().edge),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.paint.effects_mut().glass_mut().edge = x;
+            }
+        },
+    },
+    Field {
+        name: "glass-dispersion",
+        get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().dispersion),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.paint.effects_mut().glass_mut().dispersion = x;
+            }
+        },
+    },
+    Field {
+        name: "glass-highlight",
+        get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().highlight),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.paint.effects_mut().glass_mut().highlight = x;
+            }
+        },
+    },
+    Field {
+        name: "glass-light-angle",
+        get: |s| Val::Deg(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().light),
+        set: |s, v| {
+            if let Val::Deg(x) = v {
+                s.paint.effects_mut().glass_mut().light = x;
+            }
+        },
+    },
+    Field {
+        name: "glass-adapt",
+        get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().adapt),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.paint.effects_mut().glass_mut().adapt = x;
+            }
+        },
+    },
+    Field {
+        name: "glass-shade",
+        get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().shade),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.paint.effects_mut().glass_mut().shade = x;
+            }
+        },
+    },
+    Field {
+        name: "glass-tint",
+        get: |s| Val::C(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().tint_for(s.text.color)),
+        set: |s, v| {
+            if let Val::C(x) = v {
+                s.paint.effects_mut().glass_mut().tint = Some(x);
+            }
+        },
+    },
+    Field {
+        name: "glass-merge",
+        get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().merge.unwrap_or(0.0)),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.paint.effects_mut().glass_mut().merge = Some(x);
+            }
+        },
+    },
+    Field {
         name: "clip-path",
         get: |s| Val::Clip(s.paint.effects.as_ref().and_then(|e| e.clip_path.clone())),
         set: |s, v| {
@@ -1346,6 +1432,15 @@ fn is_layout(field: usize) -> bool {
             | "perspective-origin"
             | "filter"
             | "backdrop-filter"
+            | "glass-refraction"
+            | "glass-edge"
+            | "glass-dispersion"
+            | "glass-highlight"
+            | "glass-light-angle"
+            | "glass-tint"
+            | "glass-adapt"
+            | "glass-shade"
+            | "glass-merge"
             | "clip-path"
             | "mask-image"
             | "mask-position"
@@ -1729,6 +1824,7 @@ fn parse_val(like: &Val, text: &str, env: &rf_core::LenEnv) -> Option<Val> {
             },
         }),
         Val::Stretch(_) => Val::Stretch(rf_util::text::font_stretch(t)?),
+        Val::Deg(_) => Val::Deg(rf_core::effects::parse_angle(t)?),
         Val::Weight(_) => Val::Weight(match t {
             "normal" => 400.0,
             "bold" => 700.0,

@@ -755,6 +755,53 @@ impl FatmapRenderer {
         }
     }
 
+    /// `Cmd::Glass`: the glass over the pixels drawn so far (see
+    /// `crate::glass`). `off` moves it (logical pixels).
+    ///
+    /// # Safety
+    /// As for `draw`.
+    unsafe fn draw_glass(&mut self, pass: &mut Pass, glass: &crate::Glass, off: (f32, f32)) {
+        let k = pass.scale;
+        let shapes = glass.boxes(off, k);
+        let numbers = glass.numbers(k, true);
+        let Some(r) = shapes.iter().map(|s| [s[0], s[1], s[2], s[3]]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else { return };
+        // (a smooth union reaches a little out of the shapes)
+        let room = numbers.merge * 0.25 + 1.0;
+        let r = Rect::new(r[0] - room, r[1] - room, r[2] - r[0] + 2.0 * room, r[3] - r[1] + 2.0 * room);
+        // the pixels of the shapes to device pixels, and how long a
+        // logical pixel is on screen
+        let (to_device, s) = match pass.transforms.last() {
+            None => (crate::IDENTITY, k),
+            Some(t) => ([t[0] / k, t[1] / k, t[2] / k, t[3] / k, t[4], t[5]], t[0].hypot(t[1]).max(t[2].hypot(t[3]))),
+        };
+        let Some(inverse) = crate::invert(&to_device) else { return };
+        let device = crate::map_rect(&to_device, &r);
+        let clip = *pass.clips.last().expect("the target is always there");
+        let Some([x0, y0, x1, y1]) = effect_cpu::backdrop_rect([device.x, device.y, device.x + device.width, device.y + device.height], clip) else { return };
+        // a colour matrix at the end of the filter is applied by the glass
+        let (ops, matrix) = match glass.filter.split_last() {
+            Some((FilterOp::Color(m), rest)) => (rest, Some(*m)),
+            _ => (&glass.filter[..], None),
+        };
+        unsafe {
+            let ctx = pass.ctx;
+            // the pixels are only there after a flush
+            fm::fm2d_flush(ctx);
+            let behind = read_region(pass.target, [x0, y0, x1, y1]);
+            let filtered = effect_cpu::apply_filter(&behind, ops, s, Edge::Clamp);
+            let out = crate::glass::render(&behind, &filtered, matrix.as_ref(), [x0, y0], &shapes, &numbers, &inverse);
+            let picture = surface_of(out.width, out.height, &out.data);
+            fm::fm2d_save(ctx);
+            fm::fm2d_reset_transform(ctx);
+            // replace, do not draw over: the pixels are the final ones
+            fm::fm2d_set_composite_op(ctx, fm::FM_OP_COPY);
+            fm::fm2d_draw_image(ctx, picture.raw, x0 as f32, y0 as f32);
+            fm::fm2d_set_composite_op(ctx, fm::FM_OP_SRC_OVER);
+            fm::fm2d_restore(ctx);
+            self.keep_images.push(picture);
+        }
+    }
+
     /// Draw `cmds` through the 2D transform `t` (logical pixels inside it to
     /// device pixels). `matrix` is the 4 x 4 matrix `t` came from, not made
     /// flat: children that keep 3D multiply with it.
@@ -830,6 +877,18 @@ impl FatmapRenderer {
                     unsafe {
                         self.warp(pass, &cmds[run..i], &h, lines);
                         self.warp_backdrop(pass, rect, radii, filter, &h);
+                    }
+                    run = i + 1;
+                }
+                // (a glass in a perspective: its filter under the box of
+                // its shapes, without the glass itself)
+                Cmd::Glass(glass) if clips == 0 => {
+                    let radius = glass.shapes.first().map_or(0.0, |s| s.radii[0]);
+                    unsafe {
+                        self.warp(pass, &cmds[run..i], &h, lines);
+                        if !glass.filter.is_empty() {
+                            self.warp_backdrop(pass, &glass.bounds(), &Radii::uniform(radius), &glass.filter, &h);
+                        }
                     }
                     run = i + 1;
                 }
@@ -1133,6 +1192,11 @@ impl FatmapRenderer {
                     Cmd::Backdrop { rect, radii, filter, .. } => {
                         if pass.begin() {
                             self.draw_backdrop(pass, &at(rect), radii, filter);
+                        }
+                    }
+                    Cmd::Glass(glass) => {
+                        if pass.begin() {
+                            self.draw_glass(pass, glass, (dx, dy));
                         }
                     }
                     Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, cut } => {

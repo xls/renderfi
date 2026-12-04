@@ -3041,7 +3041,12 @@ fn physical_borders(set: Vec<(Atom, &Value)>, sides: [usize; 4]) -> Vec<(Atom, &
 
 /// The effect properties (see `effects.rs`).
 fn is_effect(name: Atom) -> bool {
-    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::MASK_SIZE | a::MASK_POSITION | a::MASK_REPEAT | a::MASK_CLIP | a::MASK_ORIGIN | a::MASK_COMPOSITE | a::MASK_MODE | a::MASK_BORDER_SOURCE | a::MASK_BORDER_SLICE | a::MASK_BORDER_WIDTH | a::MASK_BORDER_OUTSET | a::MASK_BORDER_REPEAT | a::MASK_BORDER_MODE | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE | a::ISOLATION)
+    matches!(name, a::FILTER | a::BACKDROP_FILTER | a::MASK_IMAGE | a::MASK_SIZE | a::MASK_POSITION | a::MASK_REPEAT | a::MASK_CLIP | a::MASK_ORIGIN | a::MASK_COMPOSITE | a::MASK_MODE | a::MASK_BORDER_SOURCE | a::MASK_BORDER_SLICE | a::MASK_BORDER_WIDTH | a::MASK_BORDER_OUTSET | a::MASK_BORDER_REPEAT | a::MASK_BORDER_MODE | a::CLIP_PATH | a::WILL_CHANGE | a::MIX_BLEND_MODE | a::ISOLATION) || is_glass(name)
+}
+
+/// The properties of the glass material (see `effects::GlassStyle`).
+fn is_glass(name: Atom) -> bool {
+    matches!(name, a::MATERIAL | a::GLASS_REFRACTION | a::GLASS_EDGE | a::GLASS_DISPERSION | a::GLASS_HIGHLIGHT | a::GLASS_LIGHT_ANGLE | a::GLASS_TINT | a::GLASS_ADAPT | a::GLASS_SHADE | a::GLASS_MERGE)
 }
 
 impl StyleBase {
@@ -3754,8 +3759,8 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
             }
             let set = match value {
                 Value::String(text) => !text.is_empty(),
-                // (`normal` blend, `auto` isolation: the defaults)
-                Value::Atom(x) => *x != a::NORMAL && *x != a::AUTO,
+                // (`normal` blend, `auto` isolation, `none` material: the defaults)
+                Value::Atom(x) => *x != a::NORMAL && *x != a::AUTO && *x != a::NONE,
                 _ => false,
             };
             if set || late.effects.is_some() {
@@ -4928,6 +4933,16 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
                 }
             }
             a::ISOLATION => e.isolate = matches!(value, Value::Atom(x) if *x == a::ISOLATE),
+            a::MATERIAL => e.glass_mut().on = matches!(value, Value::Atom(x) if *x == a::LIQUID_GLASS),
+            a::GLASS_REFRACTION => read(e.glass_mut().set("glass-refraction", text)),
+            a::GLASS_EDGE => read(e.glass_mut().set("glass-edge", text)),
+            a::GLASS_DISPERSION => read(e.glass_mut().set("glass-dispersion", text)),
+            a::GLASS_HIGHLIGHT => read(e.glass_mut().set("glass-highlight", text)),
+            a::GLASS_LIGHT_ANGLE => read(e.glass_mut().set("glass-light-angle", text)),
+            a::GLASS_TINT => read(e.glass_mut().set("glass-tint", text)),
+            a::GLASS_ADAPT => read(e.glass_mut().set("glass-adapt", text)),
+            a::GLASS_SHADE => read(e.glass_mut().set("glass-shade", text)),
+            a::GLASS_MERGE => read(e.glass_mut().set("glass-merge", text)),
             _ => {}
         }
     }

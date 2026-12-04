@@ -445,8 +445,8 @@ impl Sheet {
 
 /// A picture in a pool texture, with its top left corner at texel (0, 0).
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Pic {
-    slot: u32,
+pub(super) struct Pic {
+    pub(super) slot: u32,
     width: u32,
     height: u32,
     /// The picture was halved this often: one texel is `2^levels` pixels.
@@ -455,7 +455,7 @@ struct Pic {
     full: [u32; 2],
     /// Where its texel (0, 0) is in the texture: a part of a sheet, less
     /// `part`. Else 0, 0.
-    at: [i32; 2],
+    pub(super) at: [i32; 2],
     /// The picture is a part of a large layer: its first texel is this
     /// texel of the whole picture, and readers name texels of the whole
     /// picture. Else 0, 0.
@@ -464,11 +464,11 @@ struct Pic {
 
 impl Pic {
     /// Texels per pixel of the full size picture.
-    fn factor(&self) -> f32 {
+    pub(super) fn factor(&self) -> f32 {
         1.0 / (1u32 << self.levels) as f32
     }
 
-    fn texels(&self) -> [f32; 4] {
+    pub(super) fn texels(&self) -> [f32; 4] {
         let [x, y] = self.part.map(|v| v as f32);
         [x, y, x + self.width as f32, y + self.height as f32]
     }
@@ -567,6 +567,8 @@ pub(super) struct Effects {
     pub(super) filter_passes: usize,
     /// The plans and the kept pictures of SVG filter graphs.
     graphs: graph::Graphs,
+    /// Sheets of glass of this frame (`glass.rs`).
+    pub(super) glass: usize,
     /// For each cut of the top-level pass in this frame: the index in
     /// `done` where its batches went (see `Builder::keep_store`).
     pub(super) top_cuts: Vec<u32>,
@@ -652,7 +654,7 @@ impl Effects {
         self.clip = None;
         self.frame_size = [width, height];
         self.overflow = 0;
-        (self.layers_drawn, self.layers_reused, self.effect_passes, self.effect_texels, self.sheet_layers) = (0, 0, 0, 0, 0);
+        (self.layers_drawn, self.layers_reused, self.effect_passes, self.effect_texels, self.sheet_layers, self.glass) = (0, 0, 0, 0, 0, 0);
         self.filter_passes = 0;
         self.graphs.begin_frame(self.pool.frame, &mut self.pool);
         self.top_cuts.clear();
@@ -760,7 +762,7 @@ fn axis_scale(m: &crate::Transform) -> f32 {
 }
 
 /// A page reference for a pool slot.
-fn page(slot: u32) -> u32 {
+pub(super) fn page(slot: u32) -> u32 {
     LAYER_PAGE | slot
 }
 
@@ -945,7 +947,7 @@ impl Builder {
 
     /// Add the parameters of a `KIND_LAYER` instance to the clip table (see
     /// the module text). `None` when the table is full.
-    fn params(&mut self, color: [f32; 4], color_texels: [f32; 4], second: [f32; 4], second_texels: [f32; 4], matrix: Option<&ColorMatrix>) -> Option<u16> {
+    pub(super) fn params(&mut self, color: [f32; 4], color_texels: [f32; 4], second: [f32; 4], second_texels: [f32; 4], matrix: Option<&ColorMatrix>) -> Option<u16> {
         let index = self.clips.len();
         if index + 2 > u16::MAX as usize {
             return None;
@@ -961,7 +963,7 @@ impl Builder {
 
     /// Say in the parameters `param` where the two pictures are in their
     /// textures (parts of sheets; 0, 0 for a picture with its own texture).
-    fn placed(&mut self, param: u16, color: [i32; 2], second: [i32; 2]) {
+    pub(super) fn placed(&mut self, param: u16, color: [i32; 2], second: [i32; 2]) {
         self.clips[param as usize].cut = [color[0] as f32, color[1] as f32, second[0] as f32, second[1] as f32];
     }
 
@@ -989,7 +991,7 @@ impl Builder {
     }
 
     /// An effect instance in the open pass, cut by the active clip.
-    fn push_effect(&mut self, instance: Instance, color_page: u32, mask_page: u32, effect: Effect) {
+    pub(super) fn push_effect(&mut self, instance: Instance, color_page: u32, mask_page: u32, effect: Effect) {
         let (clip, _) = self.top();
         let transformed = self.clips[clip].transformed != 0.0;
         let batch = Batch { first: self.instances.len() as u32, count: 1, mask_page, color_page, transformed, lcd: false, effect, bounds: EVERYTHING };
@@ -1511,29 +1513,15 @@ impl Builder {
         true
     }
 
-    /// `Cmd::Backdrop`: filter what the open pass drew so far under the
-    /// rounded box and write it back. With `cache`, the textures of the
-    /// last frame are used again when nothing behind the box changed (see
-    /// the module text): then only the one instance is added.
-    #[inline(never)]
+    /// What a backdrop reads: the copy of the pixels of `region` that the
+    /// open pass drew so far, that copy after `filter` (`s`: pixels per
+    /// logical pixel), and a colour matrix that whoever reads the result
+    /// applies. With `cache`, the textures of the last frame are used
+    /// again when nothing behind the region changed (see the module text).
+    /// For `Cmd::Backdrop` and `Cmd::Glass`. `corner_at`: where the corner
+    /// of the box is in the copy (a filter graph starts there).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn backdrop(&mut self, rect: &Rect, radii: &Radii, filter: &Filter, cache: Option<u64>, off: (f32, f32), fonts: &FontCollection, scale: f32) {
-        self.keep.passing();
-        let (group, space) = self.top();
-        if space == Space::Hidden || filter.is_empty() {
-            return;
-        }
-        let clip = self.clips[group];
-        let flat = space == Space::Device;
-        let r = device_rect(rect, off, scale);
-        // how long a logical pixel is on screen
-        let s = if flat {
-            scale
-        } else {
-            let (sx, sy) = clip.scale_at((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
-            scale * sx.max(sy)
-        };
-        let Some(region) = backdrop_rect(device_box(&r, &clip), clip.bounds) else { return };
+    pub(super) fn backdrop_source(&mut self, region: [i32; 4], s: f32, filter: &Filter, cache: Option<u64>, corner_at: [f32; 2], fonts: &FontCollection) -> Option<(Pic, Pic, Option<ColorMatrix>)> {
         // The tracker knows the backdrops of the frame's own list that are
         // in no layer. One it does not know is not kept.
         let frame = self.fx.pool.frame;
@@ -1566,14 +1554,11 @@ impl Builder {
             b.used = frame;
             (behind, pic, pending) = (b.behind, b.result, b.matrix);
         } else {
-            let Some(copy) = self.copy_behind(region) else { return };
-            // (where the corner of the box is in the copy: a filter graph starts there)
-            let corner = device_box(&r, &clip);
-            let corner_at = [corner[0] - region[0] as f32, corner[1] - region[1] as f32];
+            let copy = self.copy_behind(region)?;
             self.fx.graphs.incomplete = false;
             let Some(filtered) = self.filter(copy, filter, s, true, Some(copy.slot), corner_at, fonts) else {
                 self.fresh_batch();
-                return;
+                return None;
             };
             (behind, (pic, pending)) = (copy, filtered);
             // (a picture of a filter graph waited for its upload: not kept)
@@ -1586,6 +1571,35 @@ impl Builder {
                 None => self.fx.pass.holds.extend([pic.slot, behind.slot]),
             }
         }
+        Some((behind, pic, pending))
+    }
+
+    /// `Cmd::Backdrop`: filter what the open pass drew so far under the
+    /// rounded box and write it back. With `cache`, the textures of the
+    /// last frame are used again when nothing behind the box changed (see
+    /// the module text): then only the one instance is added.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn backdrop(&mut self, rect: &Rect, radii: &Radii, filter: &Filter, cache: Option<u64>, off: (f32, f32), fonts: &FontCollection, scale: f32) {
+        self.keep.passing();
+        let (group, space) = self.top();
+        if space == Space::Hidden || filter.is_empty() {
+            return;
+        }
+        let clip = self.clips[group];
+        let flat = space == Space::Device;
+        let r = device_rect(rect, off, scale);
+        // how long a logical pixel is on screen
+        let s = if flat {
+            scale
+        } else {
+            let (sx, sy) = clip.scale_at((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
+            scale * sx.max(sy)
+        };
+        let corner = device_box(&r, &clip);
+        let Some(region) = backdrop_rect(corner, clip.bounds) else { return };
+        let corner_at = [corner[0] - region[0] as f32, corner[1] - region[1] as f32];
+        let Some((behind, pic, pending)) = self.backdrop_source(region, s, filter, cache, corner_at, fonts) else { return };
         let (x0, y0) = (region[0] as f32, region[1] as f32);
         let f = pic.factor();
         let Some(param) = self.params([f, f, -x0 * f, -y0 * f], pic.texels(), [1.0, 1.0, -x0, -y0], behind.texels(), pending.as_ref()) else { return };

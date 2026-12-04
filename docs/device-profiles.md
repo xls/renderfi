@@ -30,6 +30,7 @@ The memory class of Android (`ActivityManager.getMemoryClass`) and the thermal s
 | most frames per second of animations (see below) | 60 | the display's | the display's | none | `RF_MAX_FPS` |
 | picture density: the most device pixels per logical pixel of a large picture | the screen's | the screen's | the screen's | `picture_density` | `RF_PICTURE_DENSITY` |
 | blur sigma: the largest standard deviation, in texels, of one pass of a blur | 4 | 4 | 4 | `blur_sigma` | `RF_BLUR_SIGMA` |
+| the glass material (`material: liquid-glass`) | reduced: no dispersion, and its blur with a sigma of 2 at most | full | full | `glass_reduced` | `RF_GLASS_REDUCED` |
 
 The atlas keeps its pixels a second time on the CPU, so a picture budget costs twice its bytes.
 

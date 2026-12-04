@@ -45,8 +45,9 @@ fn each_profile_has_its_budgets() {
     assert_eq!(DeviceProfile::Normal.settings(None).picture_budget, PICTURE_BUDGET);
     assert_eq!((low.atlas_budget, normal.atlas_budget, high.atlas_budget), (40 * MB, 64 * MB, 128 * MB));
     assert_eq!((low.layer_budget, normal.layer_budget, high.layer_budget), (48 * MB, 256 * MB, 512 * MB));
-    // `Low` has 3D scenes without multisampling and a cap on animations;
-    // the two knobs that change UI pixels are the same in every profile
+    // `Low` has 3D scenes without multisampling and a cap on animations
+    // (and a reduced glass: see `low_draws_the_glass_with_less_work`);
+    // the two knobs that change other UI pixels are the same in every profile
     assert_eq!((low.scene_samples, low.picture_density, low.blur_sigma, low.max_frame_rate), (1, f32::INFINITY, 4.0, Some(60)));
     for s in [normal, high] {
         assert_eq!((s.scene_samples, s.picture_density, s.blur_sigma, s.max_frame_rate), (4, f32::INFINITY, 4.0, None));
@@ -138,4 +139,38 @@ fn a_picture_density_keeps_large_pictures_smaller() {
     assert!(turned && low_texels < normal_texels * 6 / 10, "{low_texels} against {normal_texels} texels");
     // on a display with two pixels per pixel nothing changes
     assert_eq!(build(Some(2.0), 2.0).0, build(None, 2.0).0);
+}
+
+#[test]
+fn low_draws_the_glass_with_less_work() {
+    use crate::glass::{Glass, GlassShape};
+    assert!(DeviceProfile::Low.settings(None).glass_reduced);
+    assert!(!DeviceProfile::Normal.settings(None).glass_reduced && !DeviceProfile::High.settings(None).glass_reduced);
+    assert!(DeviceProfile::Low.settings(None).describe().contains("glass reduced") && DeviceProfile::Normal.settings(None).describe().contains("glass full"));
+    let none = rf_text::FontCollection::new();
+    let mut dl = DisplayList::new();
+    dl.rect(Rect::new(0.0, 0.0, 400.0, 300.0), 0.0, crate::Fill::VerticalGradient(0xFFFF_0000, 0xFF00_00FF));
+    dl.glass(Glass { shapes: vec![GlassShape { rect: Rect::new(20.0, 20.0, 256.0, 128.0), radii: [24.0; 4] }], filter: filter([FilterOp::Blur(6.0)]), dispersion: 0.3, ..Glass::default() });
+    // the dispersion the shader gets, the passes of the blur and their texels, the glasses
+    let build = |profile: DeviceProfile, glass_reduced: Option<bool>| {
+        let mut b = Builder::new(BuilderOptions { profile: Some(profile), glass_reduced, ..Default::default() });
+        b.build(&dl, &none, 400, 300, 1.0);
+        let f = b.frame();
+        let glass = f.instances.iter().find(|i| i.kind & 0xFF == KIND_GLASS).expect("the glass instance");
+        let numbers = f.clips[glass.uv[0] as usize + 1];
+        (numbers.bounds[2], b.stats().effect_passes, b.stats().effect_texels, b.stats().glass, b.settings().blur_sigma)
+    };
+    // the full glass: sigma 6 is halved once, then blurred across and down
+    let normal = build(DeviceProfile::Normal, None);
+    assert_eq!((normal.0, normal.1, normal.3), (0.3, 3, 1));
+    assert_eq!(build(DeviceProfile::High, None), normal);
+    // `Low`: no dispersion, and the blur from a picture halved once more:
+    // one more small pass, fewer texels in all. Only for the glass: the
+    // blur of other effects is as before.
+    let low = build(DeviceProfile::Low, None);
+    assert_eq!((low.0, low.1, low.3, low.4), (0.0, 4, 1, 4.0));
+    assert!(low.2 < normal.2, "{low:?} against {normal:?}");
+    // the app decides before the profile
+    assert_eq!(build(DeviceProfile::Low, Some(false)), normal);
+    assert_eq!(build(DeviceProfile::Normal, Some(true)), low);
 }

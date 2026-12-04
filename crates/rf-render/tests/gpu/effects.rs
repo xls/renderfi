@@ -1198,3 +1198,160 @@ fn a_part_of_a_large_layer_is_the_same_picture() {
     // the thin strokes of the text and the tips of the stars differ more
     compare(&mut gpu, "fx-layer-part", &cases[0].1, &fonts, w as u32 * 2, h as u32 * 2, 2.0, Limits { exact: 6, edge_fraction: 0.08, worst: 150 });
 }
+
+// ---- the glass material (`Cmd::Glass`, rf_render::glass) ----------------------
+
+fn shape(x: f32, y: f32, w: f32, h: f32, radius: f32) -> rf_render::GlassShape {
+    rf_render::GlassShape { rect: Rect::new(x, y, w, h), radii: [radius; 4] }
+}
+
+/// A scene with every kind of glass over stripes and text. `gap`: how far
+/// the two round buttons of the group are apart. `light`: where the light
+/// comes from, in degrees.
+fn glass_scene(fonts: &FontCollection, font: FontId, gap: f32, light: f32, key: Option<u64>) -> DisplayList {
+    use rf_render::Glass;
+    let mut dl = DisplayList::new();
+    stripes(&mut dl, Rect::new(0.0, 0.0, 380.0, 240.0));
+    dl.glyphs(0xFF00_0000, text(fonts, font, "Behind the glass, behind the glass", 10.0, 70.0, 22.0));
+    dl.glyphs(0xFFFF_FFFF, text(fonts, font, "Behind the glass, behind the glass", 10.0, 190.0, 22.0));
+    let frost = filter([FilterOp::Blur(6.0), FilterOp::Color(ColorMatrix::saturate(1.6))]);
+    // a bar: blurred, tinted light, lit
+    dl.glass(Glass { shapes: vec![shape(20.0, 20.0, 200.0, 56.0, 28.0)], filter: frost.clone(), tint: 0x30FF_FFFF, adapt: 0.5, light, cache: key, ..Glass::default() });
+    // two round buttons and a pill that flow together: no blur, so the
+    // refraction and the dispersion show what is behind, bent
+    let group = vec![shape(40.0, 110.0, 60.0, 60.0, 30.0), shape(100.0 + gap, 110.0, 60.0, 60.0, 30.0), shape(60.0, 176.0, 120.0, 36.0, 18.0)];
+    dl.glass(Glass { shapes: group, merge: 28.0, refraction: 0.8, edge: 16.0, dispersion: 0.3, light, cache: key.map(|k| k + 1), ..Glass::default() });
+    // corners that differ, edges inside pixels, a dark tint
+    let odd = rf_render::GlassShape { rect: Rect::new(240.4, 30.7, 110.2, 80.5), radii: [0.0, 12.0, 40.0, 6.0] };
+    dl.glass(Glass { shapes: vec![odd], filter: filter([FilterOp::Blur(3.0)]), tint: 0x5010_1418, adapt: 0.4, highlight: 1.0, shade: 0.5, light, ..Glass::default() });
+    // turned and larger, with a filter that is only a colour matrix
+    dl.push_transform(around(300.0, 170.0, 20.0, 1.2), false);
+    dl.glass(Glass { shapes: vec![shape(250.0, 140.0, 100.0, 50.0, 14.0), shape(262.0, 196.0, 40.0, 24.0, 12.0)], merge: 12.0, filter: filter([FilterOp::Color(ColorMatrix::saturate(2.0))]), light, ..Glass::default() });
+    dl.pop_transform();
+    // partly outside the target, and cut by a round clip
+    dl.glass(Glass { shapes: vec![shape(-30.0, 210.0, 120.0, 80.0, 20.0)], filter: frost.clone(), light, ..Glass::default() });
+    dl.push_clip(Rect::new(200.0, 215.0, 70.0, 40.0), 12.0);
+    dl.glass(Glass { shapes: vec![shape(180.0, 205.0, 160.0, 70.0, 30.0)], filter: frost, refraction: 1.0, light, ..Glass::default() });
+    dl.pop_clip();
+    dl
+}
+
+/// The GPU's glass against the CPU's (`rf_render::glass::render`): the
+/// same steps for each pixel, so the channels are within 3 of 255. Up to
+/// 0.2% of the pixels (hard edges of the stripes and the text seen
+/// through the bent rim, where the two read a filtered texel a little
+/// apart) may differ more, none by more than 16. (Measured on Vulkan:
+/// at most 2 pixels differ by more than 3, the worst by 5.)
+const GLASS: Limits = Limits { exact: 3, edge_fraction: 0.002, worst: 16 };
+
+#[test]
+fn glass_matches() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let dl = glass_scene(&fonts, font, 8.0, -45.0, None);
+    compare(&mut gpu, "fx-glass", &dl, &fonts, 400, 260, 1.0, GLASS);
+    assert_eq!(gpu.stats().build.glass, 6, "one instance for each glass, also the group of three shapes");
+    compare(&mut gpu, "fx-glass-1.5", &dl, &fonts, 600, 390, 1.5, GLASS);
+    // the group flows together and parts; the light turns
+    for (name, gap, light) in [("fx-glass-touch", 0.0, 120.0), ("fx-glass-apart", 40.0, 200.0)] {
+        compare(&mut gpu, name, &glass_scene(&fonts, font, gap, light, None), &fonts, 400, 260, 1.0, GLASS);
+    }
+    // on a target that is not opaque the glass replaces what was there
+    let (_, got) = compare_on(&mut gpu, "fx-glass-clear", &dl, &fonts, 400, 260, 1.0, 0x0000_0000, GLASS);
+    assert_eq!(got.pixel(390, 250), 0, "outside the stripes nothing is drawn");
+}
+
+#[test]
+fn a_frame_of_kept_glass_is_one_step() {
+    let Some(mut gpu) = renderer() else { return };
+    let none = FontCollection::new();
+    let scene = |light: f32, under: u32| {
+        let mut dl = DisplayList::new();
+        stripes(&mut dl, Rect::new(0.0, 0.0, 380.0, 240.0));
+        dl.rect(Rect::new(60.0, 60.0, 40.0, 40.0), 0.0, Fill::Solid(under));
+        dl.glass(rf_render::Glass { shapes: vec![shape(30.0, 30.0, 200.0, 100.0, 30.0), shape(240.0, 40.0, 80.0, 80.0, 40.0)], merge: 30.0, filter: filter([FilterOp::Blur(8.0)]), light, cache: Some(9), ..Default::default() });
+        dl
+    };
+    let mut steps = |light: f32, under: u32| {
+        compare(&mut gpu, "fx-glass-step", &scene(light, under), &none, 400, 260, 1.0, GLASS);
+        (gpu.stats().build.steps, gpu.stats().build.effect_passes)
+    };
+    let first = steps(-45.0, 0xFFFF_FFFF);
+    assert!(first.0 > 1 && first.1 >= 2, "{first:?}");
+    // nothing changed, and only the light changed: the kept backdrop, no
+    // cut of the pass, no copy, no blur
+    for light in [-45.0, 60.0, 200.0] {
+        assert_eq!(steps(light, 0xFFFF_FFFF), (1, 0), "light {light}");
+    }
+    // something under the glass changed: filtered again, once
+    assert!(steps(200.0, 0xFF00_0000).0 > 1);
+    assert_eq!(steps(200.0, 0xFF00_0000), (1, 0));
+}
+
+/// Prints what a frame with a glass costs next to the same frame with a
+/// plain blurred backdrop: filtered in every frame, kept, kept while the
+/// light turns in every frame, and a group of eight shapes.
+#[test]
+fn what_a_glass_costs() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let median = |mut v: Vec<u128>| {
+        v.sort_unstable();
+        v[v.len() / 2]
+    };
+    let frost = filter([FilterOp::Blur(12.0), FilterOp::Color(ColorMatrix::saturate(1.8))]);
+    for (width, height, scale) in [(1600u32, 1000u32, 1.0f32), (3200, 2000, 2.0)] {
+        // an app window: a background, rows of text, and a glass panel over a third of it
+        let scene = |kind: &str, key: Option<u64>, frame: usize| {
+            let mut dl = DisplayList::new();
+            dl.rect(Rect::new(0.0, 0.0, 1600.0, 1000.0), 0.0, Fill::VerticalGradient(0xFF20_2838, 0xFF38_2030));
+            stripes(&mut dl, Rect::new(100.0, 100.0, 1400.0, 800.0));
+            for row in 0..40 {
+                dl.glyphs(0xFFE8_E8E8, text(&fonts, font, "Rows of text behind and beside the glass panel, forty of them", 120.0, 60.0 + row as f32 * 22.0, 14.0));
+            }
+            let panel = Rect::new(400.0, 200.0, 800.0, 600.0);
+            let glass = rf_render::Glass { filter: frost.clone(), tint: 0x30FF_FFFF, adapt: 0.5, cache: key, ..Default::default() };
+            match kind {
+                "backdrop" => dl.backdrop(panel, Radii::uniform(16.0), frost.clone(), key),
+                "glass" => dl.glass(rf_render::Glass { shapes: vec![shape(400.0, 200.0, 800.0, 600.0, 16.0)], ..glass }),
+                "light" => dl.glass(rf_render::Glass { shapes: vec![shape(400.0, 200.0, 800.0, 600.0, 16.0)], light: frame as f32 * 3.0, ..glass }),
+                // eight pills that flow together, in the same box
+                _ => dl.glass(rf_render::Glass { shapes: (0..8).map(|i| shape(400.0 + (i % 4) as f32 * 204.0, 200.0 + (i / 4) as f32 * 310.0, 190.0, 290.0, 60.0)).collect(), merge: 20.0, ..glass }),
+            }
+            dl.glyphs(0xFFFF_FFFF, text(&fonts, font, "On the glass", 440.0, 260.0, 24.0));
+            dl
+        };
+        let mut time = |kind: &str, key: Option<u64>| {
+            let (mut build, mut gpu_time, mut whole, mut steps) = (Vec::new(), Vec::new(), Vec::new(), 0);
+            for i in 0..60 {
+                let list = scene(kind, key, i);
+                let t0 = rf_util::time::Instant::now();
+                gpu.draw_offscreen(&list, &fonts, width, height, scale, CLEAR, false).unwrap();
+                let s = gpu.stats();
+                // the first frames make textures and pipelines
+                if i >= 10 {
+                    whole.push(t0.elapsed().as_micros());
+                    build.push(s.build.micros);
+                    gpu_time.push(s.gpu_micros);
+                    steps = s.build.steps;
+                }
+            }
+            (steps, median(build), median(gpu_time), median(whole))
+        };
+        eprintln!("glass 800x600 of {width}x{height} (scale {scale}), median of 50 frames: steps | CPU batching us | submit + GPU until done us | whole frame us");
+        for (name, kind, key) in [
+            ("backdrop-filter, filtered in every frame", "backdrop", None),
+            ("backdrop-filter, kept", "backdrop", Some(1)),
+            ("glass, filtered in every frame", "glass", None),
+            ("glass, kept", "glass", Some(2)),
+            ("glass, kept, the light turns in every frame", "light", Some(3)),
+            ("glass group of 8 shapes, filtered in every frame", "group", None),
+            ("glass group of 8 shapes, kept", "group", Some(4)),
+        ] {
+            let t = time(kind, key);
+            eprintln!("  {name:50} {:>2} | {:>5} | {:>6} | {:>6}", t.0, t.1, t.2, t.3);
+            // a kept glass adds no step, also while its light turns
+            assert_eq!(t.0 == 1, key.is_some(), "{name}: {} steps", t.0);
+        }
+    }
+}

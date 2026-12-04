@@ -55,6 +55,7 @@ mod select;
 mod skip;
 mod sheet_cache;
 mod frame;
+mod glass;
 mod kept;
 mod match_memo;
 mod generated;
@@ -2323,6 +2324,8 @@ mod deco_tests;
 mod layer_tests;
 #[cfg(all(test, feature = "svg-filters"))]
 mod svg_filter_tests;
+#[cfg(test)]
+mod glass_tests;
 #[cfg(test)]
 mod placing_tests;
 #[cfg(test)]

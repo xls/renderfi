@@ -2019,6 +2019,7 @@ _Static_assert(RF_SKIN_MONO == 2, "RF_SKIN_MONO");
 _Static_assert(RF_SKIN_SLATE == 3, "RF_SKIN_SLATE");
 _Static_assert(RF_SKIN_PLATFORM == 4, "RF_SKIN_PLATFORM");
 _Static_assert(RF_SKIN_TOKYO == 5, "RF_SKIN_TOKYO");
+_Static_assert(RF_SKIN_LIQUID_GLASS == 6, "RF_SKIN_LIQUID_GLASS");
 _Static_assert(RF_SKIN_SCHEME_DARK == 0, "RF_SKIN_SCHEME_DARK");
 _Static_assert(RF_SKIN_SCHEME_LIGHT == 1, "RF_SKIN_SCHEME_LIGHT");
 _Static_assert(RF_NODE_GRAPH_VIEW_MODE_SET == 0, "RF_NODE_GRAPH_VIEW_MODE_SET");

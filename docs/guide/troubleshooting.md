@@ -357,6 +357,7 @@ A GPU renderer counts what each frame cost in textures. The profiler shows the c
 | `pipeline switches` | `pipeline_switches` | pipelines bound (1 for plain shapes and text) |
 | `texture binds` | `texture_binds` | textures bound for draw calls |
 | `layer copies` | `layer_copies` | copies between pool textures (the pixels behind a backdrop filter or a blend mode) |
+| `glass` | `glass` | sheets of the glass material drawn (`material: liquid-glass`); a glass group is one |
 | `instances` | `instances` | quads of the frame |
 | `buffer bytes written` | `buffer_bytes` | bytes of instances and clips written to the GPU's buffers (0 when nothing changed) |
 | `layer bytes` | `layer_bytes` | bytes of the textures that kept layers hold now |

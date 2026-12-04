@@ -735,7 +735,7 @@ fn the_rules_of_the_built_in_sheets_name_their_files() {
             rules.extend(m.rules);
             rules.extend(m.inherited.into_iter().flat_map(|(_, r)| r));
         }
-        for (sheet, file, text) in [(skin::STYLE_SHEET, skin::STYLE_FILE, rf_widgets::STYLE), (skin::SKIN_SHEET, skin.file(), skin.css())] {
+        for (sheet, file, text) in [(skin::STYLE_SHEET, skin::STYLE_FILE, rf_widgets::STYLE), (skin::SKIN_SHEET, skin.sheets()[0].0, skin.sheets()[0].1)] {
             let mine: Vec<_> = rules.iter().filter(|r| r.sheet == sheet).collect();
             if sheet == skin::STYLE_SHEET || skin != Skin::Default {
                 assert!(!mine.is_empty(), "{}: no rule of {sheet} for the widgets", skin.name());
