@@ -55,7 +55,7 @@ The C API is the same engine through a generic interface. It is for apps in othe
 | docking | `rfDockAttach` (a `<dock>` from markup becomes live), `rfDockSaveLayout`, `rfDockRestoreLayout`, `rfDockMovePanel` (also adds a new panel), `rfDockRemovePanel`, `rfDockActivatePanel`, `rfDockToggleMaximize` |
 | property grid | `rfPropertyGridSetValues`, `rfPropertyGridNextEvent` (`RfPropertyEvent`), `rfPropertyGridPaste`; `RfPropertyField.editor` makes any node type the editor of a field |
 | data grid | `rfDataGridSetData`, `rfDataGridSetCell`, `rfDataGridGetCell`, `rfDataGridGetDataRow`, `rfDataGridNextEvent`, `rfDataGridGetSelection`, `rfDataGridPaste` |
-| menus, toasts | `rfOpenContextMenu`, `rfShowToast`, `rfDismissToast`; menu items with `shortcut` are the keyboard shortcuts |
+| menus, toasts | `rfOpenContextMenu`, `rfShowToast` (an `RfToastInfo`: text, title, kind, timeout, sticky, group, icon, action button, `onEvent` for click and close), `rfDismissToast`, `rfClearToasts` (a group or all), `rfSetToastPlacement`. Menu items with `shortcut` are the keyboard shortcuts |
 | undo | `rfUndoPush` (a callback that makes and takes back a change), `rfUndo`, `rfRedo`, `rfUndoSeal`, `rfUndoBeginGroup`, `rfUndoEndGroup`, `rfUndoSetClean`, `rfUndoClear`, `rfUndoGetState` |
 | 3D in targets | `rfCreateMesh`, `rfDestroyMesh`, `rfSetTargetScene` (the built-in 3D pipeline, on the GPU or the CPU), `rfSetTargetRenderer` (your own GPU code gets `RfTargetPass` with the native handles), `rfMarkTargetDirty` |
 | plugins | `rfCreateOwner`, `rfSetCurrentOwner`, `rfDestroyOwner`, `rfBeginOwnerReload`, `rfEndOwnerReload`, `rfSetOwnerBudget`, `rfWidgetFail`, `rfReportDiagnostic`, `rfNextDiagnostic` ([below](#plugins-owners-diagnostics-and-hot-reload)) |
@@ -97,6 +97,7 @@ The mark `group=<path>` in the spec gives the object of each function. rf-gen ch
 | `ui.editing` | `ui.editing` | editable content (like `execCommand` and `Selection`) | `edit`, `getFormat`, `getSelection`, `setSelection` |
 | `ui.motion` | `ui.motion` | motion values, transitions, view transitions (like the Web Animations API) | `set`, `getValue`, `finishTransitions`, `startViewTransition` |
 | `ui.observers` | `ui.observers` | resize and intersection observers | `create`, `observe`, `unobserve`, `disconnect`, `nextEntry` |
+| `ui.toasts` | `ui.toasts` | toasts at a corner of the window, in piles of a group | `show`, `clear`, `setPlacement` |
 | `ui.router` | `ui.router` | the URL and the route (like `location` and `history`) | `navigate`, `getRoute` |
 | `ui.net` | `ui.net` | requests, sockets, cancel groups (like `fetch`, `WebSocket`, `AbortController`) | `fetch`, `fetchGetBody`, `socketOpen`, `socketSend`, `createCancelGroup`, `cancel` |
 | `ui.storage` | `ui.storage` | the key/value store of the app (like `localStorage`) | `open`, `getItem`, `setItem`, `removeItem`, `clear` |

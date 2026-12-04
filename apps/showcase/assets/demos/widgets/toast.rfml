@@ -1,10 +1,16 @@
 <box class="demo w-toast">
-  <text class="hint">Each button asks the app for a toast (Widgets::toast). It goes after a few seconds; the info toast has an action button.</text>
+  <text class="hint">Each button asks the app for a toast (Widgets::toast). It goes after a few seconds. The info toast has an action button. Mail toasts lie in one pile: click it to open it.</text>
   <box class="row">
     <button class="try" on-click="toast:info"><text>Info</text></button>
     <button on-click="toast:success"><text>Success</text></button>
     <button on-click="toast:warning"><text>Warning</text></button>
     <button on-click="toast:error"><text>Error</text></button>
+    <button on-click="toast:mail"><text>Mail</text></button>
+    <select value="skin" on-change="toast:place">
+      <option value="skin">Skin's place</option><option value="top-left">Top left</option><option value="top-center">Top center</option>
+      <option value="top-right">Top right</option><option value="bottom-left">Bottom left</option><option value="bottom-center">Bottom center</option>
+      <option value="bottom-right">Bottom right</option>
+    </select>
   </box>
   <box class="widget-card">
     <text class="label">What the app does</text>

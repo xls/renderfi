@@ -16,7 +16,7 @@ declare namespace rf {
     type Result = "success" | "incomplete" | "queued" | "empty" | "errorInvalidArgument" | "errorInvalidHandle" | "errorWrongThread" | "errorUnknownType" | "errorUnknownProperty" | "errorTypeMismatch" | "errorIncompatibleVersion" | "errorIo" | "errorCycle" | "errorReadOnly" | "errorInternal" | "errorParse" | "errorBusy" | "errorFeatureNotPresent";
 
     /** Identifies extensible structs (sType). */
-    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo" | "terminalInfo" | "terminalFindInfo" | "measureTextInfo" | "shareInfo" | "credentialInfo" | "hapticInfo" | "biometricInfo";
+    type StructureType = "contextCreateInfo" | "typeInfo" | "propertyInfo" | "renderToImageInfo" | "typeCreateInfo" | "nativeWidgetInfo" | "inputEvent" | "action" | "widgetEvent" | "widgetState" | "textStyle" | "textMetrics" | "textLine" | "scrollToInfo" | "propertyDesc" | "propertyField" | "eventDesc" | "eventInfo" | "nodeBox" | "command" | "extensionProperties" | "codeDiagnostic" | "codeMarker" | "codeEvent" | "appCreateInfo" | "windowCreateInfo" | "windowState" | "appEvent" | "fileDialogInfo" | "documentPolicy" | "documentInfo" | "nativeWidgetInspectInfo" | "diagnostic" | "propertyEvent" | "scene3d" | "draw3d" | "targetPass" | "undoState" | "gridEvent" | "gridColumn" | "propertyValue" | "nodeCreateInfo" | "toolsInfo" | "fetchInfo" | "fetchEvent" | "socketInfo" | "socketEvent" | "storeInfo" | "storeCollectionInfo" | "storeWriteInfo" | "storeQueryInfo" | "storeViewInfo" | "scriptInfo" | "scriptHostInfo" | "scriptDiagnostic" | "nodeGraphViewInfo" | "nodeGraphView" | "nodeGraphPointInfo" | "motionInfo" | "nativeWidgetSelectInfo" | "clipboardContent" | "pluginContext" | "pluginInfo" | "pluginLoadInfo" | "pluginState" | "functionInfo" | "textProviderInfo" | "imageProviderInfo" | "scriptQuery" | "scriptAnswer" | "scriptCompileInfo" | "scriptArtifact" | "codeEditorScriptInfo" | "compileScriptsInfo" | "widgetCheckInfo" | "widgetProblem" | "signalWrite" | "watchInfo" | "signalChange" | "cancelGroupInfo" | "cssEnvInfo" | "navigateInfo" | "routeInfo" | "observerInfo" | "observerEntry" | "formatInfo" | "localeInfo" | "scrollToIndexInfo" | "virtualRange" | "textEditInfo" | "textFormat" | "textSelection" | "beforeInput" | "savedStateInfo" | "mathEditInfo" | "mathEditState" | "mediaSignalInfo" | "terminalInfo" | "terminalFindInfo" | "measureTextInfo" | "shareInfo" | "credentialInfo" | "hapticInfo" | "biometricInfo" | "toastInfo";
 
     /** Kind of an RfInputEvent. */
     type InputType = "pointerMove" | "pointerDown" | "pointerUp" | "pointerLeave" | "wheel" | "keyDown" | "keyUp" | "text" | "imePreedit" | "dropEnter" | "dropMove" | "dropLeave" | "drop" | "pointerCancel" | "scrollWheel" | "scrollTouch" | "scrollBegin" | "scrollEnd" | "momentumBegin" | "momentumEnd" | "pinchBegin" | "pinch" | "pinchEnd";
@@ -182,6 +182,9 @@ declare namespace rf {
 
     /** How a toast looks. */
     type ToastKind = "info" | "success" | "warning" | "error";
+
+    /** Where the toasts show. */
+    type ToastPlacement = "default" | "topLeft" | "topCenter" | "topRight" | "bottomLeft" | "bottomCenter" | "bottomRight";
 
     /** The developer tools rfInstallTools puts into a context. */
     type ToolFlagsBit = "profiler" | "inspector" | "editor";
@@ -1230,6 +1233,29 @@ declare namespace rf {
         text: string;
     }
 
+    /** What rfShowToast shows. Zero it, set sType and text; the other fields have defaults. */
+    interface ToastInfo {
+        /** The message. */
+        text: string;
+        /** A bold title above the message, with a time stamp (now, 2m ago) at its right. NULL: none. */
+        title: string | null;
+        kind: ToastKind;
+        /** It closes after this time. 0: it stays until it is closed. */
+        timeoutMs: number;
+        /** It stays until it is closed, whatever timeoutMs says. */
+        sticky: boolean;
+        /** The key of its pile: toasts with the same key lie in one pile (the newest on top, a count, a click opens it into a list). NULL: the title is the key; without a title it lies alone. */
+        group: string | null;
+        /** The icon at the left: a registered svg or a picture file (the app's icon). NULL: the icon of kind. */
+        icon: string | null;
+        /** The text of an action button. NULL: none. */
+        actionLabel: string | null;
+        /** The action its action button sends (event 'click'); the toast then closes. */
+        actionName: string | null;
+        /** The action sent with the event 'click' when the toast is clicked, and 'close' when it closes. The payload of 'close' says why: close, escape, swipe, timeout, clear, action, limit or app. NULL: none. */
+        onEvent: string | null;
+    }
+
     /** Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only. */
     interface ToolsInfo {
         /** The tools. 0: all of them. */
@@ -2169,6 +2195,8 @@ declare namespace rf {
         readonly motion: UiMotion;
         /** Resize and intersection observers. */
         readonly observers: UiObservers;
+        /** Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web). */
+        readonly toasts: UiToasts;
         /** The router: the URL and the route of the app (like `location` and `history`). */
         readonly router: UiRouter;
         /** Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`). */
@@ -2227,8 +2255,6 @@ declare namespace rf {
         applyCommands(commands: Init<Command>[]): Node[];
         /** Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin. (Only in a library with the feature widgets.) */
         enableWidgets(): void;
-        /** Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName. (Only in a library with the feature widgets.) */
-        showToast(text: string, kind: ToastKind, timeoutMs: number, actionLabel?: string, actionName?: string): Node;
         /** Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. */
         setTimer(name: string, intervalMs: number, repeat: boolean): void;
         /** Stop the timer with this name. RF_EMPTY when there is none. */
@@ -2427,6 +2453,16 @@ declare namespace rf {
         destroy(observer: number): void;
         /** Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order. */
         nextEntry(): ObserverEntry | undefined;
+    }
+
+    /** Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web). */
+    interface UiToasts {
+        /** Show a short notice at a corner of the window (see rfSetToastPlacement). Toasts with the same group lie in one pile. The pointer over a toast pauses its timer; its close button, Escape and a swipe towards the edge close it. (Only in a library with the feature widgets.) */
+        show(info: Init<ToastInfo>): Node;
+        /** Close every toast of a group (its pile), or every toast. Their onEvent action gets 'close' with the payload 'clear'. (Only in a library with the feature widgets.) */
+        clear(group?: string): void;
+        /** Show the toasts at a corner or edge of the window: sets the placement of the toaster (the toast-stack node, made at the root when the markup has none). (Only in a library with the feature widgets.) */
+        setPlacement(placement: ToastPlacement): void;
     }
 
     /** The router: the URL and the route of the app (like `location` and `history`). */
@@ -2858,7 +2894,7 @@ declare namespace rf {
     interface NodeControls {
         /** Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual. (Only in a library with the feature widgets.) */
         openContextMenu(x: number, y: number): void;
-        /** Close a toast now. (Only in a library with the feature widgets.) */
+        /** Close a toast now. Its onEvent action gets 'close' with the payload 'app'. (Only in a library with the feature widgets.) */
         dismissToast(): void;
         /** Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer. (Only in a library with the feature widgets.) */
         setDrawerOpen(open: boolean): void;

@@ -139,6 +139,7 @@ enum RfStructureType
   RF_STRUCTURE_TYPE_CREDENTIAL_INFO 101
   RF_STRUCTURE_TYPE_HAPTIC_INFO 102
   RF_STRUCTURE_TYPE_BIOMETRIC_INFO 103
+  RF_STRUCTURE_TYPE_TOAST_INFO 104
 enum RfInputType
   RF_INPUT_POINTER_MOVE 0
   RF_INPUT_POINTER_DOWN 1
@@ -1473,7 +1474,37 @@ enum RfToastKind
   RF_TOAST_SUCCESS 1
   RF_TOAST_WARNING 2
   RF_TOAST_ERROR 3
-fn rfShowToast(RfContext, const char*, size_t, RfToastKind, uint32_t, const char*, size_t, const char*, size_t, RfNode*) -> RfResult
+enum RfToastPlacement
+  RF_TOAST_PLACEMENT_DEFAULT 0
+  RF_TOAST_PLACEMENT_TOP_LEFT 1
+  RF_TOAST_PLACEMENT_TOP_CENTER 2
+  RF_TOAST_PLACEMENT_TOP_RIGHT 3
+  RF_TOAST_PLACEMENT_BOTTOM_LEFT 4
+  RF_TOAST_PLACEMENT_BOTTOM_CENTER 5
+  RF_TOAST_PLACEMENT_BOTTOM_RIGHT 6
+struct RfToastInfo size=144 align=8
+  sType offset=0 size=4
+  pNext offset=8 size=8
+  text offset=16 size=8
+  textLength offset=24 size=8
+  title offset=32 size=8
+  titleLength offset=40 size=8
+  kind offset=48 size=4
+  timeoutMs offset=52 size=4
+  sticky offset=56 size=4
+  group offset=64 size=8
+  groupLength offset=72 size=8
+  icon offset=80 size=8
+  iconLength offset=88 size=8
+  actionLabel offset=96 size=8
+  actionLabelLength offset=104 size=8
+  actionName offset=112 size=8
+  actionNameLength offset=120 size=8
+  onEvent offset=128 size=8
+  onEventLength offset=136 size=8
+fn rfShowToast(RfContext, const RfToastInfo*, RfNode*) -> RfResult
+fn rfClearToasts(RfContext, const char*, size_t) -> RfResult
+fn rfSetToastPlacement(RfContext, RfToastPlacement) -> RfResult
 fn rfDismissToast(RfContext, RfNode) -> RfResult
 fn rfSetDrawerOpen(RfContext, RfNode, RfBool32) -> RfResult
 flags RfToolFlags

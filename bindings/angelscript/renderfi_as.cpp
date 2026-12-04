@@ -2220,6 +2220,54 @@ struct M_RfPropertyEvent {
     m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
 }
 
+// What rfShowToast shows. Zero it, set sType and text; the other fields have defaults.
+struct M_RfToastInfo {
+    std::string text;
+    std::string title;
+    RfToastKind kind{};
+    uint32_t timeoutMs{};
+    bool sticky{};
+    std::string group;
+    std::string icon;
+    std::string actionLabel;
+    std::string actionName;
+    std::string onEvent;
+};
+[[maybe_unused]] inline void toC(const M_RfToastInfo& m, RfToastInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_TOAST_INFO;
+    c.pNext = nullptr;
+    c.text = m.text.data();
+    c.textLength = m.text.size();
+    c.title = m.title.empty() ? nullptr : m.title.data();
+    c.titleLength = m.title.size();
+    c.kind = m.kind;
+    c.timeoutMs = (uint32_t)(m.timeoutMs);
+    c.sticky = (RfBool32)((m.sticky) ? 1 : 0);
+    c.group = m.group.empty() ? nullptr : m.group.data();
+    c.groupLength = m.group.size();
+    c.icon = m.icon.empty() ? nullptr : m.icon.data();
+    c.iconLength = m.icon.size();
+    c.actionLabel = m.actionLabel.empty() ? nullptr : m.actionLabel.data();
+    c.actionLabelLength = m.actionLabel.size();
+    c.actionName = m.actionName.empty() ? nullptr : m.actionName.data();
+    c.actionNameLength = m.actionName.size();
+    c.onEvent = m.onEvent.empty() ? nullptr : m.onEvent.data();
+    c.onEventLength = m.onEvent.size();
+}
+[[maybe_unused]] inline void fromC(const RfToastInfo& c, M_RfToastInfo& m) {
+    m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
+    m.title.assign(c.title ? c.title : "", c.title ? c.titleLength : 0);
+    m.kind = c.kind;
+    m.timeoutMs = (uint32_t)(c.timeoutMs);
+    m.sticky = (c.sticky) != 0;
+    m.group.assign(c.group ? c.group : "", c.group ? c.groupLength : 0);
+    m.icon.assign(c.icon ? c.icon : "", c.icon ? c.iconLength : 0);
+    m.actionLabel.assign(c.actionLabel ? c.actionLabel : "", c.actionLabel ? c.actionLabelLength : 0);
+    m.actionName.assign(c.actionName ? c.actionName : "", c.actionName ? c.actionNameLength : 0);
+    m.onEvent.assign(c.onEvent ? c.onEvent : "", c.onEvent ? c.onEventLength : 0);
+}
+
 // Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only.
 struct M_RfToolsInfo {
     RfToolFlags flags{};
@@ -4609,6 +4657,10 @@ void g_part_ui_motion(asIScriptGeneric* gen) {
 }
 
 void g_part_ui_observers(asIScriptGeneric* gen) {
+    gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
+}
+
+void g_part_ui_toasts(asIScriptGeneric* gen) {
     gen->SetReturnAddress(gen->GetObject()); // a part is the context handle itself
 }
 
@@ -7016,15 +7068,27 @@ void g_rfOpenContextMenu(asIScriptGeneric* gen) {
 
 void g_rfShowToast(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
-    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
-    RfToastKind v1 = (RfToastKind)(int32_t)gen->GetArgDWord(1);
-    uint32_t v2 = (uint32_t)gen->GetArgDWord(2);
-    const std::string& a3 = *static_cast<const std::string*>(gen->GetArgAddress(3));
-    const std::string& a4 = *static_cast<const std::string*>(gen->GetArgAddress(4));
-    RfNode o9{};
-    RfResult r = rfShowToast(self, a0.data(), a0.size(), v1, v2, a3.empty() ? nullptr : a3.data(), a3.size(), a4.empty() ? nullptr : a4.data(), a4.size(), &o9);
+    Scratch s;
+    RfToastInfo c0{};
+    toC(*static_cast<const M_RfToastInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfNode o2{};
+    RfResult r = rfShowToast(self, &c0, &o2);
     if (r < 0) { fail("rfShowToast", r); return; }
-    gen->SetReturnObject((void*)&(o9));
+    gen->SetReturnObject((void*)&(o2));
+}
+
+void g_rfClearToasts(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    const std::string& a0 = *static_cast<const std::string*>(gen->GetArgAddress(0));
+    RfResult r = rfClearToasts(self, a0.empty() ? nullptr : a0.data(), a0.size());
+    if (r < 0) { fail("rfClearToasts", r); return; }
+}
+
+void g_rfSetToastPlacement(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfToastPlacement v0 = (RfToastPlacement)(int32_t)gen->GetArgDWord(0);
+    RfResult r = rfSetToastPlacement(self, v0);
+    if (r < 0) { fail("rfSetToastPlacement", r); return; }
 }
 
 void g_rfDismissToast(asIScriptGeneric* gen) {
@@ -8856,6 +8920,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "DockZone",
         "PropertyEventType",
         "ToastKind",
+        "ToastPlacement",
         "InspectProtocol",
         "Haptic",
         "CredentialStore",
@@ -9028,6 +9093,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_CREDENTIAL_INFO", 101},
         {"StructureType", "RF_STRUCTURE_TYPE_HAPTIC_INFO", 102},
         {"StructureType", "RF_STRUCTURE_TYPE_BIOMETRIC_INFO", 103},
+        {"StructureType", "RF_STRUCTURE_TYPE_TOAST_INFO", 104},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -9372,6 +9438,13 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ToastKind", "RF_TOAST_SUCCESS", 1},
         {"ToastKind", "RF_TOAST_WARNING", 2},
         {"ToastKind", "RF_TOAST_ERROR", 3},
+        {"ToastPlacement", "RF_TOAST_PLACEMENT_DEFAULT", 0},
+        {"ToastPlacement", "RF_TOAST_PLACEMENT_TOP_LEFT", 1},
+        {"ToastPlacement", "RF_TOAST_PLACEMENT_TOP_CENTER", 2},
+        {"ToastPlacement", "RF_TOAST_PLACEMENT_TOP_RIGHT", 3},
+        {"ToastPlacement", "RF_TOAST_PLACEMENT_BOTTOM_LEFT", 4},
+        {"ToastPlacement", "RF_TOAST_PLACEMENT_BOTTOM_CENTER", 5},
+        {"ToastPlacement", "RF_TOAST_PLACEMENT_BOTTOM_RIGHT", 6},
         {"InspectProtocol", "RF_INSPECT_PROTOCOL_LOCAL_ONLY", 0},
         {"InspectProtocol", "RF_INSPECT_PROTOCOL_OFF", 1},
         {"InspectProtocol", "RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE", 2},
@@ -9827,6 +9900,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         "UiEditing",
         "UiMotion",
         "UiObservers",
+        "UiToasts",
         "UiRouter",
         "UiNet",
         "UiStorage",
@@ -9906,6 +9980,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TerminalFindInfo", (int)sizeof(M_RfTerminalFindInfo), asOBJ_VALUE | asGetTypeTraits<M_RfTerminalFindInfo>()},
         {"TreeEvent", (int)sizeof(M_RfTreeEvent), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfTreeEvent>()},
         {"PropertyEvent", (int)sizeof(M_RfPropertyEvent), asOBJ_VALUE | asGetTypeTraits<M_RfPropertyEvent>()},
+        {"ToastInfo", (int)sizeof(M_RfToastInfo), asOBJ_VALUE | asGetTypeTraits<M_RfToastInfo>()},
         {"ToolsInfo", (int)sizeof(M_RfToolsInfo), asOBJ_VALUE | asGetTypeTraits<M_RfToolsInfo>()},
         {"HapticInfo", (int)sizeof(M_RfHapticInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfHapticInfo>()},
         {"ShareInfo", (int)sizeof(M_RfShareInfo), asOBJ_VALUE | asGetTypeTraits<M_RfShareInfo>()},
@@ -10145,6 +10220,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"PropertyEvent", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfPropertyEvent>},
         {"PropertyEvent", asBEHAVE_CONSTRUCT, "void f(const PropertyEvent &in other)", valueCopy<M_RfPropertyEvent>},
         {"PropertyEvent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfPropertyEvent>},
+        {"ToastInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfToastInfo>},
+        {"ToastInfo", asBEHAVE_CONSTRUCT, "void f(const ToastInfo &in other)", valueCopy<M_RfToastInfo>},
+        {"ToastInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfToastInfo>},
         {"ToolsInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfToolsInfo>},
         {"ToolsInfo", asBEHAVE_CONSTRUCT, "void f(const ToolsInfo &in other)", valueCopy<M_RfToolsInfo>},
         {"ToolsInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfToolsInfo>},
@@ -10719,6 +10797,16 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"PropertyEvent", "Value value", asOFFSET(M_RfPropertyEvent, value)},
         {"PropertyEvent", "Value oldValue", asOFFSET(M_RfPropertyEvent, oldValue)},
         {"PropertyEvent", "string text", asOFFSET(M_RfPropertyEvent, text)},
+        {"ToastInfo", "string text", asOFFSET(M_RfToastInfo, text)},
+        {"ToastInfo", "string title", asOFFSET(M_RfToastInfo, title)},
+        {"ToastInfo", "ToastKind kind", asOFFSET(M_RfToastInfo, kind)},
+        {"ToastInfo", "uint timeoutMs", asOFFSET(M_RfToastInfo, timeoutMs)},
+        {"ToastInfo", "bool sticky", asOFFSET(M_RfToastInfo, sticky)},
+        {"ToastInfo", "string group", asOFFSET(M_RfToastInfo, group)},
+        {"ToastInfo", "string icon", asOFFSET(M_RfToastInfo, icon)},
+        {"ToastInfo", "string actionLabel", asOFFSET(M_RfToastInfo, actionLabel)},
+        {"ToastInfo", "string actionName", asOFFSET(M_RfToastInfo, actionName)},
+        {"ToastInfo", "string onEvent", asOFFSET(M_RfToastInfo, onEvent)},
         {"ToolsInfo", "ToolFlags flags", asOFFSET(M_RfToolsInfo, flags)},
         {"ToolsInfo", "InspectProtocol protocol", asOFFSET(M_RfToolsInfo, protocol)},
         {"ToolsInfo", "string appName", asOFFSET(M_RfToolsInfo, appName)},
@@ -11127,6 +11215,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"FileDialogInfo", nullptr, "FileDialogInfo &opAssign(const FileDialogInfo &in other)", valueAssign<M_RfFileDialogInfo>, 0},
         {"TerminalFindInfo", nullptr, "TerminalFindInfo &opAssign(const TerminalFindInfo &in other)", valueAssign<M_RfTerminalFindInfo>, 0},
         {"PropertyEvent", nullptr, "PropertyEvent &opAssign(const PropertyEvent &in other)", valueAssign<M_RfPropertyEvent>, 0},
+        {"ToastInfo", nullptr, "ToastInfo &opAssign(const ToastInfo &in other)", valueAssign<M_RfToastInfo>, 0},
         {"ToolsInfo", nullptr, "ToolsInfo &opAssign(const ToolsInfo &in other)", valueAssign<M_RfToolsInfo>, 0},
         {"ShareInfo", nullptr, "ShareInfo &opAssign(const ShareInfo &in other)", valueAssign<M_RfShareInfo>, 0},
         {"CredentialInfo", nullptr, "CredentialInfo &opAssign(const CredentialInfo &in other)", valueAssign<M_RfCredentialInfo>, 0},
@@ -11200,6 +11289,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Context", nullptr, "UiEditing@ get_editing() property", g_part_ui_editing, 0},
         {"Context", nullptr, "UiMotion@ get_motion() property", g_part_ui_motion, 0},
         {"Context", nullptr, "UiObservers@ get_observers() property", g_part_ui_observers, 0},
+        {"Context", nullptr, "UiToasts@ get_toasts() property", g_part_ui_toasts, 0},
         {"Context", nullptr, "UiRouter@ get_router() property", g_part_ui_router, 0},
         {"Context", nullptr, "UiNet@ get_net() property", g_part_ui_net, 0},
         {"Context", nullptr, "UiStorage@ get_storage() property", g_part_ui_storage, 0},
@@ -11450,7 +11540,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"NodePropertyGrid", nullptr, "bool nextEvent(PropertyEvent &out event)", g_rfPropertyGridNextEvent, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
         {"NodePropertyGrid", nullptr, "bool paste(const string &in field, const string &in text)", g_rfPropertyGridPaste, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
         {"NodeControls", nullptr, "void openContextMenu(float x, float y)", g_rfOpenContextMenu, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
-        {"Context", nullptr, "Node showToast(const string &in text, ToastKind kind, uint timeoutMs, const string &in actionLabel, const string &in actionName)", g_rfShowToast, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
+        {"UiToasts", nullptr, "Node show(const ToastInfo &in info)", g_rfShowToast, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
+        {"UiToasts", nullptr, "void clear(const string &in group)", g_rfClearToasts, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
+        {"UiToasts", nullptr, "void setPlacement(ToastPlacement placement)", g_rfSetToastPlacement, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
         {"NodeControls", nullptr, "void dismissToast()", g_rfDismissToast, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
         {"NodeControls", nullptr, "void setDrawerOpen(bool open)", g_rfSetDrawerOpen, RfFeatureFlags(RF_FEATURE_WIDGETS_BIT)},
         {"UiTools", nullptr, "void install(const ToolsInfo &in info)", g_rfInstallTools, RfFeatureFlags(RF_FEATURE_TOOLS_BIT)},
@@ -12032,6 +12124,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfPropertyEvent & value,
     M_RfPropertyEvent* m = new M_RfPropertyEvent();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfPropertyEvent*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfToastInfo & value, Holder& holder) {
+    M_RfToastInfo* m = new M_RfToastInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfToastInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -12656,6 +12755,7 @@ const DocEntry kDocs[] = {
     {"Context::get_storage", "The key/value store of the app (like `localStorage`)."},
     {"Context::get_styles", "Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`)."},
     {"Context::get_targets", "Render targets: images the app or a 3D scene draws into (like a canvas)."},
+    {"Context::get_toasts", "Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web)."},
     {"Context::get_tools", "Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server."},
     {"Context::get_undo", "The undo stack of the context."},
     {"Context::hitTest", "The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing."},
@@ -12670,7 +12770,6 @@ const DocEntry kDocs[] = {
     {"Context::setNodesDestroyedCallback", "Set the one destroy callback of the context; a second call replaces it, NULL removes it."},
     {"Context::setRoot", "The node laid out and rendered as the window content."},
     {"Context::setTimer", "Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced."},
-    {"Context::showToast", "Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName."},
     {"Context::update", "Frame boundary: apply queued changes, resolve styles, lay out for a viewport."},
     {"ContextCreateInfo", "Parameters for rfCreateContext."},
     {"ContextCreateInfo::apiVersion", "RF_MAKE_API_VERSION of the API the caller was written against."},
@@ -12987,7 +13086,7 @@ const DocEntry kDocs[] = {
     {"NodeCodeEditor::startLanguageServer", "Give the file of a code editor to the language server of its language (started if needed): diagnostics, completion, hover, signature help, definitions in the same file and semantic colors then come from it. path is the file on disk; its extension picks the language. Events the app takes with rfCodeEditorNextEvent go to the server too, and rfUpdate applies its answers. RF_EMPTY when no server takes the language (or its program is not found)."},
     {"NodeCodeEditor::stopLanguageServer", "The language server forgets the file of this code editor (the server keeps running for other files). RF_EMPTY when no server had it."},
     {"NodeControls", "Context menus, toasts and drawers."},
-    {"NodeControls::dismissToast", "Close a toast now."},
+    {"NodeControls::dismissToast", "Close a toast now. Its onEvent action gets 'close' with the payload 'app'."},
     {"NodeControls::openContextMenu", "Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual."},
     {"NodeControls::setDrawerOpen", "Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer."},
     {"NodeCreateInfo", "Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs."},
@@ -13754,6 +13853,7 @@ const DocEntry kDocs[] = {
     {"RF_TEXT_MARK_LINK_BIT", "a with href."},
     {"RF_TEXT_MARK_STRIKETHROUGH_BIT", "s."},
     {"RF_TEXT_MARK_UNDERLINE_BIT", "u."},
+    {"RF_TOAST_PLACEMENT_DEFAULT", "The skin's choice: the CSS variable --rf-toast-placement, else the bottom right."},
     {"RF_TOOL_EDITOR_BIT", "The layout editor: Ctrl+Shift+E. Its panel is the inspector's."},
     {"RF_TOOL_INSPECTOR_BIT", "The inspector: Ctrl+Shift+I shows and hides it, Ctrl+Shift+C picks an element."},
     {"RF_TOOL_PROFILER_BIT", "The profiler: Ctrl+Shift+P shows and hides it."},
@@ -14073,7 +14173,18 @@ const DocEntry kDocs[] = {
     {"TextSelection::focusOffset", "Bytes in the text of focusNode."},
     {"TextStyle", "How to draw or measure text in a native widget. Start from the RfWidgetState values."},
     {"TextStyle::color", "Straight alpha 0xAARRGGBB."},
+    {"ToastInfo", "What rfShowToast shows. Zero it, set sType and text; the other fields have defaults."},
+    {"ToastInfo::actionLabel", "The text of an action button. NULL: none."},
+    {"ToastInfo::actionName", "The action its action button sends (event 'click'); the toast then closes."},
+    {"ToastInfo::group", "The key of its pile: toasts with the same key lie in one pile (the newest on top, a count, a click opens it into a list). NULL: the title is the key; without a title it lies alone."},
+    {"ToastInfo::icon", "The icon at the left: a registered svg or a picture file (the app's icon). NULL: the icon of kind."},
+    {"ToastInfo::onEvent", "The action sent with the event 'click' when the toast is clicked, and 'close' when it closes. The payload of 'close' says why: close, escape, swipe, timeout, clear, action, limit or app. NULL: none."},
+    {"ToastInfo::sticky", "It stays until it is closed, whatever timeoutMs says."},
+    {"ToastInfo::text", "The message."},
+    {"ToastInfo::timeoutMs", "It closes after this time. 0: it stays until it is closed."},
+    {"ToastInfo::title", "A bold title above the message, with a time stamp (now, 2m ago) at its right. NULL: none."},
     {"ToastKind", "How a toast looks."},
+    {"ToastPlacement", "Where the toasts show."},
     {"ToolsInfo", "Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only."},
     {"ToolsInfo::appName", "The name tools show for the app (rf-inspect list). Empty: the program's file name."},
     {"ToolsInfo::flags", "The tools. 0: all of them."},
@@ -14247,6 +14358,10 @@ const DocEntry kDocs[] = {
     {"UiTargets::renderNode", "Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate."},
     {"UiTargets::resize", "Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target."},
     {"UiTargets::setScene", "Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes."},
+    {"UiToasts", "Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web)."},
+    {"UiToasts::clear", "Close every toast of a group (its pile), or every toast. Their onEvent action gets 'close' with the payload 'clear'."},
+    {"UiToasts::setPlacement", "Show the toasts at a corner or edge of the window: sets the placement of the toaster (the toast-stack node, made at the root when the markup has none)."},
+    {"UiToasts::show", "Show a short notice at a corner of the window (see rfSetToastPlacement). Toasts with the same group lie in one pile. The pointer over a toast pauses its timer; its close button, Escape and a swipe towards the edge close it."},
     {"UiTools", "Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server."},
     {"UiTools::configureLanguageServer", "Set up the language servers of the context: the built-in servers (each used only when its program is on PATH), then the file at configPath (TOML-like, see the guide's Language servers section; may set commands), then the workspace's .lsp.toml (may not set commands). workspace is the opened folder: servers start in it. Servers already running stop. RF_ERROR_IO when configPath cannot be read; a file with mistakes still applies its good lines and returns RF_ERROR_INVALID_ARGUMENT (rfGetLastError says where)."},
     {"UiTools::dumpAccessibility", "The accessibility tree as text (role, name, value, bounds, state, actions). Valid until the next dump call."},

@@ -149,51 +149,93 @@ pub unsafe extern "C" fn rfOpenContextMenu(context: RfContext, menu: RfNode, x: 
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfShowToast(
-    context: RfContext,
-    text: *const c_char,
-    textLength: usize,
-    kind: RfToastKind,
-    timeoutMs: u32,
-    actionLabel: *const c_char,
-    actionLabelLength: usize,
-    actionName: *const c_char,
-    actionNameLength: usize,
-    pToast: *mut RfNode,
-) -> RfResult {
+pub unsafe extern "C" fn rfShowToast(context: RfContext, pInfo: *const RfToastInfo, pToast: *mut RfNode) -> RfResult {
     guard(|| {
-        use rf_widgets::toast::ToastKind;
-        guard(|| {
-            let (_, ui, w) = match unsafe { parts(context) } {
-                Ok(v) => v,
-                Err(r) => return r,
-            };
-            let (Some(text), Some(label), Some(name)) = (unsafe { str_arg(text, textLength) }, unsafe { str_arg(actionLabel, actionLabelLength) }, unsafe { str_arg(actionName, actionNameLength) }) else {
-                return RF_ERROR_INVALID_ARGUMENT;
-            };
-            let kind = match kind {
-                RF_TOAST_INFO => ToastKind::Info,
-                RF_TOAST_SUCCESS => ToastKind::Success,
-                RF_TOAST_WARNING => ToastKind::Warning,
-                RF_TOAST_ERROR => ToastKind::Error,
-                _ => return RF_ERROR_INVALID_ARGUMENT,
-            };
-            let toast = match w.toast(ui, text, kind, timeoutMs as f64 / 1000.0) {
-                Ok(t) => t,
-                Err(e) => return fail(crate::err(&e), format!("rfShowToast: {e} (the context needs a root node)")),
-            };
-            if !label.is_empty()
-                && let Err(e) = w.toast_action(ui, toast, label, name)
-            {
-                return fail(crate::err(&e), format!("rfShowToast: {e}"));
+        use rf_widgets::toast::{ToastKind, ToastSpec};
+        let (_, ui, w) = match unsafe { parts(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(info) = (unsafe { pInfo.as_ref() }) else { return crate::null_arg("pInfo") };
+        if info.sType != RF_STRUCTURE_TYPE_TOAST_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfShowToast: RfToastInfo.sType must be RF_STRUCTURE_TYPE_TOAST_INFO");
+        }
+        let texts = unsafe {
+            [
+                str_arg(info.text, info.textLength),
+                str_arg(info.title, info.titleLength),
+                str_arg(info.group, info.groupLength),
+                str_arg(info.icon, info.iconLength),
+                str_arg(info.actionLabel, info.actionLabelLength),
+                str_arg(info.actionName, info.actionNameLength),
+                str_arg(info.onEvent, info.onEventLength),
+            ]
+        };
+        let [Some(text), Some(title), Some(group), Some(icon), Some(action_label), Some(action), Some(on_event)] = texts else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfShowToast: a text of RfToastInfo is NULL with a length above 0, or it is not UTF-8");
+        };
+        let kind = match info.kind {
+            RF_TOAST_INFO => ToastKind::Info,
+            RF_TOAST_SUCCESS => ToastKind::Success,
+            RF_TOAST_WARNING => ToastKind::Warning,
+            RF_TOAST_ERROR => ToastKind::Error,
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfShowToast: kind is not an RfToastKind"),
+        };
+        let spec = ToastSpec { text, title, kind, timeout: f64::from(info.timeoutMs) / 1000.0, sticky: info.sticky != 0, group, icon, action_label, action, on_event };
+        let toast = match w.show_toast(ui, &spec) {
+            Ok(t) => t,
+            Err(e) => return fail(crate::err(&e), format!("rfShowToast: {e} (the context needs a root node)")),
+        };
+        if let Some(out) = unsafe { pToast.as_mut() } {
+            *out = toast.0;
+        }
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfClearToasts(context: RfContext, group: *const c_char, groupLength: usize) -> RfResult {
+    guard(|| {
+        let (_, ui, w) = match unsafe { parts(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let key = if group.is_null() {
+            None
+        } else {
+            match unsafe { str_arg(group, groupLength) } {
+                Some(k) => Some(k),
+                None => return crate::bad_text("rfClearToasts: group"),
             }
-            if let Some(out) = unsafe { pToast.as_mut() } {
-                *out = toast.0;
-            }
-            RF_SUCCESS
-        })
+        };
+        w.clear_toasts(ui, key);
+        RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetToastPlacement(context: RfContext, placement: RfToastPlacement) -> RfResult {
+    guard(|| {
+        use rf_widgets::toast::ToastPlacement;
+        let (_, ui, w) = match unsafe { parts(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let p = match placement {
+            RF_TOAST_PLACEMENT_DEFAULT => None,
+            RF_TOAST_PLACEMENT_TOP_LEFT => Some(ToastPlacement::TopLeft),
+            RF_TOAST_PLACEMENT_TOP_CENTER => Some(ToastPlacement::TopCenter),
+            RF_TOAST_PLACEMENT_TOP_RIGHT => Some(ToastPlacement::TopRight),
+            RF_TOAST_PLACEMENT_BOTTOM_LEFT => Some(ToastPlacement::BottomLeft),
+            RF_TOAST_PLACEMENT_BOTTOM_CENTER => Some(ToastPlacement::BottomCenter),
+            RF_TOAST_PLACEMENT_BOTTOM_RIGHT => Some(ToastPlacement::BottomRight),
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetToastPlacement: placement is not an RfToastPlacement"),
+        };
+        match w.set_toast_placement(ui, p) {
+            Ok(()) => RF_SUCCESS,
+            Err(e) => fail(crate::err(&e), format!("rfSetToastPlacement: {e} (the context needs a root node)")),
+        }
     })
 }
 

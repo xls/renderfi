@@ -313,7 +313,21 @@ pub unsafe extern "C" fn rfOpenContextMenu(_: RfContext, _: RfNode, _: f32, _: f
 /// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
 #[cfg(not(feature = "widgets"))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rfShowToast(_: RfContext, _: *const c_char, _: usize, _: RfToastKind, _: u32, _: *const c_char, _: usize, _: *const c_char, _: usize, _: *mut RfNode) -> RfResult {
+pub unsafe extern "C" fn rfShowToast(_: RfContext, _: *const RfToastInfo, _: *mut RfNode) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfClearToasts(_: RfContext, _: *const c_char, _: usize) -> RfResult {
+    RF_ERROR_FEATURE_NOT_PRESENT
+}
+
+/// Without the `widgets` feature: returns RF_ERROR_FEATURE_NOT_PRESENT.
+#[cfg(not(feature = "widgets"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetToastPlacement(_: RfContext, _: RfToastPlacement) -> RfResult {
     RF_ERROR_FEATURE_NOT_PRESENT
 }
 
@@ -1065,6 +1079,8 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfPropertyGridPaste = rfPropertyGridPaste;
         const _: $crate::generated::PFN_rfOpenContextMenu = rfOpenContextMenu;
         const _: $crate::generated::PFN_rfShowToast = rfShowToast;
+        const _: $crate::generated::PFN_rfClearToasts = rfClearToasts;
+        const _: $crate::generated::PFN_rfSetToastPlacement = rfSetToastPlacement;
         const _: $crate::generated::PFN_rfDismissToast = rfDismissToast;
         const _: $crate::generated::PFN_rfSetDrawerOpen = rfSetDrawerOpen;
         const _: $crate::generated::PFN_rfInstallTools = rfInstallTools;
@@ -1272,6 +1288,7 @@ macro_rules! rf_proc_table {
             ("rfChildrenPlace", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenPlace, unsafe extern "C" fn()>(rfChildrenPlace) })),
             ("rfChildrenPlaceWith", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenPlaceWith, unsafe extern "C" fn()>(rfChildrenPlaceWith) })),
             ("rfChildrenSetSpace", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfChildrenSetSpace, unsafe extern "C" fn()>(rfChildrenSetSpace) })),
+            ("rfClearToasts", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfClearToasts, unsafe extern "C" fn()>(rfClearToasts) })),
             ("rfCodeEditorApplyEdits", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorApplyEdits, unsafe extern "C" fn()>(rfCodeEditorApplyEdits) })),
             ("rfCodeEditorAttachScript", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorAttachScript, unsafe extern "C" fn()>(rfCodeEditorAttachScript) })),
             ("rfCodeEditorFold", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfCodeEditorFold, unsafe extern "C" fn()>(rfCodeEditorFold) })),
@@ -1538,6 +1555,7 @@ macro_rules! rf_proc_table {
             ("rfSetTextContrast", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTextContrast, unsafe extern "C" fn()>(rfSetTextContrast) })),
             ("rfSetTextSelection", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTextSelection, unsafe extern "C" fn()>(rfSetTextSelection) })),
             ("rfSetTimer", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetTimer, unsafe extern "C" fn()>(rfSetTimer) })),
+            ("rfSetToastPlacement", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetToastPlacement, unsafe extern "C" fn()>(rfSetToastPlacement) })),
             ("rfSetWindowFullscreen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowFullscreen, unsafe extern "C" fn()>(rfSetWindowFullscreen) })),
             ("rfSetWindowMaterial", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowMaterial, unsafe extern "C" fn()>(rfSetWindowMaterial) })),
             ("rfSetWindowMaximized", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetWindowMaximized, unsafe extern "C" fn()>(rfSetWindowMaximized) })),
@@ -1867,6 +1885,8 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfPropertyGridPaste", "owner"),
     ("rfOpenContextMenu", "owner"),
     ("rfShowToast", "owner"),
+    ("rfClearToasts", "owner"),
+    ("rfSetToastPlacement", "owner"),
     ("rfDismissToast", "owner"),
     ("rfSetDrawerOpen", "owner"),
     ("rfInstallTools", "owner"),
@@ -2675,6 +2695,26 @@ const _: () = {
     assert!(offset_of!(RfPropertyEvent, oldValue) == 112);
     assert!(offset_of!(RfPropertyEvent, text) == 176);
     assert!(offset_of!(RfPropertyEvent, textLength) == 184);
+    assert!(size_of::<RfToastInfo>() == 144 && align_of::<RfToastInfo>() == 8);
+    assert!(offset_of!(RfToastInfo, sType) == 0);
+    assert!(offset_of!(RfToastInfo, pNext) == 8);
+    assert!(offset_of!(RfToastInfo, text) == 16);
+    assert!(offset_of!(RfToastInfo, textLength) == 24);
+    assert!(offset_of!(RfToastInfo, title) == 32);
+    assert!(offset_of!(RfToastInfo, titleLength) == 40);
+    assert!(offset_of!(RfToastInfo, kind) == 48);
+    assert!(offset_of!(RfToastInfo, timeoutMs) == 52);
+    assert!(offset_of!(RfToastInfo, sticky) == 56);
+    assert!(offset_of!(RfToastInfo, group) == 64);
+    assert!(offset_of!(RfToastInfo, groupLength) == 72);
+    assert!(offset_of!(RfToastInfo, icon) == 80);
+    assert!(offset_of!(RfToastInfo, iconLength) == 88);
+    assert!(offset_of!(RfToastInfo, actionLabel) == 96);
+    assert!(offset_of!(RfToastInfo, actionLabelLength) == 104);
+    assert!(offset_of!(RfToastInfo, actionName) == 112);
+    assert!(offset_of!(RfToastInfo, actionNameLength) == 120);
+    assert!(offset_of!(RfToastInfo, onEvent) == 128);
+    assert!(offset_of!(RfToastInfo, onEventLength) == 136);
     assert!(size_of::<RfToolsInfo>() == 40 && align_of::<RfToolsInfo>() == 8);
     assert!(offset_of!(RfToolsInfo, sType) == 0);
     assert!(offset_of!(RfToolsInfo, pNext) == 8);

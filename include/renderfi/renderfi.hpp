@@ -82,6 +82,7 @@ template <> inline RfNodeGraphPointInfo init<RfNodeGraphPointInfo>() { RfNodeGra
 template <> inline RfTerminalInfo init<RfTerminalInfo>() { RfTerminalInfo v{}; v.sType = RF_STRUCTURE_TYPE_TERMINAL_INFO; return v; }
 template <> inline RfTerminalFindInfo init<RfTerminalFindInfo>() { RfTerminalFindInfo v{}; v.sType = RF_STRUCTURE_TYPE_TERMINAL_FIND_INFO; return v; }
 template <> inline RfPropertyEvent init<RfPropertyEvent>() { RfPropertyEvent v{}; v.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT; return v; }
+template <> inline RfToastInfo init<RfToastInfo>() { RfToastInfo v{}; v.sType = RF_STRUCTURE_TYPE_TOAST_INFO; return v; }
 template <> inline RfToolsInfo init<RfToolsInfo>() { RfToolsInfo v{}; v.sType = RF_STRUCTURE_TYPE_TOOLS_INFO; return v; }
 template <> inline RfHapticInfo init<RfHapticInfo>() { RfHapticInfo v{}; v.sType = RF_STRUCTURE_TYPE_HAPTIC_INFO; return v; }
 template <> inline RfShareInfo init<RfShareInfo>() { RfShareInfo v{}; v.sType = RF_STRUCTURE_TYPE_SHARE_INFO; return v; }
@@ -1957,6 +1958,50 @@ struct PropertyEvent {
         return v;
     }
     operator RfPropertyEvent() const { return c(); }
+};
+
+/// What rfShowToast shows. Zero it, set sType and text; the other fields have defaults.
+/// The C++ form of RfToastInfo: `c()` gives the C struct.
+struct ToastInfo {
+    RfStructureType sType = RF_STRUCTURE_TYPE_TOAST_INFO;
+    const void* pNext = nullptr;
+    /// The message.
+    std::string_view text{};
+    /// A bold title above the message, with a time stamp (now, 2m ago) at its right. NULL: none.
+    std::string_view title{};
+    RfToastKind kind{};
+    /// It closes after this time. 0: it stays until it is closed.
+    uint32_t timeoutMs{};
+    /// It stays until it is closed, whatever timeoutMs says.
+    RfBool32 sticky{};
+    /// The key of its pile: toasts with the same key lie in one pile (the newest on top, a count, a click opens it into a list). NULL: the title is the key; without a title it lies alone.
+    std::string_view group{};
+    /// The icon at the left: a registered svg or a picture file (the app's icon). NULL: the icon of kind.
+    std::string_view icon{};
+    /// The text of an action button. NULL: none.
+    std::string_view actionLabel{};
+    /// The action its action button sends (event 'click'); the toast then closes.
+    std::string_view actionName{};
+    /// The action sent with the event 'click' when the toast is clicked, and 'close' when it closes. The payload of 'close' says why: close, escape, swipe, timeout, clear, action, limit or app. NULL: none.
+    std::string_view onEvent{};
+    /// The C struct (the strings are not copied: keep them alive while it is used).
+    RfToastInfo c() const {
+        RfToastInfo v{};
+        v.sType = sType;
+        v.pNext = pNext;
+        v.text = text.data(); v.textLength = text.size();
+        v.title = title.data(); v.titleLength = title.size();
+        v.kind = kind;
+        v.timeoutMs = timeoutMs;
+        v.sticky = sticky;
+        v.group = group.data(); v.groupLength = group.size();
+        v.icon = icon.data(); v.iconLength = icon.size();
+        v.actionLabel = actionLabel.data(); v.actionLabelLength = actionLabel.size();
+        v.actionName = actionName.data(); v.actionNameLength = actionName.size();
+        v.onEvent = onEvent.data(); v.onEventLength = onEvent.size();
+        return v;
+    }
+    operator RfToastInfo() const { return c(); }
 };
 
 /// Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only.
@@ -4462,7 +4507,7 @@ public:
 
     /// Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual.
     RfResult openContextMenu(float x, float y) const { return check(ctx_, rfOpenContextMenu(ctx_, h_, x, y), "rfOpenContextMenu"); }
-    /// Close a toast now.
+    /// Close a toast now. Its onEvent action gets 'close' with the payload 'app'.
     RfResult dismissToast() const { return check(ctx_, rfDismissToast(ctx_, h_), "rfDismissToast"); }
     /// Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer.
     RfResult setDrawerOpen(RfBool32 open) const { return check(ctx_, rfSetDrawerOpen(ctx_, h_, open), "rfSetDrawerOpen"); }
@@ -4815,6 +4860,27 @@ public:
     RfResult navigate(const rf::NavigateInfo& pInfo) const { RfNavigateInfo pInfo_ = pInfo.c(); return navigate(&pInfo_); }
     /// Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START. [The result is valid until what it describes changes.]
     std::optional<RfRouteInfo> getRoute() const { RfRouteInfo pInfo{}; pInfo.sType = RF_STRUCTURE_TYPE_ROUTE_INFO; if (check(ctx_, rfGetRoute(ctx_, &pInfo), "rfGetRoute") == RF_EMPTY) return std::nullopt; return pInfo; }
+};
+
+/// Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web).
+/// A view of the context (`ui.toasts`): it holds only the context handle.
+class UiToasts {
+public:
+    UiToasts() = default;
+    explicit UiToasts(RfContext h) : ctx_(h) {}
+    RfContext handle() const { return ctx_; }
+
+private:
+    RfContext ctx_ = nullptr;
+
+public:
+    /// Show a short notice at a corner of the window (see rfSetToastPlacement). Toasts with the same group lie in one pile. The pointer over a toast pauses its timer; its close button, Escape and a swipe towards the edge close it.
+    RfResult show(const RfToastInfo* pInfo, RfNode* pToast = nullptr) const { return check(ctx_, rfShowToast(ctx_, pInfo, pToast), "rfShowToast"); }
+    RfResult show(const rf::ToastInfo& pInfo, RfNode* pToast = nullptr) const { RfToastInfo pInfo_ = pInfo.c(); return show(&pInfo_, pToast); }
+    /// Close every toast of a group (its pile), or every toast. Their onEvent action gets 'close' with the payload 'clear'.
+    RfResult clear(std::string_view group) const { return check(ctx_, rfClearToasts(ctx_, group.data(), group.size()), "rfClearToasts"); }
+    /// Show the toasts at a corner or edge of the window: sets the placement of the toaster (the toast-stack node, made at the root when the markup has none).
+    RfResult setPlacement(RfToastPlacement placement) const { return check(ctx_, rfSetToastPlacement(ctx_, placement), "rfSetToastPlacement"); }
 };
 
 /// Resize and intersection observers.
@@ -5182,8 +5248,6 @@ public:
     RfResult applyCommands(const RfCommand* pCommands, uint32_t commandCount, RfNode* pNodes = nullptr) { return check(ctx_, rfApplyCommands(ctx_, pCommands, commandCount, pNodes), "rfApplyCommands"); }
     /// Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.
     RfResult enableWidgets() { return check(ctx_, rfEnableWidgets(ctx_), "rfEnableWidgets"); }
-    /// Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName.
-    RfResult showToast(std::string_view text, RfToastKind kind, uint32_t timeoutMs, std::string_view actionLabel, std::string_view actionName, RfNode* pToast = nullptr) { return check(ctx_, rfShowToast(ctx_, text.data(), text.size(), kind, timeoutMs, actionLabel.data(), actionLabel.size(), actionName.data(), actionName.size(), pToast), "rfShowToast"); }
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
     RfResult setTimer(std::string_view name, uint32_t intervalMs, RfBool32 repeat) { return check(ctx_, rfSetTimer(ctx_, name.data(), name.size(), intervalMs, repeat), "rfSetTimer"); }
     /// Stop the timer with this name. RF_EMPTY when there is none.
@@ -5210,6 +5274,8 @@ public:
     UiMotion motion;
     /// Resize and intersection observers.
     UiObservers observers;
+    /// Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web).
+    UiToasts toasts;
     /// The router: the URL and the route of the app (like `location` and `history`).
     UiRouter router;
     /// Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`).
@@ -5234,6 +5300,7 @@ private:
         editing = UiEditing(ctx_);
         motion = UiMotion(ctx_);
         observers = UiObservers(ctx_);
+        toasts = UiToasts(ctx_);
         router = UiRouter(ctx_);
         net = UiNet(ctx_);
         storage = UiStorage(ctx_);
