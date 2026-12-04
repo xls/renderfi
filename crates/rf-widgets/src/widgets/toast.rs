@@ -56,6 +56,13 @@ pub const MAX_PILE: usize = 20;
 /// a toast however far it moved. A skin changes it with
 /// `--rf-toast-fling-speed`.
 pub const FLING_SPEED: f64 = 500.0;
+/// The spring that moves toasts to new places: stiffness and damping
+/// (just no swing past the goal). A skin changes them with
+/// `--rf-toast-spring-stiffness` and `--rf-toast-spring-damping`.
+pub const SPRING: (f64, f64) = (260.0, 33.0);
+/// Seconds between the toasts of a pile that is cleared: they leave one
+/// after the other, the newest first.
+pub const CLEAR_STAGGER: f64 = 0.04;
 
 /// What a toast tells: its look, icon and role.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -239,6 +246,10 @@ pub(crate) struct Toasts {
     dragged: Option<NodeId>,
     /// The placement the stack has now.
     placement: ToastPlacement,
+    /// Where the toasts and piles were drawn before a change (a toast came
+    /// or went, a pile opened or closed): the next frame moves them from
+    /// there to their new places.
+    flip: Option<Vec<Drawn>>,
 }
 
 /// The minutes a time stamp shows for a toast `age` seconds old.
@@ -267,6 +278,54 @@ fn class(ui: &mut Ui, node: NodeId, class: &str, on: bool) -> Result<(), Error> 
     }
 }
 
+/// Where a toast or a pile was drawn before a change.
+#[derive(Clone, Copy)]
+pub(crate) struct Drawn {
+    node: NodeId,
+    /// Its pile, for a toast in one (it moves with the pile).
+    pile: Option<NodeId>,
+    /// Its top in the layout, and its motion value then (it may still be
+    /// on its way from an earlier change).
+    y: f32,
+}
+
+/// The top where `n` is drawn: its layout plus its own motion value.
+fn drawn_top(ui: &Ui, n: NodeId) -> Option<f32> {
+    Some(ui.layout(n)?.rect.y + ui.motion_value(n, MotionChannel::TranslateY).0)
+}
+
+/// After a change: each toast and pile that got a new place is drawn at
+/// its old place and springs to the new one (FLIP with a motion value: no
+/// style or layout work per frame). A toast that is leaving stays where it
+/// was while it fades. A toast in a pile moves by what the pile does not.
+/// With less motion all are at their places at once. True if one moves.
+fn flip(ui: &mut Ui, before: &[Drawn], leaving: &[NodeId], stiffness: f32, damping: f32) -> bool {
+    let off_of = |ui: &Ui, d: &Drawn| -> Option<f32> {
+        let l = ui.layout(d.node)?;
+        Some(d.y - l.rect.y)
+    };
+    let mut moved = false;
+    for d in before {
+        if ui.context().node(d.node).is_none() {
+            continue;
+        }
+        let Some(mut off) = off_of(ui, d) else { continue };
+        if let Some(p) = d.pile {
+            // (the pile carries it)
+            let pile_off = before.iter().find(|x| x.node == p).and_then(|x| off_of(ui, x)).unwrap_or(0.0);
+            off -= pile_off;
+        }
+        let now = ui.motion_value(d.node, MotionChannel::TranslateY).0;
+        if (off - now).abs() < 0.5 {
+            continue;
+        }
+        let kind = if leaving.contains(&d.node) { MotionKind::Set } else { MotionKind::Spring };
+        let info = MotionInfo { node: d.node, channel: MotionChannel::TranslateY, kind, to: if kind == MotionKind::Set { off } else { 0.0 }, from: Some(off), stiffness, damping, ..Default::default() };
+        moved |= ui.set_motion(&info).is_ok();
+    }
+    moved
+}
+
 /// An icon is a picture file when its name has a dot or a slash.
 fn is_file(icon: &str) -> bool {
     icon.contains(['.', '/', '\\'])
@@ -283,6 +342,7 @@ impl Widgets {
     pub fn show_toast(&mut self, ui: &mut Ui, spec: &ToastSpec) -> Result<NodeId, Error> {
         let stack = self.toast_stack(ui)?;
         self.place_toasts(ui, stack)?;
+        self.remember_places(ui);
         let key = if !spec.group.is_empty() { spec.group } else { spec.title };
         let pile = self.toasts.piles.iter().find(|p| !key.is_empty() && *p.key == *key && self.pile_open(p.node) > 0).map(|p| p.node);
         // room: at most MAX_TOASTS toasts and piles, MAX_PILE in a pile
@@ -513,9 +573,12 @@ impl Widgets {
 
     /// Open a pile into a list, or close it into a pile again.
     fn set_pile_expanded(&mut self, ui: &mut Ui, pile: NodeId, expanded: bool) {
-        if let Some(p) = self.toasts.piles.iter_mut().find(|p| p.node == pile) {
-            p.expanded = expanded;
+        let Some(p) = self.toasts.piles.iter_mut().find(|p| p.node == pile) else { return };
+        if p.expanded == expanded {
+            return;
         }
+        p.expanded = expanded;
+        self.remember_places(ui);
         let r = self.layout_pile(ui, pile);
         debug_assert!(r.is_ok(), "toast pile: {r:?}");
         self.pause_toasts(ui.now());
@@ -569,19 +632,35 @@ impl Widgets {
     }
 
     /// Close every toast of a pile.
+    /// Close every toast of a pile, the newest first, each a little after
+    /// the one before.
     fn clear_pile(&mut self, ui: &mut Ui, pile: NodeId, why: &'static str) {
-        for t in self.open_in(pile) {
-            self.close_toast(ui, t, why);
+        for (i, t) in self.open_in(pile).into_iter().rev().enumerate() {
+            self.close_toast_after(ui, t, why, i as f64 * CLEAR_STAGGER);
         }
     }
 
     /// Start closing a toast and tell its `on_event` why. False when it
     /// is not open.
     fn close_toast(&mut self, ui: &mut Ui, toast: NodeId, why: &'static str) -> bool {
+        self.close_toast_after(ui, toast, why, 0.0)
+    }
+
+    /// [`Widgets::close_toast`], with its slide out `delay` seconds later.
+    fn close_toast_after(&mut self, ui: &mut Ui, toast: NodeId, why: &'static str, delay: f64) -> bool {
         let close_time = var_number(ui, toast, "--rf-toast-close-time", TOAST_CLOSE_TIME);
         let now = ui.now();
+        if !self.toasts.list.iter().any(|t| t.node == toast && t.closing.is_none()) {
+            return false;
+        }
+        self.remember_places(ui);
         let Some(t) = self.toasts.list.iter_mut().find(|t| t.node == toast && t.closing.is_none()) else { return false };
-        t.closing = Some(now + close_time);
+        let delay = if close_time > 0.0 { delay } else { 0.0 };
+        t.closing = Some(now + close_time + delay);
+        if delay > 0.0 {
+            let r = ui.set(toast, "animation-delay", format!("{}ms", (delay * 1000.0).round()));
+            debug_assert!(r.is_ok(), "toast delay: {r:?}");
+        }
         let (pile, on_event) = (t.pile, t.on_event.clone());
         let r = ui.add_class(toast, "closing").and_then(|_| ui.set(toast, atoms::INERT, true));
         debug_assert!(r.is_ok(), "close toast: {r:?}");
@@ -597,6 +676,26 @@ impl Widgets {
         }
         self.pause_toasts(now);
         true
+    }
+
+    /// Keep where every toast and pile is drawn now, before a change, for
+    /// the slide to the new places (once per frame: the first change wins).
+    fn remember_places(&mut self, ui: &Ui) {
+        if self.toasts.flip.is_some() {
+            return;
+        }
+        let mut at: Vec<Drawn> = Vec::new();
+        for p in &self.toasts.piles {
+            if let Some(y) = drawn_top(ui, p.node) {
+                at.push(Drawn { node: p.node, pile: None, y });
+            }
+        }
+        for t in &self.toasts.list {
+            if let Some(y) = drawn_top(ui, t.node) {
+                at.push(Drawn { node: t.node, pile: t.pile, y });
+            }
+        }
+        self.toasts.flip = Some(at);
     }
 
     /// The toasts that show, oldest first.
@@ -755,12 +854,20 @@ impl Widgets {
     /// change it) and the time stamps. Returns true if something changed.
     pub(crate) fn toasts_frame(&mut self, ui: &mut Ui) -> bool {
         if self.toasts.list.is_empty() {
+            self.toasts.flip = None;
             return false;
         }
         let now = ui.now();
         let mut changed = false;
         if let Some(stack) = self.toasts.stack.filter(|&s| ui.context().node(s).is_some()) {
             changed |= self.place_toasts(ui, stack).unwrap_or(false);
+        }
+        if let Some(before) = self.toasts.flip.take() {
+            let leaving: Vec<NodeId> = self.toasts.list.iter().filter(|t| t.closing.is_some()).map(|t| t.node).collect();
+            let at = self.toasts.stack.unwrap_or(NodeId::NULL);
+            let stiffness = var_number(ui, at, "--rf-toast-spring-stiffness", SPRING.0) as f32;
+            let damping = var_number(ui, at, "--rf-toast-spring-damping", SPRING.1) as f32;
+            changed |= flip(ui, &before, &leaving, stiffness, damping);
         }
         let due: Vec<NodeId> = self.toasts.list.iter().filter(|t| t.closing.is_none() && t.until.is_some_and(|u| now >= u)).map(|t| t.node).collect();
         for &t in &due {
