@@ -9,7 +9,11 @@
 //!   moves while it is up, the scroll containers around the focused node
 //!   scroll it above the keyboard's top, with [`KEYBOARD_MARGIN`] below it
 //!   (or its `scroll-margin-bottom` when larger), with the keyboard's own
-//!   time and curve. Nothing moves when it is in view already.
+//!   time and curve. Nothing moves when it is in view already. This is
+//!   decided against the layout at the end of the slide (gap 609): a box
+//!   with `bottom: env(keyboard-inset-height)` lifts its field by itself.
+//!   Only scroll containers move the field; a fixed box moves only by its
+//!   own `env()`.
 //! - A field low in a short page cannot scroll up: the scroll container
 //!   that the keyboard covers gets room past its end (as iOS Safari does).
 //!   When the keyboard hides, that container scrolls back with the
@@ -66,6 +70,9 @@ pub(crate) struct Keyboard {
     changed: Option<Option<(TransitionTiming, f64)>>,
     /// The focused node when the focused node was last shown above the keyboard.
     shown_for: Option<NodeId>,
+    /// This layout has the keyboard where its slide ends (gap 609): the
+    /// scroll is decided against it, then the slide's box comes back.
+    ahead: bool,
 }
 
 /// The timing of a slide (`None`: it jumps).
@@ -114,7 +121,8 @@ impl Ui {
 
     /// Before the styles of an update: the box of a sliding keyboard.
     pub(crate) fn keyboard_tick(&mut self) {
-        if self.keyboard.slide.is_some() {
+        // (the layout at the end of the slide keeps the box of the end)
+        if self.keyboard.slide.is_some() && !self.keyboard.ahead {
             self.keyboard_show(self.now());
         }
     }
@@ -131,10 +139,33 @@ impl Ui {
         self.keyboard.target.keyboard.filter(|r| r[3] > 0.0).map(|r| r[1])
     }
 
+    /// The layout of this pass is the one at the end of the keyboard's
+    /// slide, only for deciding the scroll (no scroll offset is clamped to it).
+    pub(crate) fn keyboard_ahead(&self) -> bool {
+        self.keyboard.ahead
+    }
+
     /// After a layout: the focused node above the keyboard, when the
     /// keyboard came or changed, or the focus moved while it is up; the
-    /// room of a short page goes with a keyboard that hides.
-    pub(crate) fn keyboard_after_layout(&mut self) {
+    /// room of a short page goes with a keyboard that hides. True: lay
+    /// out again (see below).
+    ///
+    /// The scroll is decided against the layout at the end of the slide,
+    /// where `env(keyboard-inset-*)` has its final value: a field in a box
+    /// that stands on the keyboard (`bottom: env(keyboard-inset-height)`)
+    /// is lifted by that box, and must not be scrolled as well (gap 609).
+    /// When the keyboard starts to slide and styles read `env()`, this
+    /// pass lays out once with the final box, decides, and lays out again
+    /// with the box of this frame.
+    pub(crate) fn keyboard_after_layout(&mut self) -> bool {
+        let sliding = matches!(self.keyboard.changed, Some(Some(_))) && self.keyboard.slide.is_some();
+        let wanted = self.input.focused.is_some() || self.frame.keyboard_room.is_some();
+        if sliding && !self.keyboard.ahead && wanted && self.frame.reads_env() {
+            self.keyboard.ahead = true;
+            self.frame.set_css_env(CssEnv { keyboard_slide: KeyboardSlide::default(), ..self.keyboard.target });
+            return true;
+        }
+        let ahead = std::mem::take(&mut self.keyboard.ahead);
         let changed = self.keyboard.changed.take();
         let focus = self.input.focused;
         match self.keyboard_top() {
@@ -161,5 +192,10 @@ impl Ui {
         if self.frame.keyboard_room.is_some() {
             self.keyboard_room_follow();
         }
+        if ahead {
+            // back to the box of this frame
+            self.keyboard_show(self.now());
+        }
+        ahead
     }
 }
