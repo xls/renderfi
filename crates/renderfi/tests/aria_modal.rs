@@ -89,14 +89,17 @@ fn a_modal_dialog_still_makes_the_rest_of_the_page_take_no_pointer() {
     assert_eq!(ui.modal_scope(), Some(id(&ui, "dlg")));
     assert_eq!(ui.hit_test(50.0, 20.0), None);
     assert_eq!(click(&mut ui, 450.0, 20.0), ["in"]);
-    // (the press outside closes the preset's dialog: its `on-dismiss`)
+    // (a press outside does not close the preset's modal dialog, as with showModal)
     assert_eq!(click(&mut ui, 50.0, 20.0), Vec::<String>::new());
+    assert_eq!(ui.get(id(&ui, "dlg"), "open").unwrap(), renderfi::Value::Bool(true));
     // an aria-modal panel under the modal dialog takes none either
     let mut ui = page(true, true);
     assert_eq!(ui.modal_scope(), Some(id(&ui, "dlg")), "the dialog is later in tree order");
     assert_eq!((ui.hit_test(150.0, 150.0), ui.hit_test(50.0, 240.0)), (None, None));
     assert_eq!(click(&mut ui, 50.0, 240.0), Vec::<String>::new());
-    // the dialog has closed: the aria-modal panel holds the focus, not the pointer
+    // Escape closes the dialog: the aria-modal panel holds the focus, not the pointer
+    ui.input(Input::Key { key: Key::Escape, pressed: true, mods: Modifiers::default() });
+    ui.update(600.0, 400.0);
     assert_eq!(ui.get(id(&ui, "dlg"), "open").unwrap(), renderfi::Value::Bool(false));
     assert_eq!(ui.modal_scope(), Some(id(&ui, "panel")));
     assert_eq!(click(&mut ui, 150.0, 150.0), ["scrim"]);

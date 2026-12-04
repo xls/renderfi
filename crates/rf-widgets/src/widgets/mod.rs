@@ -1064,6 +1064,10 @@ impl Widgets {
             Input::PointerDown { x, y, .. } if self.drawer_backdrop_press(ui, *x, *y) => {
                 return std::mem::take(&mut self.out);
             }
+            // a press outside a dialog with closedby="any" closes it
+            Input::PointerDown { x, y, .. } if self.dialog_outside_press(ui, *x, *y) => {
+                return std::mem::take(&mut self.out);
+            }
             Input::PointerDown { .. } => {
                 self.suppress = None;
                 self.tooltip_block(ui);

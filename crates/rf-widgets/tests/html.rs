@@ -170,6 +170,22 @@ fn a_dialog_element_is_the_dialog_widget() {
     t.update();
 }
 
+/// As a browser's showModal() dialog: a press outside does not close it;
+/// with `closedby="any"` it does, and with `closedby="none"` Escape does
+/// not.
+#[test]
+fn a_dialog_closes_by_its_closedby() {
+    let page = |by: &str| format!(r#"<link rel="preset" href="html"><div><dialog id="dlg" open modal {by} on-close="closed"><p>Are you sure?</p></dialog></div>"#);
+    let mut t = Test::open(&page(""));
+    assert!(!t.click(rf_testkit::Target::Point(2.0, 2.0)).has("closed"), "a press outside does not close it");
+    let mut t = Test::open(&page(r#"closedby="any""#));
+    assert!(t.click(rf_testkit::Target::Point(2.0, 2.0)).has("closed"), "closedby=any: a press outside closes it");
+    let mut t = Test::open(&page(r#"closedby="none""#));
+    assert!(!t.key(Key::Escape).has("closed"), "closedby=none: Escape does not close it");
+    let mut t = Test::open(&page(""));
+    assert!(t.key(Key::Escape).has("closed"), "Escape closes it");
+}
+
 /// A page of the preset is light like a browser's page: its form controls
 /// have the light colors, unless the page chose the dark side.
 #[test]

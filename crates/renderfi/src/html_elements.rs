@@ -149,6 +149,7 @@ impl Ui {
         add(self, "dialog", "box", "HTML preset: a box that shows while `open` is set; with `modal` it is a focus scope over a dimmed page (showModal), and Escape closes it.", &[block(), ("role", Value::from("dialog")), ("on-dismiss", Value::from(crate::html_forms::DIALOG_CLOSE))], vec![
             flag("open").with_doc("The dialog shows."),
             text("on-close").with_doc("Action name sent (event 'close') when Escape closes a modal dialog."),
+            text("closedby").with_doc("What closes it: any (Escape and a press outside), closerequest (Escape) or none. Default: closerequest when modal, else none (as a browser's showModal and show)."),
         ]);
         add(self, "picture", "box", "HTML preset: an img with sources to choose from; the first source with a known image type gives the img its src.", &[("display", Value::from("contents"))], vec![]);
         add(self, "source", "box", "HTML preset: one choice of a picture (srcset, type, media). Not shown.", &[("display", Value::from("none"))], vec![text("srcset"), text("type"), text("media"), text("sizes"), text("src")]);

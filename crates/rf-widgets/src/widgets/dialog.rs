@@ -22,6 +22,9 @@
 //!   modal floats over the UI and can be dragged by its title.
 //! - Enter picks the `default` button, Escape the `cancel` one (or the
 //!   result "cancel"). A click on a `dialog-button` picks it.
+//! - `closedby` (HTML's): `any` also closes it on a press outside it, as
+//!   Escape does; `none` keeps it open on Escape. A press outside does
+//!   not close it by default, as with a browser's showModal().
 //! - Picking a button closes the dialog and sends its `on-close` action
 //!   with the event "close". [`result`] reads what was picked from it.
 //! - Dialogs stack: a dialog opened from a dialog is on top, and the focus
@@ -48,6 +51,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
             s("title-key", "Language key of the title."),
             b("open", "The dialog shows. Setting it opens the dialog; picking a button clears it."),
             s("on-close", "Action name sent with the event 'close' when a button is picked (Enter, Escape, a click). Its payload is the button's value."),
+            s("closedby", "What closes it besides its buttons: any (Escape, and a press outside it), closerequest (Escape; the default) or none."),
         ])?;
     add_type(ctx, "dialog-header", "box", "The title bar of a dialog; drag it to move a dialog that is not modal. Made by the widget.",
         &[("on-drag", action::DIALOG_DRAG), ("flex-direction", "row"), ("align-items", "center"), ("flex-shrink", "0")], vec![])?;
@@ -569,6 +573,36 @@ impl Widgets {
         if v.is_empty() { string(ui, button, atoms::TEXT) } else { v }
     }
 
+    /// The dialog's `closedby`, in lower case ("" when not set).
+    fn closed_by(&self, ui: &Ui, dialog: NodeId) -> String {
+        string(ui, dialog, ui.context().intern("closedby")).trim().to_ascii_lowercase()
+    }
+
+    /// Escape on a dialog: it cancels, unless `closedby` is `none`.
+    fn escape_dialog(&mut self, ui: &mut Ui, dialog: NodeId) -> Result<(), Error> {
+        if self.closed_by(ui, dialog) == "none" {
+            return Ok(());
+        }
+        self.cancel_dialog(ui, dialog)
+    }
+
+    /// A press outside the newest open dialog with `closedby="any"`
+    /// closes it as Escape does. True if it did: the press is used.
+    pub(crate) fn dialog_outside_press(&mut self, ui: &mut Ui, x: f32, y: f32) -> bool {
+        let Some(d) = self.dialogs.iter().rev().find(|d| d.is_open() && !d.is_drawer()) else { return false };
+        let dialog = d.node();
+        if self.closed_by(ui, dialog) != "any" {
+            return false;
+        }
+        let inside = resting_rect(ui, dialog).is_some_and(|r| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+        if inside {
+            return false;
+        }
+        let r = self.cancel_dialog(ui, dialog);
+        debug_assert!(r.is_ok(), "dialog outside press: {r:?}");
+        true
+    }
+
     /// Escape: the cancel button, else the result "cancel". A drawer
     /// closes with "escape".
     fn cancel_dialog(&mut self, ui: &mut Ui, dialog: NodeId) -> Result<(), Error> {
@@ -608,7 +642,7 @@ impl Widgets {
                 self.pick(ui, dialog, &v)?;
             }
             (Key::Enter, None) => self.accept_dialog(ui, dialog)?,
-            (Key::Escape, _) => self.cancel_dialog(ui, dialog)?,
+            (Key::Escape, _) => self.escape_dialog(ui, dialog)?,
             _ => return Ok(false),
         }
         Ok(true)
@@ -626,6 +660,7 @@ impl Widgets {
         let Some(field) = ui.editing() else { return false };
         let Some(dialog) = self.dialog_of(ui, field) else { return false };
         let r = match key {
+            Key::Escape if is(ui, dialog, self.n.dialog.dialog) => self.escape_dialog(ui, dialog),
             Key::Escape => self.cancel_dialog(ui, dialog),
             Key::Enter if !crate::tree::is_a(ui, field, "textarea") && string(ui, field, atoms::ON_SUBMIT).is_empty() && is(ui, dialog, self.n.dialog.dialog) => self.accept_dialog(ui, dialog),
             _ => return false,

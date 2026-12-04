@@ -365,6 +365,8 @@ const PROBES: &[Probe] = &[
         300.0,
         &["pixel 10 10 = 0x107c10", "pixel 195 10 = 0xefefef", "pixel 10 34 = 0xffb900", "pixel 10 58 = 0xd83b01", "pixel 10 82 = 0x107c10", "pixel 10 106 = 0xffb900", "pixel 10 130 = 0xd83b01", "#a w = 200", "#j w = 80", "#j h = 16"],
     ),
+    // a modal dialog stays open on a press outside it (showModal; only closedby="any" closes it so)
+    probe("dialog-press-outside.rfml", 400.0, 300.0, &["#keep w > 0", "#keep h > 0"]).then(press_outside_dialog),
     // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
     // is not read by the built-in checkbox: its theme variables are
     // --rf-*. No warning; the box keeps the light skin's accent.
@@ -1020,6 +1022,14 @@ const PROBES: &[Probe] = &[
     probe("svg-filter-user-space.rfml", 300.0, 150.0, &["no warnings", "pixel 105 55 = 0xffffff", "pixel 115 65 = 0x00ff00", "pixel 155 85 = 0x00ff00", "pixel 165 95 = 0xffffff", "pixel 25 25 = 0xffffff"]),
     probe("svg-filter-liquid-glass.rfml", 440.0, 200.0, &["no warnings", "pixel 10 10 = 0x1040a0", "pixel 30 100 = 0xf0c020", "pixel 50 100 = 0xf0c020", "pixel 70 100 = 0xf0c020", "pixel 90 100 = 0x1040a0", "pixel 100 100 = 0xf0c020", "pixel 110 100 = 0xf0c020", "pixel 130 100 = 0x1040a0", "pixel 150 100 = 0x1040a0", "pixel 170 100 = 0x1040a0", "pixel 175 100 = 0x1040a0", "mean 20 40 160 120 ~ 0x7d7e62 4", "mean 240 40 160 120 ~ 0x949674 4", "mean 250 50 60 40 ~ 0x949572 6", "mean 330 110 60 40 ~ 0x788581 6"]),
 ];
+
+/// A press outside the modal dialog of dialog-press-outside.rfml: it stays open.
+fn press_outside_dialog(ui: &mut Ui, size: (f32, f32)) {
+    use renderfi::PointerPhase::{Down, Up};
+    let mut acts = touch(ui, size, Down, 2.0, 2.0);
+    acts.extend(touch(ui, size, Up, 2.0, 2.0));
+    assert!(!acts.iter().any(|a| a.event == "close"), "a press outside closes the dialog: {acts:?}");
+}
 
 /// Enter in `#email` of 603-form-submit-email-type-warns.rfml: the form's submit.
 fn submit_email(ui: &mut Ui, (w, h): (f32, f32)) {

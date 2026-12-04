@@ -413,6 +413,29 @@ fn a_modal_dialog_is_a_focus_scope_that_escape_closes() {
     assert_eq!(ui.modal_scope(), None);
 }
 
+/// As a browser's showModal() dialog: a press outside a modal dialog does
+/// not close it; `closedby="any"` closes it on a press outside too, and
+/// `closedby="none"` not even on Escape.
+#[test]
+fn a_modal_dialog_closes_on_a_press_outside_only_with_closedby_any() {
+    let page = |closedby: &str| format!(r#"<link rel="preset" href="html"><div><p>Page</p><dialog id="dlg" open modal {closedby} on-close="closed"><p>Hi</p></dialog></div>"#);
+    let (mut ui, _) = load(&page(""));
+    let a = click_at(&mut ui, 5.0, 880.0);
+    assert!(!a.iter().any(|a| a.event == "close"), "{a:?}");
+    ui.update(600.0, 900.0);
+    assert!(shown(&ui, "dlg"), "a press outside does not close a modal dialog");
+    let (mut ui, _) = load(&page(r#"closedby="any""#));
+    let a = click_at(&mut ui, 5.0, 880.0);
+    assert!(a.iter().any(|a| &*a.name == "closed" && a.event == "close"), "{a:?}");
+    ui.update(600.0, 900.0);
+    assert!(!shown(&ui, "dlg"));
+    let (mut ui, _) = load(&page(r#"closedby="none""#));
+    let a = key(&mut ui, Key::Escape);
+    assert!(!a.iter().any(|a| a.event == "close"), "{a:?}");
+    ui.update(600.0, 900.0);
+    assert!(shown(&ui, "dlg"), "closedby=none: Escape does not close it");
+}
+
 #[test]
 fn picture_video_and_inline_svg() {
     let (mut ui, _) = load(INTERACTIVE);

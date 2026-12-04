@@ -16,7 +16,9 @@
 //! - `details`: a click on its `summary` toggles `open` and sends the
 //!   details' `on-toggle` (default `toggle`, event "toggle", payload: open).
 //! - The preset's `dialog`: Escape closes a modal one and sends its
-//!   `on-close` (default `close`, event "close").
+//!   `on-close` (default `close`, event "close"). A press outside does
+//!   not, as with a browser's showModal(); `closedby="any"` closes it on
+//!   a press outside too, `closedby="none"` on neither.
 //! - A link's action has its `href` as the payload.
 
 use crate::{Action, Atom, NodeId, TypeId, Ui, Value, atoms};
@@ -314,10 +316,20 @@ impl Ui {
         Some(Action { name: self.action_name(d, "on-toggle", "toggle"), event: "toggle", node: d, payload: Value::Bool(open), ..a.clone() })
     }
 
-    /// Escape on the preset's modal dialog: close it. (A press outside does not.)
+    /// Escape or a press outside the preset's dialog: close it when its
+    /// `closedby` says so. As in a browser, a modal dialog (showModal)
+    /// closes on Escape only (`closerequest`), one that is not modal on
+    /// neither (`none`); `any` closes on both.
     fn html_dialog_close(&mut self, a: &Action) -> Option<Action> {
         let modal = matches!(self.ctx.get_set(a.node, atoms::MODAL), Some(Value::Bool(true)));
-        if a.target != a.node || !modal {
+        let escape = a.key == Some(crate::Key::Escape);
+        let closedby = self.ctx.get_set(a.node, self.ctx.intern("closedby")).and_then(Value::as_str).map(|s| s.trim().to_ascii_lowercase()).filter(|s| matches!(s.as_str(), "any" | "closerequest" | "none"));
+        let close = match closedby.as_deref().unwrap_or(if modal { "closerequest" } else { "none" }) {
+            "any" => true,
+            "closerequest" => escape,
+            _ => false,
+        };
+        if !close {
             return None;
         }
         self.ctx.set(a.node, "open", false).ok()?;
