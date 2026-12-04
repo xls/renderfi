@@ -537,6 +537,77 @@ fn mask_layers_match() {
     }
 }
 
+/// Edge fades as the segmented control has them: two gradient layers put
+/// together by each `mask-composite` operator (also with the `-webkit-`
+/// names), and three layers with their own size and place. The GPU and
+/// fatmap agree, and both give what CSS gives: intersect is the product of
+/// the two alphas, add is a + b - ab, subtract is a(1 - b), exclude is
+/// a(1 - b) + b(1 - a) (a the upper layer, b what is below).
+#[test]
+fn gradient_mask_layers_match() {
+    let Some(mut gpu) = renderer() else { return };
+    let mut ui = renderfi::Ui::with_threads(0);
+    let fades = "linear-gradient(to right, transparent, black 24px), linear-gradient(to left, transparent, black 24px)";
+    let css = format!(
+        "
+        .root {{ width: 200; height: 240; flex-direction: column; background-color: #000 }}
+        .m {{ width: 200; height: 30; flex-shrink: 0; background-color: #fff }}
+        .int {{ mask-image: {fades}; mask-composite: intersect }}
+        .wk {{ -webkit-mask-image: {fades}; -webkit-mask-composite: source-in }}
+        .add {{ mask-image: {fades}; mask-composite: add }}
+        .sub {{ mask-image: {fades}; mask-composite: subtract }}
+        .exc {{ mask-image: {fades}; mask-composite: exclude }}
+        .three {{ mask-image: linear-gradient(to right, transparent, black), linear-gradient(black, black), linear-gradient(to left, transparent, black 24px);
+                  mask-size: 50% 100%, 60px 20px, 100% 100%; mask-position: right, 20px 5px, 0 0; mask-repeat: no-repeat;
+                  mask-composite: add, intersect }}
+        .three2 {{ mask-image: linear-gradient(black, black), linear-gradient(to right, transparent, black 40px), linear-gradient(to left, transparent, black 40px);
+                  mask-size: 100px 100%, 100% 100%, 100% 100%; mask-position: 50px 0, 0 0, 0 0; mask-repeat: no-repeat;
+                  mask-composite: exclude, intersect }}"
+    );
+    ui.set_stylesheet("masks", &css).unwrap();
+    let markup = r#"<box class="root"><box class="m int"/><box class="m wk"/><box class="m add"/><box class="m sub"/>
+        <box class="m exc"/><box class="m three"/><box class="m three2"/></box>"#;
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    let (list, fonts) = ui.prepare_frame(200.0, 240.0);
+    let (_, got) = compare_on(&mut gpu, "fx-mask-gradient-layers", list, fonts, 200, 240, 1.0, CLEAR, PASSES);
+    // the same layers without their keys: a layer that changes in every
+    // frame (a control that scrolls) is not kept, and a small one is drawn
+    // in a sheet with other small layers
+    let mut loose = list.flatten();
+    for c in &mut loose.cmds {
+        if let rf_render::Cmd::PushLayer(layer) = c {
+            layer.cache = None;
+        }
+    }
+    let (_, got_loose) = compare_on(&mut gpu, "fx-mask-gradient-layers-loose", &loose, fonts, 200, 240, 1.0, CLEAR, PASSES);
+    let mut want = rf_render::Surface::new(200, 240);
+    rf_render::FatmapRenderer::new(0).render(list, fonts, &mut want, 1.0, CLEAR);
+    for (who, s) in [("fatmap", &want), ("gpu", &got), ("gpu, not kept", &got_loose)] {
+        let v = |x: u32, row: u32| (s.pixel(x, row * 30 + 15) & 0xFF) as i32;
+        let near = |got: i32, want: f32, what: &str| {
+            let want = (want * 255.0).round() as i32;
+            assert!((got - want).abs() <= 4, "{who}: {what}: {got:x}, want {want:x}");
+        };
+        // a pixel's centre is at x + 0.5: the right fade a = min(1, (x + 0.5) / 24), the left fade b the same from the right
+        let fade = |x: u32| ((x as f32 + 0.5) / 24.0).min(1.0);
+        for (x, label) in [(6u32, "left edge"), (100, "middle"), (193, "right edge")] {
+            let (a, b) = (fade(x), fade(199 - x));
+            near(v(x, 0), a * b, &format!("intersect at the {label}"));
+            near(v(x, 1), a * b, &format!("-webkit- source-in at the {label}"));
+            near(v(x, 2), a + b - a * b, &format!("add at the {label}"));
+            near(v(x, 3), a * (1.0 - b), &format!("subtract at the {label}"));
+            near(v(x, 4), a * (1.0 - b) + b * (1.0 - a), &format!("exclude at the {label}"));
+        }
+        // three layers: (a ramp on the right half) add ((a 60 x 20 box at 20,5) intersect (the left fade))
+        let (l, r, mid) = (v(30, 5), v(150, 5), v(90, 5));
+        assert!(l > 0xF8 && r > 0x60 && mid < 0x04, "{who}: three layers {l:x} {r:x} {mid:x}");
+        // ((a box in the middle) exclude (the right fade)) intersect (the left fade): the middle is hidden, the sides show
+        let (l, r, mid) = (v(30, 6), v(170, 6), v(100, 6));
+        assert!(mid < 0x04 && l > 0x90 && r > 0x90, "{who}: three layers with exclude {l:x} {r:x} {mid:x}");
+    }
+}
+
 /// The gradient border of many web pages (`border-radius: 18px; padding:
 /// 4px; mask: linear-gradient(#000 0 0) content-box exclude,
 /// linear-gradient(#000 0 0)`): the content box that is taken away has the

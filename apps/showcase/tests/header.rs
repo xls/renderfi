@@ -164,6 +164,112 @@ fn a_wheel_scrolls_the_skin_switch() {
     assert!(t.ui.has_class(sw, "more-left") && !t.ui.has_class(sw, "more-right"), "at the end only the left edge fades");
 }
 
+/// The switch scrolled to its middle fades at both edges (two mask
+/// layers with `mask-composite: intersect`): only the edges fade, on the
+/// CPU and on Vulkan, in every skin, also while it scrolls by parts of a
+/// pixel (frame by frame, as a window draws it: what the renderer keeps
+/// from one frame to the next counts too). The middle of the switch is as
+/// it is without the mask.
+#[test]
+fn the_skin_switch_fades_only_its_edges_on_the_cpu_and_on_vulkan() {
+    let mut gpu = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()).map_err(|e| eprintln!("SKIPPED (Vulkan only): no Vulkan device ({e})")).ok();
+    let mut tested = 0;
+    for skin in Skin::ALL {
+        for (width, scale, scheme) in [(900.0, 1.0, Scheme::Dark), (1024.0, 1.5, Scheme::Dark), (900.0, 2.0, Scheme::Light)] {
+            tested += usize::from(switch_fades(skin, width, scale, scheme, gpu.as_mut()));
+        }
+    }
+    assert!(tested > 6, "the switch scrolled in {tested} cases only");
+}
+
+/// The test above for one skin, width, scale and scheme. False: the
+/// switch does not scroll there (or by less than 20 px).
+fn switch_fades(skin: Skin, width: f32, scale: f32, scheme: Scheme, mut gpu: Option<&mut rf_vulkan::VulkanRenderer>) -> bool {
+    let what = format!("{} {} at {width}, scale {scale}", skin.name(), scheme.class());
+    let mut ui = showcase::new_ui(Some(1));
+    ui.set_time(0.0);
+    ui.set_pixel_scale(scale);
+    let show = showcase::load(&mut ui, skin, scheme);
+    let mut t = TestApp::new(ui, App(show), (width, showcase::SIZE.1));
+    t.settle();
+    let sw = t.ui.find("skin").unwrap();
+    if !t.ui.has_class(sw, "scrolls") {
+        return false;
+    }
+    let h = showcase::SIZE.1;
+    let size = ((width * scale) as u32, (h * scale) as u32);
+    let draw = |t: &mut TestApp<App>, gpu: Option<&mut rf_vulkan::VulkanRenderer>| {
+        let (list, fonts) = t.ui.prepare_frame(width, h);
+        match gpu {
+            Some(g) => g.render_to_surface(list, fonts, size.0, size.1, scale, 0xFF00_0000).expect("Vulkan renders"),
+            None => {
+                let mut s = renderfi::Surface::new(size.0, size.1);
+                rf_render::FatmapRenderer::new(0).render(list, fonts, &mut s, scale, 0xFF00_0000);
+                s
+            }
+        }
+    };
+    // two pictures in a box: the largest channel difference and where, and
+    // the share of the pixels that differ by more than 4 (antialiased
+    // edges of shapes and text may differ more, as in every GPU test)
+    let differ = |a: &renderfi::Surface, b: &renderfi::Surface, r: renderfi::Rect| {
+        let (x0, x1) = ((r.x * scale) as u32, ((r.x + r.width) * scale) as u32);
+        let (y0, y1) = ((r.y * scale) as u32, ((r.y + r.height) * scale) as u32);
+        let (mut worst, mut many) = ((0, 0, 0), 0);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (p, q) = (a.pixel(x, y), b.pixel(x, y));
+                let d = (0..4).map(|i| ((p >> (i * 8)) & 0xFF).abs_diff((q >> (i * 8)) & 0xFF)).max().unwrap();
+                many += usize::from(d > 4);
+                if d > worst.0 {
+                    worst = (d, x, y);
+                }
+            }
+        }
+        (worst, many as f64 / ((x1 - x0) * (y1 - y0)).max(1) as f64)
+    };
+    if let Some(g) = gpu.as_deref_mut() {
+        draw(&mut t, Some(g));
+    }
+    // to the middle, then on by parts of a pixel
+    let box_of = |t: &TestApp<App>| t.ui.layout(sw).unwrap().rect;
+    let end = rf_widgets::widgets::radio::items(&t.ui, sw).iter().map(|&i| t.ui.layout(i).unwrap().rect).fold(0.0f32, |m, r| m.max(r.x + r.width));
+    let room = end - box_of(&t).x - box_of(&t).width;
+    if room < 20.0 {
+        return false;
+    }
+    let start = room * 0.5 - 6.0;
+    for f in 0..8 {
+        t.ui.set_scroll_offset(sw, start + f as f32 * 1.7, 0.0);
+        t.advance(1.0 / 60.0);
+        assert!(t.ui.has_class(sw, "more-left") && t.ui.has_class(sw, "more-right"), "{what}: the switch is not in its middle: {:?}", t.ui.scroll_offset(sw));
+        let r = t.ui.screen_rect(sw).unwrap();
+        if let Some(g) = gpu.as_deref_mut() {
+            let (vk, cpu) = (draw(&mut t, Some(g)), draw(&mut t, None));
+            let ((d, x, y), share) = differ(&vk, &cpu, r);
+            assert!(share < 0.01, "{what}, frame {f}: Vulkan and the CPU differ in {:.1}% of the switch, by {d} at {x},{y}: {:08x} and {:08x}", share * 100.0, vk.pixel(x, y), cpu.pixel(x, y));
+        }
+    }
+    let r = t.ui.screen_rect(sw).unwrap();
+    let cpu = draw(&mut t, None);
+    let vk = gpu.map(|g| draw(&mut t, Some(g)));
+    // the same frame without the mask: the middle, 30 px away from both edges, is that
+    t.ui.set_stylesheet("no-fade", "#skin { mask-image: none !important }").unwrap();
+    t.settle();
+    let plain = draw(&mut t, None);
+    let middle = renderfi::Rect::new(r.x + 30.0, r.y, r.width - 60.0, r.height);
+    let left = renderfi::Rect::new(r.x, r.y, 8.0, r.height);
+    for (who, s) in [("the CPU", Some(&cpu)), ("Vulkan", vk.as_ref())] {
+        let Some(s) = s else { continue };
+        let ((d, x, y), share) = differ(s, &plain, middle);
+        assert!(share < 0.01, "{what}: {who} fades {:.1}% of the middle of the switch, by {d} at {x},{y}: {:08x}, not {:08x}", share * 100.0, s.pixel(x, y), plain.pixel(x, y));
+        // and the left edge fades
+        let ((d, ..), _) = differ(s, &plain, left);
+        assert!(d > 8, "{what}: {who} does not fade the left edge");
+    }
+    true
+}
+
 /// In a wide window every skin fits: no scrolling, no fade.
 #[test]
 fn a_wide_skin_switch_does_not_scroll() {
