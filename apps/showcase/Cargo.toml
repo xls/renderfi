@@ -42,8 +42,13 @@ rf-math = { path = "../../crates/rf-math" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 renderfi = { path = "../../crates/renderfi" }
-rf-widgets = { path = "../../crates/rf-widgets" }
+# autofill: the desktop store of the AutoFill demo (a browser fills the
+# fields of the web build itself)
+rf-widgets = { path = "../../crates/rf-widgets", features = ["autofill"] }
 rf-app = { path = "../../crates/rf-app" }
+# the store's entries in the system's secret store (the window app; the
+# tests keep them in memory)
+rf-services = { path = "../../crates/rf-services", features = ["autofill", "credentials"] }
 
 [dev-dependencies]
 # The tests run the real loop on the headless platform: it draws with the

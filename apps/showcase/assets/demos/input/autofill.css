@@ -1,0 +1,35 @@
+/* The skin draws the fields. The rules here place the cards, and show
+   :autofill: a field that autofill filled in gets a tint of the
+   skin's warning colour (yellow in most skins, as in a browser) until
+   the user edits it. */
+.i-autofill .cards { flex-direction: row; flex-wrap: wrap; gap: 14; align-items: flex-start }
+.i-autofill .af-card { flex-direction: column; width: 300; gap: 8; padding: 14; border-radius: 8; border-width: 1;
+                       border-color: var(--rf-line); background-color: var(--rf-panel) }
+.i-autofill .af-card.wide { width: 614 }
+.i-autofill .title { font-weight: 600; color: var(--rf-fg) }
+.i-autofill form { gap: 6 }
+.i-autofill .name { color: var(--rf-muted); font-size: 12 }
+.i-autofill .pair { flex-direction: row; gap: 10 }
+.i-autofill .pair > .col { flex-grow: 1; flex-basis: 0; gap: 6 }
+.i-autofill .code { width: 120; font-family: mono }
+.i-autofill button { align-self: flex-start; margin-top: 4 }
+.i-autofill .row button { margin-top: 0 }
+.i-autofill input:user-invalid { border-color: var(--rf-danger) }
+.i-autofill input[readonly] { color: var(--rf-muted) }
+
+/* filled in by autofill */
+.i-autofill input:autofill {
+  background-color: color-mix(in oklab, var(--rf-warn) 22%, var(--rf-field));
+  border-color: var(--rf-warn) }
+
+/* a sent form goes away (the system may offer to save it); the line
+   that says so comes instead */
+.i-autofill .af-done { display: none; flex-direction: column; gap: 8 }
+.i-autofill .af-said { color: var(--rf-ok) }
+.i-autofill .af-card.done > form { display: none }
+.i-autofill .af-card.done > .af-done { display: flex }
+
+/* the sign-in in two steps: the e-mail, then the password */
+.i-autofill .two-step .step-2 { display: none }
+.i-autofill .two-step.step2 .step-1 { display: none }
+.i-autofill .two-step.step2:not(.done) .step-2 { display: flex }

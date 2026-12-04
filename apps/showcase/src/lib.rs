@@ -25,6 +25,7 @@
 //! headless.
 
 pub mod app;
+mod autofill_demo;
 pub mod demos;
 mod feature_demo;
 mod gesture_demo;
@@ -730,6 +731,13 @@ impl Showcase {
     /// window app does; the tests do not).
     pub fn remember(&mut self, saved: rf_app::SavedState) {
         self.extras.remember(saved);
+    }
+
+    /// Keep the entries of the desktop autofill store (the AutoFill demo)
+    /// in the system's secret store, not in memory. Only the window app
+    /// calls it: the tests never touch the user's secrets.
+    pub fn use_system_store(&mut self) {
+        self.extras.use_system_store();
     }
 
     /// The saved state of [`Showcase::remember`].
