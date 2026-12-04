@@ -159,6 +159,7 @@ pub const DEMOS: &[Demo] = &[
     still("effects/shapes", "Shapes that morph", "clip-path with path(), shape() and polygon(); point at them"),
     still("effects/mask-layers", "Mask layers", "mask-composite: add, subtract, intersect, exclude; mask-mode: luminance"),
     still("effects/blend-gallery", "Every blend mode", "the 16 values of mix-blend-mode over a photo, and duotones with background-blend-mode"),
+    live("effects/svg-filters", "SVG filters", "filter: url(#id) and backdrop-filter: url(#id): goo, a duotone, a coloured shadow, liquid glass"),
     live("pictures/formats", "Image files", "PNG, JPEG, and animated GIF, APNG and WebP"),
     live("pictures/fit", "Image fit", "object-fit, object-position and image-rendering: pixelated"),
     live("pictures/render-target", "Render target", "a live panel drawn into a texture, shown by an image"),

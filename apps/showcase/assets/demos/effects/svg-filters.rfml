@@ -1,0 +1,40 @@
+<box class="demo e-svgf">
+  <text class="hint">filter: url(#id) and backdrop-filter: url(#id) run an SVG filter of the page on a box: the filters below are in an svg that is not shown. Every primitive of SVG 1.1 works, on the GPU and on the CPU.</text>
+  <svg style="display: none"><defs>
+    <filter id="e-svgf-goo">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="9" result="blur"/>
+      <feColorMatrix in="blur" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -9" result="goo"/>
+      <feComposite in="SourceGraphic" in2="goo" operator="atop"/>
+    </filter>
+    <filter id="e-svgf-duo" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+      <feColorMatrix type="matrix" values="0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0 0 0 1 0"/>
+      <feComponentTransfer>
+        <feFuncR type="table" tableValues="0.12 1"/>
+        <feFuncG type="table" tableValues="0.05 0.62"/>
+        <feFuncB type="table" tableValues="0.38 0.25"/>
+      </feComponentTransfer>
+    </filter>
+    <filter id="e-svgf-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5"/>
+      <feOffset dx="8" dy="10" result="moved"/>
+      <feFlood flood-color="#7c3aed" flood-opacity="0.7"/>
+      <feComposite in2="moved" operator="in"/>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="e-svgf-liquid" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="2" seed="7" result="noise"/>
+      <feGaussianBlur in="noise" stdDeviation="2" result="soft"/>
+      <feDisplacementMap in="SourceGraphic" in2="soft" scale="70" xChannelSelector="R" yChannelSelector="G" result="bent"/>
+      <feSpecularLighting in="soft" surfaceScale="4" specularConstant="0.8" specularExponent="20" lighting-color="#ffffff" result="light">
+        <feDistantLight azimuth="225" elevation="45"/>
+      </feSpecularLighting>
+      <feComposite in="bent" in2="light" operator="arithmetic" k1="0" k2="1" k3="0.45" k4="0"/>
+    </filter>
+  </defs></svg>
+  <box class="row">
+    <box class="cell"><box class="pic goo"><box class="melt"><box class="blob b1"/><box class="blob b2"/><box class="blob b3"/></box></box><text class="label">goo: a blur and a steep alpha</text></box>
+    <box class="cell"><box class="pic duo"/><text class="label">duotone: feColorMatrix, feComponentTransfer</text></box>
+    <box class="cell"><box class="pic stage"><text class="word shadow">SVG</text></box><text class="label">a coloured shadow in five steps</text></box>
+    <box class="cell"><box class="pic photo"><box class="lens"/></box><text class="label">liquid glass: noise, a displacement map and light</text></box>
+  </box>
+</box>

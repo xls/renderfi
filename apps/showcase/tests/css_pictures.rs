@@ -27,6 +27,7 @@ const CASES: &[(&str, &[&str])] = &[
     ("effects/shapes", &["shot:rest", "hover:.shape.blob", "wait:40"]),
     ("effects/mask-layers", &[]),
     ("effects/blend-gallery", &[]),
+    ("effects/svg-filters", &["shot:start", "wait:60"]),
     ("pictures/image-set", &[]),
     ("pictures/css-icons", &["hover:.icon-btn.try", "wait:20"]),
     ("scrolling/reading", &["wheel:.page:300", "wait:40", "shot:mid", "wheel:.page:600", "wait:40"]),

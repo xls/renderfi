@@ -2354,6 +2354,39 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 .dim-behind { backdrop-filter: brightness(0.6) }
 ```
 
+**SVG filters: `url(#id)`.** `filter` and `backdrop-filter` also take `url(#id)`: the `<filter>` element with that id runs on the node's picture (or on what is behind the node). It may stand in a list with the functions above, in any order: `filter: url(#goo) saturate(1.2)`. `url(file.svg#id)` names a filter in an SVG file of the app or the assets. The filter can be in an inline `<svg>` of the page, also one with `display: none`, as web pages write it:
+
+```html
+<box>
+  <svg style="display: none"><defs>
+    <filter id="goo">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="9" result="blur"/>
+      <feColorMatrix in="blur" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -9" result="goo"/>
+      <feComposite in="SourceGraphic" in2="goo" operator="atop"/>
+    </filter>
+  </defs></svg>
+  <box style="filter: url(#goo)">
+    <box style="width: 60; height: 60; border-radius: 30; background-color: #f472b6"/>
+    <box style="width: 60; height: 60; border-radius: 30; background-color: #a78bfa; margin-left: -10"/>
+  </box>
+</box>
+```
+
+```css
+.duotone { filter: url(#duotone) }
+.lens { backdrop-filter: url(#liquid); border-radius: 60px }
+.icon { filter: url(icons.svg#outline) drop-shadow(0 2px 4px #00000060) }
+```
+
+- Every primitive of SVG 1.1 works, and `feDropShadow`: blur, offset, flood, color matrix, component transfer, composite, blend, merge, image, turbulence, displacement map, morphology, convolve matrix, diffuse and specular lighting, tile. They run on the GPU and on the CPU, with the same result.
+- The filter region (`x`, `y`, `width`, `height`, `filterUnits`), the subregions of primitives, `primitiveUnits`, `in`, `in2`, `result` and `color-interpolation-filters` work as in SVG. The default colour space is `linearRGB`, as the spec says. (Chromium runs a filter of an `<svg>` with `display: none` in sRGB; give the filter `color-interpolation-filters="sRGB"` to get the same picture in both.)
+- In a `backdrop-filter`, `SourceGraphic` and `BackgroundImage` are what is behind the box, and the result is cut to the box with its corners. This is how "liquid glass" pages work: an `feTurbulence` or an `feImage` is the map of an `feDisplacementMap`, and `feSpecularLighting` adds a shine.
+- `feImage` shows a picture by name (a file, a picture of the app, a `data:` URL such as an SVG with a gradient), or an element of the filter's own SVG with `href="#id"`, in the box's user space, as a `<use>` of it.
+- What does not change is kept: a filter is read once, a graph is made again only when the box changes its size, and the pictures of the steps that do not read the source (noise, an image) are kept from frame to frame. A glass over content that moves costs one pass per frame for its displacement map.
+- A `url()` that names no filter is left out of the list, so the node is drawn without it. When the filter comes later (an SVG file that loads), the node is drawn again with it.
+
+Limits: `FillPaint` and `StrokePaint` are transparent; `BackgroundImage` outside a `backdrop-filter` is transparent; the `edgeMode` of `feGaussianBlur` is not read (Chromium does not read it either); an `feImage` of an element draws no text and does not follow a change of the element; the noise of `feTurbulence` is close to Chromium's but not the same in every pixel.
+
 **`mix-blend-mode`** mixes the node's picture with what is behind it. The values are `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference` and `exclusion`, which mix each color channel; `hue`, `saturation`, `color` and `luminosity`, which take that part of the node's color and the rest of the color behind it; and `plus-lighter`, which adds the two pictures (a cross-fade without a dark middle).
 
 ```css

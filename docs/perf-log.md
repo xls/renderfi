@@ -3470,9 +3470,9 @@ Against the internet (`-- --ignored`, not in the default run; one machine, one e
 
 Not done: a request still parks one worker thread while it waits (up to 32 for a client). The bytes of all requests move on one thread (libcurl's multi handle), but a client with no thread per request needs a transport interface that does not block.
 
-## SVG filter graphs: `filter: url(#id)` (2026-12-04, work in progress)
+## SVG filter graphs: `filter: url(#id)` (2026-12-04)
 
-Status of the branch. The work stopped before it was finished: this is what another agent needs to go on.
+How the work was done and where it is.
 
 Done, with tests:
 
@@ -3482,10 +3482,9 @@ Done, with tests:
 - **What is kept**: a plan by graph, size and scale; the pictures of steps that do not read the source (noise, an image, and what is made of them) from frame to frame; a kept layer and a kept backdrop run no step. `BuildStats::filter_passes` and `RenderStats::filter_passes` count the steps (tests: `the_steps_that_do_not_read_the_source_run_once`, `a_kept_layer_runs_its_graph_once`). A glass over content that moves costs one pass per frame for a displacement map, not the noise and the blur again.
 - **CSS and the page** (`crates/rf-core/src/effects.rs`, `crates/renderfi/src/svg_filters.rs`): `url(#id)` and `url(file.svg#id)` in `filter` and `backdrop-filter`, the `<filter>` of an inline `<svg>` (also one with `display: none`) or of an SVG that was registered or loaded, `feImage` with a picture of the page or a `data:` URL, the layer's bounds with the filter region, culling with the region. Tests: `crates/renderfi/src/svg_filter_tests.rs` (8 tests).
 
-Not done:
+- **Web probes, compared with Chromium 155** (`crates/renderfi/tests/web_probes/svg-filter-*.rfml`, samples from `chromium --headless=new --screenshot`): a drop shadow (`feDropShadow` and the SVG 1.1 steps), a duotone (sRGB and linearRGB), the goo, liquid glass as a `backdrop-filter` (an `feImage` with a `data:` URL and `feTurbulence` as maps of `feDisplacementMap`, `feSpecularLighting`), and `feImage href="#id"`. Two new checks in `web_probes.rs`: `pixel x y ~ 0xRRGGBB n` and `mean x y w h ~ 0xRRGGBB n`. Soft edges are within 2 to 3 steps per channel of Chromium; the noise of the glass is within 1 to 2 steps in its mean, and most of its pixels are the same.
+- **What the comparison found**: an SVG picture of `feImage` was fitted into its rectangle, not stretched with `preserveAspectRatio="none"` (fixed). Chromium runs the filters of an `<svg>` with `display: none` in sRGB, whatever `color-interpolation-filters` says; renderfi keeps the default, linearRGB, as the spec and Firefox do (the probe uses a shown svg of 0 x 0). Chromium does not read the `edgeMode` of `feGaussianBlur`; renderfi does not either.
+- **`feImage href="#id"`**: the element of the filter's own document, as a `<use>` of it in the box's user space, moved by `x` and `y` when they are given, with the paint it inherits (`rf_svg::graph::image_element`).
+- **Docs**: the row of `docs/parity.md`, the Effects section of `docs/guide/css.md`, the showcase card `effects/svg-filters`.
 
-1. **Web probes and the comparison with Chromium.** No probe is written. Plan: four pages in `crates/renderfi/tests/web_probes/` (liquid glass with `feImage` + `feDisplacementMap` + `feSpecularLighting` as a `backdrop-filter`, a drop shadow, a duotone, the goo), a check `pixel x y ~ 0xRRGGBB n` (within n per channel) in `web_probes.rs`, and the samples from `chromium --headless=new --screenshot`. Noise will not match Chromium pixel for pixel (Skia's Perlin code differs): compare it by its mean, not by samples.
-2. **Docs.** The row of `docs/parity.md` still says "not planned"; `docs/guide/css.md` (Effects) says nothing of `url()`. The showcase has no "SVG filters" card.
-3. **Checks not run**: the whole test suites (renderfi goldens, web_probes, guide, rf-widgets, showcase, modeler, rf-math), clippy, the cross checks (apple, windows, web), `scripts/check_features.sh size`, `rf-gen --check`. The WGSL and the MSL were generated and not compiled by a real compiler; Metal, Direct3D 12 and WebGPU were not run. If a slim build is over its limit, put `svg_filters.rs`, `filter_graph.rs` and `gpu/layers/graph.rs` behind a Cargo feature.
-4. **Small gaps**: `feImage href="#element"` draws nothing; an inline `<svg>` of a sandboxed document does not give its filters; `clip-path` and filters of an SVG file loaded through CSS `url()` share no code yet; the change that cuts the source to the filter region (`Compiler::rect_of`) has only the tests above.
-
+Still open: `FillPaint` and `StrokePaint` are transparent; an `feImage` of an element draws no text and does not follow a change of the element; an inline `<svg>` of a sandboxed document does not give its filters; `clip-path` and filters of an SVG file loaded through CSS `url()` share no code yet.

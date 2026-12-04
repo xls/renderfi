@@ -1,0 +1,33 @@
+/* SVG filters: filter: url(#id) and backdrop-filter: url(#id) name a
+   <filter> of an svg in the page (here one that is not shown). */
+.e-svgf .row { gap: 22px; align-items: flex-start }
+.e-svgf .cell { flex-direction: column; align-items: center; gap: 10px; width: 160px }
+.e-svgf .label { text-align: center }
+.e-svgf .pic { width: 160px; height: 160px; border-radius: 18px; overflow: hidden }
+
+/* the goo: blobs that come close melt into one, with a bridge that grows
+   and breaks as they move. The filter is on a box with no background:
+   on an opaque picture the alpha is 1 everywhere, so nothing would melt. */
+.e-svgf .goo { background-color: color-mix(in oklab, var(--rf-panel), #ffffff 4%) }
+.e-svgf .melt { position: absolute; left: 0; top: 0; width: 160px; height: 160px; filter: url(#e-svgf-goo) }
+.e-svgf .blob { position: absolute; width: 52px; height: 52px; border-radius: 50%; background-color: #f472b6 }
+.e-svgf .b1 { left: 10px; top: 40px; animation: e-svgf-a 2.4s ease-in-out infinite alternate }
+.e-svgf .b2 { left: 98px; top: 40px; background-color: #a78bfa; animation: e-svgf-b 2.4s ease-in-out infinite alternate }
+.e-svgf .b3 { left: 60px; top: 104px; width: 40px; height: 40px; background-color: #22d3ee; animation: e-svgf-c 1.7s ease-in-out infinite alternate }
+@keyframes e-svgf-a { from { translate: 0 0 } to { translate: 30px 0 } }
+@keyframes e-svgf-b { from { translate: 0 0 } to { translate: -30px 0 } }
+@keyframes e-svgf-c { from { translate: 0 0 } to { translate: 0 -40px } }
+
+/* the duotone of a photo: its brightness picks a colour between plum and gold */
+.e-svgf .duo { background-image: url(showcase-photo); background-size: cover; background-position: center; filter: url(#e-svgf-duo) }
+
+/* a shadow of the shape of the text, in a colour of its own */
+.e-svgf .stage { align-items: center; justify-content: center; background-color: #f5f3ff }
+.e-svgf .word { font-size: 52px; font-weight: bold; color: #0ea5e9 }
+.e-svgf .shadow { filter: url(#e-svgf-shadow) }
+
+/* liquid glass: the photo behind the lens is bent by noise and lit */
+.e-svgf .photo { background-image: url(showcase-photo); background-size: cover; background-position: center }
+.e-svgf .lens { position: absolute; left: 20px; top: 20px; width: 120px; height: 120px; border-radius: 60px;
+  border: 1px solid #ffffff80; backdrop-filter: url(#e-svgf-liquid); animation: e-svgf-lens 4s ease-in-out infinite alternate }
+@keyframes e-svgf-lens { from { translate: -6px -6px } to { translate: 8px 6px } }
