@@ -1,0 +1,27 @@
+/* Web parity: boxes in a line of text, and the size of a scroll box.
+   The cards (.pcard) and the choices (.pc-pick) are styled by the app. */
+
+/* 1. Chips in a text with no spaces; a pick makes the room narrower */
+.p-layout .room { width: 260; max-width: 100%; padding: 8; transition: width 250ms ease;
+  border-radius: 8; border: 1px dashed var(--rf-muted); background-color: var(--rf-bg) }
+.p-layout .pcard:has(.k-180.on) .room { width: 180 }
+.p-layout .pcard:has(.k-110.on) .room { width: 110 }
+.p-layout .chips { line-height: 30px }
+.p-layout .chip { padding: 2 10; margin-right: 4; border-radius: 999; font-size: 12; line-height: 18px;
+  background-color: color-mix(in oklab, var(--rf-accent) 22%, transparent) }
+
+/* 2. Two boxes 100% wide in one text */
+.p-layout .pair { width: 100% }
+.p-layout .wide { width: 100%; height: 34; align-items: center; justify-content: center; border-radius: 8;
+  background-color: var(--rf-accent); font-weight: 600 }
+.p-layout .wide > text { color: var(--rf-accent-fg) }
+.p-layout .wide.alt { background-color: var(--rf-button) }
+.p-layout .wide.alt > text { color: var(--rf-fg) }
+
+/* 3. A rail that scrolls sideways; the last tile is moved by a transform */
+.p-layout .rail { flex-direction: row; gap: 10; padding: 12; overflow-x: auto; scroll-drag: mouse; cursor: grab;
+  border-radius: 8; background-color: var(--rf-bg) }
+.p-layout .tile { flex-shrink: 0; width: 64; height: 64; border-radius: 8; align-items: center; justify-content: center;
+  background-color: var(--rf-button); font-size: 18; font-weight: 600 }
+.p-layout .tile.moved { transform: translateX(40px); background-color: var(--rf-accent) }
+.p-layout .tile.moved > text { color: var(--rf-accent-fg) }

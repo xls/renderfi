@@ -1,0 +1,11 @@
+/* Web parity: a long feed whose scroll frames cost what is in view. The
+   app fills the feed and writes the numbers under it. */
+/* A feed of posts */
+.p-feed .feed { flex-direction: column; height: 220; overflow-y: auto; scroll-drag: mouse;
+  border-radius: 8; background-color: var(--rf-bg) }
+.p-feed .post { flex-shrink: 0; flex-direction: row; gap: 10; padding: 10 12; border-bottom: 1px solid var(--rf-line) }
+.p-feed .avatar { flex-shrink: 0; width: 34; height: 34; border-radius: 17;
+  background-image: linear-gradient(135deg, var(--rf-accent), color-mix(in oklab, var(--rf-accent), #000000 40%)) }
+.p-feed .body { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 2 }
+.p-feed .who { font-weight: 600; font-size: 12 }
+.p-feed .words { font-size: 12; color: var(--rf-muted) }

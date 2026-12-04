@@ -1,0 +1,17 @@
+/* Web parity: animation and transition events. */
+
+/* 1. A ball that moves with a transition; the toggle button sets `on` */
+.p-events .track { height: 44; padding: 6; border-radius: 22; background-color: var(--rf-bg) }
+.p-events .ball { width: 32; height: 32; border-radius: 16; background-color: var(--rf-accent);
+  transition: margin-left 600ms ease-in-out }
+.p-events .pcard:has(.go.on) .ball { margin-left: calc(100% - 32px) }
+
+/* 2. A badge that pops three times */
+.p-events .stage-row { height: 70; align-items: center; justify-content: center; border-radius: 8; background-color: var(--rf-bg) }
+.p-events .badge { width: 44; height: 44; border-radius: 22; align-items: center; justify-content: center;
+  background-color: var(--rf-danger); font-weight: 700; animation: pop 700ms ease-in-out 3 }
+.p-events .badge > text { color: #ffffff }
+@keyframes pop {
+  0%, 100% { transform: scale(1) }
+  50% { transform: scale(1.35) }
+}

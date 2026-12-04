@@ -19,6 +19,7 @@
 //! | `net.get:PATH` | a GET request through rf-net to the in-process server (`MockTransport`) |
 //! | `router:link`, `router:back`, `router:forward` | the links and buttons of the router demo (rf-router) |
 //! | `state.add`, `state.remove:KEY` | add the task of the signal `demo.draft` to the list signal `demo.todos`, take a task out |
+//! | `af.*` | the forms of the AutoFill demo (`autofill_demo.rs`) |
 
 use crate::in_copy;
 use renderfi::{AccessNode, Action, DocumentPolicy, DocumentSource, NodeId, PayloadKind, Ui};
@@ -79,6 +80,8 @@ pub struct FeatureDemo {
     net: Option<net::NetDemo>,
     /// The router demo (`app/router`).
     router: Option<rf_router::Router>,
+    /// The AutoFill demo (`input/autofill`).
+    pub autofill: crate::autofill_demo::AutofillDemo,
 }
 
 /// The pictures the demos name (set before the first update, so no image
@@ -243,7 +246,8 @@ fn text_of(ui: &Ui, node: NodeId) -> String {
 
 impl FeatureDemo {
     /// Fill the demos below `root` (one build of the stage).
-    pub fn fill(&mut self, ui: &mut Ui, root: NodeId) {
+    pub fn fill(&mut self, ui: &mut Ui, widgets: &mut Widgets, root: NodeId) {
+        self.autofill.fill(ui, widgets, root);
         // the render target: made before the first update that shows it
         self.mirror = with_class(ui, root, "rt-source").first().copied();
         if self.mirror.is_some() {
@@ -340,6 +344,9 @@ impl FeatureDemo {
         if let Some(store) = &mut self.store
             && store.handle(ui, a)
         {
+            return true;
+        }
+        if self.autofill.handle(ui, a) {
             return true;
         }
         if let Some(path) = name.strip_prefix("net.get:") {

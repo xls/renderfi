@@ -1,0 +1,18 @@
+/* Web parity: form fields that take the page's CSS. */
+
+/* 1. The page's rules: a font for the panel, and a focus ring. The
+   fields read the font as a text field does; the ring is on the field
+   (date-picker, time-picker ...), not on its inner part. */
+.p-forms .page { flex-direction: column; gap: 8; padding: 12; border-radius: 8; background-color: var(--rf-bg);
+  font-size: 16; font-style: italic; letter-spacing: 1 }
+.p-forms .field { flex-direction: row; align-items: center; gap: 10 }
+.p-forms .name { width: 64; flex-shrink: 0; color: var(--rf-muted) }
+.p-forms .field > :not(.name) { flex: 1 1 0; min-width: 0; max-width: 220 }
+.p-forms .page :focus-visible { outline: 2px solid #e0af68; outline-offset: 2 }
+
+/* 2. accent-color on the box around the controls: the picks set it */
+.p-forms .accented { flex-direction: column; gap: 12; padding: 12; border-radius: 8; background-color: var(--rf-bg) }
+.p-forms .accented .line { flex-direction: row; flex-wrap: wrap; gap: 16; align-items: center }
+.p-forms .pcard:has(.k-green.on) .accented { accent-color: #2ea043 }
+.p-forms .pcard:has(.k-pink.on) .accented { accent-color: #db61a2 }
+.p-forms .pcard:has(.k-amber.on) .accented { accent-color: #d29922 }
