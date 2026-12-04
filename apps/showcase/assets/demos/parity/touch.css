@@ -1,0 +1,34 @@
+/* Web parity: drags with a finger. Every list also follows a mouse drag
+   (scroll-drag: mouse), so the cards work on a desktop too. */
+
+/* 1. A list of different elements; a drag from any of them scrolls it */
+.p-touch .feed { flex-direction: column; gap: 8; height: 220; padding: 8; overflow-y: auto; scroll-drag: mouse;
+  border-radius: 8; background-color: var(--rf-bg) }
+.p-touch .feed > .item { flex-shrink: 0; height: 64 }
+.p-touch .photo { width: 100%; object-fit: cover; border-radius: 6 }
+.p-touch .note { align-items: center; padding: 0 12; border-radius: 6; background-color: var(--rf-button) }
+.p-touch .cards-rail { flex-shrink: 0; flex-direction: row; gap: 8; overflow-x: auto; scroll-drag: mouse }
+.p-touch .rcard { flex-shrink: 0; width: 110; height: 80; align-items: center; justify-content: center; border-radius: 8;
+  background-color: color-mix(in oklab, var(--rf-accent) 22%, var(--rf-panel)) }
+
+/* 2. Rows that swipe sideways in a list that scrolls up and down */
+.p-touch .list { flex-direction: column; height: 220; overflow-y: auto; scroll-drag: mouse;
+  border-radius: 8; background-color: var(--rf-bg) }
+.p-touch .list > .item { flex-shrink: 0; height: 48; border-bottom: 1px solid var(--rf-line) }
+.p-touch .actions { position: absolute; inset: 0; flex-direction: row; justify-content: flex-end }
+.p-touch .act { width: 140; height: 100%; border-radius: 0; border-width: 0; background-color: var(--rf-accent) }
+.p-touch .act > text { color: var(--rf-accent-fg) }
+.p-touch .front { position: absolute; inset: 0; align-items: center; padding: 0 14; touch-action: pan-y;
+  background-color: var(--rf-panel); cursor: grab }
+
+/* 3. A drawer over a list: the app sets its height and its claim */
+.p-touch .phone { height: 300; overflow: hidden; border-radius: 14; border: 1px solid var(--rf-line);
+  background-image: linear-gradient(160deg, color-mix(in oklab, var(--rf-accent) 30%, var(--rf-bg)), var(--rf-bg)) }
+.p-touch .behind { margin: 14; color: var(--rf-muted) }
+.p-touch .drawer { position: absolute; left: 0; right: 0; bottom: 0; height: 130; flex-direction: column;
+  border-radius: 14 14 0 0; background-color: var(--rf-panel); box-shadow: 0 -4px 14px #00000040; cursor: grab }
+.p-touch .drawer.settle { transition: height 220ms ease-out }
+.p-touch .grip { align-self: center; width: 40; height: 5; margin: 8 0; border-radius: 3; background-color: var(--rf-muted) }
+.p-touch .dtitle { margin: 0 14 6; font-weight: 600 }
+.p-touch .dlist { flex: 1 1 0; min-height: 0; flex-direction: column; overflow-y: auto; scroll-drag: mouse }
+.p-touch .place { flex-shrink: 0; padding: 10 14; border-top: 1px solid var(--rf-line) }

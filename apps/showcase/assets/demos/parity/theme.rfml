@@ -1,0 +1,49 @@
+<box class="demo p-theme">
+  <text class="hint">CSS variables: renderfi's own start with --rf-, so a page's variables and renderfi's never mix. Each card is a fix that a port of a React app found.</text>
+  <box class="pcards">
+    <box class="pcard">
+      <text class="pc-title">A small theme editor</text>
+      <text class="pc-what">The buttons write a signal; a binding puts it into the panel's style as --rf-accent and --rf-radius. Every widget in the panel follows.</text>
+      <box class="row-tight">
+        <text class="lab">Accent</text>
+        <button class="swatch s1 try" on-click={parity.accent = "#e0af68"}/>
+        <button class="swatch s2" on-click={parity.accent = "#2ea043"}/>
+        <button class="swatch s3" on-click={parity.accent = "#db61a2"}/>
+        <button class="swatch s4" on-click={parity.accent = "#8b5cf6"}/>
+        <button class="reset" on-click={parity.accent = null}><text>skin</text></button>
+      </box>
+      <box class="row-tight">
+        <text class="lab">Radius</text>
+        <button class="pc-pick" on-click={parity.radius = null}><text>skin</text></button>
+        <button class="pc-pick" on-click={parity.radius = "0px"}><text>0 px</text></button>
+        <button class="pc-pick" on-click={parity.radius = "6px"}><text>6 px</text></button>
+        <button class="pc-pick" on-click={parity.radius = "14px"}><text>14 px</text></button>
+      </box>
+      <box class="themed" style={"--rf-accent: " + parity.accent + "; --rf-radius: " + parity.radius}>
+        <box class="row-tight"><button class="primary"><text>Primary</text></button><button><text>Plain</text></button><toggle checked>On</toggle></box>
+        <box class="row-tight"><checkbox checked>Checked</checkbox><radio checked>Picked</radio></box>
+        <slider value="0.6"/>
+        <progress value="0.45"/>
+      </box>
+      <text class="pc-web">In a browser a React app sets the variables in style. Here: the same, from a binding.</text>
+    </box>
+    <box class="pcard">
+      <text class="pc-title">Your variables stay yours</text>
+      <text class="pc-what">This panel sets --accent, --bg and --radius as a web page does, in the rgb(var(--accent)) way. Its own title uses them; the widgets inside keep the skin's look, because they read --rf-accent and the other --rf- names.</text>
+      <box class="webby">
+        <text class="w-title">A page with its own --accent</text>
+        <box class="row-tight"><checkbox checked>Checkbox</checkbox><toggle checked>Switch</toggle><button class="primary"><text>Button</text></button></box>
+      </box>
+      <text class="pc-web">In a browser the page's variables do not reach the controls. Here: the same. Before the fix the checkbox read --accent and warned.</text>
+    </box>
+    <box class="pcard">
+      <text class="pc-title">A var() that does not fit</text>
+      <text class="pc-what">The left box has width: var(--w) with --w: red, and background-color: var(--c) with --c: 12px. The values cannot hold, so both properties are unset, with no warning. The right box has values that fit.</text>
+      <box class="row-tight">
+        <box class="probe bad"><text>unset</text></box>
+        <box class="probe good"><text>fits</text></box>
+      </box>
+      <text class="pc-web">In a browser: invalid at computed-value time, the property is unset. Here: the same, and the status line stays clean.</text>
+    </box>
+  </box>
+</box>

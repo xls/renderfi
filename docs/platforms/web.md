@@ -598,6 +598,8 @@ in this order and note what fails:
    hello page shows, the button reacts to hover and click.
 2. The showcase: pick demos, type in the CSS editor (text input, IME),
    copy and paste (Ctrl+C, Ctrl+V), scroll with a wheel and a touchpad.
+   Make the window narrower than 720 px: the list of demos goes into a
+   drawer behind the menu button and the code into a sheet, as on a phone.
 3. Resize the window, zoom the page (the scale changes), move it to a
    screen with another scale.
 4. The game HUD: play it (W A S D, aim and fire with the mouse, Q E Space,

@@ -1,0 +1,36 @@
+<box class="demo p-layout">
+  <text class="hint">Boxes in a line of text and the size of a scroll box, as in Chromium. Each card is a fix that a port of a React app found.</text>
+  <box class="pcards">
+    <box class="pcard">
+      <text class="pc-title">Boxes break like words</text>
+      <text class="pc-what">The chips are boxes in a line of text, with no space between them. A line can break before and after each box, so they wrap at the edge. Pick a narrower line.</text>
+      <box class="pc-picks">
+        <button class="pc-pick on try" on-click="pick"><text>260 px</text></button>
+        <button class="pc-pick k-180" on-click="pick"><text>180 px</text></button>
+        <button class="pc-pick k-110" on-click="pick"><text>110 px</text></button>
+      </box>
+      <box class="room">
+        <text class="chips"><box class="chip"><text>React</text></box><box class="chip"><text>CSS</text></box><box class="chip"><text>Rust</text></box><box class="chip"><text>GPU</text></box><box class="chip"><text>Touch</text></box><box class="chip"><text>Forms</text></box></text>
+      </box>
+      <text class="pc-web">In a browser: the chips wrap. Here: the same. Before the fix they stayed on one line.</text>
+    </box>
+    <box class="pcard">
+      <text class="pc-title">Two full-width buttons</text>
+      <text class="pc-what">Two boxes in one text, each 100% wide, with no space between them. Each takes a line of its own.</text>
+      <text class="pair"><box class="wide"><text>Sign in</text></box><box class="wide alt"><text>Create an account</text></box></text>
+      <text class="pc-web">In a browser: two lines. Here: the same. Before the fix both were on one line.</text>
+    </box>
+    <box class="pcard">
+      <text class="pc-title">The width of a scroll box</text>
+      <text class="pc-what">The last tile is moved 40 px by a transform. The rail counts it where it is drawn, so it scrolls far enough to show it whole. The end padding goes after the tiles as they are laid out. Scroll to the end, or drag the rail with the mouse.</text>
+      <box class="rail">
+        <box class="tile"><text>1</text></box>
+        <box class="tile"><text>2</text></box>
+        <box class="tile"><text>3</text></box>
+        <box class="tile"><text>4</text></box>
+        <box class="tile moved"><text>5</text></box>
+      </box>
+      <text class="pc-web">In a browser: the rail ends at the moved tile. Here: the same. Before the fix the moved tile was cut.</text>
+    </box>
+  </box>
+</box>

@@ -1,0 +1,15 @@
+/* Web parity: animations that no one sees sleep. The app fills the list
+   and writes the number under it. */
+/* 120 rows, each with a pulsing dot */
+.p-sleep .pulses { flex-direction: column; height: 220; overflow-y: auto; scroll-drag: mouse;
+  border-radius: 8; background-color: var(--rf-bg) }
+.p-sleep .prow { flex-shrink: 0; flex-direction: row; align-items: center; gap: 10; height: 32; padding: 0 12;
+  border-bottom: 1px solid var(--rf-line) }
+.p-sleep .dot { width: 10; height: 10; border-radius: 5; background-color: var(--rf-accent);
+  animation: pulse 1.2s ease-in-out infinite alternate }
+@keyframes pulse {
+  from { opacity: 0.25; transform: scale(0.7) }
+  to { opacity: 1; transform: scale(1.2) }
+}
+@media (prefers-reduced-motion: reduce) { .p-sleep .dot { animation-duration: 4s } }
+
