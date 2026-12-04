@@ -83,10 +83,11 @@ tab-button { border-radius: 12 }
 /* ---- chrome: windows, the sidebar, tooltips ------------------------------------------
 
    The sidebar of macOS 26 floats: a panel of glass inset from the edges
-   of the window, with a large radius. The title bar stays a band of
+   of the window, with a large radius (its place, radius and rows are in
+   the data and input part below; here it gets the glass). The title bar stays a band of
    glass (the system draws the traffic lights of a real window). */
 
-.sidebar { margin: 8; border-radius: 18; material: liquid-glass;
+.sidebar { material: liquid-glass;
   glass-refraction: var(--rf-glass-refraction); glass-edge: var(--rf-glass-edge); glass-dispersion: var(--rf-glass-dispersion);
   glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-shade: var(--rf-glass-shade);
   glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint) }
@@ -151,8 +152,9 @@ dialog-button[default]:active { background-color: var(--rf-alert-default-press);
 dialog-button[default]:focus-visible { box-shadow: 0 0 0 3px var(--rf-focus-ring) }
 dialog-button.destructive { color: var(--rf-danger) }
 
-/* the text field of a dialog: a clear well in the glass, round at the corners */
-.dialog-input { height: 28; padding: 0 10; border-radius: 9; background-color: var(--rf-alert-field); box-shadow: var(--rf-alert-field-edge) }
+/* the text field of a dialog: a clear well in the glass (its radius is the
+   radius of every field, below) */
+.dialog-input { height: 28; padding: 0 10; background-color: var(--rf-alert-field); box-shadow: var(--rf-alert-field-edge) }
 .dialog-input:focus { box-shadow: var(--rf-alert-field-edge), 0 0 0 3px var(--rf-focus-ring) }
 
 /* a sheet: a drawer that is modal floats inset from the window, round */
