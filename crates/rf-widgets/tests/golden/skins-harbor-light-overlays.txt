@@ -444,17 +444,17 @@ box #root .light [0 0 1360x860]
   context-menu #context [0 0 0x0]
     menu-item [0 0 0x0] on-click="edit.copy" shortcut="Ctrl+C" text="Copy"
     menu-item [0 0 0x0] on-click="edit.paste" shortcut="Ctrl+V" text="Paste"
-  toast-stack [1012 693 348x167]
-    toast .success [1026 707 320x40]
-      svg .toast-icon [1040 718 18x18] part="icon" src="rf-ok"
-      toast-text [1068 718.5 238x17] part="text" text="Saved scene.blend"
-      toast-close [1316 717 20x20] part="close" src="rf-close"
-    toast .info [1026 755 320x43]
-      svg .toast-icon [1040 767.5 18x18] part="icon" src="rf-info"
-      toast-text [1068 768 178.59375x17] part="text" text="12 objects deleted"
-      toast-action [1256.5938 765 49.40625x23] part="action" text="Undo"
-      toast-close [1316 766.5 20x20] part="close" src="rf-close"
-    toast .error [1026 806 320x40] role=alert
-      svg .toast-icon [1040 817 18x18] part="icon" src="rf-error"
-      toast-text [1068 817.5 238x17] part="text" text="Render failed: no camera"
-      toast-close [1316 816 20x20] part="close" src="rf-close"
+  toast-stack .top-right [992 0 368x175]
+    toast .success [1004 121 344x44]
+      svg .toast-icon [1016 133 20x20] part="icon" src="rf-ok"
+      toast-text [1046 134.5 288x17] part="text" text="Saved scene.blend"
+      toast-close [998 115 20x20] part="close" src="rf-close"
+    toast .info [1004 64 344x47]
+      svg .toast-icon [1016 77.5 20x20] part="icon" src="rf-info"
+      toast-text [1046 79 228.59375x17] part="text" text="12 objects deleted"
+      toast-action [1284.5938 76 49.40625x23] part="action" text="Undo"
+      toast-close [998 58 20x20] part="close" src="rf-close"
+    toast .error [1004 10 344x44] role=alert
+      svg .toast-icon [1016 22 20x20] part="icon" src="rf-error"
+      toast-text [1046 23.5 288x17] part="text" text="Render failed: no camera"
+      toast-close [998 4 20x20] part="close" src="rf-close"
