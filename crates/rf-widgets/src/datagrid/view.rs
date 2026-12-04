@@ -181,6 +181,8 @@ struct Skin {
     stripe: u32,
     /// The selection behind the cells, with and without the focus.
     selection: (u32, u32),
+    /// The corners of a block of selected cells (`--rf-grid-selection-radius`).
+    selection_radius: f32,
     pad: f32,
     /// The scroll bars (the shared look, see renderfi::scrollbar).
     scrollbar: ScrollbarStyle,
@@ -226,6 +228,7 @@ impl Skin {
             accent_fg: color_or(cx, &["--rf-grid-accent-fg", "--rf-accent-fg"], 0xFFFF_FFFF),
             stripe: color_or(cx, &["--rf-grid-stripe"], if light { 0x0600_0000 } else { 0x06FF_FFFF }),
             selection: (color_or(cx, &["--rf-grid-selection"], alpha(accent, 0x38)), color_or(cx, &["--rf-grid-selection-inactive"], alpha(accent, 0x22))),
+            selection_radius: px_or(cx, "--rf-grid-selection-radius", 0.0).max(0.0),
             pad: px_or(cx, "--rf-grid-cell-padding", PAD).max(0.0),
             scrollbar: {
                 // (`--rf-grid-scrollbar-thumb` and `-thumb-active` are the old names of the colors)
@@ -1806,7 +1809,13 @@ impl NativeWidget for DataGrid {
                     let (bc0, bc1) = (b.c0.max(cols.start), b.c1.min(cols.end - 1));
                     if br0 <= br1 && bc0 <= bc1 && cols.end > 0 {
                         let (x0, x1) = (self.col_x(bc0), self.col_x(bc1) + self.col_w(bc1));
-                        p.rect(Rect::new(x0, self.row_y(br0), x1 - x0, self.row_y(br1) + self.row_height(br1) - self.row_y(br0)), if focused { c.selection.0 } else { c.selection.1 });
+                        let block = Rect::new(x0, self.row_y(br0), x1 - x0, self.row_y(br1) + self.row_height(br1) - self.row_y(br0));
+                        let color = if focused { c.selection.0 } else { c.selection.1 };
+                        if c.selection_radius > 0.0 {
+                            p.rounded_rect(block, c.selection_radius.min(block.height / 2.0).min(block.width / 2.0), color);
+                        } else {
+                            p.rect(block, color);
+                        }
                     }
                 }
             }
