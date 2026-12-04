@@ -169,7 +169,7 @@ impl Widgets {
         // the option of the value is marked
         let v = string(ui, combo, self.n.value);
         let current = sources.iter().position(|&o| option_value(ui, o) == v);
-        let spec = ListSpec { sources: &sources, class: "select-popup combo-popup", role: "listbox", item_role: "option", current, keep_focus: true };
+        let spec = ListSpec { sources: &sources, class: "select-popup combo-popup ui-font", role: "listbox", item_role: "option", current, keep_focus: true };
         match self.popup.take() {
             Some(mut p) if p.owner == combo => {
                 if let PopupBody::List(list) = &mut p.body {

@@ -1912,6 +1912,16 @@ pub(crate) fn action_for(ui: &Ui, node: NodeId, prop: Atom, event: &'static str)
     Some(Action { name, event, node, target: node, x, y, ..Default::default() })
 }
 
+/// Make `popup` the widget's own UI, as a browser's calendar or colour
+/// picker is: it shows the skin's font (class `ui-font`), not the text
+/// style of the page around the widget, and it is never narrower than
+/// what it holds, whatever the page's rules say about the boxes there
+/// (a `.field > *` rule with a max-width also finds the popup).
+pub(crate) fn own_ui(ui: &mut Ui, popup: NodeId) -> Result<(), Error> {
+    ui.add_class(popup, "ui-font")?;
+    ui.set_style(popup, "max-width: none; min-width: max-content")
+}
+
 /// Move `node` next to `anchor`, inside the root. Returns None while the
 /// node has no layout yet, Some(true) when placed.
 pub(crate) fn place(ui: &mut Ui, node: NodeId, anchor: Anchor) -> Option<bool> {

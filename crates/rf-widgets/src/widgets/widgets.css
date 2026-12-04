@@ -398,7 +398,16 @@ combo-arrow:hover, date-button:hover { color: var(--rf-fg, #d8dbe0); background-
 /* the field takes the font of the date-picker (the page's rules); digits keep their width */
 date-input { font-variant-numeric: tabular-nums }
 
-/* the calendar of a date-picker */
+/* The widget's own popups (class ui-font: the calendar of a date-picker,
+   the colour picker, the list of a combo-box and of autofill) are not part
+   of the page, as a browser's own popups are not: they show the skin's
+   font, not the text style of the page around the widget (its color and
+   variables still reach them). A skin sets its font for .ui-font as for :root. */
+.ui-font { font-family: sans; font-size: 13; font-style: normal; font-weight: normal; letter-spacing: normal; word-spacing: normal;
+           text-transform: none; line-height: normal; font-variant-numeric: normal; text-shadow: none }
+
+/* the calendar of a date-picker: the cells grow with a larger font, and
+   the panel with them */
 .calendar-popup { padding: 8; gap: 6 }
 .calendar-header { gap: 4; height: 26 }
 .calendar-title { gap: 5; font-weight: bold }
@@ -406,9 +415,9 @@ calendar-nav { width: 24; height: 24; padding: 4; border-radius: 4; color: var(-
 calendar-nav:hover { color: var(--rf-fg, #d8dbe0); background-color: var(--rf-button-hover, #454953) }
 calendar-nav:disabled { opacity: 0.3 }
 .calendar-grid { gap: 2 }
-.calendar-weekday { width: 30; padding: 2 0; text-align: center; font-size: 11; color: var(--rf-muted, #9aa0aa) }
-.calendar-week { width: 30; height: 26; padding: 7 0 0 0; text-align: center; font-size: 10; color: var(--rf-muted, #9aa0aa); opacity: 0.7 }
-calendar-day { width: 30; height: 26; padding: 5 0 0 0; border-radius: 4; border-width: 1; border-color: transparent }
+.calendar-weekday { min-width: 30; padding: 2 0; text-align: center; font-size: 11; color: var(--rf-muted, #9aa0aa) }
+.calendar-week { min-width: 30; min-height: 26; padding: 7 0 0 0; text-align: center; font-size: 10; color: var(--rf-muted, #9aa0aa); opacity: 0.7 }
+calendar-day { min-width: 30; min-height: 26; padding: 5 0 0 0; border-radius: 4; border-width: 1; border-color: transparent }
 calendar-day:hover { background-color: var(--rf-button-hover, #454953) }
 calendar-day.outside { color: var(--rf-muted, #9aa0aa); opacity: 0.55 }
 calendar-day.today { border-color: var(--rf-accent, #4a8cff) }

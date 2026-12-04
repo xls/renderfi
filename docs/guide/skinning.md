@@ -395,7 +395,7 @@ pub fn own_skin(h: &mut Harness) {
 A complete skin has these sections, in this order (see `skins/harbor.css`):
 
 1. **Variables** for the dark side (`:root, .dark`) and the light side (`.light`): the [theme variables](themes-and-languages.md#themes), the variables of the native widgets, and your own. Variables a side does not set keep the value of the other side, or the default look's fallback.
-2. **Text**: `:root, .dark, .light { color: var(--rf-fg); font-family: ...; font-size: ... }`. The font is inherited by every widget, popup, menu and tooltip.
+2. **Text**: `:root, .dark, .light { color: var(--rf-fg) }` and `:root, .dark, .light, .ui-font { font-family: ...; font-size: ... }`. The font is inherited by every widget, popup, menu and tooltip. The widgets' own popups (the calendar, the colour picker, the list of a combo-box and of autofill) have the class `ui-font`: they do not take the text style of the page around the widget, as a browser's calendar does not, so the skin names them here to give them its font.
 3. **Rules for the parts**, widget by widget. Where the default look has a rule you do not want (a border color on `:focus`), write the same selector with your value: a later sheet wins.
 4. **The plain `button`, `input` and `textarea`**: the default look leaves them to the app, so a skin styles them. Also the dock (`dock-tabs`, `dock-tab`, `dock-handle`).
 
