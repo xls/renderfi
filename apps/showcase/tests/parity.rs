@@ -187,6 +187,55 @@ fn the_fields_take_the_page_font() {
     assert!(t.ui.select(".copy .page date-picker:focus-visible").unwrap_or_default().contains(&date), "Tab shows the ring on the date field, not on its inner part");
 }
 
+/// The calendar of the date field is the widget's own UI, as a browser's
+/// calendar is: it shows the skin's font (not the page's larger italic
+/// font with wide letters) and its panel holds every day, in every skin,
+/// dark and light, wide and on a phone. The field keeps the page's font.
+#[test]
+fn the_calendar_keeps_the_skin_font_and_fits() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = here.join("../../out/showcase/parity");
+    let mut failures = Vec::new();
+    for (size, label) in [(showcase::SIZE, "wide"), ((390.0, 844.0), "phone")] {
+        for skin in Skin::ALL {
+            for scheme in [Scheme::Dark, Scheme::Light] {
+                let tag = format!("{} {scheme:?} {label}", skin.name());
+                let mut t = open_app_with(skin.name(), scheme, size);
+                open_demo(&mut t, "parity/forms");
+                let page = t.ui.layout(one(&t, ".page")).unwrap().style.text;
+                let root = t.ui.layout(t.ui.context().root().unwrap()).unwrap().style.text;
+                t.click(css(".copy .page date-button"));
+                t.advance(0.3);
+                let Some(&popup) = all(&t, ".calendar-popup").first() else {
+                    failures.push(format!("{tag}: the calendar did not open"));
+                    continue;
+                };
+                let field = t.ui.layout(one(&t, ".page date-input")).unwrap().style.text;
+                if (field.font_size, field.italic, field.letter_spacing) != (page.font_size, page.italic, page.letter_spacing) {
+                    failures.push(format!("{tag}: the field lost the page font: {field:?}"));
+                }
+                let s = t.ui.layout(popup).unwrap().style.text;
+                if (s.font_size, s.italic, s.letter_spacing, s.weight, s.family) != (root.font_size, false, 0.0, 400, root.family) {
+                    failures.push(format!("{tag}: the calendar has not the skin's font: {} italic {} spacing {} (the skin: {} {:?})", s.font_size, s.italic, s.letter_spacing, root.font_size, root.family));
+                }
+                let p = rect(&t, popup);
+                let inside = |r: renderfi::Rect| r.x >= p.x - 0.5 && r.y >= p.y - 0.5 && r.x + r.width <= p.x + p.width + 0.5 && r.y + r.height <= p.y + p.height + 0.5;
+                for n in all(&t, ".calendar-popup calendar-day").into_iter().chain(all(&t, ".calendar-popup calendar-today")) {
+                    let r = rect(&t, n);
+                    if !inside(r) {
+                        failures.push(format!("{tag}: a day {r:?} is outside the panel {p:?}"));
+                        break;
+                    }
+                }
+                if skin == Skin::Default || label == "phone" && skin == Skin::Tokyo {
+                    t.save_screenshot(&out.join(format!("forms-calendar-{}-{scheme:?}-{label}.png", skin.name())));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// A mouse drag from the button scrolls the list and clicks nothing; a
 /// short press clicks.
 #[test]

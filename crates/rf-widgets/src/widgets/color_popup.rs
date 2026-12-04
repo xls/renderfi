@@ -46,6 +46,7 @@ impl Widgets {
     /// The picker popup of `picker`, starting at `color`.
     fn open_color_at(&mut self, ui: &mut Ui, picker: NodeId, anchor: Anchor, color: u32) -> Result<(), Error> {
         let popup = self.new_popup(ui, picker, "color-popup", "dialog", anchor)?;
+        super::own_ui(ui, popup)?;
         let main = ui.add(Some(popup), "box", "flex-direction: row")?;
         ui.set(main, atoms::CLASS, "color-main")?;
         let sv = ui.add(Some(main), "color-sv", "")?;

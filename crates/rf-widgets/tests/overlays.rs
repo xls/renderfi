@@ -394,6 +394,37 @@ fn d(s: &str) -> Date {
     Date::parse(s).unwrap()
 }
 
+/// The calendar is the widget's own UI, as a browser's is: a page's large
+/// italic font with wide letters and a `.field > *` rule with a
+/// max-width reach the field but not the calendar. Its panel holds every
+/// day; with a larger skin font the cells and the panel grow.
+#[test]
+fn the_calendar_keeps_the_skin_font_and_holds_its_days() {
+    let page = r#"<box class="page" style="padding: 10; font-size: 20; font-style: italic; letter-spacing: 2; word-spacing: 4; color: #ff0000; text-transform: uppercase">
+  <box class="field"><date-picker id="due" value="2026-12-04"/></box>
+</box>"#;
+    for (sheet, size) in [("", 13.0), (".ui-font { font-size: 22 }", 22.0)] {
+        let mut t = Test::open(page);
+        t.ui.set_stylesheet("page", &format!(".field > * {{ flex: 1 1 0; min-width: 0; max-width: 160 }} {sheet}")).unwrap();
+        t.update();
+        open_calendar(&mut t, "due");
+        t.update();
+        let popup = t.popup().unwrap();
+        let s = t.ui.layout(popup).unwrap().style.text;
+        assert_eq!((s.font_size, s.italic, s.letter_spacing), (size, false, 0.0), "the calendar has the skin's font");
+        let input = tree::children(&t.ui, t.by_id("due"))[0];
+        let f = t.ui.layout(input).unwrap().style.text;
+        assert_eq!((f.font_size, f.italic, f.letter_spacing), (20.0, true, 2.0), "the field has the page's font");
+        let p = t.ui.screen_rect(popup).unwrap();
+        let days = t.ui.select("calendar-day").unwrap();
+        assert_eq!(days.len(), 42);
+        for d in days {
+            let r = t.ui.screen_rect(d).unwrap();
+            assert!(r.x >= p.x && r.y >= p.y && r.x + r.width <= p.x + p.width + 0.01 && r.y + r.height <= p.y + p.height + 0.01, "{sheet}: a day {r:?} is inside the panel {p:?}");
+        }
+    }
+}
+
 #[test]
 fn calendar_keys_move_and_choose() {
     let mut t = Test::open(DATES);

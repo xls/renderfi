@@ -287,6 +287,10 @@ pub trait WindowImpl {
     fn keyboard_rect(&self) -> Option<[f32; 4]> {
         None
     }
+    /// See `Window::keyboard_slide`.
+    fn keyboard_slide(&self) -> (f32, [f32; 4]) {
+        (0.0, [0.0; 4])
+    }
     /// Where the window is on the screen (see `Window::position`). X11:
     /// the content's corner, as `screen_position` gives it.
     fn position(&self) -> Option<(i32, i32)> {

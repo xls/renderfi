@@ -595,6 +595,8 @@ typedef struct RfCssEnvInfo {
     RfRect titlebarArea;
     RfBool32 hasKeyboardArea; /* True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0. */
     RfRect keyboardArea; /* Logical pixels, from the window's top-left corner. */
+    float keyboardSlideSeconds; /* How long the keyboard slides to keyboardArea (or away, with hasKeyboardArea 0), as the platform tells it. 0: it jumps. env(keyboard-inset-*) and the scroll that shows the focused field above the keyboard move with this time. */
+    float keyboardSlideCurve[4]; /* The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out. */
 } RfCssEnvInfo;
 
 /* How rfScrollToIndex shows a row of a virtual repeat. */

@@ -329,3 +329,79 @@ fn every_demo_on_a_phone() {
     }
     println!("demos wider than {} px: {wide:#?}", SMALL.0);
 }
+
+/// The keyboard of a phone (300 px high) and its slide.
+const KEYBOARD: [f32; 4] = [0.0, PHONE.1 - 300.0, PHONE.0, 300.0];
+const SLIDE: renderfi::KeyboardSlide = renderfi::KeyboardSlide { seconds: 0.25, curve: renderfi::KeyboardSlide::IOS_CURVE };
+
+/// Frames of 1/60 s for `seconds`.
+fn run(t: &mut TestApp<App>, seconds: f64) {
+    for _ in 0..(seconds * 60.0).ceil() as usize {
+        t.advance(1.0 / 60.0);
+    }
+}
+
+/// The bottom of a node on the screen.
+fn bottom(t: &TestApp<App>, node: NodeId) -> f32 {
+    let r = t.ui.screen_rect(node).unwrap();
+    r.y + r.height
+}
+
+/// A field low in a demo comes above the keyboard when the keyboard
+/// shows, and so does the next one the focus goes to: the core does it
+/// for the stage (a scroll container), the showcase has no code for it.
+#[test]
+fn a_field_low_on_the_page_comes_above_the_keyboard() {
+    let mut t = phone(PHONE);
+    let i = showcase::demos::find("input/autofill").unwrap();
+    t.app.0.open(&mut t.ui, i);
+    run(&mut t, 0.5);
+    let top = KEYBOARD[1] - renderfi::KEYBOARD_MARGIN + 0.5;
+    // the fields that the keyboard would cover, in the window
+    let low: Vec<NodeId> = t.ui.select(".copy input").unwrap().into_iter().filter(|&n| t.ui.screen_rect(n).is_some_and(|r| r.y > KEYBOARD[1] && r.y + r.height < PHONE.1)).collect();
+    assert!(!low.is_empty(), "the demo has a field low on the page");
+    t.ui.focus(Some(low[0]));
+    run(&mut t, 0.1);
+    t.ui.set_css_env(renderfi::CssEnv { keyboard: Some(KEYBOARD), keyboard_slide: SLIDE, ..t.ui.css_env() });
+    run(&mut t, 0.5);
+    assert!(bottom(&t, low[0]) <= top, "the field is above the keyboard: {}", bottom(&t, low[0]));
+    // a field further down: above the keyboard too
+    let next = *t.ui.select(".copy input").unwrap().iter().rev().find(|&&n| bottom(&t, n) > top).expect("a field under the keyboard");
+    t.ui.focus(Some(next));
+    run(&mut t, 0.6);
+    assert!(bottom(&t, next) <= top, "the next field is above the keyboard: {}", bottom(&t, next));
+    // the keyboard goes: the room past the end of the stage (the last
+    // field needed it) goes with the keyboard's slide, with no jump
+    let stage = t.ui.find("stage").unwrap();
+    let mut at = vec![t.ui.scroll_offset(stage).1];
+    t.ui.set_css_env(renderfi::CssEnv { keyboard: None, ..t.ui.css_env() });
+    for _ in 0..30 {
+        t.advance(1.0 / 60.0);
+        at.push(t.ui.scroll_offset(stage).1);
+    }
+    assert!(at.windows(2).all(|w| w[1] <= w[0] + 0.01), "it moves one way: {at:?}");
+    let biggest = at.windows(2).map(|w| w[0] - w[1]).fold(0.0, f32::max);
+    assert!(biggest < (at[0] - at[at.len() - 1]).max(1.0) * 0.5, "no jump: {at:?}");
+}
+
+/// The drawer opens at the open demo: its row shows in the list, and it
+/// has the focus.
+#[test]
+fn the_drawer_shows_the_open_demo() {
+    let mut t = phone(PHONE);
+    let far = DEMOS.len() - 3;
+    t.app.0.open(&mut t.ui, far);
+    t.advance(0.5);
+    for _ in 0..2 {
+        t.click(css("#menu"));
+        t.advance(0.5);
+        assert!(nav_open(&t));
+        let row = t.ui.select("#list demo-link.on").unwrap()[0];
+        let (r, list) = (t.ui.screen_rect(row).unwrap(), t.rect(&css("#list")));
+        assert!(r.y >= list.y - 0.5 && r.y + r.height <= list.y + list.height + 0.5, "the row of the open demo shows: {r:?} in {list:?}");
+        assert_eq!(t.ui.focused(), Some(row), "the row has the focus");
+        t.press("Escape");
+        t.advance(0.5);
+        assert!(!nav_open(&t));
+    }
+}

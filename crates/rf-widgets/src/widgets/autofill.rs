@@ -206,7 +206,7 @@ impl Widgets {
     fn autofill_show(&mut self, ui: &mut Ui, field: NodeId, suggestions: Vec<Suggestion>) -> Result<(), Error> {
         let rect = screen_rect(ui, field).ok_or(Error::InvalidHandle { node: field })?;
         let anchor = Anchor::Below(rect);
-        let popup = self.new_popup(ui, field, "select-popup autofill-popup", "listbox", anchor)?;
+        let popup = self.new_popup(ui, field, "select-popup autofill-popup ui-font", "listbox", anchor)?;
         // (`.open` is for widgets that open; the field keeps `expanded`)
         ui.remove_class(field, "open")?;
         ui.set(popup, atoms::MIN_WIDTH, rect.width)?;

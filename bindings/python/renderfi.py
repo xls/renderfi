@@ -529,6 +529,8 @@ class RfCssEnvInfo(_Struct):
         ("titlebarArea", RfRect),
         ("hasKeyboardArea", RfBool32),
         ("keyboardArea", RfRect),
+        ("keyboardSlideSeconds", ctypes.c_float),
+        ("keyboardSlideCurve", ctypes.c_float * 4),
     ]
     _stype_ = RF_STRUCTURE_TYPE_CSS_ENV_INFO
 

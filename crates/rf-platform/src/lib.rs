@@ -128,6 +128,15 @@ use backend::{BackendImpl, WakeImpl, WindowImpl};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WindowId(pub u64);
 
+/// The keyboard of iOS slides with its own curve (UIKit's curve 7, a
+/// spring); this cubic Bezier is near it (`Window::keyboard_slide`).
+pub const KEYBOARD_CURVE_IOS: [f32; 4] = [0.38, 0.7, 0.125, 1.0];
+/// The curve of the keyboard's insets animation on Android.
+pub const KEYBOARD_CURVE_ANDROID: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
+/// A browser tells no time for the keyboard's slide: the web build slides
+/// this many seconds, with ease-out.
+pub const KEYBOARD_SLIDE_WEB: f32 = 0.25;
+
 impl WindowId {
     /// The window of events for the app as a whole
     /// ([`Event::Lifecycle`] with an app-wide [`Lifecycle`]). No real
@@ -1369,6 +1378,16 @@ impl Window {
     /// changes. iOS reports it.
     pub fn keyboard_rect(&self) -> Option<[f32; 4]> {
         self.imp.keyboard_rect()
+    }
+    /// How the keyboard slid to its last `keyboard_rect` (or away): the
+    /// time in seconds and the curve as a cubic Bezier (x1, y1, x2, y2),
+    /// as the system tells it (iOS: the keyboard notification; Android:
+    /// the insets animation; the web: [`KEYBOARD_SLIDE_WEB`] seconds of
+    /// ease-out). 0 seconds: it jumped. rf-app gives it to the UI
+    /// (`CssEnv::keyboard_slide`), so that the focused field scrolls above
+    /// the keyboard as it slides.
+    pub fn keyboard_slide(&self) -> (f32, [f32; 4]) {
+        self.imp.keyboard_slide()
     }
     /// The stripe layout of the screen the window is on: `RF_SUBPIXEL` when
     /// set, else what the window system reports (Wayland: `wl_output`

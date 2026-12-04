@@ -13,7 +13,7 @@
 
 namespace {
 
-constexpr size_t kAtomCount = 402;
+constexpr size_t kAtomCount = 404;
 const char* const kAtomNames[kAtomCount] = {
     "verb",
     "color",
@@ -53,6 +53,8 @@ const char* const kAtomNames[kAtomCount] = {
     "titlebarArea",
     "hasKeyboardArea",
     "keyboardArea",
+    "keyboardSlideSeconds",
+    "keyboardSlideCurve",
     "align",
     "focus",
     "count",
@@ -2845,6 +2847,8 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     if (!field(js, v, 35, [&](JSValueConst f) { return toC(js, f, c.titlebarArea, s); })) return false;
     if (!field(js, v, 36, [&](JSValueConst f) { return getBool(js, f, &c.hasKeyboardArea); })) return false;
     if (!field(js, v, 37, [&](JSValueConst f) { return toC(js, f, c.keyboardArea, s); })) return false;
+    if (!field(js, v, 38, [&](JSValueConst f) { return getNum(js, f, &c.keyboardSlideSeconds); })) return false;
+    if (!field(js, v, 39, [&](JSValueConst f) { return getFixed(js, f, c.keyboardSlideCurve, 4, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
     return true;
 }
 
@@ -2858,6 +2862,8 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     put(js, o, 35, fromC(js, c.titlebarArea));
     put(js, o, 36, JS_NewBool(js, (c.hasKeyboardArea) != 0));
     put(js, o, 37, fromC(js, c.keyboardArea));
+    put(js, o, 38, newNum(js, c.keyboardSlideSeconds));
+    put(js, o, 39, newFixed(js, c.keyboardSlideCurve, 4, [&](const auto& e) { return newNum(js, e); }));
     return o;
 }
 
@@ -2866,18 +2872,18 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfScrollToIndexInfo{};
     c.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO;
     if (!isObjectArg(js, v, "ScrollToIndexInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 38, [&](JSValueConst f) { return getEnum(js, f, kE_RfScrollAlign, &c.align); })) return false;
+    if (!field(js, v, 40, [&](JSValueConst f) { return getEnum(js, f, kE_RfScrollAlign, &c.align); })) return false;
     if (!field(js, v, 29, [&](JSValueConst f) { return getEnum(js, f, kE_RfScrollBehavior, &c.behavior); })) return false;
-    if (!field(js, v, 39, [&](JSValueConst f) { return getBool(js, f, &c.focus); })) return false;
+    if (!field(js, v, 41, [&](JSValueConst f) { return getBool(js, f, &c.focus); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfScrollToIndexInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 38, newEnum(js, kE_RfScrollAlign, (int32_t)(c.align)));
+    put(js, o, 40, newEnum(js, kE_RfScrollAlign, (int32_t)(c.align)));
     put(js, o, 29, newEnum(js, kE_RfScrollBehavior, (int32_t)(c.behavior)));
-    put(js, o, 39, JS_NewBool(js, (c.focus) != 0));
+    put(js, o, 41, JS_NewBool(js, (c.focus) != 0));
     return o;
 }
 
@@ -2886,26 +2892,26 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfVirtualRange{};
     c.sType = RF_STRUCTURE_TYPE_VIRTUAL_RANGE;
     if (!isObjectArg(js, v, "VirtualRange")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 40, [&](JSValueConst f) { return getNum(js, f, &c.count); })) return false;
-    if (!field(js, v, 41, [&](JSValueConst f) { return getNum(js, f, &c.first); })) return false;
-    if (!field(js, v, 42, [&](JSValueConst f) { return getNum(js, f, &c.last); })) return false;
-    if (!field(js, v, 43, [&](JSValueConst f) { return getNum(js, f, &c.builtFirst); })) return false;
-    if (!field(js, v, 44, [&](JSValueConst f) { return getNum(js, f, &c.builtLast); })) return false;
-    if (!field(js, v, 45, [&](JSValueConst f) { return getNum(js, f, &c.offset); })) return false;
-    if (!field(js, v, 46, [&](JSValueConst f) { return getNum(js, f, &c.totalSize); })) return false;
+    if (!field(js, v, 42, [&](JSValueConst f) { return getNum(js, f, &c.count); })) return false;
+    if (!field(js, v, 43, [&](JSValueConst f) { return getNum(js, f, &c.first); })) return false;
+    if (!field(js, v, 44, [&](JSValueConst f) { return getNum(js, f, &c.last); })) return false;
+    if (!field(js, v, 45, [&](JSValueConst f) { return getNum(js, f, &c.builtFirst); })) return false;
+    if (!field(js, v, 46, [&](JSValueConst f) { return getNum(js, f, &c.builtLast); })) return false;
+    if (!field(js, v, 47, [&](JSValueConst f) { return getNum(js, f, &c.offset); })) return false;
+    if (!field(js, v, 48, [&](JSValueConst f) { return getNum(js, f, &c.totalSize); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfVirtualRange& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 40, newNum(js, c.count));
-    put(js, o, 41, newNum(js, c.first));
-    put(js, o, 42, newNum(js, c.last));
-    put(js, o, 43, newNum(js, c.builtFirst));
-    put(js, o, 44, newNum(js, c.builtLast));
-    put(js, o, 45, newNum(js, c.offset));
-    put(js, o, 46, newNum(js, c.totalSize));
+    put(js, o, 42, newNum(js, c.count));
+    put(js, o, 43, newNum(js, c.first));
+    put(js, o, 44, newNum(js, c.last));
+    put(js, o, 45, newNum(js, c.builtFirst));
+    put(js, o, 46, newNum(js, c.builtLast));
+    put(js, o, 47, newNum(js, c.offset));
+    put(js, o, 48, newNum(js, c.totalSize));
     return o;
 }
 
@@ -2914,10 +2920,10 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfAction{};
     c.sType = RF_STRUCTURE_TYPE_ACTION;
     if (!isObjectArg(js, v, "Action")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 47, [&](JSValueConst f) { return getEnum(js, f, kE_RfActionEvent, &c.event); })) return false;
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
-    if (!field(js, v, 50, [&](JSValueConst f) { return getNode(js, f, &c.target); })) return false;
+    if (!field(js, v, 49, [&](JSValueConst f) { return getEnum(js, f, kE_RfActionEvent, &c.event); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 52, [&](JSValueConst f) { return getNode(js, f, &c.target); })) return false;
     if (!field(js, v, 9, [&](JSValueConst f) { return getNum(js, f, &c.x); })) return false;
     if (!field(js, v, 10, [&](JSValueConst f) { return getNum(js, f, &c.y); })) return false;
     if (!field(js, v, 14, [&](JSValueConst f) { return getNum(js, f, &c.dx); })) return false;
@@ -2926,19 +2932,19 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     if (!field(js, v, 17, [&](JSValueConst f) { return getEnum(js, f, kE_RfKey, &c.key); })) return false;
     if (!field(js, v, 18, [&](JSValueConst f) { return getNum(js, f, &c.character); })) return false;
     if (!field(js, v, 19, [&](JSValueConst f) { return getFlags(js, f, kE_RfModifierFlags, &c.modifiers); })) return false;
-    if (!field(js, v, 51, [&](JSValueConst f) { return toC(js, f, c.payload, s); })) return false;
-    if (!field(js, v, 52, [&](JSValueConst f) { return getStr(js, f, s, &c.eventName, &c.eventNameLength); })) return false;
-    if (!field(js, v, 53, [&](JSValueConst f) { return getNum(js, f, &c.vx); })) return false;
-    if (!field(js, v, 54, [&](JSValueConst f) { return getNum(js, f, &c.vy); })) return false;
+    if (!field(js, v, 53, [&](JSValueConst f) { return toC(js, f, c.payload, s); })) return false;
+    if (!field(js, v, 54, [&](JSValueConst f) { return getStr(js, f, s, &c.eventName, &c.eventNameLength); })) return false;
+    if (!field(js, v, 55, [&](JSValueConst f) { return getNum(js, f, &c.vx); })) return false;
+    if (!field(js, v, 56, [&](JSValueConst f) { return getNum(js, f, &c.vy); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfAction& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 47, newEnum(js, kE_RfActionEvent, (int32_t)(c.event)));
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 49, newNode(js, c.node));
-    put(js, o, 50, newNode(js, c.target));
+    put(js, o, 49, newEnum(js, kE_RfActionEvent, (int32_t)(c.event)));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 51, newNode(js, c.node));
+    put(js, o, 52, newNode(js, c.target));
     put(js, o, 9, newNum(js, c.x));
     put(js, o, 10, newNum(js, c.y));
     put(js, o, 14, newNum(js, c.dx));
@@ -2947,10 +2953,10 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     put(js, o, 17, newEnum(js, kE_RfKey, (int32_t)(c.key)));
     put(js, o, 18, newNum(js, c.character));
     put(js, o, 19, newNum(js, c.modifiers));
-    put(js, o, 51, fromC(js, c.payload));
-    put(js, o, 52, newStr(js, c.eventName, c.eventNameLength));
-    put(js, o, 53, newNum(js, c.vx));
-    put(js, o, 54, newNum(js, c.vy));
+    put(js, o, 53, fromC(js, c.payload));
+    put(js, o, 54, newStr(js, c.eventName, c.eventNameLength));
+    put(js, o, 55, newNum(js, c.vx));
+    put(js, o, 56, newNum(js, c.vy));
     return o;
 }
 
@@ -2959,33 +2965,33 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfMotionInfo{};
     c.sType = RF_STRUCTURE_TYPE_MOTION_INFO;
     if (!isObjectArg(js, v, "MotionInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
-    if (!field(js, v, 55, [&](JSValueConst f) { return getEnum(js, f, kE_RfMotionChannel, &c.channel); })) return false;
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfMotionKind, &c.kind); })) return false;
-    if (!field(js, v, 57, [&](JSValueConst f) { return getNum(js, f, &c.to); })) return false;
-    if (!field(js, v, 58, [&](JSValueConst f) { return getNum(js, f, &c.velocity); })) return false;
-    if (!field(js, v, 59, [&](JSValueConst f) { return getNum(js, f, &c.stiffness); })) return false;
-    if (!field(js, v, 60, [&](JSValueConst f) { return getNum(js, f, &c.damping); })) return false;
-    if (!field(js, v, 61, [&](JSValueConst f) { return getBool(js, f, &c.hasFrom); })) return false;
-    if (!field(js, v, 62, [&](JSValueConst f) { return getNum(js, f, &c.from); })) return false;
-    if (!field(js, v, 63, [&](JSValueConst f) { return getArray(js, f, s, &c.pPoints, [&](size_t k) { c.pointCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
-    if (!field(js, v, 64, [&](JSValueConst f) { return getStr(js, f, s, &c.actionName, &c.actionNameLength); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 57, [&](JSValueConst f) { return getEnum(js, f, kE_RfMotionChannel, &c.channel); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfMotionKind, &c.kind); })) return false;
+    if (!field(js, v, 59, [&](JSValueConst f) { return getNum(js, f, &c.to); })) return false;
+    if (!field(js, v, 60, [&](JSValueConst f) { return getNum(js, f, &c.velocity); })) return false;
+    if (!field(js, v, 61, [&](JSValueConst f) { return getNum(js, f, &c.stiffness); })) return false;
+    if (!field(js, v, 62, [&](JSValueConst f) { return getNum(js, f, &c.damping); })) return false;
+    if (!field(js, v, 63, [&](JSValueConst f) { return getBool(js, f, &c.hasFrom); })) return false;
+    if (!field(js, v, 64, [&](JSValueConst f) { return getNum(js, f, &c.from); })) return false;
+    if (!field(js, v, 65, [&](JSValueConst f) { return getArray(js, f, s, &c.pPoints, [&](size_t k) { c.pointCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 66, [&](JSValueConst f) { return getStr(js, f, s, &c.actionName, &c.actionNameLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfMotionInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 49, newNode(js, c.node));
-    put(js, o, 55, newEnum(js, kE_RfMotionChannel, (int32_t)(c.channel)));
-    put(js, o, 56, newEnum(js, kE_RfMotionKind, (int32_t)(c.kind)));
-    put(js, o, 57, newNum(js, c.to));
-    put(js, o, 58, newNum(js, c.velocity));
-    put(js, o, 59, newNum(js, c.stiffness));
-    put(js, o, 60, newNum(js, c.damping));
-    put(js, o, 61, JS_NewBool(js, (c.hasFrom) != 0));
-    put(js, o, 62, newNum(js, c.from));
-    put(js, o, 63, newArray(js, c.pPoints, (size_t)c.pointCount, [&](const auto& e) { return newNum(js, e); }));
-    put(js, o, 64, newStr(js, c.actionName, c.actionNameLength));
+    put(js, o, 51, newNode(js, c.node));
+    put(js, o, 57, newEnum(js, kE_RfMotionChannel, (int32_t)(c.channel)));
+    put(js, o, 58, newEnum(js, kE_RfMotionKind, (int32_t)(c.kind)));
+    put(js, o, 59, newNum(js, c.to));
+    put(js, o, 60, newNum(js, c.velocity));
+    put(js, o, 61, newNum(js, c.stiffness));
+    put(js, o, 62, newNum(js, c.damping));
+    put(js, o, 63, JS_NewBool(js, (c.hasFrom) != 0));
+    put(js, o, 64, newNum(js, c.from));
+    put(js, o, 65, newArray(js, c.pPoints, (size_t)c.pointCount, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 66, newStr(js, c.actionName, c.actionNameLength));
     return o;
 }
 
@@ -2993,15 +2999,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfField& c, Scratch& s) {
     c = RfField{};
     if (!isObjectArg(js, v, "Field")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 65, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 67, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfField& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 65, fromC(js, c.value));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 67, fromC(js, c.value));
     return o;
 }
 
@@ -3010,25 +3016,25 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfPropertyDesc{};
     c.sType = RF_STRUCTURE_TYPE_PROPERTY_DESC;
     if (!isObjectArg(js, v, "PropertyDesc")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 66, [&](JSValueConst f) { return getEnum(js, f, kE_RfValueType, &c.valueType); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 68, [&](JSValueConst f) { return getEnum(js, f, kE_RfValueType, &c.valueType); })) return false;
     if (!field(js, v, 8, [&](JSValueConst f) { return getFlags(js, f, kE_RfPropertyFlags, &c.flags); })) return false;
-    if (!field(js, v, 67, [&](JSValueConst f) { return toC(js, f, c.defaultValue, s); })) return false;
-    if (!field(js, v, 68, [&](JSValueConst f) { return getStr(js, f, s, &c.keywords, &c.keywordsLength); })) return false;
-    if (!field(js, v, 69, [&](JSValueConst f) { return getStr(js, f, s, &c.doc, &c.docLength); })) return false;
-    if (!field(js, v, 70, [&](JSValueConst f) { return getStr(js, f, s, &c.category, &c.categoryLength); })) return false;
+    if (!field(js, v, 69, [&](JSValueConst f) { return toC(js, f, c.defaultValue, s); })) return false;
+    if (!field(js, v, 70, [&](JSValueConst f) { return getStr(js, f, s, &c.keywords, &c.keywordsLength); })) return false;
+    if (!field(js, v, 71, [&](JSValueConst f) { return getStr(js, f, s, &c.doc, &c.docLength); })) return false;
+    if (!field(js, v, 72, [&](JSValueConst f) { return getStr(js, f, s, &c.category, &c.categoryLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfPropertyDesc& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 66, newEnum(js, kE_RfValueType, (int32_t)(c.valueType)));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 68, newEnum(js, kE_RfValueType, (int32_t)(c.valueType)));
     put(js, o, 8, newNum(js, c.flags));
-    put(js, o, 67, fromC(js, c.defaultValue));
-    put(js, o, 68, newStr(js, c.keywords, c.keywordsLength));
-    put(js, o, 69, newStr(js, c.doc, c.docLength));
-    put(js, o, 70, newStr(js, c.category, c.categoryLength));
+    put(js, o, 69, fromC(js, c.defaultValue));
+    put(js, o, 70, newStr(js, c.keywords, c.keywordsLength));
+    put(js, o, 71, newStr(js, c.doc, c.docLength));
+    put(js, o, 72, newStr(js, c.category, c.categoryLength));
     return o;
 }
 
@@ -3037,19 +3043,19 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfEventDesc{};
     c.sType = RF_STRUCTURE_TYPE_EVENT_DESC;
     if (!isObjectArg(js, v, "EventDesc")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 71, [&](JSValueConst f) { return getStr(js, f, s, &c.handler, &c.handlerLength); })) return false;
-    if (!field(js, v, 72, [&](JSValueConst f) { return getEnum(js, f, kE_RfValueType, &c.payloadType); })) return false;
-    if (!field(js, v, 69, [&](JSValueConst f) { return getStr(js, f, s, &c.doc, &c.docLength); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 73, [&](JSValueConst f) { return getStr(js, f, s, &c.handler, &c.handlerLength); })) return false;
+    if (!field(js, v, 74, [&](JSValueConst f) { return getEnum(js, f, kE_RfValueType, &c.payloadType); })) return false;
+    if (!field(js, v, 71, [&](JSValueConst f) { return getStr(js, f, s, &c.doc, &c.docLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfEventDesc& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 71, newStr(js, c.handler, c.handlerLength));
-    put(js, o, 72, newEnum(js, kE_RfValueType, (int32_t)(c.payloadType)));
-    put(js, o, 69, newStr(js, c.doc, c.docLength));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 73, newStr(js, c.handler, c.handlerLength));
+    put(js, o, 74, newEnum(js, kE_RfValueType, (int32_t)(c.payloadType)));
+    put(js, o, 71, newStr(js, c.doc, c.docLength));
     return o;
 }
 
@@ -3058,23 +3064,23 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfTypeCreateInfo{};
     c.sType = RF_STRUCTURE_TYPE_TYPE_CREATE_INFO;
     if (!isObjectArg(js, v, "TypeCreateInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 73, [&](JSValueConst f) { return getStr(js, f, s, &c.base, &c.baseLength); })) return false;
-    if (!field(js, v, 69, [&](JSValueConst f) { return getStr(js, f, s, &c.doc, &c.docLength); })) return false;
-    if (!field(js, v, 74, [&](JSValueConst f) { return getArray(js, f, s, &c.pProperties, [&](size_t k) { c.propertyCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
-    if (!field(js, v, 75, [&](JSValueConst f) { return getArray(js, f, s, &c.pDefaults, [&](size_t k) { c.defaultCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
-    if (!field(js, v, 76, [&](JSValueConst f) { return getArray(js, f, s, &c.pEvents, [&](size_t k) { c.eventCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 75, [&](JSValueConst f) { return getStr(js, f, s, &c.base, &c.baseLength); })) return false;
+    if (!field(js, v, 71, [&](JSValueConst f) { return getStr(js, f, s, &c.doc, &c.docLength); })) return false;
+    if (!field(js, v, 76, [&](JSValueConst f) { return getArray(js, f, s, &c.pProperties, [&](size_t k) { c.propertyCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 77, [&](JSValueConst f) { return getArray(js, f, s, &c.pDefaults, [&](size_t k) { c.defaultCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 78, [&](JSValueConst f) { return getArray(js, f, s, &c.pEvents, [&](size_t k) { c.eventCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfTypeCreateInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 73, newStr(js, c.base, c.baseLength));
-    put(js, o, 69, newStr(js, c.doc, c.docLength));
-    put(js, o, 74, newArray(js, c.pProperties, (size_t)c.propertyCount, [&](const auto& e) { return fromC(js, e); }));
-    put(js, o, 75, newArray(js, c.pDefaults, (size_t)c.defaultCount, [&](const auto& e) { return fromC(js, e); }));
-    put(js, o, 76, newArray(js, c.pEvents, (size_t)c.eventCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 75, newStr(js, c.base, c.baseLength));
+    put(js, o, 71, newStr(js, c.doc, c.docLength));
+    put(js, o, 76, newArray(js, c.pProperties, (size_t)c.propertyCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 77, newArray(js, c.pDefaults, (size_t)c.defaultCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 78, newArray(js, c.pEvents, (size_t)c.eventCount, [&](const auto& e) { return fromC(js, e); }));
     return o;
 }
 
@@ -3089,15 +3095,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     if (!field(js, v, 14, [&](JSValueConst f) { return getNum(js, f, &c.dx); })) return false;
     if (!field(js, v, 15, [&](JSValueConst f) { return getNum(js, f, &c.dy); })) return false;
     if (!field(js, v, 16, [&](JSValueConst f) { return getEnum(js, f, kE_RfPointerButton, &c.button); })) return false;
-    if (!field(js, v, 77, [&](JSValueConst f) { return getNum(js, f, &c.buttons); })) return false;
+    if (!field(js, v, 79, [&](JSValueConst f) { return getNum(js, f, &c.buttons); })) return false;
     if (!field(js, v, 17, [&](JSValueConst f) { return getEnum(js, f, kE_RfKey, &c.key); })) return false;
     if (!field(js, v, 18, [&](JSValueConst f) { return getNum(js, f, &c.character); })) return false;
     if (!field(js, v, 19, [&](JSValueConst f) { return getFlags(js, f, kE_RfModifierFlags, &c.modifiers); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
-    if (!field(js, v, 78, [&](JSValueConst f) { return getNum(js, f, &c.time); })) return false;
-    if (!field(js, v, 79, [&](JSValueConst f) { return getNum(js, f, &c.accessId); })) return false;
-    if (!field(js, v, 80, [&](JSValueConst f) { return getEnum(js, f, kE_RfEditCommand, &c.command); })) return false;
-    if (!field(js, v, 81, [&](JSValueConst f) { return getArray(js, f, s, &c.pData, [&](size_t k) { c.dataLength = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 80, [&](JSValueConst f) { return getNum(js, f, &c.time); })) return false;
+    if (!field(js, v, 81, [&](JSValueConst f) { return getNum(js, f, &c.accessId); })) return false;
+    if (!field(js, v, 82, [&](JSValueConst f) { return getEnum(js, f, kE_RfEditCommand, &c.command); })) return false;
+    if (!field(js, v, 83, [&](JSValueConst f) { return getArray(js, f, s, &c.pData, [&](size_t k) { c.dataLength = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
     return true;
 }
 
@@ -3109,15 +3115,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     put(js, o, 14, newNum(js, c.dx));
     put(js, o, 15, newNum(js, c.dy));
     put(js, o, 16, newEnum(js, kE_RfPointerButton, (int32_t)(c.button)));
-    put(js, o, 77, newNum(js, c.buttons));
+    put(js, o, 79, newNum(js, c.buttons));
     put(js, o, 17, newEnum(js, kE_RfKey, (int32_t)(c.key)));
     put(js, o, 18, newNum(js, c.character));
     put(js, o, 19, newNum(js, c.modifiers));
     put(js, o, 26, newStr(js, c.text, c.textLength));
-    put(js, o, 78, newNum(js, c.time));
-    put(js, o, 79, newNum(js, c.accessId));
-    put(js, o, 80, newEnum(js, kE_RfEditCommand, (int32_t)(c.command)));
-    put(js, o, 81, newArray(js, c.pData, (size_t)c.dataLength, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 80, newNum(js, c.time));
+    put(js, o, 81, newNum(js, c.accessId));
+    put(js, o, 82, newEnum(js, kE_RfEditCommand, (int32_t)(c.command)));
+    put(js, o, 83, newArray(js, c.pData, (size_t)c.dataLength, [&](const auto& e) { return newNum(js, e); }));
     return o;
 }
 
@@ -3126,38 +3132,38 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfWidgetState{};
     c.sType = RF_STRUCTURE_TYPE_WIDGET_STATE;
     if (!isObjectArg(js, v, "WidgetState")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 82, [&](JSValueConst f) { return getCtx(js, f, &c.context); })) return false;
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 84, [&](JSValueConst f) { return getCtx(js, f, &c.context); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
     if (!field(js, v, 11, [&](JSValueConst f) { return getNum(js, f, &c.width); })) return false;
     if (!field(js, v, 12, [&](JSValueConst f) { return getNum(js, f, &c.height); })) return false;
-    if (!field(js, v, 83, [&](JSValueConst f) { return getNum(js, f, &c.pixelScale); })) return false;
-    if (!field(js, v, 78, [&](JSValueConst f) { return getNum(js, f, &c.time); })) return false;
-    if (!field(js, v, 84, [&](JSValueConst f) { return getBool(js, f, &c.focused); })) return false;
+    if (!field(js, v, 85, [&](JSValueConst f) { return getNum(js, f, &c.pixelScale); })) return false;
+    if (!field(js, v, 80, [&](JSValueConst f) { return getNum(js, f, &c.time); })) return false;
+    if (!field(js, v, 86, [&](JSValueConst f) { return getBool(js, f, &c.focused); })) return false;
     if (!field(js, v, 1, [&](JSValueConst f) { return getNum(js, f, &c.color); })) return false;
-    if (!field(js, v, 85, [&](JSValueConst f) { return getNum(js, f, &c.fontSize); })) return false;
-    if (!field(js, v, 86, [&](JSValueConst f) { return getBool(js, f, &c.bold); })) return false;
-    if (!field(js, v, 87, [&](JSValueConst f) { return getBool(js, f, &c.monospace); })) return false;
-    if (!field(js, v, 88, [&](JSValueConst f) { return getBool(js, f, &c.focusVisible); })) return false;
-    if (!field(js, v, 89, [&](JSValueConst f) { return getBool(js, f, &c.disabled); })) return false;
+    if (!field(js, v, 87, [&](JSValueConst f) { return getNum(js, f, &c.fontSize); })) return false;
+    if (!field(js, v, 88, [&](JSValueConst f) { return getBool(js, f, &c.bold); })) return false;
+    if (!field(js, v, 89, [&](JSValueConst f) { return getBool(js, f, &c.monospace); })) return false;
+    if (!field(js, v, 90, [&](JSValueConst f) { return getBool(js, f, &c.focusVisible); })) return false;
+    if (!field(js, v, 91, [&](JSValueConst f) { return getBool(js, f, &c.disabled); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfWidgetState& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 82, newCtx(js, c.context));
-    put(js, o, 49, newNode(js, c.node));
+    put(js, o, 84, newCtx(js, c.context));
+    put(js, o, 51, newNode(js, c.node));
     put(js, o, 11, newNum(js, c.width));
     put(js, o, 12, newNum(js, c.height));
-    put(js, o, 83, newNum(js, c.pixelScale));
-    put(js, o, 78, newNum(js, c.time));
-    put(js, o, 84, JS_NewBool(js, (c.focused) != 0));
+    put(js, o, 85, newNum(js, c.pixelScale));
+    put(js, o, 80, newNum(js, c.time));
+    put(js, o, 86, JS_NewBool(js, (c.focused) != 0));
     put(js, o, 1, newNum(js, c.color));
-    put(js, o, 85, newNum(js, c.fontSize));
-    put(js, o, 86, JS_NewBool(js, (c.bold) != 0));
-    put(js, o, 87, JS_NewBool(js, (c.monospace) != 0));
-    put(js, o, 88, JS_NewBool(js, (c.focusVisible) != 0));
-    put(js, o, 89, JS_NewBool(js, (c.disabled) != 0));
+    put(js, o, 87, newNum(js, c.fontSize));
+    put(js, o, 88, JS_NewBool(js, (c.bold) != 0));
+    put(js, o, 89, JS_NewBool(js, (c.monospace) != 0));
+    put(js, o, 90, JS_NewBool(js, (c.focusVisible) != 0));
+    put(js, o, 91, JS_NewBool(js, (c.disabled) != 0));
     return o;
 }
 
@@ -3167,9 +3173,9 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_TEXT_STYLE;
     if (!isObjectArg(js, v, "TextStyle")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 1, [&](JSValueConst f) { return getNum(js, f, &c.color); })) return false;
-    if (!field(js, v, 85, [&](JSValueConst f) { return getNum(js, f, &c.fontSize); })) return false;
-    if (!field(js, v, 86, [&](JSValueConst f) { return getBool(js, f, &c.bold); })) return false;
-    if (!field(js, v, 87, [&](JSValueConst f) { return getBool(js, f, &c.monospace); })) return false;
+    if (!field(js, v, 87, [&](JSValueConst f) { return getNum(js, f, &c.fontSize); })) return false;
+    if (!field(js, v, 88, [&](JSValueConst f) { return getBool(js, f, &c.bold); })) return false;
+    if (!field(js, v, 89, [&](JSValueConst f) { return getBool(js, f, &c.monospace); })) return false;
     (void)s;
     return true;
 }
@@ -3177,9 +3183,9 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfTextStyle& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 1, newNum(js, c.color));
-    put(js, o, 85, newNum(js, c.fontSize));
-    put(js, o, 86, JS_NewBool(js, (c.bold) != 0));
-    put(js, o, 87, JS_NewBool(js, (c.monospace) != 0));
+    put(js, o, 87, newNum(js, c.fontSize));
+    put(js, o, 88, JS_NewBool(js, (c.bold) != 0));
+    put(js, o, 89, JS_NewBool(js, (c.monospace) != 0));
     return o;
 }
 
@@ -3190,9 +3196,9 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     if (!isObjectArg(js, v, "TextMetrics")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 11, [&](JSValueConst f) { return getNum(js, f, &c.width); })) return false;
     if (!field(js, v, 12, [&](JSValueConst f) { return getNum(js, f, &c.height); })) return false;
-    if (!field(js, v, 90, [&](JSValueConst f) { return getNum(js, f, &c.lineCount); })) return false;
-    if (!field(js, v, 91, [&](JSValueConst f) { return getNum(js, f, &c.textLength); })) return false;
-    if (!field(js, v, 92, [&](JSValueConst f) { return getNum(js, f, &c.baseline); })) return false;
+    if (!field(js, v, 92, [&](JSValueConst f) { return getNum(js, f, &c.lineCount); })) return false;
+    if (!field(js, v, 93, [&](JSValueConst f) { return getNum(js, f, &c.textLength); })) return false;
+    if (!field(js, v, 94, [&](JSValueConst f) { return getNum(js, f, &c.baseline); })) return false;
     (void)s;
     return true;
 }
@@ -3201,9 +3207,9 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 11, newNum(js, c.width));
     put(js, o, 12, newNum(js, c.height));
-    put(js, o, 90, newNum(js, c.lineCount));
-    put(js, o, 91, newNum(js, c.textLength));
-    put(js, o, 92, newNum(js, c.baseline));
+    put(js, o, 92, newNum(js, c.lineCount));
+    put(js, o, 93, newNum(js, c.textLength));
+    put(js, o, 94, newNum(js, c.baseline));
     return o;
 }
 
@@ -3212,11 +3218,11 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfTextLine{};
     c.sType = RF_STRUCTURE_TYPE_TEXT_LINE;
     if (!isObjectArg(js, v, "TextLine")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 93, [&](JSValueConst f) { return getNum(js, f, &c.start); })) return false;
-    if (!field(js, v, 94, [&](JSValueConst f) { return getNum(js, f, &c.end); })) return false;
-    if (!field(js, v, 95, [&](JSValueConst f) { return getNum(js, f, &c.top); })) return false;
+    if (!field(js, v, 95, [&](JSValueConst f) { return getNum(js, f, &c.start); })) return false;
+    if (!field(js, v, 96, [&](JSValueConst f) { return getNum(js, f, &c.end); })) return false;
+    if (!field(js, v, 97, [&](JSValueConst f) { return getNum(js, f, &c.top); })) return false;
     if (!field(js, v, 12, [&](JSValueConst f) { return getNum(js, f, &c.height); })) return false;
-    if (!field(js, v, 92, [&](JSValueConst f) { return getNum(js, f, &c.baseline); })) return false;
+    if (!field(js, v, 94, [&](JSValueConst f) { return getNum(js, f, &c.baseline); })) return false;
     if (!field(js, v, 11, [&](JSValueConst f) { return getNum(js, f, &c.width); })) return false;
     (void)s;
     return true;
@@ -3224,11 +3230,11 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfTextLine& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 93, newNum(js, c.start));
-    put(js, o, 94, newNum(js, c.end));
-    put(js, o, 95, newNum(js, c.top));
+    put(js, o, 95, newNum(js, c.start));
+    put(js, o, 96, newNum(js, c.end));
+    put(js, o, 97, newNum(js, c.top));
     put(js, o, 12, newNum(js, c.height));
-    put(js, o, 92, newNum(js, c.baseline));
+    put(js, o, 94, newNum(js, c.baseline));
     put(js, o, 11, newNum(js, c.width));
     return o;
 }
@@ -3239,14 +3245,14 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_CLIPBOARD_CONTENT;
     if (!isObjectArg(js, v, "ClipboardContent")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
-    if (!field(js, v, 96, [&](JSValueConst f) { return getStr(js, f, s, &c.html, &c.htmlLength); })) return false;
+    if (!field(js, v, 98, [&](JSValueConst f) { return getStr(js, f, s, &c.html, &c.htmlLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfClipboardContent& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 26, newStr(js, c.text, c.textLength));
-    put(js, o, 96, newStr(js, c.html, c.htmlLength));
+    put(js, o, 98, newStr(js, c.html, c.htmlLength));
     return o;
 }
 
@@ -3255,14 +3261,14 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfRow{};
     if (!isObjectArg(js, v, "Row")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 17, [&](JSValueConst f) { return getStr(js, f, s, &c.key, &c.keyLength); })) return false;
-    if (!field(js, v, 97, [&](JSValueConst f) { return getArray(js, f, s, &c.pFields, [&](size_t k) { c.fieldCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 99, [&](JSValueConst f) { return getArray(js, f, s, &c.pFields, [&](size_t k) { c.fieldCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfRow& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 17, newStr(js, c.key, c.keyLength));
-    put(js, o, 97, newArray(js, c.pFields, (size_t)c.fieldCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 99, newArray(js, c.pFields, (size_t)c.fieldCount, [&](const auto& e) { return fromC(js, e); }));
     return o;
 }
 
@@ -3271,47 +3277,47 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfPropertyField{};
     c.sType = RF_STRUCTURE_TYPE_PROPERTY_FIELD;
     if (!isObjectArg(js, v, "PropertyField")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 98, [&](JSValueConst f) { return getStr(js, f, s, &c.id, &c.idLength); })) return false;
-    if (!field(js, v, 99, [&](JSValueConst f) { return getStr(js, f, s, &c.label, &c.labelLength); })) return false;
-    if (!field(js, v, 100, [&](JSValueConst f) { return getStr(js, f, s, &c.labelKey, &c.labelKeyLength); })) return false;
-    if (!field(js, v, 70, [&](JSValueConst f) { return getStr(js, f, s, &c.category, &c.categoryLength); })) return false;
-    if (!field(js, v, 101, [&](JSValueConst f) { return getStr(js, f, s, &c.parent, &c.parentLength); })) return false;
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfPropertyFieldKind, &c.kind); })) return false;
+    if (!field(js, v, 100, [&](JSValueConst f) { return getStr(js, f, s, &c.id, &c.idLength); })) return false;
+    if (!field(js, v, 101, [&](JSValueConst f) { return getStr(js, f, s, &c.label, &c.labelLength); })) return false;
+    if (!field(js, v, 102, [&](JSValueConst f) { return getStr(js, f, s, &c.labelKey, &c.labelKeyLength); })) return false;
+    if (!field(js, v, 72, [&](JSValueConst f) { return getStr(js, f, s, &c.category, &c.categoryLength); })) return false;
+    if (!field(js, v, 103, [&](JSValueConst f) { return getStr(js, f, s, &c.parent, &c.parentLength); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfPropertyFieldKind, &c.kind); })) return false;
     if (!field(js, v, 8, [&](JSValueConst f) { return getFlags(js, f, kE_RfPropertyFieldFlags, &c.flags); })) return false;
-    if (!field(js, v, 102, [&](JSValueConst f) { return getNum(js, f, &c.minValue); })) return false;
-    if (!field(js, v, 103, [&](JSValueConst f) { return getNum(js, f, &c.maxValue); })) return false;
-    if (!field(js, v, 104, [&](JSValueConst f) { return getNum(js, f, &c.step); })) return false;
-    if (!field(js, v, 105, [&](JSValueConst f) { return getNum(js, f, &c.precision); })) return false;
-    if (!field(js, v, 106, [&](JSValueConst f) { return getStr(js, f, s, &c.unit, &c.unitLength); })) return false;
-    if (!field(js, v, 107, [&](JSValueConst f) { return getStr(js, f, s, &c.options, &c.optionsLength); })) return false;
-    if (!field(js, v, 67, [&](JSValueConst f) { return toC(js, f, c.defaultValue, s); })) return false;
-    if (!field(js, v, 108, [&](JSValueConst f) { return getStr(js, f, s, &c.visibleWhen, &c.visibleWhenLength); })) return false;
-    if (!field(js, v, 109, [&](JSValueConst f) { return toC(js, f, c.visibleValue, s); })) return false;
-    if (!field(js, v, 69, [&](JSValueConst f) { return getStr(js, f, s, &c.doc, &c.docLength); })) return false;
-    if (!field(js, v, 110, [&](JSValueConst f) { return getStr(js, f, s, &c.editor, &c.editorLength); })) return false;
+    if (!field(js, v, 104, [&](JSValueConst f) { return getNum(js, f, &c.minValue); })) return false;
+    if (!field(js, v, 105, [&](JSValueConst f) { return getNum(js, f, &c.maxValue); })) return false;
+    if (!field(js, v, 106, [&](JSValueConst f) { return getNum(js, f, &c.step); })) return false;
+    if (!field(js, v, 107, [&](JSValueConst f) { return getNum(js, f, &c.precision); })) return false;
+    if (!field(js, v, 108, [&](JSValueConst f) { return getStr(js, f, s, &c.unit, &c.unitLength); })) return false;
+    if (!field(js, v, 109, [&](JSValueConst f) { return getStr(js, f, s, &c.options, &c.optionsLength); })) return false;
+    if (!field(js, v, 69, [&](JSValueConst f) { return toC(js, f, c.defaultValue, s); })) return false;
+    if (!field(js, v, 110, [&](JSValueConst f) { return getStr(js, f, s, &c.visibleWhen, &c.visibleWhenLength); })) return false;
+    if (!field(js, v, 111, [&](JSValueConst f) { return toC(js, f, c.visibleValue, s); })) return false;
+    if (!field(js, v, 71, [&](JSValueConst f) { return getStr(js, f, s, &c.doc, &c.docLength); })) return false;
+    if (!field(js, v, 112, [&](JSValueConst f) { return getStr(js, f, s, &c.editor, &c.editorLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfPropertyField& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 98, newStr(js, c.id, c.idLength));
-    put(js, o, 99, newStr(js, c.label, c.labelLength));
-    put(js, o, 100, newStr(js, c.labelKey, c.labelKeyLength));
-    put(js, o, 70, newStr(js, c.category, c.categoryLength));
-    put(js, o, 101, newStr(js, c.parent, c.parentLength));
-    put(js, o, 56, newEnum(js, kE_RfPropertyFieldKind, (int32_t)(c.kind)));
+    put(js, o, 100, newStr(js, c.id, c.idLength));
+    put(js, o, 101, newStr(js, c.label, c.labelLength));
+    put(js, o, 102, newStr(js, c.labelKey, c.labelKeyLength));
+    put(js, o, 72, newStr(js, c.category, c.categoryLength));
+    put(js, o, 103, newStr(js, c.parent, c.parentLength));
+    put(js, o, 58, newEnum(js, kE_RfPropertyFieldKind, (int32_t)(c.kind)));
     put(js, o, 8, newNum(js, c.flags));
-    put(js, o, 102, newNum(js, c.minValue));
-    put(js, o, 103, newNum(js, c.maxValue));
-    put(js, o, 104, newNum(js, c.step));
-    put(js, o, 105, newNum(js, c.precision));
-    put(js, o, 106, newStr(js, c.unit, c.unitLength));
-    put(js, o, 107, newStr(js, c.options, c.optionsLength));
-    put(js, o, 67, fromC(js, c.defaultValue));
-    put(js, o, 108, newStr(js, c.visibleWhen, c.visibleWhenLength));
-    put(js, o, 109, fromC(js, c.visibleValue));
-    put(js, o, 69, newStr(js, c.doc, c.docLength));
-    put(js, o, 110, newStr(js, c.editor, c.editorLength));
+    put(js, o, 104, newNum(js, c.minValue));
+    put(js, o, 105, newNum(js, c.maxValue));
+    put(js, o, 106, newNum(js, c.step));
+    put(js, o, 107, newNum(js, c.precision));
+    put(js, o, 108, newStr(js, c.unit, c.unitLength));
+    put(js, o, 109, newStr(js, c.options, c.optionsLength));
+    put(js, o, 69, fromC(js, c.defaultValue));
+    put(js, o, 110, newStr(js, c.visibleWhen, c.visibleWhenLength));
+    put(js, o, 111, fromC(js, c.visibleValue));
+    put(js, o, 71, newStr(js, c.doc, c.docLength));
+    put(js, o, 112, newStr(js, c.editor, c.editorLength));
     return o;
 }
 
@@ -3320,18 +3326,18 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfContextCreateInfo{};
     c.sType = RF_STRUCTURE_TYPE_CONTEXT_CREATE_INFO;
     if (!isObjectArg(js, v, "ContextCreateInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 111, [&](JSValueConst f) { return getNum(js, f, &c.apiVersion); })) return false;
-    if (!field(js, v, 112, [&](JSValueConst f) { return getNum(js, f, &c.workerThreads); })) return false;
-    if (!field(js, v, 113, [&](JSValueConst f) { return getBool(js, f, &c.loadDefaultFonts); })) return false;
+    if (!field(js, v, 113, [&](JSValueConst f) { return getNum(js, f, &c.apiVersion); })) return false;
+    if (!field(js, v, 114, [&](JSValueConst f) { return getNum(js, f, &c.workerThreads); })) return false;
+    if (!field(js, v, 115, [&](JSValueConst f) { return getBool(js, f, &c.loadDefaultFonts); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfContextCreateInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 111, newNum(js, c.apiVersion));
-    put(js, o, 112, newNum(js, c.workerThreads));
-    put(js, o, 113, JS_NewBool(js, (c.loadDefaultFonts) != 0));
+    put(js, o, 113, newNum(js, c.apiVersion));
+    put(js, o, 114, newNum(js, c.workerThreads));
+    put(js, o, 115, JS_NewBool(js, (c.loadDefaultFonts) != 0));
     return o;
 }
 
@@ -3340,21 +3346,21 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfTypeInfo{};
     c.sType = RF_STRUCTURE_TYPE_TYPE_INFO;
     if (!isObjectArg(js, v, "TypeInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getAtom(js, f, &c.name); })) return false;
-    if (!field(js, v, 73, [&](JSValueConst f) { return getNum(js, f, &c.base); })) return false;
-    if (!field(js, v, 114, [&](JSValueConst f) { return getNum(js, f, &c.propertyCount); })) return false;
-    if (!field(js, v, 69, [&](JSValueConst f) { return getCStr(js, f, s, &c.doc); })) return false;
-    if (!field(js, v, 115, [&](JSValueConst f) { return getNum(js, f, &c.eventCount); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getAtom(js, f, &c.name); })) return false;
+    if (!field(js, v, 75, [&](JSValueConst f) { return getNum(js, f, &c.base); })) return false;
+    if (!field(js, v, 116, [&](JSValueConst f) { return getNum(js, f, &c.propertyCount); })) return false;
+    if (!field(js, v, 71, [&](JSValueConst f) { return getCStr(js, f, s, &c.doc); })) return false;
+    if (!field(js, v, 117, [&](JSValueConst f) { return getNum(js, f, &c.eventCount); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfTypeInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newNum(js, c.name));
-    put(js, o, 73, newNum(js, c.base));
-    put(js, o, 114, newNum(js, c.propertyCount));
-    put(js, o, 69, newCStr(js, c.doc));
-    put(js, o, 115, newNum(js, c.eventCount));
+    put(js, o, 50, newNum(js, c.name));
+    put(js, o, 75, newNum(js, c.base));
+    put(js, o, 116, newNum(js, c.propertyCount));
+    put(js, o, 71, newCStr(js, c.doc));
+    put(js, o, 117, newNum(js, c.eventCount));
     return o;
 }
 
@@ -3363,25 +3369,25 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfPropertyInfo{};
     c.sType = RF_STRUCTURE_TYPE_PROPERTY_INFO;
     if (!isObjectArg(js, v, "PropertyInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getAtom(js, f, &c.name); })) return false;
-    if (!field(js, v, 66, [&](JSValueConst f) { return getEnum(js, f, kE_RfValueType, &c.valueType); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getAtom(js, f, &c.name); })) return false;
+    if (!field(js, v, 68, [&](JSValueConst f) { return getEnum(js, f, kE_RfValueType, &c.valueType); })) return false;
     if (!field(js, v, 8, [&](JSValueConst f) { return getFlags(js, f, kE_RfPropertyFlags, &c.flags); })) return false;
-    if (!field(js, v, 67, [&](JSValueConst f) { return toC(js, f, c.defaultValue, s); })) return false;
-    if (!field(js, v, 116, [&](JSValueConst f) { return getNum(js, f, &c.enumValueCount); })) return false;
-    if (!field(js, v, 69, [&](JSValueConst f) { return getCStr(js, f, s, &c.doc); })) return false;
-    if (!field(js, v, 70, [&](JSValueConst f) { return getAtom(js, f, &c.category); })) return false;
+    if (!field(js, v, 69, [&](JSValueConst f) { return toC(js, f, c.defaultValue, s); })) return false;
+    if (!field(js, v, 118, [&](JSValueConst f) { return getNum(js, f, &c.enumValueCount); })) return false;
+    if (!field(js, v, 71, [&](JSValueConst f) { return getCStr(js, f, s, &c.doc); })) return false;
+    if (!field(js, v, 72, [&](JSValueConst f) { return getAtom(js, f, &c.category); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfPropertyInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newNum(js, c.name));
-    put(js, o, 66, newEnum(js, kE_RfValueType, (int32_t)(c.valueType)));
+    put(js, o, 50, newNum(js, c.name));
+    put(js, o, 68, newEnum(js, kE_RfValueType, (int32_t)(c.valueType)));
     put(js, o, 8, newNum(js, c.flags));
-    put(js, o, 67, fromC(js, c.defaultValue));
-    put(js, o, 116, newNum(js, c.enumValueCount));
-    put(js, o, 69, newCStr(js, c.doc));
-    put(js, o, 70, newNum(js, c.category));
+    put(js, o, 69, fromC(js, c.defaultValue));
+    put(js, o, 118, newNum(js, c.enumValueCount));
+    put(js, o, 71, newCStr(js, c.doc));
+    put(js, o, 72, newNum(js, c.category));
     return o;
 }
 
@@ -3390,29 +3396,29 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfRenderToImageInfo{};
     c.sType = RF_STRUCTURE_TYPE_RENDER_TO_IMAGE_INFO;
     if (!isObjectArg(js, v, "RenderToImageInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 117, [&](JSValueConst f) { return getEnum(js, f, kE_RfImageFormat, &c.format); })) return false;
-    if (!field(js, v, 118, [&](JSValueConst f) { return getNum(js, f, &c.quality); })) return false;
-    if (!field(js, v, 119, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
+    if (!field(js, v, 119, [&](JSValueConst f) { return getEnum(js, f, kE_RfImageFormat, &c.format); })) return false;
+    if (!field(js, v, 120, [&](JSValueConst f) { return getNum(js, f, &c.quality); })) return false;
+    if (!field(js, v, 121, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
     if (!field(js, v, 11, [&](JSValueConst f) { return getNum(js, f, &c.width); })) return false;
     if (!field(js, v, 12, [&](JSValueConst f) { return getNum(js, f, &c.height); })) return false;
-    if (!field(js, v, 120, [&](JSValueConst f) { return getNum(js, f, &c.scale); })) return false;
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
-    if (!field(js, v, 121, [&](JSValueConst f) { return getBool(js, f, &c.useBackground); })) return false;
-    if (!field(js, v, 122, [&](JSValueConst f) { return getNum(js, f, &c.background); })) return false;
+    if (!field(js, v, 122, [&](JSValueConst f) { return getNum(js, f, &c.scale); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 123, [&](JSValueConst f) { return getBool(js, f, &c.useBackground); })) return false;
+    if (!field(js, v, 124, [&](JSValueConst f) { return getNum(js, f, &c.background); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfRenderToImageInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 117, newEnum(js, kE_RfImageFormat, (int32_t)(c.format)));
-    put(js, o, 118, newNum(js, c.quality));
-    put(js, o, 119, newStr(js, c.path, c.pathLength));
+    put(js, o, 119, newEnum(js, kE_RfImageFormat, (int32_t)(c.format)));
+    put(js, o, 120, newNum(js, c.quality));
+    put(js, o, 121, newStr(js, c.path, c.pathLength));
     put(js, o, 11, newNum(js, c.width));
     put(js, o, 12, newNum(js, c.height));
-    put(js, o, 120, newNum(js, c.scale));
-    put(js, o, 49, newNode(js, c.node));
-    put(js, o, 121, JS_NewBool(js, (c.useBackground) != 0));
-    put(js, o, 122, newNum(js, c.background));
+    put(js, o, 122, newNum(js, c.scale));
+    put(js, o, 51, newNode(js, c.node));
+    put(js, o, 123, JS_NewBool(js, (c.useBackground) != 0));
+    put(js, o, 124, newNum(js, c.background));
     return o;
 }
 
@@ -3421,17 +3427,17 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfPropertyValue{};
     c.sType = RF_STRUCTURE_TYPE_PROPERTY_VALUE;
     if (!isObjectArg(js, v, "PropertyValue")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 123, [&](JSValueConst f) { return getAtom(js, f, &c.property); })) return false;
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 65, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
+    if (!field(js, v, 125, [&](JSValueConst f) { return getAtom(js, f, &c.property); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 67, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfPropertyValue& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 123, newNum(js, c.property));
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 65, fromC(js, c.value));
+    put(js, o, 125, newNum(js, c.property));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 67, fromC(js, c.value));
     return o;
 }
 
@@ -3440,29 +3446,29 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfNodeCreateInfo{};
     c.sType = RF_STRUCTURE_TYPE_NODE_CREATE_INFO;
     if (!isObjectArg(js, v, "NodeCreateInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 124, [&](JSValueConst f) { return getStr(js, f, s, &c.typeName, &c.typeNameLength); })) return false;
-    if (!field(js, v, 101, [&](JSValueConst f) { return getNode(js, f, &c.parent); })) return false;
-    if (!field(js, v, 125, [&](JSValueConst f) { return getBool(js, f, &c.hasInsertIndex); })) return false;
-    if (!field(js, v, 126, [&](JSValueConst f) { return getNum(js, f, &c.insertIndex); })) return false;
-    if (!field(js, v, 98, [&](JSValueConst f) { return getStr(js, f, s, &c.id, &c.idLength); })) return false;
-    if (!field(js, v, 127, [&](JSValueConst f) { return getStr(js, f, s, &c.classes, &c.classesLength); })) return false;
-    if (!field(js, v, 128, [&](JSValueConst f) { return getStr(js, f, s, &c.style, &c.styleLength); })) return false;
+    if (!field(js, v, 126, [&](JSValueConst f) { return getStr(js, f, s, &c.typeName, &c.typeNameLength); })) return false;
+    if (!field(js, v, 103, [&](JSValueConst f) { return getNode(js, f, &c.parent); })) return false;
+    if (!field(js, v, 127, [&](JSValueConst f) { return getBool(js, f, &c.hasInsertIndex); })) return false;
+    if (!field(js, v, 128, [&](JSValueConst f) { return getNum(js, f, &c.insertIndex); })) return false;
+    if (!field(js, v, 100, [&](JSValueConst f) { return getStr(js, f, s, &c.id, &c.idLength); })) return false;
+    if (!field(js, v, 129, [&](JSValueConst f) { return getStr(js, f, s, &c.classes, &c.classesLength); })) return false;
+    if (!field(js, v, 130, [&](JSValueConst f) { return getStr(js, f, s, &c.style, &c.styleLength); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
-    if (!field(js, v, 114, [&](JSValueConst f) { return getNum(js, f, &c.propertyCount); })) return false;
+    if (!field(js, v, 116, [&](JSValueConst f) { return getNum(js, f, &c.propertyCount); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfNodeCreateInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 124, newStr(js, c.typeName, c.typeNameLength));
-    put(js, o, 101, newNode(js, c.parent));
-    put(js, o, 125, JS_NewBool(js, (c.hasInsertIndex) != 0));
-    put(js, o, 126, newNum(js, c.insertIndex));
-    put(js, o, 98, newStr(js, c.id, c.idLength));
-    put(js, o, 127, newStr(js, c.classes, c.classesLength));
-    put(js, o, 128, newStr(js, c.style, c.styleLength));
+    put(js, o, 126, newStr(js, c.typeName, c.typeNameLength));
+    put(js, o, 103, newNode(js, c.parent));
+    put(js, o, 127, JS_NewBool(js, (c.hasInsertIndex) != 0));
+    put(js, o, 128, newNum(js, c.insertIndex));
+    put(js, o, 100, newStr(js, c.id, c.idLength));
+    put(js, o, 129, newStr(js, c.classes, c.classesLength));
+    put(js, o, 130, newStr(js, c.style, c.styleLength));
     put(js, o, 26, newStr(js, c.text, c.textLength));
-    put(js, o, 114, newNum(js, c.propertyCount));
+    put(js, o, 116, newNum(js, c.propertyCount));
     return o;
 }
 
@@ -3472,50 +3478,50 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_DOCUMENT_POLICY;
     if (!isObjectArg(js, v, "DocumentPolicy")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 8, [&](JSValueConst f) { return getFlags(js, f, kE_RfDocumentFlags, &c.flags); })) return false;
-    if (!field(js, v, 129, [&](JSValueConst f) { return getStr(js, f, s, &c.elements, &c.elementsLength); })) return false;
-    if (!field(js, v, 130, [&](JSValueConst f) { return getStr(js, f, s, &c.actions, &c.actionsLength); })) return false;
-    if (!field(js, v, 131, [&](JSValueConst f) { return getStr(js, f, s, &c.dataPaths, &c.dataPathsLength); })) return false;
-    if (!field(js, v, 132, [&](JSValueConst f) { return getStr(js, f, s, &c.writePaths, &c.writePathsLength); })) return false;
-    if (!field(js, v, 133, [&](JSValueConst f) { return getStr(js, f, s, &c.origins, &c.originsLength); })) return false;
-    if (!field(js, v, 134, [&](JSValueConst f) { return getStr(js, f, s, &c.schemes, &c.schemesLength); })) return false;
-    if (!field(js, v, 135, [&](JSValueConst f) { return getStr(js, f, s, &c.badge, &c.badgeLength); })) return false;
-    if (!field(js, v, 136, [&](JSValueConst f) { return getStr(js, f, s, &c.capabilities, &c.capabilitiesLength); })) return false;
-    if (!field(js, v, 137, [&](JSValueConst f) { return getStr(js, f, s, &c.scripts, &c.scriptsLength); })) return false;
-    if (!field(js, v, 138, [&](JSValueConst f) { return getNum(js, f, &c.maxMarkupBytes); })) return false;
-    if (!field(js, v, 139, [&](JSValueConst f) { return getNum(js, f, &c.maxStylesheetBytes); })) return false;
-    if (!field(js, v, 140, [&](JSValueConst f) { return getNum(js, f, &c.maxImagePixels); })) return false;
-    if (!field(js, v, 141, [&](JSValueConst f) { return getNum(js, f, &c.maxDecodedBytes); })) return false;
-    if (!field(js, v, 142, [&](JSValueConst f) { return getNum(js, f, &c.maxNodes); })) return false;
-    if (!field(js, v, 143, [&](JSValueConst f) { return getNum(js, f, &c.maxDepth); })) return false;
-    if (!field(js, v, 144, [&](JSValueConst f) { return getNum(js, f, &c.maxIncludes); })) return false;
-    if (!field(js, v, 145, [&](JSValueConst f) { return getNum(js, f, &c.maxIncludeDepth); })) return false;
-    if (!field(js, v, 146, [&](JSValueConst f) { return getNum(js, f, &c.maxSelectorParts); })) return false;
-    if (!field(js, v, 147, [&](JSValueConst f) { return getNum(js, f, &c.reserved); })) return false;
+    if (!field(js, v, 131, [&](JSValueConst f) { return getStr(js, f, s, &c.elements, &c.elementsLength); })) return false;
+    if (!field(js, v, 132, [&](JSValueConst f) { return getStr(js, f, s, &c.actions, &c.actionsLength); })) return false;
+    if (!field(js, v, 133, [&](JSValueConst f) { return getStr(js, f, s, &c.dataPaths, &c.dataPathsLength); })) return false;
+    if (!field(js, v, 134, [&](JSValueConst f) { return getStr(js, f, s, &c.writePaths, &c.writePathsLength); })) return false;
+    if (!field(js, v, 135, [&](JSValueConst f) { return getStr(js, f, s, &c.origins, &c.originsLength); })) return false;
+    if (!field(js, v, 136, [&](JSValueConst f) { return getStr(js, f, s, &c.schemes, &c.schemesLength); })) return false;
+    if (!field(js, v, 137, [&](JSValueConst f) { return getStr(js, f, s, &c.badge, &c.badgeLength); })) return false;
+    if (!field(js, v, 138, [&](JSValueConst f) { return getStr(js, f, s, &c.capabilities, &c.capabilitiesLength); })) return false;
+    if (!field(js, v, 139, [&](JSValueConst f) { return getStr(js, f, s, &c.scripts, &c.scriptsLength); })) return false;
+    if (!field(js, v, 140, [&](JSValueConst f) { return getNum(js, f, &c.maxMarkupBytes); })) return false;
+    if (!field(js, v, 141, [&](JSValueConst f) { return getNum(js, f, &c.maxStylesheetBytes); })) return false;
+    if (!field(js, v, 142, [&](JSValueConst f) { return getNum(js, f, &c.maxImagePixels); })) return false;
+    if (!field(js, v, 143, [&](JSValueConst f) { return getNum(js, f, &c.maxDecodedBytes); })) return false;
+    if (!field(js, v, 144, [&](JSValueConst f) { return getNum(js, f, &c.maxNodes); })) return false;
+    if (!field(js, v, 145, [&](JSValueConst f) { return getNum(js, f, &c.maxDepth); })) return false;
+    if (!field(js, v, 146, [&](JSValueConst f) { return getNum(js, f, &c.maxIncludes); })) return false;
+    if (!field(js, v, 147, [&](JSValueConst f) { return getNum(js, f, &c.maxIncludeDepth); })) return false;
+    if (!field(js, v, 148, [&](JSValueConst f) { return getNum(js, f, &c.maxSelectorParts); })) return false;
+    if (!field(js, v, 149, [&](JSValueConst f) { return getNum(js, f, &c.reserved); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfDocumentPolicy& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 8, newNum(js, c.flags));
-    put(js, o, 129, newStr(js, c.elements, c.elementsLength));
-    put(js, o, 130, newStr(js, c.actions, c.actionsLength));
-    put(js, o, 131, newStr(js, c.dataPaths, c.dataPathsLength));
-    put(js, o, 132, newStr(js, c.writePaths, c.writePathsLength));
-    put(js, o, 133, newStr(js, c.origins, c.originsLength));
-    put(js, o, 134, newStr(js, c.schemes, c.schemesLength));
-    put(js, o, 135, newStr(js, c.badge, c.badgeLength));
-    put(js, o, 136, newStr(js, c.capabilities, c.capabilitiesLength));
-    put(js, o, 137, newStr(js, c.scripts, c.scriptsLength));
-    put(js, o, 138, newNum(js, c.maxMarkupBytes));
-    put(js, o, 139, newNum(js, c.maxStylesheetBytes));
-    put(js, o, 140, newNum(js, c.maxImagePixels));
-    put(js, o, 141, newNum(js, c.maxDecodedBytes));
-    put(js, o, 142, newNum(js, c.maxNodes));
-    put(js, o, 143, newNum(js, c.maxDepth));
-    put(js, o, 144, newNum(js, c.maxIncludes));
-    put(js, o, 145, newNum(js, c.maxIncludeDepth));
-    put(js, o, 146, newNum(js, c.maxSelectorParts));
-    put(js, o, 147, newNum(js, c.reserved));
+    put(js, o, 131, newStr(js, c.elements, c.elementsLength));
+    put(js, o, 132, newStr(js, c.actions, c.actionsLength));
+    put(js, o, 133, newStr(js, c.dataPaths, c.dataPathsLength));
+    put(js, o, 134, newStr(js, c.writePaths, c.writePathsLength));
+    put(js, o, 135, newStr(js, c.origins, c.originsLength));
+    put(js, o, 136, newStr(js, c.schemes, c.schemesLength));
+    put(js, o, 137, newStr(js, c.badge, c.badgeLength));
+    put(js, o, 138, newStr(js, c.capabilities, c.capabilitiesLength));
+    put(js, o, 139, newStr(js, c.scripts, c.scriptsLength));
+    put(js, o, 140, newNum(js, c.maxMarkupBytes));
+    put(js, o, 141, newNum(js, c.maxStylesheetBytes));
+    put(js, o, 142, newNum(js, c.maxImagePixels));
+    put(js, o, 143, newNum(js, c.maxDecodedBytes));
+    put(js, o, 144, newNum(js, c.maxNodes));
+    put(js, o, 145, newNum(js, c.maxDepth));
+    put(js, o, 146, newNum(js, c.maxIncludes));
+    put(js, o, 147, newNum(js, c.maxIncludeDepth));
+    put(js, o, 148, newNum(js, c.maxSelectorParts));
+    put(js, o, 149, newNum(js, c.reserved));
     return o;
 }
 
@@ -3524,17 +3530,17 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfDocumentInfo{};
     c.sType = RF_STRUCTURE_TYPE_DOCUMENT_INFO;
     if (!isObjectArg(js, v, "DocumentInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 148, [&](JSValueConst f) { return getEnum(js, f, kE_RfDocumentSourceType, &c.sourceType); })) return false;
-    if (!field(js, v, 81, [&](JSValueConst f) { return getArray(js, f, s, &c.pData, [&](size_t k) { c.dataLength = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
-    if (!field(js, v, 73, [&](JSValueConst f) { return getStr(js, f, s, &c.base, &c.baseLength); })) return false;
+    if (!field(js, v, 150, [&](JSValueConst f) { return getEnum(js, f, kE_RfDocumentSourceType, &c.sourceType); })) return false;
+    if (!field(js, v, 83, [&](JSValueConst f) { return getArray(js, f, s, &c.pData, [&](size_t k) { c.dataLength = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 75, [&](JSValueConst f) { return getStr(js, f, s, &c.base, &c.baseLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfDocumentInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 148, newEnum(js, kE_RfDocumentSourceType, (int32_t)(c.sourceType)));
-    put(js, o, 81, newArray(js, c.pData, (size_t)c.dataLength, [&](const auto& e) { return newNum(js, e); }));
-    put(js, o, 73, newStr(js, c.base, c.baseLength));
+    put(js, o, 150, newEnum(js, kE_RfDocumentSourceType, (int32_t)(c.sourceType)));
+    put(js, o, 83, newArray(js, c.pData, (size_t)c.dataLength, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 75, newStr(js, c.base, c.baseLength));
     return o;
 }
 
@@ -3543,27 +3549,27 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfSignalWrite{};
     c.sType = RF_STRUCTURE_TYPE_SIGNAL_WRITE;
     if (!isObjectArg(js, v, "SignalWrite")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 149, [&](JSValueConst f) { return getEnum(js, f, kE_RfSignalOp, &c.op); })) return false;
-    if (!field(js, v, 119, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
-    if (!field(js, v, 65, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
-    if (!field(js, v, 97, [&](JSValueConst f) { return getArray(js, f, s, &c.pFields, [&](size_t k) { c.fieldCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
-    if (!field(js, v, 150, [&](JSValueConst f) { return getArray(js, f, s, &c.pRows, [&](size_t k) { c.rowCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
-    if (!field(js, v, 151, [&](JSValueConst f) { return getNum(js, f, &c.index); })) return false;
-    if (!field(js, v, 152, [&](JSValueConst f) { return getNum(js, f, &c.removeCount); })) return false;
-    if (!field(js, v, 153, [&](JSValueConst f) { return getNum(js, f, &c.toIndex); })) return false;
+    if (!field(js, v, 151, [&](JSValueConst f) { return getEnum(js, f, kE_RfSignalOp, &c.op); })) return false;
+    if (!field(js, v, 121, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
+    if (!field(js, v, 67, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
+    if (!field(js, v, 99, [&](JSValueConst f) { return getArray(js, f, s, &c.pFields, [&](size_t k) { c.fieldCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 152, [&](JSValueConst f) { return getArray(js, f, s, &c.pRows, [&](size_t k) { c.rowCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 153, [&](JSValueConst f) { return getNum(js, f, &c.index); })) return false;
+    if (!field(js, v, 154, [&](JSValueConst f) { return getNum(js, f, &c.removeCount); })) return false;
+    if (!field(js, v, 155, [&](JSValueConst f) { return getNum(js, f, &c.toIndex); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfSignalWrite& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 149, newEnum(js, kE_RfSignalOp, (int32_t)(c.op)));
-    put(js, o, 119, newStr(js, c.path, c.pathLength));
-    put(js, o, 65, fromC(js, c.value));
-    put(js, o, 97, newArray(js, c.pFields, (size_t)c.fieldCount, [&](const auto& e) { return fromC(js, e); }));
-    put(js, o, 150, newArray(js, c.pRows, (size_t)c.rowCount, [&](const auto& e) { return fromC(js, e); }));
-    put(js, o, 151, newNum(js, c.index));
-    put(js, o, 152, newNum(js, c.removeCount));
-    put(js, o, 153, newNum(js, c.toIndex));
+    put(js, o, 151, newEnum(js, kE_RfSignalOp, (int32_t)(c.op)));
+    put(js, o, 121, newStr(js, c.path, c.pathLength));
+    put(js, o, 67, fromC(js, c.value));
+    put(js, o, 99, newArray(js, c.pFields, (size_t)c.fieldCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 152, newArray(js, c.pRows, (size_t)c.rowCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 153, newNum(js, c.index));
+    put(js, o, 154, newNum(js, c.removeCount));
+    put(js, o, 155, newNum(js, c.toIndex));
     return o;
 }
 
@@ -3572,14 +3578,14 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfWatchInfo{};
     c.sType = RF_STRUCTURE_TYPE_WATCH_INFO;
     if (!isObjectArg(js, v, "WatchInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfWatchKind, &c.kind); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfWatchKind, &c.kind); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfWatchInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 56, newEnum(js, kE_RfWatchKind, (int32_t)(c.kind)));
+    put(js, o, 58, newEnum(js, kE_RfWatchKind, (int32_t)(c.kind)));
     put(js, o, 26, newStr(js, c.text, c.textLength));
     return o;
 }
@@ -3589,19 +3595,19 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfSignalChange{};
     c.sType = RF_STRUCTURE_TYPE_SIGNAL_CHANGE;
     if (!isObjectArg(js, v, "SignalChange")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 154, [&](JSValueConst f) { return getNum(js, f, &c.watch); })) return false;
-    if (!field(js, v, 119, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
-    if (!field(js, v, 65, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
-    if (!field(js, v, 155, [&](JSValueConst f) { return getBool(js, f, &c.list); })) return false;
+    if (!field(js, v, 156, [&](JSValueConst f) { return getNum(js, f, &c.watch); })) return false;
+    if (!field(js, v, 121, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
+    if (!field(js, v, 67, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
+    if (!field(js, v, 157, [&](JSValueConst f) { return getBool(js, f, &c.list); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfSignalChange& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 154, newNum(js, c.watch));
-    put(js, o, 119, newStr(js, c.path, c.pathLength));
-    put(js, o, 65, fromC(js, c.value));
-    put(js, o, 155, JS_NewBool(js, (c.list) != 0));
+    put(js, o, 156, newNum(js, c.watch));
+    put(js, o, 121, newStr(js, c.path, c.pathLength));
+    put(js, o, 67, fromC(js, c.value));
+    put(js, o, 157, JS_NewBool(js, (c.list) != 0));
     return o;
 }
 
@@ -3611,20 +3617,20 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_MEASURE_TEXT_INFO;
     if (!isObjectArg(js, v, "MeasureTextInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.pText, &c.pTextLength); })) return false;
-    if (!field(js, v, 128, [&](JSValueConst f) { return getStr(js, f, s, &c.pStyle, &c.pStyleLength); })) return false;
-    if (!field(js, v, 156, [&](JSValueConst f) { return getNum(js, f, &c.maxWidth); })) return false;
-    if (!field(js, v, 157, [&](JSValueConst f) { return getEnum(js, f, kE_RfWhiteSpace, &c.whiteSpace); })) return false;
-    if (!field(js, v, 101, [&](JSValueConst f) { return getNode(js, f, &c.parent); })) return false;
+    if (!field(js, v, 130, [&](JSValueConst f) { return getStr(js, f, s, &c.pStyle, &c.pStyleLength); })) return false;
+    if (!field(js, v, 158, [&](JSValueConst f) { return getNum(js, f, &c.maxWidth); })) return false;
+    if (!field(js, v, 159, [&](JSValueConst f) { return getEnum(js, f, kE_RfWhiteSpace, &c.whiteSpace); })) return false;
+    if (!field(js, v, 103, [&](JSValueConst f) { return getNode(js, f, &c.parent); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfMeasureTextInfo& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 26, newStr(js, c.pText, c.pTextLength));
-    put(js, o, 128, newStr(js, c.pStyle, c.pStyleLength));
-    put(js, o, 156, newNum(js, c.maxWidth));
-    put(js, o, 157, newEnum(js, kE_RfWhiteSpace, (int32_t)(c.whiteSpace)));
-    put(js, o, 101, newNode(js, c.parent));
+    put(js, o, 130, newStr(js, c.pStyle, c.pStyleLength));
+    put(js, o, 158, newNum(js, c.maxWidth));
+    put(js, o, 159, newEnum(js, kE_RfWhiteSpace, (int32_t)(c.whiteSpace)));
+    put(js, o, 103, newNode(js, c.parent));
     return o;
 }
 
@@ -3633,15 +3639,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfMediaSignalInfo{};
     c.sType = RF_STRUCTURE_TYPE_MEDIA_SIGNAL_INFO;
     if (!isObjectArg(js, v, "MediaSignalInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 158, [&](JSValueConst f) { return getStr(js, f, s, &c.query, &c.queryLength); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 160, [&](JSValueConst f) { return getStr(js, f, s, &c.query, &c.queryLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfMediaSignalInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 158, newStr(js, c.query, c.queryLength));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 160, newStr(js, c.query, c.queryLength));
     return o;
 }
 
@@ -3650,21 +3656,21 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfNodeBox{};
     c.sType = RF_STRUCTURE_TYPE_NODE_BOX;
     if (!isObjectArg(js, v, "NodeBox")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 159, [&](JSValueConst f) { return toC(js, f, c.borderBox, s); })) return false;
-    if (!field(js, v, 160, [&](JSValueConst f) { return toC(js, f, c.contentBox, s); })) return false;
-    if (!field(js, v, 161, [&](JSValueConst f) { return toC(js, f, c.scrollSize, s); })) return false;
-    if (!field(js, v, 162, [&](JSValueConst f) { return toC(js, f, c.screenBox, s); })) return false;
-    if (!field(js, v, 163, [&](JSValueConst f) { return getFixed(js, f, c.toScreen, 6, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 161, [&](JSValueConst f) { return toC(js, f, c.borderBox, s); })) return false;
+    if (!field(js, v, 162, [&](JSValueConst f) { return toC(js, f, c.contentBox, s); })) return false;
+    if (!field(js, v, 163, [&](JSValueConst f) { return toC(js, f, c.scrollSize, s); })) return false;
+    if (!field(js, v, 164, [&](JSValueConst f) { return toC(js, f, c.screenBox, s); })) return false;
+    if (!field(js, v, 165, [&](JSValueConst f) { return getFixed(js, f, c.toScreen, 6, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfNodeBox& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 159, fromC(js, c.borderBox));
-    put(js, o, 160, fromC(js, c.contentBox));
-    put(js, o, 161, fromC(js, c.scrollSize));
-    put(js, o, 162, fromC(js, c.screenBox));
-    put(js, o, 163, newFixed(js, c.toScreen, 6, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 161, fromC(js, c.borderBox));
+    put(js, o, 162, fromC(js, c.contentBox));
+    put(js, o, 163, fromC(js, c.scrollSize));
+    put(js, o, 164, fromC(js, c.screenBox));
+    put(js, o, 165, newFixed(js, c.toScreen, 6, [&](const auto& e) { return newNum(js, e); }));
     return o;
 }
 
@@ -3673,21 +3679,21 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfEventInfo{};
     c.sType = RF_STRUCTURE_TYPE_EVENT_INFO;
     if (!isObjectArg(js, v, "EventInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getAtom(js, f, &c.name); })) return false;
-    if (!field(js, v, 47, [&](JSValueConst f) { return getEnum(js, f, kE_RfActionEvent, &c.event); })) return false;
-    if (!field(js, v, 71, [&](JSValueConst f) { return getAtom(js, f, &c.handler); })) return false;
-    if (!field(js, v, 72, [&](JSValueConst f) { return getEnum(js, f, kE_RfValueType, &c.payloadType); })) return false;
-    if (!field(js, v, 69, [&](JSValueConst f) { return getCStr(js, f, s, &c.doc); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getAtom(js, f, &c.name); })) return false;
+    if (!field(js, v, 49, [&](JSValueConst f) { return getEnum(js, f, kE_RfActionEvent, &c.event); })) return false;
+    if (!field(js, v, 73, [&](JSValueConst f) { return getAtom(js, f, &c.handler); })) return false;
+    if (!field(js, v, 74, [&](JSValueConst f) { return getEnum(js, f, kE_RfValueType, &c.payloadType); })) return false;
+    if (!field(js, v, 71, [&](JSValueConst f) { return getCStr(js, f, s, &c.doc); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfEventInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newNum(js, c.name));
-    put(js, o, 47, newEnum(js, kE_RfActionEvent, (int32_t)(c.event)));
-    put(js, o, 71, newNum(js, c.handler));
-    put(js, o, 72, newEnum(js, kE_RfValueType, (int32_t)(c.payloadType)));
-    put(js, o, 69, newCStr(js, c.doc));
+    put(js, o, 50, newNum(js, c.name));
+    put(js, o, 49, newEnum(js, kE_RfActionEvent, (int32_t)(c.event)));
+    put(js, o, 73, newNum(js, c.handler));
+    put(js, o, 74, newEnum(js, kE_RfValueType, (int32_t)(c.payloadType)));
+    put(js, o, 71, newCStr(js, c.doc));
     return o;
 }
 
@@ -3695,14 +3701,14 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfDestroyedNode& c, Scratch& s) {
     c = RfDestroyedNode{};
     if (!isObjectArg(js, v, "DestroyedNode")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfDestroyedNode& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 49, newNode(js, c.node));
+    put(js, o, 51, newNode(js, c.node));
     return o;
 }
 
@@ -3712,26 +3718,26 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_COMMAND;
     if (!isObjectArg(js, v, "Command")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 13, [&](JSValueConst f) { return getEnum(js, f, kE_RfCommandType, &c.type); })) return false;
-    if (!field(js, v, 48, [&](JSValueConst f) { return getAtom(js, f, &c.name); })) return false;
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
-    if (!field(js, v, 164, [&](JSValueConst f) { return getNode(js, f, &c.other); })) return false;
-    if (!field(js, v, 165, [&](JSValueConst f) { return getNum(js, f, &c.nodeRef); })) return false;
-    if (!field(js, v, 166, [&](JSValueConst f) { return getNum(js, f, &c.otherRef); })) return false;
-    if (!field(js, v, 151, [&](JSValueConst f) { return getNum(js, f, &c.index); })) return false;
-    if (!field(js, v, 65, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getAtom(js, f, &c.name); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 166, [&](JSValueConst f) { return getNode(js, f, &c.other); })) return false;
+    if (!field(js, v, 167, [&](JSValueConst f) { return getNum(js, f, &c.nodeRef); })) return false;
+    if (!field(js, v, 168, [&](JSValueConst f) { return getNum(js, f, &c.otherRef); })) return false;
+    if (!field(js, v, 153, [&](JSValueConst f) { return getNum(js, f, &c.index); })) return false;
+    if (!field(js, v, 67, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfCommand& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 13, newEnum(js, kE_RfCommandType, (int32_t)(c.type)));
-    put(js, o, 48, newNum(js, c.name));
-    put(js, o, 49, newNode(js, c.node));
-    put(js, o, 164, newNode(js, c.other));
-    put(js, o, 165, newNum(js, c.nodeRef));
-    put(js, o, 166, newNum(js, c.otherRef));
-    put(js, o, 151, newNum(js, c.index));
-    put(js, o, 65, fromC(js, c.value));
+    put(js, o, 50, newNum(js, c.name));
+    put(js, o, 51, newNode(js, c.node));
+    put(js, o, 166, newNode(js, c.other));
+    put(js, o, 167, newNum(js, c.nodeRef));
+    put(js, o, 168, newNum(js, c.otherRef));
+    put(js, o, 153, newNum(js, c.index));
+    put(js, o, 67, fromC(js, c.value));
     return o;
 }
 
@@ -3740,15 +3746,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfExtensionProperties{};
     c.sType = RF_STRUCTURE_TYPE_EXTENSION_PROPERTIES;
     if (!isObjectArg(js, v, "ExtensionProperties")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 167, [&](JSValueConst f) { return getNum(js, f, &c.specVersion); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 169, [&](JSValueConst f) { return getNum(js, f, &c.specVersion); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfExtensionProperties& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 167, newNum(js, c.specVersion));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 169, newNum(js, c.specVersion));
     return o;
 }
 
@@ -3757,22 +3763,22 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfAppCreateInfo{};
     c.sType = RF_STRUCTURE_TYPE_APP_CREATE_INFO;
     if (!isObjectArg(js, v, "AppCreateInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 111, [&](JSValueConst f) { return getNum(js, f, &c.apiVersion); })) return false;
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 98, [&](JSValueConst f) { return getStr(js, f, s, &c.id, &c.idLength); })) return false;
-    if (!field(js, v, 168, [&](JSValueConst f) { return getNum(js, f, &c.version); })) return false;
-    if (!field(js, v, 169, [&](JSValueConst f) { return getEnum(js, f, kE_RfRendererPreference, &c.renderer); })) return false;
+    if (!field(js, v, 113, [&](JSValueConst f) { return getNum(js, f, &c.apiVersion); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 100, [&](JSValueConst f) { return getStr(js, f, s, &c.id, &c.idLength); })) return false;
+    if (!field(js, v, 170, [&](JSValueConst f) { return getNum(js, f, &c.version); })) return false;
+    if (!field(js, v, 171, [&](JSValueConst f) { return getEnum(js, f, kE_RfRendererPreference, &c.renderer); })) return false;
     if (!field(js, v, 8, [&](JSValueConst f) { return getFlags(js, f, kE_RfAppFlags, &c.flags); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfAppCreateInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 111, newNum(js, c.apiVersion));
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 98, newStr(js, c.id, c.idLength));
-    put(js, o, 168, newNum(js, c.version));
-    put(js, o, 169, newEnum(js, kE_RfRendererPreference, (int32_t)(c.renderer)));
+    put(js, o, 113, newNum(js, c.apiVersion));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 100, newStr(js, c.id, c.idLength));
+    put(js, o, 170, newNum(js, c.version));
+    put(js, o, 171, newEnum(js, kE_RfRendererPreference, (int32_t)(c.renderer)));
     put(js, o, 8, newNum(js, c.flags));
     return o;
 }
@@ -3782,45 +3788,45 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfWindowCreateInfo{};
     c.sType = RF_STRUCTURE_TYPE_WINDOW_CREATE_INFO;
     if (!isObjectArg(js, v, "WindowCreateInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 82, [&](JSValueConst f) { return getCtx(js, f, &c.context); })) return false;
-    if (!field(js, v, 170, [&](JSValueConst f) { return getStr(js, f, s, &c.title, &c.titleLength); })) return false;
+    if (!field(js, v, 84, [&](JSValueConst f) { return getCtx(js, f, &c.context); })) return false;
+    if (!field(js, v, 172, [&](JSValueConst f) { return getStr(js, f, s, &c.title, &c.titleLength); })) return false;
     if (!field(js, v, 11, [&](JSValueConst f) { return getNum(js, f, &c.width); })) return false;
     if (!field(js, v, 12, [&](JSValueConst f) { return getNum(js, f, &c.height); })) return false;
-    if (!field(js, v, 171, [&](JSValueConst f) { return getNum(js, f, &c.minWidth); })) return false;
-    if (!field(js, v, 172, [&](JSValueConst f) { return getNum(js, f, &c.minHeight); })) return false;
-    if (!field(js, v, 173, [&](JSValueConst f) { return getBool(js, f, &c.resizable); })) return false;
-    if (!field(js, v, 174, [&](JSValueConst f) { return getBool(js, f, &c.decorations); })) return false;
-    if (!field(js, v, 175, [&](JSValueConst f) { return getBool(js, f, &c.transparent); })) return false;
-    if (!field(js, v, 176, [&](JSValueConst f) { return getEnum(js, f, kE_RfWindowMaterial, &c.material); })) return false;
-    if (!field(js, v, 177, [&](JSValueConst f) { return getBool(js, f, &c.quitOnClose); })) return false;
-    if (!field(js, v, 178, [&](JSValueConst f) { return getBool(js, f, &c.acceptFileDrops); })) return false;
-    if (!field(js, v, 101, [&](JSValueConst f) { return getHandle(js, f, g_class_RfWindow, "Window", false, &c.parent); })) return false;
-    if (!field(js, v, 179, [&](JSValueConst f) { return toC(js, f, c.anchor, s); })) return false;
-    if (!field(js, v, 180, [&](JSValueConst f) { return getBool(js, f, &c.grab); })) return false;
-    if (!field(js, v, 181, [&](JSValueConst f) { return getBool(js, f, &c.fullscreen); })) return false;
-    if (!field(js, v, 182, [&](JSValueConst f) { return getStr(js, f, s, &c.stateKey, &c.stateKeyLength); })) return false;
+    if (!field(js, v, 173, [&](JSValueConst f) { return getNum(js, f, &c.minWidth); })) return false;
+    if (!field(js, v, 174, [&](JSValueConst f) { return getNum(js, f, &c.minHeight); })) return false;
+    if (!field(js, v, 175, [&](JSValueConst f) { return getBool(js, f, &c.resizable); })) return false;
+    if (!field(js, v, 176, [&](JSValueConst f) { return getBool(js, f, &c.decorations); })) return false;
+    if (!field(js, v, 177, [&](JSValueConst f) { return getBool(js, f, &c.transparent); })) return false;
+    if (!field(js, v, 178, [&](JSValueConst f) { return getEnum(js, f, kE_RfWindowMaterial, &c.material); })) return false;
+    if (!field(js, v, 179, [&](JSValueConst f) { return getBool(js, f, &c.quitOnClose); })) return false;
+    if (!field(js, v, 180, [&](JSValueConst f) { return getBool(js, f, &c.acceptFileDrops); })) return false;
+    if (!field(js, v, 103, [&](JSValueConst f) { return getHandle(js, f, g_class_RfWindow, "Window", false, &c.parent); })) return false;
+    if (!field(js, v, 181, [&](JSValueConst f) { return toC(js, f, c.anchor, s); })) return false;
+    if (!field(js, v, 182, [&](JSValueConst f) { return getBool(js, f, &c.grab); })) return false;
+    if (!field(js, v, 183, [&](JSValueConst f) { return getBool(js, f, &c.fullscreen); })) return false;
+    if (!field(js, v, 184, [&](JSValueConst f) { return getStr(js, f, s, &c.stateKey, &c.stateKeyLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfWindowCreateInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 82, newCtx(js, c.context));
-    put(js, o, 170, newStr(js, c.title, c.titleLength));
+    put(js, o, 84, newCtx(js, c.context));
+    put(js, o, 172, newStr(js, c.title, c.titleLength));
     put(js, o, 11, newNum(js, c.width));
     put(js, o, 12, newNum(js, c.height));
-    put(js, o, 171, newNum(js, c.minWidth));
-    put(js, o, 172, newNum(js, c.minHeight));
-    put(js, o, 173, JS_NewBool(js, (c.resizable) != 0));
-    put(js, o, 174, JS_NewBool(js, (c.decorations) != 0));
-    put(js, o, 175, JS_NewBool(js, (c.transparent) != 0));
-    put(js, o, 176, newEnum(js, kE_RfWindowMaterial, (int32_t)(c.material)));
-    put(js, o, 177, JS_NewBool(js, (c.quitOnClose) != 0));
-    put(js, o, 178, JS_NewBool(js, (c.acceptFileDrops) != 0));
-    put(js, o, 101, newHandle(js, g_class_RfWindow, (void*)(c.parent)));
-    put(js, o, 179, fromC(js, c.anchor));
-    put(js, o, 180, JS_NewBool(js, (c.grab) != 0));
-    put(js, o, 181, JS_NewBool(js, (c.fullscreen) != 0));
-    put(js, o, 182, newStr(js, c.stateKey, c.stateKeyLength));
+    put(js, o, 173, newNum(js, c.minWidth));
+    put(js, o, 174, newNum(js, c.minHeight));
+    put(js, o, 175, JS_NewBool(js, (c.resizable) != 0));
+    put(js, o, 176, JS_NewBool(js, (c.decorations) != 0));
+    put(js, o, 177, JS_NewBool(js, (c.transparent) != 0));
+    put(js, o, 178, newEnum(js, kE_RfWindowMaterial, (int32_t)(c.material)));
+    put(js, o, 179, JS_NewBool(js, (c.quitOnClose) != 0));
+    put(js, o, 180, JS_NewBool(js, (c.acceptFileDrops) != 0));
+    put(js, o, 103, newHandle(js, g_class_RfWindow, (void*)(c.parent)));
+    put(js, o, 181, fromC(js, c.anchor));
+    put(js, o, 182, JS_NewBool(js, (c.grab) != 0));
+    put(js, o, 183, JS_NewBool(js, (c.fullscreen) != 0));
+    put(js, o, 184, newStr(js, c.stateKey, c.stateKeyLength));
     return o;
 }
 
@@ -3831,18 +3837,18 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     if (!isObjectArg(js, v, "WindowState")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 11, [&](JSValueConst f) { return getNum(js, f, &c.width); })) return false;
     if (!field(js, v, 12, [&](JSValueConst f) { return getNum(js, f, &c.height); })) return false;
-    if (!field(js, v, 120, [&](JSValueConst f) { return getNum(js, f, &c.scale); })) return false;
+    if (!field(js, v, 122, [&](JSValueConst f) { return getNum(js, f, &c.scale); })) return false;
     if (!field(js, v, 9, [&](JSValueConst f) { return getNum(js, f, &c.x); })) return false;
     if (!field(js, v, 10, [&](JSValueConst f) { return getNum(js, f, &c.y); })) return false;
-    if (!field(js, v, 183, [&](JSValueConst f) { return getBool(js, f, &c.hasPosition); })) return false;
-    if (!field(js, v, 184, [&](JSValueConst f) { return getBool(js, f, &c.visible); })) return false;
-    if (!field(js, v, 84, [&](JSValueConst f) { return getBool(js, f, &c.focused); })) return false;
-    if (!field(js, v, 181, [&](JSValueConst f) { return getBool(js, f, &c.fullscreen); })) return false;
-    if (!field(js, v, 185, [&](JSValueConst f) { return getBool(js, f, &c.gpu); })) return false;
-    if (!field(js, v, 175, [&](JSValueConst f) { return getBool(js, f, &c.transparent); })) return false;
-    if (!field(js, v, 176, [&](JSValueConst f) { return getEnum(js, f, kE_RfWindowMaterial, &c.material); })) return false;
-    if (!field(js, v, 186, [&](JSValueConst f) { return getBool(js, f, &c.maximized); })) return false;
-    if (!field(js, v, 187, [&](JSValueConst f) { return getBool(js, f, &c.shown); })) return false;
+    if (!field(js, v, 185, [&](JSValueConst f) { return getBool(js, f, &c.hasPosition); })) return false;
+    if (!field(js, v, 186, [&](JSValueConst f) { return getBool(js, f, &c.visible); })) return false;
+    if (!field(js, v, 86, [&](JSValueConst f) { return getBool(js, f, &c.focused); })) return false;
+    if (!field(js, v, 183, [&](JSValueConst f) { return getBool(js, f, &c.fullscreen); })) return false;
+    if (!field(js, v, 187, [&](JSValueConst f) { return getBool(js, f, &c.gpu); })) return false;
+    if (!field(js, v, 177, [&](JSValueConst f) { return getBool(js, f, &c.transparent); })) return false;
+    if (!field(js, v, 178, [&](JSValueConst f) { return getEnum(js, f, kE_RfWindowMaterial, &c.material); })) return false;
+    if (!field(js, v, 188, [&](JSValueConst f) { return getBool(js, f, &c.maximized); })) return false;
+    if (!field(js, v, 189, [&](JSValueConst f) { return getBool(js, f, &c.shown); })) return false;
     (void)s;
     return true;
 }
@@ -3851,18 +3857,18 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 11, newNum(js, c.width));
     put(js, o, 12, newNum(js, c.height));
-    put(js, o, 120, newNum(js, c.scale));
+    put(js, o, 122, newNum(js, c.scale));
     put(js, o, 9, newNum(js, c.x));
     put(js, o, 10, newNum(js, c.y));
-    put(js, o, 183, JS_NewBool(js, (c.hasPosition) != 0));
-    put(js, o, 184, JS_NewBool(js, (c.visible) != 0));
-    put(js, o, 84, JS_NewBool(js, (c.focused) != 0));
-    put(js, o, 181, JS_NewBool(js, (c.fullscreen) != 0));
-    put(js, o, 185, JS_NewBool(js, (c.gpu) != 0));
-    put(js, o, 175, JS_NewBool(js, (c.transparent) != 0));
-    put(js, o, 176, newEnum(js, kE_RfWindowMaterial, (int32_t)(c.material)));
-    put(js, o, 186, JS_NewBool(js, (c.maximized) != 0));
-    put(js, o, 187, JS_NewBool(js, (c.shown) != 0));
+    put(js, o, 185, JS_NewBool(js, (c.hasPosition) != 0));
+    put(js, o, 186, JS_NewBool(js, (c.visible) != 0));
+    put(js, o, 86, JS_NewBool(js, (c.focused) != 0));
+    put(js, o, 183, JS_NewBool(js, (c.fullscreen) != 0));
+    put(js, o, 187, JS_NewBool(js, (c.gpu) != 0));
+    put(js, o, 177, JS_NewBool(js, (c.transparent) != 0));
+    put(js, o, 178, newEnum(js, kE_RfWindowMaterial, (int32_t)(c.material)));
+    put(js, o, 188, JS_NewBool(js, (c.maximized) != 0));
+    put(js, o, 189, JS_NewBool(js, (c.shown) != 0));
     return o;
 }
 
@@ -3872,48 +3878,48 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_APP_EVENT;
     if (!isObjectArg(js, v, "AppEvent")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 13, [&](JSValueConst f) { return getEnum(js, f, kE_RfAppEventType, &c.type); })) return false;
-    if (!field(js, v, 188, [&](JSValueConst f) { return getHandle(js, f, g_class_RfWindow, "Window", false, &c.window); })) return false;
+    if (!field(js, v, 190, [&](JSValueConst f) { return getHandle(js, f, g_class_RfWindow, "Window", false, &c.window); })) return false;
     if (!field(js, v, 11, [&](JSValueConst f) { return getNum(js, f, &c.width); })) return false;
     if (!field(js, v, 12, [&](JSValueConst f) { return getNum(js, f, &c.height); })) return false;
-    if (!field(js, v, 120, [&](JSValueConst f) { return getNum(js, f, &c.scale); })) return false;
+    if (!field(js, v, 122, [&](JSValueConst f) { return getNum(js, f, &c.scale); })) return false;
     if (!field(js, v, 9, [&](JSValueConst f) { return getNum(js, f, &c.x); })) return false;
     if (!field(js, v, 10, [&](JSValueConst f) { return getNum(js, f, &c.y); })) return false;
-    if (!field(js, v, 84, [&](JSValueConst f) { return getBool(js, f, &c.focused); })) return false;
-    if (!field(js, v, 189, [&](JSValueConst f) { return getBool(js, f, &c.dark); })) return false;
-    if (!field(js, v, 190, [&](JSValueConst f) { return getBool(js, f, &c.reducedMotion); })) return false;
-    if (!field(js, v, 191, [&](JSValueConst f) { return getBool(js, f, &c.highContrast); })) return false;
-    if (!field(js, v, 192, [&](JSValueConst f) { return getNum(js, f, &c.accentColor); })) return false;
-    if (!field(js, v, 193, [&](JSValueConst f) { return getNum(js, f, &c.request); })) return false;
+    if (!field(js, v, 86, [&](JSValueConst f) { return getBool(js, f, &c.focused); })) return false;
+    if (!field(js, v, 191, [&](JSValueConst f) { return getBool(js, f, &c.dark); })) return false;
+    if (!field(js, v, 192, [&](JSValueConst f) { return getBool(js, f, &c.reducedMotion); })) return false;
+    if (!field(js, v, 193, [&](JSValueConst f) { return getBool(js, f, &c.highContrast); })) return false;
+    if (!field(js, v, 194, [&](JSValueConst f) { return getNum(js, f, &c.accentColor); })) return false;
+    if (!field(js, v, 195, [&](JSValueConst f) { return getNum(js, f, &c.request); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
-    if (!field(js, v, 194, [&](JSValueConst f) { return getEnum(js, f, kE_RfLifecycle, &c.lifecycle); })) return false;
-    if (!field(js, v, 195, [&](JSValueConst f) { return getStr(js, f, s, &c.secret, &c.secretLength); })) return false;
-    if (!field(js, v, 196, [&](JSValueConst f) { return getEnum(js, f, kE_RfBiometricResult, &c.biometric); })) return false;
-    if (!field(js, v, 197, [&](JSValueConst f) { return getEnum(js, f, kE_RfBiometry, &c.biometry); })) return false;
-    if (!field(js, v, 198, [&](JSValueConst f) { return getBool(js, f, &c.saved); })) return false;
+    if (!field(js, v, 196, [&](JSValueConst f) { return getEnum(js, f, kE_RfLifecycle, &c.lifecycle); })) return false;
+    if (!field(js, v, 197, [&](JSValueConst f) { return getStr(js, f, s, &c.secret, &c.secretLength); })) return false;
+    if (!field(js, v, 198, [&](JSValueConst f) { return getEnum(js, f, kE_RfBiometricResult, &c.biometric); })) return false;
+    if (!field(js, v, 199, [&](JSValueConst f) { return getEnum(js, f, kE_RfBiometry, &c.biometry); })) return false;
+    if (!field(js, v, 200, [&](JSValueConst f) { return getBool(js, f, &c.saved); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfAppEvent& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 13, newEnum(js, kE_RfAppEventType, (int32_t)(c.type)));
-    put(js, o, 188, newHandle(js, g_class_RfWindow, (void*)(c.window)));
+    put(js, o, 190, newHandle(js, g_class_RfWindow, (void*)(c.window)));
     put(js, o, 11, newNum(js, c.width));
     put(js, o, 12, newNum(js, c.height));
-    put(js, o, 120, newNum(js, c.scale));
+    put(js, o, 122, newNum(js, c.scale));
     put(js, o, 9, newNum(js, c.x));
     put(js, o, 10, newNum(js, c.y));
-    put(js, o, 84, JS_NewBool(js, (c.focused) != 0));
-    put(js, o, 189, JS_NewBool(js, (c.dark) != 0));
-    put(js, o, 190, JS_NewBool(js, (c.reducedMotion) != 0));
-    put(js, o, 191, JS_NewBool(js, (c.highContrast) != 0));
-    put(js, o, 192, newNum(js, c.accentColor));
-    put(js, o, 193, newNum(js, c.request));
+    put(js, o, 86, JS_NewBool(js, (c.focused) != 0));
+    put(js, o, 191, JS_NewBool(js, (c.dark) != 0));
+    put(js, o, 192, JS_NewBool(js, (c.reducedMotion) != 0));
+    put(js, o, 193, JS_NewBool(js, (c.highContrast) != 0));
+    put(js, o, 194, newNum(js, c.accentColor));
+    put(js, o, 195, newNum(js, c.request));
     put(js, o, 26, newStr(js, c.text, c.textLength));
-    put(js, o, 194, newEnum(js, kE_RfLifecycle, (int32_t)(c.lifecycle)));
-    put(js, o, 195, newStr(js, c.secret, c.secretLength));
-    put(js, o, 196, newEnum(js, kE_RfBiometricResult, (int32_t)(c.biometric)));
-    put(js, o, 197, newEnum(js, kE_RfBiometry, (int32_t)(c.biometry)));
-    put(js, o, 198, JS_NewBool(js, (c.saved) != 0));
+    put(js, o, 196, newEnum(js, kE_RfLifecycle, (int32_t)(c.lifecycle)));
+    put(js, o, 197, newStr(js, c.secret, c.secretLength));
+    put(js, o, 198, newEnum(js, kE_RfBiometricResult, (int32_t)(c.biometric)));
+    put(js, o, 199, newEnum(js, kE_RfBiometry, (int32_t)(c.biometry)));
+    put(js, o, 200, JS_NewBool(js, (c.saved) != 0));
     return o;
 }
 
@@ -3922,17 +3928,17 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfSavedStateInfo{};
     c.sType = RF_STRUCTURE_TYPE_SAVED_STATE_INFO;
     if (!isObjectArg(js, v, "SavedStateInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 199, [&](JSValueConst f) { return getStr(js, f, s, &c.folder, &c.folderLength); })) return false;
-    if (!field(js, v, 119, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
-    if (!field(js, v, 200, [&](JSValueConst f) { return getNum(js, f, &c.autosaveMs); })) return false;
+    if (!field(js, v, 201, [&](JSValueConst f) { return getStr(js, f, s, &c.folder, &c.folderLength); })) return false;
+    if (!field(js, v, 121, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
+    if (!field(js, v, 202, [&](JSValueConst f) { return getNum(js, f, &c.autosaveMs); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfSavedStateInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 199, newStr(js, c.folder, c.folderLength));
-    put(js, o, 119, newStr(js, c.path, c.pathLength));
-    put(js, o, 200, newNum(js, c.autosaveMs));
+    put(js, o, 201, newStr(js, c.folder, c.folderLength));
+    put(js, o, 121, newStr(js, c.path, c.pathLength));
+    put(js, o, 202, newNum(js, c.autosaveMs));
     return o;
 }
 
@@ -3942,24 +3948,24 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_FILE_DIALOG_INFO;
     if (!isObjectArg(js, v, "FileDialogInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 13, [&](JSValueConst f) { return getEnum(js, f, kE_RfFileDialogType, &c.type); })) return false;
-    if (!field(js, v, 101, [&](JSValueConst f) { return getHandle(js, f, g_class_RfWindow, "Window", false, &c.parent); })) return false;
-    if (!field(js, v, 170, [&](JSValueConst f) { return getStr(js, f, s, &c.title, &c.titleLength); })) return false;
-    if (!field(js, v, 201, [&](JSValueConst f) { return getStr(js, f, s, &c.filters, &c.filtersLength); })) return false;
-    if (!field(js, v, 199, [&](JSValueConst f) { return getStr(js, f, s, &c.folder, &c.folderLength); })) return false;
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 202, [&](JSValueConst f) { return getStr(js, f, s, &c.acceptLabel, &c.acceptLabelLength); })) return false;
+    if (!field(js, v, 103, [&](JSValueConst f) { return getHandle(js, f, g_class_RfWindow, "Window", false, &c.parent); })) return false;
+    if (!field(js, v, 172, [&](JSValueConst f) { return getStr(js, f, s, &c.title, &c.titleLength); })) return false;
+    if (!field(js, v, 203, [&](JSValueConst f) { return getStr(js, f, s, &c.filters, &c.filtersLength); })) return false;
+    if (!field(js, v, 201, [&](JSValueConst f) { return getStr(js, f, s, &c.folder, &c.folderLength); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 204, [&](JSValueConst f) { return getStr(js, f, s, &c.acceptLabel, &c.acceptLabelLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfFileDialogInfo& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 13, newEnum(js, kE_RfFileDialogType, (int32_t)(c.type)));
-    put(js, o, 101, newHandle(js, g_class_RfWindow, (void*)(c.parent)));
-    put(js, o, 170, newStr(js, c.title, c.titleLength));
-    put(js, o, 201, newStr(js, c.filters, c.filtersLength));
-    put(js, o, 199, newStr(js, c.folder, c.folderLength));
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 202, newStr(js, c.acceptLabel, c.acceptLabelLength));
+    put(js, o, 103, newHandle(js, g_class_RfWindow, (void*)(c.parent)));
+    put(js, o, 172, newStr(js, c.title, c.titleLength));
+    put(js, o, 203, newStr(js, c.filters, c.filtersLength));
+    put(js, o, 201, newStr(js, c.folder, c.folderLength));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 204, newStr(js, c.acceptLabel, c.acceptLabelLength));
     return o;
 }
 
@@ -3968,22 +3974,22 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfNodeGraphViewInfo{};
     c.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW_INFO;
     if (!isObjectArg(js, v, "NodeGraphViewInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 203, [&](JSValueConst f) { return getEnum(js, f, kE_RfNodeGraphViewMode, &c.mode); })) return false;
-    if (!field(js, v, 204, [&](JSValueConst f) { return getNum(js, f, &c.panX); })) return false;
-    if (!field(js, v, 205, [&](JSValueConst f) { return getNum(js, f, &c.panY); })) return false;
-    if (!field(js, v, 206, [&](JSValueConst f) { return getNum(js, f, &c.zoom); })) return false;
-    if (!field(js, v, 207, [&](JSValueConst f) { return getNum(js, f, &c.padding); })) return false;
+    if (!field(js, v, 205, [&](JSValueConst f) { return getEnum(js, f, kE_RfNodeGraphViewMode, &c.mode); })) return false;
+    if (!field(js, v, 206, [&](JSValueConst f) { return getNum(js, f, &c.panX); })) return false;
+    if (!field(js, v, 207, [&](JSValueConst f) { return getNum(js, f, &c.panY); })) return false;
+    if (!field(js, v, 208, [&](JSValueConst f) { return getNum(js, f, &c.zoom); })) return false;
+    if (!field(js, v, 209, [&](JSValueConst f) { return getNum(js, f, &c.padding); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfNodeGraphViewInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 203, newEnum(js, kE_RfNodeGraphViewMode, (int32_t)(c.mode)));
-    put(js, o, 204, newNum(js, c.panX));
-    put(js, o, 205, newNum(js, c.panY));
-    put(js, o, 206, newNum(js, c.zoom));
-    put(js, o, 207, newNum(js, c.padding));
+    put(js, o, 205, newEnum(js, kE_RfNodeGraphViewMode, (int32_t)(c.mode)));
+    put(js, o, 206, newNum(js, c.panX));
+    put(js, o, 207, newNum(js, c.panY));
+    put(js, o, 208, newNum(js, c.zoom));
+    put(js, o, 209, newNum(js, c.padding));
     return o;
 }
 
@@ -3992,18 +3998,18 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfNodeGraphView{};
     c.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_VIEW;
     if (!isObjectArg(js, v, "NodeGraphView")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 204, [&](JSValueConst f) { return getNum(js, f, &c.panX); })) return false;
-    if (!field(js, v, 205, [&](JSValueConst f) { return getNum(js, f, &c.panY); })) return false;
-    if (!field(js, v, 206, [&](JSValueConst f) { return getNum(js, f, &c.zoom); })) return false;
+    if (!field(js, v, 206, [&](JSValueConst f) { return getNum(js, f, &c.panX); })) return false;
+    if (!field(js, v, 207, [&](JSValueConst f) { return getNum(js, f, &c.panY); })) return false;
+    if (!field(js, v, 208, [&](JSValueConst f) { return getNum(js, f, &c.zoom); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfNodeGraphView& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 204, newNum(js, c.panX));
-    put(js, o, 205, newNum(js, c.panY));
-    put(js, o, 206, newNum(js, c.zoom));
+    put(js, o, 206, newNum(js, c.panX));
+    put(js, o, 207, newNum(js, c.panY));
+    put(js, o, 208, newNum(js, c.zoom));
     return o;
 }
 
@@ -4012,7 +4018,7 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfNodeGraphPointInfo{};
     c.sType = RF_STRUCTURE_TYPE_NODE_GRAPH_POINT_INFO;
     if (!isObjectArg(js, v, "NodeGraphPointInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 208, [&](JSValueConst f) { return getEnum(js, f, kE_RfNodeGraphPointSpace, &c.space); })) return false;
+    if (!field(js, v, 210, [&](JSValueConst f) { return getEnum(js, f, kE_RfNodeGraphPointSpace, &c.space); })) return false;
     if (!field(js, v, 9, [&](JSValueConst f) { return getNum(js, f, &c.x); })) return false;
     if (!field(js, v, 10, [&](JSValueConst f) { return getNum(js, f, &c.y); })) return false;
     (void)s;
@@ -4021,7 +4027,7 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfNodeGraphPointInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 208, newEnum(js, kE_RfNodeGraphPointSpace, (int32_t)(c.space)));
+    put(js, o, 210, newEnum(js, kE_RfNodeGraphPointSpace, (int32_t)(c.space)));
     put(js, o, 9, newNum(js, c.x));
     put(js, o, 10, newNum(js, c.y));
     return o;
@@ -4032,30 +4038,30 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfTerminalInfo{};
     c.sType = RF_STRUCTURE_TYPE_TERMINAL_INFO;
     if (!isObjectArg(js, v, "TerminalInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 203, [&](JSValueConst f) { return getEnum(js, f, kE_RfTerminalMode, &c.mode); })) return false;
-    if (!field(js, v, 209, [&](JSValueConst f) { return getNum(js, f, &c.columns); })) return false;
-    if (!field(js, v, 150, [&](JSValueConst f) { return getNum(js, f, &c.rows); })) return false;
-    if (!field(js, v, 210, [&](JSValueConst f) { return getNum(js, f, &c.widthPx); })) return false;
-    if (!field(js, v, 211, [&](JSValueConst f) { return getNum(js, f, &c.heightPx); })) return false;
-    if (!field(js, v, 212, [&](JSValueConst f) { return getBool(js, f, &c.running); })) return false;
-    if (!field(js, v, 213, [&](JSValueConst f) { return getBool(js, f, &c.exited); })) return false;
-    if (!field(js, v, 214, [&](JSValueConst f) { return getNum(js, f, &c.exitCode); })) return false;
-    if (!field(js, v, 215, [&](JSValueConst f) { return getNum(js, f, &c.processId); })) return false;
+    if (!field(js, v, 205, [&](JSValueConst f) { return getEnum(js, f, kE_RfTerminalMode, &c.mode); })) return false;
+    if (!field(js, v, 211, [&](JSValueConst f) { return getNum(js, f, &c.columns); })) return false;
+    if (!field(js, v, 152, [&](JSValueConst f) { return getNum(js, f, &c.rows); })) return false;
+    if (!field(js, v, 212, [&](JSValueConst f) { return getNum(js, f, &c.widthPx); })) return false;
+    if (!field(js, v, 213, [&](JSValueConst f) { return getNum(js, f, &c.heightPx); })) return false;
+    if (!field(js, v, 214, [&](JSValueConst f) { return getBool(js, f, &c.running); })) return false;
+    if (!field(js, v, 215, [&](JSValueConst f) { return getBool(js, f, &c.exited); })) return false;
+    if (!field(js, v, 216, [&](JSValueConst f) { return getNum(js, f, &c.exitCode); })) return false;
+    if (!field(js, v, 217, [&](JSValueConst f) { return getNum(js, f, &c.processId); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfTerminalInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 203, newEnum(js, kE_RfTerminalMode, (int32_t)(c.mode)));
-    put(js, o, 209, newNum(js, c.columns));
-    put(js, o, 150, newNum(js, c.rows));
-    put(js, o, 210, newNum(js, c.widthPx));
-    put(js, o, 211, newNum(js, c.heightPx));
-    put(js, o, 212, JS_NewBool(js, (c.running) != 0));
-    put(js, o, 213, JS_NewBool(js, (c.exited) != 0));
-    put(js, o, 214, newNum(js, c.exitCode));
-    put(js, o, 215, newNum(js, c.processId));
+    put(js, o, 205, newEnum(js, kE_RfTerminalMode, (int32_t)(c.mode)));
+    put(js, o, 211, newNum(js, c.columns));
+    put(js, o, 152, newNum(js, c.rows));
+    put(js, o, 212, newNum(js, c.widthPx));
+    put(js, o, 213, newNum(js, c.heightPx));
+    put(js, o, 214, JS_NewBool(js, (c.running) != 0));
+    put(js, o, 215, JS_NewBool(js, (c.exited) != 0));
+    put(js, o, 216, newNum(js, c.exitCode));
+    put(js, o, 217, newNum(js, c.processId));
     return o;
 }
 
@@ -4081,11 +4087,11 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfTreeEvent{};
     if (!isObjectArg(js, v, "TreeEvent")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 13, [&](JSValueConst f) { return getEnum(js, f, kE_RfTreeEventType, &c.type); })) return false;
-    if (!field(js, v, 216, [&](JSValueConst f) { return getNum(js, f, &c.item); })) return false;
-    if (!field(js, v, 50, [&](JSValueConst f) { return getNum(js, f, &c.target); })) return false;
-    if (!field(js, v, 217, [&](JSValueConst f) { return getEnum(js, f, kE_RfTreeDropPosition, &c.position); })) return false;
-    if (!field(js, v, 151, [&](JSValueConst f) { return getNum(js, f, &c.index); })) return false;
-    if (!field(js, v, 218, [&](JSValueConst f) { return getBool(js, f, &c.on); })) return false;
+    if (!field(js, v, 218, [&](JSValueConst f) { return getNum(js, f, &c.item); })) return false;
+    if (!field(js, v, 52, [&](JSValueConst f) { return getNum(js, f, &c.target); })) return false;
+    if (!field(js, v, 219, [&](JSValueConst f) { return getEnum(js, f, kE_RfTreeDropPosition, &c.position); })) return false;
+    if (!field(js, v, 153, [&](JSValueConst f) { return getNum(js, f, &c.index); })) return false;
+    if (!field(js, v, 220, [&](JSValueConst f) { return getBool(js, f, &c.on); })) return false;
     (void)s;
     return true;
 }
@@ -4093,11 +4099,11 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfTreeEvent& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 13, newEnum(js, kE_RfTreeEventType, (int32_t)(c.type)));
-    put(js, o, 216, newNum(js, c.item));
-    put(js, o, 50, newNum(js, c.target));
-    put(js, o, 217, newEnum(js, kE_RfTreeDropPosition, (int32_t)(c.position)));
-    put(js, o, 151, newNum(js, c.index));
-    put(js, o, 218, JS_NewBool(js, (c.on) != 0));
+    put(js, o, 218, newNum(js, c.item));
+    put(js, o, 52, newNum(js, c.target));
+    put(js, o, 219, newEnum(js, kE_RfTreeDropPosition, (int32_t)(c.position)));
+    put(js, o, 153, newNum(js, c.index));
+    put(js, o, 220, JS_NewBool(js, (c.on) != 0));
     return o;
 }
 
@@ -4107,11 +4113,11 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_PROPERTY_EVENT;
     if (!isObjectArg(js, v, "PropertyEvent")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 13, [&](JSValueConst f) { return getEnum(js, f, kE_RfPropertyEventType, &c.type); })) return false;
-    if (!field(js, v, 219, [&](JSValueConst f) { return getStr(js, f, s, &c.field, &c.fieldLength); })) return false;
-    if (!field(js, v, 220, [&](JSValueConst f) { return getNum(js, f, &c.component); })) return false;
-    if (!field(js, v, 221, [&](JSValueConst f) { return getBool(js, f, &c.commit); })) return false;
-    if (!field(js, v, 65, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
-    if (!field(js, v, 222, [&](JSValueConst f) { return toC(js, f, c.oldValue, s); })) return false;
+    if (!field(js, v, 221, [&](JSValueConst f) { return getStr(js, f, s, &c.field, &c.fieldLength); })) return false;
+    if (!field(js, v, 222, [&](JSValueConst f) { return getNum(js, f, &c.component); })) return false;
+    if (!field(js, v, 223, [&](JSValueConst f) { return getBool(js, f, &c.commit); })) return false;
+    if (!field(js, v, 67, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
+    if (!field(js, v, 224, [&](JSValueConst f) { return toC(js, f, c.oldValue, s); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
     return true;
 }
@@ -4119,11 +4125,11 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfPropertyEvent& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 13, newEnum(js, kE_RfPropertyEventType, (int32_t)(c.type)));
-    put(js, o, 219, newStr(js, c.field, c.fieldLength));
-    put(js, o, 220, newNum(js, c.component));
-    put(js, o, 221, JS_NewBool(js, (c.commit) != 0));
-    put(js, o, 65, fromC(js, c.value));
-    put(js, o, 222, fromC(js, c.oldValue));
+    put(js, o, 221, newStr(js, c.field, c.fieldLength));
+    put(js, o, 222, newNum(js, c.component));
+    put(js, o, 223, JS_NewBool(js, (c.commit) != 0));
+    put(js, o, 67, fromC(js, c.value));
+    put(js, o, 224, fromC(js, c.oldValue));
     put(js, o, 26, newStr(js, c.text, c.textLength));
     return o;
 }
@@ -4134,30 +4140,30 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_TOAST_INFO;
     if (!isObjectArg(js, v, "ToastInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
-    if (!field(js, v, 170, [&](JSValueConst f) { return getStr(js, f, s, &c.title, &c.titleLength); })) return false;
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfToastKind, &c.kind); })) return false;
-    if (!field(js, v, 223, [&](JSValueConst f) { return getNum(js, f, &c.timeoutMs); })) return false;
-    if (!field(js, v, 224, [&](JSValueConst f) { return getBool(js, f, &c.sticky); })) return false;
-    if (!field(js, v, 225, [&](JSValueConst f) { return getStr(js, f, s, &c.group, &c.groupLength); })) return false;
-    if (!field(js, v, 226, [&](JSValueConst f) { return getStr(js, f, s, &c.icon, &c.iconLength); })) return false;
-    if (!field(js, v, 227, [&](JSValueConst f) { return getStr(js, f, s, &c.actionLabel, &c.actionLabelLength); })) return false;
-    if (!field(js, v, 64, [&](JSValueConst f) { return getStr(js, f, s, &c.actionName, &c.actionNameLength); })) return false;
-    if (!field(js, v, 228, [&](JSValueConst f) { return getStr(js, f, s, &c.onEvent, &c.onEventLength); })) return false;
+    if (!field(js, v, 172, [&](JSValueConst f) { return getStr(js, f, s, &c.title, &c.titleLength); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfToastKind, &c.kind); })) return false;
+    if (!field(js, v, 225, [&](JSValueConst f) { return getNum(js, f, &c.timeoutMs); })) return false;
+    if (!field(js, v, 226, [&](JSValueConst f) { return getBool(js, f, &c.sticky); })) return false;
+    if (!field(js, v, 227, [&](JSValueConst f) { return getStr(js, f, s, &c.group, &c.groupLength); })) return false;
+    if (!field(js, v, 228, [&](JSValueConst f) { return getStr(js, f, s, &c.icon, &c.iconLength); })) return false;
+    if (!field(js, v, 229, [&](JSValueConst f) { return getStr(js, f, s, &c.actionLabel, &c.actionLabelLength); })) return false;
+    if (!field(js, v, 66, [&](JSValueConst f) { return getStr(js, f, s, &c.actionName, &c.actionNameLength); })) return false;
+    if (!field(js, v, 230, [&](JSValueConst f) { return getStr(js, f, s, &c.onEvent, &c.onEventLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfToastInfo& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 26, newStr(js, c.text, c.textLength));
-    put(js, o, 170, newStr(js, c.title, c.titleLength));
-    put(js, o, 56, newEnum(js, kE_RfToastKind, (int32_t)(c.kind)));
-    put(js, o, 223, newNum(js, c.timeoutMs));
-    put(js, o, 224, JS_NewBool(js, (c.sticky) != 0));
-    put(js, o, 225, newStr(js, c.group, c.groupLength));
-    put(js, o, 226, newStr(js, c.icon, c.iconLength));
-    put(js, o, 227, newStr(js, c.actionLabel, c.actionLabelLength));
-    put(js, o, 64, newStr(js, c.actionName, c.actionNameLength));
-    put(js, o, 228, newStr(js, c.onEvent, c.onEventLength));
+    put(js, o, 172, newStr(js, c.title, c.titleLength));
+    put(js, o, 58, newEnum(js, kE_RfToastKind, (int32_t)(c.kind)));
+    put(js, o, 225, newNum(js, c.timeoutMs));
+    put(js, o, 226, JS_NewBool(js, (c.sticky) != 0));
+    put(js, o, 227, newStr(js, c.group, c.groupLength));
+    put(js, o, 228, newStr(js, c.icon, c.iconLength));
+    put(js, o, 229, newStr(js, c.actionLabel, c.actionLabelLength));
+    put(js, o, 66, newStr(js, c.actionName, c.actionNameLength));
+    put(js, o, 230, newStr(js, c.onEvent, c.onEventLength));
     return o;
 }
 
@@ -4167,16 +4173,16 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_TOOLS_INFO;
     if (!isObjectArg(js, v, "ToolsInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 8, [&](JSValueConst f) { return getFlags(js, f, kE_RfToolFlags, &c.flags); })) return false;
-    if (!field(js, v, 229, [&](JSValueConst f) { return getEnum(js, f, kE_RfInspectProtocol, &c.protocol); })) return false;
-    if (!field(js, v, 230, [&](JSValueConst f) { return getStr(js, f, s, &c.appName, &c.appNameLength); })) return false;
+    if (!field(js, v, 231, [&](JSValueConst f) { return getEnum(js, f, kE_RfInspectProtocol, &c.protocol); })) return false;
+    if (!field(js, v, 232, [&](JSValueConst f) { return getStr(js, f, s, &c.appName, &c.appNameLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfToolsInfo& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 8, newNum(js, c.flags));
-    put(js, o, 229, newEnum(js, kE_RfInspectProtocol, (int32_t)(c.protocol)));
-    put(js, o, 230, newStr(js, c.appName, c.appNameLength));
+    put(js, o, 231, newEnum(js, kE_RfInspectProtocol, (int32_t)(c.protocol)));
+    put(js, o, 232, newStr(js, c.appName, c.appNameLength));
     return o;
 }
 
@@ -4185,16 +4191,16 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfHapticInfo{};
     c.sType = RF_STRUCTURE_TYPE_HAPTIC_INFO;
     if (!isObjectArg(js, v, "HapticInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 231, [&](JSValueConst f) { return getEnum(js, f, kE_RfHaptic, &c.haptic); })) return false;
-    if (!field(js, v, 232, [&](JSValueConst f) { return getNum(js, f, &c.delayNs); })) return false;
+    if (!field(js, v, 233, [&](JSValueConst f) { return getEnum(js, f, kE_RfHaptic, &c.haptic); })) return false;
+    if (!field(js, v, 234, [&](JSValueConst f) { return getNum(js, f, &c.delayNs); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfHapticInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 231, newEnum(js, kE_RfHaptic, (int32_t)(c.haptic)));
-    put(js, o, 232, newNum(js, c.delayNs));
+    put(js, o, 233, newEnum(js, kE_RfHaptic, (int32_t)(c.haptic)));
+    put(js, o, 234, newNum(js, c.delayNs));
     return o;
 }
 
@@ -4203,19 +4209,19 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfShareInfo{};
     c.sType = RF_STRUCTURE_TYPE_SHARE_INFO;
     if (!isObjectArg(js, v, "ShareInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 170, [&](JSValueConst f) { return getStr(js, f, s, &c.title, &c.titleLength); })) return false;
+    if (!field(js, v, 172, [&](JSValueConst f) { return getStr(js, f, s, &c.title, &c.titleLength); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
-    if (!field(js, v, 233, [&](JSValueConst f) { return getStr(js, f, s, &c.url, &c.urlLength); })) return false;
-    if (!field(js, v, 234, [&](JSValueConst f) { return getStr(js, f, s, &c.files, &c.filesLength); })) return false;
+    if (!field(js, v, 235, [&](JSValueConst f) { return getStr(js, f, s, &c.url, &c.urlLength); })) return false;
+    if (!field(js, v, 236, [&](JSValueConst f) { return getStr(js, f, s, &c.files, &c.filesLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfShareInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 170, newStr(js, c.title, c.titleLength));
+    put(js, o, 172, newStr(js, c.title, c.titleLength));
     put(js, o, 26, newStr(js, c.text, c.textLength));
-    put(js, o, 233, newStr(js, c.url, c.urlLength));
-    put(js, o, 234, newStr(js, c.files, c.filesLength));
+    put(js, o, 235, newStr(js, c.url, c.urlLength));
+    put(js, o, 236, newStr(js, c.files, c.filesLength));
     return o;
 }
 
@@ -4224,23 +4230,23 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfCredentialInfo{};
     c.sType = RF_STRUCTURE_TYPE_CREDENTIAL_INFO;
     if (!isObjectArg(js, v, "CredentialInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 235, [&](JSValueConst f) { return getEnum(js, f, kE_RfCredentialStore, &c.store); })) return false;
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfCredentialKind, &c.kind); })) return false;
-    if (!field(js, v, 236, [&](JSValueConst f) { return getStr(js, f, s, &c.service, &c.serviceLength); })) return false;
-    if (!field(js, v, 237, [&](JSValueConst f) { return getStr(js, f, s, &c.account, &c.accountLength); })) return false;
-    if (!field(js, v, 99, [&](JSValueConst f) { return getStr(js, f, s, &c.label, &c.labelLength); })) return false;
-    if (!field(js, v, 238, [&](JSValueConst f) { return getStr(js, f, s, &c.accessGroup, &c.accessGroupLength); })) return false;
+    if (!field(js, v, 237, [&](JSValueConst f) { return getEnum(js, f, kE_RfCredentialStore, &c.store); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfCredentialKind, &c.kind); })) return false;
+    if (!field(js, v, 238, [&](JSValueConst f) { return getStr(js, f, s, &c.service, &c.serviceLength); })) return false;
+    if (!field(js, v, 239, [&](JSValueConst f) { return getStr(js, f, s, &c.account, &c.accountLength); })) return false;
+    if (!field(js, v, 101, [&](JSValueConst f) { return getStr(js, f, s, &c.label, &c.labelLength); })) return false;
+    if (!field(js, v, 240, [&](JSValueConst f) { return getStr(js, f, s, &c.accessGroup, &c.accessGroupLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfCredentialInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 235, newEnum(js, kE_RfCredentialStore, (int32_t)(c.store)));
-    put(js, o, 56, newEnum(js, kE_RfCredentialKind, (int32_t)(c.kind)));
-    put(js, o, 236, newStr(js, c.service, c.serviceLength));
-    put(js, o, 237, newStr(js, c.account, c.accountLength));
-    put(js, o, 99, newStr(js, c.label, c.labelLength));
-    put(js, o, 238, newStr(js, c.accessGroup, c.accessGroupLength));
+    put(js, o, 237, newEnum(js, kE_RfCredentialStore, (int32_t)(c.store)));
+    put(js, o, 58, newEnum(js, kE_RfCredentialKind, (int32_t)(c.kind)));
+    put(js, o, 238, newStr(js, c.service, c.serviceLength));
+    put(js, o, 239, newStr(js, c.account, c.accountLength));
+    put(js, o, 101, newStr(js, c.label, c.labelLength));
+    put(js, o, 240, newStr(js, c.accessGroup, c.accessGroupLength));
     return o;
 }
 
@@ -4249,27 +4255,27 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfBiometricInfo{};
     c.sType = RF_STRUCTURE_TYPE_BIOMETRIC_INFO;
     if (!isObjectArg(js, v, "BiometricInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 149, [&](JSValueConst f) { return getEnum(js, f, kE_RfBiometricOp, &c.op); })) return false;
-    if (!field(js, v, 235, [&](JSValueConst f) { return getEnum(js, f, kE_RfCredentialStore, &c.store); })) return false;
-    if (!field(js, v, 236, [&](JSValueConst f) { return getStr(js, f, s, &c.service, &c.serviceLength); })) return false;
-    if (!field(js, v, 237, [&](JSValueConst f) { return getStr(js, f, s, &c.account, &c.accountLength); })) return false;
-    if (!field(js, v, 195, [&](JSValueConst f) { return getArray(js, f, s, &c.pSecret, [&](size_t k) { c.secretLength = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
-    if (!field(js, v, 239, [&](JSValueConst f) { return getStr(js, f, s, &c.reason, &c.reasonLength); })) return false;
-    if (!field(js, v, 99, [&](JSValueConst f) { return getStr(js, f, s, &c.label, &c.labelLength); })) return false;
-    if (!field(js, v, 238, [&](JSValueConst f) { return getStr(js, f, s, &c.accessGroup, &c.accessGroupLength); })) return false;
+    if (!field(js, v, 151, [&](JSValueConst f) { return getEnum(js, f, kE_RfBiometricOp, &c.op); })) return false;
+    if (!field(js, v, 237, [&](JSValueConst f) { return getEnum(js, f, kE_RfCredentialStore, &c.store); })) return false;
+    if (!field(js, v, 238, [&](JSValueConst f) { return getStr(js, f, s, &c.service, &c.serviceLength); })) return false;
+    if (!field(js, v, 239, [&](JSValueConst f) { return getStr(js, f, s, &c.account, &c.accountLength); })) return false;
+    if (!field(js, v, 197, [&](JSValueConst f) { return getArray(js, f, s, &c.pSecret, [&](size_t k) { c.secretLength = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 241, [&](JSValueConst f) { return getStr(js, f, s, &c.reason, &c.reasonLength); })) return false;
+    if (!field(js, v, 101, [&](JSValueConst f) { return getStr(js, f, s, &c.label, &c.labelLength); })) return false;
+    if (!field(js, v, 240, [&](JSValueConst f) { return getStr(js, f, s, &c.accessGroup, &c.accessGroupLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfBiometricInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 149, newEnum(js, kE_RfBiometricOp, (int32_t)(c.op)));
-    put(js, o, 235, newEnum(js, kE_RfCredentialStore, (int32_t)(c.store)));
-    put(js, o, 236, newStr(js, c.service, c.serviceLength));
-    put(js, o, 237, newStr(js, c.account, c.accountLength));
-    put(js, o, 195, newArray(js, c.pSecret, (size_t)c.secretLength, [&](const auto& e) { return newNum(js, e); }));
-    put(js, o, 239, newStr(js, c.reason, c.reasonLength));
-    put(js, o, 99, newStr(js, c.label, c.labelLength));
-    put(js, o, 238, newStr(js, c.accessGroup, c.accessGroupLength));
+    put(js, o, 151, newEnum(js, kE_RfBiometricOp, (int32_t)(c.op)));
+    put(js, o, 237, newEnum(js, kE_RfCredentialStore, (int32_t)(c.store)));
+    put(js, o, 238, newStr(js, c.service, c.serviceLength));
+    put(js, o, 239, newStr(js, c.account, c.accountLength));
+    put(js, o, 197, newArray(js, c.pSecret, (size_t)c.secretLength, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 241, newStr(js, c.reason, c.reasonLength));
+    put(js, o, 101, newStr(js, c.label, c.labelLength));
+    put(js, o, 240, newStr(js, c.accessGroup, c.accessGroupLength));
     return o;
 }
 
@@ -4277,16 +4283,16 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfCodePosition& c, Scratch& s) {
     c = RfCodePosition{};
     if (!isObjectArg(js, v, "CodePosition")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 240, [&](JSValueConst f) { return getNum(js, f, &c.line); })) return false;
-    if (!field(js, v, 241, [&](JSValueConst f) { return getNum(js, f, &c.column); })) return false;
+    if (!field(js, v, 242, [&](JSValueConst f) { return getNum(js, f, &c.line); })) return false;
+    if (!field(js, v, 243, [&](JSValueConst f) { return getNum(js, f, &c.column); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfCodePosition& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 240, newNum(js, c.line));
-    put(js, o, 241, newNum(js, c.column));
+    put(js, o, 242, newNum(js, c.line));
+    put(js, o, 243, newNum(js, c.column));
     return o;
 }
 
@@ -4295,21 +4301,21 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfCodeDiagnostic{};
     c.sType = RF_STRUCTURE_TYPE_CODE_DIAGNOSTIC;
     if (!isObjectArg(js, v, "CodeDiagnostic")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 93, [&](JSValueConst f) { return toC(js, f, c.start, s); })) return false;
-    if (!field(js, v, 94, [&](JSValueConst f) { return toC(js, f, c.end, s); })) return false;
-    if (!field(js, v, 242, [&](JSValueConst f) { return getEnum(js, f, kE_RfCodeSeverity, &c.severity); })) return false;
-    if (!field(js, v, 243, [&](JSValueConst f) { return getStr(js, f, s, &c.message, &c.messageLength); })) return false;
-    if (!field(js, v, 244, [&](JSValueConst f) { return getStr(js, f, s, &c.source, &c.sourceLength); })) return false;
+    if (!field(js, v, 95, [&](JSValueConst f) { return toC(js, f, c.start, s); })) return false;
+    if (!field(js, v, 96, [&](JSValueConst f) { return toC(js, f, c.end, s); })) return false;
+    if (!field(js, v, 244, [&](JSValueConst f) { return getEnum(js, f, kE_RfCodeSeverity, &c.severity); })) return false;
+    if (!field(js, v, 245, [&](JSValueConst f) { return getStr(js, f, s, &c.message, &c.messageLength); })) return false;
+    if (!field(js, v, 246, [&](JSValueConst f) { return getStr(js, f, s, &c.source, &c.sourceLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfCodeDiagnostic& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 93, fromC(js, c.start));
-    put(js, o, 94, fromC(js, c.end));
-    put(js, o, 242, newEnum(js, kE_RfCodeSeverity, (int32_t)(c.severity)));
-    put(js, o, 243, newStr(js, c.message, c.messageLength));
-    put(js, o, 244, newStr(js, c.source, c.sourceLength));
+    put(js, o, 95, fromC(js, c.start));
+    put(js, o, 96, fromC(js, c.end));
+    put(js, o, 244, newEnum(js, kE_RfCodeSeverity, (int32_t)(c.severity)));
+    put(js, o, 245, newStr(js, c.message, c.messageLength));
+    put(js, o, 246, newStr(js, c.source, c.sourceLength));
     return o;
 }
 
@@ -4318,16 +4324,16 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfCodeMarker{};
     c.sType = RF_STRUCTURE_TYPE_CODE_MARKER;
     if (!isObjectArg(js, v, "CodeMarker")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 240, [&](JSValueConst f) { return getNum(js, f, &c.line); })) return false;
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfCodeMarkerKind, &c.kind); })) return false;
+    if (!field(js, v, 242, [&](JSValueConst f) { return getNum(js, f, &c.line); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfCodeMarkerKind, &c.kind); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfCodeMarker& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 240, newNum(js, c.line));
-    put(js, o, 56, newEnum(js, kE_RfCodeMarkerKind, (int32_t)(c.kind)));
+    put(js, o, 242, newNum(js, c.line));
+    put(js, o, 58, newEnum(js, kE_RfCodeMarkerKind, (int32_t)(c.kind)));
     return o;
 }
 
@@ -4335,16 +4341,16 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfCodeFoldRange& c, Scratch& s) {
     c = RfCodeFoldRange{};
     if (!isObjectArg(js, v, "CodeFoldRange")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 245, [&](JSValueConst f) { return getNum(js, f, &c.firstLine); })) return false;
-    if (!field(js, v, 246, [&](JSValueConst f) { return getNum(js, f, &c.lastLine); })) return false;
+    if (!field(js, v, 247, [&](JSValueConst f) { return getNum(js, f, &c.firstLine); })) return false;
+    if (!field(js, v, 248, [&](JSValueConst f) { return getNum(js, f, &c.lastLine); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfCodeFoldRange& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 245, newNum(js, c.firstLine));
-    put(js, o, 246, newNum(js, c.lastLine));
+    put(js, o, 247, newNum(js, c.firstLine));
+    put(js, o, 248, newNum(js, c.lastLine));
     return o;
 }
 
@@ -4352,16 +4358,16 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfCodeTextEdit& c, Scratch& s) {
     c = RfCodeTextEdit{};
     if (!isObjectArg(js, v, "CodeTextEdit")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 93, [&](JSValueConst f) { return getNum(js, f, &c.start); })) return false;
-    if (!field(js, v, 94, [&](JSValueConst f) { return getNum(js, f, &c.end); })) return false;
+    if (!field(js, v, 95, [&](JSValueConst f) { return getNum(js, f, &c.start); })) return false;
+    if (!field(js, v, 96, [&](JSValueConst f) { return getNum(js, f, &c.end); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfCodeTextEdit& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 93, newNum(js, c.start));
-    put(js, o, 94, newNum(js, c.end));
+    put(js, o, 95, newNum(js, c.start));
+    put(js, o, 96, newNum(js, c.end));
     put(js, o, 26, newStr(js, c.text, c.textLength));
     return o;
 }
@@ -4372,14 +4378,14 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_CODE_EVENT;
     if (!isObjectArg(js, v, "CodeEvent")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 13, [&](JSValueConst f) { return getEnum(js, f, kE_RfCodeEventType, &c.type); })) return false;
-    if (!field(js, v, 45, [&](JSValueConst f) { return getNum(js, f, &c.offset); })) return false;
-    if (!field(js, v, 247, [&](JSValueConst f) { return getNum(js, f, &c.removed); })) return false;
-    if (!field(js, v, 93, [&](JSValueConst f) { return toC(js, f, c.start, s); })) return false;
-    if (!field(js, v, 94, [&](JSValueConst f) { return toC(js, f, c.end, s); })) return false;
-    if (!field(js, v, 248, [&](JSValueConst f) { return getNum(js, f, &c.startUtf16); })) return false;
-    if (!field(js, v, 249, [&](JSValueConst f) { return getNum(js, f, &c.endUtf16); })) return false;
-    if (!field(js, v, 240, [&](JSValueConst f) { return getNum(js, f, &c.line); })) return false;
-    if (!field(js, v, 250, [&](JSValueConst f) { return getNum(js, f, &c.trigger); })) return false;
+    if (!field(js, v, 47, [&](JSValueConst f) { return getNum(js, f, &c.offset); })) return false;
+    if (!field(js, v, 249, [&](JSValueConst f) { return getNum(js, f, &c.removed); })) return false;
+    if (!field(js, v, 95, [&](JSValueConst f) { return toC(js, f, c.start, s); })) return false;
+    if (!field(js, v, 96, [&](JSValueConst f) { return toC(js, f, c.end, s); })) return false;
+    if (!field(js, v, 250, [&](JSValueConst f) { return getNum(js, f, &c.startUtf16); })) return false;
+    if (!field(js, v, 251, [&](JSValueConst f) { return getNum(js, f, &c.endUtf16); })) return false;
+    if (!field(js, v, 242, [&](JSValueConst f) { return getNum(js, f, &c.line); })) return false;
+    if (!field(js, v, 252, [&](JSValueConst f) { return getNum(js, f, &c.trigger); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
     return true;
 }
@@ -4387,14 +4393,14 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfCodeEvent& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 13, newEnum(js, kE_RfCodeEventType, (int32_t)(c.type)));
-    put(js, o, 45, newNum(js, c.offset));
-    put(js, o, 247, newNum(js, c.removed));
-    put(js, o, 93, fromC(js, c.start));
-    put(js, o, 94, fromC(js, c.end));
-    put(js, o, 248, newNum(js, c.startUtf16));
-    put(js, o, 249, newNum(js, c.endUtf16));
-    put(js, o, 240, newNum(js, c.line));
-    put(js, o, 250, newNum(js, c.trigger));
+    put(js, o, 47, newNum(js, c.offset));
+    put(js, o, 249, newNum(js, c.removed));
+    put(js, o, 95, fromC(js, c.start));
+    put(js, o, 96, fromC(js, c.end));
+    put(js, o, 250, newNum(js, c.startUtf16));
+    put(js, o, 251, newNum(js, c.endUtf16));
+    put(js, o, 242, newNum(js, c.line));
+    put(js, o, 252, newNum(js, c.trigger));
     put(js, o, 26, newStr(js, c.text, c.textLength));
     return o;
 }
@@ -4405,28 +4411,28 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_GRID_COLUMN;
     if (!isObjectArg(js, v, "GridColumn")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 17, [&](JSValueConst f) { return getStr(js, f, s, &c.key, &c.keyLength); })) return false;
-    if (!field(js, v, 170, [&](JSValueConst f) { return getStr(js, f, s, &c.title, &c.titleLength); })) return false;
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfGridColumnKind, &c.kind); })) return false;
+    if (!field(js, v, 172, [&](JSValueConst f) { return getStr(js, f, s, &c.title, &c.titleLength); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfGridColumnKind, &c.kind); })) return false;
     if (!field(js, v, 8, [&](JSValueConst f) { return getFlags(js, f, kE_RfGridColumnFlags, &c.flags); })) return false;
     if (!field(js, v, 11, [&](JSValueConst f) { return getNum(js, f, &c.width); })) return false;
-    if (!field(js, v, 105, [&](JSValueConst f) { return getNum(js, f, &c.precision); })) return false;
-    if (!field(js, v, 107, [&](JSValueConst f) { return getStr(js, f, s, &c.options, &c.optionsLength); })) return false;
-    if (!field(js, v, 251, [&](JSValueConst f) { return getStr(js, f, s, &c.prefix, &c.prefixLength); })) return false;
-    if (!field(js, v, 252, [&](JSValueConst f) { return getStr(js, f, s, &c.suffix, &c.suffixLength); })) return false;
+    if (!field(js, v, 107, [&](JSValueConst f) { return getNum(js, f, &c.precision); })) return false;
+    if (!field(js, v, 109, [&](JSValueConst f) { return getStr(js, f, s, &c.options, &c.optionsLength); })) return false;
+    if (!field(js, v, 253, [&](JSValueConst f) { return getStr(js, f, s, &c.prefix, &c.prefixLength); })) return false;
+    if (!field(js, v, 254, [&](JSValueConst f) { return getStr(js, f, s, &c.suffix, &c.suffixLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfGridColumn& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 17, newStr(js, c.key, c.keyLength));
-    put(js, o, 170, newStr(js, c.title, c.titleLength));
-    put(js, o, 56, newEnum(js, kE_RfGridColumnKind, (int32_t)(c.kind)));
+    put(js, o, 172, newStr(js, c.title, c.titleLength));
+    put(js, o, 58, newEnum(js, kE_RfGridColumnKind, (int32_t)(c.kind)));
     put(js, o, 8, newNum(js, c.flags));
     put(js, o, 11, newNum(js, c.width));
-    put(js, o, 105, newNum(js, c.precision));
-    put(js, o, 107, newStr(js, c.options, c.optionsLength));
-    put(js, o, 251, newStr(js, c.prefix, c.prefixLength));
-    put(js, o, 252, newStr(js, c.suffix, c.suffixLength));
+    put(js, o, 107, newNum(js, c.precision));
+    put(js, o, 109, newStr(js, c.options, c.optionsLength));
+    put(js, o, 253, newStr(js, c.prefix, c.prefixLength));
+    put(js, o, 254, newStr(js, c.suffix, c.suffixLength));
     return o;
 }
 
@@ -4436,30 +4442,30 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_GRID_EVENT;
     if (!isObjectArg(js, v, "GridEvent")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 13, [&](JSValueConst f) { return getEnum(js, f, kE_RfGridEventType, &c.type); })) return false;
-    if (!field(js, v, 253, [&](JSValueConst f) { return getNum(js, f, &c.row); })) return false;
-    if (!field(js, v, 254, [&](JSValueConst f) { return getNum(js, f, &c.dataRow); })) return false;
-    if (!field(js, v, 241, [&](JSValueConst f) { return getNum(js, f, &c.column); })) return false;
-    if (!field(js, v, 151, [&](JSValueConst f) { return getNum(js, f, &c.index); })) return false;
-    if (!field(js, v, 255, [&](JSValueConst f) { return getBool(js, f, &c.collapsed); })) return false;
-    if (!field(js, v, 256, [&](JSValueConst f) { return getEnum(js, f, kE_RfGridSortOrder, &c.sortOrder); })) return false;
-    if (!field(js, v, 65, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
-    if (!field(js, v, 222, [&](JSValueConst f) { return toC(js, f, c.oldValue, s); })) return false;
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 255, [&](JSValueConst f) { return getNum(js, f, &c.row); })) return false;
+    if (!field(js, v, 256, [&](JSValueConst f) { return getNum(js, f, &c.dataRow); })) return false;
+    if (!field(js, v, 243, [&](JSValueConst f) { return getNum(js, f, &c.column); })) return false;
+    if (!field(js, v, 153, [&](JSValueConst f) { return getNum(js, f, &c.index); })) return false;
+    if (!field(js, v, 257, [&](JSValueConst f) { return getBool(js, f, &c.collapsed); })) return false;
+    if (!field(js, v, 258, [&](JSValueConst f) { return getEnum(js, f, kE_RfGridSortOrder, &c.sortOrder); })) return false;
+    if (!field(js, v, 67, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
+    if (!field(js, v, 224, [&](JSValueConst f) { return toC(js, f, c.oldValue, s); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfGridEvent& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 13, newEnum(js, kE_RfGridEventType, (int32_t)(c.type)));
-    put(js, o, 253, newNum(js, c.row));
-    put(js, o, 254, newNum(js, c.dataRow));
-    put(js, o, 241, newNum(js, c.column));
-    put(js, o, 151, newNum(js, c.index));
-    put(js, o, 255, JS_NewBool(js, (c.collapsed) != 0));
-    put(js, o, 256, newEnum(js, kE_RfGridSortOrder, (int32_t)(c.sortOrder)));
-    put(js, o, 65, fromC(js, c.value));
-    put(js, o, 222, fromC(js, c.oldValue));
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
+    put(js, o, 255, newNum(js, c.row));
+    put(js, o, 256, newNum(js, c.dataRow));
+    put(js, o, 243, newNum(js, c.column));
+    put(js, o, 153, newNum(js, c.index));
+    put(js, o, 257, JS_NewBool(js, (c.collapsed) != 0));
+    put(js, o, 258, newEnum(js, kE_RfGridSortOrder, (int32_t)(c.sortOrder)));
+    put(js, o, 67, fromC(js, c.value));
+    put(js, o, 224, fromC(js, c.oldValue));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
     return o;
 }
 
@@ -4467,20 +4473,20 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfGridRange& c, Scratch& s) {
     c = RfGridRange{};
     if (!isObjectArg(js, v, "GridRange")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 257, [&](JSValueConst f) { return getNum(js, f, &c.row0); })) return false;
-    if (!field(js, v, 258, [&](JSValueConst f) { return getNum(js, f, &c.row1); })) return false;
-    if (!field(js, v, 259, [&](JSValueConst f) { return getNum(js, f, &c.column0); })) return false;
-    if (!field(js, v, 260, [&](JSValueConst f) { return getNum(js, f, &c.column1); })) return false;
+    if (!field(js, v, 259, [&](JSValueConst f) { return getNum(js, f, &c.row0); })) return false;
+    if (!field(js, v, 260, [&](JSValueConst f) { return getNum(js, f, &c.row1); })) return false;
+    if (!field(js, v, 261, [&](JSValueConst f) { return getNum(js, f, &c.column0); })) return false;
+    if (!field(js, v, 262, [&](JSValueConst f) { return getNum(js, f, &c.column1); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfGridRange& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 257, newNum(js, c.row0));
-    put(js, o, 258, newNum(js, c.row1));
-    put(js, o, 259, newNum(js, c.column0));
-    put(js, o, 260, newNum(js, c.column1));
+    put(js, o, 259, newNum(js, c.row0));
+    put(js, o, 260, newNum(js, c.row1));
+    put(js, o, 261, newNum(js, c.column0));
+    put(js, o, 262, newNum(js, c.column1));
     return o;
 }
 
@@ -4489,25 +4495,25 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfUndoState{};
     c.sType = RF_STRUCTURE_TYPE_UNDO_STATE;
     if (!isObjectArg(js, v, "UndoState")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 261, [&](JSValueConst f) { return getBool(js, f, &c.canUndo); })) return false;
-    if (!field(js, v, 262, [&](JSValueConst f) { return getBool(js, f, &c.canRedo); })) return false;
-    if (!field(js, v, 263, [&](JSValueConst f) { return getBool(js, f, &c.clean); })) return false;
-    if (!field(js, v, 264, [&](JSValueConst f) { return getStr(js, f, s, &c.undoLabel, &c.undoLabelLength); })) return false;
-    if (!field(js, v, 265, [&](JSValueConst f) { return getStr(js, f, s, &c.redoLabel, &c.redoLabelLength); })) return false;
-    if (!field(js, v, 266, [&](JSValueConst f) { return getNum(js, f, &c.undoCount); })) return false;
-    if (!field(js, v, 267, [&](JSValueConst f) { return getNum(js, f, &c.redoCount); })) return false;
+    if (!field(js, v, 263, [&](JSValueConst f) { return getBool(js, f, &c.canUndo); })) return false;
+    if (!field(js, v, 264, [&](JSValueConst f) { return getBool(js, f, &c.canRedo); })) return false;
+    if (!field(js, v, 265, [&](JSValueConst f) { return getBool(js, f, &c.clean); })) return false;
+    if (!field(js, v, 266, [&](JSValueConst f) { return getStr(js, f, s, &c.undoLabel, &c.undoLabelLength); })) return false;
+    if (!field(js, v, 267, [&](JSValueConst f) { return getStr(js, f, s, &c.redoLabel, &c.redoLabelLength); })) return false;
+    if (!field(js, v, 268, [&](JSValueConst f) { return getNum(js, f, &c.undoCount); })) return false;
+    if (!field(js, v, 269, [&](JSValueConst f) { return getNum(js, f, &c.redoCount); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfUndoState& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 261, JS_NewBool(js, (c.canUndo) != 0));
-    put(js, o, 262, JS_NewBool(js, (c.canRedo) != 0));
-    put(js, o, 263, JS_NewBool(js, (c.clean) != 0));
-    put(js, o, 264, newStr(js, c.undoLabel, c.undoLabelLength));
-    put(js, o, 265, newStr(js, c.redoLabel, c.redoLabelLength));
-    put(js, o, 266, newNum(js, c.undoCount));
-    put(js, o, 267, newNum(js, c.redoCount));
+    put(js, o, 263, JS_NewBool(js, (c.canUndo) != 0));
+    put(js, o, 264, JS_NewBool(js, (c.canRedo) != 0));
+    put(js, o, 265, JS_NewBool(js, (c.clean) != 0));
+    put(js, o, 266, newStr(js, c.undoLabel, c.undoLabelLength));
+    put(js, o, 267, newStr(js, c.redoLabel, c.redoLabelLength));
+    put(js, o, 268, newNum(js, c.undoCount));
+    put(js, o, 269, newNum(js, c.redoCount));
     return o;
 }
 
@@ -4516,21 +4522,21 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfDiagnostic{};
     c.sType = RF_STRUCTURE_TYPE_DIAGNOSTIC;
     if (!isObjectArg(js, v, "Diagnostic")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 242, [&](JSValueConst f) { return getEnum(js, f, kE_RfSeverity, &c.severity); })) return false;
-    if (!field(js, v, 268, [&](JSValueConst f) { return getNum(js, f, &c.owner); })) return false;
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 244, [&](JSValueConst f) { return getEnum(js, f, kE_RfSeverity, &c.severity); })) return false;
+    if (!field(js, v, 270, [&](JSValueConst f) { return getNum(js, f, &c.owner); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
     if (!field(js, v, 13, [&](JSValueConst f) { return getNum(js, f, &c.type); })) return false;
-    if (!field(js, v, 243, [&](JSValueConst f) { return getStr(js, f, s, &c.message, &c.messageLength); })) return false;
+    if (!field(js, v, 245, [&](JSValueConst f) { return getStr(js, f, s, &c.message, &c.messageLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfDiagnostic& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 242, newEnum(js, kE_RfSeverity, (int32_t)(c.severity)));
-    put(js, o, 268, newNum(js, c.owner));
-    put(js, o, 49, newNode(js, c.node));
+    put(js, o, 244, newEnum(js, kE_RfSeverity, (int32_t)(c.severity)));
+    put(js, o, 270, newNum(js, c.owner));
+    put(js, o, 51, newNode(js, c.node));
     put(js, o, 13, newNum(js, c.type));
-    put(js, o, 243, newStr(js, c.message, c.messageLength));
+    put(js, o, 245, newStr(js, c.message, c.messageLength));
     return o;
 }
 
@@ -4539,37 +4545,37 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfScriptInfo{};
     c.sType = RF_STRUCTURE_TYPE_SCRIPT_INFO;
     if (!isObjectArg(js, v, "ScriptInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 269, [&](JSValueConst f) { return getNum(js, f, &c.script); })) return false;
+    if (!field(js, v, 271, [&](JSValueConst f) { return getNum(js, f, &c.script); })) return false;
     if (!field(js, v, 13, [&](JSValueConst f) { return getStr(js, f, s, &c.type, &c.typeLength); })) return false;
-    if (!field(js, v, 244, [&](JSValueConst f) { return getStr(js, f, s, &c.source, &c.sourceLength); })) return false;
-    if (!field(js, v, 270, [&](JSValueConst f) { return getStr(js, f, s, &c.file, &c.fileLength); })) return false;
-    if (!field(js, v, 240, [&](JSValueConst f) { return getNum(js, f, &c.line); })) return false;
-    if (!field(js, v, 241, [&](JSValueConst f) { return getNum(js, f, &c.column); })) return false;
-    if (!field(js, v, 220, [&](JSValueConst f) { return getNum(js, f, &c.component); })) return false;
-    if (!field(js, v, 271, [&](JSValueConst f) { return getNode(js, f, &c.root); })) return false;
-    if (!field(js, v, 272, [&](JSValueConst f) { return getNode(js, f, &c.document); })) return false;
-    if (!field(js, v, 268, [&](JSValueConst f) { return getNum(js, f, &c.owner); })) return false;
-    if (!field(js, v, 273, [&](JSValueConst f) { return getBool(js, f, &c.external); })) return false;
-    if (!field(js, v, 212, [&](JSValueConst f) { return getBool(js, f, &c.running); })) return false;
-    if (!field(js, v, 274, [&](JSValueConst f) { return getEnum(js, f, kE_RfScriptTiming, &c.timing); })) return false;
+    if (!field(js, v, 246, [&](JSValueConst f) { return getStr(js, f, s, &c.source, &c.sourceLength); })) return false;
+    if (!field(js, v, 272, [&](JSValueConst f) { return getStr(js, f, s, &c.file, &c.fileLength); })) return false;
+    if (!field(js, v, 242, [&](JSValueConst f) { return getNum(js, f, &c.line); })) return false;
+    if (!field(js, v, 243, [&](JSValueConst f) { return getNum(js, f, &c.column); })) return false;
+    if (!field(js, v, 222, [&](JSValueConst f) { return getNum(js, f, &c.component); })) return false;
+    if (!field(js, v, 273, [&](JSValueConst f) { return getNode(js, f, &c.root); })) return false;
+    if (!field(js, v, 274, [&](JSValueConst f) { return getNode(js, f, &c.document); })) return false;
+    if (!field(js, v, 270, [&](JSValueConst f) { return getNum(js, f, &c.owner); })) return false;
+    if (!field(js, v, 275, [&](JSValueConst f) { return getBool(js, f, &c.external); })) return false;
+    if (!field(js, v, 214, [&](JSValueConst f) { return getBool(js, f, &c.running); })) return false;
+    if (!field(js, v, 276, [&](JSValueConst f) { return getEnum(js, f, kE_RfScriptTiming, &c.timing); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfScriptInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 269, newNum(js, c.script));
+    put(js, o, 271, newNum(js, c.script));
     put(js, o, 13, newStr(js, c.type, c.typeLength));
-    put(js, o, 244, newStr(js, c.source, c.sourceLength));
-    put(js, o, 270, newStr(js, c.file, c.fileLength));
-    put(js, o, 240, newNum(js, c.line));
-    put(js, o, 241, newNum(js, c.column));
-    put(js, o, 220, newNum(js, c.component));
-    put(js, o, 271, newNode(js, c.root));
-    put(js, o, 272, newNode(js, c.document));
-    put(js, o, 268, newNum(js, c.owner));
-    put(js, o, 273, JS_NewBool(js, (c.external) != 0));
-    put(js, o, 212, JS_NewBool(js, (c.running) != 0));
-    put(js, o, 274, newEnum(js, kE_RfScriptTiming, (int32_t)(c.timing)));
+    put(js, o, 246, newStr(js, c.source, c.sourceLength));
+    put(js, o, 272, newStr(js, c.file, c.fileLength));
+    put(js, o, 242, newNum(js, c.line));
+    put(js, o, 243, newNum(js, c.column));
+    put(js, o, 222, newNum(js, c.component));
+    put(js, o, 273, newNode(js, c.root));
+    put(js, o, 274, newNode(js, c.document));
+    put(js, o, 270, newNum(js, c.owner));
+    put(js, o, 275, JS_NewBool(js, (c.external) != 0));
+    put(js, o, 214, JS_NewBool(js, (c.running) != 0));
+    put(js, o, 276, newEnum(js, kE_RfScriptTiming, (int32_t)(c.timing)));
     return o;
 }
 
@@ -4578,21 +4584,21 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfScriptDiagnostic{};
     c.sType = RF_STRUCTURE_TYPE_SCRIPT_DIAGNOSTIC;
     if (!isObjectArg(js, v, "ScriptDiagnostic")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 242, [&](JSValueConst f) { return getEnum(js, f, kE_RfSeverity, &c.severity); })) return false;
-    if (!field(js, v, 240, [&](JSValueConst f) { return getNum(js, f, &c.line); })) return false;
-    if (!field(js, v, 241, [&](JSValueConst f) { return getNum(js, f, &c.column); })) return false;
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
-    if (!field(js, v, 243, [&](JSValueConst f) { return getStr(js, f, s, &c.message, &c.messageLength); })) return false;
+    if (!field(js, v, 244, [&](JSValueConst f) { return getEnum(js, f, kE_RfSeverity, &c.severity); })) return false;
+    if (!field(js, v, 242, [&](JSValueConst f) { return getNum(js, f, &c.line); })) return false;
+    if (!field(js, v, 243, [&](JSValueConst f) { return getNum(js, f, &c.column); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 245, [&](JSValueConst f) { return getStr(js, f, s, &c.message, &c.messageLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfScriptDiagnostic& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 242, newEnum(js, kE_RfSeverity, (int32_t)(c.severity)));
-    put(js, o, 240, newNum(js, c.line));
-    put(js, o, 241, newNum(js, c.column));
-    put(js, o, 49, newNode(js, c.node));
-    put(js, o, 243, newStr(js, c.message, c.messageLength));
+    put(js, o, 244, newEnum(js, kE_RfSeverity, (int32_t)(c.severity)));
+    put(js, o, 242, newNum(js, c.line));
+    put(js, o, 243, newNum(js, c.column));
+    put(js, o, 51, newNode(js, c.node));
+    put(js, o, 245, newStr(js, c.message, c.messageLength));
     return o;
 }
 
@@ -4601,23 +4607,23 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfScriptQuery{};
     c.sType = RF_STRUCTURE_TYPE_SCRIPT_QUERY;
     if (!isObjectArg(js, v, "ScriptQuery")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 269, [&](JSValueConst f) { return getNum(js, f, &c.script); })) return false;
+    if (!field(js, v, 271, [&](JSValueConst f) { return getNum(js, f, &c.script); })) return false;
     if (!field(js, v, 13, [&](JSValueConst f) { return getStr(js, f, s, &c.type, &c.typeLength); })) return false;
-    if (!field(js, v, 270, [&](JSValueConst f) { return getStr(js, f, s, &c.file, &c.fileLength); })) return false;
+    if (!field(js, v, 272, [&](JSValueConst f) { return getStr(js, f, s, &c.file, &c.fileLength); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
-    if (!field(js, v, 45, [&](JSValueConst f) { return getNum(js, f, &c.offset); })) return false;
-    if (!field(js, v, 250, [&](JSValueConst f) { return getNum(js, f, &c.trigger); })) return false;
+    if (!field(js, v, 47, [&](JSValueConst f) { return getNum(js, f, &c.offset); })) return false;
+    if (!field(js, v, 252, [&](JSValueConst f) { return getNum(js, f, &c.trigger); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfScriptQuery& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 269, newNum(js, c.script));
+    put(js, o, 271, newNum(js, c.script));
     put(js, o, 13, newStr(js, c.type, c.typeLength));
-    put(js, o, 270, newStr(js, c.file, c.fileLength));
+    put(js, o, 272, newStr(js, c.file, c.fileLength));
     put(js, o, 26, newStr(js, c.text, c.textLength));
-    put(js, o, 45, newNum(js, c.offset));
-    put(js, o, 250, newNum(js, c.trigger));
+    put(js, o, 47, newNum(js, c.offset));
+    put(js, o, 252, newNum(js, c.trigger));
     return o;
 }
 
@@ -4626,33 +4632,33 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfScriptAnswer{};
     c.sType = RF_STRUCTURE_TYPE_SCRIPT_ANSWER;
     if (!isObjectArg(js, v, "ScriptAnswer")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfScriptAnswerKind, &c.kind); })) return false;
-    if (!field(js, v, 275, [&](JSValueConst f) { return getEnum(js, f, kE_RfScriptItemKind, &c.itemKind); })) return false;
-    if (!field(js, v, 99, [&](JSValueConst f) { return getStr(js, f, s, &c.label, &c.labelLength); })) return false;
-    if (!field(js, v, 276, [&](JSValueConst f) { return getStr(js, f, s, &c.detail, &c.detailLength); })) return false;
-    if (!field(js, v, 277, [&](JSValueConst f) { return getStr(js, f, s, &c.insert, &c.insertLength); })) return false;
-    if (!field(js, v, 69, [&](JSValueConst f) { return getStr(js, f, s, &c.doc, &c.docLength); })) return false;
-    if (!field(js, v, 93, [&](JSValueConst f) { return getNum(js, f, &c.start); })) return false;
-    if (!field(js, v, 94, [&](JSValueConst f) { return getNum(js, f, &c.end); })) return false;
-    if (!field(js, v, 278, [&](JSValueConst f) { return getNum(js, f, &c.caretBack); })) return false;
-    if (!field(js, v, 279, [&](JSValueConst f) { return getArray(js, f, s, &c.pParamRanges, [&](size_t k) { c.paramRangeCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
-    if (!field(js, v, 280, [&](JSValueConst f) { return getNum(js, f, &c.activeParam); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfScriptAnswerKind, &c.kind); })) return false;
+    if (!field(js, v, 277, [&](JSValueConst f) { return getEnum(js, f, kE_RfScriptItemKind, &c.itemKind); })) return false;
+    if (!field(js, v, 101, [&](JSValueConst f) { return getStr(js, f, s, &c.label, &c.labelLength); })) return false;
+    if (!field(js, v, 278, [&](JSValueConst f) { return getStr(js, f, s, &c.detail, &c.detailLength); })) return false;
+    if (!field(js, v, 279, [&](JSValueConst f) { return getStr(js, f, s, &c.insert, &c.insertLength); })) return false;
+    if (!field(js, v, 71, [&](JSValueConst f) { return getStr(js, f, s, &c.doc, &c.docLength); })) return false;
+    if (!field(js, v, 95, [&](JSValueConst f) { return getNum(js, f, &c.start); })) return false;
+    if (!field(js, v, 96, [&](JSValueConst f) { return getNum(js, f, &c.end); })) return false;
+    if (!field(js, v, 280, [&](JSValueConst f) { return getNum(js, f, &c.caretBack); })) return false;
+    if (!field(js, v, 281, [&](JSValueConst f) { return getArray(js, f, s, &c.pParamRanges, [&](size_t k) { c.paramRangeCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 282, [&](JSValueConst f) { return getNum(js, f, &c.activeParam); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfScriptAnswer& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 56, newEnum(js, kE_RfScriptAnswerKind, (int32_t)(c.kind)));
-    put(js, o, 275, newEnum(js, kE_RfScriptItemKind, (int32_t)(c.itemKind)));
-    put(js, o, 99, newStr(js, c.label, c.labelLength));
-    put(js, o, 276, newStr(js, c.detail, c.detailLength));
-    put(js, o, 277, newStr(js, c.insert, c.insertLength));
-    put(js, o, 69, newStr(js, c.doc, c.docLength));
-    put(js, o, 93, newNum(js, c.start));
-    put(js, o, 94, newNum(js, c.end));
-    put(js, o, 278, newNum(js, c.caretBack));
-    put(js, o, 279, newArray(js, c.pParamRanges, (size_t)c.paramRangeCount, [&](const auto& e) { return newNum(js, e); }));
-    put(js, o, 280, newNum(js, c.activeParam));
+    put(js, o, 58, newEnum(js, kE_RfScriptAnswerKind, (int32_t)(c.kind)));
+    put(js, o, 277, newEnum(js, kE_RfScriptItemKind, (int32_t)(c.itemKind)));
+    put(js, o, 101, newStr(js, c.label, c.labelLength));
+    put(js, o, 278, newStr(js, c.detail, c.detailLength));
+    put(js, o, 279, newStr(js, c.insert, c.insertLength));
+    put(js, o, 71, newStr(js, c.doc, c.docLength));
+    put(js, o, 95, newNum(js, c.start));
+    put(js, o, 96, newNum(js, c.end));
+    put(js, o, 280, newNum(js, c.caretBack));
+    put(js, o, 281, newArray(js, c.pParamRanges, (size_t)c.paramRangeCount, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 282, newNum(js, c.activeParam));
     return o;
 }
 
@@ -4661,27 +4667,27 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfScriptCompileInfo{};
     c.sType = RF_STRUCTURE_TYPE_SCRIPT_COMPILE_INFO;
     if (!isObjectArg(js, v, "ScriptCompileInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 203, [&](JSValueConst f) { return getEnum(js, f, kE_RfScriptCompileMode, &c.mode); })) return false;
-    if (!field(js, v, 269, [&](JSValueConst f) { return getNum(js, f, &c.script); })) return false;
+    if (!field(js, v, 205, [&](JSValueConst f) { return getEnum(js, f, kE_RfScriptCompileMode, &c.mode); })) return false;
+    if (!field(js, v, 271, [&](JSValueConst f) { return getNum(js, f, &c.script); })) return false;
     if (!field(js, v, 13, [&](JSValueConst f) { return getStr(js, f, s, &c.type, &c.typeLength); })) return false;
-    if (!field(js, v, 244, [&](JSValueConst f) { return getStr(js, f, s, &c.source, &c.sourceLength); })) return false;
-    if (!field(js, v, 270, [&](JSValueConst f) { return getStr(js, f, s, &c.file, &c.fileLength); })) return false;
-    if (!field(js, v, 240, [&](JSValueConst f) { return getNum(js, f, &c.line); })) return false;
-    if (!field(js, v, 241, [&](JSValueConst f) { return getNum(js, f, &c.column); })) return false;
-    if (!field(js, v, 281, [&](JSValueConst f) { return getArray(js, f, s, &c.pCached, [&](size_t k) { c.cachedSize = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 246, [&](JSValueConst f) { return getStr(js, f, s, &c.source, &c.sourceLength); })) return false;
+    if (!field(js, v, 272, [&](JSValueConst f) { return getStr(js, f, s, &c.file, &c.fileLength); })) return false;
+    if (!field(js, v, 242, [&](JSValueConst f) { return getNum(js, f, &c.line); })) return false;
+    if (!field(js, v, 243, [&](JSValueConst f) { return getNum(js, f, &c.column); })) return false;
+    if (!field(js, v, 283, [&](JSValueConst f) { return getArray(js, f, s, &c.pCached, [&](size_t k) { c.cachedSize = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfScriptCompileInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 203, newEnum(js, kE_RfScriptCompileMode, (int32_t)(c.mode)));
-    put(js, o, 269, newNum(js, c.script));
+    put(js, o, 205, newEnum(js, kE_RfScriptCompileMode, (int32_t)(c.mode)));
+    put(js, o, 271, newNum(js, c.script));
     put(js, o, 13, newStr(js, c.type, c.typeLength));
-    put(js, o, 244, newStr(js, c.source, c.sourceLength));
-    put(js, o, 270, newStr(js, c.file, c.fileLength));
-    put(js, o, 240, newNum(js, c.line));
-    put(js, o, 241, newNum(js, c.column));
-    put(js, o, 281, newArray(js, c.pCached, (size_t)c.cachedSize, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 246, newStr(js, c.source, c.sourceLength));
+    put(js, o, 272, newStr(js, c.file, c.fileLength));
+    put(js, o, 242, newNum(js, c.line));
+    put(js, o, 243, newNum(js, c.column));
+    put(js, o, 283, newArray(js, c.pCached, (size_t)c.cachedSize, [&](const auto& e) { return newNum(js, e); }));
     return o;
 }
 
@@ -4690,15 +4696,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfScriptArtifact{};
     c.sType = RF_STRUCTURE_TYPE_SCRIPT_ARTIFACT;
     if (!isObjectArg(js, v, "ScriptArtifact")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 81, [&](JSValueConst f) { return getArray(js, f, s, &c.pData, [&](size_t k) { c.dataSize = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
-    if (!field(js, v, 282, [&](JSValueConst f) { return getArray(js, f, s, &c.pDiagnostics, [&](size_t k) { c.diagnosticCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 83, [&](JSValueConst f) { return getArray(js, f, s, &c.pData, [&](size_t k) { c.dataSize = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 284, [&](JSValueConst f) { return getArray(js, f, s, &c.pDiagnostics, [&](size_t k) { c.diagnosticCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfScriptArtifact& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 81, newArray(js, c.pData, (size_t)c.dataSize, [&](const auto& e) { return newNum(js, e); }));
-    put(js, o, 282, newArray(js, c.pDiagnostics, (size_t)c.diagnosticCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 83, newArray(js, c.pData, (size_t)c.dataSize, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 284, newArray(js, c.pDiagnostics, (size_t)c.diagnosticCount, [&](const auto& e) { return fromC(js, e); }));
     return o;
 }
 
@@ -4707,13 +4713,13 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfCompileScriptsInfo{};
     c.sType = RF_STRUCTURE_TYPE_COMPILE_SCRIPTS_INFO;
     if (!isObjectArg(js, v, "CompileScriptsInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 283, [&](JSValueConst f) { return getStr(js, f, s, &c.outputDirectory, &c.outputDirectoryLength); })) return false;
+    if (!field(js, v, 285, [&](JSValueConst f) { return getStr(js, f, s, &c.outputDirectory, &c.outputDirectoryLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfCompileScriptsInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 283, newStr(js, c.outputDirectory, c.outputDirectoryLength));
+    put(js, o, 285, newStr(js, c.outputDirectory, c.outputDirectoryLength));
     return o;
 }
 
@@ -4722,15 +4728,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfCodeEditorScriptInfo{};
     c.sType = RF_STRUCTURE_TYPE_CODE_EDITOR_SCRIPT_INFO;
     if (!isObjectArg(js, v, "CodeEditorScriptInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 269, [&](JSValueConst f) { return getNum(js, f, &c.script); })) return false;
-    if (!field(js, v, 270, [&](JSValueConst f) { return getStr(js, f, s, &c.file, &c.fileLength); })) return false;
+    if (!field(js, v, 271, [&](JSValueConst f) { return getNum(js, f, &c.script); })) return false;
+    if (!field(js, v, 272, [&](JSValueConst f) { return getStr(js, f, s, &c.file, &c.fileLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfCodeEditorScriptInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 269, newNum(js, c.script));
-    put(js, o, 270, newStr(js, c.file, c.fileLength));
+    put(js, o, 271, newNum(js, c.script));
+    put(js, o, 272, newStr(js, c.file, c.fileLength));
     return o;
 }
 
@@ -4740,16 +4746,16 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_WIDGET_PROBLEM;
     if (!isObjectArg(js, v, "WidgetProblem")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 13, [&](JSValueConst f) { return getStr(js, f, s, &c.type, &c.typeLength); })) return false;
-    if (!field(js, v, 284, [&](JSValueConst f) { return getEnum(js, f, kE_RfWidgetRule, &c.rule); })) return false;
-    if (!field(js, v, 243, [&](JSValueConst f) { return getStr(js, f, s, &c.message, &c.messageLength); })) return false;
+    if (!field(js, v, 286, [&](JSValueConst f) { return getEnum(js, f, kE_RfWidgetRule, &c.rule); })) return false;
+    if (!field(js, v, 245, [&](JSValueConst f) { return getStr(js, f, s, &c.message, &c.messageLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfWidgetProblem& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 13, newStr(js, c.type, c.typeLength));
-    put(js, o, 284, newEnum(js, kE_RfWidgetRule, (int32_t)(c.rule)));
-    put(js, o, 243, newStr(js, c.message, c.messageLength));
+    put(js, o, 286, newEnum(js, kE_RfWidgetRule, (int32_t)(c.rule)));
+    put(js, o, 245, newStr(js, c.message, c.messageLength));
     return o;
 }
 
@@ -4758,14 +4764,14 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfPluginLoadInfo{};
     c.sType = RF_STRUCTURE_TYPE_PLUGIN_LOAD_INFO;
     if (!isObjectArg(js, v, "PluginLoadInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 119, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
+    if (!field(js, v, 121, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
     if (!field(js, v, 8, [&](JSValueConst f) { return getFlags(js, f, kE_RfPluginLoadFlags, &c.flags); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfPluginLoadInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 119, newStr(js, c.path, c.pathLength));
+    put(js, o, 121, newStr(js, c.path, c.pathLength));
     put(js, o, 8, newNum(js, c.flags));
     return o;
 }
@@ -4775,25 +4781,25 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfPluginState{};
     c.sType = RF_STRUCTURE_TYPE_PLUGIN_STATE;
     if (!isObjectArg(js, v, "PluginState")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 168, [&](JSValueConst f) { return getStr(js, f, s, &c.version, &c.versionLength); })) return false;
-    if (!field(js, v, 119, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
-    if (!field(js, v, 285, [&](JSValueConst f) { return getStr(js, f, s, &c.widgets, &c.widgetsLength); })) return false;
-    if (!field(js, v, 286, [&](JSValueConst f) { return getStr(js, f, s, &c.providers, &c.providersLength); })) return false;
-    if (!field(js, v, 268, [&](JSValueConst f) { return getNum(js, f, &c.owner); })) return false;
-    if (!field(js, v, 287, [&](JSValueConst f) { return getBool(js, f, &c.dynamic); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 170, [&](JSValueConst f) { return getStr(js, f, s, &c.version, &c.versionLength); })) return false;
+    if (!field(js, v, 121, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
+    if (!field(js, v, 287, [&](JSValueConst f) { return getStr(js, f, s, &c.widgets, &c.widgetsLength); })) return false;
+    if (!field(js, v, 288, [&](JSValueConst f) { return getStr(js, f, s, &c.providers, &c.providersLength); })) return false;
+    if (!field(js, v, 270, [&](JSValueConst f) { return getNum(js, f, &c.owner); })) return false;
+    if (!field(js, v, 289, [&](JSValueConst f) { return getBool(js, f, &c.dynamic); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfPluginState& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 168, newStr(js, c.version, c.versionLength));
-    put(js, o, 119, newStr(js, c.path, c.pathLength));
-    put(js, o, 285, newStr(js, c.widgets, c.widgetsLength));
-    put(js, o, 286, newStr(js, c.providers, c.providersLength));
-    put(js, o, 268, newNum(js, c.owner));
-    put(js, o, 287, JS_NewBool(js, (c.dynamic) != 0));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 170, newStr(js, c.version, c.versionLength));
+    put(js, o, 121, newStr(js, c.path, c.pathLength));
+    put(js, o, 287, newStr(js, c.widgets, c.widgetsLength));
+    put(js, o, 288, newStr(js, c.providers, c.providersLength));
+    put(js, o, 270, newNum(js, c.owner));
+    put(js, o, 289, JS_NewBool(js, (c.dynamic) != 0));
     return o;
 }
 
@@ -4801,16 +4807,16 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfShapedGlyph& c, Scratch& s) {
     c = RfShapedGlyph{};
     if (!isObjectArg(js, v, "ShapedGlyph")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 288, [&](JSValueConst f) { return getNum(js, f, &c.glyph); })) return false;
-    if (!field(js, v, 40, [&](JSValueConst f) { return getNum(js, f, &c.count); })) return false;
+    if (!field(js, v, 290, [&](JSValueConst f) { return getNum(js, f, &c.glyph); })) return false;
+    if (!field(js, v, 42, [&](JSValueConst f) { return getNum(js, f, &c.count); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfShapedGlyph& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 288, newNum(js, c.glyph));
-    put(js, o, 40, newNum(js, c.count));
+    put(js, o, 290, newNum(js, c.glyph));
+    put(js, o, 42, newNum(js, c.count));
     return o;
 }
 
@@ -4820,7 +4826,7 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     if (!isObjectArg(js, v, "ImageData")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 11, [&](JSValueConst f) { return getNum(js, f, &c.width); })) return false;
     if (!field(js, v, 12, [&](JSValueConst f) { return getNum(js, f, &c.height); })) return false;
-    if (!field(js, v, 289, [&](JSValueConst f) { return getArray(js, f, s, &c.pPixels, [&](size_t k) { c.pixelCount = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 291, [&](JSValueConst f) { return getArray(js, f, s, &c.pPixels, [&](size_t k) { c.pixelCount = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
     return true;
 }
 
@@ -4828,7 +4834,7 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 11, newNum(js, c.width));
     put(js, o, 12, newNum(js, c.height));
-    put(js, o, 289, newArray(js, c.pPixels, (size_t)c.pixelCount, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 291, newArray(js, c.pPixels, (size_t)c.pixelCount, [&](const auto& e) { return newNum(js, e); }));
     return o;
 }
 
@@ -4836,9 +4842,9 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfMeshVertex& c, Scratch& s) {
     c = RfMeshVertex{};
     if (!isObjectArg(js, v, "MeshVertex")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 217, [&](JSValueConst f) { return getFixed(js, f, c.position, 3, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
-    if (!field(js, v, 290, [&](JSValueConst f) { return getFixed(js, f, c.normal, 3, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
-    if (!field(js, v, 291, [&](JSValueConst f) { return getFixed(js, f, c.uv, 2, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 219, [&](JSValueConst f) { return getFixed(js, f, c.position, 3, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 292, [&](JSValueConst f) { return getFixed(js, f, c.normal, 3, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 293, [&](JSValueConst f) { return getFixed(js, f, c.uv, 2, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
     if (!field(js, v, 1, [&](JSValueConst f) { return getNum(js, f, &c.color); })) return false;
     (void)s;
     return true;
@@ -4846,9 +4852,9 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfMeshVertex& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 217, newFixed(js, c.position, 3, [&](const auto& e) { return newNum(js, e); }));
-    put(js, o, 290, newFixed(js, c.normal, 3, [&](const auto& e) { return newNum(js, e); }));
-    put(js, o, 291, newFixed(js, c.uv, 2, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 219, newFixed(js, c.position, 3, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 292, newFixed(js, c.normal, 3, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 293, newFixed(js, c.uv, 2, [&](const auto& e) { return newNum(js, e); }));
     put(js, o, 1, newNum(js, c.color));
     return o;
 }
@@ -4858,35 +4864,35 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfDraw3d{};
     c.sType = RF_STRUCTURE_TYPE_DRAW_3D;
     if (!isObjectArg(js, v, "Draw3d")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 292, [&](JSValueConst f) { return getStr(js, f, s, &c.mesh, &c.meshLength); })) return false;
-    if (!field(js, v, 293, [&](JSValueConst f) { return getFixed(js, f, c.model, 16, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 294, [&](JSValueConst f) { return getStr(js, f, s, &c.mesh, &c.meshLength); })) return false;
+    if (!field(js, v, 295, [&](JSValueConst f) { return getFixed(js, f, c.model, 16, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
     if (!field(js, v, 1, [&](JSValueConst f) { return getNum(js, f, &c.color); })) return false;
-    if (!field(js, v, 294, [&](JSValueConst f) { return getEnum(js, f, kE_RfShade, &c.shade); })) return false;
-    if (!field(js, v, 295, [&](JSValueConst f) { return getEnum(js, f, kE_RfPrimitive, &c.primitive); })) return false;
-    if (!field(js, v, 296, [&](JSValueConst f) { return getNum(js, f, &c.size); })) return false;
-    if (!field(js, v, 297, [&](JSValueConst f) { return getEnum(js, f, kE_RfCull, &c.cull); })) return false;
-    if (!field(js, v, 298, [&](JSValueConst f) { return getBool(js, f, &c.depthTest); })) return false;
-    if (!field(js, v, 299, [&](JSValueConst f) { return getBool(js, f, &c.depthWrite); })) return false;
-    if (!field(js, v, 300, [&](JSValueConst f) { return getNum(js, f, &c.depthBias); })) return false;
-    if (!field(js, v, 301, [&](JSValueConst f) { return getNum(js, f, &c.inflate); })) return false;
-    if (!field(js, v, 302, [&](JSValueConst f) { return getNum(js, f, &c.specular); })) return false;
+    if (!field(js, v, 296, [&](JSValueConst f) { return getEnum(js, f, kE_RfShade, &c.shade); })) return false;
+    if (!field(js, v, 297, [&](JSValueConst f) { return getEnum(js, f, kE_RfPrimitive, &c.primitive); })) return false;
+    if (!field(js, v, 298, [&](JSValueConst f) { return getNum(js, f, &c.size); })) return false;
+    if (!field(js, v, 299, [&](JSValueConst f) { return getEnum(js, f, kE_RfCull, &c.cull); })) return false;
+    if (!field(js, v, 300, [&](JSValueConst f) { return getBool(js, f, &c.depthTest); })) return false;
+    if (!field(js, v, 301, [&](JSValueConst f) { return getBool(js, f, &c.depthWrite); })) return false;
+    if (!field(js, v, 302, [&](JSValueConst f) { return getNum(js, f, &c.depthBias); })) return false;
+    if (!field(js, v, 303, [&](JSValueConst f) { return getNum(js, f, &c.inflate); })) return false;
+    if (!field(js, v, 304, [&](JSValueConst f) { return getNum(js, f, &c.specular); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfDraw3d& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 292, newStr(js, c.mesh, c.meshLength));
-    put(js, o, 293, newFixed(js, c.model, 16, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 294, newStr(js, c.mesh, c.meshLength));
+    put(js, o, 295, newFixed(js, c.model, 16, [&](const auto& e) { return newNum(js, e); }));
     put(js, o, 1, newNum(js, c.color));
-    put(js, o, 294, newEnum(js, kE_RfShade, (int32_t)(c.shade)));
-    put(js, o, 295, newEnum(js, kE_RfPrimitive, (int32_t)(c.primitive)));
-    put(js, o, 296, newNum(js, c.size));
-    put(js, o, 297, newEnum(js, kE_RfCull, (int32_t)(c.cull)));
-    put(js, o, 298, JS_NewBool(js, (c.depthTest) != 0));
-    put(js, o, 299, JS_NewBool(js, (c.depthWrite) != 0));
-    put(js, o, 300, newNum(js, c.depthBias));
-    put(js, o, 301, newNum(js, c.inflate));
-    put(js, o, 302, newNum(js, c.specular));
+    put(js, o, 296, newEnum(js, kE_RfShade, (int32_t)(c.shade)));
+    put(js, o, 297, newEnum(js, kE_RfPrimitive, (int32_t)(c.primitive)));
+    put(js, o, 298, newNum(js, c.size));
+    put(js, o, 299, newEnum(js, kE_RfCull, (int32_t)(c.cull)));
+    put(js, o, 300, JS_NewBool(js, (c.depthTest) != 0));
+    put(js, o, 301, JS_NewBool(js, (c.depthWrite) != 0));
+    put(js, o, 302, newNum(js, c.depthBias));
+    put(js, o, 303, newNum(js, c.inflate));
+    put(js, o, 304, newNum(js, c.specular));
     return o;
 }
 
@@ -4895,26 +4901,26 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfScene3d{};
     c.sType = RF_STRUCTURE_TYPE_SCENE_3D;
     if (!isObjectArg(js, v, "Scene3d")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 303, [&](JSValueConst f) { return getNum(js, f, &c.clearColor); })) return false;
-    if (!field(js, v, 304, [&](JSValueConst f) { return getFixed(js, f, c.view, 16, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
-    if (!field(js, v, 305, [&](JSValueConst f) { return getFixed(js, f, c.projection, 16, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
-    if (!field(js, v, 306, [&](JSValueConst f) { return getFixed(js, f, c.light, 3, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
-    if (!field(js, v, 307, [&](JSValueConst f) { return getBool(js, f, &c.lightInView); })) return false;
-    if (!field(js, v, 308, [&](JSValueConst f) { return getNum(js, f, &c.ambient); })) return false;
-    if (!field(js, v, 309, [&](JSValueConst f) { return getNum(js, f, &c.samples); })) return false;
+    if (!field(js, v, 305, [&](JSValueConst f) { return getNum(js, f, &c.clearColor); })) return false;
+    if (!field(js, v, 306, [&](JSValueConst f) { return getFixed(js, f, c.view, 16, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 307, [&](JSValueConst f) { return getFixed(js, f, c.projection, 16, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 308, [&](JSValueConst f) { return getFixed(js, f, c.light, 3, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 309, [&](JSValueConst f) { return getBool(js, f, &c.lightInView); })) return false;
+    if (!field(js, v, 310, [&](JSValueConst f) { return getNum(js, f, &c.ambient); })) return false;
+    if (!field(js, v, 311, [&](JSValueConst f) { return getNum(js, f, &c.samples); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfScene3d& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 303, newNum(js, c.clearColor));
-    put(js, o, 304, newFixed(js, c.view, 16, [&](const auto& e) { return newNum(js, e); }));
-    put(js, o, 305, newFixed(js, c.projection, 16, [&](const auto& e) { return newNum(js, e); }));
-    put(js, o, 306, newFixed(js, c.light, 3, [&](const auto& e) { return newNum(js, e); }));
-    put(js, o, 307, JS_NewBool(js, (c.lightInView) != 0));
-    put(js, o, 308, newNum(js, c.ambient));
-    put(js, o, 309, newNum(js, c.samples));
+    put(js, o, 305, newNum(js, c.clearColor));
+    put(js, o, 306, newFixed(js, c.view, 16, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 307, newFixed(js, c.projection, 16, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 308, newFixed(js, c.light, 3, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 309, JS_NewBool(js, (c.lightInView) != 0));
+    put(js, o, 310, newNum(js, c.ambient));
+    put(js, o, 311, newNum(js, c.samples));
     return o;
 }
 
@@ -4923,30 +4929,30 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfTargetPass{};
     c.sType = RF_STRUCTURE_TYPE_TARGET_PASS;
     if (!isObjectArg(js, v, "TargetPass")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 310, [&](JSValueConst f) { return getEnum(js, f, kE_RfGpuApi, &c.api); })) return false;
-    if (!field(js, v, 311, [&](JSValueConst f) { return getNum(js, f, &c.queueFamily); })) return false;
-    if (!field(js, v, 312, [&](JSValueConst f) { return getNum(js, f, &c.image); })) return false;
-    if (!field(js, v, 304, [&](JSValueConst f) { return getNum(js, f, &c.view); })) return false;
-    if (!field(js, v, 117, [&](JSValueConst f) { return getNum(js, f, &c.format); })) return false;
+    if (!field(js, v, 312, [&](JSValueConst f) { return getEnum(js, f, kE_RfGpuApi, &c.api); })) return false;
+    if (!field(js, v, 313, [&](JSValueConst f) { return getNum(js, f, &c.queueFamily); })) return false;
+    if (!field(js, v, 314, [&](JSValueConst f) { return getNum(js, f, &c.image); })) return false;
+    if (!field(js, v, 306, [&](JSValueConst f) { return getNum(js, f, &c.view); })) return false;
+    if (!field(js, v, 119, [&](JSValueConst f) { return getNum(js, f, &c.format); })) return false;
     if (!field(js, v, 11, [&](JSValueConst f) { return getNum(js, f, &c.width); })) return false;
     if (!field(js, v, 12, [&](JSValueConst f) { return getNum(js, f, &c.height); })) return false;
-    if (!field(js, v, 313, [&](JSValueConst f) { return getNum(js, f, &c.frameIndex); })) return false;
-    if (!field(js, v, 314, [&](JSValueConst f) { return getNum(js, f, &c.framesInFlight); })) return false;
+    if (!field(js, v, 315, [&](JSValueConst f) { return getNum(js, f, &c.frameIndex); })) return false;
+    if (!field(js, v, 316, [&](JSValueConst f) { return getNum(js, f, &c.framesInFlight); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfTargetPass& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 310, newEnum(js, kE_RfGpuApi, (int32_t)(c.api)));
-    put(js, o, 311, newNum(js, c.queueFamily));
-    put(js, o, 312, newNum(js, c.image));
-    put(js, o, 304, newNum(js, c.view));
-    put(js, o, 117, newNum(js, c.format));
+    put(js, o, 312, newEnum(js, kE_RfGpuApi, (int32_t)(c.api)));
+    put(js, o, 313, newNum(js, c.queueFamily));
+    put(js, o, 314, newNum(js, c.image));
+    put(js, o, 306, newNum(js, c.view));
+    put(js, o, 119, newNum(js, c.format));
     put(js, o, 11, newNum(js, c.width));
     put(js, o, 12, newNum(js, c.height));
-    put(js, o, 313, newNum(js, c.frameIndex));
-    put(js, o, 314, newNum(js, c.framesInFlight));
+    put(js, o, 315, newNum(js, c.frameIndex));
+    put(js, o, 316, newNum(js, c.framesInFlight));
     return o;
 }
 
@@ -4955,18 +4961,18 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfCancelGroupInfo{};
     c.sType = RF_STRUCTURE_TYPE_CANCEL_GROUP_INFO;
     if (!isObjectArg(js, v, "CancelGroupInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 101, [&](JSValueConst f) { return getNum(js, f, &c.parent); })) return false;
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
-    if (!field(js, v, 223, [&](JSValueConst f) { return getNum(js, f, &c.timeoutMs); })) return false;
+    if (!field(js, v, 103, [&](JSValueConst f) { return getNum(js, f, &c.parent); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 225, [&](JSValueConst f) { return getNum(js, f, &c.timeoutMs); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfCancelGroupInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 101, newNum(js, c.parent));
-    put(js, o, 49, newNode(js, c.node));
-    put(js, o, 223, newNum(js, c.timeoutMs));
+    put(js, o, 103, newNum(js, c.parent));
+    put(js, o, 51, newNode(js, c.node));
+    put(js, o, 225, newNum(js, c.timeoutMs));
     return o;
 }
 
@@ -4975,25 +4981,25 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfObserverInfo{};
     c.sType = RF_STRUCTURE_TYPE_OBSERVER_INFO;
     if (!isObjectArg(js, v, "ObserverInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfObserverKind, &c.kind); })) return false;
-    if (!field(js, v, 315, [&](JSValueConst f) { return getEnum(js, f, kE_RfResizeBox, &c.resizeBox); })) return false;
-    if (!field(js, v, 271, [&](JSValueConst f) { return getNode(js, f, &c.root); })) return false;
-    if (!field(js, v, 316, [&](JSValueConst f) { return getStr(js, f, s, &c.rootMargin, &c.rootMarginLength); })) return false;
-    if (!field(js, v, 317, [&](JSValueConst f) { return getArray(js, f, s, &c.pThresholds, [&](size_t k) { c.thresholdCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
-    if (!field(js, v, 318, [&](JSValueConst f) { return getStr(js, f, s, &c.scrollMargin, &c.scrollMarginLength); })) return false;
-    if (!field(js, v, 268, [&](JSValueConst f) { return getNode(js, f, &c.owner); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfObserverKind, &c.kind); })) return false;
+    if (!field(js, v, 317, [&](JSValueConst f) { return getEnum(js, f, kE_RfResizeBox, &c.resizeBox); })) return false;
+    if (!field(js, v, 273, [&](JSValueConst f) { return getNode(js, f, &c.root); })) return false;
+    if (!field(js, v, 318, [&](JSValueConst f) { return getStr(js, f, s, &c.rootMargin, &c.rootMarginLength); })) return false;
+    if (!field(js, v, 319, [&](JSValueConst f) { return getArray(js, f, s, &c.pThresholds, [&](size_t k) { c.thresholdCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 320, [&](JSValueConst f) { return getStr(js, f, s, &c.scrollMargin, &c.scrollMarginLength); })) return false;
+    if (!field(js, v, 270, [&](JSValueConst f) { return getNode(js, f, &c.owner); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfObserverInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 56, newEnum(js, kE_RfObserverKind, (int32_t)(c.kind)));
-    put(js, o, 315, newEnum(js, kE_RfResizeBox, (int32_t)(c.resizeBox)));
-    put(js, o, 271, newNode(js, c.root));
-    put(js, o, 316, newStr(js, c.rootMargin, c.rootMarginLength));
-    put(js, o, 317, newArray(js, c.pThresholds, (size_t)c.thresholdCount, [&](const auto& e) { return newNum(js, e); }));
-    put(js, o, 318, newStr(js, c.scrollMargin, c.scrollMarginLength));
-    put(js, o, 268, newNode(js, c.owner));
+    put(js, o, 58, newEnum(js, kE_RfObserverKind, (int32_t)(c.kind)));
+    put(js, o, 317, newEnum(js, kE_RfResizeBox, (int32_t)(c.resizeBox)));
+    put(js, o, 273, newNode(js, c.root));
+    put(js, o, 318, newStr(js, c.rootMargin, c.rootMarginLength));
+    put(js, o, 319, newArray(js, c.pThresholds, (size_t)c.thresholdCount, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 320, newStr(js, c.scrollMargin, c.scrollMarginLength));
+    put(js, o, 270, newNode(js, c.owner));
     return o;
 }
 
@@ -5002,35 +5008,35 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfObserverEntry{};
     c.sType = RF_STRUCTURE_TYPE_OBSERVER_ENTRY;
     if (!isObjectArg(js, v, "ObserverEntry")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 319, [&](JSValueConst f) { return getNum(js, f, &c.observer); })) return false;
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfObserverKind, &c.kind); })) return false;
-    if (!field(js, v, 78, [&](JSValueConst f) { return getNum(js, f, &c.time); })) return false;
-    if (!field(js, v, 160, [&](JSValueConst f) { return toC(js, f, c.contentBox, s); })) return false;
-    if (!field(js, v, 159, [&](JSValueConst f) { return toC(js, f, c.borderBox, s); })) return false;
-    if (!field(js, v, 320, [&](JSValueConst f) { return toC(js, f, c.devicePixelContentBox, s); })) return false;
-    if (!field(js, v, 321, [&](JSValueConst f) { return toC(js, f, c.boundingRect, s); })) return false;
-    if (!field(js, v, 322, [&](JSValueConst f) { return toC(js, f, c.intersectionRect, s); })) return false;
-    if (!field(js, v, 323, [&](JSValueConst f) { return toC(js, f, c.rootBounds, s); })) return false;
-    if (!field(js, v, 324, [&](JSValueConst f) { return getNum(js, f, &c.intersectionRatio); })) return false;
-    if (!field(js, v, 325, [&](JSValueConst f) { return getBool(js, f, &c.isIntersecting); })) return false;
+    if (!field(js, v, 321, [&](JSValueConst f) { return getNum(js, f, &c.observer); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfObserverKind, &c.kind); })) return false;
+    if (!field(js, v, 80, [&](JSValueConst f) { return getNum(js, f, &c.time); })) return false;
+    if (!field(js, v, 162, [&](JSValueConst f) { return toC(js, f, c.contentBox, s); })) return false;
+    if (!field(js, v, 161, [&](JSValueConst f) { return toC(js, f, c.borderBox, s); })) return false;
+    if (!field(js, v, 322, [&](JSValueConst f) { return toC(js, f, c.devicePixelContentBox, s); })) return false;
+    if (!field(js, v, 323, [&](JSValueConst f) { return toC(js, f, c.boundingRect, s); })) return false;
+    if (!field(js, v, 324, [&](JSValueConst f) { return toC(js, f, c.intersectionRect, s); })) return false;
+    if (!field(js, v, 325, [&](JSValueConst f) { return toC(js, f, c.rootBounds, s); })) return false;
+    if (!field(js, v, 326, [&](JSValueConst f) { return getNum(js, f, &c.intersectionRatio); })) return false;
+    if (!field(js, v, 327, [&](JSValueConst f) { return getBool(js, f, &c.isIntersecting); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfObserverEntry& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 319, newNum(js, c.observer));
-    put(js, o, 49, newNode(js, c.node));
-    put(js, o, 56, newEnum(js, kE_RfObserverKind, (int32_t)(c.kind)));
-    put(js, o, 78, newNum(js, c.time));
-    put(js, o, 160, fromC(js, c.contentBox));
-    put(js, o, 159, fromC(js, c.borderBox));
-    put(js, o, 320, fromC(js, c.devicePixelContentBox));
-    put(js, o, 321, fromC(js, c.boundingRect));
-    put(js, o, 322, fromC(js, c.intersectionRect));
-    put(js, o, 323, fromC(js, c.rootBounds));
-    put(js, o, 324, newNum(js, c.intersectionRatio));
-    put(js, o, 325, JS_NewBool(js, (c.isIntersecting) != 0));
+    put(js, o, 321, newNum(js, c.observer));
+    put(js, o, 51, newNode(js, c.node));
+    put(js, o, 58, newEnum(js, kE_RfObserverKind, (int32_t)(c.kind)));
+    put(js, o, 80, newNum(js, c.time));
+    put(js, o, 162, fromC(js, c.contentBox));
+    put(js, o, 161, fromC(js, c.borderBox));
+    put(js, o, 322, fromC(js, c.devicePixelContentBox));
+    put(js, o, 323, fromC(js, c.boundingRect));
+    put(js, o, 324, fromC(js, c.intersectionRect));
+    put(js, o, 325, fromC(js, c.rootBounds));
+    put(js, o, 326, newNum(js, c.intersectionRatio));
+    put(js, o, 327, JS_NewBool(js, (c.isIntersecting) != 0));
     return o;
 }
 
@@ -5038,15 +5044,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfHttpHeader& c, Scratch& s) {
     c = RfHttpHeader{};
     if (!isObjectArg(js, v, "HttpHeader")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 65, [&](JSValueConst f) { return getStr(js, f, s, &c.value, &c.valueLength); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 67, [&](JSValueConst f) { return getStr(js, f, s, &c.value, &c.valueLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfHttpHeader& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 65, newStr(js, c.value, c.valueLength));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 67, newStr(js, c.value, c.valueLength));
     return o;
 }
 
@@ -5054,19 +5060,19 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfFormField& c, Scratch& s) {
     c = RfFormField{};
     if (!isObjectArg(js, v, "FormField")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 65, [&](JSValueConst f) { return getStr(js, f, s, &c.value, &c.valueLength); })) return false;
-    if (!field(js, v, 326, [&](JSValueConst f) { return getStr(js, f, s, &c.fileName, &c.fileNameLength); })) return false;
-    if (!field(js, v, 327, [&](JSValueConst f) { return getStr(js, f, s, &c.contentType, &c.contentTypeLength); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 67, [&](JSValueConst f) { return getStr(js, f, s, &c.value, &c.valueLength); })) return false;
+    if (!field(js, v, 328, [&](JSValueConst f) { return getStr(js, f, s, &c.fileName, &c.fileNameLength); })) return false;
+    if (!field(js, v, 329, [&](JSValueConst f) { return getStr(js, f, s, &c.contentType, &c.contentTypeLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfFormField& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 65, newStr(js, c.value, c.valueLength));
-    put(js, o, 326, newStr(js, c.fileName, c.fileNameLength));
-    put(js, o, 327, newStr(js, c.contentType, c.contentTypeLength));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 67, newStr(js, c.value, c.valueLength));
+    put(js, o, 328, newStr(js, c.fileName, c.fileNameLength));
+    put(js, o, 329, newStr(js, c.contentType, c.contentTypeLength));
     return o;
 }
 
@@ -5075,47 +5081,47 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfFetchInfo{};
     c.sType = RF_STRUCTURE_TYPE_FETCH_INFO;
     if (!isObjectArg(js, v, "FetchInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 233, [&](JSValueConst f) { return getStr(js, f, s, &c.url, &c.urlLength); })) return false;
-    if (!field(js, v, 328, [&](JSValueConst f) { return getEnum(js, f, kE_RfHttpMethod, &c.method); })) return false;
-    if (!field(js, v, 329, [&](JSValueConst f) { return getStr(js, f, s, &c.customMethod, &c.customMethodLength); })) return false;
-    if (!field(js, v, 330, [&](JSValueConst f) { return getArray(js, f, s, &c.pHeaders, [&](size_t k) { c.headerCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
-    if (!field(js, v, 331, [&](JSValueConst f) { return getEnum(js, f, kE_RfFetchBodyKind, &c.bodyKind); })) return false;
-    if (!field(js, v, 332, [&](JSValueConst f) { return getArray(js, f, s, &c.pBody, [&](size_t k) { c.bodyLength = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
-    if (!field(js, v, 97, [&](JSValueConst f) { return getArray(js, f, s, &c.pFields, [&](size_t k) { c.fieldCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
-    if (!field(js, v, 327, [&](JSValueConst f) { return getStr(js, f, s, &c.contentType, &c.contentTypeLength); })) return false;
-    if (!field(js, v, 333, [&](JSValueConst f) { return getStr(js, f, s, &c.bearerToken, &c.bearerTokenLength); })) return false;
-    if (!field(js, v, 334, [&](JSValueConst f) { return getStr(js, f, s, &c.userName, &c.userNameLength); })) return false;
-    if (!field(js, v, 335, [&](JSValueConst f) { return getStr(js, f, s, &c.password, &c.passwordLength); })) return false;
-    if (!field(js, v, 223, [&](JSValueConst f) { return getNum(js, f, &c.timeoutMs); })) return false;
-    if (!field(js, v, 336, [&](JSValueConst f) { return getNum(js, f, &c.maxRedirects); })) return false;
-    if (!field(js, v, 337, [&](JSValueConst f) { return getNum(js, f, &c.maxBytes); })) return false;
+    if (!field(js, v, 235, [&](JSValueConst f) { return getStr(js, f, s, &c.url, &c.urlLength); })) return false;
+    if (!field(js, v, 330, [&](JSValueConst f) { return getEnum(js, f, kE_RfHttpMethod, &c.method); })) return false;
+    if (!field(js, v, 331, [&](JSValueConst f) { return getStr(js, f, s, &c.customMethod, &c.customMethodLength); })) return false;
+    if (!field(js, v, 332, [&](JSValueConst f) { return getArray(js, f, s, &c.pHeaders, [&](size_t k) { c.headerCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 333, [&](JSValueConst f) { return getEnum(js, f, kE_RfFetchBodyKind, &c.bodyKind); })) return false;
+    if (!field(js, v, 334, [&](JSValueConst f) { return getArray(js, f, s, &c.pBody, [&](size_t k) { c.bodyLength = (size_t)k; }, [&](JSValueConst e, auto& out) { return getNum(js, e, &out); }); })) return false;
+    if (!field(js, v, 99, [&](JSValueConst f) { return getArray(js, f, s, &c.pFields, [&](size_t k) { c.fieldCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 329, [&](JSValueConst f) { return getStr(js, f, s, &c.contentType, &c.contentTypeLength); })) return false;
+    if (!field(js, v, 335, [&](JSValueConst f) { return getStr(js, f, s, &c.bearerToken, &c.bearerTokenLength); })) return false;
+    if (!field(js, v, 336, [&](JSValueConst f) { return getStr(js, f, s, &c.userName, &c.userNameLength); })) return false;
+    if (!field(js, v, 337, [&](JSValueConst f) { return getStr(js, f, s, &c.password, &c.passwordLength); })) return false;
+    if (!field(js, v, 225, [&](JSValueConst f) { return getNum(js, f, &c.timeoutMs); })) return false;
+    if (!field(js, v, 338, [&](JSValueConst f) { return getNum(js, f, &c.maxRedirects); })) return false;
+    if (!field(js, v, 339, [&](JSValueConst f) { return getNum(js, f, &c.maxBytes); })) return false;
     if (!field(js, v, 8, [&](JSValueConst f) { return getFlags(js, f, kE_RfFetchFlags, &c.flags); })) return false;
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
-    if (!field(js, v, 64, [&](JSValueConst f) { return getStr(js, f, s, &c.actionName, &c.actionNameLength); })) return false;
-    if (!field(js, v, 338, [&](JSValueConst f) { return getNum(js, f, &c.cancelGroup); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 66, [&](JSValueConst f) { return getStr(js, f, s, &c.actionName, &c.actionNameLength); })) return false;
+    if (!field(js, v, 340, [&](JSValueConst f) { return getNum(js, f, &c.cancelGroup); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfFetchInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 233, newStr(js, c.url, c.urlLength));
-    put(js, o, 328, newEnum(js, kE_RfHttpMethod, (int32_t)(c.method)));
-    put(js, o, 329, newStr(js, c.customMethod, c.customMethodLength));
-    put(js, o, 330, newArray(js, c.pHeaders, (size_t)c.headerCount, [&](const auto& e) { return fromC(js, e); }));
-    put(js, o, 331, newEnum(js, kE_RfFetchBodyKind, (int32_t)(c.bodyKind)));
-    put(js, o, 332, newArray(js, c.pBody, (size_t)c.bodyLength, [&](const auto& e) { return newNum(js, e); }));
-    put(js, o, 97, newArray(js, c.pFields, (size_t)c.fieldCount, [&](const auto& e) { return fromC(js, e); }));
-    put(js, o, 327, newStr(js, c.contentType, c.contentTypeLength));
-    put(js, o, 333, newStr(js, c.bearerToken, c.bearerTokenLength));
-    put(js, o, 334, newStr(js, c.userName, c.userNameLength));
-    put(js, o, 335, newStr(js, c.password, c.passwordLength));
-    put(js, o, 223, newNum(js, c.timeoutMs));
-    put(js, o, 336, newNum(js, c.maxRedirects));
-    put(js, o, 337, newNum(js, c.maxBytes));
+    put(js, o, 235, newStr(js, c.url, c.urlLength));
+    put(js, o, 330, newEnum(js, kE_RfHttpMethod, (int32_t)(c.method)));
+    put(js, o, 331, newStr(js, c.customMethod, c.customMethodLength));
+    put(js, o, 332, newArray(js, c.pHeaders, (size_t)c.headerCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 333, newEnum(js, kE_RfFetchBodyKind, (int32_t)(c.bodyKind)));
+    put(js, o, 334, newArray(js, c.pBody, (size_t)c.bodyLength, [&](const auto& e) { return newNum(js, e); }));
+    put(js, o, 99, newArray(js, c.pFields, (size_t)c.fieldCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 329, newStr(js, c.contentType, c.contentTypeLength));
+    put(js, o, 335, newStr(js, c.bearerToken, c.bearerTokenLength));
+    put(js, o, 336, newStr(js, c.userName, c.userNameLength));
+    put(js, o, 337, newStr(js, c.password, c.passwordLength));
+    put(js, o, 225, newNum(js, c.timeoutMs));
+    put(js, o, 338, newNum(js, c.maxRedirects));
+    put(js, o, 339, newNum(js, c.maxBytes));
     put(js, o, 8, newNum(js, c.flags));
-    put(js, o, 49, newNode(js, c.node));
-    put(js, o, 64, newStr(js, c.actionName, c.actionNameLength));
-    put(js, o, 338, newNum(js, c.cancelGroup));
+    put(js, o, 51, newNode(js, c.node));
+    put(js, o, 66, newStr(js, c.actionName, c.actionNameLength));
+    put(js, o, 340, newNum(js, c.cancelGroup));
     return o;
 }
 
@@ -5125,26 +5131,26 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c.sType = RF_STRUCTURE_TYPE_FETCH_EVENT;
     if (!isObjectArg(js, v, "FetchEvent")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 13, [&](JSValueConst f) { return getEnum(js, f, kE_RfFetchEventType, &c.type); })) return false;
-    if (!field(js, v, 339, [&](JSValueConst f) { return getNum(js, f, &c.status); })) return false;
-    if (!field(js, v, 340, [&](JSValueConst f) { return getEnum(js, f, kE_RfNetError, &c.error); })) return false;
-    if (!field(js, v, 243, [&](JSValueConst f) { return getStr(js, f, s, &c.message, &c.messageLength); })) return false;
-    if (!field(js, v, 341, [&](JSValueConst f) { return getNum(js, f, &c.bytesSent); })) return false;
-    if (!field(js, v, 342, [&](JSValueConst f) { return getNum(js, f, &c.bytesToSend); })) return false;
-    if (!field(js, v, 343, [&](JSValueConst f) { return getNum(js, f, &c.bytesReceived); })) return false;
-    if (!field(js, v, 344, [&](JSValueConst f) { return getNum(js, f, &c.bytesToReceive); })) return false;
+    if (!field(js, v, 341, [&](JSValueConst f) { return getNum(js, f, &c.status); })) return false;
+    if (!field(js, v, 342, [&](JSValueConst f) { return getEnum(js, f, kE_RfNetError, &c.error); })) return false;
+    if (!field(js, v, 245, [&](JSValueConst f) { return getStr(js, f, s, &c.message, &c.messageLength); })) return false;
+    if (!field(js, v, 343, [&](JSValueConst f) { return getNum(js, f, &c.bytesSent); })) return false;
+    if (!field(js, v, 344, [&](JSValueConst f) { return getNum(js, f, &c.bytesToSend); })) return false;
+    if (!field(js, v, 345, [&](JSValueConst f) { return getNum(js, f, &c.bytesReceived); })) return false;
+    if (!field(js, v, 346, [&](JSValueConst f) { return getNum(js, f, &c.bytesToReceive); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfFetchEvent& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 13, newEnum(js, kE_RfFetchEventType, (int32_t)(c.type)));
-    put(js, o, 339, newNum(js, c.status));
-    put(js, o, 340, newEnum(js, kE_RfNetError, (int32_t)(c.error)));
-    put(js, o, 243, newStr(js, c.message, c.messageLength));
-    put(js, o, 341, newNum(js, c.bytesSent));
-    put(js, o, 342, newNum(js, c.bytesToSend));
-    put(js, o, 343, newNum(js, c.bytesReceived));
-    put(js, o, 344, newNum(js, c.bytesToReceive));
+    put(js, o, 341, newNum(js, c.status));
+    put(js, o, 342, newEnum(js, kE_RfNetError, (int32_t)(c.error)));
+    put(js, o, 245, newStr(js, c.message, c.messageLength));
+    put(js, o, 343, newNum(js, c.bytesSent));
+    put(js, o, 344, newNum(js, c.bytesToSend));
+    put(js, o, 345, newNum(js, c.bytesReceived));
+    put(js, o, 346, newNum(js, c.bytesToReceive));
     return o;
 }
 
@@ -5153,29 +5159,29 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfSocketInfo{};
     c.sType = RF_STRUCTURE_TYPE_SOCKET_INFO;
     if (!isObjectArg(js, v, "SocketInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 233, [&](JSValueConst f) { return getStr(js, f, s, &c.url, &c.urlLength); })) return false;
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfSocketKind, &c.kind); })) return false;
-    if (!field(js, v, 345, [&](JSValueConst f) { return getStr(js, f, s, &c.protocols, &c.protocolsLength); })) return false;
-    if (!field(js, v, 330, [&](JSValueConst f) { return getArray(js, f, s, &c.pHeaders, [&](size_t k) { c.headerCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
-    if (!field(js, v, 333, [&](JSValueConst f) { return getStr(js, f, s, &c.bearerToken, &c.bearerTokenLength); })) return false;
-    if (!field(js, v, 223, [&](JSValueConst f) { return getNum(js, f, &c.timeoutMs); })) return false;
+    if (!field(js, v, 235, [&](JSValueConst f) { return getStr(js, f, s, &c.url, &c.urlLength); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfSocketKind, &c.kind); })) return false;
+    if (!field(js, v, 347, [&](JSValueConst f) { return getStr(js, f, s, &c.protocols, &c.protocolsLength); })) return false;
+    if (!field(js, v, 332, [&](JSValueConst f) { return getArray(js, f, s, &c.pHeaders, [&](size_t k) { c.headerCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 335, [&](JSValueConst f) { return getStr(js, f, s, &c.bearerToken, &c.bearerTokenLength); })) return false;
+    if (!field(js, v, 225, [&](JSValueConst f) { return getNum(js, f, &c.timeoutMs); })) return false;
     if (!field(js, v, 8, [&](JSValueConst f) { return getFlags(js, f, kE_RfFetchFlags, &c.flags); })) return false;
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
-    if (!field(js, v, 64, [&](JSValueConst f) { return getStr(js, f, s, &c.actionName, &c.actionNameLength); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 66, [&](JSValueConst f) { return getStr(js, f, s, &c.actionName, &c.actionNameLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfSocketInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 233, newStr(js, c.url, c.urlLength));
-    put(js, o, 56, newEnum(js, kE_RfSocketKind, (int32_t)(c.kind)));
-    put(js, o, 345, newStr(js, c.protocols, c.protocolsLength));
-    put(js, o, 330, newArray(js, c.pHeaders, (size_t)c.headerCount, [&](const auto& e) { return fromC(js, e); }));
-    put(js, o, 333, newStr(js, c.bearerToken, c.bearerTokenLength));
-    put(js, o, 223, newNum(js, c.timeoutMs));
+    put(js, o, 235, newStr(js, c.url, c.urlLength));
+    put(js, o, 58, newEnum(js, kE_RfSocketKind, (int32_t)(c.kind)));
+    put(js, o, 347, newStr(js, c.protocols, c.protocolsLength));
+    put(js, o, 332, newArray(js, c.pHeaders, (size_t)c.headerCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 335, newStr(js, c.bearerToken, c.bearerTokenLength));
+    put(js, o, 225, newNum(js, c.timeoutMs));
     put(js, o, 8, newNum(js, c.flags));
-    put(js, o, 49, newNode(js, c.node));
-    put(js, o, 64, newStr(js, c.actionName, c.actionNameLength));
+    put(js, o, 51, newNode(js, c.node));
+    put(js, o, 66, newStr(js, c.actionName, c.actionNameLength));
     return o;
 }
 
@@ -5186,11 +5192,11 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     if (!isObjectArg(js, v, "SocketEvent")) return JS_IsUndefined(v) || JS_IsNull(v);
     if (!field(js, v, 13, [&](JSValueConst f) { return getEnum(js, f, kE_RfSocketEventType, &c.type); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 98, [&](JSValueConst f) { return getStr(js, f, s, &c.id, &c.idLength); })) return false;
-    if (!field(js, v, 346, [&](JSValueConst f) { return getNum(js, f, &c.code); })) return false;
-    if (!field(js, v, 263, [&](JSValueConst f) { return getBool(js, f, &c.clean); })) return false;
-    if (!field(js, v, 340, [&](JSValueConst f) { return getEnum(js, f, kE_RfNetError, &c.error); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 100, [&](JSValueConst f) { return getStr(js, f, s, &c.id, &c.idLength); })) return false;
+    if (!field(js, v, 348, [&](JSValueConst f) { return getNum(js, f, &c.code); })) return false;
+    if (!field(js, v, 265, [&](JSValueConst f) { return getBool(js, f, &c.clean); })) return false;
+    if (!field(js, v, 342, [&](JSValueConst f) { return getEnum(js, f, kE_RfNetError, &c.error); })) return false;
     return true;
 }
 
@@ -5198,11 +5204,11 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     JSValue o = JS_NewObject(js);
     put(js, o, 13, newEnum(js, kE_RfSocketEventType, (int32_t)(c.type)));
     put(js, o, 26, newStr(js, c.text, c.textLength));
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 98, newStr(js, c.id, c.idLength));
-    put(js, o, 346, newNum(js, c.code));
-    put(js, o, 263, JS_NewBool(js, (c.clean) != 0));
-    put(js, o, 340, newEnum(js, kE_RfNetError, (int32_t)(c.error)));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 100, newStr(js, c.id, c.idLength));
+    put(js, o, 348, newNum(js, c.code));
+    put(js, o, 265, JS_NewBool(js, (c.clean) != 0));
+    put(js, o, 342, newEnum(js, kE_RfNetError, (int32_t)(c.error)));
     return o;
 }
 
@@ -5211,19 +5217,19 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfNavigateInfo{};
     c.sType = RF_STRUCTURE_TYPE_NAVIGATE_INFO;
     if (!isObjectArg(js, v, "NavigateInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfNavigateKind, &c.kind); })) return false;
-    if (!field(js, v, 233, [&](JSValueConst f) { return getStr(js, f, s, &c.url, &c.urlLength); })) return false;
-    if (!field(js, v, 347, [&](JSValueConst f) { return getStr(js, f, s, &c.scheme, &c.schemeLength); })) return false;
-    if (!field(js, v, 348, [&](JSValueConst f) { return getNum(js, f, &c.delta); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfNavigateKind, &c.kind); })) return false;
+    if (!field(js, v, 235, [&](JSValueConst f) { return getStr(js, f, s, &c.url, &c.urlLength); })) return false;
+    if (!field(js, v, 349, [&](JSValueConst f) { return getStr(js, f, s, &c.scheme, &c.schemeLength); })) return false;
+    if (!field(js, v, 350, [&](JSValueConst f) { return getNum(js, f, &c.delta); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfNavigateInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 56, newEnum(js, kE_RfNavigateKind, (int32_t)(c.kind)));
-    put(js, o, 233, newStr(js, c.url, c.urlLength));
-    put(js, o, 347, newStr(js, c.scheme, c.schemeLength));
-    put(js, o, 348, newNum(js, c.delta));
+    put(js, o, 58, newEnum(js, kE_RfNavigateKind, (int32_t)(c.kind)));
+    put(js, o, 235, newStr(js, c.url, c.urlLength));
+    put(js, o, 349, newStr(js, c.scheme, c.schemeLength));
+    put(js, o, 350, newNum(js, c.delta));
     return o;
 }
 
@@ -5232,25 +5238,25 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfRouteInfo{};
     c.sType = RF_STRUCTURE_TYPE_ROUTE_INFO;
     if (!isObjectArg(js, v, "RouteInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 233, [&](JSValueConst f) { return getStr(js, f, s, &c.url, &c.urlLength); })) return false;
-    if (!field(js, v, 349, [&](JSValueConst f) { return getStr(js, f, s, &c.pattern, &c.patternLength); })) return false;
-    if (!field(js, v, 350, [&](JSValueConst f) { return getBool(js, f, &c.found); })) return false;
-    if (!field(js, v, 351, [&](JSValueConst f) { return getBool(js, f, &c.canGoBack); })) return false;
-    if (!field(js, v, 352, [&](JSValueConst f) { return getBool(js, f, &c.canGoForward); })) return false;
-    if (!field(js, v, 353, [&](JSValueConst f) { return getNum(js, f, &c.historyIndex); })) return false;
-    if (!field(js, v, 354, [&](JSValueConst f) { return getNum(js, f, &c.historyLength); })) return false;
+    if (!field(js, v, 235, [&](JSValueConst f) { return getStr(js, f, s, &c.url, &c.urlLength); })) return false;
+    if (!field(js, v, 351, [&](JSValueConst f) { return getStr(js, f, s, &c.pattern, &c.patternLength); })) return false;
+    if (!field(js, v, 352, [&](JSValueConst f) { return getBool(js, f, &c.found); })) return false;
+    if (!field(js, v, 353, [&](JSValueConst f) { return getBool(js, f, &c.canGoBack); })) return false;
+    if (!field(js, v, 354, [&](JSValueConst f) { return getBool(js, f, &c.canGoForward); })) return false;
+    if (!field(js, v, 355, [&](JSValueConst f) { return getNum(js, f, &c.historyIndex); })) return false;
+    if (!field(js, v, 356, [&](JSValueConst f) { return getNum(js, f, &c.historyLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfRouteInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 233, newStr(js, c.url, c.urlLength));
-    put(js, o, 349, newStr(js, c.pattern, c.patternLength));
-    put(js, o, 350, JS_NewBool(js, (c.found) != 0));
-    put(js, o, 351, JS_NewBool(js, (c.canGoBack) != 0));
-    put(js, o, 352, JS_NewBool(js, (c.canGoForward) != 0));
-    put(js, o, 353, newNum(js, c.historyIndex));
-    put(js, o, 354, newNum(js, c.historyLength));
+    put(js, o, 235, newStr(js, c.url, c.urlLength));
+    put(js, o, 351, newStr(js, c.pattern, c.patternLength));
+    put(js, o, 352, JS_NewBool(js, (c.found) != 0));
+    put(js, o, 353, JS_NewBool(js, (c.canGoBack) != 0));
+    put(js, o, 354, JS_NewBool(js, (c.canGoForward) != 0));
+    put(js, o, 355, newNum(js, c.historyIndex));
+    put(js, o, 356, newNum(js, c.historyLength));
     return o;
 }
 
@@ -5259,15 +5265,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfLocaleInfo{};
     c.sType = RF_STRUCTURE_TYPE_LOCALE_INFO;
     if (!isObjectArg(js, v, "LocaleInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 355, [&](JSValueConst f) { return getStr(js, f, s, &c.language, &c.languageLength); })) return false;
-    if (!field(js, v, 117, [&](JSValueConst f) { return getStr(js, f, s, &c.format, &c.formatLength); })) return false;
+    if (!field(js, v, 357, [&](JSValueConst f) { return getStr(js, f, s, &c.language, &c.languageLength); })) return false;
+    if (!field(js, v, 119, [&](JSValueConst f) { return getStr(js, f, s, &c.format, &c.formatLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfLocaleInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 355, newStr(js, c.language, c.languageLength));
-    put(js, o, 117, newStr(js, c.format, c.formatLength));
+    put(js, o, 357, newStr(js, c.language, c.languageLength));
+    put(js, o, 119, newStr(js, c.format, c.formatLength));
     return o;
 }
 
@@ -5290,25 +5296,25 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfFormatInfo{};
     c.sType = RF_STRUCTURE_TYPE_FORMAT_INFO;
     if (!isObjectArg(js, v, "FormatInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfFormatKind, &c.kind); })) return false;
-    if (!field(js, v, 356, [&](JSValueConst f) { return getStr(js, f, s, &c.locale, &c.localeLength); })) return false;
-    if (!field(js, v, 65, [&](JSValueConst f) { return getNum(js, f, &c.value); })) return false;
-    if (!field(js, v, 357, [&](JSValueConst f) { return getNum(js, f, &c.value2); })) return false;
-    if (!field(js, v, 106, [&](JSValueConst f) { return getStr(js, f, s, &c.unit, &c.unitLength); })) return false;
-    if (!field(js, v, 358, [&](JSValueConst f) { return getArray(js, f, s, &c.pItems, [&](size_t k) { c.itemCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
-    if (!field(js, v, 107, [&](JSValueConst f) { return getStr(js, f, s, &c.options, &c.optionsLength); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfFormatKind, &c.kind); })) return false;
+    if (!field(js, v, 358, [&](JSValueConst f) { return getStr(js, f, s, &c.locale, &c.localeLength); })) return false;
+    if (!field(js, v, 67, [&](JSValueConst f) { return getNum(js, f, &c.value); })) return false;
+    if (!field(js, v, 359, [&](JSValueConst f) { return getNum(js, f, &c.value2); })) return false;
+    if (!field(js, v, 108, [&](JSValueConst f) { return getStr(js, f, s, &c.unit, &c.unitLength); })) return false;
+    if (!field(js, v, 360, [&](JSValueConst f) { return getArray(js, f, s, &c.pItems, [&](size_t k) { c.itemCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 109, [&](JSValueConst f) { return getStr(js, f, s, &c.options, &c.optionsLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfFormatInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 56, newEnum(js, kE_RfFormatKind, (int32_t)(c.kind)));
-    put(js, o, 356, newStr(js, c.locale, c.localeLength));
-    put(js, o, 65, newNum(js, c.value));
-    put(js, o, 357, newNum(js, c.value2));
-    put(js, o, 106, newStr(js, c.unit, c.unitLength));
-    put(js, o, 358, newArray(js, c.pItems, (size_t)c.itemCount, [&](const auto& e) { return fromC(js, e); }));
-    put(js, o, 107, newStr(js, c.options, c.optionsLength));
+    put(js, o, 58, newEnum(js, kE_RfFormatKind, (int32_t)(c.kind)));
+    put(js, o, 358, newStr(js, c.locale, c.localeLength));
+    put(js, o, 67, newNum(js, c.value));
+    put(js, o, 359, newNum(js, c.value2));
+    put(js, o, 108, newStr(js, c.unit, c.unitLength));
+    put(js, o, 360, newArray(js, c.pItems, (size_t)c.itemCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 109, newStr(js, c.options, c.optionsLength));
     return o;
 }
 
@@ -5317,15 +5323,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfStoreInfo{};
     c.sType = RF_STRUCTURE_TYPE_STORE_INFO;
     if (!isObjectArg(js, v, "StoreInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 359, [&](JSValueConst f) { return getEnum(js, f, kE_RfStoreBackend, &c.backend); })) return false;
-    if (!field(js, v, 119, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
+    if (!field(js, v, 361, [&](JSValueConst f) { return getEnum(js, f, kE_RfStoreBackend, &c.backend); })) return false;
+    if (!field(js, v, 121, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 359, newEnum(js, kE_RfStoreBackend, (int32_t)(c.backend)));
-    put(js, o, 119, newStr(js, c.path, c.pathLength));
+    put(js, o, 361, newEnum(js, kE_RfStoreBackend, (int32_t)(c.backend)));
+    put(js, o, 121, newStr(js, c.path, c.pathLength));
     return o;
 }
 
@@ -5333,15 +5339,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfStoreField& c, Scratch& s) {
     c = RfStoreField{};
     if (!isObjectArg(js, v, "StoreField")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfStoreFieldKind, &c.kind); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfStoreFieldKind, &c.kind); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreField& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 56, newEnum(js, kE_RfStoreFieldKind, (int32_t)(c.kind)));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 58, newEnum(js, kE_RfStoreFieldKind, (int32_t)(c.kind)));
     return o;
 }
 
@@ -5349,15 +5355,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfStoreIndex& c, Scratch& s) {
     c = RfStoreIndex{};
     if (!isObjectArg(js, v, "StoreIndex")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 97, [&](JSValueConst f) { return getStr(js, f, s, &c.fields, &c.fieldsLength); })) return false;
-    if (!field(js, v, 360, [&](JSValueConst f) { return getBool(js, f, &c.unique); })) return false;
+    if (!field(js, v, 99, [&](JSValueConst f) { return getStr(js, f, s, &c.fields, &c.fieldsLength); })) return false;
+    if (!field(js, v, 362, [&](JSValueConst f) { return getBool(js, f, &c.unique); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreIndex& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 97, newStr(js, c.fields, c.fieldsLength));
-    put(js, o, 360, JS_NewBool(js, (c.unique) != 0));
+    put(js, o, 99, newStr(js, c.fields, c.fieldsLength));
+    put(js, o, 362, JS_NewBool(js, (c.unique) != 0));
     return o;
 }
 
@@ -5366,17 +5372,17 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfStoreCollectionInfo{};
     c.sType = RF_STRUCTURE_TYPE_STORE_COLLECTION_INFO;
     if (!isObjectArg(js, v, "StoreCollectionInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 48, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
-    if (!field(js, v, 97, [&](JSValueConst f) { return getArray(js, f, s, &c.pFields, [&](size_t k) { c.fieldCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
-    if (!field(js, v, 361, [&](JSValueConst f) { return getArray(js, f, s, &c.pIndexes, [&](size_t k) { c.indexCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 50, [&](JSValueConst f) { return getStr(js, f, s, &c.name, &c.nameLength); })) return false;
+    if (!field(js, v, 99, [&](JSValueConst f) { return getArray(js, f, s, &c.pFields, [&](size_t k) { c.fieldCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 363, [&](JSValueConst f) { return getArray(js, f, s, &c.pIndexes, [&](size_t k) { c.indexCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreCollectionInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 48, newStr(js, c.name, c.nameLength));
-    put(js, o, 97, newArray(js, c.pFields, (size_t)c.fieldCount, [&](const auto& e) { return fromC(js, e); }));
-    put(js, o, 361, newArray(js, c.pIndexes, (size_t)c.indexCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 50, newStr(js, c.name, c.nameLength));
+    put(js, o, 99, newArray(js, c.pFields, (size_t)c.fieldCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 363, newArray(js, c.pIndexes, (size_t)c.indexCount, [&](const auto& e) { return fromC(js, e); }));
     return o;
 }
 
@@ -5384,19 +5390,19 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfStoreWrite& c, Scratch& s) {
     c = RfStoreWrite{};
     if (!isObjectArg(js, v, "StoreWrite")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfStoreWriteKind, &c.kind); })) return false;
-    if (!field(js, v, 362, [&](JSValueConst f) { return getStr(js, f, s, &c.collection, &c.collectionLength); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfStoreWriteKind, &c.kind); })) return false;
+    if (!field(js, v, 364, [&](JSValueConst f) { return getStr(js, f, s, &c.collection, &c.collectionLength); })) return false;
     if (!field(js, v, 17, [&](JSValueConst f) { return toC(js, f, c.key, s); })) return false;
-    if (!field(js, v, 97, [&](JSValueConst f) { return getArray(js, f, s, &c.pFields, [&](size_t k) { c.fieldCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 99, [&](JSValueConst f) { return getArray(js, f, s, &c.pFields, [&](size_t k) { c.fieldCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreWrite& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 56, newEnum(js, kE_RfStoreWriteKind, (int32_t)(c.kind)));
-    put(js, o, 362, newStr(js, c.collection, c.collectionLength));
+    put(js, o, 58, newEnum(js, kE_RfStoreWriteKind, (int32_t)(c.kind)));
+    put(js, o, 364, newStr(js, c.collection, c.collectionLength));
     put(js, o, 17, fromC(js, c.key));
-    put(js, o, 97, newArray(js, c.pFields, (size_t)c.fieldCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 99, newArray(js, c.pFields, (size_t)c.fieldCount, [&](const auto& e) { return fromC(js, e); }));
     return o;
 }
 
@@ -5405,15 +5411,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfStoreWriteInfo{};
     c.sType = RF_STRUCTURE_TYPE_STORE_WRITE_INFO;
     if (!isObjectArg(js, v, "StoreWriteInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 363, [&](JSValueConst f) { return getArray(js, f, s, &c.pWrites, [&](size_t k) { c.writeCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
-    if (!field(js, v, 364, [&](JSValueConst f) { return getNum(js, f, &c.origin); })) return false;
+    if (!field(js, v, 365, [&](JSValueConst f) { return getArray(js, f, s, &c.pWrites, [&](size_t k) { c.writeCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 366, [&](JSValueConst f) { return getNum(js, f, &c.origin); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreWriteInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 363, newArray(js, c.pWrites, (size_t)c.writeCount, [&](const auto& e) { return fromC(js, e); }));
-    put(js, o, 364, newNum(js, c.origin));
+    put(js, o, 365, newArray(js, c.pWrites, (size_t)c.writeCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 366, newNum(js, c.origin));
     return o;
 }
 
@@ -5421,18 +5427,18 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfStoreApplyResult& c, Scratch& s) {
     c = RfStoreApplyResult{};
     if (!isObjectArg(js, v, "StoreApplyResult")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 365, [&](JSValueConst f) { return getNum(js, f, &c.committed); })) return false;
-    if (!field(js, v, 366, [&](JSValueConst f) { return getNum(js, f, &c.changes); })) return false;
-    if (!field(js, v, 367, [&](JSValueConst f) { return getNum(js, f, &c.errors); })) return false;
+    if (!field(js, v, 367, [&](JSValueConst f) { return getNum(js, f, &c.committed); })) return false;
+    if (!field(js, v, 368, [&](JSValueConst f) { return getNum(js, f, &c.changes); })) return false;
+    if (!field(js, v, 369, [&](JSValueConst f) { return getNum(js, f, &c.errors); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreApplyResult& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 365, newNum(js, c.committed));
-    put(js, o, 366, newNum(js, c.changes));
-    put(js, o, 367, newNum(js, c.errors));
+    put(js, o, 367, newNum(js, c.committed));
+    put(js, o, 368, newNum(js, c.changes));
+    put(js, o, 369, newNum(js, c.errors));
     return o;
 }
 
@@ -5440,17 +5446,17 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfStoreCondition& c, Scratch& s) {
     c = RfStoreCondition{};
     if (!isObjectArg(js, v, "StoreCondition")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 219, [&](JSValueConst f) { return getStr(js, f, s, &c.field, &c.fieldLength); })) return false;
-    if (!field(js, v, 368, [&](JSValueConst f) { return getEnum(js, f, kE_RfStoreCompare, &c.compare); })) return false;
-    if (!field(js, v, 65, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
+    if (!field(js, v, 221, [&](JSValueConst f) { return getStr(js, f, s, &c.field, &c.fieldLength); })) return false;
+    if (!field(js, v, 370, [&](JSValueConst f) { return getEnum(js, f, kE_RfStoreCompare, &c.compare); })) return false;
+    if (!field(js, v, 67, [&](JSValueConst f) { return toC(js, f, c.value, s); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreCondition& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 219, newStr(js, c.field, c.fieldLength));
-    put(js, o, 368, newEnum(js, kE_RfStoreCompare, (int32_t)(c.compare)));
-    put(js, o, 65, fromC(js, c.value));
+    put(js, o, 221, newStr(js, c.field, c.fieldLength));
+    put(js, o, 370, newEnum(js, kE_RfStoreCompare, (int32_t)(c.compare)));
+    put(js, o, 67, fromC(js, c.value));
     return o;
 }
 
@@ -5458,15 +5464,15 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfStoreSortKey& c, Scratch& s) {
     c = RfStoreSortKey{};
     if (!isObjectArg(js, v, "StoreSortKey")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 219, [&](JSValueConst f) { return getStr(js, f, s, &c.field, &c.fieldLength); })) return false;
-    if (!field(js, v, 369, [&](JSValueConst f) { return getBool(js, f, &c.descending); })) return false;
+    if (!field(js, v, 221, [&](JSValueConst f) { return getStr(js, f, s, &c.field, &c.fieldLength); })) return false;
+    if (!field(js, v, 371, [&](JSValueConst f) { return getBool(js, f, &c.descending); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreSortKey& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 219, newStr(js, c.field, c.fieldLength));
-    put(js, o, 369, JS_NewBool(js, (c.descending) != 0));
+    put(js, o, 221, newStr(js, c.field, c.fieldLength));
+    put(js, o, 371, JS_NewBool(js, (c.descending) != 0));
     return o;
 }
 
@@ -5475,25 +5481,25 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfStoreQueryInfo{};
     c.sType = RF_STRUCTURE_TYPE_STORE_QUERY_INFO;
     if (!isObjectArg(js, v, "StoreQueryInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 362, [&](JSValueConst f) { return getStr(js, f, s, &c.collection, &c.collectionLength); })) return false;
-    if (!field(js, v, 370, [&](JSValueConst f) { return getArray(js, f, s, &c.pConditions, [&](size_t k) { c.conditionCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 364, [&](JSValueConst f) { return getStr(js, f, s, &c.collection, &c.collectionLength); })) return false;
+    if (!field(js, v, 372, [&](JSValueConst f) { return getArray(js, f, s, &c.pConditions, [&](size_t k) { c.conditionCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.text, &c.textLength); })) return false;
-    if (!field(js, v, 371, [&](JSValueConst f) { return getStr(js, f, s, &c.textFields, &c.textFieldsLength); })) return false;
-    if (!field(js, v, 372, [&](JSValueConst f) { return getArray(js, f, s, &c.pSortKeys, [&](size_t k) { c.sortKeyCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
-    if (!field(js, v, 45, [&](JSValueConst f) { return getNum(js, f, &c.offset); })) return false;
-    if (!field(js, v, 373, [&](JSValueConst f) { return getNum(js, f, &c.limit); })) return false;
+    if (!field(js, v, 373, [&](JSValueConst f) { return getStr(js, f, s, &c.textFields, &c.textFieldsLength); })) return false;
+    if (!field(js, v, 374, [&](JSValueConst f) { return getArray(js, f, s, &c.pSortKeys, [&](size_t k) { c.sortKeyCount = (uint32_t)k; }, [&](JSValueConst e, auto& out) { return toC(js, e, out, s); }); })) return false;
+    if (!field(js, v, 47, [&](JSValueConst f) { return getNum(js, f, &c.offset); })) return false;
+    if (!field(js, v, 375, [&](JSValueConst f) { return getNum(js, f, &c.limit); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreQueryInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 362, newStr(js, c.collection, c.collectionLength));
-    put(js, o, 370, newArray(js, c.pConditions, (size_t)c.conditionCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 364, newStr(js, c.collection, c.collectionLength));
+    put(js, o, 372, newArray(js, c.pConditions, (size_t)c.conditionCount, [&](const auto& e) { return fromC(js, e); }));
     put(js, o, 26, newStr(js, c.text, c.textLength));
-    put(js, o, 371, newStr(js, c.textFields, c.textFieldsLength));
-    put(js, o, 372, newArray(js, c.pSortKeys, (size_t)c.sortKeyCount, [&](const auto& e) { return fromC(js, e); }));
-    put(js, o, 45, newNum(js, c.offset));
-    put(js, o, 373, newNum(js, c.limit));
+    put(js, o, 373, newStr(js, c.textFields, c.textFieldsLength));
+    put(js, o, 374, newArray(js, c.pSortKeys, (size_t)c.sortKeyCount, [&](const auto& e) { return fromC(js, e); }));
+    put(js, o, 47, newNum(js, c.offset));
+    put(js, o, 375, newNum(js, c.limit));
     return o;
 }
 
@@ -5501,20 +5507,20 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfStoreQueryState& c, Scratch& s) {
     c = RfStoreQueryState{};
     if (!isObjectArg(js, v, "StoreQueryState")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 374, [&](JSValueConst f) { return getNum(js, f, &c.rowCount); })) return false;
-    if (!field(js, v, 375, [&](JSValueConst f) { return getNum(js, f, &c.total); })) return false;
-    if (!field(js, v, 376, [&](JSValueConst f) { return getNum(js, f, &c.pendingChanges); })) return false;
-    if (!field(js, v, 168, [&](JSValueConst f) { return getNum(js, f, &c.version); })) return false;
+    if (!field(js, v, 376, [&](JSValueConst f) { return getNum(js, f, &c.rowCount); })) return false;
+    if (!field(js, v, 377, [&](JSValueConst f) { return getNum(js, f, &c.total); })) return false;
+    if (!field(js, v, 378, [&](JSValueConst f) { return getNum(js, f, &c.pendingChanges); })) return false;
+    if (!field(js, v, 170, [&](JSValueConst f) { return getNum(js, f, &c.version); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreQueryState& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 374, newNum(js, c.rowCount));
-    put(js, o, 375, newNum(js, c.total));
-    put(js, o, 376, newNum(js, c.pendingChanges));
-    put(js, o, 168, newNum(js, c.version));
+    put(js, o, 376, newNum(js, c.rowCount));
+    put(js, o, 377, newNum(js, c.total));
+    put(js, o, 378, newNum(js, c.pendingChanges));
+    put(js, o, 170, newNum(js, c.version));
     return o;
 }
 
@@ -5522,18 +5528,18 @@ JSValue fromC(JSContext* js, const RfValue& c) {
 [[maybe_unused]] bool toC(JSContext* js, JSValueConst v, RfStoreChange& c, Scratch& s) {
     c = RfStoreChange{};
     if (!isObjectArg(js, v, "StoreChange")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfStoreChangeKind, &c.kind); })) return false;
-    if (!field(js, v, 151, [&](JSValueConst f) { return getNum(js, f, &c.index); })) return false;
-    if (!field(js, v, 153, [&](JSValueConst f) { return getNum(js, f, &c.toIndex); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfStoreChangeKind, &c.kind); })) return false;
+    if (!field(js, v, 153, [&](JSValueConst f) { return getNum(js, f, &c.index); })) return false;
+    if (!field(js, v, 155, [&](JSValueConst f) { return getNum(js, f, &c.toIndex); })) return false;
     if (!field(js, v, 17, [&](JSValueConst f) { return toC(js, f, c.key, s); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreChange& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 56, newEnum(js, kE_RfStoreChangeKind, (int32_t)(c.kind)));
-    put(js, o, 151, newNum(js, c.index));
-    put(js, o, 153, newNum(js, c.toIndex));
+    put(js, o, 58, newEnum(js, kE_RfStoreChangeKind, (int32_t)(c.kind)));
+    put(js, o, 153, newNum(js, c.index));
+    put(js, o, 155, newNum(js, c.toIndex));
     put(js, o, 17, fromC(js, c.key));
     return o;
 }
@@ -5543,19 +5549,19 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfStoreViewInfo{};
     c.sType = RF_STRUCTURE_TYPE_STORE_VIEW_INFO;
     if (!isObjectArg(js, v, "StoreViewInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 56, [&](JSValueConst f) { return getEnum(js, f, kE_RfStoreViewKind, &c.kind); })) return false;
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
-    if (!field(js, v, 119, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
-    if (!field(js, v, 97, [&](JSValueConst f) { return getStr(js, f, s, &c.fields, &c.fieldsLength); })) return false;
+    if (!field(js, v, 58, [&](JSValueConst f) { return getEnum(js, f, kE_RfStoreViewKind, &c.kind); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 121, [&](JSValueConst f) { return getStr(js, f, s, &c.path, &c.pathLength); })) return false;
+    if (!field(js, v, 99, [&](JSValueConst f) { return getStr(js, f, s, &c.fields, &c.fieldsLength); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfStoreViewInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 56, newEnum(js, kE_RfStoreViewKind, (int32_t)(c.kind)));
-    put(js, o, 49, newNode(js, c.node));
-    put(js, o, 119, newStr(js, c.path, c.pathLength));
-    put(js, o, 97, newStr(js, c.fields, c.fieldsLength));
+    put(js, o, 58, newEnum(js, kE_RfStoreViewKind, (int32_t)(c.kind)));
+    put(js, o, 51, newNode(js, c.node));
+    put(js, o, 121, newStr(js, c.path, c.pathLength));
+    put(js, o, 99, newStr(js, c.fields, c.fieldsLength));
     return o;
 }
 
@@ -5564,19 +5570,19 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfTextEditInfo{};
     c.sType = RF_STRUCTURE_TYPE_TEXT_EDIT_INFO;
     if (!isObjectArg(js, v, "TextEditInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 49, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
-    if (!field(js, v, 80, [&](JSValueConst f) { return getEnum(js, f, kE_RfTextCommand, &c.command); })) return false;
+    if (!field(js, v, 51, [&](JSValueConst f) { return getNode(js, f, &c.node); })) return false;
+    if (!field(js, v, 82, [&](JSValueConst f) { return getEnum(js, f, kE_RfTextCommand, &c.command); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.pText, &c.pTextLength); })) return false;
-    if (!field(js, v, 377, [&](JSValueConst f) { return getNum(js, f, &c.level); })) return false;
+    if (!field(js, v, 379, [&](JSValueConst f) { return getNum(js, f, &c.level); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfTextEditInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 49, newNode(js, c.node));
-    put(js, o, 80, newEnum(js, kE_RfTextCommand, (int32_t)(c.command)));
+    put(js, o, 51, newNode(js, c.node));
+    put(js, o, 82, newEnum(js, kE_RfTextCommand, (int32_t)(c.command)));
     put(js, o, 26, newStr(js, c.pText, c.pTextLength));
-    put(js, o, 377, newNum(js, c.level));
+    put(js, o, 379, newNum(js, c.level));
     return o;
 }
 
@@ -5585,34 +5591,34 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfTextFormat{};
     c.sType = RF_STRUCTURE_TYPE_TEXT_FORMAT;
     if (!isObjectArg(js, v, "TextFormat")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 378, [&](JSValueConst f) { return getFlags(js, f, kE_RfTextMarkFlags, &c.marks); })) return false;
-    if (!field(js, v, 379, [&](JSValueConst f) { return getFlags(js, f, kE_RfTextMarkFlags, &c.mixed); })) return false;
+    if (!field(js, v, 380, [&](JSValueConst f) { return getFlags(js, f, kE_RfTextMarkFlags, &c.marks); })) return false;
+    if (!field(js, v, 381, [&](JSValueConst f) { return getFlags(js, f, kE_RfTextMarkFlags, &c.mixed); })) return false;
     if (!field(js, v, 1, [&](JSValueConst f) { return getNum(js, f, &c.color); })) return false;
-    if (!field(js, v, 380, [&](JSValueConst f) { return getNum(js, f, &c.highlight); })) return false;
-    if (!field(js, v, 85, [&](JSValueConst f) { return getNum(js, f, &c.fontSize); })) return false;
-    if (!field(js, v, 381, [&](JSValueConst f) { return getEnum(js, f, kE_RfTextBlockKind, &c.block); })) return false;
-    if (!field(js, v, 377, [&](JSValueConst f) { return getNum(js, f, &c.level); })) return false;
-    if (!field(js, v, 382, [&](JSValueConst f) { return getNum(js, f, &c.indent); })) return false;
-    if (!field(js, v, 38, [&](JSValueConst f) { return getEnum(js, f, kE_RfTextAlign, &c.align); })) return false;
-    if (!field(js, v, 261, [&](JSValueConst f) { return getBool(js, f, &c.canUndo); })) return false;
-    if (!field(js, v, 262, [&](JSValueConst f) { return getBool(js, f, &c.canRedo); })) return false;
+    if (!field(js, v, 382, [&](JSValueConst f) { return getNum(js, f, &c.highlight); })) return false;
+    if (!field(js, v, 87, [&](JSValueConst f) { return getNum(js, f, &c.fontSize); })) return false;
+    if (!field(js, v, 383, [&](JSValueConst f) { return getEnum(js, f, kE_RfTextBlockKind, &c.block); })) return false;
+    if (!field(js, v, 379, [&](JSValueConst f) { return getNum(js, f, &c.level); })) return false;
+    if (!field(js, v, 384, [&](JSValueConst f) { return getNum(js, f, &c.indent); })) return false;
+    if (!field(js, v, 40, [&](JSValueConst f) { return getEnum(js, f, kE_RfTextAlign, &c.align); })) return false;
+    if (!field(js, v, 263, [&](JSValueConst f) { return getBool(js, f, &c.canUndo); })) return false;
+    if (!field(js, v, 264, [&](JSValueConst f) { return getBool(js, f, &c.canRedo); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfTextFormat& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 378, newNum(js, c.marks));
-    put(js, o, 379, newNum(js, c.mixed));
+    put(js, o, 380, newNum(js, c.marks));
+    put(js, o, 381, newNum(js, c.mixed));
     put(js, o, 1, newNum(js, c.color));
-    put(js, o, 380, newNum(js, c.highlight));
-    put(js, o, 85, newNum(js, c.fontSize));
-    put(js, o, 381, newEnum(js, kE_RfTextBlockKind, (int32_t)(c.block)));
-    put(js, o, 377, newNum(js, c.level));
-    put(js, o, 382, newNum(js, c.indent));
-    put(js, o, 38, newEnum(js, kE_RfTextAlign, (int32_t)(c.align)));
-    put(js, o, 261, JS_NewBool(js, (c.canUndo) != 0));
-    put(js, o, 262, JS_NewBool(js, (c.canRedo) != 0));
+    put(js, o, 382, newNum(js, c.highlight));
+    put(js, o, 87, newNum(js, c.fontSize));
+    put(js, o, 383, newEnum(js, kE_RfTextBlockKind, (int32_t)(c.block)));
+    put(js, o, 379, newNum(js, c.level));
+    put(js, o, 384, newNum(js, c.indent));
+    put(js, o, 40, newEnum(js, kE_RfTextAlign, (int32_t)(c.align)));
+    put(js, o, 263, JS_NewBool(js, (c.canUndo) != 0));
+    put(js, o, 264, JS_NewBool(js, (c.canRedo) != 0));
     return o;
 }
 
@@ -5621,22 +5627,22 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfTextSelection{};
     c.sType = RF_STRUCTURE_TYPE_TEXT_SELECTION;
     if (!isObjectArg(js, v, "TextSelection")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 383, [&](JSValueConst f) { return getNode(js, f, &c.editable); })) return false;
-    if (!field(js, v, 384, [&](JSValueConst f) { return getNode(js, f, &c.anchorNode); })) return false;
-    if (!field(js, v, 385, [&](JSValueConst f) { return getNum(js, f, &c.anchorOffset); })) return false;
-    if (!field(js, v, 386, [&](JSValueConst f) { return getNode(js, f, &c.focusNode); })) return false;
-    if (!field(js, v, 387, [&](JSValueConst f) { return getNum(js, f, &c.focusOffset); })) return false;
+    if (!field(js, v, 385, [&](JSValueConst f) { return getNode(js, f, &c.editable); })) return false;
+    if (!field(js, v, 386, [&](JSValueConst f) { return getNode(js, f, &c.anchorNode); })) return false;
+    if (!field(js, v, 387, [&](JSValueConst f) { return getNum(js, f, &c.anchorOffset); })) return false;
+    if (!field(js, v, 388, [&](JSValueConst f) { return getNode(js, f, &c.focusNode); })) return false;
+    if (!field(js, v, 389, [&](JSValueConst f) { return getNum(js, f, &c.focusOffset); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfTextSelection& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 383, newNode(js, c.editable));
-    put(js, o, 384, newNode(js, c.anchorNode));
-    put(js, o, 385, newNum(js, c.anchorOffset));
-    put(js, o, 386, newNode(js, c.focusNode));
-    put(js, o, 387, newNum(js, c.focusOffset));
+    put(js, o, 385, newNode(js, c.editable));
+    put(js, o, 386, newNode(js, c.anchorNode));
+    put(js, o, 387, newNum(js, c.anchorOffset));
+    put(js, o, 388, newNode(js, c.focusNode));
+    put(js, o, 389, newNum(js, c.focusOffset));
     return o;
 }
 
@@ -5645,19 +5651,19 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfBeforeInput{};
     c.sType = RF_STRUCTURE_TYPE_BEFORE_INPUT;
     if (!isObjectArg(js, v, "BeforeInput")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 383, [&](JSValueConst f) { return getNode(js, f, &c.editable); })) return false;
-    if (!field(js, v, 388, [&](JSValueConst f) { return getEnum(js, f, kE_RfEditInputType, &c.inputType); })) return false;
-    if (!field(js, v, 81, [&](JSValueConst f) { return getStr(js, f, s, &c.pData, &c.pDataLength); })) return false;
-    if (!field(js, v, 50, [&](JSValueConst f) { return toC(js, f, c.target, s); })) return false;
+    if (!field(js, v, 385, [&](JSValueConst f) { return getNode(js, f, &c.editable); })) return false;
+    if (!field(js, v, 390, [&](JSValueConst f) { return getEnum(js, f, kE_RfEditInputType, &c.inputType); })) return false;
+    if (!field(js, v, 83, [&](JSValueConst f) { return getStr(js, f, s, &c.pData, &c.pDataLength); })) return false;
+    if (!field(js, v, 52, [&](JSValueConst f) { return toC(js, f, c.target, s); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfBeforeInput& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 383, newNode(js, c.editable));
-    put(js, o, 388, newEnum(js, kE_RfEditInputType, (int32_t)(c.inputType)));
-    put(js, o, 81, newStr(js, c.pData, c.pDataLength));
-    put(js, o, 50, fromC(js, c.target));
+    put(js, o, 385, newNode(js, c.editable));
+    put(js, o, 390, newEnum(js, kE_RfEditInputType, (int32_t)(c.inputType)));
+    put(js, o, 83, newStr(js, c.pData, c.pDataLength));
+    put(js, o, 52, fromC(js, c.target));
     return o;
 }
 
@@ -5666,19 +5672,19 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfMathEditInfo{};
     c.sType = RF_STRUCTURE_TYPE_MATH_EDIT_INFO;
     if (!isObjectArg(js, v, "MathEditInfo")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 80, [&](JSValueConst f) { return getEnum(js, f, kE_RfMathCommand, &c.command); })) return false;
+    if (!field(js, v, 82, [&](JSValueConst f) { return getEnum(js, f, kE_RfMathCommand, &c.command); })) return false;
     if (!field(js, v, 26, [&](JSValueConst f) { return getStr(js, f, s, &c.pText, &c.pTextLength); })) return false;
-    if (!field(js, v, 150, [&](JSValueConst f) { return getNum(js, f, &c.rows); })) return false;
-    if (!field(js, v, 209, [&](JSValueConst f) { return getNum(js, f, &c.columns); })) return false;
+    if (!field(js, v, 152, [&](JSValueConst f) { return getNum(js, f, &c.rows); })) return false;
+    if (!field(js, v, 211, [&](JSValueConst f) { return getNum(js, f, &c.columns); })) return false;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfMathEditInfo& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 80, newEnum(js, kE_RfMathCommand, (int32_t)(c.command)));
+    put(js, o, 82, newEnum(js, kE_RfMathCommand, (int32_t)(c.command)));
     put(js, o, 26, newStr(js, c.pText, c.pTextLength));
-    put(js, o, 150, newNum(js, c.rows));
-    put(js, o, 209, newNum(js, c.columns));
+    put(js, o, 152, newNum(js, c.rows));
+    put(js, o, 211, newNum(js, c.columns));
     return o;
 }
 
@@ -5687,32 +5693,32 @@ JSValue fromC(JSContext* js, const RfValue& c) {
     c = RfMathEditState{};
     c.sType = RF_STRUCTURE_TYPE_MATH_EDIT_STATE;
     if (!isObjectArg(js, v, "MathEditState")) return JS_IsUndefined(v) || JS_IsNull(v);
-    if (!field(js, v, 261, [&](JSValueConst f) { return getBool(js, f, &c.canUndo); })) return false;
-    if (!field(js, v, 262, [&](JSValueConst f) { return getBool(js, f, &c.canRedo); })) return false;
-    if (!field(js, v, 389, [&](JSValueConst f) { return getBool(js, f, &c.hasSelection); })) return false;
-    if (!field(js, v, 390, [&](JSValueConst f) { return getBool(js, f, &c.empty); })) return false;
-    if (!field(js, v, 391, [&](JSValueConst f) { return getEnum(js, f, kE_RfMathStructure, &c.structure); })) return false;
-    if (!field(js, v, 392, [&](JSValueConst f) { return getNum(js, f, &c.depth); })) return false;
-    if (!field(js, v, 150, [&](JSValueConst f) { return getNum(js, f, &c.rows); })) return false;
-    if (!field(js, v, 209, [&](JSValueConst f) { return getNum(js, f, &c.columns); })) return false;
-    if (!field(js, v, 253, [&](JSValueConst f) { return getNum(js, f, &c.row); })) return false;
-    if (!field(js, v, 241, [&](JSValueConst f) { return getNum(js, f, &c.column); })) return false;
+    if (!field(js, v, 263, [&](JSValueConst f) { return getBool(js, f, &c.canUndo); })) return false;
+    if (!field(js, v, 264, [&](JSValueConst f) { return getBool(js, f, &c.canRedo); })) return false;
+    if (!field(js, v, 391, [&](JSValueConst f) { return getBool(js, f, &c.hasSelection); })) return false;
+    if (!field(js, v, 392, [&](JSValueConst f) { return getBool(js, f, &c.empty); })) return false;
+    if (!field(js, v, 393, [&](JSValueConst f) { return getEnum(js, f, kE_RfMathStructure, &c.structure); })) return false;
+    if (!field(js, v, 394, [&](JSValueConst f) { return getNum(js, f, &c.depth); })) return false;
+    if (!field(js, v, 152, [&](JSValueConst f) { return getNum(js, f, &c.rows); })) return false;
+    if (!field(js, v, 211, [&](JSValueConst f) { return getNum(js, f, &c.columns); })) return false;
+    if (!field(js, v, 255, [&](JSValueConst f) { return getNum(js, f, &c.row); })) return false;
+    if (!field(js, v, 243, [&](JSValueConst f) { return getNum(js, f, &c.column); })) return false;
     (void)s;
     return true;
 }
 
 [[maybe_unused]] JSValue fromC(JSContext* js, const RfMathEditState& c) {
     JSValue o = JS_NewObject(js);
-    put(js, o, 261, JS_NewBool(js, (c.canUndo) != 0));
-    put(js, o, 262, JS_NewBool(js, (c.canRedo) != 0));
-    put(js, o, 389, JS_NewBool(js, (c.hasSelection) != 0));
-    put(js, o, 390, JS_NewBool(js, (c.empty) != 0));
-    put(js, o, 391, newEnum(js, kE_RfMathStructure, (int32_t)(c.structure)));
-    put(js, o, 392, newNum(js, c.depth));
-    put(js, o, 150, newNum(js, c.rows));
-    put(js, o, 209, newNum(js, c.columns));
-    put(js, o, 253, newNum(js, c.row));
-    put(js, o, 241, newNum(js, c.column));
+    put(js, o, 263, JS_NewBool(js, (c.canUndo) != 0));
+    put(js, o, 264, JS_NewBool(js, (c.canRedo) != 0));
+    put(js, o, 391, JS_NewBool(js, (c.hasSelection) != 0));
+    put(js, o, 392, JS_NewBool(js, (c.empty) != 0));
+    put(js, o, 393, newEnum(js, kE_RfMathStructure, (int32_t)(c.structure)));
+    put(js, o, 394, newNum(js, c.depth));
+    put(js, o, 152, newNum(js, c.rows));
+    put(js, o, 211, newNum(js, c.columns));
+    put(js, o, 255, newNum(js, c.row));
+    put(js, o, 243, newNum(js, c.column));
     return o;
 }
 
@@ -7581,10 +7587,10 @@ JSValue g_rfGetImageStats(JSContext* js, JSValueConst this_val, int argc, JSValu
     RfResult r = rfGetImageStats(self, &o1, &o2, &o3, &o4);
     if (r < 0) { return fail(js, "rfGetImageStats", r); }
     JSValue ro = JS_NewObject(js);
-    put(js, ro, 393, newNum(js, o1));
-    put(js, ro, 394, newNum(js, o2));
-    put(js, ro, 395, newNum(js, o3));
-    put(js, ro, 396, newNum(js, o4));
+    put(js, ro, 395, newNum(js, o1));
+    put(js, ro, 396, newNum(js, o2));
+    put(js, ro, 397, newNum(js, o3));
+    put(js, ro, 398, newNum(js, o4));
     return ro;
 }
 
@@ -7986,8 +7992,8 @@ JSValue g_rfGetMotionValue(JSContext* js, JSValueConst this_val, int argc, JSVal
     RfResult r = rfGetMotionValue(self, v0, v1, &o3, &o4);
     if (r < 0) { return fail(js, "rfGetMotionValue", r); }
     JSValue ro = JS_NewObject(js);
-    put(js, ro, 65, newNum(js, o3));
-    put(js, ro, 397, JS_NewBool(js, (o4) != 0));
+    put(js, ro, 67, newNum(js, o3));
+    put(js, ro, 399, JS_NewBool(js, (o4) != 0));
     return ro;
 }
 
@@ -10163,9 +10169,9 @@ JSValue g_rfDataGridGetSelection(JSContext* js, JSValueConst this_val, int argc,
     if (r < 0) { return fail(js, "rfDataGridGetSelection", r); }
     o5.resize(o5n);
     JSValue ro = JS_NewObject(js);
-    put(js, ro, 398, newNum(js, o2));
-    put(js, ro, 399, newNum(js, o3));
-    put(js, ro, 400, newArray(js, o5.data(), o5n, [&](const auto& e) { return fromC(js, e); }));
+    put(js, ro, 400, newNum(js, o2));
+    put(js, ro, 401, newNum(js, o3));
+    put(js, ro, 402, newArray(js, o5.data(), o5n, [&](const auto& e) { return fromC(js, e); }));
     return ro;
 }
 
@@ -11594,8 +11600,8 @@ void RF_CALL p_rfFetch(void* userData, RfFetch fetch, const RfFetchEvent* pEvent
     pc->settled = true;
     JSContext* js = pc->js;
     JSValue answer = JS_NewObject(js);
-    put(js, answer, 401, newNum(js, fetch));
-    put(js, answer, 47, fromC(js, *static_cast<const RfFetchEvent*>(pEvent)));
+    put(js, answer, 403, newNum(js, fetch));
+    put(js, answer, 49, fromC(js, *static_cast<const RfFetchEvent*>(pEvent)));
     settle(pc, true, answer);
 }
 
@@ -12893,14 +12899,14 @@ const char* declarations() {
     static const char* const kParts[] = {
         "// renderfi.d.ts: generated by rf-gen from spec/renderfi.rfspec. Do not edit.\n// The renderfi API as the QuickJS bindings give it to scripts (rules:\n// crates/rf-gen/src/emit_quickjs.rs, docs/guide/typescript.md). Put this file\n// in the `include` (or `files`) of a tsconfig.json: VS Code then types `ui`,\n// the nodes and every struct, with the docs of the spec. Use a `lib`\n// without DOM: renderfi has its own Node and Window.\n\ndeclare namespace rf {\n    /** What you pass for a struct: a plain object; a field left out is zero (the default). */\n    type Init<T> = { [K in keyof T]?: T[K] extends Node ? T[K] : T[K] extends (infer U)[] ? Init<U>[] : T[K] extends object ? Init<T[K]> : T[K] };\n\n    /** An RfValue: a string, a number (an integer is INT, else FLOAT), a boolean, null (NULL), a Node, or an object for the other types (COLOR, LENGTH, EDGES, ATOM). Read back: COLOR and ATOM are numbers, EDGES an array of four. */\n    type Value = string | number | boolean | null | undefined | Node | number[] | { type: ValueType; integer?: number; number?: number[]; string?: string; unit?: LengthUnit };\n\n    /** Result codes. Negative values are errors. */\n    type Result = \"success\" | \"incomplete\" | \"queued\" | \"empty\" | \"errorInvalidArgument\" | \"errorInvalidHandle\" | \"errorWrongThread\" | \"errorUnknownType\" | \"errorUnknownProperty\" | \"errorTypeMismatch\" | \"errorIncompatibleVersion\" | \"errorIo\" | \"errorCycle\" | \"errorReadOnly\" | \"errorInternal\" | \"errorParse\" | \"errorBusy\" | \"errorFeatureNotPresent\";\n\n    /** Identifies extensible structs (sType). */\n    type StructureType = \"contextCreateInfo\" | \"typeInfo\" | \"propertyInfo\" | \"renderToImageInfo\" | \"typeCreateInfo\" | \"nativeWidgetInfo\" | \"inputEvent\" | \"action\" | \"widgetEvent\" | \"widgetState\" | \"textStyle\" | \"textMetrics\" | \"textLine\" | \"scrollToInfo\" | \"propertyDesc\" | \"propertyField\" | \"eventDesc\" | \"eventInfo\" | \"nodeBox\" | \"command\" | \"extensionProperties\" | \"codeDiagnostic\" | \"codeMarker\" | \"codeEvent\" | \"appCreateInfo\" | \"windowCreateInfo\" | \"windowState\" | \"appEvent\" | \"fileDialogInfo\" | \"documentPolicy\" | \"documentInfo\" | \"nativeWidgetInspectInfo\" | \"diagnostic\" | \"propertyEvent\" | \"scene3d\" | \"draw3d\" | \"targetPass\" | \"undoState\" | \"gridEvent\" | \"gridColumn\" | \"propertyValue\" | \"nodeCreateInfo\" | \"toolsInfo\" | \"fetchInfo\" | \"fetchEvent\" | \"socketInfo\" | \"socketEvent\" | \"storeInfo\" | \"storeCollectionInfo\" | \"storeWriteInfo\" | \"storeQueryInfo\" | \"storeViewInfo\" | \"scriptInfo\" | \"scriptHostInfo\" | \"scriptDiagnostic\" | \"nodeGraphViewInfo\" | \"nodeGraphView\" | \"nodeGraphPointInfo\" | \"motionInfo\" | \"nativeWidgetSelectInfo\" | \"clipboardContent\" | \"pluginContext\" | \"pluginInfo\" | \"pluginLoadInfo\" | \"pluginState\" | \"functionInfo\" | \"textProviderInfo\" | \"imageProviderInfo\" | \"scriptQuery\" | \"scriptAnswer\" | \"scriptCompileInfo\" | \"scriptArtifact\" | \"codeEditorScriptInfo\" | \"compileScriptsInfo\" | \"widgetCheckInfo\" | \"widgetProblem\" | \"signalWrite\" | \"watchInfo\" | \"signalChange\" | \"cancelGroupInfo\" | \"cssEnvInfo\" | \"navigateInfo\" | \"routeInfo\" | \"observerInfo\" | \"observerEntry\" | \"formatInfo\" | \"localeInfo\" | \"scrollToIndexInfo\" | \"virtualRange\" | \"textEditInfo\" | \"textFormat\" | \"textSelection\" | \"beforeInput\" | \"savedStateInfo\" | \"mathEditInfo\" | \"mathEditState\" | \"mediaSignalInfo\" | \"terminalInfo\" | \"terminalFindInfo\" | \"measureTextInfo\" | \"shareInfo\" | \"credentialInfo\" | \"hapticInfo\" | \"biometricInfo\" | \"toastInfo\";\n\n    /** Kind of an RfInputEvent. */\n    type InputType = \"pointerMove\" | \"pointerDown\" | \"pointerUp\" | \"pointerLeave\" | \"wheel\" | \"keyDown\" | \"keyUp\" | \"text\" | \"imePreedit\" | \"dropEnter\" | \"dropMove\" | \"dropLeave\" | \"drop\" | \"pointerCancel\" | \"scrollWheel\" | \"scrollTouch\" | \"scrollBegin\" | \"scrollEnd\" | \"momentumBegin\" | \"momentumEnd\" | \"pinchBegin\" | \"pinch\" | \"pinchEnd\";\n\n    /** How rfScrollTo and rfScrollIntoView move the view. */\n    type ScrollBehavior = \"auto\" | \"smooth\" | \"instant\";\n\n    /** How far a picture is from being shown (rfGetImageState). */\n    type ImageState = \"missing\" | \"loading\" | \"dropped\" | \"decoded\" | \"failed\";\n\n    /** Where rfScrollIntoView puts a node in the view of a scroll container. */\n    type ScrollAlign = \"nearest\" | \"start\" | \"center\" | \"end\";\n\n    /** Named keys. Printable keys use RF_KEY_CHARACTER with the Unicode code point in RfInputEvent.character. */\n    type Key = \"unknown\" | \"character\" | \"enter\" | \"tab\" | \"backspace\" | \"delete\" | \"escape\" | \"left\" | \"right\" | \"up\" | \"down\" | \"home\" | \"end\" | \"pageUp\" | \"pageDown\" | \"function\" | \"insert\";\n\n    /** Modifier keys held during an input event. */\n    type ModifierFlagsBit = \"shift\" | \"ctrl\" | \"alt\" | \"logo\";\n    type ModifierFlags = number | ModifierFlagsBit[];\n\n    /** What triggered an RfAction. */\n    type ActionEvent = \"click\" | \"press\" | \"release\" | \"change\" | \"submit\" | \"dragStart\" | \"drag\" | \"dragEnd\" | \"dismiss\" | \"doubleClick\" | \"dragCancel\" | \"key\" | \"enter\" | \"leave\" | \"emit\" | \"dropEnter\" | \"dropLeave\" | \"drop\" | \"load\" | \"error\" | \"timer\" | \"net\" | \"panStart\" | \"pan\" | \"panEnd\" | \"panCancel\" | \"swipe\" | \"tap\" | \"doubleTap\" | \"longPress\" | \"pinchStart\" | \"pinch\" | \"pinchEnd\" | \"rotateStart\" | \"rotate\" | \"rotateEnd\" | \"motionEnd\" | \"navigate\" | \"resize\" | \"intersect\" | \"endReached\" | \"startReached\" | \"range\" | \"beforeInput\" | \"input\" | \"selectionChange\" | \"animationStart\" | \"animationIteration\" | \"animationEnd\" | \"animationCancel\" | \"transitionRun\" | \"transitionStart\" | \"transitionEnd\" | \"transitionCancel\" | \"cancel\";\n\n    /** How rfSetMotion moves a value. */\n    type MotionKind = \"set\" | \"spring\" | \"decay\" | \"snap\";\n\n    /** What value of a node rfSetMotion drives. Each is drawn on top of the node's CSS transform and opacity; no style and no layout work is done. */\n    type MotionChannel = \"translateX\" | \"translateY\" | \"scale\" | \"rotate\" | \"opacity\";\n\n    /** Kind of an RfValue. */\n    type ValueType = \"null\" | \"bool\" | \"int\" | \"float\" | \"string\" | \"color\" | \"length\" | \"edges\" | \"atom\" | \"node\";\n\n    /** Unit of a RF_VALUE_TYPE_LENGTH value. */\n    type LengthUnit = \"px\" | \"percent\" | \"auto\" | \"calc\" | \"em\" | \"rem\" | \"vw\" | \"vh\" | \"vmin\" | \"vmax\" | \"ch\" | \"ex\" | \"expr\" | \"minContent\" | \"maxContent\" | \"fitContent\" | \"cqw\" | \"cqh\" | \"cqi\" | \"cqb\" | \"cqmin\" | \"cqmax\" | \"lh\" | \"rlh\" | \"cap\" | \"ic\";\n\n    /** How the color stripes of the screen's pixels are laid out (for LCD text). */\n    type SubpixelOrder = \"unknown\" | \"none\" | \"rgb\" | \"bgr\" | \"verticalRgb\" | \"verticalBgr\";\n\n    /** How the app runs. Styles ask with '@media (renderfi-mode: debug)', markup with the debug-only and editor-only attributes, native widgets with rfWidgetGetMode. Debug includes the editor: RF_MODE_EDITOR also counts as debug. */\n    type Mode = \"release\" | \"debug\" | \"editor\";\n\n    /** The color scheme '@media (prefers-color-scheme)' sees. */\n    type PreferredColorScheme = \"system\" | \"light\" | \"dark\";\n\n    /** What a property affects and how it behaves. */\n    type PropertyFlagsBit = \"layout\" | \"paint\" | \"inherited\" | \"animatable\" | \"readOnly\";\n    type PropertyFlags = number | PropertyFlagsBit[];\n\n    /** One command of a canvas drawing (see RfDrawCommand). */\n    type DrawVerb = \"moveTo\" | \"lineTo\" | \"quadTo\" | \"cubicTo\" | \"close\" | \"fill\" | \"stroke\" | \"fillRect\";\n\n    /** How the placed children of a native widget are drawn together (RfChildSpace.flags). */\n    type ChildSpaceFlagsBit = \"shared\" | \"backfaceHidden\" | \"animating\" | \"origin\";\n    type ChildSpaceFlags = number | ChildSpaceFlagsBit[];\n\n    /** What made a pointer event. */\n    type PointerKind = \"mouse\" | \"pen\" | \"touch\";\n\n    /** A pointer button, with the numbers of the web's MouseEvent.button. A number of 5 and up is one more button of the device. */\n    type PointerButton = \"primary\" | \"middle\" | \"secondary\" | \"back\" | \"forward\";\n\n    /** Kind of an RfWidgetEvent. */\n    type WidgetEventType = \"pointerDown\" | \"pointerMove\" | \"pointerUp\" | \"pointerEnter\" | \"pointerLeave\" | \"wheel\" | \"keyDown\" | \"keyUp\" | \"text\" | \"imePreedit\" | \"focusIn\" | \"focusOut\" | \"frame\" | \"accessAction\" | \"command\" | \"dropOver\" | \"dropLeave\" | \"drop\";\n\n    /** An edit command (RF_WIDGET_EVENT_COMMAND). */\n    type EditCommand = \"copy\" | \"cut\" | \"paste\" | \"selectAll\" | \"undo\" | \"redo\";\n\n    /** What a native widget offers the user to select and copy (RfNativeWidgetSelectInfo). The engine does the rest for every widget: it reads user-select, starts the selection on a press, paints it and copies it. */\n    type WidgetSelectKind = \"none\" | \"whole\" | \"own\";\n\n    /** The states of a part (rfInspectSetState). */\n    type RegionStateFlagsBit = \"selected\" | \"hover\" | \"focused\" | \"disabled\";\n    type RegionStateFlags = number | RegionStateFlagsBit[];\n\n    /** What a field of a property schema holds, and so which editor a property grid gives it. */\n    type PropertyFieldKind = \"number\" | \"int\" | \"bool\" | \"enum\" | \"color\" | \"text\" | \"vec2\" | \"vec3\" | \"vec4\" | \"angle\" | \"path\" | \"group\";\n\n    /** Options of a field of a property schema. */\n    type PropertyFieldFlagsBit = \"readOnly\" | \"hidden\" | \"slider\" | \"inline\" | \"collapsed\";\n    type PropertyFieldFlags = number | PropertyFieldFlagsBit[];\n\n    /** The file format of a picture from rfRenderToImage. Each value is an encoder of the image registry; a new format is a new value. */\n    type ImageFormat = \"auto\" | \"png\" | \"jpeg\" | \"bmp\" | \"rawRgba8\";\n\n    /** What a sandboxed document may do beyond the strict default (RfDocumentPolicy.flags). */\n    type DocumentFlagsBit = \"popups\" | \"appStyles\" | \"attributeSelectors\" | \"originPolicy\" | \"privateHosts\" | \"crossOriginIncludes\";\n    type DocumentFlags = number | DocumentFlagsBit[];\n\n    /** What RfDocumentInfo.pData is. */\n    type DocumentSourceType = \"markup\" | \"file\" | \"bundle\";\n\n    /** What one RfSignalWrite does. */\n    type SignalOp = \"set\" | \"setRecord\" | \"setList\" | \"spliceList\" | \"moveRow\" | \"patchRow\" | \"defineComputed\";\n\n    /** What a watch looks at. */\n    type WatchKind = \"path\" | \"prefix\" | \"expression\";\n\n    /** The white-space of a text that rfMeasureText measures. */\n    type WhiteSpace = \"inherit\" | \"normal\" | \"nowrap\" | \"pre\" | \"preWrap\" | \"preLine\" | \"breakSpaces\";\n\n    /** What one RfCommand does. */\n    type CommandType = \"createNode\" | \"destroyNode\" | \"appendChild\" | \"insertChild\" | \"detachNode\" | \"setRoot\" | \"setProperty\" | \"setStyle\";\n\n    /** The parts this build of the library has (its Cargo features, see docs/guide/slim-builds.md). A function of a part that is not in returns RF_ERROR_FEATURE_NOT_PRESENT. */\n    type FeatureFlagsBit = \"widgets\" | \"codeEditor\" | \"languageServer\" | \"tools\" | \"accessibility\" | \"sandbox\" | \"components\" | \"htmlPreset\" | \"inspect\" | \"animations\" | \"bidi\" | \"colorEmoji\" | \"systemFonts\" | \"defaultFonts\" | \"jpeg\" | \"webp\" | \"gif\" | \"tiff\" | \"bmp\" | \"ico\" | \"tga\" | \"qoi\" | \"psd\" | \"hdr\" | \"dds\" | \"store\" | \"cpuRenderer\" | \"net\" | \"nodeGraph\" | \"router\" | \"intl\" | \"contenteditable\";\n    type FeatureFlags = number | FeatureFlagsBit[];\n\n    /** Which renderer the windows of an app use. */\n    type RendererPreference = \"auto\" | \"gpu\" | \"cpu\";\n\n    /** Options of an app. */\n    type AppFlagsBit = \"headless\";\n    type AppFlags = number | AppFlagsBit[];\n\n    /** What the OS draws behind the clear parts of a transparent window. Each window system has some of them: it gives the closest one it has, or none. */\n    type WindowMaterial = \"none\" | \"blur\" | \"mica\" | \"acrylic\" | \"vibrancy\";\n\n    /** What can check the user on this device (rfBiometric with RF_BIOMETRIC_OP_STATUS). Apple systems name the kind they have; Android names the kinds of sensor it has. */\n    type Biometry = \"none\" | \"faceId\" | \"touchId\" | \"opticId\" | \"fingerprint\" | \"face\" | \"iris\" | \"strong\";\n\n    /** What RF_APP_EVENT_BIOMETRIC says. A failure is RF_APP_EVENT_REQUEST_FAILED. */\n    type BiometricResult = \"status\" | \"saved\" | \"secret\" | \"deleted\" | \"cancelled\" | \"missing\";\n\n    /** What an RfAppEvent says. */\n",
         "    type AppEventType = \"closeRequested\" | \"resized\" | \"scaleChanged\" | \"focusChanged\" | \"appearanceChanged\" | \"fileDrop\" | \"openUrls\" | \"reopen\" | \"clipboardText\" | \"filesChosen\" | \"requestFailed\" | \"lifecycle\" | \"shared\" | \"passwordChosen\" | \"biometric\";\n\n    /** What RF_APP_EVENT_LIFECYCLE says. SHOWN and HIDDEN name a window; the others are for the whole app. */\n    type Lifecycle = \"shown\" | \"hidden\" | \"freeze\" | \"resume\" | \"lowMemory\" | \"quitRequested\" | \"online\" | \"offline\";\n\n    /** What a file dialog asks for. */\n    type FileDialogType = \"open\" | \"openMultiple\" | \"save\" | \"folder\";\n\n    /** A built-in skin: a whole look for every widget (docs/guide/skinning.md). */\n    type Skin = \"default\" | \"harbor\" | \"mono\" | \"slate\" | \"platform\" | \"tokyo\";\n\n    /** The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.) */\n    type SkinScheme = \"dark\" | \"light\";\n\n    /** What rfNodeGraphSetView does with the view of a node-graph. */\n    type NodeGraphViewMode = \"set\" | \"fit\" | \"fitSelection\" | \"center\";\n\n    /** Which way rfNodeGraphConvertPoint goes. */\n    type NodeGraphPointSpace = \"graphToWindow\" | \"windowToGraph\";\n\n    /** How a terminal gets its bytes (RfTerminalInfo.mode). */\n    type TerminalMode = \"app\" | \"process\";\n\n    /** How rfTerminalFind looks. */\n    type TerminalFindFlagsBit = \"backward\" | \"caseSensitive\";\n    type TerminalFindFlags = number | TerminalFindFlagsBit[];\n\n    /** What happened in a tree-view, for the action it just sent (rfTreeGetEvent). */\n    type TreeEventType = \"none\" | \"select\" | \"expand\" | \"activate\" | \"toggle\" | \"rename\" | \"move\" | \"load\" | \"contextMenu\" | \"edit\" | \"sort\";\n\n    /** Where dropped items go, next to the target item. */\n    type TreeDropPosition = \"before\" | \"after\" | \"into\";\n\n    /** Where rfDockMovePanel puts a panel in the target area. */\n    type DockZone = \"center\" | \"left\" | \"right\" | \"top\" | \"bottom\";\n\n    /** What an RfPropertyEvent says. */\n    type PropertyEventType = \"change\" | \"browse\" | \"copy\" | \"paste\";\n\n    /** How a toast looks. */\n    type ToastKind = \"info\" | \"success\" | \"warning\" | \"error\";\n\n    /** Where the toasts show. */\n    type ToastPlacement = \"default\" | \"topLeft\" | \"topCenter\" | \"topRight\" | \"bottomLeft\" | \"bottomCenter\" | \"bottomRight\";\n\n    /** The developer tools rfInstallTools puts into a context. */\n    type ToolFlagsBit = \"profiler\" | \"inspector\" | \"editor\";\n    type ToolFlags = number | ToolFlagsBit[];\n\n    /** When the socket of the inspection protocol (rf-inspect) opens. It lets a client read the UI and click and type in it. */\n    type InspectProtocol = \"localOnly\" | \"off\" | \"localOnlyInRelease\";\n\n    /** A short feedback the user feels (rfPlayHaptic). The kinds of iOS; other systems play what is closest. */\n    type Haptic = \"selection\" | \"light\" | \"medium\" | \"heavy\" | \"soft\" | \"rigid\" | \"success\" | \"warning\" | \"error\";\n\n    /** Where the credential functions keep secrets. */\n    type CredentialStore = \"system\" | \"memory\";\n\n    /** What kind of secret, where the system makes a difference (the Keychain of macOS and iOS); elsewhere both are the same. */\n    type CredentialKind = \"app\" | \"web\";\n\n    /** What rfBiometric does. */\n    type BiometricOp = \"status\" | \"set\" | \"get\" | \"delete\";\n\n    /** How bad a diagnostic is. */\n    type CodeSeverity = \"error\" | \"warning\" | \"info\" | \"hint\";\n\n    /** What a gutter marker shows. */\n    type CodeMarkerKind = \"breakpoint\" | \"breakpointDisabled\" | \"bookmark\" | \"added\" | \"modified\" | \"deleted\" | \"current\";\n\n    /** What the user did in a code editor (rfCodeEditorNextEvent). */\n    type CodeEventType = \"change\" | \"resync\" | \"cursor\" | \"save\" | \"copy\" | \"cut\" | \"paste\" | \"find\" | \"replace\" | \"completion\" | \"hover\" | \"signature\" | \"definition\" | \"gutterClick\" | \"completionAccepted\" | \"goToLine\";\n\n    /** What a data-grid column holds: how its cells are drawn and edited. */\n    type GridColumnKind = \"text\" | \"number\" | \"bool\" | \"choice\" | \"color\";\n\n    /** Options of a data-grid column. */\n    type GridColumnFlagsBit = \"readOnly\" | \"notSortable\" | \"thousands\";\n    type GridColumnFlags = number | GridColumnFlagsBit[];\n\n    /** What an RfGridEvent says the user did in a data grid. */\n    type GridEventType = \"select\" | \"change\" | \"sort\" | \"copy\" | \"cut\" | \"paste\" | \"columnResize\" | \"columnMove\" | \"groupToggle\" | \"cellEdit\" | \"cellAction\";\n\n    /** How a data grid is sorted. */\n    type GridSortOrder = \"none\" | \"ascending\" | \"descending\";\n\n    /** How bad a diagnostic is. */\n    type Severity = \"info\" | \"warning\" | \"error\";\n\n    /** When a script section runs, in the words of the web. */\n    type ScriptTiming = \"now\" | \"defer\" | \"async\";\n\n    /** What a completion item of a script host is: its icon in the list. */\n    type ScriptItemKind = \"text\" | \"keyword\" | \"function\" | \"method\" | \"field\" | \"property\" | \"variable\" | \"type\" | \"interface\" | \"enum\" | \"enumMember\" | \"constant\" | \"namespace\" | \"snippet\";\n\n    /** What an RfScriptAnswer gives. */\n    type ScriptAnswerKind = \"item\" | \"hover\" | \"signature\";\n\n    /** What a compile callback is asked to do. */\n    type ScriptCompileMode = \"source\" | \"cached\";\n\n    /** A rule of the checklist of native widgets (rfCheckNativeWidgets). */\n    type WidgetRule = \"screenReader\" | \"tab\" | \"tabOut\" | \"focusRing\" | \"disabled\" | \"userSelect\" | \"copy\" | \"cursor\" | \"none\";\n\n    /** Options of rfLoadPlugins. */\n    type PluginLoadFlagsBit = \"copy\";\n    type PluginLoadFlags = number | PluginLoadFlagsBit[];\n\n    /** Options of an image provider. */\n    type ImageProviderFlagsBit = \"first\";\n    type ImageProviderFlags = number | ImageProviderFlagsBit[];\n\n    /** How a draw is lit. */\n    type Shade = \"flat\" | \"lit\" | \"studio\" | \"matcap\";\n\n    /** What the indices of a draw make. */\n    type Primitive = \"triangles\" | \"lines\" | \"points\";\n\n    /** Which side of triangles is not drawn. */\n    type Cull = \"none\" | \"back\" | \"front\";\n\n    /** The GPU API behind a render target pass. */\n    type GpuApi = \"vulkan\" | \"d3d12\" | \"metal\" | \"webgpu\";\n\n    /** Why a cancel group ended. */\n    type CancelReason = \"none\" | \"cancelled\" | \"timeout\" | \"gone\";\n\n    /** What an observer watches. */\n    type ObserverKind = \"resize\" | \"intersection\";\n\n    /** Which box of a node a resize observer measures. */\n    type ResizeBox = \"contentBox\" | \"borderBox\" | \"devicePixelContentBox\";\n\n    /** The method of an HTTP request. */\n    type HttpMethod = \"get\" | \"head\" | \"post\" | \"put\" | \"patch\" | \"delete\" | \"options\" | \"custom\";\n\n    /** What the body of an RfFetchInfo is. */\n    type FetchBodyKind = \"none\" | \"bytes\" | \"text\" | \"json\" | \"form\" | \"multipart\";\n\n    /** Options of a request or a socket. */\n    type FetchFlagsBit = \"stream\" | \"noRedirects\" | \"noCookies\" | \"acceptInvalidCerts\";\n    type FetchFlags = number | FetchFlagsBit[];\n\n    /** Why a request or a socket failed. */\n    type NetError = \"ok\" | \"errorInvalidUrl\" | \"errorInvalidRequest\" | \"errorIo\" | \"errorTls\" | \"errorTimeout\" | \"errorCancelled\" | \"errorTooLarge\" | \"errorTooManyRedirects\" | \"errorProtocol\" | \"errorBlocked\" | \"errorUnsupported\" | \"errorClosed\";\n\n    /** What happened to a request. */\n    type FetchEventType = \"progress\" | \"head\" | \"data\" | \"done\";\n\n    /** What rfSocketOpen opens. */\n    type SocketKind = \"websocket\" | \"eventSource\";\n\n    /** Where a socket is. */\n    type SocketState = \"connecting\" | \"open\" | \"closing\" | \"closed\";\n\n    /** What a socket says. */\n    type SocketEventType = \"open\" | \"text\" | \"binary\" | \"pong\" | \"message\" | \"error\" | \"close\";\n\n    /** What rfNavigate does. */\n    type NavigateKind = \"start\" | \"push\" | \"replace\" | \"go\";\n\n    /** What rfFormat makes. */\n    type FormatKind = \"number\" | \"date\" | \"dateRange\" | \"relativeTime\" | \"plural\" | \"list\";\n\n    /** Where a store is saved. */\n    type StoreBackend = \"memory\" | \"log\" | \"sqlite\" | \"indexedDb\";\n\n    /** What a field of a collection holds. Every field may also be empty (RF_VALUE_TYPE_NULL). */\n    type StoreFieldKind = \"bool\" | \"int\" | \"float\" | \"text\" | \"color\" | \"any\";\n\n    /** One write of rfWriteStore. */\n    type StoreWriteKind = \"put\" | \"patch\" | \"delete\";\n\n    /** How a condition of a query compares a field with its value. */\n    type StoreCompare = \"equal\" | \"notEqual\" | \"less\" | \"lessOrEqual\" | \"greater\" | \"greaterOrEqual\" | \"isNull\";\n\n    /** One change of a live query's rows. Apply them in order, like edits of an array. */\n    type StoreChangeKind = \"insert\" | \"remove\" | \"move\" | \"update\" | \"reset\";\n\n    /** What rfBindStoreQuery shows a query in. */\n    type StoreViewKind = \"list\" | \"dataGrid\" | \"treeView\" | \"record\";\n\n    /** What rfTextEdit does to editable content (a node with contenteditable): the commands of a toolbar, of the keys and of scripts. Each one is one undo step and sends beforeinput and input like the user's own edits. */\n    type TextCommand = \"insertText\" | \"insertParagraph\" | \"insertLineBreak\" | \"deleteBackward\" | \"deleteForward\" | \"bold\" | \"italic\" | \"underline\" | \"strikethrough\" | \"code\" | \"link\" | \"removeFormat\" | \"paragraph\" | \"heading\" | \"blockquote\" | \"bulletList\" | \"numberedList\" | \"indent\" | \"outdent\" | \"alignStart\" | \"alignCenter\" | \"alignEnd\" | \"alignJustify\" | \"undo\" | \"redo\" | \"selectAll\" | \"copy\" | \"cut\" | \"paste\" | \"pastePlain\" | \"setMarkup\" | \"textColor\" | \"highlight\" | \"fontSize\" | \"fontFamily\";\n\n    /** The inline styles of text in editable content. */\n    type TextMarkFlagsBit = \"bold\" | \"italic\" | \"underline\" | \"strikethrough\" | \"code\" | \"link\" | \"color\" | \"highlight\" | \"fontSize\" | \"fontFamily\";\n    type TextMarkFlags = number | TextMarkFlagsBit[];\n\n    /** What a block of editable content is. */\n    type TextBlockKind = \"paragraph\" | \"heading\" | \"quote\" | \"bulletItem\" | \"numberedItem\";\n\n    /** text-align of a block of editable content. */\n    type TextAlign = \"start\" | \"center\" | \"end\" | \"justify\";\n\n    /** The inputType of a beforeinput or input event, as in the Input Events spec of the web (rfGetEditInputTypeName gives the web name, such as insertText). */\n    type EditInputType = \"insertText\" | \"insertReplacementText\" | \"insertLineBreak\" | \"insertParagraph\" | \"insertOrderedList\" | \"insertUnorderedList\" | \"insertFromPaste\" | \"insertFromDrop\" | \"insertCompositionText\" | \"insertLink\" | \"deleteContentBackward\" | \"deleteContentForward\" | \"deleteWordBackward\" | \"deleteWordForward\" | \"deleteByCut\" | \"deleteByDrag\" | \"historyUndo\" | \"historyRedo\" | \"formatBold\" | \"formatItalic\" | \"formatUnderline\" | \"formatStrikeThrough\" | \"formatCode\" | \"formatRemove\" | \"formatBlock\" | \"formatIndent\" | \"formatOutdent\" | \"formatJustifyLeft\" | \"formatJustifyCenter\" | \"formatJustifyRight\" | \"formatJustifyFull\" | \"formatFontColor\" | \"formatBackColor\" | \"formatFontName\" | \"formatFontSize\";\n\n    /** What rfMathEdit does to an editable formula (a math node with editable): the commands of a toolbar and of the keys. Each one that changes the formula is one undo step and sends beforeinput and input like the user's own edits. */\n    type MathCommand = \"insertText\" | \"insertSymbol\" | \"insertTex\" | \"setMathml\" | \"fraction\" | \"squareRoot\" | \"root\" | \"superscript\" | \"subscript\" | \"parentheses\" | \"matrix\" | \"addRow\" | \"addColumn\" | \"removeRow\" | \"removeColumn\" | \"deleteBackward\" | \"deleteForward\" | \"selectAll\" | \"undo\" | \"redo\" | \"copy\" | \"cut\" | \"paste\";\n\n    /** The part of a formula the caret is in (the nearest one). */\n    type MathStructure = \"formula\" | \"fraction\" | \"root\" | \"script\" | \"limits\" | \"matrix\" | \"fence\" | \"group\";\n\n    /** A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch. [own: caller, destroy: rfDestroyWatch] */\n    type Watch = number;\n\n",
-        "    /** A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed. [own: caller, destroy: rfDestroyOwner] */\n    type Owner = number;\n\n    /** A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section. [own: weak] */\n    type Script = number;\n\n    /** A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed. [own: caller, destroy: rfDestroyCancelGroup] */\n    type CancelGroup = number;\n\n    /** A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed. [own: caller, destroy: rfDestroyObserver] */\n    type Observer = number;\n\n    /** An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease] */\n    type Fetch = number;\n\n    /** A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed. [own: caller, destroy: rfSocketRelease] */\n    type Socket = number;\n\n    /** One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box. */\n    interface DrawCommand {\n        verb: DrawVerb;\n        /** FILL, STROKE and FILL_RECT: straight alpha 0xAARRGGBB. */\n        color: number;\n        /** Coordinates (see RfDrawVerb). */\n        v: number[];\n    }\n\n    /** How a native widget draws a child it placed (rfChildrenPlaceWith, rfWidgetMoveChild). */\n    interface ChildPlacement {\n        /** A 4 x 4 matrix in the order of CSS matrix3d(). It works around the middle of the child's rectangle, like a CSS transform with the default transform-origin, and comes on top of the child's own CSS transform. A matrix that stays in the plane takes the 2D path. */\n        transform: number[];\n        /** 0 to 1. It multiplies the child's own opacity. A child with opacity 0 is not drawn and does not get the pointer. */\n        opacity: number;\n    }\n\n    /** How the placed children of a native widget are drawn together (rfChildrenSetSpace, rfWidgetSetChildSpace). */\n    interface ChildSpace {\n        /** CSS perspective for the placed children: the distance of the eye from the widget's plane in pixels. 0: no perspective. */\n        perspective: number;\n        /** Where the eye looks at, in local coordinates (with RF_CHILD_SPACE_ORIGIN_BIT). */\n        originX: number;\n        originY: number;\n        flags: ChildSpaceFlags;\n    }\n\n    /** Axis aligned rectangle in logical pixels. */\n    interface Rect {\n        x: number;\n        y: number;\n        width: number;\n        height: number;\n    }\n\n    /** A width and a height in logical pixels. */\n    interface Size {\n        width: number;\n        height: number;\n    }\n\n    /** One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored. */\n    interface InputEvent {\n        type: InputType;\n        x: number;\n        y: number;\n        dx: number;\n        dy: number;\n        /** The button that went down or up. */\n        button: PointerButton;\n        key: Key;\n        /** Unicode code point for RF_KEY_CHARACTER. */\n        character: number;\n        /** Modifier keys held (any event type may set it). */\n        modifiers: ModifierFlags;\n        /** Pointer events (move, down, up, leave, cancel): mouse, pen or touch. Give every finger and pen event with its kind: a finger then works as in a phone's browser. A drag scrolls the scroll container under it (as touch-action allows) and flings on, a tap clicks and gives the focus, a long press is a right click (the context menu), :hover goes when the finger leaves, and two fingers pinch an on-pinch node or scroll together. A pen scrolls and taps like a finger and hovers like a mouse. */\n        pointerKind: PointerKind;\n        /** Pointer events of a pen or a finger: tells pointers apart (the fingers of a multi-touch). Each finger keeps its id from down to up (the web's PointerEvent.pointerId). 0 for the mouse. */\n        pointerId: number;\n        /** Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet. */\n        pressure: number;\n        /** Pen: the angle from upright towards +x, -90 to 90 degrees. Not used yet. */\n        tiltX: number;\n        /** Pen: the same towards +y. Not used yet. */\n        tiltY: number;\n        /** When it happened, in nanoseconds on a monotonic clock; 0 when not known. Kept for gestures and latency measurements: not used yet. */\n        timestampNs: number;\n        /** RF_INPUT_TEXT: UTF-8. RF_INPUT_DROP_ENTER: the MIME types, one per line. RF_INPUT_DROP: the MIME type. */\n        text: string;\n        // data: not in scripts (a void pointer is for native code)\n    }\n\n    /** Where rfScrollTo scrolls a scroll container. */\n    interface ScrollToInfo {\n        /** The new horizontal offset in logical pixels, used when setX is true. */\n        x: number;\n        /** The new vertical offset, used when setY is true. */\n        y: number;\n        setX: boolean;\n        setY: boolean;\n        behavior: ScrollBehavior;\n    }\n\n    /** What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports. */\n    interface CssEnvInfo {\n        /** env(safe-area-inset-top) in logical pixels. */\n        safeAreaInsetTop: number;\n        safeAreaInsetRight: number;\n        safeAreaInsetBottom: number;\n        safeAreaInsetLeft: number;\n        /** True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback. */\n        hasTitlebarArea: boolean;\n        titlebarArea: Rect;\n        /** True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0. */\n        hasKeyboardArea: boolean;\n        /** Logical pixels, from the window's top-left corner. */\n        keyboardArea: Rect;\n    }\n\n    /** How rfScrollToIndex shows a row of a virtual repeat. */\n    interface ScrollToIndexInfo {\n        /** Where the row goes in the view. NEAREST: move as little as possible. */\n        align: ScrollAlign;\n        behavior: ScrollBehavior;\n        /** 1: give the focus to the first node of the row that can take it, once the row is built. */\n        focus: boolean;\n    }\n\n    /** What a virtual repeat shows after the last rfUpdate. */\n    interface VirtualRange {\n        /** All rows of the list. */\n        count: number;\n        /** The first row in view. */\n        first: number;\n        /** One past the last row in view. */\n        last: number;\n        /** The first row that has nodes (the view and the overscan). */\n        builtFirst: number;\n        /** One past the last row that has nodes. */\n        builtLast: number;\n        /** How far the view is scrolled into the list, in logical pixels along its axis. */\n        offset: number;\n        /** The length of all rows: measured rows with their size, the others with the estimate. */\n        totalSize: number;\n    }\n\n    /** Something the user did that the app may act on (see the on-* properties). */\n    interface Action {\n        event: ActionEvent;\n        /** The handler property's value, e.g. 'save'. Like every string of the action (eventName, a string payload) it is valid until the next rfInput or rfUpdate of the context; with a window: until the next rfPollEvents or rfRenderWindow, or the return of the frame callback of rfRun. Taking more actions does not end it. */\n        name: string;\n        /** The node with the handler. */\n        node: Node;\n        /** The deepest node under the pointer (the drop target for drag-end). */\n        target: Node;\n        /** Pointer position, logical pixels. */\n        x: number;\n        y: number;\n        /** Offset from where the drag started (drag events), else 0. */\n        dx: number;\n        dy: number;\n        /** The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus). */\n        button: PointerButton;\n        /** RF_ACTION_KEY: the key. */\n        key: Key;\n        /** RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point. */\n        character: number;\n        /** Modifier keys held (key and pointer actions). */\n        modifiers: ModifierFlags;\n        /** RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name. */\n        payload: Value;\n        /** The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime. */\n        eventName: string;\n        /** Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0. */\n        vx: number;\n        vy: number;\n    }\n\n    /** A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26). */\n    interface MotionInfo {\n        /** The node that moves. */\n        node: Node;\n        channel: MotionChannel;\n        kind: MotionKind;\n        /** SET and SPRING: the value to go to. */\n        to: number;\n        /** The start speed, units per second (px/s, degrees/s, or per second for scale and opacity). */\n        velocity: number;\n        /** SPRING and SNAP: how hard the spring pulls. 0: 170. */\n        stiffness: number;\n        /** SPRING and SNAP: how much it slows down; damping below 2 * sqrt(stiffness) swings past the goal. 0: 26. */\n        damping: number;\n        /** Start from `from` instead of the value now. */\n        hasFrom: boolean;\n        from: number;\n        /** SNAP: the values it may rest at. */\n        points: number[];\n        /** When the motion comes to rest: an action with this name and the event RF_ACTION_MOTION_END. NULL or empty: none. */\n        actionName: string | null;\n    }\n\n    /** One named value of a data list row. */\n    interface Field {\n        name: string;\n        value: Value;\n    }\n\n    /** A new property of a type made with rfRegisterType. */\n    interface PropertyDesc {\n        /** e.g. 'value'. */\n        name: string;\n        /** BOOL, INT, FLOAT, STRING, COLOR, LENGTH, EDGES or ATOM (keywords). */\n        valueType: ValueType;\n        /** What it affects (layout, paint, inherited...). */\n        flags: PropertyFlags;\n        /** The default. A STRING is parsed like CSS text ('12px', '#ff0000', 'small'). */\n        defaultValue: Value;\n        /** ATOM properties: the allowed keywords separated by '|', e.g. 'small|medium|large'. Else NULL. */\n        keywords: string | null;\n        /** Shown in docs and tools. */\n        doc: string;\n        /** Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none. */\n        category: string | null;\n    }\n\n    /** An event a type made with rfRegisterType sends, for tools and script hosts (rfGetEventInfo lists it). A native widget sends it with rfWidgetEmit. */\n    interface EventDesc {\n",
-        "        /** The event name (the name rfWidgetEmit sends), e.g. 'value-changed'. */\n        name: string;\n        /** The handler property that holds the action name, or NULL for none (rfWidgetEmit names the action itself). */\n        handler: string | null;\n        /** What RfAction.payload holds: RF_VALUE_TYPE_NULL for nothing. */\n        payloadType: ValueType;\n        doc: string;\n    }\n\n    /** A new node type for markup (a widget): new properties plus new defaults for the base type's properties. */\n    interface TypeCreateInfo {\n        /** Its markup name, e.g. 'knob'. */\n        name: string;\n        /** The type it derives from, e.g. 'box' (empty: 'node'). */\n        base: string;\n        doc: string;\n        /** New properties. */\n        properties: PropertyDesc[];\n        /** New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles. */\n        defaults: Field[];\n        /** New events (the base type's events are kept). */\n        events: EventDesc[];\n    }\n\n    /** One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0. */\n    interface WidgetEvent {\n        type: WidgetEventType;\n        x: number;\n        y: number;\n        dx: number;\n        dy: number;\n        /** The button that went down or up. */\n        button: PointerButton;\n        /** Buttons held, with the bits of the web's MouseEvent.buttons: bit 0 primary, bit 1 secondary, bit 2 middle. */\n        buttons: number;\n        key: Key;\n        /** Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION. */\n        character: number;\n        modifiers: ModifierFlags;\n        /** UTF-8, valid during the callback. */\n        text: string;\n        /** Seconds on the UI clock. */\n        time: number;\n        /** The id given to rfAccessBegin. */\n        accessId: number;\n        /** RF_WIDGET_EVENT_COMMAND: the command. */\n        command: EditCommand;\n        /** RF_WIDGET_EVENT_DROP: the dropped bytes, valid during the callback. */\n        data: number[];\n    }\n\n    /** What a native widget can ask about its node. */\n    interface WidgetState {\n        /** The context, for rfIntern and the other thread=free functions. Owner functions return RF_ERROR_BUSY during a callback. */\n        context: Context;\n        node: Node;\n        /** Width of the content box from the last layout (0 while measuring). */\n        width: number;\n        height: number;\n        /** Device pixels per logical pixel. */\n        pixelScale: number;\n        /** Seconds on the UI clock. */\n        time: number;\n        /** The node has the keyboard focus. */\n        focused: boolean;\n        /** Computed CSS color (straight alpha 0xAARRGGBB). */\n        color: number;\n        /** Computed font-size. */\n        fontSize: number;\n        /** Computed font-weight is bold. */\n        bold: boolean;\n        /** Computed font-family is monospace. */\n        monospace: boolean;\n        /** The focus is on the node and it shows (CSS :focus-visible): it came from the keyboard or from code, not from a press. rfWidgetPaintFocusRing draws the ring by this. */\n        focusVisible: boolean;\n        /** The node is disabled or inert, or below such a node. The engine gives such a widget no input; CSS dims it (:disabled). For paint: leave out what only a live widget shows. */\n        disabled: boolean;\n    }\n\n    /** How to draw or measure text in a native widget. Start from the RfWidgetState values. */\n    interface TextStyle {\n        /** Straight alpha 0xAARRGGBB. */\n        color: number;\n        fontSize: number;\n        bold: boolean;\n        monospace: boolean;\n    }\n\n    /** The size of a text layout. */\n    interface TextMetrics {\n        /** Width of the widest line. */\n        width: number;\n        /** Sum of the line heights. */\n        height: number;\n        lineCount: number;\n        /** Byte length of the text. */\n        textLength: number;\n        /** The baseline of the first line, from the top of the text. */\n        baseline: number;\n    }\n\n    /** One line of a text layout. Positions are relative to the top left of the text. */\n    interface TextLine {\n        /** Byte offset of the first character. */\n        start: number;\n        /** For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text). */\n        end: number;\n        top: number;\n        height: number;\n        /** From the top of the text, like top. */\n        baseline: number;\n        /** Without trailing spaces. */\n        width: number;\n    }\n\n    /** What a native widget gives the clipboard (rfWidgetSetClipboard). */\n    interface ClipboardContent {\n        /** The plain text (UTF-8). */\n        text: string;\n        /** A richer form as HTML (text/html next to the text), or NULL. */\n        html: string | null;\n    }\n\n    /** One row of a data list: a key unique in the list, and its fields. */\n    interface Row {\n        key: string;\n        fields: Field[];\n    }\n\n    /** One field of a property schema (see rfSetPropertySchema). Zero the struct, set sType, then set what the field needs. */\n    interface PropertyField {\n        /** The name the app uses for the property. Unique in the schema. */\n        id: string;\n        /** Shown in the label column. */\n        label: string;\n        /** Language key of the label, or NULL. */\n        labelKey: string | null;\n        /** Title of the section the field is in. Fields that follow each other with the same category make one section. Not used for fields with a parent. */\n        category: string;\n        /** The id of the GROUP field this field is inside (given earlier in the array), or NULL. */\n        parent: string | null;\n        kind: PropertyFieldKind;\n        flags: PropertyFieldFlags;\n        /** Smallest number. No limits when minValue >= maxValue. */\n        minValue: number;\n        /** Largest number. */\n        maxValue: number;\n        /** Change per arrow or key press. 0: the default of the kind. */\n        step: number;\n        /** Digits after the point. Negative: the default of the kind. */\n        precision: number;\n        /** Text after a number, like ' m', or NULL. */\n        unit: string | null;\n        /** ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL. */\n        options: string | null;\n        /** The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number[0..n]. NULL type: no default. */\n        defaultValue: Value;\n        /** The id of another field: this field shows only while that one has visibleValue. NULL: always. */\n        visibleWhen: string | null;\n        /** See visibleWhen. */\n        visibleValue: Value;\n        /** Shown as a tooltip on the row, or NULL. */\n        doc: string | null;\n        /** A node type to edit the value with instead of the kind's editor (a script's own widget), or NULL. The type needs a value property and an on-change property; it sets value and then sends its on-change action (rfWidgetEmit with that name). Vectors come and go as EDGES. */\n        editor: string | null;\n    }\n\n    /** Parameters for rfCreateContext. */\n    interface ContextCreateInfo {\n        /** RF_MAKE_API_VERSION of the API the caller was written against. */\n        apiVersion: number;\n        /** Render worker threads: 0 = one per CPU core, 1 = render on the calling thread. */\n        workerThreads: number;\n        /** Load the bundled Noto Sans fonts. */\n        loadDefaultFonts: boolean;\n    }\n\n    /** Reflection data of a node type. */\n    interface TypeInfo {\n        /** e.g. 'box' */\n        name: number;\n        /** Base type or 0. */\n        base: number;\n        /** Properties including inherited ones (index them with rfGetPropertyInfo). */\n        propertyCount: number;\n        /** NUL terminated UTF-8, valid for the context's lifetime. */\n        doc: string;\n        /** Events including inherited ones (index them with rfGetEventInfo). */\n        eventCount: number;\n    }\n\n    /** Reflection data of a property. */\n    interface PropertyInfo {\n        /** e.g. 'flex-direction' */\n        name: number;\n        valueType: ValueType;\n        flags: PropertyFlags;\n        /** String data valid for the context's lifetime. */\n        defaultValue: Value;\n        // pEnumValues: not in scripts (a pointer to RfAtom without len=)\n        enumValueCount: number;\n        /** NUL terminated UTF-8, valid for the context's lifetime. */\n        doc: string;\n        /** The group the property belongs to in tools ('Layout', 'Text'...), or 0. */\n        category: number;\n    }\n\n    /** Headless rendering into an image file or into memory. Zero means the default for every field but width and height. */\n    interface RenderToImageInfo {\n        /** RF_IMAGE_FORMAT_AUTO: from the extension of the path, PNG for memory output. */\n        format: ImageFormat;\n        /** 1 (smallest) to 100 (best), for lossy formats (JPEG). 0: 90. */\n        quality: number;\n        /** UTF-8 file path. Empty: the bytes come back through ppData and pSize instead. */\n        path: string;\n        /** Logical width the root is laid out in; also the width of the picture without a node. */\n        width: number;\n        /** Logical height, as width. */\n        height: number;\n        /** Device pixels per logical pixel (e.g. 2.0 for HiDPI). 0: 1. */\n        scale: number;\n        /** 0: the whole root. Else only this node and its subtree, with its top left corner at the picture's; the picture has the size of the node's border box. */\n        node: Node;\n        /** 1: the picture starts from background. 0: from the clear color of the context (opaque black). */\n        useBackground: boolean;\n        /** The color under the UI when useBackground is 1, straight alpha 0xAARRGGBB. */\n        background: number;\n    }\n\n    /** One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`. */\n    interface PropertyValue {\n        /** The property, as rfIntern gave it. 0: use `name` instead. */\n        property: number;\n        /** The property name, when `property` is 0. */\n        name: string;\n        /** The value (string data is copied). A NULL-typed value resets the property to the default. */\n        value: Value;\n    }\n\n    /** Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs. */\n    interface NodeCreateInfo {\n        /** The node type: a built-in one, a component, or one made with rfRegisterType ('box', 'text', 'button'). */\n        typeName: string;\n        /** Not 0: the node becomes a child of this node. */\n        parent: Node;\n        /** 0: the node is the last child of the parent. 1: it goes to insertIndex. */\n        hasInsertIndex: boolean;\n        /** The position among the children of the parent (a large index appends). Used when hasInsertIndex is 1. */\n        insertIndex: number;\n        /** The id property. NULL: none. */\n        id: string | null;\n        /** The class list, separated by spaces ('card wide'). NULL: none. */\n        classes: string | null;\n        /** CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none. */\n        style: string | null;\n        /** The text property. NULL: none. */\n        text: string | null;\n        // pProperties: not in scripts (a pointer to RfPropertyValue without len=)\n        propertyCount: number;\n        // userData: not in scripts (a void pointer is for native code)\n    }\n\n",
-        "    /** What a document that is not trusted may do. Zero it and set sType for the strict policy: built-in elements only, no action reaches the app, no data bindings, its CSS styles only itself, default limits. Lists are UTF-8 text with the items separated by spaces. */\n    interface DocumentPolicy {\n        flags: DocumentFlags;\n        /** Element names allowed besides the built-in ones (native widgets, components). */\n        elements: string;\n        /** Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings. */\n        actions: string;\n        /** Signal paths the document may read in bindings (a path or a prefix up to a dot). */\n        dataPaths: string;\n        /** Signal paths the document may write, with {bind path} and with handlers like on-click={open = !open} (a path or a prefix up to a dot). Empty: it writes nothing. */\n        writePaths: string;\n        /** Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'. */\n        origins: string;\n        /** Origin policy: URL schemes that load (empty: https). */\n        schemes: string;\n        /** When not empty: a frame around the container with this label, drawn over the document. */\n        badge: string;\n        /** For script hosts: what a script of this document may use (rfGetDocumentCapabilities). */\n        capabilities: string;\n        /** The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows. */\n        scripts: string;\n        // pSignerKey: not in scripts (a pointer to uint8_t without len=)\n        /** Limits; 0 means the default. Bytes of one markup file (default 1 MiB). */\n        maxMarkupBytes: number;\n        /** Bytes of CSS (default 256 KiB). */\n        maxStylesheetBytes: number;\n        /** Pixels of one image (default 16 million). */\n        maxImagePixels: number;\n        /** Bytes of all decoded images together (default 256 MiB). */\n        maxDecodedBytes: number;\n        /** Nodes of the document (default 10000). */\n        maxNodes: number;\n        /** Nesting of elements below the container (default 64). */\n        maxDepth: number;\n        /** Files <include> may load in all (default 16). */\n        maxIncludes: number;\n        /** How deep includes nest (default 4). */\n        maxIncludeDepth: number;\n        /** Parts of one CSS selector (default 8). */\n        maxSelectorParts: number;\n        /** Set to 0. */\n        reserved: number;\n    }\n\n    /** What rfLoadDocument loads, and under which policy. */\n    interface DocumentInfo {\n        sourceType: DocumentSourceType;\n        /** Markup text, a path or URL, or the bytes of an .rfb archive (see sourceType). */\n        data: number[];\n        /** MARKUP: the URL or asset path the text came from. BUNDLE: the markup file in the archive. FILE: not used. */\n        base: string;\n        // pPolicy: not in scripts (a pointer to RfDocumentPolicy without len=)\n    }\n\n    /** One write of rfWriteSignals. Zero it, set sType, op and path, then what the op needs. */\n    interface SignalWrite {\n        op: SignalOp;\n        /** The path of the signal: dotted names. The state of a component instance is '#<node id in hex>.<name>'. */\n        path: string;\n        /** SET: the value. PATCH_ROW: the key of the row. DEFINE_COMPUTED: the expression. */\n        value: Value;\n        /** SET_RECORD, PATCH_ROW: the fields. */\n        fields: Field[];\n        /** SET_LIST, SPLICE_LIST: the rows. */\n        rows: Row[];\n        /** SPLICE_LIST, MOVE_ROW: the place in the list. */\n        index: number;\n        /** SPLICE_LIST: rows to take out. */\n        removeCount: number;\n        /** MOVE_ROW: the new place. */\n        toIndex: number;\n    }\n\n    /** What rfCreateWatch watches. */\n    interface WatchInfo {\n        kind: WatchKind;\n        /** The path, the prefix or the expression. */\n        text: string;\n    }\n\n    /** A change that a watch heard: the signal and its value now. */\n    interface SignalChange {\n        /** The watch that heard it. */\n        watch: number;\n        /** The path of the signal; for an expression watch, the expression. */\n        path: string;\n        /** The value now. RF_VALUE_TYPE_NULL for a list and for a signal with no value. */\n        value: Value;\n        /** 1: the signal is a list, and its rows changed. */\n        list: boolean;\n    }\n\n    /** What rfMeasureText measures. */\n    interface MeasureTextInfo {\n        /** The text (UTF-8), as it is: spaces are not collapsed. */\n        text: string;\n        /** A CSS font shorthand ('bold 16px Inter, sans-serif') or CSS declarations ('font-size: 20px; letter-spacing: 1px; text-transform: uppercase'). NULL or empty: the style the text inherits. var() is not read here. */\n        style: string | null;\n        /** Wrap the lines at this width. 0: one line per line break in the text. */\n        maxWidth: number;\n        whiteSpace: WhiteSpace;\n        /** The node the text inherits its font, size and line height from. 0: the root. */\n        parent: Node;\n    }\n\n    /** What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds. */\n    interface MediaSignalInfo {\n        /** The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too. */\n        name: string;\n        /** The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it). */\n        query: string;\n    }\n\n    /** Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox. */\n    interface NodeBox {\n        /** The border box (the same as rfGetLayout). */\n        borderBox: Rect;\n        /** Inside the border and the padding: where the children and the text go. */\n        contentBox: Rect;\n        /** The size of the children's area (more than the content box when it scrolls). */\n        scrollSize: Size;\n        /** The border box on screen: scrolled and transformed (for a turned node, the upright box around it). */\n        screenBox: Rect;\n        /** From the coordinates of borderBox to the window: x' = a x + c y + e, y' = b x + d y + f for the values a b c d e f. It holds the scroll offsets and the CSS transforms of the node and the nodes above it. */\n        toScreen: number[];\n    }\n\n    /** Reflection data of an event a node type sends as an action. */\n    interface EventInfo {\n        /** The event, e.g. 'drag-start'. */\n        name: number;\n        /** RfAction.event of its actions (RF_ACTION_EMIT for events of native widgets). */\n        event: ActionEvent;\n        /** The handler property that holds the action name, e.g. 'on-drag'; 0 for none. */\n        handler: number;\n        /** What RfAction.payload holds: RF_VALUE_TYPE_NULL for nothing. */\n        payloadType: ValueType;\n        /** NUL terminated UTF-8, valid for the context's lifetime. */\n        doc: string;\n    }\n\n    /** A node that was destroyed, with the user data it had. */\n    interface DestroyedNode {\n        /** Its handle (already invalid). */\n        node: Node;\n        // userData: not in scripts (a void pointer is for native code)\n    }\n\n    /** One change for rfApplyCommands. Zero it, set sType, then the fields its type uses. */\n    interface Command {\n        type: CommandType;\n        /** CREATE_NODE: the type name. SET_PROPERTY: the property. */\n        name: number;\n        /** The node the command changes (the parent for APPEND_CHILD and INSERT_CHILD). */\n        node: Node;\n        /** APPEND_CHILD and INSERT_CHILD: the child. */\n        other: Node;\n        /** Not 0: instead of `node`, the node made by the CREATE_NODE command at index nodeRef - 1 of this batch. */\n        nodeRef: number;\n        /** Not 0: the same for `other`. */\n        otherRef: number;\n        /** INSERT_CHILD: the position. */\n        index: number;\n        /** SET_PROPERTY: the value. SET_STYLE: the CSS text, a STRING. String data is copied. */\n        value: Value;\n    }\n\n    /** An extension the library has. */\n    interface ExtensionProperties {\n        /** UTF-8, valid for the process lifetime. */\n        name: string;\n        /** The version of the extension. */\n        specVersion: number;\n    }\n\n    /** Parameters for rfCreateApp. */\n    interface AppCreateInfo {\n        /** RF_MAKE_API_VERSION of the API the caller was written against. */\n        apiVersion: number;\n        /** The app's name: screen readers say it, notifications show it. */\n        name: string;\n        /** A reverse-DNS id like 'org.example.Notes': the Wayland app id, the X11 class, the single-instance name. Empty: 'renderfi'. */\n        id: string;\n        /** The app's own version, as RF_MAKE_VERSION (for logs and the about box). */\n        version: number;\n        renderer: RendererPreference;\n        flags: AppFlags;\n    }\n\n    /** Parameters for rfCreateWindow. */\n    interface WindowCreateInfo {\n        /** The UI the window shows. One window per context, and the context must be owned by the app's thread. */\n        context: Context;\n        title: string;\n        /** Logical size (0: 800 x 600). */\n        width: number;\n        height: number;\n        /** The smallest logical size the user can make it; 0: no limit. */\n        minWidth: number;\n        minHeight: number;\n        resizable: boolean;\n        /** A title bar and a frame from the window system. */\n        decorations: boolean;\n        /** The parts of the window the UI leaves clear show the desktop (give the root a background with alpha). It cannot be changed later. RfWindowState.transparent says if the window system could do it. */\n        transparent: boolean;\n        /** What the OS draws behind the clear parts. Needs transparent. See rfSetWindowMaterial. */\n        material: WindowMaterial;\n        /** A close request (the close button) ends rfRun. The event still comes. */\n        quitOnClose: boolean;\n        /** Files dropped where no node takes them come as RF_APP_EVENT_FILE_DROP. */\n        acceptFileDrops: boolean;\n        /** NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere. */\n        parent: Window;\n        /** Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner. */\n        anchor: Rect;\n        /** Popups: take the keyboard and the pointer while open (menus). */\n        grab: boolean;\n        /** The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it. */\n        fullscreen: boolean;\n        /** With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept. */\n        stateKey: string;\n    }\n\n    /** What rfGetWindowState tells about a window. */\n    interface WindowState {\n        /** Logical size. */\n        width: number;\n        height: number;\n        /** Device pixels per logical pixel. */\n        scale: number;\n        /** Where the window is, in the window system's units (see rfSetWindowPosition). */\n        x: number;\n        y: number;\n        /** 0 when the window system does not tell (Wayland). */\n        hasPosition: boolean;\n        visible: boolean;\n",
-        "        /** It has the keyboard. */\n        focused: boolean;\n        fullscreen: boolean;\n        /** It is drawn by the GPU (else by the CPU renderer). */\n        gpu: boolean;\n        /** The window system shows the desktop through the clear parts: transparent was asked for and the system can do it (X11 needs a compositing manager). */\n        transparent: boolean;\n        /** The material the window shows now: what the window system gave. It can be another one than the app asked for, or none. */\n        material: WindowMaterial;\n        maximized: boolean;\n        /** It can be seen and draws: not minimized, not covered or on another virtual desktop (where the system tells), and the app is not frozen. env.visible in markup. */\n        shown: boolean;\n    }\n\n    /** Something that happened to the app or a window. Fields not used by the type are 0. */\n    interface AppEvent {\n        type: AppEventType;\n        window: Window;\n        width: number;\n        height: number;\n        scale: number;\n        x: number;\n        y: number;\n        focused: boolean;\n        dark: boolean;\n        reducedMotion: boolean;\n        highContrast: boolean;\n        /** Straight alpha 0xAARRGGBB; 0 when the system has none. */\n        accentColor: number;\n        /** The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave. */\n        request: number;\n        /** UTF-8, valid until the next rfNextAppEvent. */\n        text: string;\n        /** RF_APP_EVENT_LIFECYCLE: what happened. */\n        lifecycle: Lifecycle;\n        /** RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_SECRET: the secret's bytes. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed. */\n        secret: string;\n        /** RF_APP_EVENT_BIOMETRIC: what the answer is. */\n        biometric: BiometricResult;\n        /** RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: what the device has. */\n        biometry: Biometry;\n        /** RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: 1 when a secret is kept for the service and account. */\n        saved: boolean;\n    }\n\n    /** Parameters for rfOpenSavedState. */\n    interface SavedStateInfo {\n        /** The app's folder in the user's settings folder ($XDG_CONFIG_HOME on Linux, %APPDATA% on Windows, ~/Library/Application Support on macOS; localStorage on the web). Empty: the id of rfCreateApp. */\n        folder: string;\n        /** A file to use instead of the settings folder (tests, portable apps). Empty: the settings folder. */\n        path: string;\n        /** 0: written only by rfSaveState. Else written this many milliseconds after the last change (a drag of a window edge writes once), and at once when a kept window is asked to close or the app is asked to quit or is frozen. */\n        autosaveMs: number;\n    }\n\n    /** Parameters for rfShowFileDialog. Empty strings take the system's default. */\n    interface FileDialogInfo {\n        type: FileDialogType;\n        /** The window it belongs to (a sheet on macOS), or NULL. */\n        parent: Window;\n        title: string;\n        /** File types, one per line: 'Images|*.png;*.jpg'. A pattern with a / is a MIME type (Linux only). */\n        filters: string;\n        /** The folder it starts in. */\n        folder: string;\n        /** SAVE: the suggested file name. */\n        name: string;\n        /** The text of the OK button. */\n        acceptLabel: string;\n    }\n\n    /** A change of the view of a node-graph, for rfNodeGraphSetView. Zero it, set sType and mode, then the fields the mode uses. */\n    interface NodeGraphViewInfo {\n        mode: NodeGraphViewMode;\n        /** SET: where the graph's origin is in the widget, in pixels. CENTER: the x of the graph point to show. */\n        panX: number;\n        /** As panX. */\n        panY: number;\n        /** SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom. */\n        zoom: number;\n        /** FIT and FIT_SELECTION: room around the nodes, in pixels. */\n        padding: number;\n    }\n\n    /** The view of a node-graph, from rfNodeGraphGetView: view = graph * zoom + pan. */\n    interface NodeGraphView {\n        /** Where the graph's origin is in the widget's content box, in pixels. */\n        panX: number;\n        panY: number;\n        /** Pixels per graph unit. */\n        zoom: number;\n    }\n\n    /** A point to convert, for rfNodeGraphConvertPoint. */\n    interface NodeGraphPointInfo {\n        space: NodeGraphPointSpace;\n        x: number;\n        y: number;\n    }\n\n    /** The state of a terminal node, from rfTerminalGetInfo. */\n    interface TerminalInfo {\n        mode: TerminalMode;\n        /** The size in cells: what the program is told (SSH: window-change). */\n        columns: number;\n        rows: number;\n        /** The size of the cells in device pixels. */\n        widthPx: number;\n        heightPx: number;\n        /** The program runs (process mode). */\n        running: boolean;\n        /** The program ended; exitCode holds its status. */\n        exited: boolean;\n        /** The exit status as the OS gives it (on Unix the wait status: the code is exitCode >> 8). */\n        exitCode: number;\n        /** The program's process id while it runs, else 0. */\n        processId: number;\n    }\n\n    /** What rfTerminalFind looks for. */\n    interface TerminalFindInfo {\n        /** The text to find (UTF-8). A match does not go across lines. */\n        text: string;\n        flags: TerminalFindFlags;\n    }\n\n    /** The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none. */\n    interface TreeEvent {\n        type: TreeEventType;\n        /** The item the event is about. */\n        item: number;\n        /** RF_TREE_EVENT_MOVE: the item the others were dropped on. */\n        target: number;\n        /** RF_TREE_EVENT_MOVE: where. */\n        position: TreeDropPosition;\n        /** The toggle (RF_TREE_EVENT_TOGGLE) or the column (RF_TREE_EVENT_SORT). */\n        index: number;\n        /** EXPAND: opened; TOGGLE: on; SORT: descending. */\n        on: boolean;\n    }\n\n    /** What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent. */\n    interface PropertyEvent {\n        type: PropertyEventType;\n        /** The id of the field. */\n        field: string;\n        /** CHANGE: -1 when value is the whole value; else number i of a vector was edited and value is that number. */\n        component: number;\n        /** CHANGE: 0 while the user drags or types (show it live), 1 once at the end (one undo step). */\n        commit: boolean;\n        /** CHANGE: the new value (vectors as EDGES). */\n        value: Value;\n        /** CHANGE: the whole value before the drag or typing began; NULL type when it was mixed or not set. */\n        oldValue: Value;\n        /** COPY: the value as text. */\n        text: string;\n    }\n\n    /** What rfShowToast shows. Zero it, set sType and text; the other fields have defaults. */\n    interface ToastInfo {\n        /** The message. */\n        text: string;\n        /** A bold title above the message, with a time stamp (now, 2m ago) at its right. NULL: none. */\n        title: string | null;\n        kind: ToastKind;\n        /** It closes after this time. 0: it stays until it is closed. */\n        timeoutMs: number;\n        /** It stays until it is closed, whatever timeoutMs says. */\n        sticky: boolean;\n        /** The key of its pile: toasts with the same key lie in one pile (the newest on top, a count, a click opens it into a list). NULL: the title is the key; without a title it lies alone. */\n        group: string | null;\n        /** The icon at the left: a registered svg or a picture file (the app's icon). NULL: the icon of kind. */\n        icon: string | null;\n        /** The text of an action button. NULL: none. */\n        actionLabel: string | null;\n        /** The action its action button sends (event 'click'); the toast then closes. */\n        actionName: string | null;\n        /** The action sent with the event 'click' when the toast is clicked, and 'close' when it closes. The payload of 'close' says why: close, escape, swipe, timeout, clear, action, limit or app. NULL: none. */\n        onEvent: string | null;\n    }\n\n    /** Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only. */\n    interface ToolsInfo {\n        /** The tools. 0: all of them. */\n        flags: ToolFlags;\n        protocol: InspectProtocol;\n        /** The name tools show for the app (rf-inspect list). Empty: the program's file name. */\n        appName: string;\n    }\n\n    /** A haptic for rfPlayHaptic: which one, and when. */\n    interface HapticInfo {\n        haptic: Haptic;\n        /** 0: play it now. Else play it this many nanoseconds after the call, from the timer closest to that time: Android a timer of the UI thread (about 1 ms); the web setTimeout; iOS and macOS the app's loop, which wakes for it (about 1 ms while it waits, later when a frame is drawn at that time). */\n        delayNs: number;\n    }\n\n    /** Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty. */\n    interface ShareInfo {\n        /** A title or subject. iOS does not show it. */\n        title: string;\n        text: string;\n        /** A link. Android sends it as text, after text on a line of its own. */\n        url: string;\n        /** Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs). */\n        files: string;\n    }\n\n    /** Names a secret for the credential functions. Strings are UTF-8 without NUL characters. */\n    interface CredentialInfo {\n        store: CredentialStore;\n        kind: CredentialKind;\n        /** What the secret is for: the app's id ('org.example.Notes'), a part of it, or a domain for RF_CREDENTIAL_KIND_WEB. Not empty. */\n        service: string;\n        /** The user name, or a name of the app's own. rfListCredentials ignores it. */\n        account: string;\n        /** rfSetCredential: what the system's password manager shows. Empty: the service. */\n        label: string;\n        /** macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it. */\n        accessGroup: string;\n    }\n\n    /** Parameters for rfBiometric. Strings are UTF-8 without NUL characters. */\n    interface BiometricInfo {\n        op: BiometricOp;\n        /** RF_CREDENTIAL_STORE_SYSTEM: the system's (the Keychain on macOS and iOS, the Android Keystore with BiometricPrompt on Android; none elsewhere: RF_BIOMETRY_NONE, and a set or a get fails). RF_CREDENTIAL_STORE_MEMORY: a store in this process for tests, a device with RF_BIOMETRY_STRONG whose prompt the user always passes. */\n        store: CredentialStore;\n        /** What the secret is for: the app's id ('org.example.Notes'). Not empty. */\n        service: string;\n        /** The user name. */\n        account: string;\n        /** RF_BIOMETRIC_OP_SET: the secret. Else NULL. */\n        secret: number[];\n        /** RF_BIOMETRIC_OP_GET: why the app asks, as the prompt shows it ('Sign in to Notes'). Not empty for a get. iOS also needs NSFaceIDUsageDescription in the Info.plist (scripts/build_ios.sh writes it from RF_IOS_FACE_ID). */\n        reason: string;\n        /** RF_BIOMETRIC_OP_SET: what the system's password manager shows. Empty: the service. */\n        label: string;\n        /** macOS, iOS: the Keychain access group (as in RfCredentialInfo). Empty: the app's own. */\n",
-        "        accessGroup: string;\n    }\n\n    /** A place in a code editor's text: line (from 0) and byte column. */\n    interface CodePosition {\n        line: number;\n        /** Bytes from the line start (UTF-8). */\n        column: number;\n    }\n\n    /** A problem in the text: a squiggly line with a message on hover. */\n    interface CodeDiagnostic {\n        start: CodePosition;\n        end: CodePosition;\n        severity: CodeSeverity;\n        message: string;\n        /** Who found it (shown before the message), or NULL. */\n        source: string | null;\n    }\n\n    /** A gutter marker. */\n    interface CodeMarker {\n        line: number;\n        kind: CodeMarkerKind;\n    }\n\n    /** Lines that can fold: the first stays visible, the rest up to the last hide. */\n    interface CodeFoldRange {\n        firstLine: number;\n        lastLine: number;\n    }\n\n    /** Replace the bytes start..end of the text with new text. */\n    interface CodeTextEdit {\n        start: number;\n        end: number;\n        text: string;\n    }\n\n    /** One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call. */\n    interface CodeEvent {\n        type: CodeEventType;\n        /** The byte offset it is about (CHANGE: where the replaced range starts). */\n        offset: number;\n        /** CHANGE: bytes replaced. */\n        removed: number;\n        /** CHANGE: the replaced range, in the text before the change. */\n        start: CodePosition;\n        end: CodePosition;\n        /** CHANGE: the columns of start and end in UTF-16 code units (as language servers count). */\n        startUtf16: number;\n        endUtf16: number;\n        /** GUTTER_CLICK: the line. */\n        line: number;\n        /** COMPLETION, SIGNATURE: the typed character (a code point), or 0. */\n        trigger: number;\n        /** CHANGE: the new text. COPY, CUT: the text for the clipboard. */\n        text: string;\n    }\n\n    /** One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs. */\n    interface GridColumn {\n        /** The field name of the column in each RfRow. */\n        key: string;\n        /** The header text. */\n        title: string;\n        kind: GridColumnKind;\n        flags: GridColumnFlags;\n        /** The first width in pixels; 0: the default. */\n        width: number;\n        /** NUMBER: digits after the point. */\n        precision: number;\n        /** CHOICE: the texts, as 'a|b|c'. Else NULL. */\n        options: string | null;\n        /** NUMBER: text before the number, like '$', or NULL. */\n        prefix: string | null;\n        /** NUMBER: text after the number, like ' kg', or NULL. */\n        suffix: string | null;\n    }\n\n    /** One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed. */\n    interface GridEvent {\n        type: GridEventType;\n        /** The grid row, or 0xFFFFFFFF. */\n        row: number;\n        /** The index of that row in the rows given to rfDataGridSetData, or 0xFFFFFFFF. */\n        dataRow: number;\n        /** The source column, or 0xFFFFFFFF. */\n        column: number;\n        /** COLUMN_MOVE: the new position; GROUP_TOGGLE: the group. */\n        index: number;\n        /** GROUP_TOGGLE: the group is closed now. */\n        collapsed: boolean;\n        /** SORT. */\n        sortOrder: GridSortOrder;\n        /** CHANGE: the new value; COPY, CUT: the text; COLUMN_RESIZE: the width; CELL_EDIT: the prop's value. String data is valid until the next rfDataGridNextEvent. */\n        value: Value;\n        /** CHANGE: the value before. */\n        oldValue: Value;\n        /** CELL_EDIT: the prop; CELL_ACTION: the action name. Valid until the next rfDataGridNextEvent. */\n        name: string;\n    }\n\n    /** A block of cells of a data grid, both ends included: grid rows and column positions on screen. */\n    interface GridRange {\n        row0: number;\n        row1: number;\n        column0: number;\n        column1: number;\n    }\n\n    /** What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'. */\n    interface UndoState {\n        canUndo: boolean;\n        canRedo: boolean;\n        /** The document is as it was at the last rfUndoSetClean. */\n        clean: boolean;\n        /** The label of the step rfUndo would take back, or NULL. Valid until the next rfUndo call of any kind. */\n        undoLabel: string | null;\n        /** The label of the step rfRedo would do again, or NULL. */\n        redoLabel: string | null;\n        undoCount: number;\n        redoCount: number;\n    }\n\n    /** An error or warning about app or plugin code. The library makes them (rfWidgetFail, time budgets) and hosts add their own (rfReportDiagnostic); the app reads them with rfNextDiagnostic. */\n    interface Diagnostic {\n        severity: Severity;\n        /** Whose code it is about (0: the app). */\n        owner: number;\n        /** The node it is about, or 0. */\n        node: Node;\n        /** The native widget type whose callback it is about, or 0. */\n        type: number;\n        /** UTF-8. From rfNextDiagnostic: valid until the next rfNextDiagnostic. */\n        message: string;\n    }\n\n    /** A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo. */\n    interface ScriptInfo {\n        script: number;\n        /** The MIME type in lower case: 'text/angelscript'. */\n        type: string;\n        /** The text, as written in the markup (or the text of the src file). */\n        source: string;\n        /** The file the text is in: the markup file, or the src file. Empty: markup given in code. */\n        file: string;\n        /** The line of file where the text starts, from 1 (1 for a src file). Line n of the script is line (line + n - 1) of the file; rfReportScriptDiagnostic does this. */\n        line: number;\n        /** The column where the text starts, from 1. */\n        column: number;\n        /** The component it belongs to (one script for all its instances), or 0 for a script of a document. */\n        component: number;\n        /** A script of a document: the root node of the document (the container of a sandboxed one); 0 while the document is built. 0 for a script of a component. */\n        root: Node;\n        /** The container of the sandboxed document it is in (rfLoadDocument), or 0 for markup of the app itself. The host must keep such a script to what the policy's capabilities allow (rfGetDocumentCapabilities). */\n        document: Node;\n        /** The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded. */\n        owner: number;\n        /** The text came from a src file. */\n        external: boolean;\n        /** The host has it loaded. 0 after a load that failed, until a reload builds. */\n        running: boolean;\n        /** When it runs: <script>, <script defer> or <script async>. */\n        timing: ScriptTiming;\n        // artifact: not in scripts (a void pointer is for native code)\n    }\n\n    /** A problem in a script section, with its place in the section's text. */\n    interface ScriptDiagnostic {\n        severity: Severity;\n        /** The line in the section's text, from 1; 0 when it is not known. */\n        line: number;\n        /** The column, from 1; 0 when it is not known. */\n        column: number;\n        /** The node it is about (a widget that failed), or 0. */\n        node: Node;\n        /** UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function. */\n        message: string;\n    }\n\n    /** A question of a code editor or a language server about a place in script code. Valid during the callback. */\n    interface ScriptQuery {\n        /** The section the code is, or 0 for a script file. */\n        script: number;\n        /** The MIME type of the code. */\n        type: string;\n        /** The file the code is in: the markup file or src file of a section, the path of a script file. Empty when it is not known. */\n        file: string;\n        /** The whole text as the editor has it now. It may differ from the code that runs. */\n        text: string;\n        /** The place: a byte offset into text. */\n        offset: number;\n        /** The character that asked ('.', '(', ','), or 0. */\n        trigger: number;\n    }\n\n    /** An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings. */\n    interface ScriptAnswer {\n        kind: ScriptAnswerKind;\n        /** ITEM: the icon. */\n        itemKind: ScriptItemKind;\n        /** ITEM: the text in the list. SIGNATURE: the declaration. */\n        label: string;\n        /** ITEM: a short text at the right of the item (a type, a declaration). */\n        detail: string;\n        /** ITEM: what goes in; empty: the label. */\n        insert: string;\n        /** The doc, as Markdown-like rich text: a line is a paragraph, a line that starts with # is a heading, - a list item, three backticks start and end a code block; in a line `code`, **bold** and *italic*. */\n        doc: string;\n        /** ITEM: where the text that the item replaces starts, in bytes of the query's text (it ends at the query's offset; the items of one list share it). HOVER: where the thing starts. */\n        start: number;\n        /** HOVER: where the thing ends. */\n        end: number;\n        /** ITEM: the caret goes this many bytes before the end of the inserted text (into the body of a method). */\n        caretBack: number;\n        /** SIGNATURE: where each parameter is in label, in bytes: its start and its end, two numbers per parameter. */\n        paramRanges: number[];\n        /** SIGNATURE: the parameter the place is in, from 0. */\n        activeParam: number;\n    }\n\n    /** What a compile callback builds. Valid during the callback. */\n    interface ScriptCompileInfo {\n        mode: ScriptCompileMode;\n        /** The section, or 0 for a build ahead of time (rfCompileScripts). */\n        script: number;\n        /** The MIME type. */\n        type: string;\n        /** The text. */\n        source: string;\n        /** The markup file or the src file the text is in. Empty: markup given in code. */\n        file: string;\n        /** The line of file where the text starts, from 1. Give it to the compiler, so that the lines of what it makes are lines of the file. */\n        line: number;\n        /** The column where the text starts, from 1. */\n        column: number;\n        /** CACHED: the bytes an earlier build gave; else NULL. */\n        cached: number[];\n    }\n\n    /** What a compile callback made. The library reads it when the callback returns and copies the bytes and the problems at once: keep them valid until then (a buffer of the thread works). */\n    interface ScriptArtifact {\n        // artifact: not in scripts (a void pointer is for native code)\n        /** SOURCE: the artifact as bytes for the cache, or NULL when it cannot be kept. */\n        data: number[];\n        /** The problems of a text that does not build, with places in the text (line and column from 1). They become diagnostics of the section, as from load. NULL when there are none. */\n        diagnostics: ScriptDiagnostic[];\n    }\n\n    /** What rfCompileScripts builds ahead of time. */\n    interface CompileScriptsInfo {\n        /** The folder the artifacts are written to, as KEY.rfsc files. The bundle tool packs them under rf-script-cache/ (SCRIPT_CACHE_FOLDER). */\n        outputDirectory: string;\n    }\n\n    /** The script code a code editor shows, for rfCodeEditorAttachScript. */\n    interface CodeEditorScriptInfo {\n        /** A script section, or 0. */\n        script: number;\n        /** Or a script file of a host: its extension picks the host (RfScriptHostInfo.extensions). The host gets the path as it is. */\n        file: string;\n    }\n\n    /** A rule a native widget type breaks. */\n    interface WidgetProblem {\n        /** The node type. */\n        type: string;\n        rule: WidgetRule;\n",
-        "        /** What is wrong and what to do. */\n        message: string;\n    }\n\n    /** Where rfLoadPlugins finds plugins. */\n    interface PluginLoadInfo {\n        /** A folder (each *.rfplugin manifest in it and in its direct subfolders), or one manifest file. */\n        path: string;\n        flags: PluginLoadFlags;\n    }\n\n    /** A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins. */\n    interface PluginState {\n        name: string;\n        version: string;\n        /** The manifest; empty for a plugin that is linked into the app. */\n        path: string;\n        /** The widget types it adds, separated by commas. */\n        widgets: string;\n        /** The providers it adds, separated by commas. */\n        providers: string;\n        owner: number;\n        /** 1: loaded from a library file; 0: linked into the app. */\n        dynamic: boolean;\n    }\n\n    /** One glyph of a shaped run (RfTextShapeFn). */\n    interface ShapedGlyph {\n        glyph: number;\n        /** How many characters of the run it stands for: 1, more for a ligature. */\n        count: number;\n    }\n\n    /** An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom. */\n    interface ImageData {\n        width: number;\n        height: number;\n        pixels: number[];\n    }\n\n    /** One vertex of a mesh (rfCreateMesh). */\n    interface MeshVertex {\n        position: number[];\n        /** For lighting. Not used by lines and points. */\n        normal: number[];\n        /** Texture coordinates (kept for later). */\n        uv: number[];\n        /** Straight alpha 0xAARRGGBB, multiplied with the color of the draw. When every vertex has 0 the mesh has no colors of its own (white). */\n        color: number;\n    }\n\n    /** One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off. */\n    interface Draw3d {\n        /** The name given to rfCreateMesh. */\n        mesh: string;\n        /** Model matrix, column-major (the glm layout). */\n        model: number[];\n        /** Straight alpha 0xAARRGGBB. */\n        color: number;\n        shade: Shade;\n        primitive: Primitive;\n        /** Lines: the width; points: the size (device pixels). */\n        size: number;\n        cull: Cull;\n        depthTest: boolean;\n        depthWrite: boolean;\n        /** z -= depthBias * w in clip space (lines in faces: a small positive bias). */\n        depthBias: number;\n        /** Moves each vertex this many pixels along its normal on the screen. */\n        inflate: number;\n        /** Strength of the highlight of RF_SHADE_STUDIO. */\n        specular: number;\n    }\n\n    /** The camera and the light of a scene (rfSetTargetScene). */\n    interface Scene3d {\n        /** Straight alpha 0xAARRGGBB. */\n        clearColor: number;\n        /** View matrix, column-major. */\n        view: number[];\n        /** Projection matrix, column-major, depth 0..1 (Vulkan style). */\n        projection: number[];\n        /** Direction of the light in the world (or in the view with lightInView). */\n        light: number[];\n        lightInView: boolean;\n        /** Ambient color, 0xAARRGGBB. */\n        ambient: number;\n        /** 4 smooths edges; 1 gives exact colors (object ids for picking). 0 means 4. */\n        samples: number;\n    }\n\n    /** The native handles for one fill of a render target by app code (RfTargetRenderFn). A field the API does not have is 0. Record into commandBuffer only (do not begin, end or submit it); leave the image in the layout it came in (Vulkan: COLOR_ATTACHMENT_OPTIMAL); write premultiplied alpha; keep framesInFlight copies of data that changes per frame. */\n    interface TargetPass {\n        api: GpuApi;\n        // instance: not in scripts (a void pointer is for native code)\n        // physicalDevice: not in scripts (a void pointer is for native code)\n        /** Vulkan: the family of the queue the frame goes to. */\n        queueFamily: number;\n        // device: not in scripts (a void pointer is for native code)\n        // queue: not in scripts (a void pointer is for native code)\n        // commandBuffer: not in scripts (a void pointer is for native code)\n        /** VkImage, ID3D12Resource*, id<MTLTexture> or the WebGPU texture's handle. */\n        image: number;\n        /** VkImageView of the first mip level, the Direct3D 12 render target view (CPU descriptor handle), or the WebGPU view's handle. */\n        view: number;\n        /** VkFormat, DXGI_FORMAT or MTLPixelFormat. */\n        format: number;\n        /** Size in device pixels. */\n        width: number;\n        height: number;\n        /** Which frame in flight this is: 0 to framesInFlight - 1. */\n        frameIndex: number;\n        framesInFlight: number;\n    }\n\n    /** How a cancel group ends. Zero it and set sType; zero means none for the rest. */\n    interface CancelGroupInfo {\n        /** The group ends when this group ends, with its reason (a group inside a group). 0: none. */\n        parent: number;\n        /** The group ends with RF_CANCEL_REASON_GONE when this node is destroyed: work that belongs to a screen, a panel or a route stops when it goes. 0: none. */\n        node: Node;\n        /** The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never. */\n        timeoutMs: number;\n    }\n\n    /** How an observer watches. Zero it, set sType and kind; zero means the default for the rest. */\n    interface ObserverInfo {\n        kind: ObserverKind;\n        /** RESIZE: the box whose size counts. An entry has all three sizes. */\n        resizeBox: ResizeBox;\n        /** INTERSECTION: the node whose box is the view (a scroll container above the observed nodes). 0: the window. */\n        root: Node;\n        /** INTERSECTION: grows (or shrinks, with negative values) the view of the root, as CSS margin: '200px', '0px 0px -50% 0px'. Percent of the root's height (top, bottom) or width (left, right). NULL or empty: 0px. */\n        rootMargin: string | null;\n        /** INTERSECTION: the parts of a node (0 to 1) at which an entry comes when the visible part crosses one. None: 0. */\n        thresholds: number[];\n        /** INTERSECTION: grows the box of every scroll container between a node and the root, as rootMargin grows the root (scrollMargin): rows near the view of a list count as in view. Percent of each container's size. NULL or empty: 0px. */\n        scrollMargin: string | null;\n        /** The observer ends (as rfDestroyObserver) when this node is destroyed: an observer for a screen or a panel. 0: none. */\n        owner: Node;\n    }\n\n    /** What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it). */\n    interface ObserverEntry {\n        observer: number;\n        /** The observed node. */\n        node: Node;\n        kind: ObserverKind;\n        /** The UI clock (seconds) of the frame. */\n        time: number;\n        /** The size of the content box (0 for a node that is not laid out or is inside display: none). */\n        contentBox: Size;\n        /** The size of the border box. */\n        borderBox: Size;\n        /** The content box in device pixels. */\n        devicePixelContentBox: Size;\n        /** INTERSECTION: the border box of the node on screen (boundingClientRect). */\n        boundingRect: Rect;\n        /** INTERSECTION: the part of boundingRect that is in view: cut by every box between the node and the root that clips, and by the root's view (0 size when it does not show). */\n        intersectionRect: Rect;\n        /** INTERSECTION: the view of the root, grown by rootMargin. */\n        rootBounds: Rect;\n        /** INTERSECTION: the part of the node that shows, 0 to 1 (by area). */\n        intersectionRatio: number;\n        /** INTERSECTION: some of the node is in view (also a box of no area that touches the view). */\n        isIntersecting: boolean;\n    }\n\n    /** One HTTP header. */\n    interface HttpHeader {\n        name: string;\n        value: string;\n    }\n\n    /** One field of a form body (RF_FETCH_BODY_FORM, RF_FETCH_BODY_MULTIPART). */\n    interface FormField {\n        name: string;\n        /** The text, or the bytes of a file. */\n        value: string;\n        /** MULTIPART: the name of a file field. NULL: a text field. */\n        fileName: string | null;\n        /** MULTIPART: the type of a file, or NULL (application/octet-stream). */\n        contentType: string | null;\n    }\n\n    /** What rfFetch sends. Zero it, set sType and the url; zero means the default for the rest. */\n    interface FetchInfo {\n        /** An absolute http:// or https:// URL. */\n        url: string;\n        method: HttpMethod;\n        /** RF_HTTP_METHOD_CUSTOM: the method, like 'PURGE'. Else NULL. */\n        customMethod: string | null;\n        headers: HttpHeader[];\n        bodyKind: FetchBodyKind;\n        /** BYTES, TEXT, JSON. */\n        body: number[];\n        /** FORM, MULTIPART. */\n        fields: FormField[];\n        /** The Content-Type of the body, or NULL for the kind's own. */\n        contentType: string | null;\n        /** Authorization: Bearer with this token, or NULL. It is never logged. */\n        bearerToken: string | null;\n        /** Authorization: Basic with this user and password, or NULL. Never logged. */\n        userName: string | null;\n        /** The password of userName, or NULL for an empty one. */\n        password: string | null;\n        /** Limit for the whole request. 0: 30 seconds; 0xFFFFFFFF: none. */\n        timeoutMs: number;\n        /** 0: 20. */\n        maxRedirects: number;\n        /** Largest body. 0: 256 MiB. */\n        maxBytes: number;\n        flags: FetchFlags;\n        /** A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app. */\n        node: Node;\n        /** Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none. */\n        actionName: string | null;\n        /** The request stops when this group ends (fetch's signal): RF_NET_ERROR_CANCELLED, or RF_NET_ERROR_TIMEOUT for a group that timed out. 0: none. */\n        cancelGroup: number;\n    }\n\n    /** What happened to a request (the callback), or where it is (rfFetchGetState). */\n    interface FetchEvent {\n        type: FetchEventType;\n        /** The HTTP status, 0 before the head. A 404 is a response, not an error. */\n        status: number;\n        /** DONE: RF_NET_OK, or why it failed. */\n        error: NetError;\n        /** Why it failed, as text. Valid until the next event of this request. */\n        message: string;\n        bytesSent: number;\n        /** 0: not known. */\n        bytesToSend: number;\n        bytesReceived: number;\n        /** 0: not known. */\n        bytesToReceive: number;\n    }\n\n    /** What rfSocketOpen opens. Zero it, set sType, the url and the kind. */\n    interface SocketInfo {\n        url: string;\n        kind: SocketKind;\n        /** WEBSOCKET: the subprotocols to offer, separated by commas, or NULL. */\n        protocols: string | null;\n        /** More headers for the opening request (not on the web). */\n        headers: HttpHeader[];\n        /** Authorization: Bearer with this token, or NULL. */\n        bearerToken: string | null;\n        /** WEBSOCKET: the limit for connecting. 0: 30 seconds. */\n        timeoutMs: number;\n        /** RF_FETCH_NO_COOKIES_BIT and RF_FETCH_ACCEPT_INVALID_CERTS_BIT. */\n        flags: FetchFlags;\n        /** A node in a sandboxed document: the socket follows the document's origin policy. 0: the app's. */\n        node: Node;\n        /** Also queue an RF_ACTION_NET action of this name for every event; payload: the RfSocket (an int). NULL: none. */\n        actionName: string | null;\n    }\n\n    /** One event of a socket. The texts are valid until the next event of this socket. */\n    interface SocketEvent {\n",
-        "        type: SocketEventType;\n        /** See the event type. */\n        text: string;\n        /** MESSAGE: the event type. */\n        name: string;\n        /** MESSAGE: the event id. */\n        id: string;\n        /** CLOSE: the close code. */\n        code: number;\n        /** CLOSE: both sides sent a close frame. */\n        clean: boolean;\n        /** ERROR: why. */\n        error: NetError;\n    }\n\n    /** Where rfNavigate goes. Zero it and set sType and kind. */\n    interface NavigateInfo {\n        kind: NavigateKind;\n        /** START, PUSH, REPLACE: the URL, like '/users/3?tab=posts' or a URL of the app's scheme ('myapp://users/3' with scheme set). */\n        url: string | null;\n        /** The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path. */\n        scheme: string | null;\n        /** GO: how many entries to move. */\n        delta: number;\n    }\n\n    /** Where the app is. */\n    interface RouteInfo {\n        /** The current URL: path, query and hash. */\n        url: string;\n        /** The full pattern of the route ('/users/:id'); empty when no route matched. */\n        pattern: string;\n        /** False when no route matched (and there is no '*' route). */\n        found: boolean;\n        canGoBack: boolean;\n        canGoForward: boolean;\n        /** The place of the current entry in the history. */\n        historyIndex: number;\n        historyLength: number;\n    }\n\n    /** What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting. */\n    interface LocaleInfo {\n        /** The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep. */\n        language: string | null;\n        /** The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep. */\n        format: string | null;\n    }\n\n    /** One text of an RF_FORMAT_LIST. */\n    interface FormatItem {\n        text: string;\n    }\n\n    /** What rfFormat formats. Zero it, set sType and kind, then what the kind needs. */\n    interface FormatInfo {\n        kind: FormatKind;\n        /** A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale). */\n        locale: string | null;\n        /** The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time. */\n        value: number;\n        /** RF_FORMAT_DATE_RANGE: the end of the range. */\n        value2: number;\n        /** RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second. */\n        unit: string | null;\n        /** RF_FORMAT_LIST: the texts. */\n        items: FormatItem[];\n        /** The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none. */\n        options: string | null;\n    }\n\n    /** How rfCreateStore makes a store. */\n    interface StoreInfo {\n        backend: StoreBackend;\n        /** The folder (LOG), the file (SQLITE) or the database name (INDEXED_DB). */\n        path: string;\n    }\n\n    /** One field of a collection. */\n    interface StoreField {\n        name: string;\n        kind: StoreFieldKind;\n    }\n\n    /** An index of a collection. */\n    interface StoreIndex {\n        /** The field names, separated by commas: 'status' or 'status,order' (a compound index). */\n        fields: string;\n        /** No two records may have the same values in these fields. */\n        unique: boolean;\n    }\n\n    /** A collection for rfDefineStoreCollection. */\n    interface StoreCollectionInfo {\n        name: string;\n        fields: StoreField[];\n        /** May be NULL when indexCount is 0. */\n        indexes: StoreIndex[];\n    }\n\n    /** One write of a transaction. */\n    interface StoreWrite {\n        kind: StoreWriteKind;\n        collection: string;\n        /** The record key: an INT or a STRING. */\n        key: Value;\n        /** PUT and PATCH: the field values (NULL when fieldCount is 0). */\n        fields: Field[];\n    }\n\n    /** A transaction for rfWriteStore: its writes happen together or not at all. */\n    interface StoreWriteInfo {\n        writes: StoreWrite[];\n        /** Who made it, for the app's own bookkeeping: 0 the user (local), 1 a server, 2 undo; your own numbers from 100 on. */\n        origin: number;\n    }\n\n    /** What rfApplyStore did. */\n    interface StoreApplyResult {\n        /** Transactions applied. */\n        committed: number;\n        /** Records changed. */\n        changes: number;\n        /** Transactions refused (rfGetLastError says why the last one was). */\n        errors: number;\n    }\n\n    /** A condition of a query: field compare value. All conditions must hold. */\n    interface StoreCondition {\n        field: string;\n        compare: StoreCompare;\n        value: Value;\n    }\n\n    /** A sort key of a query. */\n    interface StoreSortKey {\n        field: string;\n        descending: boolean;\n    }\n\n    /** A query for rfCreateStoreQuery: which records, in which order, which part. */\n    interface StoreQueryInfo {\n        collection: string;\n        /** May be NULL when conditionCount is 0. */\n        conditions: StoreCondition[];\n        /** Text match: every word must be in one of textFields, in any case. Empty: no text match. */\n        text: string;\n        /** The fields the text is searched in, separated by commas. */\n        textFields: string;\n        /** Most important first; equal records are in key order. May be NULL when sortKeyCount is 0. */\n        sortKeys: StoreSortKey[];\n        /** Rows to skip. */\n        offset: number;\n        /** The most rows; 0: all. */\n        limit: number;\n    }\n\n    /** The size of a live query's result. */\n    interface StoreQueryState {\n        /** Rows (after offset and limit). */\n        rowCount: number;\n        /** Records that pass the conditions. */\n        total: number;\n        /** Changes not taken with rfEnumerateStoreChanges yet. */\n        pendingChanges: number;\n        /** Changes whenever the rows change. */\n        version: number;\n    }\n\n    /** One change of a live query (rfEnumerateStoreChanges). */\n    interface StoreChange {\n        kind: StoreChangeKind;\n        index: number;\n        /** MOVE: where the row went. */\n        toIndex: number;\n        /** The record's key (a string is valid until the next rfEnumerateStoreChanges on the query). */\n        key: Value;\n    }\n\n    /** Where rfBindStoreQuery shows a query. */\n    interface StoreViewInfo {\n        kind: StoreViewKind;\n        /** DATA_GRID and TREE_VIEW: the widget. */\n        node: Node;\n        /** LIST: the data list path. */\n        path: string;\n        /** DATA_GRID: the fields shown as columns, separated by commas; TREE_VIEW: 'label' or 'label,parent'. */\n        fields: string;\n    }\n\n    /** What rfTextEdit does, and where. */\n    interface TextEditInfo {\n        /** The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus. */\n        node: Node;\n        command: TextCommand;\n        /** RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup; RF_TEXT_COMMAND_TEXT_COLOR and RF_TEXT_COMMAND_HIGHLIGHT: a CSS color; RF_TEXT_COMMAND_FONT_SIZE: a CSS size; RF_TEXT_COMMAND_FONT_FAMILY: a font-family list. Else NULL. */\n        text: string | null;\n        /** RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0. */\n        level: number;\n    }\n\n    /** The styles at the selection of editable content, for the state of a toolbar (is the selection bold?). */\n    interface TextFormat {\n        /** The styles all of the selected text has; with only a caret, what typing there gives. RF_TEXT_MARK_COLOR_BIT and the other value bits: all of it has the same value. */\n        marks: TextMarkFlags;\n        /** The value styles (RF_TEXT_MARK_COLOR_BIT, RF_TEXT_MARK_HIGHLIGHT_BIT, RF_TEXT_MARK_FONT_SIZE_BIT, RF_TEXT_MARK_FONT_FAMILY_BIT) that differ over the selection: a toolbar shows them as mixed. */\n        mixed: TextMarkFlags;\n        /** The text color (0xAARRGGBB, straight alpha) when marks has RF_TEXT_MARK_COLOR_BIT, else 0. */\n        color: number;\n        /** The highlight color (0xAARRGGBB) when marks has RF_TEXT_MARK_HIGHLIGHT_BIT, else 0. */\n        highlight: number;\n        /** The font size in CSS pixels when marks has RF_TEXT_MARK_FONT_SIZE_BIT, else 0. */\n        fontSize: number;\n        /** The kind of the block of the selection's focus. */\n        block: TextBlockKind;\n        /** Its heading level (1 to 6), else 0. */\n        level: number;\n        /** Its indent: the depth of a list item (0 at the first level), else the steps of 40 px. */\n        indent: number;\n        align: TextAlign;\n        canUndo: boolean;\n        canRedo: boolean;\n    }\n\n    /** A selection in editable content, as the web's Selection: an anchor (where it started) and a focus (where the caret is), each a text node (the node of one block: p, h1, the text of a li) and a byte offset in its text. Equal ends: only a caret. */\n    interface TextSelection {\n        /** The editable node (contenteditable). */\n        editable: Node;\n        anchorNode: Node;\n        /** Bytes in the text of anchorNode. */\n        anchorOffset: number;\n        focusNode: Node;\n        /** Bytes in the text of focusNode. */\n        focusOffset: number;\n    }\n\n    /** An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn. */\n    interface BeforeInput {\n        /** The editable node. */\n        editable: Node;\n        inputType: EditInputType;\n        /** The text it inserts (insertText, insertFromPaste as plain text, insertLink: the target), else NULL. */\n        data: string | null;\n        /** The range it changes (the web's getTargetRanges): from the anchor to the focus, in text order. */\n        target: TextSelection;\n    }\n\n    /** What rfMathEdit does. */\n    interface MathEditInfo {\n        command: MathCommand;\n        /** RF_MATH_COMMAND_INSERT_TEXT, RF_MATH_COMMAND_INSERT_SYMBOL, RF_MATH_COMMAND_INSERT_TEX and RF_MATH_COMMAND_SET_MATHML: the text. Else NULL. */\n        text: string | null;\n        /** RF_MATH_COMMAND_MATRIX: the rows (1 to 50). Else 0. */\n        rows: number;\n        /** RF_MATH_COMMAND_MATRIX: the columns (1 to 50). Else 0. */\n        columns: number;\n    }\n\n    /** The state of an editable formula for a toolbar. */\n    interface MathEditState {\n        canUndo: boolean;\n        canRedo: boolean;\n        hasSelection: boolean;\n        /** The formula has nothing in it. */\n        empty: boolean;\n        /** The part the caret is in. */\n        structure: MathStructure;\n        /** How deep the caret is: 0 in the content of the formula. */\n        depth: number;\n        /** In a matrix (the nearest one around the caret): its rows. Else 0. */\n        rows: number;\n        /** Its columns, else 0. */\n        columns: number;\n        /** The caret's row in the matrix, from 0. */\n        row: number;\n        /** The caret's column in the matrix, from 0. */\n        column: number;\n    }\n\n    /** A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited] */\n    type WatchFn = (change: SignalChange) => void;\n\n",
-        "    /** Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call. [thread: owner, reenter: limited] */\n    type NodesDestroyedFn = (nodes: DestroyedNode[]) => void;\n\n    /** Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked. [thread: owner, reenter: limited] */\n    type UndoFn = (redo: boolean) => Result | void;\n\n    /** Something happened to a request of rfFetch. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfFetchRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited] */\n    type FetchFn = (fetch: number, event: FetchEvent) => void;\n\n    /** An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited] */\n    type SocketFn = (socket: number, event: SocketEvent) => void;\n\n    /** Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library. [thread: owner, reenter: none] */\n    type BeforeInputFn = (input: BeforeInput) => boolean;\n\n    /** The methods a native widget class may have (see registerWidget of ui.engine.types). All are optional. */\n    interface NativeWidget {\n        /** Runs once for each new node of the type, before its first callback: read the node's properties into fields here. */\n        create?(widget: Widget): void;\n        /** The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout. */\n        measure?(widget: Widget, availableWidth: number, availableHeight: number): { width: number; height: number } | null | undefined | false;\n        /** Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled). */\n        paint?(widget: Widget, painter: Painter): void;\n        /** Input for the widget. Return 1 when the event was used. The engine does this before the widget sees an event, so the widget does not: a press gives the focus to a widget that Tab stops at (no rfWidgetFocus); Tab and Shift+Tab move the focus (return 0 for them); a widget that is disabled, inert or outside the open modal gets no input; copy, cut, paste, select all, undo and redo come as RF_WIDGET_EVENT_COMMAND from the keys of the platform (no key table); user-select decides whether a press selects. */\n        event?(widget: Widget, event: WidgetEvent): boolean;\n        /** The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. Only for a part that needs another cursor: the engine shows the node's CSS cursor, the text cursor over text the user may select, and not-allowed for a disabled widget. */\n        cursor?(x: number, y: number): string | number;\n        /** Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this. */\n        propsChanged?(widget: Widget, changed: number[]): void;\n        /** Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. The node itself is in the accessibility tree already, with its role, its name (label) and its states such as disabled and focused: give it a role and a label default, and describe here only what is inside. */\n        access?(widget: Widget, builder: AccessBuilder): void;\n        /** Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). NULL: child nodes are laid out by the node's display (flex, grid, block). */\n        layout?(widget: Widget, width: number, height: number, children: Children): void;\n        /** Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. NULL: the parts are the accessibility nodes. */\n        inspect?(widget: Widget, builder: InspectBuilder): void;\n        /** A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. NULL: no property can be changed (except values of accessibility nodes). */\n        setRegion?(widget: Widget, path: string, name: string, value: Value): Result | void;\n    }\n\n    /** A handle of one signal (ui.data.signal): read and write it with .value. The markup that reads the signal follows at the next update. */\n    interface Signal<T extends Value = Value> {\n        /** The value now (a computed signal is computed when it is stale). undefined: the signal has no value. */\n        value: T;\n        /** The path of the signal. */\n        readonly path: string;\n        /** The value now. */\n        get(): T;\n        /** Write the value. An equal value does nothing. */\n        set(value: T): void;\n    }\n\n    /** The document (like `document`): build and find nodes, run frames, input and actions, timers. `Context` in the bindings; the other context groups are its parts. */\n    interface Context {\n        /** Data the markup shows (signals), watches and live store queries. */\n        readonly data: UiData;\n        /** The undo stack of the context. */\n        readonly undo: UiUndo;\n        /** Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`). */\n        readonly styles: UiStyles;\n        /** Files, images, SVGs, drawings and markup components: where they come from and the image cache. */\n        readonly assets: UiAssets;\n        /** Render targets: images the app or a 3D scene draws into (like a canvas). */\n        readonly targets: UiTargets;\n        /** Languages, the locale and formatting of numbers and times (like `Intl`). */\n        readonly locale: UiLocale;\n        /** Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`). */\n        readonly editing: UiEditing;\n        /** Motion values, transitions and view transitions (like the Web Animations API). */\n        readonly motion: UiMotion;\n        /** Resize and intersection observers. */\n        readonly observers: UiObservers;\n        /** Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web). */\n        readonly toasts: UiToasts;\n        /** The router: the URL and the route of the app (like `location` and `history`). */\n        readonly router: UiRouter;\n        /** Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`). */\n        readonly net: UiNet;\n        /** The key/value store of the app (like `localStorage`). */\n        readonly storage: UiStorage;\n        /** Documents that are not trusted, in a sandbox (like an iframe). */\n        readonly documents: UiDocuments;\n        /** The engine under the document: types, plugins, scripts and owners. */\n        readonly engine: UiEngine;\n        /** Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server. */\n        readonly tools: UiTools;\n        /** Group this thread's following changes; they apply together at rfCommitTransaction. */\n        beginTransaction(): void;\n        /** Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction. */\n        commitTransaction(): void;\n        /** Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame. */\n        createNode(createInfo: Init<NodeCreateInfo>): Node;\n        /** The node laid out and rendered as the window content. */\n        setRoot(node: Node): void;\n        /** Frame boundary: apply queued changes, resolve styles, lay out for a viewport. */\n        update(width: number, height: number): void;\n        /** The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread. */\n        getLastError(): string;\n        /** Build markup into a new detached node tree. Its <style> blocks become a stylesheet. */\n        loadMarkup(source: string): Node;\n        /** Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing. */\n        loadMarkupFile(path: string): Node;\n        /** Feed an input event. Actions it triggers are read with rfNextAction. */\n        input(event: Init<InputEvent>): void;\n        /** After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call. */\n        acceptDrop(): string | undefined;\n        /** The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none. */\n        getImeArea(): Rect | undefined;\n        /** On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText. */\n        setClipboardKeys(enabled: boolean): void;\n",
+        "    /** A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed. [own: caller, destroy: rfDestroyOwner] */\n    type Owner = number;\n\n    /** A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section. [own: weak] */\n    type Script = number;\n\n    /** A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed. [own: caller, destroy: rfDestroyCancelGroup] */\n    type CancelGroup = number;\n\n    /** A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed. [own: caller, destroy: rfDestroyObserver] */\n    type Observer = number;\n\n    /** An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease] */\n    type Fetch = number;\n\n    /** A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed. [own: caller, destroy: rfSocketRelease] */\n    type Socket = number;\n\n    /** One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box. */\n    interface DrawCommand {\n        verb: DrawVerb;\n        /** FILL, STROKE and FILL_RECT: straight alpha 0xAARRGGBB. */\n        color: number;\n        /** Coordinates (see RfDrawVerb). */\n        v: number[];\n    }\n\n    /** How a native widget draws a child it placed (rfChildrenPlaceWith, rfWidgetMoveChild). */\n    interface ChildPlacement {\n        /** A 4 x 4 matrix in the order of CSS matrix3d(). It works around the middle of the child's rectangle, like a CSS transform with the default transform-origin, and comes on top of the child's own CSS transform. A matrix that stays in the plane takes the 2D path. */\n        transform: number[];\n        /** 0 to 1. It multiplies the child's own opacity. A child with opacity 0 is not drawn and does not get the pointer. */\n        opacity: number;\n    }\n\n    /** How the placed children of a native widget are drawn together (rfChildrenSetSpace, rfWidgetSetChildSpace). */\n    interface ChildSpace {\n        /** CSS perspective for the placed children: the distance of the eye from the widget's plane in pixels. 0: no perspective. */\n        perspective: number;\n        /** Where the eye looks at, in local coordinates (with RF_CHILD_SPACE_ORIGIN_BIT). */\n        originX: number;\n        originY: number;\n        flags: ChildSpaceFlags;\n    }\n\n    /** Axis aligned rectangle in logical pixels. */\n    interface Rect {\n        x: number;\n        y: number;\n        width: number;\n        height: number;\n    }\n\n    /** A width and a height in logical pixels. */\n    interface Size {\n        width: number;\n        height: number;\n    }\n\n    /** One input event in logical pixels. Zero it, set sType, then the fields the type uses; the others are ignored. */\n    interface InputEvent {\n        type: InputType;\n        x: number;\n        y: number;\n        dx: number;\n        dy: number;\n        /** The button that went down or up. */\n        button: PointerButton;\n        key: Key;\n        /** Unicode code point for RF_KEY_CHARACTER. */\n        character: number;\n        /** Modifier keys held (any event type may set it). */\n        modifiers: ModifierFlags;\n        /** Pointer events (move, down, up, leave, cancel): mouse, pen or touch. Give every finger and pen event with its kind: a finger then works as in a phone's browser. A drag scrolls the scroll container under it (as touch-action allows) and flings on, a tap clicks and gives the focus, a long press is a right click (the context menu), :hover goes when the finger leaves, and two fingers pinch an on-pinch node or scroll together. A pen scrolls and taps like a finger and hovers like a mouse. */\n        pointerKind: PointerKind;\n        /** Pointer events of a pen or a finger: tells pointers apart (the fingers of a multi-touch). Each finger keeps its id from down to up (the web's PointerEvent.pointerId). 0 for the mouse. */\n        pointerId: number;\n        /** Pen and touch: 0 to 1 (0.5 when the device cannot tell). Not used yet. */\n        pressure: number;\n        /** Pen: the angle from upright towards +x, -90 to 90 degrees. Not used yet. */\n        tiltX: number;\n        /** Pen: the same towards +y. Not used yet. */\n        tiltY: number;\n        /** When it happened, in nanoseconds on a monotonic clock; 0 when not known. Kept for gestures and latency measurements: not used yet. */\n        timestampNs: number;\n        /** RF_INPUT_TEXT: UTF-8. RF_INPUT_DROP_ENTER: the MIME types, one per line. RF_INPUT_DROP: the MIME type. */\n        text: string;\n        // data: not in scripts (a void pointer is for native code)\n    }\n\n    /** Where rfScrollTo scrolls a scroll container. */\n    interface ScrollToInfo {\n        /** The new horizontal offset in logical pixels, used when setX is true. */\n        x: number;\n        /** The new vertical offset, used when setY is true. */\n        y: number;\n        setX: boolean;\n        setY: boolean;\n        behavior: ScrollBehavior;\n    }\n\n    /** What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports. */\n    interface CssEnvInfo {\n        /** env(safe-area-inset-top) in logical pixels. */\n        safeAreaInsetTop: number;\n        safeAreaInsetRight: number;\n        safeAreaInsetBottom: number;\n        safeAreaInsetLeft: number;\n        /** True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback. */\n        hasTitlebarArea: boolean;\n        titlebarArea: Rect;\n        /** True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0. */\n        hasKeyboardArea: boolean;\n        /** Logical pixels, from the window's top-left corner. */\n        keyboardArea: Rect;\n        /** How long the keyboard slides to keyboardArea (or away, with hasKeyboardArea 0), as the platform tells it. 0: it jumps. env(keyboard-inset-*) and the scroll that shows the focused field above the keyboard move with this time. */\n        keyboardSlideSeconds: number;\n        /** The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out. */\n        keyboardSlideCurve: number[];\n    }\n\n    /** How rfScrollToIndex shows a row of a virtual repeat. */\n    interface ScrollToIndexInfo {\n        /** Where the row goes in the view. NEAREST: move as little as possible. */\n        align: ScrollAlign;\n        behavior: ScrollBehavior;\n        /** 1: give the focus to the first node of the row that can take it, once the row is built. */\n        focus: boolean;\n    }\n\n    /** What a virtual repeat shows after the last rfUpdate. */\n    interface VirtualRange {\n        /** All rows of the list. */\n        count: number;\n        /** The first row in view. */\n        first: number;\n        /** One past the last row in view. */\n        last: number;\n        /** The first row that has nodes (the view and the overscan). */\n        builtFirst: number;\n        /** One past the last row that has nodes. */\n        builtLast: number;\n        /** How far the view is scrolled into the list, in logical pixels along its axis. */\n        offset: number;\n        /** The length of all rows: measured rows with their size, the others with the estimate. */\n        totalSize: number;\n    }\n\n    /** Something the user did that the app may act on (see the on-* properties). */\n    interface Action {\n        event: ActionEvent;\n        /** The handler property's value, e.g. 'save'. Like every string of the action (eventName, a string payload) it is valid until the next rfInput or rfUpdate of the context; with a window: until the next rfPollEvents or rfRenderWindow, or the return of the frame callback of rfRun. Taking more actions does not end it. */\n        name: string;\n        /** The node with the handler. */\n        node: Node;\n        /** The deepest node under the pointer (the drop target for drag-end). */\n        target: Node;\n        /** Pointer position, logical pixels. */\n        x: number;\n        y: number;\n        /** Offset from where the drag started (drag events), else 0. */\n        dx: number;\n        dy: number;\n        /** The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus). */\n        button: PointerButton;\n        /** RF_ACTION_KEY: the key. */\n        key: Key;\n        /** RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point. */\n        character: number;\n        /** Modifier keys held (key and pointer actions). */\n        modifiers: ModifierFlags;\n        /** RF_ACTION_EMIT: what the widget sent along; RF_ACTION_DROP: the file paths, the text or the image name; else NULL typed. String data is valid as long as name. */\n        payload: Value;\n        /** The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime. */\n        eventName: string;\n        /** Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0. */\n        vx: number;\n        vy: number;\n    }\n\n    /** A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26). */\n    interface MotionInfo {\n        /** The node that moves. */\n        node: Node;\n        channel: MotionChannel;\n        kind: MotionKind;\n        /** SET and SPRING: the value to go to. */\n        to: number;\n        /** The start speed, units per second (px/s, degrees/s, or per second for scale and opacity). */\n        velocity: number;\n        /** SPRING and SNAP: how hard the spring pulls. 0: 170. */\n        stiffness: number;\n        /** SPRING and SNAP: how much it slows down; damping below 2 * sqrt(stiffness) swings past the goal. 0: 26. */\n        damping: number;\n        /** Start from `from` instead of the value now. */\n        hasFrom: boolean;\n        from: number;\n        /** SNAP: the values it may rest at. */\n        points: number[];\n        /** When the motion comes to rest: an action with this name and the event RF_ACTION_MOTION_END. NULL or empty: none. */\n        actionName: string | null;\n    }\n\n    /** One named value of a data list row. */\n    interface Field {\n        name: string;\n        value: Value;\n    }\n\n    /** A new property of a type made with rfRegisterType. */\n    interface PropertyDesc {\n        /** e.g. 'value'. */\n        name: string;\n        /** BOOL, INT, FLOAT, STRING, COLOR, LENGTH, EDGES or ATOM (keywords). */\n        valueType: ValueType;\n        /** What it affects (layout, paint, inherited...). */\n        flags: PropertyFlags;\n        /** The default. A STRING is parsed like CSS text ('12px', '#ff0000', 'small'). */\n        defaultValue: Value;\n        /** ATOM properties: the allowed keywords separated by '|', e.g. 'small|medium|large'. Else NULL. */\n        keywords: string | null;\n        /** Shown in docs and tools. */\n        doc: string;\n",
+        "        /** Optional: the group the property belongs to in tools such as a property grid ('Layout', 'Material'). NULL: none. */\n        category: string | null;\n    }\n\n    /** An event a type made with rfRegisterType sends, for tools and script hosts (rfGetEventInfo lists it). A native widget sends it with rfWidgetEmit. */\n    interface EventDesc {\n        /** The event name (the name rfWidgetEmit sends), e.g. 'value-changed'. */\n        name: string;\n        /** The handler property that holds the action name, or NULL for none (rfWidgetEmit names the action itself). */\n        handler: string | null;\n        /** What RfAction.payload holds: RF_VALUE_TYPE_NULL for nothing. */\n        payloadType: ValueType;\n        doc: string;\n    }\n\n    /** A new node type for markup (a widget): new properties plus new defaults for the base type's properties. */\n    interface TypeCreateInfo {\n        /** Its markup name, e.g. 'knob'. */\n        name: string;\n        /** The type it derives from, e.g. 'box' (empty: 'node'). */\n        base: string;\n        doc: string;\n        /** New properties. */\n        properties: PropertyDesc[];\n        /** New defaults for properties of the base: handlers (on-click, on-drag...), role, cursor, styles. */\n        defaults: Field[];\n        /** New events (the base type's events are kept). */\n        events: EventDesc[];\n    }\n\n    /** One event for a native widget. Positions are local: logical pixels from the top left of the content box. Fields not used by the type are 0. */\n    interface WidgetEvent {\n        type: WidgetEventType;\n        x: number;\n        y: number;\n        dx: number;\n        dy: number;\n        /** The button that went down or up. */\n        button: PointerButton;\n        /** Buttons held, with the bits of the web's MouseEvent.buttons: bit 0 primary, bit 1 secondary, bit 2 middle. */\n        buttons: number;\n        key: Key;\n        /** Unicode code point for RF_KEY_CHARACTER; the number for RF_KEY_FUNCTION. */\n        character: number;\n        modifiers: ModifierFlags;\n        /** UTF-8, valid during the callback. */\n        text: string;\n        /** Seconds on the UI clock. */\n        time: number;\n        /** The id given to rfAccessBegin. */\n        accessId: number;\n        /** RF_WIDGET_EVENT_COMMAND: the command. */\n        command: EditCommand;\n        /** RF_WIDGET_EVENT_DROP: the dropped bytes, valid during the callback. */\n        data: number[];\n    }\n\n    /** What a native widget can ask about its node. */\n    interface WidgetState {\n        /** The context, for rfIntern and the other thread=free functions. Owner functions return RF_ERROR_BUSY during a callback. */\n        context: Context;\n        node: Node;\n        /** Width of the content box from the last layout (0 while measuring). */\n        width: number;\n        height: number;\n        /** Device pixels per logical pixel. */\n        pixelScale: number;\n        /** Seconds on the UI clock. */\n        time: number;\n        /** The node has the keyboard focus. */\n        focused: boolean;\n        /** Computed CSS color (straight alpha 0xAARRGGBB). */\n        color: number;\n        /** Computed font-size. */\n        fontSize: number;\n        /** Computed font-weight is bold. */\n        bold: boolean;\n        /** Computed font-family is monospace. */\n        monospace: boolean;\n        /** The focus is on the node and it shows (CSS :focus-visible): it came from the keyboard or from code, not from a press. rfWidgetPaintFocusRing draws the ring by this. */\n        focusVisible: boolean;\n        /** The node is disabled or inert, or below such a node. The engine gives such a widget no input; CSS dims it (:disabled). For paint: leave out what only a live widget shows. */\n        disabled: boolean;\n    }\n\n    /** How to draw or measure text in a native widget. Start from the RfWidgetState values. */\n    interface TextStyle {\n        /** Straight alpha 0xAARRGGBB. */\n        color: number;\n        fontSize: number;\n        bold: boolean;\n        monospace: boolean;\n    }\n\n    /** The size of a text layout. */\n    interface TextMetrics {\n        /** Width of the widest line. */\n        width: number;\n        /** Sum of the line heights. */\n        height: number;\n        lineCount: number;\n        /** Byte length of the text. */\n        textLength: number;\n        /** The baseline of the first line, from the top of the text. */\n        baseline: number;\n    }\n\n    /** One line of a text layout. Positions are relative to the top left of the text. */\n    interface TextLine {\n        /** Byte offset of the first character. */\n        start: number;\n        /** For a wrapped line: the start of the next line. Else the place of the line break (or the end of the text). */\n        end: number;\n        top: number;\n        height: number;\n        /** From the top of the text, like top. */\n        baseline: number;\n        /** Without trailing spaces. */\n        width: number;\n    }\n\n    /** What a native widget gives the clipboard (rfWidgetSetClipboard). */\n    interface ClipboardContent {\n        /** The plain text (UTF-8). */\n        text: string;\n        /** A richer form as HTML (text/html next to the text), or NULL. */\n        html: string | null;\n    }\n\n    /** One row of a data list: a key unique in the list, and its fields. */\n    interface Row {\n        key: string;\n        fields: Field[];\n    }\n\n    /** One field of a property schema (see rfSetPropertySchema). Zero the struct, set sType, then set what the field needs. */\n    interface PropertyField {\n        /** The name the app uses for the property. Unique in the schema. */\n        id: string;\n        /** Shown in the label column. */\n        label: string;\n        /** Language key of the label, or NULL. */\n        labelKey: string | null;\n        /** Title of the section the field is in. Fields that follow each other with the same category make one section. Not used for fields with a parent. */\n        category: string;\n        /** The id of the GROUP field this field is inside (given earlier in the array), or NULL. */\n        parent: string | null;\n        kind: PropertyFieldKind;\n        flags: PropertyFieldFlags;\n        /** Smallest number. No limits when minValue >= maxValue. */\n        minValue: number;\n        /** Largest number. */\n        maxValue: number;\n        /** Change per arrow or key press. 0: the default of the kind. */\n        step: number;\n        /** Digits after the point. Negative: the default of the kind. */\n        precision: number;\n        /** Text after a number, like ' m', or NULL. */\n        unit: string | null;\n        /** ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL. */\n        options: string | null;\n        /** The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number[0..n]. NULL type: no default. */\n        defaultValue: Value;\n        /** The id of another field: this field shows only while that one has visibleValue. NULL: always. */\n        visibleWhen: string | null;\n        /** See visibleWhen. */\n        visibleValue: Value;\n        /** Shown as a tooltip on the row, or NULL. */\n        doc: string | null;\n        /** A node type to edit the value with instead of the kind's editor (a script's own widget), or NULL. The type needs a value property and an on-change property; it sets value and then sends its on-change action (rfWidgetEmit with that name). Vectors come and go as EDGES. */\n        editor: string | null;\n    }\n\n    /** Parameters for rfCreateContext. */\n    interface ContextCreateInfo {\n        /** RF_MAKE_API_VERSION of the API the caller was written against. */\n        apiVersion: number;\n        /** Render worker threads: 0 = one per CPU core, 1 = render on the calling thread. */\n        workerThreads: number;\n        /** Load the bundled Noto Sans fonts. */\n        loadDefaultFonts: boolean;\n    }\n\n    /** Reflection data of a node type. */\n    interface TypeInfo {\n        /** e.g. 'box' */\n        name: number;\n        /** Base type or 0. */\n        base: number;\n        /** Properties including inherited ones (index them with rfGetPropertyInfo). */\n        propertyCount: number;\n        /** NUL terminated UTF-8, valid for the context's lifetime. */\n        doc: string;\n        /** Events including inherited ones (index them with rfGetEventInfo). */\n        eventCount: number;\n    }\n\n    /** Reflection data of a property. */\n    interface PropertyInfo {\n        /** e.g. 'flex-direction' */\n        name: number;\n        valueType: ValueType;\n        flags: PropertyFlags;\n        /** String data valid for the context's lifetime. */\n        defaultValue: Value;\n        // pEnumValues: not in scripts (a pointer to RfAtom without len=)\n        enumValueCount: number;\n        /** NUL terminated UTF-8, valid for the context's lifetime. */\n        doc: string;\n        /** The group the property belongs to in tools ('Layout', 'Text'...), or 0. */\n        category: number;\n    }\n\n    /** Headless rendering into an image file or into memory. Zero means the default for every field but width and height. */\n    interface RenderToImageInfo {\n        /** RF_IMAGE_FORMAT_AUTO: from the extension of the path, PNG for memory output. */\n        format: ImageFormat;\n        /** 1 (smallest) to 100 (best), for lossy formats (JPEG). 0: 90. */\n        quality: number;\n        /** UTF-8 file path. Empty: the bytes come back through ppData and pSize instead. */\n        path: string;\n        /** Logical width the root is laid out in; also the width of the picture without a node. */\n        width: number;\n        /** Logical height, as width. */\n        height: number;\n        /** Device pixels per logical pixel (e.g. 2.0 for HiDPI). 0: 1. */\n        scale: number;\n        /** 0: the whole root. Else only this node and its subtree, with its top left corner at the picture's; the picture has the size of the node's border box. */\n        node: Node;\n        /** 1: the picture starts from background. 0: from the clear color of the context (opaque black). */\n        useBackground: boolean;\n        /** The color under the UI when useBackground is 1, straight alpha 0xAARRGGBB. */\n        background: number;\n    }\n\n    /** One property and its value, for rfSetProperties and RfNodeCreateInfo. Zero the struct, set sType, name the property with `property` or with `name`, and set `value`. */\n    interface PropertyValue {\n        /** The property, as rfIntern gave it. 0: use `name` instead. */\n        property: number;\n        /** The property name, when `property` is 0. */\n        name: string;\n        /** The value (string data is copied). A NULL-typed value resets the property to the default. */\n        value: Value;\n    }\n\n    /** Parameters for rfCreateNode: a node with its place in the tree, its id, classes, CSS, text and properties, made in one call. Zero the struct, set sType and typeName, then what the node needs. */\n    interface NodeCreateInfo {\n        /** The node type: a built-in one, a component, or one made with rfRegisterType ('box', 'text', 'button'). */\n        typeName: string;\n        /** Not 0: the node becomes a child of this node. */\n        parent: Node;\n        /** 0: the node is the last child of the parent. 1: it goes to insertIndex. */\n        hasInsertIndex: boolean;\n        /** The position among the children of the parent (a large index appends). Used when hasInsertIndex is 1. */\n        insertIndex: number;\n        /** The id property. NULL: none. */\n        id: string | null;\n        /** The class list, separated by spaces ('card wide'). NULL: none. */\n        classes: string | null;\n        /** CSS declarations, as in rfSetStyle ('padding: 8px 16px; color: red'). NULL: none. */\n        style: string | null;\n        /** The text property. NULL: none. */\n        text: string | null;\n",
+        "        // pProperties: not in scripts (a pointer to RfPropertyValue without len=)\n        propertyCount: number;\n        // userData: not in scripts (a void pointer is for native code)\n    }\n\n    /** What a document that is not trusted may do. Zero it and set sType for the strict policy: built-in elements only, no action reaches the app, no data bindings, its CSS styles only itself, default limits. Lists are UTF-8 text with the items separated by spaces. */\n    interface DocumentPolicy {\n        flags: DocumentFlags;\n        /** Element names allowed besides the built-in ones (native widgets, components). */\n        elements: string;\n        /** Action names that reach the app: 'name' (no payload), 'name:text' (text of at most 4096 bytes), 'name:number', 'name:any'. A name may end in * (every name with that start). All other actions are dropped and reported as warnings. */\n        actions: string;\n        /** Signal paths the document may read in bindings (a path or a prefix up to a dot). */\n        dataPaths: string;\n        /** Signal paths the document may write, with {bind path} and with handlers like on-click={open = !open} (a path or a prefix up to a dot). Empty: it writes nothing. */\n        writePaths: string;\n        /** Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'. */\n        origins: string;\n        /** Origin policy: URL schemes that load (empty: https). */\n        schemes: string;\n        /** When not empty: a frame around the container with this label, drawn over the document. */\n        badge: string;\n        /** For script hosts: what a script of this document may use (rfGetDocumentCapabilities). */\n        capabilities: string;\n        /** The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows. */\n        scripts: string;\n        // pSignerKey: not in scripts (a pointer to uint8_t without len=)\n        /** Limits; 0 means the default. Bytes of one markup file (default 1 MiB). */\n        maxMarkupBytes: number;\n        /** Bytes of CSS (default 256 KiB). */\n        maxStylesheetBytes: number;\n        /** Pixels of one image (default 16 million). */\n        maxImagePixels: number;\n        /** Bytes of all decoded images together (default 256 MiB). */\n        maxDecodedBytes: number;\n        /** Nodes of the document (default 10000). */\n        maxNodes: number;\n        /** Nesting of elements below the container (default 64). */\n        maxDepth: number;\n        /** Files <include> may load in all (default 16). */\n        maxIncludes: number;\n        /** How deep includes nest (default 4). */\n        maxIncludeDepth: number;\n        /** Parts of one CSS selector (default 8). */\n        maxSelectorParts: number;\n        /** Set to 0. */\n        reserved: number;\n    }\n\n    /** What rfLoadDocument loads, and under which policy. */\n    interface DocumentInfo {\n        sourceType: DocumentSourceType;\n        /** Markup text, a path or URL, or the bytes of an .rfb archive (see sourceType). */\n        data: number[];\n        /** MARKUP: the URL or asset path the text came from. BUNDLE: the markup file in the archive. FILE: not used. */\n        base: string;\n        // pPolicy: not in scripts (a pointer to RfDocumentPolicy without len=)\n    }\n\n    /** One write of rfWriteSignals. Zero it, set sType, op and path, then what the op needs. */\n    interface SignalWrite {\n        op: SignalOp;\n        /** The path of the signal: dotted names. The state of a component instance is '#<node id in hex>.<name>'. */\n        path: string;\n        /** SET: the value. PATCH_ROW: the key of the row. DEFINE_COMPUTED: the expression. */\n        value: Value;\n        /** SET_RECORD, PATCH_ROW: the fields. */\n        fields: Field[];\n        /** SET_LIST, SPLICE_LIST: the rows. */\n        rows: Row[];\n        /** SPLICE_LIST, MOVE_ROW: the place in the list. */\n        index: number;\n        /** SPLICE_LIST: rows to take out. */\n        removeCount: number;\n        /** MOVE_ROW: the new place. */\n        toIndex: number;\n    }\n\n    /** What rfCreateWatch watches. */\n    interface WatchInfo {\n        kind: WatchKind;\n        /** The path, the prefix or the expression. */\n        text: string;\n    }\n\n    /** A change that a watch heard: the signal and its value now. */\n    interface SignalChange {\n        /** The watch that heard it. */\n        watch: number;\n        /** The path of the signal; for an expression watch, the expression. */\n        path: string;\n        /** The value now. RF_VALUE_TYPE_NULL for a list and for a signal with no value. */\n        value: Value;\n        /** 1: the signal is a list, and its rows changed. */\n        list: boolean;\n    }\n\n    /** What rfMeasureText measures. */\n    interface MeasureTextInfo {\n        /** The text (UTF-8), as it is: spaces are not collapsed. */\n        text: string;\n        /** A CSS font shorthand ('bold 16px Inter, sans-serif') or CSS declarations ('font-size: 20px; letter-spacing: 1px; text-transform: uppercase'). NULL or empty: the style the text inherits. var() is not read here. */\n        style: string | null;\n        /** Wrap the lines at this width. 0: one line per line break in the text. */\n        maxWidth: number;\n        whiteSpace: WhiteSpace;\n        /** The node the text inherits its font, size and line height from. 0: the root. */\n        parent: Node;\n    }\n\n    /** What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds. */\n    interface MediaSignalInfo {\n        /** The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too. */\n        name: string;\n        /** The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it). */\n        query: string;\n    }\n\n    /** Where a node is after the last rfUpdate, in logical pixels. The boxes are in layout coordinates (scrolling and transforms not applied) except screenBox. */\n    interface NodeBox {\n        /** The border box (the same as rfGetLayout). */\n        borderBox: Rect;\n        /** Inside the border and the padding: where the children and the text go. */\n        contentBox: Rect;\n        /** The size of the children's area (more than the content box when it scrolls). */\n        scrollSize: Size;\n        /** The border box on screen: scrolled and transformed (for a turned node, the upright box around it). */\n        screenBox: Rect;\n        /** From the coordinates of borderBox to the window: x' = a x + c y + e, y' = b x + d y + f for the values a b c d e f. It holds the scroll offsets and the CSS transforms of the node and the nodes above it. */\n        toScreen: number[];\n    }\n\n    /** Reflection data of an event a node type sends as an action. */\n    interface EventInfo {\n        /** The event, e.g. 'drag-start'. */\n        name: number;\n        /** RfAction.event of its actions (RF_ACTION_EMIT for events of native widgets). */\n        event: ActionEvent;\n        /** The handler property that holds the action name, e.g. 'on-drag'; 0 for none. */\n        handler: number;\n        /** What RfAction.payload holds: RF_VALUE_TYPE_NULL for nothing. */\n        payloadType: ValueType;\n        /** NUL terminated UTF-8, valid for the context's lifetime. */\n        doc: string;\n    }\n\n    /** A node that was destroyed, with the user data it had. */\n    interface DestroyedNode {\n        /** Its handle (already invalid). */\n        node: Node;\n        // userData: not in scripts (a void pointer is for native code)\n    }\n\n    /** One change for rfApplyCommands. Zero it, set sType, then the fields its type uses. */\n    interface Command {\n        type: CommandType;\n        /** CREATE_NODE: the type name. SET_PROPERTY: the property. */\n        name: number;\n        /** The node the command changes (the parent for APPEND_CHILD and INSERT_CHILD). */\n        node: Node;\n        /** APPEND_CHILD and INSERT_CHILD: the child. */\n        other: Node;\n        /** Not 0: instead of `node`, the node made by the CREATE_NODE command at index nodeRef - 1 of this batch. */\n        nodeRef: number;\n        /** Not 0: the same for `other`. */\n        otherRef: number;\n        /** INSERT_CHILD: the position. */\n        index: number;\n        /** SET_PROPERTY: the value. SET_STYLE: the CSS text, a STRING. String data is copied. */\n        value: Value;\n    }\n\n    /** An extension the library has. */\n    interface ExtensionProperties {\n        /** UTF-8, valid for the process lifetime. */\n        name: string;\n        /** The version of the extension. */\n        specVersion: number;\n    }\n\n    /** Parameters for rfCreateApp. */\n    interface AppCreateInfo {\n        /** RF_MAKE_API_VERSION of the API the caller was written against. */\n        apiVersion: number;\n        /** The app's name: screen readers say it, notifications show it. */\n        name: string;\n        /** A reverse-DNS id like 'org.example.Notes': the Wayland app id, the X11 class, the single-instance name. Empty: 'renderfi'. */\n        id: string;\n        /** The app's own version, as RF_MAKE_VERSION (for logs and the about box). */\n        version: number;\n        renderer: RendererPreference;\n        flags: AppFlags;\n    }\n\n    /** Parameters for rfCreateWindow. */\n    interface WindowCreateInfo {\n        /** The UI the window shows. One window per context, and the context must be owned by the app's thread. */\n        context: Context;\n        title: string;\n        /** Logical size (0: 800 x 600). */\n        width: number;\n        height: number;\n        /** The smallest logical size the user can make it; 0: no limit. */\n        minWidth: number;\n        minHeight: number;\n        resizable: boolean;\n        /** A title bar and a frame from the window system. */\n        decorations: boolean;\n        /** The parts of the window the UI leaves clear show the desktop (give the root a background with alpha). It cannot be changed later. RfWindowState.transparent says if the window system could do it. */\n        transparent: boolean;\n        /** What the OS draws behind the clear parts. Needs transparent. See rfSetWindowMaterial. */\n        material: WindowMaterial;\n        /** A close request (the close button) ends rfRun. The event still comes. */\n        quitOnClose: boolean;\n        /** Files dropped where no node takes them come as RF_APP_EVENT_FILE_DROP. */\n        acceptFileDrops: boolean;\n        /** NULL: a normal window. Else the window is a popup of parent (a menu that may reach out of it): no frame, placed below anchor, and closed with a close request when the user presses elsewhere. */\n        parent: Window;\n        /** Popups: a rectangle in the parent (logical pixels). The popup's top left corner goes to its bottom left corner. */\n        anchor: Rect;\n        /** Popups: take the keyboard and the pointer while open (menus). */\n        grab: boolean;\n        /** The window fills the screen from the start (rfSetWindowFullscreen). On a phone the system's bars hide (Android's immersive mode, iOS's status bar and home indicator); a swipe from the edge shows them for a moment. Popups ignore it. */\n        fullscreen: boolean;\n        /** With a saved state (rfOpenSavedState): the window's name in it, like 'main'. The window opens with its saved size, place, maximized and fullscreen (a place no screen shows any more moves to a screen that is there), and the state follows the window from then on. Empty: not kept. */\n        stateKey: string;\n    }\n\n    /** What rfGetWindowState tells about a window. */\n    interface WindowState {\n        /** Logical size. */\n        width: number;\n        height: number;\n        /** Device pixels per logical pixel. */\n        scale: number;\n",
+        "        /** Where the window is, in the window system's units (see rfSetWindowPosition). */\n        x: number;\n        y: number;\n        /** 0 when the window system does not tell (Wayland). */\n        hasPosition: boolean;\n        visible: boolean;\n        /** It has the keyboard. */\n        focused: boolean;\n        fullscreen: boolean;\n        /** It is drawn by the GPU (else by the CPU renderer). */\n        gpu: boolean;\n        /** The window system shows the desktop through the clear parts: transparent was asked for and the system can do it (X11 needs a compositing manager). */\n        transparent: boolean;\n        /** The material the window shows now: what the window system gave. It can be another one than the app asked for, or none. */\n        material: WindowMaterial;\n        maximized: boolean;\n        /** It can be seen and draws: not minimized, not covered or on another virtual desktop (where the system tells), and the app is not frozen. env.visible in markup. */\n        shown: boolean;\n    }\n\n    /** Something that happened to the app or a window. Fields not used by the type are 0. */\n    interface AppEvent {\n        type: AppEventType;\n        window: Window;\n        width: number;\n        height: number;\n        scale: number;\n        x: number;\n        y: number;\n        focused: boolean;\n        dark: boolean;\n        reducedMotion: boolean;\n        highContrast: boolean;\n        /** Straight alpha 0xAARRGGBB; 0 when the system has none. */\n        accentColor: number;\n        /** The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave. */\n        request: number;\n        /** UTF-8, valid until the next rfNextAppEvent. */\n        text: string;\n        /** RF_APP_EVENT_LIFECYCLE: what happened. */\n        lifecycle: Lifecycle;\n        /** RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_SECRET: the secret's bytes. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed. */\n        secret: string;\n        /** RF_APP_EVENT_BIOMETRIC: what the answer is. */\n        biometric: BiometricResult;\n        /** RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: what the device has. */\n        biometry: Biometry;\n        /** RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: 1 when a secret is kept for the service and account. */\n        saved: boolean;\n    }\n\n    /** Parameters for rfOpenSavedState. */\n    interface SavedStateInfo {\n        /** The app's folder in the user's settings folder ($XDG_CONFIG_HOME on Linux, %APPDATA% on Windows, ~/Library/Application Support on macOS; localStorage on the web). Empty: the id of rfCreateApp. */\n        folder: string;\n        /** A file to use instead of the settings folder (tests, portable apps). Empty: the settings folder. */\n        path: string;\n        /** 0: written only by rfSaveState. Else written this many milliseconds after the last change (a drag of a window edge writes once), and at once when a kept window is asked to close or the app is asked to quit or is frozen. */\n        autosaveMs: number;\n    }\n\n    /** Parameters for rfShowFileDialog. Empty strings take the system's default. */\n    interface FileDialogInfo {\n        type: FileDialogType;\n        /** The window it belongs to (a sheet on macOS), or NULL. */\n        parent: Window;\n        title: string;\n        /** File types, one per line: 'Images|*.png;*.jpg'. A pattern with a / is a MIME type (Linux only). */\n        filters: string;\n        /** The folder it starts in. */\n        folder: string;\n        /** SAVE: the suggested file name. */\n        name: string;\n        /** The text of the OK button. */\n        acceptLabel: string;\n    }\n\n    /** A change of the view of a node-graph, for rfNodeGraphSetView. Zero it, set sType and mode, then the fields the mode uses. */\n    interface NodeGraphViewInfo {\n        mode: NodeGraphViewMode;\n        /** SET: where the graph's origin is in the widget, in pixels. CENTER: the x of the graph point to show. */\n        panX: number;\n        /** As panX. */\n        panY: number;\n        /** SET and CENTER: pixels per graph unit. It is kept between the widget's min-zoom and max-zoom. */\n        zoom: number;\n        /** FIT and FIT_SELECTION: room around the nodes, in pixels. */\n        padding: number;\n    }\n\n    /** The view of a node-graph, from rfNodeGraphGetView: view = graph * zoom + pan. */\n    interface NodeGraphView {\n        /** Where the graph's origin is in the widget's content box, in pixels. */\n        panX: number;\n        panY: number;\n        /** Pixels per graph unit. */\n        zoom: number;\n    }\n\n    /** A point to convert, for rfNodeGraphConvertPoint. */\n    interface NodeGraphPointInfo {\n        space: NodeGraphPointSpace;\n        x: number;\n        y: number;\n    }\n\n    /** The state of a terminal node, from rfTerminalGetInfo. */\n    interface TerminalInfo {\n        mode: TerminalMode;\n        /** The size in cells: what the program is told (SSH: window-change). */\n        columns: number;\n        rows: number;\n        /** The size of the cells in device pixels. */\n        widthPx: number;\n        heightPx: number;\n        /** The program runs (process mode). */\n        running: boolean;\n        /** The program ended; exitCode holds its status. */\n        exited: boolean;\n        /** The exit status as the OS gives it (on Unix the wait status: the code is exitCode >> 8). */\n        exitCode: number;\n        /** The program's process id while it runs, else 0. */\n        processId: number;\n    }\n\n    /** What rfTerminalFind looks for. */\n    interface TerminalFindInfo {\n        /** The text to find (UTF-8). A match does not go across lines. */\n        text: string;\n        flags: TerminalFindFlags;\n    }\n\n    /** The details of a tree-view event. Items are the ids of rfTreeAddItem; 0xFFFFFFFF (RF_TREE_NO_ITEM in the docs) is none. */\n    interface TreeEvent {\n        type: TreeEventType;\n        /** The item the event is about. */\n        item: number;\n        /** RF_TREE_EVENT_MOVE: the item the others were dropped on. */\n        target: number;\n        /** RF_TREE_EVENT_MOVE: where. */\n        position: TreeDropPosition;\n        /** The toggle (RF_TREE_EVENT_TOGGLE) or the column (RF_TREE_EVENT_SORT). */\n        index: number;\n        /** EXPAND: opened; TOGGLE: on; SORT: descending. */\n        on: boolean;\n    }\n\n    /** What a property-grid tells the app (rfPropertyGridNextEvent). The grid never changes app objects: the app applies a change and records its undo step. Strings are valid until the next rfPropertyGridNextEvent. */\n    interface PropertyEvent {\n        type: PropertyEventType;\n        /** The id of the field. */\n        field: string;\n        /** CHANGE: -1 when value is the whole value; else number i of a vector was edited and value is that number. */\n        component: number;\n        /** CHANGE: 0 while the user drags or types (show it live), 1 once at the end (one undo step). */\n        commit: boolean;\n        /** CHANGE: the new value (vectors as EDGES). */\n        value: Value;\n        /** CHANGE: the whole value before the drag or typing began; NULL type when it was mixed or not set. */\n        oldValue: Value;\n        /** COPY: the value as text. */\n        text: string;\n    }\n\n    /** What rfShowToast shows. Zero it, set sType and text; the other fields have defaults. */\n    interface ToastInfo {\n        /** The message. */\n        text: string;\n        /** A bold title above the message, with a time stamp (now, 2m ago) at its right. NULL: none. */\n        title: string | null;\n        kind: ToastKind;\n        /** It closes after this time. 0: it stays until it is closed. */\n        timeoutMs: number;\n        /** It stays until it is closed, whatever timeoutMs says. */\n        sticky: boolean;\n        /** The key of its pile: toasts with the same key lie in one pile (the newest on top, a count, a click opens it into a list). NULL: the title is the key; without a title it lies alone. */\n        group: string | null;\n        /** The icon at the left: a registered svg or a picture file (the app's icon). NULL: the icon of kind. */\n        icon: string | null;\n        /** The text of an action button. NULL: none. */\n        actionLabel: string | null;\n        /** The action its action button sends (event 'click'); the toast then closes. */\n        actionName: string | null;\n        /** The action sent with the event 'click' when the toast is clicked, and 'close' when it closes. The payload of 'close' says why: close, escape, swipe, timeout, clear, action, limit or app. NULL: none. */\n        onEvent: string | null;\n    }\n\n    /** Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only. */\n    interface ToolsInfo {\n        /** The tools. 0: all of them. */\n        flags: ToolFlags;\n        protocol: InspectProtocol;\n        /** The name tools show for the app (rf-inspect list). Empty: the program's file name. */\n        appName: string;\n    }\n\n    /** A haptic for rfPlayHaptic: which one, and when. */\n    interface HapticInfo {\n        haptic: Haptic;\n        /** 0: play it now. Else play it this many nanoseconds after the call, from the timer closest to that time: Android a timer of the UI thread (about 1 ms); the web setTimeout; iOS and macOS the app's loop, which wakes for it (about 1 ms while it waits, later when a frame is drawn at that time). */\n        delayNs: number;\n    }\n\n    /** Parameters for rfShare: what to give to another app (the web's navigator.share). Empty strings are left out; at least one of text, url and files is not empty. */\n    interface ShareInfo {\n        /** A title or subject. iOS does not show it. */\n        title: string;\n        text: string;\n        /** A link. Android sends it as text, after text on a line of its own. */\n        url: string;\n        /** Paths of files, one per line. Android shares only files in the app's own folders (its files and cache folders, the paths of file dialogs). */\n        files: string;\n    }\n\n    /** Names a secret for the credential functions. Strings are UTF-8 without NUL characters. */\n    interface CredentialInfo {\n        store: CredentialStore;\n        kind: CredentialKind;\n        /** What the secret is for: the app's id ('org.example.Notes'), a part of it, or a domain for RF_CREDENTIAL_KIND_WEB. Not empty. */\n        service: string;\n        /** The user name, or a name of the app's own. rfListCredentials ignores it. */\n        account: string;\n        /** rfSetCredential: what the system's password manager shows. Empty: the service. */\n        label: string;\n        /** macOS, iOS: the Keychain access group that apps of one team share ('TEAMID.org.example.shared'; needs the keychain-access-groups entitlement). Empty: the app's own. Other systems ignore it. */\n        accessGroup: string;\n    }\n\n    /** Parameters for rfBiometric. Strings are UTF-8 without NUL characters. */\n    interface BiometricInfo {\n        op: BiometricOp;\n        /** RF_CREDENTIAL_STORE_SYSTEM: the system's (the Keychain on macOS and iOS, the Android Keystore with BiometricPrompt on Android; none elsewhere: RF_BIOMETRY_NONE, and a set or a get fails). RF_CREDENTIAL_STORE_MEMORY: a store in this process for tests, a device with RF_BIOMETRY_STRONG whose prompt the user always passes. */\n        store: CredentialStore;\n        /** What the secret is for: the app's id ('org.example.Notes'). Not empty. */\n        service: string;\n        /** The user name. */\n        account: string;\n        /** RF_BIOMETRIC_OP_SET: the secret. Else NULL. */\n        secret: number[];\n        /** RF_BIOMETRIC_OP_GET: why the app asks, as the prompt shows it ('Sign in to Notes'). Not empty for a get. iOS also needs NSFaceIDUsageDescription in the Info.plist (scripts/build_ios.sh writes it from RF_IOS_FACE_ID). */\n",
+        "        reason: string;\n        /** RF_BIOMETRIC_OP_SET: what the system's password manager shows. Empty: the service. */\n        label: string;\n        /** macOS, iOS: the Keychain access group (as in RfCredentialInfo). Empty: the app's own. */\n        accessGroup: string;\n    }\n\n    /** A place in a code editor's text: line (from 0) and byte column. */\n    interface CodePosition {\n        line: number;\n        /** Bytes from the line start (UTF-8). */\n        column: number;\n    }\n\n    /** A problem in the text: a squiggly line with a message on hover. */\n    interface CodeDiagnostic {\n        start: CodePosition;\n        end: CodePosition;\n        severity: CodeSeverity;\n        message: string;\n        /** Who found it (shown before the message), or NULL. */\n        source: string | null;\n    }\n\n    /** A gutter marker. */\n    interface CodeMarker {\n        line: number;\n        kind: CodeMarkerKind;\n    }\n\n    /** Lines that can fold: the first stays visible, the rest up to the last hide. */\n    interface CodeFoldRange {\n        firstLine: number;\n        lastLine: number;\n    }\n\n    /** Replace the bytes start..end of the text with new text. */\n    interface CodeTextEdit {\n        start: number;\n        end: number;\n        text: string;\n    }\n\n    /** One event of a code editor. Strings stay valid until the next rfCodeEditorNextEvent call. */\n    interface CodeEvent {\n        type: CodeEventType;\n        /** The byte offset it is about (CHANGE: where the replaced range starts). */\n        offset: number;\n        /** CHANGE: bytes replaced. */\n        removed: number;\n        /** CHANGE: the replaced range, in the text before the change. */\n        start: CodePosition;\n        end: CodePosition;\n        /** CHANGE: the columns of start and end in UTF-16 code units (as language servers count). */\n        startUtf16: number;\n        endUtf16: number;\n        /** GUTTER_CLICK: the line. */\n        line: number;\n        /** COMPLETION, SIGNATURE: the typed character (a code point), or 0. */\n        trigger: number;\n        /** CHANGE: the new text. COPY, CUT: the text for the clipboard. */\n        text: string;\n    }\n\n    /** One column of a data grid (rfDataGridSetData). Zero it, set sType, then what the column needs. */\n    interface GridColumn {\n        /** The field name of the column in each RfRow. */\n        key: string;\n        /** The header text. */\n        title: string;\n        kind: GridColumnKind;\n        flags: GridColumnFlags;\n        /** The first width in pixels; 0: the default. */\n        width: number;\n        /** NUMBER: digits after the point. */\n        precision: number;\n        /** CHOICE: the texts, as 'a|b|c'. Else NULL. */\n        options: string | null;\n        /** NUMBER: text before the number, like '$', or NULL. */\n        prefix: string | null;\n        /** NUMBER: text after the number, like ' kg', or NULL. */\n        suffix: string | null;\n    }\n\n    /** One thing the user did in a data grid (rfDataGridNextEvent). Fields the type does not use are 0 or NULL typed. */\n    interface GridEvent {\n        type: GridEventType;\n        /** The grid row, or 0xFFFFFFFF. */\n        row: number;\n        /** The index of that row in the rows given to rfDataGridSetData, or 0xFFFFFFFF. */\n        dataRow: number;\n        /** The source column, or 0xFFFFFFFF. */\n        column: number;\n        /** COLUMN_MOVE: the new position; GROUP_TOGGLE: the group. */\n        index: number;\n        /** GROUP_TOGGLE: the group is closed now. */\n        collapsed: boolean;\n        /** SORT. */\n        sortOrder: GridSortOrder;\n        /** CHANGE: the new value; COPY, CUT: the text; COLUMN_RESIZE: the width; CELL_EDIT: the prop's value. String data is valid until the next rfDataGridNextEvent. */\n        value: Value;\n        /** CHANGE: the value before. */\n        oldValue: Value;\n        /** CELL_EDIT: the prop; CELL_ACTION: the action name. Valid until the next rfDataGridNextEvent. */\n        name: string;\n    }\n\n    /** A block of cells of a data grid, both ends included: grid rows and column positions on screen. */\n    interface GridRange {\n        row0: number;\n        row1: number;\n        column0: number;\n        column1: number;\n    }\n\n    /** What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'. */\n    interface UndoState {\n        canUndo: boolean;\n        canRedo: boolean;\n        /** The document is as it was at the last rfUndoSetClean. */\n        clean: boolean;\n        /** The label of the step rfUndo would take back, or NULL. Valid until the next rfUndo call of any kind. */\n        undoLabel: string | null;\n        /** The label of the step rfRedo would do again, or NULL. */\n        redoLabel: string | null;\n        undoCount: number;\n        redoCount: number;\n    }\n\n    /** An error or warning about app or plugin code. The library makes them (rfWidgetFail, time budgets) and hosts add their own (rfReportDiagnostic); the app reads them with rfNextDiagnostic. */\n    interface Diagnostic {\n        severity: Severity;\n        /** Whose code it is about (0: the app). */\n        owner: number;\n        /** The node it is about, or 0. */\n        node: Node;\n        /** The native widget type whose callback it is about, or 0. */\n        type: number;\n        /** UTF-8. From rfNextDiagnostic: valid until the next rfNextDiagnostic. */\n        message: string;\n    }\n\n    /** A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo. */\n    interface ScriptInfo {\n        script: number;\n        /** The MIME type in lower case: 'text/angelscript'. */\n        type: string;\n        /** The text, as written in the markup (or the text of the src file). */\n        source: string;\n        /** The file the text is in: the markup file, or the src file. Empty: markup given in code. */\n        file: string;\n        /** The line of file where the text starts, from 1 (1 for a src file). Line n of the script is line (line + n - 1) of the file; rfReportScriptDiagnostic does this. */\n        line: number;\n        /** The column where the text starts, from 1. */\n        column: number;\n        /** The component it belongs to (one script for all its instances), or 0 for a script of a document. */\n        component: number;\n        /** A script of a document: the root node of the document (the container of a sandboxed one); 0 while the document is built. 0 for a script of a component. */\n        root: Node;\n        /** The container of the sandboxed document it is in (rfLoadDocument), or 0 for markup of the app itself. The host must keep such a script to what the policy's capabilities allow (rfGetDocumentCapabilities). */\n        document: Node;\n        /** The owner of the section: what its script registers belongs to it and goes away with the section. 0 when it is not loaded. */\n        owner: number;\n        /** The text came from a src file. */\n        external: boolean;\n        /** The host has it loaded. 0 after a load that failed, until a reload builds. */\n        running: boolean;\n        /** When it runs: <script>, <script defer> or <script async>. */\n        timing: ScriptTiming;\n        // artifact: not in scripts (a void pointer is for native code)\n    }\n\n    /** A problem in a script section, with its place in the section's text. */\n    interface ScriptDiagnostic {\n        severity: Severity;\n        /** The line in the section's text, from 1; 0 when it is not known. */\n        line: number;\n        /** The column, from 1; 0 when it is not known. */\n        column: number;\n        /** The node it is about (a widget that failed), or 0. */\n        node: Node;\n        /** UTF-8. From rfGetScriptDiagnostics: valid until the next call of a script function. */\n        message: string;\n    }\n\n    /** A question of a code editor or a language server about a place in script code. Valid during the callback. */\n    interface ScriptQuery {\n        /** The section the code is, or 0 for a script file. */\n        script: number;\n        /** The MIME type of the code. */\n        type: string;\n        /** The file the code is in: the markup file or src file of a section, the path of a script file. Empty when it is not known. */\n        file: string;\n        /** The whole text as the editor has it now. It may differ from the code that runs. */\n        text: string;\n        /** The place: a byte offset into text. */\n        offset: number;\n        /** The character that asked ('.', '(', ','), or 0. */\n        trigger: number;\n    }\n\n    /** An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings. */\n    interface ScriptAnswer {\n        kind: ScriptAnswerKind;\n        /** ITEM: the icon. */\n        itemKind: ScriptItemKind;\n        /** ITEM: the text in the list. SIGNATURE: the declaration. */\n        label: string;\n        /** ITEM: a short text at the right of the item (a type, a declaration). */\n        detail: string;\n        /** ITEM: what goes in; empty: the label. */\n        insert: string;\n        /** The doc, as Markdown-like rich text: a line is a paragraph, a line that starts with # is a heading, - a list item, three backticks start and end a code block; in a line `code`, **bold** and *italic*. */\n        doc: string;\n        /** ITEM: where the text that the item replaces starts, in bytes of the query's text (it ends at the query's offset; the items of one list share it). HOVER: where the thing starts. */\n        start: number;\n        /** HOVER: where the thing ends. */\n        end: number;\n        /** ITEM: the caret goes this many bytes before the end of the inserted text (into the body of a method). */\n        caretBack: number;\n        /** SIGNATURE: where each parameter is in label, in bytes: its start and its end, two numbers per parameter. */\n        paramRanges: number[];\n        /** SIGNATURE: the parameter the place is in, from 0. */\n        activeParam: number;\n    }\n\n    /** What a compile callback builds. Valid during the callback. */\n    interface ScriptCompileInfo {\n        mode: ScriptCompileMode;\n        /** The section, or 0 for a build ahead of time (rfCompileScripts). */\n        script: number;\n        /** The MIME type. */\n        type: string;\n        /** The text. */\n        source: string;\n        /** The markup file or the src file the text is in. Empty: markup given in code. */\n        file: string;\n        /** The line of file where the text starts, from 1. Give it to the compiler, so that the lines of what it makes are lines of the file. */\n        line: number;\n        /** The column where the text starts, from 1. */\n        column: number;\n        /** CACHED: the bytes an earlier build gave; else NULL. */\n        cached: number[];\n    }\n\n    /** What a compile callback made. The library reads it when the callback returns and copies the bytes and the problems at once: keep them valid until then (a buffer of the thread works). */\n    interface ScriptArtifact {\n        // artifact: not in scripts (a void pointer is for native code)\n        /** SOURCE: the artifact as bytes for the cache, or NULL when it cannot be kept. */\n        data: number[];\n        /** The problems of a text that does not build, with places in the text (line and column from 1). They become diagnostics of the section, as from load. NULL when there are none. */\n        diagnostics: ScriptDiagnostic[];\n    }\n\n    /** What rfCompileScripts builds ahead of time. */\n    interface CompileScriptsInfo {\n        /** The folder the artifacts are written to, as KEY.rfsc files. The bundle tool packs them under rf-script-cache/ (SCRIPT_CACHE_FOLDER). */\n        outputDirectory: string;\n    }\n\n    /** The script code a code editor shows, for rfCodeEditorAttachScript. */\n    interface CodeEditorScriptInfo {\n        /** A script section, or 0. */\n        script: number;\n",
+        "        /** Or a script file of a host: its extension picks the host (RfScriptHostInfo.extensions). The host gets the path as it is. */\n        file: string;\n    }\n\n    /** A rule a native widget type breaks. */\n    interface WidgetProblem {\n        /** The node type. */\n        type: string;\n        rule: WidgetRule;\n        /** What is wrong and what to do. */\n        message: string;\n    }\n\n    /** Where rfLoadPlugins finds plugins. */\n    interface PluginLoadInfo {\n        /** A folder (each *.rfplugin manifest in it and in its direct subfolders), or one manifest file. */\n        path: string;\n        flags: PluginLoadFlags;\n    }\n\n    /** A plugin that is loaded. The strings are valid until the next rfEnumeratePlugins. */\n    interface PluginState {\n        name: string;\n        version: string;\n        /** The manifest; empty for a plugin that is linked into the app. */\n        path: string;\n        /** The widget types it adds, separated by commas. */\n        widgets: string;\n        /** The providers it adds, separated by commas. */\n        providers: string;\n        owner: number;\n        /** 1: loaded from a library file; 0: linked into the app. */\n        dynamic: boolean;\n    }\n\n    /** One glyph of a shaped run (RfTextShapeFn). */\n    interface ShapedGlyph {\n        glyph: number;\n        /** How many characters of the run it stands for: 1, more for a ligature. */\n        count: number;\n    }\n\n    /** An image in memory: straight alpha 0xAARRGGBB pixels, rows top to bottom. */\n    interface ImageData {\n        width: number;\n        height: number;\n        pixels: number[];\n    }\n\n    /** One vertex of a mesh (rfCreateMesh). */\n    interface MeshVertex {\n        position: number[];\n        /** For lighting. Not used by lines and points. */\n        normal: number[];\n        /** Texture coordinates (kept for later). */\n        uv: number[];\n        /** Straight alpha 0xAARRGGBB, multiplied with the color of the draw. When every vertex has 0 the mesh has no colors of its own (white). */\n        color: number;\n    }\n\n    /** One draw call of a scene. Zero it, set sType, then what the draw needs; a zeroed draw is a flat, unculled triangle mesh with the depth test off. */\n    interface Draw3d {\n        /** The name given to rfCreateMesh. */\n        mesh: string;\n        /** Model matrix, column-major (the glm layout). */\n        model: number[];\n        /** Straight alpha 0xAARRGGBB. */\n        color: number;\n        shade: Shade;\n        primitive: Primitive;\n        /** Lines: the width; points: the size (device pixels). */\n        size: number;\n        cull: Cull;\n        depthTest: boolean;\n        depthWrite: boolean;\n        /** z -= depthBias * w in clip space (lines in faces: a small positive bias). */\n        depthBias: number;\n        /** Moves each vertex this many pixels along its normal on the screen. */\n        inflate: number;\n        /** Strength of the highlight of RF_SHADE_STUDIO. */\n        specular: number;\n    }\n\n    /** The camera and the light of a scene (rfSetTargetScene). */\n    interface Scene3d {\n        /** Straight alpha 0xAARRGGBB. */\n        clearColor: number;\n        /** View matrix, column-major. */\n        view: number[];\n        /** Projection matrix, column-major, depth 0..1 (Vulkan style). */\n        projection: number[];\n        /** Direction of the light in the world (or in the view with lightInView). */\n        light: number[];\n        lightInView: boolean;\n        /** Ambient color, 0xAARRGGBB. */\n        ambient: number;\n        /** 4 smooths edges; 1 gives exact colors (object ids for picking). 0 means 4. */\n        samples: number;\n    }\n\n    /** The native handles for one fill of a render target by app code (RfTargetRenderFn). A field the API does not have is 0. Record into commandBuffer only (do not begin, end or submit it); leave the image in the layout it came in (Vulkan: COLOR_ATTACHMENT_OPTIMAL); write premultiplied alpha; keep framesInFlight copies of data that changes per frame. */\n    interface TargetPass {\n        api: GpuApi;\n        // instance: not in scripts (a void pointer is for native code)\n        // physicalDevice: not in scripts (a void pointer is for native code)\n        /** Vulkan: the family of the queue the frame goes to. */\n        queueFamily: number;\n        // device: not in scripts (a void pointer is for native code)\n        // queue: not in scripts (a void pointer is for native code)\n        // commandBuffer: not in scripts (a void pointer is for native code)\n        /** VkImage, ID3D12Resource*, id<MTLTexture> or the WebGPU texture's handle. */\n        image: number;\n        /** VkImageView of the first mip level, the Direct3D 12 render target view (CPU descriptor handle), or the WebGPU view's handle. */\n        view: number;\n        /** VkFormat, DXGI_FORMAT or MTLPixelFormat. */\n        format: number;\n        /** Size in device pixels. */\n        width: number;\n        height: number;\n        /** Which frame in flight this is: 0 to framesInFlight - 1. */\n        frameIndex: number;\n        framesInFlight: number;\n    }\n\n    /** How a cancel group ends. Zero it and set sType; zero means none for the rest. */\n    interface CancelGroupInfo {\n        /** The group ends when this group ends, with its reason (a group inside a group). 0: none. */\n        parent: number;\n        /** The group ends with RF_CANCEL_REASON_GONE when this node is destroyed: work that belongs to a screen, a panel or a route stops when it goes. 0: none. */\n        node: Node;\n        /** The group ends by itself after this many milliseconds (AbortSignal.timeout). 0: never. */\n        timeoutMs: number;\n    }\n\n    /** How an observer watches. Zero it, set sType and kind; zero means the default for the rest. */\n    interface ObserverInfo {\n        kind: ObserverKind;\n        /** RESIZE: the box whose size counts. An entry has all three sizes. */\n        resizeBox: ResizeBox;\n        /** INTERSECTION: the node whose box is the view (a scroll container above the observed nodes). 0: the window. */\n        root: Node;\n        /** INTERSECTION: grows (or shrinks, with negative values) the view of the root, as CSS margin: '200px', '0px 0px -50% 0px'. Percent of the root's height (top, bottom) or width (left, right). NULL or empty: 0px. */\n        rootMargin: string | null;\n        /** INTERSECTION: the parts of a node (0 to 1) at which an entry comes when the visible part crosses one. None: 0. */\n        thresholds: number[];\n        /** INTERSECTION: grows the box of every scroll container between a node and the root, as rootMargin grows the root (scrollMargin): rows near the view of a list count as in view. Percent of each container's size. NULL or empty: 0px. */\n        scrollMargin: string | null;\n        /** The observer ends (as rfDestroyObserver) when this node is destroyed: an observer for a screen or a panel. 0: none. */\n        owner: Node;\n    }\n\n    /** What an observer saw for one node in one frame (ResizeObserverEntry, IntersectionObserverEntry). Rectangles are in window coordinates (scrolled and transformed; a turned box is the upright box around it). */\n    interface ObserverEntry {\n        observer: number;\n        /** The observed node. */\n        node: Node;\n        kind: ObserverKind;\n        /** The UI clock (seconds) of the frame. */\n        time: number;\n        /** The size of the content box (0 for a node that is not laid out or is inside display: none). */\n        contentBox: Size;\n        /** The size of the border box. */\n        borderBox: Size;\n        /** The content box in device pixels. */\n        devicePixelContentBox: Size;\n        /** INTERSECTION: the border box of the node on screen (boundingClientRect). */\n        boundingRect: Rect;\n        /** INTERSECTION: the part of boundingRect that is in view: cut by every box between the node and the root that clips, and by the root's view (0 size when it does not show). */\n        intersectionRect: Rect;\n        /** INTERSECTION: the view of the root, grown by rootMargin. */\n        rootBounds: Rect;\n        /** INTERSECTION: the part of the node that shows, 0 to 1 (by area). */\n        intersectionRatio: number;\n        /** INTERSECTION: some of the node is in view (also a box of no area that touches the view). */\n        isIntersecting: boolean;\n    }\n\n    /** One HTTP header. */\n    interface HttpHeader {\n        name: string;\n        value: string;\n    }\n\n    /** One field of a form body (RF_FETCH_BODY_FORM, RF_FETCH_BODY_MULTIPART). */\n    interface FormField {\n        name: string;\n        /** The text, or the bytes of a file. */\n        value: string;\n        /** MULTIPART: the name of a file field. NULL: a text field. */\n        fileName: string | null;\n        /** MULTIPART: the type of a file, or NULL (application/octet-stream). */\n        contentType: string | null;\n    }\n\n    /** What rfFetch sends. Zero it, set sType and the url; zero means the default for the rest. */\n    interface FetchInfo {\n        /** An absolute http:// or https:// URL. */\n        url: string;\n        method: HttpMethod;\n        /** RF_HTTP_METHOD_CUSTOM: the method, like 'PURGE'. Else NULL. */\n        customMethod: string | null;\n        headers: HttpHeader[];\n        bodyKind: FetchBodyKind;\n        /** BYTES, TEXT, JSON. */\n        body: number[];\n        /** FORM, MULTIPART. */\n        fields: FormField[];\n        /** The Content-Type of the body, or NULL for the kind's own. */\n        contentType: string | null;\n        /** Authorization: Bearer with this token, or NULL. It is never logged. */\n        bearerToken: string | null;\n        /** Authorization: Basic with this user and password, or NULL. Never logged. */\n        userName: string | null;\n        /** The password of userName, or NULL for an empty one. */\n        password: string | null;\n        /** Limit for the whole request. 0: 30 seconds; 0xFFFFFFFF: none. */\n        timeoutMs: number;\n        /** 0: 20. */\n        maxRedirects: number;\n        /** Largest body. 0: 256 MiB. */\n        maxBytes: number;\n        flags: FetchFlags;\n        /** A node in a sandboxed document (rfLoadDocument): the request then follows the document's origin policy. 0: a request of the app. */\n        node: Node;\n        /** Also queue an RF_ACTION_NET action of this name for every event; payload: the RfFetch (an int). NULL: none. */\n        actionName: string | null;\n        /** The request stops when this group ends (fetch's signal): RF_NET_ERROR_CANCELLED, or RF_NET_ERROR_TIMEOUT for a group that timed out. 0: none. */\n        cancelGroup: number;\n    }\n\n    /** What happened to a request (the callback), or where it is (rfFetchGetState). */\n    interface FetchEvent {\n        type: FetchEventType;\n        /** The HTTP status, 0 before the head. A 404 is a response, not an error. */\n        status: number;\n        /** DONE: RF_NET_OK, or why it failed. */\n        error: NetError;\n        /** Why it failed, as text. Valid until the next event of this request. */\n        message: string;\n        bytesSent: number;\n        /** 0: not known. */\n        bytesToSend: number;\n        bytesReceived: number;\n        /** 0: not known. */\n        bytesToReceive: number;\n    }\n\n    /** What rfSocketOpen opens. Zero it, set sType, the url and the kind. */\n    interface SocketInfo {\n        url: string;\n        kind: SocketKind;\n        /** WEBSOCKET: the subprotocols to offer, separated by commas, or NULL. */\n        protocols: string | null;\n        /** More headers for the opening request (not on the web). */\n        headers: HttpHeader[];\n        /** Authorization: Bearer with this token, or NULL. */\n        bearerToken: string | null;\n        /** WEBSOCKET: the limit for connecting. 0: 30 seconds. */\n        timeoutMs: number;\n        /** RF_FETCH_NO_COOKIES_BIT and RF_FETCH_ACCEPT_INVALID_CERTS_BIT. */\n        flags: FetchFlags;\n",
+        "        /** A node in a sandboxed document: the socket follows the document's origin policy. 0: the app's. */\n        node: Node;\n        /** Also queue an RF_ACTION_NET action of this name for every event; payload: the RfSocket (an int). NULL: none. */\n        actionName: string | null;\n    }\n\n    /** One event of a socket. The texts are valid until the next event of this socket. */\n    interface SocketEvent {\n        type: SocketEventType;\n        /** See the event type. */\n        text: string;\n        /** MESSAGE: the event type. */\n        name: string;\n        /** MESSAGE: the event id. */\n        id: string;\n        /** CLOSE: the close code. */\n        code: number;\n        /** CLOSE: both sides sent a close frame. */\n        clean: boolean;\n        /** ERROR: why. */\n        error: NetError;\n    }\n\n    /** Where rfNavigate goes. Zero it and set sType and kind. */\n    interface NavigateInfo {\n        kind: NavigateKind;\n        /** START, PUSH, REPLACE: the URL, like '/users/3?tab=posts' or a URL of the app's scheme ('myapp://users/3' with scheme set). */\n        url: string | null;\n        /** The app's own URL scheme ('myapp'), for a deep link from the OS. NULL: url is a path. */\n        scheme: string | null;\n        /** GO: how many entries to move. */\n        delta: number;\n    }\n\n    /** Where the app is. */\n    interface RouteInfo {\n        /** The current URL: path, query and hash. */\n        url: string;\n        /** The full pattern of the route ('/users/:id'); empty when no route matched. */\n        pattern: string;\n        /** False when no route matched (and there is no '*' route). */\n        found: boolean;\n        canGoBack: boolean;\n        canGoForward: boolean;\n        /** The place of the current entry in the history. */\n        historyIndex: number;\n        historyLength: number;\n    }\n\n    /** What rfSetLocale changes. Zero it and set sType; a text left NULL keeps its setting. */\n    interface LocaleInfo {\n        /** The language table to show: a BCP 47 tag ('de-AT' shows the loaded table that matches best, here 'de'), or 'system' to follow the system's languages again. NULL: keep. */\n        language: string | null;\n        /** The locale of numbers, dates, plural rules and lists: a tag ('de-AT'), or 'system' for the system's regional format. NULL: keep. */\n        format: string | null;\n    }\n\n    /** One text of an RF_FORMAT_LIST. */\n    interface FormatItem {\n        text: string;\n    }\n\n    /** What rfFormat formats. Zero it, set sType and kind, then what the kind needs. */\n    interface FormatInfo {\n        kind: FormatKind;\n        /** A BCP 47 tag ('de-AT', 'ar-EG-u-nu-arab'). NULL: the context's format locale (env.locale). */\n        locale: string | null;\n        /** The number, the time (ms since 1970 UTC), the start of a range, the amount of a relative time. */\n        value: number;\n        /** RF_FORMAT_DATE_RANGE: the end of the range. */\n        value2: number;\n        /** RF_FORMAT_RELATIVE_TIME: year, quarter, month, week, day, hour, minute or second. */\n        unit: string | null;\n        /** RF_FORMAT_LIST: the texts. */\n        items: FormatItem[];\n        /** The options of Intl as a JavaScript object or JSON: {style: 'currency', currency: 'EUR'}, {dateStyle: 'medium', timeZone: 'Europe/Berlin'}, {type: 'ordinal'}. NULL: none. */\n        options: string | null;\n    }\n\n    /** How rfCreateStore makes a store. */\n    interface StoreInfo {\n        backend: StoreBackend;\n        /** The folder (LOG), the file (SQLITE) or the database name (INDEXED_DB). */\n        path: string;\n    }\n\n    /** One field of a collection. */\n    interface StoreField {\n        name: string;\n        kind: StoreFieldKind;\n    }\n\n    /** An index of a collection. */\n    interface StoreIndex {\n        /** The field names, separated by commas: 'status' or 'status,order' (a compound index). */\n        fields: string;\n        /** No two records may have the same values in these fields. */\n        unique: boolean;\n    }\n\n    /** A collection for rfDefineStoreCollection. */\n    interface StoreCollectionInfo {\n        name: string;\n        fields: StoreField[];\n        /** May be NULL when indexCount is 0. */\n        indexes: StoreIndex[];\n    }\n\n    /** One write of a transaction. */\n    interface StoreWrite {\n        kind: StoreWriteKind;\n        collection: string;\n        /** The record key: an INT or a STRING. */\n        key: Value;\n        /** PUT and PATCH: the field values (NULL when fieldCount is 0). */\n        fields: Field[];\n    }\n\n    /** A transaction for rfWriteStore: its writes happen together or not at all. */\n    interface StoreWriteInfo {\n        writes: StoreWrite[];\n        /** Who made it, for the app's own bookkeeping: 0 the user (local), 1 a server, 2 undo; your own numbers from 100 on. */\n        origin: number;\n    }\n\n    /** What rfApplyStore did. */\n    interface StoreApplyResult {\n        /** Transactions applied. */\n        committed: number;\n        /** Records changed. */\n        changes: number;\n        /** Transactions refused (rfGetLastError says why the last one was). */\n        errors: number;\n    }\n\n    /** A condition of a query: field compare value. All conditions must hold. */\n    interface StoreCondition {\n        field: string;\n        compare: StoreCompare;\n        value: Value;\n    }\n\n    /** A sort key of a query. */\n    interface StoreSortKey {\n        field: string;\n        descending: boolean;\n    }\n\n    /** A query for rfCreateStoreQuery: which records, in which order, which part. */\n    interface StoreQueryInfo {\n        collection: string;\n        /** May be NULL when conditionCount is 0. */\n        conditions: StoreCondition[];\n        /** Text match: every word must be in one of textFields, in any case. Empty: no text match. */\n        text: string;\n        /** The fields the text is searched in, separated by commas. */\n        textFields: string;\n        /** Most important first; equal records are in key order. May be NULL when sortKeyCount is 0. */\n        sortKeys: StoreSortKey[];\n        /** Rows to skip. */\n        offset: number;\n        /** The most rows; 0: all. */\n        limit: number;\n    }\n\n    /** The size of a live query's result. */\n    interface StoreQueryState {\n        /** Rows (after offset and limit). */\n        rowCount: number;\n        /** Records that pass the conditions. */\n        total: number;\n        /** Changes not taken with rfEnumerateStoreChanges yet. */\n        pendingChanges: number;\n        /** Changes whenever the rows change. */\n        version: number;\n    }\n\n    /** One change of a live query (rfEnumerateStoreChanges). */\n    interface StoreChange {\n        kind: StoreChangeKind;\n        index: number;\n        /** MOVE: where the row went. */\n        toIndex: number;\n        /** The record's key (a string is valid until the next rfEnumerateStoreChanges on the query). */\n        key: Value;\n    }\n\n    /** Where rfBindStoreQuery shows a query. */\n    interface StoreViewInfo {\n        kind: StoreViewKind;\n        /** DATA_GRID and TREE_VIEW: the widget. */\n        node: Node;\n        /** LIST: the data list path. */\n        path: string;\n        /** DATA_GRID: the fields shown as columns, separated by commas; TREE_VIEW: 'label' or 'label,parent'. */\n        fields: string;\n    }\n\n    /** What rfTextEdit does, and where. */\n    interface TextEditInfo {\n        /** The editable node (contenteditable), or a node inside it. 0: the editable node that has the focus. */\n        node: Node;\n        command: TextCommand;\n        /** RF_TEXT_COMMAND_INSERT_TEXT: the text; RF_TEXT_COMMAND_LINK: the target; RF_TEXT_COMMAND_SET_MARKUP: the markup; RF_TEXT_COMMAND_TEXT_COLOR and RF_TEXT_COMMAND_HIGHLIGHT: a CSS color; RF_TEXT_COMMAND_FONT_SIZE: a CSS size; RF_TEXT_COMMAND_FONT_FAMILY: a font-family list. Else NULL. */\n        text: string | null;\n        /** RF_TEXT_COMMAND_HEADING: 1 to 6. Else 0. */\n        level: number;\n    }\n\n    /** The styles at the selection of editable content, for the state of a toolbar (is the selection bold?). */\n    interface TextFormat {\n        /** The styles all of the selected text has; with only a caret, what typing there gives. RF_TEXT_MARK_COLOR_BIT and the other value bits: all of it has the same value. */\n        marks: TextMarkFlags;\n        /** The value styles (RF_TEXT_MARK_COLOR_BIT, RF_TEXT_MARK_HIGHLIGHT_BIT, RF_TEXT_MARK_FONT_SIZE_BIT, RF_TEXT_MARK_FONT_FAMILY_BIT) that differ over the selection: a toolbar shows them as mixed. */\n        mixed: TextMarkFlags;\n        /** The text color (0xAARRGGBB, straight alpha) when marks has RF_TEXT_MARK_COLOR_BIT, else 0. */\n        color: number;\n        /** The highlight color (0xAARRGGBB) when marks has RF_TEXT_MARK_HIGHLIGHT_BIT, else 0. */\n        highlight: number;\n        /** The font size in CSS pixels when marks has RF_TEXT_MARK_FONT_SIZE_BIT, else 0. */\n        fontSize: number;\n        /** The kind of the block of the selection's focus. */\n        block: TextBlockKind;\n        /** Its heading level (1 to 6), else 0. */\n        level: number;\n        /** Its indent: the depth of a list item (0 at the first level), else the steps of 40 px. */\n        indent: number;\n        align: TextAlign;\n        canUndo: boolean;\n        canRedo: boolean;\n    }\n\n    /** A selection in editable content, as the web's Selection: an anchor (where it started) and a focus (where the caret is), each a text node (the node of one block: p, h1, the text of a li) and a byte offset in its text. Equal ends: only a caret. */\n    interface TextSelection {\n        /** The editable node (contenteditable). */\n        editable: Node;\n        anchorNode: Node;\n        /** Bytes in the text of anchorNode. */\n        anchorOffset: number;\n        focusNode: Node;\n        /** Bytes in the text of focusNode. */\n        focusOffset: number;\n    }\n\n    /** An edit that is about to happen (the web's beforeinput), given to RfBeforeInputFn. */\n    interface BeforeInput {\n        /** The editable node. */\n        editable: Node;\n        inputType: EditInputType;\n        /** The text it inserts (insertText, insertFromPaste as plain text, insertLink: the target), else NULL. */\n        data: string | null;\n        /** The range it changes (the web's getTargetRanges): from the anchor to the focus, in text order. */\n        target: TextSelection;\n    }\n\n    /** What rfMathEdit does. */\n    interface MathEditInfo {\n        command: MathCommand;\n        /** RF_MATH_COMMAND_INSERT_TEXT, RF_MATH_COMMAND_INSERT_SYMBOL, RF_MATH_COMMAND_INSERT_TEX and RF_MATH_COMMAND_SET_MATHML: the text. Else NULL. */\n        text: string | null;\n        /** RF_MATH_COMMAND_MATRIX: the rows (1 to 50). Else 0. */\n        rows: number;\n        /** RF_MATH_COMMAND_MATRIX: the columns (1 to 50). Else 0. */\n        columns: number;\n    }\n\n    /** The state of an editable formula for a toolbar. */\n    interface MathEditState {\n        canUndo: boolean;\n        canRedo: boolean;\n        hasSelection: boolean;\n        /** The formula has nothing in it. */\n        empty: boolean;\n        /** The part the caret is in. */\n        structure: MathStructure;\n        /** How deep the caret is: 0 in the content of the formula. */\n        depth: number;\n        /** In a matrix (the nearest one around the caret): its rows. Else 0. */\n        rows: number;\n        /** Its columns, else 0. */\n        columns: number;\n        /** The caret's row in the matrix, from 0. */\n        row: number;\n        /** The caret's column in the matrix, from 0. */\n        column: number;\n    }\n\n",
+        "    /** A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited] */\n    type WatchFn = (change: SignalChange) => void;\n\n    /** Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call. [thread: owner, reenter: limited] */\n    type NodesDestroyedFn = (nodes: DestroyedNode[]) => void;\n\n    /** Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked. [thread: owner, reenter: limited] */\n    type UndoFn = (redo: boolean) => Result | void;\n\n    /** Something happened to a request of rfFetch. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfFetchRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited] */\n    type FetchFn = (fetch: number, event: FetchEvent) => void;\n\n    /** An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited] */\n    type SocketFn = (socket: number, event: SocketEvent) => void;\n\n    /** Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library. [thread: owner, reenter: none] */\n    type BeforeInputFn = (input: BeforeInput) => boolean;\n\n    /** The methods a native widget class may have (see registerWidget of ui.engine.types). All are optional. */\n    interface NativeWidget {\n        /** Runs once for each new node of the type, before its first callback: read the node's properties into fields here. */\n        create?(widget: Widget): void;\n        /** The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout. */\n        measure?(widget: Widget, availableWidth: number, availableHeight: number): { width: number; height: number } | null | undefined | false;\n        /** Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled). */\n        paint?(widget: Widget, painter: Painter): void;\n        /** Input for the widget. Return 1 when the event was used. The engine does this before the widget sees an event, so the widget does not: a press gives the focus to a widget that Tab stops at (no rfWidgetFocus); Tab and Shift+Tab move the focus (return 0 for them); a widget that is disabled, inert or outside the open modal gets no input; copy, cut, paste, select all, undo and redo come as RF_WIDGET_EVENT_COMMAND from the keys of the platform (no key table); user-select decides whether a press selects. */\n        event?(widget: Widget, event: WidgetEvent): boolean;\n        /** The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. Only for a part that needs another cursor: the engine shows the node's CSS cursor, the text cursor over text the user may select, and not-allowed for a disabled widget. */\n        cursor?(x: number, y: number): string | number;\n        /** Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this. */\n        propsChanged?(widget: Widget, changed: number[]): void;\n        /** Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. The node itself is in the accessibility tree already, with its role, its name (label) and its states such as disabled and focused: give it a role and a label default, and describe here only what is inside. */\n        access?(widget: Widget, builder: AccessBuilder): void;\n        /** Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). NULL: child nodes are laid out by the node's display (flex, grid, block). */\n        layout?(widget: Widget, width: number, height: number, children: Children): void;\n        /** Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. NULL: the parts are the accessibility nodes. */\n        inspect?(widget: Widget, builder: InspectBuilder): void;\n        /** A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. NULL: no property can be changed (except values of accessibility nodes). */\n        setRegion?(widget: Widget, path: string, name: string, value: Value): Result | void;\n    }\n\n    /** A handle of one signal (ui.data.signal): read and write it with .value. The markup that reads the signal follows at the next update. */\n    interface Signal<T extends Value = Value> {\n        /** The value now (a computed signal is computed when it is stale). undefined: the signal has no value. */\n        value: T;\n        /** The path of the signal. */\n        readonly path: string;\n        /** The value now. */\n        get(): T;\n        /** Write the value. An equal value does nothing. */\n        set(value: T): void;\n    }\n\n    /** The document (like `document`): build and find nodes, run frames, input and actions, timers. `Context` in the bindings; the other context groups are its parts. */\n    interface Context {\n        /** Data the markup shows (signals), watches and live store queries. */\n        readonly data: UiData;\n        /** The undo stack of the context. */\n        readonly undo: UiUndo;\n        /** Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`). */\n        readonly styles: UiStyles;\n        /** Files, images, SVGs, drawings and markup components: where they come from and the image cache. */\n        readonly assets: UiAssets;\n        /** Render targets: images the app or a 3D scene draws into (like a canvas). */\n        readonly targets: UiTargets;\n        /** Languages, the locale and formatting of numbers and times (like `Intl`). */\n        readonly locale: UiLocale;\n        /** Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`). */\n        readonly editing: UiEditing;\n        /** Motion values, transitions and view transitions (like the Web Animations API). */\n        readonly motion: UiMotion;\n        /** Resize and intersection observers. */\n        readonly observers: UiObservers;\n        /** Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web). */\n        readonly toasts: UiToasts;\n        /** The router: the URL and the route of the app (like `location` and `history`). */\n        readonly router: UiRouter;\n        /** Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`). */\n        readonly net: UiNet;\n        /** The key/value store of the app (like `localStorage`). */\n        readonly storage: UiStorage;\n        /** Documents that are not trusted, in a sandbox (like an iframe). */\n        readonly documents: UiDocuments;\n        /** The engine under the document: types, plugins, scripts and owners. */\n        readonly engine: UiEngine;\n        /** Developer tools: the inspector, checks, dumps, the debug overlay, the mode, diagnostics, the language server. */\n        readonly tools: UiTools;\n        /** Group this thread's following changes; they apply together at rfCommitTransaction. */\n        beginTransaction(): void;\n        /** Apply (owner thread) or queue (other threads) the changes since rfBeginTransaction. */\n        commitTransaction(): void;\n        /** Make a node of a registered type (a built-in one or one made with rfRegisterType before this call, on any thread), with its parent, id, classes, CSS, text and properties, in one call. The handle is valid immediately, even when queued. Everything is checked first, so a bad type, parent, declaration or property makes no node at all (RF_ERROR_UNKNOWN_TYPE, RF_ERROR_INVALID_HANDLE or RF_ERROR_INVALID_ARGUMENT, and rfGetLastError names the part). Off the owner thread the node is queued like every other change and the parent is only checked at the frame. */\n        createNode(createInfo: Init<NodeCreateInfo>): Node;\n        /** The node laid out and rendered as the window content. */\n        setRoot(node: Node): void;\n        /** Frame boundary: apply queued changes, resolve styles, lay out for a viewport. */\n        update(width: number, height: number): void;\n        /** The message of the last failed call on this thread, for every error code. It says what was wrong, names the value (the node, the type, the property, the argument) and says what is allowed or what to do: 'type 'slider' has no property 'valeu'; did you mean 'value'?'. RF_ERROR_PARSE has 'line:col: message' lines. A call that fails always replaces the text; a call that succeeds leaves it. Valid until the next failing call on this thread. */\n        getLastError(): string;\n        /** Build markup into a new detached node tree. Its <style> blocks become a stylesheet. */\n        loadMarkup(source: string): Node;\n        /** Like rfLoadMarkup, from an asset file (with its <link> and <include> files). RF_ERROR_IO when the file is missing. */\n        loadMarkupFile(path: string): Node;\n        /** Feed an input event. Actions it triggers are read with rfNextAction. */\n        input(event: Init<InputEvent>): void;\n        /** After RF_INPUT_DROP_ENTER and RF_INPUT_DROP_MOVE: the MIME type that the node under the drag takes (its on-drop and drop-accept). Accept the platform's drag in it; RF_EMPTY means refuse. The text is valid until the next rfAcceptDrop call. */\n        acceptDrop(): string | undefined;\n        /** The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none. */\n        getImeArea(): Rect | undefined;\n        /** On by default: copy, cut and paste in text fields, rich text and the code editor work by themselves, with the keys of the platform (Cmd+C, X, V on macOS; Ctrl+C, X, V, Ctrl+Insert, Shift+Insert and Shift+Delete on Windows and Linux) and through the window's clipboard in the rfRun loop. Off: the UI leaves these keys to the app, which handles them with rfSetClipboardText and rfRequestClipboardText. */\n        setClipboardKeys(enabled: boolean): void;\n",
         "        /** The form that the system fills in (iOS, Android: the fields with an autocomplete field name around the edited field) is over now. save true: its values were sent and taken (a sign-in went through), so the system may offer to save them (iOS: Save password?). False: forget them. Call it when the app sends the values without a submit action of the form, or keeps the form on the screen after it was sent; a form that was sent with a submit action and then goes away is saved without this call. Nothing happens without such a form, and on the desktop. */\n        finishAutofill(save: boolean): void;\n        /** Take the next queued action, or RF_EMPTY. */\n        nextAction(): Action | undefined;\n        /** Update and render the root headlessly (CPU backend) into an image file (pInfo->path) or into memory (an empty path: the bytes come back in ppData and pSize, valid until the next rfRenderToImage or until the context is destroyed). RF_ERROR_INVALID_ARGUMENT for a bad size, scale or node, or memory output without ppData and pSize; RF_ERROR_FEATURE_NOT_PRESENT when no encoder writes the format (an unknown extension, or a format left out of this build); RF_ERROR_IO when the file cannot be written. rfGetLastError says why. (Only in a library with the feature cpu-renderer.) */\n        renderToImage(info: Init<RenderToImageInfo>): ArrayBuffer;\n        /** The root node (rfSetRoot). Node 0 and RF_EMPTY when there is none. */\n        getRoot(): Node | undefined;\n        /** The node whose id property is `id` (markup: id='save'). Node 0 and RF_EMPTY when there is none. */\n        getNodeById(id: string): Node | undefined;\n        /** The first node, in tree order, that matches a CSS selector list ('.row > text, #save'). With a scope node only its descendants are searched; scope 0 searches the tree from the root, the root included. State pseudo-classes (:hover, :focus, :checked) see the current input state. Node 0 and RF_EMPTY when nothing matches; RF_ERROR_PARSE for a bad selector. */\n        querySelector(selectors: string): Node | undefined;\n        /** All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once. */\n        querySelectorAll(selectors: string): Node[];\n        /** The deepest node at a point of the viewport that takes pointer input: what a click there hits, from the last rfUpdate. Node 0 and RF_EMPTY over nothing. */\n        hitTest(x: number, y: number): Node | undefined;\n        /** Set the one destroy callback of the context; a second call replaces it, NULL removes it. */\n        setNodesDestroyedCallback(callback?: NodesDestroyedFn | null): void;\n        /** Make many changes with one call: for script hosts and bindings where each call costs (about a microsecond through ctypes). The commands are one transaction. On the owner thread they apply at once and in order; the first one that fails stops the batch, the ones before it stay applied, and rfGetLastError names its index. Off the owner thread they are queued (RF_QUEUED); inside an open transaction they join it. Bad commands (a wrong sType, type, reference or value) are refused before anything changes. */\n        applyCommands(commands: Init<Command>[]): Node[];\n        /** Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin. (Only in a library with the feature widgets.) */\n        enableWidgets(): void;\n        /** Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. */\n        setTimer(name: string, intervalMs: number, repeat: boolean): void;\n        /** Stop the timer with this name. RF_EMPTY when there is none. */\n        cancelTimer(name: string): boolean;\n        /** Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. The Promise form: it resolves with the Action of the answer (the host gives them to rfqjs::onAction). */\n        setTimerAsync(name: string, intervalMs: number, repeat: boolean): Promise<Action>;\n    }\n\n    /** Data the markup shows (signals), watches and live store queries. */\n    interface UiData {\n        /** Apply writes of signals as one step, in order. The readers of the signals (bound properties, expressions, repeats, watches) follow at the next rfUpdate; a value that a bound property cannot take is a warning there. On the owner thread the values are stored at once. From another thread the writes are queued (RF_QUEUED) and applied together at the next rfUpdate, so a frame never shows half of them; the app's loop is woken. RF_ERROR_INVALID_ARGUMENT for a path that is no signal path, a write to an env.* signal or to a computed signal, an expression that does not parse; rfGetLastError says which. */\n        write(writes: Init<SignalWrite>[]): void;\n        /** Read a signal by its path, also a computed one (it is computed now when it is stale). '<list>.length' is the number of rows of a list. RF_EMPTY: the signal has no value. A string is valid until the signal changes. */\n        get(path: string): Value | undefined;\n        /** Watch a signal, the signals below a prefix, or the value of an expression. With a callback, the callback is called in rfUpdate. Without one (NULL), the changes wait for rfNextSignalChange: for hosts that poll. RF_ERROR_INVALID_ARGUMENT for a text that is no path or an expression that does not parse. */\n        createWatch(info: Init<WatchInfo>, callback?: WatchFn | null): number;\n        /** End a watch. Its callback is not called again, and its queued changes are dropped. RF_ERROR_INVALID_HANDLE for a watch that is not there. */\n        destroyWatch(watch: number): void;\n        /** Take the oldest change of the watches that have no callback, or RF_EMPTY. Its strings are valid until the next rfNextSignalChange. */\n        nextChange(): SignalChange | undefined;\n        /** The signals as text: one line per signal with its value, and under it who reads it (a property of a node, an expression, a computed signal, a watch). It shows why something did or did not update. Valid until the next dump call. */\n        dump(): string;\n        /** Keep a property schema under a name: what an app object's properties are (categories with typed fields). A property grid widget shows it (<property-grid schema='name'/>) and follows when the name gets another schema. The same as Ui::set_schema in Rust. */\n        setPropertySchema(name: string, fields?: Init<PropertyField>[]): void;\n        /** Show a live query in a context: a data list, a data grid or a tree view. Each rfUpdate (and each frame of a window) applies the query's changes to it, touching only the rows that changed. The view stops when the query is destroyed. (Only in a library with the feature store.) */\n        bindStoreQuery(query: StoreQuery, info: Init<StoreViewInfo>): void;\n        /** Write one signal: the short form of write with one RF_SIGNAL_OP_SET. Its readers follow at the next update. */\n        set(path: string, value: Value): void;\n        /** Make path a computed signal of an expression ('cart.price * cart.qty'). It finds what it reads by itself, and it is computed only when it is read and stale. */\n        setComputed(path: string, expression: string): void;\n        /** A handle of the signal at path: read and write it with .value. A signal that has a value keeps it (also over a hot reload); one with no value gets initial. */\n        signal<T extends Value = Value>(path: string, initial?: T): Signal<T>;\n    }\n\n    /** The undo stack of the context. */\n    interface UiUndo {\n        /** Add a step to the context's undo stack. The stack knows nothing about your data: the callback makes and takes back the change. Steps with the same mergeKey within one second become one step (a drag); their callbacks run in order for redo and in reverse for undo. A new step drops the steps that could be redone. Inside rfUndoBeginGroup the step joins the group. Inside the callback and inside freeData the rfUndo functions of the context return RF_ERROR_BUSY; other functions work, and rfDestroyContext waits until the rfUndo function returns. */\n        push(label: string, mergeKey: number, callback: UndoFn | null, applyNow: boolean): void;\n        /** Take back the newest step (open groups are ended first). RF_EMPTY when there is nothing to undo. */\n        undo(): boolean;\n        /** Do the step taken back last again. RF_EMPTY when there is nothing to redo. */\n        redo(): boolean;\n        /** The newest step takes no more merges (a drag ended, a field lost the focus). */\n        seal(): void;\n        /** Start a group: the steps until rfUndoEndGroup are one step with this label. Groups nest; only the outermost makes a step. */\n        beginGroup(label: string): void;\n        /** End the innermost group. cancel = 1: take back its steps and drop it. RF_EMPTY when no group is open. */\n        endGroup(cancel: boolean): boolean;\n        /** The document was saved: this state is clean (RfUndoState.clean), also when undo or redo comes back to it. */\n        setClean(): void;\n        /** Drop every step (a new document). The state is clean. */\n        clear(): void;\n        /** What can be undone and redone, with the labels, and whether the document is clean. */\n        getState(): UndoState;\n    }\n\n    /** Stylesheets, skins, the color scheme, media queries and the look of text (like `document.styleSheets` and `matchMedia`). */\n    interface UiStyles {\n        /** Add or replace a named stylesheet (replacing keeps its cascade position: themes). */\n        set(name: string, css: string): void;\n        /** Like rfSetStylesheet, from an asset file (with its @import files). RF_ERROR_IO when the file is missing; CSS errors become warnings. */\n        setFile(name: string, path: string): void;\n        /** Choose the color scheme of '@media (prefers-color-scheme: ...)' rules: light or dark whatever the system says, or the system's again. The rules follow at once. In a window of rf-app, the system's dialogs and menus follow it too (Windows). (rfSetSkinScheme picks the side of a widget skin.) */\n        setPreferredColorScheme(scheme: PreferredColorScheme): void;\n        /** Measure a text without a layout pass, like measureText of a canvas or a hidden span on the web (fitted titles, labels drawn on a canvas). The numbers are the size a span with pInfo->pStyle gets alone in a box below pInfo->parent: the same fonts, fallbacks, family lists, letter-spacing, wrapping and rounding as layout (widths in 1/64 px; heights in 1/64 px on a page of the HTML preset, else whole pixels). The same style and text again cost a lookup. The same as Ui::measure_text in Rust. Before the first rfUpdate the text inherits the defaults. RF_ERROR_UNKNOWN_PROPERTY for an unknown property and RF_ERROR_TYPE_MISMATCH for a value that cannot be read (rfGetLastError says which), RF_ERROR_INVALID_HANDLE for a parent that is not a node. */\n        measureText(info: Init<MeasureTextInfo>): TextMetrics;\n",
         "        /** Test a media query now, like window.matchMedia(query).matches on the web. The query is what follows @media: '(width < 600px) and (pointer: coarse)', with the features of @media. It is tested against the viewport of the last rfUpdate and the settings of now (the color scheme, the contrast, the pointer, the scale). To follow changes, use rfSetMediaSignal. RF_ERROR_PARSE for a query that does not parse; rfGetLastError says where and names the features there are. */\n        matchMedia(query: string): boolean;\n        /** Keep the signal media.<name> true while a media query holds and false while it does not, like a MediaQueryList of the web. The value is set at once, and each rfUpdate tests the query again when the viewport size or a setting changed (no work otherwise). Markup reads it (<box show={media.phone}>), rfGetSignal reads it, and a watch on it (rfCreateWatch) is told once per change: the change event of the web. The signal is read-only for the app. A name that has a media signal gets the new query. RF_ERROR_INVALID_ARGUMENT for a name that is no signal path, RF_ERROR_PARSE for a query that does not parse; rfGetLastError says why. */\n        setMediaSignal(info: Init<MediaSignalInfo>): void;\n        /** Set what CSS env() reads: the safe area insets, the title bar area and the part the keyboard on the screen covers. Only the nodes whose styles use env() are styled again. The window layer of the host calls it when the platform reports a change; it is all 0 on a desktop window. */\n        setCssEnv(info: Init<CssEnvInfo>): void;\n        /** Tell the UI how the screen's color stripes are laid out. With a known order, font-smooth: auto draws LCD (subpixel) text. The window layer of the host knows it (Wayland wl_output.subpixel, X11 Xft.rgba). */\n        setSubpixelOrder(order: SubpixelOrder): void;\n        /** How much light text is strengthened and the stems of small text are widened: 0 (plain coverage) to 1. The default is 0.5. */\n        setTextContrast(contrast: number): void;\n        /** Use a built-in skin. Only the stylesheet 'widgets-skin' changes (in place, so the app's later stylesheets still win); the nodes stay. Needs rfEnableWidgets. (Only in a library with the feature widgets.) */\n        setSkin(skin: Skin): void;\n        /** Use a skin given as CSS text (the stylesheet 'widgets-skin'). A sheet that does not parse changes nothing: RF_ERROR_PARSE, and rfGetLastError has the problems. Needs rfEnableWidgets. (Only in a library with the feature widgets.) */\n        setSkinCss(css: string): void;\n        /** Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. (Only in a library with the feature widgets.) */\n        setSkinScheme(scheme: SkinScheme): boolean;\n    }\n\n    /** Files, images, SVGs, drawings and markup components: where they come from and the image cache. */\n    interface UiAssets {\n        /** Read files (markup, CSS, languages, SVGs, images, fonts) from an .rfb archive made with 'rf-bundle pack'. The bytes are copied. <link>, <include>, @import, image and svg src, and the rf*File functions read from it. RF_ERROR_PARSE when the archive is broken. */\n        setBundle(bytes: number[]): void;\n        /** Like rfSetAssetBundle, but only for an archive signed with the secret key of pPublicKey ('rf-bundle sign', scripts/sign_bundle.sh). Nothing of the archive is read before its Ed25519 signature is checked. The RF_ASSETS_DIR environment variable is not used here: a signed app does not take its files from a folder. RF_ERROR_PARSE when the archive is not signed, changed or broken. */\n        setBundleSigned(bytes: number[], publicKey: number[]): void;\n        /** Read files from a folder on disk instead (development). Changed files reload live at rfUpdate (stylesheets, languages, SVGs, images; markup loaded with rfLoadMarkupFile is rebuilt). The RF_ASSETS_DIR environment variable, when set, wins over rfSetAssetBundle. */\n        setDirectory(path: string): void;\n        /** Define the markup components in source: one or more <component name=... props=... actions=...> elements with their templates. A <component scoped> becomes a node type that markup and rfCreateNode use by name; its props are properties (rfSetProperty, rfGetProperty, reflection) and its actions are events. A <component> without scoped has no node of its own: markup uses it by name (also the markup given to rfLoadMarkup), and the nodes of its template take the place of each use; it is no node type and is not in the result of rfEnumerateComponents. Defining a name again replaces it, and its instances are made again in place. A <component base=...> on a type from rfRegisterType with an RfNativeWidgetInfo is a native widget with a template. (Only in a library with the feature components.) */\n        loadComponents(source: string): void;\n        /** Like rfLoadComponents, from an asset file. A file from a folder is watched: when it changes, its components are defined again. A URL loads without blocking. RF_ERROR_IO when the file is missing. (Only in a library with the feature components.) */\n        loadComponentsFile(path: string): void;\n        /** The types defined by markup components. Two-call idiom: pass NULL to get the count, then an array. Names, props and events come from rfGetTypeInfo. (Only in a library with the feature components.) */\n        enumerateComponents(): number[];\n        /** How many asset files are still loading (from the network or decoding). */\n        pending(): number;\n        /** The most bytes of decoded pixels the image cache keeps (by default 128 MiB on a desktop, 32 to 96 MiB on a phone). Over it, pictures off screen the longest are dropped and decoded again when they come back. */\n        setImageBudget(bytes: number): void;\n        /** Fetch and decode a picture (an asset file or a URL) before any node shows it, as the web's new Image() does: a later <image src=...> with the same src shows it in its first frame. It has the lowest priority of the image cache: the decode waits while the cache is half full, and over the budget a warmed picture that no node showed is dropped first. Nothing goes to the GPU before a node draws it. A picture that is there or loading already is left as it is (a dropped one is decoded again). RF_ERROR_INVALID_ARGUMENT for an empty src; RF_ERROR_IO when it cannot be warmed (an SVG file or a data: URL, which load at once; no source for it; a file that is not in the assets). rfGetLastError says why. */\n        warmImage(src: string, width: number, height: number): void;\n        /** How far a picture is from being shown: decoded, dropped, loading, failed or not known. Cheap: a loader that climbs from a small picture to a large one can skip to the largest one that is decoded. RF_ERROR_INVALID_ARGUMENT for an empty src. */\n        getImageState(src: string): ImageState;\n        /** Keep a picture in use while no node shows it (one warmed with rfWarmImage for a box that comes later). Its time out of use does not drop it. Over the budget it is still dropped, after every picture that is not kept, with a line in the log. Each call adds a hold; rfReleaseImage takes one away. It does not load the picture. RF_ERROR_INVALID_ARGUMENT for an empty src. */\n        keepImage(src: string): void;\n        /** Take away one hold of rfKeepImage. After the last one the picture is out of use from now, unless a node shows it. RF_ERROR_INVALID_ARGUMENT when src has no hold. */\n        releaseImage(src: string): void;\n        /** Counters of the image cache: bytes of decoded pixels held now and at most, decodes finished, pictures dropped. Any pointer may be NULL. */\n        getImageStats(): { bytes: number; peakBytes: number; decodes: number; evictions: number };\n        /** Register an SVG under a name for <svg src='name'/>. */\n        addSvg(name: string, source: string): void;\n        /** Set or update the pixels of <image src='name'/> (premultiplied 0xAARRGGBB, rows top to bottom). Same size = repaint only. */\n        setImage(name: string, width: number, height: number, pixels: number[]): void;\n        /** Decode an image file in memory (PNG, APNG, JPEG, GIF, WebP, TIFF, BMP, ICO, TGA, QOI, PSD, HDR, DDS) and show it in <image src='name'/>; animated files play. On failure the image is unchanged and RF_ERROR_PARSE is returned; rfGetLastError has the reason. */\n        loadImage(name: string, bytes: number[]): void;\n        /** Set or replace the drawing shown by <canvas src='name'/> (curves, graphs, waveforms). Repaint only, no relayout. */\n        setDrawing(name: string, commands: Init<DrawCommand>[]): void;\n    }\n\n    /** Render targets: images the app or a 3D scene draws into (like a canvas). */\n    interface UiTargets {\n        /** Make <image src='name'/> show a render target: a texture of width x height device pixels that the renderer fills (rfRenderNodeToTarget; a GPU backend can also fill it with a 3D scene or app code). An existing target gets the new size and loses its content. */\n        create(name: string, width: number, height: number): void;\n        /** Give a render target a new size in device pixels (its content is lost; the same size does nothing). RF_ERROR_INVALID_ARGUMENT when there is no such target. */\n        resize(name: string, width: number, height: number): void;\n        /** Forget a render target; its image nodes show nothing. RF_ERROR_INVALID_ARGUMENT when there is no such target. */\n        destroy(name: string): void;\n        /** Draw a node and its subtree into a render target before the next frame (thumbnails, cached panels), with the node's top left corner at the target's. Uses the layout of the last rfUpdate. */\n        renderNode(name: string, node: Node, scale: number, clearColor: number): void;\n        /** Keep a mesh under a name for the draws of rfSetTargetScene. The same name again replaces it (scenes set before keep the old one). The data is copied. */\n        createMesh(name: string, vertices: Init<MeshVertex>[], indices: number[]): void;\n        /** Forget a mesh. Scenes set before keep it until they are replaced. RF_EMPTY when there is no mesh of that name. */\n        destroyMesh(name: string): boolean;\n        /** Fill the render target with a 3D scene. When a window drawn by the GPU shows the context, the GPU draws it (into the target, before the frame that shows it); otherwise the CPU draws the same picture now, into pixels under the target's name. Without the CPU renderer (RF_FEATURE_CPU_RENDERER_BIT) that case returns RF_ERROR_FEATURE_NOT_PRESENT. Call it again when anything in the scene changes. */\n        setScene(name: string, scene: Init<Scene3d>, draws: Init<Draw3d>[]): void;\n        /** The picture of an app renderer changed: call it again in the next frame that shows the target. Does nothing without a GPU window. */\n        markDirty(name: string): void;\n    }\n\n    /** Languages, the locale and formatting of numbers and times (like `Intl`). */\n    interface UiLocale {\n        /** Use a language table given as 'key = value' lines for text-key properties. */\n        setLanguageText(code: string, table: string): void;\n        /** Switch to a language table loaded before (rfSetLanguageText, rfLoadLanguageFile), by its code. RF_ERROR_INVALID_ARGUMENT when no table has that code. */\n        useLanguage(code: string): void;\n        /** Like rfSetLanguageText, from an asset file. RF_ERROR_IO when the file is missing. */\n        loadLanguageFile(code: string, path: string): void;\n        /** Choose the language of the texts and the locale of numbers and dates, or go back to the system's. Every text and every expression that uses them follows at the next rfUpdate. RF_ERROR_INVALID_ARGUMENT when no loaded language table matches the language tag (rfGetLastError lists the loaded ones). The same as Ui::set_locale in Rust. */\n        set(info: Init<LocaleInfo>): void;\n",
         "        /** Write a number, a time, a range of times, a relative time, a plural form or a list as JavaScript's Intl does, in a locale. RF_ERROR_INVALID_ARGUMENT for options that Intl refuses or that do not parse (rfGetLastError says which). The text is valid until the next rfFormat. (Only in a library with the feature intl.) */\n        format(info: Init<FormatInfo>): string;\n    }\n\n    /** Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`). */\n    interface UiEditing {\n        /** Run a command on editable content (a node with contenteditable), like execCommand on the web: format, change blocks, insert, delete, undo. The actions it gives (input, beforeinput, selectionchange) are queued like those of user input. RF_ERROR_INVALID_ARGUMENT when the node is not editable and no editable node has the focus. (Only in a library with the feature contenteditable.) */\n        edit(info: Init<TextEditInfo>): void;\n        /** The styles at the selection of editable content (node 0: the focused one), for the state of a toolbar. RF_ERROR_INVALID_ARGUMENT when the node is not editable. (Only in a library with the feature contenteditable.) */\n        getFormat(node: Node): TextFormat;\n        /** The selection in editable content (node 0: the focused one). RF_EMPTY when it has no selection. (Only in a library with the feature contenteditable.) */\n        getSelection(node: Node): TextSelection | undefined;\n        /** Select in editable content, like Selection.setBaseAndExtent: equal ends put only the caret there. The nodes must be text nodes of its blocks; offsets are clamped and snap to whole characters. The node gets the focus. (Only in a library with the feature contenteditable.) */\n        setSelection(selection: Init<TextSelection>): void;\n        /** Set the beforeinput callback of an editable node: it sees each edit before it happens and can cancel it. A second call replaces it, NULL removes it. (Only in a library with the feature contenteditable.) */\n        setBeforeInputCallback(node: Node, callback?: BeforeInputFn | null): void;\n    }\n\n    /** Motion values, transitions and view transitions (like the Web Animations API). */\n    interface UiMotion {\n        /** Start a view transition (like document.startViewTransition): take pictures of the nodes that show now, each node with a view-transition-name and the whole window as root. Make the change after this call; the next rfUpdate morphs every named node from its old box to its new one and fades the old pictures into the new state. CSS styles the parts: view-transition-group(name), view-transition-old(name), view-transition-new(name) and their animations. When the user asked for less motion, nothing moves: the change shows at once. A transition that still runs ends first. The same as Ui::start_view_transition in Rust. */\n        startViewTransition(): void;\n        /** End the running view transition now: its parts go and the new state shows. RF_EMPTY when none runs. The same as Ui::skip_view_transition in Rust. */\n        skipViewTransition(): boolean;\n        /** End the CSS transitions of a node now (like finish() of Web Animations). The changes made before the node is styled again start no transition: the node shows its new values at once. Later changes use the transitions again. For a value that code sets from a layout, where the first value is a place and not a move (an indicator put over the chosen tab). The same as Ui::finish_transitions in Rust. */\n        finishTransitions(node: Node): void;\n        /** Move one value of a node (its x or y offset, scale, turn or opacity) by a spring, a decay or a snap, or set it now. It is drawn on top of the node's CSS transform and opacity, without style or layout work, and moves the hit area too. A new motion of the same value replaces the running one and keeps its speed when velocity is 0 and the kind is SPRING. The same as Ui::set_motion in Rust. */\n        set(info: Init<MotionInfo>): void;\n        /** The value of a channel of a node now, and whether a motion still moves it. A node without motions has 0 offsets and turn, and scale and opacity 1. */\n        getValue(node: Node, channel: MotionChannel): { value: number; moving: boolean };\n    }\n\n    /** Resize and intersection observers. */\n    interface UiObservers {\n        /** Make an observer (new ResizeObserver, new IntersectionObserver). Then give it nodes with rfObserve. RF_ERROR_INVALID_ARGUMENT for a rootMargin that does not parse, a threshold outside 0 to 1, or a root or owner that does not exist. */\n        create(info: Init<ObserverInfo>): number;\n        /** Watch a node (observer.observe). The first entry for it comes after the next layout, whatever its size or place. A node that is destroyed is no longer watched. Observing a node again does nothing. */\n        observe(observer: number, node: Node): void;\n        /** Stop watching a node (observer.unobserve). RF_EMPTY when the observer did not watch it. */\n        unobserve(observer: number, node: Node): boolean;\n        /** Stop watching all nodes (observer.disconnect). The observer can watch nodes again. */\n        disconnect(observer: number): void;\n        /** End an observer: it watches nothing and its entries that were not taken are dropped. The handle becomes invalid. */\n        destroy(observer: number): void;\n        /** Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order. */\n        nextEntry(): ObserverEntry | undefined;\n    }\n\n    /** Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web). */\n    interface UiToasts {\n        /** Show a short notice at a corner of the window (see rfSetToastPlacement). Toasts with the same group lie in one pile. The pointer over a toast pauses its timer; its close button, Escape and a swipe towards the edge close it. (Only in a library with the feature widgets.) */\n        show(info: Init<ToastInfo>): Node;\n        /** Close every toast of a group (its pile), or every toast. Their onEvent action gets 'close' with the payload 'clear'. (Only in a library with the feature widgets.) */\n        clear(group?: string): void;\n        /** Show the toasts at a corner or edge of the window: sets the placement of the toaster (the toast-stack node, made at the root when the markup has none). (Only in a library with the feature widgets.) */\n        setPlacement(placement: ToastPlacement): void;\n    }\n\n    /** The router: the URL and the route of the app (like `location` and `history`). */\n    interface UiRouter {\n        /** Start the router, go to a URL, or move in the history. RF_EMPTY when there is nothing to go to (no such entry, a URL of another scheme); a URL that no route matches shows nothing and gives RF_SUCCESS (RfRouteInfo.found says so). An RF_ACTION_NAVIGATE action follows a move. (Only in a library with the feature router.) */\n        navigate(info: Init<NavigateInfo>): boolean;\n        /** Where the app is: the URL, the route, the history. Its texts are valid until the next navigation. RF_EMPTY before RF_NAVIGATE_START. (Only in a library with the feature router.) */\n        getRoute(): RouteInfo | undefined;\n    }\n\n    /** Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`). */\n    interface UiNet {\n        /** Make a cancel group. Give it to the work that should stop together (RfFetchInfo.cancelGroup); stop it all with rfCancel. */\n        createCancelGroup(info: Init<CancelGroupInfo>): number;\n        /** End a cancel group (controller.abort()): its requests stop with RF_NET_ERROR_CANCELLED and its child groups end. A group that ended keeps its first reason. */\n        cancel(group: number): void;\n        /** Why a group ended (signal.reason), or RF_CANCEL_REASON_NONE while it runs. */\n        getCancelReason(group: number): CancelReason;\n        /** Forget a group handle. Work that uses the group keeps it: it can still end through its parent, its node or its time limit. The handle becomes invalid. */\n        destroyCancelGroup(group: number): void;\n        /** Start an HTTP request (like fetch in a browser). Its events go to callback and, with an actionName, come as RF_ACTION_NET actions; the last one is RF_FETCH_EVENT_DONE. A failure to start comes as that event too (rfFetch itself fails only for bad arguments). Cookies are kept per context. (Only in a library with the feature net.) */\n        fetch(info: Init<FetchInfo>, callback?: FetchFn | null): number;\n        /** Where a request is now: type is DONE once it ended. (Only in a library with the feature net.) */\n        fetchGetState(fetch: number): FetchEvent;\n        /** A header of the response: the first one with this name (in any case). RF_EMPTY when there is none (or no head yet). Valid until the next call of this function. (Only in a library with the feature net.) */\n        fetchGetHeader(fetch: number, name: string): string | undefined;\n        /** The body of a finished response (gzip and deflate are decoded). Empty before DONE and with RF_FETCH_STREAM_BIT. Valid until rfFetchRelease. (Only in a library with the feature net.) */\n        fetchGetBody(fetch: number): ArrayBuffer;\n        /** RF_FETCH_STREAM_BIT: the body as it comes. With a callback: the piece of the last RF_FETCH_EVENT_DATA, valid until the next event. Without one: every piece since the last call (the call takes them), valid until the next call. (Only in a library with the feature net.) */\n        fetchGetData(fetch: number): ArrayBuffer;\n        /** Stop a request: it ends with RF_NET_ERROR_CANCELLED (a finished one stays as it is). (Only in a library with the feature net.) */\n        fetchCancel(fetch: number): void;\n        /** Forget a request: it is cancelled when it runs, its response is freed and freeData is called. The handle becomes invalid. (Only in a library with the feature net.) */\n        fetchRelease(fetch: number): void;\n        /** Open a WebSocket or an event stream. It connects in the background: RF_SOCKET_EVENT_OPEN or ERROR follows. Messages sent before it is open wait. Without a callback read the events with rfSocketNextEvent. (Only in a library with the feature net.) */\n        socketOpen(info: Init<SocketInfo>, callback?: SocketFn | null): number;\n        /** Take the next event of a socket that has no callback. RF_EMPTY when there is none. (Only in a library with the feature net.) */\n        socketNextEvent(socket: number): SocketEvent | undefined;\n        /** The bytes of the socket's last RF_SOCKET_EVENT_BINARY. Valid until its next event. (Only in a library with the feature net.) */\n        socketGetData(socket: number): ArrayBuffer;\n        /** Where a socket is. (Only in a library with the feature net.) */\n        socketGetState(socket: number): SocketState;\n        /** Send a WebSocket message: text (UTF-8) or binary. It is queued and sent by a worker thread. RF_ERROR_INVALID_ARGUMENT for an event source or text that is not UTF-8; RF_EMPTY when the socket is closed. (Only in a library with the feature net.) */\n        socketSend(socket: number, data: number[], binary: boolean): boolean;\n        /** Send a WebSocket ping (at most 125 bytes); RF_SOCKET_EVENT_PONG answers. Where the OS stack cannot send pings (WinHTTP, the web) an RF_SOCKET_EVENT_ERROR follows. (Only in a library with the feature net.) */\n        socketPing(socket: number, data?: number[]): void;\n        /** Close a socket: a WebSocket sends a close frame (code 1000, or 3000 to 4999; reason at most 123 bytes) and RF_SOCKET_EVENT_CLOSE follows when the server answered; an event source stops at once. (Only in a library with the feature net.) */\n        socketClose(socket: number, code: number, reason?: string): void;\n",

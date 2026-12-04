@@ -191,6 +191,9 @@ pub struct Showcase {
     /// The nodes moved into the drawer, with their parent and their place
     /// in it before the move.
     homes: Vec<(NodeId, NodeId, usize)>,
+    /// The drawer of the list opened: once it is laid out, the open demo's
+    /// row is scrolled into view and takes the focus.
+    show_choice: bool,
 }
 
 /// The skin with this name: a built-in skin's name, or `platform` (the
@@ -310,6 +313,7 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
         skin_choice: skin_choice.to_string(),
         narrow: false,
         homes: Vec::new(),
+        show_choice: false,
     };
     show.set_reduced(ui, reduced);
     show.assist.attach(ui, show.nodes.css, rf_complete::Language::Css);
@@ -810,6 +814,10 @@ impl Showcase {
         changed |= self.parity.frame(ui);
         changed |= self.widgets.frame(ui);
         changed |= self.show_idle(ui);
+        if std::mem::take(&mut self.show_choice) {
+            self.show_choice_in_list(ui);
+            changed = true;
+        }
         let narrow = ui.data(&format!("media.{NARROW_SIGNAL}")) == Some(&renderfi::Value::Bool(true));
         if narrow != self.narrow {
             self.set_narrow(ui, narrow);
@@ -949,6 +957,8 @@ impl Showcase {
                 if let Some(nav) = ui.find("nav") {
                     let open = !rf_widgets::drawer::is_open(ui, nav);
                     let _ = self.widgets.set_drawer_open(ui, nav, open);
+                    // (the rows have a place after the next layout)
+                    self.show_choice = open;
                 }
             }
             // a narrow screen: the code as a sheet over the window
@@ -995,6 +1005,15 @@ impl Showcase {
                 debug_assert!(r.is_ok(), "move back: {r:?}");
             }
         }
+    }
+
+    /// The list in the drawer shows the open demo: its row in the middle
+    /// of the list, at once (no glide while the drawer slides in), with the
+    /// focus, so a screen reader starts there.
+    fn show_choice_in_list(&mut self, ui: &mut Ui) {
+        let Some(row) = ui.select("#list demo-link.on").ok().and_then(|v| v.first().copied()) else { return };
+        ui.scroll_into_view(row, ScrollIntoView { block: ScrollAlign::Center, inline: ScrollAlign::Nearest, behavior: ScrollBehavior::Instant });
+        ui.focus(Some(row));
     }
 
     /// The window is narrow (see [`NARROW`]).

@@ -70,6 +70,9 @@ enum Note {
     /// The system bars and the cutout (top, right, bottom, left) and the
     /// keyboard's height, in pixels (`RenderfiActivity.nativeInsets`).
     Insets([i32; 5]),
+    /// The keyboard starts to slide in or out, in this many milliseconds
+    /// (`RenderfiActivity.nativeKeyboardSlide`, from the insets animation).
+    KeyboardSlide(i32),
     /// Text the keyboard typed.
     Text(String),
     /// The surface's size in pixels, from `surfaceChanged`: it comes before
@@ -227,6 +230,9 @@ unsafe fn register_natives(env: *mut c_void, activity: *mut c_void) {
     unsafe extern "C" fn insets(_env: *mut c_void, _class: *mut c_void, top: i32, right: i32, bottom: i32, left: i32, keyboard: i32) {
         note(Note::Insets([top, right, bottom, left, keyboard]));
     }
+    unsafe extern "C" fn keyboard_slide(_env: *mut c_void, _class: *mut c_void, millis: i32) {
+        note(Note::KeyboardSlide(millis));
+    }
     unsafe extern "C" fn text(env: *mut c_void, _class: *mut c_void, s: *mut c_void) {
         // SAFETY: Java gives its env and a String.
         note(Note::Text(unsafe { java_text(env, s) }));
@@ -247,6 +253,7 @@ unsafe fn register_natives(env: *mut c_void, activity: *mut c_void) {
     }
     let natives = [
         Native { name: c"nativeInsets", signature: c"(IIIII)V", function: insets as *mut c_void },
+        Native { name: c"nativeKeyboardSlide", signature: c"(I)V", function: keyboard_slide as *mut c_void },
         Native { name: c"nativeText", signature: c"(Ljava/lang/String;)V", function: text as *mut c_void },
         Native { name: c"nativePreedit", signature: c"(Ljava/lang/String;)V", function: preedit as *mut c_void },
         Native { name: c"nativeKey", signature: c"(I)V", function: key as *mut c_void },
@@ -483,6 +490,8 @@ struct Shared {
     mods: Cell<Modifiers>,
     /// The last insets from the Java side (they can come before the window).
     insets: Cell<Option<[i32; 5]>>,
+    /// Seconds of the keyboard's last slide (its insets animation).
+    keyboard_slide: Cell<f32>,
 }
 
 thread_local! {
@@ -615,6 +624,7 @@ impl Shared {
                     }
                 }
                 Note::LowMemory => self.push(Event::Lifecycle { window: WindowId::APP, change: Lifecycle::LowMemory }),
+                Note::KeyboardSlide(millis) => self.keyboard_slide.set(millis.max(0) as f32 / 1000.0),
                 Note::Insets(i) => {
                     self.insets.set(Some(i));
                     for w in self.windows.borrow().iter() {
@@ -1025,6 +1035,7 @@ impl AndroidBackend {
             touches: RefCell::default(),
             mods: Cell::default(),
             insets: Cell::new(None),
+            keyboard_slide: Cell::new(0.25),
         });
         SHARED.with(|s| *s.borrow_mut() = Some(shared.clone()));
         activity().looper = looper as usize;
@@ -1200,6 +1211,10 @@ impl WindowImpl for AndroidWindow {
 
     fn keyboard_rect(&self) -> Option<[f32; 4]> {
         self.st.keyboard.get()
+    }
+
+    fn keyboard_slide(&self) -> (f32, [f32; 4]) {
+        (self.st.shared.keyboard_slide.get(), crate::KEYBOARD_CURVE_ANDROID)
     }
 
     fn set_title(&mut self, _title: &str) {}

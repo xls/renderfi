@@ -609,6 +609,8 @@ struct M_RfCssEnvInfo {
     M_RfRect titlebarArea;
     bool hasKeyboardArea{};
     M_RfRect keyboardArea;
+    float keyboardSlideSeconds{};
+    float keyboardSlideCurve[4]{};
 };
 [[maybe_unused]] inline void toC(const M_RfCssEnvInfo& m, RfCssEnvInfo& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_CSS_ENV_INFO;
@@ -621,6 +623,8 @@ struct M_RfCssEnvInfo {
     toC(m.titlebarArea, c.titlebarArea, s);
     c.hasKeyboardArea = (RfBool32)((m.hasKeyboardArea) ? 1 : 0);
     toC(m.keyboardArea, c.keyboardArea, s);
+    c.keyboardSlideSeconds = (float)(m.keyboardSlideSeconds);
+    for (int i = 0; i < 4; i++) c.keyboardSlideCurve[i] = (float)(m.keyboardSlideCurve[i]);
 }
 [[maybe_unused]] inline void fromC(const RfCssEnvInfo& c, M_RfCssEnvInfo& m) {
     m.safeAreaInsetTop = (float)(c.safeAreaInsetTop);
@@ -631,6 +635,8 @@ struct M_RfCssEnvInfo {
     fromC(c.titlebarArea, m.titlebarArea);
     m.hasKeyboardArea = (c.hasKeyboardArea) != 0;
     fromC(c.keyboardArea, m.keyboardArea);
+    m.keyboardSlideSeconds = (float)(c.keyboardSlideSeconds);
+    for (int i = 0; i < 4; i++) m.keyboardSlideCurve[i] = (float)(c.keyboardSlideCurve[i]);
 }
 
 // How rfScrollToIndex shows a row of a virtual repeat.
@@ -4235,6 +4241,20 @@ void ctor_RfSize_fields(asIScriptGeneric* gen) {
     M_RfSize* m = new (gen->GetObject()) M_RfSize();
     m->width = (float)((float)gen->GetArgFloat(0));
     m->height = (float)((float)gen->GetArgFloat(1));
+}
+
+void fa_RfCssEnvInfo_keyboardSlideCurve_get(asIScriptGeneric* gen) {
+    M_RfCssEnvInfo* m = static_cast<M_RfCssEnvInfo*>(gen->GetObject());
+    asUINT i = gen->GetArgDWord(0);
+    if (i >= 4) { setException("index out of range"); return; }
+    gen->SetReturnFloat((float)(m->keyboardSlideCurve[i]));
+}
+
+void fa_RfCssEnvInfo_keyboardSlideCurve_set(asIScriptGeneric* gen) {
+    M_RfCssEnvInfo* m = static_cast<M_RfCssEnvInfo*>(gen->GetObject());
+    asUINT i = gen->GetArgDWord(0);
+    if (i >= 4) { setException("index out of range"); return; }
+    m->keyboardSlideCurve[i] = (float)((float)gen->GetArgFloat(1));
 }
 
 void ctor_RfMotionInfo(asIScriptGeneric* gen) {
@@ -10454,6 +10474,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CssEnvInfo", "Rect titlebarArea", asOFFSET(M_RfCssEnvInfo, titlebarArea)},
         {"CssEnvInfo", "bool hasKeyboardArea", asOFFSET(M_RfCssEnvInfo, hasKeyboardArea)},
         {"CssEnvInfo", "Rect keyboardArea", asOFFSET(M_RfCssEnvInfo, keyboardArea)},
+        {"CssEnvInfo", "float keyboardSlideSeconds", asOFFSET(M_RfCssEnvInfo, keyboardSlideSeconds)},
         {"ScrollToIndexInfo", "ScrollAlign align", asOFFSET(M_RfScrollToIndexInfo, align)},
         {"ScrollToIndexInfo", "ScrollBehavior behavior", asOFFSET(M_RfScrollToIndexInfo, behavior)},
         {"ScrollToIndexInfo", "bool focus", asOFFSET(M_RfScrollToIndexInfo, focus)},
@@ -11158,6 +11179,8 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"ChildPlacement", nullptr, "float get_transform(uint index) const property", fa_RfChildPlacement_transform_get, 0},
         {"ChildPlacement", nullptr, "void set_transform(uint index, float value) property", fa_RfChildPlacement_transform_set, 0},
         {"InputEvent", nullptr, "InputEvent &opAssign(const InputEvent &in other)", valueAssign<M_RfInputEvent>, 0},
+        {"CssEnvInfo", nullptr, "float get_keyboardSlideCurve(uint index) const property", fa_RfCssEnvInfo_keyboardSlideCurve_get, 0},
+        {"CssEnvInfo", nullptr, "void set_keyboardSlideCurve(uint index, float value) property", fa_RfCssEnvInfo_keyboardSlideCurve_set, 0},
         {"Action", nullptr, "Action &opAssign(const Action &in other)", valueAssign<M_RfAction>, 0},
         {"MotionInfo", nullptr, "MotionInfo &opAssign(const MotionInfo &in other)", valueAssign<M_RfMotionInfo>, 0},
         {"Field", nullptr, "Field &opAssign(const Field &in other)", valueAssign<M_RfField>, 0},
@@ -12760,9 +12783,11 @@ const DocEntry kDocs[] = {
     {"CredentialKind", "What kind of secret, where the system makes a difference (the Keychain of macOS and iOS); elsewhere both are the same."},
     {"CredentialStore", "Where the credential functions keep secrets."},
     {"CssEnvInfo", "What CSS env() reads (rfSetCssEnv): the safe area of a screen with a notch or round corners, and the title bar area of a window whose content goes under the title bar. Zero it, set sType, then what the platform reports."},
+    {"CssEnvInfo::get_keyboardSlideCurve", "The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out. (4 values)"},
     {"CssEnvInfo::hasKeyboardArea", "True while a keyboard on the screen covers a part of the window (iOS): then keyboardArea is that part, for env(keyboard-inset-top, -right, -bottom, -left, -width, -height). Else these are 0."},
     {"CssEnvInfo::hasTitlebarArea", "True when the window shows a title bar over its content: then titlebarArea is env(titlebar-area-x, -y, -width, -height). Else env() gives its fallback."},
     {"CssEnvInfo::keyboardArea", "Logical pixels, from the window's top-left corner."},
+    {"CssEnvInfo::keyboardSlideSeconds", "How long the keyboard slides to keyboardArea (or away, with hasKeyboardArea 0), as the platform tells it. 0: it jumps. env(keyboard-inset-*) and the scroll that shows the focused field above the keyboard move with this time."},
     {"CssEnvInfo::safeAreaInsetTop", "env(safe-area-inset-top) in logical pixels."},
     {"Cull", "Which side of triangles is not drawn."},
     {"DestroyedNode", "A node that was destroyed, with the user data it had."},
