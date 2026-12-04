@@ -1042,6 +1042,122 @@ fn line_coverage(p: vec2f, f: u32) -> f32 {
     return c;
 }
 
+// ---- glass (KIND_GLASS) -----------------------------------------------------
+// A sheet of thick glass over what is drawn so far, computed from the shape
+// itself: rf-render/src/glass.rs has the definition, and this is the same
+// for one pixel. u_color is the filtered copy of what is below, u_mask the
+// plain copy. The parameters: the entry of a KIND_LAYER instance, then
+// (after a colour matrix) the entry with the numbers of the glass, then one
+// entry for each shape (rf-render/src/gpu/glass.rs).
+
+const KIND_GLASS: u32 = 11u;
+
+// The distance from `q` to the edge of the rounded box `r`, negative
+// inside (x), and the direction in which it grows (y z). `radii`: top left,
+// top right, bottom right, bottom left.
+fn glass_box(q: vec2f, r: vec4f, radii: vec4f) -> vec3f {
+    let d: vec2f = q - (r.xy + r.zw) * 0.5;
+    let half_size: vec2f = (r.zw - r.xy) * 0.5;
+    let radius: f32 = select(select(radii.x, radii.w, d.y > 0.0), select(radii.y, radii.z, d.y > 0.0), d.x > 0.0);
+    // seen from the center of the corner's circle
+    let a: vec2f = abs(d) - half_size + radius;
+    let side: vec2f = vec2f(select(1.0, -1.0, d.x < 0.0), select(1.0, -1.0, d.y < 0.0));
+    let outside: vec2f = max(a, vec2f(0.0));
+    let len: f32 = length(outside);
+    let dist: f32 = len + min(max(a.x, a.y), 0.0) - radius;
+    var g: vec2f = select(vec2f(0.0, 1.0), vec2f(1.0, 0.0), a.x > a.y);
+    if (a.x > 0.0 && a.y > 0.0) {
+        g = outside / len;
+    }
+    return vec3f(dist, g * side);
+}
+
+// The smooth union of two such fields: where the distances differ by less
+// than `k` the shapes flow together. `k` 0: the nearer shape.
+fn glass_union(a: vec3f, b: vec3f, k: f32) -> vec3f {
+    if (k <= 0.0) {
+        return select(a, b, b.x < a.x);
+    }
+    let h: f32 = clamp(0.5 + 0.5 * (b.x - a.x) / k, 0.0, 1.0);
+    return vec3f(mix(b.x, a.x, h) - k * h * (1.0 - h), mix(b.yz, a.yz, h));
+}
+
+// The filtered copy of what is below, at the device pixel `at`.
+fn glass_read(at: vec2f, e: Clip) -> vec4f {
+    return pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, true, vec2i(e.cut.xy));
+}
+
+fn glass(p: vec2f, flags: u32) -> vec4f {
+    let index: u32 = u32(v_texel.x);
+    let e: Clip = clips[index];
+    let base: u32 = index + select(1u, 2u, (flags & FLAG_MATRIX) != 0u);
+    let numbers: Clip = clips[base];
+    var q: vec2f = p;
+    inverse = vec4f(1.0, 0.0, 0.0, 1.0);
+    if ((v_kind & KIND_LOCAL) != 0u) {
+        q = to_local(p, clips[v_kind >> CLIP_SHIFT]);
+    }
+    let inv: vec4f = inverse;
+    // the shapes as one field
+    let count: i32 = i32(numbers.transform.z);
+    let merge: f32 = numbers.local.w;
+    let first: Clip = clips[base + 1u];
+    var f: vec3f = glass_box(q, first.bounds, first.round_rect);
+    for (var i: i32 = 1; i < count; i++) {
+        let shape: Clip = clips[base + 1u + u32(i)];
+        f = glass_union(f, glass_box(q, shape.bounds, shape.round_rect), merge);
+    }
+    let len: f32 = length(f.yz);
+    var n: vec2f = vec2f(0.0, -1.0);
+    if (len > 1e-6) {
+        n = f.yz / len;
+    }
+    // (the number of a smooth union, divided by its slope: a distance)
+    let dist: f32 = f.x / max(len, 0.05);
+    // the direction in device pixels, and how much of the pixel the shape covers
+    let g: vec2f = vec2f(dot(inv.xy, n), dot(inv.zw, n));
+    let g_len: f32 = max(length(g), 1e-6);
+    var cover: f32 = clamp(half_plane_coverage(abs(g) / g_len, -dist / g_len), 0.0, 1.0);
+    if ((v_kind & KIND_LOCAL) != 0u) {
+        cover *= transformed_clip(p, q, clips[v_kind >> CLIP_SHIFT]);
+    } else {
+        cover *= min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
+    }
+    if (cover <= 0.0) {
+        discard;
+    }
+    let below: vec4f = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, vec2i(e.cut.zw));
+    let seen: vec2f = g / g_len;
+    let edge: f32 = numbers.bounds.y;
+    let u: f32 = select(0.0, 1.0 - clamp(-dist / edge, 0.0, 1.0), edge > 0.0);
+    let bend: f32 = u * u;
+    // the way inside, in device pixels
+    let local: vec2f = n * (-numbers.bounds.x * bend);
+    let det: f32 = inv.x * inv.w - inv.z * inv.y;
+    let shift: vec2f = vec2f(inv.w * local.x - inv.z * local.y, inv.x * local.y - inv.y * local.x) / det;
+    var color: vec4f = glass_read(p + shift, e);
+    let spread: f32 = numbers.bounds.z;
+    if (spread > 0.0 && bend > 0.0) {
+        let red: vec4f = glass_read(p + shift * (1.0 + spread), e);
+        let blue: vec4f = glass_read(p + shift * (1.0 - spread), e);
+        color = vec4f(red.r, color.g, blue.b, color.a);
+    }
+    if ((flags & FLAG_MATRIX) != 0u) {
+        color = color_matrix(color, clips[index + 1u]);
+    }
+    let weights: vec3f = vec3f(0.2126, 0.7152, 0.0722);
+    let tint: vec4f = numbers.round_rect;
+    let amount: f32 = clamp(tint.a + numbers.local.x * abs(dot(color.rgb, weights) - dot(tint.rgb, weights) * color.a), 0.0, 1.0);
+    let facing: f32 = dot(seen, numbers.transform.xy);
+    let shade: f32 = 1.0 - numbers.local.z * bend * (0.6 - 0.4 * facing);
+    let toward: f32 = max(facing, 0.0);
+    let away: f32 = max(-facing, 0.0);
+    let rim: f32 = clamp(1.0 + dist / numbers.bounds.w, 0.0, 1.0);
+    let glow: f32 = numbers.local.y * (rim * rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away) + 0.3 * bend * toward);
+    let lit: vec3f = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * color.a, vec3f(color.a));
+    return mix(below, vec4f(lit, color.a), cover);
+}
+
 // An effect instance: v_texel.x is the index of its parameters in the clip
 // table, v_texel.y its flags.
 fn effect(p: vec2f) -> vec4f {
@@ -1059,6 +1175,9 @@ fn effect(p: vec2f) -> vec4f {
     }
     if (what == KIND_BOX_SHADOW) {
         return box_shadow(p, flags);
+    }
+    if (what == KIND_GLASS) {
+        return glass(p, flags);
     }
     // where the textures are read, and how much of the pixel the shape and the clip cover
     var at: vec2f = p;

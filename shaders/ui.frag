@@ -1044,6 +1044,122 @@ float line_coverage(vec2 p, uint f) {
     return c;
 }
 
+// ---- glass (KIND_GLASS) -----------------------------------------------------
+// A sheet of thick glass over what is drawn so far, computed from the shape
+// itself: rf-render/src/glass.rs has the definition, and this is the same
+// for one pixel. u_color is the filtered copy of what is below, u_mask the
+// plain copy. The parameters: the entry of a KIND_LAYER instance, then
+// (after a colour matrix) the entry with the numbers of the glass, then one
+// entry for each shape (rf-render/src/gpu/glass.rs).
+
+const uint KIND_GLASS = 11u;
+
+// The distance from `q` to the edge of the rounded box `r`, negative
+// inside (x), and the direction in which it grows (y z). `radii`: top left,
+// top right, bottom right, bottom left.
+vec3 glass_box(vec2 q, vec4 r, vec4 radii) {
+    vec2 d = q - (r.xy + r.zw) * 0.5;
+    vec2 half_size = (r.zw - r.xy) * 0.5;
+    float radius = d.x > 0.0 ? (d.y > 0.0 ? radii.z : radii.y) : (d.y > 0.0 ? radii.w : radii.x);
+    // seen from the center of the corner's circle
+    vec2 a = abs(d) - half_size + radius;
+    vec2 side = vec2(d.x < 0.0 ? -1.0 : 1.0, d.y < 0.0 ? -1.0 : 1.0);
+    vec2 outside = max(a, vec2(0.0));
+    float len = length(outside);
+    float dist = len + min(max(a.x, a.y), 0.0) - radius;
+    vec2 g = a.x > a.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    if (a.x > 0.0 && a.y > 0.0) {
+        g = outside / len;
+    }
+    return vec3(dist, g * side);
+}
+
+// The smooth union of two such fields: where the distances differ by less
+// than `k` the shapes flow together. `k` 0: the nearer shape.
+vec3 glass_union(vec3 a, vec3 b, float k) {
+    if (k <= 0.0) {
+        return b.x < a.x ? b : a;
+    }
+    float h = clamp(0.5 + 0.5 * (b.x - a.x) / k, 0.0, 1.0);
+    return vec3(mix(b.x, a.x, h) - k * h * (1.0 - h), mix(b.yz, a.yz, h));
+}
+
+// The filtered copy of what is below, at the device pixel `at`.
+vec4 glass_read(vec2 at, Clip e) {
+    return pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, true, ivec2(e.cut.xy));
+}
+
+vec4 glass(vec2 p, uint flags) {
+    uint index = uint(v_texel.x);
+    Clip e = clips[index];
+    uint base = index + ((flags & FLAG_MATRIX) != 0u ? 2u : 1u);
+    Clip numbers = clips[base];
+    vec2 q = p;
+    inverse = vec4(1.0, 0.0, 0.0, 1.0);
+    if ((v_kind & KIND_LOCAL) != 0u) {
+        q = to_local(p, clips[v_kind >> CLIP_SHIFT]);
+    }
+    vec4 inv = inverse;
+    // the shapes as one field
+    int count = int(numbers.transform.z);
+    float merge = numbers.local.w;
+    Clip first = clips[base + 1u];
+    vec3 f = glass_box(q, first.bounds, first.round_rect);
+    for (int i = 1; i < count; i++) {
+        Clip shape = clips[base + 1u + uint(i)];
+        f = glass_union(f, glass_box(q, shape.bounds, shape.round_rect), merge);
+    }
+    float len = length(f.yz);
+    vec2 n = vec2(0.0, -1.0);
+    if (len > 1e-6) {
+        n = f.yz / len;
+    }
+    // (the number of a smooth union, divided by its slope: a distance)
+    float dist = f.x / max(len, 0.05);
+    // the direction in device pixels, and how much of the pixel the shape covers
+    vec2 g = vec2(dot(inv.xy, n), dot(inv.zw, n));
+    float g_len = max(length(g), 1e-6);
+    float cover = clamp(half_plane_coverage(abs(g) / g_len, -dist / g_len), 0.0, 1.0);
+    if ((v_kind & KIND_LOCAL) != 0u) {
+        cover *= transformed_clip(p, q, clips[v_kind >> CLIP_SHIFT]);
+    } else {
+        cover *= min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
+    }
+    if (cover <= 0.0) {
+        discard;
+    }
+    vec4 below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, ivec2(e.cut.zw));
+    vec2 seen = g / g_len;
+    float edge = numbers.bounds.y;
+    float u = edge > 0.0 ? 1.0 - clamp(-dist / edge, 0.0, 1.0) : 0.0;
+    float bend = u * u;
+    // the way inside, in device pixels
+    vec2 local = n * (-numbers.bounds.x * bend);
+    float det = inv.x * inv.w - inv.z * inv.y;
+    vec2 shift = vec2(inv.w * local.x - inv.z * local.y, inv.x * local.y - inv.y * local.x) / det;
+    vec4 color = glass_read(p + shift, e);
+    float spread = numbers.bounds.z;
+    if (spread > 0.0 && bend > 0.0) {
+        vec4 red = glass_read(p + shift * (1.0 + spread), e);
+        vec4 blue = glass_read(p + shift * (1.0 - spread), e);
+        color = vec4(red.r, color.g, blue.b, color.a);
+    }
+    if ((flags & FLAG_MATRIX) != 0u) {
+        color = color_matrix(color, clips[index + 1u]);
+    }
+    vec3 weights = vec3(0.2126, 0.7152, 0.0722);
+    vec4 tint = numbers.round_rect;
+    float amount = clamp(tint.a + numbers.local.x * abs(dot(color.rgb, weights) - dot(tint.rgb, weights) * color.a), 0.0, 1.0);
+    float facing = dot(seen, numbers.transform.xy);
+    float shade = 1.0 - numbers.local.z * bend * (0.6 - 0.4 * facing);
+    float toward = max(facing, 0.0);
+    float away = max(-facing, 0.0);
+    float rim = clamp(1.0 + dist / numbers.bounds.w, 0.0, 1.0);
+    float glow = numbers.local.y * (rim * rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away) + 0.3 * bend * toward);
+    vec3 lit = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * color.a, vec3(color.a));
+    return mix(below, vec4(lit, color.a), cover);
+}
+
 // An effect instance: v_texel.x is the index of its parameters in the clip
 // table, v_texel.y its flags.
 vec4 effect(vec2 p) {
@@ -1061,6 +1177,9 @@ vec4 effect(vec2 p) {
     }
     if (what == KIND_BOX_SHADOW) {
         return box_shadow(p, flags);
+    }
+    if (what == KIND_GLASS) {
+        return glass(p, flags);
     }
     // where the textures are read, and how much of the pixel the shape and the clip cover
     vec2 at = p;

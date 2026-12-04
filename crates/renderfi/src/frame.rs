@@ -1847,7 +1847,7 @@ pub(crate) struct FrameState {
     /// Transforms the app changes from code in frame after frame.
     code_moves: crate::animate::CodeMoves,
     /// Nodes that glide to a new place (`transition: layout ...`).
-    glides: crate::animate::Glides,
+    pub(crate) glides: crate::animate::Glides,
     /// The poses of nodes that motion values move (motion.rs): drawn on
     /// top of their transform and opacity. Empty in most UIs.
     pub(crate) poses: FastMap<NodeId, crate::motion::Pose>,
@@ -14189,10 +14189,28 @@ impl FrameState {
                     // the node's `clip-path` in px (nearly no node has one)
                     let shape = ps.effects.as_deref().and_then(|e| e.clip_path.as_ref()).and_then(|_| self.clip_shape(l));
                     if let Some(e) = ps.effects.as_deref() {
-                        if !e.backdrop.is_none() && !l.style.text.hidden {
+                        if let Some(g) = e.glass_on().filter(|_| !l.style.text.hidden) {
+                            // the glass material (glass.rs): its filter is the
+                            // `backdrop-filter`. A child of a glass group is
+                            // drawn by the group.
+                            if !self.in_glass_group(ctx, id) {
+                                let shape = crate::glass::shape(r, ps.radii_in(r.width, r.height), 1.0);
+                                dl.glass(crate::glass::glass_of(g, e, l.style.text.color, vec![shape], 0.0, id.0));
+                                kept.unmovable();
+                            }
+                        } else if !e.backdrop.is_none() && !l.style.text.hidden {
                             // the node names the backdrop: a GPU keeps its picture while nothing behind it changes
                             dl.backdrop(r, crate::deco::radii(ps, &r), crate::layers::to_filter(&e.backdrop), Some(id.0));
                             kept.unmovable();
+                        }
+                        // a glass group: the glass of its children, as one
+                        if let Some(merge) = e.glass_merge().filter(|_| !l.style.text.hidden) {
+                            // (the children scroll with the node's content)
+                            let s = if ps.clip { scroll.get(&id).map_or((0.0, 0.0), |s| if snapping { self.on_grid(*s) } else { *s }) } else { (0.0, 0.0) };
+                            if let Some(glass) = self.glass_group(ctx, scroll, id, (off.0 + s.0, off.1 + s.1), merge) {
+                                dl.glass(glass);
+                                kept.unmovable();
+                            }
                         }
                         // inset() and circle() are rounded clips
                         if let Some(rf_core::effects::ClipShape::Round { rect: [x0, y0, x1, y1], radius }) = shape {

@@ -55,6 +55,7 @@ mod select;
 mod skip;
 mod sheet_cache;
 mod frame;
+mod glass;
 mod kept;
 mod match_memo;
 mod generated;
@@ -2298,6 +2299,8 @@ mod inline_box_tests;
 mod deco_tests;
 #[cfg(test)]
 mod layer_tests;
+#[cfg(test)]
+mod glass_tests;
 #[cfg(test)]
 mod placing_tests;
 #[cfg(test)]
