@@ -254,6 +254,8 @@ What the widgets' code needs to know is a CSS variable. The code reads it when s
 | `--rf-popup-gap` | `6` | distance of a popup placed at the side of its owner |
 | `--rf-dialog-close-time` | `120ms` | how long the closing animation of a dialog runs. Set it together with the animation of `dialog.closing` |
 | `--rf-toast-close-time` | `160ms` | the same for `toast.closing` |
+| `--rf-toast-placement` | `bottom-right` | where the toasts show when the toaster has no `placement`: `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right`. `Harbor` sets `top-right`. A media query can change it (see [Toasts](widgets.md#toasts)) |
+| `--rf-toast-fling-speed` | `500` | a swipe faster than this (px/s) closes a toast however far it moved |
 | `--rf-dock-ghost-offset` | `12` | distance of a dragged dock tab from the pointer |
 | `--rf-tree-expand-time`, `--rf-tree-expand-easing` | `150ms`, `ease-out` | the slide of a tree-view item that opens or closes. `0`: no slide |
 | `--rf-tree-guide`, `--rf-tree-guide-width`, `--rf-tree-guide-offset` | `#ffffff1c`, `1`, `7` | the indentation lines of a tree-view with `guides="true"` (`tree-guide` parts): color, width, and where the first one is (under the middle of the parent's twirl) |

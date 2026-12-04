@@ -146,6 +146,19 @@ pub fn family_longhands(name: &str) -> &'static [&'static str] {
     family_of(name).map_or(&[], |f| FAMILIES[f].1)
 }
 
+/// The shorthand of the [`FAMILIES`] whose physical longhand `name` is
+/// (`padding` for `padding-top`).
+pub fn family_shorthand(name: &str) -> Option<&'static str> {
+    FAMILIES.iter().find(|(_, longhands)| longhands.contains(&name)).map(|(short, _)| *short)
+}
+
+/// The longhands of the shorthand `name`, one level down (`border` gives
+/// `border-width`, `border-style` and `border-color`). None for a name
+/// that is no shorthand.
+pub fn shorthand_longhands(name: &str) -> Option<Vec<String>> {
+    longhands(name)
+}
+
 /// `decls` with the shorthands of the families in `mask` (see
 /// [`families`]) expanded. The other declarations stay as they are, and
 /// so does a value that cannot be split: the property reports it.
@@ -232,7 +245,7 @@ fn is_easing(t: &str) -> bool {
 }
 
 /// Split on commas outside parentheses.
-fn commas(value: &str) -> Vec<&str> {
+pub(crate) fn commas(value: &str) -> Vec<&str> {
     let (mut depth, mut start, mut out) = (0u32, 0, Vec::new());
     for (i, c) in value.char_indices() {
         match c {
@@ -633,7 +646,7 @@ fn mask(value: &str) -> Option<[String; 8]> {
 
 /// The longhands a shorthand sets, whatever its value (for a value that
 /// waits for a `var()`).
-fn longhands(name: &str) -> Option<Vec<String>> {
+pub(crate) fn longhands(name: &str) -> Option<Vec<String>> {
     let sides = |prefix: &str| SIDES.iter().map(|s| format!("{prefix}{s}")).collect();
     let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     Some(match name {

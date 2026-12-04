@@ -1342,6 +1342,32 @@ const RUN_PIECE: u16 = 2048;
 /// and down (`kept::Whole`).
 const RUN_WHOLE_X: u16 = 4096;
 const RUN_WHOLE_Y: u16 = 8192;
+/// With `POP_CLIP`: a scroll container with round corners. Its rounded
+/// clip has a plain clip inside, at the same box. A rounded clip cuts each
+/// shape on its own, so where a shape covers another one in a corner, the
+/// one below shows a little at the curve (a faint arc in the color of a
+/// row's hidden button). A browser draws a scroll container's content as
+/// one picture and cuts that. So when the content overlaps in a corner
+/// (`rf_render::overlap_in_corners`), the plain clip becomes a layer: the
+/// content is one picture, cut once by the rounded clip around it. Else
+/// it stays a clip, which costs nothing.
+const ROUND_SCROLL: u16 = 16384;
+
+/// Close the inner clip of a round scroll container (`ROUND_SCROLL`) that
+/// is at `at` in `dl`: as a layer when the content overlaps in a corner.
+fn close_round_scroll(dl: &mut DisplayList, at: usize) {
+    let (Some(rf_render::Cmd::PushClip { rect, radius: 0.0 }), Some(rf_render::Cmd::PushClip { radius, .. })) = (dl.cmds.get(at), at.checked_sub(1).and_then(|i| dl.cmds.get(i))) else {
+        dl.pop_clip();
+        return;
+    };
+    let rect = *rect;
+    if dl.cmds.len() > at + 1 && rf_render::overlap_in_corners(&dl.cmds[at + 1..], rect, *radius) {
+        dl.cmds[at] = rf_render::Cmd::PushLayer(Box::new(rf_render::Layer::new(rect)));
+        dl.pop_layer();
+    } else {
+        dl.pop_clip();
+    }
+}
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -14082,6 +14108,9 @@ impl FrameState {
         let clock = self.paint_clock;
         let mut chunks = std::mem::take(&mut self.chunks);
         let mut open: Vec<OpenChunk> = Vec::new();
+        // the open round scroll containers: where their inner clip is in `dl`
+        // (`ROUND_SCROLL`)
+        let mut round_scrolls: Vec<usize> = Vec::new();
         let mut versions = self.chunk_versions;
         // the open `preserve-3d` nodes with their matrix in the 3D space
         // (space3d.rs). Empty in a frame without one.
@@ -14209,6 +14238,9 @@ impl FrameState {
                                 let (clip, radii) = crate::deco::child_clip(&l.style.paint, &r);
                                 badge.draw(&mut dl, clip, radii);
                             }
+                        }
+                        if leave & ROUND_SCROLL != 0 {
+                            close_round_scroll(&mut dl, round_scrolls.pop().expect("pushed on entry"));
                         }
                         dl.pop_clip_radii(crate::deco::clip_is_layer(&l.style.paint, &l.rect));
                     }
@@ -14632,11 +14664,20 @@ impl FrameState {
                 if ps.clip && clips {
                     // (the viewport's clip is the window: it clips, and
                     // draws its scroll bar, only when it can scroll)
-                    if self.viewport != Some(id) || scroll_range(l.content_size.0, l.rect.width) > 0.0 || scroll_range(l.content_size.1, l.rect.height) > 0.0 {
+                    let scrolls = scroll_range(l.content_size.0, l.rect.width) > 0.0 || scroll_range(l.content_size.1, l.rect.height) > 0.0;
+                    if self.viewport != Some(id) || scrolls {
                         // (corners that differ: a layer with the shape as its mask)
                         let (clip, radii) = crate::deco::child_clip(ps, &r);
-                        let _layered = dl.push_clip_radii(clip, &radii);
+                        let layered = dl.push_clip_radii(clip, &radii);
                         leave |= POP_CLIP;
+                        // a scroll container with round corners: a plain clip
+                        // inside, which becomes a layer when the content
+                        // overlaps in a corner (`ROUND_SCROLL`)
+                        if scrolls && !layered && radii.0.iter().any(|c| c[0] > 0.0 && c[1] > 0.0) {
+                            round_scrolls.push(dl.cmds.len());
+                            dl.push_clip(clip, 0.0);
+                            leave |= ROUND_SCROLL;
+                        }
                     }
                     if let Some(s) = scroll.get(&id) {
                         // (painted on the device pixel grid, as browsers do:

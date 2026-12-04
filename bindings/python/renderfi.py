@@ -179,6 +179,7 @@ RF_STRUCTURE_TYPE_SHARE_INFO = 100
 RF_STRUCTURE_TYPE_CREDENTIAL_INFO = 101
 RF_STRUCTURE_TYPE_HAPTIC_INFO = 102
 RF_STRUCTURE_TYPE_BIOMETRIC_INFO = 103
+RF_STRUCTURE_TYPE_TOAST_INFO = 104
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -1743,6 +1744,43 @@ RF_TOAST_INFO = 0
 RF_TOAST_SUCCESS = 1
 RF_TOAST_WARNING = 2
 RF_TOAST_ERROR = 3
+
+RfToastPlacement = ctypes.c_int32
+RF_TOAST_PLACEMENT_DEFAULT = 0
+RF_TOAST_PLACEMENT_TOP_LEFT = 1
+RF_TOAST_PLACEMENT_TOP_CENTER = 2
+RF_TOAST_PLACEMENT_TOP_RIGHT = 3
+RF_TOAST_PLACEMENT_BOTTOM_LEFT = 4
+RF_TOAST_PLACEMENT_BOTTOM_CENTER = 5
+RF_TOAST_PLACEMENT_BOTTOM_RIGHT = 6
+
+
+class RfToastInfo(_Struct):
+    """What rfShowToast shows. Zero it, set sType and text; the other fields have defaults."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("text", ctypes.POINTER(ctypes.c_char)),
+        ("textLength", ctypes.c_size_t),
+        ("title", ctypes.POINTER(ctypes.c_char)),
+        ("titleLength", ctypes.c_size_t),
+        ("kind", RfToastKind),
+        ("timeoutMs", ctypes.c_uint32),
+        ("sticky", RfBool32),
+        ("group", ctypes.POINTER(ctypes.c_char)),
+        ("groupLength", ctypes.c_size_t),
+        ("icon", ctypes.POINTER(ctypes.c_char)),
+        ("iconLength", ctypes.c_size_t),
+        ("actionLabel", ctypes.POINTER(ctypes.c_char)),
+        ("actionLabelLength", ctypes.c_size_t),
+        ("actionName", ctypes.POINTER(ctypes.c_char)),
+        ("actionNameLength", ctypes.c_size_t),
+        ("onEvent", ctypes.POINTER(ctypes.c_char)),
+        ("onEventLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_TOAST_INFO
+    _strings_ = ("text", "title", "group", "icon", "actionLabel", "actionName", "onEvent",)
+    __setattr__ = _Struct._set_field
 
 RfToolFlags = ctypes.c_uint32
 RF_TOOL_PROFILER_BIT = 1
@@ -3706,7 +3744,9 @@ _SIGNATURES = {
     "rfPropertyGridNextEvent": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfPropertyEvent)]),
     "rfPropertyGridPaste": (RfResult, [RfContext, RfNode, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
     "rfOpenContextMenu": (RfResult, [RfContext, RfNode, ctypes.c_float, ctypes.c_float]),
-    "rfShowToast": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, RfToastKind, ctypes.c_uint32, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t, ctypes.POINTER(RfNode)]),
+    "rfShowToast": (RfResult, [RfContext, ctypes.POINTER(RfToastInfo), ctypes.POINTER(RfNode)]),
+    "rfClearToasts": (RfResult, [RfContext, ctypes.POINTER(ctypes.c_char), ctypes.c_size_t]),
+    "rfSetToastPlacement": (RfResult, [RfContext, RfToastPlacement]),
     "rfDismissToast": (RfResult, [RfContext, RfNode]),
     "rfSetDrawerOpen": (RfResult, [RfContext, RfNode, RfBool32]),
     "rfInstallTools": (RfResult, [RfContext, ctypes.POINTER(RfToolsInfo)]),
@@ -5809,6 +5849,32 @@ class UiObservers:
             return None
         return pEntry
 
+class UiToasts:
+    """Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web). (`ui.toasts`)"""
+    __slots__ = ("_ui",)
+
+    def __init__(self, ui):
+        self._ui = ui
+
+    def show(self, pInfo):
+        """Show a short notice at a corner of the window (see rfSetToastPlacement). Toasts with the same group lie in one pile. The pointer over a toast pauses its timer; its close button, Escape and a swipe towards the edge close it. (rfShowToast)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfShowToast(ui.handle, ctypes.byref(pInfo), None), "rfShowToast")
+
+    def clear(self, group):
+        """Close every toast of a group (its pile), or every toast. Their onEvent action gets 'close' with the payload 'clear'. (rfClearToasts)"""
+        ui = self._ui
+        lib = ui.lib
+        group_ = utf8(group)
+        return _ok(lib, ui.handle, lib.rfClearToasts(ui.handle, group_[0], group_[1]), "rfClearToasts")
+
+    def set_placement(self, placement):
+        """Show the toasts at a corner or edge of the window: sets the placement of the toaster (the toast-stack node, made at the root when the markup has none). (rfSetToastPlacement)"""
+        ui = self._ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetToastPlacement(ui.handle, placement), "rfSetToastPlacement")
+
 class UiRouter:
     """The router: the URL and the route of the app (like `location` and `history`). (`ui.router`)"""
     __slots__ = ("_ui",)
@@ -7273,7 +7339,7 @@ class NodeControls:
         return _ok(lib, ui.handle, lib.rfOpenContextMenu(ui.handle, self.handle, x, y), "rfOpenContextMenu")
 
     def dismiss_toast(self):
-        """Close a toast now. (rfDismissToast)"""
+        """Close a toast now. Its onEvent action gets 'close' with the payload 'app'. (rfDismissToast)"""
         ui = self.ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfDismissToast(ui.handle, self.handle), "rfDismissToast")
@@ -7301,6 +7367,7 @@ class Context:
         self.editing = UiEditing(self)
         self.motion = UiMotion(self)
         self.observers = UiObservers(self)
+        self.toasts = UiToasts(self)
         self.router = UiRouter(self)
         self.net = UiNet(self)
         self.storage = UiStorage(self)
@@ -7476,15 +7543,6 @@ class Context:
         ui = self
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfEnableWidgets(ui.handle), "rfEnableWidgets")
-
-    def show_toast(self, text, kind, timeoutMs, actionLabel, actionName):
-        """Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName. (rfShowToast)"""
-        ui = self
-        lib = ui.lib
-        text_ = utf8(text)
-        actionLabel_ = utf8(actionLabel)
-        actionName_ = utf8(actionName)
-        return _ok(lib, ui.handle, lib.rfShowToast(ui.handle, text_[0], text_[1], kind, timeoutMs, actionLabel_[0], actionLabel_[1], actionName_[0], actionName_[1], None), "rfShowToast")
 
     def set_timer(self, name, intervalMs, repeat):
         """Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced. (rfSetTimer)"""

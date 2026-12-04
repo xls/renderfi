@@ -12,6 +12,7 @@
     {"kind": "group", "path": "ui.editing", "handle": null, "doc": "Editable content: commands, the selection and beforeinput (like `execCommand` and `Selection`)."},
     {"kind": "group", "path": "ui.motion", "handle": null, "doc": "Motion values, transitions and view transitions (like the Web Animations API)."},
     {"kind": "group", "path": "ui.observers", "handle": null, "doc": "Resize and intersection observers."},
+    {"kind": "group", "path": "ui.toasts", "handle": null, "doc": "Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web)."},
     {"kind": "group", "path": "ui.router", "handle": null, "doc": "The router: the URL and the route of the app (like `location` and `history`)."},
     {"kind": "group", "path": "ui.net", "handle": null, "doc": "Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`)."},
     {"kind": "group", "path": "ui.storage", "handle": null, "doc": "The key/value store of the app (like `localStorage`)."},
@@ -183,7 +184,8 @@
       {"name": "RF_STRUCTURE_TYPE_SHARE_INFO", "value": 100, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_CREDENTIAL_INFO", "value": 101, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_HAPTIC_INFO", "value": 102, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_BIOMETRIC_INFO", "value": 103, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_BIOMETRIC_INFO", "value": 103, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_TOAST_INFO", "value": 104, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -2631,19 +2633,51 @@
       {"name": "RF_TOAST_WARNING", "value": 2, "doc": ""},
       {"name": "RF_TOAST_ERROR", "value": 3, "doc": ""}
     ]},
-    {"kind": "function", "name": "rfShowToast", "group": "ui", "method": "showToast", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName.", "params": [
+    {"kind": "enum", "name": "RfToastPlacement", "type": "int32_t", "doc": "Where the toasts show.", "values": [
+      {"name": "RF_TOAST_PLACEMENT_DEFAULT", "value": 0, "doc": "The skin's choice: the CSS variable --rf-toast-placement, else the bottom right."},
+      {"name": "RF_TOAST_PLACEMENT_TOP_LEFT", "value": 1, "doc": ""},
+      {"name": "RF_TOAST_PLACEMENT_TOP_CENTER", "value": 2, "doc": ""},
+      {"name": "RF_TOAST_PLACEMENT_TOP_RIGHT", "value": 3, "doc": ""},
+      {"name": "RF_TOAST_PLACEMENT_BOTTOM_LEFT", "value": 4, "doc": ""},
+      {"name": "RF_TOAST_PLACEMENT_BOTTOM_CENTER", "value": 5, "doc": ""},
+      {"name": "RF_TOAST_PLACEMENT_BOTTOM_RIGHT", "value": 6, "doc": ""}
+    ]},
+    {"kind": "struct", "name": "RfToastInfo", "sType": "RF_STRUCTURE_TYPE_TOAST_INFO", "doc": "What rfShowToast shows. Zero it, set sType and text; the other fields have defaults.", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "text", "type": "const char*", "array": null, "len": "textLength", "nullable": false, "doc": "The message."},
+      {"name": "textLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "title", "type": "const char*", "array": null, "len": "titleLength", "nullable": true, "doc": "A bold title above the message, with a time stamp (now, 2m ago) at its right. NULL: none."},
+      {"name": "titleLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "kind", "type": "RfToastKind", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "timeoutMs", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "It closes after this time. 0: it stays until it is closed."},
+      {"name": "sticky", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "It stays until it is closed, whatever timeoutMs says."},
+      {"name": "group", "type": "const char*", "array": null, "len": "groupLength", "nullable": true, "doc": "The key of its pile: toasts with the same key lie in one pile (the newest on top, a count, a click opens it into a list). NULL: the title is the key; without a title it lies alone."},
+      {"name": "groupLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "icon", "type": "const char*", "array": null, "len": "iconLength", "nullable": true, "doc": "The icon at the left: a registered svg or a picture file (the app's icon). NULL: the icon of kind."},
+      {"name": "iconLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "actionLabel", "type": "const char*", "array": null, "len": "actionLabelLength", "nullable": true, "doc": "The text of an action button. NULL: none."},
+      {"name": "actionLabelLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "actionName", "type": "const char*", "array": null, "len": "actionNameLength", "nullable": true, "doc": "The action its action button sends (event 'click'); the toast then closes."},
+      {"name": "actionNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "onEvent", "type": "const char*", "array": null, "len": "onEventLength", "nullable": true, "doc": "The action sent with the event 'click' when the toast is clicked, and 'close' when it closes. The payload of 'close' says why: close, escape, swipe, timeout, clear, action, limit or app. NULL: none."},
+      {"name": "onEventLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfShowToast", "group": "ui.toasts", "method": "show", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Show a short notice at a corner of the window (see rfSetToastPlacement). Toasts with the same group lie in one pile. The pointer over a toast pauses its timer; its close button, Escape and a swipe towards the edge close it.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "text", "type": "const char*", "dir": "in", "len": "textLength", "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "textLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "kind", "type": "RfToastKind", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "timeoutMs", "type": "uint32_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "actionLabel", "type": "const char*", "dir": "in", "len": "actionLabelLength", "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "actionLabelLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "actionName", "type": "const char*", "dir": "in", "len": "actionNameLength", "optional": true, "nullable": false, "life": null, "destroy": null, "doc": ""},
-      {"name": "actionNameLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfToastInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pToast", "type": "RfNode*", "dir": "out", "len": null, "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "The toast's node, for rfDismissToast."}
     ]},
-    {"kind": "function", "name": "rfDismissToast", "group": "node.controls", "method": "dismissToast", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Close a toast now.", "params": [
+    {"kind": "function", "name": "rfClearToasts", "group": "ui.toasts", "method": "clear", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Close every toast of a group (its pile), or every toast. Their onEvent action gets 'close' with the payload 'clear'.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "group", "type": "const char*", "dir": "in", "len": "groupLength", "optional": true, "nullable": false, "life": null, "destroy": null, "doc": "The group key. NULL: every toast."},
+      {"name": "groupLength", "type": "size_t", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetToastPlacement", "group": "ui.toasts", "method": "setPlacement", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Show the toasts at a corner or edge of the window: sets the placement of the toaster (the toast-stack node, made at the root when the markup has none).", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "placement", "type": "RfToastPlacement", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfDismissToast", "group": "node.controls", "method": "dismissToast", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": "widgets", "doc": "Close a toast now. Its onEvent action gets 'close' with the payload 'app'.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "toast", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},

@@ -239,12 +239,33 @@ fn context_menus_toasts_and_languages() {
         let (t, tl) = s("Saved");
         let (al, all) = s("Undo");
         let (an, anl) = s("edit.undo");
+        let (ev, evl) = s("saved");
+        let mut info: RfToastInfo = std::mem::zeroed();
+        info.sType = RF_STRUCTURE_TYPE_TOAST_INFO;
+        (info.text, info.textLength, info.kind) = (t, tl, RF_TOAST_SUCCESS);
+        (info.actionLabel, info.actionLabelLength, info.actionName, info.actionNameLength) = (al, all, an, anl);
+        (info.onEvent, info.onEventLength) = (ev, evl);
         let mut toast = 0;
-        assert_eq!(rfShowToast(ctx, t, tl, RF_TOAST_SUCCESS, 0, al, all, an, anl, &mut toast), RF_SUCCESS, "{}", last_error());
+        assert_eq!(rfShowToast(ctx, &info, &mut toast), RF_SUCCESS, "{}", last_error());
         assert_ne!(toast, 0);
-        assert_eq!(rfShowToast(ctx, t, tl, 99, 0, std::ptr::null(), 0, std::ptr::null(), 0, std::ptr::null_mut()), RF_ERROR_INVALID_ARGUMENT);
+        let bad = RfToastInfo { kind: 99, ..info };
+        assert_eq!(rfShowToast(ctx, &bad, std::ptr::null_mut()), RF_ERROR_INVALID_ARGUMENT);
+        let bad = RfToastInfo { sType: RF_STRUCTURE_TYPE_ACTION, ..info };
+        assert_eq!(rfShowToast(ctx, &bad, std::ptr::null_mut()), RF_ERROR_INVALID_ARGUMENT, "sType");
+        assert_eq!(rfShowToast(ctx, std::ptr::null(), std::ptr::null_mut()), RF_ERROR_INVALID_ARGUMENT, "no info");
         assert_eq!(rfDismissToast(ctx, toast), RF_SUCCESS);
         assert_eq!(rfDismissToast(ctx, toast), RF_ERROR_INVALID_HANDLE, "closing already");
+        // a pile of one group, cleared by its key; the placement
+        let (g, gl) = s("mail");
+        (info.group, info.groupLength) = (g, gl);
+        for _ in 0..3 {
+            assert_eq!(rfShowToast(ctx, &info, std::ptr::null_mut()), RF_SUCCESS, "{}", last_error());
+        }
+        assert_eq!(rfSetToastPlacement(ctx, RF_TOAST_PLACEMENT_TOP_CENTER), RF_SUCCESS, "{}", last_error());
+        assert_eq!(rfSetToastPlacement(ctx, 42), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfSetToastPlacement(ctx, RF_TOAST_PLACEMENT_DEFAULT), RF_SUCCESS);
+        assert_eq!(rfClearToasts(ctx, g, gl), RF_SUCCESS, "{}", last_error());
+        assert_eq!(rfClearToasts(ctx, std::ptr::null(), 0), RF_SUCCESS, "every toast");
 
         // two language tables; switching back needs no table
         let (en, enl) = s("en");
