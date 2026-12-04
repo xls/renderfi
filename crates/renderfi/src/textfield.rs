@@ -366,9 +366,11 @@ impl TextAt {
 pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayout, edit: Option<EditView>, scroll: &std::collections::HashMap<NodeId, (f32, f32)>, at: TextAt, op: f32, moving: bool) {
     let (cx, cy) = at.screen();
     let (origin, (rx, ry)) = (at.origin(), at.rel());
-    // the placeholder: its own color (::placeholder), else the text color faded
-    let own_placeholder = l.placeholder && l.style.text.rare != 0 && l.style.text.rare().placeholder_color >> 24 != 0;
-    let op = if l.placeholder && !own_placeholder { op * 0.45 } else { op };
+    // the placeholder: in its own look (::placeholder, placeholder.rs)
+    let look = l.placeholder_look();
+    // (its background is not faded: only a text with no color of its own is)
+    let bg_op = look.map_or(op, |ph| op * ph.opacity);
+    let op = look.map_or(op, |ph| ph.opacity(op));
     // what is behind selected text (::selection), else the text color at 30%
     let rare = if l.style.text.rare != 0 { l.style.text.rare() } else { Default::default() };
     let selection = |color: u32| selection_fill_of(rare.selection_background, color, op);
@@ -468,10 +470,25 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
             continue;
         }
         let glyphs = &p.layout.glyphs[lines[i0].glyph_start..lines[i1 - 1].glyph_end];
-        if own_placeholder {
-            let color = with_opacity(l.style.text.rare().placeholder_color, op);
-            let glyph = |g: &PositionedGlyph| GlyphInstance { font: g.font, glyph: g.glyph, x: gx + g.x, y: gy + p.top + g.y, size: g.size };
-            dl.glyphs_at(color, origin, glyphs.iter().map(glyph).collect(), frame.text_render(&l.style.text, color, moving));
+        if let Some(ph) = &look {
+            // its background: behind its lines, as wide as the field (the
+            // placeholder of the web is a block)
+            if ph.background >> 24 != 0 {
+                let fill = Fill::Solid(with_opacity(ph.background, bg_op));
+                for ln in &lines[i0..i1] {
+                    dl.rect(Rect::new(view.x, oy + p.top + ln.top, view.width.max(b.width), ln.height), 0.0, fill);
+                }
+            }
+            let all: Vec<GlyphInstance> = glyphs.iter().map(|g| GlyphInstance { font: g.font, glyph: g.glyph, x: gx + g.x, y: gy + p.top + g.y, size: g.size }).collect();
+            // (text-shadow: the last one at the bottom)
+            if !ph.text.shadows.is_none() {
+                for sh in ph.text.shadows.visible().iter().rev() {
+                    let color = with_opacity(sh.color, op);
+                    dl.text_shadow(color, origin, &all, frame.text_render(&ph.text, color, moving), sh.dx, sh.dy, sh.blur);
+                }
+            }
+            let color = with_opacity(ph.text.color, op);
+            dl.glyphs_at(color, origin, all, frame.text_render(&ph.text, color, moving));
             continue;
         }
         paint_glyphs(frame, dl, l, glyphs, origin, (gx, gy + p.top), p.start, b.colored, op, moving);
@@ -484,6 +501,12 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
         && let Some(doc) = frame.fields.doc_of(l.id)
     {
         paint_underlines(dl, b, doc, (top, bottom), (ox, oy), color, op);
+    }
+    // the text-decoration of the placeholder
+    if look.is_some()
+        && let Some(lines) = &l.decorations
+    {
+        paint_decorations(frame, dl, l, lines, (ox, oy), op);
     }
     if let Some(e) = edit {
         if e.preedit > 0 {
