@@ -8,12 +8,15 @@
 // The UI fragment shader for WebGPU (rf-webgpu).
 //
 // Variants: WGSL has no preprocessor, so rf-webgpu cuts the source itself
-// (`rf_webgpu::shaders::variant`). There are three, as in the GLSL:
+// (`rf_webgpu::shaders::variant`). There are four, as in the GLSL:
 //   - plain: nearly every batch.
 //   - TRANSFORMS: the lines between `// #ifdef TRANSFORMS` and `// #endif`
-//     are only in this variant and the next.
+//     are only in this variant and the next two.
 //   - EFFECTS: the lines between `// #ifdef EFFECTS` and `// #endif` are
-//     only in this variant. It has the TRANSFORMS lines too.
+//     only in this variant. It has the TRANSFORMS and the POOL lines too.
+//   - FILTERS (the steps of SVG filter graphs): the lines between
+//     `// #ifdef FILTERS` and `// #endif`, with the TRANSFORMS and the POOL
+//     lines.
 // The LCD parts of the GLSL are not here: LCD text needs dual-source
 // blending, which is an optional feature of WebGPU, and a browser does not
 // tell the layout of the screen's stripes. rf-webgpu never asks for LCD text.
@@ -398,7 +401,10 @@ const FLAG_DEVICE: u32 = 0x200u; // read u_color by device pixel, also inside a 
 const FLAG_RADII: u32 = 0x400u; // the shape has a radius per corner: across in rest, down in round_space
 const FLAG_OPERATOR: u32 = 0x800u; // with FLAG_BACKDROP: the low four bits are a Porter-Duff operator
 const FLAG_DOWN: u32 = 1u; // KIND_BLUR: down (else across)
+// #endif
 
+// #ifdef POOL
+// ---- pool textures and colors (EFFECTS and FILTERS) ---------------------------
 // The texel `t` of a picture in a pool texture. `texels` (x0 y0 x1 y1) are
 // the ones that count. `origin`: where the picture's texel (0, 0) is in the
 // texture (a picture can be a part of a texture: a sheet of small layers,
@@ -421,42 +427,6 @@ fn pool_color(page: texture_2d<f32>, at: vec2f, texels: vec4f, clamp_edge: bool,
     let top: vec4f = mix(pool_texel(page, base, count, clamp_edge, origin), pool_texel(page, base + vec2i(1, 0), count, clamp_edge, origin), w.x);
     let bottom: vec4f = mix(pool_texel(page, base + vec2i(0, 1), count, clamp_edge, origin), pool_texel(page, base + vec2i(1, 1), count, clamp_edge, origin), w.x);
     return mix(top, bottom, w.y);
-}
-
-// One pass of the Gaussian: taps at whole texels, weights that sum to 1.
-// Where all taps are inside the texels that count, two neighbour taps are
-// one read with the bilinear filtering of the sampler, at the place
-// between them that gives each its weight: about half the reads. Near the
-// edge each tap is read alone. `texel_size` is one over the texture's size.
-fn blur_pass(texel: vec2i, flags: u32, texel_size: vec2f) -> vec4f {
-    let sigma: f32 = v_shape.x;
-    let reach: i32 = i32(ceil(3.0 * sigma));
-    let dir: vec2i = select(vec2i(1, 0), vec2i(0, 1), (flags & FLAG_DOWN) != 0u);
-    let k: f32 = -1.0 / (2.0 * sigma * sigma);
-    var sum: vec4f = vec4f(0.0);
-    var total: f32 = 0.0;
-    let far: vec2f = vec2f(dir) * f32(reach + 1);
-    if (all(vec2f(texel) - far >= v_rect.xy) && all(vec2f(texel) + far < v_rect.zw)) {
-        let center: vec2f = vec2f(texel) + 0.5;
-        sum = textureLoad(u_color, texel, 0);
-        total = 1.0;
-        for (var i: i32 = 1; i <= reach; i += 2) {
-            let a: f32 = exp(f32(i * i) * k);
-            let b: f32 = select(0.0, exp(f32((i + 1) * (i + 1)) * k), i < reach);
-            let shift: vec2f = vec2f(dir) * (f32(i) + b / (a + b));
-            sum += (textureSampleLevel(u_color, u_linear, (center + shift) * texel_size, 0.0) + textureSampleLevel(u_color, u_linear, (center - shift) * texel_size, 0.0)) * (a + b);
-            total += 2.0 * (a + b);
-        }
-        return sum / total;
-    }
-    let texels: vec4i = vec4i(v_rect);
-    let clamp_edge: bool = (flags & FLAG_CLAMP) != 0u;
-    for (var i: i32 = -reach; i <= reach; i++) {
-        let weight: f32 = exp(f32(i * i) * k);
-        sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge, vec2i(0)) * weight;
-        total += weight;
-    }
-    return sum / total;
 }
 
 // A colour matrix on a premultiplied color: `m` holds four rows of factors
@@ -562,6 +532,44 @@ fn blend_onto(mode: u32, src: vec4f, dst: vec4f) -> vec4f {
     let cb: vec3f = select(vec3f(0.0), min(dst.rgb / dst.a, vec3f(1.0)), dst.a > 0.0);
     let color: vec3f = src.rgb * (1.0 - dst.a) + dst.rgb * (1.0 - src.a) + src.a * dst.a * blend_function(mode, cb, cs);
     return vec4f(color, src.a + dst.a - src.a * dst.a);
+}
+// #endif
+
+// #ifdef EFFECTS
+// One pass of the Gaussian: taps at whole texels, weights that sum to 1.
+// Where all taps are inside the texels that count, two neighbour taps are
+// one read with the bilinear filtering of the sampler, at the place
+// between them that gives each its weight: about half the reads. Near the
+// edge each tap is read alone. `texel_size` is one over the texture's size.
+fn blur_pass(texel: vec2i, flags: u32, texel_size: vec2f) -> vec4f {
+    let sigma: f32 = v_shape.x;
+    let reach: i32 = i32(ceil(3.0 * sigma));
+    let dir: vec2i = select(vec2i(1, 0), vec2i(0, 1), (flags & FLAG_DOWN) != 0u);
+    let k: f32 = -1.0 / (2.0 * sigma * sigma);
+    var sum: vec4f = vec4f(0.0);
+    var total: f32 = 0.0;
+    let far: vec2f = vec2f(dir) * f32(reach + 1);
+    if (all(vec2f(texel) - far >= v_rect.xy) && all(vec2f(texel) + far < v_rect.zw)) {
+        let center: vec2f = vec2f(texel) + 0.5;
+        sum = textureLoad(u_color, texel, 0);
+        total = 1.0;
+        for (var i: i32 = 1; i <= reach; i += 2) {
+            let a: f32 = exp(f32(i * i) * k);
+            let b: f32 = select(0.0, exp(f32((i + 1) * (i + 1)) * k), i < reach);
+            let shift: vec2f = vec2f(dir) * (f32(i) + b / (a + b));
+            sum += (textureSampleLevel(u_color, u_linear, (center + shift) * texel_size, 0.0) + textureSampleLevel(u_color, u_linear, (center - shift) * texel_size, 0.0)) * (a + b);
+            total += 2.0 * (a + b);
+        }
+        return sum / total;
+    }
+    let texels: vec4i = vec4i(v_rect);
+    let clamp_edge: bool = (flags & FLAG_CLAMP) != 0u;
+    for (var i: i32 = -reach; i <= reach; i++) {
+        let weight: f32 = exp(f32(i * i) * k);
+        sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge, vec2i(0)) * weight;
+        total += weight;
+    }
+    return sum / total;
 }
 
 // ---- styled boxes and box shadows ---------------------------------------------
@@ -1041,7 +1049,394 @@ fn line_coverage(p: vec2f, f: u32) -> f32 {
     }
     return c;
 }
+// #endif
 
+// #ifdef FILTERS
+// ---- SVG filter primitives (KIND_FILTER) --------------------------------------
+// (Not inside the EFFECTS part: the parts of the variants do not nest,
+// see rf-webgpu's `shaders::cut`.)
+// One step of a filter graph: what `filter_graph::run` does on the CPU
+// (rf-render/src/filter_graph.rs, `Op`; the passes are made in
+// rf-render/src/gpu/graph.rs). The blend is off: the step writes its
+// rectangle of a cleared pool texture.
+//
+// v_texel.x is the clip table entry with the step's parameters:
+//   bounds, round_rect: the first input (u_color): from a pixel to its texel
+//     (scale x y, offset x y), and the texels its picture holds
+//   local, transform: the same for the second input (u_mask)
+//   rest, round_space: the pixels of the first and of the second input that count
+//   round_rest, cut: numbers of the step
+// Longer lists of numbers are in the entries after it. v_texel.y is the
+// step and its flags, v_shape holds two more numbers.
+
+const KIND_FILTER: u32 = 14u;
+const STEP_MASK: u32 = 0xFu;
+const STEP_COPY: u32 = 0u;
+const STEP_TILE: u32 = 1u;
+const STEP_FLOOD: u32 = 2u;
+const STEP_MATRIX: u32 = 3u;
+const STEP_TRANSFER: u32 = 4u;
+const STEP_COMPOSITE: u32 = 5u;
+const STEP_BLEND: u32 = 6u;
+const STEP_DISPLACE: u32 = 7u;
+const STEP_TURBULENCE: u32 = 8u;
+const STEP_MORPH: u32 = 9u;
+const STEP_CONVOLVE: u32 = 10u;
+const STEP_LIGHT: u32 = 11u;
+const IN0_LINEAR: u32 = 0x10u; // the first input: sRGB to linear
+const IN0_SRGB: u32 = 0x20u; // the first input: linear to sRGB
+const IN1_LINEAR: u32 = 0x40u; // the same for the second input
+const IN1_SRGB: u32 = 0x80u;
+const IN0_CLAMP: u32 = 0x100u; // outside the pixels that count: the nearest one (else transparent)
+const IN1_CLAMP: u32 = 0x200u;
+const STEP_A: u32 = 0x400u; // morphology: dilate; turbulence: fractal noise; kernel: keep the alpha; light: specular
+const STEP_B: u32 = 0x800u; // morphology: down; turbulence: stitch the tiles
+
+fn srgb_to_linear(c: vec3f) -> vec3f {
+    return mix(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, step(c, vec3f(0.04045)));
+}
+
+fn linear_to_srgb(c: vec3f) -> vec3f {
+    return mix(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, step(c, vec3f(0.0031308)));
+}
+
+// A premultiplied color in the other color space.
+fn filter_convert(c: vec4f, to_lin: bool, to_srgb: bool) -> vec4f {
+    if ((!to_lin && !to_srgb) || c.a <= 0.0) {
+        return c;
+    }
+    var s: vec3f = min(c.rgb / c.a, vec3f(1.0));
+    if (to_lin) {
+        s = srgb_to_linear(s);
+    } else {
+        s = linear_to_srgb(s);
+    }
+    return vec4f(s * c.a, c.a);
+}
+
+// The straight color of a premultiplied one.
+fn filter_straight(c: vec4f) -> vec4f {
+    return vec4f(select(vec3f(0.0), min(c.rgb / c.a, vec3f(1.0)), c.a > 0.0), c.a);
+}
+
+// The first input at the point `q` of the step's picture (pixel centers
+// are at .5), with bilinear filtering.
+fn filter_first(q: vec2f, e: Clip, flags: u32) -> vec4f {
+    let r: vec4f = e.rest;
+    let clamp_edge: bool = (flags & IN0_CLAMP) != 0u;
+    var at: vec2f = q;
+    if (clamp_edge) {
+        at = clamp(q, r.xy + 0.5, max(r.zw - 0.5, r.xy + 0.5));
+    } else if (q.x < r.x || q.y < r.y || q.x >= r.z || q.y >= r.w) {
+        return vec4f(0.0);
+    }
+    return filter_convert(pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, clamp_edge, vec2i(0)), (flags & IN0_LINEAR) != 0u, (flags & IN0_SRGB) != 0u);
+}
+
+// The second input at `q`.
+fn filter_second(q: vec2f, e: Clip, flags: u32) -> vec4f {
+    let r: vec4f = e.round_space;
+    let clamp_edge: bool = (flags & IN1_CLAMP) != 0u;
+    var at: vec2f = q;
+    if (clamp_edge) {
+        at = clamp(q, r.xy + 0.5, max(r.zw - 0.5, r.xy + 0.5));
+    } else if (q.x < r.x || q.y < r.y || q.x >= r.z || q.y >= r.w) {
+        return vec4f(0.0);
+    }
+    return filter_convert(pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, clamp_edge, vec2i(0)), (flags & IN1_LINEAR) != 0u, (flags & IN1_SRGB) != 0u);
+}
+
+fn filter_pick(v: vec4f, i: u32) -> f32 {
+    return select(select(select(v.w, v.z, i == 2u), v.y, i == 1u), v.x, i == 0u);
+}
+
+// One of the eight `vec4` of a clip table entry.
+fn filter_row(c: Clip, row: u32) -> vec4f {
+    if (row == 0u) {
+        return c.bounds;
+    } else if (row == 1u) {
+        return c.round_rect;
+    } else if (row == 2u) {
+        return c.local;
+    } else if (row == 3u) {
+        return c.transform;
+    } else if (row == 4u) {
+        return c.rest;
+    } else if (row == 5u) {
+        return c.round_space;
+    } else if (row == 6u) {
+        return c.round_rest;
+    }
+    return c.cut;
+}
+
+// Number `k` of a list of numbers that starts at the entry `first`
+// (32 numbers in an entry).
+fn filter_number(first: u32, k: u32) -> f32 {
+    return filter_pick(filter_row(clips[first + (k >> 5u)], (k >> 2u) & 7u), k & 3u);
+}
+
+// One function of a component transfer. The entry holds: the kind
+// (1 table, 2 discrete, 3 linear, 4 gamma), three numbers, then the table.
+fn filter_transfer(c: f32, entry: u32) -> f32 {
+    let t: vec4f = clips[entry].bounds;
+    if (t.x == 1.0) {
+        let pos: f32 = c * (t.y - 1.0);
+        let k: f32 = max(min(floor(pos), t.y - 2.0), 0.0);
+        return mix(filter_number(entry, 4u + u32(k)), filter_number(entry, 5u + u32(k)), pos - k);
+    } else if (t.x == 2.0) {
+        return filter_number(entry, 4u + u32(max(min(floor(c * t.y), t.y - 1.0), 0.0)));
+    } else if (t.x == 3.0) {
+        return t.y * c + t.z;
+    } else if (t.x == 4.0) {
+        return t.y * pow(c, t.z) + t.w;
+    }
+    return c;
+}
+
+// feComposite: 0 over, 1 in, 2 out, 3 atop, 4 xor, 5 lighter, 6 arithmetic.
+fn filter_composite(op: u32, a: vec4f, b: vec4f, k: vec4f) -> vec4f {
+    if (op == 0u) {
+        return a + b * (1.0 - a.a);
+    } else if (op == 1u) {
+        return a * b.a;
+    } else if (op == 2u) {
+        return a * (1.0 - b.a);
+    } else if (op == 3u) {
+        return a * b.a + b * (1.0 - a.a);
+    } else if (op == 4u) {
+        return a * (1.0 - b.a) + b * (1.0 - a.a);
+    } else if (op == 5u) {
+        return min(a + b, vec4f(1.0));
+    }
+    let c: vec4f = clamp(k.x * a * b + k.y * a + k.z * b + k.w, vec4f(0.0), vec4f(1.0));
+    return vec4f(min(c.rgb, vec3f(c.a)), c.a);
+}
+
+// The lattice of the noise: 256 numbers from the entry `tables` on.
+fn filter_lattice(tables: u32, v: i32) -> i32 {
+    return i32(filter_number(tables, u32(v & 255)));
+}
+
+// The gradients of the four color channels at the lattice point `b`,
+// each times `r`. Eight entries after `tables` the gradients start: four
+// lattice points in an entry, two `vec4` each (x y of two channels).
+fn filter_gradient(tables: u32, b: i32, r: vec2f) -> vec4f {
+    let corner: u32 = u32(b);
+    let g: Clip = clips[tables + 8u + (corner >> 2u)];
+    let row: u32 = (corner & 3u) * 2u;
+    let low: vec4f = filter_row(g, row);
+    let high: vec4f = filter_row(g, row + 1u);
+    return vec4f(dot(low.xy, r), dot(low.zw, r), dot(high.xy, r), dot(high.zw, r));
+}
+
+// feTurbulence (the reference code of SVG 1.1; the wrap of stitched tiles
+// is compared before the lattice point is cut to 0..255, as browsers do).
+fn filter_turbulence(p: vec2f, e: Clip, flags: u32, tables: u32) -> vec4f {
+    var v: vec2f = (p - e.round_rest.xy) * e.round_rest.zw;
+    var stitch: vec4f = e.cut;
+    let fractal: bool = (flags & STEP_A) != 0u;
+    let stitching: bool = (flags & STEP_B) != 0u;
+    let octaves: i32 = i32(v_shape.x);
+    var sum: vec4f = vec4f(0.0);
+    var ratio: f32 = 1.0;
+    for (var octave: i32 = 0; octave < octaves; octave++) {
+        let t: vec2f = v + 4096.0;
+        let whole: vec2f = floor(t);
+        var bx0: i32 = i32(whole.x);
+        var by0: i32 = i32(whole.y);
+        var bx1: i32 = bx0 + 1;
+        var by1: i32 = by0 + 1;
+        let r0: vec2f = t - whole;
+        let r1: vec2f = r0 - 1.0;
+        if (stitching) {
+            let wrap_x: i32 = i32(stitch.x);
+            let wrap_y: i32 = i32(stitch.y);
+            let tile_w: i32 = i32(stitch.z);
+            let tile_h: i32 = i32(stitch.w);
+            if (bx0 >= wrap_x) {
+                bx0 -= tile_w;
+            }
+            if (bx1 >= wrap_x) {
+                bx1 -= tile_w;
+            }
+            if (by0 >= wrap_y) {
+                by0 -= tile_h;
+            }
+            if (by1 >= wrap_y) {
+                by1 -= tile_h;
+            }
+        }
+        let i: i32 = filter_lattice(tables, bx0);
+        let j: i32 = filter_lattice(tables, bx1);
+        let b00: i32 = filter_lattice(tables, i + by0);
+        let b10: i32 = filter_lattice(tables, j + by0);
+        let b01: i32 = filter_lattice(tables, i + by1);
+        let b11: i32 = filter_lattice(tables, j + by1);
+        let sx: f32 = r0.x * r0.x * (3.0 - 2.0 * r0.x);
+        let sy: f32 = r0.y * r0.y * (3.0 - 2.0 * r0.y);
+        let top: vec4f = mix(filter_gradient(tables, b00, r0), filter_gradient(tables, b10, vec2f(r1.x, r0.y)), sx);
+        let bottom: vec4f = mix(filter_gradient(tables, b01, vec2f(r0.x, r1.y)), filter_gradient(tables, b11, r1), sx);
+        let n: vec4f = mix(top, bottom, sy);
+        if (fractal) {
+            sum += n / ratio;
+        } else {
+            sum += abs(n) / ratio;
+        }
+        v = v * 2.0;
+        ratio = ratio * 2.0;
+        stitch = vec4f(2.0 * stitch.x - 4096.0, 2.0 * stitch.y - 4096.0, stitch.z * 2.0, stitch.w * 2.0);
+    }
+    if (fractal) {
+        sum = (sum + 1.0) * 0.5;
+    }
+    sum = clamp(sum, vec4f(0.0), vec4f(1.0));
+    return vec4f(sum.rgb * sum.a, sum.a);
+}
+
+// feMorphology, one direction: the smallest or the largest of each channel.
+fn filter_morph(t: vec2i, e: Clip, flags: u32) -> vec4f {
+    let radius: i32 = i32(e.round_rest.x);
+    let dilate: bool = (flags & STEP_A) != 0u;
+    let dir: vec2i = select(vec2i(1, 0), vec2i(0, 1), (flags & STEP_B) != 0u);
+    let texels: vec4i = vec4i(e.rest);
+    var v: vec4f = select(vec4f(1.0), vec4f(0.0), dilate);
+    for (var i: i32 = -radius; i <= radius; i++) {
+        let s: vec4f = pool_texel(u_color, t + dir * i, texels, false, vec2i(0));
+        if (dilate) {
+            v = max(v, s);
+        } else {
+            v = min(v, s);
+        }
+    }
+    return v;
+}
+
+// feConvolveMatrix. round_rest: the order and the target; cut: the
+// divisor, the bias and the edge mode (0 duplicate, 1 wrap, 2 none). The
+// kernel is in the entries from `cells` on.
+fn filter_convolve(t: vec2i, e: Clip, flags: u32, cells: u32) -> vec4f {
+    let order: vec2i = vec2i(e.round_rest.xy);
+    let anchor: vec2i = vec2i(e.round_rest.zw);
+    let edge: i32 = i32(e.cut.z);
+    let keep_alpha: bool = (flags & STEP_A) != 0u;
+    let texels: vec4i = vec4i(e.rest);
+    let extent: vec2i = max(texels.zw - texels.xy, vec2i(1));
+    var sum: vec4f = vec4f(0.0);
+    for (var j: i32 = 0; j < order.y; j++) {
+        for (var i: i32 = 0; i < order.x; i++) {
+            var at: vec2i = t + vec2i(i, j) - anchor;
+            if (edge == 1) {
+                let d: vec2i = at - texels.xy;
+                at = texels.xy + d - extent * vec2i(floor(vec2f(d) / vec2f(extent)));
+            }
+            var s: vec4f = pool_texel(u_color, at, texels, edge == 0, vec2i(0));
+            if (keep_alpha) {
+                s = filter_straight(s);
+            }
+            sum += s * filter_number(cells, u32((order.y - 1 - j) * order.x + (order.x - 1 - i)));
+        }
+    }
+    let c: vec4f = clamp(sum / e.cut.x + e.cut.y, vec4f(0.0), vec4f(1.0));
+    if (keep_alpha) {
+        let alpha: f32 = pool_texel(u_color, t, texels, false, vec2i(0)).a;
+        return vec4f(c.rgb * alpha, alpha);
+    }
+    return vec4f(min(c.rgb, vec3f(c.a)), c.a);
+}
+
+fn filter_alpha(t: vec2i, texels: vec4i) -> f32 {
+    return pool_texel(u_color, t, texels, true, vec2i(0)).a;
+}
+
+// feDiffuseLighting and feSpecularLighting. The entry `light` holds:
+//   bounds: the surface scale, the constant, the exponent, the kind of
+//     light (0 distant, 1 point, 2 spot)
+//   round_rect: the light's color, the spot's exponent
+//   local: the light's position (a distant light: the direction to it),
+//     the cosine of the spot's cone
+//   transform: the direction the spot points in
+fn filter_light(p: vec2f, e: Clip, flags: u32, light: u32) -> vec4f {
+    let l: Clip = clips[light];
+    let t: vec2i = vec2i(p);
+    let texels: vec4i = vec4i(e.rest);
+    let a00: f32 = filter_alpha(t + vec2i(-1, -1), texels);
+    let a10: f32 = filter_alpha(t + vec2i(0, -1), texels);
+    let a20: f32 = filter_alpha(t + vec2i(1, -1), texels);
+    let a01: f32 = filter_alpha(t + vec2i(-1, 0), texels);
+    let a11: f32 = filter_alpha(t, texels);
+    let a21: f32 = filter_alpha(t + vec2i(1, 0), texels);
+    let a02: f32 = filter_alpha(t + vec2i(-1, 1), texels);
+    let a12: f32 = filter_alpha(t + vec2i(0, 1), texels);
+    let a22: f32 = filter_alpha(t + vec2i(1, 1), texels);
+    let nx: f32 = (a20 + 2.0 * a21 + a22) - (a00 + 2.0 * a01 + a02);
+    let ny: f32 = (a02 + 2.0 * a12 + a22) - (a00 + 2.0 * a10 + a20);
+    let surface: f32 = l.bounds.x;
+    let n: vec3f = normalize(vec3f(-surface * nx * 0.25, -surface * ny * 0.25, 1.0));
+    var dir: vec3f = l.local.xyz;
+    var color: vec3f = l.round_rect.rgb;
+    if (l.bounds.w != 0.0) {
+        dir = normalize(l.local.xyz - vec3f(p, surface * a11));
+        if (l.bounds.w == 2.0) {
+            let d: f32 = -dot(dir, l.transform.xyz);
+            var k: f32 = 0.0;
+            if (d > 0.0 && d >= l.local.w) {
+                k = pow(d, l.round_rect.w);
+            }
+            color = color * k;
+        }
+    }
+    if ((flags & STEP_A) != 0u) {
+        let h: vec3f = normalize(dir + vec3f(0.0, 0.0, 1.0));
+        let c: vec3f = clamp(color * (l.bounds.y * pow(max(dot(n, h), 0.0), l.bounds.z)), vec3f(0.0), vec3f(1.0));
+        return vec4f(c, max(c.r, max(c.g, c.b)));
+    }
+    return vec4f(clamp(color * (l.bounds.y * max(dot(n, dir), 0.0)), vec3f(0.0), vec3f(1.0)), 1.0);
+}
+
+// A step of a filter graph at the pixel center `p`.
+fn filter_step(p: vec2f, flags: u32) -> vec4f {
+    if (p.x < v_rect.x || p.y < v_rect.y || p.x >= v_rect.z || p.y >= v_rect.w) {
+        return vec4f(0.0);
+    }
+    let index: u32 = u32(v_texel.x);
+    let e: Clip = clips[index];
+    let what: u32 = flags & STEP_MASK;
+    if (what == STEP_COPY) {
+        return filter_first(p, e, flags);
+    } else if (what == STEP_TILE) {
+        let extent: vec2f = e.round_rest.zw - e.round_rest.xy;
+        let d: vec2f = p - e.round_rest.xy;
+        return filter_first(e.round_rest.xy + d - extent * floor(d / extent), e, flags);
+    } else if (what == STEP_FLOOD) {
+        return e.round_rest;
+    } else if (what == STEP_MATRIX) {
+        return color_matrix(filter_first(p, e, flags), clips[index + 1u]);
+    } else if (what == STEP_TRANSFER) {
+        let s: vec4f = filter_straight(filter_first(p, e, flags));
+        let o: vec4f = clamp(vec4f(filter_transfer(s.r, index + 1u), filter_transfer(s.g, index + 2u), filter_transfer(s.b, index + 3u), filter_transfer(s.a, index + 4u)), vec4f(0.0), vec4f(1.0));
+        return vec4f(o.rgb * o.a, o.a);
+    } else if (what == STEP_COMPOSITE) {
+        return filter_composite(u32(v_shape.x), filter_first(p, e, flags), filter_second(p, e, flags), e.round_rest);
+    } else if (what == STEP_BLEND) {
+        return blend_onto(u32(v_shape.x), filter_first(p, e, flags), filter_second(p, e, flags));
+    } else if (what == STEP_DISPLACE) {
+        let s: vec4f = filter_straight(filter_second(p, e, flags));
+        let channels: u32 = u32(v_shape.x);
+        let d: vec2f = vec2f(filter_pick(s, channels & 3u), filter_pick(s, channels >> 2u)) - 0.5;
+        return filter_first(p + e.round_rest.x * d, e, flags);
+    } else if (what == STEP_TURBULENCE) {
+        return filter_turbulence(p, e, flags, index + 1u);
+    } else if (what == STEP_MORPH) {
+        return filter_morph(vec2i(p), e, flags);
+    } else if (what == STEP_CONVOLVE) {
+        return filter_convolve(vec2i(p), e, flags, index + 1u);
+    }
+    return filter_light(p, e, flags, index + 1u);
+}
+// #endif
+
+// #ifdef EFFECTS
 // An effect instance: v_texel.x is the index of its parameters in the clip
 // table, v_texel.y its flags.
 fn effect(p: vec2f) -> vec4f {
@@ -1128,6 +1523,12 @@ fn main(in: Varyings) -> @location(0) vec4f {
     v_origin = in.v_origin;
     var out_color: vec4f;
     let p: vec2f = in.position.xy - v_origin; // the pixel center, in the pixels of the instance's group
+// #ifdef FILTERS
+    if ((v_kind & 0xFFu) == KIND_FILTER) {
+        out_color = filter_step(p, u32(v_texel.y));
+        return out_color;
+    }
+// #endif
 // #ifdef EFFECTS
     if ((v_kind & 0xFFu) >= KIND_LAYER) {
         // (some effect instances are drawn with the blend off: no pixel is written)

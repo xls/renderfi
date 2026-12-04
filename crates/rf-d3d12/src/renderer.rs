@@ -205,6 +205,7 @@ impl D3d12Device {
             PipelineKind::Transforms => &shaders::UI_PIXEL_TRANSFORMS,
             PipelineKind::Lcd => &shaders::UI_PIXEL_LCD,
             PipelineKind::Effects | PipelineKind::Replace => &shaders::UI_PIXEL_EFFECTS,
+            PipelineKind::Filter => &shaders::UI_PIXEL_FILTERS,
         };
         if self.pixel_shaders[kind as usize].is_none() {
             self.pixel_shaders[kind as usize] = Some(source.bytecode(self.gpu.debug)?);
@@ -230,7 +231,7 @@ impl D3d12Device {
             element(c"UV", 0, DXGI_FORMAT_R16G16_UINT, offset_of!(Instance, uv)),
         ];
         let mut blend = blend_state(kind == PipelineKind::Lcd);
-        if kind == PipelineKind::Replace {
+        if matches!(kind, PipelineKind::Replace | PipelineKind::Filter) {
             // the instance writes the final pixel
             blend.RenderTarget[0].BlendEnable = 0;
         }

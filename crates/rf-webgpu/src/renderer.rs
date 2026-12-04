@@ -164,7 +164,7 @@ pub struct WebGpuDevice {
     vertex: u32,
     /// The fragment shader variants: plain, then with transforms and with
     /// effects once a frame needs them.
-    fragments: [u32; 3],
+    fragments: [u32; 4],
     /// Group 0 (clips, viewport), 1 (mask page), 2 (color page and sampler).
     layouts: [u32; 3],
     pipeline_layout: u32,
@@ -233,6 +233,8 @@ impl WebGpuDevice {
             PipelineKind::Effects => (Variant::Effects, true),
             // the effect instance writes the final pixel
             PipelineKind::Replace => (Variant::Effects, false),
+            // a step of an SVG filter graph writes its pixels too
+            PipelineKind::Filter => (Variant::Filters, false),
         };
         let index = variant as usize;
         if self.fragments[index] == 0 {
@@ -310,7 +312,7 @@ unsafe impl rf_render::gpu::Device for WebGpuDevice {
         let empty = || Texture { texture: 0, view: 0, groups: [0; 2] };
         let mut device = WebGpuDevice {
             vertex: shader(shaders::variant(shaders::UI_VERTEX, Variant::Plain)),
-            fragments: [shader(shaders::variant(shaders::UI_FRAGMENT, Variant::Plain)), 0, 0],
+            fragments: [shader(shaders::variant(shaders::UI_FRAGMENT, Variant::Plain)), 0, 0, 0],
             layouts,
             pipeline_layout,
             sampler,

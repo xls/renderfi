@@ -16,11 +16,12 @@ use std::path::Path;
 #[path = "../rf-image/src/deflate.rs"]
 mod deflate;
 
-const SHADERS: [&str; 9] = [
+const SHADERS: [&str; 10] = [
     "ui.vert",
     "ui.frag",
     "ui.transform.frag",
     "ui.effects.frag",
+    "ui.filters.frag",
     "mesh3d.vert",
     "mesh3d.frag",
     "mesh3d.textured.frag",

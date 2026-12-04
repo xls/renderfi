@@ -26,6 +26,8 @@ compile ui.frag ui.transform.frag.spv "-DTRANSFORMS -DLCD"
 # invocation", a feature a device must turn on. For 1.2 it is a plain kill,
 # which every device runs.
 compile ui.frag ui.effects.frag.spv "-DEFFECTS -DLCD" vulkan1.2
+# the UI fragment shader for the steps of SVG filter graphs (see ui.frag)
+compile ui.frag ui.filters.frag.spv "-DFILTERS -DLCD" vulkan1.2
 # the 3D fragment shader for draws with a base color texture (see mesh3d.frag)
 compile mesh3d.frag mesh3d.textured.frag.spv -DTEXTURED
 # the 3D shaders for draws with a material (see mesh3d.material.frag); the

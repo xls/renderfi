@@ -208,6 +208,7 @@ pub const KIND_BLUR: u32 = 7;
 /// A flag added to a kind: `rect` (and `radius`, `border_width`) are in the
 /// local pixels of the group's transform, not in device pixels.
 pub const KIND_LOCAL: u32 = 0x100;
+pub use layers::KIND_FILTER;
 
 /// Flags added to `KIND_COLOR | KIND_LOCAL` for a tile of a large image: the
 /// tile shares this edge with the next tile. The atlas holds one more row
@@ -381,6 +382,9 @@ pub enum Effect {
     Over,
     /// The blend is off: the instance writes the final pixel.
     Replace,
+    /// A step of an SVG filter graph (`KIND_FILTER`, `graph.rs`): the
+    /// fragment shader built with `FILTERS`, the blend off.
+    Filter,
 }
 
 impl Batch {
@@ -576,6 +580,9 @@ pub struct BuildStats {
     /// and the texels they wrote.
     pub effect_passes: usize,
     pub effect_texels: u64,
+    /// Of `effect_passes`: the steps of SVG filter graphs
+    /// (`FilterOp::Graph`). A graph whose pictures are kept adds none.
+    pub filter_passes: usize,
     /// Instances that were not made again: they came from parts of the
     /// display list that the frame before had too (see `keep.rs`).
     pub kept_instances: usize,
@@ -898,6 +905,7 @@ impl Builder {
             layers_reused: self.fx.layers_reused,
             layers_in_sheets: self.fx.sheet_layers,
             effect_passes: self.fx.effect_passes,
+            filter_passes: self.fx.filter_passes,
             effect_texels: self.fx.effect_texels,
             kept_instances: self.keep.kept_instances(),
             stored_instances: self.keep.stored_instances(),
@@ -908,6 +916,9 @@ impl Builder {
         rf_trace::counter!("layers drawn", self.stats.layers_drawn);
         rf_trace::counter!("layers in sheets", self.stats.layers_in_sheets);
         rf_trace::counter!("effect passes", self.stats.effect_passes);
+        if self.stats.filter_passes > 0 {
+            rf_trace::counter!("filter passes", self.stats.filter_passes);
+        }
         self.frame()
     }
 
@@ -996,7 +1007,7 @@ impl Builder {
                     rest = inside[(end + 1).min(inside.len())..].iter();
                 }
                 Cmd::PopLayer => {}
-                Cmd::Backdrop { rect, radii, filter, cache } => self.backdrop(rect, radii, filter, *cache, off, scale),
+                Cmd::Backdrop { rect, radii, filter, cache } => self.backdrop(rect, radii, filter, *cache, off, fonts, scale),
                 Cmd::PushTransform3d { matrix, flatten, backface_hidden, animating, cut } => self.open_3d(matrix, *flatten, *backface_hidden, *animating, cut.as_deref(), off, scale),
                 Cmd::PopClip => {
                     if self.clip_stack.len() > 1 {

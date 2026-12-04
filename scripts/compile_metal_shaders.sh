@@ -26,6 +26,7 @@ compile ui.metal ui.metallib ""
 # the variants of the UI shaders (see the head of ui.metal)
 compile ui.metal ui.transform.metallib -DTRANSFORMS
 compile ui.metal ui.effects.metallib -DEFFECTS
+compile ui.metal ui.filters.metallib -DFILTERS
 compile ui.metal ui.lcd.metallib -DLCD
 compile mesh3d.metal mesh3d.metallib ""
 # the pixel shader of 3D materials (made by rf-shadergen)

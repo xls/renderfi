@@ -343,6 +343,13 @@ fn hash_filter(h: &mut Hash128, ops: &[FilterOp]) {
                 h.f32s(*blur, 3.0);
                 h.u32s(*color, 3);
             }
+            // (the id names the graph and its pictures)
+            FilterOp::Graph(g) => {
+                h.u64(4);
+                h.u64(g.id);
+                h.f32s(g.graph.region[0], g.graph.region[1]);
+                h.f32s(g.graph.region[2], g.graph.region[3]);
+            }
         }
     }
 }

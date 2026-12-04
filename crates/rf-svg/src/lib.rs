@@ -21,6 +21,7 @@ mod build;
 mod color;
 mod css;
 mod filter;
+pub mod graph;
 mod marker;
 mod num;
 mod paint;

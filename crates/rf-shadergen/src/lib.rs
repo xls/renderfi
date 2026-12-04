@@ -105,7 +105,7 @@
 //!   `out` parameters are references too. A `vec3` in a uniform block is
 //!   a `packed_float3`, so the block has the bytes of GLSL's.
 //! - WGSL (WebGPU): no preprocessor, so the parts of the variants
-//!   TRANSFORMS and EFFECTS sit between `// #ifdef X` and `// #endif`
+//!   TRANSFORMS, POOL, EFFECTS and FILTERS sit between `// #ifdef X` and `// #endif`
 //!   lines that rf-webgpu cuts (`rf_webgpu::shaders::variant`). Parts for
 //!   other defines (LCD) are left out. `?:` is `select`, a number where
 //!   `min`, `max`, `clamp` or `step` want a vector becomes one, a shift by
@@ -156,7 +156,7 @@ struct Instance {
         // read as bytes in memory order: not every browser has the vertex
         // format unorm8x4-bgra yet
         wgsl_bgra: &["in_color0", "in_color1", "in_border"],
-        wgsl_variants: &["TRANSFORMS", "EFFECTS"],
+        wgsl_variants: &["TRANSFORMS", "POOL", "EFFECTS", "FILTERS"],
         hlsl_registers: &[],
         wgsl_sampler_shift: 0,
     }
@@ -320,7 +320,9 @@ const HLSL_VARIANTS: &str = "\
 //   (none)       the plain shader: nearly every batch
 //   TRANSFORMS   batches with an instance inside a transform
 //   EFFECTS      batches of effect instances (layers, filters, styled boxes,
-//                box shadows); it includes TRANSFORMS
+//                box shadows); it includes TRANSFORMS and POOL
+//   FILTERS      the steps of SVG filter graphs; it includes TRANSFORMS and
+//                POOL (the code that reads pool textures and blends colors)
 //   LCD          batches with LCD text: a second output for dual-source
 //                blending. The plain shader has no LCD code at all.
 //
@@ -334,7 +336,9 @@ const MSL_NOTES: &str = "\
 //   (none)      the plain fragment shader
 //   TRANSFORMS  for batches with an instance inside a transform
 //   EFFECTS     for batches of effect instances (layers, filters); it
-//               includes TRANSFORMS
+//               includes TRANSFORMS and POOL
+//   FILTERS     for the steps of SVG filter graphs; it includes TRANSFORMS
+//               and POOL (the code that reads pool textures)
 //   LCD         for batches with LCD text: a second output for the blend
 //               per color channel (dual-source blending)
 //
@@ -346,12 +350,15 @@ const MSL_NOTES: &str = "\
 
 const WGSL_FRAGMENT_NOTES: &str = "\
 // Variants: WGSL has no preprocessor, so rf-webgpu cuts the source itself
-// (`rf_webgpu::shaders::variant`). There are three, as in the GLSL:
+// (`rf_webgpu::shaders::variant`). There are four, as in the GLSL:
 //   - plain: nearly every batch.
 //   - TRANSFORMS: the lines between `// #ifdef TRANSFORMS` and `// #endif`
-//     are only in this variant and the next.
+//     are only in this variant and the next two.
 //   - EFFECTS: the lines between `// #ifdef EFFECTS` and `// #endif` are
-//     only in this variant. It has the TRANSFORMS lines too.
+//     only in this variant. It has the TRANSFORMS and the POOL lines too.
+//   - FILTERS (the steps of SVG filter graphs): the lines between
+//     `// #ifdef FILTERS` and `// #endif`, with the TRANSFORMS and the POOL
+//     lines.
 // The LCD parts of the GLSL are not here: LCD text needs dual-source
 // blending, which is an optional feature of WebGPU, and a browser does not
 // tell the layout of the screen's stripes. rf-webgpu never asks for LCD text.

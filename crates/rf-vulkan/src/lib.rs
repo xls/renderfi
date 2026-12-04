@@ -74,6 +74,9 @@ static FRAGMENT_SPIRV: &[u8] = packed_spirv!("ui.frag");
 static TRANSFORM_FRAGMENT_SPIRV: &[u8] = packed_spirv!("ui.transform.frag");
 /// The fragment shader for effect instances (`Batch::effect`).
 static EFFECTS_FRAGMENT_SPIRV: &[u8] = packed_spirv!("ui.effects.frag");
+/// The fragment shader for the steps of SVG filter graphs
+/// (`PipelineKind::Filter`). Its module is made when a frame first has one.
+static FILTERS_FRAGMENT_SPIRV: &[u8] = packed_spirv!("ui.filters.frag");
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VulkanOptions {
@@ -166,7 +169,7 @@ pub struct VulkanDevice {
     /// Descriptor sets of freed textures, to use again.
     free_sets: Vec<VkDescriptorSet>,
     /// Vertex, fragment, fragment with transforms, fragment with effects.
-    shaders: [VkShaderModule; 4],
+    shaders: [VkShaderModule; 5],
     /// One pipeline per target format (dynamic rendering fixes the format)
     /// and kind of batch.
     pipelines: Vec<(VkFormat, PipelineKind, VkPipeline)>,
@@ -206,7 +209,7 @@ impl VulkanDevice {
             pipeline_layout: VK_NULL_HANDLE,
             descriptor_pool: VK_NULL_HANDLE,
             free_sets: Vec::new(),
-            shaders: [VK_NULL_HANDLE; 4],
+            shaders: [VK_NULL_HANDLE; 5],
             pipelines: Vec::new(),
             slots: Vec::new(),
             dummies: Vec::new(),
@@ -422,7 +425,12 @@ impl VulkanDevice {
             PipelineKind::Plain | PipelineKind::Lcd => 1,
             PipelineKind::Transforms => 2,
             PipelineKind::Effects | PipelineKind::Replace => 3,
+            PipelineKind::Filter => 4,
         };
+        if self.shaders[fragment] == VK_NULL_HANDLE {
+            // (only the shader of the filter steps: the others are made with the device)
+            spirv::module(&self.gpu, FILTERS_FRAGMENT_SPIRV, &mut self.shaders[fragment])?;
+        }
         let _start = rf_trace::startup::span("vulkan: pipeline");
         let stage = |stage, module| VkPipelineShaderStageCreateInfo { stage, module, pName: c"main".as_ptr(), ..Default::default() };
         let stages = [stage(VK_SHADER_STAGE_VERTEX_BIT, self.shaders[0]), stage(VK_SHADER_STAGE_FRAGMENT_BIT, self.shaders[fragment])];
@@ -457,7 +465,7 @@ impl VulkanDevice {
         let multisample = VkPipelineMultisampleStateCreateInfo { rasterizationSamples: VK_SAMPLE_COUNT_1_BIT, ..Default::default() };
         let mut blend_attachment = blend_state(kind == PipelineKind::Lcd);
         // the instance writes the final pixel
-        blend_attachment.blendEnable = (kind != PipelineKind::Replace) as u32;
+        blend_attachment.blendEnable = !matches!(kind, PipelineKind::Replace | PipelineKind::Filter) as u32;
         let blend = VkPipelineColorBlendStateCreateInfo { attachmentCount: 1, pAttachments: &blend_attachment, ..Default::default() };
         let dynamic_states = [VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR];
         let dynamic = VkPipelineDynamicStateCreateInfo { dynamicStateCount: 2, pDynamicStates: dynamic_states.as_ptr(), ..Default::default() };

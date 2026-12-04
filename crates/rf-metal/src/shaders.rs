@@ -17,7 +17,7 @@ use crate::mtl::{Error, Gpu, made};
 use rf_objc::{Id, NIL, Obj, class, msg, nsstring};
 use std::sync::Mutex;
 
-/// The shader libraries. The four UI ones are variants of one source
+/// The shader libraries. The five UI ones are variants of one source
 /// (see the head of shaders/msl/ui.metal). `Mesh3dMaterial` has the pixel
 /// shader of 3D materials (made by rf-shadergen); its vertex shader is in
 /// `Mesh3d`.
@@ -26,6 +26,7 @@ pub enum Library {
     Ui,
     UiTransforms,
     UiEffects,
+    UiFilters,
     UiLcd,
     Mesh3d,
     Mesh3dMaterial,
@@ -42,6 +43,7 @@ impl Library {
             Library::Ui => ("", UI),
             Library::UiTransforms => ("#define TRANSFORMS 1\n", UI),
             Library::UiEffects => ("#define EFFECTS 1\n", UI),
+            Library::UiFilters => ("#define FILTERS 1\n", UI),
             Library::UiLcd => ("#define LCD 1\n", UI),
             Library::Mesh3d => ("", MESH3D),
             Library::Mesh3dMaterial => ("", MATERIAL),
@@ -75,6 +77,7 @@ impl Library {
             Library::Ui => include_bytes!("../../../shaders/msl/ui.metallib"),
             Library::UiTransforms => include_bytes!("../../../shaders/msl/ui.transform.metallib"),
             Library::UiEffects => include_bytes!("../../../shaders/msl/ui.effects.metallib"),
+            Library::UiFilters => include_bytes!("../../../shaders/msl/ui.filters.metallib"),
             Library::UiLcd => include_bytes!("../../../shaders/msl/ui.lcd.metallib"),
             Library::Mesh3d => include_bytes!("../../../shaders/msl/mesh3d.metallib"),
             Library::Mesh3dMaterial => include_bytes!("../../../shaders/msl/mesh3d.material.metallib"),

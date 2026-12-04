@@ -668,7 +668,12 @@ impl FatmapRenderer {
             if !ops.is_empty() || layer.mask.is_some() {
                 let mut pixels = pixels_of(&picture);
                 if !ops.is_empty() {
-                    pixels = effect_cpu::apply_filter(&pixels, ops, s, Edge::Transparent);
+                    // (a graph's coordinates start at the corner of the bounds)
+                    let origin = [bounds[0] - x0 as f32, bounds[1] - y0 as f32];
+                    pixels = effect_cpu::apply_filter_at(&pixels, ops, s, Edge::Transparent, origin, &mut |graph, index| {
+                        let list = graph.image(index)?;
+                        Some(pixels_of(&self.draw_into(pass, &list.cmds, w, h, s, (origin[0] / s, origin[1] / s))))
+                    });
                 }
                 if let Some(mask) = &layer.mask {
                     let mask = self.draw_into(pass, &mask.cmds, w, h, s, offset);
@@ -712,7 +717,13 @@ impl FatmapRenderer {
             // the pixels are only there after a flush
             fm::fm2d_flush(ctx);
             let behind = read_region(pass.target, [x0, y0, x1, y1]);
-            let filtered = effect_cpu::apply_filter(&behind, ops, s, Edge::Clamp);
+            // (a graph's coordinates start at the corner of the box)
+            let origin = [device.x - x0 as f32, device.y - y0 as f32];
+            let (w, h) = (behind.width, behind.height);
+            let filtered = effect_cpu::apply_filter_at(&behind, ops, s, Edge::Clamp, origin, &mut |graph, index| {
+                let list = graph.image(index)?;
+                Some(pixels_of(&self.draw_into(pass, &list.cmds, w, h, s, (origin[0] / s, origin[1] / s))))
+            });
             let picture = surface_of(filtered.width, filtered.height, &filtered.data);
             fm::fm2d_save(ctx);
             match radii.as_uniform() {

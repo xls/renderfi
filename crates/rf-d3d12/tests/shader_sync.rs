@@ -138,11 +138,11 @@ fn the_variants_of_the_ui_pixel_shader_are_the_ones_the_scripts_build() {
     // the defines the HLSL source knows, and the ones the script compiles
     let hlsl = read("hlsl/ui.ps.hlsl");
     let script = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/compile_shaders_hlsl.ps1")).expect("the script");
-    for define in ["TRANSFORMS", "EFFECTS", "LCD"] {
+    for define in ["TRANSFORMS", "EFFECTS", "FILTERS", "LCD"] {
         assert!(hlsl.contains(&format!("#ifdef {define}")), "ui.ps.hlsl has no variant {define}");
         assert!(script.contains(define), "compile_shaders_hlsl.ps1 does not build the variant {define}");
     }
-    for name in ["ui.vs", "ui.ps", "ui.transforms.ps", "ui.effects.ps", "ui.lcd.ps", "mesh3d.vs", "mesh3d.ps", "mesh3d.textured.ps", "mesh3d.material.vs", "mesh3d.material.ps"] {
+    for name in ["ui.vs", "ui.ps", "ui.transforms.ps", "ui.effects.ps", "ui.filters.ps", "ui.lcd.ps", "mesh3d.vs", "mesh3d.ps", "mesh3d.textured.ps", "mesh3d.material.vs", "mesh3d.material.ps"] {
         assert!(script.contains(&format!("\"{name}\"")), "compile_shaders_hlsl.ps1 does not build {name}.cso");
     }
 }
@@ -175,7 +175,8 @@ fn wgsl_constants(source: &str) -> Vec<(String, String, String)> {
 /// needs dual-source blending, which WebGPU only has as an option), and no
 /// preprocessor: the lines of the TRANSFORMS variant are between the
 /// comment lines `// #ifdef TRANSFORMS` and `// #endif`, and those of the
-/// EFFECTS variant between `// #ifdef EFFECTS` and `// #endif`.
+/// EFFECTS variant between `// #ifdef EFFECTS` and `// #endif`; the same
+/// for POOL (the part EFFECTS and FILTERS share) and FILTERS.
 #[test]
 fn glsl_and_wgsl_have_the_same_functions_and_constants() {
     // functions of the GLSL that the WGSL leaves out, with the reason above
@@ -187,12 +188,13 @@ fn glsl_and_wgsl_have_the_same_functions_and_constants() {
         assert_eq!(glsl_functions, wgsl_functions(&wgsl), "{glsl_name} and {wgsl_name} define different functions");
         assert_eq!(constants(&glsl), wgsl_constants(&wgsl), "{glsl_name} and {wgsl_name} define different constants");
         // The variants are cut at the same number of places, and every cut
-        // ends. (The GLSL part `#ifdef EFFECTS / #define TRANSFORMS` has no
-        // WGSL twin: rf-webgpu puts the TRANSFORMS lines in EFFECTS itself.)
+        // ends. (The GLSL parts `#ifdef EFFECTS / #define POOL / #define
+        // TRANSFORMS` and the same for FILTERS have no WGSL twin: rf-webgpu
+        // puts the POOL and the TRANSFORMS lines in those variants itself.)
         let glsl_lines: Vec<&str> = glsl.lines().map(str::trim).collect();
         let mut wgsl_cuts = 0;
-        for define in ["TRANSFORMS", "EFFECTS"] {
-            let glsl_cuts = glsl_lines.windows(2).filter(|w| w[0] == format!("#ifdef {define}") && w[1] != "#define TRANSFORMS").count();
+        for define in ["TRANSFORMS", "POOL", "EFFECTS", "FILTERS"] {
+            let glsl_cuts = glsl_lines.windows(2).filter(|w| w[0] == format!("#ifdef {define}") && !w[1].starts_with("#define ")).count();
             let cuts = wgsl.lines().filter(|l| l.trim() == format!("// #ifdef {define}")).count();
             assert_eq!(glsl_cuts, cuts, "{glsl_name} and {wgsl_name} have different {define} parts");
             wgsl_cuts += cuts;

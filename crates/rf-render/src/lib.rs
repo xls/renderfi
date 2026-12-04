@@ -21,6 +21,7 @@ mod effect_tests;
 mod fatmap;
 #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 mod fatmap_text;
+pub mod filter_graph;
 #[cfg(any(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))), test))]
 mod raster;
 pub mod glyph;

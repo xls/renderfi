@@ -170,7 +170,7 @@ impl ColorMatrix {
 }
 
 /// One step of a filter (CSS `filter`, `backdrop-filter`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FilterOp {
     /// A Gaussian blur. The value is the standard deviation in logical
     /// pixels: CSS `blur(4px)` is `Blur(4.0)`.
@@ -181,6 +181,9 @@ pub enum FilterOp {
     /// 0xAARRGGBB), blurred by `blur` (a standard deviation), moved by
     /// (`dx`, `dy`) and drawn under the picture.
     DropShadow { dx: f32, dy: f32, blur: f32, color: u32 },
+    /// An SVG filter graph (CSS `filter: url(#id)`): see
+    /// `crate::filter_graph`.
+    Graph(Arc<crate::filter_graph::GraphOp>),
 }
 
 /// A filter: its steps in order.
@@ -191,8 +194,8 @@ pub type Filter = Arc<[FilterOp]>;
 pub fn filter(ops: impl IntoIterator<Item = FilterOp>) -> Filter {
     let mut out: Vec<FilterOp> = Vec::new();
     for op in ops {
-        match (out.last_mut(), op) {
-            (Some(FilterOp::Color(a)), FilterOp::Color(b)) => *a = a.then(&b),
+        match (out.last_mut(), &op) {
+            (Some(FilterOp::Color(a)), FilterOp::Color(b)) => *a = a.then(b),
             _ => out.push(op),
         }
     }

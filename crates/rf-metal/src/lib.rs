@@ -206,6 +206,7 @@ impl MetalDevice {
             PipelineKind::Transforms => Library::UiTransforms,
             PipelineKind::Lcd => Library::UiLcd,
             PipelineKind::Effects | PipelineKind::Replace => Library::UiEffects,
+            PipelineKind::Filter => Library::UiFilters,
         };
         let library = shaders::library(&self.gpu, which)?;
         let info = PipelineInfo {
@@ -215,7 +216,7 @@ impl MetalDevice {
             fragment: "ui_fragment",
             format,
             lcd: kind == PipelineKind::Lcd,
-            blend: kind != PipelineKind::Replace,
+            blend: !matches!(kind, PipelineKind::Replace | PipelineKind::Filter),
             samples: 1,
             depth_format: None,
         };

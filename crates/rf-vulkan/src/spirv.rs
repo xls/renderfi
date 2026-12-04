@@ -42,6 +42,7 @@ mod tests {
         for (packed, file) in [
             (packed_spirv!("ui.vert"), include_bytes!("../../../shaders/ui.vert.spv").as_slice()),
             (packed_spirv!("ui.effects.frag"), include_bytes!("../../../shaders/ui.effects.frag.spv").as_slice()),
+            (packed_spirv!("ui.filters.frag"), include_bytes!("../../../shaders/ui.filters.frag.spv").as_slice()),
             (packed_spirv!("mesh3d.frag"), include_bytes!("../../../shaders/mesh3d.frag.spv").as_slice()),
         ] {
             let words = super::unpack(packed).expect("unpack");

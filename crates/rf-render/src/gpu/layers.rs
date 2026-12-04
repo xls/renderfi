@@ -16,6 +16,8 @@
 //!   closes, so the steps of layers inside it come first.
 //! - A filter is a row of small passes, each one effect instance drawn into
 //!   a new pool texture (halve, blur across, blur down, colour matrix).
+//!   An SVG filter graph (`FilterOp::Graph`) is a pass for each of its
+//!   steps: see `layers/graph.rs`.
 //! - The result is put into the pass around the layer by one instance.
 //! - `Cmd::Backdrop` and a blend mode need the pixels drawn so far. The
 //!   open pass is cut there: a step for what it has so far, a copy of the
@@ -165,11 +167,15 @@
 //! target behind it counts as changed in every frame. A backdrop inside a
 //! layer or a 3D transform is not kept.
 
+mod graph;
+
+pub use graph::KIND_FILTER;
+
 use super::boxes::with_rest;
 use super::{Batch, Builder, Clip, EVERYTHING, Effect, Instance, KIND_BLUR, KIND_LAYER, KIND_LOCAL, NO_PAGE, Space, UNTINTED, device_box, device_rect};
 use crate::damage::{DamageTracker, LooseText, View};
 use crate::effect::{BlendMode, ColorMatrix, Filter, FilterOp, Layer};
-use crate::effect_cpu::{MAX_PICTURE, MIN_BLUR, backdrop_rect, blur_levels, filter_levels, filter_reach, layer_rect_whole, shadow_matrix, shadow_offset};
+use crate::effect_cpu::{MAX_PICTURE, MIN_BLUR, backdrop_rect, blur_levels, filter_input_reach, filter_levels, filter_reach, layer_rect_around, shadow_matrix, shadow_offset};
 use crate::cpu::clamp_radius;
 use crate::styled::Radii;
 use crate::{Cmd, DisplayList, Rect};
@@ -553,10 +559,14 @@ pub(super) struct Effects {
     /// and layers that used a kept picture (see `BuildStats`).
     pub(super) layers_drawn: usize,
     pub(super) layers_reused: usize,
-    /// Effect passes of this frame (halve, blur, colour matrix, shadow),
-    /// and the texels they wrote.
+    /// Effect passes of this frame (halve, blur, colour matrix, shadow,
+    /// the steps of filter graphs), and the texels they wrote.
     pub(super) effect_passes: usize,
     pub(super) effect_texels: u64,
+    /// Of `effect_passes`: the steps of SVG filter graphs.
+    pub(super) filter_passes: usize,
+    /// The plans and the kept pictures of SVG filter graphs.
+    graphs: graph::Graphs,
     /// For each cut of the top-level pass in this frame: the index in
     /// `done` where its batches went (see `Builder::keep_store`).
     pub(super) top_cuts: Vec<u32>,
@@ -643,6 +653,8 @@ impl Effects {
         self.frame_size = [width, height];
         self.overflow = 0;
         (self.layers_drawn, self.layers_reused, self.effect_passes, self.effect_texels, self.sheet_layers) = (0, 0, 0, 0, 0);
+        self.filter_passes = 0;
+        self.graphs.begin_frame(self.pool.frame, &mut self.pool);
         self.top_cuts.clear();
         let frame = self.pool.frame;
         let pool = &mut self.pool;
@@ -689,6 +701,7 @@ impl Effects {
         for b in self.backdrops.drain(..) {
             b.slots().for_each(|s| self.pool.forget(s));
         }
+        self.graphs.textures_lost(&mut self.pool);
     }
 
     /// Something that no display list shows changed what the frame looks
@@ -1062,9 +1075,14 @@ impl Builder {
     /// result and a colour matrix that whoever reads the result applies
     /// (a matrix at the end of the filter needs no pass of its own).
     /// `keep` is a slot that must stay as it is (a cached content).
-    fn filter(&mut self, mut pic: Pic, ops: &[FilterOp], s: f32, clamp: bool, keep: Option<u32>) -> Option<(Pic, Option<ColorMatrix>)> {
+    /// `origin`: the pixel of the picture where the coordinates of a
+    /// filter graph start (the corner of the layer's bounds or of the
+    /// backdrop's box).
+    #[allow(clippy::too_many_arguments)]
+    fn filter(&mut self, mut pic: Pic, ops: &[FilterOp], s: f32, clamp: bool, keep: Option<u32>, origin: [f32; 2], fonts: &FontCollection) -> Option<(Pic, Option<ColorMatrix>)> {
         for (i, op) in ops.iter().enumerate() {
             match *op {
+                FilterOp::Graph(ref g) => pic = self.graph(pic, g, s, origin, clamp, keep, fonts)?,
                 FilterOp::Blur(sigma) => {
                     pic = self.full_size(pic, clamp, keep)?;
                     pic = self.blur(pic, sigma * s, clamp, keep)?;
@@ -1257,7 +1275,9 @@ impl Builder {
             Some(_) => filter_reach(ops, s).next_multiple_of(CACHE_ROOM),
             None => filter_reach(ops, s),
         };
-        let Some(whole) = layer_rect_whole(grid, reach as i32, 1 << filter_levels(ops, s), cut) else { return true };
+        // (a filter graph reads around a pixel: the cut keeps that much more)
+        let around = reach.saturating_add(filter_input_reach(ops, s) - filter_reach(ops, s)).min(1 << 24);
+        let Some(whole) = layer_rect_around(grid, reach as i32, around as i32, 1 << filter_levels(ops, s), cut) else { return true };
         let limited = |r: [i32; 4]| [r[0], r[1], r[2].min(r[0] + MAX_PICTURE), r[3].min(r[1] + MAX_PICTURE)];
         let pixels = |r: [i32; 4]| (r[2] - r[0]) as u64 * (r[3] - r[1]) as u64;
         let mut r = limited(whole);
@@ -1410,13 +1430,20 @@ impl Builder {
                 }
             }
             let start = Pic { slot: content_slot, width: size[0], height: size[1], levels: 0, full: size, at: content_at, part };
-            let Some(filtered) = self.filter(start, ops, s, false, cache.map(|_| content_slot)) else {
+            // (where the corner of the bounds is in the picture: a filter graph starts there)
+            let corner_at = [bounds[0] - origin.0, bounds[1] - origin.1];
+            self.fx.graphs.incomplete = false;
+            let Some(filtered) = self.filter(start, ops, s, false, cache.map(|_| content_slot), corner_at, fonts) else {
                 self.fresh_batch();
                 return false;
             };
             (pic, pending) = filtered;
             if let Some((key, version)) = cache {
-                let entry = Cached { key, version, geometry, content: content_slot, mask, filter: layer.filter.clone(), result: pic, matrix: pending, used: frame, pages };
+                // A picture of a filter graph waited for its upload: only
+                // the content is kept (as with no filter), so the next
+                // frame runs the filter again.
+                let (filter, result, matrix) = if self.fx.graphs.incomplete { (None, start, None) } else { (layer.filter.clone(), pic, pending) };
+                let entry = Cached { key, version, geometry, content: content_slot, mask, filter, result, matrix, used: frame, pages };
                 entry.slots().for_each(|s| self.fx.pool.keep(s));
                 match kept {
                     Some(i) => self.fx.cache[i] = entry,
@@ -1485,7 +1512,8 @@ impl Builder {
     /// last frame are used again when nothing behind the box changed (see
     /// the module text): then only the one instance is added.
     #[inline(never)]
-    pub(super) fn backdrop(&mut self, rect: &Rect, radii: &Radii, filter: &Filter, cache: Option<u64>, off: (f32, f32), scale: f32) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn backdrop(&mut self, rect: &Rect, radii: &Radii, filter: &Filter, cache: Option<u64>, off: (f32, f32), fonts: &FontCollection, scale: f32) {
         self.keep.passing();
         let (group, space) = self.top();
         if space == Space::Hidden || filter.is_empty() {
@@ -1535,12 +1563,17 @@ impl Builder {
             (behind, pic, pending) = (b.behind, b.result, b.matrix);
         } else {
             let Some(copy) = self.copy_behind(region) else { return };
-            let Some(filtered) = self.filter(copy, filter, s, true, Some(copy.slot)) else {
+            // (where the corner of the box is in the copy: a filter graph starts there)
+            let corner = device_box(&r, &clip);
+            let corner_at = [corner[0] - region[0] as f32, corner[1] - region[1] as f32];
+            self.fx.graphs.incomplete = false;
+            let Some(filtered) = self.filter(copy, filter, s, true, Some(copy.slot), corner_at, fonts) else {
                 self.fresh_batch();
                 return;
             };
             (behind, (pic, pending)) = (copy, filtered);
-            match key {
+            // (a picture of a filter graph waited for its upload: not kept)
+            match key.filter(|_| !self.fx.graphs.incomplete) {
                 Some(key) => {
                     let entry = KeptBackdrop { key, region, scale: s, filter: filter.clone(), behind, result: pic, matrix: pending, used: frame };
                     entry.slots().for_each(|slot| self.fx.pool.keep(slot));

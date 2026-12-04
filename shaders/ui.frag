@@ -29,12 +29,23 @@ layout(location = 10) flat in vec2 v_origin; // where the group's pixel (0, 0) i
 // code is never run for other instances, but its mere presence makes every
 // pixel slower. EFFECTS includes TRANSFORMS.
 //
+// A fourth time with FILTERS, for the steps of SVG filter graphs
+// (rf-render/src/gpu/graph.rs). Their code is long, so it is not part of
+// the EFFECTS shader, which draws every styled box. EFFECTS and FILTERS
+// both include TRANSFORMS (for the clip table) and POOL: the code that
+// reads pool textures and blends colors, which both use.
+//
 // LCD adds the LCD text code and the second output for dual-source
 // blending. scripts/compile_shaders.sh always defines it: rf-vulkan uses
 // the same shader for batches with and without LCD text. The other
 // languages build a variant without it for the pipelines that do not blend
 // per channel.
 #ifdef EFFECTS
+#define POOL
+#define TRANSFORMS
+#endif
+#ifdef FILTERS
+#define POOL
 #define TRANSFORMS
 #endif
 #ifdef TRANSFORMS
@@ -402,6 +413,10 @@ const uint FLAG_RADII = 0x400u;    // the shape has a radius per corner: across 
 const uint FLAG_OPERATOR = 0x800u; // with FLAG_BACKDROP: the low four bits are a Porter-Duff operator
 const uint FLAG_DOWN = 1u;         // KIND_BLUR: down (else across)
 
+#endif
+
+#ifdef POOL
+// ---- pool textures and colors (EFFECTS and FILTERS) ---------------------------
 // The texel `t` of a picture in a pool texture. `texels` (x0 y0 x1 y1) are
 // the ones that count. `origin`: where the picture's texel (0, 0) is in the
 // texture (a picture can be a part of a texture: a sheet of small layers,
@@ -424,42 +439,6 @@ vec4 pool_color(sampler2D page, vec2 at, vec4 texels, bool clamp_edge, ivec2 ori
     vec4 top = mix(pool_texel(page, base, count, clamp_edge, origin), pool_texel(page, base + ivec2(1, 0), count, clamp_edge, origin), w.x);
     vec4 bottom = mix(pool_texel(page, base + ivec2(0, 1), count, clamp_edge, origin), pool_texel(page, base + ivec2(1, 1), count, clamp_edge, origin), w.x);
     return mix(top, bottom, w.y);
-}
-
-// One pass of the Gaussian: taps at whole texels, weights that sum to 1.
-// Where all taps are inside the texels that count, two neighbour taps are
-// one read with the bilinear filtering of the sampler, at the place
-// between them that gives each its weight: about half the reads. Near the
-// edge each tap is read alone. `texel_size` is one over the texture's size.
-vec4 blur_pass(ivec2 texel, uint flags, vec2 texel_size) {
-    float sigma = v_shape.x;
-    int reach = int(ceil(3.0 * sigma));
-    ivec2 dir = (flags & FLAG_DOWN) != 0u ? ivec2(0, 1) : ivec2(1, 0);
-    float k = -1.0 / (2.0 * sigma * sigma);
-    vec4 sum = vec4(0.0);
-    float total = 0.0;
-    vec2 far = vec2(dir) * float(reach + 1);
-    if (all(greaterThanEqual(vec2(texel) - far, v_rect.xy)) && all(lessThan(vec2(texel) + far, v_rect.zw))) {
-        vec2 center = vec2(texel) + 0.5;
-        sum = texelFetch(u_color, texel, 0);
-        total = 1.0;
-        for (int i = 1; i <= reach; i += 2) {
-            float a = exp(float(i * i) * k);
-            float b = i < reach ? exp(float((i + 1) * (i + 1)) * k) : 0.0;
-            vec2 shift = vec2(dir) * (float(i) + b / (a + b));
-            sum += (textureLod(u_color, (center + shift) * texel_size, 0.0) + textureLod(u_color, (center - shift) * texel_size, 0.0)) * (a + b);
-            total += 2.0 * (a + b);
-        }
-        return sum / total;
-    }
-    ivec4 texels = ivec4(v_rect);
-    bool clamp_edge = (flags & FLAG_CLAMP) != 0u;
-    for (int i = -reach; i <= reach; i++) {
-        float weight = exp(float(i * i) * k);
-        sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge, ivec2(0)) * weight;
-        total += weight;
-    }
-    return sum / total;
 }
 
 // A colour matrix on a premultiplied color: `m` holds four rows of factors
@@ -565,6 +544,45 @@ vec4 blend_onto(uint mode, vec4 src, vec4 dst) {
     vec3 cb = dst.a > 0.0 ? min(dst.rgb / dst.a, 1.0) : vec3(0.0);
     vec3 color = src.rgb * (1.0 - dst.a) + dst.rgb * (1.0 - src.a) + src.a * dst.a * blend_function(mode, cb, cs);
     return vec4(color, src.a + dst.a - src.a * dst.a);
+}
+
+#endif
+
+#ifdef EFFECTS
+// One pass of the Gaussian: taps at whole texels, weights that sum to 1.
+// Where all taps are inside the texels that count, two neighbour taps are
+// one read with the bilinear filtering of the sampler, at the place
+// between them that gives each its weight: about half the reads. Near the
+// edge each tap is read alone. `texel_size` is one over the texture's size.
+vec4 blur_pass(ivec2 texel, uint flags, vec2 texel_size) {
+    float sigma = v_shape.x;
+    int reach = int(ceil(3.0 * sigma));
+    ivec2 dir = (flags & FLAG_DOWN) != 0u ? ivec2(0, 1) : ivec2(1, 0);
+    float k = -1.0 / (2.0 * sigma * sigma);
+    vec4 sum = vec4(0.0);
+    float total = 0.0;
+    vec2 far = vec2(dir) * float(reach + 1);
+    if (all(greaterThanEqual(vec2(texel) - far, v_rect.xy)) && all(lessThan(vec2(texel) + far, v_rect.zw))) {
+        vec2 center = vec2(texel) + 0.5;
+        sum = texelFetch(u_color, texel, 0);
+        total = 1.0;
+        for (int i = 1; i <= reach; i += 2) {
+            float a = exp(float(i * i) * k);
+            float b = i < reach ? exp(float((i + 1) * (i + 1)) * k) : 0.0;
+            vec2 shift = vec2(dir) * (float(i) + b / (a + b));
+            sum += (textureLod(u_color, (center + shift) * texel_size, 0.0) + textureLod(u_color, (center - shift) * texel_size, 0.0)) * (a + b);
+            total += 2.0 * (a + b);
+        }
+        return sum / total;
+    }
+    ivec4 texels = ivec4(v_rect);
+    bool clamp_edge = (flags & FLAG_CLAMP) != 0u;
+    for (int i = -reach; i <= reach; i++) {
+        float weight = exp(float(i * i) * k);
+        sum += pool_texel(u_color, texel + dir * i, texels, clamp_edge, ivec2(0)) * weight;
+        total += weight;
+    }
+    return sum / total;
 }
 
 // ---- styled boxes and box shadows ---------------------------------------------
@@ -1044,6 +1062,394 @@ float line_coverage(vec2 p, uint f) {
     return c;
 }
 
+#endif
+
+#ifdef FILTERS
+// ---- SVG filter primitives (KIND_FILTER) --------------------------------------
+// (Not inside the EFFECTS part: the parts of the variants do not nest,
+// see rf-webgpu's `shaders::cut`.)
+// One step of a filter graph: what `filter_graph::run` does on the CPU
+// (rf-render/src/filter_graph.rs, `Op`; the passes are made in
+// rf-render/src/gpu/graph.rs). The blend is off: the step writes its
+// rectangle of a cleared pool texture.
+//
+// v_texel.x is the clip table entry with the step's parameters:
+//   bounds, round_rect: the first input (u_color): from a pixel to its texel
+//     (scale x y, offset x y), and the texels its picture holds
+//   local, transform: the same for the second input (u_mask)
+//   rest, round_space: the pixels of the first and of the second input that count
+//   round_rest, cut: numbers of the step
+// Longer lists of numbers are in the entries after it. v_texel.y is the
+// step and its flags, v_shape holds two more numbers.
+
+const uint KIND_FILTER = 14u;
+const uint STEP_MASK = 0xFu;
+const uint STEP_COPY = 0u;
+const uint STEP_TILE = 1u;
+const uint STEP_FLOOD = 2u;
+const uint STEP_MATRIX = 3u;
+const uint STEP_TRANSFER = 4u;
+const uint STEP_COMPOSITE = 5u;
+const uint STEP_BLEND = 6u;
+const uint STEP_DISPLACE = 7u;
+const uint STEP_TURBULENCE = 8u;
+const uint STEP_MORPH = 9u;
+const uint STEP_CONVOLVE = 10u;
+const uint STEP_LIGHT = 11u;
+const uint IN0_LINEAR = 0x10u; // the first input: sRGB to linear
+const uint IN0_SRGB = 0x20u;   // the first input: linear to sRGB
+const uint IN1_LINEAR = 0x40u; // the same for the second input
+const uint IN1_SRGB = 0x80u;
+const uint IN0_CLAMP = 0x100u; // outside the pixels that count: the nearest one (else transparent)
+const uint IN1_CLAMP = 0x200u;
+const uint STEP_A = 0x400u;    // morphology: dilate; turbulence: fractal noise; kernel: keep the alpha; light: specular
+const uint STEP_B = 0x800u;    // morphology: down; turbulence: stitch the tiles
+
+vec3 srgb_to_linear(vec3 c) {
+    return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, step(c, vec3(0.04045)));
+}
+
+vec3 linear_to_srgb(vec3 c) {
+    return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, step(c, vec3(0.0031308)));
+}
+
+// A premultiplied color in the other color space.
+vec4 filter_convert(vec4 c, bool to_lin, bool to_srgb) {
+    if ((!to_lin && !to_srgb) || c.a <= 0.0) {
+        return c;
+    }
+    vec3 s = min(c.rgb / c.a, vec3(1.0));
+    if (to_lin) {
+        s = srgb_to_linear(s);
+    } else {
+        s = linear_to_srgb(s);
+    }
+    return vec4(s * c.a, c.a);
+}
+
+// The straight color of a premultiplied one.
+vec4 filter_straight(vec4 c) {
+    return vec4(c.a > 0.0 ? min(c.rgb / c.a, vec3(1.0)) : vec3(0.0), c.a);
+}
+
+// The first input at the point `q` of the step's picture (pixel centers
+// are at .5), with bilinear filtering.
+vec4 filter_first(vec2 q, Clip e, uint flags) {
+    vec4 r = e.rest;
+    bool clamp_edge = (flags & IN0_CLAMP) != 0u;
+    vec2 at = q;
+    if (clamp_edge) {
+        at = clamp(q, r.xy + 0.5, max(r.zw - 0.5, r.xy + 0.5));
+    } else if (q.x < r.x || q.y < r.y || q.x >= r.z || q.y >= r.w) {
+        return vec4(0.0);
+    }
+    return filter_convert(pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, clamp_edge, ivec2(0)), (flags & IN0_LINEAR) != 0u, (flags & IN0_SRGB) != 0u);
+}
+
+// The second input at `q`.
+vec4 filter_second(vec2 q, Clip e, uint flags) {
+    vec4 r = e.round_space;
+    bool clamp_edge = (flags & IN1_CLAMP) != 0u;
+    vec2 at = q;
+    if (clamp_edge) {
+        at = clamp(q, r.xy + 0.5, max(r.zw - 0.5, r.xy + 0.5));
+    } else if (q.x < r.x || q.y < r.y || q.x >= r.z || q.y >= r.w) {
+        return vec4(0.0);
+    }
+    return filter_convert(pool_color(u_mask, at * e.local.xy + e.local.zw, e.transform, clamp_edge, ivec2(0)), (flags & IN1_LINEAR) != 0u, (flags & IN1_SRGB) != 0u);
+}
+
+float filter_pick(vec4 v, uint i) {
+    return i == 0u ? v.x : (i == 1u ? v.y : (i == 2u ? v.z : v.w));
+}
+
+// One of the eight `vec4` of a clip table entry.
+vec4 filter_row(Clip c, uint row) {
+    if (row == 0u) {
+        return c.bounds;
+    } else if (row == 1u) {
+        return c.round_rect;
+    } else if (row == 2u) {
+        return c.local;
+    } else if (row == 3u) {
+        return c.transform;
+    } else if (row == 4u) {
+        return c.rest;
+    } else if (row == 5u) {
+        return c.round_space;
+    } else if (row == 6u) {
+        return c.round_rest;
+    }
+    return c.cut;
+}
+
+// Number `k` of a list of numbers that starts at the entry `first`
+// (32 numbers in an entry).
+float filter_number(uint first, uint k) {
+    return filter_pick(filter_row(clips[first + (k >> 5u)], (k >> 2u) & 7u), k & 3u);
+}
+
+// One function of a component transfer. The entry holds: the kind
+// (1 table, 2 discrete, 3 linear, 4 gamma), three numbers, then the table.
+float filter_transfer(float c, uint entry) {
+    vec4 t = clips[entry].bounds;
+    if (t.x == 1.0) {
+        float pos = c * (t.y - 1.0);
+        float k = max(min(floor(pos), t.y - 2.0), 0.0);
+        return mix(filter_number(entry, 4u + uint(k)), filter_number(entry, 5u + uint(k)), pos - k);
+    } else if (t.x == 2.0) {
+        return filter_number(entry, 4u + uint(max(min(floor(c * t.y), t.y - 1.0), 0.0)));
+    } else if (t.x == 3.0) {
+        return t.y * c + t.z;
+    } else if (t.x == 4.0) {
+        return t.y * pow(c, t.z) + t.w;
+    }
+    return c;
+}
+
+// feComposite: 0 over, 1 in, 2 out, 3 atop, 4 xor, 5 lighter, 6 arithmetic.
+vec4 filter_composite(uint op, vec4 a, vec4 b, vec4 k) {
+    if (op == 0u) {
+        return a + b * (1.0 - a.a);
+    } else if (op == 1u) {
+        return a * b.a;
+    } else if (op == 2u) {
+        return a * (1.0 - b.a);
+    } else if (op == 3u) {
+        return a * b.a + b * (1.0 - a.a);
+    } else if (op == 4u) {
+        return a * (1.0 - b.a) + b * (1.0 - a.a);
+    } else if (op == 5u) {
+        return min(a + b, vec4(1.0));
+    }
+    vec4 c = clamp(k.x * a * b + k.y * a + k.z * b + k.w, 0.0, 1.0);
+    return vec4(min(c.rgb, vec3(c.a)), c.a);
+}
+
+// The lattice of the noise: 256 numbers from the entry `tables` on.
+int filter_lattice(uint tables, int v) {
+    return int(filter_number(tables, uint(v & 255)));
+}
+
+// The gradients of the four color channels at the lattice point `b`,
+// each times `r`. Eight entries after `tables` the gradients start: four
+// lattice points in an entry, two `vec4` each (x y of two channels).
+vec4 filter_gradient(uint tables, int b, vec2 r) {
+    uint corner = uint(b);
+    Clip g = clips[tables + 8u + (corner >> 2u)];
+    uint row = (corner & 3u) * 2u;
+    vec4 low = filter_row(g, row);
+    vec4 high = filter_row(g, row + 1u);
+    return vec4(dot(low.xy, r), dot(low.zw, r), dot(high.xy, r), dot(high.zw, r));
+}
+
+// feTurbulence (the reference code of SVG 1.1; the wrap of stitched tiles
+// is compared before the lattice point is cut to 0..255, as browsers do).
+vec4 filter_turbulence(vec2 p, Clip e, uint flags, uint tables) {
+    vec2 v = (p - e.round_rest.xy) * e.round_rest.zw;
+    vec4 stitch = e.cut;
+    bool fractal = (flags & STEP_A) != 0u;
+    bool stitching = (flags & STEP_B) != 0u;
+    int octaves = int(v_shape.x);
+    vec4 sum = vec4(0.0);
+    float ratio = 1.0;
+    for (int octave = 0; octave < octaves; octave++) {
+        vec2 t = v + 4096.0;
+        vec2 whole = floor(t);
+        int bx0 = int(whole.x);
+        int by0 = int(whole.y);
+        int bx1 = bx0 + 1;
+        int by1 = by0 + 1;
+        vec2 r0 = t - whole;
+        vec2 r1 = r0 - 1.0;
+        if (stitching) {
+            int wrap_x = int(stitch.x);
+            int wrap_y = int(stitch.y);
+            int tile_w = int(stitch.z);
+            int tile_h = int(stitch.w);
+            if (bx0 >= wrap_x) {
+                bx0 -= tile_w;
+            }
+            if (bx1 >= wrap_x) {
+                bx1 -= tile_w;
+            }
+            if (by0 >= wrap_y) {
+                by0 -= tile_h;
+            }
+            if (by1 >= wrap_y) {
+                by1 -= tile_h;
+            }
+        }
+        int i = filter_lattice(tables, bx0);
+        int j = filter_lattice(tables, bx1);
+        int b00 = filter_lattice(tables, i + by0);
+        int b10 = filter_lattice(tables, j + by0);
+        int b01 = filter_lattice(tables, i + by1);
+        int b11 = filter_lattice(tables, j + by1);
+        float sx = r0.x * r0.x * (3.0 - 2.0 * r0.x);
+        float sy = r0.y * r0.y * (3.0 - 2.0 * r0.y);
+        vec4 top = mix(filter_gradient(tables, b00, r0), filter_gradient(tables, b10, vec2(r1.x, r0.y)), sx);
+        vec4 bottom = mix(filter_gradient(tables, b01, vec2(r0.x, r1.y)), filter_gradient(tables, b11, r1), sx);
+        vec4 n = mix(top, bottom, sy);
+        if (fractal) {
+            sum += n / ratio;
+        } else {
+            sum += abs(n) / ratio;
+        }
+        v = v * 2.0;
+        ratio = ratio * 2.0;
+        stitch = vec4(2.0 * stitch.x - 4096.0, 2.0 * stitch.y - 4096.0, stitch.z * 2.0, stitch.w * 2.0);
+    }
+    if (fractal) {
+        sum = (sum + 1.0) * 0.5;
+    }
+    sum = clamp(sum, 0.0, 1.0);
+    return vec4(sum.rgb * sum.a, sum.a);
+}
+
+// feMorphology, one direction: the smallest or the largest of each channel.
+vec4 filter_morph(ivec2 t, Clip e, uint flags) {
+    int radius = int(e.round_rest.x);
+    bool dilate = (flags & STEP_A) != 0u;
+    ivec2 dir = (flags & STEP_B) != 0u ? ivec2(0, 1) : ivec2(1, 0);
+    ivec4 texels = ivec4(e.rest);
+    vec4 v = dilate ? vec4(0.0) : vec4(1.0);
+    for (int i = -radius; i <= radius; i++) {
+        vec4 s = pool_texel(u_color, t + dir * i, texels, false, ivec2(0));
+        if (dilate) {
+            v = max(v, s);
+        } else {
+            v = min(v, s);
+        }
+    }
+    return v;
+}
+
+// feConvolveMatrix. round_rest: the order and the target; cut: the
+// divisor, the bias and the edge mode (0 duplicate, 1 wrap, 2 none). The
+// kernel is in the entries from `cells` on.
+vec4 filter_convolve(ivec2 t, Clip e, uint flags, uint cells) {
+    ivec2 order = ivec2(e.round_rest.xy);
+    ivec2 anchor = ivec2(e.round_rest.zw);
+    int edge = int(e.cut.z);
+    bool keep_alpha = (flags & STEP_A) != 0u;
+    ivec4 texels = ivec4(e.rest);
+    ivec2 extent = max(texels.zw - texels.xy, ivec2(1));
+    vec4 sum = vec4(0.0);
+    for (int j = 0; j < order.y; j++) {
+        for (int i = 0; i < order.x; i++) {
+            ivec2 at = t + ivec2(i, j) - anchor;
+            if (edge == 1) {
+                ivec2 d = at - texels.xy;
+                at = texels.xy + d - extent * ivec2(floor(vec2(d) / vec2(extent)));
+            }
+            vec4 s = pool_texel(u_color, at, texels, edge == 0, ivec2(0));
+            if (keep_alpha) {
+                s = filter_straight(s);
+            }
+            sum += s * filter_number(cells, uint((order.y - 1 - j) * order.x + (order.x - 1 - i)));
+        }
+    }
+    vec4 c = clamp(sum / e.cut.x + e.cut.y, 0.0, 1.0);
+    if (keep_alpha) {
+        float alpha = pool_texel(u_color, t, texels, false, ivec2(0)).a;
+        return vec4(c.rgb * alpha, alpha);
+    }
+    return vec4(min(c.rgb, vec3(c.a)), c.a);
+}
+
+float filter_alpha(ivec2 t, ivec4 texels) {
+    return pool_texel(u_color, t, texels, true, ivec2(0)).a;
+}
+
+// feDiffuseLighting and feSpecularLighting. The entry `light` holds:
+//   bounds: the surface scale, the constant, the exponent, the kind of
+//     light (0 distant, 1 point, 2 spot)
+//   round_rect: the light's color, the spot's exponent
+//   local: the light's position (a distant light: the direction to it),
+//     the cosine of the spot's cone
+//   transform: the direction the spot points in
+vec4 filter_light(vec2 p, Clip e, uint flags, uint light) {
+    Clip l = clips[light];
+    ivec2 t = ivec2(p);
+    ivec4 texels = ivec4(e.rest);
+    float a00 = filter_alpha(t + ivec2(-1, -1), texels);
+    float a10 = filter_alpha(t + ivec2(0, -1), texels);
+    float a20 = filter_alpha(t + ivec2(1, -1), texels);
+    float a01 = filter_alpha(t + ivec2(-1, 0), texels);
+    float a11 = filter_alpha(t, texels);
+    float a21 = filter_alpha(t + ivec2(1, 0), texels);
+    float a02 = filter_alpha(t + ivec2(-1, 1), texels);
+    float a12 = filter_alpha(t + ivec2(0, 1), texels);
+    float a22 = filter_alpha(t + ivec2(1, 1), texels);
+    float nx = (a20 + 2.0 * a21 + a22) - (a00 + 2.0 * a01 + a02);
+    float ny = (a02 + 2.0 * a12 + a22) - (a00 + 2.0 * a10 + a20);
+    float surface = l.bounds.x;
+    vec3 n = normalize(vec3(-surface * nx * 0.25, -surface * ny * 0.25, 1.0));
+    vec3 dir = l.local.xyz;
+    vec3 color = l.round_rect.rgb;
+    if (l.bounds.w != 0.0) {
+        dir = normalize(l.local.xyz - vec3(p, surface * a11));
+        if (l.bounds.w == 2.0) {
+            float d = -dot(dir, l.transform.xyz);
+            float k = 0.0;
+            if (d > 0.0 && d >= l.local.w) {
+                k = pow(d, l.round_rect.w);
+            }
+            color = color * k;
+        }
+    }
+    if ((flags & STEP_A) != 0u) {
+        vec3 h = normalize(dir + vec3(0.0, 0.0, 1.0));
+        vec3 c = clamp(color * (l.bounds.y * pow(max(dot(n, h), 0.0), l.bounds.z)), 0.0, 1.0);
+        return vec4(c, max(c.r, max(c.g, c.b)));
+    }
+    return vec4(clamp(color * (l.bounds.y * max(dot(n, dir), 0.0)), 0.0, 1.0), 1.0);
+}
+
+// A step of a filter graph at the pixel center `p`.
+vec4 filter_step(vec2 p, uint flags) {
+    if (p.x < v_rect.x || p.y < v_rect.y || p.x >= v_rect.z || p.y >= v_rect.w) {
+        return vec4(0.0);
+    }
+    uint index = uint(v_texel.x);
+    Clip e = clips[index];
+    uint what = flags & STEP_MASK;
+    if (what == STEP_COPY) {
+        return filter_first(p, e, flags);
+    } else if (what == STEP_TILE) {
+        vec2 extent = e.round_rest.zw - e.round_rest.xy;
+        vec2 d = p - e.round_rest.xy;
+        return filter_first(e.round_rest.xy + d - extent * floor(d / extent), e, flags);
+    } else if (what == STEP_FLOOD) {
+        return e.round_rest;
+    } else if (what == STEP_MATRIX) {
+        return color_matrix(filter_first(p, e, flags), clips[index + 1u]);
+    } else if (what == STEP_TRANSFER) {
+        vec4 s = filter_straight(filter_first(p, e, flags));
+        vec4 o = clamp(vec4(filter_transfer(s.r, index + 1u), filter_transfer(s.g, index + 2u), filter_transfer(s.b, index + 3u), filter_transfer(s.a, index + 4u)), 0.0, 1.0);
+        return vec4(o.rgb * o.a, o.a);
+    } else if (what == STEP_COMPOSITE) {
+        return filter_composite(uint(v_shape.x), filter_first(p, e, flags), filter_second(p, e, flags), e.round_rest);
+    } else if (what == STEP_BLEND) {
+        return blend_onto(uint(v_shape.x), filter_first(p, e, flags), filter_second(p, e, flags));
+    } else if (what == STEP_DISPLACE) {
+        vec4 s = filter_straight(filter_second(p, e, flags));
+        uint channels = uint(v_shape.x);
+        vec2 d = vec2(filter_pick(s, channels & 3u), filter_pick(s, channels >> 2u)) - 0.5;
+        return filter_first(p + e.round_rest.x * d, e, flags);
+    } else if (what == STEP_TURBULENCE) {
+        return filter_turbulence(p, e, flags, index + 1u);
+    } else if (what == STEP_MORPH) {
+        return filter_morph(ivec2(p), e, flags);
+    } else if (what == STEP_CONVOLVE) {
+        return filter_convolve(ivec2(p), e, flags, index + 1u);
+    }
+    return filter_light(p, e, flags, index + 1u);
+}
+#endif
+
+#ifdef EFFECTS
 // An effect instance: v_texel.x is the index of its parameters in the clip
 // table, v_texel.y its flags.
 vec4 effect(vec2 p) {
@@ -1117,6 +1523,15 @@ vec4 effect(vec2 p) {
 
 void main() {
     vec2 p = gl_FragCoord.xy - v_origin; // the pixel center, in the pixels of the instance's group
+#ifdef FILTERS
+    if ((v_kind & 0xFFu) == KIND_FILTER) {
+        out_color = filter_step(p, uint(v_texel.y));
+#ifdef LCD
+        out_blend = out_color.aaaa;
+#endif
+        return;
+    }
+#endif
 #ifdef EFFECTS
     if ((v_kind & 0xFFu) >= KIND_LAYER) {
         // (some effect instances are drawn with the blend off: no pixel is written)

@@ -169,6 +169,11 @@ pub struct RenderStats {
     /// without effects. A phone's GPU loads and stores the tiles of each
     /// pass, so this is the number to keep small there.
     pub render_passes: usize,
+    /// "filter passes": of the render passes, the steps of SVG filter
+    /// graphs (`filter: url(#id)`). A graph on a layer that is kept, or
+    /// on a backdrop with nothing new behind it, adds none; the steps
+    /// that do not read the source (noise, an image) run once.
+    pub filter_passes: usize,
     /// "pipeline switches": pipelines bound (1 for a frame of plain shapes
     /// and text; more with transforms, LCD text and effects).
     pub pipeline_switches: usize,
@@ -207,6 +212,7 @@ impl FrameStats {
             drawn_pixels: self.drawn_pixels,
             draw_calls: self.draws_recorded,
             render_passes: self.passes,
+            filter_passes: b.filter_passes,
             pipeline_switches: self.pipeline_binds,
             texture_binds: self.texture_binds,
             layer_copies: self.copies,
@@ -274,21 +280,25 @@ pub enum PipelineKind {
     Effects,
     /// The same shader with the blend off: the instance writes the final pixel.
     Replace,
+    /// The fragment shader built with `FILTERS`, with the blend off: a
+    /// step of an SVG filter graph (`graph.rs`).
+    Filter,
 }
 
 impl PipelineKind {
     /// The kinds a backend makes only when a frame first needs them.
-    pub const LAZY: [PipelineKind; 4] = [PipelineKind::Transforms, PipelineKind::Lcd, PipelineKind::Effects, PipelineKind::Replace];
+    pub const LAZY: [PipelineKind; 5] = [PipelineKind::Transforms, PipelineKind::Lcd, PipelineKind::Effects, PipelineKind::Replace, PipelineKind::Filter];
     /// How many kinds there are (`kind as usize` is below this).
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
     /// Every kind, in the order of `kind as usize`.
-    pub const ALL: [PipelineKind; PipelineKind::COUNT] = [PipelineKind::Plain, PipelineKind::Transforms, PipelineKind::Lcd, PipelineKind::Effects, PipelineKind::Replace];
+    pub const ALL: [PipelineKind; PipelineKind::COUNT] = [PipelineKind::Plain, PipelineKind::Transforms, PipelineKind::Lcd, PipelineKind::Effects, PipelineKind::Replace, PipelineKind::Filter];
 
     /// The builder never sets `lcd` and `transformed` on one batch.
     pub fn of(batch: &Batch) -> PipelineKind {
         match (batch.effect, batch.lcd, batch.transformed) {
             (Effect::Over, ..) => PipelineKind::Effects,
             (Effect::Replace, ..) => PipelineKind::Replace,
+            (Effect::Filter, ..) => PipelineKind::Filter,
             (_, true, _) => PipelineKind::Lcd,
             (_, false, true) => PipelineKind::Transforms,
             (_, false, false) => PipelineKind::Plain,

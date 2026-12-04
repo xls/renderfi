@@ -125,15 +125,30 @@ pub fn blur_reach(sigma: f32) -> u32 {
 }
 
 /// How many device pixels past its input a filter can draw. `scale` is
-/// device pixels per logical pixel (filter lengths are logical).
+/// device pixels per logical pixel (filter lengths are logical). A filter
+/// graph draws nothing outside its region, which the layer's bounds hold:
+/// it adds nothing.
 pub fn filter_reach(ops: &[FilterOp], scale: f32) -> u32 {
     ops.iter()
-        .map(|op| match *op {
+        .map(|op| match op {
             FilterOp::Blur(sigma) => blur_reach(sigma * scale),
-            FilterOp::Color(_) => 0,
-            FilterOp::DropShadow { dx, dy, blur, .. } => blur_reach(blur * scale).saturating_add(shadow_offset(dx, dy, scale).map(i32::unsigned_abs).into_iter().max().unwrap_or(0)),
+            FilterOp::Color(_) | FilterOp::Graph(_) => 0,
+            FilterOp::DropShadow { dx, dy, blur, .. } => blur_reach(blur * scale).saturating_add(shadow_offset(*dx, *dy, scale).map(i32::unsigned_abs).into_iter().max().unwrap_or(0)),
         })
         .fold(0, u32::saturating_add)
+}
+
+/// How many device pixels around a pixel a filter reads: a picture that
+/// is cut needs this much of its input around the cut. [`filter_reach`]
+/// and what the filter graphs read (`filter_graph::reach`). At most 2^24.
+pub fn filter_input_reach(ops: &[FilterOp], scale: f32) -> u32 {
+    ops.iter()
+        .map(|op| match op {
+            FilterOp::Graph(g) => crate::filter_graph::reach(&g.graph, scale),
+            other => filter_reach(std::slice::from_ref(other), scale),
+        })
+        .fold(0, u32::saturating_add)
+        .min(1 << 24)
 }
 
 /// The most halvings any blur of the filter does. A layer's picture starts
@@ -141,10 +156,11 @@ pub fn filter_reach(ops: &[FilterOp], scale: f32) -> u32 {
 /// at the same place however the layer is cut.
 pub fn filter_levels(ops: &[FilterOp], scale: f32) -> u32 {
     ops.iter()
-        .map(|op| match *op {
+        .map(|op| match op {
             FilterOp::Blur(sigma) => blur_levels(sigma * scale),
             FilterOp::DropShadow { blur, .. } => blur_levels(blur * scale),
             FilterOp::Color(_) => 0,
+            FilterOp::Graph(g) => crate::filter_graph::levels(&g.graph, scale),
         })
         .max()
         .unwrap_or(0)
@@ -182,13 +198,15 @@ pub fn layer_rect(bounds: [f32; 4], ops: &[FilterOp], scale: f32, cut: Option<[f
 /// small picture, not one of 8192 x 8192 pixels.
 pub fn layer_rect_shown(bounds: [f32; 4], ops: &[FilterOp], scale: f32, cut: Option<[f32; 4]>) -> Option<[i32; 4]> {
     let (reach, block) = (filter_reach(ops, scale).min(1 << 24) as i32, 1i32 << filter_levels(ops, scale));
+    // (a filter graph reads around a pixel, and draws nothing outside the bounds)
+    let around = filter_input_reach(ops, scale) as i32;
     let Some(cut) = cut else { return layer_rect_with(bounds, reach, block, None) };
     if !bounds.iter().chain(&cut).all(|v| v.is_finite() && v.abs() < 1.0e9) {
         return None;
     }
     let whole = |r: [f32; 4], m: i32| [(r[0] + SNAP).floor() as i32 - m, (r[1] + SNAP).floor() as i32 - m, (r[2] - SNAP).ceil() as i32 + m, (r[3] - SNAP).ceil() as i32 + m];
     let meet = |a: [i32; 4], b: [i32; 4]| Some([a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]).filter(|r| r[0] < r[2] && r[1] < r[3]);
-    let input = meet(whole(bounds, 0), whole(cut, reach))?;
+    let input = meet(whole(bounds, 0), whole(cut, around))?;
     let output = meet(whole(bounds, reach), whole(cut, 2 * block))?;
     let mut r = [input[0].min(output[0]), input[1].min(output[1]), input[2].max(output[2]), input[3].max(output[3])];
     // at most 8192 pixels: around what shows (the input far from it counts least)
@@ -217,13 +235,20 @@ pub fn layer_rect_with(bounds: [f32; 4], reach: i32, block: i32, cut: Option<[f3
 /// the layer covers. A renderer that draws only a part of a large layer
 /// starts from this (the corner is the same with and without the limit).
 pub fn layer_rect_whole(bounds: [f32; 4], reach: i32, block: i32, cut: Option<[f32; 4]>) -> Option<[i32; 4]> {
-    let whole = |r: [f32; 4]| [(r[0] + SNAP).floor() as i32 - reach, (r[1] + SNAP).floor() as i32 - reach, (r[2] - SNAP).ceil() as i32 + reach, (r[3] - SNAP).ceil() as i32 + reach];
+    layer_rect_around(bounds, reach, reach, block, cut)
+}
+
+/// [`layer_rect_whole`] for a filter that reads `around` pixels around a
+/// pixel (`filter_input_reach`, at least `reach`): the cut keeps that
+/// much of the picture around it.
+pub fn layer_rect_around(bounds: [f32; 4], reach: i32, around: i32, block: i32, cut: Option<[f32; 4]>) -> Option<[i32; 4]> {
+    let whole = |r: [f32; 4], reach: i32| [(r[0] + SNAP).floor() as i32 - reach, (r[1] + SNAP).floor() as i32 - reach, (r[2] - SNAP).ceil() as i32 + reach, (r[3] - SNAP).ceil() as i32 + reach];
     if !bounds.iter().all(|v| v.is_finite() && v.abs() < 1.0e9) {
         return None;
     }
-    let mut r = whole(bounds);
+    let mut r = whole(bounds, reach);
     if let Some(cut) = cut {
-        let c = whole(cut);
+        let c = whole(cut, around.max(reach));
         r = [r[0].max(c[0]), r[1].max(c[1]), r[2].min(c[2]), r[3].min(c[3])];
     }
     if r[0] >= r[2] || r[1] >= r[3] {
@@ -384,6 +409,59 @@ pub fn blur(p: &Pixels, sigma: f32, edge: Edge) -> Pixels {
     enlarge(&small, levels, p.width, p.height, edge)
 }
 
+/// Half the width (rounded up): each pixel is the mean of two neighbours
+/// in a row. With `down`: half the height, of two in a column.
+pub fn halve_axis(p: &Pixels, down: bool, edge: Edge) -> Pixels {
+    let (w, h) = if down { (p.width, p.height.div_ceil(2)) } else { (p.width.div_ceil(2), p.height) };
+    let mut out = Pixels::new(w, h);
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let (a, b) = if down { (p.at(x, 2 * y, edge), p.at(x, 2 * y + 1, edge)) } else { (p.at(2 * x, y, edge), p.at(2 * x + 1, y, edge)) };
+            out.data[(y * w as i32 + x) as usize] = pack(std::array::from_fn(|i| (a[i] + b[i]) * 0.5));
+        }
+    }
+    out
+}
+
+/// A Gaussian blur with a standard deviation per axis (`feGaussianBlur
+/// stdDeviation="8 2"`), in pixels. With the same on both axes it is
+/// [`blur`]. Else each axis is halved by itself ([`blur_levels`] of its
+/// own deviation, [`halve_axis`]), blurred, and the picture is read back
+/// at the full size with bilinear filtering: a blur across does not
+/// smear down.
+pub fn blur_xy(p: &Pixels, sigma: [f32; 2], edge: Edge) -> Pixels {
+    let sigma = sigma.map(limit);
+    if sigma[0] == sigma[1] {
+        return blur(p, sigma[0], edge);
+    }
+    if p.data.is_empty() {
+        return p.clone();
+    }
+    let levels = sigma.map(|s| if s < MIN_BLUR { 0 } else { blur_levels(s) });
+    let mut small = p.clone();
+    for (axis, &n) in levels.iter().enumerate() {
+        for _ in 0..n {
+            small = halve_axis(&small, axis == 1, edge);
+        }
+    }
+    for axis in 0..2 {
+        if sigma[axis] >= MIN_BLUR {
+            small = gaussian_pass(&small, &gaussian_weights(sigma[axis] / (1u32 << levels[axis]) as f32), axis == 1, edge);
+        }
+    }
+    if levels == [0, 0] {
+        return small;
+    }
+    let mut out = Pixels::new(p.width, p.height);
+    let f = levels.map(|n| 1.0 / (1u32 << n) as f32);
+    for y in 0..p.height {
+        for x in 0..p.width {
+            out.data[(y * p.width + x) as usize] = pack(bilinear(&small, (x as f32 + 0.5) * f[0] - 0.5, (y as f32 + 0.5) * f[1] - 0.5, edge));
+        }
+    }
+    out
+}
+
 /// The colour matrix on one premultiplied pixel.
 pub fn color_matrix_pixel(m: &ColorMatrix, p: u32) -> u32 {
     let [b, g, r, a] = unpack(p);
@@ -432,13 +510,28 @@ pub fn drop_shadow(p: &Pixels, offset: [i32; 2], sigma: f32, color: u32, edge: E
 }
 
 /// The whole filter on `p`. `scale`: pixels of `p` per logical pixel.
+/// A graph (`FilterOp::Graph`) counts as starting at the picture's corner
+/// and gets no `feImage` pictures: see [`apply_filter_at`].
 pub fn apply_filter(p: &Pixels, ops: &[FilterOp], scale: f32, edge: Edge) -> Pixels {
+    apply_filter_at(p, ops, scale, edge, [0.0; 2], &mut |_, _| None)
+}
+
+/// [`apply_filter`] for a picture whose pixel `origin` is where the
+/// coordinates of the filter's graphs start (the corner of the layer's
+/// bounds, or of the backdrop's box). `image`: draw the list of an
+/// `feImage` primitive at the picture's size; it gets the graph and the
+/// index of the primitive.
+pub fn apply_filter_at(p: &Pixels, ops: &[FilterOp], scale: f32, edge: Edge, origin: [f32; 2], image: &mut dyn FnMut(&crate::filter_graph::GraphOp, u32) -> Option<Pixels>) -> Pixels {
     let mut out = p.clone();
     for op in ops {
-        match *op {
+        match op {
             FilterOp::Blur(sigma) => out = blur(&out, sigma * scale, edge),
-            FilterOp::Color(m) => color_matrix(&mut out, &m),
-            FilterOp::DropShadow { dx, dy, blur, color } => out = drop_shadow(&out, shadow_offset(dx, dy, scale), blur * scale, color, edge),
+            FilterOp::Color(m) => color_matrix(&mut out, m),
+            FilterOp::DropShadow { dx, dy, blur, color } => out = drop_shadow(&out, shadow_offset(*dx, *dy, scale), blur * scale, *color, edge),
+            FilterOp::Graph(g) => {
+                let place = crate::filter_graph::Place { scale, origin, size: [out.width, out.height], backdrop: edge == Edge::Clamp };
+                out = crate::filter_graph::run(&crate::filter_graph::compile(g, place), &out, &mut |index| image(g, index));
+            }
         }
     }
     out

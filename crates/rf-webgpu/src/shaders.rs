@@ -5,7 +5,7 @@
 //! WGSL has no preprocessor. A shader has lines that only some variants
 //! need; they sit between the comment lines `// #ifdef NAME` and
 //! `// #endif`, and [`cut`] leaves them out for the variants that do not
-//! need them: `TRANSFORMS` and `EFFECTS` in the UI fragment shader
+//! need them: `TRANSFORMS`, `POOL`, `EFFECTS` and `FILTERS` in the UI fragment shader
 //! ([`variant`]), `MATERIAL` in the 3D vertex shader, `TEXTURED` in the 3D
 //! pixel shader.
 
@@ -33,6 +33,9 @@ pub enum Variant {
     /// Batches of effect instances (layers, filters, styled boxes). It has
     /// the lines for transforms too.
     Effects,
+    /// The steps of SVG filter graphs. It has the lines for transforms
+    /// (the clip table) and for pool textures too.
+    Filters,
 }
 
 /// The source of one variant of a UI shader: the lines of the parts it needs.
@@ -40,7 +43,8 @@ pub fn variant(source: &str, variant: Variant) -> String {
     let defines: &[&str] = match variant {
         Variant::Plain => &[],
         Variant::Transforms => &["TRANSFORMS"],
-        Variant::Effects => &["TRANSFORMS", "EFFECTS"],
+        Variant::Effects => &["TRANSFORMS", "POOL", "EFFECTS"],
+        Variant::Filters => &["TRANSFORMS", "POOL", "FILTERS"],
     };
     cut(source, defines)
 }

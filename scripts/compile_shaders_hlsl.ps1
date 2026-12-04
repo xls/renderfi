@@ -41,6 +41,7 @@ $shaders = @(
     @("ui.ps",            "ui.ps.hlsl",     "ps_5_0", @()),
     @("ui.transforms.ps", "ui.ps.hlsl",     "ps_5_0", @("TRANSFORMS")),
     @("ui.effects.ps",    "ui.ps.hlsl",     "ps_5_0", @("EFFECTS")),
+    @("ui.filters.ps",    "ui.ps.hlsl",     "ps_5_0", @("FILTERS")),
     @("ui.lcd.ps",        "ui.ps.hlsl",     "ps_5_0", @("LCD")),
     @("mesh3d.vs",        "mesh3d.vs.hlsl", "vs_5_0", @()),
     @("mesh3d.ps",        "mesh3d.ps.hlsl", "ps_5_0", @()),
