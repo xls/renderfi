@@ -2410,7 +2410,7 @@ The glass of a group is drawn by the container, before its children. Its numbers
 
 **What it costs.** A glass is one instance in the frame, and so is a group with all its shapes: it adds no render pass of its own. The blur of the backdrop costs what a `backdrop-filter` costs, and it is kept in the same way: a glass over a backdrop that does not change is filtered once. Glasses that do not overlap share one cut of the frame's pass (two bars of glass at the two ends of a page: one cut). A glass outside the view is not drawn. `RenderStats::glass` (the counter "glass" of the profiler) counts the sheets of a frame. On a small device (the `low` [device profile](../device-profiles.md)) the glass has no dispersion and its blur works on a smaller picture; the shape, the refraction, the tint and the highlight are the same.
 
-Limits: inside a 3D transform with perspective only the filter of the glass is drawn (the plain backdrop), not the rim. The CPU renderer draws the same glass as the GPU.
+The CPU renderer draws the same glass as the GPU. One limit: inside a 3D transform with perspective the CPU renderer draws only the filter of the glass (the plain backdrop), not the rim.
 
 **From a web demo.** Liquid glass demos on the web are built from parts. Each has a property here:
 

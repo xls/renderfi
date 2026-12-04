@@ -12,18 +12,6 @@
    `prefers-reduced-transparency` or `prefers-contrast: more` all of it is
    opaque.
 
-   The glass is Liquid Glass, as in macOS 26: menus, popovers, dialogs,
-   drawers, toasts, floating panels, the title bar, tool bars, tab strips
-   and segmented controls have renderfi's glass material (`material:
-   liquid-glass`, see docs/guide/css.md, Liquid glass). Its rim bends what
-   is behind it and has a bright line toward the light; a tint that
-   adapts to the backdrop keeps the text readable. The variables
-   --rf-glass-refraction, --rf-glass-edge, --rf-glass-dispersion,
-   --rf-glass-highlight, --rf-glass-light-angle, --rf-glass-shade,
-   --rf-glass-adapt and --rf-glass-tint set it for all of them: an app
-   that moves the light with the pointer or the tilt of the device sets
-   --rf-glass-light-angle on the root.
-
    The accent color is the system's when the app sets it
    (Ui::set_system_accent, which rf-app's AppWindow calls):
    the variable --rf-system-accent. Without it the accent is macOS's blue.
@@ -58,12 +46,6 @@
   /* the glass of dialogs, sheets, drawers, toasts and floating panels */
   --rf-sheet: #2b2b2dcc; --rf-sheet-filter: blur(30px) saturate(1.8); --rf-sheet-edge: inset 0 0 0 0.5px #ffffff26, inset 0 1px 0 #ffffff1f;
   --rf-toast-glass: #2b2b2dbf;
-  /* Liquid Glass: the numbers of the glass material (see the top of the
-     file), and the fills over it: clearer than the fills over a plain
-     blur, because the tint of the glass adapts to what is behind it */
-  --rf-glass-refraction: 0.55; --rf-glass-edge: 10px; --rf-glass-dispersion: 0.12; --rf-glass-highlight: 0.5;
-  --rf-glass-light-angle: -45deg; --rf-glass-shade: 0.25; --rf-glass-adapt: 0.55; --rf-glass-tint: #1c1c1e40;
-  --rf-menu-liquid: #2a2a2c80; --rf-sheet-liquid: #2b2b2d99; --rf-toast-liquid: #2b2b2d8c; --rf-bar-liquid: #3a3a3c59;
   --rf-menu-line: #00000099; --rf-menu-separator: #ffffff1a;
   --rf-popup: #2c2c2c; --rf-popup-line: #4a4a4a;
   --rf-tooltip: #383838; --rf-tooltip-fg: #dfdfdf;
@@ -122,8 +104,6 @@
   --rf-menu-sheen: linear-gradient(#ffffff66, #ffffff00 50%);
   --rf-sheet: #f6f6f8d4; --rf-sheet-edge: inset 0 0 0 0.5px #ffffff99, inset 0 1px 0 #ffffffcc, 0 0 0 0.5px #0000001f;
   --rf-toast-glass: #f6f6f8c7;
-  --rf-glass-highlight: 0.7; --rf-glass-shade: 0.12; --rf-glass-tint: #ffffff40;
-  --rf-menu-liquid: #f4f4f68c; --rf-sheet-liquid: #f6f6f8a6; --rf-toast-liquid: #f6f6f899; --rf-bar-liquid: #ffffff66;
   --rf-popup: #f6f6f6; --rf-popup-line: #c9c9c9;
   --rf-tooltip: #f6f6f6; --rf-tooltip-fg: #262626;
   --rf-track: #0000001a; --rf-slider-track: #0000001a; --rf-slider-thumb: #ffffff; --rf-progress-track: #0000001a;
@@ -411,36 +391,14 @@ dock-handle:hover, dock-handle:active { background-color: var(--rf-accent) }
 .grid-editor { border-color: var(--rf-accent-top) }
 select.grid-editor { background-gradient-to: none; box-shadow: none; border-radius: 0 }
 
-/* ---- Liquid Glass ----------------------------------------------------------- */
-
-/* The glass material of renderfi (`material` and the `glass-` properties
-   are not CSS of the web). The backdrop-filter of each part above is the
-   blur of its glass. */
-popup, native-popup, native-popup-details, .popover, .command-palette, dialog, drawer, toast, dock-float, .titlebar, toolbar, tab-strip, segmented {
-  material: liquid-glass;
-  glass-refraction: var(--rf-glass-refraction); glass-edge: var(--rf-glass-edge); glass-dispersion: var(--rf-glass-dispersion);
-  glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-shade: var(--rf-glass-shade);
-  glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint) }
-popup, native-popup, native-popup-details, .popover, .command-palette { background-color: var(--rf-menu-liquid) }
-dialog, drawer, dock-float { background-color: var(--rf-sheet-liquid) }
-toast { background-color: var(--rf-toast-liquid) }
-/* bars: a clear glass, the buttons and segments on it are as before */
-toolbar { border-radius: 9; background-color: var(--rf-bar-liquid); backdrop-filter: var(--rf-menu-filter) }
-tab-strip, segmented { backdrop-filter: var(--rf-menu-filter) }
-/* a pressed glass lights up */
-toast, segmented, tab-strip { transition: glass-highlight 150ms ease-out }
-toast:active, segmented:active, tab-strip:active { glass-highlight: calc(var(--rf-glass-highlight) + 0.35) }
-
 /* ---- less glass ------------------------------------------------------------- */
 
 /* The user asks for less transparency or more contrast: every glass part
    is opaque. (renderfi answers prefers-reduced-transparency with
    no-preference for now; prefers-contrast follows the system.) */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  popup, native-popup, native-popup-details, .popover, .command-palette { background-color: var(--rf-popup); background-image: none; backdrop-filter: none; material: none }
-  dialog, drawer, toast, dock-float { background-color: var(--rf-popup); backdrop-filter: none; material: none }
+  popup, native-popup, native-popup-details, .popover, .command-palette { background-color: var(--rf-popup); background-image: none; backdrop-filter: none }
+  dialog, drawer, toast, dock-float { background-color: var(--rf-popup); backdrop-filter: none }
   .sidebar { background-color: var(--rf-panel); backdrop-filter: none }
-  .titlebar { background-color: var(--rf-header); backdrop-filter: none; material: none }
-  toolbar { background-color: transparent; backdrop-filter: none; material: none }
-  tab-strip, segmented { backdrop-filter: none; material: none }
+  .titlebar { background-color: var(--rf-header); backdrop-filter: none }
 }
