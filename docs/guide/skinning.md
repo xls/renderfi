@@ -11,6 +11,7 @@ Four skins are built in, next to the default look. All have a dark and a light s
 | `Skin::Mono` | flat: square corners, outlines only, one text color, monospace. Chosen things are shown inverted |
 | `Skin::Slate` | made to look like Windows 11 (the Fluent controls of WinUI): boxes of 32 pixels with a radius of 4, text of 14 pixels, an accent line under the field that has the focus, soft fills for chosen rows, acrylic menus. The platform skin on Windows |
 | `Skin::Tokyo` | the colors of the Tokyo Night theme: a deep navy with soft blue, purple and cyan, controls of 28 pixels with a radius of 7, a default button that is a gradient from blue to purple, a focus ring with a soft glow, navy glass menus and the syntax colors of Tokyo Night in the code editor. The light side is Tokyo Night Day |
+| `Skin::LiquidGlass` | the look of macOS 26. It builds on Harbor: `harbor.css` is loaded first and `liquid-glass.css` goes on top (`Skin::sheets`). Menus, popovers, dialogs, drawers, toasts, floating panels, the title bar, `toolbar`, `tab-strip` and `segmented` have renderfi's glass material ([`material: liquid-glass`](css.md#liquid-glass)): the rim bends what is behind it and has a bright line toward a light, and a tint that adapts keeps the text readable. The variables `--rf-glass-refraction`, `--rf-glass-edge`, `--rf-glass-dispersion`, `--rf-glass-highlight`, `--rf-glass-light-angle`, `--rf-glass-shade`, `--rf-glass-adapt` and `--rf-glass-tint` set the glass of all parts: set `--rf-glass-light-angle` on the root from the pointer or the tilt of the device for a light that moves. Harbor itself stays the classic look |
 
 The skins are drawn with CSS and their own SVG icons. They use no images or other assets of an operating system. They name the system's fonts, which apply when the app turns system fonts on (see **Fonts** below).
 
@@ -20,6 +21,7 @@ The skins are drawn with CSS and their own SVG icons. They use no images or othe
 |---|---|
 | `Default` | lists that pop up and toasts: a light glass (`--rf-glass`, `--rf-glass-filter`) |
 | `Harbor` | like macOS: menus and lists (`--rf-menu`, `--rf-menu-filter`, `--rf-menu-sheen`), dialogs, sheets, drawers, toasts and floating dock panels (`--rf-sheet`, `--rf-sheet-filter`, `--rf-toast-glass`), and the classes `sidebar`, `titlebar`, `popover` and `command-palette`. In a window with a material of the system (`window-material`), the sidebar lets more of it through |
+| `LiquidGlass` | the parts of `Harbor`, and the title bar, `toolbar`, `tab-strip` and `segmented`: all with the glass material. Each toast card is glass, also the cards of a pile, and the close button, the count of a pile and the buttons of a group are small glass drops. Over the glass lie the fills `--rf-menu-liquid`, `--rf-sheet-liquid`, `--rf-toast-liquid` and `--rf-bar-liquid` |
 | `Slate` | acrylic like Windows 11: lists that pop up, toasts, drawers and the classes `popover` and `command-palette` (`--rf-menu`, `--rf-menu-filter`) |
 | `Tokyo` | navy glass: lists that pop up, toasts and the classes `popover` and `command-palette` |
 
@@ -93,7 +95,8 @@ pub fn built_in_skins(h: &mut Harness) {
 | `skin::set_file(&mut ui, "skins/mine.css")` | use a skin from an [asset file](assets.md). With an asset folder the file reloads when it changes, so you can edit a skin while the app runs |
 | `skin::set_scheme(&mut ui, Scheme::Light)` | show the light or the dark side: the class `light` or `dark` on the root node. Call it again after `set_root` |
 | `widgets.use_platform_skin(&mut ui)` | the skin made for the running system: `Harbor` on macOS and iOS, `Slate` on Windows, else the default look. Returns the skin. Apps opt in with this call |
-| `Skin::platform()`, `Skin::ALL`, `skin.name()`, `skin.css()` | the same choice without a `Ui`, the list, the short names (`default`, `harbor`, `mono`, `slate`) and the CSS text |
+| `Skin::platform()`, `Skin::ALL`, `skin.name()`, `skin.css()` | the same choice without a `Ui`, the list, the short names (`default`, `harbor`, `mono`, `slate`, `tokyo`, `liquid-glass`) and the CSS text (all sheets of the skin as one text) |
+| `skin.sheets()` | the sheets of the skin in cascade order, each with its file name. One for most skins; a skin that builds on another has that skin's sheet first (`LiquidGlass`: `harbor.css`, then `liquid-glass.css`). `skin::set` loads the first as the sheet `widgets-skin` and the second as `widgets-skin-more` |
 
 **The order of the sheets.** A skin is made of three named stylesheets, in this order: `widgets` (the default look), `widgets-code` (the code editor's colors for both sides, from `rf_syntax`), `widgets-skin` (the skin). Sheets apply in the order they were first added. So call `skin::set` before you add the app's own sheets: then the app's rules win over the skin, and a later `skin::set` keeps the place.
 

@@ -2211,6 +2211,8 @@ pub const RF_SKIN_SLATE: RfSkin = 3;
 pub const RF_SKIN_PLATFORM: RfSkin = 4;
 /// The colors of the Tokyo Night theme: deep navy with soft blue, purple and cyan.
 pub const RF_SKIN_TOKYO: RfSkin = 5;
+/// The look of macOS 26: Harbor with menus, sheets, toasts and bars of glass (the glass material of renderfi, material: liquid-glass).
+pub const RF_SKIN_LIQUID_GLASS: RfSkin = 6;
 
 /// The dark or the light side of a skin. (Not the color scheme of '@media (prefers-color-scheme)': that is RfPreferredColorScheme.)
 pub type RfSkinScheme = i32;

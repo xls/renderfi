@@ -1,0 +1,182 @@
+//! The glass material on the UI side (glass.rs): `material: liquid-glass`
+//! and the `glass-` properties in the display list, glass groups
+//! (`glass-merge`) and transitions.
+
+use crate::Ui;
+use rf_render::{Cmd, FilterOp, Glass, Rect};
+
+/// A UI with `markup` as the root, laid out in a 400 x 300 window.
+fn ui_with(css: &str, markup: &str) -> Ui {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("t", css).unwrap();
+    let root = ui.load_markup(markup).unwrap();
+    ui.set_root(root).unwrap();
+    ui.set_time(0.0);
+    ui.update(400.0, 300.0);
+    ui
+}
+
+/// The glass commands of the next frame, in drawing order, and how many
+/// `Cmd::Backdrop` it has.
+fn glasses(ui: &mut Ui) -> (Vec<Glass>, usize) {
+    ui.update(400.0, 300.0);
+    let flat = ui.display_list().flatten();
+    let glass = flat.cmds.iter().filter_map(|c| if let Cmd::Glass(g) = c { Some((**g).clone()) } else { None }).collect();
+    (glass, flat.cmds.iter().filter(|c| matches!(c, Cmd::Backdrop { .. })).count())
+}
+
+const PANEL: &str = r#"<box id="page" style="width: 400; height: 300; background-color: #204060">
+       <box id="panel" class="panel" style="width: 200; height: 100">
+         <text id="t" text="label"/>
+       </box>
+     </box>"#;
+
+#[test]
+fn the_material_is_one_glass_command_with_the_box_as_its_shape() {
+    let mut ui = ui_with(".panel { material: liquid-glass; border-radius: 20; backdrop-filter: blur(12px) saturate(1.8); background-color: #ffffff20; color: #101010 }", PANEL);
+    let (found, backdrops) = glasses(&mut ui);
+    assert_eq!((found.len(), backdrops), (1, 0), "the backdrop-filter is the filter of the glass");
+    let g = &found[0];
+    assert_eq!((g.shapes.len(), g.shapes[0].rect, g.shapes[0].radii), (1, Rect::new(0.0, 0.0, 200.0, 100.0), [20.0; 4]));
+    assert!(matches!(g.filter[..], [FilterOp::Blur(_), FilterOp::Color(_)]), "{:?}", g.filter);
+    // the defaults, and a light tint under dark text
+    assert_eq!((g.refraction, g.edge, g.dispersion, g.highlight, g.light, g.adapt, g.shade, g.merge), (0.5, 12.0, 0.15, 0.6, -45.0, 0.5, 0.25, 0.0));
+    assert_eq!(g.tint, 0x24FF_FFFF);
+    assert_eq!(g.cache, Some(ui.find("panel").unwrap().0), "the node is the cache key");
+    // the glass comes before the node's own background
+    let flat = ui.display_list().flatten();
+    let at = flat.cmds.iter().position(|c| matches!(c, Cmd::Glass(_))).unwrap();
+    assert!(matches!(&flat.cmds[at + 1], Cmd::Rect { rect, .. } if rect.width == 200.0), "{:?}", flat.cmds[at + 1]);
+
+    // light text: a dark tint. No backdrop-filter: a clear glass
+    let mut ui = ui_with(".panel { material: liquid-glass; color: #f0f0f0 }", PANEL);
+    let (found, _) = glasses(&mut ui);
+    assert_eq!((found[0].tint, found[0].filter.len()), (0x3310_1114, 0));
+
+    // without the material nothing changes: a plain backdrop
+    let mut ui = ui_with(".panel { glass-edge: 20px; backdrop-filter: blur(4px) }", PANEL);
+    assert_eq!((glasses(&mut ui).0.len(), glasses(&mut ui).1), (0, 1));
+    // and a node that is not visible draws no glass
+    let mut ui = ui_with(".panel { material: liquid-glass; visibility: hidden }", PANEL);
+    assert!(glasses(&mut ui).0.is_empty());
+}
+
+#[test]
+fn the_glass_properties_are_read() {
+    let css = ".panel { material: liquid-glass; glass-refraction: 0.8; glass-edge: 18px; glass-dispersion: 0.3; glass-highlight: 1.2; glass-light-angle: 0.25turn; \
+               glass-tint: #ff000080; glass-adapt: 0; glass-shade: 0.5; border-radius: 10px 20px 30px 40px }";
+    let mut ui = ui_with(css, PANEL);
+    let g = glasses(&mut ui).0.remove(0);
+    assert_eq!((g.refraction, g.edge, g.dispersion, g.highlight, g.light, g.tint, g.adapt, g.shade), (0.8, 18.0, 0.3, 1.2, 90.0, 0x80FF_0000, 0.0, 0.5));
+    assert_eq!(g.shapes[0].radii, [10.0, 20.0, 30.0, 40.0]);
+    // custom properties, as a skin sets them for all its glass
+    let css = ":root { --light: 120deg; --edge: 6px } .panel { material: liquid-glass; glass-light-angle: var(--light); glass-edge: var(--edge); glass-tint: none }";
+    let mut ui = ui_with(css, PANEL);
+    let g = glasses(&mut ui).0.remove(0);
+    assert_eq!((g.light, g.edge, g.tint), (120.0, 6.0, 0));
+    // a value that cannot be read: a warning, and the default
+    let mut ui = ui_with(".panel { material: liquid-glass; glass-refraction: lots; glass-edge: 50%; glass-shade: 0.4 }", PANEL);
+    let g = glasses(&mut ui).0.remove(0);
+    assert_eq!((g.refraction, g.edge, g.shade), (0.5, 12.0, 0.4));
+    let warnings = ui.take_warnings();
+    assert!(warnings.iter().any(|w| w.contains("glass-refraction: 'lots'")) && warnings.iter().any(|w| w.contains("glass-edge: '50%'")), "{warnings:?}");
+}
+
+const GROUP: &str = r#"<box id="page" style="width: 400; height: 300; background-color: #204060">
+       <box id="bar" class="bar" style="position: absolute; left: 20; top: 30; width: 300; height: 60">
+         <box id="a" class="drop" style="position: absolute; left: 0; top: 0; width: 60; height: 60"/>
+         <box id="b" class="drop" style="position: absolute; left: 70; top: 0; width: 60; height: 60"/>
+         <box id="plain" style="position: absolute; left: 140; top: 0; width: 60; height: 60; background-color: #ffffff"/>
+         <box id="c" class="drop wide" style="position: absolute; left: 210; top: 10; width: 80; height: 40"/>
+       </box>
+     </box>"#;
+
+const DROPS: &str = ".drop { material: liquid-glass; border-radius: 30; backdrop-filter: blur(6px); glass-refraction: 0.7 } .wide { border-radius: 20; glass-refraction: 0.1 }";
+
+#[test]
+fn a_glass_group_draws_its_children_as_one_glass() {
+    // without a group: a glass for each child
+    let mut ui = ui_with(DROPS, GROUP);
+    assert_eq!(glasses(&mut ui).0.len(), 3);
+
+    let mut ui = ui_with(&format!("{DROPS} .bar {{ glass-merge: 16px }}"), GROUP);
+    let (found, backdrops) = glasses(&mut ui);
+    assert_eq!((found.len(), backdrops), (1, 0), "one glass for the group");
+    let g = &found[0];
+    let rects: Vec<Rect> = g.shapes.iter().map(|s| s.rect).collect();
+    assert_eq!(rects, [Rect::new(20.0, 30.0, 60.0, 60.0), Rect::new(90.0, 30.0, 60.0, 60.0), Rect::new(230.0, 40.0, 80.0, 40.0)], "the children with the material, where they are drawn");
+    assert_eq!((g.shapes[0].radii, g.shapes[2].radii), ([30.0; 4], [20.0; 4]));
+    // the reach, the numbers and the filter of the first child, the group's key
+    assert_eq!((g.merge, g.refraction, g.filter.len(), g.cache), (16.0, 0.7, 1, Some(ui.find("bar").unwrap().0)));
+    // the group's glass is drawn before the children
+    let flat = ui.display_list().flatten();
+    let glass_at = flat.cmds.iter().position(|c| matches!(c, Cmd::Glass(_))).unwrap();
+    let plain_at = flat.cmds.iter().position(|c| matches!(c, Cmd::Rect { rect, .. } if rect.x == 160.0)).expect("the plain child");
+    assert!(glass_at < plain_at);
+
+    // a group without a child of glass draws nothing; `glass-merge: 0` is a group with a plain union
+    let mut ui = ui_with(".bar { glass-merge: 16px }", GROUP);
+    assert!(glasses(&mut ui).0.is_empty());
+    let mut ui = ui_with(&format!("{DROPS} .bar {{ glass-merge: 0 }}"), GROUP);
+    let (found, _) = glasses(&mut ui);
+    assert_eq!((found.len(), found[0].shapes.len(), found[0].merge), (1, 3, 0.0));
+    // a hidden child is no shape
+    let mut ui = ui_with(&format!("{DROPS} .bar {{ glass-merge: 16px }} #b {{ display: none }}"), GROUP);
+    assert_eq!(glasses(&mut ui).0[0].shapes.len(), 2);
+}
+
+#[test]
+fn the_shapes_of_a_group_follow_the_children_that_move() {
+    let css = format!("{DROPS} .bar {{ glass-merge: 16px }} #b {{ transition: translate 100ms linear, scale 100ms linear }} #b.away {{ translate: 100px 0 }} #b.small {{ scale: 0.5 }}");
+    let mut ui = ui_with(&css, GROUP);
+    let b = ui.find("b").unwrap();
+    let x_of = |ui: &mut Ui| glasses(ui).0[0].shapes[1].rect.x;
+    assert_eq!(x_of(&mut ui), 90.0);
+    // the child moves away: in every frame the group has its box of that frame
+    ui.toggle_class(b, "away").unwrap();
+    ui.update(400.0, 300.0);
+    let mut last = 90.0;
+    for step in 1..=10 {
+        ui.set_time(step as f64 * 0.01);
+        let x = x_of(&mut ui);
+        assert!(x > last && (x - (90.0 + step as f32 * 10.0)).abs() < 0.5, "step {step}: {x}");
+        last = x;
+    }
+    ui.set_time(0.2);
+    assert_eq!(x_of(&mut ui), 190.0);
+    // and back
+    ui.toggle_class(b, "away").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.25);
+    assert!((x_of(&mut ui) - 140.0).abs() < 1.0);
+    ui.set_time(0.5);
+    assert_eq!(x_of(&mut ui), 90.0);
+    // a scale: the box and the corners shrink around the middle
+    ui.toggle_class(b, "small").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(1.0);
+    let shape = glasses(&mut ui).0[0].shapes[1];
+    assert_eq!((shape.rect, shape.radii), (Rect::new(105.0, 45.0, 30.0, 30.0), [15.0; 4]));
+}
+
+#[test]
+fn the_light_and_the_highlight_animate() {
+    let css = ".panel { material: liquid-glass; glass-light-angle: 0deg; glass-highlight: 0.4; transition: glass-light-angle 100ms linear, glass-highlight 100ms linear } \
+               .panel.lit { glass-light-angle: 90deg; glass-highlight: 1 }";
+    let mut ui = ui_with(css, PANEL);
+    let panel = ui.find("panel").unwrap();
+    ui.toggle_class(panel, "lit").unwrap();
+    ui.update(400.0, 300.0);
+    ui.set_time(0.05);
+    let g = glasses(&mut ui).0.remove(0);
+    assert!((g.light - 45.0).abs() < 1.0 && (g.highlight - 0.7).abs() < 0.02, "{} {}", g.light, g.highlight);
+    ui.set_time(0.2);
+    let g = glasses(&mut ui).0.remove(0);
+    assert_eq!((g.light, g.highlight), (90.0, 1.0));
+    // an animation turns the light
+    let css = "@keyframes turn { from { glass-light-angle: 0deg } to { glass-light-angle: 360deg } } .panel { material: liquid-glass; animation: turn 1s linear infinite }";
+    let mut ui = ui_with(css, PANEL);
+    ui.set_time(0.25);
+    let g = glasses(&mut ui).0.remove(0);
+    assert!((g.light - 90.0).abs() < 2.0, "{}", g.light);
+}
