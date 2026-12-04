@@ -34,9 +34,10 @@ pub fn config_dir(app: &str) -> Option<PathBuf> {
 /// The folder for files of app `app` that can be made again (a cache):
 /// `$XDG_CACHE_HOME/app` (or `~/.cache/app`) on Linux,
 /// `%LOCALAPPDATA%\app\cache` on Windows and `~/Library/Caches/app` on
-/// macOS and iOS (there the home folder is the app's own container). None
-/// when the home folder is not known, and on Android (ask Java for
-/// `Context.getCacheDir()` there). The folder may not exist yet.
+/// macOS and iOS (there the home folder is the app's own container), and
+/// `$XDG_CACHE_HOME/app` on Android, where rf-platform sets that variable
+/// to the app's `Context.getCacheDir()` at start. None when the folder is
+/// not known. The folder may not exist yet.
 pub fn cache_dir(app: &str) -> Option<PathBuf> {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     if cfg!(windows) {
@@ -44,7 +45,8 @@ pub fn cache_dir(app: &str) -> Option<PathBuf> {
     } else if cfg!(target_vendor = "apple") {
         Some(var("HOME")?.join("Library/Caches").join(app))
     } else if cfg!(target_os = "android") {
-        None
+        // rf-platform sets it to Context.getCacheDir() at start
+        Some(var("XDG_CACHE_HOME")?.join(app))
     } else {
         Some(var("XDG_CACHE_HOME").or_else(|| var("HOME").map(|h| h.join(".cache")))?.join(app))
     }

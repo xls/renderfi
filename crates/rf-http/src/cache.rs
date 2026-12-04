@@ -283,9 +283,9 @@ pub fn shared() -> &'static Arc<Cache> {
 /// Turns on the disk store of the [`shared`] cache for app `app`: the
 /// folder `http-cache` in the app's cache folder
 /// ([`rf_util::paths::cache_dir`]), with [`default_disk_limit`]. Returns
-/// the folder. Call it once when the app starts. Android has no cache
-/// folder that native code can find: give `Context.getCacheDir()` to
-/// [`Cache::set_disk`] there.
+/// the folder. Call it once when the app starts. On Android the folder
+/// is in the app's `Context.getCacheDir()`, which rf-platform gives
+/// native code as `XDG_CACHE_HOME`.
 pub fn enable_disk(app: &str) -> Result<PathBuf, String> {
     if app.is_empty() || app.contains(['/', '\\']) || app == ".." {
         return Err(format!("bad app name {app:?}"));
@@ -1018,7 +1018,9 @@ fn encode(key: &str, slot: &Slot) -> Vec<u8> {
     let mut head = format!("{MAGIC}\n{key}\n");
     match slot {
         Slot::Entry(e) => {
-            head.push_str(&format!("E {} {} {} {} {} {}\n{}\n", e.status, e.stored, e.age, e.lifetime, e.no_cache as u8, e.checked as u8, e.status_text.replace(['\r', '\n'], " ")));
+            // the status text after "t ", so an empty one (every HTTP/2
+            // answer) is no empty line, which would end the head early
+            head.push_str(&format!("E {} {} {} {} {} {}\nt {}\n", e.status, e.stored, e.age, e.lifetime, e.no_cache as u8, e.checked as u8, e.status_text.replace(['\r', '\n'], " ")));
             for (n, v) in &e.vary {
                 head.push_str(&format!("v {n}: {v}\n"));
             }
@@ -1061,7 +1063,9 @@ fn decode(file: &[u8], key: Option<&str>) -> Option<Slot> {
         return Some(Slot::Vary(lines.map(|l| l.strip_prefix("n ").map(str::to_string)).collect::<Option<_>>()?, generation));
     }
     let (status, stored, age, lifetime, no_cache, checked) = (number()?, number()?, number()?, number()?, number()?, number()?);
-    let status_text = lines.next()?.to_string();
+    let line = lines.next()?;
+    // (a file of an older build has the text alone on its line)
+    let status_text = line.strip_prefix("t ").unwrap_or(line).to_string();
     // only answers without credentials are on disk: account 0
     let mut e = Entry { status: u16::try_from(status).ok()?, status_text, headers: Headers::new(), body: Arc::new(file[end + 2..].to_vec()), stored, age, lifetime, no_cache: no_cache != 0, checked: checked != 0, account: 0, vary: Vec::new() };
     for line in lines {
@@ -1130,6 +1134,20 @@ mod tests {
             Plan::Hit(e) => Some(&e.body[..]),
             _ => None,
         }
+    }
+
+    #[test]
+    fn an_answer_with_no_status_text_survives_the_disk() {
+        // every HTTP/2 answer has an empty status text (gap 606)
+        let e = Entry { status: 200, status_text: String::new(), headers: headers(&[("cache-control", "max-age=60"), ("x-empty", "")]), body: Arc::new(b"pixels".to_vec()), stored: T0, age: 0, lifetime: 60, no_cache: false, checked: false, account: 0, vary: vec![("origin".into(), String::new())] };
+        let file = encode("GET https://cdn/a.png", &Slot::Entry(Arc::new(e)));
+        let Some(Slot::Entry(back)) = decode(&file, Some("GET https://cdn/a.png")) else { panic!("the file was read as broken") };
+        assert_eq!((back.status, back.status_text.as_str(), &back.body[..]), (200, "", &b"pixels"[..]));
+        assert_eq!(back.headers.get("x-empty"), Some(""));
+        // a text with words still comes back whole
+        let e = Entry { status_text: "OK".into(), ..(*back).clone() };
+        let Some(Slot::Entry(back)) = decode(&encode("k", &Slot::Entry(Arc::new(e))), None) else { panic!() };
+        assert_eq!(back.status_text, "OK");
     }
 
     fn temp(name: &str) -> PathBuf {
