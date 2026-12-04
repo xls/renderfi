@@ -169,6 +169,9 @@ pub(crate) mod action {
     pub const TOAST: &str = "widget:toast";
     pub const TOAST_ACTION: &str = "widget:toast-action";
     pub const TOAST_CLOSE: &str = "widget:toast-close";
+    /// The buttons of an open pile of toasts: Clear all, Show less.
+    pub const TOAST_CLEAR: &str = "widget:toast-clear";
+    pub const TOAST_LESS: &str = "widget:toast-less";
     pub const COMBO_INPUT: &str = "widget:combo-input";
     pub const COMBO_ARROW: &str = "widget:combo-arrow";
     pub const DATE_BUTTON: &str = "widget:date-button";
@@ -1301,7 +1304,7 @@ impl Widgets {
             (action::DIALOG_DRAG, "drag-start" | "drag" | "drag-end") => self.dialog_action(ui, a),
             (action::DRAWER_DRAG, "pan-start" | "pan" | "pan-end" | "pan-cancel") => self.drawer_drag(ui, a),
             (crate::sortable::action::ITEM | crate::sortable::action::LIST | crate::sortable::action::KEY, _) => self.sort_action(ui, a),
-            (action::TOAST | action::TOAST_ACTION | action::TOAST_CLOSE, _) => {
+            (action::TOAST | action::TOAST_ACTION | action::TOAST_CLOSE | action::TOAST_CLEAR | action::TOAST_LESS, _) => {
                 self.toast_input(ui, a);
                 Ok(())
             }

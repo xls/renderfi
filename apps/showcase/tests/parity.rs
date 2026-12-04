@@ -225,6 +225,44 @@ fn the_drawer_grows_before_its_list_scrolls() {
     assert_eq!(rect(&t, drawer).height, high, "the drawer stays at its top");
 }
 
+/// The list of rows that swipe, scrolled: its round corners cut the rows
+/// as one picture, on the CPU and on Vulkan. The Archive buttons under
+/// the rows do not show at the curve (they showed as a faint blue arc
+/// next to the scroll bar, which looked like a border with no edges).
+#[test]
+fn the_buttons_under_the_rows_do_not_show_at_the_round_corners() {
+    let size = (1280.0, 1400.0);
+    let mut t = open_app_with("default", Scheme::Dark, size);
+    open_demo(&mut t, "parity/touch");
+    let list = one(&t, ".list");
+    t.touch_drag_by(node(list), 0.0, -60.0);
+    t.advance(1.0);
+    assert!(t.ui.scroll_offset(list).1 > 20.0, "the list scrolled: {:?}", t.ui.scroll_offset(list));
+    let r = rect(&t, list);
+    assert!(r.y + r.height < size.1, "the list is in the window: {r:?}");
+    let mut gpu = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()).map_err(|e| eprintln!("SKIPPED Vulkan: no device ({e})")).ok();
+    let (w, h) = (size.0 as u32, size.1 as u32);
+    let mut pictures = |t: &mut TestApp<App>| {
+        t.frame();
+        let (dl, fonts) = t.ui.prepare_frame(size.0, size.1);
+        let mut cpu = renderfi::Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, 1.0, 0xFF00_0000);
+        let mut out = vec![("CPU", cpu)];
+        if let Some(gpu) = gpu.as_mut() {
+            out.push(("Vulkan", gpu.render_to_surface(dl, fonts, w, h, 1.0, 0xFF00_0000).expect("Vulkan renders")));
+        }
+        out
+    };
+    let with = pictures(&mut t);
+    t.ui.set_stylesheet("no-buttons", ".p-touch .act { visibility: hidden }").unwrap();
+    let without = pictures(&mut t);
+    let (x0, y0, x1, y1) = (r.x as u32, r.y as u32, (r.x + r.width).ceil() as u32, (r.y + r.height).ceil() as u32);
+    for ((name, a), (_, b)) in with.iter().zip(&without) {
+        let shown: Vec<(u32, u32)> = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| a.pixel(x, y) != b.pixel(x, y)).collect();
+        assert!(shown.is_empty(), "{name}: the buttons show at {} pixels of the list, first at {:?}", shown.len(), shown.first());
+    }
+}
+
 /// The handlers of on-transitionend, on-animationiteration and
 /// on-animationend count; animationend bubbles to the nearest handler
 /// with the animation's name.

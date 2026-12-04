@@ -140,6 +140,7 @@ int setArg(asIScriptContext* context, asUINT arg, const RfTerminalInfo& value, H
 int setArg(asIScriptContext* context, asUINT arg, const RfTerminalFindInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfTreeEvent& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfPropertyEvent& value, Holder& holder);
+int setArg(asIScriptContext* context, asUINT arg, const RfToastInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfToolsInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfHapticInfo& value, Holder& holder);
 int setArg(asIScriptContext* context, asUINT arg, const RfShareInfo& value, Holder& holder);

@@ -155,6 +155,7 @@ public enum StructureType: Int32 {
     case credentialInfo = 101
     case hapticInfo = 102
     case biometricInfo = 103
+    case toastInfo = 104
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -1272,6 +1273,22 @@ public enum ToastKind: Int32 {
     public var c: RfToastKind { RfToastKind(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
     public init?(_ c: RfToastKind) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
+/// Where the toasts show.
+public enum ToastPlacement: Int32 {
+    /// The skin's choice: the CSS variable --rf-toast-placement, else the bottom right.
+    case `default` = 0
+    case topLeft = 1
+    case topCenter = 2
+    case topRight = 3
+    case bottomLeft = 4
+    case bottomCenter = 5
+    case bottomRight = 6
+    /// The C value, for the C functions.
+    public var c: RfToastPlacement { RfToastPlacement(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfToastPlacement) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
 }
 
 /// The developer tools rfInstallTools puts into a context.
@@ -2813,6 +2830,44 @@ public struct TerminalFindInfo {
     }
 }
 
+/// What rfShowToast shows. Zero it, set sType and text; the other fields have defaults. (the Swift form of RfToastInfo: sType is set by the functions that take it)
+public struct ToastInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The message.
+    public var text: String
+    /// A bold title above the message, with a time stamp (now, 2m ago) at its right. NULL: none.
+    public var title: String?
+    public var kind: ToastKind
+    /// It closes after this time. 0: it stays until it is closed.
+    public var timeoutMs: UInt32
+    /// It stays until it is closed, whatever timeoutMs says.
+    public var sticky: Bool
+    /// The key of its pile: toasts with the same key lie in one pile (the newest on top, a count, a click opens it into a list). NULL: the title is the key; without a title it lies alone.
+    public var group: String?
+    /// The icon at the left: a registered svg or a picture file (the app's icon). NULL: the icon of kind.
+    public var icon: String?
+    /// The text of an action button. NULL: none.
+    public var actionLabel: String?
+    /// The action its action button sends (event 'click'); the toast then closes.
+    public var actionName: String?
+    /// The action sent with the event 'click' when the toast is clicked, and 'close' when it closes. The payload of 'close' says why: close, escape, swipe, timeout, clear, action, limit or app. NULL: none.
+    public var onEvent: String?
+
+    public init(pNext: UnsafeRawPointer? = nil, text: String = "", title: String? = nil, kind: ToastKind = .info, timeoutMs: UInt32 = 0, sticky: Bool = false, group: String? = nil, icon: String? = nil, actionLabel: String? = nil, actionName: String? = nil, onEvent: String? = nil) {
+        self.pNext = pNext
+        self.text = text
+        self.title = title
+        self.kind = kind
+        self.timeoutMs = timeoutMs
+        self.sticky = sticky
+        self.group = group
+        self.icon = icon
+        self.actionLabel = actionLabel
+        self.actionName = actionName
+        self.onEvent = onEvent
+    }
+}
+
 /// Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only. (the Swift form of RfToolsInfo: sType is set by the functions that take it)
 public struct ToolsInfo {
     public var pNext: UnsafeRawPointer?
@@ -3388,7 +3443,6 @@ public final class Context {
         return res__
     }
 
-    // rfShowToast: not wrapped by the rules, call the C function.
     /// Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
     @discardableResult public func setTimer(_ name: String, _ intervalMs: UInt32, _ `repeat`: RfBool32) throws -> Int32 {
         let name_ = Array(name.utf8CString)
@@ -3457,6 +3511,9 @@ public final class Context {
 
     /// Resize and intersection observers.
     public var observers: UiObservers { UiObservers(ui: self) }
+
+    /// Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web).
+    public var toasts: UiToasts { UiToasts(ui: self) }
 
     /// The router: the URL and the route of the app (like `location` and `history`).
     public var router: UiRouter { UiRouter(ui: self) }
@@ -4133,6 +4190,26 @@ public struct UiObservers {
         let res__ = try ui.check(rfNextObserverEntry(ui.handle, &pEntry_), "rfNextObserverEntry")
         if res__ == Int32(RF_EMPTY.rawValue) { return nil }
         return pEntry_
+    }
+
+}
+
+/// Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web). (`ui.toasts`)
+public struct UiToasts {
+    let ui: Context
+
+    // rfShowToast: not wrapped by the rules, call the C function.
+    /// Close every toast of a group (its pile), or every toast. Their onEvent action gets 'close' with the payload 'clear'.
+    @discardableResult public func clear(_ group: String) throws -> Int32 {
+        let group_ = Array(group.utf8CString)
+        let res__ = try ui.check(rfClearToasts(ui.handle, group_, group_.count - 1), "rfClearToasts")
+        return res__
+    }
+
+    /// Show the toasts at a corner or edge of the window: sets the placement of the toaster (the toast-stack node, made at the root when the markup has none).
+    @discardableResult public func setPlacement(_ placement: ToastPlacement) throws -> Int32 {
+        let res__ = try ui.check(rfSetToastPlacement(ui.handle, placement.c), "rfSetToastPlacement")
+        return res__
     }
 
 }
@@ -5691,7 +5768,7 @@ public struct NodeControls {
         return res__
     }
 
-    /// Close a toast now.
+    /// Close a toast now. Its onEvent action gets 'close' with the payload 'app'.
     @discardableResult public func dismissToast() throws -> Int32 {
         let ui = try node.owner()
         let res__ = try ui.check(rfDismissToast(ui.handle, node.handle), "rfDismissToast")

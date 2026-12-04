@@ -132,6 +132,7 @@ JSValue toJS(JSContext* js, const RfTerminalInfo& value);
 JSValue toJS(JSContext* js, const RfTerminalFindInfo& value);
 JSValue toJS(JSContext* js, const RfTreeEvent& value);
 JSValue toJS(JSContext* js, const RfPropertyEvent& value);
+JSValue toJS(JSContext* js, const RfToastInfo& value);
 JSValue toJS(JSContext* js, const RfToolsInfo& value);
 JSValue toJS(JSContext* js, const RfHapticInfo& value);
 JSValue toJS(JSContext* js, const RfShareInfo& value);
