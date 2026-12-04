@@ -1,0 +1,22 @@
+<!-- A meter keeps low, high and optimum and is drawn in the colour of the region its value is in, as in Chromium.
+     Chromium (the same page, 300 px wide): the bar of each meter (at x 10, y 10 in it):
+       #a  optimum 80 (above high), value 90:  0x107c10 (green: the best region)
+       #b  optimum 80, value 50 (between):     0xffb900 (yellow: not so good)
+       #c  optimum 80, value 20 (below low):   0xd83b01 (red: even less good)
+       #d  no low, high or optimum:            0x107c10 (the whole range is the best one)
+       #e  optimum 50 (between), value 90:     0xffb900
+       #g  optimum 10 (below low), value 90:   0xd83b01
+       the track right of the bar (#a at x 195): 0xefefef
+       #j  a meter with no size of the page: 80 x 16 (5em x 1em)
+     renderfi dropped low, high and optimum: every meter was the accent colour. -->
+<link rel="preset" href="html">
+<body style="margin: 0; width: 300px">
+<style> .m { display: block; margin: 0 0 4px 0; width: 200px; height: 20px } </style>
+<meter id="a" class="m" min="0" max="100" low="30" high="70" optimum="80" value="90"></meter>
+<meter id="b" class="m" min="0" max="100" low="30" high="70" optimum="80" value="50"></meter>
+<meter id="c" class="m" min="0" max="100" low="30" high="70" optimum="80" value="20"></meter>
+<meter id="d" class="m" min="0" max="100" value="50"></meter>
+<meter id="e" class="m" min="0" max="100" low="30" high="70" optimum="50" value="90"></meter>
+<meter id="g" class="m" min="0" max="100" low="30" high="70" optimum="10" value="90"></meter>
+<div><meter id="j" value="0.5"></meter></div>
+</body>

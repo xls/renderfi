@@ -117,7 +117,8 @@ const STYLES: &str = "
   iframe:not([height-hint]) { height: 150px }
   hidden-input { display: none !important }
   file-input { padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; white-space: nowrap }
-  progress, meter { width: 10em; height: 1em }
+  progress { width: 10em; --rf-progress-height: 1em }
+  progress[optimum] { width: 5em; --rf-progress-track: #efefef; --rf-meter-optimum: #107c10; --rf-meter-suboptimum: #ffb900; --rf-meter-even-less-good: #d83b01 }
   checkbox::part(box), radio::part(circle) { width: 13px; height: 13px }
   slider { width: 129px; height: 16px; margin: 2px; box-sizing: content-box }
 }

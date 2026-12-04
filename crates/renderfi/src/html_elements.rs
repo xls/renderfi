@@ -517,8 +517,18 @@ impl Ui {
                 let min = self.html.as_mut().and_then(|h| h.meter_min.iter().position(|m| m.0 == node).map(|k| h.meter_min.swap_remove(k).1)).unwrap_or(0.0);
                 let num = |s: Option<&str>, d: f64| s.and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(d);
                 let (value, max) = (num(attr("value"), 0.0), num(attr("max"), 1.0));
-                let _ = self.ctx.set(node, "max", (max - min).max(0.0));
-                let _ = self.ctx.set(node, "value", (value - min).clamp(0.0, (max - min).max(0.0)));
+                let range = (max - min).max(0.0);
+                let _ = self.ctx.set(node, "max", range);
+                let _ = self.ctx.set(node, "value", (value - min).clamp(0.0, range));
+                // low, high and optimum, from min as well (HTML's defaults:
+                // min, max and the middle); the widget colours the fill by
+                // the region the value is in
+                let low = (num(attr("low"), min) - min).clamp(0.0, range);
+                let high = (num(attr("high"), max) - min).clamp(low, range);
+                let optimum = (num(attr("optimum"), (min + max) / 2.0) - min).clamp(0.0, range);
+                for (p, v) in [("low", low), ("high", high), ("optimum", optimum)] {
+                    let _ = self.ctx.set(node, p, v);
+                }
             }
             "input" if self.is_type(node, atoms::INPUT) => {
                 // the pattern of the type (email, url ...) when none is written

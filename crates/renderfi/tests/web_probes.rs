@@ -358,6 +358,13 @@ const PROBES: &[Probe] = &[
     ),
     // form controls with display: block keep their own width (fit-content); a column flex box stretches them
     probe("form-control-block-width.rfml", 400.0, 300.0, &["#t x = 0", "#t w = #ti w", "#n w = #ni w", "#d w = #di w", "#s w = #si w", "#ta w = #tai w", "#t w < 300", "#fx w = 300"]),
+    // a meter keeps low, high and optimum, and its bar has the colour of the region its value is in (Chromium's colours)
+    probe(
+        "meter-regions.rfml",
+        300.0,
+        300.0,
+        &["pixel 10 10 = 0x107c10", "pixel 195 10 = 0xefefef", "pixel 10 34 = 0xffb900", "pixel 10 58 = 0xd83b01", "pixel 10 82 = 0x107c10", "pixel 10 106 = 0xffb900", "pixel 10 130 = 0xd83b01", "#a w = 200", "#j w = 80", "#j h = 16"],
+    ),
     // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
     // is not read by the built-in checkbox: its theme variables are
     // --rf-*. No warning; the box keeps the light skin's accent.

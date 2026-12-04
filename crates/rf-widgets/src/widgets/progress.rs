@@ -28,6 +28,9 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
         vec![
             prop("value", Kind::Float, 0.0, "How far, from 0 to max."),
             prop("max", Kind::Float, 1.0, "The value when done."),
+            prop("low", Kind::Float, 0.0, "A meter (HTML's <meter>): values below it are low. Used when `optimum` is set."),
+            prop("high", Kind::Float, 0.0, "A meter: values above it are high. Used when `optimum` is set; not set: max."),
+            prop("optimum", Kind::Float, 0.0, "A meter: the best value. When it is set, the fill has the class of the region the value is in: `optimum` (the region of the best value), `suboptimum` (next to it) or `even-less-good` (the other end), as a browser colours a meter."),
         ])?;
     add_type(ctx, "progress-fill", "box", "The filled part of a progress bar. Made by the widget.",
         &[("position", "absolute"), ("left", "0"), ("top", "0"), ("bottom", "0"), ("pointer-events", "none"), ("role", "none")], vec![])?;
@@ -59,6 +62,10 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, bar: NodeId) -> Result<(), Error> {
     let fill = parts::part(ui, bar, 0)?;
     let busy = flag(ui, bar, n.pack.indeterminate);
     class_if(ui, bar, "indeterminate", busy)?;
+    let region = meter_region(ui, bar);
+    for class in REGIONS {
+        class_if(ui, fill, class, region == Some(class))?;
+    }
     let frac = fraction(ui, bar);
     // indeterminate: the stylesheet sizes and moves the fill
     let width = if busy { Value::Null } else { Length::percent((frac * 100.0) as f32).into() };
@@ -67,6 +74,37 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, bar: NodeId) -> Result<(), Error> {
     }
     let text = if busy { String::new() } else { format!("{}%", (frac * 100.0).round()) };
     ui.set(bar, atoms::VALUE_TEXT, text)
+}
+
+/// The regions of a meter, best first (the classes of its fill).
+const REGIONS: [&str; 3] = ["optimum", "suboptimum", "even-less-good"];
+
+/// The region of a meter's value (HTML's rules): None when `optimum` is
+/// not set. The range is split at `low` and `high`; the part with
+/// `optimum` is the best, the middle part is next to the ends, and the
+/// end away from the optimum is the worst.
+pub fn meter_region(ui: &Ui, bar: NodeId) -> Option<&'static str> {
+    let ctx = ui.context();
+    let set = |name: &str| match ctx.lookup_atom(name).and_then(|a| ctx.get_set(bar, a)) {
+        Some(Value::Float(v)) => Some(*v),
+        Some(Value::Int(v)) => Some(*v as f64),
+        _ => None,
+    };
+    let optimum = set("optimum")?;
+    let max = number(ui, bar, ctx.intern("max")).max(0.0);
+    let low = set("low").unwrap_or(0.0).clamp(0.0, max);
+    let high = set("high").unwrap_or(max).clamp(low, max);
+    let v = value(ui, bar).clamp(0.0, max);
+    let k = if optimum < low {
+        if v < low { 0 } else if v <= high { 1 } else { 2 }
+    } else if optimum > high {
+        if v > high { 0 } else if v >= low { 1 } else { 2 }
+    } else if (low..=high).contains(&v) {
+        0
+    } else {
+        1
+    };
+    Some(REGIONS[k])
 }
 
 /// A spinner shows its arc (an svg reads only the `src` set on it).
