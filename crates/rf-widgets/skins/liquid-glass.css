@@ -163,12 +163,15 @@ native-popup, native-popup-details { border-radius: 10 }
 
 /* ---- chrome: dialogs, alerts and sheets -------------------------------------------
 
-   A dialog with buttons is an alert or a sheet of macOS 26: a panel of
-   glass with a large radius and no title bar buttons (Escape and the
-   Cancel button close it). From the top: the app icon (a node with the
-   class dialog-icon, if the dialog has one), the title in bold, the
-   message in small text, the content, then the buttons. All of it starts
-   at the left edge. The buttons are capsules of the large size: one or
+   A modal dialog with a message and buttons is an alert or a sheet of
+   macOS 26: a panel of glass with a large radius and no title bar
+   (Escape and the Cancel button close it). From the top: the app icon (a
+   node with the class dialog-icon, if the dialog has one), the title in
+   bold, the message in small text, the content, then the buttons. All of
+   it starts at the left edge. Every other dialog is a window: it keeps
+   its title bar with the close dot, and a drag of the title bar moves a
+   dialog that is not modal (the icon is below the title bar, as in the
+   other skins). The buttons are capsules of the large size: one or
    two share a row in equal parts, three or more stand in a column with
    the default button on top and Cancel at the bottom; in a column they
    are rounded rectangles, as Apple's guidelines ask for a stack. The
@@ -177,15 +180,16 @@ native-popup, native-popup-details { border-radius: 10 }
    radius of the panel is the radius of a button plus the padding, so the
    corners are concentric. */
 
-dialog:has(> dialog-buttons) { min-width: 260; padding: 16; gap: 8; border-radius: 30; --rf-icon-size: 16 }
-dialog:has(> dialog-buttons) > dialog-header { flex-direction: row; height: auto; margin: 0; gap: 0 }
-dialog:has(> dialog-buttons) > dialog-header > dialog-title { padding: 0; text-align: start; font-size: 13; font-weight: bold; line-height: 1.3 }
-dialog:has(> dialog-buttons) > dialog-header > dialog-close { display: none }
-[dir=rtl] dialog:has(> dialog-buttons) > dialog-header { margin: 0 }
-[dir=rtl] dialog:has(> dialog-buttons) > dialog-header > dialog-title { padding: 0 }
-dialog > .dialog-icon { width: 64; height: 64; margin: 0 0 4 0 }
-dialog:has(> dialog-buttons) > dialog-message { font-size: 11; line-height: 1.35; color: var(--rf-alert-message) }
-/* a dialog with no buttons keeps its close button: the larger dot of macOS 26 */
+dialog.modal:has(> dialog-buttons):has(> dialog-message) { display: flex; min-width: 260; padding: 16; gap: 8; border-radius: 30; --rf-icon-size: 16 }
+dialog.modal:has(> dialog-buttons):has(> dialog-message) > dialog-header { flex-direction: row; height: auto; margin: 0; gap: 0 }
+dialog.modal:has(> dialog-buttons):has(> dialog-message) > dialog-header > dialog-title { padding: 0; text-align: start; font-size: 13; font-weight: bold; line-height: 1.3 }
+dialog.modal:has(> dialog-buttons):has(> dialog-message) > dialog-header > dialog-close { display: none }
+[dir=rtl] dialog.modal:has(> dialog-buttons):has(> dialog-message) > dialog-header { margin: 0 }
+[dir=rtl] dialog.modal:has(> dialog-buttons):has(> dialog-message) > dialog-header > dialog-title { padding: 0 }
+/* the icon of an alert is on top, above the title */
+dialog.modal:has(> dialog-buttons):has(> dialog-message) > .dialog-icon { order: -1; width: 64; height: 64; margin: 0 0 4 0; align-self: flex-start }
+dialog.modal:has(> dialog-buttons):has(> dialog-message) > dialog-message { font-size: 11; line-height: 1.35; color: var(--rf-alert-message) }
+/* a window keeps its close button: the larger dot of macOS 26 */
 dialog-close { width: 14; height: 14; border-radius: 7 }
 
 dialog-buttons { gap: 8; margin: 8 0 0 0 }

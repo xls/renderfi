@@ -396,7 +396,7 @@ pub fn answer(a: &Action, answers: &mut Answers) {
 | `close_dialog(&mut ui, node, value)` | close it as if `value` was picked (sends the action) |
 | `open_dialogs() -> Vec<NodeId>` | the open dialogs, the top one last |
 
-`dialog::result(&action)` reads the payload. `rf_widgets::dialog::CLOSE_TIME` is the length of the closing animation. Parts: `dialog-header` (drag it), `dialog-title`, `dialog-close`, `dialog-message` (the message of dialogs made by code), `dialog-buttons`; the `backdrop` around a modal dialog is `dialog::backdrop`. A child with the class `dialog-icon` (an `svg` or an image: the app icon of an alert) goes above the title. A `dialog-button` with the class `destructive` is red in the Liquid Glass skin.
+`dialog::result(&action)` reads the payload. `rf_widgets::dialog::CLOSE_TIME` is the length of the closing animation. Parts: `dialog-header` (drag it), `dialog-title`, `dialog-close`, `dialog-message` (the message of dialogs made by code), `dialog-buttons`; the `backdrop` around a modal dialog is `dialog::backdrop`. A child with the class `dialog-icon` (an `svg` or an image: the app icon of an alert) goes below the title bar, at the start: the icon stands in a column of its own, the message and the fields beside it, the buttons below both (an open dialog with an icon is a grid). In the Liquid Glass skin a modal dialog with a `dialog-message` and `dialog-buttons` is an alert: it has no title bar and the icon is on top, above the title. Every other dialog keeps its title bar, and a drag of the title bar moves a dialog that is not modal. A `dialog-button` with the class `destructive` is red in the Liquid Glass skin.
 
 ## drawer
 

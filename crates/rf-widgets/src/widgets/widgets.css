@@ -314,6 +314,8 @@ dialog::backdrop, drawer::backdrop { background-color: var(--rf-backdrop, rgba(0
 dialog.closing::backdrop, drawer.closing::backdrop { animation: rf-backdrop-out 120ms ease-in forwards }
 @keyframes rf-backdrop-in { from { background-color: rgba(0, 0, 0, 0) } }
 @keyframes rf-backdrop-out { to { background-color: rgba(0, 0, 0, 0) } }
+/* a dialog shows while it is open and while it closes (the type hides it) */
+dialog:where(.open, .closing) { display: flex }
 dialog { min-width: 280; max-width: 520; padding: 0 16 14 16; gap: 10; border-radius: 8; border-width: 1; border-color: var(--rf-line, #3a3d44);
          background-color: var(--rf-popup, var(--rf-panel, #26282d)); color: var(--rf-fg, #d8dbe0); box-shadow: var(--rf-dialog-shadow, 0 12px 36px rgba(0, 0, 0, 0.5)) }
 dialog.open { animation: rf-dialog-in 160ms ease-out }
@@ -338,8 +340,13 @@ dialog-button[default]:focus { border-color: var(--rf-accent-fg, #ffffff) }
                 border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21); cursor: text }
 .dialog-input:focus { border-color: var(--rf-accent, #4a8cff) }
 /* the icon of a dialog (the app icon of an alert): a child with the class
-   dialog-icon goes above the title */
-dialog > .dialog-icon { order: -1; width: 48; height: 48; margin: 12 0 0 0; align-self: flex-start; flex-shrink: 0 }
+   dialog-icon. It goes below the title bar, at the start of the content,
+   as in the alerts of classic macOS: the icon in a column of its own, the
+   message and the fields beside it, the buttons below both. */
+dialog:where(.open, .closing):has(> .dialog-icon) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 16; align-content: start }
+dialog:has(> .dialog-icon) > * { grid-column: 2 }
+dialog:has(> .dialog-icon) > :is(dialog-header, dialog-buttons) { grid-column: 1 / -1 }
+dialog > .dialog-icon { grid-column: 1; grid-row: 2 / span 2; width: 48; height: 48; align-self: start; flex-shrink: 0 }
 
 /* drawers: they slide in from their side and out again; after a swipe
    they slide back from where the drag left them. A push drawer keeps its

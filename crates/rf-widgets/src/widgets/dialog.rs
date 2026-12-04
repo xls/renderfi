@@ -351,7 +351,13 @@ impl Widgets {
             None
         };
         ui.set(dialog, self.n.dialog.open, true)?;
-        parts::show(ui, dialog, true)?;
+        if drawer {
+            parts::show(ui, dialog, true)?;
+        } else {
+            // the stylesheet shows it (`dialog.open`), so a skin may lay a
+            // dialog out as a grid (the icon beside the message)
+            ui.set(dialog, atoms::DISPLAY, Value::Null)?;
+        }
         ui.remove_class(dialog, "closing")?;
         ui.add_class(dialog, "open")?;
         if modal {
