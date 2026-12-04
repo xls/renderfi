@@ -1,0 +1,28 @@
+<!-- Gap 607 (the Litty port, Play's News rows). A block with `height: 100%` in a block container of a
+     fixed height, with collapsible white space next to it: the white space makes no line box, so the
+     block takes the full height of its container. renderfi gave #a a height of 0. Chromium: see
+     web_probes.rs for the boxes. -->
+<link rel="preset" href="html">
+<style>
+  .c { display: block; width: 56px; height: 56px; margin: 8px; background: #ddd }
+  .f { display: flex }
+  .g { display: grid }
+  .h { height: 100%; position: relative; background: #888 }
+  .p { position: absolute; inset: 0; background: green }
+</style>
+<body style="margin: 0">
+<span id="ca" class="c"><div id="a" class="h"><span id="pa" class="p"></span></div> <b></b></span>
+<span id="cb" class="c"><div id="b" class="h"><span id="pb" class="p"></span></div></span>
+<span id="cc" class="c"><b></b> <div id="c" class="h"><span id="pc" class="p"></span></div></span>
+<span id="cd" class="c"> <div id="d" class="h"></div> </span>
+<span id="ce" class="c"><div id="e1" class="h"></div> <div id="e2" class="h"></div></span>
+<span id="cn" class="c"><div id="n" class="h"><span id="pn" class="p"></span></div>
+    <b></b>
+  </span>
+<span id="ci" class="c"><img id="i" style="display: block; width: 100%; height: 100%" alt=""> <b></b></span>
+<span id="cf" class="c f"><div id="fl" class="h"></div> <b></b></span>
+<span id="cg" class="c g"><div id="gr" class="h"></div> <b></b></span>
+<span id="cm" class="c"><div id="m" class="h"></div> <b></b> <i></i></span>
+<div id="cx" class="c"><span id="ib" style="display: inline-block; width: 20px; height: 100%; background: green"></span> x</div>
+<div id="cy" class="c"><div id="y" class="h"></div> x</div>
+</body>
