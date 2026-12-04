@@ -1287,3 +1287,71 @@ fn a_frame_of_kept_glass_is_one_step() {
     assert!(steps(200.0, 0xFF00_0000).0 > 1);
     assert_eq!(steps(200.0, 0xFF00_0000), (1, 0));
 }
+
+/// Prints what a frame with a glass costs next to the same frame with a
+/// plain blurred backdrop: filtered in every frame, kept, kept while the
+/// light turns in every frame, and a group of eight shapes.
+#[test]
+fn what_a_glass_costs() {
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let median = |mut v: Vec<u128>| {
+        v.sort_unstable();
+        v[v.len() / 2]
+    };
+    let frost = filter([FilterOp::Blur(12.0), FilterOp::Color(ColorMatrix::saturate(1.8))]);
+    for (width, height, scale) in [(1600u32, 1000u32, 1.0f32), (3200, 2000, 2.0)] {
+        // an app window: a background, rows of text, and a glass panel over a third of it
+        let scene = |kind: &str, key: Option<u64>, frame: usize| {
+            let mut dl = DisplayList::new();
+            dl.rect(Rect::new(0.0, 0.0, 1600.0, 1000.0), 0.0, Fill::VerticalGradient(0xFF20_2838, 0xFF38_2030));
+            stripes(&mut dl, Rect::new(100.0, 100.0, 1400.0, 800.0));
+            for row in 0..40 {
+                dl.glyphs(0xFFE8_E8E8, text(&fonts, font, "Rows of text behind and beside the glass panel, forty of them", 120.0, 60.0 + row as f32 * 22.0, 14.0));
+            }
+            let panel = Rect::new(400.0, 200.0, 800.0, 600.0);
+            let glass = rf_render::Glass { filter: frost.clone(), tint: 0x30FF_FFFF, adapt: 0.5, cache: key, ..Default::default() };
+            match kind {
+                "backdrop" => dl.backdrop(panel, Radii::uniform(16.0), frost.clone(), key),
+                "glass" => dl.glass(rf_render::Glass { shapes: vec![shape(400.0, 200.0, 800.0, 600.0, 16.0)], ..glass }),
+                "light" => dl.glass(rf_render::Glass { shapes: vec![shape(400.0, 200.0, 800.0, 600.0, 16.0)], light: frame as f32 * 3.0, ..glass }),
+                // eight pills that flow together, in the same box
+                _ => dl.glass(rf_render::Glass { shapes: (0..8).map(|i| shape(400.0 + (i % 4) as f32 * 204.0, 200.0 + (i / 4) as f32 * 310.0, 190.0, 290.0, 60.0)).collect(), merge: 20.0, ..glass }),
+            }
+            dl.glyphs(0xFFFF_FFFF, text(&fonts, font, "On the glass", 440.0, 260.0, 24.0));
+            dl
+        };
+        let mut time = |kind: &str, key: Option<u64>| {
+            let (mut build, mut gpu_time, mut whole, mut steps) = (Vec::new(), Vec::new(), Vec::new(), 0);
+            for i in 0..60 {
+                let list = scene(kind, key, i);
+                let t0 = rf_util::time::Instant::now();
+                gpu.draw_offscreen(&list, &fonts, width, height, scale, CLEAR, false).unwrap();
+                let s = gpu.stats();
+                // the first frames make textures and pipelines
+                if i >= 10 {
+                    whole.push(t0.elapsed().as_micros());
+                    build.push(s.build.micros);
+                    gpu_time.push(s.gpu_micros);
+                    steps = s.build.steps;
+                }
+            }
+            (steps, median(build), median(gpu_time), median(whole))
+        };
+        eprintln!("glass 800x600 of {width}x{height} (scale {scale}), median of 50 frames: steps | CPU batching us | submit + GPU until done us | whole frame us");
+        for (name, kind, key) in [
+            ("backdrop-filter, filtered in every frame", "backdrop", None),
+            ("backdrop-filter, kept", "backdrop", Some(1)),
+            ("glass, filtered in every frame", "glass", None),
+            ("glass, kept", "glass", Some(2)),
+            ("glass, kept, the light turns in every frame", "light", Some(3)),
+            ("glass group of 8 shapes, filtered in every frame", "group", None),
+            ("glass group of 8 shapes, kept", "group", Some(4)),
+        ] {
+            let t = time(kind, key);
+            eprintln!("  {name:50} {:>2} | {:>5} | {:>6} | {:>6}", t.0, t.1, t.2, t.3);
+            // a kept glass adds no step, also while its light turns
+            assert_eq!(t.0 == 1, key.is_some(), "{name}: {} steps", t.0);
+        }
+    }
+}

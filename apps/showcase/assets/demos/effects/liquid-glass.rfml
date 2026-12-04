@@ -1,0 +1,38 @@
+<box class="demo e-liquid">
+  <box class="scene">
+    <!-- a feed of photos (CSS art and a picture) that scrolls by itself -->
+    <box class="feed">
+      <box class="roll">
+        <box class="photo p1"><text class="big">Liquid</text></box>
+        <box class="photo p2"><image src="showcase-photo"/></box>
+        <box class="photo p3"><text class="big">Glass</text></box>
+        <box class="photo p4"><box class="sun"/></box>
+        <box class="photo p5"><text class="big">renderfi</text></box>
+        <box class="photo p6"><image src="showcase-photo"/></box>
+      </box>
+    </box>
+    <!-- a toast of glass -->
+    <box class="toast">
+      <box class="badge"><svg src="icons/sparkle.svg"/></box>
+      <box class="lines">
+        <text class="title">Liquid Glass</text>
+        <text class="code">material: liquid-glass</text>
+      </box>
+    </box>
+    <!-- three buttons in a glass group: they flow together and part -->
+    <box class="drops">
+      <box class="drop d1"><svg src="icons/heart.svg"/></box>
+      <box class="drop d2"><svg src="icons/share.svg"/></box>
+      <box class="drop d3"><svg src="icons/plus.svg"/></box>
+    </box>
+    <!-- a tab bar of glass over the feed; the light turns -->
+    <box class="tabbar">
+      <box class="tab on"><svg src="icons/grid.svg"/><text>Feed</text></box>
+      <box class="tab"><svg src="icons/star.svg"/><text>Saved</text></box>
+      <box class="tab"><svg src="icons/bell.svg"/><text>News</text></box>
+      <box class="tab"><svg src="icons/send.svg"/><text>Send</text></box>
+    </box>
+    <!-- a clear lens: no blur, so the bent rim shows the feed -->
+    <box class="lens"/>
+  </box>
+</box>
