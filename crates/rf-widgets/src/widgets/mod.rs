@@ -169,6 +169,9 @@ pub(crate) mod action {
     pub const TOAST: &str = "widget:toast";
     pub const TOAST_ACTION: &str = "widget:toast-action";
     pub const TOAST_CLOSE: &str = "widget:toast-close";
+    /// The buttons of an open pile of toasts: Clear all, Show less.
+    pub const TOAST_CLEAR: &str = "widget:toast-clear";
+    pub const TOAST_LESS: &str = "widget:toast-less";
     pub const COMBO_INPUT: &str = "widget:combo-input";
     pub const COMBO_ARROW: &str = "widget:combo-arrow";
     pub const DATE_BUTTON: &str = "widget:date-button";
@@ -1301,7 +1304,7 @@ impl Widgets {
             (action::DIALOG_DRAG, "drag-start" | "drag" | "drag-end") => self.dialog_action(ui, a),
             (action::DRAWER_DRAG, "pan-start" | "pan" | "pan-end" | "pan-cancel") => self.drawer_drag(ui, a),
             (crate::sortable::action::ITEM | crate::sortable::action::LIST | crate::sortable::action::KEY, _) => self.sort_action(ui, a),
-            (action::TOAST | action::TOAST_ACTION | action::TOAST_CLOSE, _) => {
+            (action::TOAST | action::TOAST_ACTION | action::TOAST_CLOSE | action::TOAST_CLEAR | action::TOAST_LESS, _) => {
                 self.toast_input(ui, a);
                 Ok(())
             }
@@ -1910,6 +1913,16 @@ pub(crate) fn action_for(ui: &Ui, node: NodeId, prop: Atom, event: &'static str)
     };
     let (x, y) = ui.layout(node).map_or((0.0, 0.0), |l| (l.rect.x, l.rect.y));
     Some(Action { name, event, node, target: node, x, y, ..Default::default() })
+}
+
+/// Make `popup` the widget's own UI, as a browser's calendar or colour
+/// picker is: it shows the skin's font (class `ui-font`), not the text
+/// style of the page around the widget, and it is never narrower than
+/// what it holds, whatever the page's rules say about the boxes there
+/// (a `.field > *` rule with a max-width also finds the popup).
+pub(crate) fn own_ui(ui: &mut Ui, popup: NodeId) -> Result<(), Error> {
+    ui.add_class(popup, "ui-font")?;
+    ui.set_style(popup, "max-width: none; min-width: max-content")
 }
 
 /// Move `node` next to `anchor`, inside the root. Returns None while the

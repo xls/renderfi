@@ -604,7 +604,9 @@ in this order and note what fails:
    screen with another scale.
 4. The game HUD: play it (W A S D, aim and fire with the mouse, Q E Space,
    R, Escape, Tab), the pointer in the menus.
-5. Firefox and Safari; a phone (touch, the on-screen keyboard).
+5. Firefox and Safari; a phone (touch, the on-screen keyboard: a field low
+   on the page slides above the keyboard as it comes up, and the page does
+   not jump when it goes).
 6. A browser without WebGPU: the message shows.
 7. The 3D demo: `scripts/build_web.sh web-3d`, serve, open. A gold knot
    turns slowly. Drag (mouse and finger) turns the camera, the wheel and

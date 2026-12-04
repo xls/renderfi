@@ -187,6 +187,55 @@ fn the_fields_take_the_page_font() {
     assert!(t.ui.select(".copy .page date-picker:focus-visible").unwrap_or_default().contains(&date), "Tab shows the ring on the date field, not on its inner part");
 }
 
+/// The calendar of the date field is the widget's own UI, as a browser's
+/// calendar is: it shows the skin's font (not the page's larger italic
+/// font with wide letters) and its panel holds every day, in every skin,
+/// dark and light, wide and on a phone. The field keeps the page's font.
+#[test]
+fn the_calendar_keeps_the_skin_font_and_fits() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = here.join("../../out/showcase/parity");
+    let mut failures = Vec::new();
+    for (size, label) in [(showcase::SIZE, "wide"), ((390.0, 844.0), "phone")] {
+        for skin in Skin::ALL {
+            for scheme in [Scheme::Dark, Scheme::Light] {
+                let tag = format!("{} {scheme:?} {label}", skin.name());
+                let mut t = open_app_with(skin.name(), scheme, size);
+                open_demo(&mut t, "parity/forms");
+                let page = t.ui.layout(one(&t, ".page")).unwrap().style.text;
+                let root = t.ui.layout(t.ui.context().root().unwrap()).unwrap().style.text;
+                t.click(css(".copy .page date-button"));
+                t.advance(0.3);
+                let Some(&popup) = all(&t, ".calendar-popup").first() else {
+                    failures.push(format!("{tag}: the calendar did not open"));
+                    continue;
+                };
+                let field = t.ui.layout(one(&t, ".page date-input")).unwrap().style.text;
+                if (field.font_size, field.italic, field.letter_spacing) != (page.font_size, page.italic, page.letter_spacing) {
+                    failures.push(format!("{tag}: the field lost the page font: {field:?}"));
+                }
+                let s = t.ui.layout(popup).unwrap().style.text;
+                if (s.font_size, s.italic, s.letter_spacing, s.weight, s.family) != (root.font_size, false, 0.0, 400, root.family) {
+                    failures.push(format!("{tag}: the calendar has not the skin's font: {} italic {} spacing {} (the skin: {} {:?})", s.font_size, s.italic, s.letter_spacing, root.font_size, root.family));
+                }
+                let p = rect(&t, popup);
+                let inside = |r: renderfi::Rect| r.x >= p.x - 0.5 && r.y >= p.y - 0.5 && r.x + r.width <= p.x + p.width + 0.5 && r.y + r.height <= p.y + p.height + 0.5;
+                for n in all(&t, ".calendar-popup calendar-day").into_iter().chain(all(&t, ".calendar-popup calendar-today")) {
+                    let r = rect(&t, n);
+                    if !inside(r) {
+                        failures.push(format!("{tag}: a day {r:?} is outside the panel {p:?}"));
+                        break;
+                    }
+                }
+                if skin == Skin::Default || label == "phone" && skin == Skin::Tokyo {
+                    t.save_screenshot(&out.join(format!("forms-calendar-{}-{scheme:?}-{label}.png", skin.name())));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// A mouse drag from the button scrolls the list and clicks nothing; a
 /// short press clicks.
 #[test]
@@ -223,6 +272,44 @@ fn the_drawer_grows_before_its_list_scrolls() {
     t.advance(0.5);
     assert!(t.ui.scroll_offset(list).1 > 40.0, "at the top the list scrolls: {:?}", t.ui.scroll_offset(list));
     assert_eq!(rect(&t, drawer).height, high, "the drawer stays at its top");
+}
+
+/// The list of rows that swipe, scrolled: its round corners cut the rows
+/// as one picture, on the CPU and on Vulkan. The Archive buttons under
+/// the rows do not show at the curve (they showed as a faint blue arc
+/// next to the scroll bar, which looked like a border with no edges).
+#[test]
+fn the_buttons_under_the_rows_do_not_show_at_the_round_corners() {
+    let size = (1280.0, 1400.0);
+    let mut t = open_app_with("default", Scheme::Dark, size);
+    open_demo(&mut t, "parity/touch");
+    let list = one(&t, ".list");
+    t.touch_drag_by(node(list), 0.0, -60.0);
+    t.advance(1.0);
+    assert!(t.ui.scroll_offset(list).1 > 20.0, "the list scrolled: {:?}", t.ui.scroll_offset(list));
+    let r = rect(&t, list);
+    assert!(r.y + r.height < size.1, "the list is in the window: {r:?}");
+    let mut gpu = rf_vulkan::VulkanRenderer::new(&rf_vulkan::VulkanOptions::default()).map_err(|e| eprintln!("SKIPPED Vulkan: no device ({e})")).ok();
+    let (w, h) = (size.0 as u32, size.1 as u32);
+    let mut pictures = |t: &mut TestApp<App>| {
+        t.frame();
+        let (dl, fonts) = t.ui.prepare_frame(size.0, size.1);
+        let mut cpu = renderfi::Surface::new(w, h);
+        rf_render::FatmapRenderer::new(0).render(dl, fonts, &mut cpu, 1.0, 0xFF00_0000);
+        let mut out = vec![("CPU", cpu)];
+        if let Some(gpu) = gpu.as_mut() {
+            out.push(("Vulkan", gpu.render_to_surface(dl, fonts, w, h, 1.0, 0xFF00_0000).expect("Vulkan renders")));
+        }
+        out
+    };
+    let with = pictures(&mut t);
+    t.ui.set_stylesheet("no-buttons", ".p-touch .act { visibility: hidden }").unwrap();
+    let without = pictures(&mut t);
+    let (x0, y0, x1, y1) = (r.x as u32, r.y as u32, (r.x + r.width).ceil() as u32, (r.y + r.height).ceil() as u32);
+    for ((name, a), (_, b)) in with.iter().zip(&without) {
+        let shown: Vec<(u32, u32)> = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| a.pixel(x, y) != b.pixel(x, y)).collect();
+        assert!(shown.is_empty(), "{name}: the buttons show at {} pixels of the list, first at {:?}", shown.len(), shown.first());
+    }
 }
 
 /// The handlers of on-transitionend, on-animationiteration and

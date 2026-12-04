@@ -23,6 +23,8 @@ unsafe extern "C" {
     pub static UIKeyboardWillChangeFrameNotification: Id;
     pub static UIKeyboardWillHideNotification: Id;
     pub static UIKeyboardFrameEndUserInfoKey: Id;
+    pub static UIKeyboardAnimationDurationUserInfoKey: Id;
+    pub static UIKeyboardAnimationCurveUserInfoKey: Id;
     pub static UITextFieldTextDidChangeNotification: Id;
     pub static UIAccessibilityReduceMotionStatusDidChangeNotification: Id;
     pub static UIAccessibilityDarkerSystemColorsStatusDidChangeNotification: Id;

@@ -878,6 +878,35 @@ const PROBES: &[Probe] = &[
             "#o1 w = 40",
         ],
     ),
+    // collapsible white space next to a block with `height: 100%` makes no line box: the block takes the
+    // full height of its container; before it, after it, between blocks, after a newline, a picture, two
+    // empty spans; in a flex and a grid container the white space is no item; an inline-block and a block
+    // beside words (gap 607, the port's probe; Chromium: the boxes below)
+    probe(
+        "607-block-then-space-percent-height.rfml",
+        400.0,
+        800.0,
+        &[
+            "#a rect = 8 8 56 56",
+            "#pa rect = 8 8 56 56",
+            "#b rect = 8 72 56 56",
+            "#pb rect = 8 72 56 56",
+            "#c rect = 8 136 56 56",
+            "#pc rect = 8 136 56 56",
+            "#d rect = 8 200 56 56",
+            "#e1 rect = 8 264 56 56",
+            "#e2 rect = 8 320 56 56",
+            "#n rect = 8 328 56 56",
+            "#pn rect = 8 328 56 56",
+            "#i rect = 8 392 56 56",
+            "#cf rect = 8 456 56 56",
+            "#fl rect = 8 456 0 56",
+            "#gr rect = 8 520 56 28",
+            "#m rect = 8 584 56 56",
+            "#ib rect = 8 648 20 56",
+            "#y rect = 8 712 56 56",
+        ],
+    ),
     probe("400-inline-after-blocks-wraps-them.rfml", 300.0, 200.0, &["#a x = 0", "#a y = 16", "#a w = 140", "#a h > 91.9", "#a h < 95", "#cta y = 88", "#cta h = 20"]).with(story_rows),
     // a box moved by a transform counts where it is drawn in the scroll width (gap 531; Chromium: #page
     // scrollWidth 400, scrollHeight 2040)

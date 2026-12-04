@@ -120,7 +120,8 @@
   --rf-code-property: #387068; --rf-code-tag: #d01f55; --rf-code-attribute: #9854f1; --rf-code-heading: #2e7de9;
   --rf-code-emphasis: #9854f1; --rf-code-link: #387068; --rf-code-invalid: #c64343;
 }
-:root, .dark, .light { color: var(--rf-fg); font-family: "Inter", sans; font-size: 13 }
+:root, .dark, .light { color: var(--rf-fg) }
+:root, .dark, .light, .ui-font { font-family: "Inter", sans; font-size: 13 }
 
 /* ---- buttons: soft navy boxes; the default one is a blue-purple gradient -- */
 

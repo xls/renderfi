@@ -130,6 +130,7 @@ enum StructureType {
     RF_STRUCTURE_TYPE_CREDENTIAL_INFO = 101,
     RF_STRUCTURE_TYPE_HAPTIC_INFO = 102,
     RF_STRUCTURE_TYPE_BIOMETRIC_INFO = 103,
+    RF_STRUCTURE_TYPE_TOAST_INFO = 104,
 }
 
 // Kind of an RfInputEvent.
@@ -646,6 +647,17 @@ enum ToastKind {
     RF_TOAST_SUCCESS = 1,
     RF_TOAST_WARNING = 2,
     RF_TOAST_ERROR = 3,
+}
+
+// Where the toasts show.
+enum ToastPlacement {
+    RF_TOAST_PLACEMENT_DEFAULT = 0,
+    RF_TOAST_PLACEMENT_TOP_LEFT = 1,
+    RF_TOAST_PLACEMENT_TOP_CENTER = 2,
+    RF_TOAST_PLACEMENT_TOP_RIGHT = 3,
+    RF_TOAST_PLACEMENT_BOTTOM_LEFT = 4,
+    RF_TOAST_PLACEMENT_BOTTOM_CENTER = 5,
+    RF_TOAST_PLACEMENT_BOTTOM_RIGHT = 6,
 }
 
 // When the socket of the inspection protocol (rf-inspect) opens. It lets a client read the UI and click and type in it.
@@ -1286,6 +1298,8 @@ class Context {
     UiMotion@ get_motion() property;
     // Resize and intersection observers.
     UiObservers@ get_observers() property;
+    // Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web).
+    UiToasts@ get_toasts() property;
     // The router: the URL and the route of the app (like `location` and `history`).
     UiRouter@ get_router() property;
     // Requests, sockets and cancel groups (like `fetch`, `WebSocket` and `AbortController`).
@@ -1344,8 +1358,6 @@ class Context {
     array<Node>@ applyCommands(const array<Command>@+ commands);
     // Turn on rf-widgets for a context: the node types (button, select, slider, checkbox, menus, tree-view, property-grid, dialogs, the dock, the code-editor and more; with the feature node-graph also node-graph, graph-node, node-port, graph-edge and the other types of rf-nodegraph, with their look and their editing), their look (the default skin, as Rust apps get it: the stylesheets 'widgets' and 'widgets-skin' with the theme colors, the dock's tabs, handles and drag preview) and their input handling in rfInput, rfUpdate and windows. Their actions come from rfNextAction. Call it once, before loading markup that uses them and before the app's own stylesheets (so the app's rules win); a second call does nothing. rfSetSkin picks another skin.
     void enableWidgets();
-    // Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName.
-    Node showToast(const string &in text, ToastKind kind, uint timeoutMs, const string &in actionLabel, const string &in actionName);
     // Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced.
     void setTimer(const string &in name, uint intervalMs, bool repeat);
     // Stop the timer with this name. RF_EMPTY when there is none.
@@ -1773,6 +1785,16 @@ class UiObservers {
     void destroy(Observer observer);
     // Take the next entry of the observers, or RF_EMPTY. rfUpdate makes them: one per node whose size or view changed in that frame, by observer and in document order.
     bool nextEntry(ObserverEntry &out entry);
+}
+
+// Toasts: short notices at a corner of the window, in piles of a group (like a toast library of the web).
+class UiToasts {
+    // Show a short notice at a corner of the window (see rfSetToastPlacement). Toasts with the same group lie in one pile. The pointer over a toast pauses its timer; its close button, Escape and a swipe towards the edge close it.
+    Node show(const ToastInfo &in info);
+    // Close every toast of a group (its pile), or every toast. Their onEvent action gets 'close' with the payload 'clear'.
+    void clear(const string &in group);
+    // Show the toasts at a corner or edge of the window: sets the placement of the toaster (the toast-stack node, made at the root when the markup has none).
+    void setPlacement(ToastPlacement placement);
 }
 
 // The router: the URL and the route of the app (like `location` and `history`).
@@ -2261,7 +2283,12 @@ class CssEnvInfo {
     bool hasKeyboardArea;
     // Logical pixels, from the window's top-left corner.
     Rect keyboardArea;
+    // How long the keyboard slides to keyboardArea (or away, with hasKeyboardArea 0), as the platform tells it. 0: it jumps. env(keyboard-inset-*) and the scroll that shows the focused field above the keyboard move with this time.
+    float keyboardSlideSeconds;
     CssEnvInfo();
+    // The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out. (4 values)
+    float get_keyboardSlideCurve(uint index) const property;
+    void set_keyboardSlideCurve(uint index, float value) property;
 }
 
 // How rfScrollToIndex shows a row of a virtual repeat.
@@ -3132,6 +3159,32 @@ class PropertyEvent {
     PropertyEvent();
     PropertyEvent(const PropertyEvent &in other);
     PropertyEvent &opAssign(const PropertyEvent &in other);
+}
+
+// What rfShowToast shows. Zero it, set sType and text; the other fields have defaults.
+class ToastInfo {
+    // The message.
+    string text;
+    // A bold title above the message, with a time stamp (now, 2m ago) at its right. NULL: none.
+    string title;
+    ToastKind kind;
+    // It closes after this time. 0: it stays until it is closed.
+    uint timeoutMs;
+    // It stays until it is closed, whatever timeoutMs says.
+    bool sticky;
+    // The key of its pile: toasts with the same key lie in one pile (the newest on top, a count, a click opens it into a list). NULL: the title is the key; without a title it lies alone.
+    string group;
+    // The icon at the left: a registered svg or a picture file (the app's icon). NULL: the icon of kind.
+    string icon;
+    // The text of an action button. NULL: none.
+    string actionLabel;
+    // The action its action button sends (event 'click'); the toast then closes.
+    string actionName;
+    // The action sent with the event 'click' when the toast is clicked, and 'close' when it closes. The payload of 'close' says why: close, escape, swipe, timeout, clear, action, limit or app. NULL: none.
+    string onEvent;
+    ToastInfo();
+    ToastInfo(const ToastInfo &in other);
+    ToastInfo &opAssign(const ToastInfo &in other);
 }
 
 // Which developer tools rfInstallTools puts in. A zeroed struct (with sType) means all of them, with the protocol in debug builds only.
@@ -4324,7 +4377,7 @@ class NodeTerminal {
 class NodeControls {
     // Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual.
     void openContextMenu(float x, float y);
-    // Close a toast now.
+    // Close a toast now. Its onEvent action gets 'close' with the payload 'app'.
     void dismissToast();
     // Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer.
     void setDrawerOpen(bool open);

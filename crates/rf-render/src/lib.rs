@@ -845,16 +845,65 @@ pub fn bounds_of(cmds: &[Cmd]) -> Option<[f32; 4]> {
     let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
     // the open transforms: local coordinates to the coordinates of `cmds`
     let mut spaces: Vec<effect::Homography> = Vec::new();
-    add_bounds(cmds, (0.0, 0.0), &mut spaces, &mut b);
+    each_bounds(cmds, (0.0, 0.0), &mut spaces, &mut |r| {
+        b = [b[0].min(r[0]), b[1].min(r[1]), b[2].max(r[2]), b[3].max(r[3])];
+        false
+    });
     (b[0] < b[2] && b[1] < b[3]).then_some(b)
+}
+
+/// True when two things that `cmds` draw overlap in a corner of the
+/// rounded clip `rect` with `radius` (the square of the radius at each
+/// corner), as far as [`bounds_of`] can tell (it may say true for less).
+/// A rounded clip cuts each shape on its own: where its edge crosses a
+/// pixel, a shape that is covered by another one shows a little through
+/// it (both get the same part of the pixel). A browser cuts a scroll
+/// container's content as one picture, so nothing below shows there. Such
+/// a clip then needs a layer: see `frame.rs`.
+pub fn overlap_in_corners(cmds: &[Cmd], rect: Rect, radius: f32) -> bool {
+    let radius = radius.min(rect.width / 2.0).min(rect.height / 2.0);
+    if radius <= 0.0 {
+        return false;
+    }
+    let (x1, y1) = (rect.x + rect.width, rect.y + rect.height);
+    let corners = [
+        [rect.x, rect.y, rect.x + radius, rect.y + radius],
+        [x1 - radius, rect.y, x1, rect.y + radius],
+        [x1 - radius, y1 - radius, x1, y1],
+        [rect.x, y1 - radius, rect.x + radius, y1],
+    ];
+    // the parts of the shapes seen so far in each corner (a few: after
+    // that the answer is yes)
+    const MANY: usize = 32;
+    let mut seen: [Vec<[f32; 4]>; 4] = Default::default();
+    let mut spaces: Vec<effect::Homography> = Vec::new();
+    let mut found = false;
+    each_bounds(cmds, (0.0, 0.0), &mut spaces, &mut |r| {
+        for (corner, seen) in corners.iter().zip(seen.iter_mut()) {
+            let part = [r[0].max(corner[0]), r[1].max(corner[1]), r[2].min(corner[2]), r[3].min(corner[3])];
+            if part[0] >= part[2] || part[1] >= part[3] {
+                continue;
+            }
+            if seen.len() >= MANY || seen.iter().any(|s| part[0] < s[2] && s[0] < part[2] && part[1] < s[3] && s[1] < part[3]) {
+                found = true;
+                return true;
+            }
+            seen.push(part);
+        }
+        false
+    });
+    found
 }
 
 /// So large that it stands for "everywhere".
 const FAR: f32 = 1.0e7;
 
-fn add_bounds(cmds: &[Cmd], offset: (f32, f32), spaces: &mut Vec<effect::Homography>, b: &mut [f32; 4]) {
+/// Call `each` with a box around each thing `cmds` draw (see
+/// [`bounds_of`]). It stops, and gives true, when `each` gives true.
+fn each_bounds(cmds: &[Cmd], offset: (f32, f32), spaces: &mut Vec<effect::Homography>, each: &mut impl FnMut([f32; 4]) -> bool) -> bool {
     for c in cmds {
         let (dx, dy) = if spaces.is_empty() { offset } else { (0.0, 0.0) };
+        let mut stop = false;
         let mut add = |r: [f32; 4], spaces: &[effect::Homography]| {
             let mut r = [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy];
             if let Some(h) = spaces.last() {
@@ -867,7 +916,7 @@ fn add_bounds(cmds: &[Cmd], offset: (f32, f32), spaces: &mut Vec<effect::Homogra
                     r = [r[0].min(nx), r[1].min(ny), r[2].max(x), r[3].max(y)];
                 }
             }
-            *b = [b[0].min(r[0].max(-FAR)), b[1].min(r[1].max(-FAR)), b[2].max(r[2].min(FAR)), b[3].max(r[3].min(FAR))];
+            stop |= each([r[0].max(-FAR), r[1].max(-FAR), r[2].min(FAR), r[3].min(FAR)]);
         };
         let of = |r: &Rect, grow: f32| [r.x - grow, r.y - grow, r.x + r.width + grow, r.y + r.height + grow];
         match c {
@@ -924,17 +973,21 @@ fn add_bounds(cmds: &[Cmd], offset: (f32, f32), spaces: &mut Vec<effect::Homogra
             }
             Cmd::List { list, offset: o } => {
                 if spaces.is_empty() {
-                    add_bounds(&list.cmds, (dx + o.0, dy + o.1), spaces, b);
+                    stop = each_bounds(&list.cmds, (dx + o.0, dy + o.1), spaces, each);
                 } else {
                     let t = effect::homography(&effect::translate3d(o.0, o.1, 0.0));
                     spaces.push(mul_homography(spaces.last().expect("not empty"), &t));
-                    add_bounds(&list.cmds, (0.0, 0.0), spaces, b);
+                    stop = each_bounds(&list.cmds, (0.0, 0.0), spaces, each);
                     spaces.pop();
                 }
             }
             Cmd::PushClip { .. } | Cmd::PopClip | Cmd::PopLayer => {}
         }
+        if stop {
+            return true;
+        }
     }
+    false
 }
 
 /// Multiply two homographies: `m` after `n`.

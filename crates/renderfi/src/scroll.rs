@@ -636,6 +636,128 @@ impl Ui {
         }
     }
 
+    // ---- the keyboard on the screen (keyboard.rs) --------------------------
+
+    /// Scroll the containers around `node` so that it is above `top` (the
+    /// keyboard's top, window coordinates), with [`crate::KEYBOARD_MARGIN`]
+    /// below it: the innermost container first. A short page that cannot
+    /// scroll so far gets room past the end of the container that the
+    /// keyboard covers. With `timing` the scroll runs with the keyboard's
+    /// slide; without it, it is a plain smooth scroll.
+    pub(crate) fn scroll_above_keyboard(&mut self, node: NodeId, top: f32, timing: Option<(crate::TransitionTiming, f64)>) {
+        let Some(r) = self.screen_rect(node) else { return };
+        let Some(l) = self.frame.layout(node) else { return };
+        let m = l.style.scroll.margin();
+        let mut field_top = r.y - m[0];
+        // never past the top of the window (the safe area kept free): a
+        // field taller than the room keeps its top in view
+        let limit = self.keyboard.target.safe_area[0];
+        let mut need = (r.y + r.height + m[2].max(crate::KEYBOARD_MARGIN) - top).min(field_top - limit);
+        if need <= SETTLED {
+            return;
+        }
+        let mut moves: Vec<(NodeId, f32, f32)> = Vec::new();
+        // the innermost container whose box goes under the keyboard
+        let mut covered: Option<(NodeId, f32)> = None;
+        let mut below = node;
+        while let Some(c) = self.ctx.node(below).and_then(|n| n.parent) {
+            // nothing above a fixed node scrolls it
+            if self.frame.is_fixed(below) {
+                break;
+            }
+            below = c;
+            let Some(pad_top) = self.scroller(c).map(|l| l.style.scroll.padding[0]) else { continue };
+            let Some(cr) = self.screen_rect(c) else { continue };
+            let view_top = cr.y + pad_top;
+            if covered.is_none() && cr.y + cr.height > top {
+                covered = Some((c, view_top));
+            }
+            let (x, y) = self.scroll_target(c);
+            let room = self.frame.max_scroll(c).1 - y;
+            // (the field stays below the container's own top)
+            let d = need.min(room).min(field_top - view_top).max(0.0);
+            if d > 0.0 {
+                moves.push((c, x, y + d));
+                need -= d;
+                field_top -= d;
+            }
+            if need <= SETTLED {
+                break;
+            }
+        }
+        // a short page: room past the end of the container the keyboard covers
+        if need > SETTLED
+            && let Some((c, view_top)) = covered
+        {
+            let d = need.min(field_top - view_top).max(0.0);
+            if d > 0.0 {
+                let had = self.frame.keyboard_room.filter(|r| r.0 == c).map_or(0.0, |r| r.1);
+                self.frame.keyboard_room = Some((c, had + d));
+                match moves.iter_mut().find(|m| m.0 == c) {
+                    Some(m) => m.2 += d,
+                    None => {
+                        let (x, y) = self.scroll_target(c);
+                        moves.push((c, x, y + d));
+                    }
+                }
+            }
+        }
+        for (c, x, y) in moves {
+            self.keyboard_glide(c, (x, y), timing);
+        }
+    }
+
+    /// The keyboard went: a container with room past its end scrolls back
+    /// to its real end with the keyboard's slide (the room goes with it,
+    /// see [`Ui::keyboard_room_follow`]).
+    pub(crate) fn keyboard_room_back(&mut self, timing: Option<(crate::TransitionTiming, f64)>) {
+        let Some((c, room)) = self.frame.keyboard_room else { return };
+        let end = self.frame.max_scroll(c).1 - room;
+        let (x, y) = self.scroll_target(c);
+        if y > end {
+            self.keyboard_glide(c, (x, end), timing);
+        }
+    }
+
+    /// While no keyboard shows, the room past the end of a container is as
+    /// much as its scroll offset needs, so it goes as the container
+    /// scrolls back (or the user scrolls up), and nothing jumps.
+    pub(crate) fn keyboard_room_follow(&mut self) {
+        if self.keyboard_top().is_some() {
+            return;
+        }
+        let Some((c, room)) = self.frame.keyboard_room else { return };
+        if self.frame.layout(c).is_none() {
+            self.frame.keyboard_room = None;
+            return;
+        }
+        let end = self.frame.max_scroll(c).1 - room;
+        let need = (self.scroll_offset(c).1.max(self.scroll_target(c).1) - end).clamp(0.0, room);
+        self.frame.keyboard_room = (need > SETTLED).then_some((c, need));
+    }
+
+    /// Scroll `node` to `to` with the keyboard's slide (`timing`, from the
+    /// time the slide started), or with a plain smooth scroll without one.
+    fn keyboard_glide(&mut self, node: NodeId, to: (f32, f32), timing: Option<(crate::TransitionTiming, f64)>) {
+        let Some((timing, start)) = timing.filter(|_| !self.input.physics.config.reduced_motion) else {
+            let cur = self.scroll_offset(node);
+            let time = glide_time((to.0 - cur.0).abs().max((to.1 - cur.1).abs()));
+            self.glide(node, to, time, None);
+            return;
+        };
+        let now = self.now();
+        let cur = self.scroll_offset(node);
+        let p = &mut self.input.physics;
+        p.motions.retain(|m| m.node != node);
+        let axis = |from: f32, to: f32| if (to - from).abs() >= SETTLED { Curve::Timed { from, to, start: start.min(now), timing } } else { Curve::Still };
+        let m = Motion { node, axes: [axis(cur.0, to.0), axis(cur.1, to.1)], snap: false, snap_at: now, origin: [cur.0, cur.1], bounce: [false; 2] };
+        if m.curves_run() {
+            p.motions.push(m);
+        } else {
+            self.place(node, to);
+        }
+    }
+
     // ---- input (called from input.rs) -------------------------------------
 
     /// A wheel or touchpad scroll at the pointer.

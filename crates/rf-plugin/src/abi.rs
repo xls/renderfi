@@ -227,6 +227,7 @@ pub const RF_STRUCTURE_TYPE_SHARE_INFO: RfStructureType = 100;
 pub const RF_STRUCTURE_TYPE_CREDENTIAL_INFO: RfStructureType = 101;
 pub const RF_STRUCTURE_TYPE_HAPTIC_INFO: RfStructureType = 102;
 pub const RF_STRUCTURE_TYPE_BIOMETRIC_INFO: RfStructureType = 103;
+pub const RF_STRUCTURE_TYPE_TOAST_INFO: RfStructureType = 104;
 
 /// Kind of an RfInputEvent.
 pub type RfInputType = i32;
@@ -792,6 +793,10 @@ pub struct RfCssEnvInfo {
     pub hasKeyboardArea: RfBool32,
     /// Logical pixels, from the window's top-left corner.
     pub keyboardArea: RfRect,
+    /// How long the keyboard slides to keyboardArea (or away, with hasKeyboardArea 0), as the platform tells it. 0: it jumps. env(keyboard-inset-*) and the scroll that shows the focused field above the keyboard move with this time.
+    pub keyboardSlideSeconds: f32,
+    /// The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out.
+    pub keyboardSlideCurve: [f32; 4],
 }
 
 /// How rfScrollToIndex shows a row of a virtual repeat.
@@ -2422,6 +2427,51 @@ pub const RF_TOAST_INFO: RfToastKind = 0;
 pub const RF_TOAST_SUCCESS: RfToastKind = 1;
 pub const RF_TOAST_WARNING: RfToastKind = 2;
 pub const RF_TOAST_ERROR: RfToastKind = 3;
+
+/// Where the toasts show.
+pub type RfToastPlacement = i32;
+/// The skin's choice: the CSS variable --rf-toast-placement, else the bottom right.
+pub const RF_TOAST_PLACEMENT_DEFAULT: RfToastPlacement = 0;
+pub const RF_TOAST_PLACEMENT_TOP_LEFT: RfToastPlacement = 1;
+pub const RF_TOAST_PLACEMENT_TOP_CENTER: RfToastPlacement = 2;
+pub const RF_TOAST_PLACEMENT_TOP_RIGHT: RfToastPlacement = 3;
+pub const RF_TOAST_PLACEMENT_BOTTOM_LEFT: RfToastPlacement = 4;
+pub const RF_TOAST_PLACEMENT_BOTTOM_CENTER: RfToastPlacement = 5;
+pub const RF_TOAST_PLACEMENT_BOTTOM_RIGHT: RfToastPlacement = 6;
+
+/// What rfShowToast shows. Zero it, set sType and text; the other fields have defaults.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct RfToastInfo {
+    pub sType: RfStructureType,
+    pub pNext: *const c_void,
+    /// The message.
+    pub text: *const c_char,
+    pub textLength: usize,
+    /// A bold title above the message, with a time stamp (now, 2m ago) at its right. NULL: none.
+    pub title: *const c_char,
+    pub titleLength: usize,
+    pub kind: RfToastKind,
+    /// It closes after this time. 0: it stays until it is closed.
+    pub timeoutMs: u32,
+    /// It stays until it is closed, whatever timeoutMs says.
+    pub sticky: RfBool32,
+    /// The key of its pile: toasts with the same key lie in one pile (the newest on top, a count, a click opens it into a list). NULL: the title is the key; without a title it lies alone.
+    pub group: *const c_char,
+    pub groupLength: usize,
+    /// The icon at the left: a registered svg or a picture file (the app's icon). NULL: the icon of kind.
+    pub icon: *const c_char,
+    pub iconLength: usize,
+    /// The text of an action button. NULL: none.
+    pub actionLabel: *const c_char,
+    pub actionLabelLength: usize,
+    /// The action its action button sends (event 'click'); the toast then closes.
+    pub actionName: *const c_char,
+    pub actionNameLength: usize,
+    /// The action sent with the event 'click' when the toast is clicked, and 'close' when it closes. The payload of 'close' says why: close, escape, swipe, timeout, clear, action, limit or app. NULL: none.
+    pub onEvent: *const c_char,
+    pub onEventLength: usize,
+}
 
 /// The developer tools rfInstallTools puts into a context.
 pub type RfToolFlags = u32;
@@ -4942,7 +4992,9 @@ pub type PFN_rfPropertyGridSetValues = unsafe extern "C" fn(RfContext, RfNode, *
 pub type PFN_rfPropertyGridNextEvent = unsafe extern "C" fn(RfContext, RfNode, *mut RfPropertyEvent) -> RfResult;
 pub type PFN_rfPropertyGridPaste = unsafe extern "C" fn(RfContext, RfNode, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfOpenContextMenu = unsafe extern "C" fn(RfContext, RfNode, f32, f32) -> RfResult;
-pub type PFN_rfShowToast = unsafe extern "C" fn(RfContext, *const c_char, usize, RfToastKind, u32, *const c_char, usize, *const c_char, usize, *mut RfNode) -> RfResult;
+pub type PFN_rfShowToast = unsafe extern "C" fn(RfContext, *const RfToastInfo, *mut RfNode) -> RfResult;
+pub type PFN_rfClearToasts = unsafe extern "C" fn(RfContext, *const c_char, usize) -> RfResult;
+pub type PFN_rfSetToastPlacement = unsafe extern "C" fn(RfContext, RfToastPlacement) -> RfResult;
 pub type PFN_rfDismissToast = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfSetDrawerOpen = unsafe extern "C" fn(RfContext, RfNode, RfBool32) -> RfResult;
 pub type PFN_rfInstallTools = unsafe extern "C" fn(RfContext, *const RfToolsInfo) -> RfResult;
@@ -5340,6 +5392,8 @@ pub struct Api {
     pub rfPropertyGridPaste: PFN_rfPropertyGridPaste,
     pub rfOpenContextMenu: PFN_rfOpenContextMenu,
     pub rfShowToast: PFN_rfShowToast,
+    pub rfClearToasts: PFN_rfClearToasts,
+    pub rfSetToastPlacement: PFN_rfSetToastPlacement,
     pub rfDismissToast: PFN_rfDismissToast,
     pub rfSetDrawerOpen: PFN_rfSetDrawerOpen,
     pub rfInstallTools: PFN_rfInstallTools,
@@ -5747,6 +5801,8 @@ impl Api {
             rfPropertyGridPaste: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfPropertyGridPaste>(f("rfPropertyGridPaste")?) },
             rfOpenContextMenu: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfOpenContextMenu>(f("rfOpenContextMenu")?) },
             rfShowToast: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfShowToast>(f("rfShowToast")?) },
+            rfClearToasts: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfClearToasts>(f("rfClearToasts")?) },
+            rfSetToastPlacement: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetToastPlacement>(f("rfSetToastPlacement")?) },
             rfDismissToast: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDismissToast>(f("rfDismissToast")?) },
             rfSetDrawerOpen: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetDrawerOpen>(f("rfSetDrawerOpen")?) },
             rfInstallTools: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfInstallTools>(f("rfInstallTools")?) },

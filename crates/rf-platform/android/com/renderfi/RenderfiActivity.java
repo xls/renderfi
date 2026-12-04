@@ -52,6 +52,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewStructure;
 import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
 import android.view.WindowInsetsController;
 import android.view.autofill.AutofillManager;
 import android.view.autofill.AutofillValue;
@@ -113,6 +114,19 @@ public class RenderfiActivity extends NativeActivity {
             Insets ime = insets.getInsets(WindowInsets.Type.ime());
             nativeInsets(bars.top, bars.right, bars.bottom, bars.left, ime.bottom);
             return v.onApplyWindowInsets(insets);
+        });
+        // the keyboard's slide: its time, before the insets of its end come
+        // (the app scrolls the focused field above it with the same time)
+        root.setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            @Override
+            public void onPrepare(WindowInsetsAnimation animation) {
+                if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) nativeKeyboardSlide((int) animation.getDurationMillis());
+            }
+
+            @Override
+            public WindowInsets onProgress(WindowInsets insets, java.util.List<WindowInsetsAnimation> running) {
+                return insets;
+            }
         });
         // the copies of picked files of earlier runs: request numbers start
         // at 1 again in each run. Once per process (a new activity in the
@@ -763,6 +777,7 @@ public class RenderfiActivity extends NativeActivity {
     // --- answers to native code (registered by rf-platform and rf-jni) ---
 
     private static native void nativeInsets(int top, int right, int bottom, int left, int keyboard);
+    private static native void nativeKeyboardSlide(int millis);
     private static native void nativeSurfaceSize(int width, int height);
     private static native void nativeText(String text);
     private static native void nativePreedit(String text);

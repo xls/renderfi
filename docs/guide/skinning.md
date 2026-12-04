@@ -254,6 +254,8 @@ What the widgets' code needs to know is a CSS variable. The code reads it when s
 | `--rf-popup-gap` | `6` | distance of a popup placed at the side of its owner |
 | `--rf-dialog-close-time` | `120ms` | how long the closing animation of a dialog runs. Set it together with the animation of `dialog.closing` |
 | `--rf-toast-close-time` | `160ms` | the same for `toast.closing` |
+| `--rf-toast-placement` | `bottom-right` | where the toasts show when the toaster has no `placement`: `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right`. `Harbor` sets `top-right`. A media query can change it (see [Toasts](widgets.md#toasts)) |
+| `--rf-toast-fling-speed` | `500` | a swipe faster than this (px/s) closes a toast however far it moved |
 | `--rf-dock-ghost-offset` | `12` | distance of a dragged dock tab from the pointer |
 | `--rf-tree-expand-time`, `--rf-tree-expand-easing` | `150ms`, `ease-out` | the slide of a tree-view item that opens or closes. `0`: no slide |
 | `--rf-tree-guide`, `--rf-tree-guide-width`, `--rf-tree-guide-offset` | `#ffffff1c`, `1`, `7` | the indentation lines of a tree-view with `guides="true"` (`tree-guide` parts): color, width, and where the first one is (under the middle of the parent's twirl) |
@@ -395,7 +397,7 @@ pub fn own_skin(h: &mut Harness) {
 A complete skin has these sections, in this order (see `skins/harbor.css`):
 
 1. **Variables** for the dark side (`:root, .dark`) and the light side (`.light`): the [theme variables](themes-and-languages.md#themes), the variables of the native widgets, and your own. Variables a side does not set keep the value of the other side, or the default look's fallback.
-2. **Text**: `:root, .dark, .light { color: var(--rf-fg); font-family: ...; font-size: ... }`. The font is inherited by every widget, popup, menu and tooltip.
+2. **Text**: `:root, .dark, .light { color: var(--rf-fg) }` and `:root, .dark, .light, .ui-font { font-family: ...; font-size: ... }`. The font is inherited by every widget, popup, menu and tooltip. The widgets' own popups (the calendar, the colour picker, the list of a combo-box and of autofill) have the class `ui-font`: they do not take the text style of the page around the widget, as a browser's calendar does not, so the skin names them here to give them its font.
 3. **Rules for the parts**, widget by widget. Where the default look has a rule you do not want (a border color on `:focus`), write the same selector with your value: a later sheet wins.
 4. **The plain `button`, `input` and `textarea`**: the default look leaves them to the app, so a skin styles them. Also the dock (`dock-tabs`, `dock-tab`, `dock-handle`).
 

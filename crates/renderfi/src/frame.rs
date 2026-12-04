@@ -1342,6 +1342,32 @@ const RUN_PIECE: u16 = 2048;
 /// and down (`kept::Whole`).
 const RUN_WHOLE_X: u16 = 4096;
 const RUN_WHOLE_Y: u16 = 8192;
+/// With `POP_CLIP`: a scroll container with round corners. Its rounded
+/// clip has a plain clip inside, at the same box. A rounded clip cuts each
+/// shape on its own, so where a shape covers another one in a corner, the
+/// one below shows a little at the curve (a faint arc in the color of a
+/// row's hidden button). A browser draws a scroll container's content as
+/// one picture and cuts that. So when the content overlaps in a corner
+/// (`rf_render::overlap_in_corners`), the plain clip becomes a layer: the
+/// content is one picture, cut once by the rounded clip around it. Else
+/// it stays a clip, which costs nothing.
+const ROUND_SCROLL: u16 = 16384;
+
+/// Close the inner clip of a round scroll container (`ROUND_SCROLL`) that
+/// is at `at` in `dl`: as a layer when the content overlaps in a corner.
+fn close_round_scroll(dl: &mut DisplayList, at: usize) {
+    let (Some(rf_render::Cmd::PushClip { rect, radius: 0.0 }), Some(rf_render::Cmd::PushClip { radius, .. })) = (dl.cmds.get(at), at.checked_sub(1).and_then(|i| dl.cmds.get(i))) else {
+        dl.pop_clip();
+        return;
+    };
+    let rect = *rect;
+    if dl.cmds.len() > at + 1 && rf_render::overlap_in_corners(&dl.cmds[at + 1..], rect, *radius) {
+        dl.cmds[at] = rf_render::Cmd::PushLayer(Box::new(rf_render::Layer::new(rect)));
+        dl.pop_layer();
+    } else {
+        dl.pop_clip();
+    }
+}
 
 /// What the display list needs to draw a text field being edited.
 #[derive(Clone, Copy, Debug)]
@@ -1714,6 +1740,11 @@ pub(crate) struct FrameState {
     root_lh: f32,
     /// What CSS `env()` reads (`Ui::set_css_env`).
     css_env: rf_core::CssEnv,
+    /// Room past the end of a scroll container, so that a field low in a
+    /// short page still scrolls above the keyboard on the screen: the
+    /// container and how many pixels (keyboard.rs). [`FrameState::max_scroll`]
+    /// adds it.
+    pub(crate) keyboard_room: Option<(NodeId, f32)>,
     /// The nodes whose styles read `env()`: a new [`rf_core::CssEnv`]
     /// styles only these again.
     env_nodes: FastSet<NodeId>,
@@ -3046,6 +3077,11 @@ struct PieceStyle {
     contents: bool,
 }
 
+/// The text being finished, the padding box its absolute boxes are
+/// placed against, and the definite height its boxes in the flow take
+/// their percentage heights of (`Adapter::holder`).
+type Finishing = (NodeId, (f32, f32), Option<f32>);
+
 /// A child of a text node, laid out as a box that flows in the text.
 #[derive(Clone, Copy)]
 struct InlineChild {
@@ -3064,6 +3100,9 @@ struct InlineChild {
     /// The border box an absolute box was given by its insets (`fill_of`),
     /// on the axes where it has both and an `auto` size.
     fill: (Option<f32>, Option<f32>),
+    /// The height its percentage heights were of (`Adapter::percent_base`):
+    /// none while that is not known.
+    base: Option<f32>,
 }
 
 /// Where the local box of a box in a text is measured from, in the
@@ -5896,9 +5935,11 @@ struct Adapter<'a> {
     out: &'a RefCell<Local>,
     /// The boxes inside text nodes laid out in this update.
     inline: RefCell<FastMap<NodeId, InlineChild>>,
-    /// The text being finished (`final_text`) and the padding box (width,
-    /// height) that its absolute boxes are placed against.
-    holder: std::cell::Cell<Option<(NodeId, (f32, f32))>>,
+    /// The text being finished (`final_text`), the padding box (width,
+    /// height) that its absolute boxes are placed against, and the height
+    /// that the percentage heights of the boxes in its flow are of (when
+    /// that height is definite).
+    holder: std::cell::Cell<Option<Finishing>>,
     /// Sizes of plain text nodes measured in this layout, by (node, known
     /// width, known height, available width): the layout asks again for
     /// the same text with other heights or parent sizes, which text does
@@ -6060,8 +6101,18 @@ impl<'a> Adapter<'a> {
             Some((br, bs)) => (br.width - bs.layout.border.left - bs.layout.border.right, br.height - bs.layout.border.top - bs.layout.border.bottom),
             None => (r.width - cs.layout.border.left - cs.layout.border.right, r.height - cs.layout.border.top - cs.layout.border.bottom),
         };
+        // (a box in the flow of the lines with a height in percent: of the
+        // content box of the block the lines are in, when its height is
+        // definite, as CSS has it for a block in an inline or an
+        // inline-block; also with white space or an empty span beside it,
+        // gap 607)
+        let cb = block.unwrap_or(node);
+        let base = match cb == node {
+            true => self.definite_height(node).then_some(content.height),
+            false => self.computed(cb).zip(self.rect(cb)).filter(|_| self.definite_height(cb)).map(|(bs, br)| content_box(Rect::new(br.x, br.y, br.width, br.height), &bs.layout).height),
+        };
         // (texts are finished inside others: a box in a text holds a text)
-        let outer = self.holder.replace(Some((node, holder)));
+        let outer = self.holder.replace(Some((node, holder, base)));
         let laid = self.paragraph(node, &set, &p, &cs.text, w);
         self.holder.set(outer);
         Some((content.y - r.y, laid))
@@ -6070,7 +6121,52 @@ impl<'a> Adapter<'a> {
     /// The padding box that `child`, a box in a text, is placed against,
     /// when that text is being finished (`final_text`).
     fn holder_of(&self, child: NodeId) -> Option<(f32, f32)> {
-        let (text, size) = self.holder.get()?;
+        self.finishing(child).map(|(size, _)| size)
+    }
+
+    /// The height that the percentage heights of `child`, a box in the flow
+    /// of the text being finished, are of: none while it is not definite,
+    /// or for a box out of the flow, or one with no height in percent.
+    fn percent_base(&self, child: NodeId) -> Option<f32> {
+        let l = &self.computed(child)?.layout;
+        let pct = |d: L::Dimension| matches!(d, L::Dimension::Percent(_) | L::Dimension::Expr(_)) || matches!(d, L::Dimension::Calc(p, _) if p != 0.0);
+        if l.position.out_of_flow() || !(pct(l.size.height) || pct(l.min_size.height) || pct(l.max_size.height)) {
+            return None;
+        }
+        self.finishing(child)?.1
+    }
+
+    /// Is the height of `node` definite (CSS): a length, or a percentage of
+    /// a definite height (the window's at the root)? An `auto` height comes
+    /// from the content.
+    fn definite_height(&self, node: NodeId) -> bool {
+        let mut at = node;
+        for _ in 0..64 {
+            let Some(cs) = self.computed(at) else { return false };
+            match cs.layout.size.height {
+                L::Dimension::Px(_) => return true,
+                L::Dimension::Calc(0.0, _) => return true,
+                L::Dimension::Percent(_) | L::Dimension::Calc(..) | L::Dimension::Expr(_) => {}
+                _ => return false,
+            }
+            // (an absolute box: of what it is placed against, which this
+            // does not follow)
+            if cs.layout.position.out_of_flow() {
+                return false;
+            }
+            match self.ctx.node(at).and_then(|n| n.parent) {
+                Some(p) => at = p,
+                None => return true,
+            }
+        }
+        false
+    }
+
+    /// [`Adapter::holder_of`] and the height that the boxes in the flow of
+    /// that text take their percentage heights of, when `child` is a box
+    /// in the text being finished.
+    fn finishing(&self, child: NodeId) -> Option<((f32, f32), Option<f32>)> {
+        let (text, size, base) = self.holder.get()?;
         let mut at = self.ctx.node(child)?.parent?;
         // (through spans and boxes with no box of their own: a `<show>`,
         // `display: contents`)
@@ -6078,7 +6174,7 @@ impl<'a> Adapter<'a> {
         while at != text && through(at) {
             at = self.ctx.node(at)?.parent?;
         }
-        (at == text).then_some(size)
+        (at == text).then_some((size, base))
     }
 
     /// The border box an absolute box in the text being finished gets from
@@ -6144,7 +6240,8 @@ impl<'a> Adapter<'a> {
             let avail = L::Size { width: L::AvailableSpace::Definite(r), height: L::AvailableSpace::MaxContent };
             fill.0 = Some(self.side(|cache| L::measure_node_known(&tree, child, known, L::Size { width: Some(r), height: None }, avail, cache)).width);
         }
-        let c = cached.filter(|c| c.fill == fill).unwrap_or_else(|| self.lay_inline(child, None, None, em, fill));
+        let base = self.percent_base(child);
+        let c = cached.filter(|c| c.fill == fill && c.base == base).unwrap_or_else(|| self.lay_inline(child, None, None, em, fill, base));
         let margins = c.across;
         // (an absolute box takes no room in the line: it is as wide as it wants)
         let room = room.filter(|_| !self.computed(child).is_some_and(|cs| cs.layout.position.out_of_flow()));
@@ -6154,33 +6251,36 @@ impl<'a> Adapter<'a> {
         // the fit-content width; gap 591)
         let wide = !self.natural_blocks.get() && self.computed(child).is_some_and(|cs| block_box(cs) && cs.layout.size.width == L::Dimension::Auto && !cs.layout.fit_in_block);
         let limit = room.map(|r| (r - margins).max(0.0)).filter(|&r| wide || c.natural > r + 0.01);
-        if c.limit == limit { c } else { self.lay_inline(child, limit, Some(c.natural), em, fill) }
+        if c.limit == limit { c } else { self.lay_inline(child, limit, Some(c.natural), em, fill, base) }
     }
 
-    fn lay_inline(&self, child: NodeId, limit: Option<f32>, natural: Option<f32>, em: f32, fill: (Option<f32>, Option<f32>)) -> InlineChild {
+    fn lay_inline(&self, child: NodeId, limit: Option<f32>, natural: Option<f32>, em: f32, fill: (Option<f32>, Option<f32>), base: Option<f32>) -> InlineChild {
         // (the box itself is laid out as it is: its own blocks are as wide
         // as its lines)
         let natural_blocks = self.natural_blocks.replace(false);
-        let c = self.lay_inline_now(child, limit, natural, em, fill);
+        let c = self.lay_inline_now(child, limit, natural, em, fill, base);
         self.natural_blocks.set(natural_blocks);
         c
     }
 
-    fn lay_inline_now(&self, child: NodeId, limit: Option<f32>, natural: Option<f32>, em: f32, fill: (Option<f32>, Option<f32>)) -> InlineChild {
+    fn lay_inline_now(&self, child: NodeId, limit: Option<f32>, natural: Option<f32>, em: f32, fill: (Option<f32>, Option<f32>), base: Option<f32>) -> InlineChild {
         let width = limit.map_or(L::AvailableSpace::MaxContent, L::AvailableSpace::Definite);
+        // (a height in percent is of `base`, the definite height of the
+        // block the lines are in; without one it acts as `auto`)
+        let height = base.map_or(L::AvailableSpace::MaxContent, L::AvailableSpace::Definite);
         let mut tree = self;
         if fill.0.is_some() || fill.1.is_some() {
             // an absolute box stretched by its insets, or a box with a
             // width in percent: that size, the other from its content
             // (an absolute box's percentages are of what it is placed against)
             let out = self.computed(child).is_some_and(|cs| cs.layout.position.out_of_flow());
-            let parent = self.holder_of(child).filter(|_| out).map_or(L::Size { width: None, height: None }, |(w, h)| L::Size { width: Some(w), height: Some(h) });
-            let room = L::Size { width, height: L::AvailableSpace::MaxContent };
+            let parent = self.holder_of(child).filter(|_| out).map_or(L::Size { width: None, height: base }, |(w, h)| L::Size { width: Some(w), height: Some(h) });
+            let room = L::Size { width, height };
             let w = fill.0.unwrap_or_else(|| self.side(|cache| L::measure_node_known(&tree, child, L::Size { width: None, height: fill.1 }, parent, room, cache)).width);
             let h = fill.1.unwrap_or_else(|| self.side(|cache| L::measure_node_known(&tree, child, L::Size { width: Some(w), height: None }, parent, room, cache)).height);
             self.side(|cache| L::compute_layout_sized(&mut tree, child, L::Size { width: w, height: h }, parent, self.window, cache));
         } else {
-            self.side(|cache| L::compute_layout_cached(&mut tree, child, L::Size { width, height: L::AvailableSpace::MaxContent }, cache));
+            self.side(|cache| L::compute_layout_cached(&mut tree, child, L::Size { width, height }, cache));
         }
         let r = self.rect(child).unwrap_or_default();
         let (m, align) = match self.computed(child) {
@@ -6223,7 +6323,7 @@ impl<'a> Adapter<'a> {
         } else {
             InlineBox { offset: 0, width: w, height: h, align, kind }
         };
-        let c = InlineChild { bx, margin: (px(m.left), px(m.top)), across: px(m.left) + px(m.right), natural: natural.unwrap_or(r.width), limit, fill };
+        let c = InlineChild { bx, margin: (px(m.left), px(m.top)), across: px(m.left) + px(m.right), natural: natural.unwrap_or(r.width), limit, fill, base };
         self.inline.borrow_mut().insert(child, c);
         c
     }
@@ -9571,10 +9671,6 @@ impl FrameState {
         }
     }
 
-    pub(crate) fn css_env(&self) -> rf_core::CssEnv {
-        self.css_env
-    }
-
     /// Set what CSS `env()` reads. Only the nodes whose styles read
     /// `env()` are styled again.
     pub(crate) fn set_css_env(&mut self, css_env: rf_core::CssEnv) {
@@ -12693,7 +12789,9 @@ impl FrameState {
                 let fixed = |bit: u8| l.style.scroll.axes & bit != 0;
                 let x = if fixed(style::ScrollStyle::FIXED_X) { 0.0 } else { scroll_range(l.content_size.0, l.rect.width) };
                 let y = if fixed(style::ScrollStyle::FIXED_Y) { 0.0 } else { scroll_range(l.content_size.1, l.rect.height) };
-                (x, y)
+                // (the room under a field that the keyboard covers)
+                let room = self.keyboard_room.filter(|r| r.0 == node).map_or(0.0, |r| r.1);
+                (x, y + room)
             }
             None => (0.0, 0.0),
         }
@@ -14064,6 +14162,9 @@ impl FrameState {
         let clock = self.paint_clock;
         let mut chunks = std::mem::take(&mut self.chunks);
         let mut open: Vec<OpenChunk> = Vec::new();
+        // the open round scroll containers: where their inner clip is in `dl`
+        // (`ROUND_SCROLL`)
+        let mut round_scrolls: Vec<usize> = Vec::new();
         let mut versions = self.chunk_versions;
         // the open `preserve-3d` nodes with their matrix in the 3D space
         // (space3d.rs). Empty in a frame without one.
@@ -14191,6 +14292,9 @@ impl FrameState {
                                 let (clip, radii) = crate::deco::child_clip(&l.style.paint, &r);
                                 badge.draw(&mut dl, clip, radii);
                             }
+                        }
+                        if leave & ROUND_SCROLL != 0 {
+                            close_round_scroll(&mut dl, round_scrolls.pop().expect("pushed on entry"));
                         }
                         dl.pop_clip_radii(crate::deco::clip_is_layer(&l.style.paint, &l.rect));
                     }
@@ -14539,7 +14643,10 @@ impl FrameState {
                         kept.unmovable();
                         kept.shows_outside(id);
                     }
-                    if let Some(img) = l.image() {
+                    // (a content box with no area shows no picture: not even
+                    // one that `object-fit: cover` makes larger than it, in
+                    // no renderer and no frame; gap 607)
+                    if let Some(img) = l.image().filter(|_| l.content.width > 0.0 && l.content.height > 0.0) {
                         let c = l.content;
                         let content = Rect::new(c.x - off.0, c.y - off.1, c.width, c.height);
                         // `border-radius` rounds the picture too, with no overflow: the
@@ -14614,11 +14721,20 @@ impl FrameState {
                 if ps.clip && clips {
                     // (the viewport's clip is the window: it clips, and
                     // draws its scroll bar, only when it can scroll)
-                    if self.viewport != Some(id) || scroll_range(l.content_size.0, l.rect.width) > 0.0 || scroll_range(l.content_size.1, l.rect.height) > 0.0 {
+                    let scrolls = scroll_range(l.content_size.0, l.rect.width) > 0.0 || scroll_range(l.content_size.1, l.rect.height) > 0.0;
+                    if self.viewport != Some(id) || scrolls {
                         // (corners that differ: a layer with the shape as its mask)
                         let (clip, radii) = crate::deco::child_clip(ps, &r);
-                        let _layered = dl.push_clip_radii(clip, &radii);
+                        let layered = dl.push_clip_radii(clip, &radii);
                         leave |= POP_CLIP;
+                        // a scroll container with round corners: a plain clip
+                        // inside, which becomes a layer when the content
+                        // overlaps in a corner (`ROUND_SCROLL`)
+                        if scrolls && !layered && radii.0.iter().any(|c| c[0] > 0.0 && c[1] > 0.0) {
+                            round_scrolls.push(dl.cmds.len());
+                            dl.push_clip(clip, 0.0);
+                            leave |= ROUND_SCROLL;
+                        }
                     }
                     if let Some(s) = scroll.get(&id) {
                         // (painted on the device pixel grid, as browsers do:

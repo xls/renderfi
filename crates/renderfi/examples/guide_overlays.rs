@@ -10,7 +10,7 @@ use common::{Harness, base_ui};
 use renderfi::{Action, Key, Modifiers, Ui, Value};
 use rf_widgets::date::{Date, Time, Weekday};
 use rf_widgets::dialog::DialogSpec;
-use rf_widgets::toast::ToastKind;
+use rf_widgets::toast::{ToastKind, ToastPlacement, ToastSpec};
 use rf_widgets::{Widgets, combo, date_picker, dialog, time_picker};
 
 pub fn main() {
@@ -116,6 +116,19 @@ pub fn notify(ui: &mut Ui, widgets: &mut Widgets) -> Result<(), renderfi::Error>
 }
 // endregion
 
+// region: toast-pile
+/// New mail: one pile for all of it, at the top right, with a title and
+/// a time stamp. A click on a toast of an open pile sends mail.toast
+/// "click"; a toast that closes sends "close" and why.
+pub fn new_mail(ui: &mut Ui, widgets: &mut Widgets, from: &str) -> Result<(), renderfi::Error> {
+    widgets.set_toast_placement(ui, Some(ToastPlacement::TopRight))?;
+    let text = format!("New message from {from}");
+    let spec = ToastSpec { title: "Mail", text: &text, group: "mail", timeout: 8.0, on_event: "mail.toast", ..Default::default() };
+    widgets.show_toast(ui, &spec)?;
+    Ok(())
+}
+// endregion
+
 fn toast_demo() {
     let mut h = Harness::new(base_ui(), r#"<box class="app"><text>Scene</text></box>"#, (520.0, 260.0));
     notify(&mut h.ui, &mut h.widgets).unwrap();
@@ -124,6 +137,16 @@ fn toast_demo() {
     h.png("overlays-toasts");
     h.advance(10.0); // the first two time out (png() moved the clock 0.3 s)
     assert_eq!(h.widgets.toasts().len(), 1);
+    // three mails make one pile with a count
+    let mut h = Harness::new(base_ui(), r#"<box class="app"><text>Inbox</text></box>"#, (520.0, 260.0));
+    for from in ["Ana", "Ben", "Chen"] {
+        new_mail(&mut h.ui, &mut h.widgets, from).unwrap();
+    }
+    h.frame();
+    let toasts = h.widgets.toasts();
+    assert_eq!(toasts.len(), 3);
+    assert!(toasts.iter().all(|&t| h.widgets.toast_group_of(t) == h.widgets.toast_group_of(toasts[0])));
+    h.png("overlays-toast-pile");
 }
 
 // region: combo-async
