@@ -165,6 +165,7 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_ONLY` | a number | not set | none | The random UI test of renderfi runs only the case with this number. |
 | `RF_POINTER_LOCK` | `1` or `0` | 0 | none | The window example of rf-platform locks the pointer. |
 | `RF_PROBE` | text | not set | none | The web probe test of renderfi runs only the probes whose file name has this text, and prints what it found. |
+| `RF_PROBE_PNG` | text | not set | none | With RF_PROBE: the web probe test also writes the picture of each probe it runs to this PNG file. |
 | `RF_RECORD` | a path | not set | `rf_testkit::Recorder` | rf-testkit writes the steps of a test to this file. |
 | `RF_REDUCE` | `1` or `0` | 1 | none | `0`: the guard against hidden work of renderfi prints a failing page as it is, not the smallest page that still fails. |
 | `RF_SCALE_ALLOCS` | `1` or `0` | 0 | none | The scale benchmark of renderfi counts the callers of each allocation (slow). |

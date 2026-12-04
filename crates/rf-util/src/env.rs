@@ -240,6 +240,7 @@ pub const VARS: &[Var] = &[
     var(Tests, "RF_ONLY", Number, "not set", "none", "The random UI test of renderfi runs only the case with this number."),
     var(Tests, "RF_POINTER_LOCK", Flag, "0", "none", "The window example of rf-platform locks the pointer."),
     var(Tests, "RF_PROBE", Text, "not set", "none", "The web probe test of renderfi runs only the probes whose file name has this text, and prints what it found."),
+    var(Tests, "RF_PROBE_PNG", Text, "not set", "none", "With RF_PROBE: the web probe test also writes the picture of each probe it runs to this PNG file."),
     var(Tests, "RF_RECORD", Path, "not set", "`rf_testkit::Recorder`", "rf-testkit writes the steps of a test to this file."),
     var(Tests, "RF_REDUCE", Flag, "1", "none", "`0`: the guard against hidden work of renderfi prints a failing page as it is, not the smallest page that still fails."),
     var(Tests, "RF_SCALE_ALLOCS", Flag, "0", "none", "The scale benchmark of renderfi counts the callers of each allocation (slow)."),
