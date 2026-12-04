@@ -859,3 +859,15 @@ dependencies = [
  "rf-render",
  "rf-vulkan",
 ]
+
+[[package]]
+name = "web-parity"
+version = "0.1.0"
+dependencies = [
+ "renderfi",
+ "rf-app",
+ "rf-bundle",
+ "rf-layout",
+ "rf-platform",
+ "rf-widgets",
+]

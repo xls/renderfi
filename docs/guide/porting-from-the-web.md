@@ -27,6 +27,8 @@ With it, renderfi's own elements still work, so a page can mix `div` and `box`, 
 
 The preset's stylesheet is the lowest one, in a layer of its own. Every rule of yours wins over it, whatever its selector.
 
+To see the preset next to a browser, run web-parity (`cargo run --release -p web-parity`): one plain HTML page and its CSS file that renderfi and Chrome both open, with a section for each web behavior a port needed (containing blocks, the line strut, inline-blocks that wrap, inputs that follow the page's rules, SVG filters, the keyboard on a phone). See [apps/web-parity](../../apps/web-parity/README.md).
+
 ## Side by side
 
 A small web page:

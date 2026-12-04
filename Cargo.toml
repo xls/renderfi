@@ -68,6 +68,7 @@ members = [
     "apps/skins",
     "apps/effects",
     "apps/showcase",
+    "apps/web-parity",
     "examples/game_hud",
     "examples/slim",
     "examples/haptics",
