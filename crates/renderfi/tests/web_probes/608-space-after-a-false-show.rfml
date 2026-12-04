@@ -1,0 +1,55 @@
+<!-- Gap 608 (the Litty port, Play's News row with no picture). White space next to a template that
+     shows nothing (a false `<show>`, an empty `<repeat>`, nested ones) collapses as if the template
+     were not there: it makes no line, and the block after it starts at the top of its container. In
+     a flex or grid container it is no item. renderfi made a line for the space (#a 8 30, Chromium
+     8 8). Chromium: the same page with the parts that show nothing left out, as React leaves them
+     out; the boxes are in web_probes.rs. `none` is an empty list. -->
+<link rel="preset" href="html">
+<style>
+body { margin: 0; font: 16px sans-serif; } .box { display: block; width: 56px; height: 56px; margin: 8px; background: #ddd; }
+.f { height: 100%; background: green; }
+.fx { display: flex; } .gr { display: grid; }
+</style>
+<body>
+<span class="box">
+  <show when={false}><div id="x" class="f"></div></show>
+  <show when={true}><div id="a" class="f"></div></show>
+</span>
+<span class="box">
+  <show when={true}><div id="d" class="f"></div></show>
+  <show when={false}><div id="y" class="f"></div></show>
+</span>
+<span class="box"><span style="display: contents"></span> <span style="display: contents"><div id="c" class="f"></div></span></span>
+<span class="box">
+  <repeat each={none}><div class="f"></div></repeat>
+  <div id="e" class="f"></div>
+</span>
+<span class="box">
+  <show when={false}>hi <b>there</b></show>
+  <show when={true}><div id="g" class="f"></div></show>
+</span>
+<span class="box">
+  <show when={true}><show when={false}><b>x</b></show> <repeat each={none}><i>y</i></repeat></show>
+  <show when={true}><div id="n" class="f"></div></show>
+</span>
+<span class="box fx">
+  <show when={false}><div class="f"></div></show>
+  <div id="fl" class="f" style="width: 20px"></div>
+</span>
+<span class="box gr">
+  <show when={false}><div class="f"></div></show>
+  <div id="gd" class="f"></div>
+</span>
+<div class="box">
+  <show when={false}><b>x</b></show>
+  <show when={true}><div id="bl" class="f"></div></show>
+</div>
+<span class="box">
+  <show when={false}><b>x</b></show>
+  <span id="w">word</span>
+</span>
+<span class="box">
+  <show when={false}><b>x</b></show>
+  <div id="p" class="f"></div> <b></b>
+</span>
+</body>

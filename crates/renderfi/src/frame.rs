@@ -4413,12 +4413,13 @@ fn add_pieces<'a>(
 /// line away.
 fn line_break(out: &mut Pieces, at: &mut usize, web: bool) {
     let Some((style, node)) = out.brk.take() else { return };
-    let new_line = out.list.iter().rev().find(|p| !p.text.is_empty()).is_none_or(|p| p.text.ends_with('\n'));
-    if new_line && !out.inlines.iter().any(|&(b, c)| b == *at && c != NodeId::NULL) {
+    let boxed = out.inlines.iter().any(|&(b, c)| b == *at && c != NodeId::NULL);
+    let new_line = |out: &Pieces| out.list.iter().rev().find(|p| !p.text.is_empty()).is_none_or(|p| p.text.ends_with('\n'));
+    if new_line(out) && !boxed {
         return;
     }
     // (a box after the space keeps it: the space is not at the end then)
-    if web && !out.inlines.iter().any(|&(b, c)| b == *at && c != NodeId::NULL)
+    if web && !boxed
         && let Some(p) = out.list.iter_mut().rev().find(|p| !p.text.is_empty())
         && p.text.ends_with(' ')
         && p.style.bits & (TextStyle::PRE_SPACES | TextStyle::BREAK_SPACES) == 0
@@ -4438,6 +4439,11 @@ fn line_break(out: &mut Pieces, at: &mut usize, web: bool) {
         for (_, a, z) in out.boxed.iter_mut() {
             *a = (*a).min(*at);
             *z = (*z).min(*at);
+        }
+        // (the line held only that space, after a template that shows
+        // nothing, say: CSS makes no line box for it; gap 608)
+        if new_line(out) {
+            return;
         }
     }
     *at += 1;
