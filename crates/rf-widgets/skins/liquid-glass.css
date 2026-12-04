@@ -66,13 +66,13 @@ button.destructive { color: var(--rf-danger) }
 /* ---- chrome: tool bars, tab strips, segmented controls ------------------------------
 
    A tool bar is a capsule of glass; its buttons are round, 28 points
-   high, and light up under the pointer. A button that is on has the
-   accent color. Segmented controls and tab strips are capsules with a
+   high, and light up under the pointer. A button that is on is filled
+   with the accent color. Segmented controls and tab strips are capsules with a
    capsule for the chosen segment. */
 
 toolbar { padding: 4; gap: 4; border-radius: 18 }
 toolbar > button { height: 28; min-width: 28; padding: 0 10; border-radius: 14 }
-toolbar > button:checked { color: var(--rf-accent) }
+toolbar > button:checked { background-color: var(--rf-accent); color: var(--rf-accent-fg) }
 toolbar-overflow { border-radius: 14 }
 segmented { height: 24; padding: 2; border-radius: 12 }
 segment { border-radius: 10 }
@@ -156,7 +156,8 @@ dialog-button.destructive { color: var(--rf-danger) }
 .dialog-input:focus { box-shadow: var(--rf-alert-field-edge), 0 0 0 3px var(--rf-focus-ring) }
 
 /* a sheet: a drawer that is modal floats inset from the window, round */
-drawer.modal { margin: 8; border-radius: 22 }
+drawer.modal { margin: 8; border-radius: 22; max-height: calc(100% - 16px) }
+drawer.modal[side=top], drawer.modal[side=bottom] { max-width: calc(100% - 16px); max-height: 85% }
 
 /* ==== the rest ================================================================== */
 
