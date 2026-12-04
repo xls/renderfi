@@ -5,6 +5,7 @@
     <button class="primary" on-click="dialog:.settings"><text>Open a modal dialog</text></button>
   </box>
   <dialog class="save" title="Save changes?">
+    <svg class="dialog-icon" label="App icon" src='<svg viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5ac8fa"/><stop offset="1" stop-color="#0a64d8"/></linearGradient></defs><rect x="4" y="4" width="56" height="56" rx="13" fill="url(#g)"/><path d="M20 42 L32 18 L44 42 Z" fill="#ffffff" fill-opacity="0.92"/><circle cx="32" cy="36" r="5" fill="#0a64d8"/></svg>'/>
     <dialog-message>The scene has changes that are not saved.</dialog-message>
     <input class="dialog-input" text="scene.blend"/>
     <dialog-buttons>

@@ -309,6 +309,9 @@ dialog-button[default]:focus { border-color: var(--rf-accent-fg, #ffffff) }
 .dialog-input { height: 26; padding: 0 8; justify-content: center; overflow: hidden; border-radius: 4; border-width: 1;
                 border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21); cursor: text }
 .dialog-input:focus { border-color: var(--rf-accent, #4a8cff) }
+/* the icon of a dialog (the app icon of an alert): a child with the class
+   dialog-icon goes above the title */
+dialog > .dialog-icon { order: -1; width: 48; height: 48; margin: 12 0 0 0; align-self: flex-start; flex-shrink: 0 }
 
 /* drawers: they slide in from their side and out again; after a swipe
    they slide back from where the drag left them. A push drawer keeps its
