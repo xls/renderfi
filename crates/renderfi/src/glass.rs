@@ -34,7 +34,9 @@ pub(crate) fn glass_of(g: &GlassStyle, e: &NodeEffects, text: u32, shapes: Vec<G
     Glass {
         shapes,
         merge,
-        filter: crate::layers::to_filter(&e.backdrop),
+        // (the functions of the backdrop-filter; a url() filter is not used
+        // in a glass: the glass makes its own refraction)
+        filter: crate::svg_filters::plain_filter(&e.backdrop),
         refraction: g.refraction,
         edge: g.edge,
         dispersion: g.dispersion,

@@ -2397,7 +2397,7 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 - What does not change is kept: a filter is read once, a graph is made again only when the box changes its size, and the pictures of the steps that do not read the source (noise, an image) are kept from frame to frame. A glass over content that moves costs one pass per frame for its displacement map.
 - A `url()` that names no filter is left out of the list, so the node is drawn without it. When the filter comes later (an SVG file that loads), the node is drawn again with it.
 
-Limits: `FillPaint` and `StrokePaint` are transparent; `BackgroundImage` outside a `backdrop-filter` is transparent; the `edgeMode` of `feGaussianBlur` is not read (Chromium does not read it either); an `feImage` of an element draws no text and does not follow a change of the element; the noise of `feTurbulence` is close to Chromium's but not the same in every pixel.
+Limits: `FillPaint` and `StrokePaint` are transparent; `BackgroundImage` outside a `backdrop-filter` is transparent; the `edgeMode` of `feGaussianBlur` is not read (Chromium does not read it either); an `feImage` of an element draws no text and does not follow a change of the element; the noise of `feTurbulence` is close to Chromium's but not the same in every pixel; on a node with `material: liquid-glass` a `url()` in `backdrop-filter` is not used (the glass makes its own refraction).
 
 SVG filters are the Cargo feature `svg-filters`, on by default; a slim build without it leaves `url()` filters out ([Slim builds](slim-builds.md)).
 
