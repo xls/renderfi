@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- SVG filters (filter: url(#id)): a duotone, as pages write it. A gray of the
+     colour (feColorMatrix), then two colours by feComponentTransfer tables: dark
+     is navy, light is orange. Each row is a gradient from black to white and
+     three colour boxes. .s: color-interpolation-filters="sRGB"; .l: the default
+     (linearRGB: the steps run on linear values, so the colours differ).
+     The svg is shown (0 x 0): Chromium 155 runs the filters of an svg with
+     display: none in sRGB whatever color-interpolation-filters says; renderfi
+     keeps the default, linearRGB, as the spec and Firefox do. -->
+<html><head><style>
+body { margin: 0; background: #ffffff }
+.row { display: flex; height: 40px; margin-bottom: 10px }
+.grad { width: 200px; background: linear-gradient(to right, #000000, #ffffff) }
+.c1 { width: 40px; background: #e04020 }
+.c2 { width: 40px; background: #20a060 }
+.c3 { width: 40px; background: #4080ff }
+.s { filter: url(#duo-srgb) }
+.l { filter: url(#duo-linear) }
+</style></head><body>
+<svg width="0" height="0" style="position: absolute">
+  <filter id="duo-srgb" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+    <feColorMatrix type="matrix" values="0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0.2126 0.7152 0.0722 0 0  0 0 0 1 0"/>
+    <feComponentTransfer>
+      <feFuncR type="table" tableValues="0.1 1"/>
+      <feFuncG type="table" tableValues="0.1 0.6"/>
+      <feFuncB type="table" tableValues="0.4 0.1"/>
+    </feComponentTransfer>
+  </filter>
+  <filter id="duo-linear" x="0" y="0" width="100%" height="100%">
+    <feColorMatrix type="saturate" values="0"/>
+    <feComponentTransfer>
+      <feFuncR type="table" tableValues="0.1 1"/>
+      <feFuncG type="table" tableValues="0.1 0.6"/>
+      <feFuncB type="table" tableValues="0.4 0.1"/>
+    </feComponentTransfer>
+  </filter>
+</svg>
+<div class="row s"><div class="grad"></div><div class="c1"></div><div class="c2"></div><div class="c3"></div></div>
+<div class="row l"><div class="grad"></div><div class="c1"></div><div class="c2"></div><div class="c3"></div></div>
+</body></html>

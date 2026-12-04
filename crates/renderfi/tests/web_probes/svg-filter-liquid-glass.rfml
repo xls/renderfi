@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- SVG filters as a backdrop-filter (backdrop-filter: url(#id)): "liquid glass".
+     The page is stripes, 20 px blue and 20 px yellow.
+     .lens: feImage with a data: URL (a gradient whose red goes from 0 to 1, left to
+     right) as the map of feDisplacementMap: what is behind the glass moves 20 px to
+     the left at its left side and 20 px to the right at its right side, not at all in
+     the middle.
+     .liquid: feTurbulence (noise), blurred, as the map of feDisplacementMap, and
+     feSpecularLighting of the same noise added on top (feComposite arithmetic). Noise
+     differs between engines in its details: it is compared by the mean colour. -->
+<html><head><style>
+body { margin: 0 }
+.page { position: absolute; left: 0; top: 0; width: 440px; height: 200px; background: repeating-linear-gradient(90deg, #1040a0 0px, #1040a0 20px, #f0c020 20px, #f0c020 40px) }
+.glass { position: absolute; top: 40px; width: 160px; height: 120px }
+.lens { left: 20px; backdrop-filter: url(#lens) }
+.liquid { left: 240px; backdrop-filter: url(#liquid) }
+</style></head><body>
+<svg width="0" height="0" style="position: absolute">
+  <filter id="lens" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feImage preserveAspectRatio="none" result="map" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='100'%20height='100'%20viewBox='0%200%20100%20100'%20preserveAspectRatio='none'%3E%3ClinearGradient%20id='r'%3E%3Cstop%20offset='0'%20stop-color='%23008000'/%3E%3Cstop%20offset='1'%20stop-color='%23ff8000'/%3E%3C/linearGradient%3E%3Crect%20width='100'%20height='100'%20fill='url(%23r)'/%3E%3C/svg%3E"/>
+    <feDisplacementMap in="SourceGraphic" in2="map" scale="40" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <filter id="liquid" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="2" seed="7" result="noise"/>
+    <feGaussianBlur in="noise" stdDeviation="2" result="soft"/>
+    <feDisplacementMap in="SourceGraphic" in2="soft" scale="60" xChannelSelector="R" yChannelSelector="G" result="bent"/>
+    <feSpecularLighting in="soft" surfaceScale="4" specularConstant="0.8" specularExponent="20" lighting-color="#ffffff" result="light">
+      <feDistantLight azimuth="225" elevation="45"/>
+    </feSpecularLighting>
+    <feComposite in="bent" in2="light" operator="arithmetic" k1="0" k2="1" k3="0.5" k4="0"/>
+  </filter>
+</svg>
+<div class="page"></div>
+<div class="glass lens"></div><div class="glass liquid"></div>
+</body></html>

@@ -228,7 +228,12 @@ fn image_list(href: &str, rect: [f32; 4], align: Option<(f32, f32)>, slice: bool
     };
     let mut dl = DisplayList::new();
     dl.push_clip(Rect::new(rect[0], rect[1], rect[2], rect[3]), 0.0);
-    crate::deco::draw_image(&mut dl, &CssImage::Url(href.into()), place, 1.0, images, scale);
+    match images.vector(href) {
+        // (an SVG fills `place` as a whole: with `preserveAspectRatio="none"`
+        // it is stretched, as in browsers, not fitted into it)
+        Some(v) => v.draw_css(&mut dl, place, (nw, nh), 1.0),
+        None => crate::deco::draw_image(&mut dl, &CssImage::Url(href.into()), place, 1.0, images, scale),
+    }
     dl.pop_clip();
     Some(dl)
 }

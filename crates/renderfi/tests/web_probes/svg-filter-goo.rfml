@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- SVG filters (filter: url(#id)): the "goo" effect. The group is blurred, then a
+     colour matrix makes the alpha steep (alpha * 20 - 9), so blobs that are close
+     melt into one with a bridge between them; feComposite "atop" puts the sharp
+     colours back on the shape. -->
+<html><head><style>
+body { margin: 0; background: #ffffff }
+.goo { position: absolute; left: 0; top: 0; width: 400px; height: 140px; filter: url(#goo) }
+.blob { position: absolute; top: 40px; width: 60px; height: 60px; border-radius: 50%; background: #e0306a }
+.b1 { left: 40px }
+.b2 { left: 108px }
+.b3 { left: 240px; background: #3060e0 }
+</style></head><body>
+<svg width="0" height="0" style="position: absolute">
+  <filter id="goo">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="blur"/>
+    <feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -9" result="goo"/>
+    <feComposite in="SourceGraphic" in2="goo" operator="atop"/>
+  </filter>
+</svg>
+<div class="goo"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+</body></html>

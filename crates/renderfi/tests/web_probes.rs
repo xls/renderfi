@@ -19,6 +19,12 @@
 //!   screen (scrolled, transformed, stuck).
 //! - `pixel 118 3 = 0xffffff`: the color (0xRRGGBB) of the picture of the
 //!   window at that pixel (the CPU renderer), for what only shows in paint.
+//! - `pixel 118 3 ~ 0xffffff 4`: the same within 4 per channel, for soft
+//!   paint (a blur, a shadow, a filter) that differs a little between
+//!   engines.
+//! - `mean 20 40 160 120 ~ 0x808080 6`: the mean colour of a rectangle of
+//!   the picture (x y w h), within 6 per channel: for noise, which is not
+//!   the same pixel for pixel in two engines.
 //! - `no warnings`: the page gave no warning (an unknown value, a refused
 //!   argument).
 //! - `top 20 30 = #pic`: the topmost node at that point of the window is
@@ -42,7 +48,7 @@
 //! A probe whose gap is still open in renderfi is marked `.open("...")`:
 //! its failures are printed, not fatal. When it passes, the test says so:
 //! remove the mark then. `RF_PROBE=<file>` runs one probe and prints its
-//! tree dump.
+//! tree dump; with `RF_PROBE_PNG=<file.png>` it also writes the picture.
 
 use renderfi::{NodeId, Row, Ui};
 
@@ -934,6 +940,13 @@ const PROBES: &[Probe] = &[
         ],
     )
     .then(scroll_sc),
+    // SVG filters, `filter: url(#id)` and `backdrop-filter: url(#id)`
+    // (Chromium 155, `--headless=new --screenshot`): soft paint is checked
+    // within a few steps per channel, noise by its mean
+    probe("svg-filter-drop-shadow.rfml", 400.0, 160.0, &["no warnings", "pixel 60 60 ~ 0x2260c0 3", "pixel 100 96 ~ 0x8c8c8c 6", "pixel 156 96 ~ 0x979797 8", "pixel 156 60 ~ 0x8c8c8c 6", "pixel 146 101 ~ 0xb9b9b9 10", "pixel 160 100 ~ 0xcbcbcb 10", "pixel 40 95 ~ 0xd3d3d3 10", "pixel 290 60 ~ 0x2260c0 3", "pixel 290 96 ~ 0xff7575 6", "pixel 346 96 ~ 0xff8282 8", "pixel 230 95 ~ 0xffcbcb 10", "pixel 346 40 ~ 0xffcdcd 10"]),
+    probe("svg-filter-duotone.rfml", 400.0, 100.0, &["no warnings", "pixel 2 20 ~ 0x1c1b65 3", "pixel 50 20 ~ 0x533952 3", "pixel 100 20 ~ 0x8c593f 3", "pixel 150 20 ~ 0xc6792c 3", "pixel 197 20 ~ 0xfc971a 3", "pixel 220 20 ~ 0x6f4949 3", "pixel 260 20 ~ 0x8c593f 3", "pixel 300 20 ~ 0x895740 3", "pixel 2 70 ~ 0x5858aa 3", "pixel 50 70 ~ 0x6a63a7 3", "pixel 100 70 ~ 0x947e9c 3", "pixel 150 70 ~ 0xc7a286 3", "pixel 197 70 ~ 0xfcc95c 3", "pixel 220 70 ~ 0x8f7a9e 3", "pixel 260 70 ~ 0x9c8499 3", "pixel 300 70 ~ 0x97809b 3", "pixel 360 20 = 0xffffff"]),
+    probe("svg-filter-goo.rfml", 400.0, 140.0, &["no warnings", "pixel 70 70 ~ 0xe0326a 3", "pixel 138 70 ~ 0xe0326a 3", "pixel 104 70 ~ 0xdf3269 3", "pixel 104 55 = 0xffffff", "pixel 104 48 = 0xffffff", "pixel 270 70 ~ 0x3260e0 3", "pixel 238 70 = 0xffffff", "pixel 210 70 = 0xffffff", "pixel 180 70 = 0xffffff", "pixel 70 42 ~ 0xe0326a 3", "pixel 70 38 = 0xffffff", "pixel 300 70 = 0xffffff"]),
+    probe("svg-filter-liquid-glass.rfml", 440.0, 200.0, &["no warnings", "pixel 10 10 = 0x1040a0", "pixel 30 100 = 0xf0c020", "pixel 50 100 = 0xf0c020", "pixel 70 100 = 0xf0c020", "pixel 90 100 = 0x1040a0", "pixel 100 100 = 0xf0c020", "pixel 110 100 = 0xf0c020", "pixel 130 100 = 0x1040a0", "pixel 150 100 = 0x1040a0", "pixel 170 100 = 0x1040a0", "pixel 175 100 = 0x1040a0", "mean 20 40 160 120 ~ 0x7d7e62 4", "mean 240 40 160 120 ~ 0x949674 4", "mean 250 50 60 40 ~ 0x949572 6", "mean 330 110 60 40 ~ 0x788581 6"]),
 ];
 
 /// Enter in `#email` of 603-form-submit-email-type-warns.rfml: the form's submit.
@@ -1116,6 +1129,24 @@ fn check(ui: &mut Ui, line: &str, size: (f32, f32)) -> Result<(), String> {
             let got = ui.render(size.0 as u32, size.1 as u32, 1.0).pixel(x, y) & 0xFF_FFFF;
             if got == want { Ok(()) } else { Err(format!("got 0x{got:06x}, want 0x{want:06x}")) }
         }
+        ["pixel", x, y, "~", rgb, n] => {
+            let (x, y) = (x.parse::<u32>().unwrap(), y.parse::<u32>().unwrap());
+            let got = ui.render(size.0 as u32, size.1 as u32, 1.0).pixel(x, y);
+            near_color(rgb_of(got), rgb, n)
+        }
+        ["mean", x, y, w, h, "~", rgb, n] => {
+            let [x, y, w, h] = [x, y, w, h].map(|v| v.parse::<u32>().unwrap());
+            let shot = ui.render(size.0 as u32, size.1 as u32, 1.0);
+            let mut sum = [0u64; 3];
+            for py in y..y + h {
+                for px in x..x + w {
+                    let c = rgb_of(shot.pixel(px, py));
+                    sum.iter_mut().zip(c).for_each(|(s, c)| *s += c as u64);
+                }
+            }
+            let count = (w * h).max(1) as u64;
+            near_color(sum.map(|s| ((s + count / 2) / count) as i32), rgb, n)
+        }
         ["top", x, y, "=", sel] => {
             let (x, y) = (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap());
             let want = node(ui, sel)?;
@@ -1178,6 +1209,20 @@ fn check(ui: &mut Ui, line: &str, size: (f32, f32)) -> Result<(), String> {
     }
 }
 
+/// The red, green and blue of a pixel (0xAARRGGBB).
+fn rgb_of(p: u32) -> [i32; 3] {
+    [16, 8, 0].map(|s| ((p >> s) & 0xFF) as i32)
+}
+
+/// `Ok` when each channel of `got` is within `n` of the colour `want` (0xRRGGBB).
+fn near_color(got: [i32; 3], want: &str, n: &str) -> Result<(), String> {
+    let want = rgb_of(u32::from_str_radix(want.trim_start_matches("0x"), 16).unwrap());
+    let n: i32 = n.parse().unwrap();
+    let off = got.iter().zip(want).map(|(g, w)| (g - w).abs()).max().unwrap_or(0);
+    let hex = |c: [i32; 3]| format!("0x{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+    if off <= n { Ok(()) } else { Err(format!("got {}, want {} (off by {off})", hex(got), hex(want))) }
+}
+
 #[test]
 fn web_probes_match_chromium() {
     let only = rf_util::env::text("RF_PROBE");
@@ -1186,6 +1231,9 @@ fn web_probes_match_chromium() {
         let mut ui = load(p);
         if only.is_some() {
             println!("{}:\n{}", p.file, ui.dump_tree());
+            if let Some(png) = rf_util::env::text("RF_PROBE_PNG") {
+                ui.render_to_image(std::path::Path::new(&png), &renderfi::ImageOptions::new(p.size.0 as u32, p.size.1 as u32)).unwrap();
+            }
         }
         let errors: Vec<String> = p.checks.iter().filter_map(|c| check(&mut ui, c, p.size).err().map(|e| format!("  {c}: {e}"))).collect();
         match (p.open, errors.is_empty()) {

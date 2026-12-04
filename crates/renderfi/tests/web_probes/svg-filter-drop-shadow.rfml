@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- SVG filters (filter: url(#id)): a drop shadow, as pages write it.
+     .a: feDropShadow (black, half opacity, 12 px down and right, blur 4).
+     .b: the same in SVG 1.1 steps: the blurred SourceAlpha, moved, filled with
+     red by feFlood and feComposite "in", and feMerge with the SourceGraphic.
+     The shadow is soft at its edges and full inside; the card stays as it is. -->
+<html><head><style>
+body { margin: 0; background: #ffffff }
+.card { position: absolute; top: 30px; width: 120px; height: 60px; background: #2060c0 }
+.a { left: 30px; filter: url(#ds) }
+.b { left: 220px; filter: url(#classic) }
+</style></head><body>
+<svg width="0" height="0" style="position: absolute">
+  <filter id="ds" x="-50%" y="-50%" width="200%" height="200%">
+    <feDropShadow dx="12" dy="12" stdDeviation="4" flood-color="#000000" flood-opacity="0.5"/>
+  </filter>
+  <filter id="classic" x="-50%" y="-50%" width="200%" height="200%">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="4"/>
+    <feOffset dx="12" dy="12" result="moved"/>
+    <feFlood flood-color="#ff0000" flood-opacity="0.6"/>
+    <feComposite in2="moved" operator="in"/>
+    <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+</svg>
+<div class="card a"></div><div class="card b"></div>
+</body></html>
