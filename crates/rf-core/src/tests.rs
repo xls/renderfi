@@ -641,6 +641,12 @@ fn filter_lists_parse_and_blend() {
         assert!(e.contains(says), "{bad}: {e}");
     }
     assert!(FilterList::parse_as("backdrop-filter", "x(1)").unwrap_err().starts_with("backdrop-filter:"));
+    // math in the arguments, as browsers read it (a var() is in by now)
+    assert_eq!(
+        FilterList::parse("blur(calc(24px * calc(1 + (0.7 - 0.2) * 0.6))) saturate(calc(2 * 0.9)) drop-shadow(calc(1px + 1px) 0 calc(3px * 2) #000000)").unwrap().0,
+        [FilterFn::Blur(24.0 * 1.3), FilterFn::Saturate(1.8), FilterFn::DropShadow { dx: 2.0, dy: 0.0, blur: 6.0, color: 0xFF00_0000 }]
+    );
+    assert!(FilterList::parse("blur(calc(1px - 4px))").is_err(), "a negative blur, also from math");
 
     // blending: function by function, a shorter list ends in functions that change nothing
     let from = FilterList::parse("blur(2px)").unwrap();

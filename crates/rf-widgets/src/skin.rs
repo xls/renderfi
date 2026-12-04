@@ -190,6 +190,52 @@ impl Scheme {
     }
 }
 
+/// A setting of a skin: a number that the skin's CSS reads from a
+/// variable on the root. A skin that does not have the setting ignores it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// How clear the glass of [`Skin::LiquidGlass`] is, from 0 (tinted:
+    /// thick fills and frost, best for reading) to 1 (clear: thin fills,
+    /// less blur, more refraction). The default, 0.7, is the "Clear" look
+    /// of macOS 26. The variable `--rf-glass-clarity`.
+    GlassClarity,
+}
+
+impl Setting {
+    /// The CSS variable that holds the setting.
+    pub fn variable(self) -> &'static str {
+        match self {
+            Setting::GlassClarity => "--rf-glass-clarity",
+        }
+    }
+
+    /// The value the skin uses when the app sets nothing.
+    pub fn default_value(self) -> f32 {
+        match self {
+            Setting::GlassClarity => 0.7,
+        }
+    }
+
+    /// The smallest and the largest value.
+    pub fn range(self) -> (f32, f32) {
+        match self {
+            Setting::GlassClarity => (0.0, 1.0),
+        }
+    }
+}
+
+/// Change a setting of the skin for the whole app: sets its variable on
+/// the root node, so every rule that reads it follows (a change of
+/// `GlassClarity` moves in a short transition). The value is kept in the
+/// setting's range. Call it again after `Ui::set_root`. False when there
+/// is no root yet.
+pub fn set_setting(ui: &mut Ui, setting: Setting, value: f32) -> bool {
+    let Some(root) = ui.context().root() else { return false };
+    let (lo, hi) = setting.range();
+    let value = if value.is_finite() { value.clamp(lo, hi) } else { setting.default_value() };
+    ui.set_css_var(root, setting.variable(), Some(&value.to_string())).is_ok()
+}
+
 /// The widgets' sheets name node types, not HTML elements: their `input`
 /// is the text field, not the `date-picker` that the HTML preset makes of
 /// an `<input type="date">` (see `Ui::set_types_only_stylesheet`).

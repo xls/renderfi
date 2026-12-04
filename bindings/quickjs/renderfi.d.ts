@@ -168,6 +168,9 @@ declare namespace rf {
     type TerminalFindFlagsBit = "backward" | "caseSensitive";
     type TerminalFindFlags = number | TerminalFindFlagsBit[];
 
+    /** A setting of a skin: a number that the skin's CSS reads from a variable on the root (rf_widgets::skin::Setting). A skin that does not have the setting ignores it. */
+    type SkinSetting = "clarity";
+
     /** What happened in a tree-view, for the action it just sent (rfTreeGetEvent). */
     type TreeEventType = "none" | "select" | "expand" | "activate" | "toggle" | "rename" | "move" | "load" | "contextMenu" | "edit" | "sort";
 
@@ -2337,6 +2340,8 @@ declare namespace rf {
         setSkinCss(css: string): void;
         /** Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. (Only in a library with the feature widgets.) */
         setSkinScheme(scheme: SkinScheme): boolean;
+        /** Change a setting of the skin for the whole app: sets its CSS variable on the root node, so every rule that reads it follows (a change of the glass clarity moves in a short transition). The value is kept in the setting's range. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. (Only in a library with the feature widgets.) */
+        setSkinSetting(setting: SkinSetting, value: number): boolean;
     }
 
     /** Files, images, SVGs, drawings and markup components: where they come from and the image cache. */

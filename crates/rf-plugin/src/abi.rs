@@ -2328,6 +2328,11 @@ pub struct RfTerminalFindInfo {
     pub flags: RfTerminalFindFlags,
 }
 
+/// A setting of a skin: a number that the skin's CSS reads from a variable on the root (rf_widgets::skin::Setting). A skin that does not have the setting ignores it.
+pub type RfSkinSetting = i32;
+/// How clear the glass of RF_SKIN_LIQUID_GLASS is, from 0 (tinted: thick fills and frost, best for reading) to 1 (clear: thin fills, less blur, more refraction). The default, 0.7, is the Clear look of macOS 26. The variable --rf-glass-clarity.
+pub const RF_SKIN_SETTING_GLASS_CLARITY: RfSkinSetting = 0;
+
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
 pub type RfTreeEventType = i32;
 /// No event yet.
@@ -4973,6 +4978,7 @@ pub type PFN_rfTerminalGetInfo = unsafe extern "C" fn(RfContext, RfNode, *mut Rf
 pub type PFN_rfTerminalGetText = unsafe extern "C" fn(RfContext, RfNode, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfTerminalFind = unsafe extern "C" fn(RfContext, RfNode, *const RfTerminalFindInfo) -> RfResult;
 pub type PFN_rfSetSkinScheme = unsafe extern "C" fn(RfContext, RfSkinScheme) -> RfResult;
+pub type PFN_rfSetSkinSetting = unsafe extern "C" fn(RfContext, RfSkinSetting, f32) -> RfResult;
 pub type PFN_rfDataGridSetColumnTemplate = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *const c_char, usize) -> RfResult;
 pub type PFN_rfTreeClear = unsafe extern "C" fn(RfContext, RfNode, u32) -> RfResult;
 pub type PFN_rfTreeAddItem = unsafe extern "C" fn(RfContext, RfNode, u32, *const c_char, usize, *mut u32) -> RfResult;
@@ -5372,6 +5378,7 @@ pub struct Api {
     pub rfTerminalGetText: PFN_rfTerminalGetText,
     pub rfTerminalFind: PFN_rfTerminalFind,
     pub rfSetSkinScheme: PFN_rfSetSkinScheme,
+    pub rfSetSkinSetting: PFN_rfSetSkinSetting,
     pub rfDataGridSetColumnTemplate: PFN_rfDataGridSetColumnTemplate,
     pub rfTreeClear: PFN_rfTreeClear,
     pub rfTreeAddItem: PFN_rfTreeAddItem,
@@ -5781,6 +5788,7 @@ impl Api {
             rfTerminalGetText: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTerminalGetText>(f("rfTerminalGetText")?) },
             rfTerminalFind: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTerminalFind>(f("rfTerminalFind")?) },
             rfSetSkinScheme: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetSkinScheme>(f("rfSetSkinScheme")?) },
+            rfSetSkinSetting: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetSkinSetting>(f("rfSetSkinSetting")?) },
             rfDataGridSetColumnTemplate: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDataGridSetColumnTemplate>(f("rfDataGridSetColumnTemplate")?) },
             rfTreeClear: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTreeClear>(f("rfTreeClear")?) },
             rfTreeAddItem: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTreeAddItem>(f("rfTreeAddItem")?) },

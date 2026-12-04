@@ -592,6 +592,29 @@ pub unsafe extern "C" fn rfSetSkinScheme(context: RfContext, scheme: RfSkinSchem
     })
 }
 
+#[cfg(feature = "widgets")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetSkinSetting(context: RfContext, setting: RfSkinSetting, value: f32) -> RfResult {
+    guard(|| {
+        use rf_widgets::skin::Setting;
+        let ui = match unsafe { widgets_ui(context, "rfSetSkinSetting") } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let setting = match setting {
+            RF_SKIN_SETTING_GLASS_CLARITY => Setting::GlassClarity,
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkinSetting: setting must be RF_SKIN_SETTING_GLASS_CLARITY"),
+        };
+        if !value.is_finite() {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkinSetting: value is not a finite number");
+        }
+        if !rf_widgets::skin::set_setting(ui, setting, value) {
+            return RF_EMPTY;
+        }
+        RF_SUCCESS
+    })
+}
+
 // ---- windows -----------------------------------------------------------------
 
 #[unsafe(no_mangle)]

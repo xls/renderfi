@@ -1190,6 +1190,16 @@ public struct TerminalFindFlags: OptionSet {
     public static let caseSensitive = TerminalFindFlags(rawValue: 2)
 }
 
+/// A setting of a skin: a number that the skin's CSS reads from a variable on the root (rf_widgets::skin::Setting). A skin that does not have the setting ignores it.
+public enum SkinSetting: Int32 {
+    /// How clear the glass of RF_SKIN_LIQUID_GLASS is, from 0 (tinted: thick fills and frost, best for reading) to 1 (clear: thin fills, less blur, more refraction). The default, 0.7, is the Clear look of macOS 26. The variable --rf-glass-clarity.
+    case clarity = 0
+    /// The C value, for the C functions.
+    public var c: RfSkinSetting { RfSkinSetting(rawValue: .init(truncatingIfNeeded: rawValue)) }
+    /// The Swift value of a C value; nil for a value this version does not know.
+    public init?(_ c: RfSkinSetting) { self.init(rawValue: Int32(truncatingIfNeeded: c.rawValue)) }
+}
+
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
 public enum TreeEventType: Int32 {
     /// No event yet.
@@ -3797,6 +3807,12 @@ public struct UiStyles {
     /// Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
     @discardableResult public func setSkinScheme(_ scheme: SkinScheme) throws -> Int32 {
         let res__ = try ui.check(rfSetSkinScheme(ui.handle, scheme.c), "rfSetSkinScheme")
+        return res__
+    }
+
+    /// Change a setting of the skin for the whole app: sets its CSS variable on the root node, so every rule that reads it follows (a change of the glass clarity moves in a short transition). The value is kept in the setting's range. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
+    @discardableResult public func setSkinSetting(_ setting: SkinSetting, _ value: Float) throws -> Int32 {
+        let res__ = try ui.check(rfSetSkinSetting(ui.handle, setting.c, value), "rfSetSkinSetting")
         return res__
     }
 
