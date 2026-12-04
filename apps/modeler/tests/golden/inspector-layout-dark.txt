@@ -235,4 +235,4 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         text .ins-val [1149 931.4 240x14] text="auto"
       box .ins-kv [981 948.4 418x20]
         text .ins-key [991 951.4 150x14] text="overflow"
-        text .ins-val [1149 951.4 240x14] text="visible"
+        text .ins-val [1149 951.4 240x14] text="visible clip"

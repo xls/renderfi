@@ -63,6 +63,33 @@ fn a_clip_along_one_axis_leaves_the_other_open() {
     assert_ne!(ui.hit_test(150.0, 20.0), big, "right of the box: cut");
 }
 
+/// A clip along one axis in a box whose corners differ (the first button
+/// of a joined group) is a plain clip, and leaving the box closes that
+/// clip, not a layer: the boxes after it are not cut by it.
+#[test]
+fn a_clip_along_one_axis_in_a_box_with_other_corners_closes() {
+    let css = ".c { width: 60; height: 20; overflow-y: clip; overflow-clip-margin: border-box; border-width: 1; border-color: #ffffff;
+               border-top-left-radius: 8; border-bottom-left-radius: 8; background-color: #333333 }
+               .after { width: 60; height: 60; background-color: #00ff00 }";
+    let mut ui = page(css, r#"<box><box class="c"><box style="width: 10; height: 40"/></box><box class="c"/><box id="after" class="after"/></box>"#);
+    let list = ui.display_list().flatten();
+    let (mut clips, mut layers) = (0i32, 0i32);
+    for c in &list.cmds {
+        match c {
+            Cmd::PushClip { .. } => clips += 1,
+            Cmd::PopClip => clips -= 1,
+            Cmd::PushLayer(_) => layers += 1,
+            Cmd::PopLayer => layers -= 1,
+            _ => {}
+        }
+        assert!(clips >= 0 && layers >= 0, "a pop without its push: {:?}", list.cmds);
+    }
+    assert_eq!((clips, layers), (0, 0), "every clip and layer is closed: {:?}", list.cmds);
+    // the box after the clipped ones is drawn whole (it is higher than they are)
+    let shot = ui.render(400, 300, 1.0);
+    assert_eq!(shot.pixel(150, 50) & 0xFF_FFFF, 0x00_FF00, "the box after them shows below their clip");
+}
+
 /// `overflow-clip-margin` lets a clip draw that far outside the padding
 /// box (and from the border box with `border-box`).
 #[test]
