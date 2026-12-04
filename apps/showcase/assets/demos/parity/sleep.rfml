@@ -1,0 +1,14 @@
+<box class="demo p-sleep">
+  <text class="hint">A frame costs what is on screen. The number under the list comes from the app: Ui::stats after each frame, the most nodes a frame styled in the last quarter second. The fix was found by a port of a React app.</text>
+  <box class="pcards">
+    <box class="pcard">
+      <text class="pc-title">Animations no one sees sleep</text>
+      <text class="pc-what">Each of the 120 rows has a dot that pulses. Only the rows in view are styled in a frame; the others sleep, and their clocks run on. Scroll the list: the count stays small.</text>
+      <box class="pulses">
+        <repeat each={parity.pulses}><box class="prow"><box class="dot"/><text>{item.label}</text></box></repeat>
+      </box>
+      <text class="pc-out sleep-out">-</text>
+      <text class="pc-web">In a browser: animations off screen do no work. Here: the same, also for colours and other paint properties.</text>
+    </box>
+  </box>
+</box>
