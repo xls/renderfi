@@ -57,7 +57,6 @@
       <segment value="mono"><text>Mono</text></segment>
       <segment value="slate"><text>Slate</text></segment>
       <segment value="tokyo"><text>Tokyo</text></segment>
-      <segment value="liquid-glass"><text>Liquid Glass</text></segment>
     </segmented>
     <toggle id="dark" checked on-change="gallery.scheme">Dark</toggle>
   </box>
