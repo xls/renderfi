@@ -1,0 +1,15 @@
+box#bar. 0 0 390x56
+  button#menu. 4 6 44x44
+    svg#. 17 19 18x18
+  text#.title 54 18 163x20
+  box#.grow 223 28 157x0
+box#tools. 0 56 390x48
+  box#.heading 12 63 197x34
+    text#demo-title.title 12 63 197x19
+  button#replay. 213 58 44x44
+    svg#. 228 73 14x14
+  button#reset. 261 58 44x44
+    svg#. 276 73 14x14
+  button#code-show. 309 58 75x44
+    svg#. 322 73 14x14
+    text#. 342 72 29x15
