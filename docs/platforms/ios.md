@@ -340,9 +340,13 @@ the next request must work (a kept connection that died is made again).
 1. The product viewer (`web-3d`): the knot turns at the screen's rate; a
    finger turns it; the panel's buttons work; turn the device: the layout
    follows, the panel stays inside the safe area.
-2. The showcase: the list scrolls with a finger and bounces at its ends;
-   the text demo shows emoji (flags, skin tones, 👩‍💻); the Code button hides
-   the pane, the bar above it drags.
+2. The showcase: on a phone the list of demos is a drawer: the menu
+   button at the top left opens it, a swipe to the left, a tap beside it or
+   a choice closes it; the header and the drawer keep out of the notch and
+   the home bar. The list scrolls with a finger and bounces at its ends;
+   the text demo shows emoji (flags, skin tones, 👩‍💻); the Code button
+   shows the CSS and markup as a sheet (on an iPad, as a pane whose bar
+   drags).
 3. A text field: the keyboard comes up; `type="email"` shows `@`,
    `inputmode="numeric"` the number pad, `enterkeyhint="send"` a Send key;
    a password field hides the text and offers a saved password.

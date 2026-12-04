@@ -447,12 +447,71 @@ fn dir_lang_links_and_target() {
 fn placeholder_selection_and_marker() {
     let s = parse_stylesheet("input::placeholder { color: #888; font-style: italic } ::selection { background: #4a8cff80; color: white } li::marker { color: red }").unwrap();
     let d = |i: usize| s.rules[i].declarations.iter().map(|d| format!("{}={}", d.name, d.value)).collect::<Vec<_>>().join(" ");
-    assert_eq!(s.rules[0].selectors[0].to_string(), "input");
-    assert_eq!(d(0), "placeholder-color=#888");
+    // (::placeholder is a part of the text, as ::first-line: the engine asks for its rules)
+    assert_eq!(s.rules[0].selectors[0].to_string(), "input::placeholder");
+    assert_eq!(d(0), "color=#888 font-style=italic");
     assert_eq!(d(1), "selection-background-color=#4a8cff80 selection-color=white");
     assert_eq!(s.rules[2].selectors[0].to_string(), "li::marker");
     let (_, e) = rf_markup::parse_stylesheet_partial("::placeholder { width: 10px } .a, .b::selection { color: red }");
     assert_eq!(e.len(), 2, "{e:?}");
+}
+
+#[test]
+fn placeholder_takes_the_text_properties() {
+    // what a ::first-line rule takes, and opacity and text-align, as in Chromium
+    let (s, e) = rf_markup::parse_stylesheet_partial(
+        ".code::placeholder { text-transform: none; letter-spacing: normal; word-spacing: 2px; font: italic bold 12px serif; line-height: 2;
+           text-decoration: underline; text-shadow: 1px 1px red; color: gray; opacity: 0.5; background: blue; text-align: right; vertical-align: top }
+         input::-webkit-input-placeholder { color: red }",
+    );
+    assert!(e.is_empty(), "{e:?}");
+    assert_eq!(s.rules[0].selectors[0].to_string(), ".code::placeholder");
+    assert_eq!(s.rules[1].selectors[0].to_string(), "input::placeholder", "Chromium's old name");
+    let names: Vec<&str> = s.rules[0].declarations.iter().map(|d| d.name.as_str()).collect();
+    for n in ["text-transform", "letter-spacing", "word-spacing", "font-style", "font-weight", "font-size", "line-height", "text-decoration-line", "text-shadow", "color", "opacity", "background-color", "text-align", "vertical-align"] {
+        assert!(names.contains(&n), "{n}: {names:?}");
+    }
+    // the box properties do nothing (with a warning)
+    let (_, e) = rf_markup::parse_stylesheet_partial("::placeholder { padding: 2px; width: 10px }");
+    assert_eq!(e.len(), 2, "{e:?}");
+    assert!(e[0].message.contains("does nothing in a ::placeholder rule"), "{e:?}");
+}
+
+#[test]
+fn pseudo_classes_after_pseudo_elements() {
+    use rf_markup::{Generated, PseudoClass};
+    // View Transitions 1: :only-child after the parts of a transition,
+    // which are nodes (an old picture with no new one)
+    for (src, printed) in [
+        ("::view-transition-old(root):only-child", "view-transition-old[view-transition-name=\"root\"]:only-child"),
+        ("::view-transition-new(*):only-child", "view-transition-new:only-child"),
+        ("::view-transition-group(card):only-child", "view-transition-group[view-transition-name=\"card\"]:only-child"),
+        ("::view-transition-image-pair(card):not(:only-child)", "view-transition-image-pair[view-transition-name=\"card\"]:not(:only-child)"),
+    ] {
+        let s = parse_selectors(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        assert_eq!(s[0].to_string(), printed, "{src}");
+    }
+    let s = parse_selectors(".dark::view-transition-old(root):only-child").unwrap();
+    assert!(s[0].parts[0].pseudo.contains(&PseudoClass::OnlyChild));
+    // what Chromium does not take either is an error
+    for bad in ["::view-transition-old(root):hover", "::view-transition-old(root):first-child", "::view-transition-old(root):only-child.x"] {
+        assert!(parse_selectors(bad).is_err(), "{bad}");
+    }
+    // the states of the scroll bar parts that Chromium knows: renderfi's
+    // bars cannot tell them apart, so their rules take nothing, quietly
+    for src in [".c::-webkit-scrollbar-thumb:horizontal", "::-webkit-scrollbar-track:hover", "::-webkit-scrollbar:vertical", "::-webkit-scrollbar-button:vertical:start:decrement", "::-webkit-scrollbar-thumb:window-inactive"] {
+        let s = parse_selectors(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        assert_eq!(s[0].parts.last().unwrap().generated, Some(Generated::ScrollbarOther), "{src}");
+        let (sheet, e) = rf_markup::parse_stylesheet_partial(&format!("{src} {{ background: red; width: 3px }}"));
+        assert!(e.is_empty() && sheet.rules.iter().all(|r| r.declarations.is_empty()), "{src}: {e:?}");
+    }
+    assert!(parse_selectors("::-webkit-scrollbar-thumb:checked").is_err());
+    // user action pseudo-classes after ::file-selector-button and ::details-content
+    let s = parse_selectors("input::file-selector-button:hover").unwrap();
+    assert_eq!(s[0].to_string(), "file-input:hover");
+    let s = parse_selectors("details::details-content:focus-within").unwrap();
+    assert!(s[0].parts[0].pseudo.contains(&PseudoClass::FocusWithin));
+    assert!(parse_selectors("input::file-selector-button:checked").is_err());
 }
 
 #[test]
@@ -473,11 +532,10 @@ fn webkit_scrollbar_parts_become_scroll_bar_values() {
     assert_eq!(d(4), "--rf-scrollbar-active-color=#aaa");
     assert_eq!(d(5), "--rf-scrollbar-track-color=#222");
     assert_eq!(d(6), "");
-    // the selectors print and parse back; other states are errors
+    // the selectors print and parse back; unknown states are errors
     let sel = parse_selectors(".c:hover::-webkit-scrollbar-thumb:active").unwrap();
     assert_eq!(sel[0].to_string(), ".c:hover::-webkit-scrollbar-thumb:active");
-    assert!(parse_selectors(".c::-webkit-scrollbar-thumb:horizontal").is_err());
-    assert!(parse_selectors(".c::-webkit-scrollbar-track:hover").is_err());
+    assert!(parse_selectors(".c::-webkit-scrollbar-thumb:nope").is_err());
     let (_, e) = rf_markup::parse_stylesheet_partial(".a::-webkit-scrollbar, .b { width: 2px } .c::-webkit-scrollbar { color: red }");
     // (a list with another selector is an error, a property the part does not take a warning)
     assert_eq!(e.len(), 2, "{e:?}");

@@ -850,16 +850,17 @@ pub struct Compound {
 /// engine makes each as a real child node whose tag is [`Generated::tag`];
 /// a `::before` rule matches that child when the rest of the selector
 /// matches its parent. `::marker` is the same for the marker child of a
-/// list item (`li-marker`, which the HTML preset makes). `::placeholder`
-/// and `::selection` never reach the index: the sheet's rules for them
-/// become rules for the element itself, with `placeholder-color`,
-/// `selection-color` and `selection-background-color`. `::backdrop` is
+/// list item (`li-marker`, which the HTML preset makes). `::selection`
+/// never reaches the index: the sheet's rules for it become rules for the
+/// element itself, with `selection-color` and `selection-background-color`.
+/// `::backdrop` is
 /// the `backdrop` node around an element in the top layer (a modal
 /// dialog): it matches that node when the rest of the selector matches its
-/// first child. `::first-line` and `::first-letter` make no node and
-/// never reach the buckets: the engine asks for their declarations per
-/// element ([`StyleIndex::text_pseudo_matched`]) and applies them to the
-/// first line or the first letter of the element's text.
+/// first child. `::first-line`, `::first-letter` and `::placeholder` make
+/// no node and never reach the buckets: the engine asks for their
+/// declarations per element ([`StyleIndex::text_pseudo_matched`]) and
+/// applies them to the first line or the first letter of the element's
+/// text, or to the placeholder text of a field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Generated {
     Before,
@@ -870,7 +871,7 @@ pub enum Generated {
     Backdrop,
     FirstLine,
     FirstLetter,
-    /// `::-webkit-scrollbar` and its parts: like `::placeholder`, their
+    /// `::-webkit-scrollbar` and its parts: like `::selection`, their
     /// rules become rules for the scroll container itself, with the
     /// scroll bar variables (`--rf-scrollbar-size`, `--rf-scrollbar-color` ...)
     /// and `scrollbar-width`.
@@ -904,11 +905,12 @@ impl Generated {
         }
     }
 
-    /// `::first-line` or `::first-letter`: a part of the text of the
-    /// element the rest of the selector matches. Its rules style that
-    /// element's text; no node is made.
+    /// `::first-line`, `::first-letter` or `::placeholder`: a part of the
+    /// text of the element the rest of the selector matches. Its rules
+    /// style that element's text (or the placeholder it shows); no node is
+    /// made.
     pub fn is_text_part(self) -> bool {
-        matches!(self, Generated::FirstLine | Generated::FirstLetter)
+        matches!(self, Generated::FirstLine | Generated::FirstLetter | Generated::Placeholder)
     }
 
     /// `::before` or `::after`: a node the engine makes for the `content`.
@@ -2219,14 +2221,15 @@ impl StyleIndex {
         self.inner.generated_attrs()
     }
 
-    /// True when some rule has `::first-line` or `::first-letter`. Without
-    /// one the engine never asks for [`StyleIndex::text_pseudo_matched`].
+    /// True when some rule has `::first-line`, `::first-letter` or
+    /// `::placeholder`. Without one the engine never asks for
+    /// [`StyleIndex::text_pseudo_matched`].
     pub fn has_text_pseudo(&self) -> bool {
         self.inner.has_text_pseudo()
     }
 
-    /// The `::first-line` (or `::first-letter`, as `which` says) rules
-    /// that fit `host`, in cascade order, as (sort key, rule index) into
+    /// The `::first-line` (or `::first-letter` or `::placeholder`, as
+    /// `which` says) rules that fit `host`, in cascade order, as (sort key, rule index) into
     /// `matched` (cleared first). Pass them to [`StyleIndex::cascade_matched`]
     /// for the declarations.
     pub fn text_pseudo_matched<E: Element>(&self, host: E, which: Generated, viewport: (f32, f32), matched: &mut Vec<(u64, u32)>) {

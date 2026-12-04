@@ -116,7 +116,7 @@ What is different from a browser:
 - The track shows while the pointer is over the bar, as with the variables.
 - The borders of the thumb (a transparent border with `background-clip: padding-box` makes a thin thumb in a wide bar), margins and shadows are left out without a warning. Set a smaller `width` instead.
 - `::-webkit-scrollbar-corner`, `::-webkit-scrollbar-button`, `::-webkit-scrollbar-track-piece` and `::-webkit-resizer` take nothing: the bars have no corner, buttons or resizer.
-- The other states of the parts (`:horizontal`, `:window-inactive` ...) are errors: the rule is skipped.
+- The other states of the parts that Chromium knows (`:horizontal`, `:vertical`, `:decrement`, `:start`, `:window-inactive`, `:hover` on the track ...) take nothing, without a warning: the bars cannot tell them apart. An unknown state is an error: the rule is skipped.
 - A property the parts do not take is a warning.
 
 Screen readers see each bar as a `scrollbar` with the scroll position as its value, from 0 to the largest offset; setting the value (AT-SPI `SetCurrentValue`) scrolls there. In code: the bars are children of the container in `ui.accessibility_tree()` (virtual ids `scrollbar::ACCESS_VERTICAL` and `ACCESS_HORIZONTAL`), and `ui.access_set_value(container, id, value)` scrolls.

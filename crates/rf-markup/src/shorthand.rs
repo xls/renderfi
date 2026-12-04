@@ -851,8 +851,10 @@ pub fn expand(name: &str, value: &str, out: &mut dyn FnMut(&str, String)) -> Exp
     }
     // These ask a phone's browser to leave out things renderfi never draws:
     // the tap highlight, the callout on a long press of a picture or a
-    // link, and the text zoom after the device turns. Read, nothing to do
-    if matches!(name, "-webkit-tap-highlight-color" | "-webkit-touch-callout" | "-webkit-text-size-adjust" | "text-size-adjust") {
+    // link, the text zoom after the device turns, and the old iOS switch
+    // for momentum scrolling (every scroller glides here). Read, nothing
+    // to do
+    if matches!(name, "-webkit-tap-highlight-color" | "-webkit-touch-callout" | "-webkit-text-size-adjust" | "text-size-adjust" | "-webkit-overflow-scrolling") {
         return Expanded::Yes;
     }
     if name == "display" && value.contains(char::is_whitespace) {
@@ -1832,6 +1834,7 @@ mod tests {
         assert_eq!(ex("-webkit-tap-highlight-color", "transparent"), "");
         assert_eq!(ex("-webkit-text-size-adjust", "100%"), "");
         assert_eq!(ex("text-size-adjust", "100%"), "");
+        assert_eq!(ex("-webkit-overflow-scrolling", "touch"), "");
         assert_eq!(ex("margin", "inherit"), "margin-top: inherit; margin-right: inherit; margin-bottom: inherit; margin-left: inherit");
     }
 

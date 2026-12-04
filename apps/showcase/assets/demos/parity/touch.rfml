@@ -1,0 +1,56 @@
+<box class="demo p-touch">
+  <text class="hint">Drags with a finger, as in a phone's browser. Each card is a fix that a port of a React app found. On a desktop the lists here also follow the mouse (scroll-drag: mouse).</text>
+  <box class="pcards">
+    <box class="pcard">
+      <text class="pc-title">A drag from anything scrolls</text>
+      <text class="pc-what">Start a drag on a button, a picture or a card of the sideways rail: the list scrolls, and nothing is clicked. The rail moves sideways, the list up and down.</text>
+      <box class="feed">
+        <button class="item try" on-click={parity.clicks = (parity.clicks ?? 0) + 1}><text>A button: a drag scrolls, a tap clicks</text></button>
+        <image class="item photo" src="showcase-photo"/>
+        <box class="cards-rail">
+          <box class="rcard" on-click={parity.clicks = (parity.clicks ?? 0) + 1}><text>Card 1</text></box>
+          <box class="rcard" on-click={parity.clicks = (parity.clicks ?? 0) + 1}><text>Card 2</text></box>
+          <box class="rcard" on-click={parity.clicks = (parity.clicks ?? 0) + 1}><text>Card 3</text></box>
+          <box class="rcard" on-click={parity.clicks = (parity.clicks ?? 0) + 1}><text>Card 4</text></box>
+        </box>
+        <box class="item note" on-click={parity.clicks = (parity.clicks ?? 0) + 1}><text>A box with on-click</text></box>
+        <box class="item note"><text>The end of the list</text></box>
+      </box>
+      <text class="pc-out">{"clicks: " + (parity.clicks ?? 0)}</text>
+      <text class="pc-web">In a browser: a finger's drag scrolls from every element. Here: the same. Before the fix a drag that started on a video, or on a button around a picture, did not scroll.</text>
+    </box>
+    <box class="pcard">
+      <text class="pc-title">A swipe while the list flings</text>
+      <text class="pc-what">Throw the list, then swipe a row to the left while it still moves: the touch stops the list and the row follows. A drag that starts up or down stays up or down (the axis lock), and touch-action: pan-y lets the rows keep the sideways drags.</text>
+      <box class="list">
+        <box class="item"><box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button></box><box class="front" on-pan="row" gesture-axis="x"><text>Lunch with Ana</text></box></box>
+        <box class="item"><box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button></box><box class="front" on-pan="row" gesture-axis="x"><text>Invoice 2041</text></box></box>
+        <box class="item"><box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button></box><box class="front" on-pan="row" gesture-axis="x"><text>Build is green</text></box></box>
+        <box class="item"><box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button></box><box class="front" on-pan="row" gesture-axis="x"><text>New comment</text></box></box>
+        <box class="item"><box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button></box><box class="front" on-pan="row" gesture-axis="x"><text>Flight on Friday</text></box></box>
+        <box class="item"><box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button></box><box class="front" on-pan="row" gesture-axis="x"><text>Rent is due</text></box></box>
+        <box class="item"><box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button></box><box class="front" on-pan="row" gesture-axis="x"><text>Photos from Sunday</text></box></box>
+        <box class="item"><box class="actions"><button class="act" label="Archive" on-click="row.action"><text>Archive</text></button></box><box class="front" on-pan="row" gesture-axis="x"><text>Call the bank</text></box></box>
+      </box>
+      <text class="said pc-out">No row moved yet.</text>
+      <text class="pc-web">In a browser: the touch stops the fling and the swipe goes on. Here: the same. Before the fix the stopped list took the whole touch. The axis lock needs a finger; a mouse drags the list along both axes.</text>
+    </box>
+    <box class="pcard">
+      <text class="pc-title">A drawer over a list</text>
+      <text class="pc-what">Push the list up: the drawer grows first (gesture-claim="up"). At its top the claim goes, and the list scrolls. Pull down from the list's top: the drawer goes down again.</text>
+      <box class="phone">
+        <text class="behind">The page behind the drawer</text>
+        <box class="drawer" on-pan="parity.drawer" gesture-axis="y" gesture-claim={parity.claim ?? "up"}>
+          <box class="grip"/>
+          <text class="dtitle">{(parity.claim ?? "up") == "up" ? "Places (push up to open)" : "Places (the list scrolls)"}</text>
+          <box class="dlist">
+            <text class="place">Lisbon</text><text class="place">Porto</text><text class="place">Seville</text><text class="place">Valencia</text>
+            <text class="place">Lyon</text><text class="place">Turin</text><text class="place">Zagreb</text><text class="place">Riga</text>
+            <text class="place">Tallinn</text><text class="place">Gdansk</text><text class="place">Bergen</text><text class="place">Turku</text>
+          </box>
+        </box>
+      </box>
+      <text class="pc-web">In a browser the page calls preventDefault in its touchmove handler. Here: gesture-claim, set by the app at each stop.</text>
+    </box>
+  </box>
+</box>

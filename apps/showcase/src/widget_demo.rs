@@ -100,7 +100,7 @@ impl WidgetDemo {
                 self.docks.push(d);
             }
         }
-        self.features.fill(ui, root);
+        self.features.fill(ui, widgets, root);
     }
 
     /// The stage is about to be built again: let go of its docks and close
@@ -185,6 +185,13 @@ impl WidgetDemo {
     /// from it when a dock demo opens.
     pub fn remember(&mut self, saved: rf_app::SavedState) {
         self.saved = Some(saved);
+    }
+
+    /// Keep the entries of the desktop autofill store (the AutoFill demo)
+    /// in the system's secret store. The window app calls it; the tests do
+    /// not, so they never touch the user's secrets.
+    pub fn use_system_store(&mut self) {
+        self.features.autofill.use_system_store();
     }
 
     /// The saved state given to [`WidgetDemo::remember`].
