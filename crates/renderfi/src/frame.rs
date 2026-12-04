@@ -210,11 +210,14 @@ struct Rare {
     child_space: Option<Box<crate::native::ChildSpace>>,
     /// How the first line and letter of the text are drawn (first_line.rs).
     first: Option<Arc<crate::first_line::FirstPaint>>,
+    /// How the placeholder is drawn, when `::placeholder` rules style it
+    /// (placeholder.rs).
+    placeholder: Option<Box<crate::placeholder::Look>>,
 }
 
 impl Default for Rare {
     fn default() -> Self {
-        Rare { image: None, icon: None, bar: ScrollbarStyle::DEFAULT, spans: Vec::new(), inlines: Vec::new(), clip: None, placing: None, child_space: None, first: None }
+        Rare { image: None, icon: None, bar: ScrollbarStyle::DEFAULT, spans: Vec::new(), inlines: Vec::new(), clip: None, placing: None, child_space: None, first: None, placeholder: None }
     }
 }
 
@@ -273,6 +276,17 @@ impl NodeLayout {
     /// (`::first-line`, `::first-letter`; first_line.rs).
     pub(crate) fn first(&self) -> Option<&crate::first_line::FirstPaint> {
         self.rare.as_ref()?.first.as_deref()
+    }
+
+    /// How the placeholder of a field is drawn (only when it shows it):
+    /// in the look of its `::placeholder` rules, else in its own style
+    /// (placeholder.rs).
+    pub(crate) fn placeholder_look(&self) -> Option<crate::placeholder::Look> {
+        if !self.placeholder {
+            return None;
+        }
+        let own = self.rare.as_ref().and_then(|r| r.placeholder.as_deref()).copied();
+        Some(own.unwrap_or_else(|| crate::placeholder::Look::of(None, &self.style.text, true)))
     }
 
     /// The boxes that flow in this node's text, in the order of
@@ -761,6 +775,50 @@ pub(crate) fn transform_text(text: Cow<'_, str>, how: u32) -> Cow<'_, str> {
             Cow::Owned(out)
         }
     }
+}
+
+/// `text-transform` for the text of a field: a letter changes only where
+/// its new form is one char of the same length in bytes (`ß` stays), so
+/// the caret and the selection keep their byte offsets in what was typed.
+pub(crate) fn transform_kept(text: Cow<'_, str>, how: u32) -> Cow<'_, str> {
+    // the one char of `it` (None for none or more)
+    fn one(mut it: impl Iterator<Item = char>) -> Option<char> {
+        let c = it.next()?;
+        it.next().is_none().then_some(c)
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut start = true;
+    for c in text.chars() {
+        let to = match how >> TextStyle::TRANSFORM_SHIFT {
+            1 => one(c.to_uppercase()),
+            2 => one(c.to_lowercase()),
+            // capitalize: the first letter of every word
+            _ if start && c.is_alphabetic() => one(c.to_uppercase()),
+            _ => None,
+        };
+        out.push(to.filter(|t| t.len_utf8() == c.len_utf8()).unwrap_or(c));
+        start = c.is_whitespace();
+    }
+    Cow::Owned(out)
+}
+
+/// The pieces of a field that shows its placeholder, in the look of the
+/// `::placeholder` rules (placeholder.rs): its style and its
+/// `text-transform`. `own`: the field's text style. The look, when the
+/// field shows its placeholder.
+fn placeholder_pieces(p: &mut Pieces, part: Option<&crate::placeholder::Part>, own: &TextStyle, input: bool) -> Option<crate::placeholder::Look> {
+    if !p.placeholder {
+        return None;
+    }
+    let look = crate::placeholder::Look::of(part, own, input);
+    if let Some(piece) = p.list.first_mut() {
+        piece.style = TextStyle { rise: 0.0, ..look.text };
+        let how = look.text.bits & TextStyle::TRANSFORM;
+        if how != 0 {
+            piece.text = transform_text(std::mem::take(&mut piece.text), how);
+        }
+    }
+    Some(look)
 }
 
 /// How a CSS `transform` places a node and its children.
@@ -4088,9 +4146,13 @@ fn pieces<'a>(
                 Cow::Owned(t) => Cow::Owned(t.trim_start_matches(' ').to_string()),
             };
         }
-        // (text fields show what was typed)
-        if own.bits & TextStyle::TRANSFORM != 0 && !is_kind(ctx, node, types.input) {
-            text = transform_text(text, own.bits & TextStyle::TRANSFORM);
+        // (a field keeps the byte offsets of what was typed, for the caret;
+        // its placeholder gets the transform of its look, see `placeholder_pieces`)
+        if own.bits & TextStyle::TRANSFORM != 0 && !placeholder {
+            text = match is_kind(ctx, node, types.input) {
+                true => transform_kept(text, own.bits & TextStyle::TRANSFORM),
+                false => transform_text(text, own.bits & TextStyle::TRANSFORM),
+            };
         }
         // (`rise` is for a span on its line; the node's own text sits on the baseline)
         out.list = vec![Piece { text, style: TextStyle { rise: 0.0, ..own }, node }];
@@ -5941,12 +6003,24 @@ impl<'a> Adapter<'a> {
     }
 
     fn pieces(&self, node: NodeId) -> Pieces<'a> {
-        pieces(self.ctx, node, self.ime, self.language, self.types, &|n| self.computed(n).and_then(piece_style))
+        let mut p = pieces(self.ctx, node, self.ime, self.language, self.types, &|n| self.computed(n).and_then(piece_style));
+        if p.placeholder
+            && let Some(cs) = self.computed(node)
+        {
+            let part = crate::placeholder::part_of(&self.first.placeholders, self.ctx, node);
+            placeholder_pieces(&mut p, part, &cs.text, !is_kind(self.ctx, node, self.types.textarea));
+        }
+        p
     }
 
     /// The text of `node` laid out for a wrap width, with its boxes (and
     /// its `::first-line` and `::first-letter`).
     fn paragraph(&self, node: NodeId, set: &FontSet, p: &Pieces, text: &TextStyle, w: Widths) -> Arc<TextLayout> {
+        // (a placeholder is a paragraph in its own style: its `text-align`)
+        let text = match p.list.first() {
+            Some(piece) if p.placeholder => &piece.style,
+            _ => text,
+        };
         // (a block in a line that does not wrap, `white-space: nowrap`: as
         // wide as the line all the same)
         let room = |c: NodeId| if w.wrap.is_none() && self.computed(c).is_some_and(block_box) { w.align } else { w.wrap };
@@ -5968,7 +6042,13 @@ impl<'a> Adapter<'a> {
         }
         let (set, cs, r) = (self.font_set?, self.computed(node)?, self.rect(node)?);
         let content = content_box(Rect::new(r.x, r.y, r.width, r.height), &cs.layout);
-        let w = final_widths(self.ctx, node, self.types, &cs.text, line_room(content, &cs.text));
+        let p = self.pieces(node);
+        // (a placeholder is aligned in its own style)
+        let para = match p.list.first() {
+            Some(piece) if p.placeholder => &piece.style,
+            _ => &cs.text,
+        };
+        let w = final_widths(self.ctx, node, self.types, para, line_room(content, &cs.text));
         // (the absolute boxes in it are placed against its padding box, or
         // the block's for the anonymous text of the HTML preset: see
         // `FrameState::out_of_line_origin`)
@@ -5979,7 +6059,7 @@ impl<'a> Adapter<'a> {
         };
         // (texts are finished inside others: a box in a text holds a text)
         let outer = self.holder.replace(Some((node, holder)));
-        let laid = self.paragraph(node, &set, &self.pieces(node), &cs.text, w);
+        let laid = self.paragraph(node, &set, &p, &cs.text, w);
         self.holder.set(outer);
         Some((content.y - r.y, laid))
     }
@@ -8893,19 +8973,24 @@ impl FrameState {
     /// `::first-line` and `::first-letter` (first_line.rs): the parts of
     /// the nodes styled in this update, then the text node each node with
     /// parts styles. A text node whose parts changed is laid out again.
+    /// Also the `::placeholder` parts (placeholder.rs): a field below a
+    /// node whose part changed is laid out again.
     fn sync_first_lines(&mut self, ctx: &Context, inputs: &StyleInputs, restyled: &[(NodeId, Option<bool>)], types: TextTypes, viewport: (f32, f32)) {
         use crate::first_line::{HostParts, TextPart};
         use rf_markup::Generated;
         let mut changed = false;
+        let mut placeholders = Vec::new();
         match inputs.index.filter(|i| i.has_text_pseudo()) {
             None => {
                 changed = true;
                 self.first.hosts.clear();
+                placeholders.extend(self.first.placeholders.drain().map(|(n, _)| n));
             }
             Some(index) => {
                 // 1. the rules that fit each styled node
-                // (node, its ::first-line rules, its ::first-letter rules)
-                type Found = (NodeId, [Vec<(u64, u32)>; 2]);
+                // (node, its ::first-line rules, its ::first-letter rules,
+                // its ::placeholder rules)
+                type Found = (NodeId, [Vec<(u64, u32)>; 3]);
                 let mut found: Vec<Found> = Vec::new();
                 {
                     let names = self.names(ctx);
@@ -8915,23 +9000,26 @@ impl FrameState {
                             continue;
                         }
                         let el = El { ctx, id: host, env: &env };
-                        let mut both: [Vec<(u64, u32)>; 2] = Default::default();
-                        for (k, which) in [Generated::FirstLine, Generated::FirstLetter].into_iter().enumerate() {
-                            index.text_pseudo_matched(el, which, viewport, &mut both[k]);
+                        let mut all: [Vec<(u64, u32)>; 3] = Default::default();
+                        for (k, which) in [Generated::FirstLine, Generated::FirstLetter, Generated::Placeholder].into_iter().enumerate() {
+                            index.text_pseudo_matched(el, which, viewport, &mut all[k]);
                         }
-                        if both.iter().any(|m| !m.is_empty()) || self.first.hosts.contains_key(&host) {
-                            found.push((host, both));
+                        if all.iter().any(|m| !m.is_empty()) || self.first.hosts.contains_key(&host) || self.first.placeholders.contains_key(&host) {
+                            found.push((host, all));
                         }
                     }
                 }
                 // 2. their styles: as the style of a child of the node
                 let mut warnings = Vec::new();
                 let mut decls = Vec::new();
-                for (host, both) in found {
+                for (host, [line, letter, placeholder]) in found {
                     let base = match self.layout_style(host) {
-                        Some(cs) if both.iter().any(|m| !m.is_empty()) => cs.text,
+                        Some(cs) if [&line, &letter, &placeholder].iter().any(|m| !m.is_empty()) => cs.text,
                         _ => {
                             changed |= self.first.hosts.remove(&host).is_some();
+                            if self.first.placeholders.remove(&host).is_some() {
+                                placeholders.push(host);
+                            }
                             continue;
                         }
                     };
@@ -8939,17 +9027,31 @@ impl FrameState {
                     let vars = self.vars_of(host).cloned().unwrap_or_default();
                     let mut env = self.len_env(base.font_size, self.root_font, viewport);
                     env.dark = inputs.dark;
+                    // (the style, and whether the rules set the color)
                     let mut part = |frame: &mut FrameState, matched: &[(u64, u32)], parent: &TextStyle| {
                         if matched.is_empty() {
                             return None;
                         }
                         let (_, important, vals, _) = frame.cascade_values(ctx, index, matched, &[], &vars, host, ty, &mut warnings, &mut decls);
-                        let cs = style::compute_layered_split(ctx, NodeId::NULL, parent, &vals, important, &env, &mut warnings, &mut |_, _| {});
-                        Some(TextPart { text: cs.text, background: cs.paint.background })
+                        let color = vals.iter().any(|(a, _)| *a == atoms::COLOR);
+                        Some((style::compute_layered_split(ctx, NodeId::NULL, parent, &vals, important, &env, &mut warnings, &mut |_, _| {}), color))
                     };
-                    let line = part(self, &both[0], &base);
+                    let text_part = |(cs, _): (ComputedStyle, bool)| TextPart { text: cs.text, background: cs.paint.background };
+                    let line = part(self, &line, &base).map(text_part);
                     // (the first letter is inside the first line)
-                    let letter = part(self, &both[1], line.as_ref().map_or(&base, |l| &l.text));
+                    let letter = part(self, &letter, line.as_ref().map_or(&base, |l| &l.text)).map(text_part);
+                    let ph = part(self, &placeholder, &base).map(|(cs, color)| crate::placeholder::Part { base, text: cs.text, color, opacity: cs.paint.opacity, background: cs.paint.background });
+                    if self.first.placeholders.get(&host) != ph.as_ref() {
+                        match ph {
+                            Some(ph) => self.first.placeholders.insert(host, ph),
+                            None => self.first.placeholders.remove(&host),
+                        };
+                        placeholders.push(host);
+                    }
+                    if line.is_none() && letter.is_none() {
+                        changed |= self.first.hosts.remove(&host).is_some();
+                        continue;
+                    }
                     let parts = HostParts { base, line, letter };
                     if self.first.hosts.get(&host).is_none_or(|old| **old != parts) {
                         self.first.hosts.insert(host, Arc::new(parts));
@@ -8959,6 +9061,14 @@ impl FrameState {
                 for w in warnings {
                     self.warn(w);
                 }
+            }
+        }
+        // the fields at or below a node whose ::placeholder part changed
+        // are laid out again
+        if !placeholders.is_empty() {
+            self.first.placeholders.retain(|&h, _| ctx.node(h).is_some());
+            for h in placeholders {
+                self.fields_below_dirty(ctx, types, h);
             }
         }
         // 3. the text node of each: found again when the tree or a style changed
@@ -9009,6 +9119,23 @@ impl FrameState {
                     _ => break,
                 }
             }
+        }
+    }
+
+    /// Lay out again the text fields at and below `node` (the field of a
+    /// widget is a few nodes down; a large subtree is not walked).
+    fn fields_below_dirty(&mut self, ctx: &Context, types: TextTypes, node: NodeId) {
+        let mut stack = vec![node];
+        let mut seen = 0;
+        while let Some(n) = stack.pop() {
+            seen += 1;
+            if seen > 64 {
+                return;
+            }
+            if is_kind(ctx, n, types.input) {
+                self.layout_dirty.push(n);
+            }
+            stack.extend(ctx.node(n).map_or(&[][..], |k| &k.children[..]).iter().rev());
         }
     }
 
@@ -10942,7 +11069,7 @@ impl FrameState {
         }
         self.top_joined.clear();
         // ::first-line and ::first-letter: their styles, and the text they style
-        if !self.first.hosts.is_empty() || inputs.index.is_some_and(|i| i.has_text_pseudo()) {
+        if !self.first.hosts.is_empty() || !self.first.placeholders.is_empty() || inputs.index.is_some_and(|i| i.has_text_pseudo()) {
             self.sync_first_lines(ctx, inputs, &restyled, types, (width, height));
         }
         // absolute boxes that a box with `overflow` between them and their
@@ -11999,19 +12126,25 @@ impl FrameState {
             let mut decorated: Vec<(usize, NodeId, TextStyle)> = Vec::new();
             let mut decorations = None;
             let mut first = None;
+            let mut look = None;
             let text = match font_set {
                 Some(set) if is_text => {
                     let own = nl.style.text;
                     let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, atomic: false, block_box: false, block: false, edges: [0.0; 2], boxed: false, items_gap: items_gap(&nl.style), out_of_flow: false, contents: false }) } else { self.layout_style(n).and_then(piece_style) };
-                    let p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
+                    let mut p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
                     placeholder = p.placeholder;
+                    // ::placeholder (placeholder.rs): the placeholder in its own style
+                    let ph_part = crate::placeholder::part_of(&self.first.placeholders, ctx, id).copied();
+                    look = placeholder_pieces(&mut p, ph_part.as_ref(), &own, !is_kind(ctx, id, types.textarea));
+                    // (the style of the paragraph: the placeholder's, when it shows)
+                    let para = look.map_or(own, |l| TextStyle { rise: 0.0, ..l.text });
                     let mut end = 0;
                     for p in p.list.iter().filter(|p| p.node != id) {
                         end += p.text.len();
                         spans.push((end, p.node));
                     }
                     // (vertical text: horizontal lines along the height of the box, drawn turned)
-                    let w = final_widths(ctx, id, types, &own, line_room(content, &own));
+                    let w = final_widths(ctx, id, types, &para, line_room(content, &own));
                     // ::first-line and ::first-letter (first_line.rs): the
                     // text laid out with their styles
                     let parts = if is_kind(ctx, id, types.input) { None } else { self.first.of(id) };
@@ -12034,7 +12167,12 @@ impl FrameState {
                         // drop the old block first: the field then changes it in place
                         nl.field = None;
                         if let Some(piece) = p.list.first() {
-                            let (block, shows_placeholder) = self.fields.layout(ctx, fonts, &set, id, piece, p.placeholder, &own, w, ime);
+                            let (block, shows_placeholder) = self.fields.layout(ctx, fonts, &set, id, piece, p.placeholder, &para, w, ime);
+                            if shows_placeholder && !decorated.is_empty()
+                                && let Some(para) = block.paragraphs_from(0).next()
+                            {
+                                decorations = Some(self::decorations(fonts, &set, &para.layout, &decorated, usize::MAX, &mut self.skip_ink.borrow_mut()).into_boxed_slice()).filter(|d| !d.is_empty());
+                            }
                             field = Some(block);
                             placeholder = shows_placeholder;
                         }
@@ -12042,9 +12180,13 @@ impl FrameState {
                     } else {
                         let mut tl = match &laid {
                             Some(l) => l.layout.clone(),
-                            None => self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &own, w),
+                            None => self.text_cache.borrow_mut().layout(fonts, &set, &p.list, &boxes, &para, w),
                         };
                         if is_kind(ctx, id, types.input) {
+                            // the lines of the placeholder's text-decoration (in its color)
+                            if look.is_some() && !decorated.is_empty() {
+                                decorations = Some(self::decorations(fonts, &set, &tl, &decorated, usize::MAX, &mut self.skip_ink.borrow_mut()).into_boxed_slice()).filter(|d| !d.is_empty());
+                            }
                             field = Some(Arc::new(rf_text::TextBlock::single(tl.clone())));
                         } else {
                             // text-overflow: ellipsis, for one line that is cut at the box
@@ -12130,7 +12272,10 @@ impl FrameState {
                 None => (l.content_size.width, l.content_size.height),
             };
             (nl.text, nl.placeholder, nl.field) = (text, placeholder, field);
-            nl.edit_rare(image.is_none() && spans.is_empty() && inlines.is_empty() && first.is_none(), |r| (r.image, r.spans, r.inlines, r.first) = (image, spans, inlines, first));
+            // (the look of a placeholder with ::placeholder rules; without
+            // them it is made from the style when it is drawn)
+            let look = look.filter(|_| placeholder && crate::placeholder::part_of(&self.first.placeholders, ctx, id).is_some()).map(Box::new);
+            nl.edit_rare(image.is_none() && spans.is_empty() && inlines.is_empty() && first.is_none() && look.is_none(), |r| (r.image, r.spans, r.inlines, r.first, r.placeholder) = (image, spans, inlines, first, look));
             nl.decorations = decorations;
         }
         // the line of an input sits in the middle of its content box, as

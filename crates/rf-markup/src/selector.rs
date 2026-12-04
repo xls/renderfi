@@ -342,11 +342,29 @@ fn view_transition_part(c: &mut Cursor, pos: Pos) -> Result<Option<Compound>, Di
     if !c.eat(")") {
         return Err(diag(c.pos(), format!("expected ')' to close ::{tag}(")));
     }
+    // `:only-child` (and `:not(:only-child)`) may follow, as View
+    // Transitions 1 allows: an old picture with no new one, say. The parts
+    // are nodes, so it is matched as on any node.
+    let mut pseudo = Vec::new();
+    while c.peek() == Some(':') && !c.rest().starts_with("::") {
+        let at = c.pos();
+        c.bump();
+        let p = parse_pseudo(c, at)?;
+        let only = |p: &PseudoClass| *p == PseudoClass::OnlyChild;
+        let fits = match &p {
+            PseudoClass::Not(list) => list.iter().all(|s| s.parts.len() == 1 && s.parts[0] == Compound { pseudo: vec![PseudoClass::OnlyChild], ..Compound::default() }),
+            p => only(p),
+        };
+        if !fits {
+            return Err(diag(at, format!("'{p}' cannot follow ::{tag}(); it takes :only-child and :not(:only-child)")));
+        }
+        pseudo.push(p);
+    }
     if matches!(c.peek(), Some('#' | '.' | '[' | ':' | '*')) {
         return Err(diag(c.pos(), format!("::{tag}() must be the end of a selector")));
     }
     let attrs = arg.map(|a| vec![AttrMatch::Equals("view-transition-name".to_string(), a)]).unwrap_or_default();
-    Ok(Some(Compound { tag: Some(tag), attrs, ..Compound::default() }))
+    Ok(Some(Compound { tag: Some(tag), attrs, pseudo, ..Compound::default() }))
 }
 
 /// `::details-content` and `::file-selector-button`, after the `::`, on
@@ -361,12 +379,23 @@ fn element_part(c: &mut Cursor, pos: Pos, comp: &Compound) -> Result<Option<Comp
     if !matches!(name.as_str(), "details-content" | "file-selector-button") {
         return Ok(None);
     }
+    // user action pseudo-classes may follow (Selectors 4): `::file-selector-button:hover`
+    let mut user = Vec::new();
+    while c.peek() == Some(':') && !c.rest().starts_with("::") {
+        let at = c.pos();
+        c.bump();
+        match parse_pseudo(c, at)? {
+            p @ (PseudoClass::Hover | PseudoClass::Active | PseudoClass::Focus | PseudoClass::FocusVisible | PseudoClass::FocusWithin) => user.push(p),
+            p => return Err(diag(at, format!("'{p}' cannot follow ::{name}; it takes :hover, :active, :focus, :focus-visible and :focus-within"))),
+        }
+    }
     if matches!(c.peek(), Some('#' | '.' | '[' | ':' | '*')) {
         return Err(diag(c.pos(), format!("::{name} must be the end of a selector")));
     }
     if name == "file-selector-button" {
         // `input[type=file]::file-selector-button` is the `file-input` node
         let mut out = comp.clone();
+        out.pseudo.extend(user);
         if out.tag.as_deref().is_none_or(|t| t == "input") {
             out.tag = Some("file-input".to_string());
         }
@@ -378,7 +407,9 @@ fn element_part(c: &mut Cursor, pos: Pos, comp: &Compound) -> Result<Option<Comp
     let summary = Compound { tag: Some("summary".to_string()), pseudo: vec![PseudoClass::FirstOfType], ..Compound::default() };
     let not_summary = Compound { pseudo: vec![PseudoClass::Not(vec![Selector { parts: vec![summary], combinators: Vec::new(), specificity: (0, 1, 1) }])], ..Compound::default() };
     let _ = pos;
-    Ok(Some(Compound { pseudo: vec![PseudoClass::Is(vec![host]), PseudoClass::Where(vec![Selector { parts: vec![not_summary], combinators: Vec::new(), specificity: (0, 1, 1) }])], ..Compound::default() }))
+    let mut pseudo = vec![PseudoClass::Is(vec![host]), PseudoClass::Where(vec![Selector { parts: vec![not_summary], combinators: Vec::new(), specificity: (0, 1, 1) }])];
+    pseudo.extend(user);
+    Ok(Some(Compound { pseudo, ..Compound::default() }))
 }
 
 /// A pseudo-element by name (`before`, `after`, `marker`, `placeholder`,
@@ -388,7 +419,8 @@ fn generated(name: &str) -> Option<Generated> {
         "before" => Generated::Before,
         "after" => Generated::After,
         "marker" => Generated::Marker,
-        "placeholder" => Generated::Placeholder,
+        // (Chromium's old name)
+        "placeholder" | "-webkit-input-placeholder" => Generated::Placeholder,
         "selection" => Generated::Selection,
         "backdrop" => Generated::Backdrop,
         "first-line" => Generated::FirstLine,
@@ -401,21 +433,31 @@ fn generated(name: &str) -> Option<Generated> {
     })
 }
 
-/// `:hover` or `:active` after `::-webkit-scrollbar-thumb` (the thumb
-/// under the pointer, held). The other states of the scroll bar parts
-/// (`:horizontal`, `:window-inactive` ...) are not supported.
+/// The pseudo-classes after a scroll bar part (`::-webkit-scrollbar-thumb:hover`).
+/// `:hover` or `:active` alone after `::-webkit-scrollbar-thumb` is the
+/// thumb under the pointer, or held. The other states of the parts
+/// (`:horizontal`, `:decrement`, `:window-inactive`, `:hover` on the
+/// track ...) are valid in Chromium, but renderfi's bars cannot tell
+/// them apart: such a rule takes nothing, quietly (`ScrollbarOther`), as
+/// the rules of the parts renderfi's bars do not have.
 fn scrollbar_state(c: &mut Cursor, g: Generated) -> Result<Generated, Diagnostic> {
-    if c.peek() != Some(':') || c.rest().starts_with("::") {
-        return Ok(g);
+    const STATES: &[&str] = &["hover", "active", "horizontal", "vertical", "decrement", "increment", "start", "end", "double-button", "single-button", "no-button", "corner-present", "window-inactive", "enabled", "disabled"];
+    let mut states = Vec::new();
+    while c.peek() == Some(':') && !c.rest().starts_with("::") {
+        let pos = c.pos();
+        c.bump();
+        let state = read_ident(c).unwrap_or_default().to_ascii_lowercase();
+        if !STATES.contains(&state.as_str()) {
+            return Err(diag(pos, format!("':{state}' on a scroll bar part is not supported; ::-webkit-scrollbar-thumb takes :hover and :active")));
+        }
+        states.push(state);
     }
-    let pos = c.pos();
-    c.bump();
-    let state = read_ident(c).unwrap_or_default().to_ascii_lowercase();
-    match (g, state.as_str()) {
-        (Generated::ScrollbarThumb, "hover") => Ok(Generated::ScrollbarThumbHover),
-        (Generated::ScrollbarThumb, "active") => Ok(Generated::ScrollbarThumbActive),
-        _ => Err(diag(pos, format!("':{state}' on a scroll bar part is not supported; ::-webkit-scrollbar-thumb takes :hover and :active"))),
-    }
+    Ok(match (g, states.as_slice()) {
+        (_, []) => g,
+        (Generated::ScrollbarThumb, [s]) if s == "hover" => Generated::ScrollbarThumbHover,
+        (Generated::ScrollbarThumb, [s]) if s == "active" => Generated::ScrollbarThumbActive,
+        _ => Generated::ScrollbarOther,
+    })
 }
 
 /// `::part(name)`, after the `::`.

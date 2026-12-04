@@ -1367,12 +1367,14 @@ fn text_transform() {
     ui.set(span, "text", "ABC").unwrap();
     ui.update(400.0, 400.0);
     assert_eq!(glyph_ids(&ui, t[3]), upper);
-    // a text field shows what was typed
+    // a text field shows what was typed transformed, as in browsers; its
+    // text keeps its length (the caret's byte offsets): `ß` stays
     let root = ui.context().root().unwrap();
-    let field = ui.add(Some(root), "input", "text: abc; text-transform: uppercase").unwrap();
-    let plain = ui.add(Some(root), "input", "text: abc").unwrap();
+    let field = ui.add(Some(root), "input", "text: abcß; text-transform: uppercase").unwrap();
+    let plain = ui.add(Some(root), "input", "text: ABCß").unwrap();
     ui.update(400.0, 400.0);
     assert_eq!(glyph_ids(&ui, field), glyph_ids(&ui, plain));
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("abcß"));
 }
 
 #[test]
@@ -2027,7 +2029,7 @@ fn pseudo_elements_and_classes_of_the_web() {
     let marker = ui.select("li-marker").unwrap()[0];
     assert_eq!(ui.layout(marker).unwrap().style.text.color, 0xFFFF_0000);
     let input = ui.select("input").unwrap()[0];
-    assert_eq!(ui.layout(input).unwrap().style.text.rare().placeholder_color, 0xFF00_FF00);
+    assert_eq!(ui.layout(input).unwrap().placeholder_look().unwrap().text.color, 0xFF00_FF00);
     assert_eq!(ui.layout(input).unwrap().style.text.rare().selection_background, 0xFF00_00FF, "::selection reaches every node");
     let (p, q, a) = (ui.find("p").unwrap(), ui.find("q").unwrap(), ui.find("a").unwrap());
     assert_eq!(width(&ui, p), 111.0);
@@ -2099,8 +2101,8 @@ fn standard_forms_of_renderfi_properties() {
     ui.update(400.0, 300.0);
     assert!(ui.take_warnings().is_empty());
     let input = ui.select("input").unwrap()[0];
+    assert_eq!(ui.layout(input).unwrap().placeholder_look().unwrap().text.color, 0xFF00_FF00);
     let rare = ui.layout(input).unwrap().style.text.rare();
-    assert_eq!(rare.placeholder_color, 0xFF00_FF00);
     assert_eq!(rare.selection_color, 0xFFFF_0000);
     assert_eq!(rare.selection_background, 0xFF00_00FF);
 }
@@ -2428,4 +2430,49 @@ fn an_absolute_label_past_its_parent_keeps_its_min_content_width() {
     assert_eq!(lines(&ui, label), Some(1), "68% on one line: {:?}", rect(&ui, label));
     // a text of two words breaks between them, never inside a word
     assert_eq!(lines(&ui, tag), Some(2), "{:?}", rect(&ui, tag));
+}
+
+/// `::placeholder` takes the text properties: the placeholder is laid out
+/// and drawn in its own style, and inherits the rest from the field. A
+/// field takes the rules of the nearest node at or above it (the field
+/// inside a widget that is an `<input>`). Without a color of its own it is
+/// the text color, faded.
+#[test]
+fn placeholder_has_its_own_text_style() {
+    let mut ui = Ui::with_threads(1);
+    let root = ui
+        .load_markup(
+            r##"<link rel="preset" href="html"><div><style>
+            input { font: 16px serif; letter-spacing: 3px; text-transform: uppercase; color: #000000 }
+            #a::placeholder { letter-spacing: normal; text-transform: none; color: #ff0000; opacity: 0.5; background-color: #0000ff; text-decoration: underline; text-shadow: 1px 1px #00ff00 }
+            .w::placeholder { font-size: 20px }
+            #c:focus::placeholder { color: #00ff00 }
+            </style><input id="a" placeholder="abc"/><div class="w"><input id="b" placeholder="abc"/></div><input id="c" placeholder="abc"/><input id="d" value="abc"/></div>"##,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.update(600.0, 400.0);
+    assert!(ui.take_warnings().is_empty());
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|id| ui.find(id).unwrap());
+    let la = ui.layout(a).unwrap();
+    let look = la.placeholder_look().unwrap();
+    assert_eq!((look.text.color, look.text.letter_spacing, look.text.bits & rf_core::style::TextStyle::TRANSFORM), (0xFFFF_0000, 0.0, 0));
+    assert_eq!((look.faded, look.opacity, look.background), (false, 0.5, 0xFF00_00FF));
+    assert!(!look.text.shadows.is_none() && look.text.bits & rf_core::style::TextStyle::UNDERLINE != 0);
+    assert!(la.decorations.as_ref().is_some_and(|d| d.iter().any(|d| d.color == 0xFFFF_0000)), "the underline is in the placeholder's color");
+    // (the input's own style is the typed text's: spaced and upper case)
+    assert_eq!(la.style.text.letter_spacing, 3.0);
+    let typed = |n| ui.layout(n).unwrap().text.as_ref().unwrap().width;
+    let lb = ui.layout(b).unwrap().placeholder_look().unwrap();
+    assert_eq!((lb.text.font_size, lb.text.letter_spacing, lb.faded), (20.0, 3.0, true), "from the node above, the rest from the input");
+    // the text of a field is transformed and keeps its length
+    assert_eq!(ui.layout(d).unwrap().text.as_ref().unwrap().text_len, 3);
+    assert!(typed(d) > typed(a), "ABC spaced is wider than abc");
+    // a rule with a state of the field
+    assert!(ui.layout(c).unwrap().placeholder_look().unwrap().faded);
+    ui.focus(Some(c));
+    ui.update(600.0, 400.0);
+    assert_eq!(ui.layout(c).unwrap().placeholder_look().unwrap().text.color, 0xFF00_FF00);
+    // a typed text shows no placeholder
+    assert!(ui.layout(d).unwrap().placeholder_look().is_none());
 }
