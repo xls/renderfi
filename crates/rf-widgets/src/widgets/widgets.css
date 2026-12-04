@@ -89,7 +89,9 @@ input:disabled, textarea:disabled, number-field:disabled, combo-box:disabled, se
 time-picker:disabled, color-picker:disabled, search-field:disabled, password-field:disabled { cursor: not-allowed }
 
 /* checkbox and toggle */
-checkbox, toggle { gap: 6; height: 20 }
+/* (--rf-check-height: auto on a page of the HTML preset: as tall as its 13 px box, as in a browser) */
+checkbox { gap: 6; height: var(--rf-check-height, 20) }
+toggle { gap: 6; height: 20 }
 check-box { border-radius: 3; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21);
             color: var(--rf-accent-fg, #ffffff) }
 .check-mark { opacity: 0; transition: opacity 120ms ease-out }
@@ -218,7 +220,7 @@ accordion-section.closed > accordion-body { padding: 0 8; opacity: 0 }
 
 /* radio, radio-group */
 radio-group { gap: 4 }
-radio { gap: 6; height: 20 }
+radio { gap: 6; height: var(--rf-check-height, 20) }
 radio-circle { border-radius: 7; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21) }
 radio-dot { border-radius: 3; background-color: var(--rf-accent-fg, #ffffff); opacity: 0; transform: scale(0.3);
             transition: opacity 120ms ease-out, transform 120ms ease-out }

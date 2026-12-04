@@ -48,11 +48,12 @@ pub(crate) const SHEET: &str = "preset:html";
 /// for the date, time and number fields and the combo-box, and the text
 /// of their inner field starts where the page's padding ends, as in a
 /// text input (`--rf-date-input-padding: 1px 0`: Chromium's date field
-/// has 1 px above and below its text).
+/// has 1 px above and below its text). `--rf-check-height: auto`: a
+/// checkbox and a radio are as tall as their 13 px box.
 const STYLES: &str = "
 @layer preset-html {
   :root { font-size: 16px; line-height: normal; color: black; user-select: text; --rf-select-height: auto;
-    --rf-field-height: auto; --rf-combo-input-padding: 0; --rf-date-input-padding: 1px 0 }
+    --rf-field-height: auto; --rf-combo-input-padding: 0; --rf-date-input-padding: 1px 0; --rf-check-height: auto }
   head, title, meta, base, template, noscript, area, track, colgroup, col, optgroup { display: none }
   html, body, div, section, header, footer, nav, main, article, aside, address, hgroup, search, blockquote, figure, figcaption, ul, ol, menu, dl, dt, dd, p, h1, h2, h3, h4, h5, h6, pre, hr, fieldset, details, summary { display: block }
   body { margin: 8px }
@@ -117,6 +118,7 @@ const STYLES: &str = "
   hidden-input { display: none !important }
   file-input { padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; white-space: nowrap }
   progress, meter { width: 10em; height: 1em }
+  checkbox::part(box), radio::part(circle) { width: 13px; height: 13px }
 }
 ";
 

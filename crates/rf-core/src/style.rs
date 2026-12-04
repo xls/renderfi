@@ -2767,6 +2767,10 @@ fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeI
     // wins over the sheet's longhands of it (`border-top: 1px solid` gives
     // `border-top-color`), as on the web; not over `!important` ones
     let shorthands: Vec<Atom> = set.iter().map(|(n, _)| *n).filter(|&n| is_family_shorthand(n)).collect();
+    // A checkbox or radio of a web page with `appearance: auto` leaves out
+    // the page's border and padding, as Chromium's theme does; with
+    // `appearance: none` the page's CSS draws it and they count.
+    let themed = base.is_some_and(|b| b.check) && ctx.node(node).is_some_and(|n| !n.alias.is_none()) && all().filter(|(name, _)| *name == a::APPEARANCE).last().is_none_or(|(_, v)| !matches!(v, Value::Atom(x) if *x == a::NONE));
     read |= crate::color::with_context(cx, || {
         for (i, (name, value)) in all().enumerate() {
             if !shorthands.is_empty() && (inherited.len()..first).contains(&i) && family_shorthand(*name).is_some_and(|s| shorthands.contains(&s)) {
@@ -2779,6 +2783,7 @@ fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeI
             late.seq = if (first..last).contains(&i) { last as u32 } else { i as u32 + 1 };
             let used = match value {
                 _ if matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR | a::LINE_HEIGHT) => true,
+                _ if themed && is_box_edge(*name) => true,
                 Value::Null => {
                     inherit_text(&mut cs.text, parent_text, *name);
                     true
@@ -2882,6 +2887,17 @@ pub struct StyleBase {
     /// (rf-widgets) that the HTML preset makes of an `input` or a `select`
     /// (see [`CONTROLS`]).
     control: bool,
+    /// The type is `checkbox` or `radio` (rf-widgets), or made from one.
+    check: bool,
+}
+
+/// A width of the border or a padding (a shorthand, a side, a logical side).
+fn is_box_edge(name: Atom) -> bool {
+    matches!(
+        name,
+        a::PADDING | a::PADDING_TOP | a::PADDING_RIGHT | a::PADDING_BOTTOM | a::PADDING_LEFT | a::PADDING_INLINE_START | a::PADDING_INLINE_END | a::PADDING_BLOCK_START | a::PADDING_BLOCK_END | a::BORDER_WIDTH
+    ) || PHYSICAL_BORDERS[0].contains(&name)
+        || LOGICAL_BORDERS[0].contains(&name)
 }
 
 /// The types of the form controls of HTML: with `display: block` their
@@ -3117,7 +3133,8 @@ impl StyleBase {
         let reg = ctx.registry();
         let button = reg.find(a::BUTTON).is_some_and(|b| reg.is_a(ty.id, b));
         let control = CONTROLS.iter().any(|c| ctx.lookup_atom(c).and_then(|c| reg.find(c)).is_some_and(|c| reg.is_a(ty.id, c)));
-        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, border_current, button, control }
+        let check = [a::CHECKBOX, a::RADIO].iter().any(|&c| reg.find(c).is_some_and(|c| reg.is_a(ty.id, c)));
+        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, border_current, button, control, check }
     }
 }
 
