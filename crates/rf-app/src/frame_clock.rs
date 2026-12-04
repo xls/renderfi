@@ -277,8 +277,10 @@ impl FrameClock {
                 self.not_before = None;
                 false
             }
+            // (Pointer: touch and pen, every phase)
             pf::Event::PointerMoved { .. }
             | pf::Event::PointerButton { .. }
+            | pf::Event::Pointer { .. }
             | pf::Event::Wheel { .. }
             | pf::Event::ScrollPhase { .. }
             | pf::Event::Pinch { .. }
@@ -518,6 +520,17 @@ fn frames_between(a: Instant, b: Instant, interval: Duration) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_touch_is_input() {
+        let window = pf::WindowId(1);
+        for phase in [pf::PointerPhase::Down, pf::PointerPhase::Moved, pf::PointerPhase::Up, pf::PointerPhase::Cancelled] {
+            let mut clock = FrameClock::new();
+            let touch = pf::Event::Pointer { window, x: 1.0, y: 1.0, phase, kind: pf::PointerKind::Touch, id: 1, button: pf::MouseButton::Left, mods: pf::Modifiers::default() };
+            clock.event(window, &touch);
+            assert!(clock.input_at.is_some(), "{phase:?}");
+        }
+    }
 
     #[test]
     fn a_cap_takes_whole_display_frames() {
