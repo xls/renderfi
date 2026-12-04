@@ -101,7 +101,9 @@ toggle-knob { border-radius: 6; width: 12; height: 12; background-color: var(--r
 toggle:checked toggle-track { background-color: -rf-accent(var(--rf-accent, #4a8cff)); border-color: -rf-accent(var(--rf-accent, #4a8cff)) }
 :where(toggle:checked) toggle-knob { left: 12; background-color: var(--rf-accent-fg, #ffffff) }
 
-/* slider */
+/* slider: never narrower than the thumb of any built-in skin (a thumb
+   wider than its slider would show outside it) */
+slider { min-width: 20 }
 slider-track { border-radius: 2; background-color: var(--rf-slider-track, var(--rf-line, #3a3d44)) }
 slider-fill { border-radius: 2; background-color: -rf-accent(var(--rf-accent, #4a8cff)) }
 slider-thumb { border-radius: 7; background-color: var(--rf-slider-thumb, #eef1f6); box-shadow: var(--rf-slider-thumb-shadow, 0 1px 3px rgba(0, 0, 0, 0.55)) }
