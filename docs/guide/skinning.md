@@ -25,6 +25,8 @@ The skins are drawn with CSS and their own SVG icons. They use no images or othe
 | `Slate` | acrylic like Windows 11: lists that pop up, toasts, drawers and the classes `popover` and `command-palette` (`--rf-menu`, `--rf-menu-filter`) |
 | `Tokyo` | navy glass: lists that pop up, toasts and the classes `popover` and `command-palette` |
 
+**Liquid Glass: data and input.** `LiquidGlass` also gives the controls for data and input the look of macOS 26. The content stays readable: rows, cells and the text of fields have no glass behind them. Glass is where macOS 26 puts it: the class `sidebar` is a pane of glass that floats inside the window (a margin of 8, corners of 18), a search field in a `toolbar` is a capsule of glass, and the knob of a `slider` or a `toggle` becomes a lens of glass while the user holds it. The rest is rounder than Harbor: a selected `tree-row` is a capsule inside the view (in a sidebar a neutral one), the twirls are chevrons, the `select` has a neutral up-down chevron and no accent cap, fields have corners of 6, check boxes and radio buttons are 16 points, the switch is wider with a knob that is a capsule, the slider's knob is a capsule of 24 x 16 on a track of 6, and the dock's tab bars have a raised tab. The data grid has rows of 24, stripes, no lines between cells and a selection with round corners (`--rf-grid-selection-radius`). The scroll bars are thin capsules (7, 11 under the pointer). The fill of the sidebar is `--rf-sidebar-liquid`, its selection `--rf-sidebar-selection`; the held knobs are `--rf-knob-liquid`.
+
 Tooltips stay solid in every skin. With `@media (prefers-contrast: more)` (or `prefers-reduced-transparency: reduce`) the glass parts of the built-in skins are opaque. renderfi answers `prefers-reduced-transparency` with `no-preference` for now: no system setting reaches it yet.
 
 **The system's accent color.** `ui.set_system_accent(Some(0xFFFF2D55))` sets three variables on the root (a stylesheet called `system-accent`): `--rf-system-accent`, `--rf-system-accent-on-dark` (a lighter shade for dark backgrounds) and `--rf-system-accent-on-light` (a darker shade). rf-app's `AppWindow` does it with the accent of `Platform::appearance` when the window opens. `Harbor` takes its `--rf-accent` from `--rf-system-accent`; `Slate` takes the two shades, as Windows shows its accent. Without them both use the blue of their system. The other skins keep their own accent.
@@ -258,6 +260,8 @@ What the widgets' code needs to know is a CSS variable. The code reads it when s
 | `--rf-dialog-close-time` | `120ms` | how long the closing animation of a dialog runs. Set it together with the animation of `dialog.closing` |
 | `--rf-toast-close-time` | `160ms` | the same for `toast.closing` |
 | `--rf-toast-placement` | `bottom-right` | where the toasts show when the toaster has no `placement`: `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right`. `Harbor` sets `top-right`. A media query can change it (see [Toasts](widgets.md#toasts)) |
+| `--rf-toast-spring-stiffness`, `--rf-toast-spring-damping` | `260`, `33` | the spring that moves toasts and piles to new places (a toast comes or goes, a pile opens or closes) |
+| `--rf-toast-move-time`, `--rf-toast-move-easing` | `300ms`, `cubic-bezier(0.2, 0.9, 0.3, 1)` | how the cards behind a pile grow into the list and shrink back |
 | `--rf-toast-fling-speed` | `500` | a swipe faster than this (px/s) closes a toast however far it moved |
 | `--rf-dock-ghost-offset` | `12` | distance of a dragged dock tab from the pointer |
 | `--rf-tree-expand-time`, `--rf-tree-expand-easing` | `150ms`, `ease-out` | the slide of a tree-view item that opens or closes. `0`: no slide |
@@ -315,6 +319,7 @@ code-editor { font-family: mono; font-size: 13; --rf-code-scrollbar-size: 8; --r
 | `--rf-grid-muted` | `--rf-muted` | row numbers, group counts, empty check boxes |
 | `--rf-grid-accent`, `--rf-grid-accent-fg` | `--rf-accent`, `--rf-accent-fg` | the active cell, sort arrows, checked boxes |
 | `--rf-grid-selection`, `--rf-grid-selection-inactive` | the accent at 22% and 13% | the selected cells with and without the focus |
+| `--rf-grid-selection-radius` | `0` | the corners of a block of selected cells (Liquid Glass rounds them) |
 | `--rf-grid-row-height`, `--rf-grid-header-height` | the attributes (24, 28) | an attribute on the node wins |
 | `--rf-grid-cell-padding` | `8` | room left and right of a cell's text |
 | `--rf-grid-check-size`, `--rf-grid-check-radius` | `14`, `3` | the check box of a yes/no cell |

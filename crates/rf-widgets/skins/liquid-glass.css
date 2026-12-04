@@ -51,7 +51,7 @@ dialog, drawer, dock-float { background-color: var(--rf-sheet-liquid) }
 toast { background-color: var(--rf-toast-liquid) }
 toast-group.stacked > toast.behind, toast-group.stacked > toast.behind-2, toast-group.stacked > toast.behind-far {
   glass-highlight: calc(var(--rf-glass-highlight) * 0.6) }
-toast-close, toast-count, toast-less, toast-clear {
+toast-close, toast-count, toast-group-title, toast-less, toast-clear {
   material: liquid-glass; background-color: var(--rf-toast-liquid);
   glass-refraction: calc(var(--rf-glass-refraction) * 0.6); glass-edge: 4px; glass-dispersion: 0;
   glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-shade: var(--rf-glass-shade);
@@ -62,14 +62,239 @@ toolbar { border-radius: 9; background-color: var(--rf-bar-liquid); backdrop-fil
 tab-strip, segmented { backdrop-filter: var(--rf-menu-filter) }
 /* a pressed glass lights up */
 toast, segmented, tab-strip { transition: glass-highlight 150ms ease-out }
+/* (the toasts keep their glides: one transition list) */
+toast-group > toast { transition: transform var(--rf-toast-move-time) var(--rf-toast-move-easing), glass-highlight 150ms ease-out }
 toast:active, segmented:active, tab-strip:active { glass-highlight: calc(var(--rf-glass-highlight) + 0.35) }
 
 /* ---- less glass ------------------------------------------------------------- */
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   popup, native-popup, native-popup-details, .popover, .command-palette, dialog, drawer, toast, dock-float, .titlebar, toolbar, tab-strip, segmented { material: none }
-  toast-close, toast-count, toast-less, toast-clear { material: none; background-color: var(--rf-popup) }
+  toast-close, toast-count, toast-group-title, toast-less, toast-clear { material: none; background-color: var(--rf-popup) }
   popup, native-popup, native-popup-details, .popover, .command-palette, dialog, drawer, toast, dock-float { background-color: var(--rf-popup) }
   toolbar { background-color: transparent; backdrop-filter: none }
   tab-strip, segmented { backdrop-filter: none }
+}
+
+/* ==== data and input ==========================================================
+   The controls for data and input, as macOS 26 draws them. Content stays
+   readable: rows, cells and the text of fields have no glass behind them.
+   Glass is on what floats over the content: the sidebar, the knobs of
+   sliders and switches while they are held, the bars of a dock. The rest
+   is rounder than Harbor (corners that follow the corners around them),
+   and a selected row is a rounded capsule inside the view. */
+
+/* ---- data and input: variables, dark then light ---------------------------- */
+
+:root, .dark {
+  /* text fields: a soft well with a hairline */
+  --rf-field: #ffffff10; --rf-field-edge: inset 0 0 0 0.5px #ffffff24; --rf-field-line: #ffffff24;
+  --rf-control: #ffffff1c; --rf-control-edge: inset 0 0 0 0.5px #ffffff29, 0 0.5px 1px #00000040;
+  --rf-switch-off: #ffffff26; --rf-knob: #ffffff; --rf-knob-edge: 0 0 0 0.5px #0000001f, 0 1px 3px #00000059;
+  --rf-slider-track: #ffffff24; --rf-progress-track: #ffffff1f; --rf-track: #ffffff24;
+  /* rows: a veil under the pointer, the selection is a capsule */
+  --rf-tree-hover: #ffffff0d; --rf-selection: color-mix(in srgb, var(--rf-accent), #000000 12%);
+  --rf-tree-active: color-mix(in srgb, var(--rf-accent), #000000 12%); --rf-tree-guide: #ffffff14;
+  --rf-sidebar-liquid: #2c2c2e99; --rf-sidebar-selection: #ffffff1f;
+  /* overlay scroll bars: thin capsules that grow under the pointer */
+  --rf-scrollbar-color: #ffffff59; --rf-scrollbar-size: 7; --rf-scrollbar-radius: 3.5; --rf-scrollbar-hover-size: 11;
+  --rf-scrollbar-hover-color: #ffffff80; --rf-scrollbar-active-color: #ffffff99; --rf-scrollbar-track-color: #ffffff0a;
+  /* tables */
+  --rf-grid-bg: #1e1e1e; --rf-grid-stripe: #ffffff08; --rf-grid-header-bg: #1e1e1e; --rf-grid-header-fg: #a5a5a5;
+  --rf-grid-line: #ffffff1a; --rf-grid-cell-line: transparent;
+  --rf-grid-selection: #0a84ffb3; --rf-grid-selection-inactive: #ffffff1f; --rf-grid-selection-radius: 6;
+  --rf-grid-row-height: 24; --rf-grid-header-height: 28; --rf-grid-cell-padding: 9; --rf-grid-check-radius: 4;
+  --rf-grid-scrollbar-size: 7; --rf-grid-scrollbar-radius: 3.5; --rf-grid-scrollbar-hover-size: 11;
+  --rf-grid-scrollbar-color: #ffffff59; --rf-grid-scrollbar-hover-color: #ffffff80; --rf-grid-scrollbar-active-color: #ffffff99;
+  /* the code editor: the gutter is the page, the slider of the minimap a soft veil */
+  --rf-code-current-line: #ffffff0a; --rf-code-minimap-slider: #ffffff1a;
+  --rf-code-scrollbar-size: 7; --rf-code-scrollbar-radius: 3.5; --rf-code-scrollbar-hover-size: 11;
+  --rf-code-scrollbar-color: #ffffff59; --rf-code-scrollbar-hover-color: #ffffff80; --rf-code-scrollbar-active-color: #ffffff99;
+  --rf-code-popup-radius: 12;
+  --rf-code-icon-fold-open: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 L6 8 L9.5 4.5"/></svg>';
+  --rf-code-icon-fold-closed: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 L8 6 L4.5 9.5"/></svg>';
+  --rf-grid-icon-group-open: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 L6 8 L9.5 4.5"/></svg>';
+  --rf-grid-icon-group-closed: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 L8 6 L4.5 9.5"/></svg>';
+  /* node graphs: round nodes, round controls */
+  --rf-graph-node-radius: 14; --rf-graph-control-radius: 12; --rf-graph-control-bg: #3a3a3ce6; --rf-graph-control-line: #ffffff1f;
+  /* charts: the system colors of macOS */
+  --rf-chart-1: #0a84ff; --rf-chart-2: #30d158; --rf-chart-3: #ff9f0a; --rf-chart-4: #bf5af2;
+  --rf-chart-5: #ff375f; --rf-chart-6: #64d2ff; --rf-chart-7: #ffd60a; --rf-chart-8: #ac8e68;
+  /* the tab bars of a dock: a track with a raised tab */
+  --rf-dock-bar: #ffffff0d; --rf-dock-tab: #ffffff26;
+}
+.light {
+  --rf-field: #ffffff; --rf-field-edge: inset 0 0 0 0.5px #00000026, 0 0.5px 1px #0000000f; --rf-field-line: #00000026;
+  --rf-control: #ffffff; --rf-control-edge: inset 0 0 0 0.5px #00000038, 0 0.5px 1px #0000001a;
+  --rf-switch-off: #00000017; --rf-knob: #ffffff; --rf-knob-edge: 0 0 0 0.5px #00000026, 0 1px 3px #00000033;
+  --rf-slider-track: #00000017; --rf-progress-track: #00000014; --rf-track: #00000017;
+  --rf-tree-hover: #0000000a; --rf-selection: var(--rf-accent); --rf-tree-active: var(--rf-accent); --rf-tree-guide: #00000014;
+  --rf-sidebar-liquid: #f2f2f4b3; --rf-sidebar-selection: #0000001a;
+  --rf-scrollbar-color: #00000047; --rf-scrollbar-hover-color: #00000066; --rf-scrollbar-active-color: #00000080; --rf-scrollbar-track-color: #00000008;
+  --rf-grid-bg: #ffffff; --rf-grid-stripe: #00000008; --rf-grid-header-bg: #ffffff; --rf-grid-header-fg: #6e6e6e;
+  --rf-grid-line: #0000001a; --rf-grid-selection: #007aff59; --rf-grid-selection-inactive: #00000014;
+  --rf-grid-scrollbar-color: #00000047; --rf-grid-scrollbar-hover-color: #00000066; --rf-grid-scrollbar-active-color: #00000080;
+  --rf-code-current-line: #0000000a; --rf-code-minimap-slider: #00000014;
+  --rf-code-scrollbar-color: #00000047; --rf-code-scrollbar-hover-color: #00000066; --rf-code-scrollbar-active-color: #00000080;
+  --rf-graph-control-bg: #ffffffe6; --rf-graph-control-line: #0000001a;
+  --rf-chart-1: #007aff; --rf-chart-2: #28cd41; --rf-chart-3: #ff9500; --rf-chart-4: #af52de;
+  --rf-chart-5: #ff2d55; --rf-chart-6: #55bef0; --rf-chart-7: #ffcc00; --rf-chart-8: #a2845e;
+  --rf-dock-bar: #0000000a; --rf-dock-tab: #ffffff;
+}
+
+/* ---- data and input: tree view and sidebar ----------------------------------- */
+
+/* A row is a capsule inside the view: a margin at each side and round
+   ends. The twirl is a chevron, as in the sidebars of macOS 26. */
+tree-view { row-height: 24 }
+tree-row { left: 6; right: 6; padding: 0 6 0 4; border-radius: 7 }
+tree-row:hover { background-color: var(--rf-tree-hover) }
+tree-row.selected, tree-row.active { background-color: var(--rf-selection); color: var(--rf-selection-fg) }
+tree-row.drop-into { border-radius: 7 }
+tree-twirl { --rf-icon-size: 12;
+  icon: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5 L8 6 L4.5 9.5"/></svg>' }
+tree-row.open tree-twirl {
+  icon: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 L6 8 L9.5 4.5"/></svg>' }
+/* the other disclosures are chevrons too (they turn a down chevron) */
+accordion-arrow, .prop-twirl { --rf-icon-size: 10; icon: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 L6 8 L9.5 4.5"/></svg>' }
+tree-columns { background-color: transparent; box-shadow: inset 0 -0.5px 0 var(--rf-grid-line) }
+tree-column-grip:hover { background-color: var(--rf-line) }
+tree-rename { border-radius: 5 }
+/* The sidebar (the class `sidebar`): a pane of glass that floats inside
+   the window, its corners rounded to match the window's. In a sidebar the
+   selection is a neutral capsule and the icon takes the accent color. */
+.sidebar { margin: 8; border-radius: 18; background-color: var(--rf-sidebar-liquid); backdrop-filter: var(--rf-sheet-filter);
+  material: liquid-glass; glass-refraction: var(--rf-glass-refraction); glass-edge: var(--rf-glass-edge); glass-dispersion: var(--rf-glass-dispersion);
+  glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-shade: var(--rf-glass-shade);
+  glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint) }
+.sidebar tree-row { left: 0; right: 0 }
+.sidebar tree-row.selected, .sidebar tree-row.active { background-color: var(--rf-sidebar-selection); color: var(--rf-fg) }
+.sidebar tree-row.selected tree-twirl, .sidebar tree-row.active tree-twirl,
+.sidebar tree-row.selected tree-toggle, .sidebar tree-row.active tree-toggle { color: var(--rf-muted) }
+.sidebar tree-row.selected tree-icon, .sidebar tree-row.active tree-icon { color: var(--rf-accent) }
+
+/* ---- data and input: lists and tables ------------------------------------------ */
+
+/* The data grid paints in code: its look is the variables above (rows of
+   24, stripes, no lines between cells, a selection with round corners).
+   Its cell editor and the rows of the property grid follow. */
+.grid-editor { border-radius: 6 }
+prop-category { border-radius: 7 }
+prop-row.group { border-radius: 7 }
+accordion-header { border-radius: 7 }
+
+/* ---- data and input: popup button, combo box, the lists they open ------------ */
+
+/* The popup button of macOS 26: a rounded box (a capsule only in the
+   large sizes) with the up-down chevron in the text color, no colored
+   cap. Its list is the glass of menus. */
+select { height: var(--rf-select-height, 22); padding: 0 4 0 10; border-radius: 6 }
+select::part(arrow) { width: 14; height: 14; border-radius: 0; background-color: transparent; background-gradient-to: none; color: var(--rf-muted) }
+[dir=rtl] select { padding: 0 10 0 4 }
+combo-box { padding: 0 4 0 0 }
+combo-box::part(arrow) { border-radius: 5; background-color: transparent; background-gradient-to: none; color: var(--rf-muted) }
+combo-arrow:hover { background-color: var(--rf-hover); color: var(--rf-fg) }
+
+/* ---- data and input: text fields, search field, stepper ---------------------- */
+
+/* Fields are a little rounder, with a hairline of half a point; the
+   focus ring (Harbor's, 3 points of the accent color) follows the
+   corners. In a tool bar the search field is a capsule of glass. */
+combo-box, date-picker, time-picker, number-field, password-field, input, color-hex, prop-search, tree-rename,
+.dialog-input, .prop-input { border-radius: 6 }
+textarea { border-radius: 7; padding: 5 8 }
+input { padding: 3 8 }
+search-field { height: 22; padding: 0 4 0 7; border-radius: 6 }
+toolbar search-field { height: 28; border-radius: 14; background-color: var(--rf-bar-liquid);
+  material: liquid-glass; glass-refraction: var(--rf-glass-refraction); glass-edge: 6px; glass-dispersion: var(--rf-glass-dispersion);
+  glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-shade: var(--rf-glass-shade);
+  glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint) }
+search-clear { border-radius: 9 }
+number-arrow { border-radius: 5; box-shadow: var(--rf-button-edge) }
+date-button { border-radius: 5 }
+time-segment { border-radius: 4 }
+time-segment.focused { border-radius: 4 }
+
+/* ---- data and input: checkbox, radio, switch ----------------------------------- */
+
+/* Check boxes and radio buttons are a size larger (16 points) and rounder.
+   The switch of macOS 26 is the one of iOS: wider, an oval track and a
+   knob that is a capsule; held, the knob becomes a drop of glass. */
+checkbox, radio { height: 20 }
+check-box { width: 16; height: 16; border-radius: 5.5 }
+checkbox::part(mark) { width: 12; height: 12 }
+radio-circle { width: 16; height: 16; border-radius: 8 }
+radio-dot { width: 6; height: 6; border-radius: 3 }
+toggle { height: 22 }
+toggle-track { width: 42; height: 22; border-radius: 11; transition: background-color 200ms ease }
+toggle-knob { top: 2; left: 2; width: 28; height: 18; border-radius: 9; transition: left 200ms ease }
+:where(toggle:checked) toggle-knob { left: 12 }
+[dir=rtl] toggle-knob { left: 12 }
+[dir=rtl] toggle:checked toggle-knob { left: 2 }
+toggle:active toggle-knob { background-color: var(--rf-knob-liquid);
+  material: liquid-glass; glass-refraction: 0.4; glass-edge: 5px; glass-dispersion: 0.08; glass-highlight: var(--rf-glass-highlight);
+  glass-light-angle: var(--rf-glass-light-angle); glass-shade: 0.15; glass-adapt: 0.2; glass-tint: var(--rf-glass-tint) }
+:root, .dark, .light { --rf-knob-liquid: #ffffff40 }
+
+/* ---- data and input: slider ------------------------------------------------------ */
+
+/* The knob of macOS 26: a narrow lozenge, a white capsule of 24 x 16 on a
+   track with round ends; held, it grows and is a lens of glass that shows
+   the track under it. */
+slider { height: 20 }
+slider-track { height: 6; border-radius: 3 }
+slider-fill { border-radius: 3 }
+slider-rail { right: 24 }
+slider-thumb { top: 2; bottom: 2; width: 24; border-radius: 8; background-color: var(--rf-knob); box-shadow: var(--rf-knob-edge);
+  transition: transform 150ms ease-out }
+slider:hover slider-thumb, slider:focus slider-thumb { background-color: var(--rf-knob); box-shadow: var(--rf-knob-edge) }
+slider:active slider-thumb { transform: scale(1.25); background-color: var(--rf-knob-liquid); box-shadow: none;
+  material: liquid-glass; glass-refraction: 0.6; glass-edge: 7px; glass-dispersion: 0.12; glass-highlight: var(--rf-glass-highlight);
+  glass-light-angle: var(--rf-glass-light-angle); glass-shade: 0.15; glass-adapt: 0.2; glass-tint: var(--rf-glass-tint) }
+slider:focus-visible slider-thumb { box-shadow: var(--rf-knob-edge), 0 0 0 3px var(--rf-focus-ring) }
+
+/* ---- data and input: progress and spinner ---------------------------------------- */
+
+/* a bar with round ends; the spinner is Harbor's */
+progress { height: 6; border-radius: 3 }
+progress-fill { border-radius: 3 }
+
+/* ---- data and input: scroll bars --------------------------------------------------- */
+
+/* Overlay scroll bars: the variables above (thin capsules over the
+   content that grow under the pointer, a faint track then). */
+
+/* ---- data and input: pickers --------------------------------------------------------- */
+
+/* The color well is a rounded box with the color inside; the calendar
+   has round days. The popups are the glass of menus. */
+color-picker { height: 22; padding: 3; border-radius: 6 }
+color-swatch { border-radius: 3.5 }
+color-sv, color-hue { border-radius: 8 }
+color-cursor.sv { width: 14; height: 14; margin: -7 0 0 -7; border-radius: 7; border-width: 2.5 }
+color-cursor.hue { height: 8; margin: -4 0 0 0; border-radius: 4; border-width: 2 }
+calendar-nav, calendar-today { border-radius: 8 }
+
+/* ---- data and input: dock, panels, splitters ------------------------------------------ */
+
+/* Docked panels are the panes of an inspector: plain and opaque. Their tab
+   bars are a sunken track of glass with the active tab raised, as the tab
+   bars of macOS 26. The handles are hairlines that light up. */
+dock-area { background-color: var(--rf-panel) }
+dock-tabs { height: 28; padding: 3 6 3 3; gap: 2; background-color: var(--rf-dock-bar); box-shadow: inset 0 -0.5px 0 var(--rf-line) }
+dock-tab { padding: 0 12; border-radius: 11; color: var(--rf-muted) }
+dock-tab:hover { background-color: var(--rf-hover); color: var(--rf-fg) }
+dock-tab.active { background-color: var(--rf-dock-tab); color: var(--rf-fg); box-shadow: var(--rf-seg-edge) }
+dock-handle { background-color: var(--rf-line) }
+dock-handle:hover, dock-handle:active { background-color: var(--rf-focus-ring) }
+.dock-ghost { border-radius: 11 }
+.dock-drop { border-radius: 12 }
+
+/* ---- data and input: less glass ------------------------------------------------------ */
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .sidebar, toggle:active toggle-knob, slider:active slider-thumb, toolbar search-field { material: none }
+  toolbar search-field { background-color: var(--rf-field) }
+  .sidebar { background-color: var(--rf-panel); backdrop-filter: none }
+  toggle:active toggle-knob, slider:active slider-thumb { background-color: var(--rf-knob) }
 }
