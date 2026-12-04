@@ -1082,7 +1082,11 @@ impl Builder {
     fn filter(&mut self, mut pic: Pic, ops: &[FilterOp], s: f32, clamp: bool, keep: Option<u32>, origin: [f32; 2], fonts: &FontCollection) -> Option<(Pic, Option<ColorMatrix>)> {
         for (i, op) in ops.iter().enumerate() {
             match *op {
-                FilterOp::Graph(ref g) => pic = self.graph(pic, g, s, origin, clamp, keep, fonts)?,
+                FilterOp::Graph(ref g) => {
+                    if crate::SVG_FILTERS {
+                        pic = self.graph(pic, g, s, origin, clamp, keep, fonts)?;
+                    }
+                }
                 FilterOp::Blur(sigma) => {
                     pic = self.full_size(pic, clamp, keep)?;
                     pic = self.blur(pic, sigma * s, clamp, keep)?;

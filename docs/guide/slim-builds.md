@@ -79,7 +79,8 @@ On 2026-11-30 the standard CSS of painting (several mask layers,
 `animation-composition` made the small builds about 0.15 MB larger
 (hello 4.86 MB, after the CPU renderer became opt-in). They are part of CSS, so they stay in the core; a page
 that does not use them pays no time for them. Motion paths are the Cargo
-feature `motion-path`.
+feature `motion-path`, and SVG filter graphs (`filter: url(#id)`, about
+0.13 MB) the feature `svg-filters`.
 
 The small builds grew by about 0.4 MB on 2026-11-29 (hello from 4.09 MB).
 Most of it is signals (about 0.18 MB: the state by name and expressions in
@@ -246,6 +247,7 @@ renderer (fatmap), the developer tools or the screen reader bridge.
 | `accessibility` | the accessibility tree for screen readers (`accessibility_tree`) |
 | `animations` | CSS `transition` and `animation`, and view transitions; without them style changes jump, and `start_view_transition` makes its change with no motion |
 | `motion-path` | CSS motion paths: `offset-path`, `offset-distance`, `offset-rotate`, `offset-anchor` and `offset-position` ([Motion path](css.md#motion-path)); without it they give a warning and nothing moves along a path. The C library always has it |
+| `svg-filters` | SVG filters on nodes: `filter: url(#id)` and `backdrop-filter: url(#id)` ([Effects](css.md#effects)): the filter graphs on the CPU and the GPU, their shader, and the reading of `<filter>` elements (about 0.13 MB). Without it a `url()` filter is left out of the list and the node is drawn without it. The filter functions (`blur()`, `drop-shadow()` ...) are always in |
 | `images` | all image decoders below |
 | `intl` | locale formatting like JavaScript's `Intl` (rf-intl): `formatNumber`, `formatDate`, `relativeTime`, `plural`, `formatList` in expressions and the plural rules of language tables, in English. Without it the functions write plain numbers and dates ([locale-formatting.md](locale-formatting.md)) |
 | `intl-locales` | `intl` with the tables of 34 locales (about 360 KB of text) |

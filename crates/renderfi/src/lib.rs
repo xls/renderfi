@@ -205,6 +205,7 @@ pub const FEATURES: &[(&str, bool)] = &[
     ("accessibility", cfg!(feature = "accessibility")),
     ("animations", cfg!(feature = "animations")),
     ("motion-path", cfg!(feature = "motion-path")),
+    ("svg-filters", cfg!(feature = "svg-filters")),
     ("intl", cfg!(feature = "intl")),
     ("intl-locales", cfg!(feature = "intl-locales")),
 ];
@@ -2304,7 +2305,7 @@ mod inline_box_tests;
 mod deco_tests;
 #[cfg(test)]
 mod layer_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "svg-filters"))]
 mod svg_filter_tests;
 #[cfg(test)]
 mod placing_tests;

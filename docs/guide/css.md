@@ -2387,6 +2387,8 @@ The filtered picture is kept. It is made again only when the filter, the node's 
 
 Limits: `FillPaint` and `StrokePaint` are transparent; `BackgroundImage` outside a `backdrop-filter` is transparent; the `edgeMode` of `feGaussianBlur` is not read (Chromium does not read it either); an `feImage` of an element draws no text and does not follow a change of the element; the noise of `feTurbulence` is close to Chromium's but not the same in every pixel.
 
+SVG filters are the Cargo feature `svg-filters`, on by default; a slim build without it leaves `url()` filters out ([Slim builds](slim-builds.md)).
+
 **`mix-blend-mode`** mixes the node's picture with what is behind it. The values are `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference` and `exclusion`, which mix each color channel; `hue`, `saturation`, `color` and `luminosity`, which take that part of the node's color and the rest of the color behind it; and `plus-lighter`, which adds the two pictures (a cross-fade without a dark middle).
 
 ```css

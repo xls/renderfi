@@ -54,8 +54,8 @@ check_crate() {
 if [ "${1:-}" != size-only ]; then
 check_crate rf-image jpeg webp gif tiff bmp ico tga qoi psd hdr dds
 check_crate rf-text bidi color-emoji system-fonts hyphenation
-check_crate rf-render cpu-renderer
-check_crate renderfi cpu-renderer default-fonts font-sans font-sans-bold font-mono bidi color-emoji system-fonts hyphenation components sandbox html-preset contenteditable observers virtual-lists inspect accessibility animations motion-path images jpeg intl intl-locales
+check_crate rf-render cpu-renderer svg-filters
+check_crate renderfi cpu-renderer default-fonts font-sans font-sans-bold font-mono bidi color-emoji system-fonts hyphenation components sandbox html-preset contenteditable observers virtual-lists inspect accessibility animations motion-path svg-filters images jpeg intl intl-locales
 check_crate rf-intl locales
 check_crate rf-widgets basic tree-view data-grid property-grid dock pickers code-editor skins autofill
 check_crate rf-services autofill

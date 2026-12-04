@@ -528,10 +528,11 @@ pub fn apply_filter_at(p: &Pixels, ops: &[FilterOp], scale: f32, edge: Edge, ori
             FilterOp::Blur(sigma) => out = blur(&out, sigma * scale, edge),
             FilterOp::Color(m) => color_matrix(&mut out, m),
             FilterOp::DropShadow { dx, dy, blur, color } => out = drop_shadow(&out, shadow_offset(*dx, *dy, scale), blur * scale, *color, edge),
-            FilterOp::Graph(g) => {
+            FilterOp::Graph(g) if crate::SVG_FILTERS => {
                 let place = crate::filter_graph::Place { scale, origin, size: [out.width, out.height], backdrop: edge == Edge::Clamp };
                 out = crate::filter_graph::run(&crate::filter_graph::compile(g, place), &out, &mut |index| image(g, index));
             }
+            FilterOp::Graph(_) => {}
         }
     }
     out

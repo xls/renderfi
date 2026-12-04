@@ -11,7 +11,7 @@ description = "renderfi: GPU-first retained UI engine (milestone 1: CPU backend 
 # nothing when it is off: the code it gates is not in the program.
 default = [
     "default-fonts", "bidi", "color-emoji", "system-fonts", "hyphenation", "components", "sandbox", "html-preset", "inspect",
-    "accessibility", "animations", "motion-path", "images", "intl-locales", "contenteditable", "observers", "virtual-lists",
+    "accessibility", "animations", "motion-path", "images", "intl-locales", "contenteditable", "observers", "virtual-lists", "svg-filters",
 ]
 # The CPU renderer (fatmap): `Ui::render`, `render_to_png`, `render_into`,
 # `FatmapRenderer` and the CPU 3D renderer. Without it fatmap (C code) is
@@ -65,6 +65,11 @@ inspect = []
 accessibility = []
 # CSS `transition` and `animation`. Without them style changes jump.
 animations = []
+# SVG filters on nodes: `filter: url(#id)` and `backdrop-filter: url(#id)`
+# (rf-render's filter graphs, their GPU shader and the reading of
+# `<filter>` elements). Without it a `url()` filter is left out of the
+# list and the node is drawn without it.
+svg-filters = ["rf-render/svg-filters"]
 # CSS motion paths: `offset-path`, `offset-distance`, `offset-rotate`,
 # `offset-anchor`, `offset-position`. Without it they give a warning and
 # the node does not move along a path.

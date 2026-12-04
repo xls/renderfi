@@ -77,7 +77,9 @@ impl Library {
             Library::Ui => include_bytes!("../../../shaders/msl/ui.metallib"),
             Library::UiTransforms => include_bytes!("../../../shaders/msl/ui.transform.metallib"),
             Library::UiEffects => include_bytes!("../../../shaders/msl/ui.effects.metallib"),
-            Library::UiFilters => include_bytes!("../../../shaders/msl/ui.filters.metallib"),
+            // (not in the program without the feature `svg-filters` of rf-render)
+            Library::UiFilters if rf_render::SVG_FILTERS => include_bytes!("../../../shaders/msl/ui.filters.metallib"),
+            Library::UiFilters => &[],
             Library::UiLcd => include_bytes!("../../../shaders/msl/ui.lcd.metallib"),
             Library::Mesh3d => include_bytes!("../../../shaders/msl/mesh3d.metallib"),
             Library::Mesh3dMaterial => include_bytes!("../../../shaders/msl/mesh3d.material.metallib"),

@@ -13,6 +13,11 @@ default = []
 # rasterizer in Rust (src/raster.rs), as on the web. Off by default;
 # never on the web.
 cpu-renderer = ["dep:fatmap-sys"]
+# SVG filter graphs (`FilterOp::Graph`, CSS `filter: url(#id)`): the
+# passes on the CPU and the GPU, and the shader that draws them. Without
+# it a graph does nothing. renderfi turns it on with its feature
+# `svg-filters` (a default).
+svg-filters = []
 
 [dependencies]
 rf-util = { path = "../rf-util" }
@@ -29,7 +34,7 @@ fatmap-sys = { path = "../fatmap-sys", optional = true }
 
 [dev-dependencies]
 # The tests draw with the CPU renderer.
-rf-render = { path = ".", features = ["cpu-renderer"] }
+rf-render = { path = ".", features = ["cpu-renderer", "svg-filters"] }
 # The tests use every text and image feature.
 rf-text = { path = "../rf-text" }
 rf-image = { path = "../rf-image" }

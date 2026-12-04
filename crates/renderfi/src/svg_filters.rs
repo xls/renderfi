@@ -79,6 +79,9 @@ impl SvgFilters {
     /// An SVG document named `name` that has a `<filter>` element. True:
     /// it is new or changed (nodes with a `url()` filter are drawn again).
     pub(crate) fn add_source(&mut self, name: &str, source: &str) -> bool {
+        if !rf_render::SVG_FILTERS {
+            return false;
+        }
         if self.sources.get(name).is_some_and(|s| &**s == source) {
             return false;
         }
@@ -91,6 +94,10 @@ impl SvgFilters {
 
     /// The filter a `url()` names.
     pub(crate) fn def(&self, url: FilterUrl) -> Option<Arc<Def>> {
+        // (without the feature `svg-filters` no url() names a filter)
+        if !rf_render::SVG_FILTERS {
+            return None;
+        }
         if let Some(found) = self.defs.borrow().get(&url) {
             return found.clone();
         }
@@ -211,6 +218,9 @@ impl SvgFilters {
 /// Does the SVG document `source` have a `<filter>` element? (Any case:
 /// an HTML parser gives names in lower case.)
 pub(crate) fn has_filter(source: &str) -> bool {
+    if !rf_render::SVG_FILTERS {
+        return false;
+    }
     source.match_indices('<').any(|(i, _)| source.get(i + 1..i + 7).is_some_and(|name| name.eq_ignore_ascii_case("filter")))
 }
 

@@ -22,6 +22,10 @@ mod fatmap;
 #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 mod fatmap_text;
 pub mod filter_graph;
+/// SVG filter graphs (`FilterOp::Graph`) are drawn: the feature
+/// `svg-filters`. Without it a graph in a filter list does nothing, and
+/// its code and its shaders are not in the program.
+pub const SVG_FILTERS: bool = cfg!(feature = "svg-filters");
 #[cfg(any(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))), test))]
 mod raster;
 pub mod glyph;

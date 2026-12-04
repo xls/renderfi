@@ -76,7 +76,8 @@ static TRANSFORM_FRAGMENT_SPIRV: &[u8] = packed_spirv!("ui.transform.frag");
 static EFFECTS_FRAGMENT_SPIRV: &[u8] = packed_spirv!("ui.effects.frag");
 /// The fragment shader for the steps of SVG filter graphs
 /// (`PipelineKind::Filter`). Its module is made when a frame first has one.
-static FILTERS_FRAGMENT_SPIRV: &[u8] = packed_spirv!("ui.filters.frag");
+/// (Not in the program without the feature `svg-filters` of rf-render.)
+static FILTERS_FRAGMENT_SPIRV: &[u8] = if rf_render::SVG_FILTERS { packed_spirv!("ui.filters.frag") } else { &[] };
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VulkanOptions {
