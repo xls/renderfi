@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<link rel="preset" href="html">
+<!-- SVG filters (filter: url(#id)): feImage href="#id" draws an element of the page's
+     svg in the user space of the box (its corner), like a <use> of it.
+     .a: a rect at 10,10.  .c: the same, moved by the primitive's x="40" y="30".
+     .d: a circle that takes its fill from the <g> around it (red).
+     .e: primitiveUnits="objectBoundingBox": x="0.5" y="0.5" move it by half the box.
+     Outside the element the result is transparent: the gray box does not show. -->
+<html><head><style>
+body { margin: 0; background: #ffffff }
+.b { position: absolute; top: 20px; width: 160px; height: 100px; background: #dddddd }
+.a { left: 20px; filter: url(#f1) }
+.c { left: 220px; filter: url(#f2) }
+.d { left: 20px; top: 140px; filter: url(#f3) }
+.e { left: 220px; top: 140px; filter: url(#f4) }
+</style></head><body>
+<svg width="0" height="0" style="position: absolute">
+  <defs><rect id="sq" x="10" y="10" width="30" height="20" fill="#00a000"/></defs>
+  <g fill="#ff0000"><circle id="dot" cx="50" cy="50" r="20"/></g>
+  <filter id="f1" x="0" y="0" width="100%" height="100%"><feImage href="#sq"/></filter>
+  <filter id="f2" x="0" y="0" width="100%" height="100%"><feImage href="#sq" x="40" y="30" width="60" height="50"/></filter>
+  <filter id="f3" x="0" y="0" width="100%" height="100%"><feImage href="#dot"/></filter>
+  <filter id="f4" x="0" y="0" width="100%" height="100%" primitiveUnits="objectBoundingBox"><feImage href="#sq" x="0.5" y="0.5"/></filter>
+</svg>
+<div class="b a"></div><div class="b c"></div><div class="b d"></div><div class="b e"></div>
+</body></html>

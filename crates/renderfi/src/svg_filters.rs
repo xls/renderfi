@@ -15,13 +15,16 @@
 //! - The pictures of `feImage` primitives are pictures of the page, by
 //!   name: a file, or a `data:` URL (an SVG with gradients as a
 //!   displacement map). They load like the pictures of CSS `url()`s
-//!   ([`urls`]).
+//!   ([`urls`]). `href="#id"` draws the element of the filter's own
+//!   document in the box's user space, with what it inherits
+//!   (`rf_svg::graph::image_element`).
 
 use crate::vectors::Pictures;
 use rf_core::deco::Image as CssImage;
 use rf_core::effects::{FilterFn, FilterList, FilterUrl};
 use rf_core::style::PaintStyle;
 use rf_render::filter_graph::{FilterDef, GraphOp, Kind};
+use rf_render::svg::{DrawEnv, Picture};
 use rf_render::{ColorMatrix, DisplayList, Filter, FilterOp, Rect};
 use rf_util::FastMap;
 use std::cell::RefCell;
@@ -34,6 +37,8 @@ pub(crate) struct Def {
     id: u64,
     /// The pictures its `feImage` primitives name (not elements, `#id`).
     pub(crate) images: Vec<String>,
+    /// The document it is in (`feImage href="#id"` draws an element of it).
+    source: Arc<str>,
 }
 
 /// What a graph was made for.
@@ -62,6 +67,9 @@ pub(crate) struct SvgFilters {
     /// such filter.
     defs: RefCell<FastMap<FilterUrl, Option<Arc<Def>>>>,
     graphs: RefCell<FastMap<GraphKey, Arc<GraphOp>>>,
+    /// The pictures of elements that `feImage href="#id"` draws, by the
+    /// document's number and the id. `None`: no such element.
+    elements: RefCell<FastMap<(u64, String), Option<Arc<Picture>>>>,
 }
 
 impl SvgFilters {
@@ -74,6 +82,7 @@ impl SvgFilters {
         self.sources.insert(name.to_string(), source.into());
         self.defs.get_mut().clear();
         self.graphs.get_mut().clear();
+        self.elements.get_mut().clear();
         true
     }
 
@@ -84,7 +93,7 @@ impl SvgFilters {
         }
         let text = url.text();
         let found = text.split_once('#').and_then(|(name, id)| {
-            let read = |src: &Arc<str>| FilterDef::parse(src, id).map(|def| (def, hash(hash(SEED, src.as_bytes()), id.as_bytes())));
+            let read = |src: &Arc<str>| FilterDef::parse(src, id).map(|def| (def, hash(hash(SEED, src.as_bytes()), id.as_bytes()), src.clone()));
             if name.is_empty() {
                 // the documents that have an element with that id, by name
                 let mut names: Vec<&String> = self.sources.iter().filter(|(_, src)| src.contains(id)).map(|(name, _)| name).collect();
@@ -94,9 +103,9 @@ impl SvgFilters {
                 self.sources.get(name).and_then(read)
             }
         });
-        let found = found.map(|(def, id)| {
+        let found = found.map(|(def, id, source)| {
             let images = def.images().into_iter().filter(|href| !href.is_empty() && !href.starts_with('#')).map(str::to_string).collect();
-            Arc::new(Def { def, id, images })
+            Arc::new(Def { def, id, images, source })
         });
         self.defs.borrow_mut().insert(url, found.clone());
         found
@@ -132,9 +141,12 @@ impl SvgFilters {
         let mut lists = Vec::new();
         if let Some(images) = images {
             for (i, p) in graph.prims.iter().enumerate() {
-                if let Kind::Image { href, align, slice } = &p.kind
-                    && let Some(list) = image_list(href, p.rect, *align, *slice, images, scale)
-                {
+                let Kind::Image { href, align, slice, at } = &p.kind else { continue };
+                let list = match href.strip_prefix('#') {
+                    Some(element) => self.element(&def, element).map(|pic| element_list(&pic, p.rect, *at, current)),
+                    None => image_list(href, p.rect, *align, *slice, images, scale),
+                };
+                if let Some(list) = list {
                     lists.push((i as u32, Arc::new(list)));
                 }
             }
@@ -152,6 +164,19 @@ impl SvgFilters {
         }
         graphs.insert(key, op.clone());
         Some(op)
+    }
+
+    /// The picture of the element `id` of the document of `def`, for
+    /// `feImage href="#id"`.
+    fn element(&self, def: &Def, id: &str) -> Option<Arc<Picture>> {
+        let key = (def.id, id.to_string());
+        if let Some(found) = self.elements.borrow().get(&key) {
+            return found.clone();
+        }
+        let doc = rf_svg::graph::image_element(&def.source, id);
+        let picture = doc.and_then(|doc| rf_svg::parse(&doc).ok()).map(|svg| Arc::new(Picture::new(&svg)));
+        self.elements.borrow_mut().insert(key, picture.clone());
+        picture
     }
 
     /// A CSS filter list as the renderer's filter. `bbox`: the node's
@@ -236,6 +261,17 @@ fn image_list(href: &str, rect: [f32; 4], align: Option<(f32, f32)>, slice: bool
     }
     dl.pop_clip();
     Some(dl)
+}
+
+/// The drawing of an `feImage` of an element: its picture with its user
+/// space at `at`, cut to the primitive's rectangle `rect`. `current`: the
+/// colour of `currentColor`.
+fn element_list(picture: &Picture, rect: [f32; 4], at: [f32; 2], current: u32) -> DisplayList {
+    let mut dl = DisplayList::new();
+    dl.push_clip(Rect::new(rect[0], rect[1], rect[2], rect[3]), 0.0);
+    picture.draw_with(&mut dl, &[1.0, 0.0, 0.0, 1.0, at[0], at[1]], &DrawEnv::plain(current, 1.0));
+    dl.pop_clip();
+    dl
 }
 
 /// Call `f` with each picture name that the `url()` filters of `ps` need:

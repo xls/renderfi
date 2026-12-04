@@ -123,8 +123,10 @@ pub enum Kind {
     Merge { inputs: Vec<Input> },
     /// `feImage`: the picture `href` (a file name, a `data:` URL, or
     /// `#id` for an element of the document) in the primitive's rectangle.
-    /// `align`: `preserveAspectRatio` (see `crate::Image`).
-    Image { href: String, align: Option<(f32, f32)>, slice: bool },
+    /// `align`: `preserveAspectRatio` (see `crate::Image`). `at`: for an
+    /// element (`#id`), where its user space starts (the box's corner,
+    /// moved by the primitive's `x` and `y` when they are given).
+    Image { href: String, align: Option<(f32, f32)>, slice: bool, at: [f32; 2] },
     /// `base`: the base frequencies per px.
     Turbulence { base: [f32; 2], octaves: u32, seed: f32, stitch: bool, fractal: bool },
     /// `scale` in px.
@@ -498,7 +500,7 @@ impl FilterDef {
                 },
                 "feimage" => {
                     let (align, slice) = crate::build::parse_par(el.get("preserveAspectRatio"));
-                    Kind::Image { href: el.get("href").or_else(|| el.get("xlink:href")).unwrap_or("").to_string(), align: align.map(|(x, y)| (x as f32, y as f32)), slice }
+                    Kind::Image { href: el.get("href").or_else(|| el.get("xlink:href")).unwrap_or("").to_string(), align: align.map(|(x, y)| (x as f32, y as f32)), slice, at: [bbox[0], bbox[1]] }
                 }
                 "feturbulence" => Kind::Turbulence {
                     base: el.pair("baseFrequency", 0.0).map(|v| v.max(0.0)),
@@ -572,6 +574,10 @@ impl FilterDef {
             let default = default.unwrap_or(region);
             let own: [Option<f32>; 4] = std::array::from_fn(|i| el.get(names[i]).and_then(|v| units.coord(v, i % 2, units.prim_box, i < 2)));
             let rect = [own[0].unwrap_or(default[0]), own[1].unwrap_or(default[1]), own[2].unwrap_or(default[2]).max(0.0), own[3].unwrap_or(default[3]).max(0.0)];
+            let mut kind = kind;
+            if let Kind::Image { at, .. } = &mut kind {
+                *at = [own[0].unwrap_or(at[0]), own[1].unwrap_or(at[1])];
+            }
             let rect = intersect(rect, region);
             if let Some(name) = el.get("result").filter(|n| !n.is_empty()) {
                 named.push((name.to_string(), prims.len() as u32));
@@ -580,6 +586,57 @@ impl FilterDef {
         }
         FilterGraph { region, prims }
     }
+}
+
+/// The properties an element gets from the elements above it, which an
+/// `feImage` of the element keeps (as Chromium does).
+const INHERITED: [&str; 22] = [
+    "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "color", "visibility", "paint-order",
+    "font-family", "font-size", "font-weight", "font-style", "text-anchor", "letter-spacing", "word-spacing", "shape-rendering",
+];
+
+/// The elements from `el` down to the element with the id `id`.
+fn path_to<'a>(el: &'a Element, id: &str, path: &mut Vec<&'a Element>) -> bool {
+    path.push(el);
+    if el.attrs.iter().any(|(k, v)| k.eq_ignore_ascii_case("id") && v == id) || el.children.iter().any(|c| path_to(c, id, path)) {
+        return true;
+    }
+    path.pop();
+    false
+}
+
+/// An SVG document that draws only the element `id` of the document
+/// `src`, in its user space, for `feImage href="#id"`: as a `<use>` of it,
+/// with the properties it inherits from the elements above it. `None`:
+/// there is no such element (or it is a `<filter>` or the root).
+pub fn image_element(src: &str, id: &str) -> Option<String> {
+    let mut root = crate::xml::parse(src).ok()?;
+    crate::css::apply_style_sheets(&mut root);
+    let mut path = Vec::new();
+    if id.is_empty() || !path_to(&root, id, &mut path) || path.len() < 2 || path.last()?.name.eq_ignore_ascii_case("filter") {
+        return None;
+    }
+    let escape = |v: &str| v.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
+    let mut style = String::new();
+    for el in &path[..path.len() - 1] {
+        let props = props(el);
+        for name in INHERITED {
+            if let Some(v) = get(&props, name) {
+                style.push_str(&format!("{name}:{};", escape(v.trim())));
+            }
+        }
+    }
+    // (the document goes into <defs>: only the <use> draws; an XML
+    // declaration or a doctype cannot stand there)
+    let body = src.trim_start();
+    let body = match body.find("<svg").or_else(|| body.find("<SVG")) {
+        Some(i) => &body[i..],
+        None => body,
+    };
+    Some(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" overflow="visible"><g style="{style}"><use href="{}"/></g><defs>{body}</defs></svg>"#,
+        escape(&format!("#{id}"))
+    ))
 }
 
 fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
@@ -665,7 +722,7 @@ mod tests {
         let Kind::ComponentTransfer { funcs, .. } = k[4] else { panic!() };
         assert_eq!(**funcs, [Transfer::Table(vec![0.0, 1.0]), Transfer::Discrete(vec![0.0, 0.5, 1.0]), Transfer::Linear { slope: 2.0, intercept: 0.1 }, Transfer::Gamma { amplitude: 2.0, exponent: 3.0, offset: 0.5 }]);
         assert_eq!(*k[5], Kind::Blend { input: Input::Result(4), input2: Input::Source, mode: Blend::ColorDodge });
-        assert_eq!(*k[6], Kind::Image { href: "map.png".into(), align: None, slice: false });
+        assert!(matches!(k[6], Kind::Image { href, align: None, slice: false, .. } if href == "map.png"));
         assert_eq!(g.prims[6].rect, [10.0, 10.0, 20.0, 20.0]);
         assert_eq!(*k[7], Kind::Morphology { input: Input::Result(6), dilate: true, radius: [2.0, 3.0] });
         assert!(matches!(k[8], Kind::ConvolveMatrix { order: [3, 3], divisor, target: [1, 1], edge: EdgeMode::Wrap, preserve_alpha: true, .. } if *divisor == 1.0));
@@ -688,5 +745,24 @@ mod tests {
         assert!(FilterDef::parse(src, "nope").is_none());
         assert!(FilterDef::parse(src, "g").is_none());
         assert!(FilterDef::parse("<svg", "f").is_none());
+    }
+
+    #[test]
+    fn an_fe_image_of_an_element() {
+        let src = r##"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><g fill="#ff0000" stroke-width="2" transform="scale(3)"><circle id="dot" cx="5" cy="5" r="4"/></g>
+            <filter id="f" x="0" y="0" width="1" height="1"><feImage href="#dot"/><feImage href="#dot" x="10" y="20"/></filter></svg>"##;
+        // the element in its user space: the box's corner, moved by x and y when they are given
+        let g = FilterDef::parse(src, "f").unwrap().resolve([5.0, 6.0, 100.0, 50.0], [800.0, 600.0], 0xff00_0000);
+        assert!(matches!(g.prims[0].kind, Kind::Image { at: [5.0, 6.0], .. }), "{:?}", g.prims[0].kind);
+        assert!(matches!(g.prims[1].kind, Kind::Image { at: [15.0, 26.0], .. }), "{:?}", g.prims[1].kind);
+        // a document that draws only the element, with what it inherits (not the transform)
+        let doc = image_element(src, "dot").unwrap();
+        assert!(doc.contains(r##"<g style="fill:#ff0000;stroke-width:2;"><use href="#dot"/></g>"##), "{doc}");
+        let items = crate::parse(&doc).unwrap().flat_items();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].fill, Some(crate::Paint::Color(0xffff_0000)));
+        assert_eq!(items[0].transform, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert!(image_element(src, "nope").is_none());
+        assert!(image_element(src, "f").is_none());
     }
 }
