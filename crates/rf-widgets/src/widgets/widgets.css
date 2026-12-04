@@ -236,10 +236,19 @@ check-label, radio-label, accordion-title, menu-title { line-clamp: 1; overflow:
 :where(button) > text, select-text { overflow: hidden; min-width: min-content }
 /* a time-picker cuts what is higher than it is (its ring is a shadow, outside: not cut) */
 time-picker { overflow: clip; overflow-clip-margin: border-box }
+/* A button and a select cut what is higher than they are at their border
+   box, above and below (their own ring and shadow are not cut; overflow-x
+   stays visible, so they keep the width of their text). Their text keeps
+   the height of its line and stays centered: a max-height on the text would
+   make the text box lower than its line when the page gives the control a
+   large padding (padding: 8px in a skin height of 28), and the line would
+   then hang out below the middle. */
+:where(button, select) { overflow-y: clip; overflow-clip-margin: border-box }
 /* With a large font, a text or an icon that is higher than its control
    (most controls have a fixed height) is cut at the control's content box
-   instead of running out above and below it. */
-:where(button) > text, check-label, radio-label, accordion-title, menu-title, select-text, .select-arrow,
+   instead of running out above and below it. (The parts of a checkbox,
+   toggle and radio have rings that a clip at the control would cut.) */
+check-label, radio-label, accordion-title, menu-title,
 combo-input, date-input, time-segment, time-separator { max-height: 100% }
 
 /* segmented: a thumb slides under the chosen segment (the segments are

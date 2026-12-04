@@ -240,3 +240,71 @@ fn dialogs_and_toasts_stay_inside_their_boxes() {
     }
     assert!(all.is_empty(), "{} problems:\n{}", all.len(), all.join("\n"));
 }
+
+/// The middle of the first line of a text node, on screen.
+fn line_middle(ui: &Ui, node: NodeId) -> Option<f32> {
+    let l = ui.layout(node)?;
+    let r = ui.screen_rect(node)?;
+    let line = l.text.as_ref()?.lines.first()?;
+    Some(r.y - l.rect.y + l.content.y + line.top + line.height / 2.0)
+}
+
+/// The text of a button sits in the middle beside its icon, also when the
+/// page gives the button a large padding (its line is then higher than the
+/// button's content box) and with a large font (the text is cut at the
+/// button, above and below alike). The same for a select and its arrow.
+/// Every skin, dark and light.
+#[test]
+fn a_button_text_is_centered_with_its_icon_in_every_skin() {
+    const ICON: &str = r#"<svg viewBox="0 0 24 24"><rect width="24" height="24" fill="currentColor"/></svg>"#;
+    let markup = r#"
+        <box style="flex-direction: column; padding: 20; gap: 10; align-items: flex-start">
+          <button id="plain"><svg id="plain-i" src="icon"/><text id="plain-t">Liked</text></button>
+          <button id="pad" class="pad"><svg id="pad-i" src="icon"/><text id="pad-t">Liked</text></button>
+          <button id="big" style="font-size: 24"><svg id="big-i" src="icon"/><text id="big-t">Liked</text></button>
+          <toolbar><button id="tool"><svg id="tool-i" src="icon"/><text id="tool-t">Star</text></button></toolbar>
+          <select id="sel" class="pad" value="a"><option value="a">Liked</option></select>
+        </box>"#;
+    // (as the showcase's "Icons styled by CSS": the padding is higher than the skin's button allows)
+    let css = ".pad { gap: 8px; align-items: center; padding: 8px 14px; border-radius: 999px } .pad > svg { width: 20px; height: 20px }";
+    let mut bad = Vec::new();
+    for skin_ in Skin::ALL {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let mut ui = Ui::with_threads(1);
+            ui.set_time(0.0);
+            rf_widgets::install(&mut ui, &rf_widgets::WidgetsInfo::unstyled()).unwrap();
+            skin::set(&mut ui, skin_).unwrap();
+            skin::set_scheme(&mut ui, scheme);
+            ui.add_svg("icon", ICON).unwrap();
+            ui.set_stylesheet("app", css).unwrap();
+            let root = ui.load_markup(markup).unwrap();
+            ui.set_root(root).unwrap();
+            let mut w = Widgets::new(&mut ui).unwrap();
+            for _ in 0..3 {
+                ui.update(500.0, 400.0);
+                w.frame(&mut ui);
+            }
+            ui.update(500.0, 400.0);
+            for id in ["plain", "pad", "big", "tool", "sel"] {
+                let what = format!("{} {} {id}", skin_.name(), scheme.class());
+                let one = |sel: String| ui.select(&sel).ok().and_then(|v| v.first().copied());
+                let (icon, text) = match id {
+                    "sel" => (one("#sel .select-arrow".into()), one("#sel select-text".into())),
+                    _ => (ui.find(&format!("{id}-i")), ui.find(&format!("{id}-t"))),
+                };
+                let b = ui.screen_rect(ui.find(id).unwrap()).unwrap();
+                let i = ui.screen_rect(icon.unwrap()).unwrap();
+                let Some(t) = line_middle(&ui, text.unwrap()) else {
+                    bad.push(format!("{what}: the text has no line"));
+                    continue;
+                };
+                let icon = i.y + i.height / 2.0;
+                let button = b.y + b.height / 2.0;
+                if (t - icon).abs() > 1.0 || (t - button).abs() > 1.0 {
+                    bad.push(format!("{what}: the line's middle is at {t}, the icon's at {icon}, the button's at {button}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad.join("\n"));
+}

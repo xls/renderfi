@@ -14307,7 +14307,13 @@ impl FrameState {
                         if leave & ROUND_SCROLL != 0 {
                             close_round_scroll(&mut dl, round_scrolls.pop().expect("pushed on entry"));
                         }
-                        dl.pop_clip_radii(crate::deco::clip_is_layer(&l.style.paint, &l.rect));
+                        if l.style.paint.clip {
+                            dl.pop_clip_radii(crate::deco::clip_is_layer(&l.style.paint, &l.rect));
+                        } else {
+                            // a clip along one axis (`axis_clip`) is a plain
+                            // clip, also in a box whose corners differ
+                            dl.pop_clip();
+                        }
                     }
                     if leave & POP_LAYER != 0 {
                         // the node's subtree is recorded: add it as a layer
