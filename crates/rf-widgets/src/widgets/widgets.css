@@ -233,6 +233,9 @@ radio:checked radio-dot { opacity: 1; transform: scale(1) }
    the control's box. (:where keeps the button rule weak.) */
 :where(button) > text, check-label, radio-label, accordion-title, menu-title, select-text {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
+/* a select and a time-picker cut what is higher than they are (their own
+   ring is a shadow, outside: not cut) */
+select, time-picker { overflow: clip; overflow-clip-margin: border-box }
 /* With a large font, a text or an icon that is higher than its control
    (most controls have a fixed height) is cut at the control's content box
    instead of running out above and below it. */
