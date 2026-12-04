@@ -428,26 +428,45 @@ toast-close:hover { color: var(--rf-fg, #d8dbe0); background-color: var(--rf-but
 /* A pile: toasts of one group. Closed (stacked), the newest lies on top
    and the next two peek out below it as thin edges; a count shows how
    many it holds. Open (expanded), it is a list, newest first, with a
-   header (its title, Show less, Clear all). */
+   header above it (its title, Show less, Clear all), each a pill that is
+   readable over any background. */
 toast-group { position: relative; gap: 8 }
 toast-group > toast { z-index: 2 }
 toast-group.stacked { margin: 0 0 7 0 }
 toast-group.stacked.deep { margin: 0 0 13 0 }
+toast-group.expanded { margin: 36 0 0 0 }
 toast-group.stacked > toast.behind { position: absolute; left: 0; right: 0; top: 0; bottom: 0; z-index: 1; overflow: hidden; transform: translateY(7px) scale(0.95) }
 toast-group.stacked > toast.behind-2 { z-index: 0; transform: translateY(13px) scale(0.9) }
 toast-group.stacked > toast.behind-far { z-index: 0; opacity: 0; transform: translateY(13px) scale(0.9) }
 toast-group.stacked > toast.behind > * { opacity: 0 }
-/* a toast that leaves a closed pile does not push the others aside */
-toast-group:not(.expanded) > toast.closing { position: absolute; left: 0; right: 0; top: 0; z-index: 3 }
+/* a toast that leaves takes no room: the others move into its place */
+toast-stack > toast.closing { position: absolute }
+toast-group > toast.closing { position: absolute; left: 0; right: 0; top: 0; z-index: 3 }
 toast-count { position: absolute; top: -6; right: -6; z-index: 4; min-width: 18; height: 18; padding: 0 5; border-radius: 9; visibility: hidden;
               background-color: var(--rf-accent, #4a8cff); color: var(--rf-accent-fg, #ffffff); font-size: 11; font-weight: bold; text-align: center }
 toast-group.stacked > toast-count { visibility: visible }
-toast-group-head { display: none; gap: 6; padding: 0 2 }
-toast-group.expanded > toast-group-head { display: flex }
-toast-group-title { font-weight: bold; color: var(--rf-fg, #d8dbe0) }
-toast-less, toast-clear { padding: 2 10; border-radius: 10; background-color: var(--rf-popup, var(--rf-panel, #26282d)); color: var(--rf-fg, #d8dbe0);
-                          box-shadow: var(--rf-toast-shadow, 0 6px 18px rgba(0, 0, 0, 0.4)) }
+toast-group-head { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); gap: 6; opacity: 0; visibility: hidden; pointer-events: none }
+toast-group.expanded > toast-group-head { opacity: 1; visibility: visible; pointer-events: auto }
+toast-group-title { flex-grow: 0; margin: 0 auto 0 0; font-weight: bold }
+[dir=rtl] toast-group-title { margin: 0 0 0 auto }
+toast-group-title, toast-less, toast-clear { padding: 2 10; border-radius: 10; background-color: var(--rf-popup, var(--rf-panel, #26282d)); color: var(--rf-fg, #d8dbe0);
+                                             box-shadow: var(--rf-toast-shadow, 0 6px 18px rgba(0, 0, 0, 0.4)) }
 toast-less:hover, toast-clear:hover { background-color: var(--rf-button-hover, #454953) }
+/* Motion: when a toast comes or goes or a pile opens or closes, the
+   widget springs the toasts and piles from their old places to the new
+   ones (motion values; --rf-toast-spring-stiffness and -damping). The
+   cards behind a pile grow and shrink with a transition, and the header
+   fades. A skin sets the time and the easing. */
+toast-stack { --rf-toast-move-time: 300ms; --rf-toast-move-easing: cubic-bezier(0.2, 0.9, 0.3, 1) }
+toast-group > toast { transition: transform var(--rf-toast-move-time) var(--rf-toast-move-easing) }
+toast-group > toast > * { transition: opacity 200ms ease-out }
+toast-group-head { transition: opacity 200ms ease-out, visibility 200ms }
+toast-stack .dragging { transition: none }
+/* less motion: no slides; a toast goes at once */
+@media (prefers-reduced-motion: reduce) {
+  :root { --rf-toast-close-time: 0 }
+  toast-stack, toast-stack * { animation: none !important; transition: none !important }
+}
 
 /* combo-box and date-picker: a field with a button. A page of the HTML preset
    sets --rf-field-height: auto (also for the number field and the time-picker:

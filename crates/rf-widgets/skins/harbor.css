@@ -394,11 +394,13 @@ toast-group.stacked > toast.behind { transform: translateY(8px) scale(0.94) }
 toast-group.stacked > toast.behind-2, toast-group.stacked > toast.behind-far { transform: translateY(15px) scale(0.88) }
 toast-count { top: -5; right: -5; background-color: var(--rf-toast-glass); color: var(--rf-fg); backdrop-filter: var(--rf-sheet-filter);
               box-shadow: var(--rf-sheet-edge), 0 1px 4px rgba(0, 0, 0, 0.3) }
-toast-group-head { padding: 0 4 }
-toast-group-title { font-size: 15; font-weight: bold }
-toast-less, toast-clear { padding: 3 10; border-radius: 12; font-size: 12; background-color: var(--rf-toast-glass); backdrop-filter: var(--rf-sheet-filter);
+toast-group.expanded { margin: 40 0 0 0 }
+/* the motion of macOS's notification center: a quick start, a soft end */
+toast-stack { --rf-toast-move-time: 350ms; --rf-toast-move-easing: cubic-bezier(0.32, 0.72, 0, 1); --rf-toast-spring-stiffness: 300; --rf-toast-spring-damping: 35 }
+toast-group-title, toast-less, toast-clear { padding: 3 10; border-radius: 12; font-size: 12; background-color: var(--rf-toast-glass); backdrop-filter: var(--rf-sheet-filter);
                           box-shadow: var(--rf-sheet-edge), 0 1px 4px rgba(0, 0, 0, 0.25) }
 toast-less:hover, toast-clear:hover { background-color: var(--rf-toast-glass); color: var(--rf-fg) }
+toast-group-title { font-size: 13 }
 
 /* ---- calendar ---------------------------------------------------------------- */
 

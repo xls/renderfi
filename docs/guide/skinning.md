@@ -258,6 +258,8 @@ What the widgets' code needs to know is a CSS variable. The code reads it when s
 | `--rf-dialog-close-time` | `120ms` | how long the closing animation of a dialog runs. Set it together with the animation of `dialog.closing` |
 | `--rf-toast-close-time` | `160ms` | the same for `toast.closing` |
 | `--rf-toast-placement` | `bottom-right` | where the toasts show when the toaster has no `placement`: `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right`. `Harbor` sets `top-right`. A media query can change it (see [Toasts](widgets.md#toasts)) |
+| `--rf-toast-spring-stiffness`, `--rf-toast-spring-damping` | `260`, `33` | the spring that moves toasts and piles to new places (a toast comes or goes, a pile opens or closes) |
+| `--rf-toast-move-time`, `--rf-toast-move-easing` | `300ms`, `cubic-bezier(0.2, 0.9, 0.3, 1)` | how the cards behind a pile grow into the list and shrink back |
 | `--rf-toast-fling-speed` | `500` | a swipe faster than this (px/s) closes a toast however far it moved |
 | `--rf-dock-ghost-offset` | `12` | distance of a dragged dock tab from the pointer |
 | `--rf-tree-expand-time`, `--rf-tree-expand-easing` | `150ms`, `ease-out` | the slide of a tree-view item that opens or closes. `0`: no slide |
