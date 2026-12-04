@@ -367,6 +367,8 @@ const PROBES: &[Probe] = &[
     ),
     // a modal dialog stays open on a press outside it (showModal; only closedby="any" closes it so)
     probe("dialog-press-outside.rfml", 400.0, 300.0, &["#keep w > 0", "#keep h > 0"]).then(press_outside_dialog),
+    // a number input takes the font of a text input, not the widget's small monospace one (Chromium: the same size, 13.333px)
+    probe("number-input-page-font.rfml", 500.0, 100.0, &["#n fs = #t fs", "#n fs = 20"]),
     // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
     // is not read by the built-in checkbox: its theme variables are
     // --rf-*. No warning; the box keeps the light skin's accent.

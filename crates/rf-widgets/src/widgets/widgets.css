@@ -120,7 +120,10 @@ ruler-badge { border-radius: 3; font-size: 10; font-family: mono; background-col
 
 /* number field */
 number-field { height: var(--rf-field-height, 20); border-radius: 4; background-color: var(--rf-field, #1b1d21); border-width: 1; border-color: var(--rf-line, #3a3d44);
-               font-family: mono; font-size: 11 }
+               font-variant-numeric: tabular-nums }
+/* the small monospace numbers of an app's field; a number input of a web
+   page (type="number", the HTML preset) takes the page's font, as a text input */
+number-field:where(:not([type=number])) { font-family: mono; font-size: 11 }
 number-field:hover { background-color: var(--rf-button, #383b42) }
 number-field:focus, number-field.editing { border-color: var(--rf-accent, #4a8cff) }
 number-arrow { border-radius: 3; color: var(--rf-muted, #9aa0aa); background-color: var(--rf-button, #383b42); opacity: 0 }
