@@ -377,6 +377,11 @@ fn widgets_from_c_have_the_skin_and_the_dock_drag_preview() {
         let (bad, badl) = s("button { color: }}}");
         assert_eq!(rfSetSkinCss(ctx, bad, badl), RF_ERROR_PARSE);
         assert_eq!(computed(ctx, "dock-tabs", "background-color").integer as u32, 0xFFDF_E2E8, "a bad sheet changes nothing");
+        // a setting of a skin: the glass of Liquid Glass, tinted
+        assert_eq!(rfSetSkin(ctx, RF_SKIN_LIQUID_GLASS), RF_SUCCESS);
+        assert_eq!(rfSetSkinSetting(ctx, RF_SKIN_SETTING_GLASS_CLARITY, 0.0), RF_SUCCESS, "{}", last_error());
+        assert_eq!(rfSetSkinSetting(ctx, RF_SKIN_SETTING_GLASS_CLARITY, f32::NAN), RF_ERROR_INVALID_ARGUMENT);
+        assert_eq!(rfSetSkinSetting(ctx, 99, 0.5), RF_ERROR_INVALID_ARGUMENT);
         rfDestroyContext(ctx);
     }
 }

@@ -243,6 +243,7 @@ typedef struct RfPluginApi {
     PFN_rfTerminalGetText rfTerminalGetText;
     PFN_rfTerminalFind rfTerminalFind;
     PFN_rfSetSkinScheme rfSetSkinScheme;
+    PFN_rfSetSkinSetting rfSetSkinSetting;
     PFN_rfDataGridSetColumnTemplate rfDataGridSetColumnTemplate;
     PFN_rfTreeClear rfTreeClear;
     PFN_rfTreeAddItem rfTreeAddItem;
@@ -650,6 +651,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfTerminalGetText = (PFN_rfTerminalGetText)pContext->getProcAddress("rfTerminalGetText", 17);
     rf_plugin_api.rfTerminalFind = (PFN_rfTerminalFind)pContext->getProcAddress("rfTerminalFind", 14);
     rf_plugin_api.rfSetSkinScheme = (PFN_rfSetSkinScheme)pContext->getProcAddress("rfSetSkinScheme", 15);
+    rf_plugin_api.rfSetSkinSetting = (PFN_rfSetSkinSetting)pContext->getProcAddress("rfSetSkinSetting", 16);
     rf_plugin_api.rfDataGridSetColumnTemplate = (PFN_rfDataGridSetColumnTemplate)pContext->getProcAddress("rfDataGridSetColumnTemplate", 27);
     rf_plugin_api.rfTreeClear = (PFN_rfTreeClear)pContext->getProcAddress("rfTreeClear", 11);
     rf_plugin_api.rfTreeAddItem = (PFN_rfTreeAddItem)pContext->getProcAddress("rfTreeAddItem", 13);
@@ -1049,6 +1051,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfTerminalGetText rf_plugin_api.rfTerminalGetText
 #define rfTerminalFind rf_plugin_api.rfTerminalFind
 #define rfSetSkinScheme rf_plugin_api.rfSetSkinScheme
+#define rfSetSkinSetting rf_plugin_api.rfSetSkinSetting
 #define rfDataGridSetColumnTemplate rf_plugin_api.rfDataGridSetColumnTemplate
 #define rfTreeClear rf_plugin_api.rfTreeClear
 #define rfTreeAddItem rf_plugin_api.rfTreeAddItem

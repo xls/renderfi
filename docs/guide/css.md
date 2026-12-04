@@ -2446,6 +2446,8 @@ Give the node a background that is transparent or nearly: the background is draw
 
 The app sets `--light` from the pointer's place or from the sensor (`ui.set_css_var(root, "--light", Some("120deg"))`). A glass whose light turns does not blur its backdrop again: only the one draw of the glass changes.
 
+**Clear or tinted.** The same way, one number can make all glass clearer or more frosted, like the Clear and Tinted choice of macOS 26. The Liquid Glass skin does this with `--rf-glass-clarity` (see [Skinning](skinning.md)): an `@property` of syntax `"<number>"`, and each fill, tint, `blur()`, `saturate()`, `glass-highlight` and `glass-refraction` is its value times a factor made from it with `calc()`. A fill reads `rgb(from #2a2a2c80 r g b / calc(alpha * var(--k)))`. Math works inside the filter functions too: `blur(calc(24px * var(--k)))`.
+
 **Glass that flows together.** `glass-merge` on a container makes its children with the material one glass. The renderer joins the shapes of the children with a smooth union. Two children that are closer than the length flow into each other like drops, and they part again when they move apart. Animate the children with `translate`, `scale` or the layout: the group takes each child's box where it is drawn in that frame.
 
 ```css

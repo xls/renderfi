@@ -29,6 +29,11 @@
        (in a narrow window it is narrower, by the window, not by its text) */
     #perf { font-family: mono; font-size: 11; color: var(--rf-muted); font-variant-numeric: tabular-nums;
             width: 240; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+    /* the Glass control of the Liquid Glass skin: Clear or Tinted and a
+       slider between them; only with that skin (the class on) */
+    #glass { display: none; flex-direction: row; align-items: center; gap: 6; flex-shrink: 0 }
+    #glass.on { display: flex }
+    #glass-clarity { width: 72 }
     /* the copy button: its icon (the look of the bar buttons is below, with #tools) */
     #copycss { flex-shrink: 0 }
     #copycss > svg {
@@ -68,6 +73,12 @@
       /* the speed and stress labels go (the controls have tooltips), the slider is shorter */
       #speed-label, #stress-label { display: none }
       #speed { width: 80 }
+      /* the Glass control (Liquid Glass): no label, a shorter slider, and
+         Copy CSS shows its icon only (they have tooltips), so the skin
+         switch still fits */
+      #glass-label { display: none }
+      #glass-clarity { width: 56 }
+      #glass.on + #copycss > text { display: none }
     }
     @media (max-width: 1100px) {
       /* the less important buttons show their icons only (their tooltips name them) */
@@ -122,6 +133,12 @@
                 border-width: 1 0 0 0; border-color: var(--rf-line) }
     #nav-look > #skin-pick { flex-grow: 1; min-height: 44 }
     #nav-look > #copycss { min-width: 44; min-height: 44; justify-content: center }
+    /* the Glass control: a row of its own under the skin, with its label
+       and a slider that takes the rest of the row */
+    #nav-look > #glass.on { flex-basis: 100%; gap: 10 }
+    #nav-look #glass-label { display: flex; font-size: 13 }
+    #nav-look #glass-mode { min-height: 32 }
+    #nav-look #glass-clarity { flex-grow: 1; width: auto }
     /* a finger needs rows of 44 px, and larger text */
     @media (max-width: 720px), (pointer: coarse) {
       #side demo-link { min-height: 44; font-size: 15 }
@@ -213,6 +230,14 @@
       <segment value="liquid-glass" tooltip="Harbor with menus, sheets, toasts and bars of glass"><text>Liquid Glass</text></segment>
       <segment value="platform" tooltip="The skin made for this system: Harbor on macOS, Slate on Windows, else Default"><text>Platform</text></segment>
     </segmented>
+    <box id="glass" role="group" label="Glass">
+      <text id="glass-label" class="muted small">Glass</text>
+      <segmented id="glass-mode" value="clear" on-change="app.glass-mode" label="Glass">
+        <segment value="clear" tooltip="Clear glass: more of the content shows through"><text>Clear</text></segment>
+        <segment value="tinted" tooltip="Tinted glass: more frost and tint, easier to read"><text>Tinted</text></segment>
+      </segmented>
+      <slider id="glass-clarity" min="0" max="1" step="0.05" value="0.7" on-change="app.glass-clarity" label="Glass clarity" tooltip="How clear the glass is: 0 tinted, 1 clear"/>
+    </box>
     <button id="copycss" on-click="app.copycss" tooltip="Copy the CSS of this skin"><svg/><text>Copy CSS</text></button>
     <toggle id="dark" checked on-change="app.scheme">Dark</toggle>
   </box>
@@ -279,7 +304,7 @@
   </box>
 
   <!-- The list of demos on a narrow screen (a phone): the app moves #side
-       into this drawer, and Copy CSS and Dark into #nav-look, while the
+       into this drawer, and Glass, Copy CSS and Dark into #nav-look, while the
        window is narrow (see NARROW in lib.rs). The skin switch of the
        header is too wide there: a select takes its place. -->
   <drawer id="nav" side="left" modal title="Demos">

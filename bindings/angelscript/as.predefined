@@ -603,6 +603,11 @@ enum TerminalMode {
     RF_TERMINAL_MODE_PROCESS = 1,
 }
 
+// A setting of a skin: a number that the skin's CSS reads from a variable on the root (rf_widgets::skin::Setting). A skin that does not have the setting ignores it.
+enum SkinSetting {
+    RF_SKIN_SETTING_GLASS_CLARITY = 0,
+}
+
 // What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
 enum TreeEventType {
     RF_TREE_EVENT_NONE = 0,
@@ -1670,6 +1675,8 @@ class UiStyles {
     void setSkinCss(const string &in css);
     // Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
     bool setSkinScheme(SkinScheme scheme);
+    // Change a setting of the skin for the whole app: sets its CSS variable on the root node, so every rule that reads it follows (a change of the glass clarity moves in a short transition). The value is kept in the setting's range. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.
+    bool setSkinSetting(SkinSetting setting, float value);
 }
 
 // Files, images, SVGs, drawings and markup components: where they come from and the image cache.

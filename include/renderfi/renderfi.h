@@ -1673,6 +1673,12 @@ typedef struct RfTerminalFindInfo {
     RfTerminalFindFlags flags;
 } RfTerminalFindInfo;
 
+/* A setting of a skin: a number that the skin's CSS reads from a variable on the root (rf_widgets::skin::Setting). A skin that does not have the setting ignores it. */
+typedef enum RfSkinSetting {
+    RF_SKIN_SETTING_GLASS_CLARITY = 0, /* How clear the glass of RF_SKIN_LIQUID_GLASS is, from 0 (tinted: thick fills and frost, best for reading) to 1 (clear: thin fills, less blur, more refraction). The default, 0.7, is the Clear look of macOS 26. The variable --rf-glass-clarity. */
+    RF_SKIN_SETTING_MAX_ENUM = 0x7FFFFFFF
+} RfSkinSetting;
+
 /* What happened in a tree-view, for the action it just sent (rfTreeGetEvent). */
 typedef enum RfTreeEventType {
     RF_TREE_EVENT_NONE = 0, /* No event yet. */
@@ -3652,6 +3658,7 @@ typedef RfResult (RF_CALL *PFN_rfTerminalGetInfo)(RfContext context, RfNode node
 typedef RfResult (RF_CALL *PFN_rfTerminalGetText)(RfContext context, RfNode node, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfTerminalFind)(RfContext context, RfNode node, const RfTerminalFindInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfSetSkinScheme)(RfContext context, RfSkinScheme scheme);
+typedef RfResult (RF_CALL *PFN_rfSetSkinSetting)(RfContext context, RfSkinSetting setting, float value);
 typedef RfResult (RF_CALL *PFN_rfDataGridSetColumnTemplate)(RfContext context, RfNode grid, uint32_t column, const char* type, size_t typeLength, const char* props, size_t propsLength);
 typedef RfResult (RF_CALL *PFN_rfTreeClear)(RfContext context, RfNode tree, uint32_t toggleCount);
 typedef RfResult (RF_CALL *PFN_rfTreeAddItem)(RfContext context, RfNode tree, uint32_t parent, const char* label, size_t labelLength, uint32_t* pItem);
@@ -4818,6 +4825,11 @@ RF_API RfResult RF_CALL rfTerminalFind(RfContext context, RfNode node, const RfT
 
 /* Show the dark or the light side of the skin: the class 'dark' or 'light' on the root node. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. [thread: owner] [feature: widgets] [may return RF_EMPTY] */
 RF_API RfResult RF_CALL rfSetSkinScheme(RfContext context, RfSkinScheme scheme);
+
+/* Change a setting of the skin for the whole app: sets its CSS variable on the root node, so every rule that reads it follows (a change of the glass clarity moves in a short transition). The value is kept in the setting's range. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet. [thread: owner] [feature: widgets] [may return RF_EMPTY]
+ * value (in): The new value, in the setting's range (0 to 1 for the glass clarity).
+ */
+RF_API RfResult RF_CALL rfSetSkinSetting(RfContext context, RfSkinSetting setting, float value);
 
 /* Show a column of a data-grid with template cells: every cell in view is a real node of a type (a markup component from rfLoadComponents, or a widget such as checkbox or progress) whose props come from the row, written as 'name:col(0) done:col(2) progress:value index:row label:'Done'' (col(N): a column of the row; value: the column's own cell; row: the row number; quoted text or a number: always that value). Only the rows in view have nodes; scrolling reuses them. A change the user makes in a cell goes back to the column the prop is bound to, with the grid's on-change action. An empty type uses the markup inside the grid's <grid-template column=N> child; a NULL type shows the column as its own kind again. Needs rfEnableWidgets. The same as rf_widgets::datagrid::set_column_template in Rust. RF_ERROR_PARSE when the props cannot be read. [thread: owner] [feature: widgets]
  * grid (in): A data-grid node.

@@ -73,7 +73,13 @@ pub const NARROW: &str = "(max-width: 720px)";
 const NARROW_SIGNAL: &str = "showcase.narrow";
 /// The nodes that go into the drawer `#nav` on a narrow screen, and the
 /// node they go into.
-const NARROW_MOVES: [(&str, &str); 3] = [("side", "nav"), ("copycss", "nav-look"), ("dark", "nav-look")];
+const NARROW_MOVES: [(&str, &str); 4] = [("side", "nav"), ("copycss", "nav-look"), ("dark", "nav-look"), ("glass", "nav-look")];
+/// The glass clarity of the choice "Clear" of the Glass control (the
+/// skin's default, the Clear look of macOS 26) and of "Tinted".
+const GLASS_CLEAR: f32 = 0.7;
+const GLASS_TINTED: f32 = 0.0;
+/// The Glass control shows "Clear" from this clarity up.
+const GLASS_CLEAR_FROM: f32 = 0.35;
 
 /// Something only the window can do. (Copy and paste in the editors need
 /// nothing here: the window's `AppWindow` serves the clipboard.)
@@ -186,6 +192,8 @@ pub struct Showcase {
     /// The name of the chosen skin in the switch: a skin's name, or
     /// `platform` (the skin made for the running system).
     skin_choice: String,
+    /// How clear the glass of Liquid Glass is (the Glass control).
+    glass: f32,
     /// The window is narrow ([`NARROW`]): the list is in the drawer.
     narrow: bool,
     /// The nodes moved into the drawer, with their parent and their place
@@ -311,11 +319,13 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
         extras,
         parity: parity_demo::ParityDemo::default(),
         skin_choice: skin_choice.to_string(),
+        glass: GLASS_CLEAR,
         narrow: false,
         homes: Vec::new(),
         show_choice: false,
     };
     show.set_reduced(ui, reduced);
+    show.show_glass_control(ui);
     show.assist.attach(ui, show.nodes.css, rf_complete::Language::Css);
     show.assist.attach(ui, show.nodes.markup, rf_complete::Language::Markup);
     // what this build has: the demos that wait for work are checked once
@@ -498,7 +508,38 @@ impl Showcase {
         if let Some(n) = ui.find("dark") {
             let _ = check::set_checked(ui, n, scheme == Scheme::Dark);
         }
+        self.show_glass_control(ui);
         true
+    }
+
+    /// The Glass control (Clear or Tinted, and a slider) shows only with
+    /// the Liquid Glass skin.
+    fn show_glass_control(&self, ui: &mut Ui) {
+        if let Some(n) = ui.find("glass") {
+            let _ = ui.set_class(n, "on", self.skin == Skin::LiquidGlass);
+        }
+    }
+
+    /// How clear the glass of Liquid Glass is: 0 tinted, 1 clear (the
+    /// variable `--rf-glass-clarity` on the root). The Glass control
+    /// follows.
+    pub fn set_glass(&mut self, ui: &mut Ui, clarity: f32) {
+        self.glass = clarity.clamp(0.0, 1.0);
+        skin::set_setting(ui, skin::Setting::GlassClarity, self.glass);
+        let mode = if self.glass >= GLASS_CLEAR_FROM { "clear" } else { "tinted" };
+        if let Some(n) = ui.find("glass-mode") {
+            let _ = radio::set_value(ui, n, mode);
+        }
+        if let Some(n) = ui.find("glass-clarity")
+            && (slider::value(ui, n) as f32 - self.glass).abs() > 1e-4
+        {
+            let _ = slider::set_value(ui, n, self.glass as f64);
+        }
+    }
+
+    /// How clear the glass is now ([`Showcase::set_glass`]).
+    pub fn glass(&self) -> f32 {
+        self.glass
     }
 
     /// Things for the window to do (the clipboard, the profiler).
@@ -921,6 +962,15 @@ impl Showcase {
                 let name = if ui.find("skin-pick") == Some(a.node) { select::value(ui, a.node) } else { radio::value(ui, a.node) };
                 self.set_skin(ui, &name, self.scheme);
             }
+            // the Glass control of Liquid Glass: Clear or Tinted, or the slider
+            ("app.glass-mode", "change") => {
+                let clarity = if radio::value(ui, a.node) == "tinted" { GLASS_TINTED } else { GLASS_CLEAR };
+                self.set_glass(ui, clarity);
+            }
+            ("app.glass-clarity", "change") => {
+                let v = slider::value(ui, a.node) as f32;
+                self.set_glass(ui, v);
+            }
             ("app.copycss", "click") => {
                 // the skin on show (Platform: the skin it chose), as the window's clipboard text
                 let css = self.skin.css();
@@ -975,7 +1025,7 @@ impl Showcase {
     }
 
     /// The window is narrow ([`NARROW`]) or no longer: the list of demos
-    /// and the skin switch, Copy CSS and Dark go into the drawer `#nav`,
+    /// and the skin switch, Glass, Copy CSS and Dark go into the drawer `#nav`,
     /// or back to their places. The rest of the narrow layout is CSS (the
     /// `@media` rules of showcase.rfml).
     fn set_narrow(&mut self, ui: &mut Ui, narrow: bool) {

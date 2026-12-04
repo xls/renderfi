@@ -1403,6 +1403,9 @@ fn rfTerminalGetInfo(RfContext, RfNode, RfTerminalInfo*) -> RfResult
 fn rfTerminalGetText(RfContext, RfNode, const char**, size_t*) -> RfResult
 fn rfTerminalFind(RfContext, RfNode, const RfTerminalFindInfo*) -> RfResult
 fn rfSetSkinScheme(RfContext, RfSkinScheme) -> RfResult
+enum RfSkinSetting
+  RF_SKIN_SETTING_GLASS_CLARITY 0
+fn rfSetSkinSetting(RfContext, RfSkinSetting, float) -> RfResult
 fn rfDataGridSetColumnTemplate(RfContext, RfNode, uint32_t, const char*, size_t, const char*, size_t) -> RfResult
 enum RfTreeEventType
   RF_TREE_EVENT_NONE 0

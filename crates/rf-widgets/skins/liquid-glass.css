@@ -19,15 +19,67 @@
    the device sets --rf-glass-light-angle on the root. The fills over the
    glass (--rf-menu-liquid, --rf-sheet-liquid, --rf-toast-liquid,
    --rf-bar-liquid) are clearer than Harbor's fills over a plain blur.
-   With `prefers-reduced-transparency` or `prefers-contrast: more` there
-   is no glass: the parts are opaque, as in Harbor. */
+   --rf-glass-clarity (0 to 1) is how clear all the glass is: see "how
+   clear the glass is" below.
+   With `prefers-reduced-transparency` there is no glass: the parts are
+   opaque, as in Harbor. With `prefers-contrast: more` the glass stays,
+   but less clear. */
+
+/* ---- how clear the glass is -------------------------------------------------
+
+   --rf-glass-clarity is how liquid the glass is, from 0 to 1, like the
+   choice of Clear or Tinted glass in macOS 26 and iOS 26. At 1 the glass
+   is clearest: thin fills and tints, less blur, more color, a bright rim
+   that bends the most. At 0 it is tinted: thick fills, deep frost, a soft
+   rim, so that text reads best. The default, 0.7, is the "Clear" look.
+   Set it on the root (rf_widgets::skin::set_setting does that), or on a
+   node with the class dark or light for that subtree. A change moves in
+   a short transition.
+
+   The glass of every part gets its numbers from the factors here: each
+   fill, tint, blur, saturation, highlight and refraction below is its
+   value at 0.7 times one of them. At 0.7 every factor is 1. Change a
+   factor to change how all the glass follows the knob. */
+
+@property --rf-glass-clarity { syntax: "<number>"; inherits: true; initial-value: 0.7 }
+:root { transition: --rf-glass-clarity 250ms ease-out }
+:root, .dark, .light {
+  /* the clarity in use (prefers-contrast: more lowers it, below) */
+  --rf-glass-clear: clamp(0, var(--rf-glass-clarity), 1);
+  /* fills: thicker as the glass gets less clear */
+  --rf-glass-fill: calc(1 + (0.7 - var(--rf-glass-clear)));
+  /* the tint: thicker as the glass gets less clear, but never thinner
+     than at 0.7 (the floor that keeps text readable on the parts with no
+     fill, like segmented controls, over a busy backdrop) */
+  --rf-glass-tinted: max(1, var(--rf-glass-fill));
+  /* how much the tint adapts to the backdrop: as the tint, and more in
+     glass clearer than 0.7, whose fills are thin (over a white page a
+     dark glass stays dark) */
+  --rf-glass-adapting: calc(var(--rf-glass-tinted) + max(0, var(--rf-glass-clear) - 0.7));
+  /* the blur of the backdrop: deeper frost as the glass gets less clear */
+  --rf-glass-frost: calc(1 + (0.7 - var(--rf-glass-clear)) * 0.6);
+  /* the saturation of the backdrop: more color in clear glass */
+  --rf-glass-vivid: calc(1 + (var(--rf-glass-clear) - 0.7) * 0.4);
+  /* the bright line of the rim */
+  --rf-glass-shine: calc(1 + (var(--rf-glass-clear) - 0.7) * 0.8);
+  /* how far the rim bends, and its color fringe */
+  --rf-glass-bend: calc(1 + (var(--rf-glass-clear) - 0.7));
+  /* the blur of Harbor's glass (the filter of every glass part) */
+  --rf-menu-filter: blur(calc(24px * var(--rf-glass-frost))) saturate(calc(2 * var(--rf-glass-vivid)));
+  --rf-sheet-filter: blur(calc(30px * var(--rf-glass-frost))) saturate(calc(1.8 * var(--rf-glass-vivid)));
+}
 
 /* ---- variables: dark, then light ------------------------------------------- */
 
+/* (each fill is its color at clarity 0.7, with the alpha times --rf-glass-fill) */
 :root, .dark {
-  --rf-glass-refraction: 0.55; --rf-glass-edge: 10px; --rf-glass-dispersion: 0.12; --rf-glass-highlight: 0.5;
-  --rf-glass-light-angle: -45deg; --rf-glass-shade: 0.25; --rf-glass-adapt: 0.55; --rf-glass-tint: #1c1c1e40;
-  --rf-menu-liquid: #2a2a2c80; --rf-sheet-liquid: #2b2b2d99; --rf-toast-liquid: #2b2b2d8c; --rf-bar-liquid: #3a3a3c59;
+  --rf-glass-refraction: calc(0.55 * var(--rf-glass-bend)); --rf-glass-edge: 10px; --rf-glass-dispersion: calc(0.12 * var(--rf-glass-bend));
+  --rf-glass-highlight: calc(0.5 * var(--rf-glass-shine)); --rf-glass-light-angle: -45deg; --rf-glass-shade: 0.25;
+  --rf-glass-adapt: calc(0.55 * var(--rf-glass-adapting)); --rf-glass-tint: rgb(from #1c1c1e40 r g b / calc(alpha * var(--rf-glass-tinted)));
+  --rf-menu-liquid: rgb(from #2a2a2c80 r g b / calc(alpha * var(--rf-glass-fill)));
+  --rf-sheet-liquid: rgb(from #2b2b2d99 r g b / calc(alpha * var(--rf-glass-fill)));
+  --rf-toast-liquid: rgb(from #2b2b2d8c r g b / calc(alpha * var(--rf-glass-fill)));
+  --rf-bar-liquid: rgb(from #3a3a3c59 r g b / calc(alpha * var(--rf-glass-fill)));
   /* alerts and sheets: the glass of the buttons that are not the default, the
      default button's tinted glass, the text field's clear well */
   --rf-alert-button: #ffffff1f; --rf-alert-button-press: #ffffff38; --rf-alert-button-fg: #ffffffeb;
@@ -36,8 +88,11 @@
   --rf-alert-field: #0000002e; --rf-alert-field-edge: inset 0 0 0 0.5px #ffffff2e; --rf-alert-message: #ffffffc7;
 }
 .light {
-  --rf-glass-highlight: 0.7; --rf-glass-shade: 0.12; --rf-glass-tint: #ffffff40;
-  --rf-menu-liquid: #f4f4f68c; --rf-sheet-liquid: #f6f6f8a6; --rf-toast-liquid: #f6f6f899; --rf-bar-liquid: #ffffff66;
+  --rf-glass-highlight: calc(0.7 * var(--rf-glass-shine)); --rf-glass-shade: 0.12; --rf-glass-tint: rgb(from #ffffff40 r g b / calc(alpha * var(--rf-glass-tinted)));
+  --rf-menu-liquid: rgb(from #f4f4f68c r g b / calc(alpha * var(--rf-glass-fill)));
+  --rf-sheet-liquid: rgb(from #f6f6f8a6 r g b / calc(alpha * var(--rf-glass-fill)));
+  --rf-toast-liquid: rgb(from #f6f6f899 r g b / calc(alpha * var(--rf-glass-fill)));
+  --rf-bar-liquid: rgb(from #ffffff66 r g b / calc(alpha * var(--rf-glass-fill)));
   --rf-alert-default: color-mix(in srgb, var(--rf-accent) 88%, transparent); --rf-alert-default-press: color-mix(in srgb, var(--rf-accent-press) 92%, transparent);
   --rf-alert-button: #ffffffc7; --rf-alert-button-press: #ffffff; --rf-alert-button-fg: #1d1d1f;
   --rf-alert-button-edge: 0 0 0 0.5px #0000001f, 0 1px 2px #0000001a;
@@ -197,7 +252,17 @@ toast:active, segmented:active, tab-strip:active { glass-highlight: calc(var(--r
 
 /* ---- less glass ------------------------------------------------------------- */
 
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+/* More contrast: the glass stays, at a third of the clarity the app set.
+   (Harbor makes its glass opaque here and takes the blur away: the glass
+   of this skin gets its blur back.) */
+@media (prefers-contrast: more) {
+  :root, .dark, .light { --rf-glass-clear: calc(clamp(0, var(--rf-glass-clarity), 1) * 0.3) }
+  popup, native-popup, native-popup-details, .popover, .command-palette { backdrop-filter: var(--rf-menu-filter) }
+  dialog, drawer, toast, dock-float { backdrop-filter: var(--rf-sheet-filter) }
+}
+
+/* Less transparency: no glass, whatever the clarity; the parts are opaque. */
+@media (prefers-reduced-transparency: reduce) {
   popup, native-popup, native-popup-details, .popover, .command-palette, dialog, drawer, toast, dock-float, .titlebar, toolbar, tab-strip, segmented { material: none }
   toast-close, toast-count, toast-group-title, toast-less, toast-clear { material: none; background-color: var(--rf-popup) }
   popup, native-popup, native-popup-details, .popover, .command-palette, dialog, drawer, toast, dock-float { background-color: var(--rf-popup) }
@@ -227,7 +292,7 @@ toast:active, segmented:active, tab-strip:active { glass-highlight: calc(var(--r
   /* rows: a veil under the pointer, the selection is a capsule */
   --rf-tree-hover: #ffffff0d; --rf-selection: color-mix(in srgb, var(--rf-accent), #000000 12%);
   --rf-tree-active: color-mix(in srgb, var(--rf-accent), #000000 12%); --rf-tree-guide: #ffffff14;
-  --rf-sidebar-liquid: #2c2c2e99; --rf-sidebar-selection: #ffffff1f;
+  --rf-sidebar-liquid: rgb(from #2c2c2e99 r g b / calc(alpha * var(--rf-glass-fill))); --rf-sidebar-selection: #ffffff1f;
   /* overlay scroll bars: thin capsules that grow under the pointer */
   --rf-scrollbar-color: #ffffff59; --rf-scrollbar-size: 7; --rf-scrollbar-radius: 3.5; --rf-scrollbar-hover-size: 11;
   --rf-scrollbar-hover-color: #ffffff80; --rf-scrollbar-active-color: #ffffff99; --rf-scrollbar-track-color: #ffffff0a;
@@ -261,7 +326,7 @@ toast:active, segmented:active, tab-strip:active { glass-highlight: calc(var(--r
   --rf-switch-off: #00000017; --rf-knob: #ffffff; --rf-knob-edge: 0 0 0 0.5px #00000026, 0 1px 3px #00000033;
   --rf-slider-track: #00000017; --rf-progress-track: #00000014; --rf-track: #00000017;
   --rf-tree-hover: #0000000a; --rf-selection: var(--rf-accent); --rf-tree-active: var(--rf-accent); --rf-tree-guide: #00000014;
-  --rf-sidebar-liquid: #f2f2f4b3; --rf-sidebar-selection: #0000001a;
+  --rf-sidebar-liquid: rgb(from #f2f2f4b3 r g b / calc(alpha * var(--rf-glass-fill))); --rf-sidebar-selection: #0000001a;
   --rf-scrollbar-color: #00000047; --rf-scrollbar-hover-color: #00000066; --rf-scrollbar-active-color: #00000080; --rf-scrollbar-track-color: #00000008;
   --rf-grid-bg: #ffffff; --rf-grid-stripe: #00000008; --rf-grid-header-bg: #ffffff; --rf-grid-header-fg: #6e6e6e;
   --rf-grid-line: #0000001a; --rf-grid-selection: #007aff59; --rf-grid-selection-inactive: #00000014;
@@ -364,9 +429,9 @@ toggle-knob { top: 2; left: 2; width: 28; height: 18; border-radius: 9; transiti
 [dir=rtl] toggle-knob { left: 12 }
 [dir=rtl] toggle:checked toggle-knob { left: 2 }
 toggle:active toggle-knob { background-color: var(--rf-knob-liquid);
-  material: liquid-glass; glass-refraction: 0.4; glass-edge: 5px; glass-dispersion: 0.08; glass-highlight: var(--rf-glass-highlight);
+  material: liquid-glass; glass-refraction: calc(0.4 * var(--rf-glass-bend)); glass-edge: 5px; glass-dispersion: calc(0.08 * var(--rf-glass-bend)); glass-highlight: var(--rf-glass-highlight);
   glass-light-angle: var(--rf-glass-light-angle); glass-shade: 0.15; glass-adapt: 0.2; glass-tint: var(--rf-glass-tint) }
-:root, .dark, .light { --rf-knob-liquid: #ffffff40 }
+:root, .dark, .light { --rf-knob-liquid: rgb(from #ffffff40 r g b / calc(alpha * var(--rf-glass-fill))) }
 
 /* ---- data and input: slider ------------------------------------------------------ */
 
@@ -381,7 +446,7 @@ slider-thumb { top: 2; bottom: 2; width: 24; border-radius: 8; background-color:
   transition: transform 150ms ease-out }
 slider:hover slider-thumb, slider:focus slider-thumb { background-color: var(--rf-knob); box-shadow: var(--rf-knob-edge) }
 slider:active slider-thumb { transform: scale(1.25); background-color: var(--rf-knob-liquid); box-shadow: none;
-  material: liquid-glass; glass-refraction: 0.6; glass-edge: 7px; glass-dispersion: 0.12; glass-highlight: var(--rf-glass-highlight);
+  material: liquid-glass; glass-refraction: calc(0.6 * var(--rf-glass-bend)); glass-edge: 7px; glass-dispersion: calc(0.12 * var(--rf-glass-bend)); glass-highlight: var(--rf-glass-highlight);
   glass-light-angle: var(--rf-glass-light-angle); glass-shade: 0.15; glass-adapt: 0.2; glass-tint: var(--rf-glass-tint) }
 slider:focus-visible slider-thumb { box-shadow: var(--rf-knob-edge), 0 0 0 3px var(--rf-focus-ring) }
 
@@ -424,7 +489,7 @@ dock-handle:hover, dock-handle:active { background-color: var(--rf-focus-ring) }
 
 /* ---- data and input: less glass ------------------------------------------------------ */
 
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+@media (prefers-reduced-transparency: reduce) {
   .sidebar, toggle:active toggle-knob, slider:active slider-thumb, toolbar search-field { material: none }
   toolbar search-field { background-color: var(--rf-field) }
   .sidebar { background-color: var(--rf-panel); backdrop-filter: none }

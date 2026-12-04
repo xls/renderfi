@@ -229,12 +229,18 @@ impl FilterList {
                     return Ok(default);
                 }
                 let v = match args.strip_suffix('%') {
-                    Some(p) => p.trim().parse::<f32>().map(|v| v / 100.0),
-                    None => args.parse::<f32>(),
+                    Some(p) => p.trim().parse::<f32>().ok().map(|v| v / 100.0),
+                    // (or math: `calc(2 * var(--k))` once the variable is in)
+                    None => args.parse::<f32>().ok().or_else(|| crate::math::parse_number(args)),
                 };
-                v.ok().filter(|v| v.is_finite() && *v >= 0.0).map(|v| v.min(most)).ok_or_else(bad)
+                v.filter(|v| v.is_finite() && *v >= 0.0).map(|v| v.min(most)).ok_or_else(bad)
             };
-            let px = |t: &str| t.strip_suffix("px").unwrap_or(t).trim().parse::<f32>().ok().filter(|v| v.is_finite());
+            // a length in px, also as math (`calc(24px * 1.5)`)
+            let px = |t: &str| {
+                let plain = t.strip_suffix("px").unwrap_or(t).trim().parse::<f32>().ok();
+                let math = || crate::value::Length::parse(t).filter(|l| l.unit == crate::value::LengthUnit::Px).map(|l| l.value);
+                plain.or_else(math).filter(|v| v.is_finite())
+            };
             list.push(match name {
                 "url" => {
                     let url = args.trim_matches(['"', '\'']).trim();
