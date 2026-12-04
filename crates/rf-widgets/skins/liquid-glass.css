@@ -181,10 +181,97 @@ prop-category { border-radius: 7 }
 prop-row.group { border-radius: 7 }
 accordion-header { border-radius: 7 }
 
+/* ---- data and input: popup button, combo box, the lists they open ------------ */
+
+/* The popup button of macOS 26: a rounded box (a capsule only in the
+   large sizes) with the up-down chevron in the text color, no colored
+   cap. Its list is the glass of menus. */
+select { height: var(--rf-select-height, 22); padding: 0 4 0 10; border-radius: 6 }
+select::part(arrow) { width: 14; height: 14; border-radius: 0; background-color: transparent; background-gradient-to: none; color: var(--rf-muted) }
+[dir=rtl] select { padding: 0 10 0 4 }
+combo-box { padding: 0 4 0 0 }
+combo-box::part(arrow) { border-radius: 5; background-color: transparent; background-gradient-to: none; color: var(--rf-muted) }
+combo-arrow:hover { background-color: var(--rf-hover); color: var(--rf-fg) }
+
+/* ---- data and input: text fields, search field, stepper ---------------------- */
+
+/* Fields are a little rounder, with a hairline of half a point; the
+   focus ring (Harbor's, 3 points of the accent color) follows the
+   corners. In a tool bar the search field is a capsule of glass. */
+combo-box, date-picker, time-picker, number-field, password-field, input, color-hex, prop-search, tree-rename,
+.dialog-input, .prop-input { border-radius: 6 }
+textarea { border-radius: 7; padding: 5 8 }
+input { padding: 3 8 }
+search-field { height: 22; padding: 0 4 0 7; border-radius: 6 }
+toolbar search-field { height: 28; border-radius: 14; background-color: var(--rf-bar-liquid);
+  material: liquid-glass; glass-refraction: var(--rf-glass-refraction); glass-edge: 6px; glass-dispersion: var(--rf-glass-dispersion);
+  glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-shade: var(--rf-glass-shade);
+  glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint) }
+search-clear { border-radius: 9 }
+number-arrow { border-radius: 5; box-shadow: var(--rf-button-edge) }
+date-button { border-radius: 5 }
+time-segment { border-radius: 4 }
+time-segment.focused { border-radius: 4 }
+
+/* ---- data and input: checkbox, radio, switch ----------------------------------- */
+
+/* Check boxes and radio buttons are a size larger (16 points) and rounder.
+   The switch of macOS 26 is the one of iOS: wider, an oval track and a
+   knob that is a capsule; held, the knob becomes a drop of glass. */
+checkbox, radio { height: 20 }
+check-box { width: 16; height: 16; border-radius: 5.5 }
+checkbox::part(mark) { width: 12; height: 12 }
+radio-circle { width: 16; height: 16; border-radius: 8 }
+radio-dot { width: 6; height: 6; border-radius: 3 }
+toggle { height: 22 }
+toggle-track { width: 42; height: 22; border-radius: 11; transition: background-color 200ms ease }
+toggle-knob { top: 2; left: 2; width: 28; height: 18; border-radius: 9; transition: left 200ms ease }
+:where(toggle:checked) toggle-knob { left: 12 }
+[dir=rtl] toggle-knob { left: 12 }
+[dir=rtl] toggle:checked toggle-knob { left: 2 }
+toggle:active toggle-knob { background-color: var(--rf-knob-liquid);
+  material: liquid-glass; glass-refraction: 0.4; glass-edge: 5px; glass-dispersion: 0.08; glass-highlight: var(--rf-glass-highlight);
+  glass-light-angle: var(--rf-glass-light-angle); glass-shade: 0.15; glass-adapt: 0.2; glass-tint: var(--rf-glass-tint) }
+:root, .dark, .light { --rf-knob-liquid: #ffffff40 }
+
+/* ---- data and input: slider ------------------------------------------------------ */
+
+/* The knob of macOS 26: a narrow lozenge, a white capsule of 24 x 16 on a
+   track with round ends; held, it grows and is a lens of glass that shows
+   the track under it. */
+slider { height: 20 }
+slider-track { height: 6; border-radius: 3 }
+slider-fill { border-radius: 3 }
+slider-rail { right: 24 }
+slider-thumb { top: 2; bottom: 2; width: 24; border-radius: 8; background-color: var(--rf-knob); box-shadow: var(--rf-knob-edge);
+  transition: transform 150ms ease-out }
+slider:hover slider-thumb, slider:focus slider-thumb { background-color: var(--rf-knob); box-shadow: var(--rf-knob-edge) }
+slider:active slider-thumb { transform: scale(1.25); background-color: var(--rf-knob-liquid); box-shadow: none;
+  material: liquid-glass; glass-refraction: 0.6; glass-edge: 7px; glass-dispersion: 0.12; glass-highlight: var(--rf-glass-highlight);
+  glass-light-angle: var(--rf-glass-light-angle); glass-shade: 0.15; glass-adapt: 0.2; glass-tint: var(--rf-glass-tint) }
+slider:focus-visible slider-thumb { box-shadow: var(--rf-knob-edge), 0 0 0 3px var(--rf-focus-ring) }
+
+/* ---- data and input: progress and spinner ---------------------------------------- */
+
+/* a bar with round ends; the spinner is Harbor's */
+progress { height: 6; border-radius: 3 }
+progress-fill { border-radius: 3 }
+
 /* ---- data and input: scroll bars --------------------------------------------------- */
 
 /* Overlay scroll bars: the variables above (thin capsules over the
    content that grow under the pointer, a faint track then). */
+
+/* ---- data and input: pickers --------------------------------------------------------- */
+
+/* The color well is a rounded box with the color inside; the calendar
+   has round days. The popups are the glass of menus. */
+color-picker { height: 22; padding: 3; border-radius: 6 }
+color-swatch { border-radius: 3.5 }
+color-sv, color-hue { border-radius: 8 }
+color-cursor.sv { width: 14; height: 14; margin: -7 0 0 -7; border-radius: 7; border-width: 2.5 }
+color-cursor.hue { height: 8; margin: -4 0 0 0; border-radius: 4; border-width: 2 }
+calendar-nav, calendar-today { border-radius: 8 }
 
 /* ---- data and input: dock, panels, splitters ------------------------------------------ */
 
@@ -204,5 +291,8 @@ dock-handle:hover, dock-handle:active { background-color: var(--rf-focus-ring) }
 /* ---- data and input: less glass ------------------------------------------------------ */
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .sidebar { material: none; background-color: var(--rf-panel); backdrop-filter: none }
+  .sidebar, toggle:active toggle-knob, slider:active slider-thumb, toolbar search-field { material: none }
+  toolbar search-field { background-color: var(--rf-field) }
+  .sidebar { background-color: var(--rf-panel); backdrop-filter: none }
+  toggle:active toggle-knob, slider:active slider-thumb { background-color: var(--rf-knob) }
 }
