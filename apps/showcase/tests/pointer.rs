@@ -115,3 +115,57 @@ fn a_pointer_that_moves_over_the_list_costs_no_more_than_a_few_rows() {
     let bound = still.half() * 4 + Duration::from_millis(1);
     assert!(moving.half() <= bound, "a turn with pointer moves takes {:?}, without {:?}", moving.half(), still.half());
 }
+
+/// The dialog demo in the real loop: the mouse presses the title bar of
+/// the dialog that is not modal, moves with display frames between the
+/// moves, and lets go. The dialog moves by the distance, in every skin.
+#[test]
+fn the_mouse_drags_the_dialog_by_its_title_bar_in_the_real_loop() {
+    let mut failures = Vec::new();
+    for skin in ["default", "harbor", "mono", "slate", "tokyo", "liquid-glass", "platform"] {
+        let mut platform = pf::Platform::headless();
+        platform.set_virtual_clock(DISPLAY);
+        let mut app = showcase::app::App::new();
+        app.init(&mut platform).expect("a headless window");
+        let window = app.window().id();
+        let stage = &mut app.window().ui;
+        assert!(stage.show.set_skin(&mut stage.ui, skin, rf_widgets::skin::Scheme::Dark));
+        let dialog_demo = showcase::demos::find("widgets/dialog").expect("the dialog demo");
+        stage.show.open(&mut stage.ui, dialog_demo);
+        run(&mut app, &mut platform, 30, false);
+        let ui = &app.window().ui.ui;
+        for n in ui.select("dialog").unwrap() {
+            assert!(ui.screen_rect(n).is_none_or(|r| r.width == 0.0), "{skin}: a closed dialog shows");
+        }
+        let open = ui.select("#stage .try").unwrap()[0];
+        let r = ui.screen_rect(open).unwrap();
+        let (bx, by) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let button = |x: f32, y: f32, pressed: bool| pf::Event::PointerButton { window, x, y, button: pf::MouseButton::Left, pressed, mods: pf::Modifiers::default() };
+        platform.inject(pf::Event::PointerMoved { window, x: bx, y: by });
+        platform.inject(button(bx, by, true));
+        platform.inject(button(bx, by, false));
+        run(&mut app, &mut platform, 60, false);
+        let ui = &app.window().ui.ui;
+        let dialog = ui.select("dialog.settings.open").unwrap()[0];
+        let header = ui.context().node(dialog).unwrap().children[0];
+        let (d, h) = (ui.screen_rect(dialog).unwrap(), ui.screen_rect(header).unwrap());
+        let (x, y) = (h.x + h.width * 0.3, h.y + h.height * 0.5);
+        platform.inject(pf::Event::PointerMoved { window, x, y });
+        run(&mut app, &mut platform, 2, false);
+        platform.inject(button(x, y, true));
+        run(&mut app, &mut platform, 2, false);
+        for i in 1..=10 {
+            let k = i as f32 / 10.0;
+            platform.inject(pf::Event::PointerMoved { window, x: x - 60.0 * k, y: y + 40.0 * k });
+            run(&mut app, &mut platform, 1, false);
+        }
+        platform.inject(button(x - 60.0, y + 40.0, false));
+        run(&mut app, &mut platform, 30, false);
+        let d2 = app.window().ui.ui.screen_rect(dialog).unwrap();
+        let moved = (d2.x - d.x, d2.y - d.y);
+        if (moved.0 + 60.0).abs() > 0.5 || (moved.1 - 40.0).abs() > 0.5 {
+            failures.push(format!("{skin}: a drag of the title bar by (-60, 40) moved the dialog by {moved:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

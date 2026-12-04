@@ -431,7 +431,7 @@ box #root .light [0 0 1360x860]
                     dock-max [1333 581.5 10x10] part="max"
                   dock-panel #log-panel [1239 599 110x250] title="Log"
                     text [1239 599 110x34] padding=8 8 8 8 text="Build finished."
-  dialog #dialog .open [680 287 354x200] display=flex label="Save changes?" left=680px on-close="gallery.closed" open=true title="Save changes?" top=287px top-layer=true
+  dialog #dialog .open [680 287 354x200] label="Save changes?" left=680px on-close="gallery.closed" open=true title="Save changes?" top=287px top-layer=true
     dialog-header [705 292 316x44] part="header"
       dialog-title [705 302.5 280x23] part="title" text="Save changes?"
       dialog-close [993 300 28x28] part="close" src="rf-close"

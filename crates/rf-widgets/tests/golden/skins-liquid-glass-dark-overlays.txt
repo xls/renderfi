@@ -431,16 +431,16 @@ box #root .dark [0 0 1360x860]
                     dock-max [1333 570 10x10] part="max"
                   dock-panel #log-panel [1239 589 110x260] title="Log"
                     text [1239 589 110x33] padding=8 8 8 8 text="Build finished."
-  dialog #dialog .open [680 287 260x224] display=flex label="Save changes?" left=680px on-close="gallery.closed" open=true title="Save changes?" top=287px top-layer=true
-    dialog-header [696 303 228x17] part="header"
-      dialog-title [696 303 228x17] part="title" text="Save changes?"
-      dialog-close [696 303 0x0] part="close" src="rf-close"
-    dialog-message [696 328 228x15] text="The scene has changes that are not saved."
-    input #dialog-name .dialog-input [696 351 228x28] text="scene.blend"
-    dialog-buttons [696 395 228x100]
-      dialog-button [696 467 228x28] cancel=true text="Cancel" value="cancel"
-      dialog-button [696 431 228x28] text="Discard" value="discard"
-      dialog-button [696 395 228x28] default=true text="Save" value="save"
+  dialog #dialog .open [680 287 298.10938x245] label="Save changes?" left=680px on-close="gallery.closed" open=true title="Save changes?" top=287px top-layer=true
+    dialog-header [692 287 274.10938x36] part="header"
+      dialog-title [714 296.5 252.10938x17] part="title" text="Save changes?"
+      dialog-close [692 298 14x14] part="close" src="rf-close"
+    dialog-message [700 335 258.10938x19] text="The scene has changes that are not saved."
+    input #dialog-name .dialog-input [700 366 258.10938x28] text="scene.blend"
+    dialog-buttons [700 414 258.10938x100]
+      dialog-button [700 486 258.10938x28] cancel=true text="Cancel" value="cancel"
+      dialog-button [700 450 258.10938x28] text="Discard" value="discard"
+      dialog-button [700 414 258.10938x28] default=true text="Save" value="save"
   context-menu #context [0 0 0x0]
     menu-item [0 0 0x0] on-click="edit.copy" shortcut="Ctrl+C" text="Copy"
     menu-item [0 0 0x0] on-click="edit.paste" shortcut="Ctrl+V" text="Paste"

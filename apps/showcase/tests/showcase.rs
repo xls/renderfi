@@ -1750,3 +1750,91 @@ fn the_copy_button_follows_a_skin_switch_and_the_bar_stays_one_line() {
         }
     }
 }
+
+/// The dialog demo in every skin and side. The dialog that is not modal
+/// is a window in every skin: it has a title bar with a close button, and
+/// a drag of the title bar moves it by the drag. The modal one is an alert
+/// with the app icon: in the skins with a title bar the icon lies below it
+/// and beside the message; in Liquid Glass the alert has no title bar and
+/// the icon is on top. A drag does not move the modal dialog. Pictures of
+/// both go to out/showcase/dialog (for people to look at; never compared,
+/// never committed).
+#[test]
+fn the_dialog_demo_drags_by_its_title_bar_in_every_skin() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = here.join("../../out/showcase/dialog");
+    let skins: Vec<&str> = Skin::ALL.iter().map(|s| s.name()).chain(["platform"]).collect();
+    let mut failures = Vec::new();
+    let child = |t: &TestApp<App>, n: NodeId, i: usize| t.ui.context().node(n).unwrap().children[i];
+    for skin in skins {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let what = format!("{skin} {}", scheme.class());
+            let mut t = open_app_with(skin, scheme);
+            open_demo(&mut t, "widgets/dialog");
+            // closed dialogs take no room
+            for n in t.ui.select("dialog").unwrap() {
+                if t.ui.screen_rect(n).is_some_and(|r| r.width > 0.0) {
+                    failures.push(format!("{what}: a closed dialog shows"));
+                }
+            }
+            // the window: a title bar with a close button, a drag moves it
+            t.click(text("Open a dialog"));
+            t.advance(1.0);
+            t.save_screenshot(&out.join(format!("window-{skin}-{}.png", scheme.class())));
+            let dialog = t.ui.select("dialog.settings.open").unwrap()[0];
+            let header = child(&t, dialog, 0);
+            let close = child(&t, header, 1);
+            let (d, h, c) = (t.ui.screen_rect(dialog).unwrap(), t.ui.screen_rect(header).unwrap(), t.ui.screen_rect(close).unwrap());
+            if h.height < 20.0 || c.width < 8.0 {
+                failures.push(format!("{what}: the window has no title bar {h:?} or no close button {c:?}"));
+            }
+            // press the title bar left of the middle (not on the close button)
+            let from = (h.x + h.width * 0.3, h.y + h.height * 0.5);
+            t.drag(from, (from.0 - 60.0, from.1 + 40.0));
+            t.advance(1.0);
+            let d2 = t.ui.screen_rect(dialog).unwrap();
+            let moved = (d2.x - d.x, d2.y - d.y);
+            if (moved.0 + 60.0).abs() > 0.5 || (moved.1 - 40.0).abs() > 0.5 {
+                failures.push(format!("{what}: a drag of the title bar by (-60, 40) moved the dialog by {moved:?}"));
+            }
+            t.click(css("dialog.settings dialog-button[cancel]"));
+            t.advance(1.0);
+            if t.ui.screen_rect(dialog).is_some_and(|r| r.width > 0.0) {
+                failures.push(format!("{what}: the window shows after it closed"));
+            }
+            // the alert with the app icon
+            t.click(text("Open a modal dialog"));
+            t.advance(1.0);
+            t.save_screenshot(&out.join(format!("alert-{skin}-{}.png", scheme.class())));
+            let dialog = t.ui.select("dialog.save.open").unwrap()[0];
+            let header = child(&t, dialog, 0);
+            let icon = t.ui.select("dialog.save.open > .dialog-icon").unwrap()[0];
+            let message = t.ui.select("dialog.save.open > dialog-message").unwrap()[0];
+            let r = |n| t.ui.screen_rect(n).unwrap();
+            let (d, h, i, m) = (r(dialog), r(header), r(icon), r(message));
+            if i.x < d.x || i.y < d.y || i.x + i.width > d.x + d.width || i.y + i.height > d.y + d.height {
+                failures.push(format!("{what}: the icon {i:?} is outside the dialog {d:?}"));
+            }
+            if skin == "liquid-glass" {
+                if i.y + i.height > h.y + 0.5 {
+                    failures.push(format!("{what}: the icon {i:?} of the alert is not above its title {h:?}"));
+                }
+            } else {
+                if i.y < h.y + h.height - 0.5 {
+                    failures.push(format!("{what}: the icon {i:?} is not below the title bar {h:?}"));
+                }
+                if m.x < i.x + i.width || m.y > i.y + i.height {
+                    failures.push(format!("{what}: the message {m:?} is not beside the icon {i:?}"));
+                }
+            }
+            let from = (h.x + h.width * 0.3, h.y + h.height * 0.5);
+            t.drag(from, (from.0 - 60.0, from.1 + 40.0));
+            t.advance(1.0);
+            if t.ui.screen_rect(dialog).unwrap() != d {
+                failures.push(format!("{what}: a drag moved the modal dialog"));
+            }
+            assert!(t.ui.take_warnings().is_empty(), "{what}");
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
