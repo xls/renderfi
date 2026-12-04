@@ -107,6 +107,8 @@ const NEEDS_CONTENT: &[(&str, &str, &str)] = &[
     ("dock-panel", "*", "a live dock around it"),
     ("dock-split", "*", "a live dock around it"),
     ("backdrop", "top-layer", "a node inside it: a backdrop is transparent, and the top layer changes only what is drawn over it"),
+    ("toast", "gesture-axis", "a swipe (crates/rf-widgets/tests/toasts.rs tests the swipe of each placement)"),
+    ("toast-stack", "placement", "toasts made by Widgets::show_toast (crates/rf-widgets/tests/toasts.rs tests each placement)"),
 ];
 
 /// Types whose picture changes by itself (an animation, the clock).

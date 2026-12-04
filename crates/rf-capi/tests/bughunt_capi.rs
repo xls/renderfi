@@ -2255,13 +2255,25 @@ unsafe fn fuzz_step() -> (&'static str, RfResult) {
                     0 => go!("rfOpenContextMenu", rfOpenContextMenu(ctx, if chance(3) { node } else { by_id_or(ctx, "menu", node) }, wf(), wf())),
                     1 => {
                         let mut toast = 0;
-                        let r = go!("rfShowToast", rfShowToast(ctx, p, n, below(5) as RfToastKind, pick(&[0u32, 1, 100, u32::MAX]), q, m, a, an, &mut toast));
+                        let mut info: RfToastInfo = std::mem::zeroed();
+                        info.sType = if chance(20) { RF_STRUCTURE_TYPE_ACTION } else { RF_STRUCTURE_TYPE_TOAST_INFO };
+                        (info.text, info.textLength, info.kind, info.timeoutMs) = (p, n, below(5) as RfToastKind, pick(&[0u32, 1, 100, u32::MAX]));
+                        (info.actionLabel, info.actionLabelLength, info.actionName, info.actionNameLength) = (q, m, a, an);
+                        if chance(2) {
+                            (info.title, info.titleLength, info.group, info.groupLength) = (q, m, a, an);
+                        }
+                        info.sticky = below(2) as RfBool32;
+                        let r = go!("rfShowToast", rfShowToast(ctx, &info, &mut toast));
                         if r.1 == RF_SUCCESS {
                             with_fuzz(|f| f.nodes.push(toast));
                         }
                         r
                     }
-                    2 => go!("rfDismissToast", rfDismissToast(ctx, node)),
+                    2 => match below(3) {
+                        0 => go!("rfClearToasts", rfClearToasts(ctx, if chance(2) { std::ptr::null() } else { q }, m)),
+                        1 => go!("rfSetToastPlacement", rfSetToastPlacement(ctx, below(8) as RfToastPlacement)),
+                        _ => go!("rfDismissToast", rfDismissToast(ctx, node)),
+                    },
                     _ => {
                         let v = [wvalue(), wvalue()];
                         go!("rfPropertyGridSetValues", rfPropertyGridSetValues(ctx, node, p, n, v.as_ptr(), below(3) as u32))

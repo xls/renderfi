@@ -463,7 +463,7 @@ A list or grid whose items the user reorders by drag and drop or with the keys, 
 
 ## Toasts
 
-Short messages that slide in at the bottom right and go away by themselves. `widgets.toast(&mut ui, text, kind, seconds)` shows one (0 seconds: it stays until closed); `toast_action` gives it a button.
+Short messages that slide in at a corner of the window and go away by themselves. `widgets.toast(&mut ui, text, kind, seconds)` shows one. With 0 seconds it stays until it is closed. `toast_action` gives it a button.
 
 ```rust
 // from: crates/renderfi/examples/guide_overlays.rs#toast-api
@@ -477,12 +477,41 @@ pub fn notify(ui: &mut Ui, widgets: &mut Widgets) -> Result<(), renderfi::Error>
 }
 ```
 
-- `ToastKind::Info`, `Success`, `Warning`, `Error` set the class (`info`, `success`, `warning`, `error`), the icon and the role: `status` for info and success (read when the screen reader is idle), `alert` for warnings and errors (read at once).
-- The pointer over a toast pauses its timer. Its close button, or its action button, dismisses it; it slides out first (`toast.closing`).
-- At most `toast::MAX_TOASTS` (5) show; a new one dismisses the oldest. The newest is at the bottom.
-- The time comes from `Ui::now`: tests use `ui.set_time`, apps wake up at `widgets.wake_at()`.
-- `dismiss_toast(&mut ui, node)` closes one, `toasts()` lists them. Parts: `toast-stack` (move it with CSS: `toast-stack { left: 0; right: auto }`), `toast`, `.toast-icon`, `toast-text`, `toast-action`, `toast-close`.
+`widgets.show_toast(&mut ui, &ToastSpec { .. })` takes more:
 
+- `title`: a bold title. A time stamp ("now", "2m ago") shows at its right.
+- `group`: the key of its pile.
+- `sticky`: it stays until it is closed.
+- `icon`: a registered svg, or a picture file such as the app's icon.
+- `action_label` and `action`: an action button.
+- `on_event`: the toast's own action.
+
+```rust
+// from: crates/renderfi/examples/guide_overlays.rs#toast-pile
+/// New mail: one pile for all of it, at the top right, with a title and
+/// a time stamp. A click on a toast of an open pile sends mail.toast
+/// "click"; a toast that closes sends "close" and why.
+pub fn new_mail(ui: &mut Ui, widgets: &mut Widgets, from: &str) -> Result<(), renderfi::Error> {
+    widgets.set_toast_placement(ui, Some(ToastPlacement::TopRight))?;
+    let text = format!("New message from {from}");
+    let spec = ToastSpec { title: "Mail", text: &text, group: "mail", timeout: 8.0, on_event: "mail.toast", ..Default::default() };
+    widgets.show_toast(ui, &spec)?;
+    Ok(())
+}
+```
+
+- **Kinds.** `ToastKind::Info`, `Success`, `Warning` and `Error` set the class (`info`, `success`, `warning`, `error`), the icon and the role. Info and success have the role `status`: when a screen reader is idle, it reads them. Warnings and errors have the role `alert`: a screen reader reads them at once.
+- **Piles.** Toasts with the same group key lie in one `toast-group`. The key is `group`, else the `title`. In a closed pile the newest toast lies on top. The next two peek out below it as thin edges (`toast.behind`, `.behind-2`). A `toast-count` shows how many toasts the pile holds.
+- **Open a pile.** A click (or Enter) opens a pile into a list, with the newest toast first. The list has a header with its title, `Show less` (`toast-less`) and `Clear all` (`toast-clear`). The close button of a closed pile clears the whole pile. From code: `expand_toast_group`, `clear_toasts(&mut ui, Some("mail"))` (None clears every toast) and `toast_group_of`.
+- **Close a toast.** These close a toast: its close button, Escape on a focused toast, a swipe towards the edge and its action button. The toast slides out first (`toast.closing`, and `.swiped` after a swipe).
+- **Swipe.** The swipe is a pan recognizer of the core: `on-pan` with `gesture-axis` along the way out. At the right the way out is to the right. At the top center it is up. The toast follows the finger, pen or mouse with motion values. If it moved more than 40 % of its size, it closes. A fling faster than `--rf-toast-fling-speed` (500 px/s) also closes it. A closed pile goes as one.
+- **Events.** If a toast has `on_event`, a click on it (or Enter) sends that action with the event `click`. A click on a closed pile opens the pile and sends nothing. A toast that closes sends `close`. The payload says why: `close`, `escape`, `swipe`, `timeout`, `clear`, `action`, `limit` (too many toasts) or `app` (`dismiss_toast`).
+- **Timers.** These pause the timers: the pointer over a toast, a drag, and an open pile. With `sticky` (or a timeout of 0) a toast stays until it is closed. The time comes from `Ui::now`. Tests use `ui.set_time`. Apps wake up at `widgets.wake_at()`, also once a minute for the time stamps.
+- **Limits.** At most `toast::MAX_TOASTS` (5) toasts and piles show. A new one closes the oldest. A pile holds at most `toast::MAX_PILE` (20) toasts.
+- **The toaster.** The toasts lie in a `toast-stack`. The first toast makes it at the root, or you put one in the markup: `<toast-stack placement="top-left"/>`.
+- **Placement.** The `placement` of the toaster is `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center` or `bottom-right`. Set it with `set_toast_placement` (C: `rfSetToastPlacement`). Without it, the CSS variable `--rf-toast-placement` gives the placement. So a skin and a media query pick the default. Most skins use the bottom right. `Harbor` uses the top right, below the title bar and the safe area. The newest toast is nearest to the edge, and toasts slide in from that edge.
+- **Narrow windows.** Up to 480 px wide, the default is the bottom center, as wide as the window. In `Harbor` it is the top center, up to 600 px wide.
+- **Parts.** `dismiss_toast(&mut ui, node)` closes one toast, and `toasts()` lists them. The parts of the toaster and the piles are `toast-stack`, `toast-group` (classes `stacked`, `deep`, `expanded`), `toast-count`, `toast-group-head`, `toast-group-title`, `toast-less` and `toast-clear`. The parts of a toast are `toast`, `.toast-icon` (`.app` for an icon of the app), `toast-body`, `toast-head`, `toast-title`, `toast-time`, `toast-text`, `toast-action` and `toast-close`.
 ## combo-box
 
 A text field with a list of suggestions that follows what you type. The options are `option`s, as in a select.
