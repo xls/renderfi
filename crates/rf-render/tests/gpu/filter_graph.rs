@@ -16,6 +16,9 @@ use rf_render::{DisplayList, Fill, Radii, Rect};
 use rf_text::FontCollection;
 use std::sync::Arc;
 
+/// The pictures of a graph's `feImage` primitives, by the primitive's index.
+type Pictures = dyn Fn(&rf_render::filter_graph::FilterGraph) -> Vec<(u32, Arc<DisplayList>)>;
+
 /// A step works in 32 bit floats on both sides and rounds to 8 bits at its
 /// end: flat areas differ by rounding only. A change of colour space
 /// (sRGB to linear and back) makes a step of one in the dark colours
@@ -59,7 +62,7 @@ fn id_of(text: &str) -> u64 {
 /// The filter `<filter id='f' ATTRS>BODY</filter>` for a box of `size`:
 /// the bounds of the layer (from the box's corner) and the graph, in
 /// coordinates from the corner of those bounds.
-fn graph_for(attrs: &str, body: &str, size: [f32; 2], images: &dyn Fn(&rf_render::filter_graph::FilterGraph) -> Vec<(u32, Arc<DisplayList>)>) -> (Rect, FilterOp) {
+fn graph_for(attrs: &str, body: &str, size: [f32; 2], images: &Pictures) -> (Rect, FilterOp) {
     let src = format!("<svg xmlns='http://www.w3.org/2000/svg'><filter id='f' {attrs}>{body}</filter></svg>");
     let def = FilterDef::parse(&src, "f").expect("the filter parses");
     let region = def.resolve([0.0, 0.0, size[0], size[1]], [800.0, 600.0], 0xFF00_0000).region;
@@ -88,6 +91,7 @@ fn cell(i: usize, per_row: usize, w: f32, h: f32) -> Rect {
     Rect::new(16.0 + (i % per_row) as f32 * (w + 24.0), 16.0 + (i / per_row) as f32 * (h + 24.0), w, h)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn grid(name: &str, bodies: &[(&str, &str)], per_row: usize, w: f32, h: f32, scale: f32, limits: Limits, content: fn(&mut DisplayList, Rect)) {
     let Some(mut gpu) = renderer() else { return };
     let rows = bodies.len().div_ceil(per_row);
