@@ -367,12 +367,14 @@ drawer-handle { width: 36; height: 4; margin: 0 0 4 0; border-radius: 2; backgro
    (top-left, top-center, top-right, bottom-left, bottom-center) moves it,
    and --rf-toast-placement picks the placement when the stack has no
    `placement`. The newest toast is nearest to the edge. The stack lets
-   the pointer through between the toasts. */
+   the pointer through between the toasts. The padding is the shorthand:
+   a padding-top in a sheet splits every padding of every rule into its
+   longhands, which costs and hides padding from Ui::computed. */
 toast-stack { padding: 14; gap: 8; pointer-events: none }
 toast, toast-group-head { pointer-events: auto }
 toast-stack.top-left, toast-stack.top-center, toast-stack.top-right {
   top: 0; bottom: auto; flex-direction: column-reverse;
-  padding-top: calc(14px + max(env(safe-area-inset-top), env(titlebar-area-height, 0px))) }
+  padding: calc(14px + max(env(safe-area-inset-top), env(titlebar-area-height, 0px))) 14 14 14 }
 toast-stack.top-left, toast-stack.bottom-left { right: auto; left: 0; align-items: flex-start }
 toast-stack.top-center, toast-stack.bottom-center { right: auto; left: 50%; transform: translateX(-50%); align-items: center }
 /* a narrow window (a phone): across the bottom, as wide as the window */

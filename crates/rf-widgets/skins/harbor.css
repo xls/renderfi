@@ -368,7 +368,7 @@ dialog-buttons { gap: 10 }
   toast-stack.top-center toast, toast-stack.bottom-center toast { width: auto }
 }
 toast-stack { padding: 10 12; gap: 10 }
-toast-stack.top-left, toast-stack.top-center, toast-stack.top-right { padding-top: calc(10px + max(env(safe-area-inset-top), env(titlebar-area-height, 0px))) }
+toast-stack.top-left, toast-stack.top-center, toast-stack.top-right { padding: calc(10px + max(env(safe-area-inset-top), env(titlebar-area-height, 0px))) 12 10 12 }
 toast { width: 344; padding: 12 14 12 12; gap: 10; border-radius: 16; border-width: 0; background-color: var(--rf-toast-glass);
         backdrop-filter: var(--rf-sheet-filter); box-shadow: var(--rf-sheet-edge), var(--rf-toast-shadow); --rf-icon-size: 20 }
 .toast-icon.app { width: 32; height: 32; border-radius: 7 }
