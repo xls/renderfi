@@ -2796,8 +2796,13 @@ fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeI
         }
         if base.is_some_and(|b| b.button) {
             button_box(&mut cs, all());
-        } else if base.is_some_and(|b| b.style.layout.display == L::Display::Flex) && ctx.node(node).is_some_and(|n| !n.alias.is_none()) {
+        } else if base.is_some_and(|b| b.style.layout.display == L::Display::Flex && b.control) || (base.is_some_and(|b| b.style.layout.display == L::Display::Flex) && ctx.node(node).is_some_and(|n| !n.alias.is_none())) {
             control_box(&mut cs, all());
+        }
+        // (a form control with `display: block` keeps its own width, as in
+        // a browser: a text field is as wide as its size, not as the block)
+        if base.is_some_and(|b| b.control) && block_display(all()) {
+            cs.layout.fit_in_block = true;
         }
         finish(&mut cs, late, &local, parent_text.writing(), warnings);
     })
@@ -2873,6 +2878,19 @@ pub struct StyleBase {
     border_current: bool,
     /// The type is `button` or made from it (see [`button_box`]).
     button: bool,
+    /// The type is a form control of HTML: a text field, or a widget
+    /// (rf-widgets) that the HTML preset makes of an `input` or a `select`
+    /// (see [`CONTROLS`]).
+    control: bool,
+}
+
+/// The types of the form controls of HTML: with `display: block` their
+/// `auto` width in a block is their own (fit-content), not the block's.
+const CONTROLS: [&str; 11] = ["input", "select", "checkbox", "radio", "slider", "number-field", "date-picker", "time-picker", "color-picker", "combo-box", "file-input"];
+
+/// Is the last `display` of `values` `block` or `flow-root`?
+fn block_display<'a>(values: impl Iterator<Item = &'a (Atom, Value)>) -> bool {
+    values.filter(|(name, _)| *name == a::DISPLAY).last().is_some_and(|(_, v)| matches!(v, Value::Atom(d) if *d == a::BLOCK || *d == a::FLOW_ROOT))
 }
 
 /// A browser's button with its own display (`inline-block`, or `block`)
@@ -2921,7 +2939,7 @@ fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom
 
 /// A form control of a web page that a flex box of the engine shows (the
 /// HTML preset makes `<input type="date">` a `date-picker`, see
-/// `Node::alias`): in a browser the page's `display` sets only how the
+/// `Node::alias`; a `select`): in a browser the page's `display` sets only how the
 /// control sits among its neighbours, not how its insides are laid out.
 /// So `block` and `flow-root` keep it a flex box, block-level; `inline`
 /// and `inline-block` make it an inline flex box.
@@ -3098,7 +3116,8 @@ impl StyleBase {
         style.block = false;
         let reg = ctx.registry();
         let button = reg.find(a::BUTTON).is_some_and(|b| reg.is_a(ty.id, b));
-        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, border_current, button }
+        let control = CONTROLS.iter().any(|c| ctx.lookup_atom(c).and_then(|c| reg.find(c)).is_some_and(|c| reg.is_a(ty.id, c)));
+        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, border_current, button, control }
     }
 }
 

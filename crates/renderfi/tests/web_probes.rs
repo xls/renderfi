@@ -352,6 +352,8 @@ const PROBES: &[Probe] = &[
     // its track, padding and border high (gap 604)
     probe("604-checkbox-range-box.rfml", 400.0, 200.0, &["#cb rect = 0 0 13 13", "#cb bl = 0", "#cb pl = 0", "#range bl = 2", "#range pl = 10", "#range h = 40", "#range y = #cb bottom"])
         .open("a checkbox with appearance: auto takes the page's border and padding; the slider keeps the skin's height"),
+    // form controls with display: block keep their own width (fit-content); a column flex box stretches them
+    probe("form-control-block-width.rfml", 400.0, 300.0, &["#t x = 0", "#t w = #ti w", "#n w = #ni w", "#d w = #di w", "#s w = #si w", "#ta w = #tai w", "#t w < 300", "#fx w = 300"]),
     // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
     // is not read by the built-in checkbox: its theme variables are
     // --rf-*. No warning; the box keeps the light skin's accent.

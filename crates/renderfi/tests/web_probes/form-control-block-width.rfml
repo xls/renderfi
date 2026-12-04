@@ -1,0 +1,20 @@
+<!-- Form controls with display: block keep their own width (the Litty port: `input { display: block }`).
+     Chromium (the same page as HTML, 400 px wide):
+       #t  [0 0 185x21]    the same width as the inline text input #ti (185)
+       #n  [0 21 185x21]   as #ni
+       #d  [0 42 124.3x24] as #di
+       #s  [0 66 88x19]    as #si
+       #ta [0 85 181x42]   as #tai (cols 20), not 400
+       #fx [0 x 300x21]    a column flex box stretches the input to its width
+     renderfi made every one of them as wide as the block (400). -->
+<link rel="preset" href="html">
+<body style="margin: 0; width: 400px">
+<style>.b { display: block; margin: 0 }</style>
+<input id="t" class="b" type="text">
+<input id="n" class="b" type="number">
+<input id="d" class="b" type="date">
+<select id="s" class="b"><option>One</option><option>Two longer</option></select>
+<textarea id="ta" class="b"></textarea>
+<div><input id="ti" type="text"> <input id="ni" type="number"> <input id="di" type="date"> <select id="si"><option>One</option><option>Two longer</option></select> <textarea id="tai"></textarea></div>
+<div style="display: flex; flex-direction: column; width: 300px"><input id="fx" type="text"></div>
+</body>
