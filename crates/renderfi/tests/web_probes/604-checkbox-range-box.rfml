@@ -6,11 +6,12 @@
        #cbn   [0 53 24x24]    appearance: none: border 2px, padding 10px around nothing
        #rn    [0 77 13x13]    a radio: as the checkbox
        #rnn   [0 90 24x24]    a radio with appearance: none
+       #r2    [2 116 129x16]  a range input with no page rule: 129 x 16 and a margin of 2 px
      renderfi: the checkbox took the border and the padding (a 37 px box), and the slider kept the skin's height (24). -->
 <link rel="preset" href="html">
 <body style="margin: 0">
 <style>
-  input { border: 2px solid red; padding: 10px; font: 16px serif; margin: 0; display: block }
+  input:not(#r2) { border: 2px solid red; padding: 10px; font: 16px serif; margin: 0; display: block }
   .none { appearance: none }
 </style>
 <input id="cb" type="checkbox" checked>
@@ -18,4 +19,5 @@
 <input id="cbn" class="none" type="checkbox" checked>
 <input id="rn" type="radio" checked>
 <input id="rnn" class="none" type="radio">
+<div><input id="r2" type="range"></div>
 </body>

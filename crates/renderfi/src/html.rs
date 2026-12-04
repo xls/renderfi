@@ -119,6 +119,7 @@ const STYLES: &str = "
   file-input { padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; white-space: nowrap }
   progress, meter { width: 10em; height: 1em }
   checkbox::part(box), radio::part(circle) { width: 13px; height: 13px }
+  slider { width: 129px; height: 16px; margin: 2px; box-sizing: content-box }
 }
 ";
 
