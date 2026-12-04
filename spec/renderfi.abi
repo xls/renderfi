@@ -408,7 +408,7 @@ struct RfScrollToInfo size=40 align=8
   setX offset=24 size=4
   setY offset=28 size=4
   behavior offset=32 size=4
-struct RfCssEnvInfo size=72 align=8
+struct RfCssEnvInfo size=96 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   safeAreaInsetTop offset=16 size=4
@@ -419,6 +419,8 @@ struct RfCssEnvInfo size=72 align=8
   titlebarArea offset=36 size=16
   hasKeyboardArea offset=52 size=4
   keyboardArea offset=56 size=16
+  keyboardSlideSeconds offset=72 size=4
+  keyboardSlideCurve offset=76 size=16
 struct RfScrollToIndexInfo size=32 align=8
   sType offset=0 size=4
   pNext offset=8 size=8

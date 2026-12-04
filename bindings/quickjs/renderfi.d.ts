@@ -460,6 +460,10 @@ declare namespace rf {
         hasKeyboardArea: boolean;
         /** Logical pixels, from the window's top-left corner. */
         keyboardArea: Rect;
+        /** How long the keyboard slides to keyboardArea (or away, with hasKeyboardArea 0), as the platform tells it. 0: it jumps. env(keyboard-inset-*) and the scroll that shows the focused field above the keyboard move with this time. */
+        keyboardSlideSeconds: number;
+        /** The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out. */
+        keyboardSlideCurve: number[];
     }
 
     /** How rfScrollToIndex shows a row of a virtual repeat. */

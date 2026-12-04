@@ -1711,6 +1711,11 @@ pub(crate) struct FrameState {
     root_lh: f32,
     /// What CSS `env()` reads (`Ui::set_css_env`).
     css_env: rf_core::CssEnv,
+    /// Room past the end of a scroll container, so that a field low in a
+    /// short page still scrolls above the keyboard on the screen: the
+    /// container and how many pixels (keyboard.rs). [`FrameState::max_scroll`]
+    /// adds it.
+    pub(crate) keyboard_room: Option<(NodeId, f32)>,
     /// The nodes whose styles read `env()`: a new [`rf_core::CssEnv`]
     /// styles only these again.
     env_nodes: FastSet<NodeId>,
@@ -9568,10 +9573,6 @@ impl FrameState {
         }
     }
 
-    pub(crate) fn css_env(&self) -> rf_core::CssEnv {
-        self.css_env
-    }
-
     /// Set what CSS `env()` reads. Only the nodes whose styles read
     /// `env()` are styled again.
     pub(crate) fn set_css_env(&mut self, css_env: rf_core::CssEnv) {
@@ -12687,7 +12688,9 @@ impl FrameState {
                 let fixed = |bit: u8| l.style.scroll.axes & bit != 0;
                 let x = if fixed(style::ScrollStyle::FIXED_X) { 0.0 } else { scroll_range(l.content_size.0, l.rect.width) };
                 let y = if fixed(style::ScrollStyle::FIXED_Y) { 0.0 } else { scroll_range(l.content_size.1, l.rect.height) };
-                (x, y)
+                // (the room under a field that the keyboard covers)
+                let room = self.keyboard_room.filter(|r| r.0 == node).map_or(0.0, |r| r.1);
+                (x, y + room)
             }
             None => (0.0, 0.0),
         }

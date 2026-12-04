@@ -329,12 +329,35 @@ extern "C" fn keyboard_changes(this: Id, _cmd: Sel, note: Id) {
         let (x1, y1) = ((r.origin.x + r.size.width).min(bounds.size.width), (r.origin.y + r.size.height).min(bounds.size.height));
         (x1 > x0 && y1 > y0).then_some([x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32])
     };
-    st.set_keyboard(rect);
+    st.set_keyboard(rect, slide(note));
 }
 
-extern "C" fn keyboard_hides(this: Id, _cmd: Sel, _note: Id) {
+extern "C" fn keyboard_hides(this: Id, _cmd: Sel, note: Id) {
     if let Some(st) = state(this) {
-        st.set_keyboard(None);
+        st.set_keyboard(None, slide(note));
+    }
+}
+
+/// How the keyboard slides (`Window::keyboard_slide`): the time and the
+/// curve of a keyboard notification.
+fn slide(note: Id) -> (f32, [f32; 4]) {
+    // SAFETY: main thread; a live notification.
+    unsafe {
+        let info = msg![Id; note, "userInfo"];
+        let duration = msg![Id; info, "objectForKey:", UIKeyboardAnimationDurationUserInfoKey];
+        let curve = msg![Id; info, "objectForKey:", UIKeyboardAnimationCurveUserInfoKey];
+        let seconds = if duration.is_null() { 0.0 } else { msg![f64; duration, "doubleValue"] as f32 };
+        let curve = if curve.is_null() { 7 } else { msg![NSInteger; curve, "integerValue"] };
+        // UIViewAnimationCurve: 0 ease in and out, 1 ease in, 2 ease out,
+        // 3 linear; 7 is the keyboard's own (a spring)
+        let bezier = match curve {
+            0 => [0.42, 0.0, 0.58, 1.0],
+            1 => [0.42, 0.0, 1.0, 1.0],
+            2 => [0.0, 0.0, 0.58, 1.0],
+            3 => [0.0, 0.0, 1.0, 1.0],
+            _ => crate::KEYBOARD_CURVE_IOS,
+        };
+        (seconds.max(0.0), bezier)
     }
 }
 

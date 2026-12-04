@@ -71,7 +71,7 @@ _Static_assert(offsetof(RfScrollToInfo, y) == 20, "offset of RfScrollToInfo.y");
 _Static_assert(offsetof(RfScrollToInfo, setX) == 24, "offset of RfScrollToInfo.setX");
 _Static_assert(offsetof(RfScrollToInfo, setY) == 28, "offset of RfScrollToInfo.setY");
 _Static_assert(offsetof(RfScrollToInfo, behavior) == 32, "offset of RfScrollToInfo.behavior");
-_Static_assert(sizeof(RfCssEnvInfo) == 72, "size of RfCssEnvInfo");
+_Static_assert(sizeof(RfCssEnvInfo) == 96, "size of RfCssEnvInfo");
 _Static_assert(_Alignof(RfCssEnvInfo) == 8, "alignment of RfCssEnvInfo");
 _Static_assert(offsetof(RfCssEnvInfo, sType) == 0, "offset of RfCssEnvInfo.sType");
 _Static_assert(offsetof(RfCssEnvInfo, pNext) == 8, "offset of RfCssEnvInfo.pNext");
@@ -83,6 +83,8 @@ _Static_assert(offsetof(RfCssEnvInfo, hasTitlebarArea) == 32, "offset of RfCssEn
 _Static_assert(offsetof(RfCssEnvInfo, titlebarArea) == 36, "offset of RfCssEnvInfo.titlebarArea");
 _Static_assert(offsetof(RfCssEnvInfo, hasKeyboardArea) == 52, "offset of RfCssEnvInfo.hasKeyboardArea");
 _Static_assert(offsetof(RfCssEnvInfo, keyboardArea) == 56, "offset of RfCssEnvInfo.keyboardArea");
+_Static_assert(offsetof(RfCssEnvInfo, keyboardSlideSeconds) == 72, "offset of RfCssEnvInfo.keyboardSlideSeconds");
+_Static_assert(offsetof(RfCssEnvInfo, keyboardSlideCurve) == 76, "offset of RfCssEnvInfo.keyboardSlideCurve");
 _Static_assert(sizeof(RfScrollToIndexInfo) == 32, "size of RfScrollToIndexInfo");
 _Static_assert(_Alignof(RfScrollToIndexInfo) == 8, "alignment of RfScrollToIndexInfo");
 _Static_assert(offsetof(RfScrollToIndexInfo, sType) == 0, "offset of RfScrollToIndexInfo.sType");

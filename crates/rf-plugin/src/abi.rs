@@ -792,6 +792,10 @@ pub struct RfCssEnvInfo {
     pub hasKeyboardArea: RfBool32,
     /// Logical pixels, from the window's top-left corner.
     pub keyboardArea: RfRect,
+    /// How long the keyboard slides to keyboardArea (or away, with hasKeyboardArea 0), as the platform tells it. 0: it jumps. env(keyboard-inset-*) and the scroll that shows the focused field above the keyboard move with this time.
+    pub keyboardSlideSeconds: f32,
+    /// The curve of that slide, as cubic-bezier(x1, y1, x2, y2). All 0: ease-out.
+    pub keyboardSlideCurve: [f32; 4],
 }
 
 /// How rfScrollToIndex shows a row of a virtual repeat.

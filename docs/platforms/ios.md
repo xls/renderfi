@@ -110,7 +110,7 @@ other systems `launch` just calls `main`.
 | Keys | Hardware keyboards: every key as `Event::Key` (the USB HID code; `keycode::hid_key`), with Shift, Control, Option and Command |
 | Text | The keyboard on the screen while a field takes text (`UIKeyInput`): typed text, dictation, the suggestion bar; Return is Enter, delete is Backspace |
 | Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the keyboard, the Return key's label, capitals, corrections, a secure field and autofill (passwords, one-time codes, the contact card, addresses, cards; see [Autofill](#autofill-of-whole-forms)): `autocomplete` becomes the field's `UITextContentType`, looked up by name, so the iOS 17 types (cards, birthdays) are nothing on an older iOS; every field name and its type is in [autofill.md](../guide/autofill.md#the-field-names-on-ios-and-android); see [app-loop.md](../guide/app-loop.md#input-methods-ime) |
-| Keyboard frame | `Window::keyboard_rect`: the part the keyboard covers (CSS `env(keyboard-inset-*)`) |
+| Keyboard frame | `Window::keyboard_rect`: the part the keyboard covers (CSS `env(keyboard-inset-*)`); `Window::keyboard_slide`: the time and curve of the keyboard notification (`UIKeyboardAnimationDurationUserInfoKey`, `UIKeyboardAnimationCurveUserInfoKey`; curve 7 is `KEYBOARD_CURVE_IOS`). The focused field scrolls above the keyboard with the same slide ([keyboard](../guide/css.md#the-keyboard-on-the-screen)) |
 | Frame clock | `CADisplayLink`, at the screen's rate (120 Hz with ProMotion); it pauses when the app is idle |
 | Appearance | Dark mode, the tint colour as the accent, reduced motion, more contrast (darker system colours); a change redraws |
 | Life cycle | Background: `Hidden` and `Freeze`, the window is not ready (no GPU work: iOS ends apps that use the GPU in the background); foreground: `Shown` and `Resume`; `LowMemory`; `QuitRequested`; focus |
@@ -300,9 +300,6 @@ The app shows the pairing code in a banner at the top of its screen, below the s
 
 ## Not done yet
 
-- **Keyboard avoidance:** nothing scrolls a focused field above the
-  keyboard yet. A page can leave room itself with
-  `padding-bottom: env(keyboard-inset-height)`.
 - **Input methods with marked text** (Chinese, Japanese, Korean
   composition) and the system's text editing around the caret (autocorrect
   that replaces a word) in fields without an `autocomplete` field name:

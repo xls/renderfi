@@ -1020,6 +1020,27 @@ export function domHost(canvas, gpu, options = {}) {
       window.addEventListener("resize", safeArea);
       window.addEventListener("orientationchange", safeArea);
 
+      // The keyboard on the screen covers a part of the page; the page keeps
+      // its size, as on iOS and Android, and the app scrolls the focused
+      // field above the keyboard (env(keyboard-inset-*)). Chrome tells the
+      // keyboard's box (VirtualKeyboard API, once its keyboard overlays the
+      // page); Safari makes the visual viewport shorter.
+      const keyboard = (r) => x.rf_web_keyboard?.(...(r && r.height > 0 ? [r.x, r.y, r.width, r.height] : [0, 0, 0, 0]));
+      const vk = globalThis.navigator?.virtualKeyboard;
+      if (vk) {
+        vk.overlaysContent = true;
+        vk.addEventListener("geometrychange", () => keyboard(vk.boundingRect));
+      } else if (globalThis.visualViewport) {
+        const viewport = () => {
+          const bottom = visualViewport.offsetTop + visualViewport.height;
+          const h = window.innerHeight - bottom;
+          // (a small gap is a bar of the browser, not a keyboard)
+          keyboard(h > 80 ? { x: 0, y: bottom, width: window.innerWidth, height: h } : null);
+        };
+        visualViewport.addEventListener("resize", viewport);
+        visualViewport.addEventListener("scroll", viewport);
+      }
+
       const queries = ["(prefers-color-scheme: dark)", "(prefers-reduced-motion: reduce)", "(prefers-contrast: more)"].map((q) => matchMedia(q));
       // the pointing devices, for the UI's @media (pointer), (hover), (any-pointer), (any-hover)
       const pointers = ["(pointer: coarse)", "(pointer: fine)", "(hover: hover)", "(any-pointer: coarse)", "(any-pointer: fine)", "(any-hover: hover)"].map((q) => matchMedia(q));
