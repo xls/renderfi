@@ -7,6 +7,8 @@
 //! | action | what it does |
 //! |---|---|
 //! | `toast:info`, `toast:success`, `toast:warning`, `toast:error` | shows a toast of that kind |
+//! | `toast:mail` | shows a toast with a title in the pile of the group `mail` |
+//! | `toast:place` | moves the toasts to the place the select names (`skin`: the skin's choice) |
 //! | `dialog:SELECTOR` | opens the dialog that matches, in the same copy of the demo |
 //! | `drawer:SELECTOR` | opens or closes the drawer that matches, in the same copy |
 //! | `menu:SELECTOR` | opens the context menu that matches, under the node that sent it |
@@ -24,7 +26,7 @@ use rf_widgets::Widgets;
 use rf_widgets::datagrid::{self, Aggregate, CellValue, Column, VecSource};
 use rf_widgets::dock::Dock;
 use rf_widgets::property_grid::{Category, Field, PropertySchema};
-use rf_widgets::toast::ToastKind;
+use rf_widgets::toast::{ToastKind, ToastPlacement, ToastSpec};
 
 /// How long a toast stays (seconds).
 const TOAST_TIME: f64 = 4.0;
@@ -143,6 +145,16 @@ impl WidgetDemo {
             // the slider in the Noise node of the node graph: its value shows in the node
             let scale = ui.get(a.node, "value").ok().and_then(|v| v.as_f32()).unwrap_or(0.0);
             noise_value(ui, scale);
+            return true;
+        }
+        if name == "toast:mail" {
+            let spec = ToastSpec { title: "Mail", text: "A new message from Ana", group: "mail", timeout: 8.0, ..Default::default() };
+            let _ = widgets.show_toast(ui, &spec);
+            return true;
+        }
+        if name == "toast:place" {
+            let place = ui.get(a.node, "value").ok().and_then(|v| v.as_str().and_then(ToastPlacement::parse));
+            let _ = widgets.set_toast_placement(ui, place);
             return true;
         }
         if let Some(kind) = name.strip_prefix("toast:") {
