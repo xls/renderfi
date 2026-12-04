@@ -214,3 +214,124 @@ fn a_picture_that_grows_keeps_showing() {
         assert_eq!([s.pixel(20, 20), s.pixel(38, 38), s.pixel(70, 20)], [color(0xAA0000), color(0xAA0000), color(0x00AA00)], "frame {n}");
     }
 }
+
+/// A QOI picture of `w x h` pixels of one color (0xRRGGBB).
+fn qoi_of(w: u32, h: u32, rgb: u32) -> Vec<u8> {
+    let mut f = b"qoif".to_vec();
+    f.extend_from_slice(&w.to_be_bytes());
+    f.extend_from_slice(&h.to_be_bytes());
+    f.extend_from_slice(&[3, 0, 0xFE, (rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]);
+    // (runs of the same pixel, 62 at most each)
+    let mut left = w * h - 1;
+    while left > 0 {
+        let n = left.min(62);
+        f.push(0xC0 | (n - 1) as u8);
+        left -= n;
+    }
+    f.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
+    f
+}
+
+
+/// A list of 24 rows that scrolls (`#list`, 200 x 200), each row with a
+/// red picture `p{i}.qoi` (`row` makes row `i`), with `sheet`, on a web
+/// page (`html`) or not. Scrolled down and up frame by frame, with the
+/// pictures coming in while it moves and fading in (`.in`). The red
+/// pixels of each frame; empty without a device.
+fn scrolled_rows(html: bool, sheet: &str, row: &dyn Fn(usize) -> String, scale: f32, picture: (u32, u32)) -> Vec<usize> {
+    let Some(mut gpu) = renderer() else { return Vec::new() };
+    let net = Net::default();
+    const ROWS: usize = 24;
+    const SIDE: f32 = 200.0;
+    for i in 0..ROWS {
+        net.files.lock().unwrap().insert(format!("http://h/p{i}.qoi"), qoi_of(picture.0 + i as u32 * 8, picture.1, 0xFF0000));
+    }
+    let mut ui = Ui::with_threads(1);
+    ui.set_url_source(net.clone());
+    let mut markup = String::new();
+    if html {
+        markup += r#"<link rel="preset" href="html"><body style="margin: 0">"#;
+    }
+    markup += &format!("<style>{sheet}</style>");
+    markup += r#"<div class="list" id="list"><div class="inner">"#;
+    for i in 0..ROWS {
+        markup += &row(i);
+    }
+    markup += "</div></div>";
+    if html {
+        markup += "</body>";
+    }
+    let root = ui.load_markup(&markup).unwrap();
+    ui.set_root(root).unwrap();
+    let list = ui.find("list").unwrap();
+    let side = (SIDE * scale) as u32;
+    let mut reds = Vec::new();
+    for n in 0..120 {
+        if n == 2 || n % 10 == 0 {
+            net.answer();
+        }
+        if n == 4 {
+            for i in 0..ROWS {
+                let id = ui.find(&format!("i{i}")).unwrap();
+                ui.set(id, "class", "in").unwrap();
+            }
+        }
+        // (down by 9 px a frame, then back up)
+        let y = if n < 60 { n as f32 * 9.0 } else { (120 - n) as f32 * 9.0 };
+        ui.set_scroll_offset(list, 0.0, y);
+        ui.set_time(n as f64 / 60.0);
+        ui.update(SIDE, SIDE);
+        let (dl, fonts) = ui.prepare_frame(SIDE, SIDE);
+        let s = gpu.render_to_surface(dl, fonts, side, side, scale, CLEAR).unwrap();
+        // (red, not the gray of the scroll bar)
+        let red = |p: u32| p >> 16 & 0xFF > 0x80 && p >> 8 & 0xFF < 0x60;
+        reds.push((0..side).map(|y| (0..side).filter(|&x| red(s.pixel(x, y))).count()).sum());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    reds
+}
+
+/// Rows as the News rows of a port had them (gap 607): a frame for a
+/// picture, `height` high, the picture inside it absolute, `object-fit:
+/// cover`, rounded, fading in.
+fn frame_rows(height: &str, css: &str) -> String {
+    format!(
+        ".list {{ width: 200px; height: 200px; overflow: scroll; display: flex; flex-direction: column; background-color: #000000 }}
+         .inner {{ flex-shrink: 0; display: flex; flex-direction: column }}
+         .row {{ flex-shrink: 0; height: 64px; padding: 4px; display: flex; flex-direction: row; border-radius: 12px; background-color: #334455 }}
+         .frame {{ position: relative; width: 56px; height: {height}; border-radius: 6px; background-color: #556677; isolation: isolate }}
+         .frame img {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; border-radius: inherit; opacity: 0; transition: opacity 0.2s }}
+         .frame img.in {{ opacity: 1 }}
+         {css}"
+    )
+}
+
+/// A box with no height shows nothing: no frame of a scroll draws the
+/// picture in it (an iPhone showed it while the list moved, gap 607).
+/// (The same rows with frames 56 px high show the pictures.)
+#[test]
+fn a_picture_in_a_box_with_no_height_never_shows_in_a_scroll() {
+    let row = |i: usize| format!(r#"<div class="row"><div class="frame"><img id="i{i}" alt="" src="http://h/p{i}.qoi"></div></div>"#);
+    let shown = scrolled_rows(true, &frame_rows("56px", ""), &row, 1.0, (400, 300));
+    if shown.is_empty() {
+        return;
+    }
+    assert!(shown[100..].iter().all(|&r| r > 0), "the pictures of boxes 56 px high: {shown:?}");
+    // the frame in a line: a block with `height: 100%` in a span of no
+    // definite height, with white space and an empty span after it (the
+    // News rows: 0 px high there, as in Chromium)
+    let in_line = |i: usize| format!(r#"<div class="row"><span class="lead"><div class="frame"><img id="i{i}" alt="" src="http://h/p{i}.qoi"></div> <b></b></span></div>"#);
+    for (name, html, scale, css, row, picture) in [
+        ("plain", true, 1.0, "", &row as &dyn Fn(usize) -> String, (400, 300)),
+        ("scale 3", true, 3.0, "", &row, (400, 300)),
+        ("transform", true, 3.0, ".inner { transform: translate(0.3px, 0.6px) }", &row, (400, 300)),
+        ("large", true, 3.0, "", &row, (2400, 1600)),
+        ("no fade", true, 2.0, ".frame img { transition: none; opacity: 1 }", &row, (1200, 800)),
+        ("in a line", true, 3.0, ".lead { display: block; width: 56px }", &in_line, (1200, 800)),
+        ("clipped", true, 3.0, ".frame { overflow: hidden }", &row, (1200, 800)),
+    ] {
+        let height = if name == "in a line" { "100%" } else { "0" };
+        let reds = scrolled_rows(html, &frame_rows(height, css), row, scale, picture);
+        assert!(reds.iter().all(|&r| r == 0), "{name}: red pixels in the frames: {reds:?}");
+    }
+}

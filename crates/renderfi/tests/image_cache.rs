@@ -623,3 +623,32 @@ fn a_node_whose_picture_is_taken_away_draws_none() {
     assert_eq!(images(&mut ui), 0, "the node still draws the target");
     ui.take_warnings();
 }
+
+/// Gap 607: a picture whose box has no height (or no width) draws
+/// nothing, also with `object-fit: cover`, which makes the picture larger
+/// than its box. (A GPU showed such pictures in frames of a scroll.)
+#[test]
+fn a_picture_in_a_box_with_no_area_draws_none() {
+    let mut ui = Ui::with_threads(1);
+    ui.set_stylesheet("sizes", ".flat { width: 56; height: 0; object-fit: cover } .tall { width: 56; height: 56; object-fit: cover }").unwrap();
+    let root = ui
+        .load_markup(
+            r#"<box style="padding: 10; flex-direction: row">
+                 <image id="a" src="copy" class="flat"/>
+                 <image id="b" src="copy" style="width: 0; height: 56; object-fit: cover"/>
+                 <box style="position: relative; width: 56; height: 0"><image src="copy" style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; object-fit: cover; border-radius: 6"/></box>
+               </box>"#,
+        )
+        .unwrap();
+    ui.set_root(root).unwrap();
+    ui.create_target("copy", 120, 40);
+    let images = |ui: &mut Ui| ui.prepare_frame(200.0, 120.0).0.flatten().cmds.iter().filter(|c| matches!(c, rf_render::Cmd::Image { .. })).count();
+    assert_eq!(images(&mut ui), 0);
+    // (with an area it draws)
+    let a = ui.find("a").unwrap();
+    ui.set(a, "class", "tall").unwrap();
+    ui.update(200.0, 120.0);
+    assert_eq!(images(&mut ui), 1);
+    ui.destroy_target("copy");
+    ui.take_warnings();
+}
