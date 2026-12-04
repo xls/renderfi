@@ -189,9 +189,10 @@ pub(crate) struct Index {
     has_layers: bool,
     /// The `::before` rules, then the `::after` rules (entry numbers).
     generated: [Buckets; 2],
-    /// The `::first-line` rules, then the `::first-letter` rules (entry
-    /// numbers). They are in no bucket: no node is made for them.
-    text_pseudo: [Vec<u32>; 2],
+    /// The `::first-line` rules, the `::first-letter` rules and the
+    /// `::placeholder` rules (entry numbers, see `text_slot`). They are in
+    /// no bucket: no node is made for them.
+    text_pseudo: [Vec<u32>; 3],
     /// The custom properties `@property` gives a syntax other than `*`.
     typed: FxMap<String, crate::Syntax>,
     /// Every custom property an `@property` registers: (it inherits, its
@@ -684,11 +685,11 @@ impl Index {
         self.text_pseudo.iter().any(|g| !g.is_empty())
     }
 
-    /// The `which` rules (`::first-line` or `::first-letter`) that fit
+    /// The `which` rules (`::first-line`, `::first-letter` or `::placeholder`) that fit
     /// `host`, sorted in cascade order.
     pub(crate) fn text_pseudo_matched<E: Element>(&self, host: E, which: crate::Generated, viewport: (f32, f32), matched: &mut Vec<(u64, u32)>) {
         matched.clear();
-        let list = &self.text_pseudo[(which == crate::Generated::FirstLetter) as usize];
+        let list = &self.text_pseudo[text_slot(which)];
         for &e in list {
             let entry = &self.entries[e as usize];
             let rule = &self.rules[entry.rule as usize];
@@ -848,7 +849,7 @@ impl Index {
                 }
                 if let Some(g) = last.generated.filter(|g| g.is_text_part()) {
                     // (no node has the tag: the engine asks for these per element)
-                    ix.text_pseudo[(g == crate::Generated::FirstLetter) as usize].push(e);
+                    ix.text_pseudo[text_slot(g)].push(e);
                     ix.entries.push(Entry { selector: sel.clone(), rule: r, key: (layer_rank << LAYER_SHIFT) | (layer(sel) << 56) | pack(sel.specificity, r), ancestors: ancestor_hashes(sel), needs: need_hashes(sel), gate: None });
                     ix.note_selector(sel);
                     ix.sets.add(sel);
@@ -2004,4 +2005,13 @@ fn resolve_vars(own: &[Winner], parent: &Vars, typed: Typed, registered: &FxMap<
         }
     }
     vars
+}
+
+/// The list of `StyleIndex::text_pseudo` that holds the rules of `g`.
+fn text_slot(g: crate::Generated) -> usize {
+    match g {
+        crate::Generated::FirstLetter => 1,
+        crate::Generated::Placeholder => 2,
+        _ => 0,
+    }
 }

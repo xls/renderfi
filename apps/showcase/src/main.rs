@@ -3,7 +3,9 @@
 //!
 //!   cargo run --release -p showcase
 //!
-//! Pick a demo at the left. The bar above the stage replays it, resets
+//! Pick a demo at the left. In a window narrower than 720 px (a phone, a
+//! narrow desktop window, a phone's browser) the list is a drawer that the
+//! menu button opens, and the Code button shows the code as a sheet. The bar above the stage replays it, resets
 //! the edits, slows or speeds the clock, multiplies the demo (stress) and
 //! turns reduced motion on. The skin and its dark or light side are at the
 //! top right. Ctrl+Shift+P shows the profiler, and in debug mode

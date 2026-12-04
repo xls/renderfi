@@ -897,15 +897,15 @@ impl<'a> CssParser<'a> {
     }
 }
 
-/// `::placeholder` and `::selection` rules become rules for the element
-/// itself (their declarations get other names, see [`rename_for`]). All
-/// selectors of the list must be of the same kind.
+/// `::selection` and `::-webkit-scrollbar` rules become rules for the
+/// element itself (their declarations get other names, see
+/// [`rename_for`]). All selectors of the list must be of the same kind.
 fn element_pseudo(mut selectors: Vec<Selector>, pos: Pos) -> Result<(Vec<Selector>, Option<crate::Generated>), Diagnostic> {
     use crate::Generated;
-    let kind = |s: &Selector| s.parts.last().and_then(|c| c.generated).filter(|g| matches!(g, Generated::Placeholder | Generated::Selection) || g.is_scrollbar());
+    let kind = |s: &Selector| s.parts.last().and_then(|c| c.generated).filter(|g| *g == Generated::Selection || g.is_scrollbar());
     let first = selectors.first().and_then(kind);
     if selectors.iter().any(|s| kind(s) != first) {
-        return Err(diag(pos, "::placeholder, ::selection and the ::-webkit-scrollbar parts cannot share a selector list with other selectors; write a rule of their own"));
+        return Err(diag(pos, "::selection and the ::-webkit-scrollbar parts cannot share a selector list with other selectors; write a rule of their own"));
     }
     if first.is_some() {
         for s in &mut selectors {
@@ -914,12 +914,13 @@ fn element_pseudo(mut selectors: Vec<Selector>, pos: Pos) -> Result<(Vec<Selecto
             }
         }
     }
-    // a list of only `::first-line` and `::first-letter` selectors: its
-    // declarations are checked (see `rename_for`)
+    // a list of only `::first-line`, `::first-letter` and `::placeholder`
+    // selectors: its declarations are checked (see `rename_for`)
     let part = |s: &Selector| s.parts.last().and_then(|c| c.generated).filter(|g| g.is_text_part());
     if first.is_none() && selectors.iter().all(|s| part(s).is_some()) {
         let letter = selectors.iter().any(|s| part(s) == Some(Generated::FirstLetter));
-        return Ok((selectors, Some(if letter { Generated::FirstLetter } else { Generated::FirstLine })));
+        let placeholder = selectors.iter().any(|s| part(s) == Some(Generated::Placeholder));
+        return Ok((selectors, Some(if placeholder { Generated::Placeholder } else if letter { Generated::FirstLetter } else { Generated::FirstLine })));
     }
     Ok((selectors, first))
 }
@@ -935,15 +936,29 @@ fn text_part_takes(name: &str) -> bool {
         || matches!(name, "color" | "background-color" | "letter-spacing" | "word-spacing" | "line-height" | "text-shadow" | "text-transform" | "vertical-align" | "-webkit-font-smoothing" | "text-rendering")
 }
 
-/// The declarations of a `::first-line` or `::first-letter` rule that the
-/// text takes; the others are left out with a warning. The other parts of
-/// `background` are left out quietly: only its color is drawn.
+/// Can a `::placeholder` rule set `name`? What a `::first-line` rule
+/// takes (CSS Pseudo-Elements 4), and as in Chromium, whose placeholder
+/// is a box of its own, `opacity` and `text-align`.
+fn placeholder_takes(name: &str) -> bool {
+    text_part_takes(name) || matches!(name, "opacity" | "text-align")
+}
+
+/// The declarations of a `::first-line`, `::first-letter` or
+/// `::placeholder` rule that the text takes; the others are left out with
+/// a warning. The other parts of `background` are left out quietly: only
+/// its color is drawn.
 fn text_part_decls(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn: &mut dyn FnMut(Pos, String)) {
     let letter = pseudo == crate::Generated::FirstLetter;
-    let what = if letter { "::first-letter" } else { "::first-line" };
-    decls.retain(|d| {
+    let placeholder = pseudo == crate::Generated::Placeholder;
+    let what = if placeholder { "::placeholder" } else if letter { "::first-letter" } else { "::first-line" };
+    decls.retain_mut(|d| {
         let n = d.name.as_str();
-        if text_part_takes(n) {
+        if placeholder && n == "placeholder-color" {
+            // (the color of the placeholder is its `color` here)
+            d.name = "color".to_string();
+            return true;
+        }
+        if if placeholder { placeholder_takes(n) } else { text_part_takes(n) } {
             return true;
         }
         if n.starts_with("background-") {
@@ -951,6 +966,8 @@ fn text_part_decls(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn:
         }
         if letter && (n.starts_with("margin") || n.starts_with("padding") || n.starts_with("border")) {
             warn(d.pos, format!("'{n}' does nothing in a ::first-letter rule: as for a span, the margin, padding and border of a piece of text are not drawn"));
+        } else if placeholder {
+            warn(d.pos, format!("'{n}' does nothing in a {what} rule; it takes the font, color, opacity, background-color and text properties"));
         } else {
             warn(d.pos, format!("'{n}' does nothing in a {what} rule; it takes the font, color, background-color and text properties"));
         }
@@ -958,10 +975,11 @@ fn text_part_decls(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn:
     });
 }
 
-/// The declarations of a `::placeholder` or `::selection` rule as the
-/// element's own: `color` is `placeholder-color` or `selection-color`,
-/// `background-color` (and `background`) is `selection-background-color`.
-/// Other properties are left out with a warning.
+/// The declarations of a `::selection` rule as the element's own: `color`
+/// is `selection-color`, `background-color` (and `background`) is
+/// `selection-background-color`. Other properties are left out with a
+/// warning. (The other pseudo-elements: see `text_part_decls` and
+/// `scrollbar_decls`.)
 fn rename_for(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn: &mut dyn FnMut(Pos, String)) {
     if pseudo.is_text_part() {
         return text_part_decls(pseudo, decls, warn);
@@ -969,17 +987,14 @@ fn rename_for(pseudo: crate::Generated, decls: &mut Vec<Declaration>, warn: &mut
     if pseudo.is_scrollbar() {
         return scrollbar_decls(pseudo, decls, warn);
     }
-    let placeholder = pseudo == crate::Generated::Placeholder;
     decls.retain_mut(|d| {
-        let to = match (d.name.as_str(), placeholder) {
-            ("color", true) => "placeholder-color",
-            ("color", false) => "selection-color",
-            ("background-color", false) => "selection-background-color",
+        let to = match d.name.as_str() {
+            "color" => "selection-color",
+            "background-color" => "selection-background-color",
             // (the longhands of `background`: only its color counts)
-            ("background-image" | "background-size" | "background-position" | "background-repeat" | "background-gradient-to" | "background-origin" | "background-clip", false) => return false,
-            ("opacity" | "font-style" | "font-weight", true) => return false,
-            (n, _) => {
-                warn(d.pos, format!("'{n}' does nothing in a {} rule; it takes color{}", if placeholder { "::placeholder" } else { "::selection" }, if placeholder { "" } else { " and background-color" }));
+            "background-image" | "background-size" | "background-position" | "background-repeat" | "background-gradient-to" | "background-origin" | "background-clip" => return false,
+            n => {
+                warn(d.pos, format!("'{n}' does nothing in a ::selection rule; it takes color and background-color"));
                 return false;
             }
         };

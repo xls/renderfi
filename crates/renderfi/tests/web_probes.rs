@@ -289,6 +289,15 @@ fn probe_files(ui: &mut Ui) {
 }
 
 const PROBES: &[Probe] = &[
+    // ::placeholder takes the text properties: a code input's placeholder
+    // without the input's text-transform and letter-spacing (Chromium's
+    // values, see the file)
+    probe(
+        "placeholder-text-style.rfml",
+        400.0,
+        300.0,
+        &["no warnings", "#typed w = #typedref w", "#ph w = #phref w", "#ph w < #typed w", "#ph2 w = #ph2ref w", "#ph2 h = #ph2ref h", "#ph6 w = 200", "pixel 20 8 = 0x0000ff", "pixel 20 15 = 0x0000ff"],
+    ),
     // a page's `input` rules reach every <input>, whatever widget shows it (gap 604; Chromium's values, see the file)
     probe(
         "604-input-rules-every-type.rfml",

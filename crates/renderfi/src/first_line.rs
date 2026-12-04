@@ -61,6 +61,8 @@ pub(crate) struct FirstLines {
     pub targets: FastMap<NodeId, Vec<Arc<HostParts>>>,
     /// `Context::structure_version` when the targets were found.
     pub structure: u64,
+    /// `::placeholder` (placeholder.rs): per node with a fitting rule.
+    pub placeholders: FastMap<NodeId, crate::placeholder::Part>,
 }
 
 impl FirstLines {

@@ -809,7 +809,6 @@ fn page_input_rules_reach_every_input() {
     assert_eq!(px(&t, "day", "margin-left"), "11px", "the third input of its parent");
     assert_eq!(px(&t, "m", "margin-left"), "12px", "a meter is a progress widget");
     assert_eq!(px(&t, "city", "margin-right"), "14px", ":placeholder-shown");
-    assert_eq!(px(&t, "city", "placeholder-color"), px(&t, "text", "placeholder-color"));
     // querySelectorAll finds them by the HTML name too; the widget keeps its own name
     assert_eq!(t.ui.select("form input").unwrap().len(), 6);
     assert_eq!(t.ui.select("date-picker").unwrap(), [t.by_id("day")]);

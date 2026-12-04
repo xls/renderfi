@@ -1,0 +1,41 @@
+<!-- The Litty port: a code input with `text-transform: uppercase; letter-spacing: 0.2em` and
+     `::placeholder { text-transform: none; letter-spacing: normal }`. The typed text is upper case and spaced, the
+     placeholder is not. renderfi took only `color` from a ::placeholder rule and warned for the rest: the
+     placeholder was laid out with the input's letter-spacing, and text-transform did nothing in an input at all
+     (#typed and #ph were both 51 px, the lower case text spaced).
+     The inputs have `field-sizing: content`, which sizes an empty input by its placeholder. Each is compared with
+     an input that has the same text typed, in the style the placeholder should have.
+     Chromium 155 (the same page; width x height):
+       #ph6      200 x 18   the placeholder on the right; its background is as wide as the input: the pixel at
+                            (20, 8) is blue, rgb(0, 0, 255)
+       #typed    57.27 x 18 upper case and spaced
+       #typedref 57.27 x 18 "ABCD", spaced
+       #ph       30.2 x 18  the placeholder: plain
+       #phref    30.2 x 18  "abcd", plain
+       #ph2      57.77 x 23 the placeholder's font-size and word-spacing count
+       #ph2ref   57.77 x 23
+       #ph5      31.11 x 18 red, bold, italic, underlined, with a green shadow, at half opacity, on blue
+     The widths depend on the font; the probe checks that they are equal.
+     The page of the port also had `::view-transition-old(root):only-child`, which renderfi did not parse ("must be
+     the end of a selector"): the page gives no warning now. -->
+<link rel="preset" href="html">
+<body style="margin: 0; font: 16px serif; display: flex; flex-direction: column; align-items: flex-start">
+<style>
+  input { font: 16px serif; border: 0; padding: 0; margin: 0; field-sizing: content; outline: 0 }
+  .code { text-transform: uppercase; letter-spacing: 0.2em }
+  .code::placeholder { text-transform: none; letter-spacing: normal }
+  #ph2::placeholder { word-spacing: 10px; font-size: 20px }
+  #ph6 { width: 200px; field-sizing: fixed }
+  #ph6::placeholder { background-color: rgb(0, 0, 255); text-align: right }
+  ::view-transition-old(root):only-child, ::view-transition-new(root):only-child { animation: none }
+  #ph5::placeholder { text-decoration: underline; text-shadow: 2px 2px rgb(0, 255, 0); color: rgb(255, 0, 0); opacity: 0.5; font-style: italic; font-weight: bold; background-color: rgb(0, 0, 255) }
+</style>
+<input id="ph6" placeholder="abcd">
+<input id="typed" class="code" value="abcd">
+<input id="typedref" style="letter-spacing: 0.2em" value="ABCD">
+<input id="ph" class="code" placeholder="abcd">
+<input id="phref" value="abcd">
+<input id="ph2" placeholder="a b c">
+<input id="ph2ref" style="font-size: 20px; word-spacing: 10px" value="a b c">
+<input id="ph5" placeholder="abcd">
+</body>

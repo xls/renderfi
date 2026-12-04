@@ -59,6 +59,7 @@ mod kept;
 mod match_memo;
 mod generated;
 mod first_line;
+mod placeholder;
 mod skip_ink;
 mod counters;
 mod markers;
