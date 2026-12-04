@@ -24,7 +24,7 @@ Read [skinning.md](../../../docs/guide/skinning.md) and [themes-and-languages.md
 | skin | look | 
 |---|---|
 | `Skin::Default` | the default look |
-| `Skin::Harbor` | looks like macOS (AppKit metrics, glass menus); the platform skin on macOS |
+| `Skin::Harbor` | looks like macOS (AppKit metrics; menus, sheets, toasts and bars of Liquid Glass: the `--rf-glass-*` variables); the platform skin on macOS |
 | `Skin::Slate` | looks like Windows 11 (Fluent metrics, acrylic menus); the platform skin on Windows |
 | `Skin::Mono` | flat, square, monospace |
 | `Skin::Tokyo` | the Tokyo Night colors: navy, soft blue and purple, a gentle glow; Tokyo Night Day on the light side |

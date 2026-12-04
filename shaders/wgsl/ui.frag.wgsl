@@ -1126,7 +1126,11 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     if (cover <= 0.0) {
         discard;
     }
-    let below: vec4f = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, vec2i(e.cut.zw));
+    // (what was there shows only on the edge: no read for a pixel all inside)
+    var below: vec4f = vec4f(0.0);
+    if (cover < 1.0) {
+        below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, vec2i(e.cut.zw));
+    }
     let seen: vec2f = g / g_len;
     let edge: f32 = numbers.bounds.y;
     let u: f32 = select(0.0, 1.0 - clamp(-dist / edge, 0.0, 1.0), edge > 0.0);

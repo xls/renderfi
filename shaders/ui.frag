@@ -1128,7 +1128,11 @@ vec4 glass(vec2 p, uint flags) {
     if (cover <= 0.0) {
         discard;
     }
-    vec4 below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, ivec2(e.cut.zw));
+    // (what was there shows only on the edge: no read for a pixel all inside)
+    vec4 below = vec4(0.0);
+    if (cover < 1.0) {
+        below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, ivec2(e.cut.zw));
+    }
     vec2 seen = g / g_len;
     float edge = numbers.bounds.y;
     float u = edge > 0.0 ? 1.0 - clamp(-dist / edge, 0.0, 1.0) : 0.0;

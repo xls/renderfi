@@ -3443,6 +3443,48 @@ Found on the way, not changed: a kept layer (group opacity, a filter) counts as 
 
 A harness with no GPU gets the same numbers from `rf_render::gpu::FrameCounter`: it runs the GPU builder on each display list and counts what a renderer would do. The shared GPU test `counts.rs` compares it with the real renderer frame by frame.
 
+## The glass material: what a sheet of glass costs on the GPU (2026-12-04)
+
+The question: `material: liquid-glass` computes refraction, dispersion, a tint, a shade and a highlight for every pixel of a glass, and a glass group does it for all its shapes. What does that cost next to a plain `backdrop-filter`?
+
+### How it is built
+
+- A glass is one effect instance (`KIND_GLASS`) in the open pass. The fragment shader gets the shapes as numbers (a box and four radii each) and computes the signed distance and its direction for the pixel. A group joins the distances of its shapes with a smooth union. No texture is made for the shape or for a displacement.
+- The backdrop comes from the plumbing of `Cmd::Backdrop` (`Builder::backdrop_source`): one cut of the pass, one copy, the passes of the blur, and the two textures are kept while nothing behind the glass changes. A change of the glass itself (the light turns, the tint changes) is not a change behind it: the damage tracker knows a glass as a record that only reads.
+- A pixel of the rim reads the filtered backdrop three times (dispersion), a pixel of the middle once. What was there before is read only on the edge of the shape.
+- The `low` device profile (`ProfileSettings::glass_reduced`): no dispersion, and the blur of the glass with a sigma of 2 texels at most, so it works on a picture halved once more.
+
+### What was measured
+
+`cargo test --release -p rf-vulkan --test effects what_a_glass_costs -- --nocapture`. A window with rows of text and a panel of 800 x 600 logical pixels over it, with `blur(12px) saturate(1.8)`: as a `backdrop-filter`, as a glass, as a glass whose light turns in every frame, and as a glass group of eight shapes in the same box. Drawn offscreen by Vulkan on a Radeon 8060S, the median of 50 frames. "GPU" is the time from the submit until the GPU is done. The machine did other work, and two runs differ by up to 30%: read the rows of one size against each other.
+
+| 1600 x 1000 px | steps | build | GPU | whole frame |
+|---|---|---|---|---|
+| `backdrop-filter`, filtered in every frame | 7 | 96 µs | 857 µs | 1039 µs |
+| `backdrop-filter`, kept | 1 | 103 µs | 322 µs | 479 µs |
+| glass, filtered in every frame | 7 | 92 µs | 565 µs | 700 µs |
+| glass, kept | 1 | 115 µs | 242 µs | 361 µs |
+| glass, kept, the light turns in every frame | 1 | 118 µs | 316 µs | 455 µs |
+| glass group of 8 shapes, filtered in every frame | 7 | 104 µs | 628 µs | 763 µs |
+| glass group of 8 shapes, kept | 1 | 121 µs | 319 µs | 458 µs |
+
+| 3200 x 2000 px (two pixels per pixel) | steps | build | GPU | whole frame |
+|---|---|---|---|---|
+| `backdrop-filter`, filtered in every frame | 8 | 116 µs | 1211 µs | 1431 µs |
+| `backdrop-filter`, kept | 1 | 132 µs | 448 µs | 597 µs |
+| glass, filtered in every frame | 8 | 130 µs | 1199 µs | 1380 µs |
+| glass, kept | 1 | 129 µs | 403 µs | 544 µs |
+| glass, kept, the light turns in every frame | 1 | 132 µs | 460 µs | 609 µs |
+| glass group of 8 shapes, filtered in every frame | 8 | 119 µs | 1241 µs | 1406 µs |
+| glass group of 8 shapes, kept | 1 | 135 µs | 524 µs | 669 µs |
+
+### What it says
+
+- A glass costs what a `backdrop-filter` of the same size costs: the same steps, and GPU times inside the noise of the machine. The work of a frame is the blur, not the glass.
+- A kept glass is one step: the frame's own pass. A light that turns in every frame keeps it that way, with no copy and no blur.
+- Eight shapes in one group cost about 0.1 ms more than one shape at 3200 x 2000 px (eight distances for each of 1.9 million pixels). It is still one instance and one draw call.
+- First try: the shader read what was there before for every pixel of the glass. It is needed only on the edge, where the shape covers a part of a pixel; the middle now skips that read (four texels a pixel).
+
 ## The network: kept connections and the HTTP cache (2026-12-04)
 
 Before, every HTTP request made a new connection: a new curl handle on Linux, a new WinHTTP session on Windows, a new NSURLSession on Apple. A request paid a TCP handshake and, for https, a TLS handshake (100 to 300 ms on a phone network), and nothing was cached. Now there is one connection layer for the process (`rf_http::stack`) and one HTTP cache (`rf_http::cache`), for rf-net's `fetch` and for the asset loader.
