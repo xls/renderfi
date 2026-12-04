@@ -748,6 +748,7 @@ dependencies = [
  "rf-profiler",
  "rf-render",
  "rf-router",
+ "rf-services",
  "rf-store",
  "rf-testkit",
  "rf-trace",

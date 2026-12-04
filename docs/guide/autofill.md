@@ -13,6 +13,11 @@ text field (also in plain RFML) and gives it to the system:
 | Linux, Windows, macOS | renderfi's own store, when the app turns it on: [The desktop store](#the-desktop-store). |
 | the web | the browser and its password manager: saved logins, addresses, cards. renderfi gives the page a hidden `<form>` with a real `<input>` for each field of the form, with the field's `autocomplete`: [On the web](#on-the-web). |
 
+The showcase has a demo of all this: AutoFill, in the group Input
+(`apps/showcase/assets/demos/input/autofill.rfml`). It has a sign-in
+form, a sign-in in two steps, a form for a new account and an address
+form. On the desktop it turns the store on.
+
 ## The attribute
 
 `autocomplete` is read as the HTML standard reads it, in this order:
