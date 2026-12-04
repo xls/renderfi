@@ -85,7 +85,8 @@
   --rf-code-popup: #ffffff; --rf-code-popup-fg: #141414; --rf-code-popup-border: #141414; --rf-code-popup-selected: #14141440;
   --rf-code-scrollbar: #141414;
 }
-:root, .dark, .light { color: var(--rf-fg); font-family: "JetBrains Mono", "Cascadia Mono", "Menlo", mono; font-size: 12 }
+:root, .dark, .light { color: var(--rf-fg) }
+:root, .dark, .light, .ui-font { font-family: "JetBrains Mono", "Cascadia Mono", "Menlo", mono; font-size: 12 }
 
 /* ---- square corners everywhere ---------------------------------------------- */
 
