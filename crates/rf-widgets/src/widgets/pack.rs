@@ -206,7 +206,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, node: NodeId, kind: Kind) -> Result<(
 #[derive(Default)]
 pub(crate) struct State {
     /// Widgets with work after each layout: toolbars and breadcrumbs
-    /// (overflow), tabs (indicator, scroll arrows), segmented (thumb).
+    /// (overflow), tabs (indicator, scroll arrows), segmented (thumb, scrolling).
     laid_out: Vec<(NodeId, Kind)>,
     /// What does not fit, per toolbar and breadcrumbs.
     pub fits: HashMap<NodeId, Fit>,
@@ -215,6 +215,9 @@ pub(crate) struct State {
     /// Per tabs: the active index last scrolled into view, and the width
     /// of the tab list then.
     pub tabs_seen: HashMap<NodeId, (usize, f32)>,
+    /// Per segmented control that scrolls: the chosen index last scrolled
+    /// into view, and the control's width then.
+    pub seg_seen: HashMap<NodeId, (usize, f32)>,
     /// The tabs and segmented controls whose indicator has a place (see
     /// `shared::cover`).
     pub placed: Placed,
@@ -239,6 +242,7 @@ impl State {
         let live: Vec<NodeId> = self.laid_out.iter().map(|w| w.0).collect();
         self.fits.retain(|n, _| live.contains(n));
         self.tabs_seen.retain(|n, _| live.contains(n));
+        self.seg_seen.retain(|n, _| live.contains(n));
         self.placed.retain(|n| live.contains(&n));
     }
 
@@ -339,7 +343,7 @@ impl Widgets {
                 Kind::Toolbar => self.toolbar_frame(ui, node),
                 Kind::Tabs => self.tabs_frame(ui, node),
                 Kind::Crumbs => self.crumbs_frame(ui, node),
-                Kind::Choice => radio::thumb_frame(ui, &self.n, &mut self.pack.placed, node),
+                Kind::Choice => radio::segmented_frame(ui, &self.n, &mut self.pack.placed, &mut self.pack.seg_seen, node),
                 _ => Ok(false),
             };
             debug_assert!(r.is_ok(), "{kind:?} frame: {r:?}");

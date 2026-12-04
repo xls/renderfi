@@ -228,12 +228,24 @@ radio:checked radio-dot { opacity: 1; transform: scale(1) }
 
 /* segmented: a thumb slides under the chosen segment (the segments are
    positioned, so they are drawn after the absolute thumb, as on the web) */
-segmented { height: 26; padding: 2; border-radius: 6; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21) }
+segmented { height: 26; padding: 2; border-radius: 6; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21);
+            overflow-x: clip; overflow-clip-margin: border-box }
 segment { position: relative; padding: 0 10; gap: 4; border-radius: 4; color: var(--rf-muted, #9aa0aa); transition: color 150ms ease-out }
 segment:hover { color: var(--rf-fg, #d8dbe0) }
 segment:checked { color: var(--rf-accent-fg, #ffffff) }
 segmented-thumb { top: 2; bottom: 2; border-radius: 4; background-color: -rf-accent(var(--rf-accent, #4a8cff));
                   transition: left 180ms ease-out, width 180ms ease-out }
+/* the segments never show past the sides of the control (up and down the
+   thumb's shadow and a focus ring may go out: ink, as CSS allows). A
+   segmented control whose segments do not fit scrolls sideways with no
+   scroll bar (class `scrolls`, set by the widget), and fades at an edge
+   with more segments behind it (classes `more-left`, `more-right`) */
+segmented.scrolls { overflow-x: auto; overflow-y: hidden; scrollbar-width: none }
+segmented.more-left { mask-image: linear-gradient(to right, transparent, #000000 var(--rf-seg-fade, 24px)) }
+segmented.more-right { mask-image: linear-gradient(to left, transparent, #000000 var(--rf-seg-fade, 24px)) }
+segmented.more-left.more-right {
+  mask-image: linear-gradient(to right, transparent, #000000 var(--rf-seg-fade, 24px)), linear-gradient(to left, transparent, #000000 var(--rf-seg-fade, 24px));
+  mask-composite: intersect }
 
 /* progress and spinner */
 progress { height: 6; border-radius: 3; background-color: var(--rf-progress-track, var(--rf-line, #3a3d44)) }

@@ -1032,6 +1032,19 @@ impl Widgets {
     }
 
     fn input_event(&mut self, ui: &mut Ui, event: Input) -> Vec<Action> {
+        // a wheel (or two fingers on a touchpad) up or down over a segmented
+        // control that scrolls moves it sideways (a finger on a screen pans)
+        let event = match event {
+            Input::Scroll { dx, dy, source } if source != renderfi::ScrollSource::Touch => match radio::wheel_sideways(ui, &self.n, dx, dy) {
+                Some((dx, dy)) => Input::Scroll { dx, dy, source },
+                None => event,
+            },
+            Input::Wheel { dx, dy } => match radio::wheel_sideways(ui, &self.n, dx, dy) {
+                Some((dx, dy)) => Input::Wheel { dx, dy },
+                None => event,
+            },
+            _ => event,
+        };
         // data-grid: Escape and Tab in a cell editor
         if let Some(out) = self.grid_pre_input(ui, &event) {
             return out;
