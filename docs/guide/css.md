@@ -318,9 +318,9 @@ Not supported: counters on the `::before` and `::after` of a text field or a spa
 | selector | what it is |
 |---|---|
 | `li::marker` | the marker of a list item: the `li-marker` child the [HTML preset](porting-from-the-web.md) gives each `li`. Any property works |
-| `input::placeholder` | the placeholder text of a field. `color` is its color (property `placeholder-color`); other properties are left out with a warning |
+| `input::placeholder` | the placeholder text of a field. It takes what `::first-line` takes, as on the web: the font, `color`, `letter-spacing`, `word-spacing`, `text-transform`, `text-decoration`, `text-shadow`, `line-height` (a `textarea` only: an input keeps its line), `background-color` (behind the line, as wide as the field), and as in Chromium `opacity` and `text-align`. What the rule does not set comes from the field. Without a color the text color is drawn faded (or `placeholder-color`). The rules of the nearest node at or above the field count, so `input::placeholder` reaches the field inside a widget. Other properties are left out with a warning. `::-webkit-input-placeholder` is the same |
 | `details::details-content` | the content of a `details` of the [HTML preset](porting-from-the-web.md): its children but the first `summary`. There is no box around them: each child gets the rule, so a background or a padding is per child, not around all of them |
-| `input::file-selector-button` | the button of a file input of the HTML preset: the `file-input` node itself (it is a button) |
+| `input::file-selector-button` | the button of a file input of the HTML preset: the `file-input` node itself (it is a button). `:hover`, `:active`, `:focus`, `:focus-visible` and `:focus-within` may follow it, and `::details-content` (Selectors 4) |
 | `::selection` | selected text: `color` (property `selection-color`) draws it in that color, `background-color` (property `selection-background-color`) is drawn behind it; both inherited |
 | `:dir(rtl)`, `:dir(ltr)` | the `dir` attribute of the node or the nearest node above it with one (ltr without one). `direction` set in CSS does not count, as on the web |
 | `:lang(en, fr-CA)` | the `lang` attribute of the node or the nearest node above it is one of these, or starts with one and `-` |
@@ -330,7 +330,7 @@ Not supported: counters on the `::before` and `::after` of a text field or a spa
 | `:exiting` | a node removed with `ui.remove(node)` that stays until its exit motion ends (only renderfi has it, see [Exit motion](#exit-motion-of-removed-nodes)) |
 | `dialog::backdrop` | the `backdrop` node around a node in the top layer: it covers the window under the node. The rule matches the backdrop whose first child matches the rest of the selector. rf-widgets puts each modal dialog and modal drawer in one and dims it with `dialog::backdrop { background-color: var(--rf-backdrop) }`; with no rule a backdrop is transparent. It is a real node, so transitions, `@starting-style` and animations work on it. The popups of the widgets have none |
 
-`::placeholder` and `::selection` rules become rules for the node itself, so they cost what a plain rule costs. A rule that mixes them with other selectors in one list is an error.
+`::selection` rules become rules for the node itself, so they cost what a plain rule costs. A rule that mixes them with other selectors in one list is an error. `::placeholder` rules are asked for per styled node, as `::first-line` rules are; a page without them pays nothing.
 
 **Not supported** (the rule is skipped and reported): `::spelling-error`, `::grammar-error`, `::highlight()` and other pseudo-elements, `@scope` without a selector.
 
@@ -511,7 +511,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `line-clamp` (also `-webkit-line-clamp`) | `none`, or a whole number of lines | `none` | no |
 | `hyphens` | `manual`, `none`, `auto` (English words, with the Cargo feature `hyphenation`) | `manual` | yes |
 | `text-wrap` | `wrap`, `nowrap`, `balance`, `pretty`, `stable`, or a mode and a style (`nowrap balance`): the shorthand of `text-wrap-mode` and `text-wrap-style` | `wrap` | yes |
-| `placeholder-color` | color (the same as `::placeholder { color }`, which is the form to write) | transparent: the text color, faded | yes |
+| `placeholder-color` | color of the placeholder text; a `::placeholder` rule that sets `color` wins | transparent: the text color, faded | yes |
 | `selection-color`, `selection-background-color` | color (the same as `::selection { color; background-color }`, which is the form to write) | transparent | yes |
 | `caret-color` | `auto`, a color, `transparent` (hides the caret): the caret of a text field and of the code editor | `auto`: the text color | yes |
 | `lang` | a language code, like `en` or `fr-CA` (for `:lang()`) | empty | the attribute is read from above |
@@ -2757,7 +2757,7 @@ A name that is on a node before and after the change morphs that node: a card th
 .dark::view-transition-old(root) { animation-duration: 600ms }
 ```
 
-- `::view-transition-group(name)`, `::view-transition-image-pair(name)`, `::view-transition-old(name)` and `::view-transition-new(name)` select the parts; `*` selects all. `::view-transition` is the part around them. `:root` or `html` in front changes nothing; other conditions in front (`.dark::view-transition-old(root)`) must hold for the root.
+- `::view-transition-group(name)`, `::view-transition-image-pair(name)`, `::view-transition-old(name)` and `::view-transition-new(name)` select the parts; `*` selects all. `::view-transition` is the part around them. `:root` or `html` in front changes nothing; other conditions in front (`.dark::view-transition-old(root)`) must hold for the root. `:only-child` and `:not(:only-child)` may follow the name, as on the web: `::view-transition-old(root):only-child` is an old picture with no new one (the name is gone).
 - The default: every part takes 0.25 s with `ease`. The pictures and the pair take the group's time, easing and delay (`inherit`), so `::view-transition-group(*) { animation-duration: 1s }` slows all of it. A group moves with keyframes made for it (`-ua-view-transition-group-anim-...`); another `animation-name` replaces them.
 - The pictures keep their shape: they are as wide as the group, and as high as their width says. The old and the new picture of a name fade into each other so that their opacities add up, as `plus-lighter` does on the web: the box stays fully covered.
 - The groups are drawn in the paint order of the old state, the lowest first (`z-index` counts); names that only the new state has come after them, on top. As on the web, lift a group that must be on top with `z-index`: `:has(.card.open)::view-transition-group(card) { z-index: 1 }`. The group `root` is always at the bottom. Nodes without a name are part of the picture of `root` and never scale.

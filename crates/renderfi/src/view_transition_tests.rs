@@ -156,6 +156,29 @@ fn the_window_cross_fades_and_new_and_gone_names_fade() {
     near(y, 200.0);
 }
 
+/// `::view-transition-old(name):only-child` (View Transitions 1): an old
+/// picture with no new one, a name that is gone. The parts are nodes, so
+/// the pseudo-class is matched as on any node.
+#[test]
+fn only_child_selects_a_picture_without_a_pair() {
+    let (mut ui, root, card) = ui_with("::view-transition-old(*):only-child { opacity: 0.25; animation: none } ::view-transition-new(*):not(:only-child) { opacity: 0.75; animation: none }");
+    assert!(ui.take_warnings().is_empty());
+    let other = ui.add(Some(root), "box", "position: absolute; left: 300; top: 200; width: 20; height: 20; view-transition-name: dot").unwrap();
+    at(&mut ui, 0.5);
+    ui.start_view_transition(|ui| {
+        ui.destroy(other).unwrap();
+        ui.set(card, "class", "card open").unwrap();
+    });
+    at(&mut ui, 1.0);
+    let opacity = |ui: &Ui, ty: &str, name: &str| ui.layout(part(ui, ty, name).unwrap()).unwrap().style.paint.opacity;
+    // `dot` is gone: its old picture is alone in its pair
+    near(opacity(&ui, "view-transition-old", "dot"), 0.25);
+    // `card` has both: the rules for an only child do not hold
+    near(opacity(&ui, "view-transition-new", "card"), 0.75);
+    assert!(opacity(&ui, "view-transition-old", "card") != 0.25);
+    assert!(ui.take_warnings().is_empty());
+}
+
 #[test]
 fn reduced_motion_shows_the_change_at_once() {
     let (mut ui, _root, card) = ui_with("");
