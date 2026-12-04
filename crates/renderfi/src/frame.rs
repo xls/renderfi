@@ -3043,6 +3043,11 @@ struct PieceStyle {
     contents: bool,
 }
 
+/// The text being finished, the padding box its absolute boxes are
+/// placed against, and the definite height its boxes in the flow take
+/// their percentage heights of (`Adapter::holder`).
+type Finishing = (NodeId, (f32, f32), Option<f32>);
+
 /// A child of a text node, laid out as a box that flows in the text.
 #[derive(Clone, Copy)]
 struct InlineChild {
@@ -5900,7 +5905,7 @@ struct Adapter<'a> {
     /// height) that its absolute boxes are placed against, and the height
     /// that the percentage heights of the boxes in its flow are of (when
     /// that height is definite).
-    holder: std::cell::Cell<Option<(NodeId, (f32, f32), Option<f32>)>>,
+    holder: std::cell::Cell<Option<Finishing>>,
     /// Sizes of plain text nodes measured in this layout, by (node, known
     /// width, known height, available width): the layout asks again for
     /// the same text with other heights or parent sizes, which text does
@@ -6106,7 +6111,7 @@ impl<'a> Adapter<'a> {
             let Some(cs) = self.computed(at) else { return false };
             match cs.layout.size.height {
                 L::Dimension::Px(_) => return true,
-                L::Dimension::Calc(p, _) if p == 0.0 => return true,
+                L::Dimension::Calc(0.0, _) => return true,
                 L::Dimension::Percent(_) | L::Dimension::Calc(..) | L::Dimension::Expr(_) => {}
                 _ => return false,
             }
