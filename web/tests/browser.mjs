@@ -18,14 +18,13 @@
 //
 // 4. Ctrl+O opens the picker too (inside the key event).
 //
-// Deno only: it needs a WebSocket client and subprocesses. Chromium is
-// the third argument, RF_CHROMIUM, or found on the PATH; without one the
-// test is skipped. On Linux it draws with the GPU through Vulkan
-// (--use-angle=vulkan); RF_CHROMIUM_FLAGS replaces those flags. With a
-// software adapter (SwiftShader) the pictures can stay empty: the files
-// are still tested.
+// Deno only (chromium.mjs). Chromium is the third argument, RF_CHROMIUM,
+// or found on the PATH; without one the test is skipped. With a software
+// adapter (SwiftShader) the pictures can stay empty: the files are still
+// tested.
 
 import { triangleGlb } from "./host.mjs";
+import { findChromium, mouseOf, openPage, sleep, until } from "./chromium.mjs";
 
 const [folder, shots, chromiumArg] = Deno.args;
 if (!folder || !shots) {
@@ -37,81 +36,12 @@ const H = 1000;
 
 const glb = triangleGlb;
 
-// ---- processes ------------------------------------------------------------------
-
-/** Chromium or Chrome: the argument, RF_CHROMIUM, the PATH, or where installers put it. */
-function findChromium() {
-  const given = chromiumArg ?? Deno.env.get("RF_CHROMIUM");
-  if (given) return given;
-  const windows = Deno.build.os === "windows";
-  const candidates = [];
-  for (const dir of (Deno.env.get("PATH") ?? "").split(windows ? ";" : ":")) {
-    for (const name of ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "chrome"]) {
-      candidates.push(windows ? `${dir}\\${name}.exe` : `${dir}/${name}`);
-    }
-  }
-  if (windows) {
-    for (const base of [Deno.env.get("ProgramFiles"), Deno.env.get("ProgramFiles(x86)"), Deno.env.get("LOCALAPPDATA")]) {
-      if (base) candidates.push(`${base}\\Google\\Chrome\\Application\\chrome.exe`, `${base}\\Chromium\\Application\\chrome.exe`);
-    }
-  }
-  if (Deno.build.os === "darwin") {
-    candidates.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium");
-  }
-  for (const file of candidates) {
-    try {
-      if (Deno.statSync(file).isFile) return file;
-    } catch {
-      // not here
-    }
-  }
-  return null;
-}
-
-const chromium = findChromium();
+const chromium = findChromium(chromiumArg);
 if (!chromium) {
   console.log("browser test: SKIPPED (no Chromium found)");
   Deno.exit(0);
 }
-
-const work = Deno.makeTempDirSync({ prefix: "rf-browser-" });
-const files = `${work}/files`;
-Deno.mkdirSync(files);
-const openGlb = `${files}/triangle-open.glb`;
-const dropGlb = `${files}/triangle-drop.glb`;
-Deno.writeFileSync(openGlb, glb("OpenedTriangle"));
-Deno.writeFileSync(dropGlb, glb("DroppedTriangle"));
-const downloads = `${work}/downloads`;
-Deno.mkdirSync(downloads);
 Deno.mkdirSync(shots, { recursive: true });
-
-const free = Deno.listen({ hostname: "127.0.0.1", port: 0 });
-const port = free.addr.port;
-free.close();
-const here = new URL(".", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-const server = new Deno.Command(Deno.build.os === "windows" ? "python" : "python3", {
-  args: [`${here}../../scripts/serve_web.py`, folder, String(port)],
-  stdout: "null",
-  stderr: "null",
-}).spawn();
-
-const browser = new Deno.Command(chromium, {
-  args: [
-    "--headless=new",
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-extensions",
-    `--user-data-dir=${work}/profile`,
-    "--remote-debugging-port=0",
-    "--enable-unsafe-webgpu",
-    ...(Deno.env.get("RF_CHROMIUM_FLAGS") ?? (Deno.build.os === "linux" ? "--enable-features=Vulkan --use-angle=vulkan" : "")).split(" ").filter(Boolean),
-    "--ignore-gpu-blocklist",
-    `--window-size=${W},${H}`,
-    "about:blank",
-  ],
-  stdout: "null",
-  stderr: "null",
-}).spawn();
 
 let failed = false;
 function fail(why) {
@@ -119,133 +49,45 @@ function fail(why) {
   failed = true;
 }
 
-async function stop() {
-  // Chromium ends its own child processes when it closes
-  if (ws?.readyState === WebSocket.OPEN) await Promise.race([send("Browser.close").catch(() => {}), sleep(2000)]);
-  ws?.close();
-  for (const p of [browser, server]) {
-    try {
-      p.kill("SIGTERM");
-    } catch {
-      // already gone
-    }
-  }
-  await Promise.allSettled([browser.status, server.status]);
-  // (Chromium's helper processes may still write a file a moment)
-  for (let i = 0; i < 20; i++) {
-    try {
-      Deno.removeSync(work, { recursive: true });
-      break;
-    } catch {
-      await sleep(250);
-    }
-  }
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function until(what, f, ms = 15000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    const v = await f();
-    if (v) return v;
-    await sleep(100);
-  }
-  throw new Error(`timed out: ${what}`);
-}
-
-// ---- CDP ------------------------------------------------------------------------
-
-let ws;
-let nextId = 1;
-const waiting = new Map();
-const listeners = [];
-function send(method, params = {}, sessionId) {
-  const id = nextId++;
-  ws.send(JSON.stringify({ id, method, params, sessionId }));
-  return new Promise((resolve, reject) => waiting.set(id, { resolve, reject, method }));
-}
-function on(method, f) {
-  listeners.push({ method, f });
-}
-
-const console_ = [];
-
+let session = null;
+let chooser = null;
+let download = null;
 try {
-  const portFile = `${work}/profile/DevToolsActivePort`;
-  const [cdpPort, path] = (await until("Chromium's DevTools port", () => {
-    try {
-      const t = Deno.readTextFileSync(portFile).trim().split("\n");
-      return t.length === 2 ? t : null;
-    } catch {
-      return null;
-    }
-  })).map((s) => s.trim());
-  ws = new WebSocket(`ws://127.0.0.1:${cdpPort}${path}`);
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = reject;
+  session = await openPage({
+    folder,
+    chromium,
+    W,
+    H,
+    before: async (s) => {
+      s.on("Page.fileChooserOpened", (p) => (chooser = p));
+      s.on("Browser.downloadWillBegin", (p) => (download = { name: p.suggestedFilename, guid: p.guid }));
+      s.on("Browser.downloadProgress", (p) => {
+        if (download && p.guid === download.guid) download.state = p.state;
+      });
+      await s.page("Page.setInterceptFileChooserDialog", { enabled: true });
+    },
   });
-  ws.onmessage = (m) => {
-    const msg = JSON.parse(m.data);
-    if (msg.id && waiting.has(msg.id)) {
-      const w = waiting.get(msg.id);
-      waiting.delete(msg.id);
-      if (msg.error) w.reject(new Error(`${w.method}: ${msg.error.message}`));
-      else w.resolve(msg.result);
-    } else if (msg.method) {
-      for (const l of listeners) if (l.method === msg.method) l.f(msg.params);
-    }
-  };
-
-  await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads, eventsEnabled: true });
-  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
-  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-  const page = (method, params) => send(method, params, sessionId);
-
-  on("Runtime.consoleAPICalled", (p) => {
-    const text = p.args.map((a) => a.value ?? a.description ?? "").join(" ");
-    console_.push({ type: p.type, text });
-  });
-  on("Runtime.exceptionThrown", (p) => console_.push({ type: "error", text: p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text }));
-  on("Log.entryAdded", (p) => {
-    // (the page has no icon: the browser's request for one fails)
-    if (p.entry.level === "error" && !/\/favicon\.ico$/.test(p.entry.url ?? "")) console_.push({ type: "error", text: `${p.entry.source}: ${p.entry.text} ${p.entry.url ?? ""}` });
-  });
-  let chooser = null;
-  on("Page.fileChooserOpened", (p) => (chooser = p));
-  let download = null;
-  on("Browser.downloadWillBegin", (p) => (download = { name: p.suggestedFilename, guid: p.guid }));
-  on("Browser.downloadProgress", (p) => {
-    if (download && p.guid === download.guid) download.state = p.state;
-  });
-
-  await page("Runtime.enable");
-  await page("Log.enable");
-  await page("Page.enable");
-  await page("DOM.enable");
-  await page("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 1, mobile: false });
-  await page("Page.setInterceptFileChooserDialog", { enabled: true });
-  await page("Page.navigate", { url: `http://127.0.0.1:${port}/` });
+  const { page, evaluate, work } = session;
+  const console_ = session.console;
+  const files = `${work}/files`;
+  Deno.mkdirSync(files);
+  const openGlb = `${files}/triangle-open.glb`;
+  const dropGlb = `${files}/triangle-drop.glb`;
+  Deno.writeFileSync(openGlb, glb("OpenedTriangle"));
+  Deno.writeFileSync(dropGlb, glb("DroppedTriangle"));
+  const downloads = `${work}/downloads`;
+  Deno.mkdirSync(downloads);
+  await session.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads, eventsEnabled: true });
 
   const shot = async (name) => {
     const { data } = await page("Page.captureScreenshot", { format: "png" });
     Deno.writeFileSync(`${shots}/${name}.png`, Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
   };
-  const evaluate = async (expression) => (await page("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
-  const mouse = async (type, x, y, extra = {}) => page("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1, pointerType: "mouse", ...extra });
-  const click = async (x, y) => {
-    await mouse("mouseMoved", x, y, { button: "none" });
-    await sleep(50);
-    await mouse("mousePressed", x, y);
-    await sleep(50);
-    await mouse("mouseReleased", x, y);
-  };
+  const { click } = mouseOf(session);
   const seen = (re) => console_.some((c) => re.test(c.text));
   const errors = () => console_.filter((c) => c.type === "error" || c.type === "warning");
 
-  // the app runs when the canvas has its size and the first frames are drawn
-  await until("the page", () => evaluate("document.readyState === 'complete' && !!document.querySelector('canvas')"));
+  // the first frames
   await sleep(4000);
   const adapter = await evaluate("navigator.gpu?.requestAdapter().then((a) => a ? `${a.info.vendor} ${a.info.architecture} ${a.info.description}` : 'none')");
   console.log(`browser test: ${chromium}, WebGPU adapter: ${adapter ?? "no WebGPU"}`);
@@ -335,7 +177,7 @@ try {
 } catch (e) {
   fail(e.message);
 } finally {
-  await stop();
+  await session?.stop();
 }
 console.log(failed ? "browser test: FAILED" : "browser test: passed");
 Deno.exit(failed ? 1 : 0);

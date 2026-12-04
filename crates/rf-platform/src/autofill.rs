@@ -1,4 +1,4 @@
-//! Autofill of a whole form by the system (iOS, Android): the part with
+//! Autofill of a whole form by the system (iOS, Android, the web): the part with
 //! no OS code, so its tests run on every OS.
 //!
 //! The app gives the window the form to fill in after each frame
@@ -14,6 +14,10 @@
 //! - Android gets the fields as the virtual children of one view
 //!   ([`android_calls`]: the structure, and what to tell the
 //!   `AutofillManager`).
+//! - The web keeps one hidden `<input>` per field in a hidden `<form>` of
+//!   the page ([`web_steps`]: what the page's loader does with them), and
+//!   the focused one has the keyboard focus. So the browser and its
+//!   password manager see a real sign-in form.
 //!
 //! Text goes both ways. What the system puts into a field comes to the app
 //! as [`crate::Event::Autofill`]; the backend tells [`Sync::reported`]
@@ -25,7 +29,9 @@
 
 use rf_util::autofill::{FormField, FormState};
 
-use crate::{Key, Keyboard, TextInputHints};
+use rf_util::json::Json;
+
+use crate::{Capitalize, EnterKey, Key, Keyboard, Modifiers, TextInputHints};
 
 /// One thing to do with the system's fields. `slot` names a field of the
 /// system: a small number that is never used again (iOS: the view's tag,
@@ -255,6 +261,151 @@ pub fn byte_offset(text: &str, units: usize) -> usize {
 /// which.
 pub fn key_is_the_apps(key: &Key) -> bool {
     matches!(key, Key::Tab | Key::Escape | Key::Enter | Key::Shift | Key::Control | Key::Alt | Key::Logo | Key::F(_))
+}
+
+/// The same for the web, where a hidden `<input>` of the page has the
+/// keyboard ([`web_steps`]): the input does the editing itself, also the
+/// editing shortcuts (select all, copy, cut, paste, undo, redo). Other
+/// shortcuts (Ctrl or Command with a key) are the app's, as are the keys
+/// of [`key_is_the_apps`].
+pub fn web_key_is_the_apps(key: &Key, mods: Modifiers) -> bool {
+    if key_is_the_apps(key) {
+        return true;
+    }
+    let command = mods.ctrl || mods.logo;
+    match key {
+        Key::Char(c) if command => !matches!(c, 'a' | 'c' | 'v' | 'x' | 'z' | 'y'),
+        Key::Char(_) | Key::Numpad(_) | Key::Space | Key::Backspace | Key::Delete | Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End | Key::Unknown(_) => false,
+        _ => true,
+    }
+}
+
+/// The web can fill this field in: one line, with a keyboard (the UI
+/// gives only fields with a field name, and password fields).
+pub fn web_usable(field: &FormField) -> bool {
+    !field.hints.multiline && field.hints.keyboard != Keyboard::None
+}
+
+/// The HTML attributes of the hidden `<input>` of a field, as a JSON
+/// object: `type`, `inputmode`, `autocomplete`, `name`, `autocapitalize`,
+/// `autocorrect`, `spellcheck` and `enterkeyhint` (when not the default).
+///
+/// An e-mail field is `type="text"` with `inputmode="email"`, and a
+/// number field `type="text"` with its `inputmode`: an `<input>` of type
+/// `email` or `number` has no caret position for scripts
+/// (`setSelectionRange` throws), and the caret must follow the app's.
+fn web_attributes(h: &TextInputHints) -> Json {
+    let ty = match h.keyboard {
+        _ if h.secure => "password",
+        Keyboard::Tel => "tel",
+        Keyboard::Url => "url",
+        Keyboard::Search => "search",
+        _ => "text",
+    };
+    let inputmode = match h.keyboard {
+        Keyboard::Text | Keyboard::None => "text",
+        Keyboard::Search => "search",
+        Keyboard::Email => "email",
+        Keyboard::Url => "url",
+        Keyboard::Tel => "tel",
+        Keyboard::Numeric => "numeric",
+        Keyboard::Decimal => "decimal",
+    };
+    let name = match h.autofill.as_str() {
+        "" if h.secure => "password",
+        "" => "text",
+        n => n,
+    };
+    let capitalize = match h.capitalize {
+        Capitalize::None => "none",
+        Capitalize::Sentences => "sentences",
+        Capitalize::Words => "words",
+        Capitalize::Characters => "characters",
+    };
+    let enter = match h.enter {
+        EnterKey::Default => "",
+        EnterKey::Enter => "enter",
+        EnterKey::Done => "done",
+        EnterKey::Go => "go",
+        EnterKey::Next => "next",
+        EnterKey::Previous => "previous",
+        EnterKey::Search => "search",
+        EnterKey::Send => "send",
+    };
+    let mut a = Json::obj([
+        ("type", Json::from(ty)),
+        ("inputmode", inputmode.into()),
+        // (a password without a field name: the browser guesses)
+        ("autocomplete", if h.autofill.is_empty() { "on" } else { h.autofill.as_str() }.into()),
+        ("name", name.into()),
+        ("autocapitalize", capitalize.into()),
+        ("autocorrect", if h.autocorrect { "on" } else { "off" }.into()),
+        ("spellcheck", Json::Bool(h.autocorrect)),
+    ]);
+    if !enter.is_empty() {
+        a.set("enterkeyhint", enter);
+    }
+    a
+}
+
+fn rect_json(rect: [f32; 4]) -> Json {
+    Json::arr(rect.map(|v| Json::Num(if v.is_finite() { v as f64 } else { 0.0 })))
+}
+
+/// The steps `ops` (from [`Sync::update`]; `sync` is the state after
+/// them) as the page's loader takes them (`form` in `web/renderfi.js`):
+/// a JSON array of objects, each with an `op`:
+///
+/// - `add`: `slot`, `rect` (CSS pixels in the canvas), `text`, `readonly`
+///   and `attrs` (the HTML attributes);
+/// - `rect`, `hints` (`attrs`), `text`, `select` (`start` and `end` in
+///   UTF-16 units, as the DOM counts), `remove`: of one `slot`;
+/// - `focus`: the `slot` that takes the keyboard focus, or null;
+/// - `end`: the form is over; `save`: submit the `<form>` first (the
+///   browser offers to save the password), else empty the inputs.
+///
+/// None when there is nothing to do.
+pub fn web_steps(ops: &[Op], sync: &Sync) -> Option<String> {
+    if ops.is_empty() {
+        return None;
+    }
+    let text_of = |slot: i32| sync.fields().find(|(s, _)| *s == slot).map_or("", |(_, f)| f.text.as_str());
+    let step = |op: &str, slot: i32| Json::obj([("op", Json::from(op)), ("slot", Json::Int(slot as i64))]);
+    let mut out = Vec::new();
+    for op in ops {
+        out.push(match op {
+            Op::Add { slot, rect, text, hints, readonly, .. } => {
+                let mut s = step("add", *slot);
+                s.set("rect", rect_json(*rect)).set("text", text.as_str()).set("readonly", *readonly).set("attrs", web_attributes(hints));
+                s
+            }
+            Op::Rect { slot, rect } => {
+                let mut s = step("rect", *slot);
+                s.set("rect", rect_json(*rect));
+                s
+            }
+            Op::Hints { slot, hints } => {
+                let mut s = step("hints", *slot);
+                s.set("attrs", web_attributes(hints));
+                s
+            }
+            Op::Text { slot, text } => {
+                let mut s = step("text", *slot);
+                s.set("text", text.as_str());
+                s
+            }
+            Op::Select { slot, start, end } => {
+                let text = text_of(*slot);
+                let mut s = step("select", *slot);
+                s.set("start", utf16_offset(text, *start)).set("end", utf16_offset(text, *end));
+                s
+            }
+            Op::Focus { to, .. } => Json::obj([("op", Json::from("focus")), ("slot", to.map_or(Json::Null, |t| Json::Int(t as i64)))]),
+            Op::Remove { slot } => step("remove", *slot),
+            Op::End { save } => Json::obj([("op", Json::from("end")), ("save", Json::Bool(*save))]),
+        });
+    }
+    Some(Json::Arr(out).to_string())
 }
 
 /// The number the Android activity knows a keyboard by
@@ -583,6 +734,62 @@ mod tests {
         for k in [Key::Backspace, Key::Left, Key::Char('v'), Key::Delete, Key::Home] {
             assert!(!key_is_the_apps(&k), "{k:?}");
         }
+    }
+
+    #[test]
+    fn the_web_input_keeps_the_editing_keys() {
+        let none = Modifiers::default();
+        let ctrl = Modifiers { ctrl: true, ..none };
+        for k in [Key::Tab, Key::Enter, Key::Escape, Key::F(5)] {
+            assert!(web_key_is_the_apps(&k, none), "{k:?}");
+        }
+        for k in [Key::Char('a'), Key::Backspace, Key::Left, Key::Home, Key::Space, Key::Unknown(229)] {
+            assert!(!web_key_is_the_apps(&k, none), "{k:?}");
+        }
+        // editing shortcuts are the input's, the others the app's
+        for c in ['a', 'c', 'v', 'x', 'z', 'y'] {
+            assert!(!web_key_is_the_apps(&Key::Char(c), ctrl), "{c}");
+        }
+        assert!(web_key_is_the_apps(&Key::Char('s'), ctrl));
+        assert!(web_key_is_the_apps(&Key::Char('k'), Modifiers { logo: true, ..none }));
+        assert!(web_key_is_the_apps(&Key::PageDown, none));
+    }
+
+    #[test]
+    fn the_web_gets_inputs_with_their_attributes() {
+        let mut state = login("ada@example.org", "", Some(1));
+        let user = &mut state.form.as_mut().unwrap().fields[0];
+        user.readonly = true;
+        user.hints.keyboard = Keyboard::Email;
+        user.hints.capitalize = Capitalize::None;
+        state.form.as_mut().unwrap().fields[1].hints.enter = EnterKey::Go;
+        let mut s = Sync::default();
+        let ops = s.update(&state, web_usable);
+        let steps = Json::parse(&web_steps(&ops, &s).unwrap()).unwrap();
+        let steps = steps.items();
+        assert_eq!(steps.len(), 4, "{steps:?}");
+        let (u, p) = (&steps[0], &steps[1]);
+        assert_eq!((u.get("op").as_str(), u.get("slot").as_i64(), u.get("text").as_str(), u.get("readonly").as_bool()), (Some("add"), Some(1), Some("ada@example.org"), Some(true)));
+        let a = u.get("attrs");
+        assert_eq!([a.get("type"), a.get("inputmode"), a.get("autocomplete"), a.get("name"), a.get("autocapitalize")].map(|v| v.as_str().unwrap()), ["text", "email", "username", "username", "none"]);
+        assert!(a.get("enterkeyhint").is_null());
+        let a = p.get("attrs");
+        assert_eq!([a.get("type"), a.get("autocomplete"), a.get("autocorrect"), a.get("enterkeyhint")].map(|v| v.as_str().unwrap()), ["password", "current-password", "off", "go"]);
+        assert_eq!(a.get("spellcheck").as_bool(), Some(false));
+        assert_eq!((steps[2].get("op").as_str(), steps[2].get("slot").as_i64()), (Some("focus"), Some(2)));
+        assert_eq!((steps[3].get("op").as_str(), steps[3].get("start").as_i64()), (Some("select"), Some(0)));
+        // the caret in UTF-16 units; the focus off the fields; the end
+        let mut state = login("", "\u{1F600}x", Some(1));
+        state.form.as_mut().unwrap().selection = (4, 5);
+        let mut s = Sync::default();
+        let ops = s.update(&state, web_usable);
+        let last = Json::parse(&web_steps(&ops, &s).unwrap()).unwrap().items().last().cloned().unwrap();
+        assert_eq!((last.get("start").as_i64(), last.get("end").as_i64()), (Some(2), Some(3)));
+        let ops = s.update(&login("", "", None), web_usable);
+        assert!(web_steps(&ops, &s).unwrap().contains(r#""op":"focus","slot":null"#), "{ops:?}");
+        let ops = s.update(&FormState { finished: Some(true), form: None }, web_usable);
+        assert_eq!(web_steps(&ops, &s).unwrap(), r#"[{"op":"end","save":true}]"#);
+        assert_eq!(web_steps(&[], &s), None);
     }
 
     #[test]

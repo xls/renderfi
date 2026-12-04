@@ -29,6 +29,7 @@
 //! | wheel | `wheel` with `deltaMode` (lines and pages become pixels) |
 //! | keys | `keydown`/`keyup` (`key` and `code`, see `keycode::web_key`) |
 //! | text and IME | a hidden `<textarea>` that has the keyboard focus: `input` and `composition*` events |
+//! | autofill (`Window::set_autofill`) | a hidden `<form>` with one `<input>` per field of the form; the focused one has the keyboard focus (see below) |
 //! | cursor | the CSS `cursor` of the canvas |
 //! | clipboard | `navigator.clipboard`, and the `paste` event for Ctrl+V |
 //! | drops | files become `blob:` URLs in a `text/uri-list` |
@@ -41,6 +42,32 @@
 //! | text no font of the app has | an `OffscreenCanvas` measures and draws it with the browser's fonts ([`measure_text`], [`draw_text`]) |
 //!
 //! Popups and more windows are not supported: `create_window` fails for them.
+//!
+//! # Autofill
+//!
+//! A browser fills in a login, and offers to save one, only for real
+//! `<input>` elements of a real `<form>`. So while a field with an
+//! `autocomplete` field name (or a password field) is edited, the page has
+//! a hidden `<form>` with one `<input>` for each such field of the form,
+//! as iOS has its hidden text fields (`crate::autofill`, which says what to
+//! do; `crate::autofill::web_steps` is what the page gets):
+//!
+//! - The inputs lie over the fields that renderfi draws, with the field's
+//!   box, type, `autocomplete`, `inputmode` and text. They are almost
+//!   transparent (opacity 0.01, clear text and caret) but not
+//!   `display: none` or `visibility: hidden`, so the browser counts them
+//!   as shown and puts its list of saved logins under the field. They take
+//!   no pointer events: clicks stay on the canvas.
+//! - The input of the edited field has the keyboard focus instead of the
+//!   hidden text area. It does the editing itself; its text and caret go
+//!   to the app as `Event::Autofill` (`rf_web_field`), and so does what
+//!   the browser fills into any input of the form. Keys that edit stay
+//!   with the input; Tab, Enter, Escape and the other shortcuts reach the
+//!   app as `Event::Key` (`crate::autofill::web_key_is_the_apps`).
+//! - When a form that was sent ends, the page submits the `<form>`
+//!   (`requestSubmit`; the `submit` event is stopped, so the page stays)
+//!   and then removes it: Chrome and Safari offer to save the password
+//!   then. A form that ends without being sent is emptied first.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -107,6 +134,9 @@ mod js {
         /// height, and the x and y of the top-left pixel from the pen
         /// position on the baseline. 0: nothing drawn.
         pub fn rf_web_text_draw(text: *const u8, len: usize, flags: u32, size: f32, color: u32, out: *mut i32) -> u32;
+        /// The steps for the hidden `<form>` of autofill, as JSON
+        /// (`crate::autofill::web_steps`).
+        pub fn rf_web_form(steps: *const u8, len: usize);
     }
 }
 
@@ -236,6 +266,8 @@ struct State {
     reads: VecDeque<Want>,
     /// The formats of the drag that is over the canvas.
     drag: Option<(String, DragAction)>,
+    /// The hidden inputs of autofill (see the module docs).
+    autofill: crate::autofill::Sync,
 }
 
 thread_local! {
@@ -259,6 +291,7 @@ thread_local! {
         primary: MimeData::new(),
         reads: VecDeque::new(),
         drag: None,
+        autofill: crate::autofill::Sync::default(),
     });
     static DRIVER: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
     /// The driver runs (0), or runs and must run again (1).
@@ -320,6 +353,10 @@ fn drive() {
     }
     RUNNING.with(|r| *r.borrow_mut() = None);
 }
+
+/// The bit of `rf_web_key`'s modifiers that says the key was typed into a
+/// hidden input of autofill.
+const KEY_IN_FORM: u32 = 16;
 
 fn mods(bits: u32) -> Modifiers {
     Modifiers { shift: bits & 1 != 0, ctrl: bits & 2 != 0, alt: bits & 4 != 0, logo: bits & 8 != 0 }
@@ -554,6 +591,8 @@ pub mod exports {
 
     /// A `keydown` or `keyup` with its `key` and `code` (both from
     /// `rf_web_alloc`). Returns 1 when the page must call `preventDefault`.
+    /// `mod_bits` has 16 when the key was typed into a hidden input of
+    /// autofill: a key that edits is the input's then, not the app's.
     ///
     /// # Safety
     /// The pointers are from `rf_web_alloc`, with these lengths.
@@ -563,6 +602,9 @@ pub mod exports {
         let key = web_key(&key, &code);
         let m = mods(mod_bits);
         let stays = web_key_stays(&key, m.ctrl, m.shift, m.alt, m.logo);
+        if mod_bits & KEY_IN_FORM != 0 && !crate::autofill::web_key_is_the_apps(&key, m) {
+            return 0;
+        }
         deliver(|_, window, out| out.push(Event::Key { window, key, pressed: pressed != 0, repeat: repeat != 0, mods: m }));
         !stays as u32
     }
@@ -600,6 +642,40 @@ pub mod exports {
             }
             out.extend(events);
         });
+    }
+
+    /// A hidden input of autofill has this text now (the `input` event:
+    /// typed, pasted, composed or filled in by the browser), and this
+    /// selection (UTF-16 units; -1: not known, the input has no focus).
+    ///
+    /// # Safety
+    /// The pointer is from `rf_web_alloc`, with this length.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn rf_web_field(slot: i32, text: *mut u8, len: usize, start: i32, end: i32) {
+        use crate::autofill::byte_offset;
+        let text = unsafe { take_text(text, len) };
+        let selection = (start >= 0 && end >= 0).then(|| (byte_offset(&text, start as usize), byte_offset(&text, end as usize)));
+        let (restore, news) = with(|s| {
+            // the browser wrote into a read-only input: its text goes back
+            if let Some(keep) = s.autofill.readonly_text(slot).filter(|t| **t != text) {
+                return (Some(keep.to_string()), false);
+            }
+            let Some(window) = s.window else { return (None, false) };
+            let field = s.autofill.reported(slot, &text, selection);
+            if let Some(field) = field {
+                s.events.push_back(Event::Autofill { window, field, text, selection });
+            }
+            (None, field.is_some())
+        });
+        if let Some(keep) = restore {
+            let op = crate::autofill::Op::Text { slot, text: keep };
+            if let Some(steps) = with(|s| crate::autofill::web_steps(&[op], &s.autofill)) {
+                js_str(js::rf_web_form, &steps);
+            }
+        }
+        if news {
+            drive();
+        }
     }
 
     /// The canvas (its text field) got or lost the keyboard focus.
@@ -950,6 +1026,20 @@ impl WindowImpl for WebWindow {
             self.ime_allowed = Some(allowed);
             // (a place below zero: the text field stays where it is)
             unsafe { js::rf_web_ime(allowed as u32, -1.0, -1.0, 0.0, 0.0) };
+        }
+    }
+    fn takes_autofill(&self) -> bool {
+        true
+    }
+    /// The hidden `<form>` of the page: see the module docs.
+    fn set_autofill(&mut self, state: &rf_util::autofill::FormState) {
+        // (the page's calls can send events back: not inside `with`)
+        let steps = with(|s| {
+            let ops = s.autofill.update(state, crate::autofill::web_usable);
+            crate::autofill::web_steps(&ops, &s.autofill)
+        });
+        if let Some(steps) = steps {
+            js_str(js::rf_web_form, &steps);
         }
     }
     fn set_ime_cursor_area(&mut self, x: f32, y: f32, width: f32, height: f32) {

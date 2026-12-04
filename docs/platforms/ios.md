@@ -137,7 +137,7 @@ field. So autofill has views of its own
 
 - While a field with an `autocomplete` field name (or a password field)
   is edited, the window has one hidden `UITextField` for each such field
-  of its form ([what the form is](../guide/autofill.md#whole-forms-on-ios-and-android)),
+  of its form ([what the form is](../guide/autofill.md#whole-forms-on-ios-android-and-the-web)),
   at the field's box, with its content type, secure entry, keyboard,
   Return key and text. They sit in a holder view with alpha 0.02, and
   their text, caret and background are clear: nothing of them is seen,

@@ -8,10 +8,10 @@ text field (also in plain RFML) and gives it to the system:
 
 | where | what fills the field |
 |---|---|
-| iOS | the system keyboard: passwords, codes from messages, your contact card, addresses, cards. renderfi gives iOS a text field of its own for each field of the form, with the field's `UITextContentType`: [Whole forms on iOS and Android](#whole-forms-on-ios-and-android). |
+| iOS | the system keyboard: passwords, codes from messages, your contact card, addresses, cards. renderfi gives iOS a text field of its own for each field of the form, with the field's `UITextContentType`: [Whole forms on iOS, Android and the web](#whole-forms-on-ios-android-and-the-web). |
 | Android | the autofill service (Google, a password manager). renderfi gives it the fields of the form with their autofill hints, and tells it when the form was sent. |
 | Linux, Windows, macOS | renderfi's own store, when the app turns it on: [The desktop store](#the-desktop-store). |
-| the web | the browser has its own autofill: renderfi does nothing more. |
+| the web | the browser and its password manager: saved logins, addresses, cards. renderfi gives the page a hidden `<form>` with a real `<input>` for each field of the form, with the field's `autocomplete`: [On the web](#on-the-web). |
 
 ## The attribute
 
@@ -33,11 +33,11 @@ field for the system.
 `rf_util::autofill::parse` reads the attribute; `Ui::text_input_hints`
 gives the field name in `TextInputHints::autofill`.
 
-## Whole forms on iOS and Android
+## Whole forms on iOS, Android and the web
 
-iOS and Android fill a login in only when they see the user name field
-and the password field together, and they offer to save a new login only
-when they see that the form was sent. So renderfi tells the system about
+iOS, Android and browsers fill a login in only when they see the user
+name field and the password field together, and they offer to save a new
+login only when they see that the form was sent. So renderfi tells the system about
 the whole form, not only about the field that has the focus.
 
 ```html
@@ -61,7 +61,8 @@ the whole form, not only about the field that has the focus.
   to a button.
 - **Filling in.** iOS shows the saved logins, the code from a message or
   your contact card above its keyboard; Android shows the values of its
-  autofill service next to the field. What the user picks is put into the
+  autofill service next to the field; a browser shows its list under the
+  field. What the user picks is put into the
   fields as if it were typed: each field sends `on-change`, the edit can be
   undone, `max-length` holds, and the field matches
   [`:autofill`](#autofill).
@@ -69,7 +70,7 @@ the whole form, not only about the field that has the focus.
   field, a submit button, `form:submit`) and the form then goes away
   (removed from the tree, or `display: none`), the system may offer to
   save the values: iOS asks "Save password?", Android's autofill service
-  asks the same. A form that goes away without a submit is forgotten. A
+  and the browser ask the same. A form that goes away without a submit is forgotten. A
   form that stays after a submit (a wrong password) is not saved yet.
 - **An app that sends the values itself** (a plain button with
   `on-click`, no `form`) says when the sign-in went through:
@@ -83,8 +84,7 @@ the whole form, not only about the field that has the focus.
 
   `ui.finish_autofill(false)` forgets the values (the user gave up). In C
   it is `rfFinishAutofill(context, save)`. After it, no new form starts
-  until another field is edited. On the desktop and on the web the call
-  does nothing.
+  until another field is edited. On the desktop the call does nothing.
 - **A sign-in in two steps** (the user name on one page, the password on
   the next) is two forms. Give the second one the user name again, as web
   pages do: a field with `autocomplete="username"` that holds it, with
@@ -113,12 +113,55 @@ window sends `Event::Autofill` when the system changed a field
 same three calls. On iOS the window keeps a hidden `UITextField` for each
 field at the field's box, and the one of the edited field takes the
 keyboard, so the user types into the system's field and renderfi's field
-shows the same text; see [ios.md](../platforms/ios.md). On Android the
+shows the same text; see [ios.md](../platforms/ios.md). The web does
+the same with hidden `<input>` elements: [On the web](#on-the-web). On Android the
 fields are the virtual children of the activity's text view
 (`onProvideAutofillVirtualStructure`); typing stays renderfi's. On iOS
 this covers fields of one line with a field name that iOS knows (the
 table below); a text area, and a field name with "no" in the iOS column,
 stay renderfi's own text input.
+
+### On the web
+
+While a field with a field name (or a password field) is edited, the page
+has a hidden `<form>` with one `<input>` for each field of the form. The
+browser and its password manager (Chrome's, Safari's, an extension) see a
+real sign-in form:
+
+- Each input lies over the field that renderfi draws, with the field's
+  box (CSS pixels), its `autocomplete` field name (also as its `name`), a
+  `type` (`password` for a password, `tel`, `url`, `search`, else `text`;
+  an e-mail field is `type="text"` with `inputmode="email"`, because the
+  caret of a `type="email"` input cannot be set by a script), its
+  `inputmode`, `autocapitalize`, `autocorrect`, `spellcheck`,
+  `enterkeyhint` and text. A read-only field gets a `readonly` input: the
+  browser reads it, and a fill that aims at it is put back.
+- The inputs cannot be seen (opacity 0.01, clear text and caret) but are
+  not `display: none` or `visibility: hidden`, so the browser counts them
+  as shown and puts its list under the field. They take no clicks: the
+  canvas gets them, and renderfi places the caret.
+- The input of the edited field has the keyboard focus instead of the
+  hidden text area of the page. It does the editing itself: letters,
+  Backspace, the arrows, select all, copy, cut, paste, undo, and the IME.
+  After each change its text and caret go to renderfi's field, which
+  shows them. What the browser fills into any input of the form comes the
+  same way. Tab, Enter, Escape, the function keys and the other shortcuts
+  (Ctrl or Command with a key) still reach the app as key events.
+- When renderfi's focus moves to another field of the form (Tab, a
+  click), the keyboard focus moves to that field's input at once, from
+  input to input, so the keyboard on a phone stays up. A field without a
+  field name takes the keys through the hidden text area, as before.
+- When a sent form ends (see **Saving** above), the page submits the
+  `<form>` (`requestSubmit`; the `submit` event is stopped, so the page
+  does not go anywhere) and then removes it: Chrome and Safari offer to
+  save the password then. A form that ends without a submit is emptied
+  first, so nothing is offered.
+
+`web/tests/autofill.mjs` (run by `scripts/test_web_browser.sh`) checks
+this in a headless Chromium: the inputs and their attributes, typed text,
+a fill as the browser does it, Tab, Escape and the submit. The browser's
+own list and its "Save password?" do not show in a headless browser: try
+them by hand (the list "Autofill by hand" in [web.md](../platforms/web.md)).
 
 ## The field names on iOS and Android
 
@@ -248,8 +291,8 @@ entries at rest. They are one secret, with the service
 `<app id>.autofill` and the account `entries`. A `MemoryStore` keeps them
 only while the app runs, and in tests.
 
-On the web the browser has its own autofill, and on iOS and Android the
-system fills fields in ([Whole forms on iOS and Android](#whole-forms-on-ios-and-android)):
+On the web, iOS and Android the browser or the system fills fields in
+([Whole forms on iOS, Android and the web](#whole-forms-on-ios-android-and-the-web)):
 there the store keeps working, but no list shows.
 
 ## `:autofill`
@@ -259,11 +302,12 @@ A field that autofill filled in matches the CSS pseudo-class `:autofill`
 browser. Its property `autofilled` is true until then; code can set it
 too.
 
-On iOS and Android the system does not say who put a text into a field.
-renderfi sets `autofilled` when the system changes a field that does not
-have the focus, and when more than one character comes into the edited
-field at once (a saved login, a code from a message). On iOS a paste and
-dictated words come the same way, so they count as filled in too.
+On iOS, Android and the web the system does not say who put a text into
+a field. renderfi sets `autofilled` when the system changes a field that
+does not have the focus, and when more than one character comes into the
+edited field at once (a saved login, a code from a message). On iOS and
+the web a paste and dictated words come the same way, so they count as
+filled in too.
 
 ```css
 input:autofill { background-color: #fff6c8 }

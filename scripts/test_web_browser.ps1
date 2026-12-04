@@ -1,19 +1,27 @@
-# Test the modeler's web build in a real browser (headless Chromium or
-# Chrome), on Windows. The same as scripts/test_web_browser.sh.
+# Test web builds in a real browser (headless Chromium or Chrome), on
+# Windows. The same as scripts/test_web_browser.sh.
 #
-#   scripts\test_web_browser.ps1             # build the modeler, then test it
-#   scripts\test_web_browser.ps1 --no-build  # test the build in out\web\modeler
+#   scripts\test_web_browser.ps1             # build the modeler and the autofill probe, then test them
+#   scripts\test_web_browser.ps1 --no-build  # test the builds in out\web\modeler and out\web\web-autofill
 #
 # When scripts are not allowed to run:
 #   powershell -ExecutionPolicy Bypass -File scripts\test_web_browser.ps1
 #
-# Deno runs web\tests\browser.mjs: it serves the build on a free port of
-# this machine (scripts\serve_web.py), starts the browser without a window
+# Deno runs two tests. Each serves its build on a free port of this machine
+# (scripts\serve_web.py), starts the browser without a window
 # (--headless=new) and works with the page through the DevTools protocol,
-# as a user does: File > Open with the mouse and a GLB in the browser's
-# file picker, a GLB dropped onto the outliner, File > Save as a download,
-# and Ctrl+O. Each must work, and the console must have no error.
-# Pictures of each step are in out\web\test\browser\.
+# as a user does (web\tests\chromium.mjs):
+#
+# - web\tests\browser.mjs, the modeler: File > Open with the mouse and a
+#   GLB in the browser's file picker, a GLB dropped onto the outliner,
+#   File > Save as a download, and Ctrl+O. Pictures of each step are in
+#   out\web\test\browser\.
+# - web\tests\autofill.mjs, the autofill probe (web-autofill, a program of
+#   examples\web_hello): the hidden <form> of a sign-in, typing into its
+#   inputs, a fill as the browser does it, Tab, and the submit that lets
+#   the browser offer to save the password.
+#
+# Each step must work, and the console must have no error.
 #
 # The browser is found on the PATH or where its installer puts it, or named
 # by RF_CHROMIUM. RF_CHROMIUM_FLAGS adds flags for the GPU. Without Deno,
@@ -26,6 +34,18 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $list = @(Get-ArgList $args)
 $build = -not ($list -contains "--no-build")
+
+# build_web.ps1 in a PowerShell of its own: cmd writes all it prints to the log
+function Build-Web([string]$log, [string[]]$buildArgs) {
+    $powershell = (Get-Process -Id $PID).Path
+    $script = Join-Path $PSScriptRoot "build_web.ps1"
+    $line = "`"$powershell`" -NoProfile -ExecutionPolicy Bypass -File `"$script`" $($buildArgs -join ' ') > `"$log`" 2>&1"
+    cmd /s /c $line
+    if ($LASTEXITCODE -ne 0) {
+        Get-Content $log
+        exit $LASTEXITCODE
+    }
+}
 
 Push-Location $root
 try {
@@ -41,19 +61,20 @@ try {
             exit 0
         }
         New-Item -ItemType Directory -Force -Path "out\web\test" | Out-Null
-        $powershell = (Get-Process -Id $PID).Path
-        $log = "out\web\test\modeler-browser.build.log"
-        $script = Join-Path $PSScriptRoot "build_web.ps1"
-        # build_web.ps1 in a PowerShell of its own: cmd writes all it prints to the log
-        $line = "`"$powershell`" -NoProfile -ExecutionPolicy Bypass -File `"$script`" modeler > `"$log`" 2>&1"
-        cmd /s /c $line
-        if ($LASTEXITCODE -ne 0) {
-            Get-Content $log
-            exit $LASTEXITCODE
+        Build-Web "out\web\test\modeler-browser.build.log" @("modeler")
+        $env:RF_WEB_NAME = "web-autofill"
+        try {
+            Build-Web "out\web\test\web-autofill.build.log" @("web-hello", "web-autofill")
+        } finally {
+            Remove-Item Env:RF_WEB_NAME
         }
     }
+    $status = 0
     & $deno run --allow-all --quiet web/tests/browser.mjs out/web/modeler out/web/test/browser
-    exit $LASTEXITCODE
+    if ($LASTEXITCODE -ne 0) { $status = 1 }
+    & $deno run --allow-all --quiet web/tests/autofill.mjs out/web/web-autofill
+    if ($LASTEXITCODE -ne 0) { $status = 1 }
+    exit $status
 } finally {
     Pop-Location
 }

@@ -632,8 +632,8 @@ pub enum Event {
     ImePreedit { window: WindowId, text: String, cursor: Option<(usize, usize)> },
     /// The system changed a field of the form it fills in
     /// ([`Window::set_autofill`]): a saved login, a code from a message, an
-    /// address; on iOS also what the user typed, because the system's own
-    /// field has the keyboard there. `field` is the field's id
+    /// address; on iOS and the web also what the user typed, because the
+    /// system's own field has the keyboard there. `field` is the field's id
     /// (`FormField::id`), `text` its whole text now, `selection` the caret
     /// or the selection in it (byte offsets: start, end) when the system
     /// has one. Give it to the UI (`renderfi::Ui::autofill_input`; rf-app
@@ -1721,8 +1721,8 @@ impl Window {
             self.imp.set_text_input(hints);
         }
     }
-    /// Does the system fill in forms on this backend? True on iOS and
-    /// Android (and on the headless backend, which records the steps). An
+    /// Does the system fill in forms on this backend? True on iOS, Android
+    /// and the web (and on the headless backend, which records the steps). An
     /// app loop makes the form only then (`renderfi::Ui::autofill_form`).
     pub fn takes_autofill(&self) -> bool {
         self.imp.takes_autofill()
@@ -1734,7 +1734,9 @@ impl Window {
     /// for each field, so it offers saved logins and codes above the
     /// keyboard and offers to save a new login when a sent form goes away
     /// (`FormState::finished`). Android gets the fields as the virtual
-    /// children of its view. What the system puts into a field comes back
+    /// children of its view. The web keeps a hidden `<input>` per field in
+    /// a hidden `<form>` of the page, which it submits when a sent form
+    /// goes away. What the system puts into a field comes back
     /// as [`Event::Autofill`]. See [`autofill`]. Giving the same form again
     /// costs a comparison; backends without autofill ignore the call.
     pub fn set_autofill(&mut self, state: &rf_util::autofill::FormState) {

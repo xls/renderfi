@@ -1,16 +1,24 @@
 #!/bin/sh
-# Test the modeler's web build in a real browser: headless Chromium.
+# Test web builds in a real browser: headless Chromium.
 #
-#   scripts/test_web_browser.sh             # build the modeler, then test it
-#   scripts/test_web_browser.sh --no-build  # test the build in out/web/modeler
+#   scripts/test_web_browser.sh             # build the modeler and the autofill probe, then test them
+#   scripts/test_web_browser.sh --no-build  # test the builds in out/web/modeler and out/web/web-autofill
 #
-# Deno runs web/tests/browser.mjs: it serves the build on a free port of
-# this machine (scripts/serve_web.py), starts Chromium without a window
-# (--headless=new) and works with the page through the DevTools protocol,
-# as a user does: File > Open with the mouse and a GLB in the browser's
-# file picker, a GLB dropped onto the outliner, File > Save as a download,
-# and Ctrl+O. Each must work, and the console must have no error.
-# Pictures of each step are in out/web/test/browser/.
+# Deno runs two tests. Each serves its build on a free port of this machine
+# (scripts/serve_web.py), starts Chromium without a window (--headless=new)
+# and works with the page through the DevTools protocol, as a user does
+# (web/tests/chromium.mjs):
+#
+# - web/tests/browser.mjs, the modeler: File > Open with the mouse and a
+#   GLB in the browser's file picker, a GLB dropped onto the outliner,
+#   File > Save as a download, and Ctrl+O. Pictures of each step are in
+#   out/web/test/browser/.
+# - web/tests/autofill.mjs, the autofill probe (web-autofill, a program of
+#   examples/web_hello): the hidden <form> of a sign-in, typing into its
+#   inputs, a fill as the browser does it, Tab, and the submit that lets
+#   the browser offer to save the password.
+#
+# Each step must work, and the console must have no error.
 #
 # Chromium is found on the PATH (chromium, google-chrome, ...), or named by
 # RF_CHROMIUM. RF_CHROMIUM_FLAGS replaces the GPU flags (on Linux the
@@ -18,8 +26,8 @@
 # --use-angle=vulkan). Without Deno, Chromium or a toolchain for the web,
 # the script says what it skips and ends with success.
 #
-# web/tests/files.mjs (in scripts/test_web.sh) checks the same without a
-# browser.
+# web/tests/files.mjs (in scripts/test_web.sh) checks the modeler's files
+# without a browser.
 set -e
 cd "$(dirname "$0")/.."
 deno=$(command -v deno || true)
@@ -35,5 +43,9 @@ if [ "$1" != "--no-build" ]; then
     fi
     mkdir -p out/web/test
     scripts/build_web.sh modeler > out/web/test/modeler-browser.build.log 2>&1 || { cat out/web/test/modeler-browser.build.log; exit 1; }
+    RF_WEB_NAME=web-autofill scripts/build_web.sh web-hello web-autofill > out/web/test/web-autofill.build.log 2>&1 || { cat out/web/test/web-autofill.build.log; exit 1; }
 fi
-"$deno" run --allow-all --quiet web/tests/browser.mjs out/web/modeler out/web/test/browser
+status=0
+"$deno" run --allow-all --quiet web/tests/browser.mjs out/web/modeler out/web/test/browser || status=1
+"$deno" run --allow-all --quiet web/tests/autofill.mjs out/web/web-autofill || status=1
+exit $status

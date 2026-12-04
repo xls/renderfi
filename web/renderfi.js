@@ -151,6 +151,8 @@ export async function instantiate(wasm, host) {
     rf_web_pointer_lock: (lock) => host.pointerLock(lock !== 0),
     rf_web_fullscreen: (on) => host.fullscreen(on !== 0),
     rf_web_focus_canvas: () => host.focus(),
+    // the hidden <form> of autofill (a host without `form`, a test, has none)
+    rf_web_form: (ptr, len) => host.form?.(JSON.parse(text(ptr, len))),
     // the page's life: beforeunload asks the user while the app has unsaved work
     rf_web_prevent_quit: (on) => host.preventQuit?.(on !== 0),
     rf_web_online: () => ((host.online?.() ?? globalThis.navigator?.onLine ?? true) ? 1 : 0),
@@ -749,6 +751,70 @@ export function domHost(canvas, gpu, options = {}) {
   // the screen reader's copy of the tree (see `screenReader`)
   const access = options.accessibility === "off" ? null : screenReader(canvas, field, options);
 
+  // Autofill (crates/rf-platform/src/backend/web/mod.rs): while a field
+  // with an `autocomplete` field name is edited, a hidden <form> has one
+  // <input> per field of its form, over the field the app draws. Browsers
+  // fill in and save logins only for real inputs of a real form. They are
+  // almost transparent but not display:none or visibility:hidden (the
+  // browser must count them as shown), and take no pointer events.
+  let form = null;
+  const inputs = new Map(); // slot -> <input>
+  let formSlot = null; // the slot whose input takes the keyboard
+  let imeOn = false;
+  let inputEvents = null; // (input, slot) => adds the listeners (connect)
+  const formStyle = "position:fixed;left:0;top:0;width:0;height:0;margin:0;padding:0;border:0;opacity:0.01;pointer-events:none;overflow:visible";
+  // (16px: Safari on a phone zooms into a smaller text field that gets the focus)
+  const inputStyle = "position:absolute;margin:0;padding:0;border:0;outline:none;box-sizing:border-box;background:transparent;color:transparent;caret-color:transparent;pointer-events:none;font-size:16px";
+  /** Where the keyboard focus belongs: the input of the edited field, else the text area. */
+  const keyTarget = () => (imeOn && formSlot != null && inputs.get(formSlot)) || field;
+  const own = (el) => el != null && (el === field || (form?.contains(el) ?? false));
+  /** Move the keyboard focus to `keyTarget()`, when the page has it (from input to input at once: no blur between, so a phone's keyboard stays). */
+  const retarget = () => {
+    const t = keyTarget();
+    const active = document.activeElement;
+    if (active !== t && own(active)) t.focus({ preventScroll: true });
+  };
+  const placeForm = () => {
+    if (!form) return;
+    const r = canvas.getBoundingClientRect();
+    form.style.left = `${r.left}px`;
+    form.style.top = `${r.top}px`;
+  };
+  const setAttrs = (input, a) => {
+    input.type = a.type;
+    for (const name of ["inputmode", "autocomplete", "name", "autocapitalize", "autocorrect", "enterkeyhint"]) {
+      if (a[name] == null) input.removeAttribute(name);
+      else input.setAttribute(name, a[name]);
+    }
+    input.spellcheck = !!a.spellcheck;
+  };
+  const setRect = (input, [x, y, w, h]) => {
+    input.style.left = `${x}px`;
+    input.style.top = `${y}px`;
+    input.style.width = `${Math.max(w, 1)}px`;
+    input.style.height = `${Math.max(h, 1)}px`;
+  };
+  /** An input that goes: the text area takes the keyboard focus first, so the app keeps it. */
+  const leave = (input) => {
+    if (document.activeElement === input) field.focus({ preventScroll: true });
+  };
+  const endForm = (save) => {
+    if (!form) return;
+    for (const input of inputs.values()) leave(input);
+    if (save) {
+      // the browser sees the form sent and offers to save the password;
+      // the submit handler stops the navigation
+      if (form.requestSubmit) form.requestSubmit();
+      else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    } else {
+      for (const input of inputs.values()) input.value = "";
+    }
+    form.remove();
+    form = null;
+    inputs.clear();
+    formSlot = null;
+  };
+
   const channel = new MessageChannel();
   let woken = null;
   channel.port1.onmessage = () => {
@@ -817,6 +883,8 @@ export function domHost(canvas, gpu, options = {}) {
       // a phone shows its keyboard only where text can be typed
       field.inputMode = allowed ? "text" : "none";
       if (!allowed) keyboardOpen = false;
+      imeOn = allowed;
+      retarget();
       if (x >= 0) {
         // the IME's window opens at the field: put it at the caret
         const r = canvas.getBoundingClientRect();
@@ -826,7 +894,69 @@ export function domHost(canvas, gpu, options = {}) {
     },
     pointerLock: (lock) => (lock ? canvas.requestPointerLock?.() : document.exitPointerLock?.()),
     fullscreen: (on) => (on ? canvas.requestFullscreen?.().catch(() => {}) : document.fullscreenElement && document.exitFullscreen()),
-    focus: () => field.focus({ preventScroll: true }),
+    focus: () => keyTarget().focus({ preventScroll: true }),
+    /** The steps for the hidden <form> of autofill (rf_platform::autofill::web_steps). */
+    form(steps) {
+      for (const s of steps) {
+        const input = inputs.get(s.slot);
+        switch (s.op) {
+          case "add": {
+            if (!form) {
+              form = document.createElement("form");
+              form.style.cssText = formStyle;
+              form.noValidate = true;
+              form.setAttribute("autocomplete", "on");
+              form.addEventListener("submit", (e) => e.preventDefault());
+              document.body.appendChild(form);
+              placeForm();
+            }
+            const el = document.createElement("input");
+            el.id = `rf-autofill-${s.slot}`;
+            el.style.cssText = inputStyle;
+            el.tabIndex = -1;
+            setAttrs(el, s.attrs);
+            el.value = s.text;
+            el.readOnly = s.readonly;
+            setRect(el, s.rect);
+            inputEvents?.(el, s.slot);
+            form.appendChild(el);
+            inputs.set(s.slot, el);
+            break;
+          }
+          case "rect":
+            if (input) setRect(input, s.rect);
+            break;
+          case "hints":
+            if (input) setAttrs(input, s.attrs);
+            break;
+          case "text":
+            if (input) input.value = s.text;
+            break;
+          case "select":
+            try {
+              input?.setSelectionRange(s.start, s.end);
+            } catch {
+              // (an input type without a caret)
+            }
+            break;
+          case "focus":
+            formSlot = s.slot;
+            break;
+          case "remove":
+            if (input) {
+              leave(input);
+              input.value = "";
+              input.remove();
+              inputs.delete(s.slot);
+            }
+            break;
+          case "end":
+            endForm(s.save);
+            break;
+        }
+      }
+      retarget();
+    },
     /**
      * After a tap of a finger or a pen: when the tap gave a text field the
      * focus (the app turned text input on while it handled the tap), focus
@@ -834,11 +964,12 @@ export function domHost(canvas, gpu, options = {}) {
      * show it only for a focus inside the tap's own event.
      */
     showKeyboard() {
-      if (field.inputMode !== "text" || keyboardOpen) return;
+      const target = keyTarget();
+      if ((target === field && field.inputMode !== "text") || keyboardOpen) return;
       keyboardOpen = true;
-      refocus = document.activeElement === field;
-      if (refocus) field.blur();
-      field.focus({ preventScroll: true });
+      refocus = document.activeElement === target;
+      if (refocus) target.blur();
+      target.focus({ preventScroll: true });
       refocus = false;
     },
     async fetch(url) {
@@ -857,10 +988,18 @@ export function domHost(canvas, gpu, options = {}) {
         const r = canvas.getBoundingClientRect();
         x.rf_web_resize(r.width, r.height, window.devicePixelRatio || 1);
         access?.place();
+        placeForm();
       };
       size();
       new ResizeObserver(size).observe(canvas);
-      if (access) window.addEventListener("scroll", () => access.place(), { passive: true, capture: true });
+      window.addEventListener(
+        "scroll",
+        () => {
+          access?.place();
+          placeForm();
+        },
+        { passive: true, capture: true },
+      );
       // the scale changes when the window moves to another screen or the page is zoomed
       const watchScale = () => {
         matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener("change", () => (size(), watchScale()), { once: true });
@@ -930,10 +1069,11 @@ export function domHost(canvas, gpu, options = {}) {
         { passive: false },
       );
 
-      const key = (pressed) => (e) => {
+      // (`inForm`: typed into an input of autofill, which edits by itself)
+      const key = (pressed, inForm = false) => (e) => {
         // keys that the IME takes are not the app's
         if (e.isComposing || e.keyCode === 229) return;
-        const mods = modifiers(e, mac);
+        const mods = modifiers(e, mac) | (inForm ? 16 : 0);
         pasteKey = pressed && (mods & 2) !== 0 && e.key.toLowerCase() === "v";
         const handled = x.rf_web_key(pressed ? 1 : 0, e.repeat ? 1 : 0, mods, ...runtime.giveText(e.key), ...runtime.giveText(e.code));
         pasteKey = false;
@@ -986,13 +1126,38 @@ export function domHost(canvas, gpu, options = {}) {
         field.value = "";
       });
       field.addEventListener("paste", paste);
-      // the app has the keyboard while the field or the copy has the focus
-      const ours = (el) => el === field || (access?.layer.contains(el) ?? false);
-      field.addEventListener("focus", () => refocus || x.rf_web_focus(1));
-      field.addEventListener("blur", (e) => {
+      // the app has the keyboard while the field, an input of autofill or
+      // the copy has the focus
+      const ours = (el) => own(el) || (access?.layer.contains(el) ?? false);
+      const focus = () => refocus || x.rf_web_focus(1);
+      const blur = (e) => {
         if (refocus) return; // (showKeyboard focuses the field again at once)
+        if (ours(e.relatedTarget)) return; // (to another of ours: the keyboard stays)
         keyboardOpen = false;
-        if (!ours(e.relatedTarget)) x.rf_web_focus(0);
+        x.rf_web_focus(0);
+      };
+      field.addEventListener("focus", focus);
+      field.addEventListener("blur", blur);
+      // The inputs of autofill: each edits its own text, and its text and
+      // caret go to the program after every change (typed, pasted, composed,
+      // or filled in by the browser, also into an input without the focus).
+      const report = (input, slot) => {
+        const caret = document.activeElement === input;
+        const start = caret ? (input.selectionStart ?? -1) : -1;
+        const end = caret ? (input.selectionEnd ?? -1) : -1;
+        x.rf_web_field(slot, ...runtime.giveText(input.value), start, end);
+      };
+      inputEvents = (input, slot) => {
+        input.addEventListener("keydown", key(true, true));
+        input.addEventListener("keyup", key(false, true));
+        for (const type of ["input", "change", "select"]) input.addEventListener(type, () => report(input, slot));
+        input.addEventListener("focus", focus);
+        input.addEventListener("blur", blur);
+      };
+      // the caret moved inside the focused input (arrows, a click of the browser's own)
+      document.addEventListener("selectionchange", () => {
+        const active = document.activeElement;
+        for (const [slot, input] of inputs) if (input === active) report(input, slot);
       });
       access?.connect(runtime, { key, typed, composition, compositionEnd, paste, ours, focus: (on) => x.rf_web_focus(on ? 1 : 0) });
 

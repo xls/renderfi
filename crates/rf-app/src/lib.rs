@@ -445,12 +445,18 @@ impl<U: WindowUi> AppWindow<U> {
         if let Some(pasted) = self.clipboard.answer(self.ui.ui_mut(), event) {
             return pasted;
         }
+        let editing = self.ui.ui().editing();
         let actions = self.ui_event(event);
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
         // a tap on a text field: text input goes on at once, not after the
         // next frame, so the web page can show the on-screen keyboard while
-        // it still handles the tap (browsers allow it only then)
-        if matches!(event, pf::Event::Pointer { phase: pf::PointerPhase::Up, .. }) {
+        // it still handles the tap (browsers allow it only then). And where
+        // the system's own field of autofill takes the keys (the web, iOS),
+        // a move of the edited field (Tab, a click) moves that field at
+        // once: the next key, typed before the next frame, goes to the
+        // field that is edited now.
+        let moved = || self.window.takes_autofill() && self.ui.ui().editing() != editing;
+        if matches!(event, pf::Event::Pointer { phase: pf::PointerPhase::Up, .. }) || moved() {
             follow_text_input(self.ui.ui_mut(), &mut self.window);
         }
         actions
@@ -652,7 +658,7 @@ pub(crate) fn key_mods(key: &pf::Key, pressed: bool, mods: pf::Modifiers) -> Mod
 /// The input method follows the UI: on while a field takes text, with the
 /// field's keyboard hints (`Ui::text_input_hints`) given first, so the
 /// keyboard on the screen comes up as the field wants it. Where the system
-/// fills forms in (iOS, Android), the form around the field comes before
+/// fills forms in (iOS, Android, the web), the form around the field comes before
 /// that (`Ui::autofill_form`): the system's own field for the edited one
 /// takes the keyboard then.
 fn follow_text_input(ui: &mut Ui, window: &mut pf::Window) {

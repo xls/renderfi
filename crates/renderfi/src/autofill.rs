@@ -1,4 +1,4 @@
-//! Autofill by the system (iOS, Android): the form around the focused
+//! Autofill by the system (iOS, Android, the web): the form around the focused
 //! field, for the platform layer.
 //!
 //! The system fills in a login only when it sees the user name field and
@@ -60,7 +60,7 @@ impl Ui {
     /// The form the system may fill in now, and the end of the one before
     /// (see the module docs of `autofill`). Call it after a frame and give
     /// the answer to the platform (`Window::set_autofill`; rf-app does it
-    /// on the systems that fill forms in: iOS and Android).
+    /// on the systems that fill forms in: iOS, Android and the web).
     ///
     /// While no field with a field name was edited, this is one test.
     /// Else it walks the nodes of the form.

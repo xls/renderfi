@@ -26,6 +26,12 @@ path = "src/main.rs"
 name = "web-events"
 path = "src/events.rs"
 
+# A probe for autofill: a sign-in form. The browser test fills in the
+# page's hidden inputs (web/tests/autofill.mjs).
+[[bin]]
+name = "web-autofill"
+path = "src/autofill.rs"
+
 [dependencies]
 renderfi = { path = "../../crates/renderfi", default-features = false }
 rf-app = { path = "../../crates/rf-app", default-features = false }

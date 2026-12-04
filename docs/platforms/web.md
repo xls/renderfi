@@ -16,7 +16,8 @@ Safari have not shown a page yet: the DOM part of the loader (events, the
 text field, the clipboard, drops, the file picker and downloads) is written from the specifications and
 is the first thing to try. See "First run in a browser" at the end. The
 file picker, drops of files and downloads are tested in a headless
-Chromium with the modeler (`scripts/test_web_browser.sh`).
+Chromium with the modeler, and autofill with a sign-in probe
+(`scripts/test_web_browser.sh`).
 
 ## Build and run
 
@@ -144,6 +145,7 @@ Three more things differ from native code:
 | Pointer | pointer events with capture. `pointerType` and `pointerId` go with each event: a finger and a pen go through renderfi's touch model (a drag scrolls and flings, a tap clicks at once, a long press is a right click, two fingers pinch or scroll, `:hover` does not stick: [Touch and pens](../guide/markup.md#touch-and-pens)). The canvas has `touch-action: none`, so the browser itself does not scroll, zoom or wait for a double tap |
 | Wheel | pixels, lines and pages (`deltaMode`) |
 | Keyboard | `key` and `code` to `rf_platform::Key` (`keycode::web_key`); on a Mac, Command is reported as Ctrl so shortcuts are the same everywhere |
+| Autofill | while a field with an `autocomplete` field name (or a password field) is edited, a hidden `<form>` has a real `<input>` for each field of its form, over the drawn field; the edited one has the keyboard focus instead of the textarea, so the browser and its password manager fill the login in and offer to save it after a submit ([autofill.md](../guide/autofill.md#on-the-web)). Tested in a headless Chromium; the browser's own list and "Save password?" only by hand ([Autofill by hand](#autofill-by-hand)) |
 | Text and IME | a hidden `<textarea>` has the focus: `input` and composition events. Its `inputmode` is `none` until the app edits text, so a phone shows no keyboard. A tap on a text field turns text input on while the page still handles the tap (rf-app does it at once), and the loader focuses the textarea again inside that `pointerup` (and `touchend` for iOS): browsers open the on-screen keyboard only for a focus inside a tap's own event |
 | Emoji and other scripts | what the app's fonts lack, the browser draws with its own fonts (see "Fonts, emoji and other scripts" below) |
 | Cursor | the CSS `cursor` of the canvas |
@@ -520,10 +522,63 @@ saves (a real download), presses Ctrl+O, and fails on an error in the
 console. Pictures of each step are in `out/web/test/browser/`. Without
 Deno or Chromium it is skipped.
 
+The same script runs `web/tests/autofill.mjs` on the autofill probe
+(`web-autofill`, a program of `examples/web_hello`: a sign-in form with a
+read-only field, a user name and a password, and a note without
+`autocomplete`). In the headless Chromium it checks that the note takes
+text through the textarea and makes no `<form>`; that a click on the user
+name makes the `<form>` with one input per field (type, `autocomplete`,
+`name`, `readonly`, over the drawn field, nearly transparent, no pointer
+events) and gives the user name's input the keyboard focus; that text
+typed fast (`Input.insertText`, key events, Backspace) reaches the field
+with no lost or doubled letter; that values set the way a browser fills
+them (`value` and an `input` event, also into an input without the focus)
+fill the fields and make them `:autofill`, and a fill of the read-only
+input is put back; that Tab moves the keyboard focus to the password's
+input and End moves the caret there; that Escape (`finish_autofill(false)`)
+empties and removes the form; and that Enter sends the form: one `submit`
+event, stopped, with the values, then the `<form>` is gone and the
+textarea has the focus again.
+
 What no test covers: the rest of the DOM side of `renderfi.js` in a real
 browser (the browser's own pointer and key events beyond the clicks
-above, `navigator.clipboard`), a real phone's keyboard, and a real screen reader on
-the copy.
+above, `navigator.clipboard`), a real phone's keyboard, a real screen reader on
+the copy, and the browser's own autofill list and "Save password?" (see
+[Autofill by hand](#autofill-by-hand)).
+
+### Autofill by hand
+
+A headless browser shows no autofill list and asks nothing about
+passwords. Try these in a browser window with a saved login for the
+page's address (for example `http://localhost:8000/`; Chrome and Safari
+also keep logins for `localhost`):
+
+```sh
+RF_WEB_NAME=web-autofill scripts/build_web.sh web-hello web-autofill
+python3 scripts/serve_web.py out/web/web-autofill
+```
+
+1. Chrome: click the user name field. The list of saved logins shows
+   under the field (or after the first letter). Pick one: the user name
+   and the password fill in and get the `:autofill` color.
+2. Type a new user name and password, press Enter. Chrome asks "Save
+   password?" (the key icon in the address bar). Save; reload; the login
+   is offered.
+3. Press Escape in a half-filled form (the probe ends it without a
+   submit): nothing is offered for saving.
+4. Safari on a Mac: the same, with the key button in the field and
+   "Would you like to save this password?" after Enter.
+5. Firefox: the same (its list and the key icon).
+6. A password manager extension (1Password, Bitwarden): it finds the two
+   fields, fills them, and offers to save after Enter.
+7. A phone (Chrome on Android, Safari on iOS): tap the user name field.
+   The keyboard comes up with the saved logins above it. Tab with the
+   keyboard's arrows or tap the password field: the keyboard stays up
+   (it does not close and open again).
+8. Type with an IME (Japanese, Chinese) in the user name field: the
+   composed text shows in renderfi's field, and the end result stays.
+9. The note field (no `autocomplete`): no list shows, and typing works as
+   before.
 
 The WGSL shaders are made from the GLSL ones by rf-shadergen
 (`cargo run -p rf-shadergen`; `cargo test -p rf-shadergen` fails when they

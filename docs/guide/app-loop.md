@@ -898,7 +898,7 @@ Input methods write Chinese, Japanese, Korean and more. They are off until the f
 - A view that takes typed text its own way (a terminal) sets the area with `ui.set_ime_area(Some(rect))`; `ui.ime_area()` gives it while no text field is edited. `vterm` puts its cursor cell there and shows the text being composed over the cells at the cursor, underlined.
 - The platform sends `ImePreedit { text }` for text being composed. Pass it as `Input::ImePreedit`: the UI shows it at the caret. An empty text clears it.
 - When the user commits, `ImePreedit` with empty text comes first, then `Text`.
-- Autofill by the system (iOS, Android): when `window.takes_autofill()` is true, call `window.set_autofill(&ui.autofill_form())` after each frame, before `set_ime_allowed`, and give an `Autofill { field, text, selection }` event to `ui.autofill_input(NodeId(field), &text, selection)`. rf-app's window does both. See [autofill.md](autofill.md#whole-forms-on-ios-and-android).
+- Autofill by the system (iOS, Android, the web): when `window.takes_autofill()` is true, call `window.set_autofill(&ui.autofill_form())` after each frame, before `set_ime_allowed`, and give an `Autofill { field, text, selection }` event to `ui.autofill_input(NodeId(field), &text, selection)`. rf-app's window does both. See [autofill.md](autofill.md#whole-forms-on-ios-android-and-the-web).
 
 ## Haptics
 

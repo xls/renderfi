@@ -1,5 +1,5 @@
 @echo off
-rem Test the modeler's web build in a real browser (headless Chromium).
+rem Test web builds (the modeler, the autofill probe) in a real browser (headless Chromium).
 rem   scripts\test_web_browser.cmd [--no-build]
 rem For cmd.exe. It runs scripts\test_web_browser.ps1 with the same arguments
 rem and ends with its exit code; that file says what the script does. It
