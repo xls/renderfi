@@ -174,7 +174,7 @@ fn the_scroll_box_counts_the_moved_tile() {
 fn the_fields_take_the_page_font() {
     let mut t = open_app_with("default", Scheme::Dark, showcase::SIZE);
     open_demo(&mut t, "parity/forms");
-    let page = t.ui.layout(one(&t, ".page")).unwrap().style.text.clone();
+    let page = t.ui.layout(one(&t, ".page")).unwrap().style.text;
     for field in ["input", "date-picker", "time-picker", "combo-box"] {
         let n = one(&t, &format!(".page {field}"));
         let s = &t.ui.layout(n).unwrap().style.text;
