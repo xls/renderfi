@@ -4,12 +4,12 @@ box#bar. 0 0 390x56
   text#.title 54 18 147x20
   box#.grow 207 28 173x0
 box#tools. 0 56 390x48
-  box#.heading 12 63 199x34
-    text#demo-title.title 12 63 199x19
-  button#replay. 215 58 44x44
-    svg#. 230 73 14x14
-  button#reset. 263 58 44x44
-    svg#. 278 73 14x14
-  button#code-show. 311 58 73x44
-    svg#. 322 73 14x14
-    text#. 342 72 31x17
+  box#.heading 12 63 197x34
+    text#demo-title.title 12 63 197x19
+  button#replay. 213 58 44x44
+    svg#. 228 73 14x14
+  button#reset. 261 58 44x44
+    svg#. 276 73 14x14
+  button#code-show. 309 58 75x44
+    svg#. 321 73 14x14
+    text#. 341 72 31x17
