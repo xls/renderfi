@@ -258,7 +258,7 @@ pub fn bend(depth: f32, edge: f32) -> f32 {
 }
 
 /// Part of a pixel inside a half plane: `n` its unit normal (both parts
-/// >= 0), `inside` the distance from the pixel center to the edge,
+/// at least 0), `inside` the distance from the pixel center to the edge,
 /// positive inside. The shader's `half_plane_coverage`.
 pub fn half_plane_coverage(n: [f32; 2], inside: f32) -> f32 {
     let (a, b) = (n[0].max(n[1]), n[0].min(n[1]));
@@ -313,9 +313,9 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
     let (toward, away) = (facing.max(0.0), (-facing).max(0.0));
     let rim = (1.0 + f[0] / n.rim).clamp(0.0, 1.0);
     let glow = n.highlight * (rim * rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away) + 0.3 * bend * toward);
-    for i in 0..3 {
-        let c = color[i] + (n.tint[i] * alpha - color[i]) * amount;
-        color[i] = (c * shade + glow * alpha).min(alpha);
+    for (c, t) in color.iter_mut().zip(n.tint).take(3) {
+        let mixed = *c + (t * alpha - *c) * amount;
+        *c = (mixed * shade + glow * alpha).min(alpha);
     }
     (color, cover)
 }

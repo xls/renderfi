@@ -928,7 +928,7 @@ impl DamageTracker {
             let own = !self.readers[i].reads_only;
             let changed = self.changes.iter().any(|(at, r)| (*at < item || (own && *at == item)) && r.intersects(&region));
             self.readers[i].changed = changed;
-            if changed && !self.changes.iter().any(|c| *c == (item, region)) {
+            if changed && !self.changes.contains(&(item, region)) {
                 self.changes.push((item, region));
             }
         }
