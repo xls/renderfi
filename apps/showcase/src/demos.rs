@@ -173,6 +173,7 @@ pub const DEMOS: &[Demo] = &[
     still("input/rich-text", "Rich text editor", "contenteditable with a toolbar: commands, undo, lists, and the styles at the selection"),
     still("input/math-editor", "Equation editor", "math with editable: a caret through fractions, scripts and matrices, templates by typing, a toolbar"),
     still("input/forms", "Forms", "required, pattern, min and max; :user-invalid and field-error (rf-app-kit)"),
+    still("input/autofill", "AutoFill", "autocomplete: sign in, a new password, an address; the system fills them in, :autofill shows it"),
     still("input/keyboard", "Keyboard", "the focus order, :focus-visible, shortcuts and menus by keys"),
     still("widgets/buttons", "Buttons", "variants, icons, shapes and sizes, groups, toggles, a loading state and a floating button"),
     still("widgets/checkbox", "Checkbox and toggle", "checkbox and toggle: on, off, mixed, disabled, invalid"),
