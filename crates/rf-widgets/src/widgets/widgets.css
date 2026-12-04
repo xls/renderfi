@@ -96,8 +96,13 @@ check-box { border-radius: 3; border-width: 1; border-color: var(--rf-line, #3a3
 checkbox:hover check-box, toggle:hover toggle-track { border-color: var(--rf-accent, #4a8cff) }
 checkbox:checked check-box { background-color: -rf-accent(var(--rf-accent, #4a8cff)); border-color: -rf-accent(var(--rf-accent, #4a8cff)) }
 checkbox:checked .check-mark { opacity: 1 }
-toggle-track { border-radius: 7; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21) }
-toggle-knob { border-radius: 6; width: 12; height: 12; background-color: var(--rf-muted, #9aa0aa); transition: left 150ms ease-out }
+/* a switch moves as on the platforms: the knob slides and the track and
+   the knob change their color over the same time (a skin can set its own
+   times) */
+toggle-track { border-radius: 7; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21);
+               transition: background-color 150ms ease-out, border-color 150ms ease-out }
+toggle-knob { border-radius: 6; width: 12; height: 12; background-color: var(--rf-muted, #9aa0aa);
+              transition: left 150ms ease-out, background-color 150ms ease-out }
 toggle:checked toggle-track { background-color: -rf-accent(var(--rf-accent, #4a8cff)); border-color: -rf-accent(var(--rf-accent, #4a8cff)) }
 :where(toggle:checked) toggle-knob { left: 12; background-color: var(--rf-accent-fg, #ffffff) }
 
@@ -612,7 +617,7 @@ color-picker.grid-editor { padding: 3 }
    no transitions in it */
 .grid-cell { padding: 0 6 }
 checkbox.grid-cell, toggle.grid-cell { justify-content: center }
-.grid-cell .check-mark, .grid-cell toggle-knob, .grid-cell progress-fill { transition: none }
+.grid-cell .check-mark, .grid-cell toggle-track, .grid-cell toggle-knob, .grid-cell progress-fill { transition: none }
 
 /* Right to left (dir="rtl" on the root or on a part of the UI). Flex rows,
    grids and text mirror by themselves (direction: rtl). What is left are
