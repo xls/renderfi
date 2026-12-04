@@ -265,6 +265,8 @@ typedef struct RfPluginApi {
     PFN_rfPropertyGridPaste rfPropertyGridPaste;
     PFN_rfOpenContextMenu rfOpenContextMenu;
     PFN_rfShowToast rfShowToast;
+    PFN_rfClearToasts rfClearToasts;
+    PFN_rfSetToastPlacement rfSetToastPlacement;
     PFN_rfDismissToast rfDismissToast;
     PFN_rfSetDrawerOpen rfSetDrawerOpen;
     PFN_rfInstallTools rfInstallTools;
@@ -670,6 +672,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfPropertyGridPaste = (PFN_rfPropertyGridPaste)pContext->getProcAddress("rfPropertyGridPaste", 19);
     rf_plugin_api.rfOpenContextMenu = (PFN_rfOpenContextMenu)pContext->getProcAddress("rfOpenContextMenu", 17);
     rf_plugin_api.rfShowToast = (PFN_rfShowToast)pContext->getProcAddress("rfShowToast", 11);
+    rf_plugin_api.rfClearToasts = (PFN_rfClearToasts)pContext->getProcAddress("rfClearToasts", 13);
+    rf_plugin_api.rfSetToastPlacement = (PFN_rfSetToastPlacement)pContext->getProcAddress("rfSetToastPlacement", 19);
     rf_plugin_api.rfDismissToast = (PFN_rfDismissToast)pContext->getProcAddress("rfDismissToast", 14);
     rf_plugin_api.rfSetDrawerOpen = (PFN_rfSetDrawerOpen)pContext->getProcAddress("rfSetDrawerOpen", 15);
     rf_plugin_api.rfInstallTools = (PFN_rfInstallTools)pContext->getProcAddress("rfInstallTools", 14);
@@ -1067,6 +1071,8 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfPropertyGridPaste rf_plugin_api.rfPropertyGridPaste
 #define rfOpenContextMenu rf_plugin_api.rfOpenContextMenu
 #define rfShowToast rf_plugin_api.rfShowToast
+#define rfClearToasts rf_plugin_api.rfClearToasts
+#define rfSetToastPlacement rf_plugin_api.rfSetToastPlacement
 #define rfDismissToast rf_plugin_api.rfDismissToast
 #define rfSetDrawerOpen rf_plugin_api.rfSetDrawerOpen
 #define rfInstallTools rf_plugin_api.rfInstallTools

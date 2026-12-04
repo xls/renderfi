@@ -207,6 +207,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_CREDENTIAL_INFO = 101,
     RF_STRUCTURE_TYPE_HAPTIC_INFO = 102,
     RF_STRUCTURE_TYPE_BIOMETRIC_INFO = 103,
+    RF_STRUCTURE_TYPE_TOAST_INFO = 104,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -1745,6 +1746,41 @@ typedef enum RfToastKind {
     RF_TOAST_ERROR = 3,
     RF_TOAST_KIND_MAX_ENUM = 0x7FFFFFFF
 } RfToastKind;
+
+/* Where the toasts show. */
+typedef enum RfToastPlacement {
+    RF_TOAST_PLACEMENT_DEFAULT = 0, /* The skin's choice: the CSS variable --rf-toast-placement, else the bottom right. */
+    RF_TOAST_PLACEMENT_TOP_LEFT = 1,
+    RF_TOAST_PLACEMENT_TOP_CENTER = 2,
+    RF_TOAST_PLACEMENT_TOP_RIGHT = 3,
+    RF_TOAST_PLACEMENT_BOTTOM_LEFT = 4,
+    RF_TOAST_PLACEMENT_BOTTOM_CENTER = 5,
+    RF_TOAST_PLACEMENT_BOTTOM_RIGHT = 6,
+    RF_TOAST_PLACEMENT_MAX_ENUM = 0x7FFFFFFF
+} RfToastPlacement;
+
+/* What rfShowToast shows. Zero it, set sType and text; the other fields have defaults. */
+typedef struct RfToastInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* text; /* The message. */
+    size_t textLength;
+    const char* title; /* A bold title above the message, with a time stamp (now, 2m ago) at its right. NULL: none. [nullable] */
+    size_t titleLength;
+    RfToastKind kind;
+    uint32_t timeoutMs; /* It closes after this time. 0: it stays until it is closed. */
+    RfBool32 sticky; /* It stays until it is closed, whatever timeoutMs says. */
+    const char* group; /* The key of its pile: toasts with the same key lie in one pile (the newest on top, a count, a click opens it into a list). NULL: the title is the key; without a title it lies alone. [nullable] */
+    size_t groupLength;
+    const char* icon; /* The icon at the left: a registered svg or a picture file (the app's icon). NULL: the icon of kind. [nullable] */
+    size_t iconLength;
+    const char* actionLabel; /* The text of an action button. NULL: none. [nullable] */
+    size_t actionLabelLength;
+    const char* actionName; /* The action its action button sends (event 'click'); the toast then closes. [nullable] */
+    size_t actionNameLength;
+    const char* onEvent; /* The action sent with the event 'click' when the toast is clicked, and 'close' when it closes. The payload of 'close' says why: close, escape, swipe, timeout, clear, action, limit or app. NULL: none. [nullable] */
+    size_t onEventLength;
+} RfToastInfo;
 
 /* The developer tools rfInstallTools puts into a context. */
 typedef enum RfToolFlagBits {
@@ -3634,7 +3670,9 @@ typedef RfResult (RF_CALL *PFN_rfPropertyGridSetValues)(RfContext context, RfNod
 typedef RfResult (RF_CALL *PFN_rfPropertyGridNextEvent)(RfContext context, RfNode grid, RfPropertyEvent* pEvent);
 typedef RfResult (RF_CALL *PFN_rfPropertyGridPaste)(RfContext context, RfNode grid, const char* field, size_t fieldLength, const char* text, size_t textLength);
 typedef RfResult (RF_CALL *PFN_rfOpenContextMenu)(RfContext context, RfNode menu, float x, float y);
-typedef RfResult (RF_CALL *PFN_rfShowToast)(RfContext context, const char* text, size_t textLength, RfToastKind kind, uint32_t timeoutMs, const char* actionLabel, size_t actionLabelLength, const char* actionName, size_t actionNameLength, RfNode* pToast);
+typedef RfResult (RF_CALL *PFN_rfShowToast)(RfContext context, const RfToastInfo* pInfo, RfNode* pToast);
+typedef RfResult (RF_CALL *PFN_rfClearToasts)(RfContext context, const char* group, size_t groupLength);
+typedef RfResult (RF_CALL *PFN_rfSetToastPlacement)(RfContext context, RfToastPlacement placement);
 typedef RfResult (RF_CALL *PFN_rfDismissToast)(RfContext context, RfNode toast);
 typedef RfResult (RF_CALL *PFN_rfSetDrawerOpen)(RfContext context, RfNode drawer, RfBool32 open);
 typedef RfResult (RF_CALL *PFN_rfInstallTools)(RfContext context, const RfToolsInfo* pInfo);
@@ -4884,15 +4922,20 @@ RF_API RfResult RF_CALL rfPropertyGridPaste(RfContext context, RfNode grid, cons
 /* Open a context-menu node at a point (logical pixels, in the window). Its items send their on-click actions as usual. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfOpenContextMenu(RfContext context, RfNode menu, float x, float y);
 
-/* Show a short notice in the corner of the window. It goes away after timeoutMs (0: when the user closes it). With actionLabel, it has a button that sends an action named actionName. [thread: owner] [feature: widgets]
- * text (in, len=textLength)
- * actionLabel (in, len=actionLabelLength, optional)
- * actionName (in, len=actionNameLength, optional)
+/* Show a short notice at a corner of the window (see rfSetToastPlacement). Toasts with the same group lie in one pile. The pointer over a toast pauses its timer; its close button, Escape and a swipe towards the edge close it. [thread: owner] [feature: widgets]
  * pToast (out, optional): The toast's node, for rfDismissToast.
  */
-RF_API RfResult RF_CALL rfShowToast(RfContext context, const char* text, size_t textLength, RfToastKind kind, uint32_t timeoutMs, const char* actionLabel, size_t actionLabelLength, const char* actionName, size_t actionNameLength, RfNode* pToast);
+RF_API RfResult RF_CALL rfShowToast(RfContext context, const RfToastInfo* pInfo, RfNode* pToast);
 
-/* Close a toast now. [thread: owner] [feature: widgets] */
+/* Close every toast of a group (its pile), or every toast. Their onEvent action gets 'close' with the payload 'clear'. [thread: owner] [feature: widgets]
+ * group (in, len=groupLength, optional): The group key. NULL: every toast.
+ */
+RF_API RfResult RF_CALL rfClearToasts(RfContext context, const char* group, size_t groupLength);
+
+/* Show the toasts at a corner or edge of the window: sets the placement of the toaster (the toast-stack node, made at the root when the markup has none). [thread: owner] [feature: widgets] */
+RF_API RfResult RF_CALL rfSetToastPlacement(RfContext context, RfToastPlacement placement);
+
+/* Close a toast now. Its onEvent action gets 'close' with the payload 'app'. [thread: owner] [feature: widgets] */
 RF_API RfResult RF_CALL rfDismissToast(RfContext context, RfNode toast);
 
 /* Open or close a drawer node (a panel that slides in from an edge) now, as setting its open property does at the next update: the focus moves at once, and its on-open action, or its on-close action with the payload 'app', follows. RF_ERROR_INVALID_ARGUMENT when the node is not a drawer. [thread: owner] [feature: widgets] */
