@@ -15,8 +15,14 @@
     #bar .title, #tools .title { font-weight: bold }
     /* the header is one line: the title never wraps, the tagline shrinks and ends in an ellipsis */
     #bar .title { flex-shrink: 0; white-space: nowrap }
-    #tagline { flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+    /* The tagline takes only the room that is left (basis 0): when the
+       window gets narrower it goes first, then the skin switch shrinks and
+       scrolls (a segmented control scrolls when its segments do not fit).
+       It keeps 40 px, so that it still shows a word. While the tagline
+       shows, it is the part that grows, not the spacer. */
+    #tagline { flex: 1 1 0; min-width: 40; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
     #bar .grow, #status .grow { flex-grow: 1; min-width: 0 }
+    #bar > .grow { flex-grow: 0 }
     #bar .muted, #side .muted, #tools .muted { color: var(--rf-muted) }
     #bar .small, #side .small, #tools .small { font-size: 11 }
     /* a fixed box: a frame rate that changes length must never move or wrap the header
@@ -125,6 +131,7 @@
       #bar { gap: 6; padding-left: max(4px, env(safe-area-inset-left)) }
       #menu { display: flex }
       #tagline, #perf, #skin { display: none }
+      #bar > .grow { flex-grow: 1 }
       #bar .title { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 16 }
       #menu, #nav-close, #code-close, #code-show, #replay, #reset { min-width: 44; min-height: 44; justify-content: center }
       #tools { gap: 4; padding: 2 max(6px, env(safe-area-inset-right)) 2 max(12px, env(safe-area-inset-left)) }

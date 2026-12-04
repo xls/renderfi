@@ -101,7 +101,7 @@ toggle-knob { border-radius: 6; width: 12; height: 12; background-color: var(--r
 toggle:checked toggle-track { background-color: -rf-accent(var(--rf-accent, #4a8cff)); border-color: -rf-accent(var(--rf-accent, #4a8cff)) }
 :where(toggle:checked) toggle-knob { left: 12; background-color: var(--rf-accent-fg, #ffffff) }
 
-/* slider */
+/* slider (never narrower than the widest thumb of the skins; tests/contained.rs checks it) */ slider { min-width: 24 }
 slider-track { border-radius: 2; background-color: var(--rf-slider-track, var(--rf-line, #3a3d44)) }
 slider-fill { border-radius: 2; background-color: -rf-accent(var(--rf-accent, #4a8cff)) }
 slider-thumb { border-radius: 7; background-color: var(--rf-slider-thumb, #eef1f6); box-shadow: var(--rf-slider-thumb-shadow, 0 1px 3px rgba(0, 0, 0, 0.55)) }
@@ -226,14 +226,42 @@ radio:hover radio-circle, radio:focus radio-circle { border-color: var(--rf-acce
 radio:checked radio-circle { background-color: -rf-accent(var(--rf-accent, #4a8cff)); border-color: -rf-accent(var(--rf-accent, #4a8cff)) }
 radio:checked radio-dot { opacity: 1; transform: scale(1) }
 
+/* The label of a checkbox, toggle, radio, accordion header and menu title
+   shows one line, which ends in an ellipsis when the control is narrower
+   than the label: wrapped lines would run out of the control's fixed
+   height. The text of a button and a select may wrap (a button without a
+   fixed height grows), but it is cut at the control. (:where keeps the
+   button rule weak.) */
+check-label, radio-label, accordion-title, menu-title { line-clamp: 1; overflow: hidden; min-width: 0 }
+:where(button) > text, select-text { overflow: hidden; min-width: min-content }
+/* a time-picker cuts what is higher than it is (its ring is a shadow, outside: not cut) */
+time-picker { overflow: clip; overflow-clip-margin: border-box }
+/* With a large font, a text or an icon that is higher than its control
+   (most controls have a fixed height) is cut at the control's content box
+   instead of running out above and below it. */
+:where(button) > text, check-label, radio-label, accordion-title, menu-title, select-text, .select-arrow,
+combo-input, date-input, time-segment, time-separator { max-height: 100% }
+
 /* segmented: a thumb slides under the chosen segment (the segments are
    positioned, so they are drawn after the absolute thumb, as on the web) */
-segmented { height: 26; padding: 2; border-radius: 6; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21) }
+segmented { height: 26; padding: 2; border-radius: 6; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21);
+            overflow-x: clip; overflow-clip-margin: border-box }
 segment { position: relative; padding: 0 10; gap: 4; border-radius: 4; color: var(--rf-muted, #9aa0aa); transition: color 150ms ease-out }
 segment:hover { color: var(--rf-fg, #d8dbe0) }
 segment:checked { color: var(--rf-accent-fg, #ffffff) }
 segmented-thumb { top: 2; bottom: 2; border-radius: 4; background-color: -rf-accent(var(--rf-accent, #4a8cff));
                   transition: left 180ms ease-out, width 180ms ease-out }
+/* the segments never show past the sides of the control (up and down the
+   thumb's shadow and a focus ring may go out: ink, as CSS allows). A
+   segmented control whose segments do not fit scrolls sideways with no
+   scroll bar (class `scrolls`, set by the widget), and fades at an edge
+   with more segments behind it (classes `more-left`, `more-right`) */
+segmented.scrolls { overflow-x: auto; overflow-y: hidden; scrollbar-width: none }
+segmented.more-left { mask-image: linear-gradient(to right, transparent, #000000 var(--rf-seg-fade, 24px)) }
+segmented.more-right { mask-image: linear-gradient(to left, transparent, #000000 var(--rf-seg-fade, 24px)) }
+segmented.more-left.more-right {
+  mask-image: linear-gradient(to right, transparent, #000000 var(--rf-seg-fade, 24px)), linear-gradient(to left, transparent, #000000 var(--rf-seg-fade, 24px));
+  mask-composite: intersect }
 
 /* progress and spinner */
 progress { height: 6; border-radius: 3; background-color: var(--rf-progress-track, var(--rf-line, #3a3d44)) }

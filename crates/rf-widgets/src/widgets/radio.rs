@@ -23,12 +23,33 @@
 //! `radio-label`. A segmented control has a `segmented-thumb` that
 //! slides under the chosen segment (give it a `transition` on `left` and
 //! `width`; the default look does).
+//!
+//! The segments of a segmented control never show past its sides (the
+//! default look gives it `overflow-x: clip; overflow-clip-margin:
+//! border-box`) and can shrink below its segments
+//! (`min-width: 0`).
+//! When the segments do not fit, it scrolls sideways with no scroll bar,
+//! as the tab bars of phones do: the widget gives it the class `scrolls`
+//! (the default look makes it `overflow-x: auto; scrollbar-width: none`),
+//! and the classes `more-left` and `more-right` while segments are hidden
+//! at that side (the default look fades that edge with a `mask-image`).
+//! A mouse wheel over it scrolls it sideways. The chosen segment scrolls
+//! into view when the control first shows and when the choice changes
+//! (a click, the arrow keys, `set_value`). When everything fits, it has
+//! none of these classes. Right to left, a control that does not fit
+//! clips its segments but does not scroll yet: the core has no scroll
+//! range to the left of a box.
 
 use super::pack::action;
-use super::shared::{Placed, Step, arrow_step, cover, rove, rove_to, show_if, step_to, tab_stop};
+use super::shared::{Placed, Step, arrow_step, class_if, cover, rove, rove_to, show_if, step_to, tab_stop};
 use super::{Names, Widgets, action as core_action, parts};
 use crate::tree::{add_type, children, flag, is, prop, string};
-use renderfi::{Context, Error, Key, Kind, NodeId, TypeId, Ui, atoms};
+use renderfi::{Context, Error, Key, Kind, NodeId, ScrollBehavior, ScrollOptions, TypeId, Ui, atoms};
+use std::collections::HashMap;
+
+/// Room kept between the chosen segment and an edge of a segmented control
+/// that scrolls: the fade of the default look (`--rf-seg-fade`) is as wide.
+const SEG_FADE: f32 = 24.0;
 
 pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
     let s = |name: &str, doc: &str| prop(name, Kind::String, "", doc);
@@ -45,7 +66,7 @@ pub(crate) fn register(ctx: &mut Context) -> Result<(), Error> {
         &[("pointer-events", "none"), ("flex-shrink", "0"), ("justify-content", "center"), ("align-items", "center"), ("width", "14"), ("height", "14")], vec![])?;
     add_type(ctx, "radio-dot", "box", "The dot in the circle of a chosen radio. Made by the widget.", &[("width", "6"), ("height", "6")], vec![])?;
     add_type(ctx, "radio-label", "text", "The text of a radio. Made by the widget.", &[], vec![])?;
-    add_type(ctx, "segmented", "box", "A row of segments of which one is chosen (a segmented button).", &[group[0], group[1], group[2], ("flex-direction", "row")],
+    add_type(ctx, "segmented", "box", "A row of segments of which one is chosen (a segmented button).", &[group[0], group[1], group[2], ("flex-direction", "row"), ("min-width", "0")],
         vec![value("The value of the chosen segment."), change()])?;
     add_type(ctx, "segment", "box", "One choice of a segmented control. Put a text or an icon inside.",
         &[item("radio").as_slice(), &[("justify-content", "center"), ("flex-shrink", "0")]].concat(), [vec![value("Stored in the group when chosen.")], tip()].concat())?;
@@ -171,15 +192,104 @@ pub(crate) fn sync_group(ui: &mut Ui, n: &Names, group: NodeId) -> Result<(), Er
     rove(ui, &items, stop)
 }
 
-/// After a layout: the thumb of a segmented control covers the chosen segment.
-pub(crate) fn thumb_frame(ui: &mut Ui, n: &Names, placed: &mut Placed, group: NodeId) -> Result<bool, Error> {
+/// After a layout: the thumb of a segmented control covers the chosen
+/// segment, and a control whose segments do not fit scrolls (see the top
+/// of this file). `seen` keeps, per control, the chosen index and the
+/// width last scrolled into view.
+pub(crate) fn segmented_frame(ui: &mut Ui, n: &Names, placed: &mut Placed, seen: &mut HashMap<NodeId, (usize, f32)>, group: NodeId) -> Result<bool, Error> {
     if !is(ui, group, n.pack.segmented) || !parts::built(ui, group, n.pack.segmented_thumb) {
         return Ok(false);
     }
     let thumb = parts::part(ui, group, 0)?;
-    let chosen = items_of(ui, n, group).into_iter().find(|&i| flag(ui, i, atoms::CHECKED));
+    let items = items_of(ui, n, group);
+    let chosen = items.iter().position(|&i| flag(ui, i, atoms::CHECKED));
     show_if(ui, thumb, chosen.is_some())?;
-    cover(ui, placed, group, thumb, group, chosen, false)
+    let changed = cover(ui, placed, group, thumb, group, chosen.map(|i| items[i]), false)?;
+    Ok(changed | scroll_frame(ui, seen, group, &items, chosen)?)
+}
+
+/// The sideways scrolling of a segmented control.
+fn scroll_frame(ui: &mut Ui, seen: &mut HashMap<NodeId, (usize, f32)>, group: NodeId, items: &[NodeId], chosen: Option<usize>) -> Result<bool, Error> {
+    let (Some(g), Some(first), Some(last)) = (ui.layout(group).filter(|_| ui.is_displayed(group)), items.first(), items.last()) else { return Ok(false) };
+    let (gx, width, content) = (g.rect.x, g.rect.width, g.content_size.0);
+    // the room the border and the padding take at the sides
+    let sides = (g.content.x - gx) + (gx + width - g.content.x - g.content.width);
+    // the width the segments need: from the left of the leftmost to the
+    // right of the rightmost (the layout places them as if not scrolled;
+    // right to left the first is at the right)
+    let (Some(a), Some(z)) = (ui.layout(*first), ui.layout(*last)) else { return Ok(false) };
+    let (left, right) = (a.rect.x.min(z.rect.x), (a.rect.x + a.rect.width).max(z.rect.x + z.rect.width));
+    let need = right - left + sides;
+    let over = need > width + 0.5;
+    // (the class was there at this layout: the control is a scroll container now)
+    let scrolling = ui.has_class(group, "scrolls");
+    let mut changed = false;
+    if over != scrolling {
+        if !over {
+            ui.set_scroll_offset(group, 0.0, 0.0);
+            seen.remove(&group);
+        }
+        class_if(ui, group, "scrolls", over)?;
+        changed = true;
+    }
+    let (mut sx, sy) = ui.scroll_offset(group);
+    // (as a scroll container its layout has the size of what scrolls)
+    let max = (content - width).max(0.0);
+    if scrolling && over {
+        // the chosen segment scrolls into view: at once when the control
+        // shows or gets another width, gliding when the choice changes
+        if let Some(i) = chosen
+            && seen.get(&group) != Some(&(i, width))
+        {
+            let glide = seen.get(&group).is_some_and(|s| s.1 == width);
+            seen.insert(group, (i, width));
+            if let Some(b) = ui.layout(items[i]) {
+                let (bx, bw) = (b.rect.x - gx, b.rect.width);
+                // (a segment wider than the view shows its start)
+                let to = if bx - SEG_FADE < sx || bw + 2.0 * SEG_FADE > width {
+                    bx - SEG_FADE
+                } else if bx + bw + SEG_FADE > sx + width {
+                    bx + bw + SEG_FADE - width
+                } else {
+                    sx
+                };
+                let to = to.clamp(0.0, max);
+                if (to - sx).abs() > 0.5 {
+                    if glide {
+                        ui.scroll_to(group, ScrollOptions { x: Some(to), y: None, behavior: ScrollBehavior::Smooth });
+                    } else {
+                        ui.set_scroll_offset(group, to, sy);
+                        sx = to;
+                    }
+                    changed = true;
+                }
+            }
+        }
+    }
+    let on = scrolling && over;
+    // (the scroll range is in whole pixels: 1 px of slack)
+    class_if(ui, group, "more-left", on && sx > 1.0)?;
+    class_if(ui, group, "more-right", on && sx < max - 1.0)?;
+    Ok(changed)
+}
+
+/// A mouse wheel turned over a segmented control that scrolls: the
+/// sideways move it makes (the control cannot scroll up and down). None
+/// when the control is at its end that way, or the pointer is not over one.
+pub(crate) fn wheel_sideways(ui: &Ui, n: &Names, dx: f32, dy: f32) -> Option<(f32, f32)> {
+    if dy == 0.0 || dx.abs() >= dy.abs() {
+        return None;
+    }
+    let (x, y) = ui.pointer()?;
+    let hit = ui.hit_test(x, y)?;
+    let group = crate::tree::ancestors(ui, hit).find(|&a| is(ui, a, n.pack.segmented))?;
+    if !ui.has_class(group, "scrolls") {
+        return None;
+    }
+    let l = ui.layout(group)?;
+    let max = (l.content_size.0 - l.rect.width).max(0.0);
+    let sx = ui.scroll_offset(group).0;
+    ((dy > 0.0 && sx < max - 0.01) || (dy < 0.0 && sx > 0.01)).then_some((dy, 0.0))
 }
 
 impl Widgets {
