@@ -19,18 +19,21 @@
 //!
 //! The Widgets demos have a few more (toasts, dialogs, context menus), in
 //! `widget_demo.rs`, and the demos of the app's parts (forms, drops,
-//! languages, the sandbox, the store ...) theirs in `feature_demo.rs`.
+//! languages, the sandbox, the store ...) theirs in `feature_demo.rs`, the
+//! Web parity demos theirs in `parity_demo.rs`.
 //!
 //! The window loop is in `app.rs`; the tests drive the same [`Showcase`]
 //! headless.
 
 pub mod app;
+mod autofill_demo;
 pub mod demos;
 mod feature_demo;
 mod gesture_demo;
 mod math_demo;
 mod rich_demo;
 mod motion_demo;
+mod parity_demo;
 mod virtual_demo;
 mod own_widget;
 mod tree_demo;
@@ -166,6 +169,8 @@ pub struct Showcase {
     trees: tree_demo::TreeDemo,
     /// The widgets on the stage that need code (grids, docks, Markdown).
     extras: widget_demo::WidgetDemo,
+    /// The Web parity demos' lists, drawer and numbers.
+    parity: parity_demo::ParityDemo,
     /// The name of the chosen skin in the switch: a skin's name, or
     /// `platform` (the skin made for the running system).
     skin_choice: String,
@@ -283,6 +288,7 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
         problems: Vec::new(),
         trees: tree_demo::TreeDemo::default(),
         extras,
+        parity: parity_demo::ParityDemo::default(),
         skin_choice: skin_choice.to_string(),
     };
     show.set_reduced(ui, reduced);
@@ -576,6 +582,7 @@ impl Showcase {
                 self.extras.fill(ui, &mut self.widgets, root);
                 motion_demo::fill(ui, root);
                 virtual_demo::fill(ui, root);
+                self.parity.fill(ui, root);
                 self.nodes_per_copy = first_child(ui, root).map_or(0, |c| count_nodes(ui, c));
             }
             Err(errors) => {
@@ -732,6 +739,13 @@ impl Showcase {
         self.extras.remember(saved);
     }
 
+    /// Keep the entries of the desktop autofill store (the AutoFill demo)
+    /// in the system's secret store, not in memory. Only the window app
+    /// calls it: the tests never touch the user's secrets.
+    pub fn use_system_store(&mut self) {
+        self.extras.use_system_store();
+    }
+
     /// The saved state of [`Showcase::remember`].
     pub fn saved(&mut self) -> Option<&mut rf_app::SavedState> {
         self.extras.saved()
@@ -767,6 +781,7 @@ impl Showcase {
     pub fn frame(&mut self, ui: &mut Ui) -> bool {
         let mut changed = self.trees.frame(ui, &mut self.widgets);
         changed |= self.extras.frame(ui);
+        changed |= self.parity.frame(ui);
         changed |= self.widgets.frame(ui);
         changed |= self.show_idle(ui);
         let made = self.widgets.take_actions();
@@ -802,7 +817,7 @@ impl Showcase {
             }
             return true;
         }
-        if self.trees.handle(ui, &mut self.widgets, a) || self.extras.handle(ui, &mut self.widgets, a) || gesture_demo::handle(ui, a) || rich_demo::handle(ui, a) || math_demo::handle(ui, a) || motion_demo::handle(ui, a) || virtual_demo::handle(ui, a) {
+        if self.trees.handle(ui, &mut self.widgets, a) || self.extras.handle(ui, &mut self.widgets, a) || gesture_demo::handle(ui, a) || rich_demo::handle(ui, a) || math_demo::handle(ui, a) || motion_demo::handle(ui, a) || virtual_demo::handle(ui, a) || self.parity.handle(ui, a) {
             return true;
         }
         if let Some(selector) = name.strip_prefix("scroll:") {

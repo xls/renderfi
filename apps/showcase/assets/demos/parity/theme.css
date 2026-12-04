@@ -1,0 +1,26 @@
+/* Web parity: CSS variables. */
+.p-theme .row-tight { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8 }
+.p-theme .lab { width: 52; color: var(--rf-muted); font-size: 12 }
+
+/* 1. The theme editor: swatches that write the signal parity.accent */
+.p-theme .swatch { width: 26; height: 26; padding: 0; border-radius: 13; border: 2px solid var(--rf-line) }
+.p-theme .swatch:hover { border-color: var(--rf-fg) }
+.p-theme .s1 { background-color: #e0af68 }
+.p-theme .s2 { background-color: #2ea043 }
+.p-theme .s3 { background-color: #db61a2 }
+.p-theme .s4 { background-color: #8b5cf6 }
+.p-theme .reset { padding: 3 10; border-radius: 999 }
+.p-theme .themed { flex-direction: column; gap: 10; padding: 12; border-radius: 8; background-color: var(--rf-bg) }
+
+/* 2. A panel with the variables of a web page. Its title reads them;
+   the widgets read the --rf- names of the skin and keep their look. */
+.p-theme .webby { --accent: 219 97 162; --bg: 40 20 34; --radius: 2px; flex-direction: column; gap: 10; padding: 12;
+  border-radius: var(--radius); background-color: rgb(var(--bg) / 0.25); border: 1px solid rgb(var(--accent)) }
+.p-theme .w-title { color: rgb(var(--accent)); font-weight: 600 }
+
+/* 3. Values from var() that the property cannot hold: unset, quietly */
+.p-theme .probe { width: 110; height: 56; padding: 0 6; align-items: center; justify-content: center; border-radius: 8;
+  border: 1px dashed var(--rf-muted); background-color: transparent }
+.p-theme .probe.bad { --w: red; --c: 12px; width: var(--w); background-color: var(--c) }
+.p-theme .probe.good { --w: 110px; --c: #2ea043; width: var(--w); background-color: var(--c) }
+.p-theme .probe.good > text { color: #ffffff }

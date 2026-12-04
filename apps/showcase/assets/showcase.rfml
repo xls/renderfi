@@ -117,6 +117,19 @@
                          border-color: var(--rf-line); background-color: var(--rf-panel) }
     .demo .widget-states { flex-direction: row; flex-wrap: wrap; gap: 18; align-items: flex-start }
     .demo .widget-state { flex-direction: column; gap: 8; min-width: 130 }
+    /* the Web parity demos: cards that wrap (a title, what it shows, the
+       live example, what a browser does), and a row of choices */
+    .demo .pcards { flex-direction: row; flex-wrap: wrap; gap: 14; align-items: flex-start }
+    .demo .pcard { flex: 1 1 300; min-width: 0; max-width: 560; flex-direction: column; gap: 10; padding: 14;
+                   border-radius: 10; border-width: 1; border-color: var(--rf-line); background-color: var(--rf-panel) }
+    .demo .pc-title { font-size: 15; font-weight: 600 }
+    .demo .pc-what { font-size: 12 }
+    .demo .pc-web { color: var(--rf-muted); font-size: 11; font-style: italic }
+    .demo .pc-picks { flex-direction: row; flex-wrap: wrap; gap: 6 }
+    .demo .pc-pick { padding: 3 10; border-radius: 999 }
+    .demo .pc-pick.on { background-color: var(--rf-accent); border-color: var(--rf-accent) }
+    .demo .pc-pick.on > text { color: var(--rf-accent-fg) }
+    .demo .pc-out { font-family: mono; font-size: 11; color: var(--rf-muted) }
   </style>
 
   <box id="bar">
