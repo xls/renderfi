@@ -103,11 +103,14 @@ fn main() {
     }
     let simd = |level: Simd| style.simd_flags(level, &arch);
 
-    // plain cl works, but its code is slower: say so once, with the way out
+    // plain cl works, but its code is slower: say so once, with the way out.
+    // A plain line, not a cargo warning (zero warnings is the rule): cargo
+    // keeps it in the build output, `cargo build -vv` shows it, and
+    // docs/platforms/windows.md says the same.
     let is_cl = style == Style::Msvc && !is_clang && Path::new(&cc).file_stem().is_some_and(|s| s.eq_ignore_ascii_case("cl"));
     if is_cl && env::var_os("CC").is_none() {
         println!(
-            "cargo:warning=fatmap (the CPU renderer) is built with cl. clang-cl makes faster code: add the Visual Studio component \"C++ Clang Compiler for Windows\" (Visual Studio Installer, Individual components). It is then used by itself."
+            "fatmap (the CPU renderer) is built with cl. clang-cl makes faster code: add the Visual Studio component \"C++ Clang Compiler for Windows\" (Visual Studio Installer, Individual components). It is then used by itself."
         );
     }
     if env::var("RF_BUILD_VERBOSE").is_ok_and(|v| !v.is_empty() && v != "0") {
