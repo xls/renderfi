@@ -427,7 +427,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `z-index` | a whole number, or `auto` (see [Position and stacking](#position-and-stacking)) | `auto` |
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
-| `material`, `glass-refraction`, `glass-edge`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
+| `material`, `glass-refraction`, `glass-edge`, `glass-profile`, `glass-thickness`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`, `plus-lighter` | `normal` |
 | `background-attachment` | `scroll`, `fixed`, `local`, one per layer (see [Backgrounds](#backgrounds)) | `scroll` |
 | `background-blend-mode` | a blend mode per layer | `normal` |
@@ -2431,23 +2431,26 @@ SVG filters are the Cargo feature `svg-filters`, on by default; a slim build wit
 
 **`material: liquid-glass`** makes the node's rounded box a sheet of thick glass over what is drawn behind it. This is the look of Apple's Liquid Glass. `material` and the `glass-` properties are properties of renderfi: the web has no standard for them, and a browser ignores them (see "From a web demo" below).
 
-The glass is computed on the GPU from the shape itself, in the same draw as the node. There is no displacement picture and no SVG filter. For each pixel the renderer knows the distance to the edge of the box and the direction of the edge. From these two numbers it makes:
+The glass is computed on the GPU from the shape itself, in the same draw as the node. There is no displacement picture and no SVG filter. For each pixel the renderer knows the distance to the edge of the box and the direction of the edge. From these two numbers it knows the surface of the glass there: the glass is a slab with a flat top and a curved rim (the bezel). `glass-edge` is the width of the rim, `glass-thickness` the height of the glass, and `glass-profile` the shape of the rim in a cut through the glass. From the surface it makes:
 
-- **Refraction.** The rim bends what is behind it: a pixel of the rim shows the backdrop from further inside the box. The middle is clear. `glass-edge` is the width of the rim, `glass-refraction` how far it bends.
-- **Dispersion.** At the rim, red is bent a little more than green and blue a little less: a thin color fringe (`glass-dispersion`).
+- **Refraction.** The rim is a lens. A ray from the eye goes into the glass, bends by Snell's law (glass has an index of 1.5) and reads the backdrop further inside. So a pixel of the rim shows what is further inside the box: what is under the outer edge is pressed into a thin band, and the rest of the rim shows a little of the backdrop magnified. The flat middle is clear. `glass-refraction` scales the bend: 1 is real glass, 0 is flat.
+- **Dispersion.** Blue bends a little more than red, as in real glass: a thin color fringe at the rim (`glass-dispersion`).
 - **Blur and saturation.** `backdrop-filter` is the filter of the glass: `blur()` and `saturate()` as for any backdrop. Without it the glass is clear, like a lens.
 - **A tint that adapts.** `glass-tint` moves the backdrop toward a color. `glass-adapt` makes the tint stronger where the backdrop is far from it. So a light glass stays light over a dark picture, and dark text on it stays readable. With `glass-tint: auto` the tint is light for a node with dark text and dark for a node with light text.
-- **A highlight.** A thin bright line runs along the edge. It is strongest where the edge faces the light (`glass-light-angle`) and weaker on the far side (`glass-highlight`).
-- **A shade.** The rim is darker on the side away from the light, which makes the glass look thick (`glass-shade`).
+- **Light.** A light shines on the curved rim. `glass-light-angle` says where it comes from and `glass-light-elevation` how high it is. Where the rim reflects the light to the eye there is a soft highlight: a low light puts it near the edge, a high light further inside. The silhouette glows too (the Fresnel effect: glass reflects more at a flat angle), most where the edge faces the light and a little on the far side. The light takes some color from what is around the glass (the blurred backdrop, read along the surface). `glass-highlight` is the strength of all of it.
+- **A shade.** The rim is darker on the side away from the light, and darker where it is steep, which makes the glass look thick (`glass-shade`).
 
 | property | value | default |
 |---|---|---|
 | `material` | `none`, `liquid-glass` | `none` |
-| `glass-refraction` | number 0 to 1: how far the edge reads inside, as a part of `glass-edge` | `0.5` |
-| `glass-edge` | length: the width of the rim that bends. At most half of the box's shorter side | `12px` |
+| `glass-refraction` | number 0 to 1: how much the rim bends, as a part of what real glass bends | `1` |
+| `glass-edge` | length: the width of the curved rim. At most half of the box's shorter side | `12px` |
+| `glass-profile` | `squircle` (rises fast at the edge and is flat early, like Apple's glass), `circle` (a quarter circle), `concave` (a bowl: high on the edge), `lip` (a squircle that turns into a bowl: a raised lip) | `squircle` |
+| `glass-thickness` | `auto` or a length: how high the glass is. Thicker glass bends more. `auto` is a quarter of the box's shorter side, from 4px to 24px | `auto` |
 | `glass-dispersion` | number 0 to 1 | `0.15` |
-| `glass-highlight` | number, 0 or more: 1 is full white where the edge faces the light | `0.6` |
+| `glass-highlight` | number, 0 or more: the strength of the light | `0.6` |
 | `glass-light-angle` | angle, as for a gradient line: `0deg` is light from the top, `90deg` from the right | `-45deg` |
+| `glass-light-elevation` | angle from `0deg` (low, along the surface) to `90deg` (straight above) | `45deg` |
 | `glass-tint` | `auto`, `none`, or a color. The alpha is the strength | `auto` |
 | `glass-adapt` | number, 0 or more: how much stronger the tint is over a backdrop far from it | `0.5` |
 | `glass-shade` | number 0 to 1 | `0.25` |
@@ -2455,12 +2458,12 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 
 ```css
 .pill { material: liquid-glass; border-radius: 22px; backdrop-filter: blur(12px) saturate(1.8); background-color: #ffffff14 }
-.lens { material: liquid-glass; border-radius: 50%; glass-edge: 30px; glass-refraction: 1; glass-tint: none }
+.lens { material: liquid-glass; border-radius: 50%; glass-edge: 30px; glass-thickness: 30px; glass-profile: circle; glass-tint: none }
 ```
 
 Give the node a background that is transparent or nearly: the background is drawn over the glass. The shape is the box with `border-radius`. Each corner has its own radius; a corner with two radii (an ellipse) counts with the smaller one. A `clip-path` does not shape the glass.
 
-**Motion.** All `glass-` properties take transitions and animations. The light is one angle, so a highlight that follows the pointer or the tilt of a device is one property to set. Set it through a custom property on the root, and every glass that reads the variable follows:
+**Motion.** All `glass-` properties but `glass-profile` take transitions and animations (`glass-thickness` only between two lengths). The light is two angles, so a highlight that follows the pointer or the tilt of a device is one or two properties to set. Set it through a custom property on the root, and every glass that reads the variable follows:
 
 ```css
 .pill { glass-light-angle: var(--light, -45deg); transition: glass-highlight 150ms ease-out, scale 150ms ease-out }
@@ -2468,7 +2471,7 @@ Give the node a background that is transparent or nearly: the background is draw
 @keyframes turn { to { glass-light-angle: 315deg } }
 ```
 
-The app sets `--light` from the pointer's place or from the sensor (`ui.set_css_var(root, "--light", Some("120deg"))`). A glass whose light turns does not blur its backdrop again: only the one draw of the glass changes.
+The app sets `--light` from the pointer's place or from the sensor (`ui.set_css_var(root, "--light", Some("120deg"))`). A glass whose light turns or rises does not blur its backdrop again: only the one draw of the glass changes.
 
 **Clear or tinted.** The same way, one number can make all glass clearer or more frosted, like the Clear and Tinted choice of macOS 26. The Liquid Glass skin does this with `--rf-glass-clarity` (see [Skinning](skinning.md)): an `@property` of syntax `"<number>"`, and each fill, tint, `blur()`, `saturate()`, `glass-highlight` and `glass-refraction` is its value times a factor made from it with `calc()`. A fill reads `rgb(from #2a2a2c80 r g b / calc(alpha * var(--k)))`. Math works inside the filter functions too: `blur(calc(24px * var(--k)))`.
 
@@ -2490,10 +2493,10 @@ The CPU renderer draws the same glass as the GPU. One limit: inside a 3D transfo
 
 | the web demo has | write |
 |---|---|
-| `backdrop-filter: url(#filter)` with an SVG `feDisplacementMap` and a displacement picture of the shape | `material: liquid-glass`. The displacement comes from `border-radius`; `glass-edge` is the width of the bevel in the picture, `glass-refraction` the `scale` of the map as a part of that width |
+| `backdrop-filter: url(#filter)` with an SVG `feDisplacementMap` and a displacement picture of the shape | `material: liquid-glass`. The displacement comes from `border-radius` and Snell's law; `glass-edge` is the width of the bevel in the picture, `glass-profile` its surface function (most demos use the squircle), `glass-thickness` and `glass-refraction` set the `scale` of the map |
 | `backdrop-filter: blur(12px) saturate(180%)` | the same: it is the filter of the glass |
 | three `feDisplacementMap` with a different `scale` per color channel (chromatic aberration) | `glass-dispersion` |
-| `box-shadow: inset 0 1px 0 #ffffff80` and other inset lines for the edge light | `glass-highlight`, `glass-light-angle`, `glass-shade`. The inset shadows still work and add to it |
+| `box-shadow: inset 0 1px 0 #ffffff80` and other inset lines for the edge light, or `feSpecularLighting` | `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-shade`. The inset shadows still work and add to it |
 | `background: rgba(255, 255, 255, 0.15)` for the tint | keep it, or `glass-tint` with `glass-adapt` for a tint that follows the backdrop |
 | script that moves a gradient or a filter with the pointer | set `glass-light-angle` (a custom property on the root) |
 | an SVG "goo" filter (`feGaussianBlur`, then `feColorMatrix` on the alpha) that melts buttons together | `glass-merge` on the container |

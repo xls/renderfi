@@ -1483,6 +1483,54 @@ fn glass_read(at: vec2f, e: Clip) -> vec4f {
     return pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, true, vec2i(e.cut.xy));
 }
 
+// The height of the rim's profile `kind` at `x` (0 on the edge, 1 at the
+// end of the rim) and its slope: 0 squircle, 1 circle, 2 concave, 3 lip
+// (rf-render/src/glass.rs, `profile`).
+fn glass_profile(kind: f32, x_in: f32) -> vec2f {
+    let x: f32 = clamp(x_in, 0.001, 1.0);
+    let a: f32 = 1.0 - x;
+    let a3: f32 = a * a * a;
+    let h: f32 = sqrt(sqrt(1.0 - a3 * a));
+    let squircle: vec2f = vec2f(h, a3 / (h * h * h));
+    let c: f32 = sqrt(1.0 - a * a);
+    let bowl: vec2f = vec2f(1.0 - c, -a / c);
+    if (kind < 0.5) {
+        return squircle;
+    }
+    if (kind < 1.5) {
+        return vec2f(c, a / c);
+    }
+    if (kind < 2.5) {
+        return bowl;
+    }
+    let t: f32 = x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+    let dt: f32 = 30.0 * x * x * a * a;
+    return vec2f(squircle.x + (bowl.x - squircle.x) * t, squircle.y + (bowl.y - squircle.y) * t + (bowl.x - squircle.x) * dt);
+}
+
+// How far a ray straight down moves sideways per pixel of glass of the
+// index `eta` after a surface of slope `s` (Snell's law).
+fn glass_bent(s: f32, eta: f32) -> f32 {
+    let sin_in: f32 = s / sqrt(1.0 + s * s);
+    let sin_out: f32 = sin_in / eta;
+    let tan_out: f32 = sin_out / sqrt(1.0 - sin_out * sin_out);
+    return (s - tan_out) / (1.0 + s * tan_out);
+}
+
+// r^12 for r at least 0: the specular of a reflected ray.
+fn glass_shine(r: f32) -> f32 {
+    let r2: f32 = max(r, 0.0) * max(r, 0.0);
+    let r4: f32 = r2 * r2;
+    return r4 * r4 * r4;
+}
+
+// A read `inside` pixels further inside along `n`, as a device offset.
+fn glass_shift(n: vec2f, inside: f32, inv: vec4f) -> vec2f {
+    let local: vec2f = n * -inside;
+    let det: f32 = inv.x * inv.w - inv.z * inv.y;
+    return vec2f(inv.w * local.x - inv.z * local.y, inv.x * local.y - inv.y * local.x) / det;
+}
+
 fn glass(p: vec2f, flags: u32) -> vec4f {
     let index: u32 = u32(v_texel.x);
     let e: Clip = clips[index];
@@ -1528,18 +1576,24 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
         below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, vec2i(e.cut.zw));
     }
     let seen: vec2f = g / g_len;
+    // the surface: where on the rim, its slope, and the path through the glass
     let edge: f32 = numbers.bounds.y;
-    let u: f32 = select(0.0, 1.0 - clamp(-dist / edge, 0.0, 1.0), edge > 0.0);
-    let bend: f32 = u * u;
-    // the way inside, in device pixels
-    let local: vec2f = n * (-numbers.bounds.x * bend);
-    let det: f32 = inv.x * inv.w - inv.z * inv.y;
-    let shift: vec2f = vec2f(inv.w * local.x - inv.z * local.y, inv.x * local.y - inv.y * local.x) / det;
-    var color: vec4f = glass_read(p + shift, e);
+    let thickness: f32 = numbers.bounds.w;
+    var x: f32 = 1.0;
+    if (edge > 0.0) {
+        x = clamp(-dist / edge, 0.001, 1.0);
+    }
+    let hs: vec2f = glass_profile(numbers.transform.w, x);
+    var s: f32 = 0.0;
+    if (x < 1.0) {
+        s = hs.y * thickness / edge;
+    }
+    let path: f32 = hs.x * thickness * numbers.bounds.x;
+    var color: vec4f = glass_read(p + glass_shift(n, glass_bent(s, 1.5) * path, inv), e);
     let spread: f32 = numbers.bounds.z;
-    if (spread > 0.0 && bend > 0.0) {
-        let red: vec4f = glass_read(p + shift * (1.0 + spread), e);
-        let blue: vec4f = glass_read(p + shift * (1.0 - spread), e);
+    if (spread > 0.0 && x < 1.0) {
+        let red: vec4f = glass_read(p + glass_shift(n, glass_bent(s, 1.5 * (1.0 - 0.3 * spread)) * path, inv), e);
+        let blue: vec4f = glass_read(p + glass_shift(n, glass_bent(s, 1.5 * (1.0 + 0.3 * spread)) * path, inv), e);
         color = vec4f(red.r, color.g, blue.b, color.a);
     }
     if ((flags & FLAG_MATRIX) != 0u) {
@@ -1548,13 +1602,34 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     let weights: vec3f = vec3f(0.2126, 0.7152, 0.0722);
     let tint: vec4f = numbers.round_rect;
     let amount: f32 = clamp(tint.a + numbers.local.x * abs(dot(color.rgb, weights) - dot(tint.rgb, weights) * color.a), 0.0, 1.0);
+    // the normal of the surface on screen, and the lights on it
+    let nz: f32 = 1.0 / sqrt(1.0 + s * s);
+    let normal: vec3f = vec3f(s * seen * nz, nz);
     let facing: f32 = dot(seen, numbers.transform.xy);
-    let shade: f32 = 1.0 - numbers.local.z * bend * (0.6 - 0.4 * facing);
-    let toward: f32 = max(facing, 0.0);
-    let away: f32 = max(-facing, 0.0);
-    let rim: f32 = clamp(1.0 + dist / numbers.bounds.w, 0.0, 1.0);
-    let glow: f32 = numbers.local.y * (rim * rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away) + 0.3 * bend * toward);
-    let lit: vec3f = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * color.a, vec3f(color.a));
+    let shade: f32 = 1.0 - numbers.local.z * abs(s) * nz * (0.6 - 0.4 * facing);
+    var glow: f32 = 0.0;
+    if (x < 1.0) {
+        let l: vec3f = numbers.round_space.xyz;
+        let spec0: f32 = numbers.rest.x;
+        let reflected: f32 = 2.0 * dot(normal, l) * nz - l.z;
+        let specular: f32 = max((glass_shine(reflected) - spec0) / (1.0 - spec0 + 1e-4), 0.0);
+        let c: f32 = 1.0 - nz;
+        let fresnel: f32 = 0.04 + 0.96 * c * c * c * c * c;
+        let rim: f32 = (fresnel - 0.04) / 0.96;
+        let toward: f32 = max(facing, 0.0);
+        let away: f32 = max(-facing, 0.0);
+        glow = numbers.local.y * (0.8 * specular + rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away));
+    }
+    // the colour of the lights: white and what is around the glass
+    var shine: vec3f = vec3f(color.a);
+    if (glow > 0.0) {
+        var env: vec4f = glass_read(p + glass_shift(n, -2.0 * thickness * s * nz, inv), e);
+        if ((flags & FLAG_MATRIX) != 0u) {
+            env = color_matrix(env, clips[index + 1u]);
+        }
+        shine = color.a * (0.5 + 0.5 * min(env.rgb / max(env.a, 1e-4), vec3f(1.0)));
+    }
+    let lit: vec3f = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * shine, vec3f(color.a));
     return mix(below, vec4f(lit, color.a), cover);
 }
 
