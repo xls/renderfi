@@ -1004,3 +1004,40 @@ fn a_switch_slides_and_its_track_fades_in_every_skin() {
         }
     }
 }
+
+/// The light of Liquid Glass follows the tilt of the device a little: half
+/// of a turn left or right moves its angle (at most 20 degrees), 0.4 of a
+/// turn toward the user lowers it (at most 15). Without a sensor it stays
+/// where it is. Only the glass reads the tilt: a new reading styles the
+/// glass and nothing else.
+#[test]
+fn the_glass_light_follows_the_tilt_of_the_device() {
+    let (mut ui, _g) = open(Skin::LiquidGlass, Scheme::Dark);
+    let (w, h) = SIZE;
+    let lights = |ui: &mut Ui| -> Vec<(f32, f32)> {
+        ui.update(w, h);
+        let flat = ui.display_list().flatten();
+        flat.cmds.iter().filter_map(|c| if let renderfi::Cmd::Glass(g) = c { Some((g.light, g.elevation)) } else { None }).collect()
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    let before = lights(&mut ui);
+    assert!(!before.is_empty());
+    assert!(before.iter().all(|&(a, e)| near(a, -45.0) && near(e, 45.0)), "no sensor: the light stays: {before:?}");
+    assert!(ui.device_tilt_wanted(), "the glass reads the tilt");
+    let glass = ui.context().tree().iter().filter(|n| matches!(ui.computed_text(n.id, "material").as_deref(), Some("liquid-glass"))).count();
+    ui.set_device_tilt(Some([10.0, 16.0]));
+    let after = lights(&mut ui);
+    assert!(after.iter().all(|&(a, e)| near(a, -37.0) && near(e, 41.0)), "{after:?}");
+    // (the glass, and a few parts that hold glass- values for a state,
+    // like the knob of a toggle that turns to glass while pressed)
+    let (styled, all) = (ui.stats().styled, ui.context().tree().iter().count());
+    assert!(styled > 0 && styled <= glass + 4 && styled * 20 < all, "only the glass is styled again: {styled} ({glass} glass, {all} nodes)");
+    // a large tilt moves the light a little only
+    ui.set_time(1.0);
+    ui.set_device_tilt(Some([80.0, -80.0]));
+    for i in 0..40 {
+        ui.set_time(1.0 + i as f64 * 0.05);
+        ui.update(w, h);
+    }
+    assert!(lights(&mut ui).iter().all(|&(a, e)| near(a, -65.0) && near(e, 30.0)), "{:?}", lights(&mut ui));
+}

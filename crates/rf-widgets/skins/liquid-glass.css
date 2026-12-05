@@ -16,8 +16,9 @@
    --rf-glass-dispersion, --rf-glass-highlight, --rf-glass-light-angle,
    --rf-glass-light-elevation, --rf-glass-shade, --rf-glass-adapt and
    --rf-glass-tint set the glass of all parts: an app that moves the light
-   with the pointer or the tilt of the device sets --rf-glass-light-angle
-   (and --rf-glass-light-elevation) on the root. The fills over the
+   with the pointer sets --rf-glass-light-angle (and
+   --rf-glass-light-elevation) on the root. On a phone or a tablet the
+   light follows the tilt of the device a little (see "the light" below). The fills over the
    glass (--rf-menu-liquid, --rf-sheet-liquid, --rf-toast-liquid,
    --rf-bar-liquid) are clearer than Harbor's fills over a plain blur.
    --rf-glass-clarity (0 to 1) is how clear all the glass is: see "how
@@ -70,12 +71,29 @@
   --rf-sheet-filter: blur(calc(30px * var(--rf-glass-frost))) saturate(calc(1.8 * var(--rf-glass-vivid)));
 }
 
+/* ---- the light ----------------------------------------------------------------
+
+   The light comes from the top left. On a device with a motion sensor it
+   moves a little as the device tilts, so the highlights of the glass move
+   over its rim, as in iOS 26: a turn around the long axis (left and
+   right, env(device-tilt-y)) turns the light by half of it, at most 20
+   degrees; a turn toward or away from the user (env(device-tilt-x))
+   raises or lowers it by 0.4 of it, at most 15 degrees. Without a sensor
+   (a desktop) env() gives 0deg and the light stays where it is. With
+   reduced motion renderfi gives 0deg too, and the sensor does not run.
+   Only the glass reads the tilt, so only the glass is styled again. */
+
+:root, .dark {
+  --rf-glass-light-angle: calc(-45deg + clamp(-20deg, env(device-tilt-y, 0deg) * 0.5, 20deg));
+  --rf-glass-light-elevation: calc(45deg - clamp(-15deg, env(device-tilt-x, 0deg) * 0.4, 15deg));
+}
+
 /* ---- variables: dark, then light ------------------------------------------- */
 
 /* (each fill is its color at clarity 0.7, with the alpha times --rf-glass-fill) */
 :root, .dark {
   --rf-glass-refraction: calc(0.55 * var(--rf-glass-bend)); --rf-glass-edge: auto; --rf-glass-dispersion: calc(0.12 * var(--rf-glass-bend));
-  --rf-glass-highlight: calc(0.5 * var(--rf-glass-shine)); --rf-glass-light-angle: -45deg; --rf-glass-light-elevation: 45deg; --rf-glass-shade: 0.25;
+  --rf-glass-highlight: calc(0.5 * var(--rf-glass-shine)); --rf-glass-shade: 0.25;
   --rf-glass-adapt: calc(0.55 * var(--rf-glass-adapting)); --rf-glass-tint: rgb(from #1c1c1e40 r g b / calc(alpha * var(--rf-glass-tinted)));
   --rf-menu-liquid: rgb(from #2a2a2c80 r g b / calc(alpha * var(--rf-glass-fill)));
   --rf-sheet-liquid: rgb(from #2b2b2d99 r g b / calc(alpha * var(--rf-glass-fill)));
