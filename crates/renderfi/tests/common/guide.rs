@@ -171,7 +171,6 @@ impl Harness {
     pub fn png(&mut self, name: &str) {
         self.advance(0.3); // let short transitions finish
         let dir = out_dir();
-        std::fs::create_dir_all(&dir).unwrap();
         let (w, h) = (self.size.0 as u32, self.size.1 as u32);
         let surface = self.ui.render(w, h, 1.0);
         surface.save(&dir.join(format!("{name}.png"))).unwrap();
@@ -186,6 +185,11 @@ impl Harness {
     }
 }
 
+/// The folder for the pictures of the examples. It is made here, so that a
+/// caller can write to it at once: the tests run in parallel, and no test may
+/// count on another one to make the folder first (a new checkout has no `out/`).
 pub fn out_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/guide")
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/guide");
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("cannot make {}: {e}", dir.display()));
+    dir
 }

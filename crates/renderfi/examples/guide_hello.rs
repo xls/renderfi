@@ -13,7 +13,6 @@ use std::path::Path;
 
 pub fn main() {
     let png = common::out_dir().join("hello.png");
-    std::fs::create_dir_all(common::out_dir()).unwrap();
     hello_png(&png).unwrap();
     headless_demo();
     if std::env::args().any(|a| a == "window") {

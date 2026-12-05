@@ -19,7 +19,6 @@ pub fn main() {
     let first = app.rows[0];
     app.click(first); // a click on a row removes it
     assert_eq!(app.items(), ["Bread"]);
-    std::fs::create_dir_all(common::out_dir()).unwrap();
     app.ui.render_to_image(&common::out_dir().join("code_only.png"), &renderfi::ImageOptions::new(360, 240)).expect("png");
     assert!(app.ui.take_warnings().is_empty());
 }
