@@ -1239,7 +1239,14 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
                 StaticIn::Flow(_, ys) => ys.get(k).copied(),
                 _ => None,
             };
-            self.absolute(c, size, bx, (align, at_y), area, ps.rtl, &mut ext);
+            // (a node whose absolute children stay in its content box: its
+            // padding counts as border for them)
+            if ps.abs_in_content {
+                let in_content = Bx { pad: Edges::all(0.0), bor: Edges { top: bx.bor.top + bx.pad.top, right: bx.bor.right + bx.pad.right, bottom: bx.bor.bottom + bx.pad.bottom, left: bx.bor.left + bx.pad.left }, pb: bx.pb };
+                self.absolute(c, size, &in_content, (align, at_y), area, ps.rtl, &mut ext);
+            } else {
+                self.absolute(c, size, bx, (align, at_y), area, ps.rtl, &mut ext);
+            }
         }
         let mut contents = Vec::new();
         for c in hidden {

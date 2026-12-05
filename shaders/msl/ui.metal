@@ -1822,9 +1822,10 @@ static float4 glass(Varyings in, texture2d<float> u_mask, texture2d<float> u_col
     float2 hs = glass_profile(numbers.transform.w, x);
     float s = 0.0;
     if (x < 1.0) {
-        s = hs.y * thickness / edge;
+        s = hs.y * thickness / edge * (1.0 - x * x);
     }
-    float path = hs.x * thickness * numbers.bounds.x;
+    // (times the taper: no kink where the rim ends, rf-render/src/glass.rs, `taper`)
+    float path = hs.x * thickness * numbers.bounds.x * (1.0 - x * x);
     float2 at = p + glass_shift(n, glass_bent(s, 1.5) * path, inv);
     float4 color = glass_read(u_color, at, e);
     float spread = numbers.bounds.z;
@@ -1860,7 +1861,7 @@ static float4 glass(Varyings in, texture2d<float> u_mask, texture2d<float> u_col
         float rim = (fresnel - 0.04) / 0.96;
         // (the specular stays next to the edge, rf-render/src/glass.rs, `lights`)
         float near = 1.0 - x;
-        glow = numbers.local.y * (0.8 * near * near * specular + rim * rim_facing);
+        glow = numbers.local.y * (0.8 * near * near * near * near * specular + rim * rim_facing);
     }
     glow += glass_bloom(numbers.cut, depth) * rim_facing;
     // the colour of the lights: white and what is around the glass
@@ -1870,7 +1871,8 @@ static float4 glass(Varyings in, texture2d<float> u_mask, texture2d<float> u_col
         if ((flags & FLAG_MATRIX) != 0u) {
             env = color_matrix(env, clips[index + 1u]);
         }
-        shine = color.a * (0.5 + 0.5 * min(env.rgb / max(env.a, 1e-4), float3(1.0)));
+        // (over white, rf-render/src/glass.rs: no division by a small alpha)
+        shine = color.a * (0.5 + 0.5 * min(env.rgb + float3(1.0 - clamp(env.a, 0.0, 1.0)), float3(1.0)));
     }
     // the glow of a touch: white light from inside (rf-render/src/glass.rs, `glow`)
     float4 touch = numbers.round_rest;

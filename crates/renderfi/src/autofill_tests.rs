@@ -183,9 +183,12 @@ fn a_read_only_user_name_is_in_the_form_and_takes_no_fill() {
                <input id="token" type="hidden" name="t" value="1">
                <input id="gone" autocomplete="tel" disabled>
                <input id="pass" type="password" autocomplete="current-password">
+               <button>Sign in</button>
              </form>
            </div>"#,
     );
+    // (the button: Enter submits a form with more than one text field
+    // only through its submit button, HTML's implicit submission)
     let state = focus(&mut ui, Some("pass"));
     let form = state.form.expect("a form");
     let (user, seen, pass) = (node(&ui, "user"), node(&ui, "seen"), node(&ui, "pass"));

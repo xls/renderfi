@@ -779,7 +779,7 @@ impl FatmapRenderer {
         // (a smooth union reaches a little out of the shapes, so does the
         // bloom of the rim, and the colour that spills onto the glass is
         // read further out)
-        let room = numbers.merge * 0.25 + 1.0 + numbers.bloom[2] + numbers.spill[1];
+        let room = numbers.merge * 0.25 + 1.0 + numbers.bloom[2] + numbers.reach;
         let r = Rect::new(r[0] - room, r[1] - room, r[2] - r[0] + 2.0 * room, r[3] - r[1] + 2.0 * room);
         // the pixels of the shapes to device pixels, and how long a
         // logical pixel is on screen

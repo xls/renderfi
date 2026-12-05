@@ -648,6 +648,21 @@ struct M_RfCssEnvInfo {
     m.deviceTiltY = (float)(c.deviceTiltY);
 }
 
+// What rfSetCustomValidity sets on a field of the HTML preset (the web's setCustomValidity).
+struct M_RfCustomValidityInfo {
+    std::string message;
+};
+[[maybe_unused]] inline void toC(const M_RfCustomValidityInfo& m, RfCustomValidityInfo& c, Scratch& s) {
+    (void)s;
+    c.sType = RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO;
+    c.pNext = nullptr;
+    c.message = m.message.empty() ? nullptr : m.message.data();
+    c.messageLength = m.message.size();
+}
+[[maybe_unused]] inline void fromC(const RfCustomValidityInfo& c, M_RfCustomValidityInfo& m) {
+    m.message.assign(c.message ? c.message : "", c.message ? c.messageLength : 0);
+}
+
 // How rfScrollToIndex shows a row of a virtual repeat.
 struct M_RfScrollToIndexInfo {
     RfScrollAlign align{};
@@ -6364,6 +6379,17 @@ void g_rfFocus(asIScriptGeneric* gen) {
     if (r < 0) { fail("rfFocus", r); return; }
 }
 
+void g_rfSetCustomValidity(asIScriptGeneric* gen) {
+    RfNode node = *static_cast<RfNode*>(gen->GetObject());
+    RfContext self = nodeContext(gen->GetEngine());
+    if (!self) return;
+    Scratch s;
+    RfCustomValidityInfo c0{};
+    toC(*static_cast<const M_RfCustomValidityInfo*>(gen->GetArgAddress(0)), c0, s);
+    RfResult r = rfSetCustomValidity(self, node, &c0);
+    if (r < 0) { fail("rfSetCustomValidity", r); return; }
+}
+
 void g_rfFinishAutofill(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfBool32 v0 = (RfBool32)(gen->GetArgByte(0) != 0);
@@ -9134,6 +9160,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"StructureType", "RF_STRUCTURE_TYPE_HAPTIC_INFO", 102},
         {"StructureType", "RF_STRUCTURE_TYPE_BIOMETRIC_INFO", 103},
         {"StructureType", "RF_STRUCTURE_TYPE_TOAST_INFO", 104},
+        {"StructureType", "RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO", 105},
         {"InputType", "RF_INPUT_POINTER_MOVE", 0},
         {"InputType", "RF_INPUT_POINTER_DOWN", 1},
         {"InputType", "RF_INPUT_POINTER_UP", 2},
@@ -9977,6 +10004,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InputEvent", (int)sizeof(M_RfInputEvent), asOBJ_VALUE | asGetTypeTraits<M_RfInputEvent>()},
         {"ScrollToInfo", (int)sizeof(M_RfScrollToInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScrollToInfo>()},
         {"CssEnvInfo", (int)sizeof(M_RfCssEnvInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfCssEnvInfo>()},
+        {"CustomValidityInfo", (int)sizeof(M_RfCustomValidityInfo), asOBJ_VALUE | asGetTypeTraits<M_RfCustomValidityInfo>()},
         {"ScrollToIndexInfo", (int)sizeof(M_RfScrollToIndexInfo), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfScrollToIndexInfo>()},
         {"VirtualRange", (int)sizeof(M_RfVirtualRange), asOBJ_VALUE | asOBJ_POD | asGetTypeTraits<M_RfVirtualRange>()},
         {"Action", (int)sizeof(M_RfAction), asOBJ_VALUE | asGetTypeTraits<M_RfAction>()},
@@ -10153,6 +10181,9 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InputEvent", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfInputEvent>},
         {"ScrollToInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScrollToInfo>},
         {"CssEnvInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCssEnvInfo>},
+        {"CustomValidityInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfCustomValidityInfo>},
+        {"CustomValidityInfo", asBEHAVE_CONSTRUCT, "void f(const CustomValidityInfo &in other)", valueCopy<M_RfCustomValidityInfo>},
+        {"CustomValidityInfo", asBEHAVE_DESTRUCT, "void f()", valueDtor<M_RfCustomValidityInfo>},
         {"ScrollToIndexInfo", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfScrollToIndexInfo>},
         {"VirtualRange", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfVirtualRange>},
         {"Action", asBEHAVE_CONSTRUCT, "void f()", valueCtor<M_RfAction>},
@@ -10522,6 +10553,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"CssEnvInfo", "bool hasDeviceTilt", asOFFSET(M_RfCssEnvInfo, hasDeviceTilt)},
         {"CssEnvInfo", "float deviceTiltX", asOFFSET(M_RfCssEnvInfo, deviceTiltX)},
         {"CssEnvInfo", "float deviceTiltY", asOFFSET(M_RfCssEnvInfo, deviceTiltY)},
+        {"CustomValidityInfo", "string message", asOFFSET(M_RfCustomValidityInfo, message)},
         {"ScrollToIndexInfo", "ScrollAlign align", asOFFSET(M_RfScrollToIndexInfo, align)},
         {"ScrollToIndexInfo", "ScrollBehavior behavior", asOFFSET(M_RfScrollToIndexInfo, behavior)},
         {"ScrollToIndexInfo", "bool focus", asOFFSET(M_RfScrollToIndexInfo, focus)},
@@ -11230,6 +11262,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InputEvent", nullptr, "InputEvent &opAssign(const InputEvent &in other)", valueAssign<M_RfInputEvent>, 0},
         {"CssEnvInfo", nullptr, "float get_keyboardSlideCurve(uint index) const property", fa_RfCssEnvInfo_keyboardSlideCurve_get, 0},
         {"CssEnvInfo", nullptr, "void set_keyboardSlideCurve(uint index, float value) property", fa_RfCssEnvInfo_keyboardSlideCurve_set, 0},
+        {"CustomValidityInfo", nullptr, "CustomValidityInfo &opAssign(const CustomValidityInfo &in other)", valueAssign<M_RfCustomValidityInfo>, 0},
         {"Action", nullptr, "Action &opAssign(const Action &in other)", valueAssign<M_RfAction>, 0},
         {"MotionInfo", nullptr, "MotionInfo &opAssign(const MotionInfo &in other)", valueAssign<M_RfMotionInfo>, 0},
         {"Field", nullptr, "Field &opAssign(const Field &in other)", valueAssign<M_RfField>, 0},
@@ -11521,6 +11554,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"UiStyles", nullptr, "void setTextContrast(float contrast)", g_rfSetTextContrast, 0},
         {"Context", nullptr, "void setClipboardKeys(bool enabled)", g_rfSetClipboardKeys, 0},
         {"Node", nullptr, "void focus()", g_rfFocus, 0},
+        {"Node", nullptr, "void setCustomValidity(const CustomValidityInfo &in info)", g_rfSetCustomValidity, 0},
         {"Context", nullptr, "void finishAutofill(bool save)", g_rfFinishAutofill, 0},
         {"Context", nullptr, "bool nextAction(Action &out action)", g_rfNextAction, 0},
         {"Context", nullptr, "array<uint8>@ renderToImage(const RenderToImageInfo &in info)", g_rfRenderToImage, RfFeatureFlags(RF_FEATURE_CPU_RENDERER_BIT)},
@@ -11847,6 +11881,13 @@ int setArg(asIScriptContext* context, asUINT arg, const RfCssEnvInfo & value, Ho
     M_RfCssEnvInfo* m = new M_RfCssEnvInfo();
     fromC(value, *m);
     holder.keep(m, [](void* p) { delete static_cast<M_RfCssEnvInfo*>(p); });
+    return context->SetArgAddress(arg, m);
+}
+
+int setArg(asIScriptContext* context, asUINT arg, const RfCustomValidityInfo & value, Holder& holder) {
+    M_RfCustomValidityInfo* m = new M_RfCustomValidityInfo();
+    fromC(value, *m);
+    holder.keep(m, [](void* p) { delete static_cast<M_RfCustomValidityInfo*>(p); });
     return context->SetArgAddress(arg, m);
 }
 
@@ -12848,6 +12889,8 @@ const DocEntry kDocs[] = {
     {"CssEnvInfo::keyboardSlideSeconds", "How long the keyboard slides to keyboardArea (or away, with hasKeyboardArea 0), as the platform tells it. 0: it jumps. env(keyboard-inset-*) and the scroll that shows the focused field above the keyboard move with this time."},
     {"CssEnvInfo::safeAreaInsetTop", "env(safe-area-inset-top) in logical pixels."},
     {"Cull", "Which side of triangles is not drawn."},
+    {"CustomValidityInfo", "What rfSetCustomValidity sets on a field of the HTML preset (the web's setCustomValidity)."},
+    {"CustomValidityInfo::message", "The message. Not empty: the field is wrong (:invalid, a submit of its form stops at it, and its validation bubble shows this text). NULL or empty: the app's message is gone, and only the field's rules count."},
     {"DestroyedNode", "A node that was destroyed, with the user data it had."},
     {"DestroyedNode::node", "Its handle (already invalid)."},
     {"Diagnostic", "An error or warning about app or plugin code. The library makes them (rfWidgetFail, time budgets) and hosts add their own (rfReportDiagnostic); the app reads them with rfNextDiagnostic."},
@@ -13116,6 +13159,7 @@ const DocEntry kDocs[] = {
     {"Node::querySelectorAll", "All nodes that match a CSS selector list, in tree order (scope as in rfQuerySelector). Two-call idiom; each call matches again, so pass a large array to match once."},
     {"Node::remove", "Remove a node and its subtree after its exit motion. When a rule of the stylesheets matches the node with the state :exiting (with a transition or an animation), the node gets that state and stays in place, without input or focus, until the transitions and animations it starts on the node and inside it end; then it is destroyed. Without such a rule it is destroyed as by rfDestroyNode. Data lists remove their rows this way. The same as Ui::remove in Rust."},
     {"Node::set", "Set a property. A NULL-typed value resets it to the default."},
+    {"Node::setCustomValidity", "Set or clear the app's own validity message on a field of the HTML preset (an input, textarea or select, or the widget made of one), as the web's setCustomValidity: with a message the field is wrong whatever its value, matches :invalid (and :user-invalid once the user changed it or tried to submit), stops a submit of its form, and its bubble shows the message. An empty message clears it; a reset of the form keeps it. The same as Ui::set_custom_validity in Rust. RF_ERROR_INVALID_ARGUMENT when the node is no field of a page with the HTML preset."},
     {"Node::setPointerCapture", "Send the pointer's moves, its release and the click to this node until the button goes up, wherever the pointer is (like setPointerCapture on the web). The null node ends the capture. A capture ends by itself when the button goes up or the system takes the pointer."},
     {"Node::setProperties", "Set many properties of one node with one call, as one transaction. On the owner thread every value is checked first: when one is bad (RF_ERROR_UNKNOWN_PROPERTY, RF_ERROR_TYPE_MISMATCH, RF_ERROR_INVALID_ARGUMENT; rfGetLastError names its index), nothing changes. From another thread the changes are queued."},
     {"Node::setStyle", "Set CSS declarations on a node, like the style attribute of HTML: 'color: red; padding: 8px 16px'. The text is read once. Shorthands (padding, margin, flex, border, inset...) set their longhands, and a later declaration wins. The declarations beat stylesheet rules. var() is for stylesheets: it is not read here. All or nothing: when a declaration is bad, RF_ERROR_INVALID_ARGUMENT comes back, rfGetLastError names it, and the node does not change."},

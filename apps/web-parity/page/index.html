@@ -19,6 +19,7 @@
     <a href="#percent">Percent heights</a>
     <a href="#inputs">Inputs</a>
     <a href="#details">details</a>
+    <a href="#stacking">Stacking</a>
     <a href="#scroll">Scroll size</a>
     <a href="#filters">SVG filters</a>
     <a href="#parts">Widget parts</a>
@@ -170,6 +171,21 @@
     <details id="det-closed"><summary id="det-sum">What does a closed details show?</summary><p id="det-body">Only its summary. This text shows when it is open.</p></details>
     <details open><summary>An open one</summary><p>Its content shows under the summary.</p></details>
   </div>
+</section>
+
+<section id="stacking" class="case">
+  <h2>Stacking</h2>
+  <p class="about">An absolute box comes first, a panel in the flow next. The panel has <code>backdrop-filter</code>: it is a stacking context, and CSS paints it as a positioned box with <code>z-index: 0</code>, over the absolute box. Its Open button takes the click and opens a popover.</p>
+  <div class="demo">
+    <div id="sk-scene" class="sk-scene">
+      <div id="sk-back" class="sk-back"></div>
+      <div id="sk-panel" class="sk-panel">
+        <details id="sk-pop"><summary id="sk-open">Open</summary><p id="sk-body">The popover: it shows over the panel.</p></details>
+      </div>
+      <div id="sk-plain" class="sk-plain">A plain box in the flow: under the absolute box.</div>
+    </div>
+  </div>
+  <p class="note">The Liquid Glass demo of the showcase had its panel under its feed of photos.</p>
 </section>
 
 <section id="scroll" class="case">

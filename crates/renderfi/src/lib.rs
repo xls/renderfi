@@ -2209,6 +2209,31 @@ impl Ui {
         if !self.updated.take().is_some_and(|u| self.same_frame(&u, width, height)) {
             self.update(width, height);
         }
+        self.paint_frame();
+        // A glass came that the renderer has not measured yet: its look is
+        // guessed from the list, and the frame is made again with it. So
+        // the first frame shows the glass as it settles (light or dark,
+        // its shadow), not as a glass over nothing; the renderer's own
+        // numbers follow a frame or two later (glass.rs).
+        if self.frame.glass_unseen.take() {
+            let looks = &self.frame.glass_looks;
+            let guesses = glass::guess_stats(self.frame.last_list(), self.clear_color, |k| !looks.contains_key(&NodeId(k)));
+            if !guesses.is_empty() {
+                // (what appeared in this frame still appears: the text of a
+                // glass that turns dark starts light, it does not fade there)
+                self.frame.appearing = self.frame.appeared.iter().copied().collect();
+                self.set_glass_stats(&guesses);
+                self.update(width, height);
+                self.frame.appearing.clear();
+                self.paint_frame();
+            }
+        }
+        self.frame.appeared.clear();
+        (self.frame.last_list(), &self.fonts)
+    }
+
+    /// The display list of the frame after an update (`prepare_frame`).
+    fn paint_frame(&mut self) {
         if self.view_transition_running() {
             self.view_transition_paint(); // the new pictures of the named nodes
         }
@@ -2218,8 +2243,7 @@ impl Ui {
         let now = self.now();
         self.rendered = Some(self.frame.paint_state(&self.ctx));
         let native = native::PaintHook::new(&self.native, &self.fonts, self.font_set, &self.vectors, now, self.native_focus());
-        let dl = self.frame.display_list(&self.ctx, &self.input.scroll, edit, crate::vectors::Pictures { pixels: &self.images, vectors: &self.vectors }, &self.drawings, native);
-        (dl, &self.fonts)
+        self.frame.display_list(&self.ctx, &self.input.scroll, edit, crate::vectors::Pictures { pixels: &self.images, vectors: &self.vectors }, &self.drawings, native);
     }
 
     /// True when nothing was changed since the update that left `u`

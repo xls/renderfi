@@ -1,0 +1,14 @@
+<!-- HTML's implicit submission in a form with no submit button: Enter in a text field submits the form only when the
+     form has one field that blocks implicit submission (an input of type text, search, url, tel, email, password,
+     number or a date or time type). Chromium: Enter in #one sends "one"; Enter in #a1 sends nothing (two text
+     fields); Enter in #c1 sends "three" (a checkbox, a select and a textarea do not block); Enter in #n1 sends
+     nothing (a number input blocks); Enter in #b1 sends "five" (a submit button: the fields do not count).
+     renderfi submitted every form. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<form on-submit="one"><input id="one" value="x"></form>
+<form on-submit="two"><input id="a1" value="x"><input id="a2" type="email" value="a@b.c"></form>
+<form on-submit="three"><input id="c1" value="x"><input type="checkbox" checked><select><option>A</option></select><textarea>t</textarea></form>
+<form on-submit="four"><input id="n1" value="x"><input type="number" value="2"></form>
+<form on-submit="five"><input id="b1" value="x"><input value="y"><button>Go</button></form>
+</body>

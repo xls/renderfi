@@ -1421,6 +1421,8 @@ The move is made when the picture is drawn: scrolling lays out nothing. A sticky
 
 This is the paint order of CSS (CSS 2.1, appendix E): an absolute overlay inside a card is drawn above the card's content that comes after it in the tree, without a `z-index`. A positioned node without a `z-index` makes no stacking context: a node with a `z-index` inside it belongs to the stacking context above it. renderfi lifts such a node out of tree order only when an in-flow sibling follows it (else tree order is already the right order), so a list of absolute rows costs nothing.
 
+A node in the flow that is a stacking context by an `opacity` below 1, a `transform`, a `filter`, `backdrop-filter`, `material: liquid-glass`, a mask, `clip-path`, `mix-blend-mode` or `isolation` belongs to step 3 too: it is drawn, and hit, over an absolute sibling before it, as in a browser (a glass panel over an absolute picture behind it). One difference: renderfi lifts such a node only when a lifted positioned sibling comes before it, not to draw it over the in-flow boxes after it. Those only overlap it with a negative margin, and so a row with a faded icon in a long list is not lifted and can still be skipped (`content-visibility`).
+
 A node is a stacking context when it has a `z-index`, is `fixed` or `sticky`, has an `opacity` below 1 or a `transform`; the root is one. A node with a `z-index` belongs to the nearest stacking context above it, so a menu deep in a header shows above the content after the header. The nodes between still clip it and scroll it.
 Hit tests use the same order, backwards.
 
@@ -2449,7 +2451,7 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 |---|---|---|
 | `material` | `none`, `liquid-glass` | `none` |
 | `glass-refraction` | number 0 to 1: how much the rim bends, as a part of what real glass bends | `1` |
-| `glass-edge` | `auto` or a length: the width of the curved rim. Never wider than the smallest corner radius (see "The rim"). `auto`: 0.6 of the radius on a capsule or a circle, a band of 12px on a box with smaller corners | `auto` |
+| `glass-edge` | `auto` or a length: the width of the curved rim. Never wider than the smallest corner radius (see "The rim"). `auto`: a band of 12px, on a large capsule or circle 0.35 of the radius if that is wider | `auto` |
 | `glass-profile` | `squircle` (rises fast at the edge and is flat early, like Apple's glass), `circle` (a quarter circle), `concave` (a bowl: high on the edge), `lip` (a squircle that turns into a bowl: a raised lip) | `squircle` |
 | `glass-thickness` | `auto` or a length: how high the lens is. Thicker glass bends more. `auto` is twice the rim | `auto` |
 | `glass-depth` | `auto` or a number: the factor of the glass's `blur()` and of the offsets and blur of its `box-shadow`. `auto` grows with the size of the box (see "Size makes depth"), from 0.8 to 1.4. `1` keeps them as written | `auto` |
@@ -2475,7 +2477,7 @@ Give the node a background that is transparent or nearly: the background is draw
 
 **The rim.** With `glass-edge: auto` the rim comes from the shape:
 
-- on a capsule or a circle (a bar, a search field, a round button) it is a wide band, 0.6 of the radius: what is behind is pressed and bent toward the edge and the ends, as in iOS 26, and the middle is clear. With `glass-profile: circle` the glass is a rod: what is behind it is pulled and bent all over, the middle line is clear;
+- on a capsule or a circle (a bar, a search field, a round button) it is the same band, or 0.35 of the radius on a large one: what is behind bends in one smooth arc toward the edge and the ends, as in iOS 26, and the middle is clear and straight. The bend fades out with no kink where the rim ends. With `glass-profile: circle` the glass is a rod: what is behind it is pulled and bent all over, the middle line is clear;
 - on a box whose corners are small next to its side (a dialog, a menu, a sidebar) it is a thin band of 12px (at most a quarter of the shorter side): only the edge bends;
 - a box between the two moves from the band to the radius as its corners grow.
 
@@ -2483,7 +2485,7 @@ The rim, set or `auto`, is never wider than the smallest corner radius. Inside a
 
 **Size makes depth.** As in Apple's glass, a larger glass is a more substantial material, but not a wider lens: the blur of the backdrop and the box's own shadow grow with it (`glass-depth: auto`). `blur()` and the shadow's offsets and blur are multiplied by the square root of a quarter of the box's shorter side (from 4px to 24px) over 12px, from 0.8 to 1.4. A sidebar scatters the light more softly and floats higher over the page than a button. The skin's numbers are the ones for a bar some 48px high. Each part can set its own `glass-thickness`, `glass-edge` and `glass-depth`: a value that is set wins.
 
-**What is behind the glass.** As in Apple's glass, the glass adapts to the content behind it. The renderer measures the blurred backdrop of each glass that needs it: its mean luminance and how much the luminance varies (the contrast: text and pictures vary, a plain page does not). On the GPU this is one small pass for all glass of a frame, and only when a backdrop was blurred anew; a few bytes come back to the CPU a frame or two later, with no wait. The CPU renderer measures the same numbers from its pixels. An idle UI does no work: a backdrop that does not change is not measured again.
+**What is behind the glass.** As in Apple's glass, the glass adapts to the content behind it. The renderer measures the blurred backdrop of each glass that needs it: its mean luminance and how much the luminance varies (the contrast: text and pictures vary, a plain page does not). On the GPU this is one small pass for all glass of a frame, and only when a backdrop was blurred anew; a few bytes come back to the CPU a frame or two later, with no wait. The CPU renderer measures the same numbers from its pixels. In the frame in which a glass comes, before any numbers, renderfi guesses them from the plain fills, gradients and pictures drawn behind it, so the first frame already shows the glass light or dark as it settles, with its shadow; the measured numbers follow. An idle UI does no work: a backdrop that does not change is not measured again.
 
 - **The shadow.** With `glass-shadow: auto` (the default) the alpha of the node's `box-shadow` follows the backdrop: 1.6 times over text and pictures, 0.6 times over a plain page, and half of that over a plain light page. It moves in steps of 0.05 and eases in 150ms.
 - **Light or dark.** A small glass (shorter side under 64px) with `glass-tint: auto` turns dark over a dark backdrop and light over a light one: dark when the luminance falls under 0.45, light again over 0.55. Between the two it stays as it is, so a glass over the edge of a light and a dark part does not flicker. The tint eases in 150ms. Large glass (menus, sidebars) does not flip: its tint adapts (`glass-adapt`).

@@ -156,6 +156,7 @@ public enum StructureType: Int32 {
     case hapticInfo = 102
     case biometricInfo = 103
     case toastInfo = 104
+    case customValidityInfo = 105
     /// The C value, for the C functions.
     public var c: RfStructureType { RfStructureType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -2563,6 +2564,18 @@ public struct ScrollToInfo {
         self.setX = setX
         self.setY = setY
         self.behavior = behavior
+    }
+}
+
+/// What rfSetCustomValidity sets on a field of the HTML preset (the web's setCustomValidity). (the Swift form of RfCustomValidityInfo: sType is set by the functions that take it)
+public struct CustomValidityInfo {
+    public var pNext: UnsafeRawPointer?
+    /// The message. Not empty: the field is wrong (:invalid, a submit of its form stops at it, and its validation bubble shows this text). NULL or empty: the app's message is gone, and only the field's rules count.
+    public var message: String?
+
+    public init(pNext: UnsafeRawPointer? = nil, message: String? = nil) {
+        self.pNext = pNext
+        self.message = message
     }
 }
 
@@ -5059,6 +5072,20 @@ extension Node {
     @discardableResult public func focus() throws -> Int32 {
         let ui = try owner()
         let res__ = try ui.check(rfFocus(ui.handle, handle), "rfFocus")
+        return res__
+    }
+
+    /// Set or clear the app's own validity message on a field of the HTML preset (an input, textarea or select, or the widget made of one), as the web's setCustomValidity: with a message the field is wrong whatever its value, matches :invalid (and :user-invalid once the user changed it or tried to submit), stops a submit of its form, and its bubble shows the message. An empty message clears it; a reset of the form keeps it. The same as Ui::set_custom_validity in Rust. RF_ERROR_INVALID_ARGUMENT when the node is no field of a page with the HTML preset.
+    @discardableResult public func setCustomValidity(_ pInfo: CustomValidityInfo) throws -> Int32 {
+        let ui = try owner()
+        var pInfo_ = RfCustomValidityInfo()
+        pInfo_.pNext = pInfo.pNext
+        let pInfo_message_ = pInfo.message.map { copyString($0) }
+        defer { pInfo_message_?.0.deallocate() }
+        pInfo_.message = pInfo_message_.map { UnsafePointer($0.0) }
+        pInfo_.messageLength = pInfo_message_?.1 ?? 0
+        pInfo_.sType = RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO
+        let res__ = try ui.check(rfSetCustomValidity(ui.handle, handle, &pInfo_), "rfSetCustomValidity")
         return res__
     }
 

@@ -208,6 +208,7 @@ typedef enum RfStructureType {
     RF_STRUCTURE_TYPE_HAPTIC_INFO = 102,
     RF_STRUCTURE_TYPE_BIOMETRIC_INFO = 103,
     RF_STRUCTURE_TYPE_TOAST_INFO = 104,
+    RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO = 105,
     RF_STRUCTURE_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfStructureType;
 
@@ -602,6 +603,14 @@ typedef struct RfCssEnvInfo {
     float deviceTiltX; /* The last reading in degrees: the turn of the device around the screen's x axis (to the right) since the pose it had when the sensor started; it grows when the top edge comes toward the user. The UI smooths the readings, takes at most 30 a second and clamps them to -90..90. */
     float deviceTiltY; /* The same around the screen's y axis (up); it grows when the right edge goes away from the user. */
 } RfCssEnvInfo;
+
+/* What rfSetCustomValidity sets on a field of the HTML preset (the web's setCustomValidity). */
+typedef struct RfCustomValidityInfo {
+    RfStructureType sType;
+    const void* pNext;
+    const char* message; /* The message. Not empty: the field is wrong (:invalid, a submit of its form stops at it, and its validation bubble shows this text). NULL or empty: the app's message is gone, and only the field's rules count. [nullable] */
+    size_t messageLength;
+} RfCustomValidityInfo;
 
 /* How rfScrollToIndex shows a row of a virtual repeat. */
 typedef struct RfScrollToIndexInfo {
@@ -3616,6 +3625,7 @@ typedef RfResult (RF_CALL *PFN_rfSetSubpixelOrder)(RfContext context, RfSubpixel
 typedef RfResult (RF_CALL *PFN_rfSetTextContrast)(RfContext context, float contrast);
 typedef RfResult (RF_CALL *PFN_rfSetClipboardKeys)(RfContext context, RfBool32 enabled);
 typedef RfResult (RF_CALL *PFN_rfFocus)(RfContext context, RfNode node);
+typedef RfResult (RF_CALL *PFN_rfSetCustomValidity)(RfContext context, RfNode node, const RfCustomValidityInfo* pInfo);
 typedef RfResult (RF_CALL *PFN_rfFinishAutofill)(RfContext context, RfBool32 save);
 typedef RfResult (RF_CALL *PFN_rfNextAction)(RfContext context, RfAction* pAction);
 typedef RfResult (RF_CALL *PFN_rfRenderToImage)(RfContext context, const RfRenderToImageInfo* pInfo, const uint8_t** ppData, size_t* pSize);
@@ -4585,6 +4595,9 @@ RF_API RfResult RF_CALL rfSetClipboardKeys(RfContext context, RfBool32 enabled);
 
 /* Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus. [thread: owner] */
 RF_API RfResult RF_CALL rfFocus(RfContext context, RfNode node);
+
+/* Set or clear the app's own validity message on a field of the HTML preset (an input, textarea or select, or the widget made of one), as the web's setCustomValidity: with a message the field is wrong whatever its value, matches :invalid (and :user-invalid once the user changed it or tried to submit), stops a submit of its form, and its bubble shows the message. An empty message clears it; a reset of the form keeps it. The same as Ui::set_custom_validity in Rust. RF_ERROR_INVALID_ARGUMENT when the node is no field of a page with the HTML preset. [thread: owner] */
+RF_API RfResult RF_CALL rfSetCustomValidity(RfContext context, RfNode node, const RfCustomValidityInfo* pInfo);
 
 /* The form that the system fills in (iOS, Android: the fields with an autocomplete field name around the edited field) is over now. save true: its values were sent and taken (a sign-in went through), so the system may offer to save them (iOS: Save password?). False: forget them. Call it when the app sends the values without a submit action of the form, or keeps the form on the screen after it was sent; a form that was sent with a submit action and then goes away is saved without this call. Nothing happens without such a form, and on the desktop. [thread: owner] */
 RF_API RfResult RF_CALL rfFinishAutofill(RfContext context, RfBool32 save);

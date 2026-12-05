@@ -632,6 +632,80 @@ fn a_number_input_asks_for_the_decimal_keyboard() {
     assert_eq!((hints.keyboard, hints.enter), (renderfi::Keyboard::Decimal, renderfi::EnterKey::Done));
 }
 
+/// A number input shows its value as written (`2.50`), as Chromium does,
+/// and keeps a typed text the same way; a step shows the number.
+#[test]
+fn a_number_input_keeps_the_written_text() {
+    let mut t = Test::open(
+        r##"<link rel="preset" href="html">
+<form id="f">
+  <input id="num" name="n" type="number" step="0.01" value="2.50">
+</form>"##,
+    );
+    let shown = |t: &Test| t.ui.get(t.ui.select("#num number-value").unwrap()[0], "text").unwrap().as_str().unwrap().to_string();
+    assert_eq!(shown(&t), "2.50");
+    assert_eq!(number::value(&t.ui, t.by_id("num")), 2.5);
+    assert_eq!(t.ui.form_data(t.by_id("f")), [("n".to_string(), "2.50".to_string())]);
+    // typing (a click starts it): the editor starts with the written text,
+    // and a new text stays as typed
+    t.click(id("num"));
+    assert_eq!(number::editor_text(&t.ui, t.by_id("num")).as_deref(), Some("2.50"));
+    t.press("Ctrl+A");
+    t.type_text("3.10");
+    t.key(Key::Enter);
+    assert_eq!(number::value(&t.ui, t.by_id("num")), 3.1);
+    assert_eq!(shown(&t), "3.10");
+    // a step is a new number: shown as a number
+    t.key(Key::Up);
+    assert_eq!(shown(&t), "3.11");
+    t.key(Key::Down);
+    assert_eq!(shown(&t), "3.1", "the written text is gone after a step");
+    // a written text, then a new value from the app: the number shows
+    let num = t.by_id("num");
+    t.ui.set(num, "written", "3.10").unwrap();
+    t.update();
+    assert_eq!(shown(&t), "3.10");
+    t.ui.set(num, "value", 4.0).unwrap();
+    t.update();
+    assert_eq!(shown(&t), "4", "the app's value replaces the written text");
+}
+
+/// Enter in a number input submits its form, as in Chromium: with the
+/// typed number, and by HTML's implicit submission (a form with no
+/// submit button and two text or number fields is not submitted).
+#[test]
+fn enter_in_a_number_input_submits_its_form() {
+    let mut t = Test::open(
+        r##"<link rel="preset" href="html">
+<div>
+<form id="one" on-submit="sent"><input id="num" name="n" type="number" value="2" style="width: 120px"></form>
+<form id="two" on-submit="sent2"><input id="a" name="a" type="number" value="1" style="width: 120px"><input name="b" value="x"></form>
+<form id="three" on-submit="sent3"><input id="c" name="c" type="number" value="1" style="width: 120px"><input name="d" value="x"><button>Go</button></form>
+</div>"##,
+    );
+    let submits = |a: &[renderfi::Action]| a.iter().filter(|a| a.event == "submit").map(|a| (a.name.to_string(), a.payload.as_str().unwrap_or("").to_string())).collect::<Vec<_>>();
+    // typing a number, then Enter: the form sends the typed number
+    t.click(id("num"));
+    assert!(number::editor_text(&t.ui, t.by_id("num")).is_some(), "a click starts typing");
+    t.press("Ctrl+A");
+    t.type_text("7");
+    let a = t.key(Key::Enter).0;
+    assert_eq!(submits(&a), [("sent".to_string(), "n=7".to_string())]);
+    // Enter on the focused field while not typing: a submit too
+    t.ui.focus(Some(t.by_id("num")));
+    t.update();
+    let a = t.key(Key::Enter).0;
+    assert_eq!(submits(&a), [("sent".to_string(), "n=7".to_string())]);
+    // two fields and no submit button: nothing
+    t.click(id("a"));
+    let a = t.key(Key::Enter).0;
+    assert_eq!(submits(&a), []);
+    // a submit button: the form goes
+    t.click(id("c"));
+    let a = t.key(Key::Enter).0;
+    assert_eq!(submits(&a), [("sent3".to_string(), "c=1&d=x".to_string())]);
+}
+
 /// A date field takes its font, color and letter spacing from the page's
 /// rules as a text field does (Litty gap 592: it was monospace), and the
 /// page's `:focus` style, not a skin box, shows the focus.

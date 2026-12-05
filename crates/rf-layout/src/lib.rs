@@ -463,6 +463,10 @@ pub struct Style {
     /// not the width of the block (an HTML button, whatever its display).
     /// A flex or grid parent sizes it as any item.
     pub fit_in_block: bool,
+    /// Its absolutely positioned children are placed against its content
+    /// box, not its padding box: a widget whose parts stay inside its
+    /// padding, as a browser's range input keeps its thumb (a slider).
+    pub abs_in_content: bool,
     /// An HTML button whose display is its own (a flex row here): CSS
     /// lays out its content as one block, centred down. An absolute child
     /// with no insets sits where that block's first line starts (its
@@ -718,6 +722,7 @@ impl Default for Style {
             placed_later: false,
             inline_level: false,
             fit_in_block: false,
+            abs_in_content: false,
             line_start: None,
             self_safety: 0,
             grid: None,

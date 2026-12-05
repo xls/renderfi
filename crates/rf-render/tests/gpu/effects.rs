@@ -1316,11 +1316,11 @@ fn glass_scene(fonts: &FontCollection, font: FontId, gap: f32, light: f32, key: 
 /// same steps for each pixel, so the channels are within 3 of 255. Up to
 /// 0.2% of the pixels (hard edges of the stripes and the text seen
 /// through the bent rim, where the two read a filtered texel a little
-/// apart) may differ more, none by more than 40: the lens of a capsule is
-/// strong, and one row of a hard edge read a little apart differs by
-/// that much. (Measured on Vulkan: 52 pixels differ by more than 3, along
-/// one hard edge seen through a rim, the worst by 37.)
-const GLASS: Limits = Limits { exact: 3, edge_fraction: 0.002, worst: 40 };
+/// apart) may differ more, none by more than 16. (Measured on Vulkan:
+/// none differ by more than 3, the worst by 3. The colour of the light
+/// once came from the backdrop divided by its alpha: over a nearly
+/// transparent backdrop the two rounded it apart, by up to 37.)
+const GLASS: Limits = Limits { exact: 3, edge_fraction: 0.002, worst: 16 };
 
 #[test]
 fn glass_matches() {

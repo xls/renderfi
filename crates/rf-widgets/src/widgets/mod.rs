@@ -449,7 +449,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
         with(vec![f("value", 0.0, "The value, from min to max."), f("min", 0.0, "Smallest value."), f("max", 1.0, "Largest value."), f("step", 0.0, "Values snap to min + n * step. 0: no snapping."), change()], tip()))?;
     add_type(ctx, "slider-track", "box", "The line of a slider. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1"), ("height", "4")], vec![])?;
     add_type(ctx, "slider-fill", "box", "The part of the track left of the thumb. Made by the widget.", &[("position", "absolute"), ("left", "0"), ("top", "0"), ("bottom", "0")], vec![])?;
-    add_type(ctx, "slider-rail", "box", "Where the thumb moves: the slider without the thumb's width at the right. Made by the widget.", &[("pointer-events", "none"), ("position", "absolute"), ("left", "0"), ("top", "0"), ("bottom", "0"), ("right", "14")], vec![])?;
+    add_type(ctx, "slider-rail", "box", "Where the thumb moves: the slider's content box without the thumb's width at the right. Made by the widget.", &[("pointer-events", "none"), ("position", "absolute"), ("left", "0"), ("top", "0"), ("bottom", "0"), ("right", "14")], vec![])?;
     add_type(ctx, "slider-thumb", "box", "The knob of a slider. Made by the widget.", &[("position", "absolute"), ("top", "0"), ("bottom", "0"), ("width", "14")], vec![])?;
 
     // time ruler
@@ -490,6 +490,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
             f("speed", 0.0, "Change per pixel of dragging. 0: step / 4."),
             prop("precision", Kind::Int, 3, "Digits after the point. -1: as many as the value needs (5, 0.25), as a web page's number input."),
             s("unit", "Text after the number, like '°' or ' m'."),
+            s("written", "The value as it was written ('2.50'). When it is a number, the field shows this text in place of the formatted value. The HTML preset sets it from an input's `value`, and typing sets it when `precision` is -1, as a web page's number input keeps the text. A step, a drag or a new `value` clears it."),
             prop("readonly", Kind::Bool, false, "Like a readonly input: the number shows, and its text can be selected and copied, but the user cannot change it (no dragging, typing, arrows or keys)."),
             prop("focus-host", Kind::Bool, true, "The field keeps :focus and :focus-visible while its number is typed in (its `number-editor` part matches no :focus rule)."),
             change(),
@@ -610,6 +611,7 @@ pub(crate) struct Names {
     pub speed: Atom,
     pub precision: Atom,
     pub unit: Atom,
+    pub written: Atom,
     pub readonly: Atom,
     pub placeholder: Atom,
     pub title: Atom,
@@ -669,6 +671,7 @@ impl Names {
             precision: a("precision"),
             readonly: a("readonly"),
             unit: a("unit"),
+            written: a("written"),
             placeholder: a("placeholder"),
             title: a("title"),
             title_key: a("title-key"),
@@ -1309,7 +1312,7 @@ impl Widgets {
             (action::NUMBER, "click") => self.start_edit(ui, a.node),
             (action::NUMBER, _) => self.number_drag(ui, a),
             (action::NUMBER_STEP, "click") => self.number_arrow(ui, a.node),
-            (action::NUMBER_SUBMIT, "submit") => self.commit_edit(ui),
+            (action::NUMBER_SUBMIT, "submit") => self.submit_edit(ui),
             (action::COLOR_SV | action::COLOR_HUE, "press") if a.button == renderfi::PointerButton::Primary => self.color_pick(ui, a),
             (action::COLOR_SV | action::COLOR_HUE, "drag-start" | "drag" | "drag-end") => self.color_pick(ui, a),
             (action::COLOR_HEX, "change" | "submit") => self.color_hex(ui, a),
