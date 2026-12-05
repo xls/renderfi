@@ -887,7 +887,9 @@ impl Ui {
     /// page's color scheme is dark (`color-scheme: dark` on the root, or
     /// `light dark` and the app is dark), so every form control follows
     /// it as in a browser. Not when the page or the app chose a side with
-    /// the class `dark` or `light` (`skin::set_scheme` does).
+    /// the class `dark` or `light` (`skin::set_scheme` does). When the
+    /// page writes the root's class again without either (a bound
+    /// `class`), the class of the scheme is added again.
     fn light_page(&mut self, h: &mut Html) -> bool {
         let Some(root) = self.ctx.root() else { return false };
         if root != h.scheme_root {
@@ -895,11 +897,17 @@ impl Ui {
             h.scheme_class = None;
             h.scheme_chosen = self.has_class(root, "dark") || self.has_class(root, "light");
         }
-        // (a class of ours that is gone: the app chose a side; read with
-        // no allocation, this runs after every update)
+        // (a class of ours that is gone: the app chose a side when the
+        // root has `dark` or `light` now; else the page wrote its class
+        // again, a binding `class={theme}`, and ours comes back. Read with
+        // no allocation, this runs after every update.)
         let has = |c: &str| self.ctx.get_set(root, atoms::CLASS).and_then(Value::as_str).is_some_and(|s| s.split_whitespace().any(|x| x == c));
         if h.scheme_class.is_some_and(|c| !has(c)) {
-            h.scheme_chosen = true;
+            if has("dark") || has("light") {
+                h.scheme_chosen = true;
+            } else {
+                h.scheme_class = None;
+            }
         }
         if h.scheme_chosen {
             return false;

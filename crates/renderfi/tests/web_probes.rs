@@ -420,6 +420,11 @@ const PROBES: &[Probe] = &[
         ],
     )
     .then(type_in_fields),
+    // a bound class on the root keeps the class of the scheme: the fields follow `color-scheme: dark` once the
+    // binding drops `theme-light` (gap 612, the Litty port's probe; Chromium: 0x3b3b3b and 0x6b6b6b, white text)
+    probe("612-bound-root-class-keeps-the-scheme.rfml", 600.0, 200.0, &["#t bg < 0x404040", "#t color > 0xc0c0c0", "#d bg = #t bg", "#d color = #t color", "#s bg < 0x707070", "#s color = #t color"])
+        .with(light_theme)
+        .then(theme_to_dark),
     // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
     // is not read by the built-in checkbox: its theme variables are
     // --rf-*. No warning; the box keeps the light skin's accent.
@@ -1132,6 +1137,29 @@ fn type_in_fields(ui: &mut Ui, (w, h): (f32, f32)) {
     ui.update(w, h);
     assert!(ui.matches(req, ":user-invalid").unwrap(), "#req shows :user-invalid once the user left it");
     assert!(!ui.matches(node(ui, "#email").unwrap(), ":user-invalid").unwrap(), "a field the user did not touch is not :user-invalid");
+}
+
+/// The default skin and `theme` of 612-bound-root-class-keeps-the-scheme.rfml.
+fn light_theme(ui: &mut Ui) {
+    default_skin(ui);
+    ui.set_data("theme", "theme-light");
+}
+
+/// The root's class: light with `theme-light` (the class of the scheme
+/// beside it), then dark when the binding writes "" (and only `dark`),
+/// light again, and dark at the end.
+fn theme_to_dark(ui: &mut Ui, (w, h): (f32, f32)) {
+    let root = node(ui, "html").unwrap();
+    let class = |ui: &Ui| ui.get(root, "class").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    assert_eq!(class(ui), "theme-light light");
+    for (theme, want, scheme) in [("", "dark", "dark"), ("theme-light", "theme-light light", "light"), ("", "dark", "dark")] {
+        ui.set_data("theme", theme);
+        for _ in 0..3 {
+            ui.update(w, h);
+        }
+        assert_eq!(class(ui).split_whitespace().collect::<Vec<_>>().join(" "), want, "theme {theme:?}");
+        assert_eq!(ui.computed_text(root, "color-scheme").as_deref(), Some(scheme), "theme {theme:?}");
+    }
 }
 
 /// The default skin of rf-widgets (it gives `input` and `textarea` their look).
