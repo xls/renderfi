@@ -381,8 +381,16 @@ impl Cache {
     /// folder is made at the first write. A sweep of the folder starts on
     /// a thread of its own.
     pub fn set_disk(&self, dir: Option<&Path>, max_bytes: u64) {
-        *self.lock_disk() = dir.map(|d| Arc::new(Mutex::new(Disk { dir: d.to_path_buf(), max: max_bytes, unused: UNUSED_DAYS * 86400, index: None, total: 0, swept: 0, evicted: self.evicted.clone() })));
+        self.set_disk_no_sweep(dir, max_bytes);
         self.sweep_when_due();
+    }
+
+    /// [`Cache::set_disk`] without the sweep on a thread of its own. The
+    /// tests use it: that sweep runs at the real time while a test stores
+    /// and sweeps at times of its own, so it could delete a file or count
+    /// an eviction at any moment of the test.
+    fn set_disk_no_sweep(&self, dir: Option<&Path>, max_bytes: u64) {
+        *self.lock_disk() = dir.map(|d| Arc::new(Mutex::new(Disk { dir: d.to_path_buf(), max: max_bytes, unused: UNUSED_DAYS * 86400, index: None, total: 0, swept: 0, evicted: self.evicted.clone() })));
     }
 
     /// The sweep deletes the files of the disk store that were not used
@@ -1359,11 +1367,10 @@ mod tests {
         let none = Headers::new();
         let fresh = headers(&[("Cache-Control", "max-age=600"), ("ETag", "\"d\""), ("X-Empty", "")]);
         let (de, en) = (headers(&[("X-Lang", "de")]), headers(&[("X-Lang", "en")]));
-        // (with an ETag, so the sweep that runs beside the test keeps them)
         let vary = headers(&[("Cache-Control", "max-age=600"), ("ETag", "\"v\""), ("Vary", "X-Lang")]);
         {
             let c = Cache::new();
-            c.set_disk(Some(&dir), 100_000);
+            c.set_disk_no_sweep(Some(&dir), 100_000);
             c.store_at(&q("http://h/d", &none), None, 200, "Fine", &fresh, b"disk\n\nbody", T0);
             c.store_at(&q("http://h/v", &de), None, 200, "OK", &vary, b"hallo", T0);
             c.store_at(&q("http://h/v", &en), None, 200, "OK", &vary, b"hello", T0);
@@ -1373,7 +1380,7 @@ mod tests {
         }
         // another run of the app
         let c = Cache::new();
-        c.set_disk(Some(&dir), 100_000);
+        c.set_disk_no_sweep(Some(&dir), 100_000);
         assert!(c.disk_size() > 0);
         let Plan::Hit(e) = c.plan_at(&q("http://h/d", &none), T0 + 10) else { panic!("the entry is on disk") };
         assert_eq!((&e.body[..], e.status_text.as_str(), e.headers.get("etag"), e.headers.get("x-empty")), (&b"disk\n\nbody"[..], "Fine", Some("\"d\""), Some("")));
@@ -1408,7 +1415,7 @@ mod tests {
         let none = Headers::new();
         let fresh = headers(&[("Cache-Control", "max-age=600"), ("ETag", "\"p\"")]);
         let c = Cache::new();
-        c.set_disk(Some(&dir), 1 << 20);
+        c.set_disk_no_sweep(Some(&dir), 1 << 20);
         c.set_memory_limit(0);
         c.store_at(&q("http://h/a", &none), None, 200, "OK", &fresh, b"a", T0);
         assert!(body(&c.plan_at(&q("http://h/a", &none), T0)).is_some());
@@ -1421,7 +1428,7 @@ mod tests {
         // a folder that cannot be made: no disk store, and no error
         let file = temp("not-a-folder");
         fs::write(&file, b"x").unwrap();
-        c.set_disk(Some(&file.join("sub")), 1 << 20);
+        c.set_disk_no_sweep(Some(&file.join("sub")), 1 << 20);
         c.store_at(&q("http://h/b", &none), None, 200, "OK", &fresh, b"b", T0);
         assert!(matches!(c.plan_at(&q("http://h/b", &none), T0), Plan::Fetch(None)));
         c.sweep();
@@ -1434,7 +1441,7 @@ mod tests {
         let dir = temp("sweep");
         let none = Headers::new();
         let c = Cache::new();
-        c.set_disk(Some(&dir), 1 << 20);
+        c.set_disk_no_sweep(Some(&dir), 1 << 20);
         let store = |path: &str, h: &[(&str, &str)], at: u64| {
             c.store_at(&q(&format!("http://h/{path}"), &none), None, 200, "OK", &headers(h), b"body", at);
         };
