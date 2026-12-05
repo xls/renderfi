@@ -11,7 +11,9 @@
 //!   these become the form's own actions: `on-submit` (default `submit`,
 //!   event "submit", payload: the form's data, see [`Ui::form_data`]) and
 //!   `on-reset` (default `reset`, after the fields got their first values
-//!   back). A form with a wrong field is not submitted: its first wrong
+//!   back). Enter in a field does nothing when the form's default button
+//!   (its first submit button) is disabled, as HTML's implicit submission
+//!   says. A form with a wrong field is not submitted: its first wrong
 //!   field gets the focus (html_validity.rs; not with `novalidate`). With
 //!   rf-app-kit's forms, `form` is theirs: they validate and submit it.
 //! - `details`: a click on its `summary` toggles `open` and sends the
@@ -337,6 +339,25 @@ impl Ui {
         Some(Action { name: self.action_name(a.node, "on-close", "close"), event: "close", payload: Value::Null, ..a.clone() })
     }
 
+    /// The default button of `form`: its first submit button in tree order
+    /// (a `button` whose `type` is not `button` or `reset`).
+    fn html_default_button(&self, form: NodeId) -> Option<NodeId> {
+        let button = self.html.as_ref()?.button?;
+        let ty = self.ctx.intern("type");
+        let mut stack: Vec<NodeId> = self.ctx.node(form)?.children.iter().rev().copied().collect();
+        while let Some(n) = stack.pop() {
+            let Some(node) = self.ctx.node(n) else { continue };
+            if node.ty == button {
+                if !matches!(node.get_set(ty).and_then(Value::as_str).map(str::to_ascii_lowercase).as_deref(), Some("button" | "reset")) {
+                    return Some(n);
+                }
+                continue;
+            }
+            stack.extend(node.children.iter().rev().copied());
+        }
+        None
+    }
+
     /// [`SUBMIT`] or [`RESET`] from inside a form of the preset: the form's
     /// own action, or Some(None) when a wrong field stops the submit.
     /// None: not in such a form (the action stays as it is).
@@ -350,6 +371,11 @@ impl Ui {
             }
             self.html_reset_validity(form);
             return Some(Some(Action { name: self.action_name(form, "on-reset", "reset"), event: "reset", node: form, payload: Value::Null, ..a.clone() }));
+        }
+        // Enter in a field (HTML's implicit submission) when the form's
+        // default button is disabled: nothing happens, as in a browser
+        if a.node != form && self.is_input(a.node) && self.html_default_button(form).is_some_and(|b| self.ctx.get_set(b, atoms::DISABLED) == Some(&Value::Bool(true))) {
+            return Some(None);
         }
         // a wrong field: no submit, the field has the focus (as in a browser)
         if self.html_validate_form(form).is_some() {

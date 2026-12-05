@@ -365,6 +365,9 @@ const PROBES: &[Probe] = &[
     // a page's button does not cut what stands out of it (gap 610, the Litty port's probe; Chromium: the ring and
     // the dot whole, above the button's top at y 10)
     probe("610-button-overflow-visible.rfml", 300.0, 200.0, &["#b rect = 20 10 32 32", "#ring screen = 15 5 42 42", "#dot screen = 48 4 10 10", "pixel 36 6 = 0x0000ff", "pixel 53 6 = 0xff0000"]),
+    // Enter in a field sends nothing when the form's default button is disabled (gap 611, the Litty port's probe;
+    // Chromium: no submit event)
+    probe("611-enter-past-a-disabled-submit.rfml", 300.0, 120.0, &["no warnings"]).then(enter_in_each_form),
     // Enter in a form with an <input type="email"> submits it with no warning: the type's own pattern is no rule
     // of the page (gap 603, the Litty port's probe; Chromium: no console message)
     probe("603-form-submit-email-type-warns.rfml", 320.0, 120.0, &["no warnings"]).then(submit_email),
@@ -1155,6 +1158,22 @@ fn submit_email(ui: &mut Ui, (w, h): (f32, f32)) {
     let a = ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: true, mods: renderfi::Modifiers::default() });
     assert!(a.iter().any(|a| &*a.name == "go" && a.event == "submit"), "{a:?}");
     ui.update(w, h);
+}
+
+/// Enter in each field of 611-enter-past-a-disabled-submit.rfml: no
+/// submit past a disabled default button; a submit in the other forms.
+fn enter_in_each_form(ui: &mut Ui, (w, h): (f32, f32)) {
+    for (sel, want) in [("#f", None), ("#f2", Some("sent2")), ("#f3", Some("sent3"))] {
+        let field = node(ui, sel).unwrap();
+        ui.focus(Some(field));
+        ui.update(w, h);
+        let mut a = ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: true, mods: renderfi::Modifiers::default() });
+        a.extend(ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: false, mods: renderfi::Modifiers::default() }));
+        ui.update(w, h);
+        a.extend(ui.take_actions());
+        let sent: Vec<&str> = a.iter().filter(|a| a.event == "submit").map(|a| &*a.name).collect();
+        assert_eq!(sent, want.into_iter().collect::<Vec<_>>(), "Enter in {sel}: {a:?}");
+    }
 }
 
 /// Scroll `#sc` of 560-clip-chain.rfml down by 50 px.
