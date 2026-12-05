@@ -1,0 +1,14 @@
+<!-- In a page of the HTML preset, a brace in the text is text, as in HTML: a code sample or JSON shows
+     as written. renderfi read `{...}` as a binding (an unknown name showed nothing, an open brace was
+     an error), so a ported page needed &#123; for each brace. Bindings in the text of such a page are
+     turned on with <link rel="preset" href="html" bindings>.
+     Chromium (headless, getBoundingClientRect): #a and #b are as wide (the same text), #c and #d too;
+     #a [0 0 172.81x20], #c [0 40 201.61x20], #e (an open brace alone) [0 80 48.02x20]. -->
+<link rel="preset" href="html">
+<body style="margin: 0; font: 16px/20px monospace">
+<span id="a" style="display: inline-block">{"n": 1, "x": [2]}</span><br>
+<span id="b" style="display: inline-block">&#123;"n": 1, "x": [2]&#125;</span><br>
+<pre id="c" style="display: inline-block; margin: 0">fn f() { if a { b } }</pre><br>
+<span id="d" style="display: inline-block">fn f() &#123; if a &#123; b &#125; &#125;</span><br>
+<span id="e" style="display: inline-block">a { b</span>
+</body>

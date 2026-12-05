@@ -68,6 +68,7 @@ mod html;
 mod hook;
 mod html_elements;
 mod html_forms;
+mod html_validity;
 pub use html_forms::{RESET as FORM_RESET, SUBMIT as FORM_SUBMIT, encode_form_data};
 mod input;
 pub mod gesture;
@@ -87,6 +88,8 @@ mod lang;
 mod image_cache;
 mod images;
 pub mod locale;
+pub use rf_util::pattern;
+pub mod validity;
 mod locales;
 pub use locales::{LocaleChoice, LocaleInfo, negotiate_language, plural_form};
 mod markup;
@@ -1715,6 +1718,7 @@ impl Ui {
         self.run_type_hooks(); // new nodes of types with a hook: before they are styled
         if self.html.is_some() {
             self.html_tables(); // the places of table cells (html.rs)
+            self.html_validity(); // :valid and :invalid of the page's fields (html_validity.rs)
         }
         if !self.ctx.tree().detached().is_empty() {
             self.sync_pointer_states(); // :hover and :active of nodes that left (input.rs)

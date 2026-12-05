@@ -1,0 +1,9 @@
+<!-- A modal dialog (showModal) does not close on a press outside it, in Chromium: only Escape closes it, or a
+     press outside when it has closedby="any" (HTML's light dismiss). The probe's step presses outside: #keep
+     stays open and sends no close. (closedby="any" and "none" are in rf-widgets' tests/html.rs and the
+     preset's html_elements_tests.rs.) -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<p>Page</p>
+<dialog id="keep" open modal on-close="keep.closed"><p>Stays</p></dialog>
+</body>

@@ -255,7 +255,7 @@ Validators are app code, registered by name with `forms.add_validator("free-name
 | `(...)`, `(?:...)` | a group |
 | `^`, `$` | the start, the end |
 
-Not supported: back references, look-around, named groups, flags and Unicode classes. Lazy repeats (`*?`) mean the same as greedy ones. Any pattern is safe: matching runs all paths at once, so it takes time in proportion to the text length times the pattern size, never more (`(a+)+$` on 10,000 letters is instant). A pattern that does not compile is reported by `forms.take_warnings()` (`<input id="zip">: pattern, character 3: '(' without ')'`), and the rule is skipped. `rf_app_kit::Pattern` is the same matcher for your own code.
+Not supported: back references, look-around, named groups, flags and Unicode classes. Lazy repeats (`*?`) mean the same as greedy ones. Any pattern is safe: matching runs all paths at once, so it takes time in proportion to the text length times the pattern size, never more (`(a+)+$` on 10,000 letters is instant). A pattern that does not compile is reported by `forms.take_warnings()` (`<input id="zip">: pattern, character 3: '(' without ')'`), and the rule is skipped. `rf_app_kit::Pattern` is the same matcher for your own code (it is `renderfi::pattern::Pattern`; the rules themselves are `Ui::field_rule`, which the HTML preset uses too).
 
 ### State and styles
 

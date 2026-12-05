@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 /// Attributes every node of an HTML page keeps as text (see
 /// `Context::allow_free_attribute`), besides `data-*` and `aria-*`.
-const FREE: &[&str] = &["title", "hidden", "name", "value", "type", "autocomplete", "inputmode", "enterkeyhint", "spellcheck", "translate", "form", "list", "accept", "multiple", "loading", "decoding", "crossorigin", "referrerpolicy", "rel", "download", "datetime", "cite", "tabindex", "autofocus", "autocapitalize", "autocorrect", "writingsuggestions", "virtualkeyboardpolicy", "dirname"];
+const FREE: &[&str] = &["title", "hidden", "name", "value", "type", "autocomplete", "inputmode", "enterkeyhint", "spellcheck", "translate", "form", "list", "accept", "multiple", "loading", "decoding", "crossorigin", "referrerpolicy", "rel", "download", "datetime", "cite", "tabindex", "autofocus", "autocapitalize", "autocorrect", "writingsuggestions", "virtualkeyboardpolicy", "dirname", "novalidate"];
 
 /// The image formats the image decoders read (`<source type>`).
 const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp", "image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon"];
@@ -149,6 +149,7 @@ impl Ui {
         add(self, "dialog", "box", "HTML preset: a box that shows while `open` is set; with `modal` it is a focus scope over a dimmed page (showModal), and Escape closes it.", &[block(), ("role", Value::from("dialog")), ("on-dismiss", Value::from(crate::html_forms::DIALOG_CLOSE))], vec![
             flag("open").with_doc("The dialog shows."),
             text("on-close").with_doc("Action name sent (event 'close') when Escape closes a modal dialog."),
+            text("closedby").with_doc("What closes it: any (Escape and a press outside), closerequest (Escape) or none. Default: closerequest when modal, else none (as a browser's showModal and show)."),
         ]);
         add(self, "picture", "box", "HTML preset: an img with sources to choose from; the first source with a known image type gives the img its src.", &[("display", Value::from("contents"))], vec![]);
         add(self, "source", "box", "HTML preset: one choice of a picture (srcset, type, media). Not shown.", &[("display", Value::from("none"))], vec![text("srcset"), text("type"), text("media"), text("sizes"), text("src")]);
@@ -463,7 +464,7 @@ impl Ui {
                     "color" => "the color-picker widget of rf-widgets (its feature 'pickers')",
                     _ => "a date-picker and a time-picker of rf-widgets side by side",
                 };
-                self.frame.warn(format!("<input type=\"{t}\"> is a text field here (the value in ISO form is checked by rf-app-kit's form validation); for a picker use {with}"));
+                self.frame.warn(format!("<input type=\"{t}\"> is a text field here (a value that is not in the ISO form makes it :invalid); for a picker use {with}"));
             }
             return Ok(());
         }
@@ -517,8 +518,26 @@ impl Ui {
                 let min = self.html.as_mut().and_then(|h| h.meter_min.iter().position(|m| m.0 == node).map(|k| h.meter_min.swap_remove(k).1)).unwrap_or(0.0);
                 let num = |s: Option<&str>, d: f64| s.and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(d);
                 let (value, max) = (num(attr("value"), 0.0), num(attr("max"), 1.0));
-                let _ = self.ctx.set(node, "max", (max - min).max(0.0));
-                let _ = self.ctx.set(node, "value", (value - min).clamp(0.0, (max - min).max(0.0)));
+                let range = (max - min).max(0.0);
+                let _ = self.ctx.set(node, "max", range);
+                let _ = self.ctx.set(node, "value", (value - min).clamp(0.0, range));
+                // low, high and optimum, from min as well (HTML's defaults:
+                // min, max and the middle); the widget colours the fill by
+                // the region the value is in
+                let low = (num(attr("low"), min) - min).clamp(0.0, range);
+                let high = (num(attr("high"), max) - min).clamp(low, range);
+                let optimum = (num(attr("optimum"), (min + max) / 2.0) - min).clamp(0.0, range);
+                for (p, v) in [("low", low), ("high", high), ("optimum", optimum)] {
+                    let _ = self.ctx.set(node, p, v);
+                }
+            }
+            // a number input shows its value as written (`5`, not `5.000`)
+            // and steps by 1, as in a browser, unless the page gives a step
+            "input" if self.is_type(node, self.ctx.intern("number-field")) => {
+                let _ = self.ctx.set(node, "precision", Value::Int(-1));
+                if attr("step").is_none_or(|s| s.trim().parse::<f64>().is_err()) && attrs.iter().all(|a| a.name != "step" || !matches!(a.value, AttrValue::Binding(_))) {
+                    let _ = self.ctx.set(node, "step", 1.0);
+                }
             }
             "input" if self.is_type(node, atoms::INPUT) => {
                 // the pattern of the type (email, url ...) when none is written

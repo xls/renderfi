@@ -1,0 +1,16 @@
+<!-- Gap 88: an absolute span with no insets after an absolute block, in a button set to `text-align: left`.
+     Its static place is the start of the line. .b is the same in a div, .c in a button that keeps the
+     `text-align: center` of HTML.
+     Where: litty Play, the shelf's spine (episodeShelf.css .eshelf-spine, a button with text-align: left)
+     holds .eshelf-spine-in (absolute, inset 0) and .eshelf-say (absolute, 1 x 1, no inset).
+     Chromium (headless, getBoundingClientRect): .a [0 50 1x1], .b [100 0 1x1], .c [216 50 1x1]; the
+     content of a button follows its text-align too: #s [7 121 20x10], #t [173 151 20x10].
+     renderfi: .a [15.5 49.5 1x1]: centred across, as if text-align were center. -->
+<link rel="preset" href="html">
+<body style="margin: 0; font: 13px/1.3 sans-serif">
+<button style="position: absolute; top: 0; left: 0; width: 32px; height: 100px; padding: 0; border: 0; text-align: left; font: inherit"><span style="position: absolute; inset: 0"></span><span class="a" style="position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap">, 1 of 5</span></button>
+<div style="position: absolute; top: 0; left: 100px; width: 32px; height: 100px; text-align: left"><span style="position: absolute; inset: 0"></span><span class="b" style="position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap">, 1 of 5</span></div>
+<button style="position: absolute; top: 0; left: 200px; width: 32px; height: 100px; padding: 0; border: 0; font: inherit"><span style="position: absolute; inset: 0"></span><span class="c" style="position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap">, 1 of 5</span></button>
+<button style="position: absolute; top: 120px; left: 0; width: 200px; padding: 0 6px; border: 1px solid; text-align: left"><span id="s" style="display: inline-block; width: 20px; height: 10px"></span></button>
+<button style="position: absolute; top: 150px; left: 0; width: 200px; padding: 0 6px; border: 1px solid; text-align: right"><span id="t" style="display: inline-block; width: 20px; height: 10px"></span></button>
+</body>

@@ -89,15 +89,22 @@ input:disabled, textarea:disabled, number-field:disabled, combo-box:disabled, se
 time-picker:disabled, color-picker:disabled, search-field:disabled, password-field:disabled { cursor: not-allowed }
 
 /* checkbox and toggle */
-checkbox, toggle { gap: 6; height: 20 }
+/* (--rf-check-height: auto on a page of the HTML preset: as tall as its 13 px box, as in a browser) */
+checkbox { gap: 6; height: var(--rf-check-height, 20) }
+toggle { gap: 6; height: 20 }
 check-box { border-radius: 3; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21);
             color: var(--rf-accent-fg, #ffffff) }
 .check-mark { opacity: 0; transition: opacity 120ms ease-out }
 checkbox:hover check-box, toggle:hover toggle-track { border-color: var(--rf-accent, #4a8cff) }
 checkbox:checked check-box { background-color: -rf-accent(var(--rf-accent, #4a8cff)); border-color: -rf-accent(var(--rf-accent, #4a8cff)) }
 checkbox:checked .check-mark { opacity: 1 }
-toggle-track { border-radius: 7; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21) }
-toggle-knob { border-radius: 6; width: 12; height: 12; background-color: var(--rf-muted, #9aa0aa); transition: left 150ms ease-out }
+/* a switch moves as on the platforms: the knob slides and the track and
+   the knob change their color over the same time (a skin can set its own
+   times) */
+toggle-track { border-radius: 7; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21);
+               transition: background-color 150ms ease-out, border-color 150ms ease-out }
+toggle-knob { border-radius: 6; width: 12; height: 12; background-color: var(--rf-muted, #9aa0aa);
+              transition: left 150ms ease-out, background-color 150ms ease-out }
 toggle:checked toggle-track { background-color: -rf-accent(var(--rf-accent, #4a8cff)); border-color: -rf-accent(var(--rf-accent, #4a8cff)) }
 :where(toggle:checked) toggle-knob { left: 12; background-color: var(--rf-accent-fg, #ffffff) }
 
@@ -118,7 +125,10 @@ ruler-badge { border-radius: 3; font-size: 10; font-family: mono; background-col
 
 /* number field */
 number-field { height: var(--rf-field-height, 20); border-radius: 4; background-color: var(--rf-field, #1b1d21); border-width: 1; border-color: var(--rf-line, #3a3d44);
-               font-family: mono; font-size: 11 }
+               font-variant-numeric: tabular-nums }
+/* the small monospace numbers of an app's field; a number input of a web
+   page (type="number", the HTML preset) takes the page's font, as a text input */
+number-field:where(:not([type=number])) { font-family: mono; font-size: 11 }
 number-field:hover { background-color: var(--rf-button, #383b42) }
 number-field:focus, number-field.editing { border-color: var(--rf-accent, #4a8cff) }
 number-arrow { border-radius: 3; color: var(--rf-muted, #9aa0aa); background-color: var(--rf-button, #383b42); opacity: 0 }
@@ -218,7 +228,7 @@ accordion-section.closed > accordion-body { padding: 0 8; opacity: 0 }
 
 /* radio, radio-group */
 radio-group { gap: 4 }
-radio { gap: 6; height: 20 }
+radio { gap: 6; height: var(--rf-check-height, 20) }
 radio-circle { border-radius: 7; border-width: 1; border-color: var(--rf-line, #3a3d44); background-color: var(--rf-field, #1b1d21) }
 radio-dot { border-radius: 3; background-color: var(--rf-accent-fg, #ffffff); opacity: 0; transform: scale(0.3);
             transition: opacity 120ms ease-out, transform 120ms ease-out }
@@ -273,8 +283,13 @@ segmented.more-left.more-right {
   mask-composite: intersect }
 
 /* progress and spinner */
-progress { height: 6; border-radius: 3; background-color: var(--rf-progress-track, var(--rf-line, #3a3d44)) }
+/* (--rf-progress-height: 1em on a page of the HTML preset, as in a browser) */
+progress { height: var(--rf-progress-height, 6); border-radius: 3; background-color: var(--rf-progress-track, var(--rf-line, #3a3d44)) }
 progress-fill { border-radius: 3; background-color: -rf-accent(var(--rf-accent, #4a8cff)); transition: width 200ms ease-out }
+/* a meter (optimum set): the colour of the region its value is in */
+progress-fill.optimum { background-color: var(--rf-meter-optimum, var(--rf-ok, #2da44e)) }
+progress-fill.suboptimum { background-color: var(--rf-meter-suboptimum, var(--rf-warn, #b08800)) }
+progress-fill.even-less-good { background-color: var(--rf-meter-even-less-good, var(--rf-danger, #d73a49)) }
 progress.indeterminate progress-fill { width: 35%; animation: rf-progress-run 1.2s ease-in-out infinite }
 @keyframes rf-progress-run { from { left: -35% } to { left: 100% } }
 spinner { width: 16; height: 16; color: var(--rf-accent, #4a8cff); animation: rf-spin 0.8s linear infinite }
@@ -339,7 +354,11 @@ dialog-close { width: 22; height: 22; padding: 3; border-radius: 4; color: var(-
 dialog-close:hover { color: var(--rf-fg, #d8dbe0); background-color: var(--rf-button-hover, #454953) }
 dialog-message { color: var(--rf-fg, #d8dbe0); line-height: 1.4 }
 dialog-buttons { gap: 8; margin: 6 0 0 0 }
-dialog-button { min-width: 72; padding: 5 14; border-radius: 4; border-width: 1; border-color: var(--rf-line, #3a3d44);
+/* A dialog button is a text node: in a fixed height (the skins) its line
+   would sit at the top. `display: flex` makes its text an anonymous item,
+   which `align-items` and `justify-content` center (as CSS does with the
+   text of a flex box). */
+dialog-button { display: flex; align-items: center; justify-content: center; min-width: 72; padding: 5 14; border-radius: 4; border-width: 1; border-color: var(--rf-line, #3a3d44);
                 background-color: var(--rf-button, #383b42) }
 dialog-button:hover { background-color: var(--rf-button-hover, #454953) }
 dialog-button:focus { border-color: var(--rf-accent, #4a8cff) }
@@ -612,7 +631,7 @@ color-picker.grid-editor { padding: 3 }
    no transitions in it */
 .grid-cell { padding: 0 6 }
 checkbox.grid-cell, toggle.grid-cell { justify-content: center }
-.grid-cell .check-mark, .grid-cell toggle-knob, .grid-cell progress-fill { transition: none }
+.grid-cell .check-mark, .grid-cell toggle-track, .grid-cell toggle-knob, .grid-cell progress-fill { transition: none }
 
 /* Right to left (dir="rtl" on the root or on a part of the UI). Flex rows,
    grids and text mirror by themselves (direction: rtl). What is left are

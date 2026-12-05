@@ -5,7 +5,7 @@
 
 use crate::*;
 
-const PAGE: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px sans-serif">
+const PAGE: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 14px sans-serif">
 <span id="a" style="display: inline-flex; gap: 20px">{won}<span style="width: 40px; height: 20px"></span></span>
 <div id="g" style="display: grid; grid-template-columns: 50px 50px; gap: 10px; width: 110px"><text>{won}</text><i id="i">x</i></div>
 <div id="f" style="display: flex; gap: 7px">{won}<b id="b">y</b>{won}</div>

@@ -457,7 +457,7 @@ pub(super) fn plain(kids: &[N], st: &State, row: Option<&RowData>, out: &mut Str
 const BODY: &str = "<body style=\"margin: 0; font: 16px sans-serif\">";
 
 pub(super) fn page(body: &str) -> String {
-    format!("<link rel=\"preset\" href=\"html\"><style>{CSS}</style>{BODY}{body}</body>")
+    format!("<link rel=\"preset\" href=\"html\" bindings><style>{CSS}</style>{BODY}{body}</body>")
 }
 
 /// The body of a page, for a report.
@@ -1244,7 +1244,7 @@ fn inline_blocks_end_in_words(kids: &mut [N]) {
 
 /// Markup with the names of [`SVG_BOX`] and [`IMG_BOX`], loaded before
 /// each page.
-const PRELUDE: &str = "<link rel=\"preset\" href=\"html\"><div><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\"><rect width=\"12\" height=\"12\"/></svg><img src=\"none.png\" alt=\"\"/></div>";
+const PRELUDE: &str = "<link rel=\"preset\" href=\"html\" bindings><div><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\"><rect width=\"12\" height=\"12\"/></svg><img src=\"none.png\" alt=\"\"/></div>";
 
 /// Is there an inline element with nothing of its own in it, only
 /// templates or nothing (as a reduced case can have)?

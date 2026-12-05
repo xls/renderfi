@@ -1,4 +1,5 @@
-//! A small, safe regular expression subset for the `pattern` rule.
+//! A small, safe regular expression subset for the `pattern` rule of a
+//! form field (renderfi's HTML preset and rf-app-kit's forms).
 //!
 //! Like HTML's `pattern`, the whole text must match (`^(?:...)$`).
 //!
@@ -510,7 +511,7 @@ mod tests {
         // the classic catastrophic pattern: linear here
         let p = Pattern::new("(a+)+$").unwrap();
         let text = "a".repeat(10_000) + "b";
-        let t = renderfi::time::Instant::now();
+        let t = crate::time::Instant::now();
         assert!(!p.matches(&text));
         assert!(t.elapsed().as_millis() < 500);
         let p = Pattern::new("(a|a)*(a|a)*(a|a)*c").unwrap();

@@ -1,0 +1,11 @@
+<!-- A number input shows its value as written, left-aligned like a text input (the web parity demo found it).
+     Chromium (the same page): #n shows "5" and #q "0.25", their text starts at the padding (x 5 in the field, as in
+     the text input #t), and both are as high as #t.
+     renderfi showed "5.000" and "0.250", centred between two arrows, in a smaller monospace font. -->
+<link rel="preset" href="html">
+<body style="margin: 0; font: 16px sans-serif">
+<style>.f { padding: 2px 4px; border: 1px solid gray; font: inherit; margin: 0; width: 120px }</style>
+<input id="t" class="f" value="5">
+<input id="n" class="f" type="number" value="5">
+<input id="q" class="f" type="number" value="0.25" step="0.01">
+</body>

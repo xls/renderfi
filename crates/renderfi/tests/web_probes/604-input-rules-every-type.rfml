@@ -13,7 +13,7 @@
        #range [0 216.8 153x40]      border 2px, padding 10px (a 129 x 16 track)
      All have font-size 16px and font-family serif. The heights depend on the font's line: the number field and the
      combo-box are as high as the text input, the date field 2 px higher. (Chromium keeps the intrinsic width of a
-     control with display: block; renderfi stretches it, for the text input too. The range input's height is in
+     control with display: block, see form-control-block-width.rfml. The range input's height is in
      604-checkbox-range-box.rfml.) -->
 <link rel="preset" href="html">
 <body style="margin: 0">

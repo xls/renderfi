@@ -11,7 +11,7 @@ fn page(left: &str, right: &str) -> String {
             r##"<svg width="80" height="80" viewBox="0 0 640 640"><mask id="{id}" maskUnits="userSpaceOnUse" x="0" y="0" width="640" height="640"><rect x="0" y="0" width="640" height="640" fill="#fff"/><text class="t{id}" x="320" y="420" text-anchor="middle" font-weight="900" font-size="400" fill="#000">{text}</text></mask><rect x="0" y="0" width="640" height="640" fill="currentColor" mask="url(#{id})"/></svg>"##
         )
     };
-    format!("<!DOCTYPE html>\n<link rel=\"preset\" href=\"html\">\n<body style=\"margin: 0; background: #ed9ee5; color: #000\">{}{}</body>", svg("a", left), svg("b", right))
+    format!("<!DOCTYPE html>\n<link rel=\"preset\" href=\"html\" bindings>\n<body style=\"margin: 0; background: #ed9ee5; color: #000\">{}{}</body>", svg("a", left), svg("b", right))
 }
 
 fn load(src: &str) -> Ui {
@@ -72,7 +72,7 @@ fn a_bound_text_in_an_svg_text_is_drawn_with_its_value_and_follows_it() {
 /// same box as the text written in.
 #[test]
 fn the_box_of_a_bound_svg_text_is_the_one_of_its_value() {
-    let src = "<!DOCTYPE html>\n<link rel=\"preset\" href=\"html\">\n<body style=\"margin: 0\"><svg viewBox=\"0 0 100 20\" width=\"200\" height=\"40\"><text class=\"a\" x=\"10\" y=\"15\" font-size=\"12\">BETA</text><text class=\"b\" x=\"60\" y=\"15\" font-size=\"12\">{word}</text></svg></body>";
+    let src = "<!DOCTYPE html>\n<link rel=\"preset\" href=\"html\" bindings>\n<body style=\"margin: 0\"><svg viewBox=\"0 0 100 20\" width=\"200\" height=\"40\"><text class=\"a\" x=\"10\" y=\"15\" font-size=\"12\">BETA</text><text class=\"b\" x=\"60\" y=\"15\" font-size=\"12\">{word}</text></svg></body>";
     let mut ui = Ui::with_threads(1);
     ui.set_data("word", "BETA");
     let root = ui.load_markup(src).unwrap();

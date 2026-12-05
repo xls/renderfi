@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<link rel="preset" href="html">
+<link rel="preset" href="html" bindings>
 <!-- Spans made by a <repeat> inside a paragraph (the list `runs` has the
      three texts of .p1). A bare <repeat> has no box, like display:
      contents, so its spans flow in the paragraph's lines. Chromium (the

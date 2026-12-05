@@ -2767,6 +2767,10 @@ fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeI
     // wins over the sheet's longhands of it (`border-top: 1px solid` gives
     // `border-top-color`), as on the web; not over `!important` ones
     let shorthands: Vec<Atom> = set.iter().map(|(n, _)| *n).filter(|&n| is_family_shorthand(n)).collect();
+    // A checkbox or radio of a web page with `appearance: auto` leaves out
+    // the page's border and padding, as Chromium's theme does; with
+    // `appearance: none` the page's CSS draws it and they count.
+    let themed = base.is_some_and(|b| b.check) && ctx.node(node).is_some_and(|n| !n.alias.is_none()) && all().rfind(|(name, _)| *name == a::APPEARANCE).is_none_or(|(_, v)| !matches!(v, Value::Atom(x) if *x == a::NONE));
     read |= crate::color::with_context(cx, || {
         for (i, (name, value)) in all().enumerate() {
             if !shorthands.is_empty() && (inherited.len()..first).contains(&i) && family_shorthand(*name).is_some_and(|s| shorthands.contains(&s)) {
@@ -2779,6 +2783,7 @@ fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeI
             late.seq = if (first..last).contains(&i) { last as u32 } else { i as u32 + 1 };
             let used = match value {
                 _ if matches!(*name, a::FONT_SIZE | a::COLOR | a::COLOR_SCHEME | a::ACCENT_COLOR | a::LINE_HEIGHT) => true,
+                _ if themed && is_box_edge(*name) => true,
                 Value::Null => {
                     inherit_text(&mut cs.text, parent_text, *name);
                     true
@@ -2796,8 +2801,13 @@ fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeI
         }
         if base.is_some_and(|b| b.button) {
             button_box(&mut cs, all());
-        } else if base.is_some_and(|b| b.style.layout.display == L::Display::Flex) && ctx.node(node).is_some_and(|n| !n.alias.is_none()) {
+        } else if base.is_some_and(|b| b.style.layout.display == L::Display::Flex && b.control) || (base.is_some_and(|b| b.style.layout.display == L::Display::Flex) && ctx.node(node).is_some_and(|n| !n.alias.is_none())) {
             control_box(&mut cs, all());
+        }
+        // (a form control with `display: block` keeps its own width, as in
+        // a browser: a text field is as wide as its size, not as the block)
+        if base.is_some_and(|b| b.control) && block_display(all()) {
+            cs.layout.fit_in_block = true;
         }
         finish(&mut cs, late, &local, parent_text.writing(), warnings);
     })
@@ -2873,6 +2883,30 @@ pub struct StyleBase {
     border_current: bool,
     /// The type is `button` or made from it (see [`button_box`]).
     button: bool,
+    /// The type is a form control of HTML: a text field, or a widget
+    /// (rf-widgets) that the HTML preset makes of an `input` or a `select`
+    /// (see [`CONTROLS`]).
+    control: bool,
+    /// The type is `checkbox` or `radio` (rf-widgets), or made from one.
+    check: bool,
+}
+
+/// A width of the border or a padding (a shorthand, a side, a logical side).
+fn is_box_edge(name: Atom) -> bool {
+    matches!(
+        name,
+        a::PADDING | a::PADDING_TOP | a::PADDING_RIGHT | a::PADDING_BOTTOM | a::PADDING_LEFT | a::PADDING_INLINE_START | a::PADDING_INLINE_END | a::PADDING_BLOCK_START | a::PADDING_BLOCK_END | a::BORDER_WIDTH
+    ) || PHYSICAL_BORDERS[0].contains(&name)
+        || LOGICAL_BORDERS[0].contains(&name)
+}
+
+/// The types of the form controls of HTML: with `display: block` their
+/// `auto` width in a block is their own (fit-content), not the block's.
+const CONTROLS: [&str; 11] = ["input", "select", "checkbox", "radio", "slider", "number-field", "date-picker", "time-picker", "color-picker", "combo-box", "file-input"];
+
+/// Is the last `display` of `values` `block` or `flow-root`?
+fn block_display<'a>(values: impl Iterator<Item = &'a (Atom, Value)>) -> bool {
+    values.filter(|(name, _)| *name == a::DISPLAY).last().is_some_and(|(_, v)| matches!(v, Value::Atom(d) if *d == a::BLOCK || *d == a::FLOW_ROOT))
 }
 
 /// A browser's button with its own display (`inline-block`, or `block`)
@@ -2888,10 +2922,11 @@ fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom
     // its content in a block, as HTML says: `display: flex` or `block`
     // makes it a block-level box, not one as wide as the block)
     cs.layout.fit_in_block = true;
-    let (mut display, mut justify, mut align) = (None, false, false);
+    let (mut display, mut justify, mut align, mut text_align) = (None, false, false, false);
     for (name, value) in values {
         match *name {
             a::DISPLAY => display = Some(atom(value.clone())),
+            a::TEXT_ALIGN => text_align = true,
             a::JUSTIFY_CONTENT => justify = true,
             a::ALIGN_ITEMS => align = true,
             _ => {}
@@ -2908,8 +2943,27 @@ fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom
         if display.is_some_and(|x| x == a::BLOCK || x == a::FLOW_ROOT) {
             cs.items = true;
         }
+        // A browser puts the button's lines by its `text-align` (HTML
+        // gives it `center`): a `text-align` set on the button (or in the
+        // type's sheet) moves the content and the place of an absolute
+        // child with no insets (`line_start`). Without one it is centred.
+        // (`at_end`: the line is at the end of the row, None: centred)
+        let rtl = cs.layout.rtl;
+        let at_end = match cs.text.align {
+            _ if !text_align => None,
+            TextAlign::Center => None,
+            TextAlign::Left => Some(rtl),
+            TextAlign::Right => Some(!rtl),
+            TextAlign::End => Some(true),
+            TextAlign::Start | TextAlign::Justify => Some(false),
+        };
+        cs.layout.line_start = text_align.then(|| at_end.map_or(0.5, |end| (end != rtl) as u8 as f32));
         if !justify {
-            cs.layout.justify_content = L::JustifyContent::Center;
+            cs.layout.justify_content = match at_end {
+                None => L::JustifyContent::Center,
+                Some(false) => L::JustifyContent::FlexStart,
+                Some(true) => L::JustifyContent::FlexEnd,
+            };
         }
         if !align {
             cs.layout.align_items = L::AlignItems::Center;
@@ -2921,7 +2975,7 @@ fn button_box<'a>(cs: &mut ComputedStyle, values: impl Iterator<Item = &'a (Atom
 
 /// A form control of a web page that a flex box of the engine shows (the
 /// HTML preset makes `<input type="date">` a `date-picker`, see
-/// `Node::alias`): in a browser the page's `display` sets only how the
+/// `Node::alias`; a `select`): in a browser the page's `display` sets only how the
 /// control sits among its neighbours, not how its insides are laid out.
 /// So `block` and `flow-root` keep it a flex box, block-level; `inline`
 /// and `inline-block` make it an inline flex box.
@@ -3098,7 +3152,9 @@ impl StyleBase {
         style.block = false;
         let reg = ctx.registry();
         let button = reg.find(a::BUTTON).is_some_and(|b| reg.is_a(ty.id, b));
-        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, border_current, button }
+        let control = CONTROLS.iter().any(|c| ctx.lookup_atom(c).and_then(|c| reg.find(c)).is_some_and(|c| reg.is_a(ty.id, c)));
+        let check = [a::CHECKBOX, a::RADIO].iter().any(|&c| reg.find(c).is_some_and(|c| reg.is_a(ty.id, c)));
+        StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, border_current, button, control, check }
     }
 }
 

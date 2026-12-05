@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<link rel="preset" href="html">
+<link rel="preset" href="html" bindings>
 <!-- Spans next to each other in a block (no loose text between them) share
      one line, and a span that starts with a space keeps it: " · Sold out"
      after "Free". Chromium: in the div as in the p, the second span starts

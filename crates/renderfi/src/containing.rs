@@ -192,13 +192,16 @@ impl FrameState {
         let len = inset_len;
         // the box on one axis: (start, size) in the window. `insets` the
         // start and end insets, `m` the margins, `room` the padding box of
-        // the containing block on that axis, `at` and `size` rf-layout's,
-        // `end_wins`: right to left (the end inset wins)
-        let axis = |insets: (L::Dimension, L::Dimension), m: (L::Dimension, L::Dimension), size: L::Dimension, min: L::Dimension, max: L::Dimension, aligned: bool, room: (f32, f32), at: f32, own: f32, end_wins: bool| {
+        // the containing block on that axis, `at` and `own` rf-layout's
+        // start and the size (measured again where it depends on the
+        // block), `k`: with both insets and a size of its own, where the
+        // alignment puts it between them (0 the start, 1 the end; CSS
+        // Align 3), `end_wins`: right to left (the end inset wins)
+        let axis = |insets: (L::Dimension, L::Dimension), m: (L::Dimension, L::Dimension), size: L::Dimension, min: L::Dimension, max: L::Dimension, k: Option<f32>, room: (f32, f32), at: f32, own: f32, end_wins: bool| {
             let (s, e) = (len(insets.0, room.1), len(insets.1, room.1));
             let (ms, me) = (px(m.0), px(m.1));
             let mut w = own;
-            if let (Some(s), Some(e), L::Dimension::Auto, false) = (s, e, size, aligned) {
+            if let (Some(s), Some(e), L::Dimension::Auto, None) = (s, e, size, k) {
                 w = (room.1 - s - e - ms - me).max(0.0);
                 if let Some(max) = len(max, room.1) {
                     w = w.min(max);
@@ -208,6 +211,11 @@ impl FrameState {
                 }
             }
             let start = match (s, e) {
+                (Some(s), Some(e)) if let Some(k) = k => {
+                    // (a box larger than the room stays in the block if it can, start first)
+                    let at = room.0 + s + ms + k * (room.1 - s - e - ms - me - w);
+                    if room.1 - s - e - ms - me < w { at.min(room.0 + room.1 - me - w).max(room.0 + ms) } else { at }
+                }
                 (Some(s), Some(_)) if !end_wins => room.0 + s + ms,
                 (Some(s), None) => room.0 + s + ms,
                 (_, Some(e)) => room.0 + room.1 - e - me - w,
@@ -215,9 +223,42 @@ impl FrameState {
             };
             (start, w)
         };
+        let both = |a: L::Dimension, b: L::Dimension| a != L::Dimension::Auto && b != L::Dimension::Auto;
         let aligned = |a: L::AlignSelf| !matches!(a, L::AlignSelf::Auto | L::AlignSelf::Stretch);
-        let (x, w) = axis((lay.inset.left, lay.inset.right), (lay.margin.left, lay.margin.right), lay.size.width, lay.min_size.width, lay.max_size.width, aligned(lay.justify_self), (pad.x, pad.width), prect.x + from_layout.x, from_layout.width, lay.rtl);
-        let (y, h) = axis((lay.inset.top, lay.inset.bottom), (lay.margin.top, lay.margin.bottom), lay.size.height, lay.min_size.height, lay.max_size.height, aligned(lay.align_self), (pad.y, pad.height), prect.y + from_layout.y, from_layout.height, false);
+        // (`k` of `axis`: both insets, an alignment)
+        let kx = (both(lay.inset.left, lay.inset.right) && aligned(lay.justify_self)).then(|| self_side(lay.justify_self, lay.rtl));
+        let ky = (both(lay.inset.top, lay.inset.bottom) && aligned(lay.align_self)).then(|| self_side(lay.align_self, false));
+        // rf-layout sized the box in the parent: a size that is a percent,
+        // or one as large as the content between both insets, is measured
+        // again in the containing block (CSS: a percent is of the block)
+        let of_block = |size: L::Dimension, min: L::Dimension, max: L::Dimension| [size, min, max].iter().any(|d| matches!(d, L::Dimension::Percent(_) | L::Dimension::Calc(..) | L::Dimension::Expr(_)));
+        let fits = |k: Option<f32>, size: L::Dimension| k.is_some() && size == L::Dimension::Auto;
+        let measure_w = of_block(lay.size.width, lay.min_size.width, lay.max_size.width) || fits(kx, lay.size.width);
+        let measure_h = of_block(lay.size.height, lay.min_size.height, lay.max_size.height) || fits(ky, lay.size.height);
+        let block_room = L::Size { width: Some(pad.width), height: Some(pad.height) };
+        let between = |insets: (L::Dimension, L::Dimension), m: (L::Dimension, L::Dimension), room: f32| (room - len(insets.0, room).unwrap_or(0.0) - len(insets.1, room).unwrap_or(0.0) - px(m.0) - px(m.1)).max(0.0);
+        let avail = L::Size {
+            width: L::AvailableSpace::Definite(between((lay.inset.left, lay.inset.right), (lay.margin.left, lay.margin.right), pad.width)),
+            height: L::AvailableSpace::Definite(between((lay.inset.top, lay.inset.bottom), (lay.margin.top, lay.margin.bottom), pad.height)),
+        };
+        let measure = |known: L::Size<Option<f32>>| {
+            let (w, h) = (f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2));
+            let adapter = Adapter::new(ctx, &self.layouts, &self.vars, &self.sheets, &self.text_cache, self.pixel_scale, fonts, font_set, inputs, types, &self.local, &self.scratch, (w, h), &self.skips, &self.first);
+            // (measured on the side: the kept cache stays as the layout left it)
+            adapter.side(|cache| L::measure_node_known(&&adapter, node, known, block_room, avail, cache))
+        };
+        let own_w = match measure_w {
+            true => measure(L::Size { width: None, height: (!measure_h).then_some(from_layout.height) }).width,
+            false => from_layout.width,
+        };
+        let (x, w) = axis((lay.inset.left, lay.inset.right), (lay.margin.left, lay.margin.right), lay.size.width, lay.min_size.width, lay.max_size.width, kx, (pad.x, pad.width), prect.x + from_layout.x, own_w, lay.rtl);
+        // (a height from the content follows a new width)
+        let stretched_h = both(lay.inset.top, lay.inset.bottom) && ky.is_none() && lay.size.height == L::Dimension::Auto;
+        let own_h = match measure_h || (w != from_layout.width && !stretched_h) {
+            true => measure(L::Size { width: Some(w), height: None }).height,
+            false => from_layout.height,
+        };
+        let (y, h) = axis((lay.inset.top, lay.inset.bottom), (lay.margin.top, lay.margin.bottom), lay.size.height, lay.min_size.height, lay.max_size.height, ky, (pad.y, pad.height), prect.y + from_layout.y, own_h, false);
         let want = L::Rect { x: x - prect.x, y: y - prect.y, width: w, height: h };
         if want != local.rect {
             let room = L::Size { width: Some(pad.width), height: Some(pad.height) };
@@ -406,6 +447,20 @@ impl FrameState {
             cur = parent;
         }
         None
+    }
+}
+
+/// Where `justify-self` or `align-self` value `a` puts an absolute box
+/// between its two insets: 0 the start (left or top), 1 the end, 0.5 the
+/// middle. `rtl`: the box's direction (on the inline axis).
+fn self_side(a: L::AlignSelf, rtl: bool) -> f32 {
+    use L::AlignSelf::*;
+    match a {
+        Center => 0.5,
+        Left => 0.0,
+        Right => 1.0,
+        FlexEnd | SelfEnd | LastBaseline => !rtl as u8 as f32,
+        _ => rtl as u8 as f32,
     }
 }
 

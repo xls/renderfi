@@ -768,3 +768,46 @@ fn the_liquid_glass_card_in_every_skin() {
         }
     }
 }
+
+/// The switches of the widgets demo in the window loop, with the pointer
+/// as the backends send it (a press, a few frames, a release): in every
+/// skin the knob slides over several frames to the place of a switch that
+/// is on, and the picture changes in each of those frames.
+#[test]
+fn a_switch_slides_in_the_window_loop_in_every_skin() {
+    for name in ["default", "harbor", "mono", "slate", "tokyo", "liquid-glass"] {
+        let mut t = T::open("widgets/checkbox");
+        t.skin(name, Scheme::Dark);
+        t.turns(30);
+        let off = t.node("toggle:not([checked]):not([disabled])");
+        let on = t.node("toggle[checked]:not([disabled])");
+        let look = |t: &mut T, toggle: NodeId| {
+            let track = t.ui().context().node(toggle).unwrap().children[0];
+            let knob = t.ui().context().node(track).unwrap().children[0];
+            t.ui().screen_rect(knob).unwrap().x - t.ui().screen_rect(track).unwrap().x
+        };
+        let (start, end) = (look(&mut t, off), look(&mut t, on));
+        let r = t.ui().screen_rect(off).unwrap();
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let window = t.window();
+        let press = |pressed| pf::Event::PointerButton { window, x, y, button: pf::MouseButton::Left, pressed, mods: NONE };
+        t.send([pf::Event::PointerMoved { window, x, y }, press(true)]);
+        t.turns(5);
+        t.send([press(false)]);
+        let (mut xs, mut pictures) = (Vec::new(), Vec::new());
+        for _ in 0..30 {
+            t.turns(1);
+            xs.push(look(&mut t, off));
+            let r = t.ui().screen_rect(off).unwrap();
+            let s = t.ui().render(1280, 720, 1.0);
+            let row = (r.y + r.height / 2.0) as u32;
+            pictures.push((r.x as u32..(r.x + r.width) as u32).map(|x| s.pixel(x, row)).collect::<Vec<u32>>());
+        }
+        assert_eq!(*xs.last().unwrap(), end, "{name}: it ends as a switch that is on: {xs:?}");
+        let moving = xs.iter().filter(|&&x| x > start + 0.5 && x < end - 0.5).count();
+        assert!(moving >= 4, "{name}: the knob slides over several frames: {xs:?}");
+        assert!(xs.windows(2).all(|w| w[1] >= w[0] - 1e-3), "{name}: one way: {xs:?}");
+        // each frame of the slide shows a new picture of the switch
+        assert!(pictures.windows(2).take(moving).all(|w| w[0] != w[1]), "{name}: the picture moves with the knob");
+    }
+}

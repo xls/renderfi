@@ -54,9 +54,10 @@ the gap number of the port that found the difference:
 Nothing in the files is only for renderfi. Two things to know when you
 change them:
 
-- A brace in text starts a value in renderfi markup (`{user.name}`). Text
-  braces are written `&#123;` and `&#125;`, which a browser shows as `{`
-  and `}`.
+- A brace in the text of the page is text, as in the browser (the HTML
+  preset reads braces as bindings only after `<link rel="preset"
+  href="html" bindings>`). The page still writes `&#123;` and `&#125;` in
+  places; both forms show `{` and `}`.
 - The app turns the preset on in code (`ui.use_html_preset()`), so the page
   needs no `<link rel="preset" href="html">`.
 

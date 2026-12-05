@@ -1367,7 +1367,8 @@ impl Ui {
     fn dismiss_last(&mut self, out: &mut Vec<Action>) -> bool {
         match self.dismissable().pop() {
             Some((n, name)) => {
-                out.push(Action { name, event: "dismiss", node: n, target: n, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: None, mods: Modifiers::default(), payload: Value::Null, ..Default::default() });
+                // (`key`: the dismiss came from Escape, not from a press outside)
+                out.push(Action { name, event: "dismiss", node: n, target: n, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: crate::PointerButton::Primary, key: Some(Key::Escape), mods: Modifiers::default(), payload: Value::Null, ..Default::default() });
                 true
             }
             None => false,

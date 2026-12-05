@@ -170,6 +170,22 @@ fn a_dialog_element_is_the_dialog_widget() {
     t.update();
 }
 
+/// As a browser's showModal() dialog: a press outside does not close it;
+/// with `closedby="any"` it does, and with `closedby="none"` Escape does
+/// not.
+#[test]
+fn a_dialog_closes_by_its_closedby() {
+    let page = |by: &str| format!(r#"<link rel="preset" href="html"><div><dialog id="dlg" open modal {by} on-close="closed"><p>Are you sure?</p></dialog></div>"#);
+    let mut t = Test::open(&page(""));
+    assert!(!t.click(rf_testkit::Target::Point(2.0, 2.0)).has("closed"), "a press outside does not close it");
+    let mut t = Test::open(&page(r#"closedby="any""#));
+    assert!(t.click(rf_testkit::Target::Point(2.0, 2.0)).has("closed"), "closedby=any: a press outside closes it");
+    let mut t = Test::open(&page(r#"closedby="none""#));
+    assert!(!t.key(Key::Escape).has("closed"), "closedby=none: Escape does not close it");
+    let mut t = Test::open(&page(""));
+    assert!(t.key(Key::Escape).has("closed"), "Escape closes it");
+}
+
 /// A page of the preset is light like a browser's page: its form controls
 /// have the light colors, unless the page chose the dark side.
 #[test]
@@ -433,15 +449,18 @@ fn widgets_on_a_page_keep_their_boxes() {
     // (the boxes before the preset had browser box-sizing)
     let before = [
         // (a select with padding is its line, the padding and the border high, as in Chromium)
-        ("sel", r#"[("select", 0.0, 46.0, 200.0, 64.0), ("select-text", 21.0, 67.0, 138.0, 22.0), ("svg", 163.0, 70.0, 16.0, 16.0), ("option", 0.0, 46.0, 0.0, 0.0), ("option", 0.0, 46.0, 0.0, 0.0)]"#),
-        ("plain", r#"[("select", 204.0, 66.0, 81.359375, 24.0), ("select-text", 213.0, 67.0, 47.359375, 22.0), ("svg", 264.35938, 70.0, 16.0, 16.0), ("option", 204.0, 66.0, 0.0, 0.0), ("option", 204.0, 66.0, 0.0, 0.0)]"#),
-        ("cb", r#"[("checkbox", 290.0, 42.0, 200.0, 42.0), ("check-box", 311.0, 56.0, 14.0, 14.0), ("svg", 310.0, 55.0, 16.0, 16.0), ("check-label", 290.0, 42.0, 0.0, 0.0)]"#),
+        ("sel", r#"[("select", 0.0, 42.0, 200.0, 64.0), ("select-text", 21.0, 63.0, 138.0, 22.0), ("svg", 163.0, 66.0, 16.0, 16.0), ("option", 0.0, 42.0, 0.0, 0.0), ("option", 0.0, 42.0, 0.0, 0.0)]"#),
+        ("plain", r#"[("select", 204.0, 62.0, 81.359375, 24.0), ("select-text", 213.0, 63.0, 47.359375, 22.0), ("svg", 264.35938, 66.0, 16.0, 16.0), ("option", 204.0, 62.0, 0.0, 0.0), ("option", 204.0, 62.0, 0.0, 0.0)]"#),
+        // (a checkbox with appearance: auto leaves out the padding and the border, as in Chromium: 200 x 13)
+        ("cb", r#"[("checkbox", 290.0, 67.0, 200.0, 13.0), ("check-box", 290.0, 67.0, 13.0, 13.0), ("svg", 288.5, 65.5, 16.0, 16.0), ("check-label", 290.0, 67.0, 0.0, 0.0)]"#),
         // (gap 592: the combo-box and the date picker are their line and border high, and
         // the text of the field starts at the padding, as in a text input)
-        ("combo", r#"[("combo-box", 494.0, 60.0, 182.0, 24.0), ("combo-input", 495.0, 61.0, 160.0, 22.0), ("combo-arrow", 655.0, 63.0, 18.0, 18.0), ("option", 494.0, 60.0, 0.0, 0.0)]"#),
+        // (empty, it sits on the baseline of its line as a field with text does: as the
+        // select before it, as in Chromium)
+        ("combo", r#"[("combo-box", 494.0, 62.0, 182.0, 24.0), ("combo-input", 495.0, 63.0, 160.0, 22.0), ("combo-arrow", 655.0, 65.0, 18.0, 18.0), ("option", 494.0, 62.0, 0.0, 0.0)]"#),
         // (the field has the page's font, as the combo-box has: before gap 592 it was
         // 12 px monospace, so the placeholder was narrower and the line 17 high)
-        ("date", r#"[("date-picker", 0.0, 110.0, 182.0, 26.0), ("date-input", 1.0, 111.0, 160.0, 24.0), ("date-button", 161.0, 114.0, 18.0, 18.0)]"#),
+        ("date", r#"[("date-picker", 0.0, 106.0, 182.0, 26.0), ("date-input", 1.0, 107.0, 160.0, 24.0), ("date-button", 161.0, 110.0, 18.0, 18.0)]"#),
     ];
     for (id, want) in before {
         assert_eq!(format!("{:?}", boxes_under(&t, id)), want, "#{id}");

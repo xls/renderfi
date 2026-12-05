@@ -1940,6 +1940,14 @@ pub(crate) struct FrameState {
     code_moves: crate::animate::CodeMoves,
     /// Nodes that glide to a new place (`transition: layout ...`).
     pub(crate) glides: crate::animate::Glides,
+    /// While nodes glide: the nodes placed in this pass whose size
+    /// changed, with their box before and after (in the window). A child
+    /// of one that kept its bottom or right edge measures its place from
+    /// that edge (see `glide_shift`).
+    glide_parents: FastMap<NodeId, (Rect, Rect)>,
+    /// The children that took the move of their parent's edge in this
+    /// pass (a node placed twice takes it once).
+    glide_shifted: FastSet<NodeId>,
     /// The poses of nodes that motion values move (motion.rs): drawn on
     /// top of their transform and opacity. Empty in most UIs.
     pub(crate) poses: FastMap<NodeId, crate::motion::Pose>,
@@ -3227,6 +3235,8 @@ fn anonymous_item(c: Rect, tl: &rf_text::TextLayout, s: &L::Style) -> Rect {
                 _ => 0,
             };
             let main = if matches!(s.flex_direction, L::FlexDirection::RowReverse | L::FlexDirection::ColumnReverse) { 2 - main } else { main };
+            // (a row starts at the right in right to left)
+            let main = if s.rtl && matches!(s.flex_direction, L::FlexDirection::Row | L::FlexDirection::RowReverse) { 2 - main } else { main };
             match s.flex_direction {
                 L::FlexDirection::Row | L::FlexDirection::RowReverse => (main, align(s.align_items)),
                 _ => (align(s.align_items), main),
@@ -6372,7 +6382,12 @@ impl<'a> Adapter<'a> {
                 let content = content_box(Rect::new(r.x, r.y, r.width, r.height), &cs.layout);
                 top += anonymous_item(content, &text, &cs.layout).y - content.y;
             }
-            // (an empty text has no line: CSS gives it no baseline)
+            // (an empty text has no line: CSS gives it no baseline; but an
+            // empty field has the baseline of its line, as if it held text)
+            let field = || self.ctx.node(node).is_some_and(|n| self.ctx.registry().find(atoms::INPUT).is_some_and(|input| self.ctx.registry().is_a(n.ty, input)));
+            if text.text_len == 0 && text.inlines.is_empty() && let Some(line) = text.lines.first().filter(|_| field()) {
+                return Some(top + line.baseline);
+            }
             if text.text_len == 0 && text.inlines.is_empty() {
                 return None;
             }
@@ -10078,7 +10093,9 @@ impl FrameState {
                     true => self.starting_style(ctx, pass, id, parent, sheet.as_deref()),
                     false => None,
                 };
-                let before = if appears { crate::animate::Before::Starting(start.as_ref()) } else { crate::animate::Before::Last };
+                // (a node with no transitions before: from the style it was shown with)
+                let shown = self.layouts[i].as_ref().or_else(|| self.before.get(i)?.as_ref()).filter(|l| l.id == id && !l.hidden).map(|l| &*l.style);
+                let before = if appears { crate::animate::Before::Starting(start.as_ref()) } else { crate::animate::Before::Last(shown) };
                 // (the size in the box that `width` and `height` measure)
                 let content_box = cs.layout.content_box;
                 let last = self
@@ -11619,6 +11636,10 @@ impl FrameState {
     /// with it: its children). `rebuild`: the nodes to build again.
     fn place_nodes(&mut self, env: &PlaceEnv, root: NodeId, todo: &[NodeId], rebuild: &mut FastSet<NodeId>) {
         let ctx = env.ctx;
+        if !self.glide_parents.is_empty() {
+            self.glide_parents.clear();
+            self.glide_shifted.clear();
+        }
         // (node, the point its local box is measured from)
         let mut stack: Vec<(NodeId, f32, f32)> = Vec::new();
         for &id in todo {
@@ -12178,6 +12199,24 @@ impl FrameState {
         (off.0 - dx, off.1 - dy)
     }
 
+    /// How far the place of `id` in its parent moves only because the
+    /// parent grew or shrank at its top or left side (the parent kept its
+    /// bottom or right edge where it was: a stack held at the bottom of
+    /// the window): for a layout glide, the place is measured from the edge
+    /// that stayed. So a child of such a stack glides when it moves on
+    /// screen, and stays still when only its offset from the top changed.
+    fn glide_shift(&mut self, ctx: &Context, id: NodeId) -> (f32, f32) {
+        let Some((was, now)) = ctx.node(id).and_then(|n| n.parent).and_then(|p| self.glide_parents.get(&p)) else { return (0.0, 0.0) };
+        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        // (kept the end edge, moved the start one: the size change is at the start)
+        let shift = |s0: f32, e0: f32, s1: f32, e1: f32| if !near(s0, s1) && near(e0, e1) { (e1 - s1) - (e0 - s0) } else { 0.0 };
+        let d = (shift(was.x, was.x + was.width, now.x, now.x + now.width), shift(was.y, was.y + was.height, now.y, now.y + now.height));
+        if d == (0.0, 0.0) || !self.glide_shifted.insert(id) {
+            return (0.0, 0.0);
+        }
+        d
+    }
+
     /// Give `id` its place in the window: its local box from (px, py).
     /// A node in `rebuild` (or never placed) also gets its text, image and
     /// sizes made again. A node that moved hands the move on to its
@@ -12205,7 +12244,11 @@ impl FrameState {
         // (a node with `transition: layout`: a new place in its parent starts a glide)
         if !self.glides.is_empty() && {
             let flow = !matches!(nl.style.layout.position, L::Position::Absolute | L::Position::Fixed);
-            self.glides.moved(id, [l.rect.x, l.rect.y, l.rect.width, l.rect.height], flow, inputs.now, inputs.reduced_motion)
+            let shift = self.glide_shift(ctx, id);
+            if nl.placed && (rect.width, rect.height) != (nl.rect.width, nl.rect.height) {
+                self.glide_parents.insert(id, (nl.rect, rect));
+            }
+            self.glides.moved(id, [l.rect.x, l.rect.y, l.rect.width, l.rect.height], shift, flow, inputs.now, inputs.reduced_motion)
         } {
             self.kept.touch(id);
         }
@@ -14642,6 +14685,27 @@ impl FrameState {
                         self.column_rules(&mut dl, ctx, id, l, off, with_opacity(rule.color, op), rule.width, rule.line);
                     }
                     // text, and the selection, composition and caret of the edited field
+                    // (an HTML element of a web page cuts its own text by its
+                    // `overflow`, as the content of any box: a `<p>` or a block
+                    // span with `overflow: hidden`. Only lines that run out of
+                    // the content box are cut: a text that fits keeps the ink
+                    // of its glyphs at its edges, and one line higher than its
+                    // box is not cut either. The text nodes of widgets keep
+                    // their text as before: their own parts cut it)
+                    let runs_out = l.text.as_ref().filter(|_| !l.is_span && l.style.paint.clip | (l.style.scroll.axes != 0)).is_some_and(|t| {
+                        let (w, h) = if l.style.text.vertical() { (t.height, t.width) } else { (t.width, t.height) };
+                        w > l.content.width + 0.5 || (t.lines.len() > 1 && h > l.content.height + 0.5)
+                    }) && ctx.node(id).and_then(|n| ctx.registry().get(n.ty)).and_then(|t| ctx.atom_name(t.name)).is_some_and(|n| crate::html::is_element(&n) && &*n != "text");
+                    let own_clip = match runs_out && l.style.paint.clip {
+                        true => {
+                            let (clip, radii) = crate::deco::child_clip(ps, &r);
+                            Some(dl.push_clip_radii(clip, &radii))
+                        }
+                        false => axis_clip(l, &r).filter(|_| runs_out).map(|c| {
+                            dl.push_clip(c, 0.0);
+                            false
+                        }),
+                    };
                     if l.text.is_some() && l.style.text.vertical() {
                         // vertical text: its horizontal lines, turned into the box
                         let c = l.content;
@@ -14650,6 +14714,9 @@ impl FrameState {
                         dl.pop_transform();
                     } else {
                         crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, crate::textfield::TextAt { at: (l.content.x, l.content.y), off }, op, !snapping);
+                    }
+                    if let Some(layered) = own_clip {
+                        dl.pop_clip_radii(layered);
                     }
                     // a canvas: the app's drawing, in its content box
                     if !drawings.is_empty()
@@ -15159,6 +15226,10 @@ impl FrameState {
             }
             if !self.sticky.is_empty() && self.sticky.contains(&id) {
                 off = self.sticky_off(ctx, scroll, id, l, off);
+            }
+            // a layout glide: drawn this far from its place (as `display_list`)
+            if !self.glides.is_empty() && let Some(g) = self.glides.offset(id) {
+                off = (off.0 - g.0, off.1 - g.1);
             }
             match self.placement(ctx, scroll, id, l, off) {
                 None => {}

@@ -22,7 +22,7 @@
 
 pub mod form;
 pub mod history;
-pub mod pattern;
+pub use renderfi::pattern;
 pub mod undo;
 
 pub use form::{Forms, Message};

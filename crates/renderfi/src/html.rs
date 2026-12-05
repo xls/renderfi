@@ -48,11 +48,12 @@ pub(crate) const SHEET: &str = "preset:html";
 /// for the date, time and number fields and the combo-box, and the text
 /// of their inner field starts where the page's padding ends, as in a
 /// text input (`--rf-date-input-padding: 1px 0`: Chromium's date field
-/// has 1 px above and below its text).
+/// has 1 px above and below its text). `--rf-check-height: auto`: a
+/// checkbox and a radio are as tall as their 13 px box.
 const STYLES: &str = "
 @layer preset-html {
-  :root { font-size: 16px; line-height: normal; color: black; user-select: text; --rf-select-height: auto;
-    --rf-field-height: auto; --rf-combo-input-padding: 0; --rf-date-input-padding: 1px 0 }
+  :root { font-size: 16px; line-height: normal; color-scheme: light; color: light-dark(black, white); background-color: light-dark(transparent, #121212); user-select: text; --rf-select-height: auto;
+    --rf-field-height: auto; --rf-combo-input-padding: 0; --rf-date-input-padding: 1px 0; --rf-check-height: auto }
   head, title, meta, base, template, noscript, area, track, colgroup, col, optgroup { display: none }
   html, body, div, section, header, footer, nav, main, article, aside, address, hgroup, search, blockquote, figure, figcaption, ul, ol, menu, dl, dt, dd, p, h1, h2, h3, h4, h5, h6, pre, hr, fieldset, details, summary { display: block }
   body { margin: 8px }
@@ -116,7 +117,13 @@ const STYLES: &str = "
   iframe:not([height-hint]) { height: 150px }
   hidden-input { display: none !important }
   file-input { padding: 1px 6px; border-width: 1px; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; white-space: nowrap }
-  progress, meter { width: 10em; height: 1em }
+  progress { width: 10em; --rf-progress-height: 1em }
+  progress[optimum] { width: 5em; --rf-progress-track: #efefef; --rf-meter-optimum: #107c10; --rf-meter-suboptimum: #ffb900; --rf-meter-even-less-good: #d83b01 }
+  checkbox::part(box), radio::part(circle) { width: 13px; height: 13px }
+  number-field::part(value) { text-align: start }
+  number-field::part(dec) { order: 1 }
+  number-field::part(inc) { order: 2 }
+  slider { width: 129px; height: 16px; margin: 2px; box-sizing: content-box }
 }
 ";
 
@@ -200,6 +207,10 @@ pub(crate) struct Html {
     blocks: FastSet<TypeId>,
     /// The type of `button` (the preset's or the widget of rf-widgets).
     pub(crate) button: Option<TypeId>,
+    /// A page said `<link rel="preset" href="html" bindings>`: braces in
+    /// the text of the markup loaded from then on (its component files
+    /// too) are bindings.
+    bindings: bool,
     /// Types that sit in a line of text: the inline text nodes, images and fields.
     inline: FastSet<TypeId>,
     li: TypeId,
@@ -246,6 +257,12 @@ pub(crate) struct Html {
     pub(crate) first: Vec<(NodeId, (Atom, Value))>,
     /// The root that was given a color scheme (`light_page`).
     scheme_root: NodeId,
+    /// The validity of the page's fields (html_validity.rs).
+    pub(crate) validity: crate::html_validity::Validity,
+    /// The class of the scheme the preset gave the root (`light`, `dark`).
+    scheme_class: Option<&'static str>,
+    /// The page or the app chose the scheme's class itself.
+    scheme_chosen: bool,
 }
 
 /// Indexes into `Html::table`.
@@ -386,6 +403,10 @@ impl Ui {
             autofocus: None,
             first: Vec::new(),
             scheme_root: NodeId::NULL,
+            validity: Default::default(),
+            scheme_class: None,
+            scheme_chosen: false,
+            bindings: false,
         }));
         let mut styles = if had_dialog { STYLES.to_string() } else { format!("{STYLES}{DIALOG_STYLES}") };
         if !had_widgets {
@@ -422,6 +443,19 @@ impl Ui {
     /// True when [`Ui::use_html_preset`] was called (or markup asked for it).
     pub fn html_preset(&self) -> bool {
         cfg!(feature = "html-preset") && self.html.is_some()
+    }
+
+    /// Braces in the text of HTML markup are bindings (a page said
+    /// `<link rel="preset" href="html" bindings>`).
+    pub(crate) fn html_bindings(&self) -> bool {
+        self.html.as_ref().is_some_and(|h| h.bindings)
+    }
+
+    /// From now on braces in the text of HTML markup are bindings.
+    pub(crate) fn set_html_bindings(&mut self) {
+        if let Some(h) = self.html.as_mut() {
+            h.bindings = true;
+        }
     }
 
     /// A node for an element of an HTML page that no type has (`x-foo`,
@@ -847,14 +881,38 @@ impl Ui {
     }
 
     /// A page of the preset is light, like a browser's page: its root gets
-    /// the class `light` (the widgets' light colors) unless the page chose
-    /// a side with the class `dark` or `light` (`skin::set_scheme` does).
-    /// Done once for each root.
+    /// the class `light` (the widgets' light colors), or `dark` when the
+    /// page's color scheme is dark (`color-scheme: dark` on the root, or
+    /// `light dark` and the app is dark), so every form control follows
+    /// it as in a browser. Not when the page or the app chose a side with
+    /// the class `dark` or `light` (`skin::set_scheme` does).
     fn light_page(&mut self, h: &mut Html) -> bool {
-        let Some(root) = self.ctx.root().filter(|&r| r != h.scheme_root) else { return false };
-        h.scheme_root = root;
-        let chosen = self.has_class(root, "dark") || self.has_class(root, "light");
-        !chosen && self.add_class(root, "light").is_ok()
+        let Some(root) = self.ctx.root() else { return false };
+        if root != h.scheme_root {
+            h.scheme_root = root;
+            h.scheme_class = None;
+            h.scheme_chosen = self.has_class(root, "dark") || self.has_class(root, "light");
+        }
+        // (a class of ours that is gone: the app chose a side; read with
+        // no allocation, this runs after every update)
+        let has = |c: &str| self.ctx.get_set(root, atoms::CLASS).and_then(Value::as_str).is_some_and(|s| s.split_whitespace().any(|x| x == c));
+        if h.scheme_class.is_some_and(|c| !has(c)) {
+            h.scheme_chosen = true;
+        }
+        if h.scheme_chosen {
+            return false;
+        }
+        let app_dark = self.preferred_color_scheme() == crate::ColorScheme::Dark;
+        let dark = self.frame.layout(root).map(|l| &l.style.text).is_some_and(|t| if t.rare != 0 { t.rare().dark(app_dark) } else { app_dark });
+        let want = if dark { "dark" } else { "light" };
+        if h.scheme_class == Some(want) {
+            return false;
+        }
+        if let Some(old) = h.scheme_class {
+            let _ = self.remove_class(root, old);
+        }
+        h.scheme_class = Some(want);
+        self.add_class(root, want).is_ok()
     }
 
     /// Before an update: give the cells of the tables their places. All

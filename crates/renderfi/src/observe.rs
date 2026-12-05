@@ -930,12 +930,8 @@ impl Ui {
     /// and the root that clips, then by the view.
     fn measure_view(&self, node: NodeId, root: Option<NodeId>, view: Option<Bounds>, scroll_margin: &[Margin; 4]) -> View {
         let none = View { bounding: Rect::default(), inter: Rect::default(), ratio: 0.0, hit: false };
-        if !self.frame.is_displayed(&self.ctx, node) || self.frame.in_skipped(&self.ctx, node) {
-            return none;
-        }
-        let Some(l) = self.frame.layout(node) else { return none };
+        let Some(bounding) = self.bounding_of(node) else { return none };
         let scroll = &self.input.scroll;
-        let bounding = self.frame.rect_to_screen(&self.ctx, scroll, node, l.rect);
         let Some(view) = view else { return View { bounding, ..none } };
         let mut inter = bounds_of(bounding);
         let mut cur = node;
@@ -978,6 +974,16 @@ impl Ui {
             (true, false) => 1.0,
         };
         View { bounding, inter: inter_rect, ratio, hit }
+    }
+
+    /// The box of `node` on screen (`getBoundingClientRect`): None when it
+    /// is not shown (an entry then has an empty box, as on the web).
+    fn bounding_of(&self, node: NodeId) -> Option<Rect> {
+        if !self.frame.is_displayed(&self.ctx, node) || self.frame.in_skipped(&self.ctx, node) {
+            return None;
+        }
+        let l = self.frame.layout(node)?;
+        Some(self.frame.rect_to_screen(&self.ctx, &self.input.scroll, node, l.rect))
     }
 
     /// One intersection observer: look at the groups of children near the
@@ -1111,8 +1117,11 @@ impl Ui {
                                 })
                     };
                     let v = if *seen != Seen::NEW && (away || gone()) {
-                        // (out of view: no need to measure)
-                        View { bounding: Rect::default(), inter: Rect::default(), ratio: 0.0, hit: false }
+                        // (out of view: no need to measure what is in view;
+                        // a node that leaves the view gets an entry, with
+                        // its box)
+                        let bounding = if *seen != Seen::OUT { self.bounding_of(c).unwrap_or_default() } else { Rect::default() };
+                        View { bounding, inter: Rect::default(), ratio: 0.0, hit: false }
                     } else {
                         checked += 1;
                         self.measure_view(c, root, view, &scroll_margin)

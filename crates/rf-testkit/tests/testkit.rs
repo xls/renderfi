@@ -80,7 +80,7 @@ fn text_finds_the_written_and_the_shown_text() {
 /// inline element.
 #[test]
 fn bound_text_in_an_inline_element_reads() {
-    let page = r#"<link rel="preset" href="html"><html><body>
+    let page = r#"<link rel="preset" href="html" bindings><html><body>
         <div id="a"><i>Accuracy</i><b>{v}</b></div>
         <div id="b"><b>static</b></div>
         <p id="c">{v}</p>
@@ -110,7 +110,7 @@ fn bound_text_in_an_inline_element_reads() {
 /// the whole style again).
 #[test]
 fn a_style_binding_that_turns_empty_clears_the_style() {
-    let page = r#"<link rel="preset" href="html"><html><body>
+    let page = r#"<link rel="preset" href="html" bindings><html><body>
       <div id="a" style={off ? "display: none" : ""}>empty after</div>
       <div id="b" style={off ? "display: none" : "display: block"}>a value after</div>
     </body></html>"#;
@@ -130,7 +130,7 @@ fn a_style_binding_that_turns_empty_clears_the_style() {
 /// `text-transform`.
 #[test]
 fn an_inline_element_has_its_own_text() {
-    let page = r#"<link rel="preset" href="html"><html><body>
+    let page = r#"<link rel="preset" href="html" bindings><html><body>
       <button on-click="pick"><b class="rank">{rank}</b> <span class="name">Ada</span></button>
       <div class="top"><span class="title">Seasons</span></div>
       <p>Before <a class="more" href="x">read more</a> after <em class="up" style="text-transform: uppercase">loud</em></p>

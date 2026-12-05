@@ -1,14 +1,23 @@
-<!-- Gap 604, the boxes of a checkbox and a range input that a page's `input` rule styles (the rule reaches them now).
+<!-- Gap 604, the boxes of a checkbox, a radio and a range input that a page's `input` rule styles (the rule reaches them now).
      Chromium (the same page, 400 px wide):
        #cb    [0 0 13x13]     border 0px, padding 0px: a checkbox with appearance: auto ignores the page's border and
                               padding (Chromium's theme resets them); with appearance: none it takes them
        #range [0 13 153x40]   border 2px, padding 10px around a 129 x 16 track
-     renderfi: the checkbox takes the border and the padding (a 37 px box), and the slider keeps the skin's height (24). -->
+       #cbn   [0 53 24x24]    appearance: none: border 2px, padding 10px around nothing
+       #rn    [0 77 13x13]    a radio: as the checkbox
+       #rnn   [0 90 24x24]    a radio with appearance: none
+       #r2    [2 116 129x16]  a range input with no page rule: 129 x 16 and a margin of 2 px
+     renderfi: the checkbox took the border and the padding (a 37 px box), and the slider kept the skin's height (24). -->
 <link rel="preset" href="html">
 <body style="margin: 0">
 <style>
-  input { border: 2px solid red; padding: 10px; font: 16px serif; margin: 0; display: block }
+  input:not(#r2) { border: 2px solid red; padding: 10px; font: 16px serif; margin: 0; display: block }
+  .none { appearance: none }
 </style>
 <input id="cb" type="checkbox" checked>
 <input id="range" type="range">
+<input id="cbn" class="none" type="checkbox" checked>
+<input id="rn" type="radio" checked>
+<input id="rnn" class="none" type="radio">
+<div><input id="r2" type="range"></div>
 </body>

@@ -82,6 +82,10 @@ pub struct ParseOptions {
     /// skipped. A `<link rel="preset" href="html">` in the text turns this
     /// on for what follows it.
     pub html: bool,
+    /// HTML only: `{...}` in text is a binding, as in renderfi markup
+    /// (`<link rel="preset" href="html" bindings>` turns this on for what
+    /// follows it). Without it a brace in the text of an HTML page is text.
+    pub bindings: bool,
     /// Checks a value against the syntax of an `@property` rule. With it,
     /// an `initial-value` that does not fit the syntax is an error. This
     /// crate cannot read colors or lengths: the engine gives the check.
@@ -372,6 +376,9 @@ pub struct Document {
     /// `<link rel="preset" href="html">`: the document uses the HTML
     /// element names. The engine turns its HTML preset on.
     pub html: bool,
+    /// `<link rel="preset" href="html" bindings>`: braces in the text of
+    /// the HTML page are bindings ([`ParseOptions::bindings`]).
+    pub bindings: bool,
     /// `<script>` elements, in document order (not in `nodes`). The parser
     /// runs nothing; a script host of the app does (the engine's `script`
     /// module).

@@ -488,7 +488,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
             f("max", f64::MAX, "Largest value."),
             f("step", 0.1, "Change per arrow click or key press."),
             f("speed", 0.0, "Change per pixel of dragging. 0: step / 4."),
-            prop("precision", Kind::Int, 3, "Digits after the point."),
+            prop("precision", Kind::Int, 3, "Digits after the point. -1: as many as the value needs (5, 0.25), as a web page's number input."),
             s("unit", "Text after the number, like '°' or ' m'."),
             prop("readonly", Kind::Bool, false, "Like a readonly input: the number shows, and its text can be selected and copied, but the user cannot change it (no dragging, typing, arrows or keys)."),
             prop("focus-host", Kind::Bool, true, "The field keeps :focus and :focus-visible while its number is typed in (its `number-editor` part matches no :focus rule)."),
@@ -1062,6 +1062,10 @@ impl Widgets {
             }
             // a press on the backdrop of a modal drawer closes it
             Input::PointerDown { x, y, .. } if self.drawer_backdrop_press(ui, *x, *y) => {
+                return std::mem::take(&mut self.out);
+            }
+            // a press outside a dialog with closedby="any" closes it
+            Input::PointerDown { x, y, .. } if self.dialog_outside_press(ui, *x, *y) => {
                 return std::mem::take(&mut self.out);
             }
             Input::PointerDown { .. } => {
