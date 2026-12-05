@@ -298,6 +298,48 @@ fn a_small_glass_turns_dark_once_and_a_large_one_never() {
     assert!(!dark(&ui, "button"));
 }
 
+/// The first frame of a glass already looks as it settles: before any
+/// renderer measured its backdrop, `prepare_frame` guesses the numbers
+/// from the display list. A small glass over a dark page is dark (its
+/// tint, `:glass-dark` and its light text) in that frame, and its shadow
+/// follows the backdrop; the frames after it draw the same picture. (It
+/// was drawn light, with dark text, until the numbers came back.)
+#[test]
+fn the_first_frame_shows_the_glass_as_it_settles() {
+    for (back, dark_glass) in [("#101418", true), ("#f4f4f4", false)] {
+        let page = format!(r#"<box id="page" style="width: 400; height: 300; background-color: {back}"><box id="button" class="g" style="width: 80; height: 32"><text id="label" text="Go"/></box></box>"#);
+        // (the text's colour has a transition: in the first frame it does
+        // not fade from the colour it has on light glass)
+        let css = format!("{FLIP_CSS} .g {{ transition: color 200ms }}");
+        let mut ui = ui_with(&css, &page);
+        let flat = ui.prepare_frame(400.0, 300.0).0.flatten();
+        let glass: Vec<&Glass> = flat.cmds.iter().filter_map(|c| if let Cmd::Glass(g) = c { Some(&**g) } else { None }).collect();
+        assert_eq!(glass.len(), 1);
+        let tint = if dark_glass { crate::glass::DARK_TINT } else { crate::glass::LIGHT_TINT };
+        assert_eq!(glass[0].tint, tint, "{back}: the tint of the first frame");
+        assert_eq!(dark(&ui, "button"), dark_glass, "{back}: :glass-dark in the first frame");
+        let text = if dark_glass { "rgb(240, 240, 240)" } else { "rgb(16, 16, 16)" };
+        assert_eq!(ui.computed_text(ui.find("label").unwrap(), "color").as_deref(), Some(text), "{back}: the text in the first frame");
+        assert!(!ui.is_animating(), "{back}: nothing moves");
+        let shadow = flat.cmds.iter().find_map(|c| if let Cmd::BoxShadow(s) = c { Some(s.color >> 24) } else { None }).unwrap();
+        assert_ne!(shadow, 0x40, "{back}: the shadow follows the backdrop in the first frame");
+        // on the CPU: the first picture is the one the glass settles at
+        let mut ui = ui_with(&css, &page);
+        let mut target = rf_render::Surface::new(400, 300);
+        ui.render_into(&mut target, 1.0);
+        let first: Vec<u32> = (0..300).flat_map(|y| (0..400).map(move |x| (x, y))).map(|(x, y)| target.pixel(x, y)).collect();
+        for i in 0..30 {
+            ui.set_time(0.02 * (i + 1) as f64);
+            if ui.needs_render(400.0, 300.0) {
+                ui.render_into(&mut target, 1.0);
+            }
+        }
+        assert!(!ui.is_animating());
+        let differ = (0..300).flat_map(|y| (0..400).map(move |x| (x, y))).zip(&first).filter(|&((x, y), p)| *p != target.pixel(x, y)).count();
+        assert_eq!(differ, 0, "{back}: the first frame and the settled one differ in {differ} pixels");
+    }
+}
+
 #[test]
 fn the_shadow_is_stronger_over_text_than_over_a_plain_light_page() {
     use crate::glass::shadow_factor;

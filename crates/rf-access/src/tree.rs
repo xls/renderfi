@@ -10,24 +10,11 @@
 //! ([`Snapshot::table`]) and text geometry ([`TextGeometry`]).
 
 use crate::text::{TextGeometry, char_count};
-use renderfi::{AccessNode, NodeId, Rect, Relation, TableInfo, TextBlock, Ui, Value};
+use renderfi::{AccessNode, Rect, Relation, TableInfo, TextBlock, Ui, Value};
 use rf_util::FastMap;
 use std::sync::Arc;
 
-/// Names one accessible object: a node, or a part inside a native widget
-/// (`part` is the id the widget gave it; 0 for the node itself).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct AccessId {
-    pub node: NodeId,
-    pub part: u64,
-}
-
-impl AccessId {
-    /// The node itself.
-    pub fn node(node: NodeId) -> AccessId {
-        AccessId { node, part: 0 }
-    }
-}
+pub use renderfi::AccessId;
 
 /// One accessible node.
 #[derive(Clone, Debug, PartialEq)]
@@ -681,6 +668,7 @@ fn children_change(parent: AccessId, old: &[AccessId], new: &[AccessId]) -> Chan
 #[cfg(test)]
 mod tests {
     use super::*;
+    use renderfi::NodeId;
 
     fn ids(v: &[u64]) -> Vec<AccessId> {
         v.iter().map(|&i| AccessId { node: NodeId(1), part: i }).collect()

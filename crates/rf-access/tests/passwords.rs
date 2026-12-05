@@ -139,6 +139,14 @@ fn readonly_fields_and_passwords_keep_their_text() {
     assert!(copy(&mut ui, "pass", ClipboardOp::Copy).is_empty());
     assert!(copy(&mut ui, "pass", ClipboardOp::Cut).is_empty());
     assert_eq!(text(&ui, "pass"), "hidden");
+    assert!(ui.take_clipboard_requests().is_empty(), "nothing of the password went to the clipboard");
+    // a plain field: as the copy key, a request of the UI for the clipboard
+    assert!(copy(&mut ui, "user", ClipboardOp::Copy).is_empty());
+    let clips = ui.take_clipboard_requests();
+    assert!(matches!(clips.as_slice(), [renderfi::ClipboardRequest::Set { clip, .. }] if clip.text == "sho"), "{clips:?}");
+    // an app that serves the clipboard itself (the keys off) gets an action
+    ui.set_clipboard_keys(false);
+    assert!(copy(&mut ui, "pass", ClipboardOp::Copy).is_empty());
     let a = copy(&mut ui, "user", ClipboardOp::Copy);
     assert_eq!(a.iter().map(|a| (&*a.name, a.event)).collect::<Vec<_>>(), [(rf_access::CLIPBOARD, "copy")]);
 }

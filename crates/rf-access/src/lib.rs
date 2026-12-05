@@ -66,7 +66,7 @@ mod backend;
 pub mod text;
 pub mod tree;
 
-use renderfi::{Action, Input, Key, Modifiers, NodeId, Ui, Value};
+use renderfi::{Action, Input, Ui};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use rf_util::time::Instant;
@@ -83,24 +83,11 @@ pub type WindowKey = u64;
 /// The window of the calls without a window ([`Bridge::update`], ...).
 pub const MAIN: WindowKey = 0;
 
-/// The name of the action that asks the app to copy, cut or paste for a
-/// screen reader ([`Request::Clipboard`]): its `event` is "copy", "cut" or
-/// "paste", the text to copy is selected in the field, and a paste goes
-/// in place of the selection. The app owns the clipboard, as for keys.
-pub const CLIPBOARD: &str = "access:clipboard";
-
-/// The `event` of the action a screen reader's new value for a slider or
-/// number field makes ([`Request::SetValue`]): it goes to the node's
-/// `on-key` handler (rf-widgets handles it), or else its `on-change`
-/// handler, with the number in `payload`.
-pub const SET_VALUE: &str = "set-value";
-
-/// The `event` of the action a screen reader's "open" of a tree item
-/// makes ([`Request::Expand`]): it goes to the item's `on-click` handler
-/// (the rf-widgets tree-view handles it). Closing is [`COLLAPSE`].
-pub const EXPAND: &str = "expand";
-/// See [`EXPAND`].
-pub const COLLAPSE: &str = "collapse";
+// What a screen reader asks and the names of the actions it makes are
+// renderfi's (`renderfi::access_request`): the UI carries a request out
+// as input (`Input::Access`).
+pub use renderfi::access_request::{COLLAPSE, CLIPBOARD, ClipboardOp, EXPAND, SET_VALUE};
+pub use renderfi::access_request::AccessRequest as Request;
 
 /// How to start a bridge.
 #[derive(Clone, Debug, Default)]
@@ -127,24 +114,6 @@ impl Options {
     }
 }
 
-/// What the clipboard should do for a screen reader (see [`CLIPBOARD`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClipboardOp {
-    Copy,
-    Cut,
-    Paste,
-}
-
-impl ClipboardOp {
-    pub fn event(self) -> &'static str {
-        match self {
-            ClipboardOp::Copy => "copy",
-            ClipboardOp::Cut => "cut",
-            ClipboardOp::Paste => "paste",
-        }
-    }
-}
-
 /// The OS window behind a window of the bridge. The backends that answer
 /// in the process need it: UIA answers `WM_GETOBJECT` of the `HWND`,
 /// NSAccessibility answers through the window's content view. rf-app
@@ -161,38 +130,6 @@ pub enum Native {
     AppKit { view: usize, window: usize },
     /// The canvas of a web page (one per page).
     Web,
-}
-
-/// What a screen reader asked the app to do. Text offsets are characters.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Request {
-    /// Press or toggle: a click without the pointer.
-    Click(AccessId),
-    /// Move the keyboard focus there (a field starts editing).
-    Focus(AccessId),
-    /// Replace the text of a field.
-    SetText(AccessId, String),
-    /// An action of a part inside a native widget, by the widget's own
-    /// name ("select", "increment"...).
-    Part(AccessId, &'static str),
-    /// A new value for a slider or number field (see [`SET_VALUE`]).
-    SetValue(AccessId, f64),
-    /// Select characters `start..end` of a field; equal: move the caret.
-    Select(AccessId, usize, usize),
-    /// Replace characters `start..end` of a field's text: an insert when
-    /// they are equal, a delete when the text is empty.
-    Edit(AccessId, usize, usize, String),
-    /// Copy or cut characters `start..end`, or paste at `start` (see
-    /// [`CLIPBOARD`]).
-    Clipboard(AccessId, ClipboardOp, usize, usize),
-    /// Scroll every container around the node so that it shows.
-    ScrollIntoView(AccessId),
-    /// One step up (true) or down (false) of a slider or spin button, as
-    /// the arrow keys do. (A scroll bar takes a new value instead.)
-    Step(AccessId, bool),
-    /// Open (true) or close (false) a tree item, a combo box, an
-    /// accordion section.
-    Expand(AccessId, bool),
 }
 
 /// What the UI thread sends to a backend.
@@ -368,6 +305,13 @@ impl Bridge {
         }
     }
 
+    /// Queues a request for window `key`, as the system's screen reader
+    /// would send it: for tests without a screen reader. The next
+    /// [`Window::requests`] (or `actions`) of that window gives it.
+    pub fn ask(&self, key: WindowKey, request: Request) {
+        let _ = self.link.requests.send((key, request));
+    }
+
     /// True while a screen reader listens.
     pub fn is_active(&self) -> bool {
         self.link.active.load(Ordering::Acquire)
@@ -529,20 +473,23 @@ impl Window<'_> {
         let key = self.state().key;
         let b = &mut *self.bridge;
         b.waiting.extend(b.requests.try_iter());
-        let (mine, rest) = std::mem::take(&mut b.waiting).into_iter().partition(|(k, _)| *k == key);
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut b.waiting).into_iter().partition(|(k, _)| *k == key);
         b.waiting = rest;
+        if !mine.is_empty() {
+            // (the next snapshot goes out at once, as after input)
+            self.state().asked = true;
+        }
         mine.into_iter().map(|(_, r)| r).collect()
     }
 
     /// Applies the requests for this window that came since the last call
     /// and returns the actions they caused (see [`apply`]). The next
-    /// snapshot then goes out at once, as after input.
+    /// snapshot then goes out at once, as after input. An app whose input
+    /// goes through code of its own first takes [`Window::requests`] and
+    /// gives each there as `Input::Access` (rf-app's
+    /// `AppWindow::access_actions` does).
     pub fn actions(&mut self, ui: &mut Ui) -> Vec<Action> {
-        let rs = self.requests();
-        if !rs.is_empty() {
-            self.state().asked = true;
-        }
-        rs.into_iter().flat_map(|r| apply(ui, r)).collect()
+        self.requests().into_iter().flat_map(|r| apply(ui, r)).collect()
     }
 
     /// The window closed: its frame goes away.
@@ -552,149 +499,12 @@ impl Window<'_> {
     }
 }
 
-/// Carries out a request on `ui`, as the user would by hand. Returns the
-/// actions it caused (a click's `on-click`, a field's `on-change`, a
-/// [`CLIPBOARD`] or [`SET_VALUE`] action), for the app to handle like
-/// those from [`Ui::input`] (with rf-widgets: give them to
-/// `Widgets::handle` first).
+/// Carries out a request on `ui`, as the user would by hand: the same as
+/// `ui.input(Input::Access(request))`. Returns the actions it caused (a
+/// click's `on-click`, a field's `on-change`, a [`CLIPBOARD`] or
+/// [`SET_VALUE`] action), for the app to handle like those from
+/// [`Ui::input`]. An app whose input goes through code of its own first
+/// (rf-app's `WindowUi::input`) gives it `Input::Access` there.
 pub fn apply(ui: &mut Ui, request: Request) -> Vec<Action> {
-    match request {
-        // a native widget's part acts through the widget, which may make actions
-        Request::Part(id, action) => part_action(ui, id, action),
-        Request::Click(id) => ui.activate(id.node),
-        Request::Focus(id) => {
-            ui.focus(Some(id.node));
-            Vec::new()
-        }
-        // As a paste over the whole text: the field's `on-change` action
-        // comes as for typing (renderfi sends it for each change of the
-        // text; there is no separate commit event), max-length and
-        // readonly hold, and undo takes it back in one step. A browser's
-        // autofill does the same (an input event, then change). The same
-        // text again changes nothing and makes no action.
-        Request::SetText(id, text) => {
-            let n = id.node;
-            ui.focus(Some(n));
-            if ui.editing() != Some(n) {
-                return Vec::new();
-            }
-            let old = match ui.get(n, "text") {
-                Ok(Value::String(s)) => s.to_string(),
-                _ => String::new(),
-            };
-            if old == text {
-                return Vec::new();
-            }
-            // (not a select-all key: those differ between systems)
-            ui.select_text(n, 0, old.len());
-            ui.insert_text(&text)
-        }
-        // a scroll bar (or a native widget's part with a number) takes the value itself
-        Request::SetValue(id, v) if id.part != 0 => {
-            if ui.access_set_value(id.node, id.part, v) {
-                ui.take_actions()
-            } else {
-                Vec::new()
-            }
-        }
-        Request::SetValue(id, v) => {
-            let handler = |p: &str| ui.get(id.node, p).ok().and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(Arc::<str>::from));
-            match handler("on-key").or_else(|| handler("on-change")) {
-                Some(name) if id.part == 0 => vec![action(name, SET_VALUE, id.node, Value::Float(v))],
-                _ => Vec::new(),
-            }
-        }
-        Request::Select(id, a, b) => {
-            select_chars(ui, id.node, a, b);
-            Vec::new()
-        }
-        Request::Edit(id, a, b, text) => {
-            if !select_chars(ui, id.node, a, b) {
-                return Vec::new();
-            }
-            ui.insert_text(&text)
-        }
-        // a password does not leave its field, as in browsers
-        Request::Clipboard(id, ClipboardOp::Copy | ClipboardOp::Cut, ..) if ui.is_password(id.node) => Vec::new(),
-        Request::Clipboard(id, op, a, b) => {
-            let b = if op == ClipboardOp::Paste { a } else { b };
-            if !select_chars(ui, id.node, a, b) {
-                return Vec::new();
-            }
-            vec![action(Arc::from(CLIPBOARD), op.event(), id.node, Value::Null)]
-        }
-        Request::ScrollIntoView(id) => {
-            ui.scroll_into_view(id.node, renderfi::ScrollIntoView::default());
-            Vec::new()
-        }
-        // a native widget's part steps itself
-        Request::Step(id, up) if id.part != 0 => part_action(ui, id, if up { "increment" } else { "decrement" }),
-        // as the arrow keys do: the node takes the focus and the key
-        Request::Step(id, up) => {
-            focus_for_keys(ui, id.node);
-            press(ui, if up { Key::Up } else { Key::Down })
-        }
-        Request::Expand(id, open) if id.part != 0 => part_action(ui, id, if open { "expand" } else { "collapse" }),
-        Request::Expand(id, open) => {
-            let word = |p: &str| match ui.get(id.node, p) {
-                Ok(Value::Atom(a)) => ui.context().atom_name(a).map(|n| n.to_string()),
-                Ok(Value::String(s)) => Some(s.to_string()),
-                Ok(Value::Bool(b)) => Some(b.to_string()),
-                _ => None,
-            };
-            if word("expanded").as_deref() == Some(if open { "true" } else { "false" }) {
-                return Vec::new();
-            }
-            // a tree item: an `expand` or `collapse` action for its
-            // `on-click` handler (the rf-widgets tree-view takes it); other
-            // nodes (a combo box, an accordion header) open with a click
-            let handler = ui.get(id.node, "on-click").ok().and_then(|v| v.as_str().filter(|s| !s.is_empty()).map(Arc::<str>::from));
-            match handler {
-                Some(name) if word("role").as_deref() == Some("treeitem") => vec![action(name, if open { EXPAND } else { COLLAPSE }, id.node, Value::Null)],
-                _ => ui.activate(id.node),
-            }
-        }
-    }
-}
-
-/// An action of a native widget's part (`Ui::access_action`).
-fn part_action(ui: &mut Ui, id: AccessId, name: &str) -> Vec<Action> {
-    if ui.access_action(id.node, id.part, name) { ui.take_actions() } else { Vec::new() }
-}
-
-/// Gives `node` the keyboard focus for a key a request sends: the node
-/// itself when it can take it, else the nearest one above that can.
-fn focus_for_keys(ui: &mut Ui, node: NodeId) {
-    if ui.focused() == Some(node) || ui.editing() == Some(node) {
-        return;
-    }
-    ui.focus(Some(node));
-    if ui.focused() != Some(node) && ui.editing() != Some(node) {
-        // (activate gives the focus to the nearest node that takes it)
-        let _ = ui.activate(node);
-    }
-}
-
-/// A key press and release to the focused node.
-fn press(ui: &mut Ui, key: Key) -> Vec<Action> {
-    let mods = Modifiers::default();
-    let mut out = ui.input(Input::Key { key: key.clone(), pressed: true, mods });
-    out.extend(ui.input(Input::Key { key, pressed: false, mods }));
-    out
-}
-
-/// Selects characters `a..b` of a field (it gets the focus). False when
-/// the node is not a field that can be edited.
-fn select_chars(ui: &mut Ui, node: NodeId, a: usize, b: usize) -> bool {
-    let text = match ui.get(node, "text") {
-        Ok(Value::String(s)) => s,
-        _ => return false,
-    };
-    ui.select_text(node, text::byte_of(&text, a), text::byte_of(&text, b));
-    ui.editing() == Some(node)
-}
-
-/// An action made for a screen reader's request.
-fn action(name: Arc<str>, event: &'static str, node: NodeId, payload: Value) -> Action {
-    Action { name, event, node, target: node, x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, button: renderfi::PointerButton::Primary, key: None, mods: Modifiers::default(), payload, ..Default::default() }
+    ui.input(Input::Access(request))
 }

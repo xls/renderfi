@@ -292,3 +292,45 @@ fn positioned_nodes_are_drawn_after_later_in_flow_siblings() {
     ui.update(400.0, 300.0);
     assert_eq!(order(&mut ui), [0xFF00_FF00, 0xFF00_00FF]);
 }
+
+/// The paint order of CSS for a node in the flow that is a stacking
+/// context (an opacity below 1, a transform, a filter, backdrop-filter,
+/// the glass material): it is drawn like a positioned node with
+/// `z-index: 0`, so over an absolute sibling before it, and it is hit
+/// first. A plain node in the flow stays under that sibling. (The panel
+/// of the showcase's Liquid Glass demo lay under its feed of photos, and
+/// its Open button could not be clicked.)
+#[test]
+fn a_stacking_context_in_the_flow_is_drawn_over_an_absolute_sibling_before_it() {
+    let css = ".scene { position: relative; width: 300; height: 200 } .feed { position: absolute; left: 0; top: 0; width: 300; height: 200; background-color: #ff0000 }
+               .panel { width: 100; height: 100; background-color: #00ff00 }";
+    for (extra, lifts) in [("", false), ("opacity: 0.9", true), ("transform: rotate(1deg)", true), ("filter: blur(1px)", true), ("backdrop-filter: blur(4px)", true), ("material: liquid-glass", true)] {
+        let mut ui = page(css, &format!(r#"<box><box class="scene"><box id="feed" class="feed"/><box id="panel" class="panel" style="{extra}"><box id="button" style="width: 40; height: 20"/></box></box></box>"#));
+        let flat = ui.display_list().flatten();
+        let order: Vec<u32> = flat.cmds.iter().filter_map(|c| if let Cmd::Rect { fill: rf_render::Fill::Solid(c), .. } = c { Some(*c & 0xFF_FFFF) } else { None }).filter(|c| [0xFF_0000, 0x00_FF00].contains(c)).collect();
+        let hit = ui.hit_test(20.0, 10.0);
+        if lifts {
+            assert_eq!(order, [0xFF_0000, 0x00_FF00], "{extra}: the panel is drawn over the feed");
+            assert_eq!(hit, ui.find("button"), "{extra}: and its button is hit");
+        } else {
+            assert_eq!(order, [0x00_FF00, 0xFF_0000], "a plain panel stays under the feed");
+            assert_eq!(hit, ui.find("feed"));
+        }
+    }
+    // a plain box in the flow after the panel: the feed is lifted over it,
+    // and the panel after the feed is lifted over the feed
+    let mut ui = page(&format!("{css} .low {{ height: 60; margin-top: -40; background-color: #0000ff }}"), r#"<box><box class="scene"><box id="feed" class="feed"/><box id="panel" class="panel" style="opacity: 0.9"/><box id="low" class="low"/></box></box>"#);
+    let flat = ui.display_list().flatten();
+    let order: Vec<u32> = flat.cmds.iter().filter_map(|c| if let Cmd::Rect { fill: rf_render::Fill::Solid(c), .. } = c { Some(*c & 0xFF_FFFF) } else { None }).filter(|c| [0xFF_0000, 0x00_FF00, 0x00_00FF].contains(c)).collect();
+    // (the plain box is under the opaque feed: it may be left out)
+    assert_eq!(order.iter().filter(|&&c| c != 0x00_00FF).copied().collect::<Vec<_>>(), [0xFF_0000, 0x00_FF00], "the feed, then the panel");
+    assert!(order.iter().position(|&c| c == 0x00_00FF).is_none_or(|i| i == 0), "the plain box first");
+    assert_eq!(ui.hit_test(20.0, 10.0), ui.find("panel"));
+    assert_eq!(ui.hit_test(20.0, 110.0), ui.find("feed"), "the plain box is under the feed");
+    // the opacity goes back to 1: under the feed again
+    let mut ui = page(css, r#"<box><box class="scene"><box id="feed" class="feed"/><box id="panel" class="panel" style="opacity: 0.5"/></box></box>"#);
+    assert_eq!(ui.hit_test(20.0, 10.0), ui.find("panel"));
+    ui.set_style(ui.find("panel").unwrap(), "opacity: 1").unwrap();
+    ui.update(400.0, 300.0);
+    assert_eq!(ui.hit_test(20.0, 10.0), ui.find("feed"));
+}

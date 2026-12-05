@@ -1558,7 +1558,17 @@ pub(crate) struct FrameState {
     /// declared `relative`), not fixed or sticky. One that has an in-flow
     /// sibling after it is drawn after the in-flow boxes of its stacking
     /// context (CSS 2.1 Appendix E): it is in `auto_lifted` and `lifted`.
+    /// It also has the nodes of `contexts`.
     positioned: FastSet<NodeId>,
+    /// The nodes in the flow that are a stacking context by an opacity
+    /// below 1, a transform or an effect, with no z-index and not
+    /// positioned. CSS paints them as positioned nodes with `z-index: 0`.
+    /// renderfi lifts one only when a lifted positioned sibling comes
+    /// before it (it is drawn over that sibling, as in a browser), not for
+    /// the in-flow boxes after it: so a row with a faded icon in a long
+    /// list is lifted by nothing and can still be skipped
+    /// (`content-visibility`).
+    contexts: FastSet<NodeId>,
     /// The positioned nodes that are lifted for that (z 0, no stacking context).
     pub(crate) auto_lifted: FastSet<NodeId>,
     /// `positioned` or the display of a node changed: `auto_lifted` follows.
@@ -1961,6 +1971,18 @@ pub(crate) struct FrameState {
     /// What is behind each glass that the renderer measured, and the tint
     /// and the shadow made from it (glass.rs, `Ui::set_glass_stats`).
     pub(crate) glass_looks: FastMap<NodeId, crate::glass::Look>,
+    /// The last display list drew a glass that is measured and has no
+    /// look yet: `Ui::prepare_frame` guesses its look from the list
+    /// (`glass::guess_stats`), so the first frame is not drawn with the
+    /// look of a glass over nothing.
+    pub(crate) glass_unseen: std::cell::Cell<bool>,
+    /// The nodes with transitions that appeared since the last frame
+    /// (`Ui::prepare_frame` empties it).
+    pub(crate) appeared: Vec<NodeId>,
+    /// While `Ui::prepare_frame` styles a frame again for the guessed look
+    /// of new glass: the nodes that appeared in that frame. They still
+    /// appear: no transition starts from a style no frame showed.
+    pub(crate) appearing: FastSet<NodeId>,
     /// The time of the last update (UI clock): the tints and shadows of
     /// the glass are painted at it.
     pub(crate) glass_now: f64,
@@ -5296,6 +5318,9 @@ pub(crate) static NO_CONTAINERS: std::sync::LazyLock<Containers> = std::sync::La
 /// How often one update styles and lays out again because a container's
 /// new size changed what a `@container` rule says.
 const CONTAINER_PASSES: usize = 8;
+/// The most nodes `FrameState::appeared` holds (a UI that is updated and
+/// never drawn does not grow it).
+const APPEARED_MAX: usize = 4096;
 
 /// How often one style pass styles nodes again that asked for it while
 /// they were styled (see `FrameState::update_once`). What is left after
@@ -7771,6 +7796,7 @@ impl FrameState {
         self.placing.clear();
         self.lifted.clear();
         self.positioned.clear();
+        self.contexts.clear();
         self.auto_lifted.clear();
         self.lift_changed.clear();
         self.lift_all = true;
@@ -7939,6 +7965,7 @@ impl FrameState {
                 }
                 if !self.positioned.is_empty() {
                     self.positioned.remove(&n);
+                    self.contexts.remove(&n);
                     self.auto_lifted.remove(&n);
                 }
                 if !self.abs_web.is_empty() && self.abs_web.remove(&n) {
@@ -10172,7 +10199,10 @@ impl FrameState {
                 // starting style is that (CSS Transitions 2). A node that a
                 // transition keeps shown (`allow-discrete`) does not appear.
                 let shown_before = self.layouts[i].as_ref().or_else(|| self.before.get(i)?.as_ref()).filter(|l| l.id == id).map(|l| !l.hidden);
-                let appears = !parent.hidden && cs.layout.display != L::Display::None && shown_before != Some(true) && !self.animator.is_held(id);
+                let appears = (!parent.hidden && cs.layout.display != L::Display::None && shown_before != Some(true) && !self.animator.is_held(id)) || (!self.appearing.is_empty() && self.appearing.contains(&id));
+                if appears && self.appeared.len() < APPEARED_MAX {
+                    self.appeared.push(id);
+                }
                 let start = match appears && starting {
                     true => self.starting_style(ctx, pass, id, parent, sheet.as_deref()),
                     false => None,
@@ -10411,13 +10441,21 @@ impl FrameState {
         let sticky = (cs.sticky || anchored) && id != pass.root;
         let stacked = fixed || sticky || (cs.z_index.is_some() && id != pass.root);
         // a positioned node without a z-index: drawn after the in-flow
-        // boxes when an in-flow sibling follows it (`lift_positioned`)
-        let positioned = !stacked && id != pass.root && (cs.positioned || cs.layout.position.out_of_flow()) && cs.layout.display != L::Display::None;
+        // boxes when an in-flow sibling follows it (`lift_positioned`).
+        // CSS paints a node in the flow that is a stacking context by an
+        // opacity below 1, a transform or an effect (filter,
+        // backdrop-filter, the glass material, a mask, clip-path, a blend
+        // mode, isolation) in the same layer, in tree order: so it is
+        // drawn over a lifted absolute sibling before it (`contexts`).
+        let shown = !stacked && id != pass.root && cs.layout.display != L::Display::None;
+        let declared = cs.positioned || cs.layout.position.out_of_flow();
+        let context = shown && !declared && (cs.paint.opacity < 1.0 || cs.paint.transform.is_some() || cs.paint.effects.is_some());
+        let positioned = shown && (declared || context);
         // (what makes a node in-flow content for its positioned siblings)
         let flow_of = |s: &ComputedStyle| (s.layout.display == L::Display::None, s.layout.position.out_of_flow(), s.layout.display == L::Display::Contents, s.contents_box);
         let old_flow = self.layouts[i].as_ref().filter(|l| l.id == id).map(|l| flow_of(&l.style));
         let old_stacked = self.lifted.contains(&id) && !self.auto_lifted.contains(&id);
-        if positioned != self.positioned.contains(&id) || (!self.positioned.is_empty() && (old_flow != Some(flow_of(&cs)) || old_stacked != stacked)) {
+        if positioned != self.positioned.contains(&id) || (!self.positioned.is_empty() && (old_flow != Some(flow_of(&cs)) || old_stacked != stacked || context != self.contexts.contains(&id))) {
             self.positioned_dirty = true;
             self.lift_changed.push(id);
             if positioned {
@@ -10425,6 +10463,11 @@ impl FrameState {
             } else {
                 self.positioned.remove(&id);
                 self.auto_lifted.remove(&id);
+            }
+            if context {
+                self.contexts.insert(id);
+            } else {
+                self.contexts.remove(&id);
             }
         }
         let lifted = stacked || (positioned && self.auto_lifted.contains(&id));
@@ -11977,9 +12020,12 @@ impl FrameState {
             return;
         }
         let mut flow_after = false;
+        let context = |c: &NodeId| !self.contexts.is_empty() && self.contexts.contains(c);
         for &c in all.iter().rev() {
             if self.positioned.contains(&c) {
-                if flow_after || escapes(&c) {
+                // (a stacking context in the flow: only after a lifted
+                // sibling, below; it is no in-flow box for the ones before)
+                if !context(&c) && (flow_after || escapes(&c)) {
                     want.push(c);
                 }
             } else if !self.lifted.contains(&c) {
@@ -15164,6 +15210,11 @@ impl FrameState {
         let sum = &mut self.work.sum;
         (sum.commands, sum.painted, sum.reused, sum.display_list_micros) = (self.stats.commands, self.stats.painted, self.stats.reused, self.stats.display_list_micros);
         self.display_list = dl;
+        &self.display_list
+    }
+
+    /// The list the last `display_list` made.
+    pub(crate) fn last_list(&self) -> &DisplayList {
         &self.display_list
     }
 

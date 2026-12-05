@@ -447,9 +447,13 @@ const PROBES: &[Probe] = &[
         100.0,
         &["#b bl = 2", "#b pl = 6", "#b w = #bt w + 16", "#b h = #bt h + 6", "#bt x = 8", "#bt y = 3", "#c bl = 2", "#c w = #b w", "pixel 0 10 = 0x767676", "pixel 1 10 = 0xefefef", "pixel 3 10 = 0xefefef", "pixel 1 31 ~ 0xccddff 200"],
     ),
+    // in the dark color scheme a button has Chromium's dark ButtonFace, ButtonBorder and ButtonText
+    probe("button-dark.rfml", 300.0, 100.0, &["#b bg = 0x6b6b6b", "#b color = 0xffffff", "#b bl = 2", "pixel 0 10 = 0x6b6b6b", "pixel 4 10 = 0x6b6b6b"]),
     // a number input takes the font of a text input, not the widget's small monospace one (Chromium: the same size, 13.333px)
     probe("number-input-page-font.rfml", 500.0, 100.0, &["#n fs = #t fs", "#n fs = 20"]),
     // a number input shows its value as written ("5"), its text starts at the padding as in a text input
+    // a number input with no width is as wide as a text input, and a click on its text starts typing
+    probe("number-input-default-width.rfml", 400.0, 100.0, &["#n w = #t w", "#n x = #t x"]).then(click_number_text),
     probe("number-input-value-text.rfml", 500.0, 100.0, &["#n h = #t h", "#n fs = 16", "#q x > #n right"]).then(number_texts),
     // in the dark color scheme every field is dark with light text, as the text input (Chromium: 0x3b3b3b, white)
     // (with the default skin, which gives the text input its field color)
@@ -1224,6 +1228,30 @@ fn theme_to_dark(ui: &mut Ui, (w, h): (f32, f32)) {
 /// The default skin of rf-widgets (it gives `input` and `textarea` their look).
 fn default_skin(ui: &mut Ui) {
     rf_widgets::skin::set(ui, rf_widgets::skin::Skin::Default).unwrap();
+}
+
+/// A click in the middle of `#n` and of the narrow `#w` of
+/// number-input-default-width.rfml: it starts typing (the editor shows,
+/// with the number), and the value stays.
+fn click_number_text(ui: &mut Ui, (w, h): (f32, f32)) {
+    let mut widgets = rf_widgets::Widgets::new(ui).unwrap();
+    for sel in ["#n", "#w"] {
+        let n = node(ui, sel).unwrap();
+        let r = ui.layout(n).unwrap().rect;
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let left = renderfi::PointerButton::Primary;
+        for event in [renderfi::Input::PointerMove { x, y }, renderfi::Input::PointerDown { x, y, button: left, mods: renderfi::Modifiers::default() }, renderfi::Input::PointerUp { x, y, button: left }] {
+            widgets.input(ui, event);
+            ui.update(w, h);
+            widgets.frame(ui);
+        }
+        assert_eq!(rf_widgets::number::value(ui, n), 5.0, "{sel}: a click on the text changes no value");
+        assert_eq!(rf_widgets::number::editor_text(ui, n).as_deref(), Some("5"), "{sel}: a click on the text starts typing");
+        // (Escape: the field shows its number again)
+        widgets.input(ui, renderfi::Input::Key { key: renderfi::Key::Escape, pressed: true, mods: renderfi::Modifiers::default() });
+        ui.update(w, h);
+        widgets.frame(ui);
+    }
 }
 
 /// The shown numbers of number-input-value-text.rfml: as written, not with

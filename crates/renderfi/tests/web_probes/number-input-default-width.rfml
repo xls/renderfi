@@ -1,0 +1,14 @@
+<!-- An <input type="number"> with no width is as wide as a text input, as in Chromium (its width comes from the
+     intrinsic size of a text field, about 20 characters: 153 px at the default font), and a click on its text
+     starts typing; only the step arrows' own boxes step. The page gives both the UA's border and padding of a
+     text field. Chromium (the same page): #t and #n are both 153 px wide; a click in the middle of #n, and in the
+     middle of the narrow #w (39 px: its spin button is the last 15 px of the content box), puts the caret in the
+     text and changes no value.
+     renderfi made #n 39 px wide (its number), and a click there hit a step arrow (the arrows took 28 px). -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<style>.f { border: 2px inset #767676; padding: 1px 2px; margin: 0 }</style>
+<div><input id="t" class="f" value="5"></div>
+<div><input id="n" class="f" type="number" value="5"></div>
+<div><input id="w" class="f" type="number" value="5" style="width: 39px"></div>
+</body>

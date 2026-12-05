@@ -1,0 +1,9 @@
+<!-- A button in the dark color scheme (`color-scheme: dark` on the root, as a page that follows prefers-color-scheme
+     sets it). Chromium (the same page): #b has the dark ButtonFace rgb(107, 107, 107), white text, and its theme
+     draws the border in the same gray; the 2 px border stays in the box.
+     renderfi kept the light colors (#efefef, black text) in the dark scheme. -->
+<link rel="preset" href="html">
+<style>:root { color-scheme: dark }</style>
+<body style="margin: 0">
+<button id="b" style="display: block">Go there</button>
+</body>
