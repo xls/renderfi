@@ -2675,11 +2675,12 @@ When a change elsewhere gives the node a new place in its parent (a sibling goes
 
 - The layout is done once, at the new place. Each frame only moves the drawing of the node and of everything in it, like a `translate` transform. A glide costs no layout.
 - The place is measured in the parent. When the parent moves, its children go with it. A child glides by itself only when its place in the parent changes.
+- A parent that grows or shrinks at its top or left side, and keeps its bottom or right edge where it was (a stack of toasts held at the bottom of the window by `bottom: 0`), measures the places from that edge. So a new toast at the end of the stack makes the toasts above it glide up, and a new toast at the start moves none of them on screen: none glides.
 - A box that had no size before, or has none after (0 wide, 0 high or `display: none`), does not glide. There is nothing to see at its old place.
 - When the node moves again during a glide, the new glide starts from where the node is drawn now. It does not wait for the delay again.
 - A node that leaves the flow (it becomes `position: absolute` or `fixed`) stays drawn where it was, while the others glide into its space. It never glides back to an old place. It stays there until it comes back into the flow. If it comes back less than its glide time after it left (a quick change back), it glides from where it stays to its new place; else it appears at its new place.
 - When the user asks for less motion (`ui.set_reduced_motion(true)`), nodes jump to their new place. A node that leaves the flow still stays where it was: that is no motion.
-- Hit tests and `ui.layout()` use the new place, also during the glide.
+- Hit tests and `ui.layout()` use the new place, also during the glide. `ui.node_to_screen()` and `ui.screen_rect()` give the place where the node is drawn, as they do for a transform.
 - `all` does not include `layout`: write it by name. Nodes without it cost nothing.
 
 To filter a list in one step, as good web galleries do: give the items that leave `position: absolute` (and `pointer-events: none`) with a fade and a shrink. They give up their space at once but stay drawn where they were while they fade, the items that stay glide to their new places at the same time, and the items that come back fade and grow in at their places. A second change before the first one ends starts from what is drawn. The showcase's "Filtered grid" demo (`apps/showcase/assets/demos/layout/filter.css`) does this:

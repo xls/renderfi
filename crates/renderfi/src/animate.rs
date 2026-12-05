@@ -3394,6 +3394,9 @@ pub(crate) fn layout_glide(specs: &[Transition]) -> Option<GlideSpec> {
 /// - The place is measured in the parent. When the parent moves, its
 ///   children go with it (and glide with it when the parent glides); a
 ///   child glides by itself only when its place in the parent changes.
+///   A parent that grew or shrank at its top or left and kept its bottom
+///   or right edge (a stack held at the bottom) measures from that edge
+///   (`FrameState::glide_shift`).
 /// - A box with no size before or after (0 wide or 0 high, or hidden)
 ///   does not glide: there is nothing to see at the old place.
 /// - A move during a glide starts a new glide from where the node is
@@ -3478,12 +3481,15 @@ impl Glides {
     }
 
     /// The layout gave `node` the box `local` in its parent (x, y, width,
-    /// height); `flow`: it is in the flow (not `position: absolute` or
+    /// height); `shift`: how far its place moved only because the parent
+    /// grew at its top or left (the old place is moved by that much
+    /// first); `flow`: it is in the flow (not `position: absolute` or
     /// `fixed`). True when the node's drawing changed: a glide started or
     /// stopped, or it stays where it was while its layout box moved.
-    pub fn moved(&mut self, node: NodeId, local: [f32; 4], flow: bool, now: f64, reduced: bool) -> bool {
+    pub fn moved(&mut self, node: NodeId, local: [f32; 4], shift: (f32, f32), flow: bool, now: f64, reduced: bool) -> bool {
         let Some((spec, last)) = self.nodes.get_mut(&node) else { return false };
         let Some(last) = last.replace(local) else { return false };
+        let last = [last[0] + shift.0, last[1] + shift.1, last[2], last[3]];
         if !flow {
             // out of the flow: it stays where it is drawn now
             let pin = match self.pins.get_mut(&node) {

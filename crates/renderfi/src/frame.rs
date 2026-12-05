@@ -1940,6 +1940,14 @@ pub(crate) struct FrameState {
     code_moves: crate::animate::CodeMoves,
     /// Nodes that glide to a new place (`transition: layout ...`).
     pub(crate) glides: crate::animate::Glides,
+    /// While nodes glide: the nodes placed in this pass whose size
+    /// changed, with their box before and after (in the window). A child
+    /// of one that kept its bottom or right edge measures its place from
+    /// that edge (see `glide_shift`).
+    glide_parents: FastMap<NodeId, (Rect, Rect)>,
+    /// The children that took the move of their parent's edge in this
+    /// pass (a node placed twice takes it once).
+    glide_shifted: FastSet<NodeId>,
     /// The poses of nodes that motion values move (motion.rs): drawn on
     /// top of their transform and opacity. Empty in most UIs.
     pub(crate) poses: FastMap<NodeId, crate::motion::Pose>,
@@ -11621,6 +11629,10 @@ impl FrameState {
     /// with it: its children). `rebuild`: the nodes to build again.
     fn place_nodes(&mut self, env: &PlaceEnv, root: NodeId, todo: &[NodeId], rebuild: &mut FastSet<NodeId>) {
         let ctx = env.ctx;
+        if !self.glide_parents.is_empty() {
+            self.glide_parents.clear();
+            self.glide_shifted.clear();
+        }
         // (node, the point its local box is measured from)
         let mut stack: Vec<(NodeId, f32, f32)> = Vec::new();
         for &id in todo {
@@ -12180,6 +12192,24 @@ impl FrameState {
         (off.0 - dx, off.1 - dy)
     }
 
+    /// How far the place of `id` in its parent moves only because the
+    /// parent grew or shrank at its top or left side (the parent kept its
+    /// bottom or right edge where it was: a stack held at the bottom of
+    /// the window): for a layout glide, the place is measured from the edge
+    /// that stayed. So a child of such a stack glides when it moves on
+    /// screen, and stays still when only its offset from the top changed.
+    fn glide_shift(&mut self, ctx: &Context, id: NodeId) -> (f32, f32) {
+        let Some((was, now)) = ctx.node(id).and_then(|n| n.parent).and_then(|p| self.glide_parents.get(&p)) else { return (0.0, 0.0) };
+        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        // (kept the end edge, moved the start one: the size change is at the start)
+        let shift = |s0: f32, e0: f32, s1: f32, e1: f32| if !near(s0, s1) && near(e0, e1) { (e1 - s1) - (e0 - s0) } else { 0.0 };
+        let d = (shift(was.x, was.x + was.width, now.x, now.x + now.width), shift(was.y, was.y + was.height, now.y, now.y + now.height));
+        if d == (0.0, 0.0) || !self.glide_shifted.insert(id) {
+            return (0.0, 0.0);
+        }
+        d
+    }
+
     /// Give `id` its place in the window: its local box from (px, py).
     /// A node in `rebuild` (or never placed) also gets its text, image and
     /// sizes made again. A node that moved hands the move on to its
@@ -12207,7 +12237,11 @@ impl FrameState {
         // (a node with `transition: layout`: a new place in its parent starts a glide)
         if !self.glides.is_empty() && {
             let flow = !matches!(nl.style.layout.position, L::Position::Absolute | L::Position::Fixed);
-            self.glides.moved(id, [l.rect.x, l.rect.y, l.rect.width, l.rect.height], flow, inputs.now, inputs.reduced_motion)
+            let shift = self.glide_shift(ctx, id);
+            if nl.placed && (rect.width, rect.height) != (nl.rect.width, nl.rect.height) {
+                self.glide_parents.insert(id, (nl.rect, rect));
+            }
+            self.glides.moved(id, [l.rect.x, l.rect.y, l.rect.width, l.rect.height], shift, flow, inputs.now, inputs.reduced_motion)
         } {
             self.kept.touch(id);
         }
@@ -15161,6 +15195,10 @@ impl FrameState {
             }
             if !self.sticky.is_empty() && self.sticky.contains(&id) {
                 off = self.sticky_off(ctx, scroll, id, l, off);
+            }
+            // a layout glide: drawn this far from its place (as `display_list`)
+            if !self.glides.is_empty() && let Some(g) = self.glides.offset(id) {
+                off = (off.0 - g.0, off.1 - g.1);
             }
             match self.placement(ctx, scroll, id, l, off) {
                 None => {}

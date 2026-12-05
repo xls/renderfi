@@ -549,8 +549,9 @@ fn the_filtered_grid_moves_in_one_step() {
     let mut t = open_app();
     open_demo(&mut t, "layout/filter");
     t.advance(0.5);
+    // (the places in the layout: `screen_rect` gives where a gliding card is drawn)
     let laid = |t: &TestApp<App>, class: &str| -> Vec<(f32, f32)> {
-        let mut v: Vec<(f32, f32)> = t.ui.select(&format!(".copy .card.{class}")).unwrap().iter().map(|&n| t.ui.screen_rect(n).unwrap()).map(|r| (r.x + r.width / 2.0, r.y + r.height / 2.0)).collect();
+        let mut v: Vec<(f32, f32)> = t.ui.select(&format!(".copy .card.{class}")).unwrap().iter().map(|&n| t.ui.layout(n).unwrap().rect).map(|r| (r.x + r.width / 2.0, r.y + r.height / 2.0)).collect();
         v.sort_by(|a, b| (a.1, a.0).partial_cmp(&(b.1, b.0)).unwrap());
         v
     };
