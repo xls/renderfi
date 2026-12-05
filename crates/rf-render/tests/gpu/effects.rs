@@ -1345,7 +1345,8 @@ fn glass_matches() {
 /// shows through it, is near the colour of the edge pixels next to it.
 /// (The steep rim of the squircle in the outermost pixel once made it
 /// bright or dark by where the pixel's center fell: steps of 130 of 255.
-/// Measured now on the CPU and on Vulkan: 4 at most.)
+/// Measured now on the CPU and on Vulkan, with the bloom of the rim: 10
+/// at most.)
 #[test]
 fn glass_edges_are_as_smooth_as_a_rounded_box() {
     use rf_render::{FatmapRenderer, Glass, Surface};
@@ -1403,10 +1404,12 @@ fn glass_edges_are_as_smooth_as_a_rounded_box() {
             assert!(worst.0 <= 32.0, "{what}: the white glass covers ({}, {}) {} of 255 more or less than the box", worst.1, worst.2, worst.0);
             // the lit glass: the colour of each edge pixel without the grey
             // behind it (per channel), next to its neighbours on the edge
-            // (the coverage is the white glass's: the lit one has the same)
+            // (the coverage is the white glass's: the lit one has the same).
+            // The pixels whose center is inside: on the others the bloom of
+            // the rim lightens the grey too.
             let edge = |x: u32, y: u32| {
                 let c = channel(&white, x, y, 1) / 255.0;
-                (0.3..0.97).contains(&c).then(|| [0, 1, 2].map(|i| GREY as f32 + (channel(&lit, x, y, i) - GREY as f32) / c))
+                (0.55..0.97).contains(&c).then(|| [0, 1, 2].map(|i| GREY as f32 + (channel(&lit, x, y, i) - GREY as f32) / c))
             };
             let mut worst = (0.0f32, 0, 0);
             let mut pixels = 0;
