@@ -251,9 +251,8 @@ pub fn run() -> Result<(), pf::Error> {
             }
         }
         // What a screen reader asked for (press a button, set a field's text), handled like input.
-        // (its copy, cut and paste become requests of the UI, which the window serves)
+        // (its copy, cut and paste become requests of the UI, as the keys do, which the window serves)
         let asked = access.actions(&mut app.ui);
-        let asked = rf_app::clipboard_actions(&mut app.ui, asked);
         app.clipboard.serve(&mut window, &mut app.ui);
         if !app.asked(asked) {
             return Ok(());

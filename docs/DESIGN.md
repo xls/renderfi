@@ -653,14 +653,16 @@ UI.
 - **Requests.** What the screen reader asks for comes back as `Request`s
   (press, toggle, focus, set a field's text, set a value, move the caret
   or the selection, insert and delete text, copy, cut, paste);
-  `rf_access::apply` turns them into normal actions (`Ui::activate` is a
-  click without a pointer, `Ui::select_text` moves the caret), so apps
-  handle them like input. A new value is an action with the event
-  `set-value` for the node's `on-key` handler (rf-widgets sets sliders and
-  number fields and sends `on-change`). Copy, cut and paste select the
-  text and give the app an `rf_access::CLIPBOARD` action, which
-  `AppWindow::access_actions` (or `rf_app::clipboard_actions`) runs as an
-  edit command through the window's clipboard, like the keys.
+  each is input to the UI (`Input::Access`, renderfi's `access_request`
+  module; `rf_access::apply` gives it), so its actions come where a
+  click's or a key's come (`AppWindow::access_actions` gives it to
+  `WindowUi::input`). `Ui::activate` is a click without a pointer,
+  `Ui::select_text` moves the caret. A new value is an action with the
+  event `set-value` for the node's `on-key` handler (rf-widgets sets
+  sliders and number fields and sends `on-change`). Copy, cut and paste
+  select the text and run as edit commands of the UI, like the keys (the
+  window's clipboard serves them); with the UI's clipboard keys off, the
+  app gets an `rf_access::CLIPBOARD` action instead.
 - **Coordinates.** On X11 the app tells the bridge where each window is
   (`Window::set_geometry` with rf-platform's `Window::screen_position`;
   `rf_app::update_access` does it), so screen coordinates are real, in

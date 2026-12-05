@@ -703,3 +703,15 @@ tree-row.loading tree-label { color: var(--rf-muted, #9aa0aa) }
    they do not take text-align from a centered column. `:where` gives it no
    weight, so any rule of the app wins. */
 :where(input, textarea, select) { text-align: start }
+
+/* a number input of a web page (type="number", the HTML preset), as Chromium's: as wide as a text input (its
+   text room is 10em, as an input's, and holds the arrows), with the step arrows stacked in a 15 px column at
+   the end of its content box, up over down. A click on the text types; only the arrows' own boxes step.
+   (At the end of the file, so that the lines of the rules above stay where tools show them.) */
+number-field[type=number] number-value, number-field[type=number] number-editor { width: 10em; min-width: 0; flex-shrink: 1; padding: 0 15 0 0 }
+number-field[type=number] number-arrow { position: absolute; right: 0; width: 15; border-radius: 2 }
+number-field[type=number] number-arrow.inc { top: 0; bottom: 50% }
+number-field[type=number] number-arrow.dec { top: 50%; bottom: 0 }
+number-field[type=number] number-arrow > svg { width: 9; height: 9; transform: rotate(-90deg) }
+[dir=rtl] number-field[type=number] number-arrow { right: auto; left: 0 }
+[dir=rtl] number-field[type=number] number-value, [dir=rtl] number-field[type=number] number-editor { padding: 0 0 0 15 }

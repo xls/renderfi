@@ -678,9 +678,9 @@ fn enter_in_a_number_input_submits_its_form() {
     let mut t = Test::open(
         r##"<link rel="preset" href="html">
 <div>
-<form id="one" on-submit="sent"><input id="num" name="n" type="number" value="2" style="width: 120px"></form>
-<form id="two" on-submit="sent2"><input id="a" name="a" type="number" value="1" style="width: 120px"><input name="b" value="x"></form>
-<form id="three" on-submit="sent3"><input id="c" name="c" type="number" value="1" style="width: 120px"><input name="d" value="x"><button>Go</button></form>
+<form id="one" on-submit="sent"><input id="num" name="n" type="number" value="2"></form>
+<form id="two" on-submit="sent2"><input id="a" name="a" type="number" value="1"><input name="b" value="x"></form>
+<form id="three" on-submit="sent3"><input id="c" name="c" type="number" value="1"><input name="d" value="x"><button>Go</button></form>
 </div>"##,
     );
     let submits = |a: &[renderfi::Action]| a.iter().filter(|a| a.event == "submit").map(|a| (a.name.to_string(), a.payload.as_str().unwrap_or("").to_string())).collect::<Vec<_>>();

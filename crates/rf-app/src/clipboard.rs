@@ -10,7 +10,7 @@
 //!
 //! [`AppWindow`]: crate::AppWindow
 
-use renderfi::{Action, ClipboardRequest, EditCommand, Ui};
+use renderfi::{Action, ClipboardRequest, Input, Ui};
 use rf_platform as pf;
 
 /// Moves a `Ui`'s clipboard requests to a window and the answers back.
@@ -60,42 +60,32 @@ impl ClipboardHost {
         }
     }
 
-    /// An answer of the clipboard: pasted into the UI (`Ui::paste`).
-    /// `Some` with the UI's actions when the event was such an answer,
-    /// `None` for other events (and for data the app asked for itself).
+    /// An answer of the clipboard: pasted into the UI (`Input::Paste`,
+    /// which is `Ui::paste`). `Some` with the UI's actions when the event
+    /// was such an answer, `None` for other events (and for data the app
+    /// asked for itself). An app whose input goes through code of its own
+    /// first uses [`ClipboardHost::paste_input`] and gives the input there.
     pub fn answer(&mut self, ui: &mut Ui, event: &pf::Event) -> Option<Vec<Action>> {
+        self.paste_input(event).map(|input| ui.input(input))
+    }
+
+    /// The paste in an answer of the clipboard, as the UI's input: `Some`
+    /// when the event was such an answer (an empty one pastes nothing),
+    /// `None` for other events (and for data the app asked for itself).
+    pub fn paste_input(&mut self, event: &pf::Event) -> Option<Input> {
         match event {
-            pf::Event::Clipboard { text, .. } => Some(text.as_deref().map(|t| ui.paste(Some(t), None)).unwrap_or_default()),
+            pf::Event::Clipboard { text, .. } => Some(Input::Paste { text: text.clone(), html: None }),
             pf::Event::ClipboardData { selection, data, .. } => {
                 let waiting = &mut self.waiting[(*selection == pf::Selection::Primary) as usize];
                 if *waiting == 0 {
                     return None;
                 }
                 *waiting -= 1;
-                let Some(item) = data else { return Some(Vec::new()) };
+                let Some(item) = data else { return Some(Input::Paste { text: None, html: None }) };
                 let text = item.text();
-                Some(if pf::same_mime(&item.mime, pf::mime::HTML) { ui.paste(None, text.as_deref()) } else { ui.paste(text.as_deref(), None) })
+                Some(if pf::same_mime(&item.mime, pf::mime::HTML) { Input::Paste { text: None, html: text } } else { Input::Paste { text, html: None } })
             }
             _ => None,
         }
     }
-}
-
-/// A screen reader's copy, cut and paste (actions named
-/// `rf_access::CLIPBOARD`) run as edit commands on the UI, whose requests
-/// the window's [`ClipboardHost`] serves. The other actions come back,
-/// with what the commands caused (a cut's `on-change`).
-/// [`crate::AppWindow::access_actions`] does this by itself.
-pub fn clipboard_actions(ui: &mut Ui, actions: Vec<Action>) -> Vec<Action> {
-    if !actions.iter().any(|a| &*a.name == rf_access::CLIPBOARD) {
-        return actions;
-    }
-    let mut out = Vec::with_capacity(actions.len());
-    for a in actions {
-        match EditCommand::from_name(a.event).filter(|_| &*a.name == rf_access::CLIPBOARD) {
-            Some(command) => out.extend(ui.edit_command(command)),
-            None => out.push(a),
-        }
-    }
-    out
 }

@@ -34,7 +34,7 @@
 //! - [`ClipboardHost`]: copy, cut and paste of the UI (the keys of the
 //!   platform, the edit menu, the primary selection on Linux) through the
 //!   window's clipboard. `AppWindow` has one, so this needs no app code.
-//! - [`accessibility`], [`update_access`], [`clipboard_actions`]: the screen
+//! - [`accessibility`], [`update_access`]: the screen
 //!   reader bridge (rf-access) of the app; [`AppWindow::update_access`]
 //!   gives it each window of an app with several.
 //! - [`add_in`]: add-ins, code that joins the app's loop with no line in
@@ -98,7 +98,7 @@ pub mod tools;
 #[cfg(not(feature = "tools"))]
 use tools::fps;
 pub use add_in::{AddIn, Claims, FrameContext, add_in, add_in_names, claim_add_in_event, remove_add_in, with_add_in};
-pub use clipboard::{ClipboardHost, clipboard_actions};
+pub use clipboard::ClipboardHost;
 pub use frame_clock::{FrameClock, FrameStats, RATE_SPAN, frame_rate};
 pub use lifecycle::LifeStats;
 pub use saved::{SavedState, WindowPlacement};
@@ -429,6 +429,10 @@ impl<U: WindowUi> AppWindow<U> {
     /// frame after a resize. Copy, cut and paste go through the window's
     /// clipboard ([`ClipboardHost`]). Events of other windows are ignored.
     /// Quit, close and app shortcuts are the app's: look at the event first.
+    ///
+    /// Every action comes from [`WindowUi::input`] (pasted text, autofill
+    /// and the end of a drag out of the window too, as `Input`s), and
+    /// this returns what that returned, nothing else.
     pub fn event(&mut self, event: &pf::Event) -> Vec<Action> {
         // the window's life and the app's (`env.visible`, `env.online`)
         if let pf::Event::Lifecycle { window, change } = event {
@@ -442,8 +446,9 @@ impl<U: WindowUi> AppWindow<U> {
         if self.clock.event(self.id(), event) || event.window() != self.id() {
             return Vec::new();
         }
-        if let Some(pasted) = self.clipboard.answer(self.ui.ui_mut(), event) {
-            return pasted;
+        // pasted text, through the app's input code as all input
+        if let Some(paste) = self.clipboard.paste_input(event) {
+            return self.ui.input(paste);
         }
         let editing = self.ui.ui().editing();
         let actions = self.ui_event(event);
@@ -486,9 +491,12 @@ impl<U: WindowUi> AppWindow<U> {
                 let mut actions = map_event(event).map(|i| self.ui.input(i)).unwrap_or_default();
                 answer_drag(self.ui.ui(), &mut self.window, event);
                 // a drag inside the app that leaves the window goes on as a
-                // drag of the system: to the app's other windows, or other apps
-                if let pf::Event::PointerMoved { x, y, .. } = event {
-                    actions.extend(drag_out_of_window(self.ui.ui_mut(), &mut self.window, *x, *y));
+                // drag of the system: to the app's other windows, or other
+                // apps. The UI's drag ends with a cancel (its "drag-cancel").
+                if let pf::Event::PointerMoved { x, y, .. } = event
+                    && start_drag_out_of_window(self.ui.ui(), &mut self.window, *x, *y)
+                {
+                    actions.extend(self.ui.input(Input::PointerCancel));
                 }
                 actions
             }
@@ -617,15 +625,19 @@ impl<U: WindowUi> AppWindow<U> {
         self.id().0
     }
 
-    /// What a screen reader asked of this window (press, set a value...),
-    /// as actions: handle them like those of [`AppWindow::event`]. Its
-    /// copy, cut and paste are done here, through the window's clipboard.
+    /// What a screen reader asked of this window (press, set a value...):
+    /// each request goes to [`WindowUi::input`] as `Input::Access`, as a
+    /// click or a key does, and this returns what that returned (handle it
+    /// like what [`AppWindow::event`] returns). Its copy, cut and paste go
+    /// through the window's clipboard, as the keys do.
     pub fn access_actions(&mut self, access: &mut rf_access::Bridge) -> Vec<Action> {
         rf_trace::zone!("app.access");
-        let asked = access.window(self.access_key()).actions(self.ui.ui_mut());
-        let actions = clipboard_actions(self.ui.ui_mut(), asked);
+        let mut out = Vec::new();
+        for request in access.window(self.access_key()).requests() {
+            out.extend(self.ui.input(Input::Access(request)));
+        }
         self.clipboard.serve(&mut self.window, self.ui.ui_mut());
-        actions
+        out
     }
 
     /// After [`AppWindow::draw`] (`drew`: what it returned): this window's
@@ -1840,18 +1852,28 @@ pub fn start_drag_out(ui: &mut Ui, window: &mut pf::Window, data: pf::MimeData, 
 /// take it as a drop from outside: the same `on-drop` targets with
 /// `drop-accept` get it. The UI's drag ends with "drag-cancel"; the end
 /// comes as `Event::DragEnded` (after a `Move`, delete the data). Does
-/// nothing otherwise. `AppWindow::event` calls it for every pointer move.
+/// nothing otherwise. `AppWindow::event` does the same for every pointer
+/// move, with the cancel on the app's input path ([`start_drag_out_of_window`]).
 pub fn drag_out_of_window(ui: &mut Ui, window: &mut pf::Window, x: f32, y: f32) -> Vec<Action> {
-    let Some((mime, data)) = ui.drag_payload().map(|(m, d)| (m.to_string(), d.to_string())) else { return Vec::new() };
+    if start_drag_out_of_window(ui, window, x, y) { ui.input(Input::PointerCancel) } else { Vec::new() }
+}
+
+/// The first half of [`drag_out_of_window`]: starts the system's drag
+/// when the UI's drag is at (x, y) outside the window. True when it did:
+/// then give the UI `Input::PointerCancel` (on the app's input path, as
+/// `AppWindow::event` does), which ends the UI's drag.
+pub fn start_drag_out_of_window(ui: &Ui, window: &mut pf::Window, x: f32, y: f32) -> bool {
+    let Some((mime, data)) = ui.drag_payload() else { return false };
     if !outside(window, x, y) {
-        return Vec::new();
+        return false;
     }
-    let mut out = pf::MimeData::new().with(&mime, data.as_bytes().to_vec());
+    let mut out = pf::MimeData::new().with(mime, data.as_bytes().to_vec());
     if !mime.starts_with("text/") {
         // a plain text copy, for apps that take only text
-        out = out.with_text(&data);
+        out = out.with_text(data);
     }
-    start_drag_out(ui, window, out, &[pf::DragAction::Move, pf::DragAction::Copy], None)
+    window.start_drag(out, &[pf::DragAction::Move, pf::DragAction::Copy], None);
+    true
 }
 
 /// An image file in memory of premultiplied 0xAARRGGBB pixels (`width *

@@ -19,7 +19,8 @@
 //!   block's. With rf-widgets it is the `button` widget, built the same way.
 //!   Its border is Chromium's `2px outset`: 2 px in the layout, drawn as
 //!   a thin gray line at the edge (the theme) until the page sets a
-//!   border or a background of its own.
+//!   border or a background of its own. Its colors follow
+//!   `color-scheme`: Chromium's dark ones in the dark scheme.
 //! - Tables are grids: a `table` is one grid; its row groups and rows
 //!   have `display: contents`, so the cells are the grid's items. The
 //!   preset gives every cell its place (`grid-row`, `grid-column`) from
@@ -99,7 +100,7 @@ const STYLES: &str = "
   sub { font-size: 0.83em; vertical-align: sub; line-height: normal }
   sup { font-size: 0.83em; vertical-align: super; line-height: normal }
   mark { color: black; background-color: yellow }
-  button { display: inline-block; padding: 1px 6px; border-width: 2px; border-style: outset; border-color: #767676; border-radius: 3px; background-color: #efefef; color: black; text-align: center; cursor: default; user-select: none }
+  button { display: inline-block; padding: 1px 6px; border-width: 2px; border-style: outset; border-color: light-dark(#767676, #6b6b6b); border-radius: 3px; background-color: light-dark(#efefef, #6b6b6b); color: light-dark(black, white); text-align: center; cursor: default; user-select: none }
   input, textarea, select { text-align: start }
   table { display: grid; grid-auto-columns: minmax(0, 1fr) }
   thead, tbody, tfoot, tr { display: contents-box }

@@ -483,9 +483,8 @@ impl rf_app::App for ModelerApp {
         }
         // endregion
         // what a screen reader asked for, as if the user did it
-        // (its copy, cut and paste go through the window's clipboard)
+        // (its copy, cut and paste become requests of the UI, as the keys do)
         let asked = access.actions(ui);
-        let asked = rf_app::clipboard_actions(ui, asked);
         clipboard.serve(window, ui);
         for a in widgets.handle_all(ui, asked) {
             if !timeline.handle(ui, widgets, scene, &a) && !dock.handle(ui, &a) {
