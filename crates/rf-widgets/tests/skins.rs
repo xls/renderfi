@@ -664,7 +664,7 @@ fn the_glass_clarity_changes_all_glass() {
     // the default is the look of the skin's numbers at 0.7
     let middle = look(&mut ui, toolbar);
     assert_eq!(middle.0, 0x59, "the bar's fill at the default clarity");
-    assert!((middle.1 - 0.55).abs() < 1e-5, "the refraction at the default clarity: {}", middle.1);
+    assert!((middle.1 - 0.85).abs() < 1e-5, "the refraction at the default clarity: {}", middle.1);
     let side_middle = look(&mut ui, side);
 
     skin::set_setting(&mut ui, skin::Setting::GlassClarity, 0.0);
@@ -1079,9 +1079,9 @@ fn glass_glows(ui: &mut Ui) -> Vec<(f32, [f32; 2])> {
     flat.cmds.iter().filter_map(glow).collect()
 }
 
-/// In the Liquid Glass skin a pressed segmented control glows from under
-/// the finger, and the glow fades after the button goes up: in 300ms, and
-/// in 100ms with reduced motion.
+/// In the Liquid Glass skin a pressed segmented control glows faintly
+/// (--rf-glass-touch, 0.3) from under the finger, and the glow fades after
+/// the button goes up: in 300ms, and in 100ms with reduced motion.
 #[test]
 fn a_pressed_glass_glows_in_the_liquid_glass_skin() {
     for reduced in [false, true] {
@@ -1103,7 +1103,7 @@ fn a_pressed_glass_glows_in_the_liquid_glass_skin() {
         }
         let glows = glass_glows(&mut ui);
         let (strength, at) = *glows.first().expect("the segmented control glows");
-        assert!(glows.len() == 1 && strength > 0.9, "reduced {reduced}: {glows:?}");
+        assert!(glows.len() == 1 && (strength - 0.3).abs() < 0.03, "reduced {reduced}: a faint glow: {glows:?}");
         // under the finger: the press point in the segmented control's box
         let r = ui.screen_rect(segmented).unwrap();
         assert!((at[0] - (x - r.x)).abs() < 0.5 && (at[1] - (y - r.y)).abs() < 0.5, "{at:?} {x} {y} {r:?}");

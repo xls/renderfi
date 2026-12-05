@@ -22,7 +22,7 @@
 //!   `radius` (`rest.z`) the strength of the spill;
 //!   `round_space` = the light in 3D (x y z) and the reach of the spill;
 //!   `round_rest` = the glow (center x y, radius, strength; see
-//!   `Numbers::glow`);
+//!   `Numbers::glow`); `cut` = the bloom of the rim (`Numbers::bloom`);
 //! - one entry per shape: `bounds` = x0 y0 x1 y1, `round` = the radii
 //!   (top left, top right, bottom right, bottom left).
 //!
@@ -78,9 +78,10 @@ impl Builder {
         let shapes = glass.boxes(off, scale);
         let Some(r) = shapes.iter().map(|s| [s[0], s[1], s[2], s[3]]).reduce(|a, b| super::grown(&a, &b)) else { return };
         let numbers = glass.numbers(off, scale, !self.settings.glass_reduced);
-        // (a smooth union reaches a little out of the shapes, and an edge
-        // inside a pixel covers a part of the pixel next to it)
-        let room = numbers.merge * 0.25 + 1.0;
+        // (a smooth union reaches a little out of the shapes, so does the
+        // bloom of the rim, and an edge inside a pixel covers a part of the
+        // pixel next to it)
+        let room = numbers.merge * 0.25 + numbers.bloom[2] + 1.0;
         let r = [r[0] - room, r[1] - room, r[2] + room, r[3] + room];
         // (the colour that spills onto the glass is read further out)
         let reach = numbers.spill[1];
@@ -122,6 +123,7 @@ impl Builder {
             round_space: [n.light3[0], n.light3[1], n.light3[2], n.spill[1]],
             round_offset: [n.glow[0], n.glow[1]],
             perspective: [n.glow[2], n.glow[3]],
+            cut: [n.bloom[0], n.bloom[1], n.bloom[2], 0.0],
             ..zero
         });
         for b in &shapes {
