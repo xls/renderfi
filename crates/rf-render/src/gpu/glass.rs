@@ -13,10 +13,12 @@
 //! - the entry of a `KIND_LAYER` instance: where the filtered copy
 //!   (`u_color`) and the plain copy (`u_mask`) are read;
 //! - with `FLAG_MATRIX`, the colour matrix;
-//! - one entry with the numbers of the glass: `bounds` = refraction (px),
-//!   edge, dispersion, width of the highlight line; `round` = the tint
+//! - one entry with the numbers of the glass: `bounds` = refraction (a
+//!   part of real glass), edge, dispersion, thickness; `round` = the tint
 //!   (r g b, strength); `local` = adapt, highlight, shade, merge;
-//!   `transform` = the light (x, y), the number of shapes;
+//!   `transform` = the light in the plane (x, y), the number of shapes,
+//!   the profile (`Profile::code`); `offset` (the shader's `rest.x`) = the
+//!   specular of the flat top; `round_space` = the light in 3D (x y z);
 //! - one entry per shape: `bounds` = x0 y0 x1 y1, `round` = the radii
 //!   (top left, top right, bottom right, bottom left).
 //!
@@ -85,10 +87,12 @@ impl Builder {
         let zero = Clip { bounds: [0.0; 4], round: [0.0; 4], local: [0.0; 4], transform: [0.0; 4], offset: [0.0; 2], radius: 0.0, transformed: 0.0, round_space: [0.0; 4], round_offset: [0.0; 2], perspective: [0.0; 2], cut: [0.0; 4] };
         let n = &numbers;
         self.clips.push(Clip {
-            bounds: [n.refraction, n.edge, n.dispersion, n.rim],
+            bounds: [n.refraction, n.edge, n.dispersion, n.thickness],
             round: n.tint,
             local: [n.adapt, n.highlight, n.shade, n.merge],
-            transform: [n.light[0], n.light[1], shapes.len() as f32, 0.0],
+            transform: [n.light[0], n.light[1], shapes.len() as f32, n.profile.code()],
+            offset: [n.flat, 0.0],
+            round_space: [n.light3[0], n.light3[1], n.light3[2], 0.0],
             ..zero
         });
         for b in &shapes {

@@ -45,7 +45,7 @@ pub mod svg;
 
 pub use damage::{DamageTracker, PixelRect};
 pub use effect::{BlendMode, ColorMatrix, Filter, FilterOp, Layer, Matrix3d};
-pub use glass::{Glass, GlassShape};
+pub use glass::{Glass, GlassShape, Profile as GlassProfile};
 #[cfg(all(feature = "cpu-renderer", not(target_arch = "wasm32")))]
 pub use fatmap::{FatmapRenderer, Surface, cpu_info, surfaces_created};
 #[cfg(not(all(feature = "cpu-renderer", not(target_arch = "wasm32"))))]

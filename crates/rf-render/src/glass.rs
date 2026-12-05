@@ -16,29 +16,58 @@
 //! distance; it is divided by its slope ([`field`]), so the edge is as
 //! sharp there as anywhere.
 //!
+//! # The surface
+//!
+//! The glass is a slab, `thickness` pixels high in the middle. Its rim (the
+//! bezel, `edge` pixels wide) is curved: `x` goes from 0 on the edge to 1
+//! at `edge` pixels inside, and the height there is `thickness * h(x)`
+//! ([`profile`]). The squircle (`h = (1 - (1 - x)^4)^(1/4)`, the default)
+//! rises fast at the edge and is flat early; the circle is a quarter
+//! circle; the concave profile is a bowl (high on the edge); the lip is a
+//! squircle on the outside that turns into the bowl. Every profile ends
+//! flat (slope 0) at `x = 1`, and from there on the top is flat.
+//!
+//! The slope of the surface is `s = h'(x) * thickness / edge`. The 3D
+//! normal of the surface is `(s * n, 1)` made a unit vector, `n` the
+//! direction away from the shape: the rim leans outward. With a smooth
+//! union `n` is the direction of the union, so shapes that flow together
+//! have one surface.
+//!
 //! # A pixel
 //!
-//! `d` is the distance to the edge, `n` the direction away from the shape,
-//! `u = 1 - clamp(-d / edge, 0, 1)`: 1 on the edge, 0 from `edge` pixels
-//! inside on. `bend = u * u` ([`bend`]).
+//! `d` is the distance to the edge and `n` the direction away from the
+//! shape.
 //!
-//! 1. **Refraction**: the backdrop is read `refraction * edge * bend`
-//!    pixels further inside (against `n`). The middle is clear, the rim
-//!    shows what is under the glass next to it, pressed together.
-//! 2. **Dispersion**: red is read `1 + dispersion` times as far inside,
-//!    blue `1 - dispersion` times.
+//! 1. **Refraction**: a ray from the eye goes straight down into the glass
+//!    and bends at the surface by Snell's law (index [`ETA`] = 1.5). It
+//!    leaves the bottom `tan(angle in - angle out) * h * thickness` pixels
+//!    further inside ([`bent`]), times `refraction` (0 to 1). The flat
+//!    middle is clear; the rim shows what is further inside, pressed
+//!    together toward the edge.
+//! 2. **Dispersion**: blue bends more than red, as in real glass: red
+//!    reads with the index `1.5 * (1 - SPREAD * dispersion)`, blue with
+//!    `1.5 * (1 + SPREAD * dispersion)`.
 //! 3. The backdrop that is read is the blurred one (the filter of the
 //!    glass). A colour matrix at the end of the filter is applied now.
 //! 4. **Tint**: the colour moves towards the tint by `tint alpha + adapt *
 //!    |luminance - luminance of the tint|`. So a light tint is stronger
 //!    over a dark backdrop: text on the glass keeps its contrast. The
 //!    luminance is the one of the blurred backdrop at the pixel.
-//! 5. **Shade**: the rim gets darker by `shade * bend * (0.6 - 0.4 *
-//!    facing)`, `facing` being how much `n` points to the light. The side
-//!    away from the light is the darkest: the glass looks thick.
-//! 6. **Highlight**: a thin bright line on the edge ([`RIM`] logical
-//!    pixels), strong where the edge faces the light, weaker on the far
-//!    side, and a soft glow on the lit side of the rim.
+//! 5. **Shade**: the rim gets darker by `shade * tilt * (0.6 - 0.4 *
+//!    facing)`, `tilt` being the sine of the angle of the surface and
+//!    `facing` how much `n` points to the light. The side away from the
+//!    light is the darkest: the glass looks thick.
+//! 6. **Lights**: one key light, from `light` degrees around and `elevation`
+//!    degrees above the surface. The specular is the Phong term
+//!    `max(R.z, 0)^12` (R: the light reflected on the normal, z: toward
+//!    the eye), less what the flat top reflects, so the middle stays
+//!    clear. The rim is Schlick's Fresnel term `F0 + (1 - F0)(1 - N.z)^5`
+//!    (F0 = 0.04) above the flat top's F0: the silhouette glows, most
+//!    where it faces the light, less on the far side. Both are scaled by
+//!    `highlight`. Their colour is white mixed with the blurred backdrop
+//!    read along the normal ([`REFLECT`] times the thickness out): the
+//!    glass reflects what is around it. That is the same blurred picture,
+//!    so a light that moves blurs nothing again.
 //! 7. The pixel is the result where the shape covers it, what was there
 //!    elsewhere.
 
@@ -48,8 +77,51 @@ use crate::effect_cpu::{Edge, Pixels, bilinear, pack, unpack};
 
 /// Most shapes in one glass. More are not drawn.
 pub const MAX_SHAPES: usize = 16;
-/// The width of the highlight line in logical pixels.
-pub const RIM: f32 = 1.5;
+/// The index of refraction of the glass.
+pub const ETA: f32 = 1.5;
+/// How far the index of red and blue part at `dispersion` 1, as a part of
+/// [`ETA`].
+pub const SPREAD: f32 = 0.3;
+/// The reflectance of glass seen straight on (Schlick's F0).
+pub const F0: f32 = 0.04;
+/// How far along the normal the reflection reads, in thicknesses.
+pub const REFLECT: f32 = 2.0;
+/// The strength of the specular next to the rim.
+pub const SPECULAR: f32 = 0.8;
+/// The least `x` of the profile: the squircle's slope is endless on the
+/// edge itself.
+pub const MIN_X: f32 = 1e-3;
+/// The least derived thickness, in logical pixels.
+pub const MIN_THICKNESS: f32 = 4.0;
+/// The largest derived thickness, in logical pixels.
+pub const MAX_THICKNESS: f32 = 24.0;
+
+/// The shape of the rim, seen in a cut through the glass. See the module
+/// text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Profile {
+    /// `(1 - (1 - x)^4)^(1/4)`: fast up at the edge, flat early.
+    #[default]
+    Squircle,
+    /// A quarter circle.
+    Circle,
+    /// A bowl: high on the edge, low inside.
+    Concave,
+    /// A squircle on the outside that turns into the bowl: a raised lip.
+    Lip,
+}
+
+impl Profile {
+    /// The number a GPU shader takes.
+    pub fn code(self) -> f32 {
+        match self {
+            Profile::Squircle => 0.0,
+            Profile::Circle => 1.0,
+            Profile::Concave => 2.0,
+            Profile::Lip => 3.0,
+        }
+    }
+}
 
 /// One rounded box of a glass, in logical pixels. The radii are the ones
 /// of the top left, top right, bottom right and bottom left corner
@@ -70,17 +142,25 @@ pub struct Glass {
     /// The filter on the backdrop under the glass (a blur, a saturation).
     /// May be empty.
     pub filter: Filter,
-    /// How far the rim bends the backdrop, as a part of `edge` (0 to 1).
+    /// How much of the bend of real glass the rim has (0 to 1).
     pub refraction: f32,
-    /// The width of the rim that bends.
+    /// The width of the rim that bends (the bezel).
     pub edge: f32,
+    /// The shape of the rim.
+    pub profile: Profile,
+    /// How high the glass is. `None`: a quarter of the smallest shape's
+    /// shorter side, from [`MIN_THICKNESS`] to [`MAX_THICKNESS`].
+    pub thickness: Option<f32>,
     /// How far red and blue part at the rim (0: not at all).
     pub dispersion: f32,
-    /// The strength of the highlight (0: none).
+    /// The strength of the lights (0: none).
     pub highlight: f32,
     /// Where the light comes from, in degrees: 0 from the top, 90 from the
     /// right (the angles of a CSS gradient line).
     pub light: f32,
+    /// How high the light is over the surface, in degrees (90: straight
+    /// above).
+    pub elevation: f32,
     /// The tint: straight alpha 0xAARRGGBB. The alpha is its strength.
     pub tint: u32,
     /// How much stronger the tint is where the backdrop's luminance is
@@ -95,7 +175,23 @@ pub struct Glass {
 
 impl Default for Glass {
     fn default() -> Glass {
-        Glass { shapes: Vec::new(), merge: 0.0, filter: crate::effect::filter([]), refraction: 0.5, edge: 12.0, dispersion: 0.15, highlight: 0.6, light: -45.0, tint: 0, adapt: 0.0, shade: 0.25, cache: None }
+        Glass {
+            shapes: Vec::new(),
+            merge: 0.0,
+            filter: crate::effect::filter([]),
+            refraction: 1.0,
+            edge: 12.0,
+            profile: Profile::Squircle,
+            thickness: None,
+            dispersion: 0.15,
+            highlight: 0.6,
+            light: -45.0,
+            elevation: 45.0,
+            tint: 0,
+            adapt: 0.0,
+            shade: 0.25,
+            cache: None,
+        }
     }
 }
 
@@ -129,19 +225,24 @@ impl Glass {
         // is 0 where the directions of two edges meet
         let half = self.shapes.iter().take(MAX_SHAPES).map(|s| s.rect.width.min(s.rect.height) * 0.5).fold(f32::MAX, f32::min);
         let edge = self.edge.max(0.0).min(half) * k;
+        let thickness = self.thickness.unwrap_or((half * 0.5).clamp(MIN_THICKNESS, MAX_THICKNESS)).max(0.0) * k;
         let (sin, cos) = self.light.to_radians().sin_cos();
+        let (up, flat) = self.elevation.clamp(0.0, 90.0).to_radians().sin_cos();
         let ch = |shift: u32| ((self.tint >> shift) & 0xFF) as f32 / 255.0;
         Numbers {
-            refraction: self.refraction.clamp(0.0, 1.0) * edge,
+            refraction: self.refraction.clamp(0.0, 1.0),
             edge,
+            thickness,
+            profile: self.profile,
             dispersion: if dispersion { self.dispersion.clamp(0.0, 1.0) } else { 0.0 },
-            rim: RIM * k,
             tint: [ch(16), ch(8), ch(0), ch(24)],
             adapt: self.adapt.max(0.0),
             highlight: self.highlight.max(0.0),
             shade: self.shade.clamp(0.0, 1.0),
             merge: if self.shapes.len() > 1 { self.merge.max(0.0) * 2.0 * k } else { 0.0 },
             light: [sin, -cos],
+            light3: [sin * flat, -cos * flat, up],
+            flat: shine(up),
         }
     }
 
@@ -166,12 +267,13 @@ impl Glass {
 /// What a renderer needs of a [`Glass`], in the pixels of its shapes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Numbers {
-    /// How far the edge reads inside, in pixels.
+    /// The part of the bend of real glass (0 to 1).
     pub refraction: f32,
     pub edge: f32,
+    /// How high the glass is, in pixels.
+    pub thickness: f32,
+    pub profile: Profile,
     pub dispersion: f32,
-    /// The width of the highlight line.
-    pub rim: f32,
     /// The tint: straight r g b and its strength.
     pub tint: [f32; 4],
     pub adapt: f32,
@@ -181,8 +283,67 @@ pub struct Numbers {
     /// [`Glass::merge`], so two shapes join when the gap between them is
     /// less than `Glass::merge`.
     pub merge: f32,
-    /// The unit vector that points to the light (y goes down).
+    /// The unit vector that points to the light, in the plane (y goes
+    /// down).
     pub light: [f32; 2],
+    /// The unit vector that points to the light, in 3D (z toward the eye).
+    pub light3: [f32; 3],
+    /// The specular of the flat top ([`shine`] of the light's z).
+    pub flat: f32,
+}
+
+/// `r^12` for `r` at least 0, else 0: the specular of a reflected ray
+/// whose part toward the eye is `r`.
+pub fn shine(r: f32) -> f32 {
+    let r2 = r.max(0.0) * r.max(0.0);
+    let r4 = r2 * r2;
+    r4 * r4 * r4
+}
+
+/// The height `h` of the profile at `x` (0 on the edge, 1 at the end of
+/// the rim) and its slope `dh/dx`. `x` is kept from [`MIN_X`] to 1.
+pub fn profile(kind: Profile, x: f32) -> [f32; 2] {
+    let x = x.clamp(MIN_X, 1.0);
+    let a = 1.0 - x;
+    // the squircle (also the outside of the lip): q^(-3/4) is 1 / h^3
+    let a3 = a * a * a;
+    let h = (1.0 - a3 * a).sqrt().sqrt();
+    let squircle = [h, a3 / (h * h * h)];
+    // the quarter circle, and the bowl that is the circle upside down
+    let c = (1.0 - a * a).sqrt();
+    match kind {
+        Profile::Squircle => squircle,
+        Profile::Circle => [c, a / c],
+        Profile::Concave => [1.0 - c, -a / c],
+        Profile::Lip => {
+            // smootherstep from the squircle to the bowl
+            let t = x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+            let dt = 30.0 * x * x * a * a;
+            let bowl = [1.0 - c, -a / c];
+            [squircle[0] + (bowl[0] - squircle[0]) * t, squircle[1] + (bowl[1] - squircle[1]) * t + (bowl[0] - squircle[0]) * dt]
+        }
+    }
+}
+
+/// How far a ray straight down moves sideways for each pixel it goes
+/// through glass of the index `eta`, after it enters a surface of slope
+/// `s`: `tan(angle in - angle out)`, Snell's law. Positive: toward where
+/// the surface rises.
+pub fn bent(s: f32, eta: f32) -> f32 {
+    let sin_in = s / (1.0 + s * s).sqrt();
+    let sin_out = sin_in / eta;
+    let tan_out = sin_out / (1.0 - sin_out * sin_out).sqrt();
+    (s - tan_out) / (1.0 + s * tan_out)
+}
+
+/// The surface `depth` pixels inside the edge: the slope `s` (see the
+/// module text; positive where the glass rises inward), and how far the
+/// backdrop is read further inside for the index `eta` (in pixels).
+pub fn surface(n: &Numbers, depth: f32) -> (f32, f32, f32) {
+    let x = if n.edge > 0.0 { (depth / n.edge).clamp(MIN_X, 1.0) } else { 1.0 };
+    let [h, dh] = profile(n.profile, x);
+    let s = if x < 1.0 { dh * n.thickness / n.edge } else { 0.0 };
+    (x, s, h * n.thickness * n.refraction)
 }
 
 /// The distance from `q` to the edge of the rounded box `b` (x0 y0 x1 y1,
@@ -246,17 +407,6 @@ pub fn field(shapes: &[[f32; 8]], k: f32, q: [f32; 2]) -> [f32; 3] {
     if len > 1e-6 { [d, f[1] / len, f[2] / len] } else { [d, 0.0, -1.0] }
 }
 
-/// How much the glass bends what is under it, `depth` pixels inside the
-/// edge of a rim `edge` pixels wide: 1 on the edge, 0 from `edge` on,
-/// with no kink where it ends.
-pub fn bend(depth: f32, edge: f32) -> f32 {
-    if edge <= 0.0 {
-        return 0.0;
-    }
-    let u = 1.0 - (depth / edge).clamp(0.0, 1.0);
-    u * u
-}
-
 /// Part of a pixel inside a half plane: `n` its unit normal (both parts
 /// at least 0), `inside` the distance from the pixel center to the edge,
 /// positive inside. The shader's `half_plane_coverage`.
@@ -269,6 +419,30 @@ pub fn half_plane_coverage(n: [f32; 2], inside: f32) -> f32 {
     let t = (0.5 * (a + b) - d).max(0.0);
     let corner = t * t / (2.0 * a * b.max(1e-6));
     if inside > 0.0 { 1.0 - corner } else { corner }
+}
+
+/// The specular of the key light on a surface whose unit normal is
+/// `normal` (z toward the eye): the light reflected toward the eye, less
+/// what the flat top reflects (0 in the flat middle).
+pub fn specular(n: &Numbers, normal: [f32; 3]) -> f32 {
+    let l = n.light3;
+    let nl = normal[0] * l[0] + normal[1] * l[1] + normal[2] * l[2];
+    let reflected = 2.0 * nl * normal[2] - l[2];
+    ((shine(reflected) - n.flat) / (1.0 - n.flat + 1e-4)).max(0.0)
+}
+
+/// The lights on a surface whose unit normal is `normal` (z toward the
+/// eye), `seen` the direction away from the shape on screen: how much
+/// light the pixel gets (0 in the flat middle). See the module text,
+/// step 6.
+pub fn lights(n: &Numbers, normal: [f32; 3], seen: [f32; 2]) -> f32 {
+    // Schlick: F0 + (1 - F0)(1 - N.z)^5, above the flat top's F0
+    let c = 1.0 - normal[2];
+    let fresnel = F0 + (1.0 - F0) * c * c * c * c * c;
+    let rim = (fresnel - F0) / (1.0 - F0);
+    let facing = seen[0] * n.light[0] + seen[1] * n.light[1];
+    let (toward, away) = (facing.max(0.0), (-facing).max(0.0));
+    n.highlight * (SPECULAR * specular(n, normal) + rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away))
 }
 
 /// One pixel of the glass. `q`: the pixel center in the pixels of the
@@ -288,34 +462,50 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
         return ([0.0; 4], 0.0);
     }
     let seen = [g[0] / len, g[1] / len];
-    let bend = bend(-f[0], n.edge);
-    // the way inside, in device pixels
-    let local = [-normal[0] * n.refraction * bend, -normal[1] * n.refraction * bend];
+    let (x, s, path) = surface(n, -f[0]);
+    // a read `inside` pixels further inside, as a device offset
     let det = inverse[0] * inverse[3] - inverse[2] * inverse[1];
-    let shift = [(inverse[3] * local[0] - inverse[2] * local[1]) / det, (-inverse[1] * local[0] + inverse[0] * local[1]) / det];
-    let mut color = read(shift);
-    if n.dispersion > 0.0 && bend > 0.0 {
-        let red = read([shift[0] * (1.0 + n.dispersion), shift[1] * (1.0 + n.dispersion)]);
-        let blue = read([shift[0] * (1.0 - n.dispersion), shift[1] * (1.0 - n.dispersion)]);
+    let shift = |inside: f32| {
+        let local = [-normal[0] * inside, -normal[1] * inside];
+        [(inverse[3] * local[0] - inverse[2] * local[1]) / det, (-inverse[1] * local[0] + inverse[0] * local[1]) / det]
+    };
+    let straight = |c: [f32; 4]| match matrix {
+        Some(m) => {
+            let a = c[3];
+            let s = if a > 0.0 { [(c[0] / a).min(1.0), (c[1] / a).min(1.0), (c[2] / a).min(1.0), a] } else { [0.0; 4] };
+            let [r, g, b, a] = m.apply(s);
+            [r * a, g * a, b * a, a]
+        }
+        None => c,
+    };
+    let mut color = read(shift(bent(s, ETA) * path));
+    if n.dispersion > 0.0 && x < 1.0 {
+        let red = read(shift(bent(s, ETA * (1.0 - SPREAD * n.dispersion)) * path));
+        let blue = read(shift(bent(s, ETA * (1.0 + SPREAD * n.dispersion)) * path));
         color = [red[0], color[1], blue[2], color[3]];
     }
-    if let Some(m) = matrix {
-        let a = color[3];
-        let straight = if a > 0.0 { [(color[0] / a).min(1.0), (color[1] / a).min(1.0), (color[2] / a).min(1.0), a] } else { [0.0; 4] };
-        let [r, g, b, a] = m.apply(straight);
-        color = [r * a, g * a, b * a, a];
-    }
+    color = straight(color);
     let alpha = color[3];
     let lum = |c: &[f32]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     let amount = (n.tint[3] + n.adapt * (lum(&color) - lum(&n.tint) * alpha).abs()).clamp(0.0, 1.0);
+    // the normal of the surface, on screen
+    let nz = 1.0 / (1.0 + s * s).sqrt();
+    let normal3 = [s * seen[0] * nz, s * seen[1] * nz, nz];
     let facing = seen[0] * n.light[0] + seen[1] * n.light[1];
-    let shade = 1.0 - n.shade * bend * (0.6 - 0.4 * facing);
-    let (toward, away) = (facing.max(0.0), (-facing).max(0.0));
-    let rim = (1.0 + f[0] / n.rim).clamp(0.0, 1.0);
-    let glow = n.highlight * (rim * rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away) + 0.3 * bend * toward);
-    for (c, t) in color.iter_mut().zip(n.tint).take(3) {
+    let shade = 1.0 - n.shade * s.abs() * nz * (0.6 - 0.4 * facing);
+    let glow = if x < 1.0 { lights(n, normal3, seen) } else { 0.0 };
+    // the colour of the lights: white and what is around the glass
+    let mut shine = [alpha; 3];
+    if glow > 0.0 {
+        let env = straight(read(shift(-REFLECT * n.thickness * s * nz)));
+        let a = env[3].max(1e-4);
+        for (c, e) in shine.iter_mut().zip(env) {
+            *c = alpha * (0.5 + 0.5 * (e / a).min(1.0));
+        }
+    }
+    for ((c, t), l) in color.iter_mut().zip(n.tint).zip(shine) {
         let mixed = *c + (t * alpha - *c) * amount;
-        *c = (mixed * shade + glow * alpha).min(alpha);
+        *c = (mixed * shade + glow * l).min(alpha);
     }
     (color, cover)
 }

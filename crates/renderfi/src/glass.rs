@@ -16,7 +16,7 @@
 //! filter come from the first such child.
 
 use crate::frame::{FrameState, NodeLayout, Placement};
-use rf_core::effects::{GlassStyle, NodeEffects};
+use rf_core::effects::{GlassProfile, GlassStyle, NodeEffects};
 use rf_core::{Context, NodeId};
 use rf_render::{Glass, GlassShape, Rect};
 use std::collections::HashMap;
@@ -39,9 +39,17 @@ pub(crate) fn glass_of(g: &GlassStyle, e: &NodeEffects, text: u32, shapes: Vec<G
         filter: crate::svg_filters::plain_filter(&e.backdrop),
         refraction: g.refraction,
         edge: g.edge,
+        profile: match g.profile {
+            GlassProfile::Squircle => rf_render::GlassProfile::Squircle,
+            GlassProfile::Circle => rf_render::GlassProfile::Circle,
+            GlassProfile::Concave => rf_render::GlassProfile::Concave,
+            GlassProfile::Lip => rf_render::GlassProfile::Lip,
+        },
+        thickness: g.thickness,
         dispersion: g.dispersion,
         highlight: g.highlight,
         light: g.light,
+        elevation: g.elevation,
         tint: g.tint_for(text),
         adapt: g.adapt,
         shade: g.shade,
