@@ -907,6 +907,10 @@ pub struct GlassStyle {
     /// `glass-depth`: the factor of the blur and the shadow. `None` is
     /// `auto`: derived from the thickness.
     pub depth: Option<f32>,
+    /// `glass-shadow: auto`: the alpha of the node's box-shadow follows
+    /// what is behind the glass (stronger over text, weaker over a plain
+    /// light page). `none`: the shadow as written.
+    pub shadow: bool,
     /// `glass-dispersion`: how far red and blue part at the rim (0 to 1).
     pub dispersion: f32,
     /// `glass-highlight`: the strength of the lights on the glass.
@@ -962,6 +966,7 @@ impl Default for GlassStyle {
             profile: GlassProfile::Squircle,
             thickness: None,
             depth: None,
+            shadow: true,
             dispersion: 0.15,
             highlight: 0.6,
             light: -45.0,
@@ -1003,6 +1008,13 @@ impl GlassStyle {
                     None
                 } else {
                     Some(crate::style::px_percent(text).filter(|(px, percent)| *percent == 0.0 && *px >= 0.0).map(|(px, _)| px).ok_or_else(|| format!("glass-edge: '{text}' is not auto or a length"))?)
+                }
+            }
+            "glass-shadow" => {
+                self.shadow = match text.to_ascii_lowercase().as_str() {
+                    "" | "auto" => true,
+                    "none" => false,
+                    _ => return Err(format!("glass-shadow: '{text}' is not auto or none")),
                 }
             }
             "glass-depth" => self.depth = if unset || text.eq_ignore_ascii_case("auto") { None } else { Some(number("auto or a number (0 or more)")?.min(4.0)) },

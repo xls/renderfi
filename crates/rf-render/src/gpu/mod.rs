@@ -177,7 +177,7 @@ pub use target::{KIND_TARGET, RenderTargets, TARGET_PAGE, TargetJob, TargetPixel
 pub use device::{CopySource, Device, PassTarget, PresentHook};
 pub use keep::Changed;
 pub use line::KIND_LINE;
-pub use glass::KIND_GLASS;
+pub use glass::{KIND_GLASS, KIND_GLASS_STATS};
 pub use renderer::GpuRenderer;
 
 use crate::cpu::clamp_radius;
@@ -428,6 +428,10 @@ pub struct Frame<'a> {
     /// the target is cleared to its color and the rectangle is not drawn
     /// (see [`Background`]). `None`: clear to the frame's clear color.
     pub background: Option<Background>,
+    /// The glass this frame measures (`Glass::stats`): the pool slot whose
+    /// first row has one texel for each, and the glass's names, in order.
+    /// The renderer copies the row back (see `glass.rs`).
+    pub glass_stats: Option<(u32, &'a [u64])>,
 }
 
 /// View plain `repr(C)` data as bytes for an upload.
@@ -1298,7 +1302,8 @@ impl Builder {
 
     /// The frame made by the last `build`.
     pub fn frame(&self) -> Frame<'_> {
-        Frame { instances: &self.instances, clips: &self.clips, batches: &self.fx.done, overlay: self.overlay, steps: &self.fx.steps, layers: self.fx.pool.textures(), background: self.background }
+        let glass_stats = self.fx.stats_slot.map(|slot| (slot, &self.fx.stats_keys[..]));
+        Frame { instances: &self.instances, clips: &self.clips, batches: &self.fx.done, overlay: self.overlay, steps: &self.fx.steps, layers: self.fx.pool.textures(), background: self.background, glass_stats }
     }
 
     /// Index of the active clip, and how its instances are placed.

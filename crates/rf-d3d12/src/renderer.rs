@@ -608,6 +608,8 @@ unsafe impl rf_render::gpu::Device for D3d12Device {
         let (texture, state) = match from {
             CopySource::Frame(attachment) => (attachment.texture, attachment.state),
             CopySource::Target(texture) => (texture.texture.as_ptr(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
+            // (a pool texture rests in the state for reading)
+            CopySource::Layer(texture) => (texture.texture.as_ptr(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
         };
         let copy_state = D3D12_RESOURCE_STATE_COPY_SOURCE;
         // the buffer gets the rows `pitch` bytes apart

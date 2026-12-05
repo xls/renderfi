@@ -569,6 +569,12 @@ pub(super) struct Effects {
     graphs: graph::Graphs,
     /// Sheets of glass of this frame (`glass.rs`).
     pub(super) glass: usize,
+    /// The glass this frame measures (`Glass::stats`, see `glass.rs`):
+    /// the instance and the color page of each, and their names.
+    pub(super) stats: Vec<(Instance, u32)>,
+    pub(super) stats_keys: Vec<u64>,
+    /// The pool slot the frame writes their numbers into.
+    pub(super) stats_slot: Option<u32>,
     /// For each cut of the top-level pass in this frame: the index in
     /// `done` where its batches went (see `Builder::keep_store`).
     pub(super) top_cuts: Vec<u32>,
@@ -656,6 +662,9 @@ impl Effects {
         self.overflow = 0;
         (self.layers_drawn, self.layers_reused, self.effect_passes, self.effect_texels, self.sheet_layers, self.glass) = (0, 0, 0, 0, 0, 0);
         self.filter_passes = 0;
+        self.stats.clear();
+        self.stats_keys.clear();
+        self.stats_slot = None;
         self.graphs.begin_frame(self.pool.frame, &mut self.pool);
         self.top_cuts.clear();
         let frame = self.pool.frame;
@@ -868,6 +877,7 @@ impl Builder {
     /// The end of `build`: the step of the top-level pass.
     pub(super) fn finish_passes(&mut self) {
         self.flush_sheets(0);
+        self.measure_glass();
         if self.fx.steps.is_empty() {
             // No effects: the builder's batch list is the frame's.
             std::mem::swap(&mut self.fx.done, &mut self.batches);
@@ -912,6 +922,23 @@ impl Builder {
         self.fx.done.extend(copy);
         let count = self.fx.done.len() as u32 - first;
         self.fx.steps.push(Step::Draw { target: None, first, count, clear: Clear::Frame, size: [w, h] });
+    }
+
+    /// One pass for the numbers of all glass the frame measures: a texel
+    /// each in the first row of a small pool texture, which the renderer
+    /// copies back (see `glass.rs`). Each reads a kept backdrop, so the
+    /// pass can run after all others. No pass when no glass asks.
+    fn measure_glass(&mut self) {
+        if self.fx.stats.is_empty() {
+            return;
+        }
+        let Some(slot) = self.fx.pool.acquire(self.fx.stats.len() as u32, 1) else { return };
+        let parts: Vec<(Instance, u32, u32)> =
+            std::mem::take(&mut self.fx.stats).into_iter().enumerate().map(|(i, (instance, page))| (Instance { rect: [i as f32, 0.0, i as f32 + 1.0, 1.0], ..instance }, page, NO_PAGE)).collect();
+        self.effect_step(slot, &parts);
+        // (in use until the frame ends: the renderer copies it then)
+        self.fx.pool.sheet(slot);
+        self.fx.stats_slot = Some(slot);
     }
 
     /// Open a pass into the pool texture `slot`: the batches from here on are its.
@@ -1530,7 +1557,10 @@ impl Builder {
     /// For `Cmd::Backdrop` and `Cmd::Glass`. `corner_at`: where the corner
     /// of the box is in the copy (a filter graph starts there).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn backdrop_source(&mut self, region: [i32; 4], s: f32, filter: &Filter, cache: Option<u64>, corner_at: [f32; 2], fonts: &FontCollection) -> Option<(Pic, Pic, Option<ColorMatrix>)> {
+    /// The last bool: the backdrop was filtered in this frame and is kept
+    /// for the next (a glass can be measured: its picture lives until the
+    /// frame ends).
+    pub(super) fn backdrop_source(&mut self, region: [i32; 4], s: f32, filter: &Filter, cache: Option<u64>, corner_at: [f32; 2], fonts: &FontCollection) -> Option<(Pic, Pic, Option<ColorMatrix>, bool)> {
         // The tracker knows the backdrops of the frame's own list that are
         // in no layer. One it does not know is not kept.
         let frame = self.fx.pool.frame;
@@ -1558,6 +1588,7 @@ impl Builder {
             }
         }
         let (behind, pic, pending);
+        let mut fresh = false;
         if let Some(i) = kept {
             let b = &mut self.fx.backdrops[i];
             b.used = frame;
@@ -1576,11 +1607,12 @@ impl Builder {
                     let entry = KeptBackdrop { key, region, scale: s, filter: filter.clone(), behind, result: pic, matrix: pending, used: frame };
                     entry.slots().for_each(|slot| self.fx.pool.keep(slot));
                     self.fx.backdrops.push(entry);
+                    fresh = true;
                 }
                 None => self.fx.pass.holds.extend([pic.slot, behind.slot]),
             }
         }
-        Some((behind, pic, pending))
+        Some((behind, pic, pending, fresh))
     }
 
     /// `Cmd::Backdrop`: filter what the open pass drew so far under the
@@ -1608,7 +1640,7 @@ impl Builder {
         let corner = device_box(&r, &clip);
         let Some(region) = backdrop_rect(corner, clip.bounds) else { return };
         let corner_at = [corner[0] - region[0] as f32, corner[1] - region[1] as f32];
-        let Some((behind, pic, pending)) = self.backdrop_source(region, s, filter, cache, corner_at, fonts) else { return };
+        let Some((behind, pic, pending, _)) = self.backdrop_source(region, s, filter, cache, corner_at, fonts) else { return };
         let (x0, y0) = (region[0] as f32, region[1] as f32);
         let f = pic.factor();
         let Some(param) = self.params([f, f, -x0 * f, -y0 * f], pic.texels(), [1.0, 1.0, -x0, -y0], behind.texels(), pending.as_ref()) else { return };

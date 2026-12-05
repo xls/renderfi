@@ -525,7 +525,7 @@ unsafe impl rf_render::gpu::Device for MetalDevice {
     fn copy_to_buffer(&mut self, _slot: usize, from: CopySource<Self>, rect: [u32; 4], buffer: &mut Buffer, pitch: usize) {
         let texture = match from {
             CopySource::Frame(Attachment { to: Destination::Texture(texture), .. }) => *texture,
-            CopySource::Target(texture) => texture.id(),
+            CopySource::Target(texture) | CopySource::Layer(texture) => texture.id(),
             // a layer's drawable cannot be read
             CopySource::Frame(_) => return,
         };

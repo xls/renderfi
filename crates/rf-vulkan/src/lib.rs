@@ -858,6 +858,8 @@ unsafe impl rf_render::gpu::Device for VulkanDevice {
         let (image, layout) = match from {
             CopySource::Frame(attachment) => (attachment.image, attachment.final_layout),
             CopySource::Target(texture) => (texture.image.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL),
+            // (a pool texture rests in the layout for reading)
+            CopySource::Layer(texture) => (texture.image.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL),
         };
         let copy = VkBufferImageCopy {
             imageSubresource: COLOR_LAYERS,

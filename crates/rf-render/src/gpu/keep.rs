@@ -51,7 +51,7 @@
 //! the whole target.
 
 use super::boxes::{BOX_SIDE_COLORS, KIND_BOX, KIND_BOX_SHADOW};
-use super::glass::KIND_GLASS;
+use super::glass::{KIND_GLASS, KIND_GLASS_STATS};
 use super::line::{KIND_LINE, line_margin};
 use super::target::KIND_TARGET;
 use super::atlas::Pool;
@@ -359,7 +359,7 @@ fn box_entries(i: &Instance, clips: &[Clip]) -> usize {
 /// of them is the same.
 fn same_instance(a: &Instance, a_clips: &[Clip], b: &Instance, b_clips: &[Clip]) -> bool {
     let kind = a.kind & 0xFF;
-    if a.kind != b.kind || matches!(kind, KIND_TARGET | KIND_LAYER | KIND_BLUR | KIND_GLASS) {
+    if a.kind != b.kind || matches!(kind, KIND_TARGET | KIND_LAYER | KIND_BLUR | KIND_GLASS | KIND_GLASS_STATS) {
         // (the texture of a target or a layer changes without a new instance)
         return false;
     }
@@ -769,7 +769,7 @@ impl Builder {
                 // the same pipeline. (Boxes, targets and layers read more:
                 // they are compared the long way.)
                 if quick_runs && a == x {
-                    let quick = |o: &Instance, n: &Instance| n.clip < clips_same && !matches!(n.kind & 0xFF, KIND_TARGET | KIND_LAYER | KIND_BLUR | KIND_BOX | KIND_BOX_SHADOW | KIND_GLASS) && same_bytes(o, n);
+                    let quick = |o: &Instance, n: &Instance| n.clip < clips_same && !matches!(n.kind & 0xFF, KIND_TARGET | KIND_LAYER | KIND_BLUR | KIND_BOX | KIND_BOX_SHADOW | KIND_GLASS | KIND_GLASS_STATS) && same_bytes(o, n);
                     while a < b && x < y && quick(&old[a], &new[x]) {
                         (a, x) = (a + 1, x + 1);
                     }

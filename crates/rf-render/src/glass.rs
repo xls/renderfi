@@ -47,6 +47,17 @@
 //! is cut to the most that does not fold ([`fold_free`]), so no size and
 //! no value folds.
 //!
+//! # What is behind the glass
+//!
+//! A glass with `stats` is measured when its backdrop is filtered anew:
+//! [`stats`] reads the blurred backdrop at 8 x 8 points over the box of
+//! its shapes and gives the mean luminance and its deviation (text and
+//! pictures behind the glass vary, a plain page does not). The CPU
+//! renderer measures its own pixels; a GPU draws one texel per glass into
+//! a small texture in one pass after the others and copies that row back
+//! a frame or two later, with no wait (`gpu/glass.rs`). The style side
+//! makes the shadow and the light or dark tint from the numbers.
+//!
 //! # A pixel
 //!
 //! `d` is the distance to the edge and `n` the direction away from the
@@ -201,6 +212,10 @@ pub struct Glass {
     /// As for [`Cmd::Backdrop`](crate::Cmd::Backdrop): a name under which
     /// a GPU keeps the filtered backdrop while nothing behind it changes.
     pub cache: Option<u64>,
+    /// Measure the backdrop ([`stats`]) when it is filtered anew, and give
+    /// the numbers back under the name `cache` (`take_glass_stats` of the
+    /// renderers). Needs `cache`.
+    pub stats: bool,
 }
 
 impl Default for Glass {
@@ -221,6 +236,7 @@ impl Default for Glass {
             adapt: 0.0,
             shade: 0.25,
             cache: None,
+            stats: false,
         }
     }
 }
@@ -295,6 +311,64 @@ impl Glass {
                 [x, y, x + w, y + h, r[0], r[1], r[2], r[3]]
             })
             .collect()
+    }
+}
+
+/// The reads of [`stats`] across and down: `STATS_GRID * STATS_GRID` reads.
+pub const STATS_GRID: usize = 8;
+
+/// What is behind a glass, in numbers (see [`stats`]): `key` is the
+/// glass's [`Glass::cache`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlassStats {
+    pub key: u64,
+    /// The mean luminance of the blurred backdrop (0 to 1).
+    pub luminance: f32,
+    /// How much it varies: the standard deviation of the luminance (0 to
+    /// 0.5). Text and pictures behind the glass vary; a plain page does not.
+    pub contrast: f32,
+}
+
+/// The luminance of the blurred backdrop over the device box `rect` (x0
+/// y0 x1 y1): its mean and its standard deviation, from a grid of
+/// [`STATS_GRID`] x [`STATS_GRID`] reads at the centers of its cells.
+/// `read` gives the filtered backdrop (premultiplied r g b a, 0 to 1) at a
+/// device point, with the colour matrix applied. The GPU makes the same
+/// numbers (`glass_stats` in `shaders/ui.frag`) and stores them in 8 bits:
+/// the mean, and twice the deviation.
+pub fn stats(rect: [f32; 4], read: impl Fn([f32; 2]) -> [f32; 4]) -> [f32; 2] {
+    let (mut sum, mut sum2) = (0.0, 0.0);
+    for j in 0..STATS_GRID {
+        for i in 0..STATS_GRID {
+            let t = [(i as f32 + 0.5) / STATS_GRID as f32, (j as f32 + 0.5) / STATS_GRID as f32];
+            let c = read([rect[0] + (rect[2] - rect[0]) * t[0], rect[1] + (rect[3] - rect[1]) * t[1]]);
+            let l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            sum += l;
+            sum2 += l * l;
+        }
+    }
+    let n = (STATS_GRID * STATS_GRID) as f32;
+    let mean = sum / n;
+    [mean, (sum2 / n - mean * mean).max(0.0).sqrt()]
+}
+
+/// The shapes' box: the box that [`stats`] measures, in the pixels of the
+/// shapes (without the room of a smooth union).
+pub fn shapes_box(shapes: &[[f32; 8]]) -> Option<[f32; 4]> {
+    shapes.iter().map(|s| [s[0], s[1], s[2], s[3]]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+}
+
+/// `c` (premultiplied r g b a, 0 to 1) through the colour matrix `m` at
+/// the end of a glass's filter, if there is one.
+pub fn through(c: [f32; 4], m: Option<&ColorMatrix>) -> [f32; 4] {
+    match m {
+        Some(m) => {
+            let a = c[3];
+            let s = if a > 0.0 { [(c[0] / a).min(1.0), (c[1] / a).min(1.0), (c[2] / a).min(1.0), a] } else { [0.0; 4] };
+            let [r, g, b, a] = m.apply(s);
+            [r * a, g * a, b * a, a]
+        }
+        None => c,
     }
 }
 
@@ -555,15 +629,7 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
         let local = [-normal[0] * inside, -normal[1] * inside];
         [(inverse[3] * local[0] - inverse[2] * local[1]) / det, (-inverse[1] * local[0] + inverse[0] * local[1]) / det]
     };
-    let straight = |c: [f32; 4]| match matrix {
-        Some(m) => {
-            let a = c[3];
-            let s = if a > 0.0 { [(c[0] / a).min(1.0), (c[1] / a).min(1.0), (c[2] / a).min(1.0), a] } else { [0.0; 4] };
-            let [r, g, b, a] = m.apply(s);
-            [r * a, g * a, b * a, a]
-        }
-        None => c,
-    };
+    let straight = |c: [f32; 4]| through(c, matrix);
     let mut color = read(shift(bent(s, ETA) * path));
     if n.dispersion > 0.0 && x < 1.0 {
         let red = read(shift(bent(s, ETA * (1.0 - SPREAD * n.dispersion)) * path));

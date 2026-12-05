@@ -70,6 +70,7 @@ pub(crate) fn glass_of(g: &GlassStyle, e: &NodeEffects, text: u32, shapes: Vec<G
         adapt: g.adapt,
         shade: g.shade,
         cache: Some(key),
+        stats: false,
     }
 }
 
@@ -113,5 +114,235 @@ impl FrameState {
         let l = first?;
         let e = l.style.paint.effects.as_deref()?;
         Some(glass_of(e.glass_on()?, e, l.style.text.color, shapes, merge, id.0))
+    }
+}
+
+// ---- what is behind the glass ----------------------------------------------------
+
+/// A glass smaller than this (its shorter side, px) with `glass-tint: auto`
+/// turns light or dark with its backdrop. Larger glass (menus, sidebars)
+/// adapts its tint but does not flip, as in Apple's glass.
+pub const FLIP_SIZE: f32 = 64.0;
+/// A light glass turns dark when the backdrop's mean luminance falls below
+/// this, and a dark one turns light above [`LIGHT_ABOVE`]: between the
+/// two nothing changes, so a glass over the edge of a light and a dark
+/// part does not flicker.
+pub const DARK_BELOW: f32 = 0.45;
+pub const LIGHT_ABOVE: f32 = 0.55;
+/// How long the tint and the shadow take to move to a new value (s).
+pub const EASE: f64 = 0.15;
+/// The tints of `glass-tint: auto`: light, and dark.
+pub const LIGHT_TINT: u32 = 0x24FF_FFFF;
+pub const DARK_TINT: u32 = 0x3310_1114;
+/// The deviation of the luminance that counts as text or a picture
+/// behind the glass (after its blur): the contrast is this much or more.
+pub const BUSY: f32 = 0.08;
+/// The shadow's factor moves in steps of this: a small change of the
+/// backdrop (a scroll of plain text) does not make a new frame.
+pub const SHADOW_STEP: f32 = 0.05;
+
+/// The factor of the alpha of a glass's shadow (`glass-shadow: auto`) over
+/// a backdrop of the mean luminance `luminance` and the deviation
+/// `contrast`. As in Apple's glass, the shadow is stronger over text and
+/// pictures and weaker over a plain light page: from 0.6 (plain) to 1.6
+/// (busy), and half of that over a plain light page. In steps of
+/// [`SHADOW_STEP`].
+pub fn shadow_factor(luminance: f32, contrast: f32) -> f32 {
+    let busy = (contrast / BUSY).clamp(0.0, 1.0);
+    let t = ((luminance - 0.6) / 0.3).clamp(0.0, 1.0);
+    let plain_light = t * t * (3.0 - 2.0 * t) * (1.0 - busy);
+    let k = (0.6 + busy) * (1.0 - 0.5 * plain_light);
+    (k / SHADOW_STEP).round() * SHADOW_STEP
+}
+
+/// A value that moves to a new one in [`EASE`] seconds (smoothstep).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Ease {
+    from: f32,
+    to: f32,
+    start: f64,
+    /// The last frame drew the value `to`.
+    done: bool,
+}
+
+impl Ease {
+    fn at_once(v: f32) -> Ease {
+        Ease { from: v, to: v, start: 0.0, done: true }
+    }
+
+    pub(crate) fn at(&self, now: f64) -> f32 {
+        if self.done {
+            return self.to;
+        }
+        let t = (((now - self.start) / EASE).clamp(0.0, 1.0)) as f32;
+        self.from + (self.to - self.from) * t * t * (3.0 - 2.0 * t)
+    }
+
+    fn go(&mut self, to: f32, now: f64) {
+        if to != self.to {
+            *self = Ease { from: self.at(now), to, start: now, done: false };
+        }
+    }
+}
+
+/// What the UI made of what is behind one glass (`Ui::set_glass_stats`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Look {
+    pub luminance: f32,
+    pub contrast: f32,
+    /// The glass flips (a small glass with `glass-tint: auto`).
+    pub flips: bool,
+    /// It is dark now (`:glass-dark`).
+    pub dark: bool,
+    /// The tint, from light (0) to dark (1).
+    pub tone: Ease,
+    /// The factor of the shadow's alpha.
+    pub shadow: Ease,
+}
+
+impl Look {
+    /// The tint of `glass-tint: auto` at `now`.
+    pub(crate) fn tint(&self, now: f64) -> u32 {
+        let t = self.tone.at(now);
+        let mix = |shift: u32| {
+            let (a, b) = (((LIGHT_TINT >> shift) & 0xFF) as f32, ((DARK_TINT >> shift) & 0xFF) as f32);
+            ((a + (b - a) * t).round() as u32) << shift
+        };
+        mix(24) | mix(16) | mix(8) | mix(0)
+    }
+}
+
+/// Does the glass of the style `g` on a box with the shorter side `side`
+/// turn light or dark with its backdrop?
+pub(crate) fn flips(g: &GlassStyle, side: f32) -> bool {
+    g.tint.is_none() && side < FLIP_SIZE
+}
+
+/// Does the renderer measure the backdrop of this glass (`Glass::stats`)?
+pub(crate) fn measured(g: &GlassStyle, side: f32) -> bool {
+    g.shadow || flips(g, side)
+}
+
+impl FrameState {
+    /// Take the numbers the renderer measured behind the glass
+    /// (`Ui::set_glass_stats`) at the time `now`. Returns the nodes whose
+    /// `glass-dark` must change. A change of the tint or the shadow draws
+    /// the node again; nothing else is styled or laid out.
+    pub(crate) fn glass_seen(&mut self, stats: &[rf_render::GlassStats], now: f64) -> Vec<(NodeId, bool)> {
+        let mut flipped = Vec::new();
+        for s in stats {
+            let id = NodeId(s.key);
+            let Some(l) = self.layout(id) else { continue };
+            let Some(g) = l.style.paint.effects.as_deref().and_then(|e| e.glass_on()).copied() else { continue };
+            let side = l.rect.width.min(l.rect.height);
+            let small = flips(&g, side);
+            let shadow = shadow_factor(s.luminance, s.contrast);
+            let old = self.glass_looks.get(&id).copied();
+            let look = match old {
+                // the first numbers: no motion, and no band to stay in
+                None => {
+                    let dark = s.luminance < 0.5;
+                    Look { luminance: s.luminance, contrast: s.contrast, flips: small, dark: small && dark, tone: Ease::at_once(if small && dark { 1.0 } else { 0.0 }), shadow: Ease::at_once(shadow) }
+                }
+                Some(mut look) => {
+                    (look.luminance, look.contrast, look.flips) = (s.luminance, s.contrast, small);
+                    let dark = small && if look.dark { s.luminance <= LIGHT_ABOVE } else { s.luminance < DARK_BELOW };
+                    look.dark = dark;
+                    look.tone.go(if dark { 1.0 } else { 0.0 }, now);
+                    look.shadow.go(shadow, now);
+                    look
+                }
+            };
+            if old.is_none_or(|o| o.dark != look.dark) {
+                flipped.push((id, look.dark));
+            }
+            // (new numbers that change nothing on the screen draw nothing)
+            let seen = |l: &Look| (l.flips, l.dark, l.tone, l.shadow);
+            let drawn = old.is_none_or(|o| seen(&o) != seen(&look));
+            self.glass_looks.insert(id, look);
+            if drawn {
+                self.kept.touch(id);
+                self.visual_version += 1;
+                self.animating |= !look.tone.done || !look.shadow.done;
+            }
+        }
+        flipped
+    }
+
+    /// Move the tints and shadows of glass that change on to `now` (paint
+    /// only). Each draws once more at its end value, then nothing.
+    pub(crate) fn step_glass(&mut self, now: f64) {
+        self.glass_now = now;
+        if self.glass_looks.is_empty() {
+            return;
+        }
+        let (kept, mut moving) = (&mut self.kept, false);
+        for (id, look) in self.glass_looks.iter_mut() {
+            for e in [&mut look.tone, &mut look.shadow] {
+                if !e.done {
+                    kept.touch(*id);
+                    if now >= e.start + EASE {
+                        e.done = true;
+                    } else {
+                        moving = true;
+                    }
+                }
+            }
+        }
+        self.animating |= moving;
+        if self.glass_looks.len() > 64 {
+            // (glass that is gone)
+            let gone: Vec<NodeId> = self.glass_looks.keys().copied().filter(|&n| self.layout(n).is_none()).collect();
+            for n in gone {
+                self.glass_looks.remove(&n);
+            }
+        }
+    }
+
+    /// The glass of a node as its look says: the tint of a glass that flips,
+    /// and whether the renderer measures its backdrop. `side`: the shorter
+    /// side of its box.
+    pub(crate) fn looked(&self, glass: &mut Glass, g: &GlassStyle, id: NodeId, side: f32) {
+        glass.stats = measured(g, side);
+        if let Some(look) = self.glass_looks.get(&id).filter(|l| l.flips && flips(g, side)) {
+            glass.tint = look.tint(self.glass_now);
+        }
+    }
+
+    /// The factor of the alpha of the shadow of a glass node.
+    pub(crate) fn glass_shadow(&self, g: &GlassStyle, id: NodeId) -> f32 {
+        if !g.shadow {
+            return 1.0;
+        }
+        self.glass_looks.get(&id).map_or(1.0, |l| l.shadow.at(self.glass_now))
+    }
+}
+
+impl crate::Ui {
+    /// What the renderer measured behind the glass of the last frames: the
+    /// mean luminance and the contrast of the blurred backdrop of each
+    /// glass that asked (`GpuRenderer::take_glass_stats`,
+    /// `FatmapRenderer::take_glass_stats`; rf-app's `follow_glass` gives
+    /// them, and the CPU renderer of `render_into` does it by itself).
+    ///
+    /// - The alpha of the box-shadow of a glass with `glass-shadow: auto`
+    ///   follows: stronger over text and pictures, weaker over a plain
+    ///   light page ([`shadow_factor`]).
+    /// - A small glass (shorter side under 64px) with `glass-tint: auto`
+    ///   turns dark over a dark backdrop (luminance under 0.45) and light
+    ///   over a light one (over 0.55): its tint moves in 150 ms, and
+    ///   `:glass-dark` matches it (`glass-dark` is set), so the skin can
+    ///   turn its text and symbols light. Large glass does not flip.
+    ///
+    /// The numbers come a frame or two after the frame that measured them;
+    /// a change draws again, and an idle UI stays idle.
+    pub fn set_glass_stats(&mut self, stats: &[rf_render::GlassStats]) {
+        let now = self.now();
+        for (id, dark) in self.frame.glass_seen(stats, now) {
+            if self.ctx.get_set(id, rf_core::atoms::GLASS_DARK).is_some_and(|v| *v == rf_core::Value::Bool(dark)) || (!dark && self.ctx.get_set(id, rf_core::atoms::GLASS_DARK).is_none()) {
+                continue;
+            }
+            let _ = self.ctx.set(id, rf_core::atoms::GLASS_DARK, dark);
+        }
     }
 }

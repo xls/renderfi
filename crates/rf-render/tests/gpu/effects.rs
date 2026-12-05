@@ -1426,3 +1426,53 @@ fn what_a_glass_costs() {
         }
     }
 }
+
+/// What is behind each glass, in numbers (`Glass::stats`): the GPU
+/// measures the filtered backdrop in one small pass and reads one texel
+/// per glass back; the numbers are the CPU's (`rf_render::glass::stats`)
+/// within the 8 bits they are stored in. A glass over text varies more
+/// than one over a plain white page. A frame whose backdrops did not
+/// change measures nothing.
+#[test]
+fn the_gpu_measures_the_backdrop_of_glass_as_the_cpu_does() {
+    use rf_render::{FatmapRenderer, Glass, GlassStats};
+    let Some(mut gpu) = renderer() else { return };
+    let (fonts, font) = fonts();
+    let frost = filter([FilterOp::Blur(4.0), FilterOp::Color(ColorMatrix::saturate(1.4))]);
+    let scene = || {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 200.0, 200.0), 0.0, Fill::Solid(0xFFFF_FFFF));
+        dl.rect(Rect::new(200.0, 0.0, 200.0, 200.0), 0.0, Fill::Solid(0xFF00_0000));
+        for line in 0..4 {
+            dl.glyphs(0xFF00_0000, text(&fonts, font, "Text behind the glass", 10.0, 120.0 + line as f32 * 18.0, 16.0));
+        }
+        let glass = |x: f32, y: f32, key: u64| Glass { shapes: vec![shape(x, y, 120.0, 40.0, 20.0)], filter: frost.clone(), cache: Some(key), stats: true, ..Glass::default() };
+        dl.glass(glass(20.0, 20.0, 1)); // plain white
+        dl.glass(glass(240.0, 20.0, 2)); // plain black
+        dl.glass(glass(20.0, 112.0, 3)); // text
+        // not asked for: not measured
+        dl.glass(Glass { stats: false, ..glass(240.0, 112.0, 4) });
+        dl
+    };
+    let dl = scene();
+    let mut cpu = FatmapRenderer::new(0);
+    let mut want = rf_render::Surface::new(400, 200);
+    cpu.render(&dl, &fonts, &mut want, 1.0, CLEAR);
+    let mut want: Vec<GlassStats> = cpu.take_glass_stats();
+    let _ = gpu.render_to_surface(&dl, &fonts, 400, 200, 1.0, CLEAR).expect("the GPU renders");
+    let mut got = gpu.take_glass_stats();
+    want.sort_by_key(|s| s.key);
+    got.sort_by_key(|s| s.key);
+    assert_eq!(want.iter().map(|s| s.key).collect::<Vec<_>>(), vec![1, 2, 3]);
+    assert_eq!(got.iter().map(|s| s.key).collect::<Vec<_>>(), vec![1, 2, 3], "{got:?}");
+    for (w, g) in want.iter().zip(&got) {
+        assert!((w.luminance - g.luminance).abs() <= 1.5 / 255.0 && (w.contrast - g.contrast).abs() <= 1.5 / 255.0, "{w:?} {g:?}");
+    }
+    assert!(want[0].luminance > 0.95 && want[0].contrast < 0.01, "{:?}", want[0]);
+    assert!(want[1].luminance < 0.05, "{:?}", want[1]);
+    assert!(want[2].contrast > 0.05 && want[2].contrast > want[0].contrast + 0.04, "{:?}", want[2]);
+    // nothing behind changed: the backdrops are kept, nothing is measured
+    let _ = gpu.render_to_surface(&scene(), &fonts, 400, 200, 1.0, CLEAR).expect("the GPU renders");
+    assert!(gpu.take_glass_stats().is_empty());
+    assert!(!gpu.glass_stats_pending());
+}

@@ -235,6 +235,9 @@ pub struct FatmapRenderer {
     /// This renderer's share of the memory counters, made once someone
     /// looks at memory (`rf_util::mem::watched`).
     mem: Option<Box<CpuMemory>>,
+    /// What was behind the glass that asked for it (`Glass::stats`), since
+    /// the last `take_glass_stats`.
+    glass_stats: Vec<crate::GlassStats>,
 }
 
 unsafe impl Send for FatmapRenderer {}
@@ -388,6 +391,7 @@ impl FatmapRenderer {
             damage: Vec::new(),
             show_damage: rf_util::env::on("RF_SHOW_DAMAGE"),
             tinted: Vec::new(),
+            glass_stats: Vec::new(),
             keep_paths: Vec::new(),
             keep_images: Vec::new(),
             keep_paints: KeptPaints::new(),
@@ -397,6 +401,13 @@ impl FatmapRenderer {
 
     pub fn stats(&self) -> RenderStats {
         self.stats
+    }
+
+    /// What the frames drawn since the last call found behind their glass
+    /// (each glass with `Glass::stats` whose backdrop was drawn whole), the
+    /// newest numbers for each glass. See `crate::glass::stats`.
+    pub fn take_glass_stats(&mut self) -> Vec<crate::GlassStats> {
+        std::mem::take(&mut self.glass_stats)
     }
 
     /// Render `list` into `target`. `scale` = device pixels per logical pixel.
@@ -789,6 +800,19 @@ impl FatmapRenderer {
             fm::fm2d_flush(ctx);
             let behind = read_region(pass.target, [x0, y0, x1, y1]);
             let filtered = effect_cpu::apply_filter(&behind, ops, s, Edge::Clamp);
+            // what is behind the glass, in numbers: only when all of its box was read
+            if let (true, Some(key), Some(b)) = (glass.stats, glass.cache, crate::glass::shapes_box(&shapes)) {
+                let seen = crate::map_rect(&to_device, &Rect::new(b[0], b[1], b[2] - b[0], b[3] - b[1]));
+                let rect = [seen.x, seen.y, seen.x + seen.width, seen.y + seen.height];
+                if rect[0] >= clip[0] && rect[1] >= clip[1] && rect[2] <= clip[2] && rect[3] <= clip[3] {
+                    let [luminance, contrast] = crate::glass::stats(rect, |p| {
+                        let [b, g, r, a] = effect_cpu::bilinear(&filtered, p[0] - 0.5 - x0 as f32, p[1] - 0.5 - y0 as f32, Edge::Clamp);
+                        crate::glass::through([r / 255.0, g / 255.0, b / 255.0, a / 255.0], matrix.as_ref())
+                    });
+                    self.glass_stats.retain(|s| s.key != key);
+                    self.glass_stats.push(crate::GlassStats { key, luminance, contrast });
+                }
+            }
             let out = crate::glass::render(&behind, &filtered, matrix.as_ref(), [x0, y0], &shapes, &numbers, &inverse);
             let picture = surface_of(out.width, out.height, &out.data);
             fm::fm2d_save(ctx);

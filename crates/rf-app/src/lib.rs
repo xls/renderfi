@@ -555,6 +555,8 @@ impl<U: WindowUi> AppWindow<U> {
         if let Some(p) = &platform {
             follow_tilt(ui, p);
         }
+        // what the GPU found behind the glass of the last frames
+        follow_glass(ui, &mut self.renderer);
         let mut changed = ui.needs_render(pw as f32 / scale, ph as f32 / scale);
         // the motion sensor runs only while a style reads the tilt
         if let Some(p) = &platform {
@@ -782,12 +784,16 @@ pub enum Renderer {
 }
 
 /// What a frame of the render thread asks for: draw again.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Redo {
     /// A frame could not be shown: draw it again.
     skipped: bool,
     /// The last frame left new pictures for later (the upload budget).
     waiting: bool,
+    /// What the frames found behind their glass, for the UI.
+    glass: Vec<rf_render::GlassStats>,
+    /// A frame the GPU has not finished yet measures glass.
+    glass_pending: bool,
 }
 
 /// The render targets of a window's GPU renderer, wherever it runs:
@@ -1026,6 +1032,40 @@ impl Renderer {
     /// frame of lead already. Always false without a render thread.
     pub fn busy(&self) -> bool {
         matches!(self, Renderer::Threaded { thread, .. } if thread.busy())
+    }
+
+    /// What the GPU found behind the glass of the frames it finished
+    /// since the last call (`GpuRenderer::take_glass_stats`), for
+    /// `Ui::set_glass_stats`: [`follow_glass`] does that. Never waits. The
+    /// CPU renderer without a render thread gives them to the UI itself.
+    pub fn take_glass_stats(&mut self) -> Vec<rf_render::GlassStats> {
+        match self {
+            Renderer::Gpu { gpu, .. } => gpu.take_glass_stats(),
+            Renderer::Cpu(..) => Vec::new(),
+            Renderer::Threaded { thread, redo, .. } => {
+                // the last frame's numbers, once the GPU finished it (the
+                // render thread is idle: the call is short)
+                if redo.glass_pending
+                    && !thread.busy()
+                    && let Some((more, pending)) = thread.call(|b| b.take_glass_stats())
+                {
+                    redo.glass.extend(more);
+                    redo.glass_pending = pending;
+                }
+                std::mem::take(&mut redo.glass)
+            }
+        }
+    }
+
+    /// A frame that measures glass is still on the GPU: its numbers come
+    /// soon. [`FrameClock`] turns the loop until they are in (no frame is
+    /// drawn for it unless they change the picture).
+    pub fn glass_pending(&self) -> bool {
+        match self {
+            Renderer::Gpu { gpu, .. } => gpu.glass_stats_pending(),
+            Renderer::Cpu(..) => false,
+            Renderer::Threaded { redo, .. } => redo.glass_pending || !redo.glass.is_empty(),
+        }
     }
 
     /// True once after a frame that the GPU could not show (the window
@@ -1536,6 +1576,8 @@ fn finish_frame(done: render_thread::FrameDone, is_gpu: bool, cpu: &mut CpuTarge
     if let Some(e) = &done.error {
         note!("render failed: {e}");
     }
+    redo.glass.extend(done.glass);
+    redo.glass_pending = done.glass_pending;
     if is_gpu {
         wait_on_swapchain(window, done.waitable);
         redo.waiting = done.waiting;
@@ -1564,6 +1606,18 @@ pub fn follow_tilt(ui: &mut Ui, platform: &pf::Platform) {
     let tilt = platform.device_tilt();
     if tilt != ui.css_env().device_tilt {
         ui.set_device_tilt(tilt);
+    }
+}
+
+/// Give `ui` what the renderer found behind its glass (the luminance and
+/// the contrast of the backdrop, `Renderer::take_glass_stats`): the shadow
+/// of a glass follows it, and a small glass with `glass-tint: auto` turns
+/// light or dark (`:glass-dark`). [`AppWindow::draw`] calls it before each
+/// update; a loop of its own calls it there too.
+pub fn follow_glass(ui: &mut Ui, renderer: &mut Renderer) {
+    let stats = renderer.take_glass_stats();
+    if !stats.is_empty() {
+        ui.set_glass_stats(&stats);
     }
 }
 

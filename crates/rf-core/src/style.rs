@@ -3100,7 +3100,7 @@ fn is_effect(name: Atom) -> bool {
 
 /// The properties of the glass material (see `effects::GlassStyle`).
 fn is_glass(name: Atom) -> bool {
-    matches!(name, a::MATERIAL | a::GLASS_REFRACTION | a::GLASS_EDGE | a::GLASS_DISPERSION | a::GLASS_HIGHLIGHT | a::GLASS_LIGHT_ANGLE | a::GLASS_LIGHT_ELEVATION | a::GLASS_PROFILE | a::GLASS_THICKNESS | a::GLASS_DEPTH | a::GLASS_TINT | a::GLASS_ADAPT | a::GLASS_SHADE | a::GLASS_MERGE)
+    matches!(name, a::MATERIAL | a::GLASS_REFRACTION | a::GLASS_EDGE | a::GLASS_DISPERSION | a::GLASS_HIGHLIGHT | a::GLASS_LIGHT_ANGLE | a::GLASS_LIGHT_ELEVATION | a::GLASS_PROFILE | a::GLASS_THICKNESS | a::GLASS_DEPTH | a::GLASS_SHADOW | a::GLASS_TINT | a::GLASS_ADAPT | a::GLASS_SHADE | a::GLASS_MERGE)
 }
 
 impl StyleBase {
@@ -4997,6 +4997,7 @@ fn effects(set: &[(Atom, &Value)], warnings: &mut Vec<String>) -> Option<Box<Nod
             a::GLASS_PROFILE => read(e.glass_mut().set("glass-profile", text)),
             a::GLASS_THICKNESS => read(e.glass_mut().set("glass-thickness", text)),
             a::GLASS_DEPTH => read(e.glass_mut().set("glass-depth", text)),
+            a::GLASS_SHADOW => read(e.glass_mut().set("glass-shadow", text)),
             a::GLASS_TINT => read(e.glass_mut().set("glass-tint", text)),
             a::GLASS_ADAPT => read(e.glass_mut().set("glass-adapt", text)),
             a::GLASS_SHADE => read(e.glass_mut().set("glass-shade", text)),

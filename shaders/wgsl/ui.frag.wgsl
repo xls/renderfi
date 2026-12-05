@@ -1633,6 +1633,40 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     return mix(below, vec4f(lit, color.a), cover);
 }
 
+// ---- the backdrop of a glass, in numbers (KIND_GLASS_STATS) -----------------
+// One texel per glass, in a small pool texture that the renderer reads back:
+// the mean luminance of the filtered backdrop over the glass's box (r) and
+// twice its standard deviation (g), from 8 x 8 reads at the centers of the
+// cells of the box (rf-render/src/glass.rs, `stats`). v_texel.x is the
+// index of an entry whose `bounds` is the box in device pixels and whose
+// `local.x` is the index of the glass's KIND_LAYER parameters (u_color is
+// its filtered backdrop); with FLAG_MATRIX the colour matrix follows them.
+
+const KIND_GLASS_STATS: u32 = 12u;
+
+fn glass_stats(flags: u32) -> vec4f {
+    let area: Clip = clips[u32(v_texel.x)];
+    let index: u32 = u32(area.local.x);
+    let e: Clip = clips[index];
+    var sum: f32 = 0.0;
+    var sum2: f32 = 0.0;
+    for (var j: i32 = 0; j < 8; j++) {
+        for (var i: i32 = 0; i < 8; i++) {
+            let t: vec2f = (vec2f(f32(i), f32(j)) + 0.5) / 8.0;
+            var c: vec4f = glass_read(area.bounds.xy + (area.bounds.zw - area.bounds.xy) * t, e);
+            if ((flags & FLAG_MATRIX) != 0u) {
+                c = color_matrix(c, clips[index + 1u]);
+            }
+            let l: f32 = dot(c.rgb, vec3f(0.2126, 0.7152, 0.0722));
+            sum += l;
+            sum2 += l * l;
+        }
+    }
+    let mean: f32 = sum / 64.0;
+    let deviation: f32 = sqrt(max(sum2 / 64.0 - mean * mean, 0.0));
+    return vec4f(mean, min(deviation * 2.0, 1.0), 0.0, 1.0);
+}
+
 // An effect instance: v_texel.x is the index of its parameters in the clip
 // table, v_texel.y its flags.
 fn effect(p: vec2f) -> vec4f {
@@ -1653,6 +1687,9 @@ fn effect(p: vec2f) -> vec4f {
     }
     if (what == KIND_GLASS) {
         return glass(p, flags);
+    }
+    if (what == KIND_GLASS_STATS) {
+        return glass_stats(flags);
     }
     // where the textures are read, and how much of the pixel the shape and the clip cover
     var at: vec2f = p;

@@ -1447,6 +1447,9 @@ impl Ui {
             if bits & st::AUTOFILL != 0 {
                 props.push(atoms::AUTOFILLED);
             }
+            if bits & st::GLASS_DARK != 0 {
+                props.push(atoms::GLASS_DARK);
+            }
             if bits & (st::IN_RANGE | st::OUT_OF_RANGE) != 0 {
                 props.extend([atoms::MIN, atoms::MAX, atoms::TEXT, self.ctx.intern("value")]);
             }

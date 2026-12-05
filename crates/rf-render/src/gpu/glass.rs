@@ -22,6 +22,14 @@
 //! - one entry per shape: `bounds` = x0 y0 x1 y1, `round` = the radii
 //!   (top left, top right, bottom right, bottom left).
 //!
+//! A glass with `Glass::stats` whose backdrop was filtered in this frame
+//! (and is kept for the next, so its texture lives to the end of the
+//! frame) is measured: a [`KIND_GLASS_STATS`] instance for it goes into
+//! one pass at the end of the frame, a texel each in the first row of a
+//! small pool texture (`Frame::glass_stats`). The renderer copies the row
+//! back and gives the numbers with `take_glass_stats` once the GPU is
+//! done. A frame where no backdrop was filtered anew has no such pass.
+//!
 //! A profile with [`ProfileSettings::glass_reduced`] (`Low`) draws no
 //! dispersion (one read of the backdrop per pixel, not three) and blurs
 //! from a picture halved once more.
@@ -37,6 +45,13 @@ use rf_text::FontCollection;
 /// A glass (see the module text): `u_color` is the filtered copy of what
 /// is below, `u_mask` the plain copy.
 pub const KIND_GLASS: u32 = 11;
+
+/// The numbers of what is behind a glass (`Glass::stats`): one texel of a
+/// small pool texture, which the renderer reads back. `uv[0]` is the index
+/// of an entry whose `bounds` is the box of the shapes in device pixels
+/// and whose `local.x` is the index of the glass's parameters; `uv[1]`
+/// its flags (`FLAG_MATRIX`). See `glass_stats` in `shaders/ui.frag`.
+pub const KIND_GLASS_STATS: u32 = 12;
 
 /// The largest standard deviation of a blur pass for a reduced glass.
 const REDUCED_SIGMA: f32 = 2.0;
@@ -76,7 +91,7 @@ impl Builder {
         }
         let source = self.backdrop_source(region, s, &glass.filter, glass.cache, corner_at, fonts);
         self.settings.blur_sigma = sigma;
-        let Some((behind, pic, pending)) = source else { return };
+        let Some((behind, pic, pending, fresh)) = source else { return };
         let (x0, y0) = (region[0] as f32, region[1] as f32);
         let f = pic.factor();
         if self.clips.len() + 3 + shapes.len() > u16::MAX as usize {
@@ -100,6 +115,18 @@ impl Builder {
         }
         self.fx.glass += 1;
         let flags = if pending.is_some() { FLAG_MATRIX } else { 0 };
+        // what is behind the glass, in numbers: when its backdrop was
+        // filtered anew and lives to the end of the frame
+        if let (true, true, Some(key), Some(b)) = (glass.stats, fresh, glass.cache, crate::glass::shapes_box(&shapes))
+            && self.clips.len() < u16::MAX as usize
+            && !self.fx.stats_keys.contains(&key)
+        {
+            let seen = device_box(&b, &clip);
+            self.clips.push(Clip { bounds: seen, local: [param as f32, 0.0, 0.0, 0.0], ..zero });
+            let instance = Instance { color0: UNTINTED, kind: KIND_GLASS_STATS, uv: [(self.clips.len() - 1) as u16, flags], ..Instance::default() };
+            self.fx.stats.push((instance, page(pic.slot)));
+            self.fx.stats_keys.push(key);
+        }
         let local = if flat { 0 } else { KIND_LOCAL };
         let instance = Instance { rect: r, color0: UNTINTED, kind: KIND_GLASS | local, uv: [param, flags], ..Instance::default() };
         self.push_effect(instance, page(pic.slot), page(behind.slot), Effect::Replace);

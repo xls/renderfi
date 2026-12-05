@@ -1786,7 +1786,7 @@ pub(crate) struct FrameState {
     paint_key: (u64, u64, u64),
     display_list: DisplayList,
     /// The pieces the list is built from, kept between lists (kept.rs).
-    kept: crate::kept::Kept,
+    pub(crate) kept: crate::kept::Kept,
     /// The stack of the display list's walk, kept for the next list.
     walk: Vec<WalkEntry>,
     /// The stack of `ink_of`, kept for the next call.
@@ -1815,7 +1815,7 @@ pub(crate) struct FrameState {
     work_closed: bool,
     force: bool,
     /// Bumped by scrolling and other paint-only changes.
-    visual_version: u64,
+    pub(crate) visual_version: u64,
     /// Counts the display lists built. With `content_at` and `content_all`
     /// it tells which kept layer pictures still hold (layers.rs).
     paint_clock: u64,
@@ -1958,13 +1958,19 @@ pub(crate) struct FrameState {
     /// The poses of nodes that motion values move (motion.rs): drawn on
     /// top of their transform and opacity. Empty in most UIs.
     pub(crate) poses: FastMap<NodeId, crate::motion::Pose>,
+    /// What is behind each glass that the renderer measured, and the tint
+    /// and the shadow made from it (glass.rs, `Ui::set_glass_stats`).
+    pub(crate) glass_looks: FastMap<NodeId, crate::glass::Look>,
+    /// The time of the last update (UI clock): the tints and shadows of
+    /// the glass are painted at it.
+    pub(crate) glass_now: f64,
     /// The picture of a node dragged inside the app (dnd.rs).
     pub(crate) ghost: Option<crate::dnd::Ghost>,
     /// A view transition: the named nodes it draws, and its pictures
     /// (view_transition.rs). Empty nearly always.
     pub(crate) vt: crate::view_transition::Paint,
     /// A transition is running: the next update must restyle.
-    animating: bool,
+    pub(crate) animating: bool,
     /// Every style may have changed (stylesheets): restyle all nodes.
     restyle: bool,
     /// `Context::paint_version` when styles were last computed.
@@ -5060,6 +5066,7 @@ fn selector_change(index: &StyleIndex, el: El, prop: Atom, old: &Value, now: Opt
         atoms::MODAL | atoms::TOP_LAYER => index.invalidation(el, Change::State(rf_markup::state::MODAL | rf_markup::state::POPOVER_OPEN), inv),
         atoms::EXPANDED => index.invalidation(el, Change::State(rf_markup::state::OPEN), inv),
         atoms::AUTOFILLED => index.invalidation(el, Change::State(rf_markup::state::AUTOFILL), inv),
+        atoms::GLASS_DARK => index.invalidation(el, Change::State(rf_markup::state::GLASS_DARK), inv),
         _ if name == "open" => index.invalidation(el, Change::State(rf_markup::state::OPEN), inv),
         atoms::MIN | atoms::MAX => index.invalidation(el, Change::State(rf_markup::state::IN_RANGE | rf_markup::state::OUT_OF_RANGE), inv),
         // (`value` is a property of the widgets, not an atom of the core)
@@ -5863,6 +5870,10 @@ impl Element for El<'_> {
         }
         if let Some(Value::Atom(atoms::USER_VALID)) = n.get_set(atoms::VALIDITY) {
             s |= st::USER_VALID;
+        }
+        // :glass-dark: renderfi measured a dark backdrop behind the glass
+        if n.get_set(atoms::GLASS_DARK) == Some(&Value::Bool(true)) {
+            s |= st::GLASS_DARK;
         }
         // :autofill: filled in by autofill, not edited since
         if n.get_set(atoms::AUTOFILLED) == Some(&Value::Bool(true)) {
@@ -7815,6 +7826,7 @@ impl FrameState {
         self.count = 0;
         self.glides.clear();
         self.poses.clear();
+        self.glass_looks.clear();
         self.first = Default::default();
         self.kept.drop_all();
     }
@@ -11404,6 +11416,7 @@ impl FrameState {
                 self.build_layers(ctx, root);
             }
             self.step_glides(inputs.now);
+        self.step_glass(inputs.now);
             self.tree_seen(ctx);
             ctx.clear_dirty();
             self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, memo_hits, passed, ..Default::default() };
@@ -11639,6 +11652,7 @@ impl FrameState {
             self.build_layers(ctx, root);
         }
         self.step_glides(inputs.now);
+        self.step_glass(inputs.now);
         self.tree_seen(ctx);
         ctx.clear_dirty();
         let total = t0.elapsed().as_micros();
@@ -14604,7 +14618,9 @@ impl FrameState {
                             // drawn by the group.
                             if !self.in_glass_group(ctx, id) {
                                 let shape = crate::glass::shape(r, ps.radii_in(r.width, r.height), 1.0);
-                                dl.glass(crate::glass::glass_of(g, e, l.style.text.color, vec![shape], 0.0, id.0));
+                                let mut glass = crate::glass::glass_of(g, e, l.style.text.color, vec![shape], 0.0, id.0);
+                                self.looked(&mut glass, g, id, r.width.min(r.height));
+                                dl.glass(glass);
                                 kept.unmovable();
                             }
                         } else if !e.backdrop.is_none() && !l.style.text.hidden {
@@ -14718,7 +14734,7 @@ impl FrameState {
                                 scrolled = Some((scroll.get(&id).copied().unwrap_or((0.0, 0.0)), l.content_size));
                             }
                             // glass: a deeper shadow for a larger glass
-                            let shadow = ps.effects.as_deref().and_then(|e| e.glass_on()).map_or([1.0, 1.0], |g| [crate::glass::depth(g, r.width.min(r.height)), 1.0]);
+                            let shadow = ps.effects.as_deref().and_then(|e| e.glass_on()).map_or([1.0, 1.0], |g| [crate::glass::depth(g, r.width.min(r.height)), self.glass_shadow(g, id)]);
                             let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask, viewport, scrolled, pixel_scale: self.pixel_scale, shadow };
                             if crate::deco::is_styled(d) {
                                 crate::deco::paint(&mut dl, ps, d, &args);

@@ -236,3 +236,131 @@ fn larger_glass_blurs_more_softly_and_has_a_deeper_shadow() {
     let flat = ui.display_list().flatten();
     assert!(flat.cmds.iter().all(|c| !matches!(c, Cmd::BoxShadow(s) if s.blur != 10.0)));
 }
+
+const FLIPS: &str = r#"<box id="page" style="width: 400; height: 300; background-color: #808080">
+       <box id="button" class="g" style="width: 80; height: 32"><text id="label" text="Go"/></box>
+       <box id="sidebar" class="g" style="width: 200; height: 240"><text id="row" text="Row"/></box>
+     </box>"#;
+const FLIP_CSS: &str = ".g { material: liquid-glass; border-radius: 16; color: #101010; box-shadow: 0 4px 12px #00000040 } .g:glass-dark { color: #f0f0f0 }";
+
+fn measured(ui: &mut Ui, button: f32, sidebar: f32) {
+    let (b, s) = (ui.find("button").unwrap().0, ui.find("sidebar").unwrap().0);
+    ui.set_glass_stats(&[rf_render::GlassStats { key: b, luminance: button, contrast: 0.0 }, rf_render::GlassStats { key: s, luminance: sidebar, contrast: 0.0 }]);
+    ui.update(400.0, 300.0);
+}
+
+fn dark(ui: &Ui, id: &str) -> bool {
+    ui.context().get_set(ui.find(id).unwrap(), rf_core::atoms::GLASS_DARK) == Some(&rf_core::Value::Bool(true))
+}
+
+#[test]
+fn a_small_glass_turns_dark_once_and_a_large_one_never() {
+    let mut ui = ui_with(FLIP_CSS, FLIPS);
+    let (found, _) = glasses(&mut ui);
+    assert!(found.iter().all(|g| g.stats), "both are measured (the shadow is auto)");
+    // over white: light, dark text
+    measured(&mut ui, 0.95, 0.95);
+    assert!(!dark(&ui, "button") && !dark(&ui, "sidebar"));
+    // over black: the button turns dark and its text light; the sidebar stays
+    let label = ui.find("label").unwrap();
+    measured(&mut ui, 0.05, 0.05);
+    assert!(dark(&ui, "button") && !dark(&ui, "sidebar"));
+    assert_eq!(ui.computed_text(label, "color").as_deref(), Some("rgb(240, 240, 240)"));
+    assert_eq!(ui.computed_text(ui.find("row").unwrap(), "color").as_deref(), Some("rgb(16, 16, 16)"));
+    // the tint moves from light to dark in 150 ms; the sidebar's follows its text
+    let tint = |ui: &mut Ui| glasses(ui).0.iter().map(|g| g.tint).collect::<Vec<u32>>();
+    assert_eq!(tint(&mut ui), vec![crate::glass::LIGHT_TINT, crate::glass::LIGHT_TINT]);
+    ui.set_time(0.075);
+    let half = tint(&mut ui)[0];
+    assert!(half != crate::glass::LIGHT_TINT && half != crate::glass::DARK_TINT, "{half:08x}");
+    assert!(ui.is_animating());
+    ui.set_time(0.2);
+    assert_eq!(tint(&mut ui), vec![crate::glass::DARK_TINT, crate::glass::LIGHT_TINT]);
+    // settled: no more frames
+    ui.update(400.0, 300.0);
+    assert!(!ui.is_animating());
+    // over the edge of a light and a dark part (0.45 to 0.55): no flicker
+    for (i, l) in [0.48, 0.52, 0.46, 0.54, 0.5, 0.53, 0.47].into_iter().enumerate() {
+        ui.set_time(0.3 + i as f64 * 0.016);
+        measured(&mut ui, l, l);
+        assert!(dark(&ui, "button"), "{l}");
+    }
+    // light again only over 0.55
+    measured(&mut ui, 0.6, 0.6);
+    assert!(!dark(&ui, "button"));
+    for l in [0.52, 0.46, 0.5] {
+        measured(&mut ui, l, l);
+        assert!(!dark(&ui, "button"), "{l}");
+    }
+    // a set tint does not flip
+    let mut ui = ui_with(&format!("{FLIP_CSS} .g {{ glass-tint: #ffffff40 }}"), FLIPS);
+    measured(&mut ui, 0.05, 0.05);
+    assert!(!dark(&ui, "button"));
+}
+
+#[test]
+fn the_shadow_is_stronger_over_text_than_over_a_plain_light_page() {
+    use crate::glass::shadow_factor;
+    // text behind the blur: the luminance varies
+    let (text, white, plain_dark) = (shadow_factor(0.8, 0.1), shadow_factor(0.97, 0.0), shadow_factor(0.2, 0.0));
+    assert!(text > 1.0 && white < 0.5 && plain_dark > white && text > plain_dark, "{text} {white} {plain_dark}");
+    let alpha = |ui: &mut Ui| {
+        ui.update(400.0, 300.0);
+        let flat = ui.display_list().flatten();
+        flat.cmds.iter().filter_map(|c| if let Cmd::BoxShadow(s) = c { Some(s.color >> 24) } else { None }).collect::<Vec<u32>>()
+    };
+    let mut ui = ui_with(FLIP_CSS, FLIPS);
+    assert_eq!(alpha(&mut ui), vec![0x40, 0x40], "as written before any numbers");
+    let b = ui.find("button").unwrap().0;
+    ui.set_glass_stats(&[rf_render::GlassStats { key: b, luminance: 0.8, contrast: 0.1 }]);
+    let over_text = alpha(&mut ui)[0];
+    let mut ui = ui_with(FLIP_CSS, FLIPS);
+    ui.set_glass_stats(&[rf_render::GlassStats { key: b, luminance: 0.97, contrast: 0.0 }]);
+    let over_white = alpha(&mut ui)[0];
+    assert!(over_text > 0x40 && over_white < 0x40, "{over_text:x} {over_white:x}");
+    // glass-shadow: none keeps it as written
+    let mut ui = ui_with(&format!("{FLIP_CSS} .g {{ glass-shadow: none; glass-tint: #ffffff40 }}"), FLIPS);
+    ui.set_glass_stats(&[rf_render::GlassStats { key: b, luminance: 0.8, contrast: 0.1 }]);
+    assert_eq!(alpha(&mut ui)[0], 0x40);
+    assert!(!glasses(&mut ui).0[0].stats, "nothing to measure");
+}
+
+#[test]
+fn the_cpu_renderer_measures_the_backdrop_and_the_glass_follows() {
+    // a button over the white half of the page, then over the black half
+    let page = |left: f32| {
+        format!(
+            r#"<box id="page" style="width: 400; height: 300">
+                 <box style="position: absolute; left: 0; top: 0; width: 200; height: 300; background-color: #ffffff"/>
+                 <box style="position: absolute; left: 200; top: 0; width: 200; height: 300; background-color: #000000"/>
+                 <box id="button" class="g" style="position: absolute; left: {left}; top: 100; width: 60; height: 32"/>
+               </box>"#
+        )
+    };
+    let css = ".g { material: liquid-glass; border-radius: 16; backdrop-filter: blur(4px); glass-shadow: none }";
+    let mut ui = ui_with(css, &page(40.0));
+    let mut target = rf_render::Surface::new(400, 300);
+    ui.render_into(&mut target, 1.0);
+    let id = ui.find("button").unwrap();
+    let look = |ui: &Ui| ui.frame.glass_looks.get(&id).copied().expect("measured");
+    assert!(look(&ui).luminance > 0.9 && look(&ui).contrast < 0.01 && !look(&ui).dark, "{:?}", look(&ui));
+    // moved over black: dark after the next frame, then nothing more to do
+    let left = ui.find("button").unwrap();
+    ui.set_style(left, "position: absolute; left: 300; top: 100; width: 60; height: 32").unwrap();
+    ui.render_into(&mut target, 1.0);
+    assert!(look(&ui).luminance < 0.1 && look(&ui).dark, "{:?}", look(&ui));
+    let mut frames = 0;
+    for i in 0..40 {
+        ui.set_time(0.02 * (i + 1) as f64);
+        if ui.needs_render(400.0, 300.0) {
+            ui.render_into(&mut target, 1.0);
+            frames += 1;
+        }
+    }
+    assert!(frames > 0 && frames < 15, "the tint eased in {frames} frames, then stopped");
+    assert!(!ui.is_animating() && !ui.needs_render(400.0, 300.0));
+    // on the edge of both: the middle of the two, and it stays dark
+    ui.set_style(left, "position: absolute; left: 170; top: 100; width: 60; height: 32").unwrap();
+    ui.render_into(&mut target, 1.0);
+    assert!((0.35..0.65).contains(&look(&ui).luminance) && look(&ui).dark, "{:?}", look(&ui));
+}

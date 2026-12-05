@@ -752,7 +752,7 @@ pub struct ScopeLimit {
 }
 
 /// The names of the [`PseudoClass::Form`] pseudo-classes and their bits.
-pub const FORM_PSEUDO: [(&str, u32); 12] = [
+pub const FORM_PSEUDO: [(&str, u32); 13] = [
     ("required", state::REQUIRED),
     ("optional", state::OPTIONAL),
     ("indeterminate", state::INDETERMINATE),
@@ -765,6 +765,7 @@ pub const FORM_PSEUDO: [(&str, u32); 12] = [
     ("fullscreen", state::FULLSCREEN),
     ("open", state::OPEN),
     ("autofill", state::AUTOFILL),
+    ("glass-dark", state::GLASS_DARK),
 ];
 
 /// The argument of `:nth-child(2n+1 of .x)` and its relatives: the
@@ -1695,9 +1696,13 @@ pub mod state {
     /// `:autofill`: a text field that autofill filled in, until the user
     /// edits it (`autofilled` is true).
     pub const AUTOFILL: u32 = 1 << 30;
+    /// `:glass-dark`: a small glass with `glass-tint: auto` over a dark
+    /// backdrop (`glass-dark` is true; renderfi sets it from what the
+    /// renderer measured behind the glass). Not CSS of the web.
+    pub const GLASS_DARK: u32 = 1 << 31;
     /// The bits of [`crate::PseudoClass::Form`], which
     /// [`crate::Element::form_state`] gives.
-    pub const FORM: u32 = REQUIRED | OPTIONAL | INDETERMINATE | IN_RANGE | OUT_OF_RANGE | DEFAULT | USER_VALID | POPOVER_OPEN | MODAL | FULLSCREEN | OPEN | AUTOFILL;
+    pub const FORM: u32 = REQUIRED | OPTIONAL | INDETERMINATE | IN_RANGE | OUT_OF_RANGE | DEFAULT | USER_VALID | POPOVER_OPEN | MODAL | FULLSCREEN | OPEN | AUTOFILL | GLASS_DARK;
 }
 
 /// The caller's element tree (renderfi's nodes). Cheap to copy (a handle).

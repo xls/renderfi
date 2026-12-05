@@ -29,7 +29,7 @@ pub(crate) enum Place {
 }
 
 /// The pseudo-classes the engine matches, with what they mean.
-const PSEUDO_CLASSES: [(&str, &str); 48] = [
+const PSEUDO_CLASSES: [(&str, &str); 49] = [
     ("hover", "The pointer is over the element."),
     ("active", "The element is being pressed."),
     ("focus", "The element has the keyboard focus."),
@@ -70,6 +70,7 @@ const PSEUDO_CLASSES: [(&str, &str); 48] = [
     ("default", "The default button of a dialog, a box checked at first."),
     ("modal", "A modal dialog."),
     ("popover-open", "A popup, menu or tooltip that shows in the top layer."),
+    ("glass-dark", "A small liquid glass over a dark backdrop (renderfi, not the web)."),
     ("fullscreen", "The element shown fullscreen (never yet)."),
     ("drop-target", "The element a drag is over that accepts the drop."),
     ("dragging", "The element that is being dragged."),

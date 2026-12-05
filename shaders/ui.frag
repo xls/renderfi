@@ -1646,6 +1646,40 @@ vec4 glass(vec2 p, uint flags) {
     return mix(below, vec4(lit, color.a), cover);
 }
 
+// ---- the backdrop of a glass, in numbers (KIND_GLASS_STATS) -----------------
+// One texel per glass, in a small pool texture that the renderer reads back:
+// the mean luminance of the filtered backdrop over the glass's box (r) and
+// twice its standard deviation (g), from 8 x 8 reads at the centers of the
+// cells of the box (rf-render/src/glass.rs, `stats`). v_texel.x is the
+// index of an entry whose `bounds` is the box in device pixels and whose
+// `local.x` is the index of the glass's KIND_LAYER parameters (u_color is
+// its filtered backdrop); with FLAG_MATRIX the colour matrix follows them.
+
+const uint KIND_GLASS_STATS = 12u;
+
+vec4 glass_stats(uint flags) {
+    Clip area = clips[uint(v_texel.x)];
+    uint index = uint(area.local.x);
+    Clip e = clips[index];
+    float sum = 0.0;
+    float sum2 = 0.0;
+    for (int j = 0; j < 8; j++) {
+        for (int i = 0; i < 8; i++) {
+            vec2 t = (vec2(float(i), float(j)) + 0.5) / 8.0;
+            vec4 c = glass_read(area.bounds.xy + (area.bounds.zw - area.bounds.xy) * t, e);
+            if ((flags & FLAG_MATRIX) != 0u) {
+                c = color_matrix(c, clips[index + 1u]);
+            }
+            float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+            sum += l;
+            sum2 += l * l;
+        }
+    }
+    float mean = sum / 64.0;
+    float deviation = sqrt(max(sum2 / 64.0 - mean * mean, 0.0));
+    return vec4(mean, min(deviation * 2.0, 1.0), 0.0, 1.0);
+}
+
 // An effect instance: v_texel.x is the index of its parameters in the clip
 // table, v_texel.y its flags.
 vec4 effect(vec2 p) {
@@ -1666,6 +1700,9 @@ vec4 effect(vec2 p) {
     }
     if (what == KIND_GLASS) {
         return glass(p, flags);
+    }
+    if (what == KIND_GLASS_STATS) {
+        return glass_stats(flags);
     }
     // where the textures are read, and how much of the pixel the shape and the clip cover
     vec2 at = p;

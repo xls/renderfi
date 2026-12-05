@@ -427,7 +427,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `z-index` | a whole number, or `auto` (see [Position and stacking](#position-and-stacking)) | `auto` |
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
-| `material`, `glass-refraction`, `glass-edge`, `glass-profile`, `glass-thickness`, `glass-depth`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
+| `material`, `glass-refraction`, `glass-edge`, `glass-profile`, `glass-thickness`, `glass-depth`, `glass-shadow`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`, `plus-lighter` | `normal` |
 | `background-attachment` | `scroll`, `fixed`, `local`, one per layer (see [Backgrounds](#backgrounds)) | `scroll` |
 | `background-blend-mode` | a blend mode per layer | `normal` |
@@ -2452,7 +2452,8 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 | `glass-highlight` | number, 0 or more: the strength of the light | `0.6` |
 | `glass-light-angle` | angle, as for a gradient line: `0deg` is light from the top, `90deg` from the right | `-45deg` |
 | `glass-light-elevation` | angle from `0deg` (low, along the surface) to `90deg` (straight above) | `45deg` |
-| `glass-tint` | `auto`, `none`, or a color. The alpha is the strength | `auto` |
+| `glass-tint` | `auto`, `none`, or a color. The alpha is the strength. A small glass with `auto` turns light or dark with its backdrop (see "What is behind the glass") | `auto` |
+| `glass-shadow` | `auto` (the `box-shadow`'s alpha follows the backdrop) or `none` | `auto` |
 | `glass-adapt` | number, 0 or more: how much stronger the tint is over a backdrop far from it | `0.5` |
 | `glass-shade` | number 0 to 1 | `0.25` |
 | `glass-merge` | on a container: `none` or a length (see "Glass that flows together") | `none` |
@@ -2471,6 +2472,19 @@ Give the node a background that is transparent or nearly: the background is draw
 - the blur of the backdrop and the box's own shadow grow with it (`glass-depth: auto`): `blur()` and the shadow's offsets and blur are multiplied by the square root of the thickness over 12px, from 0.8 to 1.4. A sidebar scatters the light more softly and floats higher over the page than a button.
 
 The skin's numbers are the ones for a glass of 12px (a bar some 48px high). Each part can set its own `glass-thickness`, `glass-edge` and `glass-depth`: a value that is set wins. A rim much thinner than the glass is thick would fold (it would show a mirrored band of the backdrop): the renderer bends such a rim less, so no size and no value folds.
+
+**What is behind the glass.** As in Apple's glass, the glass adapts to the content behind it. The renderer measures the blurred backdrop of each glass that needs it: its mean luminance and how much the luminance varies (the contrast: text and pictures vary, a plain page does not). On the GPU this is one small pass for all glass of a frame, and only when a backdrop was blurred anew; a few bytes come back to the CPU a frame or two later, with no wait. The CPU renderer measures the same numbers from its pixels. An idle UI does no work: a backdrop that does not change is not measured again.
+
+- **The shadow.** With `glass-shadow: auto` (the default) the alpha of the node's `box-shadow` follows the backdrop: 1.6 times over text and pictures, 0.6 times over a plain page, and half of that over a plain light page. It moves in steps of 0.05 and eases in 150ms.
+- **Light or dark.** A small glass (shorter side under 64px) with `glass-tint: auto` turns dark over a dark backdrop and light over a light one: dark when the luminance falls under 0.45, light again over 0.55. Between the two it stays as it is, so a glass over the edge of a light and a dark part does not flicker. The tint eases in 150ms. Large glass (menus, sidebars) does not flip: its tint adapts (`glass-adapt`).
+- **`:glass-dark`** matches a glass while it is dark (renderfi sets its property `glass-dark`). Use it to turn the text and the symbols on the glass light. It is not CSS of the web.
+
+```css
+.fab { material: liquid-glass; border-radius: 50%; color: #1d1d1f; transition: color 150ms }
+.fab:glass-dark { color: #f5f5f7 }
+```
+
+The numbers come one or two frames after the frame that measured them, so a glass that scrolls over a dark picture turns dark right after. rf-app gives them to the UI (`follow_glass`); a loop of its own calls `Ui::set_glass_stats` with `Renderer::take_glass_stats` before its update. A glass inside a layer or a 3D transform, and a glass group (`glass-merge`), is not measured.
 
 **Motion.** All `glass-` properties but `glass-profile` take transitions and animations (`glass-thickness`, `glass-edge` and `glass-depth` only between two values that are not `auto`). The light is two angles, so a highlight that follows the pointer or the tilt of a device is one or two properties to set. Set it through a custom property on the root, and every glass that reads the variable follows:
 
