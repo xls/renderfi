@@ -12,8 +12,10 @@
 //!   event "submit", payload: the form's data, see [`Ui::form_data`]) and
 //!   `on-reset` (default `reset`, after the fields got their first values
 //!   back). Enter in a field does nothing when the form's default button
-//!   (its first submit button) is disabled, as HTML's implicit submission
-//!   says. A form with a wrong field is not submitted: its first wrong
+//!   (its first submit button) is disabled, or when the form has no
+//!   submit button and more than one field that blocks implicit
+//!   submission (text, number and date inputs), as HTML's implicit
+//!   submission says. A form with a wrong field is not submitted: its first wrong
 //!   field gets the focus (html_validity.rs; not with `novalidate`). With
 //!   rf-app-kit's forms, `form` is theirs: they validate and submit it.
 //! - `details`: a click on its `summary` toggles `open` and sends the
@@ -367,6 +369,34 @@ impl Ui {
         None
     }
 
+    /// The fields of `form` that block implicit submission (HTML's term):
+    /// the `input` elements whose type is text, search, url, tel, email,
+    /// password, a date or time type, or number. A widget made of an
+    /// `input` (a number-field, a date-picker) counts as its input; the
+    /// parts inside a widget do not.
+    fn html_blocking_fields(&self, form: NodeId) -> usize {
+        // (the other types; no type, or one HTML does not know, is text)
+        const OTHER: [&str; 10] = ["checkbox", "radio", "range", "color", "file", "hidden", "submit", "reset", "button", "image"];
+        let input = self.ctx.lookup_atom("input");
+        let ty = self.ctx.intern("type");
+        let mut count = 0;
+        let mut stack: Vec<NodeId> = self.ctx.node(form).map(|n| n.children.clone()).unwrap_or_default();
+        while let Some(n) = stack.pop() {
+            let Some(node) = self.ctx.node(n) else { continue };
+            let element = (self.is_input(n) && !self.is_textarea(n)) || input.is_some_and(|i| node.alias == i);
+            if element && node.host.is_null() {
+                let t = node.get_set(ty).and_then(Value::as_str).map(|t| t.trim().to_ascii_lowercase()).unwrap_or_default();
+                if !OTHER.contains(&t.as_str()) {
+                    count += 1;
+                }
+                // (what is inside a widget is its parts)
+                continue;
+            }
+            stack.extend(node.children.iter().copied());
+        }
+        count
+    }
+
     /// [`SUBMIT`] or [`RESET`] from inside a form of the preset: the form's
     /// own action, or Some(None) when a wrong field stops the submit.
     /// None: not in such a form (the action stays as it is).
@@ -381,10 +411,18 @@ impl Ui {
             self.html_reset_validity(form);
             return Some(Some(Action { name: self.action_name(form, "on-reset", "reset"), event: "reset", node: form, payload: Value::Null, ..a.clone() }));
         }
-        // Enter in a field (HTML's implicit submission) when the form's
-        // default button is disabled: nothing happens, as in a browser
-        if a.node != form && self.is_input(a.node) && self.html_default_button(form).is_some_and(|b| self.ctx.get_set(b, atoms::DISABLED) == Some(&Value::Bool(true))) {
-            return Some(None);
+        // Enter in a field (HTML's implicit submission): nothing happens
+        // when the form's default button is disabled, or when the form has
+        // no submit button and more than one field that blocks implicit
+        // submission, as in a browser
+        if a.node != form && self.is_input(a.node) {
+            let stop = match self.html_default_button(form) {
+                Some(b) => self.ctx.get_set(b, atoms::DISABLED) == Some(&Value::Bool(true)),
+                None => self.html_blocking_fields(form) > 1,
+            };
+            if stop {
+                return Some(None);
+            }
         }
         // a wrong field: no submit, the field has the focus (as in a browser)
         if self.html_validate_form(form).is_some() {

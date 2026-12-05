@@ -412,6 +412,8 @@ const PROBES: &[Probe] = &[
     // Enter in a field sends nothing when the form's default button is disabled (gap 611, the Litty port's probe;
     // Chromium: no submit event)
     probe("611-enter-past-a-disabled-submit.rfml", 300.0, 120.0, &["no warnings"]).then(enter_in_each_form),
+    // Enter in a form with no submit button submits it only when it has one text field (HTML's implicit submission)
+    probe("implicit-submission.rfml", 400.0, 200.0, &["no warnings"]).then(enter_without_a_button),
     // Enter in a form with an <input type="email"> submits it with no warning: the type's own pattern is no rule
     // of the page (gap 603, the Litty port's probe; Chromium: no console message)
     probe("603-form-submit-email-type-warns.rfml", 320.0, 120.0, &["no warnings"]).then(submit_email),
@@ -1257,6 +1259,28 @@ fn range_thumb_in_content(ui: &mut Ui, (w, h): (f32, f32)) {
     }
 }
 
+/// Enter in each first field of implicit-submission.rfml: a submit only in
+/// the forms with one field that blocks implicit submission, or a submit
+/// button.
+fn enter_without_a_button(ui: &mut Ui, size: (f32, f32)) {
+    enter_and_expect(ui, size, &[("#one", Some("one")), ("#a1", None), ("#c1", Some("three")), ("#n1", None), ("#b1", Some("five"))]);
+}
+
+/// Focus each field, press Enter, and check the submit it sends.
+fn enter_and_expect(ui: &mut Ui, (w, h): (f32, f32), cases: &[(&str, Option<&str>)]) {
+    for &(sel, want) in cases {
+        let field = node(ui, sel).unwrap();
+        ui.focus(Some(field));
+        ui.update(w, h);
+        let mut a = ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: true, mods: renderfi::Modifiers::default() });
+        a.extend(ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: false, mods: renderfi::Modifiers::default() }));
+        ui.update(w, h);
+        a.extend(ui.take_actions());
+        let sent: Vec<&str> = a.iter().filter(|a| a.event == "submit").map(|a| &*a.name).collect();
+        assert_eq!(sent, want.into_iter().collect::<Vec<_>>(), "Enter in {sel}: {a:?}");
+    }
+}
+
 /// Enter in `#email` of 603-form-submit-email-type-warns.rfml: the form's submit.
 fn submit_email(ui: &mut Ui, (w, h): (f32, f32)) {
     let email = node(ui, "#email").unwrap();
@@ -1268,18 +1292,8 @@ fn submit_email(ui: &mut Ui, (w, h): (f32, f32)) {
 
 /// Enter in each field of 611-enter-past-a-disabled-submit.rfml: no
 /// submit past a disabled default button; a submit in the other forms.
-fn enter_in_each_form(ui: &mut Ui, (w, h): (f32, f32)) {
-    for (sel, want) in [("#f", None), ("#f2", Some("sent2")), ("#f3", Some("sent3"))] {
-        let field = node(ui, sel).unwrap();
-        ui.focus(Some(field));
-        ui.update(w, h);
-        let mut a = ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: true, mods: renderfi::Modifiers::default() });
-        a.extend(ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: false, mods: renderfi::Modifiers::default() }));
-        ui.update(w, h);
-        a.extend(ui.take_actions());
-        let sent: Vec<&str> = a.iter().filter(|a| a.event == "submit").map(|a| &*a.name).collect();
-        assert_eq!(sent, want.into_iter().collect::<Vec<_>>(), "Enter in {sel}: {a:?}");
-    }
+fn enter_in_each_form(ui: &mut Ui, size: (f32, f32)) {
+    enter_and_expect(ui, size, &[("#f", None), ("#f2", Some("sent2")), ("#f3", Some("sent3"))]);
 }
 
 /// The fields of 613-email-and-url-rules.rfml are valid as in Chromium;
