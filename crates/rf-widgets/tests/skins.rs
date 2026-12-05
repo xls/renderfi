@@ -670,8 +670,9 @@ fn the_glass_clarity_changes_all_glass() {
     skin::set_setting(&mut ui, skin::Setting::GlassClarity, 0.0);
     g.settle(&mut ui);
     let tinted = look(&mut ui, toolbar);
-    // (the tool bar is small: its tint is auto, it follows the backdrop)
-    assert!(tinted.0 > middle.0 && tinted.1 < middle.1 && tinted.2 < middle.2, "tinted glass: {tinted:?}, default {middle:?}");
+    // (the tool bar is small: its tint is auto, it follows the backdrop;
+    // its fill, the veil, does not grow: the blur makes the frost)
+    assert!(tinted.0 == middle.0 && tinted.1 < middle.1 && tinted.2 < middle.2, "tinted glass: {tinted:?}, default {middle:?}");
     assert_ne!(tinted.4, middle.4, "the blur follows the clarity");
     let side_tinted = look(&mut ui, side);
     assert!(side_tinted.0 > side_middle.0 && side_tinted.3 > side_middle.3, "the sidebar follows too, its tint too: {side_tinted:?}, default {side_middle:?}");
@@ -694,7 +695,8 @@ fn the_glass_clarity_changes_all_glass() {
     ui.set_time(ui.now() + 0.1);
     ui.update(w, h);
     let moving = look(&mut ui, toolbar).0;
-    assert!(moving > clear.0 && moving < tinted.0, "the fill moves from {} to {}: {moving}", clear.0, tinted.0);
+    // (the veil stops growing at 0.7: it may be there already)
+    assert!(moving > clear.0 && moving <= tinted.0, "the fill moves from {} to {}: {moving}", clear.0, tinted.0);
     g.settle(&mut ui);
     assert_eq!(look(&mut ui, toolbar), tinted);
 
@@ -714,7 +716,8 @@ fn the_glass_clarity_changes_all_glass() {
     ui.set_contrast(renderfi::Contrast::More);
     g.settle(&mut ui);
     let more = look(&mut ui, toolbar);
-    assert!(more.0 > middle.0 && more.1 < middle.1, "more contrast: {more:?}, default {middle:?}");
+    // (the veil of a bar does not grow under 0.7: the blur makes the frost)
+    assert!(more.0 >= middle.0 && more.1 < middle.1 && more.4 != middle.4, "more contrast: {more:?}, default {middle:?}");
     let segmented = descendant(&ui, root, "segmented");
     let filter = look(&mut ui, segmented).4;
     assert!(filter.contains("Blur"), "the glass keeps its blur: {filter}");

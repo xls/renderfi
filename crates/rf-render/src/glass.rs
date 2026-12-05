@@ -36,10 +36,9 @@
 //! # The rim
 //!
 //! Without an `edge` the rim comes from the shape ([`edge`]). On a capsule
-//! or a circle (a bar, a search field, a round button) it is the whole
-//! radius: the lens covers the glass across its short side, the middle
-//! line is flat and clear, and what is behind is pulled and pressed
-//! toward the ends, like water. On a box whose corners are small next to
+//! or a circle (a bar, a search field, a round button) it is a wide band,
+//! [`CAPSULE_BAND`] of the radius: what is behind is pulled and pressed
+//! toward the edge and the ends, like water, and the middle is clear. On a box whose corners are small next to
 //! its side (a dialog, a menu, a sidebar) it is a thin band of [`BAND`]
 //! pixels (at most a quarter of the side). Shapes between the two move
 //! from one to the other. Without a `thickness` the lens is
@@ -227,23 +226,27 @@ pub const BAND: f32 = 12.0;
 /// The derived rim of such a box is at most this part of its shorter side.
 pub const BAND_PER_SIDE: f32 = 0.25;
 /// How round a shape must be (its smallest radius over half its shorter
-/// side) for its derived rim to grow toward the whole radius: from the
-/// first number the rim moves from [`BAND`] to the radius, at the second
-/// it is the radius. A capsule and a circle are 1.
+/// side) for its derived rim to grow toward the rim of a capsule
+/// ([`CAPSULE_BAND`] of the radius): from the first number the rim moves
+/// from [`BAND`] to it, at the second it is that rim. A capsule and a
+/// circle are 1.
 pub const ROUND: [f32; 2] = [0.6, 0.95];
+/// The derived rim of a capsule or a circle is this part of its radius:
+/// a wide band that bends, with a clear middle.
+pub const CAPSULE_BAND: f32 = 0.6;
 /// The derived height of the lens is this many times its rim (see
 /// [`fold_free`]).
-pub const LENS_PER_EDGE: f32 = 1.5;
+pub const LENS_PER_EDGE: f32 = 2.0;
 /// How much white the bloom of the rim adds on the edge for `highlight` 1
 /// (see the module text, step 6).
-pub const BLOOM_LIGHT: f32 = 0.6;
+pub const BLOOM_LIGHT: f32 = 0.8;
 /// How far the bloom reaches into the glass, in rims, kept in
 /// [`BLOOM_WIDTH`] (logical pixels). Outside the edge it reaches half as
 /// far.
-pub const BLOOM_PER_EDGE: f32 = 0.25;
+pub const BLOOM_PER_EDGE: f32 = 0.2;
 /// The least and the largest reach of the bloom into the glass, in
 /// logical pixels.
-pub const BLOOM_WIDTH: [f32; 2] = [1.5, 3.0];
+pub const BLOOM_WIDTH: [f32; 2] = [1.5, 5.0];
 /// The thickness the blur and the shadow of a glass are written for
 /// (a bar some 48 pixels high): see [`depth`].
 pub const REFERENCE_THICKNESS: f32 = 12.0;
@@ -589,14 +592,14 @@ pub fn thickness(side: f32) -> f32 {
 /// The derived rim of a glass whose smallest shape has the shorter side
 /// `side` and the roundness `round` (its smallest radius over half its
 /// side, 0 to 1): a band of [`BAND`] pixels (at most [`BAND_PER_SIDE`] of
-/// the side) on a box with small corners, the whole radius on a capsule
-/// or a circle, and between the two from [`ROUND`]`[0]` to `[1]`. (The
+/// the side) on a box with small corners, [`CAPSULE_BAND`] of the radius
+/// on a capsule or a circle, and between the two from [`ROUND`]`[0]` to `[1]`. (The
 /// glass then cuts it to its smallest corner.)
 pub fn edge(side: f32, round: f32) -> f32 {
     let band = BAND.min(side * BAND_PER_SIDE);
     let t = ((round - ROUND[0]) / (ROUND[1] - ROUND[0])).clamp(0.0, 1.0);
     let t = t * t * (3.0 - 2.0 * t);
-    band + (round.clamp(0.0, 1.0) * side * 0.5 - band) * t
+    band + (round.clamp(0.0, 1.0) * side * 0.5 * CAPSULE_BAND - band).max(0.0) * t
 }
 
 /// How deep a glass of `thickness` (logical pixels) looks: the factor of

@@ -2,7 +2,7 @@
 //! renderer that uses it.
 
 use crate::effect::{ColorMatrix, FilterOp, filter};
-use crate::glass::{BAND, BLOOM_WIDTH, DEPTH_RANGE, ETA, LENS_PER_EDGE, bloom, edge, FOOTPRINT, GLOW_LIGHT, Glass, GlassGlow, GlassShape, MAX_SHAPES, MIN_X, Numbers, Profile, SPREAD, bent, box_field, depth, field, fold_free, glow, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface, thickness};
+use crate::glass::{BAND, CAPSULE_BAND, BLOOM_WIDTH, DEPTH_RANGE, ETA, LENS_PER_EDGE, bloom, edge, FOOTPRINT, GLOW_LIGHT, Glass, GlassGlow, GlassShape, MAX_SHAPES, MIN_X, Numbers, Profile, SPREAD, bent, box_field, depth, field, fold_free, glow, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface, thickness};
 use crate::{DamageTracker, DisplayList, Fill, Rect};
 
 fn near(a: f32, b: f32) -> bool {
@@ -311,7 +311,7 @@ fn the_numbers_of_a_glass() {
     assert_eq!(Glass { thickness: Some(5.0), ..one_box() }.numbers((0.0, 0.0), 2.0, true).thickness, 10.0);
     let big = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 400.0, 300.0), radii: [16.0; 4] }], ..Glass::default() };
     let tiny = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 10.0, 10.0), radii: [5.0; 4] }], ..Glass::default() };
-    assert_eq!((numbers(&big).thickness, numbers(&tiny).thickness), (BAND * LENS_PER_EDGE, 5.0 * LENS_PER_EDGE));
+    assert_eq!((numbers(&big).thickness, numbers(&tiny).thickness), (BAND * LENS_PER_EDGE, 5.0 * CAPSULE_BAND * LENS_PER_EDGE));
     // the rim is never wider than the smallest corner
     let square = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 400.0, 300.0), radii: [16.0, 16.0, 3.0, 16.0] }], edge: Some(20.0), ..Glass::default() };
     assert_eq!(numbers(&square).edge, 3.0);
@@ -664,10 +664,11 @@ fn least_step(n: &Numbers, eta: f32, samples: usize) -> f32 {
 fn the_rim_comes_from_the_shape_and_size_makes_depth() {
     let pill = |w: f32, h: f32| Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, w, h), radii: [h * 0.5; 4] }], ..Glass::default() };
     let panel = |w: f32, h: f32, r: f32| Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, w, h), radii: [r; 4] }], ..Glass::default() };
-    // capsules and circles: the lens covers the glass across its short side
+    // capsules and circles: a wide band, a part of the radius
     for (w, h) in [(90.0, 32.0), (400.0, 56.0), (52.0, 52.0)] {
         let n = numbers(&pill(w, h));
-        assert_eq!((n.edge, n.thickness), (h * 0.5, h * 0.5 * LENS_PER_EDGE), "{w} x {h}");
+        let e = h * 0.5 * CAPSULE_BAND;
+        assert!(near(n.edge, e) && near(n.thickness, e * LENS_PER_EDGE), "{w} x {h}: {} {}", n.edge, n.thickness);
     }
     // a dialog, a menu, a sidebar: a thin band, the same for every size
     for (w, h, r) in [(300.0, 160.0, 14.0), (220.0, 300.0, 30.0), (300.0, 600.0, 18.0)] {
@@ -678,14 +679,14 @@ fn the_rim_comes_from_the_shape_and_size_makes_depth() {
     assert_eq!(numbers(&panel(300.0, 160.0, 8.0)).edge, 8.0);
     assert_eq!(numbers(&panel(100.0, 24.0, 7.0)).edge, 6.0);
     assert_eq!(numbers(&panel(200.0, 120.0, 0.0)).edge, 0.0);
-    // between: from the band to the radius, with no jump
+    // between: from the band to the rim of a capsule, with no jump
     let mut last = numbers(&panel(200.0, 80.0, 20.0)).edge;
     for i in 1..=40 {
         let e = numbers(&panel(200.0, 80.0, 20.0 + i as f32 * 0.5)).edge;
         assert!(e >= last - 1e-4 && e - last < 1.5, "radius {}: {last} then {e}", 20.0 + i as f32 * 0.5);
         last = e;
     }
-    assert_eq!(last, 40.0);
+    assert!(near(last, 40.0 * CAPSULE_BAND), "{last}");
     assert_eq!(edge(80.0, 0.0), BAND);
     // larger glass is deeper (its blur and shadow), not a wider lens
     assert!(near(depth(12.0), 1.0));
