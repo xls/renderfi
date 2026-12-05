@@ -321,7 +321,7 @@ fn a_button_grows_with_its_wrapped_text() {
         <box style="flex-direction: row; width: 90"><button id="wrap"><text id="wrap-t">Choose a team now</text></button></box>
     </box>"#;
     let mut bad = Vec::new();
-    for skin_ in Skin::ALL.into_iter().filter(|&s| s != Skin::LiquidGlass) {
+    for skin_ in Skin::ALL {
         let mut t = TestApp::<Widgets>::markup(markup, (400.0, 300.0));
         skin::set(&mut t.ui, skin_).unwrap();
         t.settle();
