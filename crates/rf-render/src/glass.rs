@@ -93,7 +93,13 @@
 //!    read along the normal ([`REFLECT`] times the thickness out): the
 //!    glass reflects what is around it. That is the same blurred picture,
 //!    so a light that moves blurs nothing again.
-//! 7. The pixel is the result where the shape covers it, what was there
+//! 7. **Glow**: a touch lights the glass from inside ([`GlassGlow`]): the
+//!    pixel gets [`GLOW_LIGHT`] times `strength * (1 - t^2)^2` of white,
+//!    `t` being the distance to the glow's center over its radius
+//!    ([`glow`]). It is strongest under the finger and ends at the
+//!    radius. The style side makes the radius grow and the strength fade;
+//!    the blurred backdrop stays as it is, so a glow blurs nothing again.
+//! 8. The pixel is the result where the shape covers it, what was there
 //!    elsewhere.
 
 use crate::Rect;
@@ -113,6 +119,8 @@ pub const F0: f32 = 0.04;
 pub const REFLECT: f32 = 2.0;
 /// The strength of the specular next to the rim.
 pub const SPECULAR: f32 = 0.8;
+/// How much white a glow of `strength` 1 adds under its center.
+pub const GLOW_LIGHT: f32 = 0.3;
 /// The least `x` of the profile: the squircle's slope is endless on the
 /// edge itself.
 pub const MIN_X: f32 = 1e-3;
@@ -161,6 +169,19 @@ impl Profile {
             Profile::Lip => 3.0,
         }
     }
+}
+
+/// A glow inside a glass (a touch, see the module text, step 7), in the
+/// logical pixels of the shapes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlassGlow {
+    /// The center: where the finger is.
+    pub at: [f32; 2],
+    /// How far it reaches: no light from this distance on.
+    pub radius: f32,
+    /// How strong it is at the center (0: none; 1: [`GLOW_LIGHT`] of
+    /// white).
+    pub strength: f32,
 }
 
 /// One rounded box of a glass, in logical pixels. The radii are the ones
@@ -216,6 +237,8 @@ pub struct Glass {
     /// the numbers back under the name `cache` (`take_glass_stats` of the
     /// renderers). Needs `cache`.
     pub stats: bool,
+    /// A glow inside the glass (a touch). `None`: none.
+    pub glow: Option<GlassGlow>,
 }
 
 impl Default for Glass {
@@ -237,6 +260,7 @@ impl Default for Glass {
             shade: 0.25,
             cache: None,
             stats: false,
+            glow: None,
         }
     }
 }
@@ -261,12 +285,16 @@ impl Glass {
             s.rect.x += dx;
             s.rect.y += dy;
         }
+        if let Some(g) = &mut self.glow {
+            g.at = [g.at[0] + dx, g.at[1] + dy];
+        }
     }
 
-    /// The numbers a renderer works with, for shapes `k` times as large
-    /// (pixels per logical pixel). `dispersion: false` leaves it out (a
-    /// profile for small devices).
-    pub fn numbers(&self, k: f32, dispersion: bool) -> Numbers {
+    /// The numbers a renderer works with, for shapes moved by `off` and
+    /// then `k` times as large (pixels per logical pixel), as
+    /// [`Glass::boxes`]. `dispersion: false` leaves it out (a profile for
+    /// small devices).
+    pub fn numbers(&self, off: (f32, f32), k: f32, dispersion: bool) -> Numbers {
         // the rim is never wider than half of the smallest shape: the bend
         // is 0 where the directions of two edges meet
         let half = self.shapes.iter().take(MAX_SHAPES).map(|s| s.rect.width.min(s.rect.height) * 0.5).fold(f32::MAX, f32::min);
@@ -293,6 +321,10 @@ impl Glass {
             light: [sin, -cos],
             light3: [sin * flat, -cos * flat, up],
             flat: shine(up),
+            glow: match self.glow {
+                Some(g) if g.strength > 0.0 && g.radius > 0.0 => [(g.at[0] + off.0) * k, (g.at[1] + off.1) * k, g.radius * k, g.strength],
+                _ => [0.0; 4],
+            },
         }
     }
 
@@ -450,6 +482,20 @@ pub struct Numbers {
     pub light3: [f32; 3],
     /// The specular of the flat top ([`shine`] of the light's z).
     pub flat: f32,
+    /// The glow: its center x y, its radius, its strength (all 0: none).
+    pub glow: [f32; 4],
+}
+
+/// The light of the glow `glow` (center x y, radius, strength: see
+/// [`Numbers::glow`]) at `q`: `strength * (1 - t^2)^2`, `t` the distance
+/// over the radius, and 0 from the radius on.
+pub fn glow(glow: [f32; 4], q: [f32; 2]) -> f32 {
+    if glow[3] <= 0.0 || glow[2] <= 0.0 {
+        return 0.0;
+    }
+    let t = ((q[0] - glow[0]).hypot(q[1] - glow[1]) / glow[2]).min(1.0);
+    let u = 1.0 - t * t;
+    glow[3] * u * u
 }
 
 /// `r^12` for `r` at least 0, else 0: the specular of a reflected ray
@@ -645,10 +691,12 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
     let normal3 = [s * seen[0] * nz, s * seen[1] * nz, nz];
     let facing = seen[0] * n.light[0] + seen[1] * n.light[1];
     let shade = 1.0 - n.shade * s.abs() * nz * (0.6 - 0.4 * facing);
-    let glow = if x < 1.0 { lights(n, normal3, seen) } else { 0.0 };
+    let lit = if x < 1.0 { lights(n, normal3, seen) } else { 0.0 };
+    // the glow of a touch: white light from inside
+    let inner = GLOW_LIGHT * glow(n.glow, q) * alpha;
     // the colour of the lights: white and what is around the glass
     let mut shine = [alpha; 3];
-    if glow > 0.0 {
+    if lit > 0.0 {
         let env = straight(read(shift(-REFLECT * n.thickness * s * nz)));
         let a = env[3].max(1e-4);
         for (c, e) in shine.iter_mut().zip(env) {
@@ -657,7 +705,7 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
     }
     for ((c, t), l) in color.iter_mut().zip(n.tint).zip(shine) {
         let mixed = *c + (t * alpha - *c) * amount;
-        *c = (mixed * shade + glow * l).min(alpha);
+        *c = (mixed * shade + lit * l + inner).min(alpha);
     }
     (color, cover)
 }

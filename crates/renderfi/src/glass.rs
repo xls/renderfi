@@ -14,6 +14,9 @@
 //! move toward each other flow together. The group is collected in every
 //! frame that draws the container. The numbers of the glass and the
 //! filter come from the first such child.
+//!
+//! `glass-glow` lights a glass from inside, as a finger on Apple's glass
+//! does (see "the glow of a touch" below).
 
 use crate::frame::{FrameState, NodeLayout, Placement};
 use rf_core::effects::{GlassProfile, GlassStyle, NodeEffects};
@@ -71,6 +74,7 @@ pub(crate) fn glass_of(g: &GlassStyle, e: &NodeEffects, text: u32, shapes: Vec<G
         shade: g.shade,
         cache: Some(key),
         stats: false,
+        glow: None,
     }
 }
 
@@ -89,6 +93,7 @@ impl FrameState {
     #[cold]
     pub(crate) fn glass_group(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, off: (f32, f32), merge: f32) -> Option<Glass> {
         let mut shapes = Vec::new();
+        let mut glows = Vec::new();
         let mut first: Option<&NodeLayout> = None;
         for &c in &ctx.node(id)?.children {
             let Some(l) = self.layout(c) else { continue };
@@ -101,19 +106,26 @@ impl FrameState {
             let off = self.glides.offset(c).map_or(off, |g| (off.0 - g.0, off.1 - g.1));
             let rect = |off: (f32, f32)| Rect::new(l.rect.x - off.0, l.rect.y - off.1, l.rect.width, l.rect.height);
             let radii = ps.radii_in(l.rect.width, l.rect.height);
-            shapes.push(match self.placement(ctx, scroll, c, l, off) {
+            let s = match self.placement(ctx, scroll, c, l, off) {
                 None => shape(rect(off), radii, 1.0),
                 Some(Placement::Offset(moved)) => shape(rect(moved), radii, 1.0),
                 // turned or scaled: the box around it, the corners scaled
                 Some(Placement::Matrix(m)) => shape(rf_render::map_rect(&m, &rect(off)), radii, m[0].hypot(m[1]).min(m[2].hypot(m[3]))),
                 // (a child in 3D keeps its flat box)
                 Some(Placement::Space { .. }) => shape(rect(off), radii, 1.0),
-            });
+            };
+            if let Some(g) = ps.effects.as_deref().and_then(|e| e.glass_on()).filter(|g| g.glow > 0.0) {
+                glows.push(self.own_glow(ctx, scroll, c, l, s.rect, g.glow));
+            }
+            shapes.push(s);
             first = first.or(Some(l));
         }
         let l = first?;
         let e = l.style.paint.effects.as_deref()?;
-        Some(glass_of(e.glass_on()?, e, l.style.text.color, shapes, merge, id.0))
+        let mut glass = glass_of(e.glass_on()?, e, l.style.text.color, shapes, merge, id.0);
+        // a child that glows lights the whole group: the strongest one
+        glass.glow = glows.into_iter().max_by(|a, b| a.strength.total_cmp(&b.strength));
+        Some(glass)
     }
 }
 
@@ -270,9 +282,15 @@ impl FrameState {
     }
 
     /// Move the tints and shadows of glass that change on to `now` (paint
-    /// only). Each draws once more at its end value, then nothing.
-    pub(crate) fn step_glass(&mut self, now: f64) {
+    /// only), and the glows (see "the glow of a touch"). Each draws once
+    /// more at its end value, then nothing. `reduced`: the user asked for
+    /// less motion.
+    pub(crate) fn step_glass(&mut self, ctx: &Context, now: f64, reduced: bool) {
         self.glass_now = now;
+        self.glass_reduced = reduced;
+        if !self.glows.get_mut().is_empty() {
+            self.step_glows(ctx, now);
+        }
         if self.glass_looks.is_empty() {
             return;
         }
@@ -344,5 +362,197 @@ impl crate::Ui {
             }
             let _ = self.ctx.set(id, rf_core::atoms::GLASS_DARK, dark);
         }
+    }
+}
+
+// ---- the glow of a touch -------------------------------------------------------
+
+/// How long the glow of a touch takes to reach its full size (s).
+pub const GLOW_GROW: f64 = 0.3;
+/// The size of the glow when it starts, as a part of its full size.
+pub const GLOW_START: f32 = 0.15;
+/// The full glow reaches this many times the distance from its center to
+/// the farthest corner of the node: past the node's edge, onto the glass
+/// next to it. With reduced motion it is 1: the glow ends at the node.
+pub const GLOW_REACH: f32 = 1.5;
+/// Sibling glass closer than this (px) gets the glow of a glass that
+/// glows: [`GLOW_SPREAD`] of it at no gap, less as the gap grows.
+pub const GLOW_GAP: f32 = 16.0;
+/// The part of the glow a sibling glass at no gap gets.
+pub const GLOW_SPREAD: f32 = 0.5;
+/// A press this recent (s) is where a glow that starts now starts. An
+/// older one is not: the glow starts in the middle of the node.
+pub const GLOW_FRESH: f64 = 0.5;
+
+/// Where the glow of one glass node started (in px from the top left
+/// corner of its border box) and when (UI clock).
+///
+/// A glow is the light from inside that a finger makes on Apple's glass:
+/// it starts under the finger, spreads over the element, and onto the
+/// glass near it. In renderfi the strength is `glass-glow` (a skin sets it
+/// on `:active` with a transition, which makes the fade); renderfi gives
+/// the center and the size:
+///
+/// - The center is the last press of the primary button, if it was in
+///   the node and is recent ([`GLOW_FRESH`]); else the node's middle. A
+///   new press in a node that still glows starts its glow again there.
+/// - The radius grows in [`GLOW_GROW`] from [`GLOW_START`] to
+///   [`GLOW_REACH`] times the distance to the farthest corner.
+/// - In a `glass-merge` group the glow of a child lights the whole group
+///   (the shapes are one glass): it reaches the shapes next to it.
+/// - Sibling glass closer than [`GLOW_GAP`] gets the glow too, weaker
+///   ([`GLOW_SPREAD`]).
+/// - With reduced motion the glow does not grow and does not spread.
+///
+/// The glow is a light in the one glass draw: the backdrop is not blurred
+/// again. A node is drawn again only while its glow grows or its
+/// strength changes (and its neighbours with it); when the strength is 0
+/// the record goes. So an idle UI draws nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Glow {
+    pub at: [f32; 2],
+    pub start: f64,
+    /// The strength of the last update (a change draws the neighbours).
+    pub last: f32,
+    /// It drew at its full size.
+    pub grown: bool,
+}
+
+/// The gap between two boxes (0 when they touch or overlap).
+fn gap(a: Rect, b: Rect) -> f32 {
+    let x = (a.x - (b.x + b.width)).max(b.x - (a.x + a.width)).max(0.0);
+    let y = (a.y - (b.y + b.height)).max(b.y - (a.y + a.height)).max(0.0);
+    x.hypot(y)
+}
+
+impl FrameState {
+    /// The glow of the glass node `id` (laid out as `l`, drawn in the box
+    /// `at`) with the style `g`: its own (`glass-glow`), or the one a
+    /// sibling glass near it spreads, whichever is stronger. `None`: none.
+    pub(crate) fn glow_of(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, at: Rect, g: &GlassStyle) -> Option<rf_render::GlassGlow> {
+        let own = (g.glow > 0.0).then(|| self.own_glow(ctx, scroll, id, l, at, g.glow));
+        if self.glass_reduced || self.glows.borrow().is_empty() {
+            return own;
+        }
+        let spread = self.spread_glow(ctx, id, l, at);
+        match (own, spread) {
+            (Some(a), Some(b)) => Some(if b.strength > a.strength { b } else { a }),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The glow of a node that glows with `strength`, in the box `at`
+    /// where it is drawn.
+    pub(crate) fn own_glow(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout, at: Rect, strength: f32) -> rf_render::GlassGlow {
+        let w = self.glow_record(ctx, scroll, id, l);
+        let k = [at.width / l.rect.width.max(1e-3), at.height / l.rect.height.max(1e-3)];
+        rf_render::GlassGlow { at: [at.x + w.at[0] * k[0], at.y + w.at[1] * k[1]], radius: self.glow_radius(&w, l.rect.width, l.rect.height) * k[0].min(k[1]), strength }
+    }
+
+    /// The glow a sibling glass near `id` spreads to it.
+    fn spread_glow(&self, ctx: &Context, id: NodeId, l: &NodeLayout, at: Rect) -> Option<rf_render::GlassGlow> {
+        let parent = ctx.node(id)?.parent?;
+        let k = [at.width / l.rect.width.max(1e-3), at.height / l.rect.height.max(1e-3)];
+        let mut best: Option<rf_render::GlassGlow> = None;
+        for (&src, w) in self.glows.borrow().iter() {
+            if src == id || ctx.node(src).and_then(|n| n.parent) != Some(parent) {
+                continue;
+            }
+            let Some(sl) = self.layout(src) else { continue };
+            let Some(sg) = sl.style.paint.effects.as_deref().and_then(|e| e.glass_on()).filter(|g| g.glow > 0.0) else { continue };
+            let apart = gap(l.rect, sl.rect);
+            if apart >= GLOW_GAP {
+                continue;
+            }
+            let strength = sg.glow * GLOW_SPREAD * (1.0 - apart / GLOW_GAP);
+            if best.is_some_and(|b| b.strength >= strength) {
+                continue;
+            }
+            // the center, in the box of this node
+            let center = [at.x + (sl.rect.x + w.at[0] - l.rect.x) * k[0], at.y + (sl.rect.y + w.at[1] - l.rect.y) * k[1]];
+            best = Some(rf_render::GlassGlow { at: center, radius: self.glow_radius(w, sl.rect.width, sl.rect.height) * k[0].min(k[1]), strength });
+        }
+        best
+    }
+
+    /// The record of the glow of `id`: made now when it has none, or when
+    /// a press in it came after its glow started.
+    fn glow_record(&self, ctx: &Context, scroll: &HashMap<NodeId, (f32, f32)>, id: NodeId, l: &NodeLayout) -> Glow {
+        let (w, h) = (l.rect.width, l.rect.height);
+        let press = self.last_press.map(|(p, t)| {
+            let (x, y) = self.point_in_box(ctx, scroll, id, p[0], p[1]);
+            ([x, y], t)
+        });
+        let press = press.filter(|(p, _)| p[0] >= 0.0 && p[1] >= 0.0 && p[0] <= w && p[1] <= h);
+        let mut glows = self.glows.borrow_mut();
+        if let Some(old) = glows.get(&id)
+            && press.is_none_or(|(_, t)| t <= old.start)
+        {
+            return *old;
+        }
+        let now = self.glass_now;
+        let glow = match press {
+            Some((p, t)) if now - t < GLOW_FRESH => Glow { at: p, start: t, last: 0.0, grown: false },
+            // (no press: from the middle, at its full size)
+            _ => Glow { at: [w * 0.5, h * 0.5], start: now - GLOW_GROW, last: 0.0, grown: false },
+        };
+        glows.insert(id, glow);
+        glow
+    }
+
+    /// The radius of the glow `w` of a node `width` x `height` px now.
+    fn glow_radius(&self, w: &Glow, width: f32, height: f32) -> f32 {
+        let far = (w.at[0].max(width - w.at[0])).hypot(w.at[1].max(height - w.at[1]));
+        if self.glass_reduced {
+            return far;
+        }
+        let t = (((self.glass_now - w.start) / GLOW_GROW).clamp(0.0, 1.0)) as f32;
+        let eased = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+        far * GLOW_REACH * (GLOW_START + (1.0 - GLOW_START) * eased)
+    }
+
+    /// Take away the glows whose strength is 0, and draw again the glass
+    /// whose glow changes: the node while it grows, and its neighbours
+    /// that its glow reaches while it grows or its strength changes.
+    fn step_glows(&mut self, ctx: &Context, now: f64) {
+        let mut glows = std::mem::take(self.glows.get_mut());
+        let mut changed = Vec::new();
+        let mut growing = false;
+        glows.retain(|&id, w| {
+            let strength = self.layout(id).and_then(|l| l.style.paint.effects.as_deref()).and_then(|e| e.glass_on()).map_or(0.0, |g| g.glow);
+            let grows = !self.glass_reduced && now < w.start + GLOW_GROW;
+            // (once more at its full size)
+            let ends = !grows && !w.grown;
+            w.grown |= ends;
+            if grows || ends || strength != w.last {
+                changed.push(id);
+            }
+            growing |= grows && strength > 0.0;
+            w.last = strength;
+            strength > 0.0
+        });
+        *self.glows.get_mut() = glows;
+        for id in changed {
+            self.touch_glow(ctx, id);
+        }
+        self.animating |= growing;
+    }
+
+    /// Draw `id` again, and what its glow reaches: its glass group, or
+    /// the sibling glass near it.
+    fn touch_glow(&mut self, ctx: &Context, id: NodeId) {
+        let mut touched = vec![id];
+        if let (Some(parent), Some(l)) = (ctx.node(id).and_then(|n| n.parent), self.layout(id)) {
+            if self.layout(parent).is_some_and(|p| p.style.paint.effects.as_deref().is_some_and(|e| e.glass_merge().is_some())) {
+                touched.push(parent);
+            } else if !self.glass_reduced {
+                let near = |c: &NodeId| *c != id && self.layout(*c).is_some_and(|s| s.style.paint.effects.as_deref().is_some_and(|e| e.glass_on().is_some()) && gap(l.rect, s.rect) < GLOW_GAP);
+                touched.extend(ctx.node(parent).map(|p| p.children.iter().filter(|c| near(c)).copied().collect::<Vec<_>>()).unwrap_or_default());
+            }
+        }
+        for n in touched {
+            self.kept.touch(n);
+        }
+        self.visual_version += 1;
     }
 }

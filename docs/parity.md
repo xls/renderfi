@@ -36,7 +36,7 @@ The check proves that the engine takes a feature. It does not prove that every c
 | 1. CSS | 130 | 18 | 14 | 3 |
 | 2. DOM and platform APIs | 51 | 27 | 6 | 1 |
 | 3. Library patterns | 25 | 8 | 1 | 0 |
-| 4. Renderfi-only features | 24 | 0 | 0 | 0 |
+| 4. Renderfi-only features | 25 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
 
@@ -395,6 +395,7 @@ The test checks that every CSS property of `type node` in `spec/renderfi.rfspec`
 | `glass-shadow: auto`, `glass-tint: auto`, `glass-dark`, `:glass-dark` | the glass adapts to what is behind it: its shadow is stronger over text, a small glass turns light or dark with the backdrop. The renderer measures the blurred backdrop. The web has no such thing: [Liquid glass](guide/css.md#liquid-glass) | done | `crates/renderfi/src/glass_tests.rs`, `crates/rf-render/tests/gpu/effects.rs` | `effects/liquid-glass` |
 | `glass-dispersion: 0.2` | the color fringe at the rim. The web displaces each color channel with its own filter: [Liquid glass](guide/css.md#liquid-glass) | done | `crates/rf-render/src/glass_tests.rs` | `effects/liquid-glass` |
 | `glass-highlight: 0.8`, `glass-light-angle: 30deg`, `glass-light-elevation: 60deg`, `glass-shade: 0.3` | the light on the curved rim (a specular highlight and a Fresnel glow on the edge), where it comes from and how high it is, and the shade of the rim. The web draws them with inset box shadows and gradients: [Liquid glass](guide/css.md#liquid-glass) | done | `crates/rf-render/src/glass_tests.rs` | `effects/liquid-glass` |
+| `glass-glow: 1` (on `:active`) | a touch lights the glass from inside: from the press point, it grows over the node and onto glass near it, then fades. The web draws a radial gradient at the pointer from script: [Liquid glass](guide/css.md#liquid-glass) | done | `crates/renderfi/src/glass_tests.rs`, `crates/rf-render/src/glass_tests.rs`, `crates/rf-render/tests/gpu/effects.rs` | `effects/liquid-glass` |
 | `glass-tint: #ffffff40`, `glass-adapt: 0.5` | a tint that is stronger where the backdrop is far from it, so text on the glass stays readable. The web has a fixed `background-color`: [Liquid glass](guide/css.md#liquid-glass) | done | `crates/rf-render/src/glass_tests.rs` | `effects/liquid-glass` |
 | `glass-merge: 16px` | on a container: its children of glass are one glass, and they flow together where they are close. The web uses an SVG "goo" filter: [Liquid glass](guide/css.md#liquid-glass) | done | `crates/renderfi/src/glass_tests.rs` | `effects/liquid-glass` |
 | `window-material: blur` | the blur behind a transparent window. The web has `backdrop-filter` only inside a page: [@media](guide/css.md#media) | done | `crates/renderfi/src/material.rs` | |

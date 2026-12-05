@@ -478,6 +478,10 @@ fn hash_glass(h: &mut Hash128, glass: &crate::Glass) {
     h.f32s(glass.elevation, glass.thickness.unwrap_or(-1.0));
     h.u32s(glass.tint, glass.shapes.len() as u32);
     h.u32s(glass.profile.code() as u32, 0);
+    if let Some(g) = &glass.glow {
+        h.f32s(g.at[0], g.at[1]);
+        h.f32s(g.radius, g.strength);
+    }
 }
 
 /// A record that reads the pixels drawn before it: a `Cmd::Backdrop`, or

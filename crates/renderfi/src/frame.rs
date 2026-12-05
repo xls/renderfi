@@ -1964,6 +1964,15 @@ pub(crate) struct FrameState {
     /// The time of the last update (UI clock): the tints and shadows of
     /// the glass are painted at it.
     pub(crate) glass_now: f64,
+    /// The last press of the primary button: the point in the window and
+    /// the time (UI clock). The glow of a glass starts there (glass.rs).
+    pub(crate) last_press: Option<([f32; 2], f64)>,
+    /// The glass that glows now (`glass-glow`): where its glow started and
+    /// when (glass.rs). Empty nearly always. Painting adds to it, the
+    /// update takes away what no longer glows.
+    pub(crate) glows: RefCell<FastMap<NodeId, crate::glass::Glow>>,
+    /// The user asked for less motion: a glow does not grow nor spread.
+    pub(crate) glass_reduced: bool,
     /// The picture of a node dragged inside the app (dnd.rs).
     pub(crate) ghost: Option<crate::dnd::Ghost>,
     /// A view transition: the named nodes it draws, and its pictures
@@ -7819,6 +7828,7 @@ impl FrameState {
         self.glides.clear();
         self.poses.clear();
         self.glass_looks.clear();
+        self.glows.get_mut().clear();
         self.first = Default::default();
         self.kept.drop_all();
     }
@@ -11408,7 +11418,7 @@ impl FrameState {
                 self.build_layers(ctx, root);
             }
             self.step_glides(inputs.now);
-        self.step_glass(inputs.now);
+        self.step_glass(ctx, inputs.now, inputs.reduced_motion);
             self.tree_seen(ctx);
             ctx.clear_dirty();
             self.stats = FrameStats { nodes, layout_micros: t_style, style_micros: t_style, relayout: false, styled, matched, memo_hits, passed, ..Default::default() };
@@ -11644,7 +11654,7 @@ impl FrameState {
             self.build_layers(ctx, root);
         }
         self.step_glides(inputs.now);
-        self.step_glass(inputs.now);
+        self.step_glass(ctx, inputs.now, inputs.reduced_motion);
         self.tree_seen(ctx);
         ctx.clear_dirty();
         let total = t0.elapsed().as_micros();
@@ -14611,6 +14621,7 @@ impl FrameState {
                                 let shape = crate::glass::shape(r, ps.radii_in(r.width, r.height), 1.0);
                                 let mut glass = crate::glass::glass_of(g, e, l.style.text.color, vec![shape], 0.0, id.0);
                                 self.looked(&mut glass, g, id, r.width.min(r.height));
+                                glass.glow = self.glow_of(ctx, scroll, id, l, r, g);
                                 dl.glass(glass);
                                 kept.unmovable();
                             }

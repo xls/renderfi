@@ -1041,3 +1041,59 @@ fn the_glass_light_follows_the_tilt_of_the_device() {
     }
     assert!(lights(&mut ui).iter().all(|&(a, e)| near(a, -65.0) && near(e, 30.0)), "{:?}", lights(&mut ui));
 }
+
+/// The glows of the glass of the next frame: the strength, and the center
+/// from the top left corner of the glass's first shape.
+fn glass_glows(ui: &mut Ui) -> Vec<(f32, [f32; 2])> {
+    let (w, h) = SIZE;
+    ui.update(w, h);
+    let flat = ui.display_list().flatten();
+    let glow = |c: &renderfi::Cmd| match c {
+        renderfi::Cmd::Glass(g) => g.glow.map(|w| (w.strength, [w.at[0] - g.shapes[0].rect.x, w.at[1] - g.shapes[0].rect.y])),
+        _ => None,
+    };
+    flat.cmds.iter().filter_map(glow).collect()
+}
+
+/// In the Liquid Glass skin a pressed segmented control glows from under
+/// the finger, and the glow fades after the button goes up: in 300ms, and
+/// in 100ms with reduced motion.
+#[test]
+fn a_pressed_glass_glows_in_the_liquid_glass_skin() {
+    for reduced in [false, true] {
+        let (mut ui, mut g) = open(Skin::LiquidGlass, Scheme::Dark);
+        ui.set_reduced_motion(reduced);
+        let root = ui.context().root().unwrap();
+        // (the second one: the first chooses the skin)
+        let segmented = all_of(&ui, root, "segmented")[1];
+        let segment = all_of(&ui, segmented, "segment")[0];
+        assert!(glass_glows(&mut ui).is_empty(), "no glow at rest");
+        let (x, y) = middle(&ui, segment);
+        g.input(&mut ui, Input::PointerMove { x, y });
+        g.input(&mut ui, Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+        let t0 = ui.now();
+        for i in 1..=24 {
+            ui.set_time(t0 + i as f64 / 60.0);
+            ui.update(SIZE.0, SIZE.1);
+            g.frame(&mut ui);
+        }
+        let glows = glass_glows(&mut ui);
+        let (strength, at) = *glows.first().expect("the segmented control glows");
+        assert!(glows.len() == 1 && strength > 0.9, "reduced {reduced}: {glows:?}");
+        // under the finger: the press point in the segmented control's box
+        let r = ui.screen_rect(segmented).unwrap();
+        assert!((at[0] - (x - r.x)).abs() < 0.5 && (at[1] - (y - r.y)).abs() < 0.5, "{at:?} {x} {y} {r:?}");
+        g.input(&mut ui, Input::PointerUp { x, y, button: PointerButton::Primary });
+        let t1 = ui.now();
+        ui.update(SIZE.0, SIZE.1);
+        let fade = if reduced { 0.11 } else { 0.31 };
+        ui.set_time(t1 + fade * 0.5);
+        ui.update(SIZE.0, SIZE.1);
+        g.frame(&mut ui);
+        assert!(!glass_glows(&mut ui).is_empty(), "reduced {reduced}: it fades");
+        ui.set_time(t1 + fade);
+        ui.update(SIZE.0, SIZE.1);
+        g.frame(&mut ui);
+        assert!(glass_glows(&mut ui).is_empty(), "reduced {reduced}: gone after {fade}s");
+    }
+}

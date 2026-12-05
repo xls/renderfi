@@ -2,7 +2,7 @@
 //! renderer that uses it.
 
 use crate::effect::{ColorMatrix, FilterOp, filter};
-use crate::glass::{DEPTH_RANGE, EDGE_PER_THICKNESS, ETA, Glass, GlassShape, MAX_SHAPES, MIN_X, Numbers, Profile, SPREAD, bent, box_field, depth, field, fold_free, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface, thickness};
+use crate::glass::{DEPTH_RANGE, EDGE_PER_THICKNESS, ETA, GLOW_LIGHT, Glass, GlassGlow, GlassShape, MAX_SHAPES, MIN_X, Numbers, Profile, SPREAD, bent, box_field, depth, field, fold_free, glow, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface, thickness};
 use crate::{DamageTracker, DisplayList, Fill, Rect};
 
 fn near(a: f32, b: f32) -> bool {
@@ -180,7 +180,7 @@ fn snell_bends_toward_the_normal() {
 
 #[test]
 fn the_rim_bends_and_the_middle_is_clear() {
-    let n = Glass { edge: Some(12.0), thickness: Some(14.0), ..one_box() }.numbers(1.0, true);
+    let n = Glass { edge: Some(12.0), thickness: Some(14.0), ..one_box() }.numbers((0.0, 0.0), 1.0, true);
     let offset = |depth: f32| {
         let (_, s, path) = surface(&n, depth);
         bent(s, ETA) * path
@@ -199,11 +199,11 @@ fn the_rim_bends_and_the_middle_is_clear() {
     }
     assert!(offset(11.95) < 0.01);
     // glass-refraction scales it; no thickness or no rim: flat
-    let half = Glass { refraction: 0.5, ..Glass { edge: Some(12.0), thickness: Some(14.0), ..one_box() } }.numbers(1.0, true);
+    let half = Glass { refraction: 0.5, ..Glass { edge: Some(12.0), thickness: Some(14.0), ..one_box() } }.numbers((0.0, 0.0), 1.0, true);
     let (_, s, path) = surface(&half, 1.0);
     assert!(half.refraction == 0.5f32.min(n.refraction) && near(bent(s, ETA) * path, offset(1.0) * half.refraction / n.refraction));
     for flat in [Glass { thickness: Some(0.0), ..one_box() }, Glass { edge: Some(0.0), ..one_box() }] {
-        let (_, s, _) = surface(&flat.numbers(1.0, true), 1.0);
+        let (_, s, _) = surface(&flat.numbers((0.0, 0.0), 1.0, true), 1.0);
         assert_eq!(s, 0.0);
     }
     // dispersion: blue bends more than green, green more than red
@@ -269,7 +269,7 @@ fn the_coverage_of_a_pixel_on_an_edge() {
 }
 
 fn numbers(glass: &Glass) -> Numbers {
-    glass.numbers(1.0, true)
+    glass.numbers((0.0, 0.0), 1.0, true)
 }
 
 fn one_box() -> Glass {
@@ -281,7 +281,7 @@ const PLAIN: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 #[test]
 fn the_numbers_of_a_glass() {
     let glass = Glass { refraction: 0.5, edge: Some(12.0), light: 90.0, tint: 0x80FF_8000, ..one_box() };
-    let n = glass.numbers(2.0, true);
+    let n = glass.numbers((0.0, 0.0), 2.0, true);
     // (the refraction is cut to what does not fold: this rim is narrow for 15 px of glass)
     let most = fold_free(Profile::Squircle, 15.0 / 12.0, ETA * (1.0 + SPREAD * 0.15));
     assert!(most < 0.5 && most > 0.3, "{most}");
@@ -291,20 +291,20 @@ fn the_numbers_of_a_glass() {
     let d = std::f32::consts::FRAC_1_SQRT_2;
     assert!(near(n.light3[0], d) && near(n.light3[1], 0.0) && near(n.light3[2], d), "{:?}", n.light3);
     assert!(near(n.flat, 0.5f32.powi(6)));
-    let above = Glass { elevation: 90.0, ..one_box() }.numbers(1.0, true);
+    let above = Glass { elevation: 90.0, ..one_box() }.numbers((0.0, 0.0), 1.0, true);
     assert!(near(above.light3[2], 1.0) && near(above.flat, 1.0));
     // the thickness: a quarter of the shorter side (60), from 4 to 24 pixels
     assert_eq!(n.thickness, 30.0);
-    assert_eq!(Glass { thickness: Some(5.0), ..one_box() }.numbers(2.0, true).thickness, 10.0);
+    assert_eq!(Glass { thickness: Some(5.0), ..one_box() }.numbers((0.0, 0.0), 2.0, true).thickness, 10.0);
     let big = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 400.0, 300.0), radii: [0.0; 4] }], ..Glass::default() };
     let tiny = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 10.0, 10.0), radii: [0.0; 4] }], ..Glass::default() };
     assert_eq!((numbers(&big).thickness, numbers(&tiny).thickness), (24.0, 4.0));
     assert!(near(n.tint[0], 1.0) && near(n.tint[1], 128.0 / 255.0) && n.tint[2] == 0.0 && near(n.tint[3], 128.0 / 255.0));
     // light from the top: up is -y
-    let up = Glass { light: 0.0, ..one_box() }.numbers(1.0, true);
+    let up = Glass { light: 0.0, ..one_box() }.numbers((0.0, 0.0), 1.0, true);
     assert!(near(up.light[0], 0.0) && near(up.light[1], -1.0));
     // a profile without dispersion
-    assert_eq!((numbers(&glass).dispersion, glass.numbers(1.0, false).dispersion), (0.15, 0.0));
+    assert_eq!((numbers(&glass).dispersion, glass.numbers((0.0, 0.0), 1.0, false).dispersion), (0.15, 0.0));
     // the rim is at most half of the smallest shape
     let small = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 100.0, 16.0), radii: [8.0; 4] }], edge: Some(12.0), ..Glass::default() };
     assert_eq!(numbers(&small).edge, 8.0);
@@ -315,7 +315,7 @@ fn the_numbers_of_a_glass() {
     let two = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 10.0, 10.0), radii: [0.0; 4] }, GlassShape { rect: Rect::new(30.0, 5.0, 10.0, 10.0), radii: [0.0; 4] }], merge: 8.0, ..Glass::default() };
     assert_eq!(two.bounds(), Rect::new(-4.0, -4.0, 48.0, 23.0));
     // shapes join when the gap is less than `merge`: twice that for the union
-    assert_eq!(two.numbers(1.5, true).merge, 24.0);
+    assert_eq!(two.numbers((0.0, 0.0), 1.5, true).merge, 24.0);
     assert_eq!(one_box().bounds(), Rect::new(0.0, 0.0, 100.0, 60.0));
     assert!(Glass::default().bounds().is_empty());
     // more shapes than can be drawn
@@ -426,7 +426,7 @@ fn the_highlight_is_strongest_where_the_normal_faces_the_light() {
     // that faces the light, and the specular is strongest where the normal
     // is nearest to halfway between the light and the eye
     for (angle, elevation) in [(0.0f32, 45.0f32), (-45.0, 30.0), (120.0, 60.0), (200.0, 20.0)] {
-        let n = Glass { light: angle, elevation, highlight: 1.0, ..one_box() }.numbers(1.0, true);
+        let n = Glass { light: angle, elevation, highlight: 1.0, ..one_box() }.numbers((0.0, 0.0), 1.0, true);
         let l = n.light3;
         let h = {
             let v = [l[0], l[1], l[2] + 1.0];
@@ -459,7 +459,7 @@ fn the_highlight_is_strongest_where_the_normal_faces_the_light() {
     }
     // a low light shines nearer to the edge than a high one
     let peak = |elevation: f32| {
-        let n = Glass { light: 0.0, elevation, highlight: 1.0, ..one_box() }.numbers(1.0, true);
+        let n = Glass { light: 0.0, elevation, highlight: 1.0, ..one_box() }.numbers((0.0, 0.0), 1.0, true);
         let at = |depth: f32| {
             let (_, s, _) = surface(&n, depth);
             let nz = 1.0 / (1.0 + s * s).sqrt();
@@ -470,7 +470,7 @@ fn the_highlight_is_strongest_where_the_normal_faces_the_light() {
     assert!(peak(20.0) < peak(45.0) && peak(45.0) < peak(70.0), "{} {} {}", peak(20.0), peak(45.0), peak(70.0));
     // the flat middle never shines, whatever the light
     for elevation in [0.0, 45.0, 90.0] {
-        let n = Glass { elevation, highlight: 1.0, ..one_box() }.numbers(1.0, true);
+        let n = Glass { elevation, highlight: 1.0, ..one_box() }.numbers((0.0, 0.0), 1.0, true);
         assert_eq!(lights(&n, [0.0, 0.0, 1.0], [1.0, 0.0]), 0.0);
     }
 }
@@ -507,6 +507,44 @@ fn a_glass_is_a_record_that_reads_what_is_behind_it() {
     // it moves: its own change is not a change behind it (who keeps the
     // backdrop compares the box)
     assert_eq!(update(&scene(0xFF00_FF00, 30.0, 60.0)), (true, Some(false)));
+    // a glow grows in it: new pixels, the same backdrop
+    for strength in [0.3, 0.9, 0.0] {
+        let mut dl = scene(0xFF00_FF00, 30.0, 60.0);
+        for c in dl.cmds.iter_mut() {
+            if let crate::Cmd::Glass(g) = c {
+                g.glow = Some(GlassGlow { at: [90.0, 40.0], radius: 20.0 + strength * 50.0, strength });
+            }
+        }
+        assert_eq!(update(&dl), (true, Some(false)), "{strength}");
+    }
+}
+
+#[test]
+fn a_glow_is_strongest_under_the_finger_and_ends_at_its_radius() {
+    let g = [30.0, 30.0, 60.0, 0.8];
+    assert!(near(glow(g, [30.0, 30.0]), 0.8));
+    assert_eq!((glow(g, [90.0, 30.0]), glow(g, [30.0, 95.0]), glow([30.0, 30.0, 60.0, 0.0], [30.0, 30.0])), (0.0, 0.0, 0.0));
+    let mut last = 1.0;
+    for i in 0..=60 {
+        let now = glow(g, [30.0 + i as f32, 30.0]);
+        assert!(now <= last && now >= 0.0, "{i}: {now}");
+        last = now;
+    }
+    // in a pixel: white light from inside, over a gray backdrop
+    let boxes = one_box().boxes((0.0, 0.0), 1.0);
+    let gray = |_: [f32; 2]| [0.4, 0.4, 0.4, 1.0];
+    let base = Glass { highlight: 0.0, shade: 0.0, dispersion: 0.0, ..one_box() };
+    let touched = Glass { glow: Some(GlassGlow { at: [30.0, 30.0], radius: 60.0, strength: 1.0 }), ..base.clone() };
+    let (plain, lit) = (numbers(&base), numbers(&touched));
+    let more = |x: f32| pixel(&lit, &boxes, [x, 30.0], PLAIN, None, gray).0[0] - pixel(&plain, &boxes, [x, 30.0], PLAIN, None, gray).0[0];
+    assert!(near(more(30.0), GLOW_LIGHT), "{}", more(30.0));
+    assert!(more(30.0) > more(50.0) && more(50.0) > more(70.0) && more(70.0) > 0.0);
+    assert_eq!(more(95.0), 0.0, "past the radius");
+    // the glow moves with the glass and grows with the scale
+    let mut moved = touched.clone();
+    moved.move_by(5.0, -2.0);
+    assert_eq!(moved.numbers((1.0, 1.0), 2.0, true).glow, [72.0, 58.0, 120.0, 1.0]);
+    assert_eq!(numbers(&base).glow, [0.0; 4]);
 }
 
 /// The smallest step of the read across the rim of `n`, for the index

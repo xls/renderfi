@@ -19,6 +19,8 @@
 //!   `transform` = the light in the plane (x, y), the number of shapes,
 //!   the profile (`Profile::code`); `offset` (the shader's `rest.x`) = the
 //!   specular of the flat top; `round_space` = the light in 3D (x y z);
+//!   `round_rest` = the glow (center x y, radius, strength; see
+//!   `Numbers::glow`);
 //! - one entry per shape: `bounds` = x0 y0 x1 y1, `round` = the radii
 //!   (top left, top right, bottom right, bottom left).
 //!
@@ -69,7 +71,7 @@ impl Builder {
         let flat = space == Space::Device;
         let shapes = glass.boxes(off, scale);
         let Some(r) = shapes.iter().map(|s| [s[0], s[1], s[2], s[3]]).reduce(|a, b| super::grown(&a, &b)) else { return };
-        let numbers = glass.numbers(scale, !self.settings.glass_reduced);
+        let numbers = glass.numbers(off, scale, !self.settings.glass_reduced);
         // (a smooth union reaches a little out of the shapes, and an edge
         // inside a pixel covers a part of the pixel next to it)
         let room = numbers.merge * 0.25 + 1.0;
@@ -108,6 +110,8 @@ impl Builder {
             transform: [n.light[0], n.light[1], shapes.len() as f32, n.profile.code()],
             offset: [n.flat, 0.0],
             round_space: [n.light3[0], n.light3[1], n.light3[2], 0.0],
+            round_offset: [n.glow[0], n.glow[1]],
+            perspective: [n.glow[2], n.glow[3]],
             ..zero
         });
         for b in &shapes {

@@ -774,7 +774,7 @@ impl FatmapRenderer {
     unsafe fn draw_glass(&mut self, pass: &mut Pass, glass: &crate::Glass, off: (f32, f32)) {
         let k = pass.scale;
         let shapes = glass.boxes(off, k);
-        let numbers = glass.numbers(k, true);
+        let numbers = glass.numbers(off, k, true);
         let Some(r) = shapes.iter().map(|s| [s[0], s[1], s[2], s[3]]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else { return };
         // (a smooth union reaches a little out of the shapes)
         let room = numbers.merge * 0.25 + 1.0;

@@ -1629,7 +1629,15 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
         }
         shine = color.a * (0.5 + 0.5 * min(env.rgb / max(env.a, 1e-4), vec3f(1.0)));
     }
-    let lit: vec3f = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * shine, vec3f(color.a));
+    // the glow of a touch: white light from inside (rf-render/src/glass.rs, `glow`)
+    let touch: vec4f = numbers.round_rest;
+    var inner: f32 = 0.0;
+    if (touch.w > 0.0 && touch.z > 0.0) {
+        let t: f32 = min(length(q - touch.xy) / touch.z, 1.0);
+        let u: f32 = 1.0 - t * t;
+        inner = 0.3 * touch.w * u * u * color.a;
+    }
+    let lit: vec3f = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * shine + inner, vec3f(color.a));
     return mix(below, vec4f(lit, color.a), cover);
 }
 

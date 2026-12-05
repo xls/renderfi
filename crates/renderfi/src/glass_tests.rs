@@ -364,3 +364,129 @@ fn the_cpu_renderer_measures_the_backdrop_and_the_glass_follows() {
     ui.render_into(&mut target, 1.0);
     assert!((0.35..0.65).contains(&look(&ui).luminance) && look(&ui).dark, "{:?}", look(&ui));
 }
+
+// ---- the glow of a touch ----------------------------------------------------------
+
+const GLOW_CSS: &str = ".row { position: absolute; left: 20; top: 20; flex-direction: row; gap: 8 }
+     .g { width: 100; height: 40; border-radius: 20; material: liquid-glass; glass-shadow: none; glass-tint: #ffffff40; transition: glass-glow 200ms linear }
+     .g:active { glass-glow: 1 }
+     .far { margin-left: 40 }
+     .group { position: absolute; left: 20; top: 150; flex-direction: row; gap: 4; glass-merge: 12px }";
+
+/// Three glass buttons in a row (a and b 8px apart, c 48px further) and a
+/// glass group of two below.
+const GLOWS: &str = r#"<box id="page" style="width: 400; height: 300; background-color: #204060">
+       <box class="row"><box id="a" class="g"/><box id="b" class="g"/><box id="c" class="g far"/></box>
+       <box class="group"><box id="m1" class="g"/><box id="m2" class="g"/></box>
+     </box>"#;
+
+/// The glows of a, b, c and the group at the time `t`.
+fn glows_at(ui: &mut Ui, t: f64) -> Vec<Option<rf_render::GlassGlow>> {
+    ui.set_time(t);
+    let (found, _) = glasses(ui);
+    assert_eq!(found.len(), 4);
+    found.iter().map(|g| g.glow).collect()
+}
+
+fn press_at(ui: &mut Ui, x: f32, y: f32) {
+    use crate::{Input, Modifiers, PointerButton};
+    ui.input(Input::PointerMove { x, y });
+    ui.input(Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+}
+
+fn release_at(ui: &mut Ui, x: f32, y: f32) {
+    use crate::{Input, PointerButton};
+    ui.input(Input::PointerUp { x, y, button: PointerButton::Primary });
+}
+
+/// How much light the glow `g` gives at the point `q` (rf-render's
+/// definition, the one the shaders follow).
+fn light(g: &rf_render::GlassGlow, q: [f32; 2]) -> f32 {
+    rf_render::glass::glow([g.at[0], g.at[1], g.radius, g.strength], q)
+}
+
+#[test]
+fn a_press_makes_the_glass_glow_from_under_the_finger_and_onto_its_neighbour() {
+    let mut ui = ui_with(GLOW_CSS, GLOWS);
+    assert_eq!(glows_at(&mut ui, 0.0), vec![None; 4], "no glow at rest");
+    // a press 10px inside the left end of a
+    press_at(&mut ui, 30.0, 40.0);
+    assert_eq!(glows_at(&mut ui, 0.0), vec![None; 4], "the strength starts at 0");
+    let mut last_radius = 0.0;
+    for (i, t) in [0.05, 0.1, 0.2, 0.3, 0.4].into_iter().enumerate() {
+        let g = glows_at(&mut ui, t);
+        let a = g[0].expect("a glows");
+        assert_eq!(a.at, [30.0, 40.0], "under the finger");
+        assert!(a.radius > last_radius || t > 0.3, "it grows for 300ms: {t} {}", a.radius);
+        last_radius = a.radius;
+        assert!((a.strength - (t as f32 / 0.2).min(1.0)).abs() < 0.01, "{t}: {}", a.strength);
+        // strongest under the finger, less toward the far end of a
+        assert!(light(&a, [30.0, 40.0]) > light(&a, [70.0, 40.0]) && light(&a, [70.0, 40.0]) > light(&a, [115.0, 40.0]), "{a:?}");
+        // b, 8px away, gets a part of it from the same point; c, far, none
+        let b = g[1].expect("b glows too");
+        assert!(b.at == a.at && b.radius == a.radius && b.strength < a.strength * 0.5, "{b:?}");
+        assert_eq!((g[2], g[3]), (None, None));
+        if i == 0 {
+            assert!(light(&b, [130.0, 40.0]) == 0.0, "at first it is small: {b:?}");
+        }
+    }
+    // full grown it reaches past a's right end into b
+    let g = glows_at(&mut ui, 0.5);
+    let (a, b) = (g[0].unwrap(), g[1].unwrap());
+    assert!((a.radius - 1.5 * 90f32.hypot(20.0)).abs() < 0.01, "{a:?}");
+    assert!(light(&b, [130.0, 40.0]) > 0.0);
+    // the button goes up: the glow fades in 200ms and goes
+    release_at(&mut ui, 30.0, 40.0);
+    glows_at(&mut ui, 0.5);
+    let fading = glows_at(&mut ui, 0.6)[0].unwrap();
+    assert!((fading.strength - 0.5).abs() < 0.01 && fading.at == [30.0, 40.0], "{fading:?}");
+    assert_eq!(glows_at(&mut ui, 0.75), vec![None; 4]);
+    assert!(ui.frame.glows.borrow().is_empty());
+    // then nothing more to draw
+    let mut target = rf_render::Surface::new(400, 300);
+    ui.render_into(&mut target, 1.0);
+    let mut frames = 0;
+    for i in 1..20 {
+        ui.set_time(0.75 + 0.02 * i as f64);
+        if ui.needs_render(400.0, 300.0) {
+            frames += 1;
+            ui.render_into(&mut target, 1.0);
+        }
+    }
+    assert!(frames == 0 && !ui.is_animating(), "{frames}");
+}
+
+#[test]
+fn the_glow_of_a_shape_in_a_glass_group_reaches_the_other_shapes() {
+    let mut ui = ui_with(GLOW_CSS, GLOWS);
+    glows_at(&mut ui, 0.0);
+    press_at(&mut ui, 40.0, 170.0);
+    glows_at(&mut ui, 0.0);
+    glows_at(&mut ui, 0.05);
+    let g = glows_at(&mut ui, 0.5);
+    assert_eq!((g[0], g[1], g[2]), (None, None, None));
+    let group = g[3].expect("the group glows");
+    assert_eq!((group.at, group.strength), ([40.0, 170.0], 1.0));
+    // m2 starts at x 124: the glow is there, weaker than under the finger
+    assert!(light(&group, [130.0, 170.0]) > 0.05 && light(&group, [130.0, 170.0]) < light(&group, [40.0, 170.0]), "{group:?}");
+}
+
+#[test]
+fn with_reduced_motion_the_glow_does_not_grow_nor_spread() {
+    let mut ui = ui_with(GLOW_CSS, GLOWS);
+    ui.set_reduced_motion(true);
+    glows_at(&mut ui, 0.0);
+    press_at(&mut ui, 30.0, 40.0);
+    glows_at(&mut ui, 0.0);
+    let g = glows_at(&mut ui, 0.05);
+    let a = g[0].expect("a glows");
+    // at its full size at once, and it ends at a's far corner
+    assert!((a.radius - 90f32.hypot(20.0)).abs() < 0.01, "{a:?}");
+    assert_eq!(g[1], None, "no spread to b");
+    // when the strength is full, nothing moves
+    glows_at(&mut ui, 0.25);
+    let mut target = rf_render::Surface::new(400, 300);
+    ui.render_into(&mut target, 1.0);
+    ui.set_time(0.3);
+    assert!(!ui.is_animating() && !ui.needs_render(400.0, 300.0));
+}

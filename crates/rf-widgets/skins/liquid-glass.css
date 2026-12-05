@@ -23,6 +23,8 @@
    --rf-bar-liquid) are clearer than Harbor's fills over a plain blur.
    --rf-glass-clarity (0 to 1) is how clear all the glass is: see "how
    clear the glass is" below.
+   A pressed part of glass glows from inside, from under the finger (see
+   "the glow of a touch" below).
    With `prefers-reduced-transparency` there is no glass: the parts are
    opaque, as in Harbor. With `prefers-contrast: more` the glass stays,
    but less clear. */
@@ -86,6 +88,21 @@
 :root, .dark {
   --rf-glass-light-angle: calc(-45deg + clamp(-20deg, env(device-tilt-y, 0deg) * 0.5, 20deg));
   --rf-glass-light-elevation: calc(45deg - clamp(-15deg, env(device-tilt-x, 0deg) * 0.4, 15deg));
+}
+
+/* ---- the glow of a touch ------------------------------------------------------
+
+   A pressed part of glass lights up from inside, as in iOS 26: the glow
+   starts under the finger (renderfi puts it where the button went down),
+   spreads over the part in 300ms and onto glass close to it, and fades
+   when the button goes up. Buttons of dialogs, tool bars, tab strips,
+   segmented controls, the knobs of switches and sliders and the small
+   buttons of toasts glow (`:active { glass-glow: 1 }`). With reduced
+   motion the glow does not spread and comes and goes in a short fade. */
+
+:root { --rf-glass-glow-time: 300ms }
+@media (prefers-reduced-motion: reduce) {
+  :root { --rf-glass-glow-time: 100ms }
 }
 
 /* ---- variables: dark, then light ------------------------------------------- */
@@ -243,9 +260,10 @@ dialog-button {
   color: var(--rf-alert-button-fg); box-shadow: var(--rf-alert-button-edge);
   material: liquid-glass; glass-refraction: calc(var(--rf-glass-refraction) * 0.5); glass-edge: 5px; glass-dispersion: 0;
   glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-light-elevation: var(--rf-glass-light-elevation); glass-shade: calc(var(--rf-glass-shade) * 0.6);
-  glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint); transition: glass-highlight 150ms ease-out, scale 150ms ease-out }
+  glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint);
+  transition: glass-highlight 150ms ease-out, scale 150ms ease-out, glass-glow var(--rf-glass-glow-time) ease-out }
 dialog-button:hover { background-color: var(--rf-alert-button) }
-dialog-button:active { background-color: var(--rf-alert-button-press); glass-highlight: calc(var(--rf-glass-highlight) + 0.35); scale: 0.98 }
+dialog-button:active { background-color: var(--rf-alert-button-press); glass-highlight: calc(var(--rf-glass-highlight) + 0.35); scale: 0.98; glass-glow: 1 }
 dialog-button:focus-visible { box-shadow: var(--rf-alert-button-edge), 0 0 0 3px var(--rf-focus-ring) }
 dialog-button[default] { background-color: var(--rf-alert-default); background-gradient-to: none; color: var(--rf-accent-fg); box-shadow: none }
 dialog-button[default]:hover { background-color: var(--rf-alert-default) }
@@ -287,14 +305,18 @@ toast-close, toast-count, toast-group-title, toast-less, toast-clear {
   glass-highlight: var(--rf-glass-highlight); glass-light-angle: var(--rf-glass-light-angle); glass-light-elevation: var(--rf-glass-light-elevation); glass-shade: var(--rf-glass-shade);
   glass-adapt: var(--rf-glass-adapt); glass-tint: var(--rf-glass-tint) }
 toast-close:hover, toast-less:hover, toast-clear:hover { background-color: var(--rf-toast-liquid); glass-highlight: calc(var(--rf-glass-highlight) + 0.25) }
+toast-close, toast-less, toast-clear { transition: opacity 120ms ease-out, glass-glow var(--rf-glass-glow-time) ease-out }
+toast-close:active, toast-less:active, toast-clear:active { glass-glow: 1 }
 /* bars: a clear glass, the buttons and segments on it are as before */
 toolbar { background-color: var(--rf-bar-liquid); backdrop-filter: var(--rf-menu-filter) }
 tab-strip, segmented { backdrop-filter: var(--rf-menu-filter) }
-/* a pressed glass lights up */
-toast, segmented, tab-strip { transition: glass-highlight 150ms ease-out }
+/* a pressed glass lights up, and glows from under the finger */
+toast, segmented, tab-strip { transition: glass-highlight 150ms ease-out, glass-glow var(--rf-glass-glow-time) ease-out }
+toolbar { transition: glass-glow var(--rf-glass-glow-time) ease-out }
 /* (the toasts keep their glides: one transition list) */
-toast-group > toast { transition: transform var(--rf-toast-move-time) var(--rf-toast-move-easing), glass-highlight 150ms ease-out }
-toast:active, segmented:active, tab-strip:active { glass-highlight: calc(var(--rf-glass-highlight) + 0.35) }
+toast-group > toast { transition: transform var(--rf-toast-move-time) var(--rf-toast-move-easing), glass-highlight 150ms ease-out, glass-glow var(--rf-glass-glow-time) ease-out }
+toast:active, segmented:active, tab-strip:active { glass-highlight: calc(var(--rf-glass-highlight) + 0.35); glass-glow: 1 }
+toolbar:active { glass-glow: 1 }
 
 /* ---- less glass ------------------------------------------------------------- */
 
@@ -470,13 +492,14 @@ radio-circle { width: 16; height: 16; border-radius: 8 }
 radio-dot { width: 6; height: 6; border-radius: 3 }
 toggle { height: 22 }
 toggle-track { width: 42; height: 22; border-radius: 11; transition: background-color 200ms ease }
-toggle-knob { top: 2; left: 2; width: 28; height: 18; border-radius: 9; transition: left 200ms ease }
+toggle-knob { top: 2; left: 2; width: 28; height: 18; border-radius: 9; transition: left 200ms ease, glass-glow var(--rf-glass-glow-time) ease-out }
 :where(toggle:checked) toggle-knob { left: 12 }
 [dir=rtl] toggle-knob { left: 12 }
 [dir=rtl] toggle:checked toggle-knob { left: 2 }
 toggle:active toggle-knob { background-color: var(--rf-knob-liquid);
   material: liquid-glass; glass-refraction: calc(0.4 * var(--rf-glass-bend)); glass-edge: 5px; glass-dispersion: calc(0.08 * var(--rf-glass-bend)); glass-highlight: var(--rf-glass-highlight);
-  glass-light-angle: var(--rf-glass-light-angle); glass-light-elevation: var(--rf-glass-light-elevation); glass-shade: 0.15; glass-adapt: 0.2; glass-tint: var(--rf-glass-tint) }
+  glass-light-angle: var(--rf-glass-light-angle); glass-light-elevation: var(--rf-glass-light-elevation); glass-shade: 0.15; glass-adapt: 0.2; glass-tint: var(--rf-glass-tint);
+  glass-glow: 1 }
 :root, .dark, .light { --rf-knob-liquid: rgb(from #ffffff40 r g b / calc(alpha * var(--rf-glass-fill))) }
 
 /* ---- data and input: slider ------------------------------------------------------ */
@@ -489,11 +512,12 @@ slider-track { height: 6; border-radius: 3 }
 slider-fill { border-radius: 3 }
 slider-rail { right: 24 }
 slider-thumb { top: 2; bottom: 2; width: 24; border-radius: 8; background-color: var(--rf-knob); box-shadow: var(--rf-knob-edge);
-  transition: transform 150ms ease-out }
+  transition: transform 150ms ease-out, glass-glow var(--rf-glass-glow-time) ease-out }
 slider:hover slider-thumb, slider:focus slider-thumb { background-color: var(--rf-knob); box-shadow: var(--rf-knob-edge) }
 slider:active slider-thumb { transform: scale(1.25); background-color: var(--rf-knob-liquid); box-shadow: none;
   material: liquid-glass; glass-refraction: calc(0.6 * var(--rf-glass-bend)); glass-edge: 7px; glass-dispersion: calc(0.12 * var(--rf-glass-bend)); glass-highlight: var(--rf-glass-highlight);
-  glass-light-angle: var(--rf-glass-light-angle); glass-light-elevation: var(--rf-glass-light-elevation); glass-shade: 0.15; glass-adapt: 0.2; glass-tint: var(--rf-glass-tint) }
+  glass-light-angle: var(--rf-glass-light-angle); glass-light-elevation: var(--rf-glass-light-elevation); glass-shade: 0.15; glass-adapt: 0.2; glass-tint: var(--rf-glass-tint);
+  glass-glow: 1 }
 slider:focus-visible slider-thumb { box-shadow: var(--rf-knob-edge), 0 0 0 3px var(--rf-focus-ring) }
 
 /* ---- data and input: progress and spinner ---------------------------------------- */

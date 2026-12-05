@@ -1836,7 +1836,15 @@ static float4 glass(Varyings in, texture2d<float> u_mask, texture2d<float> u_col
         }
         shine = color.a * (0.5 + 0.5 * min(env.rgb / max(env.a, 1e-4), float3(1.0)));
     }
-    float3 lit = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * shine, float3(color.a));
+    // the glow of a touch: white light from inside (rf-render/src/glass.rs, `glow`)
+    float4 touch = numbers.round_rest;
+    float inner = 0.0;
+    if (touch.w > 0.0 && touch.z > 0.0) {
+        float t = min(length(q - touch.xy) / touch.z, 1.0);
+        float u = 1.0 - t * t;
+        inner = 0.3 * touch.w * u * u * color.a;
+    }
+    float3 lit = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * shine + inner, float3(color.a));
     return mix(below, float4(lit, color.a), cover);
 }
 

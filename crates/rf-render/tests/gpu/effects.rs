@@ -1287,7 +1287,9 @@ fn glass_scene(fonts: &FontCollection, font: FontId, gap: f32, light: f32, key: 
     dl.glyphs(0xFFFF_FFFF, text(fonts, font, "Behind the glass, behind the glass", 10.0, 190.0, 22.0));
     let frost = filter([FilterOp::Blur(6.0), FilterOp::Color(ColorMatrix::saturate(1.6))]);
     // a bar: blurred, tinted light, lit
-    dl.glass(Glass { shapes: vec![shape(20.0, 20.0, 200.0, 56.0, 28.0)], filter: frost.clone(), tint: 0x30FF_FFFF, adapt: 0.5, light, cache: key, ..Glass::default() });
+    // (and a touch glows in it, near its left end)
+    let touch = rf_render::GlassGlow { at: [60.0, 40.0], radius: 120.0, strength: 1.0 };
+    dl.glass(Glass { shapes: vec![shape(20.0, 20.0, 200.0, 56.0, 28.0)], filter: frost.clone(), tint: 0x30FF_FFFF, adapt: 0.5, light, cache: key, glow: Some(touch), ..Glass::default() });
     // two round buttons and a pill that flow together: no blur, so the
     // refraction and the dispersion show what is behind, bent
     let group = vec![shape(40.0, 110.0, 60.0, 60.0, 30.0), shape(100.0 + gap, 110.0, 60.0, 60.0, 30.0), shape(60.0, 176.0, 120.0, 36.0, 18.0)];
@@ -1297,7 +1299,9 @@ fn glass_scene(fonts: &FontCollection, font: FontId, gap: f32, light: f32, key: 
     dl.glass(Glass { shapes: vec![odd], filter: filter([FilterOp::Blur(3.0)]), tint: 0x5010_1418, adapt: 0.4, highlight: 1.0, shade: 0.5, light, profile: GlassProfile::Lip, thickness: Some(10.0), ..Glass::default() });
     // turned and larger, with a filter that is only a colour matrix
     dl.push_transform(around(300.0, 170.0, 20.0, 1.2), false);
-    dl.glass(Glass { shapes: vec![shape(250.0, 140.0, 100.0, 50.0, 14.0), shape(262.0, 196.0, 40.0, 24.0, 12.0)], merge: 12.0, filter: filter([FilterOp::Color(ColorMatrix::saturate(2.0))]), light, ..Glass::default() });
+    // (a glow that reaches from one shape into the other)
+    let touch = rf_render::GlassGlow { at: [280.0, 180.0], radius: 50.0, strength: 0.8 };
+    dl.glass(Glass { shapes: vec![shape(250.0, 140.0, 100.0, 50.0, 14.0), shape(262.0, 196.0, 40.0, 24.0, 12.0)], merge: 12.0, filter: filter([FilterOp::Color(ColorMatrix::saturate(2.0))]), light, glow: Some(touch), ..Glass::default() });
     dl.pop_transform();
     // partly outside the target, and cut by a round clip
     dl.glass(Glass { shapes: vec![shape(-30.0, 210.0, 120.0, 80.0, 20.0)], filter: frost.clone(), light, profile: GlassProfile::Concave, elevation: 70.0, ..Glass::default() });
@@ -1336,17 +1340,19 @@ fn glass_matches() {
 fn a_frame_of_kept_glass_is_one_step() {
     let Some(mut gpu) = renderer() else { return };
     let none = FontCollection::new();
-    let scene = |light: f32, elevation: f32, under: u32| {
+    let scene = |light: f32, elevation: f32, under: u32, glow: f32| {
         let mut dl = DisplayList::new();
         stripes(&mut dl, Rect::new(0.0, 0.0, 380.0, 240.0));
         dl.rect(Rect::new(60.0, 60.0, 40.0, 40.0), 0.0, Fill::Solid(under));
-        dl.glass(rf_render::Glass { shapes: vec![shape(30.0, 30.0, 200.0, 100.0, 30.0), shape(240.0, 40.0, 80.0, 80.0, 40.0)], merge: 30.0, filter: filter([FilterOp::Blur(8.0)]), light, elevation, cache: Some(9), ..Default::default() });
+        let glow = (glow > 0.0).then_some(rf_render::GlassGlow { at: [200.0, 80.0], radius: 40.0 + glow * 100.0, strength: glow });
+        dl.glass(rf_render::Glass { shapes: vec![shape(30.0, 30.0, 200.0, 100.0, 30.0), shape(240.0, 40.0, 80.0, 80.0, 40.0)], merge: 30.0, filter: filter([FilterOp::Blur(8.0)]), light, elevation, cache: Some(9), glow, ..Default::default() });
         dl
     };
-    let mut steps = |light: f32, elevation: f32, under: u32| {
-        compare(&mut gpu, "fx-glass-step", &scene(light, elevation, under), &none, 400, 260, 1.0, GLASS);
+    let mut glowing = |light: f32, elevation: f32, under: u32, glow: f32| {
+        compare(&mut gpu, "fx-glass-step", &scene(light, elevation, under, glow), &none, 400, 260, 1.0, GLASS);
         (gpu.stats().build.steps, gpu.stats().build.effect_passes)
     };
+    let mut steps = |light: f32, elevation: f32, under: u32| glowing(light, elevation, under, 0.0);
     let first = steps(-45.0, 45.0, 0xFFFF_FFFF);
     assert!(first.0 > 1 && first.1 >= 2, "{first:?}");
     // nothing changed, and only the light changed (around, and up): the
@@ -1357,6 +1363,10 @@ fn a_frame_of_kept_glass_is_one_step() {
     // something under the glass changed: filtered again, once
     assert!(steps(200.0, 45.0, 0xFF00_0000).0 > 1);
     assert_eq!(steps(200.0, 45.0, 0xFF00_0000), (1, 0));
+    // a glow that grows and fades: the kept backdrop in every frame
+    for glow in [0.2, 0.6, 1.0, 0.5, 0.0] {
+        assert_eq!(glowing(200.0, 45.0, 0xFF00_0000, glow), (1, 0), "glow {glow}");
+    }
 }
 
 /// Prints what a frame with a glass costs next to the same frame with a
