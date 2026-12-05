@@ -257,7 +257,7 @@ impl Ui {
 
     /// How markup and CSS are parsed now.
     pub(crate) fn parse_options(&self) -> ParseOptions {
-        ParseOptions { spans: self.source_positions(), html: self.html_preset(), values: Some(crate::custom::fits), defer_flow: false }
+        ParseOptions { spans: self.source_positions(), html: self.html_preset(), bindings: self.html_bindings(), values: Some(crate::custom::fits), defer_flow: false }
     }
 
     /// How markup is parsed now: as [`Ui::parse_options`], and the spaces

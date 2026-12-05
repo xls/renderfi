@@ -46,7 +46,7 @@ pub(crate) fn parse(src: &str, options: ParseOptions, limits: &crate::ParseLimit
         spans: options.spans.then(DocSpans::default),
         value_span: Span::default(),
         html: options.html,
-        html_bindings: false,
+        html_bindings: options.bindings,
         values: options.values,
         defer_flow: options.defer_flow,
     };
@@ -609,7 +609,8 @@ impl<'a> Parser<'a> {
             match get("href").as_deref().map(str::trim) {
                 Some("html") => {
                     (self.html, self.doc.html) = (true, true);
-                    self.html_bindings = attrs.iter().any(|a| a.name == "bindings");
+                    self.html_bindings |= attrs.iter().any(|a| a.name == "bindings");
+                    self.doc.bindings = self.html_bindings;
                 }
                 other => self.error(pos, format!("<link rel=\"preset\"> needs href=\"html\" (the only preset), found '{}'", other.unwrap_or(""))),
             }

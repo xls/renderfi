@@ -200,6 +200,10 @@ pub(crate) struct Html {
     blocks: FastSet<TypeId>,
     /// The type of `button` (the preset's or the widget of rf-widgets).
     pub(crate) button: Option<TypeId>,
+    /// A page said `<link rel="preset" href="html" bindings>`: braces in
+    /// the text of the markup loaded from then on (its component files
+    /// too) are bindings.
+    bindings: bool,
     /// Types that sit in a line of text: the inline text nodes, images and fields.
     inline: FastSet<TypeId>,
     li: TypeId,
@@ -386,6 +390,7 @@ impl Ui {
             autofocus: None,
             first: Vec::new(),
             scheme_root: NodeId::NULL,
+            bindings: false,
         }));
         let mut styles = if had_dialog { STYLES.to_string() } else { format!("{STYLES}{DIALOG_STYLES}") };
         if !had_widgets {
@@ -422,6 +427,19 @@ impl Ui {
     /// True when [`Ui::use_html_preset`] was called (or markup asked for it).
     pub fn html_preset(&self) -> bool {
         cfg!(feature = "html-preset") && self.html.is_some()
+    }
+
+    /// Braces in the text of HTML markup are bindings (a page said
+    /// `<link rel="preset" href="html" bindings>`).
+    pub(crate) fn html_bindings(&self) -> bool {
+        self.html.as_ref().is_some_and(|h| h.bindings)
+    }
+
+    /// From now on braces in the text of HTML markup are bindings.
+    pub(crate) fn set_html_bindings(&mut self) {
+        if let Some(h) = self.html.as_mut() {
+            h.bindings = true;
+        }
     }
 
     /// A node for an element of an HTML page that no type has (`x-foo`,
