@@ -8,7 +8,9 @@
 //!   `step / 4`); hold Shift for ten times finer steps.
 //! - Click to type a number: the field turns into a text field with all
 //!   text selected. Enter or a click elsewhere keeps the number, Escape
-//!   throws it away.
+//!   throws it away. In a number input of a page (the HTML preset) Enter
+//!   also submits the form, as in a browser (`Ui::implicit_submit`), and
+//!   Enter on the field when not typing does only that.
 //! - Tab or Shift+Tab into the field starts typing in the same way, so a
 //!   new number can be typed at once, and the next Tab keeps it and goes
 //!   on. The field and its text field are one Tab stop.
@@ -245,6 +247,8 @@ impl Widgets {
         match key {
             Key::Up | Key::Right => self.set_number(ui, field, v + step)?,
             Key::Down | Key::Left => self.set_number(ui, field, v - step)?,
+            // (a number input of a page: Enter submits its form, as in a browser)
+            Key::Enter if is_page_input(ui, field) => self.submit_form(ui, field),
             Key::Enter => self.start_edit(ui, field)?,
             // the whole number is selected: the text event of this key
             // (it comes after the key) takes its place
@@ -325,6 +329,25 @@ impl Widgets {
         sync(ui, &self.n, field) // the label
     }
 
+    /// Enter in the editor: keep the typed number, then submit the form of
+    /// a number input of a page (HTML's implicit submission).
+    pub(crate) fn submit_edit(&mut self, ui: &mut Ui) -> Result<(), Error> {
+        let field = self.edit;
+        self.commit_edit(ui)?;
+        if let Some(field) = field.filter(|&f| is_page_input(ui, f)) {
+            self.submit_form(ui, field);
+        }
+        Ok(())
+    }
+
+    /// The form's submit action, when the field is in a form of the HTML
+    /// preset and the rules let it go (see `Ui::implicit_submit`).
+    fn submit_form(&mut self, ui: &mut Ui, field: NodeId) {
+        if let Some(a) = ui.implicit_submit(field) {
+            self.out.push(a);
+        }
+    }
+
     /// Keep the typed number (Enter, or a click elsewhere).
     pub(crate) fn commit_edit(&mut self, ui: &mut Ui) -> Result<(), Error> {
         let Some(field) = self.edit else { return Ok(()) };
@@ -379,6 +402,12 @@ impl Widgets {
         debug_assert!(r.is_ok(), "commit edit: {r:?}");
         true
     }
+}
+
+/// Is the field an `<input type="number">` of a page (the HTML preset)?
+fn is_page_input(ui: &Ui, field: NodeId) -> bool {
+    let ctx = ui.context();
+    ctx.lookup_atom("input").is_some_and(|i| ctx.node(field).is_some_and(|n| n.alias == i))
 }
 
 /// The text in a field's editor while typing (for tests and tools).

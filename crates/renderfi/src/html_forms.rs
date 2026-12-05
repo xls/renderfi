@@ -369,6 +369,26 @@ impl Ui {
         None
     }
 
+    /// Enter in field `field`, as HTML's implicit submission: the action of
+    /// the form of the preset that the field is in, after the rules (a
+    /// disabled default button, more than one text field and no submit
+    /// button, a wrong field: then None, and the wrong field gets the
+    /// focus and its bubble). None as well when the field is in no such
+    /// form. For a widget that takes Enter itself (a number input of a
+    /// page): it calls this when its Enter has taken the typed value.
+    pub fn implicit_submit(&mut self, field: NodeId) -> Option<Action> {
+        let (x, y) = self.layout(field).map_or((0.0, 0.0), |l| (l.rect.x, l.rect.y));
+        let a = Action { name: SUBMIT.into(), event: "submit", node: field, target: field, x, y, key: Some(crate::Key::Enter), ..Default::default() };
+        self.html_submit(&a).flatten()
+    }
+
+    /// Is `n` an `input` element of the page: a text field, or a widget
+    /// made of an `<input>` (a number-field, a date-picker)?
+    fn html_is_input_element(&self, n: NodeId) -> bool {
+        let input = self.ctx.lookup_atom("input");
+        (self.is_input(n) && !self.is_textarea(n)) || self.ctx.node(n).is_some_and(|x| input.is_some_and(|i| x.alias == i))
+    }
+
     /// The fields of `form` that block implicit submission (HTML's term):
     /// the `input` elements whose type is text, search, url, tel, email,
     /// password, a date or time type, or number. A widget made of an
@@ -377,14 +397,12 @@ impl Ui {
     fn html_blocking_fields(&self, form: NodeId) -> usize {
         // (the other types; no type, or one HTML does not know, is text)
         const OTHER: [&str; 10] = ["checkbox", "radio", "range", "color", "file", "hidden", "submit", "reset", "button", "image"];
-        let input = self.ctx.lookup_atom("input");
         let ty = self.ctx.intern("type");
         let mut count = 0;
         let mut stack: Vec<NodeId> = self.ctx.node(form).map(|n| n.children.clone()).unwrap_or_default();
         while let Some(n) = stack.pop() {
             let Some(node) = self.ctx.node(n) else { continue };
-            let element = (self.is_input(n) && !self.is_textarea(n)) || input.is_some_and(|i| node.alias == i);
-            if element && node.host.is_null() {
+            if self.html_is_input_element(n) && node.host.is_null() {
                 let t = node.get_set(ty).and_then(Value::as_str).map(|t| t.trim().to_ascii_lowercase()).unwrap_or_default();
                 if !OTHER.contains(&t.as_str()) {
                     count += 1;
@@ -415,7 +433,7 @@ impl Ui {
         // when the form's default button is disabled, or when the form has
         // no submit button and more than one field that blocks implicit
         // submission, as in a browser
-        if a.node != form && self.is_input(a.node) {
+        if a.node != form && self.html_is_input_element(a.node) {
             let stop = match self.html_default_button(form) {
                 Some(b) => self.ctx.get_set(b, atoms::DISABLED) == Some(&Value::Bool(true)),
                 None => self.html_blocking_fields(form) > 1,

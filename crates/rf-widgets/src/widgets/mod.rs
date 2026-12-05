@@ -1312,7 +1312,7 @@ impl Widgets {
             (action::NUMBER, "click") => self.start_edit(ui, a.node),
             (action::NUMBER, _) => self.number_drag(ui, a),
             (action::NUMBER_STEP, "click") => self.number_arrow(ui, a.node),
-            (action::NUMBER_SUBMIT, "submit") => self.commit_edit(ui),
+            (action::NUMBER_SUBMIT, "submit") => self.submit_edit(ui),
             (action::COLOR_SV | action::COLOR_HUE, "press") if a.button == renderfi::PointerButton::Primary => self.color_pick(ui, a),
             (action::COLOR_SV | action::COLOR_HUE, "drag-start" | "drag" | "drag-end") => self.color_pick(ui, a),
             (action::COLOR_HEX, "change" | "submit") => self.color_hex(ui, a),
