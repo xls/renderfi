@@ -7900,6 +7900,13 @@ impl FrameState {
                 if !self.tilt_nodes.is_empty() {
                     self.tilt_nodes.remove(&n);
                 }
+                // (what the glass of the node measured, and its glow)
+                if !self.glass_looks.is_empty() {
+                    self.glass_looks.remove(&n);
+                }
+                if !self.glows.get_mut().is_empty() {
+                    self.glows.get_mut().remove(&n);
+                }
                 if !self.viewport_nodes.is_empty() {
                     self.viewport_nodes.remove(&n);
                 }
