@@ -50,10 +50,12 @@ pub(crate) const SHEET: &str = "preset:html";
 /// text input (`--rf-date-input-padding: 1px 0`: Chromium's date field
 /// has 1 px above and below its text). `--rf-check-height: auto`: a
 /// checkbox and a radio are as tall as their 13 px box.
+/// `--rf-button-overflow-y: visible`: a button of the page does not cut
+/// what stands out of it (rf-widgets' button does in an app).
 const STYLES: &str = "
 @layer preset-html {
   :root { font-size: 16px; line-height: normal; color-scheme: light; color: light-dark(black, white); background-color: light-dark(transparent, #121212); user-select: text; --rf-select-height: auto;
-    --rf-field-height: auto; --rf-combo-input-padding: 0; --rf-date-input-padding: 1px 0; --rf-check-height: auto }
+    --rf-field-height: auto; --rf-combo-input-padding: 0; --rf-date-input-padding: 1px 0; --rf-check-height: auto; --rf-button-overflow-y: visible }
   head, title, meta, base, template, noscript, area, track, colgroup, col, optgroup { display: none }
   html, body, div, section, header, footer, nav, main, article, aside, address, hgroup, search, blockquote, figure, figcaption, ul, ol, menu, dl, dt, dd, p, h1, h2, h3, h4, h5, h6, pre, hr, fieldset, details, summary { display: block }
   body { margin: 8px }

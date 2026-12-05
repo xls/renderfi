@@ -362,6 +362,9 @@ const PROBES: &[Probe] = &[
             "#time y = #date bottom",
         ],
     ),
+    // a page's button does not cut what stands out of it (gap 610, the Litty port's probe; Chromium: the ring and
+    // the dot whole, above the button's top at y 10)
+    probe("610-button-overflow-visible.rfml", 300.0, 200.0, &["#b rect = 20 10 32 32", "#ring screen = 15 5 42 42", "#dot screen = 48 4 10 10", "pixel 36 6 = 0x0000ff", "pixel 53 6 = 0xff0000"]),
     // Enter in a form with an <input type="email"> submits it with no warning: the type's own pattern is no rule
     // of the page (gap 603, the Litty port's probe; Chromium: no console message)
     probe("603-form-submit-email-type-warns.rfml", 320.0, 120.0, &["no warnings"]).then(submit_email),
