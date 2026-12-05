@@ -1,6 +1,6 @@
 //! Frame cost of a full-screen terminal update, without a window.
 //!
-//!   cargo run --release -p vterm --example bench
+//!   cargo run --release -p vterm --example vterm_bench
 //!
 //! A 200x60 terminal. Each frame feeds output that changes every row (like
 //! `seq 1 100000`), then measures: parsing, syncing the nodes, layout,

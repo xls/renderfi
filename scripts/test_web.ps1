@@ -20,7 +20,7 @@
 #    focus, clipboard, drops, size, look) and checks each event.
 #    For the hello app the bytes it gives the GPU (instances, clips, draw
 #    calls) must be the bytes the native GPU builder makes for the same UI
-#    and the same input (examples\web_hello\examples\reference.rs).
+#    and the same input (examples\web_hello\examples\web_hello_reference.rs).
 # 3. With Deno, which has a real WebGPU: the WGSL shaders are compiled and
 #    the apps are drawn by the GPU into a texture. The hello app's pixels
 #    are compared with the native picture of the same frames, and so are
@@ -97,7 +97,9 @@ try {
     # Run the native reference of a package; what it prints goes to a file
     # (UTF-8, as the tests read it).
     function Write-Reference([string]$Package, [string[]]$Features, [string]$Folder) {
-        $list = @("run", "--release", "-q", "-p", $Package, "--example", "reference") + $Features + @("--", "--pixels", $Folder)
+        # the example of web-hello is web_hello_reference, and so on
+        $example = ($Package -replace "-", "_") + "_reference"
+        $list = @("run", "--release", "-q", "-p", $Package, "--example", $example) + $Features + @("--", "--pixels", $Folder)
         $lines = @(Invoke-WithEnv $native_env { & $native_cargo $list })
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         [IO.File]::WriteAllText((Join-Path $root "$Folder\reference.txt"), (($lines -join "`n") + "`n"))

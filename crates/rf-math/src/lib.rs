@@ -6,7 +6,7 @@
 //!   line, on the text's baseline. Colour and font size come from CSS.
 //! - [`tex::parse`] and [`mathml::parse`] read a formula into the same
 //!   tree ([`Node`]); [`mathml::write`] writes a tree as MathML.
-//! - [`layout`] turns a tree into glyphs and rules ([`Layout`]) by the
+//! - [`layout()`] turns a tree into glyphs and rules ([`Layout`]) by the
 //!   rules of MathML Core and TeX: display and inline style, script
 //!   levels, the operator dictionary, stretchy fences and big operators
 //!   from the font's glyph variants and assemblies.

@@ -5,7 +5,7 @@
 //! `MATH` table: where scripts go, how a fraction is stacked, how big a
 //! bracket gets, how a radical is built.
 //!
-//! Every node becomes a box ([`Bx`]): a width, a height above the baseline
+//! Every node becomes a box (`Bx`): a width, a height above the baseline
 //! and a depth below it. Its glyphs and rules are items in one list, placed
 //! with the box's baseline start at (0, 0); a parent moves the items of a
 //! child to their place. Nothing is laid out twice.

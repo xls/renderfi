@@ -1361,7 +1361,7 @@ typedef enum RfFeatureFlagBits {
     RF_FEATURE_NODE_GRAPH_BIT = 0x10000000, /* The node graph (rf-nodegraph, feature node-graph): the node-graph types of rfEnableWidgets and the rfNodeGraph functions. */
     RF_FEATURE_ROUTER_BIT = 0x20000000, /* The router (rf-router, feature router): rfNavigate, rfGetRoute and the routes, route, outlet and nav-link types. */
     RF_FEATURE_INTL_BIT = 0x40000000, /* Locale formatting like JavaScript's Intl (rf-intl, feature intl): rfFormat, and formatNumber, formatDate, relativeTime, plural and formatList in expressions in about 30 locales. Without it the expressions write plain numbers and dates. */
-    RF_FEATURE_CONTENTEDITABLE_BIT = 0x80000000, /* Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions. */
+    RF_FEATURE_CONTENTEDITABLE_BIT = (int)0x80000000u, /* Rich text editing in place (feature contenteditable): the contenteditable property, rfTextEdit and the other rfText functions. */
     RF_FEATURE_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
 } RfFeatureFlagBits;
 typedef uint32_t RfFeatureFlags;

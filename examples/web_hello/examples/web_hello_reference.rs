@@ -12,8 +12,8 @@
 //! text shaping, input and batching give the same result in WebAssembly as
 //! natively.
 //!
-//!   cargo run --release -p web-hello --example reference
-//!   cargo run --release -p web-hello --example reference -- --pixels DIR
+//!   cargo run --release -p web-hello --example web_hello_reference
+//!   cargo run --release -p web-hello --example web_hello_reference -- --pixels DIR
 //!
 //! With `--pixels DIR` (Linux) each step is also drawn by rf-vulkan and
 //! saved as `DIR/<name>.bgra`: `width * height * 4` bytes, rows top to

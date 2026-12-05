@@ -17,7 +17,7 @@
 #    focus, clipboard, drops, size, look) and checks each event.
 #    For the hello app the bytes it gives the GPU (instances, clips, draw
 #    calls) must be the bytes the native GPU builder makes for the same UI
-#    and the same input (examples/web_hello/examples/reference.rs).
+#    and the same input (examples/web_hello/examples/web_hello_reference.rs).
 # 3. With Deno, which has a real WebGPU: the WGSL shaders are compiled and
 #    the apps are drawn by the GPU into a texture. The hello app's pixels
 #    are compared with rf-vulkan's picture of the same frames (Linux).
@@ -119,17 +119,17 @@ for app in $apps; do
     web-hello | web-hello-slim)
         mkdir -p "$shots/$app"
         # (the native build must not see the web toolchain's RUSTC)
-        env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-hello --example reference $slim -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
+        env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-hello --example web_hello_reference $slim -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
         run web/tests/hello.mjs "$wasm" "$shots/$app/reference.txt" --pixels "$shots/$app" || status=1
         ;;
     web-effects)
         mkdir -p "$shots/$app"
-        env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-effects --example reference -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
+        env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-effects --example web_effects_reference -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
         run web/tests/effects.mjs "$wasm" "$shots/$app" || status=1
         ;;
     web-3d-views)
         mkdir -p "$shots/$app"
-        env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-3d --example reference -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
+        env -u RUSTC PATH="$(echo "$PATH" | cut -d: -f2-)" "$native_cargo" run --release -q -p web-3d --example web_3d_reference -- --pixels "$shots/$app" > "$shots/$app/reference.txt"
         run web/tests/scene3d.mjs "$wasm" "$shots/$app" || status=1
         ;;
     web-3d)

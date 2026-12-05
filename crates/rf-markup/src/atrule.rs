@@ -197,7 +197,7 @@ pub(crate) fn parse_container(src: &str, pos: Pos) -> Result<ContainerQuery, Dia
 impl ContainerQuery {
     /// True when a container of `size` (its content box) fits the size
     /// features (a `style()` query does not hold here: see
-    /// [`ContainerQuery::fits`]).
+    /// the cascade's `container_fits`).
     pub fn matches(&self, size: (f32, f32)) -> bool {
         self.size.matches_container(Some(size), &|_, _| false)
     }

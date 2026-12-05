@@ -98,7 +98,7 @@ pub fn counter_text(n: i64, style: &str) -> String {
 /// and the built-in counter styles: a bullet and a space for `disc`,
 /// `circle` and `square`, the number with `. ` after it for the number
 /// styles, nothing for `none` (None), and a string (in quotes) as it is.
-/// See [`CounterStyles::marker`] for `@counter-style` rules.
+/// See [`crate::CounterStyles::marker`] for `@counter-style` rules.
 pub fn marker_text(n: i64, style: &str) -> Option<String> {
     crate::CounterStyles::default().marker(n, style)
 }

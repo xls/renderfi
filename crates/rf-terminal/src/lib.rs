@@ -15,7 +15,7 @@
 //!   error and sends [`actions::ERROR`].
 //! - **App.** Without `command` the app owns the transport: an SSH client,
 //!   a serial port, telnet, a container's exec stream, a debugger. The app
-//!   gives the terminal what it received with [`write`]; what the terminal
+//!   gives the terminal what it received with [`write()`]; what the terminal
 //!   sends comes out as actions ([`actions::INPUT`] with the bytes, as
 //!   text). The SSH pattern is in `docs/guide/terminal.md`.
 //!

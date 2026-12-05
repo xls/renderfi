@@ -105,13 +105,16 @@ try {
         "scriptmath\scriptmath.cpp",
         "scripthelper\scripthelper.cpp"
     )
+    # AngelScript is upstream code: /external:I with /external:W0 keeps its
+    # warnings out of ours
     $inc = @(
-        "/I$as\angelscript\include",
-        "/I$as\add_on\scriptarray",
-        "/I$as\add_on\scriptstdstring",
-        "/I$as\add_on\scriptmath",
-        "/I$as\add_on\scripthelper",
-        "/I$as\add_on",
+        "/external:W0",
+        "/external:I$as\angelscript\include",
+        "/external:I$as\add_on\scriptarray",
+        "/external:I$as\add_on\scriptstdstring",
+        "/external:I$as\add_on\scriptmath",
+        "/external:I$as\add_on\scripthelper",
+        "/external:I$as\add_on",
         "/Iinclude",
         "/Ibindings\angelscript"
     )
@@ -159,7 +162,7 @@ try {
 
     # the example plugin in C as a DLL, for the test of native plugins
     New-Item -ItemType Directory -Force -Path "$out\plugins\gauge", "$out\obj" | Out-Null
-    Invoke-Tool $cxx (@("/nologo", "/std:c11", "/O2", "/MD", "/utf-8", "/D_CRT_SECURE_NO_WARNINGS", "/DRF_PLUGIN_DYNAMIC", "/Iinclude", "/Iexamples\plugins\gauge",
+    Invoke-Tool $cxx (@("/nologo", "/std:c11", "/W4", "/O2", "/MD", "/utf-8", "/D_CRT_SECURE_NO_WARNINGS", "/DRF_PLUGIN_DYNAMIC", "/Iinclude", "/Iexamples\plugins\gauge",
         "/LD", "/TC", "examples\plugins\gauge\gauge.c", "/Fo$out\obj\", "/Fe$out\plugins\gauge\gauge.dll", "/link") + $RuntimeLibs)
     Copy-Item "examples\plugins\gauge\gauge.rfplugin" "$out\plugins\gauge\"
 

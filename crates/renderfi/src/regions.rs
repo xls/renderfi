@@ -105,7 +105,7 @@ pub struct Region {
     pub id: String,
     /// What a person reads: a column's title, a layer's name.
     pub label: String,
-    /// Where it is. From [`Ui::parts`]: window coordinates (logical
+    /// Where it is. From `Ui::parts`: window coordinates (logical
     /// pixels, scrolled and transformed like the widget).
     pub rect: Rect,
     pub state: RegionState,
@@ -906,7 +906,7 @@ impl Ui {
         host.parts.clone()
     }
 
-    /// Like [`Ui::parts`], but a part host is not asked for new parts.
+    /// Like `Ui::parts`, but a part host is not asked for new parts.
     pub fn cached_regions(&self, node: NodeId) -> Option<std::sync::Arc<Vec<Region>>> {
         if self.is_native(node) {
             return self.native_regions(node).map(std::sync::Arc::new);
@@ -954,7 +954,7 @@ impl Ui {
 
     /// The deepest thing at a window point, for tools (an inspector's
     /// pick, `DOM.getNodeForLocation`): a node, or a part of a node. A
-    /// node with parts is asked for new ones (as [`Ui::parts`]).
+    /// node with parts is asked for new ones (as `Ui::parts`).
     ///
     /// Real nodes and parts are compared by what is inside what:
     ///

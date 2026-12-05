@@ -436,7 +436,7 @@ allocation with the flag on gives 2 (one allocation and one free).
 
 ## Benchmarks
 
-`cargo run --release -p rf-audio --example bench` runs the processor on
+`cargo run --release -p rf-audio --example audio_bench` runs the processor on
 the calling thread. There is no device and no sound. It uses 48 kHz,
 128-frame callbacks (a budget of 2667 µs) and three scenes:
 

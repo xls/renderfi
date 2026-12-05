@@ -59,7 +59,8 @@ fn main() {
         println!("cargo:rerun-if-env-changed={var}");
     }
     if env::var("RF_CHECK_ONLY").is_ok_and(|v| !v.is_empty() && v != "0") {
-        println!("cargo:warning=RF_CHECK_ONLY is set: fatmap is not compiled, this build can only be checked, not linked");
+        // no cargo warning: the check scripts set it on purpose, and a
+        // check must print no warnings
         return;
     }
 
@@ -200,6 +201,16 @@ fn main() {
                         String::from_utf8_lossy(&o.stdout),
                         String::from_utf8_lossy(&o.stderr)
                     );
+                }
+                // a warning of the compiler is a cargo warning, so it is
+                // seen (cl prints the name of each file too: only the
+                // lines with "warning" count)
+                for text in [&o.stdout, &o.stderr] {
+                    for line in String::from_utf8_lossy(text).lines() {
+                        if line.contains("warning") {
+                            println!("cargo:warning={line}");
+                        }
+                    }
                 }
                 obj
             })

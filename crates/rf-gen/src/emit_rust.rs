@@ -73,7 +73,7 @@ pub fn items(o: &mut String, items: &[Item]) {
                         None => ty,
                     };
                     if !f.doc.is_empty() {
-                        let _ = writeln!(o, "    /// {}", f.doc);
+                        let _ = writeln!(o, "    /// {}", doc_text(&f.doc));
                     }
                     let _ = writeln!(o, "    pub {}: {ty},", field_name(&f.name));
                 }
@@ -283,6 +283,28 @@ fn prop_kind_name(kind: &str) -> &'static str {
 
 fn doc_comment(o: &mut String, doc: &str) {
     for l in doc.lines() {
-        let _ = writeln!(o, "/// {}", l);
+        let _ = writeln!(o, "/// {}", doc_text(l));
     }
+}
+
+/// The plain text of the spec as rustdoc Markdown: `[0]`, `<script>` and
+/// `[own: weak]` are text, not links or HTML, and a URL is a link.
+fn doc_text(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        if rest.starts_with("https://") || rest.starts_with("http://") {
+            let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | ')' | '>')).unwrap_or(rest.len());
+            let url = rest[..end].trim_end_matches(['.', ',', ';', ':']);
+            let _ = write!(out, "<{url}>");
+            rest = &rest[url.len()..];
+            continue;
+        }
+        if matches!(c, '[' | ']' | '<' | '>') {
+            out.push('\\');
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
 }

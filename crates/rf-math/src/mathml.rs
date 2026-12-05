@@ -4,7 +4,7 @@
 //! small XML reader of its own: elements, attributes, text, entities
 //! (numbers, XML names, and the names in `symbols.rs`), comments. Unknown
 //! elements and wrong child counts become `merror` nodes in place, so one
-//! mistake does not hide the rest of a formula. [`write`] gives MathML for
+//! mistake does not hide the rest of a formula. [`write()`] gives MathML for
 //! the clipboard and for other programs.
 
 use crate::symbols;

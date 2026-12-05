@@ -16,66 +16,66 @@ pub type RfAtom = u32;
 /// Reflected node type. 0 means none.
 pub type RfTypeId = u32;
 
-/// One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it. [own: caller, destroy: rfDestroyContext]
+/// One UI runtime: node tree, type registry, fonts, renderer. Owned by the thread that created it. \[own: caller, destroy: rfDestroyContext\]
 #[repr(C)]
 pub struct RfContext_T {
     _private: [u8; 0],
 }
 pub type RfContext = *mut RfContext_T;
 
-/// Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever. [own: weak]
+/// Generational node handle. 0 is the null node; a destroyed node's handle stays invalid forever. \[own: weak\]
 pub type RfNode = u64;
 
-/// Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap). [own: callback]
+/// Text shaped by rfWidgetLayoutText: measure it, find characters in it, paint it. It belongs to the RfWidget that made it: valid only until the callback returns (make it again in the next callback; the engine keeps shaped text, so that is cheap). \[own: callback\]
 #[repr(C)]
 pub struct RfTextLayout_T {
     _private: [u8; 0],
 }
 pub type RfTextLayout = *mut RfTextLayout_T;
 
-/// The child nodes of a native widget during the layout callback. Valid only until the callback returns. [own: callback]
+/// The child nodes of a native widget during the layout callback. Valid only until the callback returns. \[own: callback\]
 #[repr(C)]
 pub struct RfChildren_T {
     _private: [u8; 0],
 }
 pub type RfChildren = *mut RfChildren_T;
 
-/// A native widget's view of its node during one callback. Valid only until the callback returns. [own: callback]
+/// A native widget's view of its node during one callback. Valid only until the callback returns. \[own: callback\]
 #[repr(C)]
 pub struct RfWidget_T {
     _private: [u8; 0],
 }
 pub type RfWidget = *mut RfWidget_T;
 
-/// Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback. [own: callback]
+/// Draws a native widget in local coordinates (logical pixels from the top left of the content box). Valid only during the paint callback. \[own: callback\]
 #[repr(C)]
 pub struct RfPainter_T {
     _private: [u8; 0],
 }
 pub type RfPainter = *mut RfPainter_T;
 
-/// Builds the accessibility nodes inside a native widget. Valid only during the access callback. [own: callback]
+/// Builds the accessibility nodes inside a native widget. Valid only during the access callback. \[own: callback\]
 #[repr(C)]
 pub struct RfAccessBuilder_T {
     _private: [u8; 0],
 }
 pub type RfAccessBuilder = *mut RfAccessBuilder_T;
 
-/// A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread). [own: caller, destroy: rfDestroyApp]
+/// A running app: the connection to the window system, the windows, the run loop and the desktop services. One per process, owned by the thread that made it (on macOS the main thread). \[own: caller, destroy: rfDestroyApp\]
 #[repr(C)]
 pub struct RfApp_T {
     _private: [u8; 0],
 }
 pub type RfApp = *mut RfApp_T;
 
-/// A native window that shows one context. Owned by the app's thread. [own: caller, destroy: rfDestroyWindow]
+/// A native window that shows one context. Owned by the app's thread. \[own: caller, destroy: rfDestroyWindow\]
 #[repr(C)]
 pub struct RfWindow_T {
     _private: [u8; 0],
 }
 pub type RfWindow = *mut RfWindow_T;
 
-/// Builds the parts inside a native widget for tools (the inspector, rf-inspect, tests). Valid only during the inspect callback. [own: callback]
+/// Builds the parts inside a native widget for tools (the inspector, rf-inspect, tests). Valid only during the inspect callback. \[own: callback\]
 #[repr(C)]
 pub struct RfInspectBuilder_T {
     _private: [u8; 0],
@@ -487,15 +487,15 @@ pub const RF_VALUE_TYPE_NULL: RfValueType = 0;
 pub const RF_VALUE_TYPE_BOOL: RfValueType = 1;
 /// integer
 pub const RF_VALUE_TYPE_INT: RfValueType = 2;
-/// number[0]
+/// number\[0\]
 pub const RF_VALUE_TYPE_FLOAT: RfValueType = 3;
 /// string + stringLength (UTF-8)
 pub const RF_VALUE_TYPE_STRING: RfValueType = 4;
 /// integer: straight alpha 0xAARRGGBB
 pub const RF_VALUE_TYPE_COLOR: RfValueType = 5;
-/// number[0] with unit
+/// number\[0\] with unit
 pub const RF_VALUE_TYPE_LENGTH: RfValueType = 6;
-/// number[0..4]: top, right, bottom, left (pixels)
+/// number\[0..4\]: top, right, bottom, left (pixels)
 pub const RF_VALUE_TYPE_EDGES: RfValueType = 7;
 /// integer: an RfAtom (enumerated keywords like 'column')
 pub const RF_VALUE_TYPE_ATOM: RfValueType = 8;
@@ -510,7 +510,7 @@ pub const RF_LENGTH_UNIT_PX: RfLengthUnit = 0;
 pub const RF_LENGTH_UNIT_PERCENT: RfLengthUnit = 1;
 /// Automatic (number ignored).
 pub const RF_LENGTH_UNIT_AUTO: RfLengthUnit = 2;
-/// calc(): number[0] percent plus number[1] px.
+/// calc(): number\[0\] percent plus number\[1\] px.
 pub const RF_LENGTH_UNIT_CALC: RfLengthUnit = 3;
 /// Times the node's font size.
 pub const RF_LENGTH_UNIT_EM: RfLengthUnit = 4;
@@ -528,7 +528,7 @@ pub const RF_LENGTH_UNIT_VMAX: RfLengthUnit = 9;
 pub const RF_LENGTH_UNIT_CH: RfLengthUnit = 10;
 /// The height of an 'x' (taken as half an em).
 pub const RF_LENGTH_UNIT_EX: RfLengthUnit = 11;
-/// A math expression (calc() with other units, min(), max(), clamp()): number[0] names it in this process. To set one, pass the CSS text as a string value.
+/// A math expression (calc() with other units, min(), max(), clamp()): number\[0\] names it in this process. To set one, pass the CSS text as a string value.
 pub const RF_LENGTH_UNIT_EXPR: RfLengthUnit = 12;
 /// min-content: the smallest size the content can take (number ignored).
 pub const RF_LENGTH_UNIT_MIN_CONTENT: RfLengthUnit = 13;
@@ -613,7 +613,7 @@ pub struct RfValue {
     pub unit: RfLengthUnit,
     /// BOOL, INT, COLOR, ATOM, NODE.
     pub integer: i64,
-    /// FLOAT, LENGTH (number[0]), EDGES (all four).
+    /// FLOAT, LENGTH (number\[0\]), EDGES (all four).
     pub number: [f64; 4],
     /// STRING: UTF-8, not necessarily NUL terminated.
     pub string: *const c_char,
@@ -623,21 +623,21 @@ pub struct RfValue {
 
 /// One command of a canvas drawing (see RfDrawCommand).
 pub type RfDrawVerb = i32;
-/// Start a subpath at (v[0], v[1]).
+/// Start a subpath at (v\[0\], v\[1\]).
 pub const RF_DRAW_VERB_MOVE_TO: RfDrawVerb = 0;
-/// Line to (v[0], v[1]).
+/// Line to (v\[0\], v\[1\]).
 pub const RF_DRAW_VERB_LINE_TO: RfDrawVerb = 1;
-/// Quadratic curve: control (v[0], v[1]), end (v[2], v[3]).
+/// Quadratic curve: control (v\[0\], v\[1\]), end (v\[2\], v\[3\]).
 pub const RF_DRAW_VERB_QUAD_TO: RfDrawVerb = 2;
-/// Cubic curve: controls (v[0], v[1]) and (v[2], v[3]), end (v[4], v[5]).
+/// Cubic curve: controls (v\[0\], v\[1\]) and (v\[2\], v\[3\]), end (v\[4\], v\[5\]).
 pub const RF_DRAW_VERB_CUBIC_TO: RfDrawVerb = 3;
 /// Close the subpath.
 pub const RF_DRAW_VERB_CLOSE: RfDrawVerb = 4;
 /// Fill the path made since the last fill/stroke with color.
 pub const RF_DRAW_VERB_FILL: RfDrawVerb = 5;
-/// Stroke that path with color, v[0] pixels wide (round joins).
+/// Stroke that path with color, v\[0\] pixels wide (round joins).
 pub const RF_DRAW_VERB_STROKE: RfDrawVerb = 6;
-/// Fill the rectangle at (v[0], v[1]), v[2] wide and v[3] high, corners rounded by v[4], with color. Not part of the path. Much cheaper than a path: use it for many boxes (bars, flame charts).
+/// Fill the rectangle at (v\[0\], v\[1\]), v\[2\] wide and v\[3\] high, corners rounded by v\[4\], with color. Not part of the path. Much cheaper than a path: use it for many boxes (bars, flame charts).
 pub const RF_DRAW_VERB_FILL_RECT: RfDrawVerb = 7;
 
 /// One command of a canvas drawing, like a 2D canvas API. Logical pixels from the top left of the canvas's content box.
@@ -1146,31 +1146,31 @@ pub struct RfTextLine {
     pub width: f32,
 }
 
-/// A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks). [thread: owner, reenter: limited]
+/// A node of the type was made: return the widget's instance for it (any pointer; passed back to the other callbacks). \[thread: owner, reenter: limited\]
 pub type RfWidgetCreateFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget) -> *mut c_void>;
 
-/// The node was destroyed: free the instance. [thread: owner, reenter: limited]
+/// The node was destroyed: free the instance. \[thread: owner, reenter: limited\]
 pub type RfWidgetDestroyFn = Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>;
 
-/// The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout. [thread: owner, reenter: limited]
+/// The content size the widget wants. CSS width/height win over it. Return 0 for no size of its own. Results are cached until a layout property changes or rfWidgetRequestLayout. \[thread: owner, reenter: limited\]
 pub type RfWidgetMeasureFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, f32, f32, *mut f32, *mut f32) -> RfBool32>;
 
-/// Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled). [thread: owner, reenter: limited]
+/// Draw the widget with the rfPaint functions. The result is cached: called again only after rfWidgetRequestRepaint or when the size, scale, style or a property changed. The engine paints it again when it gets or loses the focus. A ring around the whole node is CSS (:focus-visible); for a ring around a part use rfWidgetPaintFocusRing. CSS dims a disabled widget: leave out only what a live widget shows, such as a caret (RfWidgetState.disabled). \[thread: owner, reenter: limited\]
 pub type RfWidgetPaintFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfPainter)>;
 
-/// Input for the widget. Return 1 when the event was used. The engine does this before the widget sees an event, so the widget does not: a press gives the focus to a widget that Tab stops at (no rfWidgetFocus); Tab and Shift+Tab move the focus (return 0 for them); a widget that is disabled, inert or outside the open modal gets no input; copy, cut, paste, select all, undo and redo come as RF_WIDGET_EVENT_COMMAND from the keys of the platform (no key table); user-select decides whether a press selects. [thread: owner, reenter: limited]
+/// Input for the widget. Return 1 when the event was used. The engine does this before the widget sees an event, so the widget does not: a press gives the focus to a widget that Tab stops at (no rfWidgetFocus); Tab and Shift+Tab move the focus (return 0 for them); a widget that is disabled, inert or outside the open modal gets no input; copy, cut, paste, select all, undo and redo come as RF_WIDGET_EVENT_COMMAND from the keys of the platform (no key table); user-select decides whether a press selects. \[thread: owner, reenter: limited\]
 pub type RfWidgetEventFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const RfWidgetEvent) -> RfBool32>;
 
-/// The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. Only for a part that needs another cursor: the engine shows the node's CSS cursor, the text cursor over text the user may select, and not-allowed for a disabled widget. [thread: owner, reenter: limited]
+/// The cursor keyword (an atom, e.g. of 'grab') at a local position, or 0 for the node's cursor property. Only for a part that needs another cursor: the engine shows the node's CSS cursor, the text cursor over text the user may select, and not-allowed for a disabled widget. \[thread: owner, reenter: limited\]
 pub type RfWidgetCursorFn = Option<unsafe extern "C" fn(*mut c_void, f32, f32) -> RfAtom>;
 
-/// Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this. [thread: owner, reenter: limited]
+/// Properties of the node changed (markup, data bindings, rfSetProperty from any thread). The widget is painted again after this. \[thread: owner, reenter: limited\]
 pub type RfWidgetPropsChangedFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const RfAtom, u32)>;
 
-/// Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. The node itself is in the accessibility tree already, with its role, its name (label) and its states such as disabled and focused: give it a role and a label default, and describe here only what is inside. [thread: owner, reenter: limited]
+/// Describe the parts inside the widget (cells, graph nodes) with the rfAccess functions. The node itself is in the accessibility tree already, with its role, its name (label) and its states such as disabled and focused: give it a role and a label default, and describe here only what is inside. \[thread: owner, reenter: limited\]
 pub type RfWidgetAccessFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfAccessBuilder)>;
 
-/// Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). [thread: owner, reenter: limited]
+/// Place the child nodes of the widget with the rfChildren functions. Having this callback makes the widget place its children itself: the engine then lays out what is inside each child for the rectangle given, and the measure callback is used (it may ask children for their sizes with rfWidgetMeasureChild). \[thread: owner, reenter: limited\]
 pub type RfWidgetLayoutFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, f32, f32, RfChildren)>;
 
 /// Chain it to RfTypeCreateInfo.pNext to make the type a native widget: these callbacks measure, paint and drive every node of the type. All of them run on the owner thread. Only paint is required; the others may be NULL.
@@ -1196,10 +1196,10 @@ pub struct RfNativeWidgetInfo {
     pub takesText: RfBool32,
 }
 
-/// Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. [thread: owner, reenter: limited]
+/// Describe the parts inside the widget for tools (rows, cells, keys, ports) with the rfInspect functions. Called only when a tool asks, never in a frame. Rectangles are local, as for painting. Describe only what is in view. The widget may only read here. \[thread: owner, reenter: limited\]
 pub type RfWidgetInspectFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, RfInspectBuilder)>;
 
-/// A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. [thread: owner, reenter: limited]
+/// A tool changes a property that the inspect callback gave as editable. pValue has the property's type. Change the data as a user edit does (send the same actions, so the app's undo sees it) and call rfWidgetRequestRepaint. Return a negative code when it cannot be done, and say why with rfWidgetSetRegionError. \[thread: owner, reenter: limited\]
 pub type RfWidgetSetRegionFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget, *const c_char, usize, *const c_char, usize, *const RfValue) -> RfResult>;
 
 /// Chain it to RfNativeWidgetInfo.pNext to describe the parts inside the widget to tools. Without it (or with a NULL inspect) the parts are the nodes of the access callback.
@@ -1237,7 +1237,7 @@ pub struct RfClipboardContent {
     pub htmlLength: usize,
 }
 
-/// Give the content for the clipboard with rfWidgetSetClipboard: the whole widget for RF_WIDGET_SELECT_WHOLE, the selected part for RF_WIDGET_SELECT_OWN. Return 0 when there is nothing to copy. The widget may only read here. [thread: owner, reenter: limited]
+/// Give the content for the clipboard with rfWidgetSetClipboard: the whole widget for RF_WIDGET_SELECT_WHOLE, the selected part for RF_WIDGET_SELECT_OWN. Return 0 when there is nothing to copy. The widget may only read here. \[thread: owner, reenter: limited\]
 pub type RfWidgetCopyFn = Option<unsafe extern "C" fn(*mut c_void, RfWidget) -> RfBool32>;
 
 /// Chain it to RfNativeWidgetInfo.pNext to say what the widget offers for selection and copy. Without it nothing of the widget can be selected.
@@ -1331,7 +1331,7 @@ pub struct RfPropertyField {
     pub parentLength: usize,
     pub kind: RfPropertyFieldKind,
     pub flags: RfPropertyFieldFlags,
-    /// Smallest number. No limits when minValue >= maxValue.
+    /// Smallest number. No limits when minValue \>= maxValue.
     pub minValue: f64,
     /// Largest number.
     pub maxValue: f64,
@@ -1345,7 +1345,7 @@ pub struct RfPropertyField {
     /// ENUM: the choices as 'value=Label|value=Label' (a choice without '=' is its own label). Else NULL.
     pub options: *const c_char,
     pub optionsLength: usize,
-    /// The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number[0..n]. NULL type: no default.
+    /// The value 'Reset' goes back to: BOOL, INT, FLOAT, COLOR or STRING to fit the kind; vectors are EDGES with number\[0..n\]. NULL type: no default.
     pub defaultValue: RfValue,
     /// The id of another field: this field shows only while that one has visibleValue. NULL: always.
     pub visibleWhen: *const c_char,
@@ -1509,13 +1509,13 @@ pub type RfDocumentFlags = u32;
 pub const RF_DOCUMENT_POPUPS_BIT: RfDocumentFlags = 1;
 /// The app's stylesheets also style the document.
 pub const RF_DOCUMENT_APP_STYLES_BIT: RfDocumentFlags = 2;
-/// [attr=value] selectors work in the document's CSS.
+/// \[attr=value\] selectors work in the document's CSS.
 pub const RF_DOCUMENT_ATTRIBUTE_SELECTORS_BIT: RfDocumentFlags = 4;
 /// Use the origin policy: files load only from the document's own origin and the origins and schemes listed, never from local files of a remote document. Without it the rules of all markup hold (a remote file loads from its own origin).
 pub const RF_DOCUMENT_ORIGIN_POLICY_BIT: RfDocumentFlags = 8;
 /// Origin policy: hosts on this computer or the local network may be loaded from.
 pub const RF_DOCUMENT_PRIVATE_HOSTS_BIT: RfDocumentFlags = 16;
-/// Origin policy: <include> may load markup from the other listed origins too.
+/// Origin policy: \<include\> may load markup from the other listed origins too.
 pub const RF_DOCUMENT_CROSS_ORIGIN_INCLUDES_BIT: RfDocumentFlags = 32;
 
 /// What RfDocumentInfo.pData is.
@@ -1546,7 +1546,7 @@ pub struct RfDocumentPolicy {
     /// Signal paths the document may write, with {bind path} and with handlers like on-click={open = !open} (a path or a prefix up to a dot). Empty: it writes nothing.
     pub writePaths: *const c_char,
     pub writePathsLength: usize,
-    /// Origin policy: other origins that may be loaded from, like 'https://cdn.example.com'.
+    /// Origin policy: other origins that may be loaded from, like '<https://cdn.example.com>'.
     pub origins: *const c_char,
     pub originsLength: usize,
     /// Origin policy: URL schemes that load (empty: https).
@@ -1558,7 +1558,7 @@ pub struct RfDocumentPolicy {
     /// For script hosts: what a script of this document may use (rfGetDocumentCapabilities).
     pub capabilities: *const c_char,
     pub capabilitiesLength: usize,
-    /// The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a <script> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows.
+    /// The MIME types of script sections that may run in the document ('text/angelscript'). Empty: a \<script\> in the document is an error and nothing runs. A listed type still needs a registered host (rfRegisterScriptHost), and that host must keep the script to what capabilities allows.
     pub scripts: *const c_char,
     pub scriptsLength: usize,
     /// NULL, or the 32 bytes of a public key: a bundle must be signed with its secret key (other sources are then refused).
@@ -1575,7 +1575,7 @@ pub struct RfDocumentPolicy {
     pub maxNodes: u32,
     /// Nesting of elements below the container (default 64).
     pub maxDepth: u32,
-    /// Files <include> may load in all (default 16).
+    /// Files \<include\> may load in all (default 16).
     pub maxIncludes: u32,
     /// How deep includes nest (default 4).
     pub maxIncludeDepth: u32,
@@ -1608,7 +1608,7 @@ pub type RfSignalOp = i32;
 pub const RF_SIGNAL_OP_SET: RfSignalOp = 0;
 /// Set the fields pFields below path ('user' and the field 'name' is 'user.name'). Other fields stay.
 pub const RF_SIGNAL_OP_SET_RECORD: RfSignalOp = 1;
-/// Replace the list at path with pRows, matched by key: a row that stays keeps its nodes. The fields of a row are the signals '<path>.<key>.<field>'.
+/// Replace the list at path with pRows, matched by key: a row that stays keeps its nodes. The fields of a row are the signals '\<path\>.\<key\>.\<field\>'.
 pub const RF_SIGNAL_OP_SET_LIST: RfSignalOp = 2;
 /// In the list at path, at index: take out removeCount rows and put in pRows.
 pub const RF_SIGNAL_OP_SPLICE_LIST: RfSignalOp = 3;
@@ -1626,7 +1626,7 @@ pub struct RfSignalWrite {
     pub sType: RfStructureType,
     pub pNext: *const c_void,
     pub op: RfSignalOp,
-    /// The path of the signal: dotted names. The state of a component instance is '#<node id in hex>.<name>'.
+    /// The path of the signal: dotted names. The state of a component instance is '#\<node id in hex\>.\<name\>'.
     pub path: *const c_char,
     pub pathLength: usize,
     /// SET: the value. PATCH_ROW: the key of the row. DEFINE_COMPUTED: the expression.
@@ -1651,7 +1651,7 @@ pub type RfWatchKind = i32;
 pub const RF_WATCH_KIND_PATH: RfWatchKind = 0;
 /// Every signal below a path: 'form' hears 'form.name' and 'form.agree'.
 pub const RF_WATCH_KIND_PREFIX: RfWatchKind = 1;
-/// The value of an expression: 'cart.total > 100'. It is told when the value is another one.
+/// The value of an expression: 'cart.total \> 100'. It is told when the value is another one.
 pub const RF_WATCH_KIND_EXPRESSION: RfWatchKind = 2;
 
 /// What rfCreateWatch watches.
@@ -1666,7 +1666,7 @@ pub struct RfWatchInfo {
     pub textLength: usize,
 }
 
-/// A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch. [own: caller, destroy: rfDestroyWatch]
+/// A watch on signals (rfCreateWatch). It belongs to the owner that was current when it was made: rfDestroyOwner ends it too. 0 is no watch. \[own: caller, destroy: rfDestroyWatch\]
 pub type RfWatch = u64;
 
 /// A change that a watch heard: the signal and its value now.
@@ -1686,7 +1686,7 @@ pub struct RfSignalChange {
     pub list: RfBool32,
 }
 
-/// A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. [thread: owner, reenter: limited]
+/// A signal that a watch looks at changed. Called inside rfUpdate, once per frame at most for one signal, after the UI has followed the change. Owner functions work during the call, but not rfUpdate (RF_ERROR_BUSY). A write of a signal in the call shows in the same frame. Use a watch for work outside the UI; state that follows from other state is a computed signal, not a watch that copies values. \[thread: owner, reenter: limited\]
 pub type RfWatchFn = Option<unsafe extern "C" fn(*mut c_void, *const RfSignalChange)>;
 
 /// The white-space of a text that rfMeasureText measures.
@@ -1723,16 +1723,16 @@ pub struct RfMeasureTextInfo {
     pub parent: RfNode,
 }
 
-/// What rfSetMediaSignal keeps: a signal media.<name> that is true while a media query holds.
+/// What rfSetMediaSignal keeps: a signal media.\<name\> that is true while a media query holds.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct RfMediaSignalInfo {
     pub sType: RfStructureType,
     pub pNext: *const c_void,
-    /// The name: the signal is 'media.<name>'. Dotted names like 'layout.narrow' work too.
+    /// The name: the signal is 'media.\<name\>'. Dotted names like 'layout.narrow' work too.
     pub name: *const c_char,
     pub nameLength: usize,
-    /// The media query, as after @media: '(width < 600px)'. Empty: take the media signal away (the signal has no value after it).
+    /// The media query, as after @media: '(width \< 600px)'. Empty: take the media signal away (the signal has no value after it).
     pub query: *const c_char,
     pub queryLength: usize,
 }
@@ -1783,7 +1783,7 @@ pub struct RfDestroyedNode {
     pub userData: *mut c_void,
 }
 
-/// Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call. [thread: owner, reenter: limited]
+/// Nodes were destroyed. Called on the owner thread at the end of rfUpdate with all nodes destroyed since the last call, in any way (rfDestroyNode with its subtree, markup reloads, data lists), and in rfDestroyContext with every node that still has user data. Owner functions return RF_ERROR_BUSY during the call. \[thread: owner, reenter: limited\]
 pub type RfNodesDestroyedFn = Option<unsafe extern "C" fn(*mut c_void, *const RfDestroyedNode, u32)>;
 
 /// What one RfCommand does.
@@ -1828,7 +1828,7 @@ pub struct RfCommand {
     pub value: RfValue,
 }
 
-/// A function of the API as rfGetProcAddress returns it: cast it to its PFN_ type to call it. [thread: owner, reenter: all]
+/// A function of the API as rfGetProcAddress returns it: cast it to its PFN_ type to call it. \[thread: owner, reenter: all\]
 pub type RfVoidFunction = Option<unsafe extern "C" fn()>;
 
 /// An extension the library has.
@@ -1858,7 +1858,7 @@ pub const RF_FEATURE_TOOLS_BIT: RfFeatureFlags = 8;
 pub const RF_FEATURE_ACCESSIBILITY_BIT: RfFeatureFlags = 16;
 /// Documents that are not trusted: rfLoadDocument (feature sandbox).
 pub const RF_FEATURE_SANDBOX_BIT: RfFeatureFlags = 32;
-/// Markup components: rfLoadComponents, <component> (feature components).
+/// Markup components: rfLoadComponents, \<component\> (feature components).
 pub const RF_FEATURE_COMPONENTS_BIT: RfFeatureFlags = 64;
 /// The HTML preset (feature html-preset).
 pub const RF_FEATURE_HTML_PRESET_BIT: RfFeatureFlags = 128;
@@ -2204,7 +2204,7 @@ pub struct RfFileDialogInfo {
     pub acceptLabelLength: usize,
 }
 
-/// Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun. [thread: owner, reenter: limited]
+/// Called by rfRun once per turn of its loop: after the events went to the windows (input became actions of their contexts), before the windows draw. Read rfNextAction and rfNextAppEvent and change the UI here. Return 0 to end rfRun. \[thread: owner, reenter: limited\]
 pub type RfFrameFn = Option<unsafe extern "C" fn(*mut c_void, RfApp) -> RfBool32>;
 
 /// A built-in skin: a whole look for every widget (docs/guide/skinning.md).
@@ -2313,7 +2313,7 @@ pub struct RfTerminalInfo {
     pub running: RfBool32,
     /// The program ended; exitCode holds its status.
     pub exited: RfBool32,
-    /// The exit status as the OS gives it (on Unix the wait status: the code is exitCode >> 8).
+    /// The exit status as the OS gives it (on Unix the wait status: the code is exitCode \>\> 8).
     pub exitCode: i32,
     /// The program's process id while it runs, else 0.
     pub processId: i32,
@@ -2791,7 +2791,7 @@ pub struct RfCodeEvent {
     pub textLength: usize,
 }
 
-/// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it. [thread: any, reenter: none]
+/// Called on another thread when something arrived that the next rfUpdate uses (a language server answered): wake the app's event loop. Do not call renderfi functions in it. \[thread: any, reenter: none\]
 pub type RfWakeFn = Option<unsafe extern "C" fn(*mut c_void)>;
 
 /// What a data-grid column holds: how its cells are drawn and edited.
@@ -2915,10 +2915,10 @@ pub struct RfGridRange {
     pub column1: u32,
 }
 
-/// Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked. [thread: owner, reenter: limited]
+/// Make a change of an undo step (redo = 1: apply or redo it) or take it back (redo = 0). It may call the library, but not the rfUndo functions. A negative result is reported as an error diagnostic; the stack moves on as if it had worked. \[thread: owner, reenter: limited\]
 pub type RfUndoFn = Option<unsafe extern "C" fn(*mut c_void, RfBool32) -> RfResult>;
 
-/// The undo step is dropped (by a limit, by a new change after undo, by rfUndoClear, or with the context): free userData. [thread: owner, reenter: limited]
+/// The undo step is dropped (by a limit, by a new change after undo, by rfUndoClear, or with the context): free userData. \[thread: owner, reenter: limited\]
 pub type RfUndoFreeFn = Option<unsafe extern "C" fn(*mut c_void)>;
 
 /// What rfUndoGetState tells: for an Edit menu and for 'unsaved changes'.
@@ -2941,7 +2941,7 @@ pub struct RfUndoState {
     pub redoCount: u32,
 }
 
-/// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed. [own: caller, destroy: rfDestroyOwner]
+/// A registration scope. What is registered on the owner thread while an owner is current (rfSetCurrentOwner) belongs to it: nodes made with rfCreateNode, rfLoadMarkup and rfApplyCommands (with everything inside them: dock panels, menu items with their shortcuts), types (rfRegisterType), components, stylesheets, property schemas, images, drawings, render targets, meshes and timers. rfDestroyOwner removes it all. 0 is the app itself; it is never destroyed. \[own: caller, destroy: rfDestroyOwner\]
 pub type RfOwner = u64;
 
 /// How bad a diagnostic is.
@@ -2971,16 +2971,16 @@ pub struct RfDiagnostic {
     pub messageLength: usize,
 }
 
-/// A script section of markup: one <script> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section. [own: weak]
+/// A script section of markup: one \<script\> element of a document or of a component. The handle stays the same when the section is reloaded. 0 is no section. \[own: weak\]
 pub type RfScript = u64;
 
 /// When a script section runs, in the words of the web.
 pub type RfScriptTiming = i32;
-/// A plain <script>: built and started before the markup around it is built.
+/// A plain \<script\>: built and started before the markup around it is built.
 pub const RF_SCRIPT_TIMING_NOW: RfScriptTiming = 0;
-/// <script defer>: a host with a compile stage builds it on a worker thread while the markup shows. It starts when it is built and its markup is built, after the defer sections before it in the same document or component. Actions for it wait until it runs. A host without compile starts it right after its markup is built.
+/// \<script defer\>: a host with a compile stage builds it on a worker thread while the markup shows. It starts when it is built and its markup is built, after the defer sections before it in the same document or component. Actions for it wait until it runs. A host without compile starts it right after its markup is built.
 pub const RF_SCRIPT_TIMING_DEFER: RfScriptTiming = 1;
-/// <script async>: like defer, but it starts as soon as it is built, in any order.
+/// \<script async\>: like defer, but it starts as soon as it is built, in any order.
 pub const RF_SCRIPT_TIMING_ASYNC: RfScriptTiming = 2;
 
 /// A script section as the library keeps it. In a host callback the strings are valid until the callback returns; from rfGetScriptInfo until the next rfGetScriptInfo.
@@ -3015,22 +3015,22 @@ pub struct RfScriptInfo {
     pub external: RfBool32,
     /// The host has it loaded. 0 after a load that failed, until a reload builds.
     pub running: RfBool32,
-    /// When it runs: <script>, <script defer> or <script async>.
+    /// When it runs: \<script\>, \<script defer\> or \<script async\>.
     pub timing: RfScriptTiming,
     /// In load and reload of a host with a compile stage: what compile made of this text (RfScriptArtifact.artifact). The host owns it from the call on. NULL for a host without compile, and outside load and reload.
     pub artifact: *mut c_void,
 }
 
-/// Build and start a script section. Called before the nodes of its document or component are made, so the script can register the widget types its markup uses. The section's owner is current during the call. Return RF_SUCCESS, or a negative code when it does not build (say why with rfReportScriptDiagnostic); the markup loads all the same, and rfReloadScript with a text that builds calls load again. Owner functions work during the call. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
+/// Build and start a script section. Called before the nodes of its document or component are made, so the script can register the widget types its markup uses. The section's owner is current during the call. Return RF_SUCCESS, or a negative code when it does not build (say why with rfReportScriptDiagnostic); the markup loads all the same, and rfReloadScript with a text that builds calls load again. Owner functions work during the call. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. \[thread: owner, reenter: limited\]
 pub type RfScriptLoadFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo) -> RfResult>;
 
-/// Stop a running section and free what the host keeps for it. After the call the library destroys the section's owner: everything the script registered goes away. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
+/// Stop a running section and free what the host keeps for it. After the call the library destroys the section's owner: everything the script registered goes away. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. \[thread: owner, reenter: limited\]
 pub type RfScriptUnloadFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo)>;
 
-/// A running section has a new text (pScript->source). Build it, keep the state of the old code where the language can, and run it. The call is between rfBeginOwnerReload and rfEndOwnerReload of the section's owner: what the new code does not register again goes away. Return a negative code when the new text does not build (say why with rfReportScriptDiagnostic): the old code must keep running, and nothing it registered is removed. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
+/// A running section has a new text (pScript-\>source). Build it, keep the state of the old code where the language can, and run it. The call is between rfBeginOwnerReload and rfEndOwnerReload of the section's owner: what the new code does not register again goes away. Return a negative code when the new text does not build (say why with rfReportScriptDiagnostic): the old code must keep running, and nothing it registered is removed. It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. \[thread: owner, reenter: limited\]
 pub type RfScriptReloadFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo, *const c_char, usize) -> RfResult>;
 
-/// Call the script function named pAction->name. An action of a node inside the section's component or document comes here before the app sees it (on-click="inc" calls inc); and when the tree of a document is built its scripts get the call 'ready' (the action's node is the root). The section's owner is current during the call. Return RF_SUCCESS when the script has the function (the app then does not get the action), RF_EMPTY when it has none (the action goes on to the next script, at last to the app). It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. [thread: owner, reenter: limited]
+/// Call the script function named pAction-\>name. An action of a node inside the section's component or document comes here before the app sees it (on-click="inc" calls inc); and when the tree of a document is built its scripts get the call 'ready' (the action's node is the root). The section's owner is current during the call. Return RF_SUCCESS when the script has the function (the app then does not get the action), RF_EMPTY when it has none (the action goes on to the next script, at last to the app). It may call the owner thread functions that read and change nodes, types, styles and assets; not rfUpdate, rfDestroyContext or rfUnregisterScriptHost. \[thread: owner, reenter: limited\]
 pub type RfScriptCallFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptInfo, RfNode, *const RfAction) -> RfResult>;
 
 /// A problem in a script section, with its place in the section's text.
@@ -3101,7 +3101,7 @@ pub struct RfScriptQuery {
     pub trigger: u32,
 }
 
-/// Answer a question of an editor about script code: call rfAnswerScriptQuery with the answers (one call per completion item), then return RF_SUCCESS, or RF_EMPTY when there is nothing to say. It may call the functions that read the UI and the registry; it must not change the UI. [thread: owner, reenter: limited]
+/// Answer a question of an editor about script code: call rfAnswerScriptQuery with the answers (one call per completion item), then return RF_SUCCESS, or RF_EMPTY when there is nothing to say. It may call the functions that read the UI and the registry; it must not change the UI. \[thread: owner, reenter: limited\]
 pub type RfScriptAssistFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptQuery) -> RfResult>;
 
 /// An answer to an RfScriptQuery, for rfAnswerScriptQuery. The library copies the strings.
@@ -3188,10 +3188,10 @@ pub struct RfScriptArtifact {
     pub diagnosticCount: u32,
 }
 
-/// Build the text of a section into an artifact. load (or reload) starts it later on the owner thread. It may run on a worker thread (defer and async sections) while the owner thread runs scripts: it must not call the library and must not touch code that runs. Return RF_SUCCESS with pArtifact->artifact set, or a negative code (with pArtifact->pDiagnostics) when the text does not build or the cached bytes do not fit. [thread: any, reenter: none]
+/// Build the text of a section into an artifact. load (or reload) starts it later on the owner thread. It may run on a worker thread (defer and async sections) while the owner thread runs scripts: it must not call the library and must not touch code that runs. Return RF_SUCCESS with pArtifact-\>artifact set, or a negative code (with pArtifact-\>pDiagnostics) when the text does not build or the cached bytes do not fit. \[thread: any, reenter: none\]
 pub type RfScriptCompileFn = Option<unsafe extern "C" fn(*mut c_void, *const RfScriptCompileInfo, *mut RfScriptArtifact) -> RfResult>;
 
-/// Free an artifact that will not be started: a newer text came, its section is gone, or it was made ahead of time. It may run on any thread. [thread: any, reenter: none]
+/// Free an artifact that will not be started: a newer text came, its section is gone, or it was made ahead of time. It may run on any thread. \[thread: any, reenter: none\]
 pub type RfScriptFreeFn = Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>;
 
 /// A script host: the app code that runs the script sections of some MIME types. All callbacks run on the owner thread.
@@ -3273,7 +3273,7 @@ pub const RF_WIDGET_RULE_CURSOR: RfWidgetRule = 7;
 /// Not a rule: the check could not run (the type is not registered, its markup does not load, it has no size).
 pub const RF_WIDGET_RULE_NONE: RfWidgetRule = 8;
 
-/// Register the native widget types to check in a new context, as the app does (rfRegisterType with the widget's callbacks). Called once per check, each time with another new context. Return a negative code when it cannot. [thread: owner, reenter: limited]
+/// Register the native widget types to check in a new context, as the app does (rfRegisterType with the widget's callbacks). Called once per check, each time with another new context. Return a negative code when it cannot. \[thread: owner, reenter: limited\]
 pub type RfWidgetCheckSetupFn = Option<unsafe extern "C" fn(*mut c_void, RfContext) -> RfResult>;
 
 /// What rfCheckNativeWidgets checks.
@@ -3306,7 +3306,7 @@ pub struct RfWidgetProblem {
     pub messageLength: usize,
 }
 
-/// rfGetProcAddress as a value: every function of the library by its name. [thread: any, reenter: none]
+/// rfGetProcAddress as a value: every function of the library by its name. \[thread: any, reenter: none\]
 pub type RfGetProcAddressFn = Option<unsafe extern "C" fn(*const c_char, usize) -> RfVoidFunction>;
 
 /// What the entry of a plugin gets. Valid until the entry returns.
@@ -3330,10 +3330,10 @@ pub struct RfPluginContext {
     pub reload: RfBool32,
 }
 
-/// The entry of a plugin, named rf_plugin_<name>_install: register the widget types, providers and functions of the plugin. A negative result: the plugin is not loaded, and what it registered goes away. [thread: owner, reenter: all]
+/// The entry of a plugin, named rf_plugin_\<name\>_install: register the widget types, providers and functions of the plugin. A negative result: the plugin is not loaded, and what it registered goes away. \[thread: owner, reenter: all\]
 pub type RfPluginInstallFn = Option<unsafe extern "C" fn(*const RfPluginContext) -> RfResult>;
 
-/// The exit of a plugin, named rf_plugin_<name>_uninstall (optional): free what the owner does not know of. Called before the plugin's owner is destroyed, not before a hot reload. [thread: owner, reenter: all]
+/// The exit of a plugin, named rf_plugin_\<name\>_uninstall (optional): free what the owner does not know of. Called before the plugin's owner is destroyed, not before a hot reload. \[thread: owner, reenter: all\]
 pub type RfPluginUninstallFn = Option<unsafe extern "C" fn(*const RfPluginContext)>;
 
 /// A plugin that is linked into the app (static mode). `rf-gen --static-plugins` writes a table of them from the manifests.
@@ -3399,7 +3399,7 @@ pub struct RfPluginState {
     pub dynamic: RfBool32,
 }
 
-/// A function of a plugin with its arguments as values, the way a script host calls it. rf-gen writes one for each function of a plugin's spec. Return a negative code for an error (with the text in rfGetLastError). [thread: owner, reenter: all]
+/// A function of a plugin with its arguments as values, the way a script host calls it. rf-gen writes one for each function of a plugin's spec. Return a negative code for an error (with the text in rfGetLastError). \[thread: owner, reenter: all\]
 pub type RfFunctionCallFn = Option<unsafe extern "C" fn(RfContext, *const RfValue, u32, *mut RfValue) -> RfResult>;
 
 /// A function that a plugin adds at run time (rfRegisterFunction): what a script host needs to bind it. rf-gen writes these from the plugin's spec.
@@ -3427,13 +3427,13 @@ pub struct RfFunctionInfo {
     pub owner: RfOwner,
 }
 
-/// The glyph of a character (a Unicode code point), or 0 when the provider has none (then the fallback fonts are asked). [thread: any, reenter: none]
+/// The glyph of a character (a Unicode code point), or 0 when the provider has none (then the fallback fonts are asked). \[thread: any, reenter: none\]
 pub type RfTextGlyphFn = Option<unsafe extern "C" fn(*mut c_void, u32) -> u32>;
 
-/// How far the pen moves after a glyph, in font units. [thread: any, reenter: none]
+/// How far the pen moves after a glyph, in font units. \[thread: any, reenter: none\]
 pub type RfTextAdvanceFn = Option<unsafe extern "C" fn(*mut c_void, u32) -> f32>;
 
-/// The kerning between two glyphs, in font units: added to the advance of the left one. [thread: any, reenter: none]
+/// The kerning between two glyphs, in font units: added to the advance of the left one. \[thread: any, reenter: none\]
 pub type RfTextKerningFn = Option<unsafe extern "C" fn(*mut c_void, u32, u32) -> f32>;
 
 /// One glyph of a shaped run (RfTextShapeFn).
@@ -3445,10 +3445,10 @@ pub struct RfShapedGlyph {
     pub count: u32,
 }
 
-/// Shape one run: characters of one font and one style, with no line break, space or control character inside. Change glyphs, and join glyphs into a ligature (one glyph with a count above 1). The counts must add up to the number of characters, or the run stays as it was. [thread: any, reenter: none]
+/// Shape one run: characters of one font and one style, with no line break, space or control character inside. Change glyphs, and join glyphs into a ligature (one glyph with a count above 1). The counts must add up to the number of characters, or the run stays as it was. \[thread: any, reenter: none\]
 pub type RfTextShapeFn = Option<unsafe extern "C" fn(*mut c_void, *mut RfShapedGlyph, *mut u32) -> RfResult>;
 
-/// The outline of a glyph as path commands (RF_DRAW_VERB_MOVE_TO, LINE_TO, QUAD_TO, CUBIC_TO, CLOSE) in font units, y up. Return RF_EMPTY for a glyph with no outline (a space), and RF_INCOMPLETE with *pCount set to the number needed when there is not room for all. [thread: any, reenter: none]
+/// The outline of a glyph as path commands (RF_DRAW_VERB_MOVE_TO, LINE_TO, QUAD_TO, CUBIC_TO, CLOSE) in font units, y up. Return RF_EMPTY for a glyph with no outline (a space), and RF_INCOMPLETE with *pCount set to the number needed when there is not room for all. \[thread: any, reenter: none\]
 pub type RfTextOutlineFn = Option<unsafe extern "C" fn(*mut c_void, u32, *mut RfDrawCommand, *mut u32) -> RfResult>;
 
 /// Code that shapes text and gives glyph outlines for a font family, in place of a font file (rfAddTextProvider). Values are in font units, y up. The callbacks run on any thread, also at the same time: they must be thread safe. The built-in text code (rf-text) is the provider of every other face.
@@ -3494,16 +3494,16 @@ pub struct RfImageData {
     pub pixelCount: usize,
 }
 
-/// 1 when a file starts with the signature of this format. [thread: any, reenter: none]
+/// 1 when a file starts with the signature of this format. \[thread: any, reenter: none\]
 pub type RfImageSniffFn = Option<unsafe extern "C" fn(*mut c_void, *const u8, usize) -> RfBool32>;
 
-/// Decode a file. Fill pImage; its pixels stay valid until the release callback gets them (without one: until decode is called again on this thread). A negative result: the file is broken or not of this format. [thread: any, reenter: none]
+/// Decode a file. Fill pImage; its pixels stay valid until the release callback gets them (without one: until decode is called again on this thread). A negative result: the file is broken or not of this format. \[thread: any, reenter: none\]
 pub type RfImageDecodeFn = Option<unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut RfImageData) -> RfResult>;
 
-/// Write an image in this format. The bytes stay valid until the release callback gets them (without one: until encode is called again on this thread). [thread: any, reenter: none]
+/// Write an image in this format. The bytes stay valid until the release callback gets them (without one: until encode is called again on this thread). \[thread: any, reenter: none\]
 pub type RfImageEncodeFn = Option<unsafe extern "C" fn(*mut c_void, *const RfImageData, u32, *mut *const u8, *mut usize) -> RfResult>;
 
-/// Free memory that decode (the pixels) or encode (the bytes) gave. [thread: any, reenter: none]
+/// Free memory that decode (the pixels) or encode (the bytes) gave. \[thread: any, reenter: none\]
 pub type RfImageReleaseFn = Option<unsafe extern "C" fn(*mut c_void, *const c_void)>;
 
 /// Options of an image provider.
@@ -3647,13 +3647,13 @@ pub struct RfTargetPass {
     pub physicalDevice: *mut c_void,
     /// Vulkan: the family of the queue the frame goes to.
     pub queueFamily: u32,
-    /// VkDevice, ID3D12Device* or id<MTLDevice>.
+    /// VkDevice, ID3D12Device* or id\<MTLDevice\>.
     pub device: *mut c_void,
     /// Direct3D 12: ID3D12CommandQueue*.
     pub queue: *mut c_void,
-    /// VkCommandBuffer (recording), ID3D12GraphicsCommandList* or id<MTLCommandBuffer>.
+    /// VkCommandBuffer (recording), ID3D12GraphicsCommandList* or id\<MTLCommandBuffer\>.
     pub commandBuffer: *mut c_void,
-    /// VkImage, ID3D12Resource*, id<MTLTexture> or the WebGPU texture's handle.
+    /// VkImage, ID3D12Resource*, id\<MTLTexture\> or the WebGPU texture's handle.
     pub image: u64,
     /// VkImageView of the first mip level, the Direct3D 12 render target view (CPU descriptor handle), or the WebGPU view's handle.
     pub view: u64,
@@ -3667,10 +3667,10 @@ pub struct RfTargetPass {
     pub framesInFlight: u32,
 }
 
-/// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it. [thread: worker, reenter: none]
+/// Fill a render target with your own GPU code. It runs inside the frame's GPU work, before the UI is drawn, only in frames that show the target while it is dirty (rfMarkTargetDirty, a new size). It may run on the render thread: do not call the library from it. \[thread: worker, reenter: none\]
 pub type RfTargetRenderFn = Option<unsafe extern "C" fn(*mut c_void, *const RfTargetPass)>;
 
-/// A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed. [own: caller, destroy: rfDestroyCancelGroup]
+/// A group of work that stops together (the web's AbortController and its AbortSignal). 0 is none. Valid until rfDestroyCancelGroup or until the context is destroyed. \[own: caller, destroy: rfDestroyCancelGroup\]
 pub type RfCancelGroup = u64;
 
 /// Why a cancel group ended.
@@ -3698,7 +3698,7 @@ pub struct RfCancelGroupInfo {
     pub timeoutMs: u32,
 }
 
-/// A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed. [own: caller, destroy: rfDestroyObserver]
+/// A resize or an intersection observer. 0 is none. Valid until rfDestroyObserver, until its owner node is destroyed, or until the context is destroyed. \[own: caller, destroy: rfDestroyObserver\]
 pub type RfObserver = u64;
 
 /// What an observer watches.
@@ -3771,10 +3771,10 @@ pub struct RfObserverEntry {
     pub isIntersecting: RfBool32,
 }
 
-/// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. [own: caller, destroy: rfFetchRelease]
+/// An HTTP request of rfFetch. 0 is none. Valid until rfFetchRelease or until the context is destroyed. \[own: caller, destroy: rfFetchRelease\]
 pub type RfFetch = u64;
 
-/// A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed. [own: caller, destroy: rfSocketRelease]
+/// A WebSocket or an event stream of rfSocketOpen. 0 is none. Valid until rfSocketRelease or until the context is destroyed. \[own: caller, destroy: rfSocketRelease\]
 pub type RfSocket = u64;
 
 /// The method of an HTTP request.
@@ -3877,7 +3877,7 @@ pub struct RfFormField {
 pub struct RfFetchInfo {
     pub sType: RfStructureType,
     pub pNext: *const c_void,
-    /// An absolute http:// or https:// URL.
+    /// An absolute <http://> or <https://> URL.
     pub url: *const c_char,
     pub urlLength: usize,
     pub method: RfHttpMethod,
@@ -3954,17 +3954,17 @@ pub struct RfFetchEvent {
     pub bytesToReceive: u64,
 }
 
-/// Something happened to a request of rfFetch. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfFetchRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited]
+/// Something happened to a request of rfFetch. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfFetchRelease too); the others return RF_ERROR_BUSY. \[thread: owner, reenter: limited\]
 pub type RfFetchFn = Option<unsafe extern "C" fn(*mut c_void, RfFetch, *const RfFetchEvent)>;
 
-/// The request or socket was released (or its context destroyed): free userData. Do not call the library from it. [thread: owner, reenter: none]
+/// The request or socket was released (or its context destroyed): free userData. Do not call the library from it. \[thread: owner, reenter: none\]
 pub type RfNetFreeFn = Option<unsafe extern "C" fn(*mut c_void)>;
 
 /// What rfSocketOpen opens.
 pub type RfSocketKind = i32;
 /// A WebSocket (ws:// or wss://).
 pub const RF_SOCKET_WEBSOCKET: RfSocketKind = 0;
-/// Server-Sent Events (an http:// or https:// text/event-stream), like EventSource. It connects again after an error.
+/// Server-Sent Events (an <http://> or <https://> text/event-stream), like EventSource. It connects again after an error.
 pub const RF_SOCKET_EVENT_SOURCE: RfSocketKind = 1;
 
 /// Where a socket is.
@@ -4044,12 +4044,12 @@ pub struct RfSocketEvent {
     pub error: RfNetError,
 }
 
-/// An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY. [thread: owner, reenter: limited]
+/// An event of a socket of rfSocketOpen. Called on the owner thread in rfUpdate. It may call the rfFetch, rfSocket and rfStorage functions (rfSocketRelease too); the others return RF_ERROR_BUSY. \[thread: owner, reenter: limited\]
 pub type RfSocketFn = Option<unsafe extern "C" fn(*mut c_void, RfSocket, *const RfSocketEvent)>;
 
 /// What rfNavigate does.
 pub type RfNavigateKind = i32;
-/// Read the route table of the markup (<routes>) and show url: the first entry. Call it once, after the markup is loaded.
+/// Read the route table of the markup (\<routes\>) and show url: the first entry. Call it once, after the markup is loaded.
 pub const RF_NAVIGATE_START: RfNavigateKind = 0;
 /// Go to url (resolved like a link from the current page): a new entry.
 pub const RF_NAVIGATE_PUSH: RfNavigateKind = 1;
@@ -4158,14 +4158,14 @@ pub struct RfFormatInfo {
     pub optionsLength: usize,
 }
 
-/// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. [own: caller, destroy: rfDestroyStore]
+/// A local database: collections of records, live queries, transactions, saved on disk if asked. Owned by the thread that created it (the UI thread); rfWriteStore works from any thread. \[own: caller, destroy: rfDestroyStore\]
 #[repr(C)]
 pub struct RfStore_T {
     _private: [u8; 0],
 }
 pub type RfStore = *mut RfStore_T;
 
-/// A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread. [own: caller, destroy: rfDestroyStoreQuery]
+/// A live query of a store: its rows follow every write, and it lists what changed (rfEnumerateStoreChanges). Owned by the store's thread. \[own: caller, destroy: rfDestroyStoreQuery\]
 #[repr(C)]
 pub struct RfStoreQuery_T {
     _private: [u8; 0],
@@ -4229,13 +4229,13 @@ pub const RF_STORE_CHANGE_RESET: RfStoreChangeKind = 4;
 
 /// What rfBindStoreQuery shows a query in.
 pub type RfStoreViewKind = i32;
-/// The list signal path, for <repeat each={path}>: a row per record, keyed by the record key, a field per record field. An insert is a splice of one row, an update writes the fields that changed.
+/// The list signal path, for \<repeat each={path}\>: a row per record, keyed by the record key, a field per record field. An insert is a splice of one row, an update writes the fields that changed.
 pub const RF_STORE_VIEW_LIST: RfStoreViewKind = 0;
 /// A data-grid node: a column per field of fields (needs rfEnableWidgets). An edit in a cell patches the record; a header click sorts the query.
 pub const RF_STORE_VIEW_DATA_GRID: RfStoreViewKind = 1;
 /// A tree-view node: fields is 'label' or 'label,parent' (the field with the parent's key). Needs rfEnableWidgets.
 pub const RF_STORE_VIEW_TREE_VIEW: RfStoreViewKind = 2;
-/// The record signal path: the fields of the first row of the query are the signals '<path>.<field>' ({selected.title} in markup), for a detail panel. A change writes only the fields that differ. With no row the signals have no value.
+/// The record signal path: the fields of the first row of the query are the signals '\<path\>.\<field\>' ({selected.title} in markup), for a detail panel. A change writes only the fields that differ. With no row the signals have no value.
 pub const RF_STORE_VIEW_RECORD: RfStoreViewKind = 3;
 
 /// How rfCreateStore makes a store.
@@ -4675,7 +4675,7 @@ pub struct RfBeforeInput {
     pub target: RfTextSelection,
 }
 
-/// Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library. [thread: owner, reenter: none]
+/// Decide about an edit before it happens (cancelable beforeinput). Return 1 to let it happen, 0 to cancel it (preventDefault). It must not call the library. \[thread: owner, reenter: none\]
 pub type RfBeforeInputFn = Option<unsafe extern "C" fn(*mut c_void, *const RfBeforeInput) -> RfBool32>;
 
 /// What rfMathEdit does to an editable formula (a math node with editable): the commands of a toolbar and of the keys. Each one that changes the formula is one undo step and sends beforeinput and input like the user's own edits.

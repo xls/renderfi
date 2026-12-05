@@ -1,7 +1,7 @@
 //! The seven scenarios without a window, on the CPU renderer: the
 //! regression set of bench/renderfi-only.
 //!
-//!   rf-bench-headless <scenario>   one scenario (what bench/run.py runs, one process each)
+//!   rf-bench-headless \<scenario>   one scenario (what bench/run.py runs, one process each)
 //!   rf-bench-headless              all seven, one after the other
 
 use rf_bench::scenarios::{NAMES, run_headless};

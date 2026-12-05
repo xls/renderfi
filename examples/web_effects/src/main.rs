@@ -9,7 +9,7 @@
 //!   cargo run --release -p web-effects        # the native window
 //!
 //! scripts/test_web.sh draws its steps with WebGPU and compares them with
-//! rf-vulkan's pictures (web/tests/effects.mjs, examples/reference.rs).
+//! rf-vulkan's pictures (web/tests/effects.mjs, examples/web_effects_reference.rs).
 
 use rf_app::{AppWindow, Flow};
 use rf_platform as pf;

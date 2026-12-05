@@ -57,6 +57,7 @@ scripts/build_angelscript_example.sh                          # the script host 
 scripts/build_plugin_example.sh                               # the example plugins static and dynamic, and their app
 scripts/check_templates.sh                                    # templates/app and templates/plugin, outside the workspace
 scripts/check_features.sh size                                # feature combinations, and the size limits
+scripts/check_warnings.sh                                     # every build with warnings as errors, C and C++ too
 ```
 
 | check | what it finds |
@@ -67,6 +68,7 @@ scripts/check_features.sh size                                # feature combinat
 | `scripts/check_templates.sh` | the templates (own `Cargo.lock`, not in the workspace) no longer build or pass their tests after an API change. They are the start of users' own repositories: keep them working |
 | clippy with `-D warnings` | on Linux, and through the three check scripts for macOS, Windows and the web. The scripts need the Rust targets; `scripts/check_web.sh` skips with success when the target is not there |
 | `scripts/check_features.sh size` | a `cfg(feature)` that does not build alone, and a slim build over its size limit ([slim-builds.md](../../../docs/guide/slim-builds.md)) |
+| `scripts/check_warnings.sh` | any warning: rustc and rustdoc with `-D warnings` (debug and release, all targets, the feature combinations, the other systems, the templates, `examples/ssh-client`), cargo's own warnings (two targets with one name), `cargo:warning` of build scripts, and the C and C++ code with `-Wall -Wextra -Werror` (`CC=clang CXX=clang++` checks it as a Mac compiles it). Zero warnings is the rule: fix the cause; an `allow` is for one item, with a one-line reason |
 
 After a change of an example that the guide or a skill shows:
 
