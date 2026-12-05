@@ -1,5 +1,5 @@
 <box class="demo p-layout">
-  <text class="hint">Boxes in a line of text and the size of a scroll box, as in Chromium. Each card is a fix that a port of a React app found.</text>
+  <text class="hint">Boxes in a line of text and the size of a scroll box, as in Chromium. Each card is a fix that a port of a React app found. For the HTML-preset cases, a whole web page next to Chrome, run web-parity (apps/web-parity).</text>
   <box class="pcards">
     <box class="pcard">
       <text class="pc-title">Boxes break like words</text>

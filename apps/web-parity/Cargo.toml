@@ -1,0 +1,30 @@
+[package]
+name = "web-parity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A plain HTML page with CSS, loaded with the HTML preset: the web behaviors renderfi matches, each next to the same page in a browser"
+publish = false
+
+[build-dependencies]
+rf-bundle = { path = "../../crates/rf-bundle" }
+
+# The web build is slim: the page needs the HTML preset, the form widgets,
+# the date and time pickers and SVG filters, and nothing else. Native builds
+# add renderfi's and rf-app's defaults (the developer tools, the screen
+# reader bridge) in the second table.
+[dependencies]
+renderfi = { path = "../../crates/renderfi", default-features = false, features = ["default-fonts", "bidi", "html-preset", "svg-filters", "animations", "observers"] }
+rf-widgets = { path = "../../crates/rf-widgets", default-features = false, features = ["basic", "pickers"] }
+rf-app = { path = "../../crates/rf-app", default-features = false }
+rf-platform = { path = "../../crates/rf-platform" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+renderfi = { path = "../../crates/renderfi" }
+rf-app = { path = "../../crates/rf-app" }
+
+# The tests check pixels: the CPU renderer.
+[dev-dependencies]
+renderfi = { path = "../../crates/renderfi", features = ["cpu-renderer"] }
+rf-layout = { path = "../../crates/rf-layout" }
+rf-util = { path = "../../crates/rf-util" }

@@ -163,6 +163,9 @@ This page lists every variable. The list is made from one table in the code (`rf
 | `RF_LOAD_TRACE` | `1` or `0` | 0 | none | The load benchmark of renderfi and the thumbnails example record a trace. |
 | `RF_NET_TEST_URL` | text | a public HTTP/2 server | none | The internet test of rf-net (`reuse.rs`, ignored by default) loads this https URL to check TLS and HTTP/2. |
 | `RF_ONLY` | a number | not set | none | The random UI test of renderfi runs only the case with this number. |
+| `RF_PAGE_DARK` | `1` or `0` | 0 | none | With RF_PAGE_PNG: the picture is in the dark color scheme. |
+| `RF_PAGE_DUMP` | `1` or `0` | 0 | none | The web-parity app's page test prints the tree of the page. |
+| `RF_PAGE_PNG` | text | not set | none | The web-parity app's page test writes the picture of the whole page at the phone's width to this PNG file. |
 | `RF_POINTER_LOCK` | `1` or `0` | 0 | none | The window example of rf-platform locks the pointer. |
 | `RF_PROBE` | text | not set | none | The web probe test of renderfi runs only the probes whose file name has this text, and prints what it found. |
 | `RF_PROBE_PNG` | text | not set | none | With RF_PROBE: the web probe test also writes the picture of each probe it runs to this PNG file. |

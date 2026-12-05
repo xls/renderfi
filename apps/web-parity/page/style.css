@@ -1,0 +1,251 @@
+/* The web parity page. Plain CSS for a browser and for renderfi's HTML
+   preset. The examples keep the sizes of renderfi's web probes
+   (crates/renderfi/tests/web_probes), so the numbers of Chromium hold. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f8;
+  --card: #ffffff;
+  --text: #1c2230;
+  --muted: #5a6376;
+  --line: #dcdfe6;
+  --accent: #2f6fe0;
+  --stage: #e9ecf1;
+  --code: #eef0f4;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b;
+    --card: #1b2029;
+    --text: #e4e8ef;
+    --muted: #98a1b1;
+    --line: #2d3441;
+    --accent: #6d9cff;
+    --stage: #262c37;
+    --code: #232935;
+  }
+}
+
+/* the fields follow the page's colors in both schemes */
+input:where(:not([type=checkbox], [type=radio], [type=range])), textarea {
+  background-color: var(--card);
+  color: var(--text);
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.5 sans-serif;
+}
+
+.top, main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+
+.top { padding-top: 24px }
+.top h1 { margin: 0 0 8px; font-size: 28px; line-height: 36px }
+.top p { margin: 0 0 12px; color: var(--muted) }
+
+.toc { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 16px }
+.toc a {
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--accent);
+  font-size: 14px;
+  text-decoration: none;
+}
+.toc a:hover { border-color: var(--accent) }
+
+main { padding-bottom: 24px }
+
+.case {
+  margin: 0 0 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+.case h2 { margin: 0 0 4px; font-size: 20px; line-height: 28px }
+.about { margin: 0 0 12px }
+.note + .about { margin-top: 16px }
+.note { margin: 8px 0 0; color: var(--muted); font-size: 14px; line-height: 20px }
+code { padding: 0 4px; border-radius: 4px; background: var(--code); font-family: monospace; font-size: 14px }
+
+.demo {
+  margin: 0 0 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--stage);
+}
+
+/* a phone: less room around the examples, which are 300 px wide */
+@media (max-width: 400px) {
+  .top, main { padding: 0 8px }
+  .top { padding-top: 16px }
+  .case { padding: 12px }
+  .demo { padding: 8px }
+}
+
+/* Clips (gap 560) */
+.clip-card {
+  position: relative;
+  width: 200px;
+  margin-bottom: 8px;
+  padding: 10px 10px 10px 50px;
+  border-radius: 6px;
+  background: var(--card);
+}
+.clip-line { overflow: hidden; height: 24px; white-space: nowrap }
+.clip-line.held { position: relative }
+.badge { position: absolute; left: 10px; top: 8px; width: 28px; height: 28px; border-radius: 14px; background: #e0306a }
+.held .badge { left: -40px }
+
+/* Containing blocks (gap 590) */
+.cb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px }
+.cb-frame { position: relative; height: 90px; padding: 8px; border-radius: 6px; background: var(--card) }
+.cb-inner { height: 50px; margin-left: 24px; padding: 4px; border: 1px dashed var(--muted); font-size: 13px; line-height: 16px }
+.with-filter { filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.3)) }
+.with-container { container-type: inline-size }
+.with-will { will-change: transform }
+.cb-tag {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #e0306a;
+  color: white;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.drawer-frame { position: relative; width: 280px; height: 180px; overflow: hidden; border-radius: 8px; background: var(--card) }
+.drawer-bar { position: relative; z-index: 1; height: 40px; padding: 0 12px; line-height: 40px; background: var(--line) }
+.drawer-body { position: relative; height: 140px }
+.drawer-frame:has(#has-full:checked) .drawer-body { position: static }
+.drawer-layer { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; background: rgb(0 0 0 / 0.3) }
+.drawer-panel { height: 60px; padding: 8px 12px; border-radius: 12px 12px 0 0; background: var(--card) }
+
+/* box-sizing */
+.sizing > * { display: block; margin-bottom: 8px }
+.bs { width: 200px; padding: 20px; border: 1px solid var(--muted); background: var(--card); font-size: 14px; line-height: 20px }
+.bs.border-box { box-sizing: border-box }
+.bs-button { width: 140px; padding: 0 12px; height: 32px }
+.bs-input { width: 140px; padding: 4px 5px; border: 1px solid var(--muted) }
+
+/* The strut (gap 591) */
+.strut { font: 16px/24px sans-serif }
+.strut article { width: 300px; margin-bottom: 8px; background: var(--card) }
+.strut button { height: 26px; padding: 0 8px; border: 0; border-radius: 4px; background: var(--accent); color: white; font: inherit }
+.strut .flex { display: flex }
+.strut .block { display: block }
+.strut .inline-flex { display: inline-flex }
+.small { font-size: 11px; line-height: 12px }
+
+/* Wrapping (gap 602) */
+.wrap { font: 16px/24px sans-serif }
+.wrap > div { margin-bottom: 12px; background: var(--card) }
+.w300 { width: 300px }
+.w100 { width: 100px; line-height: 20px }
+.full { display: inline-flex; width: 100%; height: 40px; padding: 0; border: 0; align-items: center; justify-content: center; font: inherit; background: var(--accent); color: white }
+.full + .full { background: #e0306a }
+.part { display: inline-block; width: 60%; height: 20px; background: #888; color: white }
+.sq { display: inline-block; width: 40px; height: 40px; background: #888 }
+
+/* Percent heights (gaps 607, 608) */
+.percent { display: flex; flex-wrap: wrap; gap: 8px }
+.percent .c { display: block; width: 56px; height: 56px; background: #c8ccd4 }
+.percent .h { height: 100%; background: #2a9d4b }
+.percent .gone { display: none }
+
+/* Inputs (gaps 604, 592) */
+.rules input { display: block; margin: 0 0 8px; padding: 10px; border: 2px solid var(--accent); font: 16px serif }
+.rules input[type=date] { color: rgb(0, 128, 0) }
+.rules input[type="number"] { color: rgb(224, 48, 106) }
+form.rules input:focus { outline: 0; border-color: #e0306a }
+.rules :is(input, select)[required] { background-color: rgb(255, 255, 0) }
+
+.dob { width: 280px }
+.text-input {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 12px;
+  border: 1px solid rgb(200 200 210);
+  border-radius: 12px;
+  background: rgb(245 246 250);
+  color: rgb(20 20 30);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.text-input:focus, .text-input:focus-visible { outline: none; border-color: rgb(0 150 160); box-shadow: inset 0 0 0 1px rgb(0 150 160) }
+
+.codes { display: flex; flex-direction: column; align-items: flex-start; gap: 6px }
+.codes input { margin: 0; padding: 0; border: 0; outline: 0; background: var(--card); color: var(--text); font: 16px serif; field-sizing: content }
+.codes .code { text-transform: uppercase; letter-spacing: 0.2em }
+.codes .code::placeholder { text-transform: none; letter-spacing: normal }
+.codes .spaced { letter-spacing: 0.2em }
+.code-row { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--muted) }
+
+.accents { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; accent-color: #e0306a }
+
+.autofill label { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; max-width: 300px; margin-bottom: 8px }
+.autofill input { padding: 4px 6px; border: 2px solid var(--line); border-radius: 6px }
+.autofill input:autofill { border-color: #d09a00 }
+
+/* details */
+details { margin-bottom: 8px; padding: 8px 12px; border-radius: 6px; background: var(--card) }
+details p { margin: 8px 0 0 }
+summary { cursor: pointer }
+
+/* The scroll size (gap 531) */
+.scrolls { display: flex; flex-wrap: wrap; gap: 12px }
+.scrolls figure { margin: 0 }
+.scrolls figcaption { max-width: 200px; margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 18px }
+.scrolls figure:first-child figcaption { max-width: 300px }
+.scroller { position: relative; width: 200px; height: 100px; padding: 10px; box-sizing: border-box; overflow: auto; background: var(--card) }
+.scroller.wide { width: 300px; height: 120px; padding: 0; overflow-y: auto }
+.row-end { display: flex; justify-content: flex-end; align-items: center; height: 40px; padding: 0 16px }
+#sw-act { position: relative; width: 17px; height: 17px; padding: 0; border: 0; border-radius: 50%; background: var(--accent) }
+.hit { position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; border: 1px dashed var(--muted); box-sizing: border-box; border-radius: 50%; transform: translate(-50%, -50%) }
+.tall { height: 400px; background: linear-gradient(var(--stage), var(--line)) }
+.big { width: 300px; height: 200px; background: linear-gradient(135deg, var(--stage), var(--line)) }
+.far { position: absolute; left: 250px; top: 150px; width: 50px; height: 50px; margin: 0 40px 40px 0; background: var(--accent) }
+.turned { position: absolute; left: 0; top: 0; width: 300px; height: 20px; background: var(--accent); transform: rotate(90deg) }
+
+/* SVG filters */
+.defs { position: absolute }
+.filters { display: flex; flex-direction: column; gap: 12px }
+.filters > div { position: relative; flex-shrink: 0; width: 300px }
+.goo { height: 140px; filter: url(#goo) }
+.blob { position: absolute; top: 40px; width: 60px; height: 60px; border-radius: 50%; background: #e0306a }
+.b1 { left: 40px }
+.b2 { left: 108px }
+.b3 { left: 230px; background: #3060e0 }
+.duo { display: flex; height: 40px; filter: url(#duotone) }
+.grad { width: 180px; background: linear-gradient(to right, #000000, #ffffff) }
+.c1 { width: 40px; background: #e04020 }
+.c2 { width: 40px; background: #20a060 }
+.c3 { width: 40px; background: #4080ff }
+.shadow-stage { height: 120px; background: #ffffff }
+.card { position: absolute; left: 30px; top: 20px; width: 120px; height: 60px; border-radius: 4px; background: #2060c0; filter: url(#shadow) }
+.stripes { height: 200px; background: repeating-linear-gradient(90deg, #1040a0 0px, #1040a0 20px, #f0c020 20px, #f0c020 40px) }
+.lens { position: absolute; left: 20px; top: 40px; width: 160px; height: 120px; border-radius: 0; backdrop-filter: url(#lens) }
+
+/* Widget parts */
+.reset *:not([part]) { margin: 0; padding: 0 }
+.reset input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px }
+.code-block { margin: 0 0 8px; padding: 8px 12px; border-radius: 8px; background: var(--code); white-space: pre-wrap }
+.code-block code { padding: 0; background: none }
+
+/* The keyboard */
+.low label { display: block; margin-bottom: 8px }
+.low input, .low textarea { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit }

@@ -123,7 +123,28 @@ button.destructive { color: var(--rf-danger) }
    A tool bar is a capsule of glass; its buttons are round, 28 points
    high, and light up under the pointer. A button that is on is filled
    with the accent color. Segmented controls and tab strips are capsules with a
-   capsule for the chosen segment. */
+   capsule for the chosen segment.
+
+   The capsule of the chosen segment and tab is a fill of its own, as in
+   macOS 26: a dark gray (dark) or a white (light) with a hairline edge.
+   The glass under it changes with the page behind it, the capsule does
+   not much: so its text stays readable over a white, black or colored
+   page. It is thicker when the glass is less clear, but it never gets
+   thinner than a floor (--rf-glass-pick-floor). */
+
+:root, .dark, .light {
+  /* how thick the capsule is: the fills' factor, but not under the floor */
+  --rf-glass-pick-floor: 0.85;
+  --rf-glass-picked: max(var(--rf-glass-pick-floor), var(--rf-glass-fill));
+}
+:root, .dark {
+  --rf-glass-pick: rgb(from #5a5a5eb3 r g b / calc(alpha * var(--rf-glass-picked)));
+  --rf-glass-pick-edge: inset 0 0.5px 0 #ffffff2e, 0 0 0 0.5px #00000040, 0 1px 2px #00000033;
+}
+.light {
+  --rf-glass-pick: rgb(from #ffffffbf r g b / calc(alpha * var(--rf-glass-picked)));
+  --rf-glass-pick-edge: 0 0 0 0.5px #0000001f, 0 1px 2px #00000026;
+}
 
 toolbar { padding: 4; gap: 4; border-radius: 18 }
 toolbar > button { height: 28; min-width: 28; padding: 0 10; border-radius: 14 }
@@ -131,9 +152,11 @@ toolbar > button:checked { background-color: var(--rf-accent); color: var(--rf-a
 toolbar-overflow { border-radius: 14 }
 segmented { height: 24; padding: 2; border-radius: 12 }
 segment { border-radius: 10 }
-segmented-thumb { top: 2; bottom: 2; border-radius: 10 }
+segmented-thumb { top: 2; bottom: 2; border-radius: 10; background-color: var(--rf-glass-pick); box-shadow: var(--rf-glass-pick-edge) }
 tab-strip { height: 28; padding: 2; border-radius: 14 }
 tab-button { border-radius: 12 }
+tab-button.active { background-color: var(--rf-glass-pick); box-shadow: var(--rf-glass-pick-edge) }
+tab-button.active:focus-visible { box-shadow: var(--rf-glass-pick-edge), 0 0 0 3px var(--rf-focus-ring) }
 
 /* ---- chrome: windows, the sidebar, tooltips ------------------------------------------
 
