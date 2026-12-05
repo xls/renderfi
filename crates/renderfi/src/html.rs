@@ -253,6 +253,8 @@ pub(crate) struct Html {
     pub(crate) first: Vec<(NodeId, (Atom, Value))>,
     /// The root that was given a color scheme (`light_page`).
     scheme_root: NodeId,
+    /// The validity of the page's fields (html_validity.rs).
+    pub(crate) validity: crate::html_validity::Validity,
     /// The class of the scheme the preset gave the root (`light`, `dark`).
     scheme_class: Option<&'static str>,
     /// The page or the app chose the scheme's class itself.
@@ -397,6 +399,7 @@ impl Ui {
             autofocus: None,
             first: Vec::new(),
             scheme_root: NodeId::NULL,
+            validity: Default::default(),
             scheme_class: None,
             scheme_chosen: false,
         }));

@@ -10,6 +10,7 @@ mod material;
 pub mod time;
 mod mode;
 pub mod paths;
+pub mod pattern;
 pub mod plugin;
 pub mod pool;
 pub mod promise;

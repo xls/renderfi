@@ -11,8 +11,9 @@
 //!   these become the form's own actions: `on-submit` (default `submit`,
 //!   event "submit", payload: the form's data, see [`Ui::form_data`]) and
 //!   `on-reset` (default `reset`, after the fields got their first values
-//!   back). With rf-app-kit's forms, `form` is theirs: they validate and
-//!   submit it.
+//!   back). A form with a wrong field is not submitted: its first wrong
+//!   field gets the focus (html_validity.rs; not with `novalidate`). With
+//!   rf-app-kit's forms, `form` is theirs: they validate and submit it.
 //! - `details`: a click on its `summary` toggles `open` and sends the
 //!   details' `on-toggle` (default `toggle`, event "toggle", payload: open).
 //! - The preset's `dialog`: Escape closes a modal one and sends its
@@ -180,7 +181,7 @@ impl Ui {
     }
 
     /// The property that holds what the user entered in field `n`, and its value.
-    fn html_field_value(&self, n: NodeId) -> Option<(Atom, Value)> {
+    pub(crate) fn html_field_value(&self, n: NodeId) -> Option<(Atom, Value)> {
         let value = self.ctx.intern("value");
         let declared = |p: Atom| self.ctx.type_info(n).is_some_and(|t| t.property(p).is_some());
         let prop = if self.is_input(n) {
@@ -268,7 +269,7 @@ impl Ui {
                 SUMMARY => self.html_toggle(a),
                 DIALOG_CLOSE => self.html_dialog_close(a),
                 SUBMIT | RESET => match self.html_submit(a) {
-                    Some(s) => Some(s),
+                    Some(s) => s,
                     None => {
                         k += 1;
                         continue;
@@ -337,8 +338,9 @@ impl Ui {
     }
 
     /// [`SUBMIT`] or [`RESET`] from inside a form of the preset: the form's
-    /// own action. None: not in such a form (the action stays as it is).
-    fn html_submit(&mut self, a: &Action) -> Option<Action> {
+    /// own action, or Some(None) when a wrong field stops the submit.
+    /// None: not in such a form (the action stays as it is).
+    fn html_submit(&mut self, a: &Action) -> Option<Option<Action>> {
         let own = self.html.as_ref()?.own_form?;
         let form = std::iter::successors(Some(a.node), |&n| self.ctx.node(n).and_then(|x| x.parent)).find(|&n| self.ctx.node(n).map(|x| x.ty) == Some(own))?;
         if &*a.name == RESET {
@@ -346,21 +348,15 @@ impl Ui {
             for (n, (p, v)) in first {
                 let _ = self.ctx.set(n, p, v);
             }
-            return Some(Action { name: self.action_name(form, "on-reset", "reset"), event: "reset", node: form, payload: Value::Null, ..a.clone() });
+            self.html_reset_validity(form);
+            return Some(Some(Action { name: self.action_name(form, "on-reset", "reset"), event: "reset", node: form, payload: Value::Null, ..a.clone() }));
+        }
+        // a wrong field: no submit, the field has the focus (as in a browser)
+        if self.html_validate_form(form).is_some() {
+            return Some(None);
         }
         let data = encode_form_data(&self.form_data(form));
-        // (the rules of a field are checked by rf-app-kit's forms only; the
-        // pattern an input type gives, `type="email"`, is no rule of the page)
-        let rules = [atoms::REQUIRED, atoms::PATTERN, atoms::MIN_LENGTH];
-        let page_rule = |n: &rf_core::Node, r: Atom| match n.get_set(r) {
-            Some(v) if r == atoms::PATTERN => v.as_str().is_none_or(|p| !p.is_empty() && !crate::html_elements::is_type_pattern(p)),
-            Some(_) => true,
-            None => false,
-        };
-        if self.ctx.tree().iter().any(|n| self.ctx.tree().is_ancestor(form, n.id) && rules.iter().any(|&r| page_rule(n, r))) {
-            self.frame.warn("a form with required, pattern or minlength fields was submitted without checking them: form validation is rf-app-kit's (rf_app_kit::form::register, then Forms::filter)".into());
-        }
-        Some(Action { name: self.action_name(form, "on-submit", "submit"), event: "submit", node: form, payload: Value::from(data), ..a.clone() })
+        Some(Some(Action { name: self.action_name(form, "on-submit", "submit"), event: "submit", node: form, payload: Value::from(data), ..a.clone() }))
     }
 }
 

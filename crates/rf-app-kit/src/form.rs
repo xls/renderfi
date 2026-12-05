@@ -61,8 +61,8 @@
 //! `for` changed by code (not by new markup) is seen at the next
 //! structure change or [`Forms::validate`].
 
-use crate::pattern::Pattern;
-use renderfi::locale::{Date, fill};
+use renderfi::validity::{FieldRule, Patterns, RuleInfo};
+use renderfi::locale::fill;
 use renderfi::{Action, Atom, Error, Kind, NodeId, PropDesc, TypeId, Ui, Value, atoms};
 use std::collections::HashMap;
 
@@ -163,7 +163,7 @@ struct Names {
 pub struct Forms {
     n: Option<Names>,
     validators: HashMap<String, Validator>,
-    patterns: HashMap<String, Result<Pattern, String>>,
+    patterns: Patterns,
     forms: Vec<FormState>,
     /// `structure_version` and `paint_version` at the last scan and check.
     scanned: u64,
@@ -180,7 +180,7 @@ impl Default for Forms {
 
 impl Forms {
     pub fn new() -> Forms {
-        Forms { n: None, validators: HashMap::new(), patterns: HashMap::new(), forms: Vec::new(), scanned: u64::MAX, checked: u64::MAX, lang: None, warnings: Vec::new() }
+        Forms { n: None, validators: HashMap::new(), patterns: Patterns::default(), forms: Vec::new(), scanned: u64::MAX, checked: u64::MAX, lang: None, warnings: Vec::new() }
     }
 
     /// Register a validator for `validate="name"`.
@@ -434,80 +434,16 @@ impl Forms {
     fn rules(&mut self, ui: &Ui, node: NodeId, value: &Value) -> Option<Message> {
         let ctx = ui.context();
         let get = |name: &str| ctx.get_set(node, ctx.intern(name)).cloned();
-        let empty = match value {
-            Value::String(s) => s.is_empty(),
-            Value::Bool(b) => !b,
-            Value::Null => true,
-            _ => false,
-        };
-        if empty {
-            let required = matches!(get("required"), Some(Value::Bool(true)));
-            return required.then(|| Message::new("validation.required", "", "Fill in this field."));
-        }
-        if let Value::String(text) = value {
-            let len = text.chars().count();
-            let int = |name| match get(name) {
-                Some(Value::Int(n)) if n > 0 => Some(n as usize),
-                _ => None,
-            };
-            if let Some(min) = int("min-length").filter(|&m| len < m) {
-                return Some(Message::new("validation.min-length", format!("min={min}"), "Use at least {min} characters."));
-            }
-            if let Some(max) = int("max-length").filter(|&m| len > m) {
-                return Some(Message::new("validation.max-length", format!("max={max}"), "Use at most {max} characters."));
-            }
-            if let Some(Value::String(p)) = get("pattern").filter(|p| p.as_str().is_some_and(|s| !s.is_empty())) {
-                let compiled = self.patterns.entry(p.to_string()).or_insert_with(|| Pattern::new(&p).map_err(|e| e.to_string()));
-                match compiled {
-                    Ok(pat) if !pat.matches(text) => return Some(Message::new("validation.pattern", "", "Use the format asked for.")),
-                    Ok(_) => {}
-                    Err(e) => {
-                        let w = format!("{}: {e}", describe(ui, node));
-                        if !self.warnings.contains(&w) {
-                            self.warnings.push(w);
-                        }
-                    }
-                }
+        let mut bad_patterns = Vec::new();
+        let broken = ui.field_rule(node, value, RuleInfo::default(), &mut self.patterns, &mut bad_patterns);
+        for e in bad_patterns {
+            let w = format!("{}: {e}", describe(ui, node));
+            if !self.warnings.contains(&w) {
+                self.warnings.push(w);
             }
         }
-        // min and max as dates (date-picker, or an input for dates)
-        if let Some(m) = date_range(value, get("min"), get("max")) {
-            return m;
-        }
-        // min and max: numbers given as text (input) or numbers (number-field)
-        let bound = |name| match get(name) {
-            Some(Value::String(s)) if !s.trim().is_empty() => s.trim().parse::<f64>().ok(),
-            Some(Value::Float(v)) => Some(v),
-            Some(Value::Int(v)) => Some(v as f64),
-            _ => None,
-        };
-        let (min, max) = (bound("min"), bound("max"));
-        // (`step` of a text field: "any" or empty is no step)
-        let step = match get("step") {
-            Some(Value::String(s)) => s.trim().parse::<f64>().ok().filter(|&s| s > 0.0),
-            _ => None,
-        };
-        if min.is_some() || max.is_some() || step.is_some() {
-            let number = match value {
-                Value::String(s) => ui.locale().parse_number(s).or_else(|| s.trim().parse::<f64>().ok()),
-                Value::Float(v) => Some(*v),
-                Value::Int(v) => Some(*v as f64),
-                _ => None,
-            };
-            let Some(number) = number else { return Some(Message::new("validation.number", "", "Enter a number.")) };
-            if let Some(min) = min.filter(|&m| number < m) {
-                return Some(Message::new("validation.min", format!("min={min}"), "Enter {min:number} or more."));
-            }
-            if let Some(max) = max.filter(|&m| number > m) {
-                return Some(Message::new("validation.max", format!("max={max}"), "Enter {max:number} or less."));
-            }
-            // a whole number of steps from min (or 0)
-            if let Some(step) = step {
-                let k = (number - min.unwrap_or(0.0)) / step;
-                if (k - k.round()).abs() > 1e-9 * k.abs().max(1.0) {
-                    return Some(Message::new("validation.step", format!("step={step}"), "Enter a value in steps of {step:number}."));
-                }
-            }
+        if let Some(rule) = broken {
+            return Some(message(rule));
         }
         if let Some(Value::String(names)) = get("validate") {
             for name in names.split_whitespace() {
@@ -582,24 +518,21 @@ impl Forms {
     }
 }
 
-/// The `min` and `max` rules when they are dates (`YYYY-MM-DD`): None when
-/// neither is a date, Some(None) when the value is a date between them,
-/// Some(message) when it is not. ISO dates compare like their text, but
-/// they are read, so "2026-02-30" is no date.
-fn date_range(value: &Value, min: Option<Value>, max: Option<Value>) -> Option<Option<Message>> {
-    let date = |v: &Option<Value>| v.as_ref().and_then(Value::as_str).and_then(Date::parse);
-    let (min, max) = (date(&min), date(&max));
-    if min.is_none() && max.is_none() {
-        return None;
+/// The message of a broken rule.
+fn message(rule: FieldRule) -> Message {
+    match rule {
+        FieldRule::Required => Message::new("validation.required", "", "Fill in this field."),
+        FieldRule::MinLength(min) => Message::new("validation.min-length", format!("min={min}"), "Use at least {min} characters."),
+        FieldRule::MaxLength(max) => Message::new("validation.max-length", format!("max={max}"), "Use at most {max} characters."),
+        FieldRule::Pattern => Message::new("validation.pattern", "", "Use the format asked for."),
+        FieldRule::Number => Message::new("validation.number", "", "Enter a number."),
+        FieldRule::Min(min) => Message::new("validation.min", format!("min={min}"), "Enter {min:number} or more."),
+        FieldRule::Max(max) => Message::new("validation.max", format!("max={max}"), "Enter {max:number} or less."),
+        FieldRule::Step(step) => Message::new("validation.step", format!("step={step}"), "Enter a value in steps of {step:number}."),
+        FieldRule::Date => Message::new("validation.date", "", "Enter a date."),
+        FieldRule::DateMin(min) => Message::new("validation.date-min", format!("min={min}"), "Choose {min:date} or later."),
+        FieldRule::DateMax(max) => Message::new("validation.date-max", format!("max={max}"), "Choose {max:date} or earlier."),
     }
-    let Some(d) = value.as_str().and_then(Date::parse) else { return Some(Some(Message::new("validation.date", "", "Enter a date."))) };
-    if let Some(min) = min.filter(|&m| d < m) {
-        return Some(Some(Message::new("validation.date-min", format!("min={min}"), "Choose {min:date} or later.")));
-    }
-    if let Some(max) = max.filter(|&m| d > m) {
-        return Some(Some(Message::new("validation.date-max", format!("max={max}"), "Choose {max:date} or earlier.")));
-    }
-    Some(None)
 }
 
 /// The node for warnings: `<input id="email">` or the type name.

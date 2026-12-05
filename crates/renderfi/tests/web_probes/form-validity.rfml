@@ -1,0 +1,33 @@
+<!-- The HTML preset keeps the validity of a page's fields: :valid, :invalid and :user-invalid match as in Chromium.
+     Chromium (the same page): green = :valid, red = :invalid, a blue border = :user-invalid (none at first)
+       #req    required, empty                     red        #reqok  required, "x"                   green
+       #pat    pattern="[0-9]+", "ab"              red        #email  type=email, "nope"              red
+       #url    type=url, "https://a.b"             green      #num    type=number, min=1 max=5, 9     red
+       #step   a text input, step=2, "3"       green (step, min and max are of numbers and dates only)
+       #short  minlength=4, "ab" (the page's)  green (the lengths count only after the user typed)
+       #cb     required checkbox, not checked      red        #dis    disabled, required, empty       neither
+     The probe's step types "12" into #pat (it turns green at once, no blue border while it has the focus), then
+     empties #req by typing and leaves it: it shows :user-invalid (blue border) only after it lost the focus.
+     renderfi had no validity without rf-app-kit's forms: no rule matched, every field was neither. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<style>
+  input { border: 2px solid gray; margin: 0 }
+  :valid { background-color: rgb(0, 128, 0) }
+  :invalid { background-color: rgb(255, 0, 0) }
+  :user-invalid { border-color: rgb(0, 0, 255) }
+  form { display: block }
+</style>
+<form>
+  <input id="req" required>
+  <input id="reqok" required value="x">
+  <input id="pat" pattern="[0-9]+" value="ab">
+  <input id="email" type="email" value="nope">
+  <input id="url" type="url" value="https://a.b">
+  <input id="num" type="number" min="1" max="5" value="9">
+  <input id="step" step="2" value="3" inputmode="numeric">
+  <input id="short" minlength="4" value="ab">
+  <input id="cb" type="checkbox" required>
+  <input id="dis" required disabled>
+</form>
+</body>

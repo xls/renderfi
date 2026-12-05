@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 /// Attributes every node of an HTML page keeps as text (see
 /// `Context::allow_free_attribute`), besides `data-*` and `aria-*`.
-const FREE: &[&str] = &["title", "hidden", "name", "value", "type", "autocomplete", "inputmode", "enterkeyhint", "spellcheck", "translate", "form", "list", "accept", "multiple", "loading", "decoding", "crossorigin", "referrerpolicy", "rel", "download", "datetime", "cite", "tabindex", "autofocus", "autocapitalize", "autocorrect", "writingsuggestions", "virtualkeyboardpolicy", "dirname"];
+const FREE: &[&str] = &["title", "hidden", "name", "value", "type", "autocomplete", "inputmode", "enterkeyhint", "spellcheck", "translate", "form", "list", "accept", "multiple", "loading", "decoding", "crossorigin", "referrerpolicy", "rel", "download", "datetime", "cite", "tabindex", "autofocus", "autocapitalize", "autocorrect", "writingsuggestions", "virtualkeyboardpolicy", "dirname", "novalidate"];
 
 /// The image formats the image decoders read (`<source type>`).
 const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp", "image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon"];
@@ -464,7 +464,7 @@ impl Ui {
                     "color" => "the color-picker widget of rf-widgets (its feature 'pickers')",
                     _ => "a date-picker and a time-picker of rf-widgets side by side",
                 };
-                self.frame.warn(format!("<input type=\"{t}\"> is a text field here (the value in ISO form is checked by rf-app-kit's form validation); for a picker use {with}"));
+                self.frame.warn(format!("<input type=\"{t}\"> is a text field here (a value that is not in the ISO form makes it :invalid); for a picker use {with}"));
             }
             return Ok(());
         }

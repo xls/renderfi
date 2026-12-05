@@ -316,15 +316,39 @@ fn a_form_submits_its_data_and_resets() {
     let a = click(&mut ui, "rs");
     assert!(a.iter().any(|a| &*a.name == "reset" && a.event == "reset" && a.node == f), "{a:?}");
     assert_eq!(ui.get(email, "text").unwrap(), Value::from("a@b.c"));
-    // the rules are rf-app-kit's: a warning says so
-    assert!(ui.take_warnings().iter().any(|w| w.contains("rf-app-kit")));
+    // the preset checks the rules itself: no warning
+    assert!(!ui.take_warnings().iter().any(|w| w.contains("without checking")));
 }
 
-/// Gap 603: the pattern an input type gives (`type="email"`) is no rule
-/// of the page: a submit does not warn about unchecked rules. A pattern
-/// the page wrote does. (The Litty port's email step.)
+/// As in a browser: a form with a wrong field is not submitted; the field
+/// gets the focus and shows :user-invalid. `novalidate` submits anyway.
 #[test]
-fn a_type_pattern_is_no_page_rule() {
+fn a_form_with_a_wrong_field_is_not_submitted() {
+    let page = |novalidate: &str| format!(r#"<link rel="preset" href="html"><form id="f" on-submit="go" {novalidate}><input id="a" name="a"><input id="r" name="r" required><button id="b">Go</button></form>"#);
+    let (mut ui, _) = load(&page(""));
+    let r = id(&ui, "r");
+    assert!(ui.matches(r, ":invalid").unwrap() && !ui.matches(r, ":user-invalid").unwrap());
+    let a = click(&mut ui, "b");
+    assert!(!a.iter().any(|a| a.event == "submit"), "{a:?}");
+    ui.update(600.0, 900.0);
+    assert_eq!(ui.focused(), Some(r), "the wrong field has the focus");
+    assert!(ui.matches(r, ":user-invalid").unwrap());
+    ui.set(r, "text", "x").unwrap();
+    ui.update(600.0, 900.0);
+    assert!(ui.matches(r, ":valid").unwrap() && !ui.matches(r, ":user-invalid").unwrap());
+    let a = click(&mut ui, "b");
+    assert!(a.iter().any(|a| &*a.name == "go" && a.event == "submit"), "{a:?}");
+    let (mut ui, _) = load(&page("novalidate"));
+    let a = click(&mut ui, "b");
+    assert!(a.iter().any(|a| &*a.name == "go" && a.event == "submit"), "novalidate: {a:?}");
+}
+
+/// Gap 603: a form whose empty fields have a pattern (the page's, or
+/// the one of `type="email"`) submits with no warning: an empty field
+/// that is not required is valid, as in a browser. (The Litty port's
+/// email step.)
+#[test]
+fn an_empty_field_with_a_pattern_is_valid() {
     let page = |field: &str| {
         format!(
             r#"<link rel="preset" href="html">
@@ -336,19 +360,18 @@ fn a_type_pattern_is_no_page_rule() {
 </body>"#
         )
     };
-    for (field, warns) in [
-        (r#"<input id="email" type="email" autocomplete="username">"#, false),
-        (r#"<input id="email" type="url">"#, false),
-        (r#"<input id="email" type="text" pattern="[0-9]+">"#, true),
-        (r#"<input id="email" type="email" pattern=".+@example\.com">"#, true),
+    for field in [
+        r#"<input id="email" type="email" autocomplete="username">"#,
+        r#"<input id="email" type="url">"#,
+        r#"<input id="email" type="text" pattern="[0-9]+">"#,
+        r#"<input id="email" type="email" pattern=".+@example\.com">"#,
     ] {
         let (mut ui, _) = load(&page(field));
         ui.take_warnings();
         ui.focus(Some(id(&ui, "email")));
         let a = key(&mut ui, Key::Enter);
         assert!(a.iter().any(|a| &*a.name == "go" && a.event == "submit"), "{field}: {a:?}");
-        let w = ui.take_warnings();
-        assert_eq!(w.iter().any(|w| w.contains("without checking")), warns, "{field}: {w:?}");
+        assert_eq!(ui.take_warnings(), Vec::<String>::new(), "{field}");
     }
 }
 

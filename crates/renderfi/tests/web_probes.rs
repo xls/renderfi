@@ -383,6 +383,17 @@ const PROBES: &[Probe] = &[
         ],
     )
     .with(default_skin),
+    // the fields of a page have :valid, :invalid and :user-invalid as in Chromium (green: valid, red: invalid)
+    probe(
+        "form-validity.rfml",
+        600.0,
+        300.0,
+        &[
+            "#req bg = 0xff0000", "#req color = 0x000000", "#reqok bg = 0x008000", "#pat bg = 0x008000", "#email bg = 0xff0000", "#url bg = 0x008000", "#num bg = 0xff0000", "#step bg = 0x008000", "#short bg = 0x008000",
+            "#cb bg = 0xff0000",
+        ],
+    )
+    .then(type_in_fields),
     // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
     // is not read by the built-in checkbox: its theme variables are
     // --rf-*. No warning; the box keeps the light skin's accent.
@@ -1045,6 +1056,32 @@ fn press_outside_dialog(ui: &mut Ui, size: (f32, f32)) {
     let mut acts = touch(ui, size, Down, 2.0, 2.0);
     acts.extend(touch(ui, size, Up, 2.0, 2.0));
     assert!(!acts.iter().any(|a| a.event == "close"), "a press outside closes the dialog: {acts:?}");
+}
+
+/// Typing in form-validity.rfml: "12" into #pat is valid at once (no
+/// :user-invalid while it has the focus); #req typed in and emptied shows
+/// :user-invalid only once the focus left it.
+fn type_in_fields(ui: &mut Ui, (w, h): (f32, f32)) {
+    let key = |key| renderfi::Input::Key { key, pressed: true, mods: renderfi::Modifiers::default() };
+    let (pat, req) = (node(ui, "#pat").unwrap(), node(ui, "#req").unwrap());
+    ui.focus(Some(pat));
+    ui.input(key(renderfi::Key::End));
+    ui.input(key(renderfi::Key::Backspace));
+    ui.input(key(renderfi::Key::Backspace));
+    ui.input(renderfi::Input::Text("12".into()));
+    ui.update(w, h);
+    assert!(ui.matches(pat, ":valid").unwrap() && !ui.matches(pat, ":invalid").unwrap(), "#pat turns valid as the user types");
+    ui.focus(Some(req));
+    ui.input(renderfi::Input::Text("a".into()));
+    ui.update(w, h);
+    assert!(ui.matches(req, ":valid").unwrap(), "#req with text is valid");
+    ui.input(key(renderfi::Key::Backspace));
+    ui.update(w, h);
+    assert!(ui.matches(req, ":invalid").unwrap() && !ui.matches(req, ":user-invalid").unwrap(), "no :user-invalid while the user is in the field");
+    ui.focus(Some(pat));
+    ui.update(w, h);
+    assert!(ui.matches(req, ":user-invalid").unwrap(), "#req shows :user-invalid once the user left it");
+    assert!(!ui.matches(node(ui, "#email").unwrap(), ":user-invalid").unwrap(), "a field the user did not touch is not :user-invalid");
 }
 
 /// The default skin of rf-widgets (it gives `input` and `textarea` their look).
