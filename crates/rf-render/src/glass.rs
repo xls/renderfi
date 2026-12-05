@@ -36,10 +36,10 @@
 //! # The rim
 //!
 //! Without an `edge` the rim comes from the shape ([`edge`]). On a capsule
-//! or a circle (a bar, a search field, a round button) it is the whole
-//! radius: the lens covers the glass across its short side, the middle
-//! line is flat and clear, and what is behind is pulled and pressed
-//! toward the ends, like water. On a box whose corners are small next to
+//! or a circle (a bar, a search field, a round button) it is the band of
+//! [`BAND`] pixels, or [`CAPSULE_BAND`] of the radius on a large one:
+//! what is behind bends in one smooth arc toward the edge and the ends,
+//! like water, and the middle is clear and straight. On a box whose corners are small next to
 //! its side (a dialog, a menu, a sidebar) it is a thin band of [`BAND`]
 //! pixels (at most a quarter of the side). Shapes between the two move
 //! from one to the other. Without a `thickness` the lens is
@@ -94,9 +94,11 @@
 //! 1. **Refraction**: a ray from the eye goes straight down into the glass
 //!    and bends at the surface by Snell's law (index [`ETA`] = 1.5). It
 //!    leaves the bottom `tan(angle in - angle out) * h * thickness` pixels
-//!    further inside ([`bent`]), times `refraction` (0 to 1). The flat
-//!    middle is clear; the rim shows what is further inside, pressed
-//!    together toward the edge.
+//!    further inside ([`bent`]), times `refraction` (0 to 1) and times
+//!    [`taper`] (the slope `s` is tapered too), so the bend ends with no
+//!    kink at the end of the rim. The
+//!    flat middle is clear; the rim shows what is further inside,
+//!    pressed together toward the edge.
 //! 2. **Dispersion**: blue bends more than red, as in real glass: red
 //!    reads with the index `1.5 * (1 - SPREAD * dispersion)`, blue with
 //!    `1.5 * (1 + SPREAD * dispersion)`.
@@ -114,14 +116,15 @@
 //!    degrees above the surface. The specular is the Phong term
 //!    `max(R.z, 0)^12` (R: the light reflected on the normal, z: toward
 //!    the eye), less what the flat top reflects, so the middle stays
-//!    clear; it fades as `(1 - x)^2` toward the end of the rim, so a rim
+//!    clear; it fades as `(1 - x)^4` toward the end of the rim, so a rim
 //!    as wide as the glass (a capsule) has no line of light across its
 //!    middle. The rim is Schlick's Fresnel term `F0 + (1 - F0)(1 - N.z)^5`
 //!    (F0 = 0.04) above the flat top's F0: the silhouette glows, most
 //!    where it faces the light, less on the far side. Both are scaled by
 //!    `highlight`. Their colour is white mixed with the blurred backdrop
-//!    read along the normal ([`REFLECT`] times the thickness out): the
-//!    glass reflects what is around it. That is the same blurred picture,
+//!    read along the normal ([`REFLECT`] times the thickness out), over
+//!    white where it is transparent: the glass reflects what is around
+//!    it. That is the same blurred picture,
 //!    so a light that moves blurs nothing again. The bright rim blooms:
 //!    a soft white [`bloom`] of [`BLOOM_LIGHT`] times `highlight` on the
 //!    edge falls off as `(1 - t)^2` over a few pixels into the glass and
@@ -227,23 +230,28 @@ pub const BAND: f32 = 12.0;
 /// The derived rim of such a box is at most this part of its shorter side.
 pub const BAND_PER_SIDE: f32 = 0.25;
 /// How round a shape must be (its smallest radius over half its shorter
-/// side) for its derived rim to grow toward the whole radius: from the
-/// first number the rim moves from [`BAND`] to the radius, at the second
-/// it is the radius. A capsule and a circle are 1.
+/// side) for its derived rim to grow toward the rim of a capsule
+/// ([`CAPSULE_BAND`] of the radius): from the first number the rim moves
+/// from [`BAND`] to it, at the second it is that rim. A capsule and a
+/// circle are 1.
 pub const ROUND: [f32; 2] = [0.6, 0.95];
+/// The derived rim of a capsule or a circle is this part of its radius
+/// when that is wider than [`BAND`]: a band that bends, with a clear
+/// middle.
+pub const CAPSULE_BAND: f32 = 0.35;
 /// The derived height of the lens is this many times its rim (see
 /// [`fold_free`]).
-pub const LENS_PER_EDGE: f32 = 1.5;
+pub const LENS_PER_EDGE: f32 = 2.0;
 /// How much white the bloom of the rim adds on the edge for `highlight` 1
 /// (see the module text, step 6).
-pub const BLOOM_LIGHT: f32 = 0.6;
+pub const BLOOM_LIGHT: f32 = 0.8;
 /// How far the bloom reaches into the glass, in rims, kept in
 /// [`BLOOM_WIDTH`] (logical pixels). Outside the edge it reaches half as
 /// far.
-pub const BLOOM_PER_EDGE: f32 = 0.25;
+pub const BLOOM_PER_EDGE: f32 = 0.2;
 /// The least and the largest reach of the bloom into the glass, in
 /// logical pixels.
-pub const BLOOM_WIDTH: [f32; 2] = [1.5, 3.0];
+pub const BLOOM_WIDTH: [f32; 2] = [1.5, 5.0];
 /// The thickness the blur and the shadow of a glass are written for
 /// (a bar some 48 pixels high): see [`depth`].
 pub const REFERENCE_THICKNESS: f32 = 12.0;
@@ -440,9 +448,26 @@ impl Glass {
     }
 
     /// How far outside its shapes the glass reads the backdrop (logical
-    /// pixels): the reach of the spill, 0 for a glass that does not
-    /// spill. A renderer filters that much more of the backdrop.
+    /// pixels): the reach of the spill, and the most a rim that bends
+    /// outward (the bowl of `Concave` and `Lip`) reads out: at most the
+    /// height of the lens. A renderer filters that much more of the
+    /// backdrop, so every read is in the filtered picture and no read
+    /// lands on its clamped border (the CPU and the GPU blur that border
+    /// differently).
     pub fn reach(&self) -> f32 {
+        if self.presence <= 0.0 || self.shapes.is_empty() {
+            return 0.0;
+        }
+        let outward = match self.profile {
+            Profile::Concave | Profile::Lip => self.sizes().1 * self.refraction.clamp(0.0, 1.0),
+            Profile::Squircle | Profile::Circle => 0.0,
+        };
+        self.spill_reach().max(outward)
+    }
+
+    /// How far outside its shapes the glass reads the colour that spills
+    /// onto it (logical pixels), 0 for a glass that does not spill.
+    fn spill_reach(&self) -> f32 {
         if self.spill_amount() <= 0.0 || self.presence <= 0.0 {
             return 0.0;
         }
@@ -493,7 +518,8 @@ impl Glass {
                 _ => [0.0; 4],
             },
             presence,
-            spill: [self.spill_amount() * presence, self.reach() * k],
+            spill: [self.spill_amount() * presence, self.spill_reach() * k],
+            reach: self.reach() * k,
             bloom: [BLOOM_LIGHT * self.highlight.max(0.0) * presence, bloom[0] * k, bloom[1] * k],
         }
     }
@@ -589,14 +615,15 @@ pub fn thickness(side: f32) -> f32 {
 /// The derived rim of a glass whose smallest shape has the shorter side
 /// `side` and the roundness `round` (its smallest radius over half its
 /// side, 0 to 1): a band of [`BAND`] pixels (at most [`BAND_PER_SIDE`] of
-/// the side) on a box with small corners, the whole radius on a capsule
-/// or a circle, and between the two from [`ROUND`]`[0]` to `[1]`. (The
-/// glass then cuts it to its smallest corner.)
+/// the side) on a box with small corners; on a capsule or a circle
+/// [`CAPSULE_BAND`] of the radius where that is wider, reached between
+/// [`ROUND`]`[0]` and `[1]`. (The glass then cuts it to its smallest
+/// corner.)
 pub fn edge(side: f32, round: f32) -> f32 {
     let band = BAND.min(side * BAND_PER_SIDE);
     let t = ((round - ROUND[0]) / (ROUND[1] - ROUND[0])).clamp(0.0, 1.0);
     let t = t * t * (3.0 - 2.0 * t);
-    band + (round.clamp(0.0, 1.0) * side * 0.5 - band) * t
+    band + (round.clamp(0.0, 1.0) * side * 0.5 * CAPSULE_BAND - band).max(0.0) * t
 }
 
 /// How deep a glass of `thickness` (logical pixels) looks: the factor of
@@ -627,7 +654,7 @@ pub fn fold_free(kind: Profile, ratio: f32, eta: f32) -> f32 {
     }
     let g = |x: f32| {
         let [h, dh] = profile(kind, x);
-        bent(ratio * dh, eta) * h
+        bent(ratio * dh * taper(x), eta) * h * taper(x)
     };
     let (mut last_x, mut last) = (MIN_X, g(MIN_X));
     let mut steepest = 0.0f32;
@@ -679,6 +706,9 @@ pub struct Numbers {
     /// The spill: its strength (times the presence) and its reach in
     /// pixels (0 0: none). See the module text, step 8.
     pub spill: [f32; 2],
+    /// How far outside the shapes the glass reads, in pixels
+    /// ([`Glass::reach`]).
+    pub reach: f32,
     /// The bloom of the rim: the white it adds on the edge (times the
     /// presence), how far it reaches into the glass and out of it, in
     /// pixels. See the module text, step 6.
@@ -801,8 +831,19 @@ pub fn bent(s: f32, eta: f32) -> f32 {
 pub fn surface(n: &Numbers, depth: f32) -> (f32, f32, f32) {
     let x = if n.edge > 0.0 { (depth / n.edge).clamp(MIN_X, 1.0) } else { 1.0 };
     let [h, dh] = profile(n.profile, x);
-    let s = if x < 1.0 { dh * n.thickness / n.edge } else { 0.0 };
-    (x, s, h * n.thickness * n.refraction)
+    let s = if x < 1.0 { dh * n.thickness / n.edge * taper(x) } else { 0.0 };
+    (x, s, h * n.thickness * n.refraction * taper(x))
+}
+
+/// How much of the slope and of the path of a ray count at `x` on the
+/// rim: `1 - x^2`. The slope of the circle and the bowl ends at the end
+/// of the rim with a corner, so the bend and the light stopped there with
+/// a kink: lines behind a capsule broke where the rim ends, and a faint
+/// ring showed. With the taper both come to 0 with no kink, so a line
+/// bends in one smooth arc. Next to the edge, where the bend is
+/// strongest, it changes little.
+pub fn taper(x: f32) -> f32 {
+    1.0 - x * x
 }
 
 /// The distance from `q` to the edge of the rounded box `b` (x0 y0 x1 y1,
@@ -902,7 +943,7 @@ pub fn lights(n: &Numbers, normal: [f32; 3], seen: [f32; 2], x: f32) -> f32 {
     // (the specular stays next to the edge: a rim as wide as the glass
     // has no line of light across its middle)
     let near = (1.0 - x).clamp(0.0, 1.0);
-    n.highlight * (SPECULAR * near * near * specular(n, normal) + rim * rim_facing(n, seen))
+    n.highlight * (SPECULAR * near * near * near * near * specular(n, normal) + rim * rim_facing(n, seen))
 }
 
 /// How bright the rim is where it faces `seen` (the direction away from
@@ -983,10 +1024,13 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
     // the colour of the lights: white and what is around the glass
     let mut shine = [alpha; 3];
     if lit > 0.0 {
+        // (over white: where the backdrop is transparent the light is
+        // white, and a nearly transparent colour is not divided by its
+        // alpha, which the CPU and the GPU round apart)
         let env = straight(read(shift(-REFLECT * n.thickness * s * nz)));
-        let a = env[3].max(1e-4);
+        let clear = 1.0 - env[3].clamp(0.0, 1.0);
         for (c, e) in shine.iter_mut().zip(env) {
-            *c = alpha * (0.5 + 0.5 * (e / a).min(1.0));
+            *c = alpha * (0.5 + 0.5 * (e + clear).min(1.0));
         }
     }
     for (((c, t), l), s) in color.iter_mut().zip(n.tint).zip(shine).zip(spilled) {

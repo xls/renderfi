@@ -482,9 +482,6 @@ impl<U: WindowUi> AppWindow<U> {
             }
             // typed text only goes to a node that takes it (Ui::takes_text)
             pf::Event::Text { .. } if !self.ui.ui().takes_text() => Vec::new(),
-            // the system filled a field in, or the user typed in the
-            // system's own field for it (Window::set_autofill)
-            pf::Event::Autofill { field, text, selection, .. } => self.ui.ui_mut().autofill_input(renderfi::NodeId(*field), text, *selection),
             _ => {
                 let mut actions = map_event(event).map(|i| self.ui.input(i)).unwrap_or_default();
                 answer_drag(self.ui.ui(), &mut self.window, event);
@@ -1790,6 +1787,9 @@ pub fn map_event(event: &pf::Event) -> Option<Input> {
         pf::Event::Text { text, .. } => Input::Text(text.clone()),
         pf::Event::ImePreedit { text, .. } => Input::ImePreedit(text.clone()),
         pf::Event::ImeFinish { .. } => Input::ImeFinish,
+        // the system filled a field in, or the user typed in the system's
+        // own field for it (Window::set_autofill)
+        pf::Event::Autofill { field, text, selection, .. } => Input::Autofill { node: renderfi::NodeId(*field), text: text.clone(), selection: *selection },
         pf::Event::DragEnter { x, y, mimes, .. } => Input::DropEnter { x: *x, y: *y, mimes: mimes.clone() },
         pf::Event::DragMove { x, y, .. } => Input::DropMove { x: *x, y: *y },
         pf::Event::DragLeave { .. } | pf::Event::Drop { data: None, .. } => Input::DropLeave,

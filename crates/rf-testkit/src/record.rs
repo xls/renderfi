@@ -13,6 +13,7 @@
 //! text "hello"
 //! ime "ni"
 //! ime-finish
+//! autofill 4294967300 3 3 "ada"
 //! cancel
 //! drop-enter 40 60 "text/uri-list"
 //! drop-move 42 60
@@ -108,6 +109,11 @@ pub fn line(event: &Input) -> String {
         Input::Text(t) => format!("text {t:?}"),
         Input::ImePreedit(t) => format!("ime {t:?}"),
         Input::ImeFinish => "ime-finish".into(),
+        // `autofill <node> <start> <end> "text"` (`-` for no selection)
+        Input::Autofill { node, text, selection } => {
+            let sel = selection.map_or("- -".to_string(), |(a, b)| format!("{a} {b}"));
+            format!("autofill {} {sel} {text:?}", node.0)
+        }
         Input::PointerCancel => "cancel".into(),
         Input::DropEnter { x, y, mimes } => format!("drop-enter {x} {y}{}", mimes.iter().map(|m| format!(" {m:?}")).collect::<String>()),
         Input::DropMove { x, y } => format!("drop-move {x} {y}"),
@@ -211,6 +217,17 @@ pub fn parse(script: &str) -> Result<Vec<ScriptStep>, String> {
             "text" => Input::Text(quoted()?),
             "ime" => Input::ImePreedit(quoted()?),
             "ime-finish" => Input::ImeFinish,
+            "autofill" => {
+                let mut words = rest.splitn(4, ' ');
+                let mut word = || words.next().ok_or_else(|| bad("needs a node, a selection and a quoted text"));
+                let node = renderfi::NodeId(word()?.parse().map_err(|_| bad("not a node"))?);
+                let selection = match (word()?, word()?) {
+                    ("-", "-") => None,
+                    (a, b) => Some((a.parse().map_err(|_| bad("not a number"))?, b.parse().map_err(|_| bad("not a number"))?)),
+                };
+                let text = unquote(word()?).ok_or_else(|| bad("needs a quoted text"))?;
+                Input::Autofill { node, text, selection }
+            }
             "cancel" => Input::PointerCancel,
             "drop-leave" => Input::DropLeave,
             "drop-move" => {
@@ -348,6 +365,8 @@ mod tests {
             Input::Text("a \"b\"\n\u{1F600}".into()),
             Input::ImePreedit("ni".into()),
             Input::ImeFinish,
+            Input::Autofill { node: renderfi::NodeId(4294967300), text: "ada \"b\"".into(), selection: Some((3, 3)) },
+            Input::Autofill { node: renderfi::NodeId(7), text: String::new(), selection: None },
             Input::PointerLeave,
             Input::PointerCancel,
             Input::DropEnter { x: 1.0, y: 2.0, mimes: vec!["text/uri-list".into(), "text/plain;charset=utf-8".into()] },

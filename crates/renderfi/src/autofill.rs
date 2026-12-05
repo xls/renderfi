@@ -131,7 +131,18 @@ impl Ui {
     /// when it is not the edited one, or when more than one character came
     /// at once (a saved login, a code from a message; the system does not
     /// say who put the text there, so a paste counts too).
+    ///
+    /// It is the same as `ui.input(Input::Autofill { .. })`. An app loop
+    /// whose input goes through its own code first (rf-app's
+    /// `WindowUi::input`) gives it as that [`Input`](crate::Input), so the
+    /// actions reach that code as a typed key's do.
     pub fn autofill_input(&mut self, node: NodeId, text: &str, selection: Option<(usize, usize)>) -> Vec<Action> {
+        self.input(crate::Input::Autofill { node, text: text.to_string(), selection })
+    }
+
+    /// `Input::Autofill` (see [`Ui::autofill_input`]): the change of the
+    /// field. `Ui::input` then does the rest, as for any event.
+    pub(crate) fn autofill_edit(&mut self, node: NodeId, text: &str, selection: Option<(usize, usize)>) -> Vec<Action> {
         // (a read-only field is the system's to read, not to fill in)
         if !matches!(self.autofill_field(node), Some((_, false))) {
             return Vec::new();
@@ -177,13 +188,6 @@ impl Ui {
                 self.frame.repaint();
             }
         }
-        // as `Ui::input` does with what an event gave
-        self.sync_two_way();
-        self.route_component_actions(&mut out);
-        if self.html.is_some() {
-            self.html_actions(&mut out);
-        }
-        self.filter_actions(&mut out);
         out
     }
 
