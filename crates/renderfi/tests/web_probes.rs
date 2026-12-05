@@ -1028,6 +1028,14 @@ const PROBES: &[Probe] = &[
     // a class that adds a transition and the new value in one update starts that transition (Chromium:
     // #a [50 0], #b [0 30], #c [50 60] at 50 ms of 100 ms)
     probe("transition-added-with-the-value.rfml", 300.0, 200.0, &["#a sx = 50", "#a sy = 0", "#b sx = 0", "#b sy = 30", "#c sx = 50", "#c sy = 60"]).with(classes_before).then(classes_change),
+    // an absolute box placed against a grid or flex box above its parent: the alignment between both
+    // insets, a percent of the containing block, no clip by the parent (Chromium, see the file)
+    probe(
+        "abs-both-insets-in-far-block.rfml",
+        400.0,
+        400.0,
+        &["#a rect = 140 190 40 20", "#b rect = 20 40 150 10", "#c rect = 270 70 30 10", "#d rect = 270 260 40 20", "#e rect = 10 220 75 50", "pixel 160 200 = 0xff0000", "top 160 200 = #a", "pixel 100 45 = 0x0000ff"],
+    ),
     probe("svg-filter-liquid-glass.rfml", 440.0, 200.0, &["no warnings", "pixel 10 10 = 0x1040a0", "pixel 30 100 = 0xf0c020", "pixel 50 100 = 0xf0c020", "pixel 70 100 = 0xf0c020", "pixel 90 100 = 0x1040a0", "pixel 100 100 = 0xf0c020", "pixel 110 100 = 0xf0c020", "pixel 130 100 = 0x1040a0", "pixel 150 100 = 0x1040a0", "pixel 170 100 = 0x1040a0", "pixel 175 100 = 0x1040a0", "mean 20 40 160 120 ~ 0x7d7e62 4", "mean 240 40 160 120 ~ 0x949674 4", "mean 250 50 60 40 ~ 0x949572 6", "mean 330 110 60 40 ~ 0x788581 6"]),
 ];
 
