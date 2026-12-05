@@ -475,7 +475,9 @@ fn hash_glass(h: &mut Hash128, glass: &crate::Glass) {
     h.f32s(glass.edge, glass.dispersion);
     h.f32s(glass.highlight, glass.light);
     h.f32s(glass.adapt, glass.shade);
+    h.f32s(glass.thickness.unwrap_or(-1.0), 0.0);
     h.u32s(glass.tint, glass.shapes.len() as u32);
+    h.u32s(glass.profile.code() as u32, 0);
 }
 
 /// A record that reads the pixels drawn before it: a `Cmd::Backdrop`, or

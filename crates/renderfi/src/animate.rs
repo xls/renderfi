@@ -1162,6 +1162,15 @@ static FIELDS: &[Field] = &[
         },
     },
     Field {
+        name: "glass-thickness",
+        get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().thickness.unwrap_or(0.0)),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.paint.effects_mut().glass_mut().thickness = Some(x.max(0.0));
+            }
+        },
+    },
+    Field {
         name: "glass-adapt",
         get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().adapt),
         set: |s, v| {
@@ -1437,6 +1446,7 @@ fn is_layout(field: usize) -> bool {
             | "glass-dispersion"
             | "glass-highlight"
             | "glass-light-angle"
+            | "glass-thickness"
             | "glass-tint"
             | "glass-adapt"
             | "glass-shade"

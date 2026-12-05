@@ -886,18 +886,24 @@ pub use crate::clip_path::{BasicShape, ClipBoxes, ClipPart, ClipPath, ClipShape,
 /// The glass material of a node (`material: liquid-glass` and the
 /// `glass-` properties). These are properties of renderfi: the web has no
 /// standard for them. The renderer computes the glass from the node's
-/// rounded box: it bends, blurs (`backdrop-filter`) and tints what is
-/// behind the box and puts a highlight on its edge.
+/// rounded box: its curved rim bends what is behind the box like a lens,
+/// it blurs (`backdrop-filter`) and tints it and puts a highlight on its
+/// edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlassStyle {
     /// `material: liquid-glass`. False: the node only holds values of
     /// `glass-` properties (or is a group, see `merge`).
     pub on: bool,
-    /// `glass-refraction`: how far the rim bends what is behind it, as a
-    /// part of `edge` (0 to 1).
+    /// `glass-refraction`: how much the rim bends what is behind it, as a
+    /// part of what real glass does (0 to 1).
     pub refraction: f32,
-    /// `glass-edge`: the width of the rim that bends, in px.
+    /// `glass-edge`: the width of the curved rim that bends, in px.
     pub edge: f32,
+    /// `glass-profile`: the shape of the rim in a cut through the glass.
+    pub profile: GlassProfile,
+    /// `glass-thickness`: how high the glass is, in px. `None` is `auto`:
+    /// derived from the size of the box.
+    pub thickness: Option<f32>,
     /// `glass-dispersion`: how far red and blue part at the rim (0 to 1).
     pub dispersion: f32,
     /// `glass-highlight`: the strength of the bright line on the edge.
@@ -927,9 +933,36 @@ pub fn parse_angle(text: &str) -> Option<f32> {
     crate::style::parse_angle(text.trim())
 }
 
+/// The shape of the rim of a glass (`glass-profile`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlassProfile {
+    /// `squircle`: fast up at the edge, flat early.
+    #[default]
+    Squircle,
+    /// `circle`: a quarter circle.
+    Circle,
+    /// `concave`: a bowl, high on the edge.
+    Concave,
+    /// `lip`: a squircle that turns into a bowl.
+    Lip,
+}
+
 impl Default for GlassStyle {
     fn default() -> GlassStyle {
-        GlassStyle { on: false, refraction: 0.5, edge: 12.0, dispersion: 0.15, highlight: 0.6, light: -45.0, tint: None, adapt: 0.5, shade: 0.25, merge: None }
+        GlassStyle {
+            on: false,
+            refraction: 1.0,
+            edge: 12.0,
+            profile: GlassProfile::Squircle,
+            thickness: None,
+            dispersion: 0.15,
+            highlight: 0.6,
+            light: -45.0,
+            tint: None,
+            adapt: 0.5,
+            shade: 0.25,
+            merge: None,
+        }
     }
 }
 
@@ -961,6 +994,22 @@ impl GlassStyle {
                 self.edge = if unset { d.edge } else { crate::style::px_percent(text).filter(|(px, percent)| *percent == 0.0 && *px >= 0.0).map(|(px, _)| px).ok_or_else(|| format!("glass-edge: '{text}' is not a length"))? }
             }
             "glass-light-angle" => self.light = if unset { d.light } else { crate::style::parse_angle(text).ok_or_else(|| format!("glass-light-angle: '{text}' is not an angle"))? },
+            "glass-profile" => {
+                self.profile = match text.to_ascii_lowercase().as_str() {
+                    "" | "squircle" => GlassProfile::Squircle,
+                    "circle" => GlassProfile::Circle,
+                    "concave" => GlassProfile::Concave,
+                    "lip" => GlassProfile::Lip,
+                    _ => return Err(format!("glass-profile: '{text}' is not squircle, circle, concave or lip")),
+                }
+            }
+            "glass-thickness" => {
+                self.thickness = if unset || text.eq_ignore_ascii_case("auto") {
+                    None
+                } else {
+                    Some(crate::style::px_percent(text).filter(|(px, percent)| *percent == 0.0 && *px >= 0.0).map(|(px, _)| px).ok_or_else(|| format!("glass-thickness: '{text}' is not auto or a length"))?)
+                }
+            }
             "glass-tint" => {
                 self.tint = if unset || text.eq_ignore_ascii_case("auto") {
                     None

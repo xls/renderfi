@@ -1,8 +1,8 @@
 /* Liquid Glass: renderfi's glass material (`material: liquid-glass` and
    the `glass-` properties; they are not CSS of the web). Each glass is
-   computed on the GPU from its rounded box: the rim bends what is behind
-   it, backdrop-filter blurs it, a tint keeps the text readable, and the
-   edge has a bright line toward the light. The feed behind the glass is
+   computed on the GPU from its rounded box: the curved rim bends what is
+   behind it like a lens, backdrop-filter blurs it, a tint keeps the text
+   readable, and the edge has a bright line toward the light. The feed behind the glass is
    CSS art and a picture, and it scrolls by itself. */
 .e-liquid .scene { width: 620; height: 320; border-radius: 18; overflow: hidden; background-color: #0b1020 }
 .e-liquid .feed { position: absolute; left: 0; top: 0; width: 620; height: 320; overflow: hidden }
@@ -53,9 +53,9 @@
 .e-liquid .tab.on { background-color: #ffffff33; color: #ffffff }
 .e-liquid .tab.on text { color: #ffffff }
 
-/* a clear lens: no blur and no tint, a wide rim that bends a lot */
+/* a clear lens: no blur and no tint, a wide round rim that bends a lot */
 .e-liquid .lens { position: absolute; left: 30; top: 110; width: 110; height: 110; border-radius: 55;
-  glass-edge: 34px; glass-refraction: 1; glass-dispersion: 0.4; glass-tint: none; glass-adapt: 0;
+  glass-edge: 34px; glass-profile: circle; glass-refraction: 1; glass-dispersion: 0.4; glass-tint: none; glass-adapt: 0;
   animation: e-liquid-light 10s linear infinite, e-liquid-float 7s ease-in-out infinite alternate }
 
 @keyframes e-liquid-roll { from { translate: 0 0 } to { translate: 0 -100px } }

@@ -1280,7 +1280,7 @@ fn shape(x: f32, y: f32, w: f32, h: f32, radius: f32) -> rf_render::GlassShape {
 /// the two round buttons of the group are apart. `light`: where the light
 /// comes from, in degrees.
 fn glass_scene(fonts: &FontCollection, font: FontId, gap: f32, light: f32, key: Option<u64>) -> DisplayList {
-    use rf_render::Glass;
+    use rf_render::{Glass, GlassProfile};
     let mut dl = DisplayList::new();
     stripes(&mut dl, Rect::new(0.0, 0.0, 380.0, 240.0));
     dl.glyphs(0xFF00_0000, text(fonts, font, "Behind the glass, behind the glass", 10.0, 70.0, 22.0));
@@ -1291,16 +1291,16 @@ fn glass_scene(fonts: &FontCollection, font: FontId, gap: f32, light: f32, key: 
     // two round buttons and a pill that flow together: no blur, so the
     // refraction and the dispersion show what is behind, bent
     let group = vec![shape(40.0, 110.0, 60.0, 60.0, 30.0), shape(100.0 + gap, 110.0, 60.0, 60.0, 30.0), shape(60.0, 176.0, 120.0, 36.0, 18.0)];
-    dl.glass(Glass { shapes: group, merge: 28.0, refraction: 0.8, edge: 16.0, dispersion: 0.3, light, cache: key.map(|k| k + 1), ..Glass::default() });
-    // corners that differ, edges inside pixels, a dark tint
+    dl.glass(Glass { shapes: group, merge: 28.0, refraction: 0.8, edge: 16.0, profile: GlassProfile::Circle, dispersion: 0.3, light, cache: key.map(|k| k + 1), ..Glass::default() });
+    // corners that differ, edges inside pixels, a dark tint, a lip
     let odd = rf_render::GlassShape { rect: Rect::new(240.4, 30.7, 110.2, 80.5), radii: [0.0, 12.0, 40.0, 6.0] };
-    dl.glass(Glass { shapes: vec![odd], filter: filter([FilterOp::Blur(3.0)]), tint: 0x5010_1418, adapt: 0.4, highlight: 1.0, shade: 0.5, light, ..Glass::default() });
+    dl.glass(Glass { shapes: vec![odd], filter: filter([FilterOp::Blur(3.0)]), tint: 0x5010_1418, adapt: 0.4, highlight: 1.0, shade: 0.5, light, profile: GlassProfile::Lip, thickness: Some(10.0), ..Glass::default() });
     // turned and larger, with a filter that is only a colour matrix
     dl.push_transform(around(300.0, 170.0, 20.0, 1.2), false);
     dl.glass(Glass { shapes: vec![shape(250.0, 140.0, 100.0, 50.0, 14.0), shape(262.0, 196.0, 40.0, 24.0, 12.0)], merge: 12.0, filter: filter([FilterOp::Color(ColorMatrix::saturate(2.0))]), light, ..Glass::default() });
     dl.pop_transform();
     // partly outside the target, and cut by a round clip
-    dl.glass(Glass { shapes: vec![shape(-30.0, 210.0, 120.0, 80.0, 20.0)], filter: frost.clone(), light, ..Glass::default() });
+    dl.glass(Glass { shapes: vec![shape(-30.0, 210.0, 120.0, 80.0, 20.0)], filter: frost.clone(), light, profile: GlassProfile::Concave, ..Glass::default() });
     dl.push_clip(Rect::new(200.0, 215.0, 70.0, 40.0), 12.0);
     dl.glass(Glass { shapes: vec![shape(180.0, 205.0, 160.0, 70.0, 30.0)], filter: frost, refraction: 1.0, light, ..Glass::default() });
     dl.pop_clip();

@@ -7,8 +7,8 @@
    bar, tool bars, tab strips and segmented controls have renderfi's glass
    material (`material: liquid-glass`, see docs/guide/css.md, Liquid
    glass). `material` and the `glass-` properties are not CSS of the web.
-   The rim of the glass bends what is behind it and has a bright line
-   toward the light; a tint that adapts to the backdrop keeps the text
+   The curved rim of the glass bends what is behind it like a lens and has
+   a bright line toward the light; a tint that adapts to the backdrop keeps the text
    readable. The backdrop-filter that Harbor gives each part is the blur
    of its glass.
 

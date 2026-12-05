@@ -1496,6 +1496,47 @@ vec4 glass_read(vec2 at, Clip e) {
     return pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, true, ivec2(e.cut.xy));
 }
 
+// The height of the rim's profile `kind` at `x` (0 on the edge, 1 at the
+// end of the rim) and its slope: 0 squircle, 1 circle, 2 concave, 3 lip
+// (rf-render/src/glass.rs, `profile`).
+vec2 glass_profile(float kind, float x_in) {
+    float x = clamp(x_in, 0.001, 1.0);
+    float a = 1.0 - x;
+    float a3 = a * a * a;
+    float h = sqrt(sqrt(1.0 - a3 * a));
+    vec2 squircle = vec2(h, a3 / (h * h * h));
+    float c = sqrt(1.0 - a * a);
+    vec2 bowl = vec2(1.0 - c, -a / c);
+    if (kind < 0.5) {
+        return squircle;
+    }
+    if (kind < 1.5) {
+        return vec2(c, a / c);
+    }
+    if (kind < 2.5) {
+        return bowl;
+    }
+    float t = x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+    float dt = 30.0 * x * x * a * a;
+    return vec2(squircle.x + (bowl.x - squircle.x) * t, squircle.y + (bowl.y - squircle.y) * t + (bowl.x - squircle.x) * dt);
+}
+
+// How far a ray straight down moves sideways per pixel of glass of the
+// index `eta` after a surface of slope `s` (Snell's law).
+float glass_bent(float s, float eta) {
+    float sin_in = s / sqrt(1.0 + s * s);
+    float sin_out = sin_in / eta;
+    float tan_out = sin_out / sqrt(1.0 - sin_out * sin_out);
+    return (s - tan_out) / (1.0 + s * tan_out);
+}
+
+// A read `inside` pixels further inside along `n`, as a device offset.
+vec2 glass_shift(vec2 n, float inside, vec4 inv) {
+    vec2 local = n * -inside;
+    float det = inv.x * inv.w - inv.z * inv.y;
+    return vec2(inv.w * local.x - inv.z * local.y, inv.x * local.y - inv.y * local.x) / det;
+}
+
 vec4 glass(vec2 p, uint flags) {
     uint index = uint(v_texel.x);
     Clip e = clips[index];
@@ -1541,18 +1582,24 @@ vec4 glass(vec2 p, uint flags) {
         below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, ivec2(e.cut.zw));
     }
     vec2 seen = g / g_len;
+    // the surface: where on the rim, its slope, and the path through the glass
     float edge = numbers.bounds.y;
-    float u = edge > 0.0 ? 1.0 - clamp(-dist / edge, 0.0, 1.0) : 0.0;
-    float bend = u * u;
-    // the way inside, in device pixels
-    vec2 local = n * (-numbers.bounds.x * bend);
-    float det = inv.x * inv.w - inv.z * inv.y;
-    vec2 shift = vec2(inv.w * local.x - inv.z * local.y, inv.x * local.y - inv.y * local.x) / det;
-    vec4 color = glass_read(p + shift, e);
+    float thickness = numbers.bounds.w;
+    float x = 1.0;
+    if (edge > 0.0) {
+        x = clamp(-dist / edge, 0.001, 1.0);
+    }
+    vec2 hs = glass_profile(numbers.transform.w, x);
+    float s = 0.0;
+    if (x < 1.0) {
+        s = hs.y * thickness / edge;
+    }
+    float path = hs.x * thickness * numbers.bounds.x;
+    vec4 color = glass_read(p + glass_shift(n, glass_bent(s, 1.5) * path, inv), e);
     float spread = numbers.bounds.z;
-    if (spread > 0.0 && bend > 0.0) {
-        vec4 red = glass_read(p + shift * (1.0 + spread), e);
-        vec4 blue = glass_read(p + shift * (1.0 - spread), e);
+    if (spread > 0.0 && x < 1.0) {
+        vec4 red = glass_read(p + glass_shift(n, glass_bent(s, 1.5 * (1.0 - 0.3 * spread)) * path, inv), e);
+        vec4 blue = glass_read(p + glass_shift(n, glass_bent(s, 1.5 * (1.0 + 0.3 * spread)) * path, inv), e);
         color = vec4(red.r, color.g, blue.b, color.a);
     }
     if ((flags & FLAG_MATRIX) != 0u) {
@@ -1561,11 +1608,13 @@ vec4 glass(vec2 p, uint flags) {
     vec3 weights = vec3(0.2126, 0.7152, 0.0722);
     vec4 tint = numbers.round_rect;
     float amount = clamp(tint.a + numbers.local.x * abs(dot(color.rgb, weights) - dot(tint.rgb, weights) * color.a), 0.0, 1.0);
+    float u = 1.0 - x;
+    float bend = u * u;
     float facing = dot(seen, numbers.transform.xy);
     float shade = 1.0 - numbers.local.z * bend * (0.6 - 0.4 * facing);
     float toward = max(facing, 0.0);
     float away = max(-facing, 0.0);
-    float rim = clamp(1.0 + dist / numbers.bounds.w, 0.0, 1.0);
+    float rim = clamp(1.0 + dist / numbers.rest.x, 0.0, 1.0);
     float glow = numbers.local.y * (rim * rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away) + 0.3 * bend * toward);
     vec3 lit = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * color.a, vec3(color.a));
     return mix(below, vec4(lit, color.a), cover);

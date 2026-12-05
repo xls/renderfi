@@ -2,7 +2,7 @@
 //! renderer that uses it.
 
 use crate::effect::{ColorMatrix, FilterOp, filter};
-use crate::glass::{Glass, GlassShape, MAX_SHAPES, Numbers, bend, box_field, field, half_plane_coverage, pixel, smooth_union};
+use crate::glass::{ETA, Glass, GlassShape, MAX_SHAPES, Numbers, Profile, SPREAD, bent, box_field, field, half_plane_coverage, pixel, profile, smooth_union, surface};
 use crate::{DamageTracker, DisplayList, Fill, Rect};
 
 fn near(a: f32, b: f32) -> bool {
@@ -124,22 +124,134 @@ fn two_shapes_flow_together_and_part() {
 }
 
 #[test]
-fn the_rim_bends_and_the_middle_is_clear() {
-    assert_eq!(bend(0.0, 12.0), 1.0);
-    assert_eq!(bend(12.0, 12.0), 0.0);
-    assert_eq!(bend(40.0, 12.0), 0.0);
-    assert!(near(bend(6.0, 12.0), 0.25));
-    // outside the shape it does not grow, and no rim bends nothing
-    assert_eq!(bend(-3.0, 12.0), 1.0);
-    assert_eq!(bend(3.0, 0.0), 0.0);
-    // it falls all the way, and ends with no kink
-    let mut last = 1.0;
-    for i in 1..=120 {
-        let b = bend(i as f32 * 0.1, 12.0);
-        assert!(b < last, "{i}");
+fn the_profiles_rise_and_end_flat() {
+    for kind in [Profile::Squircle, Profile::Circle, Profile::Concave, Profile::Lip] {
+        // the slope is the derivative of the height
+        for i in 1..99 {
+            let x = i as f32 / 100.0;
+            let e = 1e-3;
+            let numeric = (profile(kind, x + e)[0] - profile(kind, x - e)[0]) / (2.0 * e);
+            let [_, dh] = profile(kind, x);
+            assert!((numeric - dh).abs() < 0.02 * (1.0 + dh.abs()), "{kind:?} at {x}: {numeric} and {dh}");
+        }
+        // flat at the end of the rim, and no jump to the flat middle
+        let [end, slope] = profile(kind, 1.0);
+        assert_eq!(slope, 0.0, "{kind:?}");
+        assert!((profile(kind, 0.999)[0] - end).abs() < 1e-3 && profile(kind, 0.999)[1].abs() < 0.01, "{kind:?}");
+        assert_eq!(profile(kind, 3.0), profile(kind, 1.0), "{kind:?}: beyond the rim it stays flat");
+    }
+    // the squircle: (1 - (1 - x)^4)^(1/4), from 0 to 1, rising all the way
+    // with a slope that falls; steeper on the edge than the circle
+    for (x, h) in [(0.5f32, (1.0f32 - 0.0625).powf(0.25)), (0.1, (1.0f32 - 0.6561).powf(0.25))] {
+        assert!(near(profile(Profile::Squircle, x)[0], h), "{x}");
+    }
+    assert!(profile(Profile::Squircle, 0.0)[0] < 0.3 && near(profile(Profile::Squircle, 1.0)[0], 1.0));
+    assert!(profile(Profile::Squircle, 0.05)[0] > profile(Profile::Circle, 0.05)[0]);
+    let (mut h, mut s) = (0.0, f32::MAX);
+    for i in 0..=100 {
+        let [nh, ns] = profile(Profile::Squircle, i as f32 / 100.0);
+        assert!(nh >= h && ns <= s, "{i}");
+        (h, s) = (nh, ns);
+    }
+    // the bowl is high on the edge; the lip rises and falls back
+    assert!(profile(Profile::Concave, 0.0)[0] > 0.9 && profile(Profile::Concave, 0.5)[1] < 0.0 && profile(Profile::Concave, 1.0)[0] == 0.0);
+    assert!(profile(Profile::Lip, 0.2)[1] > 0.0 && profile(Profile::Lip, 0.8)[1] < 0.0 && profile(Profile::Lip, 0.4)[0] > 0.5);
+}
+
+#[test]
+fn snell_bends_toward_the_normal() {
+    // a flat surface does not bend; a steeper one bends more, but never
+    // past the limit of an endless slope (90 degrees in, 41.8 out)
+    assert_eq!(bent(0.0, ETA), 0.0);
+    let limit = (90.0f32 - (1.0 / ETA).asin().to_degrees()).to_radians().tan();
+    let mut last = 0.0;
+    for i in 1..200 {
+        let b = bent(i as f32 * 0.1, ETA);
+        assert!(b > last && b < limit, "{i}: {b}");
         last = b;
     }
-    assert!(bend(11.9, 12.0) < 1e-4);
+    // 45 degrees: out at asin(sin 45 / 1.5)
+    let out = (std::f32::consts::FRAC_1_SQRT_2 / ETA).asin();
+    assert!(near(bent(1.0, ETA), (std::f32::consts::FRAC_PI_4 - out).tan()));
+    // a surface that falls bends the other way; a higher index bends more
+    assert!(near(bent(-1.0, ETA), -bent(1.0, ETA)));
+    assert!(bent(1.0, 1.6) > bent(1.0, 1.5) && bent(1.0, 1.5) > bent(1.0, 1.4));
+}
+
+#[test]
+fn the_rim_bends_and_the_middle_is_clear() {
+    let n = Glass { edge: 12.0, thickness: Some(14.0), ..one_box() }.numbers(1.0, true);
+    let offset = |depth: f32| {
+        let (_, s, path) = surface(&n, depth);
+        bent(s, ETA) * path
+    };
+    // the flat middle: no bend at all
+    for depth in [12.0, 13.0, 30.0] {
+        assert_eq!(offset(depth), 0.0, "{depth}");
+    }
+    // the largest bend is close to the edge, then it falls all the way
+    // to the end of the rim with no jump
+    let steps: Vec<f32> = (0..=240).map(|i| offset(i as f32 * 0.05)).collect();
+    let (top, most) = steps.iter().enumerate().fold((0, 0.0f32), |(i, m), (j, &v)| if v > m { (j, v) } else { (i, m) });
+    assert!(top as f32 * 0.05 < 1.0 && most > 4.0 && most < 14.0, "{top} {most}");
+    for pair in steps[top..].windows(2) {
+        assert!(pair[1] <= pair[0] && pair[0] - pair[1] < 0.5, "{pair:?}");
+    }
+    assert!(offset(11.95) < 0.01);
+    // glass-refraction scales it; no thickness or no rim: flat
+    let half = Glass { refraction: 0.5, ..Glass { edge: 12.0, thickness: Some(14.0), ..one_box() } }.numbers(1.0, true);
+    let (_, s, path) = surface(&half, 1.0);
+    assert!(near(bent(s, ETA) * path, offset(1.0) * 0.5));
+    for flat in [Glass { thickness: Some(0.0), ..one_box() }, Glass { edge: 0.0, ..one_box() }] {
+        let (_, s, _) = surface(&flat.numbers(1.0, true), 1.0);
+        assert_eq!(s, 0.0);
+    }
+    // dispersion: blue bends more than green, green more than red
+    let (_, s, _) = surface(&n, 1.0);
+    assert!(bent(s, ETA * (1.0 + SPREAD * 0.5)) > bent(s, ETA) && bent(s, ETA) > bent(s, ETA * (1.0 - SPREAD * 0.5)));
+}
+
+#[test]
+fn stripes_behind_a_pill_are_pressed_toward_the_rim() {
+    // a pill of 200 x 56 over vertical stripes 1 pixel wide; the backdrop
+    // as it is (no blur), no lights, no tint
+    let pill = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 200.0, 56.0), radii: [28.0; 4] }], highlight: 0.0, shade: 0.0, dispersion: 0.0, ..Glass::default() };
+    let n = numbers(&pill);
+    let boxes = pill.boxes((0.0, 0.0), 1.0);
+    let stripe = |x: f32| if x.rem_euclid(2.0) < 1.0 { 0.0 } else { 1.0 };
+    let seen = |x: f32| pixel(&n, &boxes, [x, 28.0], PLAIN, None, |shift| [stripe(x + shift[0]), (x + shift[0]) / 200.0, 0.0, 1.0]).0;
+    // the middle is unchanged
+    for i in 0..400 {
+        let x = n.edge + 0.1 + i as f32 * 0.4;
+        if x > 200.0 - n.edge - 0.1 {
+            break;
+        }
+        assert_eq!(seen(x)[0], stripe(x), "{x}");
+    }
+    // the rim shows what is further inside, never what is outside
+    let changes = |from: f32, to: f32| {
+        let (mut count, mut last) = (0, seen(from)[0]);
+        let mut x = from;
+        while x < to {
+            x += 0.01;
+            let now = seen(x)[0];
+            count += (now != last) as u32;
+            last = now;
+        }
+        count
+    };
+    for i in 1..120 {
+        let x = i as f32 * 0.1;
+        assert!(seen(x)[1] * 200.0 >= x - 1e-3, "{x}");
+    }
+    // The rim is a lens: what lies under its first pixel and a little
+    // further in is pressed into that pixel (more stripes than are under
+    // it), and the rest of the rim spreads out what lies just inside it
+    // (fewer stripes than are under it).
+    assert!(changes(0.0, 1.0) >= 3, "{} stripes in the first pixel", changes(0.0, 1.0));
+    assert!((changes(1.0, n.edge) as f32) < n.edge - 2.0, "{}", changes(1.0, n.edge));
+    // the same on the right side, mirrored
+    assert!(seen(200.0 - 1.0)[1] * 200.0 < 199.0);
 }
 
 #[test]
@@ -170,8 +282,15 @@ const PLAIN: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 fn the_numbers_of_a_glass() {
     let glass = Glass { refraction: 0.5, edge: 12.0, light: 90.0, tint: 0x80FF_8000, ..one_box() };
     let n = glass.numbers(2.0, true);
-    assert_eq!((n.edge, n.refraction, n.rim, n.merge), (24.0, 12.0, 3.0, 0.0));
+    assert_eq!((n.edge, n.refraction, n.merge, n.profile), (24.0, 0.5, 0.0, Profile::Squircle));
     assert!(near(n.light[0], 1.0) && near(n.light[1], 0.0), "light from the right: {:?}", n.light);
+    assert_eq!(n.rim, 3.0);
+    // the thickness: a quarter of the shorter side (60), from 4 to 24 pixels
+    assert_eq!(n.thickness, 30.0);
+    assert_eq!(Glass { thickness: Some(5.0), ..one_box() }.numbers(2.0, true).thickness, 10.0);
+    let big = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 400.0, 300.0), radii: [0.0; 4] }], ..Glass::default() };
+    let tiny = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 10.0, 10.0), radii: [0.0; 4] }], ..Glass::default() };
+    assert_eq!((numbers(&big).thickness, numbers(&tiny).thickness), (24.0, 4.0));
     assert!(near(n.tint[0], 1.0) && near(n.tint[1], 128.0 / 255.0) && n.tint[2] == 0.0 && near(n.tint[3], 128.0 / 255.0));
     // light from the top: up is -y
     let up = Glass { light: 0.0, ..one_box() }.numbers(1.0, true);
@@ -206,8 +325,12 @@ fn a_pixel_of_glass() {
             [v, v, v, 1.0]
         }
     };
-    let plain = Glass { highlight: 0.0, shade: 0.0, dispersion: 0.0, refraction: 0.5, edge: 10.0, ..one_box() };
+    let plain = Glass { highlight: 0.0, shade: 0.0, dispersion: 0.0, edge: 10.0, thickness: Some(8.0), ..one_box() };
     let n = numbers(&plain);
+    // how far the rim reads inside, 2 pixels inside the edge
+    let (_, s, path) = surface(&n, 2.0);
+    let inside = |eta: f32| bent(s, eta) * path;
+    assert!(inside(ETA) > 1.0, "{}", inside(ETA));
     // the middle: the backdrop as it is, the pixel all inside
     let (c, cover) = pixel(&n, &boxes, [50.5, 30.5], PLAIN, None, read_at([50.5, 30.5]));
     assert!(cover == 1.0 && near(c[0], 0.505) && c[3] == 1.0, "{c:?} {cover}");
@@ -215,16 +338,19 @@ fn a_pixel_of_glass() {
     assert_eq!(pixel(&n, &boxes, [120.5, 30.5], PLAIN, None, read_at([120.5, 30.5])).1, 0.0);
     // half a pixel on the left edge
     assert!(near(pixel(&n, &boxes, [0.0, 30.5], PLAIN, None, read_at([0.0, 30.5])).1, 0.5));
-    // 2 pixels inside the left edge: read 0.5 * 10 * (1 - 2 / 10)^2 = 3.2 pixels further inside
+    // 2 pixels inside the left edge: read further right
     let (c, _) = pixel(&n, &boxes, [2.0, 30.5], PLAIN, None, read_at([2.0, 30.5]));
-    assert!(near(c[0], 0.052), "{c:?}");
+    assert!(near(c[0], (2.0 + inside(ETA)) / 100.0), "{c:?}");
     // and from the right edge to the left
     let (c, _) = pixel(&n, &boxes, [98.0, 30.5], PLAIN, None, read_at([98.0, 30.5]));
-    assert!(near(c[0], 0.948), "{c:?}");
-    // dispersion: red from further inside than green, blue from less far
+    assert!(near(c[0], (98.0 - inside(ETA)) / 100.0), "{c:?}");
+    // dispersion: blue from further inside than green, red from less far
     let split = Glass { dispersion: 0.5, ..plain.clone() };
     let (c, _) = pixel(&numbers(&split), &boxes, [2.0, 30.5], PLAIN, None, read_at([2.0, 30.5]));
-    assert!(near(c[0], 0.068) && near(c[1], 0.052) && near(c[2], 0.036), "{c:?}");
+    let red = inside(ETA * (1.0 - SPREAD * 0.5));
+    let blue = inside(ETA * (1.0 + SPREAD * 0.5));
+    assert!(near(c[0], (2.0 + red) / 100.0) && near(c[1], (2.0 + inside(ETA)) / 100.0) && near(c[2], (2.0 + blue) / 100.0), "{c:?}");
+    assert!(c[2] > c[1] && c[1] > c[0]);
     // the colour matrix of the filter
     let (c, _) = pixel(&n, &boxes, [50.5, 30.5], PLAIN, Some(&ColorMatrix::invert(1.0)), read_at([50.5, 30.5]));
     assert!(near(c[0], 0.495), "{c:?}");
@@ -232,7 +358,7 @@ fn a_pixel_of_glass() {
     // place of the shape reads twice as far in device pixels
     let half = [0.5, 0.0, 0.0, 0.5];
     let (c, cover) = pixel(&n, &boxes, [2.0, 30.5], half, None, |shift| [shift[0] / 100.0, shift[1], 0.0, 1.0]);
-    assert!(cover == 1.0 && near(c[0], 0.064) && c[1] == 0.0, "{c:?}");
+    assert!(cover == 1.0 && near(c[0], 2.0 * inside(ETA) / 100.0) && c[1] == 0.0, "{c:?}");
 }
 
 #[test]
