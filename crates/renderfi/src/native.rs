@@ -2891,8 +2891,8 @@ impl Ui {
                 None => return Ok(Some(event.clone())),
             },
             Input::PointerDown { .. } | Input::PointerUp { .. } | Input::PointerLeave | Input::PointerCancel => return Ok(Some(event.clone())),
-            // drops from outside go to `on-drop` handlers only, autofill to its field
-            Input::DropEnter { .. } | Input::DropMove { .. } | Input::DropLeave | Input::Drop { .. } | Input::Pinch { .. } | Input::Pointer(_) | Input::Autofill { .. } => false,
+            // drops from outside go to `on-drop` handlers only, autofill to its field, a paste to `Ui::paste`
+            Input::DropEnter { .. } | Input::DropMove { .. } | Input::DropLeave | Input::Drop { .. } | Input::Pinch { .. } | Input::Pointer(_) | Input::Autofill { .. } | Input::Paste { .. } => false,
             // a widget gets each scroll as it comes (no gliding or flinging)
             Input::ScrollPhase(_) => false,
             Input::Wheel { dx, dy } | Input::Scroll { dx, dy, .. } => {

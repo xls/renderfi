@@ -14,6 +14,7 @@
 //! ime "ni"
 //! ime-finish
 //! autofill 4294967300 3 3 "ada"
+//! paste text "hello"
 //! cancel
 //! drop-enter 40 60 "text/uri-list"
 //! drop-move 42 60
@@ -114,6 +115,11 @@ pub fn line(event: &Input) -> String {
             let sel = selection.map_or("- -".to_string(), |(a, b)| format!("{a} {b}"));
             format!("autofill {} {sel} {text:?}", node.0)
         }
+        // `paste text "t"`, `paste html "h"`, `paste both "t" "h"`, `paste none`
+        Input::Paste { text: Some(t), html: None } => format!("paste text {t:?}"),
+        Input::Paste { text: None, html: Some(h) } => format!("paste html {h:?}"),
+        Input::Paste { text: Some(t), html: Some(h) } => format!("paste both {t:?} {h:?}"),
+        Input::Paste { text: None, html: None } => "paste none".into(),
         Input::PointerCancel => "cancel".into(),
         Input::DropEnter { x, y, mimes } => format!("drop-enter {x} {y}{}", mimes.iter().map(|m| format!(" {m:?}")).collect::<String>()),
         Input::DropMove { x, y } => format!("drop-move {x} {y}"),
@@ -227,6 +233,17 @@ pub fn parse(script: &str) -> Result<Vec<ScriptStep>, String> {
                 };
                 let text = unquote(word()?).ok_or_else(|| bad("needs a quoted text"))?;
                 Input::Autofill { node, text, selection }
+            }
+            "paste" => {
+                let (kind, after) = rest.split_once(' ').unwrap_or((rest, ""));
+                let texts = quoted_list(after).ok_or_else(|| bad("needs quoted texts"))?;
+                match (kind, texts.as_slice()) {
+                    ("text", [t]) => Input::Paste { text: Some(t.clone()), html: None },
+                    ("html", [h]) => Input::Paste { text: None, html: Some(h.clone()) },
+                    ("both", [t, h]) => Input::Paste { text: Some(t.clone()), html: Some(h.clone()) },
+                    ("none", []) => Input::Paste { text: None, html: None },
+                    _ => return Err(bad("needs text, html, both or none, with quoted texts")),
+                }
             }
             "cancel" => Input::PointerCancel,
             "drop-leave" => Input::DropLeave,
@@ -367,6 +384,10 @@ mod tests {
             Input::ImeFinish,
             Input::Autofill { node: renderfi::NodeId(4294967300), text: "ada \"b\"".into(), selection: Some((3, 3)) },
             Input::Autofill { node: renderfi::NodeId(7), text: String::new(), selection: None },
+            Input::Paste { text: Some("a \"b\"".into()), html: None },
+            Input::Paste { text: None, html: Some("<b>x</b>".into()) },
+            Input::Paste { text: Some("x".into()), html: Some("<i>x</i>".into()) },
+            Input::Paste { text: None, html: None },
             Input::PointerLeave,
             Input::PointerCancel,
             Input::DropEnter { x: 1.0, y: 2.0, mimes: vec!["text/uri-list".into(), "text/plain;charset=utf-8".into()] },

@@ -268,7 +268,7 @@ loop {
 }
 ```
 
-Widgets and other code around the UI go into a `WindowUi` (see `apps/skins` and `apps/showcase`). Write the loop by hand only when the app does something between the steps, as the modeler does with its 3D views.
+Widgets and other code around the UI go into a `WindowUi` (see `apps/skins` and `apps/showcase`). Every action that `win.event` makes comes from `WindowUi::input`: typed keys and pointer events, a paste answered by the clipboard (`Input::Paste`), a key typed in the system's own field of autofill on iOS (`Input::Autofill`), the end of a drag that left the window (`Input::PointerCancel`). `win.event` returns what `WindowUi::input` returned, and nothing else. So an app can take its actions in `input` and drop what `event` returns, or take them from `event`; either way it misses none. (A screen reader's actions come from `win.access_actions`, not from `event`.) Write the loop by hand only when the app does something between the steps, as the modeler does with its 3D views.
 
 Work of the app between the events and `win.draw()` is fine: answers of worker threads (a `Waker` ended the wait), timers of the app. A change made there starts transitions and animations as input does. Call `win.draw()` in every turn, also in a turn with no event: the frame clock decides in it whether a frame is due, and asks the display for the next one while something moves. Then the loop needs no timer of its own for motion: `win.timeout()` and the display's frame events wake it (`crates/rf-app/tests/custom_loop.rs` checks a loop of this shape: an animation that a data change starts plays at the display's rate with no input, and an idle window sleeps).
 
