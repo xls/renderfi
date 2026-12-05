@@ -554,7 +554,11 @@ fn warming_many_pictures_keeps_to_the_cache_budget() {
     let s = ui.image_stats();
     assert!(s.bytes <= s.budget && s.evictions >= 26, "{s:?}");
     assert_eq!(ui.image_pixel_size("w/1.fake"), Some((20, 20)), "the picture on screen stays");
-    assert!(ui.image_pixel_size("w/7.fake").is_some_and(|(w, _)| w < 20), "a warmed one is a preview now");
+    assert!(ui.image_pixel_size("w/0.fake").is_some_and(|(w, _)| w < 20), "a warmed one is a preview now");
+    // warmed pictures of the same rank go in the order of their names
+    // (not of the map): the same ones stay in every run
+    let full: Vec<u32> = (0..30).filter(|n| ui.image_pixel_size(&format!("w/{n}.fake")) == Some((20, 20))).collect();
+    assert_eq!(full, [1, 7, 8, 9], "{s:?}");
 }
 
 /// A warmed picture that the app keeps (`keep_image`) is not dropped by
