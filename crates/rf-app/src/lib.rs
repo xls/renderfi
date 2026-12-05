@@ -1955,8 +1955,9 @@ pub fn apply_locales(ui: &mut Ui) -> u64 {
 /// after each turn of the loop; it costs nothing while no screen reader
 /// runs.
 /// Give the UI the system's look: reduced motion, the scroll bar setting,
-/// dark mode (`@media (prefers-color-scheme: dark)`) and high contrast
-/// (`@media (prefers-contrast: more)`), the pointing devices (`@media
+/// dark mode (`@media (prefers-color-scheme: dark)`), high contrast
+/// (`@media (prefers-contrast: more)`) and less transparency (`@media
+/// (prefers-reduced-transparency: reduce)`), the pointing devices (`@media
 /// (pointer)`, `(hover)`, `(any-pointer)`, `(any-hover)`), and the accent color
 /// for the platform skins (`Ui::set_system_accent`). `AppWindow`
 /// does it when it opens; call it again when `Platform::appearance`
@@ -1970,6 +1971,7 @@ pub fn apply_appearance(ui: &mut Ui, look: &pf::Appearance) {
     }
     ui.set_system_color_scheme(if look.dark { renderfi::ColorScheme::Dark } else { renderfi::ColorScheme::Light });
     ui.set_contrast(if look.high_contrast { renderfi::Contrast::More } else { renderfi::Contrast::NoPreference });
+    ui.set_reduced_transparency(look.reduced_transparency);
     // the pointing devices: `@media (pointer)`, `(hover)`, `(any-pointer)`, `(any-hover)`
     ui.set_pointer_devices(map_pointer_devices(look.pointer));
     // the platform skins take their accent color from the system

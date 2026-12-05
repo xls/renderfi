@@ -33,10 +33,10 @@ The check proves that the engine takes a feature. It does not prove that every c
 
 | part | done | partial | missing | not planned: legacy |
 |---|---|---|---|---|
-| 1. CSS | 130 | 18 | 14 | 3 |
+| 1. CSS | 131 | 18 | 14 | 3 |
 | 2. DOM and platform APIs | 51 | 27 | 6 | 1 |
 | 3. Library patterns | 25 | 8 | 1 | 0 |
-| 4. Renderfi-only features | 27 | 0 | 0 | 0 |
+| 4. Renderfi-only features | 28 | 0 | 0 | 0 |
 
 <!-- end of the summary -->
 
@@ -199,6 +199,7 @@ The largest missing parts for a port of a React app:
 |---|---|---|---|---|
 | `@media (min-width: 600px) { .a { color: red } }`, `@media (width >= 600px) and (orientation: landscape) { .a { color: red } }` | size queries, also the range form: [@media](guide/css.md#media) | done | `crates/rf-markup/tests/media.rs`, `crates/renderfi/tests/css_parity.rs` | |
 | `@media (prefers-color-scheme: dark) { .a { color: red } }`, `@media (prefers-reduced-motion: reduce) { .a { color: red } }`, `@media (prefers-contrast: more) { .a { color: red } }`, `@media (hover: hover) and (pointer: fine) { .a { color: red } }`, `@media (any-pointer: coarse) { .a { color: red } }`, `@media (any-hover: hover) { .a { color: red } }` | they follow the system; the app can set them (`ui.set_pointer_devices`). `pointer` and `hover` ask the main pointing device, `any-pointer` and `any-hover` all of them. On the web they are the browser's own (a phone gets `(pointer: coarse)` and `(hover: none)`); Windows and Wayland say whether a mouse and a touch screen are there; macOS and X11 say a mouse: [@media](guide/css.md#media) | done | `crates/rf-markup/tests/media.rs` (`any_pointer_and_any_hover_ask_about_every_device`), `crates/rf-app/tests/pointer_media.rs`, `web/tests/events.mjs` | `skinning/schemes`, `keyframes/spinner` |
+| `@media (prefers-reduced-transparency: reduce) { .a { color: red } }` | follows the system: Reduce Transparency on macOS and iOS, transparency effects off on Windows, the browser's setting on the web (`ui.set_reduced_transparency`); Linux and Android have no such setting: [@media](guide/css.md#media) | done | `crates/rf-markup/tests/media.rs` (`less_transparency_and_the_focus_of_the_window`), `crates/rf-widgets/tests/skins.rs` | |
 | `@media print { .a { color: red } }`, `@media (display-mode: standalone) { .a { color: red } }`, `@media (forced-colors: active) { .a { color: red } }`, `@media (scripting: enabled) { .a { color: red } }`, `@media (color-gamut: p3) { .a { color: red } }` | fixed answers of a native app: `print` never holds, `display-mode` is `standalone`, no forced colors, no scripts, sRGB: [@media](guide/css.md#media) | done | `crates/rf-markup/tests/media.rs` | |
 | `@media (dynamic-range: high) { .a { color: red } }`, `@media (video-dynamic-range: standard) { .a { color: red } }` | `standard` holds; `high` holds when the app says the screen shows HDR (`ui.set_high_dynamic_range`); no platform says so yet: [@media](guide/css.md#media) | done | `crates/rf-markup/tests/media.rs` (`dynamic_range`) | |
 | `@custom-media --narrow (max-width: 30em); @media (--narrow) { .a { color: red } }` | the same, across all sheets: [@media](guide/css.md#media) | done | `crates/rf-markup/tests/css.rs` (`custom_media_queries`) | |
@@ -401,6 +402,7 @@ The test checks that every CSS property of `type node` in `spec/renderfi.rfspec`
 | `glass-tint: #ffffff40`, `glass-adapt: 0.5` | a tint that is stronger where the backdrop is far from it, so text on the glass stays readable. The web has a fixed `background-color`: [Liquid glass](guide/css.md#liquid-glass) | done | `crates/rf-render/src/glass_tests.rs` | `effects/liquid-glass` |
 | `glass-merge: 16px` | on a container: its children of glass are one glass, and they flow together where they are close. The web uses an SVG "goo" filter: [Liquid glass](guide/css.md#liquid-glass) | done | `crates/renderfi/src/glass_tests.rs` | `effects/liquid-glass` |
 | `window-material: blur` | the blur behind a transparent window. The web has `backdrop-filter` only inside a page: [@media](guide/css.md#media) | done | `crates/renderfi/src/material.rs` | |
+| `@media (window-focus: inactive) { .a { color: red } }` | whether the window has the focus (`ui.set_page_state`), for a look that recedes in a window without the focus, as Apple's glass does. The web has `document.hasFocus()` and focus events in script: [@media](guide/css.md#media) | done | `crates/rf-markup/tests/media.rs` (`less_transparency_and_the_focus_of_the_window`), `crates/rf-widgets/tests/skins.rs` | |
 | `scroll-drag: mouse` | a mouse drag scrolls the container and flings on. The web does this with script: [Scrolling](guide/scrolling.md) | done | `crates/renderfi/src/scroll_tests.rs` | |
 | `caret-offset` (an attribute) | the cursor of a node that shows text but is not a field, such as a terminal: [Accessibility attributes](guide/markup.md#accessibility-attributes) | done | `crates/rf-access/tests/features.rs` | |
 | `debug-only` (an attribute) | the element is made only in debug and editor mode: [Modes](guide/markup.md#modes-debug-only-and-editor-only) | done | `crates/renderfi/src/inspect_tests.rs` | |

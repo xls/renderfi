@@ -98,7 +98,7 @@ so no Apple compiler or SDK is needed. This checks types only.
 | Text | Through `NSTextInputClient`: dead keys, Option combinations, the emoji picker, input methods with pre-edit text and the candidate window at the caret |
 | Clipboard | Text, HTML, PNG (TIFF from other apps is converted), file lists, and custom MIME types |
 | Drag and drop | Files, links, text, HTML and images dropped on a window; dragging data out, with an icon |
-| Appearance | `Platform::appearance()`: dark mode, accent colour, reduced motion, more contrast; windows redraw when one changes |
+| Appearance | `Platform::appearance()`: dark mode, accent colour, reduced motion, more contrast, reduce transparency (`@media (prefers-reduced-transparency: reduce)`); windows redraw when one changes |
 | Subpixel | `Subpixel::None`: macOS draws text in gray levels |
 | App requests | `Platform::set_app_handler`: files and links the user opens with the running app (`application:openURLs:`) and clicks on the Dock icon; `rf_app::wake_services` hands them to rf-services as `Event::Launch` and `Event::Reopen` |
 | Autofill | rf-widgets' desktop store (feature `autofill`) shows kept values under a field with `autocomplete`; `Services::me_card` reads the user's contact card (`CNContactStore unifiedMeContactWithKeysToFetch:error:`, after the system asks for access; the `Info.plist` needs `NSContactsUsageDescription`): [autofill.md](../guide/autofill.md#the-macos-contact-card) |
@@ -429,8 +429,10 @@ order tells a platform bug from a renderer bug.
       `window` example runs with `RF_PLATFORM_LOG=1`. The log shows
       "appearance changed" with the right `dark` value each time.
 - [ ] Change the accent colour: the log shows a new `accent`.
-- [ ] Accessibility, Display: "Reduce motion" and "Increase contrast" show
-      up as `reduced_motion` and `high_contrast`.
+- [ ] Accessibility, Display: "Reduce motion", "Increase contrast" and
+      "Reduce transparency" show up as `reduced_motion`, `high_contrast`
+      and `reduced_transparency`; with the Liquid Glass skin the glass
+      gets frostier (no bend at the rim) when "Reduce transparency" is on.
 
 **Several windows and popups**
 

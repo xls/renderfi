@@ -232,11 +232,15 @@ struct Look {
     pointer: PointerDevices,
     /// The screen and the app show a high dynamic range.
     high_range: bool,
+    /// The user asked for less transparency.
+    reduced_transparency: bool,
+    /// The window does not have the focus (`Ui::set_page_state`).
+    window_inactive: bool,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Look { system_scheme: ColorScheme::Light, forced_scheme: None, contrast: Contrast::NoPreference, pointer: PointerDevices::MOUSE, high_range: false }
+        Look { system_scheme: ColorScheme::Light, forced_scheme: None, contrast: Contrast::NoPreference, pointer: PointerDevices::MOUSE, high_range: false, reduced_transparency: false, window_inactive: false }
     }
 }
 
@@ -1222,6 +1226,8 @@ impl Ui {
         rf_markup::MediaEnv {
             mode: self.ctx.mode(),
             reduced_motion: self.reduced_motion(),
+            reduced_transparency: self.look.reduced_transparency,
+            window_inactive: self.look.window_inactive,
             material: self.window_material,
             color_scheme: self.preferred_color_scheme(),
             contrast: self.look.contrast,
@@ -1303,6 +1309,20 @@ impl Ui {
     /// sets `More` when the system's high contrast is on.
     pub fn set_contrast(&mut self, contrast: Contrast) {
         self.set_look(Look { contrast, ..self.look });
+    }
+
+    /// The user's setting for less transparency, for `@media
+    /// (prefers-reduced-transparency: reduce)`: macOS's and iOS's Reduce
+    /// Transparency, Windows' transparency effects turned off, the
+    /// browser's setting on the web. rf-app sets what the platform says
+    /// (`rf_platform::Appearance::reduced_transparency`). False by default.
+    pub fn set_reduced_transparency(&mut self, reduce: bool) {
+        self.set_look(Look { reduced_transparency: reduce, ..self.look });
+    }
+
+    /// What [`Ui::set_reduced_transparency`] set last.
+    pub fn reduced_transparency(&self) -> bool {
+        self.look.reduced_transparency
     }
 
     /// The pointing devices, for `@media (pointer)`, `(hover)` (the main

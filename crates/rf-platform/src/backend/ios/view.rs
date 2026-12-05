@@ -88,6 +88,7 @@ pub unsafe fn observe(st: &WindowState) {
         add(UITextFieldTextDidChangeNotification, sel!("rfFieldText:"));
         add(UIAccessibilityReduceMotionStatusDidChangeNotification, sel!("rfAppearance:"));
         add(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, sel!("rfAppearance:"));
+        add(UIAccessibilityReduceTransparencyStatusDidChangeNotification, sel!("rfAppearance:"));
     }
 }
 

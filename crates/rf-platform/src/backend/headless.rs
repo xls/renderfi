@@ -1299,7 +1299,7 @@ mod tests {
         let b = open(&mut p, 10, 10);
         p.wait_events(None);
         assert_eq!(p.appearance(), Appearance::default());
-        let dark = Appearance { dark: true, accent: Some(0xFF00_78D7), reduced_motion: true, high_contrast: false, scroll_jump: false, pointer: crate::PointerDevices::MOUSE };
+        let dark = Appearance { dark: true, accent: Some(0xFF00_78D7), reduced_motion: true, high_contrast: false, reduced_transparency: false, scroll_jump: false, pointer: crate::PointerDevices::MOUSE };
         p.inject_appearance(dark);
         assert_eq!(p.appearance(), dark);
         // every window draws again with the new look

@@ -1043,6 +1043,13 @@ pub struct MediaQuery {
     /// ([`MediaEnv::reduced_motion`]). Like `mode`, the index leaves the
     /// other rules out.
     pub reduced_motion: Option<bool>,
+    /// `(prefers-reduced-transparency: reduce)` is `Some(true)`,
+    /// `no-preference` `Some(false)` ([`MediaEnv::reduced_transparency`]).
+    pub reduced_transparency: Option<bool>,
+    /// `(window-focus: inactive)` is `Some(true)`, `(window-focus:
+    /// active)` `Some(false)` ([`MediaEnv::window_inactive`]). Not CSS of
+    /// the web: renderfi's.
+    pub window_inactive: Option<bool>,
     /// `(orientation: landscape)` is `Some(true)` (width at least the height).
     pub orientation: Option<bool>,
     /// `aspect-ratio` bounds (width / height).
@@ -1082,6 +1089,11 @@ pub struct MediaEnv {
     pub mode: Mode,
     /// The user asked for less motion: `(prefers-reduced-motion: reduce)`.
     pub reduced_motion: bool,
+    /// The user asked for less transparency:
+    /// `(prefers-reduced-transparency: reduce)`.
+    pub reduced_transparency: bool,
+    /// The window does not have the focus: `(window-focus: inactive)`.
+    pub window_inactive: bool,
     /// The material the OS draws behind the window: `(window-material: ...)`.
     pub material: Material,
     /// Light or dark: `(prefers-color-scheme: ...)`. Light without a
@@ -1101,7 +1113,7 @@ pub struct MediaEnv {
 
 impl Default for MediaEnv {
     fn default() -> Self {
-        MediaEnv { mode: Mode::default(), reduced_motion: false, material: Material::default(), color_scheme: ColorScheme::Light, contrast: Contrast::NoPreference, pointer: PointerDevices::MOUSE, resolution: 1.0, high_dynamic_range: false }
+        MediaEnv { mode: Mode::default(), reduced_motion: false, reduced_transparency: false, window_inactive: false, material: Material::default(), color_scheme: ColorScheme::Light, contrast: Contrast::NoPreference, pointer: PointerDevices::MOUSE, resolution: 1.0, high_dynamic_range: false }
     }
 }
 
@@ -1111,6 +1123,8 @@ impl MediaEnv {
         mq.mode.is_none_or(|wanted| self.mode.fits(wanted))
             && mq.high_range.is_none_or(|wanted| wanted == self.high_dynamic_range)
             && mq.reduced_motion.is_none_or(|wanted| wanted == self.reduced_motion)
+            && mq.reduced_transparency.is_none_or(|wanted| wanted == self.reduced_transparency)
+            && mq.window_inactive.is_none_or(|wanted| wanted == self.window_inactive)
             && mq.material.is_none_or(|wanted| wanted.fits(self.material))
             && mq.color_scheme.is_none_or(|wanted| wanted == self.color_scheme)
             && mq.contrast.is_none_or(|wanted| wanted == self.contrast)
@@ -1594,6 +1608,8 @@ impl fmt::Display for MediaQuery {
             px("max-height", self.max_height),
             self.mode.map(|m| format!("(renderfi-mode: {})", m.name())),
             self.reduced_motion.map(|r| format!("(prefers-reduced-motion: {})", if r { "reduce" } else { "no-preference" })),
+            self.reduced_transparency.map(|r| format!("(prefers-reduced-transparency: {})", if r { "reduce" } else { "no-preference" })),
+            self.window_inactive.map(|r| format!("(window-focus: {})", if r { "inactive" } else { "active" })),
             self.material.map(|m| format!("(window-material: {})", m.name())),
             self.orientation.map(|l| format!("(orientation: {})", if l { "landscape" } else { "portrait" })),
             self.min_aspect.map(|r| format!("(min-aspect-ratio: {r})")),

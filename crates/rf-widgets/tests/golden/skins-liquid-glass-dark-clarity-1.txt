@@ -33,7 +33,7 @@ box #root .dark [0 0 1360x860]
         popup-item [60 118 137.20313x24] disabled=true part="item" role=menuitem
           popup-text [68 121.5 40.03125x17] part="text" text="Export"
     box .grow [190.625 18 759.0625x0]
-    segmented #skin [959.6875 6 303.20313x24] on-change="gallery.skin" value="liquid-glass"
+    segmented #skin [959.6875 6 303.20313x24] glass-dark=true on-change="gallery.skin" value="liquid-glass"
       segmented-thumb [959.6875 6 0x0] display=none part="thumb"
       segment [961.6875 8 66.671875x20] checked=false focusable=true value="default"
         text [972.6875 9.5 44.671875x17] text="Default"
@@ -163,7 +163,7 @@ box #root .dark [0 0 1360x860]
                   radio-dot [438.82813 147 6x6] part="dot"
                 radio-label [455.82813 141.5 25.0625x17] part="label" text="Two"
           box .row [227 169 349.33334x24]
-            segmented [227 169 171.17188x24] value="grid"
+            segmented [227 169 171.17188x24] glass-dark=true value="grid"
               segmented-thumb [272.09375 171 48.1875x20] left=45.09375px part="thumb" width=48.1875px
               segment [229 171 43.09375x20] focusable=false value="list"
                 text [240 172.5 21.09375x17] text="List"
@@ -234,7 +234,7 @@ box #root .dark [0 0 1360x860]
               progress-fill [787.00006 227 128x6] part="fill" width=75%
         box .card [978.6667 46 371.33334x224]
           text .caption [989.6667 57 349.33334x14] text="Navigation"
-          toolbar [989.6667 79 349.33334x36] label="Edit"
+          toolbar [989.6667 79 349.33334x36] glass-dark=true label="Edit"
             button [993.6667 83 49.171875x28] focusable=false on-click="file.new" tooltip="New"
               text [1004.6667 88.5 27.171875x17] text="New"
             button [1046.8386 83 50.375x28] focusable=false on-click="file.save"
@@ -256,7 +256,7 @@ box #root .dark [0 0 1360x860]
             crumb-separator [1118.3542 128.5 13x13] part="separator" src="rf-right"
             crumb .current [1133.3542 124.5 45.453125x21] selected=true text="skins"
           tabs #tabs [989.6667 155 349.33334x74] active=0 closable=true height=74px
-            tab-strip [989.6667 155 349.33334x28] part="strip"
+            tab-strip [989.6667 155 349.33334x28] glass-dark=true part="strip"
               tab-scroll .left .off [989.6667 155 0x0] part="scroll left"
                 svg [989.6667 155 0x0] part="icon" src="rf-left"
               tab-list [991.6667 157 345.33334x24] part="list"

@@ -2073,7 +2073,7 @@ pub const RF_APP_EVENT_RESIZED: RfAppEventType = 1;
 pub const RF_APP_EVENT_SCALE_CHANGED: RfAppEventType = 2;
 /// window, focused: it got or lost the keyboard.
 pub const RF_APP_EVENT_FOCUS_CHANGED: RfAppEventType = 3;
-/// dark, accentColor, reducedMotion, highContrast: the user changed the system's look.
+/// dark, accentColor, reducedMotion, highContrast, reducedTransparency: the user changed the system's look.
 pub const RF_APP_EVENT_APPEARANCE_CHANGED: RfAppEventType = 4;
 /// window, x, y, text: files dropped where no node takes them (acceptFileDrops), their paths one per line.
 pub const RF_APP_EVENT_FILE_DROP: RfAppEventType = 5;
@@ -2132,6 +2132,8 @@ pub struct RfAppEvent {
     pub dark: RfBool32,
     pub reducedMotion: RfBool32,
     pub highContrast: RfBool32,
+    /// The system asks for less transparency (macOS and iOS: Reduce Transparency; Windows: transparency effects off; the web: prefers-reduced-transparency). @media (prefers-reduced-transparency: reduce) follows it.
+    pub reducedTransparency: RfBool32,
     /// Straight alpha 0xAARRGGBB; 0 when the system has none.
     pub accentColor: u32,
     /// The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave.
@@ -2342,6 +2344,8 @@ pub struct RfTerminalFindInfo {
 pub type RfSkinSetting = i32;
 /// How clear the glass of RF_SKIN_LIQUID_GLASS is, from 0 (tinted: thick fills and frost, best for reading) to 1 (clear: thin fills, less blur, more refraction). The default, 0.7, is the Clear look of macOS 26. The variable --rf-glass-clarity.
 pub const RF_SKIN_SETTING_GLASS_CLARITY: RfSkinSetting = 0;
+/// The variant of the glass of RF_SKIN_LIQUID_GLASS for the whole UI: 0 Regular (the default: it adapts to what is behind it, and small parts turn light or dark with it), 1 Clear (more transparent, no adaptive look, a dimming layer under white content; for glass over photos and video). The two are never mixed. The variable --rf-glass-variant (regular or clear).
+pub const RF_SKIN_SETTING_GLASS_VARIANT: RfSkinSetting = 1;
 
 /// What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
 pub type RfTreeEventType = i32;

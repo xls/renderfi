@@ -2231,7 +2231,7 @@
       {"name": "RF_APP_EVENT_RESIZED", "value": 1, "doc": "window, width, height, scale: the window got a new size."},
       {"name": "RF_APP_EVENT_SCALE_CHANGED", "value": 2, "doc": "window, scale: the window moved to a screen with another scale (RESIZED comes too)."},
       {"name": "RF_APP_EVENT_FOCUS_CHANGED", "value": 3, "doc": "window, focused: it got or lost the keyboard."},
-      {"name": "RF_APP_EVENT_APPEARANCE_CHANGED", "value": 4, "doc": "dark, accentColor, reducedMotion, highContrast: the user changed the system's look."},
+      {"name": "RF_APP_EVENT_APPEARANCE_CHANGED", "value": 4, "doc": "dark, accentColor, reducedMotion, highContrast, reducedTransparency: the user changed the system's look."},
       {"name": "RF_APP_EVENT_FILE_DROP", "value": 5, "doc": "window, x, y, text: files dropped where no node takes them (acceptFileDrops), their paths one per line."},
       {"name": "RF_APP_EVENT_OPEN_URLS", "value": 6, "doc": "text: URLs the system asks the app to open (files as file://), one per line."},
       {"name": "RF_APP_EVENT_REOPEN", "value": 7, "doc": "macOS: the Dock icon was clicked while the app runs. Show a window if none is open."},
@@ -2267,6 +2267,7 @@
       {"name": "dark", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "reducedMotion", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "highContrast", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "reducedTransparency", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "The system asks for less transparency (macOS and iOS: Reduce Transparency; Windows: transparency effects off; the web: prefers-reduced-transparency). @media (prefers-reduced-transparency: reduce) follows it."},
       {"name": "accentColor", "type": "uint32_t", "array": null, "len": null, "nullable": false, "doc": "Straight alpha 0xAARRGGBB; 0 when the system has none."},
       {"name": "request", "type": "uint64_t", "array": null, "len": null, "nullable": false, "doc": "The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave."},
       {"name": "text", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "UTF-8, valid until the next rfNextAppEvent."},
@@ -2466,7 +2467,8 @@
       {"name": "scheme", "type": "RfSkinScheme", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfSkinSetting", "type": "int32_t", "doc": "A setting of a skin: a number that the skin's CSS reads from a variable on the root (rf_widgets::skin::Setting). A skin that does not have the setting ignores it.", "values": [
-      {"name": "RF_SKIN_SETTING_GLASS_CLARITY", "value": 0, "doc": "How clear the glass of RF_SKIN_LIQUID_GLASS is, from 0 (tinted: thick fills and frost, best for reading) to 1 (clear: thin fills, less blur, more refraction). The default, 0.7, is the Clear look of macOS 26. The variable --rf-glass-clarity."}
+      {"name": "RF_SKIN_SETTING_GLASS_CLARITY", "value": 0, "doc": "How clear the glass of RF_SKIN_LIQUID_GLASS is, from 0 (tinted: thick fills and frost, best for reading) to 1 (clear: thin fills, less blur, more refraction). The default, 0.7, is the Clear look of macOS 26. The variable --rf-glass-clarity."},
+      {"name": "RF_SKIN_SETTING_GLASS_VARIANT", "value": 1, "doc": "The variant of the glass of RF_SKIN_LIQUID_GLASS for the whole UI: 0 Regular (the default: it adapts to what is behind it, and small parts turn light or dark with it), 1 Clear (more transparent, no adaptive look, a dimming layer under white content; for glass over photos and video). The two are never mixed. The variable --rf-glass-variant (regular or clear)."}
     ]},
     {"kind": "function", "name": "rfSetSkinSetting", "group": "ui.styles", "method": "setSkinSetting", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": "widgets", "doc": "Change a setting of the skin for the whole app: sets its CSS variable on the root node, so every rule that reads it follows (a change of the glass clarity moves in a short transition). The value is kept in the setting's range. Call it after rfSetRoot (and again after a new root). RF_EMPTY when there is no root yet.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

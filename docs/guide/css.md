@@ -940,7 +940,9 @@ The other features:
 | `any-pointer`, `any-hover` | `fine`, `coarse`, `none`; `hover`, `none` | all pointing devices: a laptop with a touch screen is `(pointer: fine)` and also `(any-pointer: coarse)`. `(any-pointer: fine) and (any-pointer: coarse)` holds when both are there |
 | `orientation` | `portrait`, `landscape` | the window: landscape when it is wider than high |
 | `aspect-ratio` (and `min-`, `max-`, the range form) | `16/9`, `1.5` | the window |
-| `forced-colors`, `inverted-colors`, `prefers-reduced-transparency`, `prefers-reduced-data`, `scripting`, `update`, `color-gamut`, `display-mode` | as in CSS | fixed answers of a native app: `none`, `no-preference`, `none` (no scripts), `fast`, `srgb`, `standalone` |
+| `prefers-reduced-transparency` | `no-preference`, `reduce` | `ui.set_reduced_transparency`; rf-app sets what the system says: Reduce Transparency on macOS and iOS, transparency effects turned off on Windows, the browser's setting on the web. Linux and Android have no such setting: `no-preference` |
+| `window-focus` | `active`, `inactive` | renderfi's, not of the web: whether the window has the focus (`ui.set_page_state`; rf-app's `AppWindow` sets it). Apple's glass recedes in a window without the focus |
+| `forced-colors`, `inverted-colors`, `prefers-reduced-data`, `scripting`, `update`, `color-gamut`, `display-mode` | as in CSS | fixed answers of a native app: `none`, `none`, `no-preference`, `none` (no scripts), `fast`, `srgb`, `standalone` |
 | `dynamic-range`, `video-dynamic-range` | `standard`, `high` | `standard` always holds. `high` holds only after `ui.set_high_dynamic_range(true)`: the renderers draw in sRGB, and no platform layer sets it yet |
 
 ```css
@@ -2543,6 +2545,16 @@ The glow is a light in the one draw of the glass: its backdrop is not blurred ag
 
 The node's own background is not part of the glass: fade it as above. The blur is not made smaller in each frame (that would blur the backdrop again in every frame): the glass mixes the plain backdrop and the blurred one, which it has anyway, by `glass-presence`. So the kept backdrop holds while the glass comes and goes. A blur mixed by half is not the half blur, but in motion the two look alike.
 
+**Regular and Clear.** Apple's glass has two variants. Regular adapts to what is behind it and works at any size over any content: small parts turn light or dark with their backdrop (`glass-tint: auto` and `:glass-dark`), shadows follow the backdrop (`glass-shadow: auto`). Clear does not adapt: it is always more transparent, so it needs a dimming layer (a dark `background-color` over the glass) and bold, bright content on it, and it is for glass over photos and video. Apple says the two should never be mixed in one UI. In CSS a variant is a set of values; the Liquid Glass skin has both and picks one for the whole UI with `--rf-glass-variant` (see [Skinning](skinning.md)):
+
+```css
+.bar { material: liquid-glass; backdrop-filter: blur(12px); glass-tint: auto; color: #1d1d1f }
+.bar:glass-dark { color: #f5f5f7 }
+.clear .bar { backdrop-filter: blur(4px); glass-tint: #1c1c1e26; glass-adapt: 0; glass-shadow: none; background-color: #0000007a; color: #ffffff }
+```
+
+**Less transparency, and a window without the focus.** With the system's Reduce Transparency, Apple's glass is frostier; in a window that does not have the focus it recedes. Both are media features: `@media (prefers-reduced-transparency: reduce)` (blur and tint more, `glass-refraction: 0` and `glass-dispersion: 0`) and renderfi's `@media (window-focus: inactive)` (a weaker `glass-highlight`, a thicker tint or fill). See [@media](#media).
+
 **Clear or tinted.** The same way, one number can make all glass clearer or more frosted, like the Clear and Tinted choice of macOS 26. The Liquid Glass skin does this with `--rf-glass-clarity` (see [Skinning](skinning.md)): an `@property` of syntax `"<number>"`, and each fill, tint, `blur()`, `saturate()`, `glass-highlight` and `glass-refraction` is its value times a factor made from it with `calc()`. A fill reads `rgb(from #2a2a2c80 r g b / calc(alpha * var(--k)))`. Math works inside the filter functions too: `blur(calc(24px * var(--k)))`.
 
 **Glass that flows together.** `glass-merge` on a container makes its children with the material one glass. The renderer joins the shapes of the children with a smooth union. Two children that are closer than the length flow into each other like drops, and they part again when they move apart. Animate the children with `translate`, `scale` or the layout: the group takes each child's box where it is drawn in that frame.
@@ -3146,5 +3158,5 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 ```text
 1:6: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::details-content, ::file-selector-button, ::part(name), ::-webkit-scrollbar and its parts, ::view-transition-old(name) and the other view transition parts; the rule was skipped
 2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style, @custom-media; renderfi has no XML namespaces: leave it out
-3:8: unsupported media feature '(overflow-block)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, dynamic-range, video-dynamic-range, renderfi-mode, window-material, (--name) of @custom-media; joined with and, or, not and commas; the @media block was skipped
+3:8: unsupported media feature '(overflow-block)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, window-focus, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, dynamic-range, video-dynamic-range, renderfi-mode, window-material, (--name) of @custom-media; joined with and, or, not and commas; the @media block was skipped
 ```

@@ -607,6 +607,7 @@ enum TerminalMode {
 // A setting of a skin: a number that the skin's CSS reads from a variable on the root (rf_widgets::skin::Setting). A skin that does not have the setting ignores it.
 enum SkinSetting {
     RF_SKIN_SETTING_GLASS_CLARITY = 0,
+    RF_SKIN_SETTING_GLASS_VARIANT = 1,
 }
 
 // What happened in a tree-view, for the action it just sent (rfTreeGetEvent).
@@ -3031,6 +3032,8 @@ class AppEvent {
     bool dark;
     bool reducedMotion;
     bool highContrast;
+    // The system asks for less transparency (macOS and iOS: Reduce Transparency; Windows: transparency effects off; the web: prefers-reduced-transparency). @media (prefers-reduced-transparency: reduce) follows it.
+    bool reducedTransparency;
     // Straight alpha 0xAARRGGBB; 0 when the system has none.
     uint accentColor;
     // The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave.

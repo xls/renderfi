@@ -1268,6 +1268,8 @@ impl MediaQuery {
             mode: same(self.mode, other.mode).ok()?,
             material: same(self.material, other.material).ok()?,
             reduced_motion: same(self.reduced_motion, other.reduced_motion).ok()?,
+            reduced_transparency: same(self.reduced_transparency, other.reduced_transparency).ok()?,
+            window_inactive: same(self.window_inactive, other.window_inactive).ok()?,
             orientation: same(self.orientation, other.orientation).ok()?,
             min_aspect: tight(self.min_aspect, other.min_aspect, f32::max),
             max_aspect: tight(self.max_aspect, other.max_aspect, f32::min),

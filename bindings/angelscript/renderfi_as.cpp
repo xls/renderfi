@@ -1934,6 +1934,7 @@ struct M_RfAppEvent {
     bool dark{};
     bool reducedMotion{};
     bool highContrast{};
+    bool reducedTransparency{};
     uint32_t accentColor{};
     uint64_t request{};
     std::string text;
@@ -1958,6 +1959,7 @@ struct M_RfAppEvent {
     c.dark = (RfBool32)((m.dark) ? 1 : 0);
     c.reducedMotion = (RfBool32)((m.reducedMotion) ? 1 : 0);
     c.highContrast = (RfBool32)((m.highContrast) ? 1 : 0);
+    c.reducedTransparency = (RfBool32)((m.reducedTransparency) ? 1 : 0);
     c.accentColor = (uint32_t)(m.accentColor);
     c.request = (uint64_t)(m.request);
     c.text = m.text.data();
@@ -1981,6 +1983,7 @@ struct M_RfAppEvent {
     m.dark = (c.dark) != 0;
     m.reducedMotion = (c.reducedMotion) != 0;
     m.highContrast = (c.highContrast) != 0;
+    m.reducedTransparency = (c.reducedTransparency) != 0;
     m.accentColor = (uint32_t)(c.accentColor);
     m.request = (uint64_t)(c.request);
     m.text.assign(c.text ? c.text : "", c.text ? c.textLength : 0);
@@ -9451,6 +9454,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"TerminalMode", "RF_TERMINAL_MODE_APP", 0},
         {"TerminalMode", "RF_TERMINAL_MODE_PROCESS", 1},
         {"SkinSetting", "RF_SKIN_SETTING_GLASS_CLARITY", 0},
+        {"SkinSetting", "RF_SKIN_SETTING_GLASS_VARIANT", 1},
         {"TreeEventType", "RF_TREE_EVENT_NONE", 0},
         {"TreeEventType", "RF_TREE_EVENT_SELECT", 1},
         {"TreeEventType", "RF_TREE_EVENT_EXPAND", 2},
@@ -10788,6 +10792,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"AppEvent", "bool dark", asOFFSET(M_RfAppEvent, dark)},
         {"AppEvent", "bool reducedMotion", asOFFSET(M_RfAppEvent, reducedMotion)},
         {"AppEvent", "bool highContrast", asOFFSET(M_RfAppEvent, highContrast)},
+        {"AppEvent", "bool reducedTransparency", asOFFSET(M_RfAppEvent, reducedTransparency)},
         {"AppEvent", "uint accentColor", asOFFSET(M_RfAppEvent, accentColor)},
         {"AppEvent", "uint64 request", asOFFSET(M_RfAppEvent, request)},
         {"AppEvent", "string text", asOFFSET(M_RfAppEvent, text)},
@@ -12696,6 +12701,7 @@ const DocEntry kDocs[] = {
     {"AppEvent::biometric", "RF_APP_EVENT_BIOMETRIC: what the answer is."},
     {"AppEvent::biometry", "RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: what the device has."},
     {"AppEvent::lifecycle", "RF_APP_EVENT_LIFECYCLE: what happened."},
+    {"AppEvent::reducedTransparency", "The system asks for less transparency (macOS and iOS: Reduce Transparency; Windows: transparency effects off; the web: prefers-reduced-transparency). @media (prefers-reduced-transparency: reduce) follows it."},
     {"AppEvent::request", "The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave."},
     {"AppEvent::saved", "RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_STATUS: 1 when a secret is kept for the service and account."},
     {"AppEvent::secret", "RF_APP_EVENT_PASSWORD_CHOSEN: the password, UTF-8. RF_APP_EVENT_BIOMETRIC with RF_BIOMETRIC_RESULT_SECRET: the secret's bytes. Valid until the next rfNextAppEvent, then overwritten with zeros: copy it at once, and keep it no longer than needed."},
@@ -13354,7 +13360,7 @@ const DocEntry kDocs[] = {
     {"RF_ACTION_TRANSITION_END", "on-transitionend: a transition ended; payload the property name, dx the elapsed time (rfUpdate queues it)"},
     {"RF_ACTION_TRANSITION_RUN", "on-transitionrun: a CSS transition was made (its delay may still run); payload the property name, dx the elapsed time (rfUpdate queues it)"},
     {"RF_ACTION_TRANSITION_START", "on-transitionstart: a transition left its delay; payload the property name, dx the elapsed time (rfUpdate queues it)"},
-    {"RF_APP_EVENT_APPEARANCE_CHANGED", "dark, accentColor, reducedMotion, highContrast: the user changed the system's look."},
+    {"RF_APP_EVENT_APPEARANCE_CHANGED", "dark, accentColor, reducedMotion, highContrast, reducedTransparency: the user changed the system's look."},
     {"RF_APP_EVENT_BIOMETRIC", "request, biometric, biometry, saved, secret: the answer of rfBiometric."},
     {"RF_APP_EVENT_CLIPBOARD_TEXT", "window, text: the answer to rfRequestClipboardText (empty when the clipboard has no text)."},
     {"RF_APP_EVENT_CLOSE_REQUESTED", "window: the user asked to close it (the close button, Alt+F4, a press outside a popup). It stays open until rfDestroyWindow; with quitOnClose rfRun returns."},
@@ -13817,6 +13823,7 @@ const DocEntry kDocs[] = {
     {"RF_SKIN_PLATFORM", "The skin made for the running system: Harbor on macOS and iOS, Slate on Windows, else the default."},
     {"RF_SKIN_SCHEME_DARK", "The dark side (what a skin shows without a class)."},
     {"RF_SKIN_SETTING_GLASS_CLARITY", "How clear the glass of RF_SKIN_LIQUID_GLASS is, from 0 (tinted: thick fills and frost, best for reading) to 1 (clear: thin fills, less blur, more refraction). The default, 0.7, is the Clear look of macOS 26. The variable --rf-glass-clarity."},
+    {"RF_SKIN_SETTING_GLASS_VARIANT", "The variant of the glass of RF_SKIN_LIQUID_GLASS for the whole UI: 0 Regular (the default: it adapts to what is behind it, and small parts turn light or dark with it), 1 Clear (more transparent, no adaptive look, a dimming layer under white content; for glass over photos and video). The two are never mixed. The variable --rf-glass-variant (regular or clear)."},
     {"RF_SKIN_SLATE", "Inspired by Windows 11."},
     {"RF_SKIN_TOKYO", "The colors of the Tokyo Night theme: deep navy with soft blue, purple and cyan."},
     {"RF_SOCKET_EVENT_BINARY", "A WebSocket binary message (rfSocketGetData)."},

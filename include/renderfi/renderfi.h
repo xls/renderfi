@@ -1480,7 +1480,7 @@ typedef enum RfAppEventType {
     RF_APP_EVENT_RESIZED = 1, /* window, width, height, scale: the window got a new size. */
     RF_APP_EVENT_SCALE_CHANGED = 2, /* window, scale: the window moved to a screen with another scale (RESIZED comes too). */
     RF_APP_EVENT_FOCUS_CHANGED = 3, /* window, focused: it got or lost the keyboard. */
-    RF_APP_EVENT_APPEARANCE_CHANGED = 4, /* dark, accentColor, reducedMotion, highContrast: the user changed the system's look. */
+    RF_APP_EVENT_APPEARANCE_CHANGED = 4, /* dark, accentColor, reducedMotion, highContrast, reducedTransparency: the user changed the system's look. */
     RF_APP_EVENT_FILE_DROP = 5, /* window, x, y, text: files dropped where no node takes them (acceptFileDrops), their paths one per line. */
     RF_APP_EVENT_OPEN_URLS = 6, /* text: URLs the system asks the app to open (files as file://), one per line. */
     RF_APP_EVENT_REOPEN = 7, /* macOS: the Dock icon was clicked while the app runs. Show a window if none is open. */
@@ -1522,6 +1522,7 @@ typedef struct RfAppEvent {
     RfBool32 dark;
     RfBool32 reducedMotion;
     RfBool32 highContrast;
+    RfBool32 reducedTransparency; /* The system asks for less transparency (macOS and iOS: Reduce Transparency; Windows: transparency effects off; the web: prefers-reduced-transparency). @media (prefers-reduced-transparency: reduce) follows it. */
     uint32_t accentColor; /* Straight alpha 0xAARRGGBB; 0 when the system has none. */
     uint64_t request; /* The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave. */
     const char* text; /* UTF-8, valid until the next rfNextAppEvent. */
@@ -1681,6 +1682,7 @@ typedef struct RfTerminalFindInfo {
 /* A setting of a skin: a number that the skin's CSS reads from a variable on the root (rf_widgets::skin::Setting). A skin that does not have the setting ignores it. */
 typedef enum RfSkinSetting {
     RF_SKIN_SETTING_GLASS_CLARITY = 0, /* How clear the glass of RF_SKIN_LIQUID_GLASS is, from 0 (tinted: thick fills and frost, best for reading) to 1 (clear: thin fills, less blur, more refraction). The default, 0.7, is the Clear look of macOS 26. The variable --rf-glass-clarity. */
+    RF_SKIN_SETTING_GLASS_VARIANT = 1, /* The variant of the glass of RF_SKIN_LIQUID_GLASS for the whole UI: 0 Regular (the default: it adapts to what is behind it, and small parts turn light or dark with it), 1 Clear (more transparent, no adaptive look, a dimming layer under white content; for glass over photos and video). The two are never mixed. The variable --rf-glass-variant (regular or clear). */
     RF_SKIN_SETTING_MAX_ENUM = 0x7FFFFFFF
 } RfSkinSetting;
 

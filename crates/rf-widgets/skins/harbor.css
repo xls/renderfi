@@ -434,8 +434,7 @@ select.grid-editor { background-gradient-to: none; box-shadow: none; border-radi
 /* ---- less glass ------------------------------------------------------------- */
 
 /* The user asks for less transparency or more contrast: every glass part
-   is opaque. (renderfi answers prefers-reduced-transparency with
-   no-preference for now; prefers-contrast follows the system.) */
+   is opaque. (Both follow the system's settings.) */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   popup, native-popup, native-popup-details, .popover, .command-palette { background-color: var(--rf-popup); background-image: none; backdrop-filter: none }
   dialog, drawer, toast, dock-float { background-color: var(--rf-popup); backdrop-filter: none }
