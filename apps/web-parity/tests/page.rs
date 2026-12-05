@@ -288,7 +288,8 @@ fn inputs_follow_the_page() {
     // accent-color: the checked checkbox is filled with it
     let c = rect(&ui, "ac-check");
     let shot = ui.render(TALL.0 as u32, TALL.1 as u32, 1.0);
-    let fill = rgb(shot.pixel((c.x + 2.0) as u32, (c.y + 6.0) as u32));
+    // (the box is 13 x 13, as in Chromium: a pixel near its top left, away from the check mark)
+    let fill = rgb(shot.pixel((c.x + 3.0) as u32, (c.y + 3.0) as u32));
     assert!(fill.iter().zip(rgb(0xe0306a)).all(|(g, w)| (g - w).abs() <= 8), "the checkbox's fill: {fill:?}");
 
     // :autofill matches a field the system filled, until the user edits it
