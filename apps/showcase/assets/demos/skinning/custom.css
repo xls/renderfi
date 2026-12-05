@@ -14,7 +14,7 @@
 .retro .label { color: #111111; font-weight: bold }
 
 /* 2. buttons: thick lines and a hard shadow that a press takes away */
-.retro button { height: 30; padding: 0 14; border-width: 2; border-color: #111111; border-radius: 0;
+.retro button { height: 30; min-height: 30; padding: 0 14; border-width: 2; border-color: #111111; border-radius: 0;
                 background-color: var(--rf-button); color: #111111; box-shadow: 3px 3px 0 #111111 }
 .retro button:hover { background-color: var(--rf-button-hover) }
 .retro button:active { box-shadow: 0 0 0 #111111; transform: translate(3px, 3px) }
