@@ -435,13 +435,18 @@ fn node_sizes(style: &Style, known: Size<Option<f32>>, parent: Size<Option<f32>>
     // (a content size is a border-box size already)
     let limit = |d: Dimension, base: Option<f32>, add: f32, content: Option<f32>| if d.is_intrinsic() { content } else { res(d, base, add) };
     let (cmin, cmax) = limits.map_or((NONE, NONE), |l| (l.min, l.max));
+    // (the content measured for a content limit: on that axis the box's
+    // own min and max do not count, as its size does not: a
+    // `min-width: max-content` box is as wide as its content, whatever
+    // its `max-width`)
+    let bounded = |bit: u8| ignore & IGNORE_LIMITS == 0 || ignore & bit == 0;
     let min = Size {
-        width: limit(style.min_size.width, parent.width, add_w, cmin.width),
-        height: limit(style.min_size.height, parent.height, add_h, cmin.height),
+        width: limit(style.min_size.width, parent.width, add_w, cmin.width).filter(|_| bounded(1)),
+        height: limit(style.min_size.height, parent.height, add_h, cmin.height).filter(|_| bounded(2)),
     };
     let max = Size {
-        width: limit(style.max_size.width, parent.width, add_w, cmax.width),
-        height: limit(style.max_size.height, parent.height, add_h, cmax.height),
+        width: limit(style.max_size.width, parent.width, add_w, cmax.width).filter(|_| bounded(1)),
+        height: limit(style.max_size.height, parent.height, add_h, cmax.height).filter(|_| bounded(2)),
     };
     let own = |d: Dimension, bit: u8| if ignore & bit != 0 { Dimension::Auto } else { d };
     let mut w =

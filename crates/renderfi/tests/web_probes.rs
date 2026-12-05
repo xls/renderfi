@@ -1028,6 +1028,9 @@ const PROBES: &[Probe] = &[
     // a class that adds a transition and the new value in one update starts that transition (Chromium:
     // #a [50 0], #b [0 30], #c [50 60] at 50 ms of 100 ms)
     probe("transition-added-with-the-value.rfml", 300.0, 200.0, &["#a sx = 50", "#a sy = 0", "#b sx = 0", "#b sy = 30", "#c sx = 50", "#c sy = 60"]).with(classes_before).then(classes_change),
+    // `min-width: max-content` wins over `max-width`, and the max-content size is not cut by the box's
+    // own max (Chromium: 238 wide, 248 with the padding)
+    probe("abs-min-max-content-beats-max-width.rfml", 400.0, 200.0, &["#a rect = 0 0 238 10", "#b rect = 0 20 248 10", "#c rect = 0 40 238 10", "#d rect = 0 60 238 10", "#f rect = 0 80 238 10"]),
     // an absolute box placed against a grid or flex box above its parent: the alignment between both
     // insets, a percent of the containing block, no clip by the parent (Chromium, see the file)
     probe(
