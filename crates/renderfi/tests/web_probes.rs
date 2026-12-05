@@ -1028,6 +1028,8 @@ const PROBES: &[Probe] = &[
     // an element that holds only text clips its own text with `overflow: hidden` or `auto`, as a div does
     // (Chromium: right of each box the page is white)
     probe("text-element-clips-its-text.rfml", 300.0, 200.0, &["mean 10 10 60 20 ~ 0xff0000 2", "mean 75 12 120 16 ~ 0xffffff 2", "mean 75 42 120 16 ~ 0xffffff 2", "mean 75 72 120 16 ~ 0xffffff 2", "mean 75 102 120 16 ~ 0xffffff 2"]),
+    // an empty input sits on the baseline as one with text (Chromium: #a and #b at y 8, 21 high)
+    probe("empty-input-baseline.rfml", 300.0, 100.0, &["#a y = #b y", "#a h = #b h"]),
     // a class that adds a transition and the new value in one update starts that transition (Chromium:
     // #a [50 0], #b [0 30], #c [50 60] at 50 ms of 100 ms)
     probe("transition-added-with-the-value.rfml", 300.0, 200.0, &["#a sx = 50", "#a sy = 0", "#b sx = 0", "#b sy = 30", "#c sx = 50", "#c sy = 60"]).with(classes_before).then(classes_change),

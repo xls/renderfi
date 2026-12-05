@@ -6382,7 +6382,12 @@ impl<'a> Adapter<'a> {
                 let content = content_box(Rect::new(r.x, r.y, r.width, r.height), &cs.layout);
                 top += anonymous_item(content, &text, &cs.layout).y - content.y;
             }
-            // (an empty text has no line: CSS gives it no baseline)
+            // (an empty text has no line: CSS gives it no baseline; but an
+            // empty field has the baseline of its line, as if it held text)
+            let field = || self.ctx.node(node).is_some_and(|n| self.ctx.registry().find(atoms::INPUT).is_some_and(|input| self.ctx.registry().is_a(n.ty, input)));
+            if text.text_len == 0 && text.inlines.is_empty() && let Some(line) = text.lines.first().filter(|_| field()) {
+                return Some(top + line.baseline);
+            }
             if text.text_len == 0 && text.inlines.is_empty() {
                 return None;
             }
