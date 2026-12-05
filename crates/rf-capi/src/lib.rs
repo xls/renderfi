@@ -2149,6 +2149,7 @@ fn input_from_c(e: &RfInputEvent) -> Option<Input> {
         RF_INPUT_KEY_UP => Input::Key { key: key()?, pressed: false, mods },
         RF_INPUT_TEXT => Input::Text(unsafe { str_arg(e.text, e.textLength) }?.to_string()),
         RF_INPUT_IME_PREEDIT => Input::ImePreedit(unsafe { str_arg(e.text, e.textLength) }?.to_string()),
+        RF_INPUT_IME_FINISH => Input::ImeFinish,
         RF_INPUT_DROP_ENTER => {
             let mimes = unsafe { str_arg(e.text, e.textLength) }?;
             Input::DropEnter { x: e.x, y: e.y, mimes: mimes.lines().map(str::trim).filter(|m| !m.is_empty()).map(String::from).collect() }
@@ -2323,6 +2324,17 @@ pub unsafe extern "C" fn rfAcceptDrop(context: RfContext, pMime: *mut *const c_c
             *pMimeLength = kept.len();
         }
         RF_SUCCESS
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfTakeImeReset(context: RfContext) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if ui.take_ime_reset() { RF_SUCCESS } else { RF_EMPTY }
     })
 }
 
@@ -2919,6 +2931,7 @@ fn action_to_c(a: &Action) -> RfAction {
         eventNameLength: a.event.len(),
         vx: a.vx,
         vy: a.vy,
+        composing: a.composing as RfBool32,
     }
 }
 

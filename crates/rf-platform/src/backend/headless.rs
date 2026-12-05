@@ -851,6 +851,12 @@ impl WindowImpl for HeadlessWindow {
         }
     }
 
+    fn reset_ime(&mut self) {
+        if let Some(w) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
+            w.ime.resets += 1;
+        }
+    }
+
     fn set_ime_cursor_area(&mut self, x: f32, y: f32, width: f32, height: f32) {
         if let Some(w) = self.state.borrow_mut().windows.get_mut(&self.id.0) {
             w.ime.cursor_area = Some((x, y, width, height));
@@ -1307,7 +1313,9 @@ mod tests {
         assert_eq!(w.ime_state(), Some(ImeState::default()));
         w.set_ime_allowed(true);
         w.set_ime_cursor_area(10.0, 20.0, 1.0, 16.0);
-        assert_eq!(w.ime_state(), Some(ImeState { allowed: true, cursor_area: Some((10.0, 20.0, 1.0, 16.0)) }));
+        assert_eq!(w.ime_state(), Some(ImeState { allowed: true, cursor_area: Some((10.0, 20.0, 1.0, 16.0)), resets: 0 }));
+        w.reset_ime();
+        assert_eq!(w.ime_state().unwrap().resets, 1);
         w.set_ime_allowed(false);
         assert!(!w.ime_state().unwrap().allowed);
         // IME events can be injected like any other event.
@@ -1315,8 +1323,9 @@ mod tests {
         p.wait_events(None);
         let ev = [
             Event::ImePreedit { window: id, text: "ka".into(), cursor: Some((2, 2)) },
-            Event::ImePreedit { window: id, text: String::new(), cursor: None },
             Event::Text { window: id, text: "か".into() },
+            Event::ImePreedit { window: id, text: "ki".into(), cursor: Some((2, 2)) },
+            Event::ImeFinish { window: id },
         ];
         for e in &ev {
             p.inject(e.clone());

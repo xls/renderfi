@@ -146,6 +146,15 @@ impl WindowState {
         });
     }
 
+    /// The app kept the pre-edit as typed text: the input method cancels
+    /// its composition. The pre-edit is forgotten first, so the cancel
+    /// sends nothing to the app.
+    pub(super) fn ime_reset(&self) {
+        self.ime.preedit.borrow_mut().reset();
+        // SAFETY: a valid context from `with_ime_context`.
+        self.with_ime_context(|himc| unsafe { ImmNotifyIME(himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0) });
+    }
+
     /// Removes the pre-edit the app shows (if any).
     fn ime_clear_preedit(&self) {
         let mut out = Vec::new();

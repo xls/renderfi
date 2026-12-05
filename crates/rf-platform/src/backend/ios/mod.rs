@@ -1030,6 +1030,13 @@ impl WindowImpl for IosWindow {
         fields::first_responder(&self.st);
     }
 
+    /// The app kept the marked text: the hidden text field that has the
+    /// keyboard unmarks it (the view itself has no marked text: it is
+    /// `UIKeyInput`, whose text is always committed).
+    fn reset_ime(&mut self) {
+        fields::unmark(&self.st);
+    }
+
     fn takes_autofill(&self) -> bool {
         true
     }

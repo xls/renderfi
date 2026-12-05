@@ -889,6 +889,30 @@ impl Ui {
         true
     }
 
+    /// The input method finished its composition (`Input::ImeFinish`): it
+    /// stays as typed text.
+    pub(crate) fn rich_finish_preedit(&mut self) -> Vec<Action> {
+        match self.rich_focused() {
+            Some(host) => self.rich_commit_preedit(host),
+            None => Vec::new(),
+        }
+    }
+
+    /// The composition of `host` becomes typed text (insertCompositionText),
+    /// as on the web when the input method finishes, the focus goes or a
+    /// press moves the caret.
+    pub(crate) fn rich_commit_preedit(&mut self, host: NodeId) -> Vec<Action> {
+        let Some(e) = self.rich.hosts.get_mut(&host) else { return Vec::new() };
+        let text = std::mem::take(&mut e.preedit);
+        if text.is_empty() {
+            return Vec::new();
+        }
+        e.composed = false;
+        let b = e.sel.focus.block;
+        self.rich_refill(host, b);
+        self.rich_insert(host, &text, In::InsertCompositionText)
+    }
+
     // ---- the pointer ------------------------------------------------------
 
     /// The primary button went down on `hit`: in an editable node, place
@@ -901,7 +925,10 @@ impl Ui {
             self.focus(Some(host));
         }
         if !self.rich(host).preedit.is_empty() {
-            self.rich_preedit(String::new());
+            // the composition stays; the input method drops its own
+            let out = self.rich_commit_preedit(host);
+            self.input.pending.extend(out);
+            self.input.ime_reset = true;
         }
         let Some((p, upstream)) = self.rich_pos_at(host, x, y) else { return true };
         let now = self.now();

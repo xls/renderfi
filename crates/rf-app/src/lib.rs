@@ -674,6 +674,11 @@ fn follow_text_input(ui: &mut Ui, window: &mut pf::Window) {
     if window.takes_autofill() {
         window.set_autofill(&ui.autofill_form());
     }
+    // the UI kept a composition itself (its field lost the focus): the
+    // input method drops its own, so it does not commit it a second time
+    if ui.take_ime_reset() {
+        window.reset_ime();
+    }
     let hints = ui.text_input_hints();
     if let Some(h) = &hints {
         window.set_text_input(h);
@@ -1730,6 +1735,7 @@ pub fn map_event(event: &pf::Event) -> Option<Input> {
         pf::Event::Key { key, pressed, mods, .. } => Input::Key { key: map_key(key)?, pressed: *pressed, mods: map_mods(*mods) },
         pf::Event::Text { text, .. } => Input::Text(text.clone()),
         pf::Event::ImePreedit { text, .. } => Input::ImePreedit(text.clone()),
+        pf::Event::ImeFinish { .. } => Input::ImeFinish,
         pf::Event::DragEnter { x, y, mimes, .. } => Input::DropEnter { x: *x, y: *y, mimes: mimes.clone() },
         pf::Event::DragMove { x, y, .. } => Input::DropMove { x: *x, y: *y },
         pf::Event::DragLeave { .. } | pf::Event::Drop { data: None, .. } => Input::DropLeave,

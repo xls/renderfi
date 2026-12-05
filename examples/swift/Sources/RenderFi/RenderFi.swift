@@ -177,9 +177,9 @@ public enum InputType: Int32 {
     case keyDown = 5
     /// key, modifiers
     case keyUp = 6
-    /// text + textLength: committed text (typing, IME)
+    /// text + textLength: committed text (typing, IME). While an input method composes in the edited field, it is the commit and takes the place of the composition
     case text = 7
-    /// text + textLength: an input method's composition, not committed yet (empty clears it)
+    /// text + textLength: an input method's composition, not committed yet (empty takes it away). In a text field it is part of the text, as on the web: the text property, its {bind} signal and on-change (with RfAction.composing) see it at once
     case imePreedit = 8
     /// x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept
     case dropEnter = 9
@@ -209,6 +209,8 @@ public enum InputType: Int32 {
     case pinch = 21
     /// the fingers left; a pinch or turn ended
     case pinchEnd = 22
+    /// the input method ends its composition and keeps it as typed text (Android's finishComposingText); nothing happens without one
+    case imeFinish = 23
     /// The C value, for the C functions.
     public var c: RfInputType { RfInputType(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
@@ -3351,6 +3353,12 @@ public final class Context {
         let res__ = try ui.check(rfAcceptDrop(ui.handle, &pMime_, &pMime_n), "rfAcceptDrop")
         _ = res__
         return String(decoding: UnsafeRawBufferPointer(start: pMime_, count: pMime_n), as: UTF8.self)
+    }
+
+    /// RF_SUCCESS once after the UI ended an input method's composition itself (the field lost the focus, the caret moved, the app set another text): the composition stays in the field as typed text, and the input method must drop its own now, so that it does not commit the text a second time. RF_EMPTY otherwise. Windows of renderfi do it themselves; an app with its own platform layer calls it after each frame.
+    @discardableResult public func takeImeReset() throws -> Int32 {
+        let res__ = try ui.check(rfTakeImeReset(ui.handle), "rfTakeImeReset")
+        return res__
     }
 
     /// The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.

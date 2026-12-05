@@ -244,9 +244,9 @@ pub const RF_INPUT_WHEEL: RfInputType = 4;
 pub const RF_INPUT_KEY_DOWN: RfInputType = 5;
 /// key, modifiers
 pub const RF_INPUT_KEY_UP: RfInputType = 6;
-/// text + textLength: committed text (typing, IME)
+/// text + textLength: committed text (typing, IME). While an input method composes in the edited field, it is the commit and takes the place of the composition
 pub const RF_INPUT_TEXT: RfInputType = 7;
-/// text + textLength: an input method's composition, not committed yet (empty clears it)
+/// text + textLength: an input method's composition, not committed yet (empty takes it away). In a text field it is part of the text, as on the web: the text property, its {bind} signal and on-change (with RfAction.composing) see it at once
 pub const RF_INPUT_IME_PREEDIT: RfInputType = 8;
 /// x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept
 pub const RF_INPUT_DROP_ENTER: RfInputType = 9;
@@ -276,6 +276,8 @@ pub const RF_INPUT_PINCH_BEGIN: RfInputType = 20;
 pub const RF_INPUT_PINCH: RfInputType = 21;
 /// the fingers left; a pinch or turn ended
 pub const RF_INPUT_PINCH_END: RfInputType = 22;
+/// the input method ends its composition and keeps it as typed text (Android's finishComposingText); nothing happens without one
+pub const RF_INPUT_IME_FINISH: RfInputType = 23;
 
 /// How rfScrollTo and rfScrollIntoView move the view.
 pub type RfScrollBehavior = i32;
@@ -876,6 +878,8 @@ pub struct RfAction {
     /// Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0.
     pub vx: f32,
     pub vy: f32,
+    /// 1: a change of a text field while an input method composes in it (the text holds the composition), like isComposing on the web.
+    pub composing: RfBool32,
 }
 
 /// A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26).
@@ -4916,6 +4920,7 @@ pub type PFN_rfSetMotion = unsafe extern "C" fn(RfContext, *const RfMotionInfo) 
 pub type PFN_rfGetMotionValue = unsafe extern "C" fn(RfContext, RfNode, RfMotionChannel, *mut f32, *mut RfBool32) -> RfResult;
 pub type PFN_rfSetPointerCapture = unsafe extern "C" fn(RfContext, RfNode) -> RfResult;
 pub type PFN_rfAcceptDrop = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
+pub type PFN_rfTakeImeReset = unsafe extern "C" fn(RfContext) -> RfResult;
 pub type PFN_rfGetImeArea = unsafe extern "C" fn(RfContext, *mut RfRect) -> RfResult;
 pub type PFN_rfDumpTree = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
 pub type PFN_rfDumpAccessibility = unsafe extern "C" fn(RfContext, *mut *const c_char, *mut usize) -> RfResult;
@@ -5317,6 +5322,7 @@ pub struct Api {
     pub rfGetMotionValue: PFN_rfGetMotionValue,
     pub rfSetPointerCapture: PFN_rfSetPointerCapture,
     pub rfAcceptDrop: PFN_rfAcceptDrop,
+    pub rfTakeImeReset: PFN_rfTakeImeReset,
     pub rfGetImeArea: PFN_rfGetImeArea,
     pub rfDumpTree: PFN_rfDumpTree,
     pub rfDumpAccessibility: PFN_rfDumpAccessibility,
@@ -5728,6 +5734,7 @@ impl Api {
             rfGetMotionValue: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetMotionValue>(f("rfGetMotionValue")?) },
             rfSetPointerCapture: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfSetPointerCapture>(f("rfSetPointerCapture")?) },
             rfAcceptDrop: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfAcceptDrop>(f("rfAcceptDrop")?) },
+            rfTakeImeReset: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfTakeImeReset>(f("rfTakeImeReset")?) },
             rfGetImeArea: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfGetImeArea>(f("rfGetImeArea")?) },
             rfDumpTree: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDumpTree>(f("rfDumpTree")?) },
             rfDumpAccessibility: unsafe { std::mem::transmute::<unsafe extern "C" fn(), PFN_rfDumpAccessibility>(f("rfDumpAccessibility")?) },

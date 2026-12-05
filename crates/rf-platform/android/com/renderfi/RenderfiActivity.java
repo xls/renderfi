@@ -372,28 +372,49 @@ public class RenderfiActivity extends NativeActivity {
         }
     }
 
-    /** Text from the keyboard: composing text is the pre-edit, a commit
-     *  is typed text, a delete is Backspace, the action key is Enter. */
+    /** The app ended the keyboard's composing text itself and kept it (the
+     *  field lost the focus, the caret moved, the app set another text):
+     *  the keyboard starts again, so it does not commit the word twice. */
+    public void resetInput() {
+        runOnUiThread(() -> {
+            if (input.hasFocus()) {
+                ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).restartInput(input);
+            }
+        });
+    }
+
+    /** Text from the keyboard: composing text is the pre-edit (renderfi
+     *  makes it part of the field's text, as the web does), a commit is
+     *  typed text in its place, the end of the composing keeps it, a
+     *  delete is Backspace, the action key is Enter. */
     private class Connection extends BaseInputConnection {
+        /** The keyboard has composing text. */
+        private boolean composing;
+
         Connection(View v) {
             super(v, false);
         }
 
         @Override
         public boolean commitText(CharSequence text, int newCursorPosition) {
-            nativePreedit("");
+            composing = false;
             nativeText(text.toString());
             return true;
         }
 
         @Override
         public boolean setComposingText(CharSequence text, int newCursorPosition) {
+            composing = text.length() > 0;
             nativePreedit(text.toString());
             return true;
         }
 
         @Override
         public boolean finishComposingText() {
+            if (composing) {
+                composing = false;
+                nativeFinishComposing();
+            }
             return true;
         }
 
@@ -789,6 +810,7 @@ public class RenderfiActivity extends NativeActivity {
     private static native void nativeSurfaceSize(int width, int height);
     private static native void nativeText(String text);
     private static native void nativePreedit(String text);
+    private static native void nativeFinishComposing();
     private static native void nativeKey(int keyCode);
     private static native void nativeAutofill(int id, String text);
     private static native void nativeResult(long request, boolean ok, String[] values);

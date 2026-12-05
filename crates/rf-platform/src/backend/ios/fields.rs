@@ -252,6 +252,18 @@ pub fn first_responder(st: &WindowState) {
     }
 }
 
+/// The marked text of the text field that has the keyboard becomes normal
+/// text (`Window::reset_ime`). Its text holds it already, so the app has it.
+pub fn unmark(st: &WindowState) {
+    let Some(field) = st.autofill.borrow().focused().and_then(|slot| field_of(st, slot)) else { return };
+    // SAFETY: a live UITextField; main thread.
+    unsafe {
+        if !msg![Id; field, "markedTextRange"].is_null() {
+            msg![(); field, "unmarkText"];
+        }
+    }
+}
+
 /// Reads every text field: a text or a selection that the app does not
 /// know yet goes to it as `Event::Autofill`. Called after anything that
 /// can change a field (typing, a fill by iOS, a move of the caret).

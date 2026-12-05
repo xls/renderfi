@@ -9,6 +9,13 @@
 //! a big text. Moves by line use the field's laid-out text
 //! (`NodeLayout::field`), so they follow wrapped lines. A one-line `input`
 //! is a field with one line: the same code serves both.
+//!
+//! An input method's composition is part of the text, as on the web: each
+//! new composition replaces the one before in the buffer, so the field's
+//! `text`, its `{bind}` signal and `on-change` see it at once. A commit
+//! takes its place. When the field loses the focus, the caret moves or the
+//! input method finishes, the composition stays as typed text, and the
+//! input method is told to drop its own ([`Ui::take_ime_reset`]).
 
 use crate::input::{Action, DOUBLE_CLICK_TIME, DRAG_THRESHOLD, Key, Modifiers};
 use crate::{FieldStyle, NodeId, Ui, atoms};
@@ -60,12 +67,26 @@ impl EditState {
 }
 
 /// How an edit joins the undo history: runs of typing (or of deleting)
-/// at one place merge into one step.
+/// at one place merge into one step, and so do the changes of one
+/// composition and its commit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Kind {
     Typing,
     Delete,
+    Compose,
     Other,
+}
+
+/// An input method's composition in a field. It is part of the field's
+/// text, at `start..start + text.len()`, and the caret is at its end.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Composing {
+    pub node: NodeId,
+    pub start: usize,
+    pub text: String,
+    /// The version of the field's buffer: the app set another text when it
+    /// grew, and the composition is over.
+    version: u64,
 }
 
 /// One undo step: at `at`, `removed` was replaced by `inserted` (with
@@ -212,43 +233,22 @@ impl Ui {
         self.field(node);
         let e = self.fitted_edit()?;
         if self.input.edit != Some(e) {
-            // The caret was put back inside the text: show it there. (A
-            // composition sits at the caret, so it is laid out again.)
+            // the caret was put back inside the text: show it there
             self.input.edit = Some(e);
-            if self.input.preedit.is_empty() {
-                self.frame.repaint();
-            } else {
-                self.ctx.mark_layout_dirty(node);
-            }
+            self.frame.repaint();
         }
         Some(e)
     }
 
-    /// Byte length of the IME composition shown in `node` (0: none).
-    fn preedit_in(&self, node: NodeId) -> usize {
-        match self.input.edit {
-            Some(e) if e.node == node && !self.is_password(node) => self.input.preedit.len(),
-            _ => 0,
-        }
-    }
-
-    /// A text offset as an offset in the layout, which holds the IME
-    /// composition at the caret.
-    fn layout_offset(&self, e: &EditState, i: usize) -> usize {
-        if self.is_password(e.node) {
-            return crate::frame::mask_offset(&self.text_of(e.node), i);
-        }
-        if i > e.caret { i + self.preedit_in(e.node) } else { i }
-    }
-
-    /// Where the caret is drawn in the layout: after the IME composition.
+    /// Where the caret is drawn in the layout (a password's layout holds
+    /// one dot per character).
     fn caret_offset(&self, e: &EditState) -> usize {
-        if self.is_password(e.node) { self.layout_offset(e, e.caret) } else { e.caret + self.input.preedit.len() }
+        if self.is_password(e.node) { crate::frame::mask_offset(&self.text_of(e.node), e.caret) } else { e.caret }
     }
 
     /// The caret of `e` in its layout: (x, line top, line height).
     fn caret_in(&self, b: &TextBlock, e: &EditState) -> (f32, f32, f32) {
-        b.caret_at(self.caret_offset(e), e.upstream && self.input.preedit.is_empty())
+        b.caret_at(self.caret_offset(e), e.upstream)
     }
 
     /// A field with `password` set: its layout holds one dot per character.
@@ -258,16 +258,12 @@ impl Ui {
         crate::frame::is_password(&self.ctx, node)
     }
 
-    /// An offset in the layout as a text offset (see `layout_offset`).
+    /// An offset in the layout as a text offset (a password's layout holds
+    /// one dot per character).
     fn text_offset(&self, node: NodeId, i: usize) -> usize {
         if self.is_password(node) {
             return crate::frame::unmask_offset(&self.text_of(node), i);
         }
-        let pre = self.preedit_in(node);
-        let i = match self.input.edit {
-            Some(e) if pre > 0 && i > e.caret => i.saturating_sub(pre).max(e.caret),
-            _ => i,
-        };
         fit(&self.doc_view(node), i)
     }
 
@@ -409,23 +405,133 @@ impl Ui {
         self.edit_drag(px, py);
     }
 
-    /// Show an IME composition at the caret (empty clears it). Needs a relayout:
-    /// the field's text changes size.
-    pub(crate) fn set_preedit(&mut self, text: String) {
+    /// The composition of the edited field, while it holds: the caret is
+    /// at its end, its text is in the field, and the app did not set
+    /// another text.
+    pub(crate) fn composition(&self) -> Option<&Composing> {
+        let c = self.input.composing.as_ref()?;
+        let e = self.input.edit?;
+        let f = self.frame.fields.synced(&self.ctx, c.node)?;
+        let end = c.start + c.text.len();
+        let holds = e.node == c.node && e.caret == end && e.anchor == end && f.version == c.version && end <= f.doc.len() && f.doc.slice(c.start, end) == c.text;
+        holds.then_some(c)
+    }
+
+    /// Is an input method composing in the edited field? Its composition
+    /// is then part of the field's text (see
+    /// [`Input::ImePreedit`](crate::Input::ImePreedit)), like `isComposing`
+    /// on the web.
+    pub fn is_composing(&self) -> bool {
+        self.composition().is_some()
+    }
+
+    /// True once after the UI ended an input method's composition itself:
+    /// the field lost the focus, the caret moved, the app set another
+    /// text. The composition stays in the field as typed text. An app loop
+    /// then tells the input method to drop its own (rf-platform's
+    /// `Window::reset_ime`; rf-app does it), so that a later commit does
+    /// not type the text twice.
+    pub fn take_ime_reset(&mut self) -> bool {
+        self.check_composition();
+        std::mem::take(&mut self.input.ime_reset)
+    }
+
+    /// A composition that no longer holds (see `Ui::composition`) is over:
+    /// its text stays.
+    pub(crate) fn check_composition(&mut self) {
+        if self.input.composing.is_some() && self.composition().is_none() {
+            self.end_composition(true);
+        }
+    }
+
+    /// End the composition: its text stays as typed text. `reset`: the UI
+    /// ended it, not the input method, which must drop its own.
+    fn end_composition(&mut self, reset: bool) -> Option<Composing> {
+        let c = self.input.composing.take()?;
+        self.input.ime_reset |= reset;
+        self.seal_history(c.node);
+        // (the underline goes)
+        self.frame.repaint();
+        Some(c)
+    }
+
+    /// Text for field `node`: an input drops line breaks and control
+    /// characters; a textarea keeps line breaks (as `\n`) and tabs.
+    fn clean_text(&self, node: NodeId, s: &str) -> String {
+        if self.is_textarea(node) {
+            s.replace("\r\n", "\n").chars().map(|c| if c == '\r' { '\n' } else { c }).filter(|&c| !c.is_control() || c == '\n' || c == '\t').collect()
+        } else {
+            s.chars().filter(|c| !c.is_control()).collect()
+        }
+    }
+
+    /// An input method's composition (empty takes it away). In a field it
+    /// takes the place of the one before, or of the selection, in the
+    /// text; the `on-change` it gives is marked
+    /// [`Action::composing`](crate::Action::composing).
+    pub(crate) fn set_preedit(&mut self, text: String) -> Vec<Action> {
         if self.input.edit.is_none() && self.rich_focused().is_some() {
             self.rich_preedit(text);
-            return;
+            return Vec::new();
         }
-        let Some(e) = self.input.edit else { return };
-        if text == self.input.preedit {
-            return;
+        self.check_composition();
+        let Some(e) = self.edit_state().filter(|e| !self.is_readonly(e.node)) else { return Vec::new() };
+        let range = match &self.input.composing {
+            Some(c) => (c.start, c.start + c.text.len()),
+            None if text.is_empty() => return Vec::new(),
+            None => e.selection(),
+        };
+        let clean = self.clean_text(e.node, &text);
+        let clean = self.fit_max_length(e.node, range, &clean).to_string();
+        if self.input.composing.as_ref().is_some_and(|c| c.text == clean) {
+            return Vec::new();
         }
-        self.input.preedit = text;
+        let version = self.field(e.node).version;
+        let t = self.styled(&e, range.0, &clean);
+        let mut out = self.replace(e, range, &t, Kind::Compose);
+        if clean.is_empty() {
+            // taken away: what it replaced does not come back (as on the web)
+            self.end_composition(false);
+        } else {
+            self.input.composing = Some(Composing { node: e.node, start: range.0, text: clean, version });
+            for a in &mut out {
+                a.composing = true;
+            }
+        }
+        out
+    }
+
+    /// Committed text from the input method (`Input::Text`): it takes the
+    /// place of the composition, or of the selection when there is none.
+    pub(crate) fn ime_text(&mut self, s: &str) -> Vec<Action> {
+        self.check_composition();
+        let Some(c) = self.input.composing.take() else {
+            // editable content (rich/): the commit takes the place of its composition
+            if self.input.edit.is_none() {
+                self.rich_preedit(String::new());
+            }
+            return self.insert_text(s);
+        };
         if let Some(e) = self.input.edit.as_mut() {
-            e.reveal = true;
+            e.anchor = c.start;
         }
-        // a textarea lays out only the paragraph of the caret again (textfield.rs)
-        self.ctx.mark_layout_dirty(e.node);
+        let mut out = self.insert_text_now(s, Some(Kind::Compose));
+        self.seal_history(c.node);
+        self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
+        out
+    }
+
+    /// The input method finished its composition (`Input::ImeFinish`): it
+    /// stays as typed text, and `on-change` comes once more, not composing.
+    pub(crate) fn finish_composition(&mut self) -> Vec<Action> {
+        if self.input.edit.is_none() {
+            return self.rich_finish_preedit();
+        }
+        self.check_composition();
+        match self.end_composition(false) {
+            Some(c) => self.handler(c.node, atoms::ON_CHANGE, "change").into_iter().collect(),
+            None => Vec::new(),
+        }
     }
 
     /// Where the caret is, in window coordinates (logical): the place for an
@@ -470,11 +576,16 @@ impl Ui {
     /// Stop editing (the text stays as it is, and is written to the `text`
     /// property). A one-line field shows its start again.
     pub fn stop_edit(&mut self) {
-        let Some(e) = self.input.edit.take() else { return };
-        if !self.input.preedit.is_empty() {
-            self.input.preedit.clear();
-            self.ctx.mark_layout_dirty(e.node);
+        // a composition stays as typed text, as a blur does on the web;
+        // `on-change` comes once more, not composing
+        if self.composition().is_some()
+            && let Some(c) = self.end_composition(true)
+            && let Some(a) = self.handler(c.node, atoms::ON_CHANGE, "change")
+        {
+            self.input.pending.push(a);
         }
+        self.end_composition(true);
+        let Some(e) = self.input.edit.take() else { return };
         if !self.is_textarea(e.node) && self.input.scroll.remove(&e.node).is_some_and(|o| o != (0.0, 0.0)) {
             self.frame.scroll_version += 1;
         }
@@ -621,12 +732,15 @@ impl Ui {
     /// breaks and control characters; a textarea keeps line breaks (as
     /// `\n`) and tabs.
     pub fn insert_text(&mut self, s: &str) -> Vec<Action> {
-        let mut out = self.insert_text_now(s);
+        // (a composition stays as it is: this is other text)
+        self.end_composition(true);
+        let mut out = self.insert_text_now(s, None);
         self.filter_actions(&mut out); // sandboxed documents (sandbox.rs)
         out
     }
 
-    fn insert_text_now(&mut self, s: &str) -> Vec<Action> {
+    /// `kind`: how it joins the undo history (None: as typing or a paste).
+    fn insert_text_now(&mut self, s: &str, kind: Option<Kind>) -> Vec<Action> {
         self.input.serial += 1; // pasted text is input too (see `input_serial`)
         // editable content (rich/)
         if self.input.edit.is_none()
@@ -636,11 +750,7 @@ impl Ui {
         }
         // (a focused native widget, such as a code editor, gets it as text)
         let Some(e) = self.edit_state() else { return self.native_text(s) };
-        let clean: String = if self.is_textarea(e.node) {
-            s.replace("\r\n", "\n").chars().map(|c| if c == '\r' { '\n' } else { c }).filter(|&c| !c.is_control() || c == '\n' || c == '\t').collect()
-        } else {
-            s.chars().filter(|c| !c.is_control()).collect()
-        };
+        let clean = self.clean_text(e.node, s);
         let (a, b) = e.selection();
         let clean = self.fit_max_length(e.node, (a, b), &clean);
         if clean.is_empty() && a == b {
@@ -649,7 +759,7 @@ impl Ui {
         // one typed character joins the typing run; a paste is a step of its own
         let typed = clean.chars().count() == 1 && clean != "\n";
         let t = self.styled(&e, a, clean);
-        self.replace(e, (a, b), &t, if typed { Kind::Typing } else { Kind::Other })
+        self.replace(e, (a, b), &t, kind.unwrap_or(if typed { Kind::Typing } else { Kind::Other }))
     }
 
     /// What of `s` fits into field `node` in place of `a..b`: as in a
@@ -740,11 +850,19 @@ impl Ui {
                         last.removed.push_rich(&step.removed);
                         true
                     }
+                    // the next composition (or its commit) in place of the last
+                    Kind::Compose if step.at == last.at && step.removed.len() == last.inserted.len() => {
+                        last.inserted = step.inserted.clone();
+                        true
+                    }
                     _ => false,
                 },
                 _ => false,
             };
-        if !merged {
+        if merged && h.undo.last().is_some_and(|l| l.removed.is_empty() && l.inserted.is_empty()) {
+            // a composition taken away changed nothing
+            h.undo.pop();
+        } else if !merged {
             h.undo.push(step);
             if h.undo.len() > UNDO_LIMIT {
                 h.undo.remove(0);
@@ -871,7 +989,7 @@ impl Ui {
     /// End on a wrapped line goes to its end, and the caret stays there
     /// (`upstream`) instead of showing at the start of the next line.
     fn line_edge(&self, e: &EditState, end: bool) -> (usize, bool) {
-        let line = self.field_text(e.node).and_then(|b| b.line_of(self.layout_offset(e, e.caret), e.upstream));
+        let line = self.field_text(e.node).and_then(|b| b.line_of(self.caret_offset(e), e.upstream));
         match line {
             Some(ln) if end => (self.text_offset(e.node, ln.end), ln.soft),
             Some(ln) => (self.text_offset(e.node, ln.start), false),
@@ -889,7 +1007,7 @@ impl Ui {
         let (Some(b), Some(view)) = (self.field_text(e.node), self.frame.layout(e.node).map(|l| l.content.height)) else {
             return (if up { 0 } else { len }, None, false);
         };
-        let (x, top, h) = b.caret_at(self.layout_offset(e, e.caret), e.upstream);
+        let (x, top, h) = b.caret_at(self.caret_offset(e), e.upstream);
         let gx = e.goal_x.unwrap_or(x);
         let page = (view - h).max(h);
         let y = match key {

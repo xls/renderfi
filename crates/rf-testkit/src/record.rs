@@ -12,6 +12,7 @@
 //! key up Ctrl+s
 //! text "hello"
 //! ime "ni"
+//! ime-finish
 //! cancel
 //! drop-enter 40 60 "text/uri-list"
 //! drop-move 42 60
@@ -106,6 +107,7 @@ pub fn line(event: &Input) -> String {
         Input::Key { key, pressed, mods } => format!("key {} {}", if *pressed { "down" } else { "up" }, keys::format(key, *mods)),
         Input::Text(t) => format!("text {t:?}"),
         Input::ImePreedit(t) => format!("ime {t:?}"),
+        Input::ImeFinish => "ime-finish".into(),
         Input::PointerCancel => "cancel".into(),
         Input::DropEnter { x, y, mimes } => format!("drop-enter {x} {y}{}", mimes.iter().map(|m| format!(" {m:?}")).collect::<String>()),
         Input::DropMove { x, y } => format!("drop-move {x} {y}"),
@@ -208,6 +210,7 @@ pub fn parse(script: &str) -> Result<Vec<ScriptStep>, String> {
             }
             "text" => Input::Text(quoted()?),
             "ime" => Input::ImePreedit(quoted()?),
+            "ime-finish" => Input::ImeFinish,
             "cancel" => Input::PointerCancel,
             "drop-leave" => Input::DropLeave,
             "drop-move" => {
@@ -344,6 +347,7 @@ mod tests {
             Input::Key { key: Key::F(2), pressed: false, mods: Modifiers::default() },
             Input::Text("a \"b\"\n\u{1F600}".into()),
             Input::ImePreedit("ni".into()),
+            Input::ImeFinish,
             Input::PointerLeave,
             Input::PointerCancel,
             Input::DropEnter { x: 1.0, y: 2.0, mimes: vec!["text/uri-list".into(), "text/plain;charset=utf-8".into()] },

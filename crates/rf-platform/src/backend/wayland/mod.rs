@@ -2117,6 +2117,25 @@ impl Conn {
         }
     }
 
+    /// The app kept the pre-edit as typed text: the input method forgets
+    /// it. `zwp_text_input_v3` has no reset; `disable` and a new `enable`
+    /// start its state again.
+    fn reset_ime(&mut self, id: WindowId) {
+        if self.ime.focus != Some(id) {
+            return;
+        }
+        self.ime.preedit.reset();
+        (self.ime.pending_preedit, self.ime.pending_commit) = (None, None);
+        if self.ime.enabled {
+            let ti = self.text_input;
+            self.send(ti, p::zwp_text_input_v3::REQ_DISABLE, &mut []);
+            self.send(ti, p::zwp_text_input_v3::REQ_COMMIT, &mut []);
+            (self.ime.enabled, self.ime.sent_area) = (false, None);
+            // (enable, the caret area and a commit again)
+            self.update_text_input();
+        }
+    }
+
     fn set_ime_allowed(&mut self, id: WindowId, allowed: bool) {
         let Some(i) = self.win_index(id) else { return };
         if self.windows[i].ime_allowed == allowed {
@@ -3232,6 +3251,10 @@ impl WindowImpl for WaylandWindow {
 
     fn set_ime_allowed(&mut self, allowed: bool) {
         self.conn.borrow_mut().set_ime_allowed(self.id, allowed);
+    }
+
+    fn reset_ime(&mut self) {
+        self.conn.borrow_mut().reset_ime(self.id);
     }
 
     fn set_ime_cursor_area(&mut self, x: f32, y: f32, width: f32, height: f32) {

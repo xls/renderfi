@@ -996,6 +996,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfGetMotionValue = rfGetMotionValue;
         const _: $crate::generated::PFN_rfSetPointerCapture = rfSetPointerCapture;
         const _: $crate::generated::PFN_rfAcceptDrop = rfAcceptDrop;
+        const _: $crate::generated::PFN_rfTakeImeReset = rfTakeImeReset;
         const _: $crate::generated::PFN_rfGetImeArea = rfGetImeArea;
         const _: $crate::generated::PFN_rfDumpTree = rfDumpTree;
         const _: $crate::generated::PFN_rfDumpAccessibility = rfDumpAccessibility;
@@ -1595,6 +1596,7 @@ macro_rules! rf_proc_table {
             ("rfStorageOpen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageOpen, unsafe extern "C" fn()>(rfStorageOpen) })),
             ("rfStorageRemoveItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageRemoveItem, unsafe extern "C" fn()>(rfStorageRemoveItem) })),
             ("rfStorageSetItem", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfStorageSetItem, unsafe extern "C" fn()>(rfStorageSetItem) })),
+            ("rfTakeImeReset", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTakeImeReset, unsafe extern "C" fn()>(rfTakeImeReset) })),
             ("rfTerminalAnswerClipboard", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTerminalAnswerClipboard, unsafe extern "C" fn()>(rfTerminalAnswerClipboard) })),
             ("rfTerminalFind", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTerminalFind, unsafe extern "C" fn()>(rfTerminalFind) })),
             ("rfTerminalGetInfo", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfTerminalGetInfo, unsafe extern "C" fn()>(rfTerminalGetInfo) })),
@@ -1806,6 +1808,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfGetMotionValue", "owner"),
     ("rfSetPointerCapture", "owner"),
     ("rfAcceptDrop", "owner"),
+    ("rfTakeImeReset", "owner"),
     ("rfGetImeArea", "owner"),
     ("rfDumpTree", "owner"),
     ("rfDumpAccessibility", "owner"),
@@ -2163,7 +2166,7 @@ const _: () = {
     assert!(offset_of!(RfVirtualRange, builtLast) == 32);
     assert!(offset_of!(RfVirtualRange, offset) == 36);
     assert!(offset_of!(RfVirtualRange, totalSize) == 40);
-    assert!(size_of::<RfAction>() == 176 && align_of::<RfAction>() == 8);
+    assert!(size_of::<RfAction>() == 184 && align_of::<RfAction>() == 8);
     assert!(offset_of!(RfAction, sType) == 0);
     assert!(offset_of!(RfAction, pNext) == 8);
     assert!(offset_of!(RfAction, event) == 16);
@@ -2184,6 +2187,7 @@ const _: () = {
     assert!(offset_of!(RfAction, eventNameLength) == 160);
     assert!(offset_of!(RfAction, vx) == 168);
     assert!(offset_of!(RfAction, vy) == 172);
+    assert!(offset_of!(RfAction, composing) == 176);
     assert!(size_of::<RfMotionInfo>() == 88 && align_of::<RfMotionInfo>() == 8);
     assert!(offset_of!(RfMotionInfo, sType) == 0);
     assert!(offset_of!(RfMotionInfo, pNext) == 8);

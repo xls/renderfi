@@ -81,6 +81,9 @@ enum Note {
     SurfaceSize(i32, i32),
     /// The keyboard's composing text (empty: none).
     Preedit(String),
+    /// The keyboard ended its composing text and keeps it
+    /// (`finishComposingText`).
+    FinishComposing,
     /// A key the keyboard sent (an Android key code: delete, Enter).
     Key(i32),
     /// The autofill service filled a field in: the id of the virtual
@@ -242,6 +245,9 @@ unsafe fn register_natives(env: *mut c_void, activity: *mut c_void) {
         // SAFETY: as above.
         note(Note::Preedit(unsafe { java_text(env, s) }));
     }
+    unsafe extern "C" fn finish_composing(_env: *mut c_void, _class: *mut c_void) {
+        note(Note::FinishComposing);
+    }
     unsafe extern "C" fn key(_env: *mut c_void, _class: *mut c_void, code: i32) {
         note(Note::Key(code));
     }
@@ -257,6 +263,7 @@ unsafe fn register_natives(env: *mut c_void, activity: *mut c_void) {
         Native { name: c"nativeKeyboardSlide", signature: c"(I)V", function: keyboard_slide as *mut c_void },
         Native { name: c"nativeText", signature: c"(Ljava/lang/String;)V", function: text as *mut c_void },
         Native { name: c"nativePreedit", signature: c"(Ljava/lang/String;)V", function: preedit as *mut c_void },
+        Native { name: c"nativeFinishComposing", signature: c"()V", function: finish_composing as *mut c_void },
         Native { name: c"nativeKey", signature: c"(I)V", function: key as *mut c_void },
         Native { name: c"nativeSurfaceSize", signature: c"(II)V", function: surface_size as *mut c_void },
         Native { name: c"nativeAutofill", signature: c"(ILjava/lang/String;)V", function: autofill as *mut c_void },
@@ -641,6 +648,11 @@ impl Shared {
                     if let Some(w) = self.windows.borrow().first()
                         && w.ime_allowed.get()
                     {
+                        // the commit takes the place of the composing text:
+                        // with nothing before a line break, nothing does
+                        if text.split('\n').next() == Some("") {
+                            self.push(Event::ImePreedit { window: w.id, text: String::new(), cursor: None });
+                        }
                         // a new line from the keyboard is the Enter key
                         for (i, part) in text.split('\n').enumerate() {
                             if i > 0 {
@@ -658,6 +670,13 @@ impl Shared {
                     {
                         let cursor = (!text.is_empty()).then_some((text.len(), text.len()));
                         self.push(Event::ImePreedit { window: w.id, text, cursor });
+                    }
+                }
+                Note::FinishComposing => {
+                    if let Some(w) = self.windows.borrow().first()
+                        && w.ime_allowed.get()
+                    {
+                        self.push(Event::ImeFinish { window: w.id });
                     }
                 }
                 Note::Key(code) => {
@@ -1393,6 +1412,14 @@ impl WindowImpl for AndroidWindow {
         let show = allowed && self.st.hints.borrow().keyboard != crate::Keyboard::None;
         if let Err(e) = rf_jni::call_void("showKeyboard", "(Z)V", &[rf_jni::Value::Bool(show)]) {
             trace!("android: keyboard: {e}");
+        }
+    }
+
+    /// The keyboard starts again (`InputMethodManager.restartInput`): it
+    /// forgets the composing text that the app kept already.
+    fn reset_ime(&mut self) {
+        if let Err(e) = rf_jni::call_void("resetInput", "()V", &[]) {
+            trace!("android: reset the keyboard: {e}");
         }
     }
 

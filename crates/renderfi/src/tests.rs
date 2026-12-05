@@ -1166,15 +1166,15 @@ fn ime_preedit_in_text_field() {
     ui.update(300.0, 100.0);
     let before = ui.layout(field).unwrap().text.as_ref().unwrap().width;
     assert!(ui.ime_area().is_some());
-    // a composition shows in the field but is not the field's text yet
+    // a composition is part of the field's text, as on the web
     let acts = ui.input(Input::ImePreedit("xyz".into()));
-    assert!(acts.is_empty(), "no change action for a composition");
+    assert!(acts.len() == 1 && acts[0].composing, "a change action, composing");
     ui.update(300.0, 100.0);
     assert!(ui.layout(field).unwrap().text.as_ref().unwrap().width > before);
-    assert_eq!(ui.get(field, "text").unwrap(), Value::from("ab"));
-    // the IME commits: the text gets it and the composition goes away
+    assert_eq!(ui.get(field, "text").unwrap(), Value::from("abxyz"));
+    // the IME commits: the commit takes the place of the composition
     let acts = ui.input(Input::Text("XYZ".into()));
-    assert_eq!(&*acts[0].name, "changed");
+    assert!(&*acts[0].name == "changed" && !acts[0].composing);
     assert_eq!(ui.get(field, "text").unwrap(), Value::from("abXYZ"));
     ui.update(300.0, 100.0);
     ui.render(300, 100, 1.0);
@@ -3019,7 +3019,7 @@ fn textarea_preedit_sits_at_the_caret_on_any_line() {
     key(&mut ui, Key::Right, NONE); // "t|hree"
     ui.input(Input::ImePreedit("ab".into()));
     ui.render(400, 300, 1.0);
-    assert_eq!(text_of(&ui, a), "one\ntwo\nthree", "not typed yet");
+    assert_eq!(text_of(&ui, a), "one\ntwo\ntabhree", "part of the text (as on the web)");
     let l = ui.layout(a).unwrap();
     let b = l.field.clone().unwrap();
     assert_eq!(b.len(), 3);

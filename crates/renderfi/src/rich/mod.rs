@@ -586,9 +586,11 @@ impl Ui {
             e.history.sealed = true;
             e.dragging = false;
             if !e.preedit.is_empty() {
-                e.preedit.clear();
-                let b = e.sel.focus.block;
-                self.rich_refill(o, b);
+                // the composition stays as typed text, as a blur does on
+                // the web; the input method drops its own
+                let out = self.rich_commit_preedit(o);
+                self.input.pending.extend(out);
+                self.input.ime_reset = true;
             }
             if self.rich.hosts.get(&o).is_some_and(|e| e.stale) {
                 self.rich_write_markup_now(o);

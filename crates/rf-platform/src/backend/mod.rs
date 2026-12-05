@@ -420,6 +420,8 @@ pub trait WindowImpl {
         None
     }
     fn set_ime_allowed(&mut self, allowed: bool);
+    /// See `Window::reset_ime`.
+    fn reset_ime(&mut self) {}
     /// See `Window::set_text_input` (only called when the hints changed).
     fn set_text_input(&mut self, _hints: &crate::TextInputHints) {}
     /// See `Window::takes_autofill`.

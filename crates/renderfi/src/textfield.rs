@@ -204,7 +204,7 @@ impl FieldCache {
 
     /// The text of a textarea laid out by paragraph, and whether it shows
     /// its placeholder (`piece` holds the placeholder text when `placeholder`
-    /// is set). `ime`: a composition at a caret, shown in the layout.
+    /// is set).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn layout(
         &mut self,
@@ -216,7 +216,6 @@ impl FieldCache {
         placeholder: bool,
         para: &TextStyle,
         w: Widths,
-        ime: Option<(usize, &str)>,
     ) -> (Arc<TextBlock>, bool) {
         let st = &piece.style;
         // (word-break, white-space, text-transform and the other packed
@@ -226,8 +225,7 @@ impl FieldCache {
         // glyph colour 0: the node's colour, read when painting
         let base = TextStyle { color: 0, ..*st };
         let lay = |t: &RichText| lay_rich(fonts, set, node, t, &base, para, w);
-        let ime = ime.filter(|i| !i.1.is_empty());
-        if placeholder && ime.is_none() && self.field(ctx, node).doc.is_empty() {
+        if placeholder && self.field(ctx, node).doc.is_empty() {
             return (Arc::new(TextBlock::single(lay(&RichText::plain(piece.text.as_ref())))), true);
         }
         let f = self.field(ctx, node);
@@ -261,20 +259,6 @@ impl FieldCache {
         let block = f.block.get_or_insert_default();
         if block.colored != rich {
             Arc::make_mut(block).colored = rich;
-        }
-        if let Some((caret, pre)) = ime {
-            // the composition sits at the caret until the IME commits it; the
-            // paragraph is laid out from the buffer again at the next update
-            let i = f.doc.paragraph_of(caret);
-            if let Some((start, p)) = f.doc.paragraph(i) {
-                // (the caret is from before the app set another text: fit it)
-                let at = p.text.floor_char_boundary(caret.saturating_sub(start));
-                let mut t = p.slice(0, at);
-                t.push(pre, &p.attrs_at(at));
-                t.push_rich(&p.slice(at, p.len()));
-                Arc::make_mut(block).splice(i..i + 1, vec![lay(&t)]);
-                f.note(Change { first: i, removed: 1, inserted: 1 });
-            }
         }
         (f.block.clone().unwrap(), false)
     }
@@ -453,12 +437,10 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
     if let Some(e) = edit.filter(|_| !l.placeholder) {
         let (a, z) = (e.caret.min(e.anchor), e.caret.max(e.anchor));
         if a < z {
-            // the composition sits at the caret, so the selection end moves with it
-            let shift = |i: usize| if i > e.caret { i + e.preedit } else { i };
             let full = sx + l.content.width;
-            paint_range(dl, b, (shift(a), shift(z)), (top, bottom), (ox, oy), Some(full), selection(color), |r| r);
+            paint_range(dl, b, (a, z), (top, bottom), (ox, oy), Some(full), selection(color), |r| r);
             if selected_color.is_some() {
-                range_rects(b, (shift(a), shift(z)), (top, bottom), None, |r| sel_rects.push(Rect::new(ox + r.x, oy + r.y, r.width, r.height)));
+                range_rects(b, (a, z), (top, bottom), None, |r| sel_rects.push(Rect::new(ox + r.x, oy + r.y, r.width, r.height)));
             }
         }
     }
@@ -509,15 +491,15 @@ pub(crate) fn paint_text(frame: &FrameState, dl: &mut DisplayList, l: &NodeLayou
         paint_decorations(frame, dl, l, lines, (ox, oy), op);
     }
     if let Some(e) = edit {
-        if e.preedit > 0 {
-            // underline the composition (on every line it reaches)
+        if e.preedit > 0 && !l.placeholder {
+            // underline the composition, just before the caret (on every line it reaches)
             let fill = Fill::Solid(with_opacity(color, op));
-            paint_range(dl, b, (e.caret, e.caret + e.preedit), (top, bottom), (ox, oy), None, fill, |r| Rect::new(r.x, r.y + r.height - 2.0, r.width, 1.0));
+            paint_range(dl, b, (e.caret.saturating_sub(e.preedit), e.caret), (top, bottom), (ox, oy), None, fill, |r| Rect::new(r.x, r.y + r.height - 2.0, r.width, 1.0));
         }
         // caret-color: its own color, or the text color; transparent hides it
         let caret = rare.caret(color);
         if caret >> 24 != 0 && e.caret_shown {
-            let (x, ct, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret_at(e.caret + e.preedit, e.upstream && e.preedit == 0) };
+            let (x, ct, h) = if l.placeholder { (0.0, 0.0, b.height) } else { b.caret_at(e.caret, e.upstream) };
             dl.rect(Rect::new((ox + x).round() - 0.5, oy + ct, 1.5, h), 0.0, Fill::Solid(with_opacity(caret, op)));
         }
     }

@@ -1760,7 +1760,6 @@ impl Ui {
             standing: &self.loader.cache.standing,
             now: self.animation_time(),
             keyframes: &self.keyframes,
-            ime: self.input.edit.map(|e| (e.node, e.caret, self.input.preedit.as_str())),
             native: self.native.get_mut().active().then_some(&self.native),
             focused: self.input.focused,
             reduced_motion: self.reduced_motion(),
@@ -2104,7 +2103,9 @@ impl Ui {
             let at = |i| frame::mask_offset(text, i);
             return Some(frame::EditView { node: e.node, caret: at(e.caret), anchor: at(e.anchor), preedit: 0, upstream: false, caret_shown: !readonly });
         }
-        Some(frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit: self.input.preedit.len(), upstream: e.upstream, caret_shown: !readonly })
+        // (an input method's composition is the text before the caret: underlined)
+        let preedit = self.composition().map_or(0, |c| c.text.len());
+        Some(frame::EditView { node: e.node, caret: e.caret, anchor: e.anchor, preedit, upstream: e.upstream, caret_shown: !readonly })
     }
 
     /// Device pixels per logical pixel of the target (2.0 on HiDPI screens).
@@ -2303,6 +2304,8 @@ impl Default for Ui {
     }
 }
 
+#[cfg(test)]
+mod ime_tests;
 #[cfg(test)]
 mod incremental_tests;
 #[cfg(test)]

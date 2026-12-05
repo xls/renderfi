@@ -195,8 +195,8 @@
       {"name": "RF_INPUT_WHEEL", "value": 4, "doc": "dx, dy (positive dy scrolls content up)"},
       {"name": "RF_INPUT_KEY_DOWN", "value": 5, "doc": "key, modifiers"},
       {"name": "RF_INPUT_KEY_UP", "value": 6, "doc": "key, modifiers"},
-      {"name": "RF_INPUT_TEXT", "value": 7, "doc": "text + textLength: committed text (typing, IME)"},
-      {"name": "RF_INPUT_IME_PREEDIT", "value": 8, "doc": "text + textLength: an input method's composition, not committed yet (empty clears it)"},
+      {"name": "RF_INPUT_TEXT", "value": 7, "doc": "text + textLength: committed text (typing, IME). While an input method composes in the edited field, it is the commit and takes the place of the composition"},
+      {"name": "RF_INPUT_IME_PREEDIT", "value": 8, "doc": "text + textLength: an input method's composition, not committed yet (empty takes it away). In a text field it is part of the text, as on the web: the text property, its {bind} signal and on-change (with RfAction.composing) see it at once"},
       {"name": "RF_INPUT_DROP_ENTER", "value": 9, "doc": "x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept"},
       {"name": "RF_INPUT_DROP_MOVE", "value": 10, "doc": "x, y: the drag moved over the window. Then ask rfAcceptDrop again"},
       {"name": "RF_INPUT_DROP_LEAVE", "value": 11, "doc": "the drag left the window or was cancelled"},
@@ -210,7 +210,8 @@
       {"name": "RF_INPUT_MOMENTUM_END", "value": 19, "doc": "the system's momentum scroll ended"},
       {"name": "RF_INPUT_PINCH_BEGIN", "value": 20, "doc": "x, y: two fingers on a touchpad or a touch screen started a pinch or a turn there"},
       {"name": "RF_INPUT_PINCH", "value": 21, "doc": "x, y; dx = the change of the scale (multiply the scale by it: 1.05 is 5 % bigger); dy = the change of the angle, degrees clockwise"},
-      {"name": "RF_INPUT_PINCH_END", "value": 22, "doc": "the fingers left; a pinch or turn ended"}
+      {"name": "RF_INPUT_PINCH_END", "value": 22, "doc": "the fingers left; a pinch or turn ended"},
+      {"name": "RF_INPUT_IME_FINISH", "value": 23, "doc": "the input method ends its composition and keeps it as typed text (Android's finishComposingText); nothing happens without one"}
     ]},
     {"kind": "enum", "name": "RfScrollBehavior", "type": "int32_t", "doc": "How rfScrollTo and rfScrollIntoView move the view.", "values": [
       {"name": "RF_SCROLL_BEHAVIOR_AUTO", "value": 0, "doc": "As the scroll container's scroll-behavior says."},
@@ -538,7 +539,8 @@
       {"name": "eventName", "type": "const char*", "array": null, "len": null, "nullable": false, "doc": "The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime."},
       {"name": "eventNameLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""},
       {"name": "vx", "type": "float", "array": null, "len": null, "nullable": false, "doc": "Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0."},
-      {"name": "vy", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""}
+      {"name": "vy", "type": "float", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "composing", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "1: a change of a text field while an input method composes in it (the text holds the composition), like isComposing on the web."}
     ]},
     {"kind": "struct", "name": "RfMotionInfo", "sType": "RF_STRUCTURE_TYPE_MOTION_INFO", "doc": "A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26).", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -1764,6 +1766,9 @@
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "pMime", "type": "const char**", "dir": "out", "len": "pMimeLength", "optional": false, "nullable": true, "life": "next", "destroy": null, "doc": ""},
       {"name": "pMimeLength", "type": "size_t*", "dir": "out", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfTakeImeReset", "group": "ui", "method": "takeImeReset", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": true, "async": null, "feature": null, "doc": "RF_SUCCESS once after the UI ended an input method's composition itself (the field lost the focus, the caret moved, the app set another text): the composition stays in the field as typed text, and the input method must drop its own now, so that it does not commit the text a second time. RF_EMPTY otherwise. Windows of renderfi do it themselves; an app with its own platform layer calls it after each frame.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfGetImeArea", "group": "ui", "method": "getImeArea", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": true, "empty": true, "async": null, "feature": null, "doc": "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

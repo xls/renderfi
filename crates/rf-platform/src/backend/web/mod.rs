@@ -110,6 +110,8 @@ mod js {
         pub fn rf_web_clipboard_read();
         /// Text input on or off, and where the caret is (CSS pixels in the canvas).
         pub fn rf_web_ime(allowed: u32, x: f32, y: f32, width: f32, height: f32);
+        /// End the composition of the hidden field (the app kept its text).
+        pub fn rf_web_ime_reset();
         /// Ask for or end the pointer lock; `rf_web_pointer_lock_changed` follows.
         pub fn rf_web_pointer_lock(lock: u32);
         pub fn rf_web_fullscreen(on: u32);
@@ -265,6 +267,9 @@ struct State {
     pointer_locked: bool,
     fullscreen: bool,
     preedit: Preedit,
+    /// The app kept the composition (`Window::reset_ime`): the end of the
+    /// field's composition that may still come is not typed again.
+    drop_composition_end: bool,
     /// What this page put on the clipboard (all formats), and the primary
     /// selection, which only lives inside the page.
     clipboard: MimeData,
@@ -299,6 +304,7 @@ thread_local! {
         pointer_locked: false,
         fullscreen: false,
         preedit: Preedit::default(),
+        drop_composition_end: false,
         clipboard: MimeData::new(),
         primary: MimeData::new(),
         reads: VecDeque::new(),
@@ -684,7 +690,9 @@ pub mod exports {
         let text = unsafe { take_text(text, len) };
         deliver(|s, window, out| {
             let mut events = Vec::new();
-            if done != 0 {
+            if std::mem::take(&mut s.drop_composition_end) && done != 0 {
+                // (the app has this text already)
+            } else if done != 0 {
                 s.preedit.update(window, Some(text), String::new(), None, &mut events);
             } else {
                 // the DOM does not tell where the caret is: it is at the end
@@ -1107,6 +1115,19 @@ impl WindowImpl for WebWindow {
             self.ime_allowed = Some(allowed);
             // (a place below zero: the text field stays where it is)
             unsafe { js::rf_web_ime(allowed as u32, -1.0, -1.0, 0.0, 0.0) };
+        }
+    }
+    /// The hidden field ends its composition (a blur and a focus again);
+    /// its end is not typed a second time.
+    fn reset_ime(&mut self) {
+        let composing = with(|s| {
+            let composing = !s.preedit.text().is_empty();
+            s.preedit.reset();
+            s.drop_composition_end = composing;
+            composing
+        });
+        if composing {
+            unsafe { js::rf_web_ime_reset() };
         }
     }
     fn takes_autofill(&self) -> bool {

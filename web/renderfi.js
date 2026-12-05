@@ -148,6 +148,7 @@ export async function instantiate(wasm, host) {
         exports.rf_web_clipboard_text(value == null ? 0 : 1, ptr, len);
       }),
     rf_web_ime: (allowed, x, y, width, height) => host.ime(allowed !== 0, x, y, width, height),
+    rf_web_ime_reset: () => host.imeReset?.(),
     rf_web_pointer_lock: (lock) => host.pointerLock(lock !== 0),
     rf_web_fullscreen: (on) => host.fullscreen(on !== 0),
     rf_web_focus_canvas: () => host.focus(),
@@ -895,6 +896,20 @@ export function domHost(canvas, gpu, options = {}) {
         field.style.left = `${r.left + x}px`;
         field.style.top = `${r.top + y + height}px`;
       }
+    },
+    /**
+     * The program kept the IME's composition as typed text (its field lost
+     * the focus, the caret moved): the hidden field ends the composition by
+     * a blur and takes the focus again at once.
+     */
+    imeReset() {
+      const target = keyTarget();
+      if (document.activeElement !== target) return;
+      refocus = true;
+      target.blur();
+      target.focus({ preventScroll: true });
+      refocus = false;
+      if (target === field) field.value = "";
     },
     pointerLock: (lock) => (lock ? canvas.requestPointerLock?.() : document.exitPointerLock?.()),
     fullscreen: (on) => (on ? canvas.requestFullscreen?.().catch(() => {}) : document.fullscreenElement && document.exitFullscreen()),

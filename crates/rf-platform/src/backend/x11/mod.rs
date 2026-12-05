@@ -1041,6 +1041,28 @@ impl Conn {
         self.sync_preedits();
     }
 
+    /// The app kept the pre-edit as typed text: the input method forgets
+    /// it (`XmbResetIC`; the text it gives back is the app's already).
+    fn reset_ime(&mut self, id: WindowId) {
+        let Some(i) = self.win_index(id) else { return };
+        let w = &mut self.windows[i];
+        w.preedit.reset();
+        if w.ic.is_null() {
+            return;
+        }
+        // SAFETY: a live IC of this window; the string it returns is ours to free.
+        unsafe {
+            let rest = (self.x.XmbResetIC)(w.ic);
+            if !rest.is_null() {
+                (self.x.XFree)(rest.cast());
+            }
+        }
+        w.xim.borrow_mut().reset();
+        // (the pre-edit is gone already: nothing is sent)
+        self.sync_preedits();
+        self.flush();
+    }
+
     fn set_ime_allowed(&mut self, id: WindowId, allowed: bool) {
         let Some(i) = self.win_index(id) else { return };
         if self.windows[i].ime_allowed != allowed {
@@ -1975,6 +1997,10 @@ impl WindowImpl for X11Window {
 
     fn set_ime_allowed(&mut self, allowed: bool) {
         self.conn.borrow_mut().set_ime_allowed(self.id, allowed);
+    }
+
+    fn reset_ime(&mut self) {
+        self.conn.borrow_mut().reset_ime(self.id);
     }
 
     fn set_ime_cursor_area(&mut self, x: f32, y: f32, _width: f32, height: f32) {

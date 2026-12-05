@@ -47,6 +47,9 @@ impl Ui {
     pub(crate) fn rich_preedit(&mut self, _text: String) -> bool {
         false
     }
+    pub(crate) fn rich_finish_preedit(&mut self) -> Vec<Action> {
+        Vec::new()
+    }
     pub(crate) fn rich_paste(&mut self, _text: Option<&str>, _html: Option<&str>) -> Option<Vec<Action>> {
         None
     }

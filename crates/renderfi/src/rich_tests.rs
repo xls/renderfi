@@ -400,6 +400,17 @@ fn ime_preedit_shows_and_commits() {
     ui.input(Input::ImePreedit("x".into()));
     ui.input(Input::ImePreedit(String::new()));
     assert_eq!(markup(&ui, ed), "<p>a\u{65e5}\u{672c}b</p>");
+    // the input method finishes: the composition stays as typed text
+    ui.input(Input::ImePreedit("y".into()));
+    let out = ui.input(Input::ImeFinish);
+    assert!(out.iter().any(|a| a.payload.as_str() == Some("insertCompositionText")), "{out:?}");
+    assert_eq!(markup(&ui, ed), "<p>a\u{65e5}\u{672c}yb</p>");
+    assert!(!ui.take_ime_reset(), "the input method ended it itself");
+    // the focus goes: the composition stays too, and the input method drops its own
+    ui.input(Input::ImePreedit("z".into()));
+    ui.focus(None);
+    assert_eq!(markup(&ui, ed), "<p>a\u{65e5}\u{672c}yzb</p>");
+    assert!(ui.take_ime_reset());
 }
 
 // ---- value styles: color, highlight, font size, font ------------------------

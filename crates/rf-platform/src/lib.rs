@@ -64,8 +64,10 @@
 //! text field has focus: call [`Window::set_ime_allowed`] then, and
 //! [`Window::set_ime_cursor_area`] whenever the caret moves, so the
 //! candidate list appears next to it. The input method then sends
-//! [`Event::ImePreedit`] (text being composed) and [`Event::Text`]
-//! (committed text).
+//! [`Event::ImePreedit`] (text being composed), [`Event::Text`]
+//! (committed text, in place of the composition) and [`Event::ImeFinish`]
+//! (the composition stays as it is). When the app ends a composition
+//! itself (its field lost the focus), it calls [`Window::reset_ime`].
 //!
 //! - `RF_PLATFORM_LOG=1`: print backend activity (configure, present, frame
 //!   callbacks; once a second the display's callback rate and why the
@@ -634,12 +636,17 @@ pub enum Event {
     /// Committed text (typed characters, compose results, IME commits).
     Text { window: WindowId, text: String },
     /// The input method's not yet committed text (pre-edit). Show it at
-    /// the caret. Each event replaces the one before; empty `text` means
-    /// the pre-edit is gone. `cursor` is a byte range in `text` (start, end)
-    /// to show as caret or selection, `None` to show none. When the input
-    /// method commits, `ImePreedit` with empty text comes first, then
-    /// `Text`. Only sent while [`Window::set_ime_allowed`] is on.
+    /// the caret (renderfi makes it part of the field's text, as the web
+    /// does). Each event replaces the one before; empty `text` means the
+    /// pre-edit is gone (cancelled). `cursor` is a byte range in `text`
+    /// (start, end) to show as caret or selection, `None` to show none.
+    /// When the input method commits, `Text` comes and takes the place of
+    /// the pre-edit. Only sent while [`Window::set_ime_allowed`] is on.
     ImePreedit { window: WindowId, text: String, cursor: Option<(usize, usize)> },
+    /// The input method ends its pre-edit and keeps it as typed text
+    /// (Android's `finishComposingText`). An app with no pre-edit shown
+    /// ignores it.
+    ImeFinish { window: WindowId },
     /// The system changed a field of the form it fills in
     /// ([`Window::set_autofill`]): a saved login, a code from a message, an
     /// address; on iOS and the web also what the user typed, because the
@@ -786,6 +793,7 @@ impl Event {
             | Event::Key { window, .. }
             | Event::Text { window, .. }
             | Event::ImePreedit { window, .. }
+            | Event::ImeFinish { window }
             | Event::Autofill { window, .. }
             | Event::Clipboard { window, .. }
             | Event::ClipboardData { window, .. }
@@ -824,6 +832,8 @@ pub struct ImeState {
     pub allowed: bool,
     /// Set by [`Window::set_ime_cursor_area`]: x, y, width, height.
     pub cursor_area: Option<(f32, f32, f32, f32)>,
+    /// How many times [`Window::reset_ime`] was called.
+    pub resets: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1799,6 +1809,16 @@ impl Window {
     /// which shortcuts and games want). Off at first.
     pub fn set_ime_allowed(&mut self, allowed: bool) {
         self.imp.set_ime_allowed(allowed);
+    }
+    /// The app ended the input method's composition itself and kept its
+    /// text (the field lost the focus, the caret moved, the app set
+    /// another text: `renderfi::Ui::take_ime_reset` says so). The input
+    /// method drops its own composition and starts again, so it does not
+    /// commit the same text a second time. Android restarts the input,
+    /// iOS and macOS unmark the marked text, Windows cancels the
+    /// composition, Wayland and X11 reset the input context.
+    pub fn reset_ime(&mut self) {
+        self.imp.reset_ime();
     }
     /// What the keyboard on the screen should be like for the field that
     /// has the focus: its kind, the label of the Enter key, capitals,

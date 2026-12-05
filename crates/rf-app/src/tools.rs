@@ -785,6 +785,7 @@ fn unmap_input(window: pf::WindowId, input: &Input) -> Option<pf::Event> {
         }
         Input::Text(text) => pf::Event::Text { window, text: text.clone() },
         Input::ImePreedit(text) => pf::Event::ImePreedit { window, text: text.clone(), cursor: None },
+        Input::ImeFinish => pf::Event::ImeFinish { window },
         _ => return None,
     })
 }

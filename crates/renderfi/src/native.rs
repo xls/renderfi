@@ -2918,8 +2918,26 @@ impl Ui {
                     command.is_some_and(|c| self.native_edit(f, c, false)) || self.native_event(f, &Event::Key { key: key.clone(), pressed: *pressed, mods: *mods }) == Some(Handled::Yes)
                 })
             }
-            Input::Text(t) => focused.is_some_and(|f| self.native_event(f, &Event::Text(t.clone())) == Some(Handled::Yes)),
-            Input::ImePreedit(t) => focused.is_some_and(|f| self.native_event(f, &Event::ImePreedit(t.clone())) == Some(Handled::Yes)),
+            // A commit takes the place of the composition: the widget gets
+            // an empty composition first, then the text.
+            Input::Text(t) => focused.is_some_and(|f| {
+                if !std::mem::take(&mut self.input.native_preedit).is_empty() {
+                    self.native_event(f, &Event::ImePreedit(String::new()));
+                }
+                self.native_event(f, &Event::Text(t.clone())) == Some(Handled::Yes)
+            }),
+            Input::ImePreedit(t) => focused.is_some_and(|f| {
+                self.input.native_preedit.clone_from(t);
+                self.native_event(f, &Event::ImePreedit(t.clone())) == Some(Handled::Yes)
+            }),
+            // the composition stays as typed text
+            Input::ImeFinish => focused.is_some_and(|f| {
+                let t = std::mem::take(&mut self.input.native_preedit);
+                !t.is_empty() && {
+                    self.native_event(f, &Event::ImePreedit(String::new()));
+                    self.native_event(f, &Event::Text(t)) == Some(Handled::Yes)
+                }
+            }),
         };
         if used { Err(self.take_actions()) } else { Ok(None) }
     }

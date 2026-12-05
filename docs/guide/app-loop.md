@@ -122,6 +122,7 @@ impl App {
             // Typed text and input-method results. Only a node that takes text gets them.
             pf::Event::Text { text, .. } if ui.takes_text() => self.widgets.input(ui, Input::Text(text)),
             pf::Event::ImePreedit { text, .. } => self.widgets.input(ui, Input::ImePreedit(text)),
+            pf::Event::ImeFinish { .. } => self.widgets.input(ui, Input::ImeFinish),
             // Pasted text: the answer to what the ClipboardHost asked for.
             e @ (pf::Event::Clipboard { .. } | pf::Event::ClipboardData { .. }) => self.clipboard.answer(ui, &e).unwrap_or_default(),
             _ => Vec::new(),
@@ -173,6 +174,10 @@ impl App {
         // The frame is out. While something animates, the next one is asked of the display.
         self.clock.end(window, renderer, &self.ui, true);
         // The input method is on only while the focus takes text (a field, a contenteditable node), and its list sits at the caret.
+        // A composition the UI kept itself (its field lost the focus): the input method drops its own.
+        if self.ui.take_ime_reset() {
+            window.reset_ime();
+        }
         window.set_ime_allowed(self.ui.takes_text());
         if let Some(r) = self.ui.ime_area() {
             window.set_ime_cursor_area(r.x, r.y, r.width, r.height);
@@ -443,6 +448,7 @@ Window events become `Input` values. The `Ui` hit-tests against the last layout,
 | `Key { key, pressed, mods }` | `Key { key, pressed, mods }` for the keys the UI knows |
 | `Text { text }` | `Text(text)`, only while a field is edited (`ui.editing().is_some()`) |
 | `ImePreedit { text }` | `ImePreedit(text)` |
+| `ImeFinish` | `ImeFinish` |
 | `DragEnter`, `DragMove`, `DragLeave`, `Drop` | `DropEnter`, `DropMove`, `DropLeave`, `Drop` (then `rf_app::answer_drag`: see [Drag and drop](#drag-and-drop)) |
 | `Clipboard`, `ClipboardData` | the answer to a paste: `clipboard.answer(&mut ui, &event)` (`rf_app::ClipboardHost`, see [Clipboard](#clipboard)) |
 | `PointerDelta`, `PointerLockChanged` | no input: for your own view (a camera): see [Pointer lock](#pointer-lock) |
@@ -896,8 +902,9 @@ Input methods write Chinese, Japanese, Korean and more. They are off until the f
 - Each frame: `window.set_ime_allowed(ui.takes_text())`, and before it, while a field takes text, `window.set_text_input(&hints)` with `ui.text_input_hints()`: what the keyboard on the screen should be like (the field's `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck`, `autocomplete` and `type`; a password field is secure, a text area multi-line). iOS uses it; giving the same hints again costs nothing. rf-app's window does both. It is true while a text field is edited, a `contenteditable` node has the focus, or a native widget that takes text (`NativeWidget::takes_text`: a code editor, not a 3D viewport) has the focus. Pass `Text` events on only then.
 - `ui.ime_area()` is the caret rectangle (of the edited text field or `contenteditable` node, or the one a focused native widget gave with `set_ime_area`). Pass it to `window.set_ime_cursor_area(x, y, w, h)` so the candidate list appears next to it.
 - A view that takes typed text its own way (a terminal) sets the area with `ui.set_ime_area(Some(rect))`; `ui.ime_area()` gives it while no text field is edited. `vterm` puts its cursor cell there and shows the text being composed over the cells at the cursor, underlined.
-- The platform sends `ImePreedit { text }` for text being composed. Pass it as `Input::ImePreedit`: the UI shows it at the caret. An empty text clears it.
-- When the user commits, `ImePreedit` with empty text comes first, then `Text`.
+- The platform sends `ImePreedit { text }` for text being composed. Pass it as `Input::ImePreedit`. In a text field the composition is part of the text, as on the web: the field's `text`, its `{bind}` signal and `on-change` see it at once, and `Action::composing` is true on those changes (the web's `isComposing`; C: `RfAction.composing`). `ui.is_composing()` says whether a composition is open. An empty text takes it away.
+- When the user commits, `Text` comes and takes the place of the composition (a Japanese conversion leaves only the converted word). `ImeFinish` (Android's `finishComposingText`) keeps the composition as typed text: pass it as `Input::ImeFinish`.
+- A blur, a press on a button or elsewhere, a move of the caret and a new text from the app end the composition too: its text stays, and `on-change` comes once more with `composing` false, before the click of the button, so a Send button sees the whole word. The input method must then drop its own composition, or it would commit the word a second time: after each frame, when `ui.take_ime_reset()` is true, call `window.reset_ime()` (C: `rfTakeImeReset`). rf-app's window does it.
 - Autofill by the system (iOS, Android, the web): when `window.takes_autofill()` is true, call `window.set_autofill(&ui.autofill_form())` after each frame, before `set_ime_allowed`, and give an `Autofill { field, text, selection }` event to `ui.autofill_input(NodeId(field), &text, selection)`. rf-app's window does both. See [autofill.md](autofill.md#whole-forms-on-ios-android-and-the-web).
 
 ## Haptics
