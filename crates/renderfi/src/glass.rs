@@ -369,6 +369,9 @@ impl FrameState {
     /// side of its box.
     pub(crate) fn looked(&self, glass: &mut Glass, g: &GlassStyle, id: NodeId, side: f32) {
         glass.stats = measured(g, side);
+        if glass.stats && !self.glass_looks.contains_key(&id) {
+            self.glass_unseen.set(true);
+        }
         if let Some(look) = self.glass_looks.get(&id).filter(|l| l.flips && flips(g, side)) {
             glass.tint = look.tint(self.glass_now);
         }
@@ -410,7 +413,9 @@ impl crate::Ui {
     ///   turn its text and symbols light. Large glass does not flip.
     ///
     /// The numbers come a frame or two after the frame that measured them;
-    /// a change draws again, and an idle UI stays idle.
+    /// a change draws again, and an idle UI stays idle. Before the first
+    /// numbers of a glass, `prepare_frame` gives guessed ones (from the
+    /// display list), so its first frame already looks as it settles.
     pub fn set_glass_stats(&mut self, stats: &[rf_render::GlassStats]) {
         let now = self.now();
         for (id, dark) in self.frame.glass_seen(stats, now) {
@@ -420,6 +425,121 @@ impl crate::Ui {
             let _ = self.ctx.set(id, rf_core::atoms::GLASS_DARK, dark);
         }
     }
+}
+
+// ---- the first look of a glass ---------------------------------------------------
+
+/// What the renderer will most likely measure behind each glass of `list`
+/// that is measured (`Glass::stats`) and for which `unseen` says yes (its
+/// key): the numbers of [`rf_render::glass::stats`] over the plain fills,
+/// gradients and pictures drawn before it, on `clear`. The renderer's own
+/// numbers come a frame or two later (on the GPU they are read back): with
+/// this guess the first frame already shows the glass as it settles (light
+/// or dark, its shadow), not the look of a glass over nothing.
+///
+/// Text, paths, shadows and filters count as not there; what is inside a
+/// 3D transform too. No spill. Only for the frame in which a glass comes.
+pub(crate) fn guess_stats(list: &rf_render::DisplayList, clear: u32, unseen: impl Fn(u64) -> bool) -> Vec<rf_render::GlassStats> {
+    let flat = list.flatten();
+    let mut out = Vec::new();
+    for (i, c) in flat.cmds.iter().enumerate() {
+        let rf_render::Cmd::Glass(g) = c else { continue };
+        let Some(key) = g.cache.filter(|&k| g.stats && unseen(k)) else { continue };
+        let Some(b) = g.shapes.iter().map(|s| [s.rect.x, s.rect.y, s.rect.x + s.rect.width, s.rect.y + s.rect.height]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else { continue };
+        let before = &flat.cmds[..i];
+        let [luminance, contrast] = rf_render::glass::stats(b, |p| backdrop_at(before, p, clear));
+        out.push(rf_render::GlassStats { key, luminance, contrast, spill: [0.0; 4] });
+    }
+    out
+}
+
+/// The colour (premultiplied r g b a, 0 to 1) that `cmds` leave at the
+/// point `p` of the frame, over `clear`: the plain fills, gradients and
+/// pictures, through their clips, 2D transforms and layer opacities.
+fn backdrop_at(cmds: &[rf_render::Cmd], p: [f32; 2], clear: u32) -> [f32; 4] {
+    use rf_render::{BoxFill, Cmd, Fill};
+    use rf_render::styled::{gradient_at, premultiplied};
+    let mut out = premultiplied(clear);
+    // the point in the coordinates of each open transform (None: a 3D one)
+    let mut at: Vec<Option<(f32, f32)>> = vec![Some((p[0], p[1]))];
+    // the open clips (is the point in?), the open layers' opacity
+    let (mut clips, mut alpha): (Vec<bool>, Vec<f32>) = (Vec::new(), vec![1.0]);
+    let inside = |r: &Rect, q: (f32, f32)| q.0 >= r.x && q.1 >= r.y && q.0 < r.x + r.width && q.1 < r.y + r.height;
+    for c in cmds {
+        let here = *at.last().expect("never empty");
+        let shown = clips.iter().all(|&b| b);
+        let a = *alpha.last().expect("never empty");
+        let color = match c {
+            Cmd::PushTransform { transform, .. } => {
+                at.push(here.and_then(|q| rf_render::invert(transform).map(|m| rf_render::map_point(&m, q.0, q.1))));
+                None
+            }
+            Cmd::PushTransform3d { .. } => {
+                at.push(None);
+                None
+            }
+            Cmd::PopTransform => {
+                if at.len() > 1 {
+                    at.pop();
+                }
+                None
+            }
+            Cmd::PushClip { rect, .. } => {
+                clips.push(here.is_some_and(|q| inside(rect, q)));
+                None
+            }
+            Cmd::PopClip => {
+                clips.pop();
+                None
+            }
+            Cmd::PushLayer(l) => {
+                alpha.push(a * l.opacity);
+                None
+            }
+            Cmd::PopLayer => {
+                if alpha.len() > 1 {
+                    alpha.pop();
+                }
+                None
+            }
+            _ if !shown => None,
+            Cmd::Rect { rect, fill, .. } => here.filter(|&q| inside(rect, q)).map(|q| match *fill {
+                Fill::Solid(c) => premultiplied(c),
+                Fill::VerticalGradient(top, bottom) => {
+                    let t = ((q.1 - rect.y) / rect.height.max(1e-3)).clamp(0.0, 1.0);
+                    let (x, y) = (premultiplied(top), premultiplied(bottom));
+                    [0, 1, 2, 3].map(|i| x[i] + (y[i] - x[i]) * t)
+                }
+            }),
+            Cmd::StyledBox(b) => here.filter(|&q| inside(&b.rect, q)).and_then(|q| match &b.fill {
+                BoxFill::None => None,
+                BoxFill::Solid(c) => Some(premultiplied(*c)),
+                BoxFill::Linear { from, to, stops, repeating } => {
+                    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+                    let t = ((q.0 - from.0) * dx + (q.1 - from.1) * dy) / (dx * dx + dy * dy).max(1e-6);
+                    Some(gradient_at(stops, *repeating, t))
+                }
+                BoxFill::Radial { center, radii, stops, repeating } => {
+                    let t = (((q.0 - center.0) / radii.0.max(1e-3)).powi(2) + ((q.1 - center.1) / radii.1.max(1e-3)).powi(2)).sqrt();
+                    Some(gradient_at(stops, *repeating, t))
+                }
+            }),
+            Cmd::Image { rect, image, opacity, .. } if image.width > 0 && image.height > 0 && image.pixels.len() >= (image.width * image.height) as usize => here.filter(|&q| inside(rect, q)).map(|q| {
+                let x = (((q.0 - rect.x) / rect.width * image.width as f32) as u32).min(image.width - 1);
+                let y = (((q.1 - rect.y) / rect.height * image.height as f32) as u32).min(image.height - 1);
+                let px = image.pixels[(y * image.width + x) as usize];
+                let ch = |s: u32| ((px >> s) & 0xFF) as f32 / 255.0 * opacity;
+                [ch(16), ch(8), ch(0), ch(24)]
+            }),
+            _ => None,
+        };
+        if let Some(c) = color {
+            // source over, with the opacity of the open layers
+            let c = c.map(|v| v * a);
+            out = [0, 1, 2, 3].map(|i| c[i] + out[i] * (1.0 - c[3]));
+        }
+    }
+    out
 }
 
 // ---- the glow of a touch -------------------------------------------------------

@@ -386,9 +386,9 @@ toolbar:active { glass-glow: 1 }
 
    A small part of Regular glass turns light or dark with what is behind
    it, and its text, symbols and chosen capsule follow: dark on light
-   glass, light on dark glass (`:glass-dark`). Until renderfi has
-   measured the backdrop (a frame or two after the part shows) the glass
-   is light. */
+   glass, light on dark glass (`:glass-dark`). In the first frame of a
+   part renderfi guesses its backdrop from what is drawn behind it; the
+   measured numbers follow a frame or two later. */
 
 :is(toolbar, tab-strip, segmented, toolbar search-field, toast-close, toast-count, toast-group-title, toast-less, toast-clear) {
   --rf-fg: #1d1d1f; --rf-muted: #3c3c4399; --rf-hover: #0000000f; --rf-pressed: #0000001f; --rf-line: #0000001a;

@@ -1971,6 +1971,18 @@ pub(crate) struct FrameState {
     /// What is behind each glass that the renderer measured, and the tint
     /// and the shadow made from it (glass.rs, `Ui::set_glass_stats`).
     pub(crate) glass_looks: FastMap<NodeId, crate::glass::Look>,
+    /// The last display list drew a glass that is measured and has no
+    /// look yet: `Ui::prepare_frame` guesses its look from the list
+    /// (`glass::guess_stats`), so the first frame is not drawn with the
+    /// look of a glass over nothing.
+    pub(crate) glass_unseen: std::cell::Cell<bool>,
+    /// The nodes with transitions that appeared since the last frame
+    /// (`Ui::prepare_frame` empties it).
+    pub(crate) appeared: Vec<NodeId>,
+    /// While `Ui::prepare_frame` styles a frame again for the guessed look
+    /// of new glass: the nodes that appeared in that frame. They still
+    /// appear: no transition starts from a style no frame showed.
+    pub(crate) appearing: FastSet<NodeId>,
     /// The time of the last update (UI clock): the tints and shadows of
     /// the glass are painted at it.
     pub(crate) glass_now: f64,
@@ -5306,6 +5318,9 @@ pub(crate) static NO_CONTAINERS: std::sync::LazyLock<Containers> = std::sync::La
 /// How often one update styles and lays out again because a container's
 /// new size changed what a `@container` rule says.
 const CONTAINER_PASSES: usize = 8;
+/// The most nodes `FrameState::appeared` holds (a UI that is updated and
+/// never drawn does not grow it).
+const APPEARED_MAX: usize = 4096;
 
 /// How often one style pass styles nodes again that asked for it while
 /// they were styled (see `FrameState::update_once`). What is left after
@@ -10184,7 +10199,10 @@ impl FrameState {
                 // starting style is that (CSS Transitions 2). A node that a
                 // transition keeps shown (`allow-discrete`) does not appear.
                 let shown_before = self.layouts[i].as_ref().or_else(|| self.before.get(i)?.as_ref()).filter(|l| l.id == id).map(|l| !l.hidden);
-                let appears = !parent.hidden && cs.layout.display != L::Display::None && shown_before != Some(true) && !self.animator.is_held(id);
+                let appears = (!parent.hidden && cs.layout.display != L::Display::None && shown_before != Some(true) && !self.animator.is_held(id)) || (!self.appearing.is_empty() && self.appearing.contains(&id));
+                if appears && self.appeared.len() < APPEARED_MAX {
+                    self.appeared.push(id);
+                }
                 let start = match appears && starting {
                     true => self.starting_style(ctx, pass, id, parent, sheet.as_deref()),
                     false => None,
@@ -15192,6 +15210,11 @@ impl FrameState {
         let sum = &mut self.work.sum;
         (sum.commands, sum.painted, sum.reused, sum.display_list_micros) = (self.stats.commands, self.stats.painted, self.stats.reused, self.stats.display_list_micros);
         self.display_list = dl;
+        &self.display_list
+    }
+
+    /// The list the last `display_list` made.
+    pub(crate) fn last_list(&self) -> &DisplayList {
         &self.display_list
     }
 
