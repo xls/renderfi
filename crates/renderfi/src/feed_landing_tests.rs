@@ -89,8 +89,7 @@ fn new_rows_cost_the_same_at_the_end_of_a_long_list() {
 /// The text of the `::before` (0) or `::after` (1) node of the node `sel`.
 fn generated_text(ui: &Ui, sel: &str, k: usize) -> Option<String> {
     let host = ui.select(sel).unwrap()[0];
-    let node = ui.context().node(host).unwrap();
-    let g = if k == 0 { node.children.first() } else { node.children.last() }.copied()?;
+    let g = ui.generated_child(host, k)?;
     let tag = if k == 0 { rf_markup::Generated::Before.tag() } else { rf_markup::Generated::After.tag() };
     let n = ui.context().node(g)?;
     (ui.context().atom_name(ui.context().registry().get(n.ty)?.name).as_deref() == Some(tag)).then(|| n.get_set(atoms::TEXT).and_then(Value::as_str).unwrap_or("").to_string())

@@ -320,6 +320,50 @@ fn probe_files(ui: &mut Ui) {
 }
 
 const PROBES: &[Probe] = &[
+    // the Subgrid demo of the showcase on a phone: the tracks share the room, a card's column is as
+    // wide as its widest part (wider than the card, as in Chromium), the ::before of an item is in its
+    // line, a button grows with its wrapped text
+    probe(
+        "subgrid-cards-narrow.rfml",
+        400.0,
+        400.0,
+        &[
+            "#team w = 110.67",
+            "#team x = 144.66",
+            "#studio x = 271.33",
+            "#tag w = #foot w",
+            "#foot w > 72.7",
+            "#every h = 16.25",
+            "#sync h = 32.5",
+            "#b2 lines = 2",
+            "#b2 h > 34",
+            "#b2 x = #price right + 8",
+            "#b2 right = #foot right",
+            "#b3 lines = 3",
+            "#b3 h > 50",
+        ],
+    ),
+    // an inline ::before or ::after of a block is a piece of its line (Chromium: one line each)
+    probe(
+        "before-in-line-of-block.rfml",
+        400.0,
+        300.0,
+        &[
+            "#a h = 16.25",
+            "#p h = 16.25",
+            "#l h = 16.25",
+            "#d h = 16.25",
+            "#bold x = 44.72",
+            "#e h = 16.25",
+            "#h h = 32.5",
+            "#i h = 32.5",
+            "#j h = 32.5",
+            "#kb x = 59.88",
+            "#mb x = 62",
+        ],
+    ),
+    // `justify-content: start` does not stretch the auto columns of a grid; `normal` does (Chromium)
+    probe("grid-justify-content-start.rfml", 500.0, 100.0, &["#nb x = 36.19", "#ob x = 53.08", "#sb x = 116", "#sb w = 104.36"]),
     // ::placeholder takes the text properties: a code input's placeholder
     // without the input's text-transform and letter-spacing (Chromium's
     // values, see the file)

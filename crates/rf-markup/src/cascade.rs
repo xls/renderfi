@@ -629,6 +629,39 @@ impl Index {
 
     /// The winning `content` of the `which` rules that fit `host`.
     pub(crate) fn generated_content<E: Element>(&self, host: E, which: crate::Generated, viewport: (f32, f32), vars: &Vars) -> Option<String> {
+        let matched = self.generated_rules(host, which, viewport);
+        // the last normal declaration, unless an important one is there
+        let content = |important: bool| matched.iter().flat_map(|&(_, r)| &self.rules[r as usize].declarations).rfind(|d| d.name == "content" && d.important == important);
+        let value = &content(true).or_else(|| content(false))?.value;
+        if has_var(value) { substitute(value, &mut |n| self.lookup(vars, n), 0) } else { Some(value.clone()) }
+    }
+
+    /// Do the `which` rules that fit `host` make its generated node a box
+    /// of its own: a `display` that is not inline (`block`, `flex`,
+    /// `grid` ...), or `position: absolute` or `fixed`? A value with
+    /// `var()` counts as inline.
+    pub(crate) fn generated_is_box<E: Element>(&self, host: E, which: crate::Generated, viewport: (f32, f32)) -> bool {
+        let matched = self.generated_rules(host, which, viewport);
+        let last = |name: &str| {
+            let find = |important: bool| matched.iter().flat_map(|&(_, r)| &self.rules[r as usize].declarations).rfind(|d| d.name == name && d.important == important);
+            find(true).or_else(|| find(false)).map(|d| d.value.trim().to_ascii_lowercase())
+        };
+        let display = last("display").is_some_and(|d| !d.starts_with("inline") && !matches!(d.as_str(), "contents" | "none" | "initial" | "unset" | "revert") && !has_var(&d));
+        let position = last("position").is_some_and(|p| matches!(p.as_str(), "absolute" | "fixed"));
+        display || position
+    }
+
+    /// The winning value of the property `name` that the rules matching
+    /// `el` declare, as written (lowercase), or None.
+    pub(crate) fn declared<E: Element>(&self, el: E, viewport: (f32, f32), name: &str) -> Option<String> {
+        let mut matched = Vec::new();
+        self.matching_into(el, viewport, None, &mut matched);
+        let find = |important: bool| matched.iter().flat_map(|&(_, r)| &self.rules[r as usize].declarations).rfind(|d| d.name == name && d.important == important);
+        find(true).or_else(|| find(false)).map(|d| d.value.trim().to_ascii_lowercase())
+    }
+
+    /// The `which` rules that fit `host`: (key, rule), in the order of the cascade.
+    fn generated_rules<E: Element>(&self, host: E, which: crate::Generated, viewport: (f32, f32)) -> Vec<(u64, u32)> {
         let mut matched: Vec<(u64, u32)> = Vec::new();
         let b = &self.generated[which as usize];
         let mut test = |list: &[u32]| {
@@ -663,10 +696,7 @@ impl Index {
         test(&b.universal);
         matched.sort_unstable();
         matched.dedup();
-        // the last normal declaration, unless an important one is there
-        let content = |important: bool| matched.iter().flat_map(|&(_, r)| &self.rules[r as usize].declarations).rfind(|d| d.name == "content" && d.important == important);
-        let value = &content(true).or_else(|| content(false))?.value;
-        if has_var(value) { substitute(value, &mut |n| self.lookup(vars, n), 0) } else { Some(value.clone()) }
+        matched
     }
 
     /// Is a `::before` or `::after` rule in an `@container`, or does the

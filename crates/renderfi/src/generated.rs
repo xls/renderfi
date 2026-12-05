@@ -64,6 +64,9 @@ type Wanted = (NodeId, usize, Option<Shown>, bool, Vec<i8>);
 pub(crate) struct Shown {
     items: Vec<ContentItem>,
     alt: Option<String>,
+    /// For a node not made yet: its rules make it a box of its own (see
+    /// `StyleIndex::generated_is_box`), not a piece of a line.
+    boxed: Option<bool>,
 }
 
 /// The size of a picture without a size of its own (a gradient), as on
@@ -120,12 +123,8 @@ impl Ui {
             .collect();
         for (host, nodes) in hosts {
             for (k, g) in nodes.into_iter().enumerate() {
-                let Some(g) = g.filter(|&g| self.ctx.node(g).is_some_and(|n| n.parent == Some(host))) else { continue };
-                let children = self.ctx.node(host).map_or(&[][..], |n| &n.children);
-                let in_place = if k == 0 { children.first() == Some(&g) } else { children.last() == Some(&g) };
-                if !in_place {
-                    let _ = self.ctx.insert_child(host, if k == 0 { 0 } else { usize::MAX }, g);
-                }
+                let Some(g) = g.filter(|&g| self.generated_host(g) == Some(host)) else { continue };
+                let _ = self.place_generated_node(host, k, g, None);
             }
         }
     }
@@ -190,15 +189,25 @@ impl Ui {
         if (styled.is_empty() && counted.is_empty()) || base == 0 {
             return false;
         }
+        // a generated node that was styled: its display tells whether it
+        // is a piece of the line of its host or a box (`generated_place`)
+        let mut moved = false;
+        for &g in &styled {
+            if let Some(k) = self.ctx.node(g).map(|n| n.ty.0.wrapping_sub(base)).filter(|&k| k < 2)
+                && let Some(host) = self.generated_host(g)
+            {
+                moved |= matches!(self.place_generated_node(host, k as usize, g, None), Ok(true));
+            }
+        }
         // the nodes whose counters changed show them again (counters.rs)
         for &n in &counted {
             match self.ctx.node(n) {
-                Some(node) if node.ty.0.wrapping_sub(base) < 2 => styled.extend(node.parent),
+                Some(node) if node.ty.0.wrapping_sub(base) < 2 => styled.extend(self.generated_host(n)),
                 Some(_) => styled.push(n),
                 None => {}
             }
         }
-        self.generated_of(styled, false)
+        self.generated_of(styled, false) | moved
     }
 
     /// Give the nodes `styled` the generated children their rules ask
@@ -259,14 +268,27 @@ impl Ui {
                         waits = true;
                         continue;
                     }
-                    let g = have[k].filter(|&g| self.ctx.node(g).is_some_and(|n| n.parent == Some(host)));
+                    let g = have[k].filter(|&g| self.generated_host(g) == Some(host));
                     // (the counters at the generated node; before it is made, at the host)
                     let at = g.and_then(|g| self.counters.at(g)).or_else(|| self.counters.at(host));
                     let values = |name: &str| at.and_then(|s| s.iter().find(|(n, _)| &**n == name)).map(|(_, v)| v.clone()).unwrap_or_default();
                     let quotes = if steps.is_empty() { Vec::new() } else { self.quote_pairs(g.unwrap_or(host)) };
                     let attr = |name: &str| rf_markup::Element::attr(&el, name).map(str::to_string);
                     let env = rf_markup::ContentEnv { attr: &attr, counters: Some(&values), styles, quotes: Some(&quotes), depth: g.map_or(0, |g| self.counters.quote_depth(g)) };
-                    let shown = parsed.and_then(|c| c.eval(&env)).map(|(items, alt)| Shown { items, alt });
+                    // (a new node of a host whose content starts or ends
+                    // with words: is it a piece of that line? Its rules,
+                    // and before the host's styles, the host's `display`)
+                    let boxed = || {
+                        let i = index.filter(|_| g.is_none())?;
+                        self.edge_line(host, k)?;
+                        let items = || {
+                            let set = self.ctx.get_set(host, atoms::DISPLAY).and_then(|v| self.word(v));
+                            let display = set.or_else(|| i.declared(el, viewport, "display")).unwrap_or_default();
+                            ["flex", "grid", "inline-flex", "inline-grid"].iter().any(|d| display.starts_with(d))
+                        };
+                        Some(i.generated_is_box(el, which, viewport) || (self.frame.computed_style(host).is_none() && items()))
+                    };
+                    let shown = parsed.and_then(|c| c.eval(&env)).map(|(items, alt)| Shown { items, alt, boxed: boxed() });
                     let content = crate::counters::user::CONTENT;
                     if counting || self.counters.is_user(host, content) || g.is_some_and(|g| self.counters.is_user(g, content)) {
                         users.push((host, counting));
@@ -282,7 +304,7 @@ impl Ui {
         // 2. make it so
         let mut changed = false;
         for (host, k, shown, counting, steps) in wanted {
-            let have = self.generated.of.get(&host).and_then(|g| g[k]).filter(|&g| self.ctx.node(g).is_some_and(|n| n.parent == Some(host)));
+            let have = self.generated.of.get(&host).and_then(|g| g[k]).filter(|&g| self.generated_host(g) == Some(host));
             changed |= matches!(self.set_generated(host, k, have, shown), Ok(true));
             let now = self.generated.of.get(&host).and_then(|g| g[k]);
             // (a generated node made just now)
@@ -351,12 +373,8 @@ impl Ui {
                 changed |= self.set_content_pieces(g, if one { &[] } else { &shown.items })?;
                 changed |= self.set_alt(g, shown.alt)?;
                 // first or last, also after the app put children around it
-                let children = self.ctx.node(host).map_or(&[][..], |n| &n.children);
-                let in_place = if k == 0 { children.first() == Some(&g) } else { children.last() == Some(&g) };
-                if !in_place {
-                    self.ctx.insert_child(host, if k == 0 { 0 } else { usize::MAX }, g)?;
-                    changed = true;
-                }
+                // (or in the line the host's content starts or ends with)
+                changed |= self.place_generated_node(host, k, g, shown.boxed)?;
                 Ok(changed)
             }
         }
@@ -449,6 +467,83 @@ impl Ui {
     pub fn is_generated(&self, node: NodeId) -> bool {
         let base = self.frame.generated;
         base != 0 && self.ctx.node(node).is_some_and(|n| n.ty.0.wrapping_sub(base) < 2)
+    }
+
+    /// The `::before` (`k` 0) or `::after` (1) node of `host`, where it
+    /// stands ([`Ui::generated_place`]).
+    #[cfg(test)]
+    pub(crate) fn generated_child(&self, host: NodeId, k: usize) -> Option<NodeId> {
+        self.generated.of.get(&host).and_then(|g| g[k]).filter(|&g| self.generated_host(g) == Some(host))
+    }
+
+    /// Is `node` of the type named `ty` or one made from it?
+    fn is_named_type(&self, node: NodeId, ty: &str) -> bool {
+        self.ctx.lookup_atom(ty).is_some_and(|a| self.is_type(node, a))
+    }
+
+    /// The node generated node `g` belongs to: its parent, or the parent
+    /// of the anonymous text it stands in (see [`Ui::generated_place`]).
+    pub(crate) fn generated_host(&self, g: NodeId) -> Option<NodeId> {
+        let p = self.ctx.node(g)?.parent?;
+        if self.is_named_type(p, crate::html::ANONYMOUS) { self.ctx.node(p)?.parent } else { Some(p) }
+    }
+
+    /// Where generated node `g`, number `k` (0 before, 1 after) of `host`,
+    /// stands: its parent and its place (`usize::MAX`: the last).
+    ///
+    /// It is the first or the last child of `host`. On a page of the HTML
+    /// preset an inline `::before` of a block whose content starts with
+    /// loose text or inline elements is a piece of that line, as in CSS:
+    /// `<div>` with `.item::before { content: "✓" }` shows `✓ One project`
+    /// on one line. The words of a block are in an anonymous text there
+    /// (html.rs), so the generated node goes into that text, at its start
+    /// (after the marker of a list item). An `::after` goes to the end of
+    /// the last such text. A `::before` with `display: block`, a positioned
+    /// one, and one of a flex or grid box stay children of `host` (a box,
+    /// an item). Before the first styles the rules tell whether the node is inline
+    /// (`boxed`), and `host` is taken as a block; the look after the styles
+    /// moves the node when not.
+    /// `boxed`: what the rules say of a node that was not styled yet.
+    fn generated_place(&self, host: NodeId, k: usize, g: NodeId, boxed: Option<bool>) -> (NodeId, usize) {
+        let edge = if k == 0 { 0 } else { usize::MAX };
+        let Some(line) = self.edge_line(host, k) else { return (host, edge) };
+        let marker = |c: NodeId| self.is_named_type(c, crate::markers::MARKER);
+        // (a block holds lines: not a flex or grid box, whose words are
+        // items; before its styles `boxed` tells)
+        let block = self.frame.computed_style(host).is_none_or(|s| s.layout.display == rf_layout::Display::Block && !s.items);
+        // (an inline node is a piece of the line; a block or a positioned one is a box of the host)
+        let inline = match self.frame.computed_style(g) {
+            Some(s) => !s.block && !s.items && !s.layout.position.out_of_flow(),
+            None => boxed.map_or(self.ctx.node(g).and_then(|n| n.parent) == Some(line), |b| !b),
+        };
+        if !block || !inline {
+            return (host, edge);
+        }
+        let at = if k == 0 { self.ctx.node(line).map_or(0, |n| n.children.iter().take_while(|&&c| c != g && marker(c)).count()) } else { usize::MAX };
+        (line, at)
+    }
+
+    /// The anonymous text (HTML preset) that the content of `host` starts
+    /// (`k` 0) or ends (1) with, if it does: its first or last child other
+    /// than a generated node and a list marker.
+    fn edge_line(&self, host: NodeId, k: usize) -> Option<NodeId> {
+        let marker = |c: NodeId| self.is_named_type(c, crate::markers::MARKER);
+        let mut others = self.ctx.node(host)?.children.iter().copied().filter(|&c| !self.is_generated(c) && !marker(c));
+        let line = if k == 0 { others.next() } else { others.next_back() };
+        line.filter(|&c| self.is_named_type(c, crate::html::ANONYMOUS))
+    }
+
+    /// Put generated node `g` (number `k` of `host`) in its place
+    /// ([`Ui::generated_place`]). True when it moved.
+    fn place_generated_node(&mut self, host: NodeId, k: usize, g: NodeId, boxed: Option<bool>) -> Result<bool, Error> {
+        let (parent, at) = self.generated_place(host, k, g, boxed);
+        let kids = self.ctx.node(parent).map_or(&[][..], |n| &n.children);
+        let in_place = self.ctx.node(g).and_then(|n| n.parent) == Some(parent) && if at == usize::MAX { kids.last() == Some(&g) } else { kids.get(at) == Some(&g) };
+        if in_place {
+            return Ok(false);
+        }
+        self.ctx.insert_child(parent, at, g)?;
+        Ok(true)
     }
 }
 

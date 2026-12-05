@@ -308,3 +308,37 @@ fn a_button_text_is_centered_with_its_icon_in_every_skin() {
     }
     assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad.join("\n"));
 }
+
+/// A button whose text wraps grows with it, as a browser's button does
+/// (its height is its content): its lines stay in its box, none cut at
+/// its border. In a tall row it keeps the skin's height and does not
+/// stretch to the row. (Liquid Glass sets a fixed height of its own on
+/// top of Harbor: not yet.)
+#[test]
+fn a_button_grows_with_its_wrapped_text() {
+    let markup = r#"<box style="flex-direction: column; gap: 8">
+        <box style="flex-direction: row; height: 60"><box style="width: 10"/><button id="short"><text>Go</text></button></box>
+        <box style="flex-direction: row; width: 90"><button id="wrap"><text id="wrap-t">Choose a team now</text></button></box>
+    </box>"#;
+    let mut bad = Vec::new();
+    for skin_ in Skin::ALL.into_iter().filter(|&s| s != Skin::LiquidGlass) {
+        let mut t = TestApp::<Widgets>::markup(markup, (400.0, 300.0));
+        skin::set(&mut t.ui, skin_).unwrap();
+        t.settle();
+        let rect = |id: &str| t.ui.screen_rect(t.ui.find(id).unwrap()).unwrap();
+        let (short, wrap) = (rect("short"), rect("wrap"));
+        let text = drawn(&t.ui, t.ui.find("wrap-t").unwrap()).unwrap();
+        let lines = t.ui.layout(t.ui.find("wrap-t").unwrap()).and_then(|l| l.text.as_ref().map(|t| t.lines.len())).unwrap_or(0);
+        let name = skin_.name();
+        if short.height >= 50.0 {
+            bad.push(format!("{name}: the short button stretched to the row: {short:?}"));
+        }
+        if lines < 2 {
+            bad.push(format!("{name}: the text does not wrap ({lines} lines)"));
+        }
+        if text.y < wrap.y - 0.5 || text.y + text.height > wrap.y + wrap.height + 0.5 || wrap.height <= short.height {
+            bad.push(format!("{name}: the lines {text:?} are not inside the button {wrap:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} problems:\n{}", bad.len(), bad.join("\n"));
+}

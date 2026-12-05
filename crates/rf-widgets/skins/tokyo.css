@@ -129,6 +129,10 @@ button, dialog-button { height: 28; padding: 0 14; gap: 6; border-radius: 7; bor
                         border-color: var(--rf-button-line); background-color: var(--rf-button); color: var(--rf-fg);
                         transition: background-color 120ms ease, border-color 120ms ease, box-shadow 160ms ease }
 dialog-button { min-width: 80; align-items: center; justify-content: center }
+/* A button is at least the skin's height and grows with its content (text that
+   wraps), as a browser's button does; `fit-content` keeps it from stretching
+   in a row, as a fixed height did. */
+button { min-height: 28; height: fit-content }
 button:hover, dialog-button:hover { background-color: var(--rf-button-hover); border-color: var(--rf-control-line) }
 button:active, dialog-button:active { background-color: var(--rf-button-press) }
 button.primary, dialog-button[default] { border-color: transparent; color: var(--rf-accent-fg);

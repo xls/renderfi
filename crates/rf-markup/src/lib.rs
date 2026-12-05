@@ -2221,6 +2221,23 @@ impl StyleIndex {
         self.inner.generated_content(host, which, viewport, vars)
     }
 
+    /// Do the `::before` or `::after` rules that fit `host` make its
+    /// generated node a box of its own: a `display` that is not inline,
+    /// or `position: absolute` or `fixed`? (Read before the node is
+    /// styled: the HTML preset puts an inline one in the line of words.)
+    pub fn generated_is_box<E: Element>(&self, host: E, which: Generated, viewport: (f32, f32)) -> bool {
+        self.inner.generated_is_box(host, which, viewport)
+    }
+
+    /// The winning value of the property `name` that the rules matching
+    /// `element` declare, as written (lowercase); None when none sets it.
+    /// It matches the element against the rules: for a question about a
+    /// node before its first styles (the `display` of the host of a
+    /// generated node), not for every node.
+    pub fn declared<E: Element>(&self, element: E, viewport: (f32, f32), name: &str) -> Option<String> {
+        self.inner.declared(element, viewport, name)
+    }
+
     /// Is some `::before` or `::after` rule in an `@container`, or does
     /// the `content` of one read a variable (`var()`, `if()`)? When none
     /// does, [`StyleIndex::generated_content`] gives the same for an

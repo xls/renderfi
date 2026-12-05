@@ -1,0 +1,13 @@
+<link rel="preset" href="html">
+<!-- `justify-content: start` keeps the `auto` columns of a grid as wide as their content; only `normal`
+     (the default) and `stretch` stretch them to fill the grid. renderfi read `start` as `normal` and
+     stretched them. Chromium (Noto Sans 13px): "row" at x 36.19 (#nb: "Grid " then a gap of 10) and
+     53.08 (#ob: "x", "Grid ", "row"); with `normal` the columns share the free room (#sb). -->
+<html><head><style>
+body { margin: 0; font: 13px/1.25 sans-serif }
+.g { display: grid; grid-template-columns: auto auto auto auto; column-gap: 10px; width: 400px }
+</style></head><body>
+<div class="g" style="justify-content: start">Grid <b id="nb">row</b></div>
+<div class="g" style="justify-content: start"><i>x</i>Grid <b id="ob">row</b></div>
+<div class="g" style="justify-content: normal">Grid <b id="sb">row</b></div>
+</body></html>

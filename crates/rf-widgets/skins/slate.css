@@ -107,6 +107,10 @@ button, dialog-button, select { height: 32; padding: 0 12; gap: 6; border-radius
                                 background-color: var(--rf-button); box-shadow: 0 1px 0 0 var(--rf-edge) }
 dialog-button { justify-content: center }
 dialog-button { min-width: 96; padding: 5 12 }
+/* A button is at least the skin's height and grows with its content (text that
+   wraps), as a browser's button does; `fit-content` keeps it from stretching
+   in a row, as a fixed height did. */
+button { min-height: 32; height: fit-content }
 button:hover, dialog-button:hover, select:hover, select.open { background-color: var(--rf-button-hover) }
 button:active, dialog-button:active { background-color: var(--rf-button-press); color: var(--rf-muted); box-shadow: none }
 button.primary, dialog-button[default] { background-color: var(--rf-accent); border-color: var(--rf-accent); color: var(--rf-accent-fg) }
@@ -126,7 +130,7 @@ select { padding: 0 8 0 11 }
   icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.2 L8 10.2 L12 6.2"/></svg>' }
 
 toolbar { gap: 2; padding: 2 }
-toolbar > button { height: 28; min-width: 28; padding: 0 8; border-color: transparent; background-color: transparent; box-shadow: none }
+toolbar > button { height: 28; min-height: 28; min-width: 28; padding: 0 8; border-color: transparent; background-color: transparent; box-shadow: none }
 toolbar > button:hover { background-color: var(--rf-hover) }
 toolbar > button:checked { background-color: var(--rf-chosen); color: var(--rf-accent) }
 toolbar > button:focus { border-color: transparent }

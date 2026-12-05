@@ -1,0 +1,28 @@
+<link rel="preset" href="html">
+<!-- An inline ::before or ::after of a block is a piece of the block's line, as in Chromium:
+     `.b::before { content: "✓"; margin-right: 8px }` on `<div>One project</div>` shows `✓ One project`
+     on one line (16.25 px high). renderfi made the ::before a block of its own above the words (two lines,
+     32.5 px), in a div and an li; a `p` was right (it is a text). Chromium (Noto Sans 13px, line-height 1.25):
+     #a, #p, #l, #d, #e 16.25 high; #h 32.5 (two lines, the ::after at the end of the second);
+     the b of #d at x 44.72 (after "✓", 8 px and "One "). A flex box keeps the ::before as an item
+     (#i 32.5), and a ::before before a block child stays a line of its own (#j 32.5). In a flex row and
+     in a grid the ::before, the words and the b are items: the b at x 59.88 (#kb) and 62 (#mb). -->
+<html><head><style>
+body { margin: 0; font: 13px/1.25 sans-serif }
+ul { margin: 0; padding: 0; list-style: none }
+.b::before { content: "\2713"; margin-right: 8px }
+.k::after { content: "!"; margin-left: 4px }
+.f { display: flex; flex-direction: column; width: 100px }
+.g { display: grid; width: 100px }
+</style></head><body>
+<div class="b" id="a">One project</div>
+<p class="b" id="p" style="margin: 0">One project</p>
+<ul><li class="b" id="l">One project</li></ul>
+<div class="b k" id="d">One <b id="bold">bold</b> project</div>
+<div class="f"><div class="b" id="e">One project</div></div>
+<div class="g"><div class="b k" id="h">Sync on two devices</div></div>
+<div class="f b" id="i">Flex item</div>
+<div class="b" id="j"><div>Block inside</div></div>
+<div class="b k" id="k" style="display: flex; gap: 10px">Flex <b id="kb">row</b> end</div>
+<div class="b k" id="m" style="display: grid; grid-template-columns: auto auto auto auto; justify-content: start; column-gap: 10px">Grid <b id="mb">row</b></div>
+</body></html>
