@@ -472,7 +472,7 @@ fn hash_glass(h: &mut Hash128, glass: &crate::Glass) {
     }
     hash_filter(h, &glass.filter);
     h.f32s(glass.merge, glass.refraction);
-    h.f32s(glass.edge, glass.dispersion);
+    h.f32s(glass.edge.unwrap_or(-1.0), glass.dispersion);
     h.f32s(glass.highlight, glass.light);
     h.f32s(glass.adapt, glass.shade);
     h.f32s(glass.elevation, glass.thickness.unwrap_or(-1.0));

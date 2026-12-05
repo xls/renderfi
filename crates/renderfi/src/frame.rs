@@ -14717,7 +14717,9 @@ impl FrameState {
                                 viewport = Some(Rect::new(-corner.0, -corner.1, f32::from_bits(self.layout_key.1), f32::from_bits(self.layout_key.2)));
                                 scrolled = Some((scroll.get(&id).copied().unwrap_or((0.0, 0.0)), l.content_size));
                             }
-                            let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask, viewport, scrolled, pixel_scale: self.pixel_scale };
+                            // glass: a deeper shadow for a larger glass
+                            let shadow = ps.effects.as_deref().and_then(|e| e.glass_on()).map_or([1.0, 1.0], |g| [crate::glass::depth(g, r.width.min(r.height)), 1.0]);
+                            let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask, viewport, scrolled, pixel_scale: self.pixel_scale, shadow };
                             if crate::deco::is_styled(d) {
                                 crate::deco::paint(&mut dl, ps, d, &args);
                             } else {

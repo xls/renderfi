@@ -1127,10 +1127,10 @@ static FIELDS: &[Field] = &[
     },
     Field {
         name: "glass-edge",
-        get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().edge),
+        get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().edge.unwrap_or(0.0)),
         set: |s, v| {
             if let Val::F(x) = v {
-                s.paint.effects_mut().glass_mut().edge = x;
+                s.paint.effects_mut().glass_mut().edge = Some(x.max(0.0));
             }
         },
     },
@@ -1176,6 +1176,15 @@ static FIELDS: &[Field] = &[
         set: |s, v| {
             if let Val::F(x) = v {
                 s.paint.effects_mut().glass_mut().thickness = Some(x.max(0.0));
+            }
+        },
+    },
+    Field {
+        name: "glass-depth",
+        get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().depth.unwrap_or(1.0)),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.paint.effects_mut().glass_mut().depth = Some(x.max(0.0));
             }
         },
     },
@@ -1457,6 +1466,7 @@ fn is_layout(field: usize) -> bool {
             | "glass-light-angle"
             | "glass-light-elevation"
             | "glass-thickness"
+            | "glass-depth"
             | "glass-tint"
             | "glass-adapt"
             | "glass-shade"

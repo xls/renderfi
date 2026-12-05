@@ -897,12 +897,16 @@ pub struct GlassStyle {
     /// part of what real glass does (0 to 1).
     pub refraction: f32,
     /// `glass-edge`: the width of the curved rim that bends, in px.
-    pub edge: f32,
+    /// `None` is `auto`: derived from the thickness.
+    pub edge: Option<f32>,
     /// `glass-profile`: the shape of the rim in a cut through the glass.
     pub profile: GlassProfile,
     /// `glass-thickness`: how high the glass is, in px. `None` is `auto`:
     /// derived from the size of the box.
     pub thickness: Option<f32>,
+    /// `glass-depth`: the factor of the blur and the shadow. `None` is
+    /// `auto`: derived from the thickness.
+    pub depth: Option<f32>,
     /// `glass-dispersion`: how far red and blue part at the rim (0 to 1).
     pub dispersion: f32,
     /// `glass-highlight`: the strength of the lights on the glass.
@@ -954,9 +958,10 @@ impl Default for GlassStyle {
         GlassStyle {
             on: false,
             refraction: 1.0,
-            edge: 12.0,
+            edge: None,
             profile: GlassProfile::Squircle,
             thickness: None,
+            depth: None,
             dispersion: 0.15,
             highlight: 0.6,
             light: -45.0,
@@ -994,8 +999,13 @@ impl GlassStyle {
             "glass-adapt" => self.adapt = if unset { d.adapt } else { number("a number (0 or more)")?.min(4.0) },
             "glass-shade" => self.shade = if unset { d.shade } else { number("a number from 0 to 1")?.min(1.0) },
             "glass-edge" => {
-                self.edge = if unset { d.edge } else { crate::style::px_percent(text).filter(|(px, percent)| *percent == 0.0 && *px >= 0.0).map(|(px, _)| px).ok_or_else(|| format!("glass-edge: '{text}' is not a length"))? }
+                self.edge = if unset || text.eq_ignore_ascii_case("auto") {
+                    None
+                } else {
+                    Some(crate::style::px_percent(text).filter(|(px, percent)| *percent == 0.0 && *px >= 0.0).map(|(px, _)| px).ok_or_else(|| format!("glass-edge: '{text}' is not auto or a length"))?)
+                }
             }
+            "glass-depth" => self.depth = if unset || text.eq_ignore_ascii_case("auto") { None } else { Some(number("auto or a number (0 or more)")?.min(4.0)) },
             "glass-light-angle" => self.light = if unset { d.light } else { crate::style::parse_angle(text).ok_or_else(|| format!("glass-light-angle: '{text}' is not an angle"))? },
             "glass-light-elevation" => {
                 self.elevation = if unset { d.elevation } else { crate::style::parse_angle(text).ok_or_else(|| format!("glass-light-elevation: '{text}' is not an angle"))?.clamp(0.0, 90.0) }

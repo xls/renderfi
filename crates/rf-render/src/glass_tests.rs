@@ -2,7 +2,7 @@
 //! renderer that uses it.
 
 use crate::effect::{ColorMatrix, FilterOp, filter};
-use crate::glass::{ETA, Glass, GlassShape, MAX_SHAPES, Numbers, Profile, SPREAD, bent, box_field, field, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface};
+use crate::glass::{DEPTH_RANGE, EDGE_PER_THICKNESS, ETA, Glass, GlassShape, MAX_SHAPES, MIN_X, Numbers, Profile, SPREAD, bent, box_field, depth, field, fold_free, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface, thickness};
 use crate::{DamageTracker, DisplayList, Fill, Rect};
 
 fn near(a: f32, b: f32) -> bool {
@@ -180,7 +180,7 @@ fn snell_bends_toward_the_normal() {
 
 #[test]
 fn the_rim_bends_and_the_middle_is_clear() {
-    let n = Glass { edge: 12.0, thickness: Some(14.0), ..one_box() }.numbers(1.0, true);
+    let n = Glass { edge: Some(12.0), thickness: Some(14.0), ..one_box() }.numbers(1.0, true);
     let offset = |depth: f32| {
         let (_, s, path) = surface(&n, depth);
         bent(s, ETA) * path
@@ -193,16 +193,16 @@ fn the_rim_bends_and_the_middle_is_clear() {
     // to the end of the rim with no jump
     let steps: Vec<f32> = (0..=240).map(|i| offset(i as f32 * 0.05)).collect();
     let (top, most) = steps.iter().enumerate().fold((0, 0.0f32), |(i, m), (j, &v)| if v > m { (j, v) } else { (i, m) });
-    assert!(top as f32 * 0.05 < 1.0 && most > 4.0 && most < 14.0, "{top} {most}");
+    assert!(top as f32 * 0.05 < 1.0 && most > 2.5 && most < 14.0, "{top} {most}");
     for pair in steps[top..].windows(2) {
         assert!(pair[1] <= pair[0] && pair[0] - pair[1] < 0.5, "{pair:?}");
     }
     assert!(offset(11.95) < 0.01);
     // glass-refraction scales it; no thickness or no rim: flat
-    let half = Glass { refraction: 0.5, ..Glass { edge: 12.0, thickness: Some(14.0), ..one_box() } }.numbers(1.0, true);
+    let half = Glass { refraction: 0.5, ..Glass { edge: Some(12.0), thickness: Some(14.0), ..one_box() } }.numbers(1.0, true);
     let (_, s, path) = surface(&half, 1.0);
-    assert!(near(bent(s, ETA) * path, offset(1.0) * 0.5));
-    for flat in [Glass { thickness: Some(0.0), ..one_box() }, Glass { edge: 0.0, ..one_box() }] {
+    assert!(half.refraction == 0.5f32.min(n.refraction) && near(bent(s, ETA) * path, offset(1.0) * half.refraction / n.refraction));
+    for flat in [Glass { thickness: Some(0.0), ..one_box() }, Glass { edge: Some(0.0), ..one_box() }] {
         let (_, s, _) = surface(&flat.numbers(1.0, true), 1.0);
         assert_eq!(s, 0.0);
     }
@@ -248,7 +248,7 @@ fn stripes_behind_a_pill_are_pressed_toward_the_rim() {
     // further in is pressed into that pixel (more stripes than are under
     // it), and the rest of the rim spreads out what lies just inside it
     // (fewer stripes than are under it).
-    assert!(changes(0.0, 1.0) >= 3, "{} stripes in the first pixel", changes(0.0, 1.0));
+    assert!(changes(0.0, 1.0) >= 2, "{} stripes in the first pixel", changes(0.0, 1.0));
     assert!((changes(1.0, n.edge) as f32) < n.edge - 2.0, "{}", changes(1.0, n.edge));
     // the same on the right side, mirrored
     assert!(seen(200.0 - 1.0)[1] * 200.0 < 199.0);
@@ -280,9 +280,12 @@ const PLAIN: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 
 #[test]
 fn the_numbers_of_a_glass() {
-    let glass = Glass { refraction: 0.5, edge: 12.0, light: 90.0, tint: 0x80FF_8000, ..one_box() };
+    let glass = Glass { refraction: 0.5, edge: Some(12.0), light: 90.0, tint: 0x80FF_8000, ..one_box() };
     let n = glass.numbers(2.0, true);
-    assert_eq!((n.edge, n.refraction, n.merge, n.profile), (24.0, 0.5, 0.0, Profile::Squircle));
+    // (the refraction is cut to what does not fold: this rim is narrow for 15 px of glass)
+    let most = fold_free(Profile::Squircle, 15.0 / 12.0, ETA * (1.0 + SPREAD * 0.15));
+    assert!(most < 0.5 && most > 0.3, "{most}");
+    assert_eq!((n.edge, n.refraction, n.merge, n.profile), (24.0, most, 0.0, Profile::Squircle));
     assert!(near(n.light[0], 1.0) && near(n.light[1], 0.0), "light from the right: {:?}", n.light);
     // 45 degrees over the surface by default
     let d = std::f32::consts::FRAC_1_SQRT_2;
@@ -303,7 +306,7 @@ fn the_numbers_of_a_glass() {
     // a profile without dispersion
     assert_eq!((numbers(&glass).dispersion, glass.numbers(1.0, false).dispersion), (0.15, 0.0));
     // the rim is at most half of the smallest shape
-    let small = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 100.0, 16.0), radii: [8.0; 4] }], edge: 12.0, ..Glass::default() };
+    let small = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 100.0, 16.0), radii: [8.0; 4] }], edge: Some(12.0), ..Glass::default() };
     assert_eq!(numbers(&small).edge, 8.0);
     // radii are cut to half of the shorter side
     let b = Glass { shapes: vec![GlassShape { rect: Rect::new(5.0, 5.0, 40.0, 20.0), radii: [99.0, 4.0, 0.0, -3.0] }], ..Glass::default() }.boxes((1.0, 2.0), 2.0);
@@ -330,12 +333,12 @@ fn a_pixel_of_glass() {
             [v, v, v, 1.0]
         }
     };
-    let plain = Glass { highlight: 0.0, shade: 0.0, dispersion: 0.0, edge: 10.0, thickness: Some(8.0), ..one_box() };
+    let plain = Glass { highlight: 0.0, shade: 0.0, dispersion: 0.0, edge: Some(10.0), thickness: Some(8.0), ..one_box() };
     let n = numbers(&plain);
     // how far the rim reads inside, 2 pixels inside the edge
     let (_, s, path) = surface(&n, 2.0);
     let inside = |eta: f32| bent(s, eta) * path;
-    assert!(inside(ETA) > 1.0, "{}", inside(ETA));
+    assert!(inside(ETA) > 0.8, "{}", inside(ETA));
     // the middle: the backdrop as it is, the pixel all inside
     let (c, cover) = pixel(&n, &boxes, [50.5, 30.5], PLAIN, None, read_at([50.5, 30.5]));
     assert!(cover == 1.0 && near(c[0], 0.505) && c[3] == 1.0, "{c:?} {cover}");
@@ -351,10 +354,16 @@ fn a_pixel_of_glass() {
     assert!(near(c[0], (98.0 - inside(ETA)) / 100.0), "{c:?}");
     // dispersion: blue from further inside than green, red from less far
     let split = Glass { dispersion: 0.5, ..plain.clone() };
-    let (c, _) = pixel(&numbers(&split), &boxes, [2.0, 30.5], PLAIN, None, read_at([2.0, 30.5]));
-    let red = inside(ETA * (1.0 - SPREAD * 0.5));
-    let blue = inside(ETA * (1.0 + SPREAD * 0.5));
-    assert!(near(c[0], (2.0 + red) / 100.0) && near(c[1], (2.0 + inside(ETA)) / 100.0) && near(c[2], (2.0 + blue) / 100.0), "{c:?}");
+    // (more dispersion: the rim must not fold for blue, it bends less)
+    let ns = numbers(&split);
+    let split_inside = |eta: f32| {
+        let (_, s, path) = surface(&ns, 2.0);
+        bent(s, eta) * path
+    };
+    let (c, _) = pixel(&ns, &boxes, [2.0, 30.5], PLAIN, None, read_at([2.0, 30.5]));
+    let red = split_inside(ETA * (1.0 - SPREAD * 0.5));
+    let blue = split_inside(ETA * (1.0 + SPREAD * 0.5));
+    assert!(near(c[0], (2.0 + red) / 100.0) && near(c[1], (2.0 + split_inside(ETA)) / 100.0) && near(c[2], (2.0 + blue) / 100.0), "{c:?}");
     assert!(c[2] > c[1] && c[1] > c[0]);
     // the colour matrix of the filter
     let (c, _) = pixel(&n, &boxes, [50.5, 30.5], PLAIN, Some(&ColorMatrix::invert(1.0)), read_at([50.5, 30.5]));
@@ -498,4 +507,78 @@ fn a_glass_is_a_record_that_reads_what_is_behind_it() {
     // it moves: its own change is not a change behind it (who keeps the
     // backdrop compares the box)
     assert_eq!(update(&scene(0xFF00_FF00, 30.0, 60.0)), (true, Some(false)));
+}
+
+/// The smallest step of the read across the rim of `n`, for the index
+/// `eta`, measured at `samples` points: below 0 the rim folds (the read
+/// goes back toward the edge and shows a mirrored band).
+fn least_step(n: &Numbers, eta: f32, samples: usize) -> f32 {
+    let read = |depth: f32| {
+        let (_, s, path) = surface(n, depth);
+        depth + bent(s, eta) * path
+    };
+    let mut least = f32::MAX;
+    let step = n.edge / samples as f32;
+    for i in 0..samples {
+        let depth = (i as f32 * step).max(MIN_X * n.edge);
+        least = least.min((read(depth + step) - read(depth)) / step);
+    }
+    least
+}
+
+#[test]
+fn larger_glass_is_thicker_with_a_wider_rim_and_a_deeper_look() {
+    let pill = |w: f32, h: f32| Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, w, h), radii: [h * 0.5; 4] }], ..Glass::default() };
+    // a button of 32, a tool bar of 52 and a sidebar of 300 x 600
+    let sizes = [(90.0, 32.0), (400.0, 52.0), (300.0, 600.0)];
+    let all: Vec<Numbers> = sizes.iter().map(|&(w, h)| numbers(&pill(w, h))).collect();
+    for pair in all.windows(2) {
+        assert!(pair[1].thickness > pair[0].thickness && pair[1].edge > pair[0].edge, "{pair:?}");
+    }
+    assert_eq!((all[0].thickness, all[1].thickness, all[2].thickness), (8.0, 13.0, 24.0));
+    assert_eq!((all[0].edge, all[2].edge), (8.0 * EDGE_PER_THICKNESS, 24.0 * EDGE_PER_THICKNESS));
+    // the look: 1 at 12 px, in its range, deeper for thicker glass
+    assert!(near(depth(12.0), 1.0));
+    let looks: Vec<f32> = all.iter().map(|n| depth(n.thickness)).collect();
+    assert!(looks[0] < looks[1] && looks[1] < looks[2], "{looks:?}");
+    assert!(looks.iter().all(|d| (DEPTH_RANGE[0]..=DEPTH_RANGE[1]).contains(d)), "{looks:?}");
+    // more pixels bend in the larger glass: a stronger lens
+    let most = |n: &Numbers| (0..400).map(|i| {
+        let (_, s, path) = surface(n, i as f32 * n.edge / 400.0);
+        bent(s, ETA) * path
+    }).fold(0.0f32, f32::max);
+    assert!(most(&all[0]) < most(&all[1]) && most(&all[1]) < most(&all[2]), "{} {} {}", most(&all[0]), most(&all[1]), most(&all[2]));
+    // explicit values win
+    let set = Glass { edge: Some(5.0), thickness: Some(3.0), ..pill(300.0, 600.0) };
+    assert_eq!((numbers(&set).edge, numbers(&set).thickness), (5.0, 3.0));
+    assert_eq!(thickness(16.0), 4.0);
+    assert_eq!(thickness(400.0), 24.0);
+}
+
+#[test]
+fn no_rim_folds_at_any_size_or_value() {
+    // the auto rim, from a chip of 6 pixels to a panel of 800, every profile
+    // and the most dispersion; and set rims much thinner than the glass
+    for profile in [Profile::Squircle, Profile::Circle, Profile::Concave, Profile::Lip] {
+        for side in [6.0, 10.0, 16.0, 24.0, 32.0, 44.0, 64.0, 100.0, 200.0, 800.0] {
+            for (edge, thick) in [(None, None), (Some(2.0), Some(24.0)), (Some(4.0), None), (Some(30.0), Some(2.0))] {
+                for spread in [0.0, 1.0] {
+                    let g = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, side * 2.0, side), radii: [0.0; 4] }], profile, edge, thickness: thick, dispersion: spread, ..Glass::default() };
+                    let n = numbers(&g);
+                    if n.edge <= 0.0 {
+                        continue;
+                    }
+                    for eta in [ETA * (1.0 - SPREAD * spread), ETA, ETA * (1.0 + SPREAD * spread)] {
+                        let least = least_step(&n, eta, 4000);
+                        assert!(least >= 0.0, "{profile:?} side {side} edge {edge:?} thickness {thick:?} dispersion {spread}: the read steps back by {least}");
+                    }
+                }
+            }
+        }
+    }
+    // the limit: 1 for a rim that is wide enough, less for a thin one
+    assert_eq!(fold_free(Profile::Circle, 0.5, ETA), 1.0);
+    assert_eq!(fold_free(Profile::Concave, 8.0, ETA), 1.0);
+    assert!(fold_free(Profile::Squircle, 2.0, ETA) < fold_free(Profile::Squircle, 1.0, ETA));
+    assert!(fold_free(Profile::Squircle, 1.0, ETA * 1.3) < fold_free(Profile::Squircle, 1.0, ETA));
 }

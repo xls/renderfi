@@ -1291,7 +1291,7 @@ fn glass_scene(fonts: &FontCollection, font: FontId, gap: f32, light: f32, key: 
     // two round buttons and a pill that flow together: no blur, so the
     // refraction and the dispersion show what is behind, bent
     let group = vec![shape(40.0, 110.0, 60.0, 60.0, 30.0), shape(100.0 + gap, 110.0, 60.0, 60.0, 30.0), shape(60.0, 176.0, 120.0, 36.0, 18.0)];
-    dl.glass(Glass { shapes: group, merge: 28.0, refraction: 0.8, edge: 16.0, profile: GlassProfile::Circle, dispersion: 0.3, light, elevation: 30.0, cache: key.map(|k| k + 1), ..Glass::default() });
+    dl.glass(Glass { shapes: group, merge: 28.0, refraction: 0.8, edge: Some(16.0), profile: GlassProfile::Circle, dispersion: 0.3, light, elevation: 30.0, cache: key.map(|k| k + 1), ..Glass::default() });
     // corners that differ, edges inside pixels, a dark tint, a lip
     let odd = rf_render::GlassShape { rect: Rect::new(240.4, 30.7, 110.2, 80.5), radii: [0.0, 12.0, 40.0, 6.0] };
     dl.glass(Glass { shapes: vec![odd], filter: filter([FilterOp::Blur(3.0)]), tint: 0x5010_1418, adapt: 0.4, highlight: 1.0, shade: 0.5, light, profile: GlassProfile::Lip, thickness: Some(10.0), ..Glass::default() });

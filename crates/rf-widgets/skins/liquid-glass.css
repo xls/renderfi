@@ -74,7 +74,7 @@
 
 /* (each fill is its color at clarity 0.7, with the alpha times --rf-glass-fill) */
 :root, .dark {
-  --rf-glass-refraction: calc(0.55 * var(--rf-glass-bend)); --rf-glass-edge: 10px; --rf-glass-dispersion: calc(0.12 * var(--rf-glass-bend));
+  --rf-glass-refraction: calc(0.55 * var(--rf-glass-bend)); --rf-glass-edge: auto; --rf-glass-dispersion: calc(0.12 * var(--rf-glass-bend));
   --rf-glass-highlight: calc(0.5 * var(--rf-glass-shine)); --rf-glass-light-angle: -45deg; --rf-glass-light-elevation: 45deg; --rf-glass-shade: 0.25;
   --rf-glass-adapt: calc(0.55 * var(--rf-glass-adapting)); --rf-glass-tint: rgb(from #1c1c1e40 r g b / calc(alpha * var(--rf-glass-tinted)));
   --rf-menu-liquid: rgb(from #2a2a2c80 r g b / calc(alpha * var(--rf-glass-fill)));

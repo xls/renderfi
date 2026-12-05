@@ -40,7 +40,7 @@ fn the_material_is_one_glass_command_with_the_box_as_its_shape() {
     assert_eq!((g.shapes.len(), g.shapes[0].rect, g.shapes[0].radii), (1, Rect::new(0.0, 0.0, 200.0, 100.0), [20.0; 4]));
     assert!(matches!(g.filter[..], [FilterOp::Blur(_), FilterOp::Color(_)]), "{:?}", g.filter);
     // the defaults, and a light tint under dark text
-    assert_eq!((g.refraction, g.edge, g.dispersion, g.highlight, g.light, g.adapt, g.shade, g.merge), (1.0, 12.0, 0.15, 0.6, -45.0, 0.5, 0.25, 0.0));
+    assert_eq!((g.refraction, g.edge, g.dispersion, g.highlight, g.light, g.adapt, g.shade, g.merge), (1.0, None, 0.15, 0.6, -45.0, 0.5, 0.25, 0.0));
     assert_eq!((g.profile, g.thickness, g.elevation), (rf_render::GlassProfile::Squircle, None, 45.0));
     assert_eq!(g.tint, 0x24FF_FFFF);
     assert_eq!(g.cache, Some(ui.find("panel").unwrap().0), "the node is the cache key");
@@ -68,7 +68,7 @@ fn the_glass_properties_are_read() {
                glass-tint: #ff000080; glass-adapt: 0; glass-shade: 0.5; border-radius: 10px 20px 30px 40px }";
     let mut ui = ui_with(css, PANEL);
     let g = glasses(&mut ui).0.remove(0);
-    assert_eq!((g.refraction, g.edge, g.dispersion, g.highlight, g.light, g.tint, g.adapt, g.shade), (0.8, 18.0, 0.3, 1.2, 90.0, 0x80FF_0000, 0.0, 0.5));
+    assert_eq!((g.refraction, g.edge, g.dispersion, g.highlight, g.light, g.tint, g.adapt, g.shade), (0.8, Some(18.0), 0.3, 1.2, 90.0, 0x80FF_0000, 0.0, 0.5));
     assert_eq!(g.shapes[0].radii, [10.0, 20.0, 30.0, 40.0]);
     // the lens and the light over it
     let css = ".panel { material: liquid-glass; glass-profile: lip; glass-thickness: 9px; glass-light-elevation: 0.125turn }";
@@ -82,11 +82,11 @@ fn the_glass_properties_are_read() {
     let css = ":root { --light: 120deg; --edge: 6px } .panel { material: liquid-glass; glass-light-angle: var(--light); glass-edge: var(--edge); glass-tint: none }";
     let mut ui = ui_with(css, PANEL);
     let g = glasses(&mut ui).0.remove(0);
-    assert_eq!((g.light, g.edge, g.tint), (120.0, 6.0, 0));
+    assert_eq!((g.light, g.edge, g.tint), (120.0, Some(6.0), 0));
     // a value that cannot be read: a warning, and the default
     let mut ui = ui_with(".panel { material: liquid-glass; glass-refraction: lots; glass-edge: 50%; glass-shade: 0.4; glass-profile: wavy; glass-thickness: 10% }", PANEL);
     let g = glasses(&mut ui).0.remove(0);
-    assert_eq!((g.refraction, g.edge, g.shade, g.profile, g.thickness), (1.0, 12.0, 0.4, rf_render::GlassProfile::Squircle, None));
+    assert_eq!((g.refraction, g.edge, g.shade, g.profile, g.thickness), (1.0, None, 0.4, rf_render::GlassProfile::Squircle, None));
     let warnings = ui.take_warnings();
     assert!(warnings.iter().any(|w| w.contains("glass-refraction: 'lots'")) && warnings.iter().any(|w| w.contains("glass-edge: '50%'")), "{warnings:?}");
     assert!(warnings.iter().any(|w| w.contains("glass-profile: 'wavy'")) && warnings.iter().any(|w| w.contains("glass-thickness: '10%'")), "{warnings:?}");
@@ -202,4 +202,37 @@ fn the_light_and_the_highlight_animate() {
     ui.set_time(0.25);
     let g = glasses(&mut ui).0.remove(0);
     assert!((g.light - 90.0).abs() < 2.0, "{}", g.light);
+}
+
+#[test]
+fn larger_glass_blurs_more_softly_and_has_a_deeper_shadow() {
+    let page = r#"<box id="page" style="width: 400; height: 300; background-color: #204060">
+           <box id="small" class="g" style="width: 80; height: 32"/>
+           <box id="large" class="g" style="width: 300; height: 200"/>
+         </box>"#;
+    let css = ".g { material: liquid-glass; backdrop-filter: blur(10px); box-shadow: 0 4px 10px #00000080; border-radius: 16 }";
+    let mut ui = ui_with(css, page);
+    let (found, _) = glasses(&mut ui);
+    let blur = |g: &Glass| match g.filter[..] {
+        [FilterOp::Blur(sigma)] => sigma,
+        _ => panic!("{:?}", g.filter),
+    };
+    // a 32 px bar: 8 px thick; a 200 px panel: 24 px. The blur follows the depth
+    let (small, large) = (blur(&found[0]), blur(&found[1]));
+    assert!((small - 10.0 * rf_render::glass::depth(8.0)).abs() < 1e-4 && (large - 10.0 * rf_render::glass::depth(24.0)).abs() < 1e-4, "{small} {large}");
+    assert!(small < 10.0 && large > 13.0, "{small} {large}");
+    assert_eq!((found[0].edge, found[0].thickness), (None, None), "auto: the renderer derives them");
+    // the shadow of each box: deeper (further down, softer) for the large one
+    let tops = [ui.layout(ui.find("small").unwrap()).unwrap().rect.y, ui.layout(ui.find("large").unwrap()).unwrap().rect.y];
+    let flat = ui.display_list().flatten();
+    let shadows: Vec<(f32, f32)> = flat.cmds.iter().filter_map(|c| if let Cmd::BoxShadow(s) = c { Some((s.rect.y, s.blur)) } else { None }).collect();
+    assert_eq!(shadows.len(), 2, "{shadows:?}");
+    let shadows = [(shadows[0].0 - tops[0], shadows[0].1), (shadows[1].0 - tops[1], shadows[1].1)];
+    assert!(shadows[0].0 < 4.0 && shadows[1].0 > 5.0 && shadows[1].1 > shadows[0].1, "{shadows:?}");
+    // glass-depth: 1 keeps the blur and the shadow as written; explicit values win
+    let mut ui = ui_with(&format!("{css} .g {{ glass-depth: 1; glass-edge: 6px; glass-thickness: 5px }}"), page);
+    let (found, _) = glasses(&mut ui);
+    assert_eq!((blur(&found[0]), blur(&found[1]), found[1].edge, found[1].thickness), (10.0, 10.0, Some(6.0), Some(5.0)));
+    let flat = ui.display_list().flatten();
+    assert!(flat.cmds.iter().all(|c| !matches!(c, Cmd::BoxShadow(s) if s.blur != 10.0)));
 }

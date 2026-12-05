@@ -427,7 +427,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `z-index` | a whole number, or `auto` (see [Position and stacking](#position-and-stacking)) | `auto` |
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
-| `material`, `glass-refraction`, `glass-edge`, `glass-profile`, `glass-thickness`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
+| `material`, `glass-refraction`, `glass-edge`, `glass-profile`, `glass-thickness`, `glass-depth`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`, `plus-lighter` | `normal` |
 | `background-attachment` | `scroll`, `fixed`, `local`, one per layer (see [Backgrounds](#backgrounds)) | `scroll` |
 | `background-blend-mode` | a blend mode per layer | `normal` |
@@ -2444,9 +2444,10 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 |---|---|---|
 | `material` | `none`, `liquid-glass` | `none` |
 | `glass-refraction` | number 0 to 1: how much the rim bends, as a part of what real glass bends | `1` |
-| `glass-edge` | length: the width of the curved rim. At most half of the box's shorter side | `12px` |
+| `glass-edge` | `auto` or a length: the width of the curved rim. At most half of the box's shorter side. `auto` is 1.25 times the thickness | `auto` |
 | `glass-profile` | `squircle` (rises fast at the edge and is flat early, like Apple's glass), `circle` (a quarter circle), `concave` (a bowl: high on the edge), `lip` (a squircle that turns into a bowl: a raised lip) | `squircle` |
 | `glass-thickness` | `auto` or a length: how high the glass is. Thicker glass bends more. `auto` is a quarter of the box's shorter side, from 4px to 24px | `auto` |
+| `glass-depth` | `auto` or a number: the factor of the glass's `blur()` and of the offsets and blur of its `box-shadow`. `auto` grows with the thickness: 1 at 12px, from 0.8 to 1.4. `1` keeps them as written | `auto` |
 | `glass-dispersion` | number 0 to 1 | `0.15` |
 | `glass-highlight` | number, 0 or more: the strength of the light | `0.6` |
 | `glass-light-angle` | angle, as for a gradient line: `0deg` is light from the top, `90deg` from the right | `-45deg` |
@@ -2463,7 +2464,15 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 
 Give the node a background that is transparent or nearly: the background is drawn over the glass. The shape is the box with `border-radius`. Each corner has its own radius; a corner with two radii (an ellipse) counts with the smaller one. A `clip-path` does not shape the glass.
 
-**Motion.** All `glass-` properties but `glass-profile` take transitions and animations (`glass-thickness` only between two lengths). The light is two angles, so a highlight that follows the pointer or the tilt of a device is one or two properties to set. Set it through a custom property on the root, and every glass that reads the variable follows:
+**Size makes thickness.** As in Apple's glass, a larger glass is a thicker, more substantial material. With the defaults:
+
+- the thickness is a quarter of the box's shorter side, from 4px to 24px (a button of 32px: 8px; a bar of 52px: 13px; a sidebar: 24px);
+- the rim (`glass-edge: auto`) is 1.25 times the thickness, so a larger glass bends a wider band: the lens is stronger;
+- the blur of the backdrop and the box's own shadow grow with it (`glass-depth: auto`): `blur()` and the shadow's offsets and blur are multiplied by the square root of the thickness over 12px, from 0.8 to 1.4. A sidebar scatters the light more softly and floats higher over the page than a button.
+
+The skin's numbers are the ones for a glass of 12px (a bar some 48px high). Each part can set its own `glass-thickness`, `glass-edge` and `glass-depth`: a value that is set wins. A rim much thinner than the glass is thick would fold (it would show a mirrored band of the backdrop): the renderer bends such a rim less, so no size and no value folds.
+
+**Motion.** All `glass-` properties but `glass-profile` take transitions and animations (`glass-thickness`, `glass-edge` and `glass-depth` only between two values that are not `auto`). The light is two angles, so a highlight that follows the pointer or the tilt of a device is one or two properties to set. Set it through a custom property on the root, and every glass that reads the variable follows:
 
 ```css
 .pill { glass-light-angle: var(--light, -45deg); transition: glass-highlight 150ms ease-out, scale 150ms ease-out }

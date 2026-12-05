@@ -27,16 +27,32 @@ pub(crate) fn shape(rect: Rect, radii: [[f32; 2]; 4], grow: f32) -> GlassShape {
     GlassShape { rect, radii: radii.map(|[x, y]| x.min(y).max(0.0) * grow) }
 }
 
+/// How deep the glass of the style `g` looks for a box whose shorter side
+/// is `side` px: the factor of its blur and of its shadow
+/// (`glass-depth`; `auto` grows with the thickness, see
+/// `rf_render::glass::depth`).
+pub(crate) fn depth(g: &GlassStyle, side: f32) -> f32 {
+    g.depth.unwrap_or_else(|| rf_render::glass::depth(g.thickness.unwrap_or_else(|| rf_render::glass::thickness(side))))
+}
+
 /// The `Cmd::Glass` of the style `g` for `shapes`. `e`: the effects that
 /// hold the `backdrop-filter`. `text`: the text color of the node, for
 /// `glass-tint: auto`. `key`: the name a GPU keeps the backdrop under.
 pub(crate) fn glass_of(g: &GlassStyle, e: &NodeEffects, text: u32, shapes: Vec<GlassShape>, merge: f32, key: u64) -> Glass {
+    // larger glass is thicker: it scatters the light more (a softer blur)
+    let side = shapes.iter().map(|s| s.rect.width.min(s.rect.height)).fold(f32::MAX, f32::min);
+    let deep = depth(g, side);
+    // (the functions of the backdrop-filter; a url() filter is not used
+    // in a glass: the glass makes its own refraction)
+    let mut filter = crate::svg_filters::plain_filter(&e.backdrop);
+    if deep != 1.0 && filter.iter().any(|op| matches!(op, rf_render::effect::FilterOp::Blur(_))) {
+        use rf_render::effect::FilterOp;
+        filter = filter.iter().map(|op| if let FilterOp::Blur(sigma) = op { FilterOp::Blur(sigma * deep) } else { op.clone() }).collect();
+    }
     Glass {
         shapes,
         merge,
-        // (the functions of the backdrop-filter; a url() filter is not used
-        // in a glass: the glass makes its own refraction)
-        filter: crate::svg_filters::plain_filter(&e.backdrop),
+        filter,
         refraction: g.refraction,
         edge: g.edge,
         profile: match g.profile {

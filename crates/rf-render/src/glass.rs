@@ -33,6 +33,20 @@
 //! union `n` is the direction of the union, so shapes that flow together
 //! have one surface.
 //!
+//! # Size makes thickness
+//!
+//! A larger glass is a thicker one. Without a `thickness` it is a quarter
+//! of the shorter side of the smallest shape, from 4 to 24 pixels
+//! ([`thickness`]); without an `edge` the rim is 1.25 times the thickness
+//! (at most half of the shorter side). So a small button bends a little
+//! next to its edge and a sidebar bends a wide band. The blur and the
+//! shadow of a glass grow with it too ([`depth`]: the style side uses it).
+//!
+//! A rim much thinner than the glass is thick would fold: the read goes
+//! back toward the edge, and the rim shows a mirrored band. `refraction`
+//! is cut to the most that does not fold ([`fold_free`]), so no size and
+//! no value folds.
+//!
 //! # A pixel
 //!
 //! `d` is the distance to the edge and `n` the direction away from the
@@ -95,6 +109,21 @@ pub const MIN_X: f32 = 1e-3;
 pub const MIN_THICKNESS: f32 = 4.0;
 /// The largest derived thickness, in logical pixels.
 pub const MAX_THICKNESS: f32 = 24.0;
+/// The derived thickness is this part of the shorter side of the smallest
+/// shape (then kept from [`MIN_THICKNESS`] to [`MAX_THICKNESS`]).
+pub const THICKNESS_PER_SIDE: f32 = 0.25;
+/// The derived rim (`edge: None`) is this many times the thickness (at
+/// most half of the shorter side). Above 1, so the thickness is at most
+/// the rim and the lens stays strong without folding (see [`fold_free`]).
+pub const EDGE_PER_THICKNESS: f32 = 1.25;
+/// The thickness the blur and the shadow of a glass are written for
+/// (a bar some 48 pixels high): see [`depth`].
+pub const REFERENCE_THICKNESS: f32 = 12.0;
+/// The least and the largest [`depth`].
+pub const DEPTH_RANGE: [f32; 2] = [0.8, 1.4];
+/// The part of the largest bend that does not fold which a glass uses
+/// (the rest is room for the samples of [`fold_free`]).
+pub const FOLD_ROOM: f32 = 0.9;
 
 /// The shape of the rim, seen in a cut through the glass. See the module
 /// text.
@@ -144,8 +173,9 @@ pub struct Glass {
     pub filter: Filter,
     /// How much of the bend of real glass the rim has (0 to 1).
     pub refraction: f32,
-    /// The width of the rim that bends (the bezel).
-    pub edge: f32,
+    /// The width of the rim that bends (the bezel). `None`: derived,
+    /// [`EDGE_PER_THICKNESS`] times the thickness.
+    pub edge: Option<f32>,
     /// The shape of the rim.
     pub profile: Profile,
     /// How high the glass is. `None`: a quarter of the smallest shape's
@@ -180,7 +210,7 @@ impl Default for Glass {
             merge: 0.0,
             filter: crate::effect::filter([]),
             refraction: 1.0,
-            edge: 12.0,
+            edge: None,
             profile: Profile::Squircle,
             thickness: None,
             dispersion: 0.15,
@@ -224,17 +254,21 @@ impl Glass {
         // the rim is never wider than half of the smallest shape: the bend
         // is 0 where the directions of two edges meet
         let half = self.shapes.iter().take(MAX_SHAPES).map(|s| s.rect.width.min(s.rect.height) * 0.5).fold(f32::MAX, f32::min);
-        let edge = self.edge.max(0.0).min(half) * k;
-        let thickness = self.thickness.unwrap_or((half * 0.5).clamp(MIN_THICKNESS, MAX_THICKNESS)).max(0.0) * k;
+        let thickness = self.thickness.unwrap_or_else(|| thickness(half * 2.0)).max(0.0);
+        let edge = self.edge.unwrap_or(thickness * EDGE_PER_THICKNESS).max(0.0).min(half);
+        let dispersion = if dispersion { self.dispersion.clamp(0.0, 1.0) } else { 0.0 };
+        // (blue bends the most: the rim must not fold for it)
+        let most = fold_free(self.profile, if edge > 0.0 { thickness / edge } else { 0.0 }, ETA * (1.0 + SPREAD * dispersion));
+        let (edge, thickness) = (edge * k, thickness * k);
         let (sin, cos) = self.light.to_radians().sin_cos();
         let (up, flat) = self.elevation.clamp(0.0, 90.0).to_radians().sin_cos();
         let ch = |shift: u32| ((self.tint >> shift) & 0xFF) as f32 / 255.0;
         Numbers {
-            refraction: self.refraction.clamp(0.0, 1.0),
+            refraction: self.refraction.clamp(0.0, 1.0).min(most),
             edge,
             thickness,
             profile: self.profile,
-            dispersion: if dispersion { self.dispersion.clamp(0.0, 1.0) } else { 0.0 },
+            dispersion,
             tint: [ch(16), ch(8), ch(0), ch(24)],
             adapt: self.adapt.max(0.0),
             highlight: self.highlight.max(0.0),
@@ -262,6 +296,58 @@ impl Glass {
             })
             .collect()
     }
+}
+
+/// The derived thickness of a glass whose smallest shape has the shorter
+/// side `side` (logical pixels): [`THICKNESS_PER_SIDE`] of it, from
+/// [`MIN_THICKNESS`] to [`MAX_THICKNESS`]. Larger glass is thicker.
+pub fn thickness(side: f32) -> f32 {
+    (side * THICKNESS_PER_SIDE).clamp(MIN_THICKNESS, MAX_THICKNESS)
+}
+
+/// How deep a glass of `thickness` (logical pixels) looks: the factor of
+/// the blur of its backdrop and of its shadow. 1 at
+/// [`REFERENCE_THICKNESS`], with the square root of the thickness, kept
+/// in [`DEPTH_RANGE`]. A thick glass scatters the light more (a softer
+/// blur) and stands higher over the page (a deeper shadow).
+pub fn depth(thickness: f32) -> f32 {
+    (thickness.max(0.0) / REFERENCE_THICKNESS).sqrt().clamp(DEPTH_RANGE[0], DEPTH_RANGE[1])
+}
+
+/// The largest `refraction` with which the rim of the profile `kind`
+/// does not fold, for a glass `ratio` times as thick as its rim is wide
+/// and the index `eta`, times [`FOLD_ROOM`]; at most 1.
+///
+/// A pixel `x` (in rims, 0 on the edge) reads the backdrop at `x + ratio *
+/// refraction * g(x)`, with `g(x) = bent(ratio * h'(x)) * h(x)`. Where `g`
+/// falls faster than `1 / (ratio * refraction)` the read goes back toward
+/// the edge: the rim folds and shows a mirrored band. So the largest
+/// refraction is `1 / (ratio * the steepest fall of g)`. The fall is
+/// measured between samples that are dense near the edge, where it is
+/// steep.
+pub fn fold_free(kind: Profile, ratio: f32, eta: f32) -> f32 {
+    const SAMPLES: usize = 96;
+    if ratio <= 0.0 || kind == Profile::Concave {
+        // (the bowl bends outward: it never folds)
+        return 1.0;
+    }
+    let g = |x: f32| {
+        let [h, dh] = profile(kind, x);
+        bent(ratio * dh, eta) * h
+    };
+    let (mut last_x, mut last) = (MIN_X, g(MIN_X));
+    let mut steepest = 0.0f32;
+    for i in 1..=SAMPLES {
+        let t = i as f32 / SAMPLES as f32;
+        let x = (t * t).max(MIN_X);
+        // (the flat top bends nothing)
+        let now = if i == SAMPLES { 0.0 } else { g(x) };
+        if x > last_x {
+            steepest = steepest.max((last - now) / (x - last_x));
+        }
+        (last_x, last) = (x, now);
+    }
+    (FOLD_ROOM / (steepest * ratio).max(1e-6)).min(1.0)
 }
 
 /// What a renderer needs of a [`Glass`], in the pixels of its shapes.
