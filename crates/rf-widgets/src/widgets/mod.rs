@@ -490,7 +490,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
             f("speed", 0.0, "Change per pixel of dragging. 0: step / 4."),
             prop("precision", Kind::Int, 3, "Digits after the point. -1: as many as the value needs (5, 0.25), as a web page's number input."),
             s("unit", "Text after the number, like '°' or ' m'."),
-            s("written", "The value as it was written ('2.50'). The field shows this text, not the formatted number, while the value is the number it says. The HTML preset sets it from an input's `value`, and typing sets it when `precision` is -1, as a web page's number input keeps the text. A step or a drag clears it."),
+            s("written", "The value as it was written ('2.50'). When it is a number, the field shows this text in place of the formatted value. The HTML preset sets it from an input's `value`, and typing sets it when `precision` is -1, as a web page's number input keeps the text. A step, a drag or a new `value` clears it."),
             prop("readonly", Kind::Bool, false, "Like a readonly input: the number shows, and its text can be selected and copied, but the user cannot change it (no dragging, typing, arrows or keys)."),
             prop("focus-host", Kind::Bool, true, "The field keeps :focus and :focus-visible while its number is typed in (its `number-editor` part matches no :focus rule)."),
             change(),

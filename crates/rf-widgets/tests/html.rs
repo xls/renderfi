@@ -660,6 +660,14 @@ fn a_number_input_keeps_the_written_text() {
     assert_eq!(shown(&t), "3.11");
     t.key(Key::Down);
     assert_eq!(shown(&t), "3.1", "the written text is gone after a step");
+    // a written text, then a new value from the app: the number shows
+    let num = t.by_id("num");
+    t.ui.set(num, "written", "3.10").unwrap();
+    t.update();
+    assert_eq!(shown(&t), "3.10");
+    t.ui.set(num, "value", 4.0).unwrap();
+    t.update();
+    assert_eq!(shown(&t), "4", "the app's value replaces the written text");
 }
 
 /// A date field takes its font, color and letter spacing from the page's

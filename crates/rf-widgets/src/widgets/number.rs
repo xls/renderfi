@@ -18,9 +18,10 @@
 //!   add or take away one `step`.
 //!
 //! The value is rounded to `precision` digits and kept in `[min, max]`.
-//! `written` is the value as text (`2.50`): the field shows it while the
-//! value is the number it says, as a web page's number input shows its
-//! value as written.
+//! `written` is the value as text (`2.50`): the field shows it in place
+//! of the formatted number, as a web page's number input shows its value
+//! as written. A step, a drag, typing or `set_value` replaces it, and so
+//! does a new `value` from the app.
 //! Every change sends the `on-change` action; read it with [`value`].
 //!
 //! Parts: `number-arrow.dec`, `number-label` (the `text`), `number-value`,
@@ -74,16 +75,23 @@ pub fn set_value(ui: &mut Ui, field: NodeId, v: f64) -> Result<(), Error> {
 }
 
 /// The number as the field shows it, without the unit: the `written`
-/// text while the value is the number it says (`2.50`, as written), else
-/// the value with `precision` digits.
-fn digits_text(ui: &Ui, n: &Names, field: NodeId) -> String {
+/// text when it is a number (`2.50`, as written), else the value with
+/// `precision` digits. A written text that the field showed and that is
+/// no longer the value (the app set another value) is forgotten.
+fn digits_text(ui: &mut Ui, n: &Names, field: NodeId) -> Result<String, Error> {
     let v = number(ui, field, n.value);
     let written = string(ui, field, n.written);
     let written = written.trim();
-    if !written.is_empty() && parse(written, "") == Some(v) {
-        return written.to_string();
+    if let Some(w) = parse(written, "") {
+        // (what the field shows now, if its parts are built)
+        let shown = crate::tree::children(ui, field).get(VALUE).map(|&p| string(ui, p, atoms::TEXT));
+        let stale = w != v && shown.is_some_and(|s| s.strip_suffix(string(ui, field, n.unit).as_str()).unwrap_or(&s) == written);
+        if !stale {
+            return Ok(written.to_string());
+        }
+        forget_written(ui, n, field)?;
     }
-    format_digits(&ui.locale(), v, precision(ui, n, field), "")
+    Ok(format_digits(&ui.locale(), v, precision(ui, n, field), ""))
 }
 
 /// A new value that is not the written one: the field shows the number.
@@ -165,7 +173,7 @@ pub(crate) fn sync(ui: &mut Ui, n: &Names, field: NodeId) -> Result<(), Error> {
     // the page asked for another (`inputmode` on the field)
     let editor = parts::part(ui, field, EDITOR)?;
     super::shared::keyboard_hint(ui, field, editor, "inputmode", "decimal")?;
-    let text = digits_text(ui, n, field) + &string(ui, field, n.unit);
+    let text = digits_text(ui, n, field)? + &string(ui, field, n.unit);
     ui.set(parts::part(ui, field, VALUE)?, atoms::TEXT, text.as_str())?;
     ui.set(field, atoms::VALUE_TEXT, text)
 }
@@ -300,7 +308,7 @@ impl Widgets {
         }
         self.commit_edit(ui)?;
         let editor = parts::part(ui, field, EDITOR)?;
-        let text = digits_text(ui, &self.n, field);
+        let text = digits_text(ui, &self.n, field)?;
         ui.set(editor, atoms::TEXT, text)?;
         ui.add_class(field, "editing")?;
         self.show_editor(ui, field, true)?;
