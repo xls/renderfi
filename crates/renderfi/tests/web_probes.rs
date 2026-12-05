@@ -362,6 +362,12 @@ const PROBES: &[Probe] = &[
             "#time y = #date bottom",
         ],
     ),
+    // a page's button does not cut what stands out of it (gap 610, the Litty port's probe; Chromium: the ring and
+    // the dot whole, above the button's top at y 10)
+    probe("610-button-overflow-visible.rfml", 300.0, 200.0, &["#b rect = 20 10 32 32", "#ring screen = 15 5 42 42", "#dot screen = 48 4 10 10", "pixel 36 6 = 0x0000ff", "pixel 53 6 = 0xff0000"]),
+    // Enter in a field sends nothing when the form's default button is disabled (gap 611, the Litty port's probe;
+    // Chromium: no submit event)
+    probe("611-enter-past-a-disabled-submit.rfml", 300.0, 120.0, &["no warnings"]).then(enter_in_each_form),
     // Enter in a form with an <input type="email"> submits it with no warning: the type's own pattern is no rule
     // of the page (gap 603, the Litty port's probe; Chromium: no console message)
     probe("603-form-submit-email-type-warns.rfml", 320.0, 120.0, &["no warnings"]).then(submit_email),
@@ -414,10 +420,20 @@ const PROBES: &[Probe] = &[
         ],
     )
     .then(type_in_fields),
+    // a bound class on the root keeps the class of the scheme: the fields follow `color-scheme: dark` once the
+    // binding drops `theme-light` (gap 612, the Litty port's probe; Chromium: 0x3b3b3b and 0x6b6b6b, white text)
+    probe("612-bound-root-class-keeps-the-scheme.rfml", 600.0, 200.0, &["#t bg < 0x404040", "#t color > 0xc0c0c0", "#d bg = #t bg", "#d color = #t color", "#s bg < 0x707070", "#s color = #t color"])
+        .with(light_theme)
+        .then(theme_to_dark),
+    // a checkbox and a radio have the margins of Chromium's built-in sheet (3px 3px 3px 4px, 3px 3px 0 5px)
+    probe("checkbox-radio-margin.rfml", 500.0, 200.0, &["#cb x = 4", "#rd x = 25", "#cb2 x = 4", "#cb w = 13", "#rd h = 13", "#cb y = #rd y", "#cb y > 54.9", "#cb2 y > #cb bottom + 5.9"]),
+    // type="email" and type="url" have the rules of HTML and Chromium; a stopped submit shows the message of the
+    // first wrong field in a bubble under it (gap 613, the Litty port's probe)
+    probe("613-email-and-url-rules.rfml", 600.0, 400.0, &["no warnings", "validation-bubble sx = #b sx", "validation-bubble sy > #b sy"]).then(email_and_url_rules),
     // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
     // is not read by the built-in checkbox: its theme variables are
     // --rf-*. No warning; the box keeps the light skin's accent.
-    probe("562-checkbox-reads-page-accent.rfml", 200.0, 60.0, &["no warnings", "pixel 2 6 = 0x2f6fe0", "pixel 7 4 = 0x2f6fe0"]),
+    probe("562-checkbox-reads-page-accent.rfml", 200.0, 60.0, &["no warnings", "pixel 6 6 = 0x2f6fe0", "pixel 11 5 = 0x2f6fe0"]),
     // SVG files in url(): a mask (style attribute, class, data URL) and a
     // background draw the picture, as a PNG does; nothing else asks for the files
     probe(
@@ -1128,6 +1144,29 @@ fn type_in_fields(ui: &mut Ui, (w, h): (f32, f32)) {
     assert!(!ui.matches(node(ui, "#email").unwrap(), ":user-invalid").unwrap(), "a field the user did not touch is not :user-invalid");
 }
 
+/// The default skin and `theme` of 612-bound-root-class-keeps-the-scheme.rfml.
+fn light_theme(ui: &mut Ui) {
+    default_skin(ui);
+    ui.set_data("theme", "theme-light");
+}
+
+/// The root's class: light with `theme-light` (the class of the scheme
+/// beside it), then dark when the binding writes "" (and only `dark`),
+/// light again, and dark at the end.
+fn theme_to_dark(ui: &mut Ui, (w, h): (f32, f32)) {
+    let root = node(ui, "html").unwrap();
+    let class = |ui: &Ui| ui.get(root, "class").ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    assert_eq!(class(ui), "theme-light light");
+    for (theme, want, scheme) in [("", "dark", "dark"), ("theme-light", "theme-light light", "light"), ("", "dark", "dark")] {
+        ui.set_data("theme", theme);
+        for _ in 0..3 {
+            ui.update(w, h);
+        }
+        assert_eq!(class(ui).split_whitespace().collect::<Vec<_>>().join(" "), want, "theme {theme:?}");
+        assert_eq!(ui.computed_text(root, "color-scheme").as_deref(), Some(scheme), "theme {theme:?}");
+    }
+}
+
 /// The default skin of rf-widgets (it gives `input` and `textarea` their look).
 fn default_skin(ui: &mut Ui) {
     rf_widgets::skin::set(ui, rf_widgets::skin::Skin::Default).unwrap();
@@ -1152,6 +1191,41 @@ fn submit_email(ui: &mut Ui, (w, h): (f32, f32)) {
     let a = ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: true, mods: renderfi::Modifiers::default() });
     assert!(a.iter().any(|a| &*a.name == "go" && a.event == "submit"), "{a:?}");
     ui.update(w, h);
+}
+
+/// Enter in each field of 611-enter-past-a-disabled-submit.rfml: no
+/// submit past a disabled default button; a submit in the other forms.
+fn enter_in_each_form(ui: &mut Ui, (w, h): (f32, f32)) {
+    for (sel, want) in [("#f", None), ("#f2", Some("sent2")), ("#f3", Some("sent3"))] {
+        let field = node(ui, sel).unwrap();
+        ui.focus(Some(field));
+        ui.update(w, h);
+        let mut a = ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: true, mods: renderfi::Modifiers::default() });
+        a.extend(ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: false, mods: renderfi::Modifiers::default() }));
+        ui.update(w, h);
+        a.extend(ui.take_actions());
+        let sent: Vec<&str> = a.iter().filter(|a| a.event == "submit").map(|a| &*a.name).collect();
+        assert_eq!(sent, want.into_iter().collect::<Vec<_>>(), "Enter in {sel}: {a:?}");
+    }
+}
+
+/// The fields of 613-email-and-url-rules.rfml are valid as in Chromium;
+/// Enter in #a stops the submit at #b, with Chromium's message under it.
+fn email_and_url_rules(ui: &mut Ui, (w, h): (f32, f32)) {
+    let valid = |ui: &Ui, s: &str| ui.matches(node(ui, s).unwrap(), ":valid").unwrap();
+    let got: Vec<bool> = ["#a", "#b", "#c", "#d", "#e", "#f", "#u1", "#u2", "#u3", "#u4", "#u5", "#u6", "#u7", "#u8"].iter().map(|s| valid(ui, s)).collect();
+    assert_eq!(got, [true, false, false, false, false, false, true, true, true, true, false, false, false, false]);
+    let a = node(ui, "#a").unwrap();
+    ui.focus(Some(a));
+    let sent = ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: true, mods: renderfi::Modifiers::default() });
+    assert!(!sent.iter().any(|a| a.event == "submit"), "{sent:?}");
+    ui.update(w, h);
+    let b = node(ui, "#b").unwrap();
+    assert_eq!(ui.focused(), Some(b));
+    let bubble = node(ui, "validation-bubble").unwrap();
+    assert_eq!(ui.get(bubble, "text").unwrap().as_str(), Some("'.' is used at a wrong position in 'b..com'."));
+    let (f, r) = (ui.screen_rect(b).unwrap(), ui.screen_rect(bubble).unwrap());
+    assert_eq!(r.y, (f.y + f.height + 4.0).round(), "4 px under the field");
 }
 
 /// Scroll `#sc` of 560-clip-chain.rfml down by 50 px.

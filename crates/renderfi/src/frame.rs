@@ -6446,7 +6446,16 @@ impl<'a> Adapter<'a> {
                 return Some(top(c)? + self.baseline_of(c, last).unwrap_or(r.height));
             }
         }
-        if last { kids.iter().rev().find_map(at) } else { kids.iter().find_map(at) }
+        let found = if last { kids.iter().rev().find_map(at) } else { kids.iter().find_map(at) };
+        // a checkbox or a radio without text sits on the line with the
+        // bottom of its border box, as in Chromium (not with its bottom
+        // margin edge: Chromium's radio has no bottom margin, its checkbox
+        // 3px, and both sit on the same line)
+        found.or_else(|| {
+            let reg = self.ctx.registry();
+            let ty = self.ctx.node(node)?.ty;
+            [atoms::CHECKBOX, atoms::RADIO].iter().any(|&c| reg.find(c).is_some_and(|c| reg.is_a(ty, c))).then(|| self.rect(node).map(|r| r.height)).flatten()
+        })
     }
 }
 

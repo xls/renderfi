@@ -1,0 +1,17 @@
+<!-- Gap 610 (the Litty port's probe): a page's <button> cut what stands out of it above and below. rf-widgets
+     gives its button `overflow-y: clip` (widgets.css), which an app's buttons need; Chromium does not clip a
+     button (its computed overflow-y is visible). The ring (42 x 42 at -5, -5) and the dot (top -6) of a
+     32 x 32 button: in Chromium whole. Chromium: #b 20 10 32 32, #ring 15 5 42 42, #dot 48 4 10 10, the
+     ring's border blue at (36, 6), the dot red at (53, 6). A select keeps its clip (Chromium: overflow-y clip). -->
+<link rel="preset" href="html">
+<html><head><style>
+body { margin: 0; background: #fff; }
+.bar { display: flex; align-items: center; height: 52px; padding: 0 20px; }
+.btn { background: none; border: none; padding: 0; display: flex; position: relative; }
+.av { position: relative; display: inline-block; width: 32px; height: 32px; }
+.inner { position: absolute; left: -1px; top: -1px; width: 34px; height: 34px; border-radius: 50%; background: #ccc; }
+.ring { position: absolute; left: -5px; top: -5px; width: 42px; height: 42px; box-sizing: border-box; border: 3px solid blue; border-radius: 50%; }
+.dot { position: absolute; top: -6px; right: -6px; width: 10px; height: 10px; border-radius: 50%; background: red; }
+</style></head><body>
+<div class="bar"><button id="b" class="btn"><div class="av"><div class="inner"></div><div id="ring" class="ring"></div></div><span id="dot" class="dot"></span></button></div>
+</body></html>

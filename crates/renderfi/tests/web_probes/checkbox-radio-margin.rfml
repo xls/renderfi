@@ -1,0 +1,11 @@
+<!-- The margins of a checkbox and a radio (the Litty port): Chromium's built-in sheet gives a checkbox
+     `margin: 3px 3px 3px 4px` and a radio `margin: 3px 3px 0 5px`; renderfi gave them none.
+     Chromium (the same page): #cb 4 55 13 13, #rd 25 55 13 13 (both after a 52 px block), #cb2 4 75 13 13 (the lines
+     are 20 px high). Both sit on the line with the bottom of their border box, so they have the same y although
+     their bottom margins differ. The y and the height of a line depend on the font: the checks say how they relate. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<div style="height: 52px"></div>
+<div><input type="checkbox" id="cb"><input type="radio" id="rd"></div>
+<div><input type="checkbox" id="cb2"></div>
+</body>

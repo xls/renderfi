@@ -252,8 +252,11 @@ time-picker { overflow: clip; overflow-clip-margin: border-box }
    the height of its line and stays centered: a max-height on the text would
    make the text box lower than its line when the page gives the control a
    large padding (padding: 8px in a skin height of 28), and the line would
-   then hang out below the middle. */
-:where(button, select) { overflow-y: clip; overflow-clip-margin: border-box }
+   then hang out below the middle. A button of a page of the HTML preset
+   does not cut (--rf-button-overflow-y: visible), as in a browser, where
+   a badge or a ring may stand out of a button. */
+:where(select) { overflow-y: clip; overflow-clip-margin: border-box }
+:where(button) { overflow-y: var(--rf-button-overflow-y, clip); overflow-clip-margin: border-box }
 /* With a large font, a text or an icon that is higher than its control
    (most controls have a fixed height) is cut at the control's content box
    instead of running out above and below it. (The parts of a checkbox,
