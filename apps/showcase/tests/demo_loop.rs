@@ -818,6 +818,25 @@ fn the_liquid_glass_demo_shows_its_controls() {
     assert!(!glass(&mut t).iter().any(|g| g.shapes[0].rect.width == 190.0), "the popover went");
 }
 
+/// A click on the Open button of the Liquid Glass panel opens the popover.
+/// (The open popover lies over the button, as it does in a browser.)
+#[test]
+fn the_open_button_of_the_liquid_glass_demo_opens_the_popover() {
+    let mut t = T::open("effects/liquid-glass");
+    t.turns(5);
+    let open = t.node(".panel .open");
+    assert!(t.ui().select("#stage .popover-glass").unwrap().is_empty());
+    // the panel (glass: a stacking context in the flow) is drawn over the
+    // feed of photos (absolute, before it), so the press reaches the button
+    let r = t.ui().screen_rect(open).unwrap();
+    let hit = t.ui().hit_test(r.x + r.width / 2.0, r.y + r.height / 2.0);
+    let ui = t.ui();
+    assert!(std::iter::successors(hit, |&n| ui.context().node(n).and_then(|n| n.parent)).any(|n| n == open), "the button is on top");
+    t.click(open);
+    t.turns(5);
+    assert_eq!(t.ui().select("#stage .popover-glass").unwrap().len(), 1, "the popover opened");
+}
+
 /// The switches of the widgets demo in the window loop, with the pointer
 /// as the backends send it (a press, a few frames, a release): in every
 /// skin the knob slides over several frames to the place of a switch that

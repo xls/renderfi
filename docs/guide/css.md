@@ -1421,6 +1421,8 @@ The move is made when the picture is drawn: scrolling lays out nothing. A sticky
 
 This is the paint order of CSS (CSS 2.1, appendix E): an absolute overlay inside a card is drawn above the card's content that comes after it in the tree, without a `z-index`. A positioned node without a `z-index` makes no stacking context: a node with a `z-index` inside it belongs to the stacking context above it. renderfi lifts such a node out of tree order only when an in-flow sibling follows it (else tree order is already the right order), so a list of absolute rows costs nothing.
 
+A node in the flow that is a stacking context by an `opacity` below 1, a `transform`, a `filter`, `backdrop-filter`, `material: liquid-glass`, a mask, `clip-path`, `mix-blend-mode` or `isolation` belongs to step 3 too: it is drawn, and hit, over an absolute sibling before it, as in a browser (a glass panel over an absolute picture behind it). One difference: renderfi lifts such a node only when a lifted positioned sibling comes before it, not to draw it over the in-flow boxes after it. Those only overlap it with a negative margin, and so a row with a faded icon in a long list is not lifted and can still be skipped (`content-visibility`).
+
 A node is a stacking context when it has a `z-index`, is `fixed` or `sticky`, has an `opacity` below 1 or a `transform`; the root is one. A node with a `z-index` belongs to the nearest stacking context above it, so a menu deep in a header shows above the content after the header. The nodes between still clip it and scroll it.
 Hit tests use the same order, backwards.
 

@@ -130,7 +130,7 @@ fn the_page_fits_a_phone() {
         let html = ui.select("html").unwrap()[0];
         let l = ui.layout(html).unwrap();
         assert!(l.content_size.0 <= width + 0.05, "{width}: the page scrolls sideways ({} wide)", l.content_size.0);
-        for section in ["clip", "blocks", "sizing", "strut", "wrap", "percent", "inputs", "details", "scroll", "filters", "parts", "keyboard"] {
+        for section in ["clip", "blocks", "sizing", "strut", "wrap", "percent", "inputs", "details", "stacking", "scroll", "filters", "parts", "keyboard"] {
             let r = rect(&ui, section);
             assert!(r.x >= 0.0 && r.x + r.width <= width + 0.05, "{width}: #{section} is not in the window: {r:?}");
         }
@@ -311,6 +311,34 @@ fn a_closed_details_shows_its_summary() {
     eq(det.height, sum.height + 16.0, "the details: its summary and 2 x 8 px of padding");
     let body = ui.layout(node(&ui, "det-body"));
     assert!(body.is_none_or(|l| l.rect.height == 0.0), "the body of a closed details takes no room");
+}
+
+/// The paint order of CSS: the panel with `backdrop-filter` is a stacking
+/// context in the flow, painted as a positioned box with `z-index: 0`:
+/// over the absolute box before it, as in Chromium. Its Open button takes
+/// a click and opens the popover (a `details`). A plain box in the flow
+/// stays under the absolute box.
+#[test]
+fn a_stacking_context_is_painted_over_an_absolute_box_before_it() {
+    let mut ui = page(TALL);
+    on_top(&ui, "sk-open");
+    let plain = rect(&ui, "sk-plain");
+    let under = ui.hit_test(plain.x + plain.width / 2.0, plain.y + plain.height / 2.0);
+    assert_eq!(under, Some(node(&ui, "sk-back")), "the plain box is under the absolute box");
+    // the panel is drawn over the stripes: its light fill shows at its corner
+    let half = rect(&ui, "sk-panel").height / 2.0;
+    pixel(&mut ui, "sk-panel", 4.0, half, 0xd8e2f4, 40);
+    // a click on Open opens the popover
+    let open = rect(&ui, "sk-open");
+    let (x, y) = (open.x + open.width / 2.0, open.y + open.height / 2.0);
+    ui.input(renderfi::Input::PointerDown { x, y, button: renderfi::PointerButton::Primary, mods: renderfi::Modifiers::default() });
+    ui.input(renderfi::Input::PointerUp { x, y, button: renderfi::PointerButton::Primary });
+    for _ in 0..3 {
+        ui.update(TALL.0, TALL.1);
+    }
+    assert_eq!(ui.get(node(&ui, "sk-pop"), "open").ok(), Some(renderfi::Value::Bool(true)), "the popover opened");
+    assert!(rect(&ui, "sk-body").height > 0.0);
+    on_top(&ui, "sk-body");
 }
 
 /// The scroll size, as `scrollWidth` and `scrollHeight`.
