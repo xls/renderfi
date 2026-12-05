@@ -1337,6 +1337,99 @@ fn glass_matches() {
     assert_eq!(got.pixel(390, 250), 0, "outside the stripes nothing is drawn");
 }
 
+/// The edge of a glass is as smooth as the edge of a plain rounded box of
+/// the same shape, on the CPU and on the GPU, at the scales of desktops.
+/// A white glass (a full white tint, no lights, no shade) covers each
+/// pixel as much as the box does. A lit glass over a plain grey has no
+/// stairs on its edge: the colour of an edge pixel, without the grey that
+/// shows through it, is near the colour of the edge pixels next to it.
+/// (The steep rim of the squircle in the outermost pixel once made it
+/// bright or dark by where the pixel's center fell: steps of 130 of 255.
+/// Measured now on the CPU and on Vulkan: 4 at most.)
+#[test]
+fn glass_edges_are_as_smooth_as_a_rounded_box() {
+    use rf_render::{FatmapRenderer, Glass, Surface};
+    let mut gpu = renderer();
+    // a segmented control, a switch, a round button: off the pixel grid
+    let shapes = [shape(10.3, 8.6, 118.2, 24.0, 12.0), shape(12.7, 50.2, 42.0, 22.0, 11.0), shape(150.45, 10.15, 60.0, 60.0, 30.0)];
+    const GREY: u32 = 0x80;
+    let (w, h) = (220.0, 80.0);
+    let scene = |box_only: bool, white: bool| {
+        let mut dl = DisplayList::new();
+        let back = if box_only || white { 0xFF00_0000 } else { 0xFF00_0000 | (GREY * 0x01_0101) };
+        dl.rect(Rect::new(0.0, 0.0, w, h), 0.0, Fill::Solid(back));
+        for s in shapes {
+            if box_only {
+                dl.rect(s.rect, s.radii[0], Fill::Solid(0xFFFF_FFFF));
+            } else if white {
+                dl.glass(Glass { shapes: vec![s], tint: 0xFFFF_FFFF, highlight: 0.0, shade: 0.0, ..Glass::default() });
+            } else {
+                // stronger lights than the default: stairs show more
+                dl.glass(Glass { shapes: vec![s], highlight: 1.0, shade: 0.5, ..Glass::default() });
+            }
+        }
+        dl
+    };
+    let none = FontCollection::new();
+    for scale in [1.0f32, 1.5, 2.0] {
+        let size = ((w * scale) as u32, (h * scale) as u32);
+        let mut draw = |dl: &DisplayList, on_gpu: bool| -> Option<Surface> {
+            if on_gpu {
+                Some(gpu.as_mut()?.render_to_surface(dl, &none, size.0, size.1, scale, CLEAR).expect("the GPU renders"))
+            } else {
+                let mut s = Surface::new(size.0, size.1);
+                FatmapRenderer::new(0).render(dl, &none, &mut s, scale, CLEAR);
+                Some(s)
+            }
+        };
+        for on_gpu in [false, true] {
+            let what = format!("{} at {scale}", if on_gpu { "the GPU" } else { "the CPU" });
+            let (Some(cover), Some(white), Some(lit)) = (draw(&scene(true, false), on_gpu), draw(&scene(false, true), on_gpu), draw(&scene(false, false), on_gpu)) else { continue };
+            let channel = |s: &Surface, x: u32, y: u32, c: u32| ((s.pixel(x, y) >> (c * 8)) & 0xFF) as f32;
+            // the coverage of the white glass is the box's
+            let mut worst = (0.0f32, 0, 0);
+            for y in 0..size.1 {
+                for x in 0..size.0 {
+                    let d = (channel(&white, x, y, 1) - channel(&cover, x, y, 1)).abs();
+                    if d > worst.0 {
+                        worst = (d, x, y);
+                    }
+                }
+            }
+            // (the glass takes the part of a pixel inside the tangent of the
+            // edge; a rounded box of fatmap counts samples: on a curve the
+            // two differ by up to a tenth of a pixel)
+            eprintln!("{what}: the white glass and the box differ by {} at most", worst.0);
+            assert!(worst.0 <= 32.0, "{what}: the white glass covers ({}, {}) {} of 255 more or less than the box", worst.1, worst.2, worst.0);
+            // the lit glass: the colour of each edge pixel without the grey
+            // behind it (per channel), next to its neighbours on the edge
+            // (the coverage is the white glass's: the lit one has the same)
+            let edge = |x: u32, y: u32| {
+                let c = channel(&white, x, y, 1) / 255.0;
+                (0.3..0.97).contains(&c).then(|| [0, 1, 2].map(|i| GREY as f32 + (channel(&lit, x, y, i) - GREY as f32) / c))
+            };
+            let mut worst = (0.0f32, 0, 0);
+            let mut pixels = 0;
+            for y in 1..size.1 - 1 {
+                for x in 1..size.0 - 1 {
+                    let Some(v) = edge(x, y) else { continue };
+                    pixels += 1;
+                    for (dx, dy) in [(1i32, 0i32), (0, 1), (1, 1), (1, -1)] {
+                        let Some(u) = edge((x as i32 + dx) as u32, (y as i32 + dy) as u32) else { continue };
+                        let d = (0..3).map(|i| (v[i] - u[i]).abs()).fold(0.0, f32::max);
+                        if d > worst.0 {
+                            worst = (d, x, y);
+                        }
+                    }
+                }
+            }
+            eprintln!("{what}: {pixels} edge pixels, the largest step between two of them {} at ({}, {})", worst.0, worst.1, worst.2);
+            assert!(pixels > 100, "{what}: only {pixels} edge pixels");
+            assert!(worst.0 <= 12.0, "{what}: the edge of the glass has a step of {} of 255 at ({}, {})", worst.0, worst.1, worst.2);
+        }
+    }
+}
+
 #[test]
 fn a_frame_of_kept_glass_is_one_step() {
     let Some(mut gpu) = renderer() else { return };

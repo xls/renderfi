@@ -113,7 +113,11 @@
 //!    mixed by half is not the half blur, but in motion the two look
 //!    alike.
 //! 9. The pixel is the result where the shape covers it, what was there
-//!    elsewhere.
+//!    elsewhere: the coverage is the part of the pixel inside the edge
+//!    ([`half_plane_coverage`], in device pixels). Steps 1, 5 and 6 read
+//!    the surface at the pixel's center, but never nearer the edge than
+//!    [`FOOTPRINT`] (half a device pixel): so the steep last bit of the
+//!    rim does not make stairs on the edge.
 
 use crate::Rect;
 use crate::effect::{ColorMatrix, Filter};
@@ -137,6 +141,15 @@ pub const GLOW_LIGHT: f32 = 0.3;
 /// The least `x` of the profile: the squircle's slope is endless on the
 /// edge itself.
 pub const MIN_X: f32 = 1e-3;
+/// How near the edge the surface of a pixel is read, in device pixels.
+/// The squircle is steep in the last part of a pixel next to the edge:
+/// there the shade, the Fresnel rim and the bend change a lot. Read at
+/// the pixel's center, a pixel on the edge got them or not by where its
+/// center fell, and the edge had stairs. So each pixel nearer the edge
+/// than this reads the surface here (the middle of a pixel that the
+/// shape covers), and its coverage blends it: the edge is as smooth as
+/// the one of a plain rounded box.
+pub const FOOTPRINT: f32 = 0.5;
 /// The least derived thickness, in logical pixels.
 pub const MIN_THICKNESS: f32 = 4.0;
 /// The largest derived thickness, in logical pixels.
@@ -694,7 +707,9 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
         return ([0.0; 4], 0.0);
     }
     let seen = [g[0] / len, g[1] / len];
-    let (x, s, path) = surface(n, -f[0]);
+    // the surface where the pixel is, but never nearer the edge than half
+    // a device pixel (see `FOOTPRINT`)
+    let (x, s, path) = surface(n, (-f[0]).max(FOOTPRINT * len));
     // a read `inside` pixels further inside, as a device offset
     let det = inverse[0] * inverse[3] - inverse[2] * inverse[1];
     let shift = |inside: f32| {
