@@ -1015,6 +1015,7 @@ macro_rules! rf_check_signatures {
         const _: $crate::generated::PFN_rfSetTextContrast = rfSetTextContrast;
         const _: $crate::generated::PFN_rfSetClipboardKeys = rfSetClipboardKeys;
         const _: $crate::generated::PFN_rfFocus = rfFocus;
+        const _: $crate::generated::PFN_rfSetCustomValidity = rfSetCustomValidity;
         const _: $crate::generated::PFN_rfFinishAutofill = rfFinishAutofill;
         const _: $crate::generated::PFN_rfNextAction = rfNextAction;
         const _: $crate::generated::PFN_rfRenderToImage = rfRenderToImage;
@@ -1531,6 +1532,7 @@ macro_rules! rf_proc_table {
             ("rfSetCredential", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCredential, unsafe extern "C" fn()>(rfSetCredential) })),
             ("rfSetCssEnv", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCssEnv, unsafe extern "C" fn()>(rfSetCssEnv) })),
             ("rfSetCurrentOwner", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCurrentOwner, unsafe extern "C" fn()>(rfSetCurrentOwner) })),
+            ("rfSetCustomValidity", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetCustomValidity, unsafe extern "C" fn()>(rfSetCustomValidity) })),
             ("rfSetDebugOverlay", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDebugOverlay, unsafe extern "C" fn()>(rfSetDebugOverlay) })),
             ("rfSetDrawerOpen", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDrawerOpen, unsafe extern "C" fn()>(rfSetDrawerOpen) })),
             ("rfSetDrawing", Some(unsafe { std::mem::transmute::<$crate::generated::PFN_rfSetDrawing, unsafe extern "C" fn()>(rfSetDrawing) })),
@@ -1827,6 +1829,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("rfSetTextContrast", "owner"),
     ("rfSetClipboardKeys", "owner"),
     ("rfFocus", "owner"),
+    ("rfSetCustomValidity", "owner"),
     ("rfFinishAutofill", "owner"),
     ("rfNextAction", "owner"),
     ("rfRenderToImage", "owner"),
@@ -2150,6 +2153,11 @@ const _: () = {
     assert!(offset_of!(RfCssEnvInfo, hasDeviceTilt) == 92);
     assert!(offset_of!(RfCssEnvInfo, deviceTiltX) == 96);
     assert!(offset_of!(RfCssEnvInfo, deviceTiltY) == 100);
+    assert!(size_of::<RfCustomValidityInfo>() == 32 && align_of::<RfCustomValidityInfo>() == 8);
+    assert!(offset_of!(RfCustomValidityInfo, sType) == 0);
+    assert!(offset_of!(RfCustomValidityInfo, pNext) == 8);
+    assert!(offset_of!(RfCustomValidityInfo, message) == 16);
+    assert!(offset_of!(RfCustomValidityInfo, messageLength) == 24);
     assert!(size_of::<RfScrollToIndexInfo>() == 32 && align_of::<RfScrollToIndexInfo>() == 8);
     assert!(offset_of!(RfScrollToIndexInfo, sType) == 0);
     assert!(offset_of!(RfScrollToIndexInfo, pNext) == 8);

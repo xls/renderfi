@@ -250,3 +250,43 @@ fn api_functions_run_in_guard() {
     // rfGetLastError reads the text, so it must not write one
     assert_eq!(bare, ["rfGetLastError"], "these functions do not run in guard: a new function must use `guard`");
 }
+
+/// rfSetCustomValidity, the web's setCustomValidity: a message makes a
+/// field of the HTML preset :invalid, an empty one clears it; any other
+/// node, a wrong sType or text that is not UTF-8 is refused with a text
+/// that says so.
+#[test]
+fn a_custom_validity_message_needs_a_field_of_the_html_preset() {
+    unsafe {
+        let ctx = context();
+        let markup = r#"<link rel="preset" href="html"><form id="f"><input id="u" value="ada"><p id="t">text</p></form>"#;
+        let mut root = 0;
+        assert_eq!(rfLoadMarkup(ctx, markup.as_ptr() as *const c_char, markup.len(), &mut root), RF_SUCCESS);
+        assert_eq!(rfSetRoot(ctx, root), RF_SUCCESS);
+        assert_eq!(rfUpdate(ctx, 400.0, 300.0), RF_SUCCESS);
+        let find = |sel: &str| {
+            let mut n = 0;
+            let r = rfQuerySelector(ctx, 0, sel.as_ptr() as *const c_char, sel.len(), &mut n);
+            assert!(r == RF_SUCCESS || r == RF_EMPTY, "{sel}: {r}");
+            n
+        };
+        let (u, t) = (find("#u"), find("#t"));
+        let info = |m: &str| RfCustomValidityInfo { sType: RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO, pNext: std::ptr::null(), message: m.as_ptr() as *const c_char, messageLength: m.len() };
+        assert_eq!(find("#u:invalid"), 0);
+        assert_eq!(rfSetCustomValidity(ctx, u, &info("That name is taken.")), RF_SUCCESS);
+        assert_eq!(rfUpdate(ctx, 400.0, 300.0), RF_SUCCESS);
+        assert_eq!(find("#u:invalid"), u);
+        assert_eq!(rfSetCustomValidity(ctx, u, &info("")), RF_SUCCESS);
+        assert_eq!(rfUpdate(ctx, 400.0, 300.0), RF_SUCCESS);
+        assert_eq!(find("#u:valid"), u);
+        expect(ctx, rfSetCustomValidity(ctx, t, &info("x")), RF_ERROR_INVALID_ARGUMENT, &["rfSetCustomValidity", "no field"]);
+        let mut bad = info("x");
+        bad.sType = RF_STRUCTURE_TYPE_SCROLL_TO_INFO;
+        expect(ctx, rfSetCustomValidity(ctx, u, &bad), RF_ERROR_INVALID_ARGUMENT, &["sType", "RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO"]);
+        let bytes = [0xffu8, 0xfe];
+        let not_text = RfCustomValidityInfo { message: bytes.as_ptr() as *const c_char, messageLength: 2, ..info("") };
+        expect(ctx, rfSetCustomValidity(ctx, u, &not_text), RF_ERROR_INVALID_ARGUMENT, &["UTF-8"]);
+        expect(ctx, rfSetCustomValidity(ctx, u, std::ptr::null()), RF_ERROR_INVALID_ARGUMENT, &["pInfo"]);
+        rfDestroyContext(ctx);
+    }
+}

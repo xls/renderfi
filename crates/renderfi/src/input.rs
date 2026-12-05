@@ -170,6 +170,13 @@ pub enum Input {
     /// (Android's `finishComposingText`, iOS's `unmarkText`). Nothing
     /// happens without a composition.
     ImeFinish,
+    /// The system put `text` into field `node`: all of the field's text
+    /// now, typed by the user in the system's own field for it (iOS's
+    /// hidden text fields) or filled in by the system. `selection`: its
+    /// caret or selection (byte offsets). See [`Ui::autofill_input`]. As
+    /// an `Input` it reaches the app's own input path (rf-app's
+    /// `WindowUi::input`) like a typed key.
+    Autofill { node: NodeId, text: String, selection: Option<(usize, usize)> },
     /// The system took the pointer (an OS drag started, a touch was
     /// cancelled). Ends a press without a click, a text selection drag, a
     /// splitter drag, and a running `on-drag` drag (with "drag-cancel").
@@ -723,6 +730,8 @@ impl Ui {
             Input::Text(t) => actions.extend(self.ime_text(&t)),
             Input::ImePreedit(t) => actions.extend(self.set_preedit(t)),
             Input::ImeFinish => actions.extend(self.finish_composition()),
+            // (autofill.rs)
+            Input::Autofill { node, text, selection } => actions.extend(self.autofill_edit(node, &text, selection)),
             Input::PointerCancel => self.pointer_cancel(&mut actions),
             Input::DropEnter { x, y, mimes } => {
                 self.input.last_drop = None;

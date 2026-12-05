@@ -2810,6 +2810,9 @@ fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeI
             cs.layout.fit_in_block = true;
         }
         finish(&mut cs, late, &local, parent_text.writing(), warnings);
+        if base.is_some_and(|b| b.button) {
+            themed_button(&mut cs);
+        }
     })
     .1;
     if read & crate::color::READ_SCHEME != 0 {
@@ -2907,6 +2910,35 @@ const CONTROLS: [&str; 11] = ["input", "select", "checkbox", "radio", "slider", 
 /// Is the last `display` of `values` `block` or `flow-root`?
 fn block_display<'a>(values: impl Iterator<Item = &'a (Atom, Value)>) -> bool {
     values.filter(|(name, _)| *name == a::DISPLAY).last().is_some_and(|(_, v)| matches!(v, Value::Atom(d) if *d == a::BLOCK || *d == a::FLOW_ROOT))
+}
+
+/// The border of a button of the HTML preset: `2px outset` in this gray,
+/// over this background, as Chromium's `ButtonBorder` and `ButtonFace`.
+const UA_BUTTON_BORDER: u32 = 0xFF76_7676;
+const UA_BUTTON_FACE: u32 = 0xFFEF_EFEF;
+
+/// A button that keeps the border and the background of the HTML preset
+/// (`2px outset`, see `html.rs`) and has `appearance: auto` is drawn as
+/// Chromium's theme draws it: a thin gray line at the edge of its border
+/// box, the background inside. The border keeps its 2 px in the layout.
+/// When the page sets a border or a background, the theme is gone, as in
+/// Chromium, and the outset border shows.
+fn themed_button(cs: &mut ComputedStyle) {
+    let p = &cs.paint;
+    let Some(d) = p.deco.as_deref() else { return };
+    let plain = d.line == Line::Outset && d.sides == [Side::default(); 4] && d.layers.is_empty() && d.border_image.is_none();
+    if !plain || p.border_width != 2.0 || p.border_color != UA_BUTTON_BORDER || p.background != UA_BUTTON_FACE || p.gradient_to != 0 || cs.text.bits & TextStyle::BARE != 0 {
+        return;
+    }
+    cs.paint.border_color = UA_BUTTON_FACE;
+    cs.paint.border_current = false;
+    if let Some(d) = cs.paint.deco.as_deref_mut() {
+        d.line = Line::Solid;
+        // (a focus ring of the page or the skin is an outline: it wins)
+        if d.outline.is_none() {
+            d.outline = crate::deco::Outline { width: 1.0, offset: -1.0, color: UA_BUTTON_BORDER, line: Line::Solid };
+        }
+    }
 }
 
 /// A browser's button with its own display (`inline-block`, or `block`)
@@ -3154,6 +3186,9 @@ impl StyleBase {
         let button = reg.find(a::BUTTON).is_some_and(|b| reg.is_a(ty.id, b));
         let control = CONTROLS.iter().any(|c| ctx.lookup_atom(c).and_then(|c| reg.find(c)).is_some_and(|c| reg.is_a(ty.id, c)));
         let check = [a::CHECKBOX, a::RADIO].iter().any(|&c| reg.find(c).is_some_and(|c| reg.is_a(ty.id, c)));
+        // a slider's thumb moves in its content box, as a browser's range
+        // input keeps it inside the padding (its parts are absolute)
+        style.layout.abs_in_content = ctx.lookup_atom("slider").and_then(|s| reg.find(s)).is_some_and(|s| reg.is_a(ty.id, s));
         StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, border_current, button, control, check }
     }
 }

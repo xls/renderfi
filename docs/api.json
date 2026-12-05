@@ -185,7 +185,8 @@
       {"name": "RF_STRUCTURE_TYPE_CREDENTIAL_INFO", "value": 101, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_HAPTIC_INFO", "value": 102, "doc": ""},
       {"name": "RF_STRUCTURE_TYPE_BIOMETRIC_INFO", "value": 103, "doc": ""},
-      {"name": "RF_STRUCTURE_TYPE_TOAST_INFO", "value": 104, "doc": ""}
+      {"name": "RF_STRUCTURE_TYPE_TOAST_INFO", "value": 104, "doc": ""},
+      {"name": "RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO", "value": 105, "doc": ""}
     ]},
     {"kind": "enum", "name": "RfInputType", "type": "int32_t", "doc": "Kind of an RfInputEvent.", "values": [
       {"name": "RF_INPUT_POINTER_MOVE", "value": 0, "doc": "x, y"},
@@ -500,6 +501,12 @@
       {"name": "hasDeviceTilt", "type": "RfBool32", "array": null, "len": null, "nullable": false, "doc": "True while the device's motion sensor runs and gave a reading: then deviceTiltX and deviceTiltY are env(device-tilt-x) and env(device-tilt-y). Else these give their fallback (0 without one)."},
       {"name": "deviceTiltX", "type": "float", "array": null, "len": null, "nullable": false, "doc": "The last reading in degrees: the turn of the device around the screen's x axis (to the right) since the pose it had when the sensor started; it grows when the top edge comes toward the user. The UI smooths the readings, takes at most 30 a second and clamps them to -90..90."},
       {"name": "deviceTiltY", "type": "float", "array": null, "len": null, "nullable": false, "doc": "The same around the screen's y axis (up); it grows when the right edge goes away from the user."}
+    ]},
+    {"kind": "struct", "name": "RfCustomValidityInfo", "sType": "RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO", "doc": "What rfSetCustomValidity sets on a field of the HTML preset (the web's setCustomValidity).", "fields": [
+      {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "pNext", "type": "const void*", "array": null, "len": null, "nullable": false, "doc": ""},
+      {"name": "message", "type": "const char*", "array": null, "len": null, "nullable": true, "doc": "The message. Not empty: the field is wrong (:invalid, a submit of its form stops at it, and its validation bubble shows this text). NULL or empty: the app's message is gone, and only the field's rules count."},
+      {"name": "messageLength", "type": "size_t", "array": null, "len": null, "nullable": false, "doc": ""}
     ]},
     {"kind": "struct", "name": "RfScrollToIndexInfo", "sType": "RF_STRUCTURE_TYPE_SCROLL_TO_INDEX_INFO", "doc": "How rfScrollToIndex shows a row of a virtual repeat.", "fields": [
       {"name": "sType", "type": "RfStructureType", "array": null, "len": null, "nullable": false, "doc": ""},
@@ -1881,6 +1888,11 @@
     {"kind": "function", "name": "rfFocus", "group": "node", "method": "focus", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Give a node the keyboard focus (an input starts editing with its text selected). Node 0 clears the focus.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
       {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
+    ]},
+    {"kind": "function", "name": "rfSetCustomValidity", "group": "node", "method": "setCustomValidity", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "Set or clear the app's own validity message on a field of the HTML preset (an input, textarea or select, or the widget made of one), as the web's setCustomValidity: with a message the field is wrong whatever its value, matches :invalid (and :user-invalid once the user changed it or tried to submit), stops a submit of its form, and its bubble shows the message. An empty message clears it; a reset of the form keeps it. The same as Ui::set_custom_validity in Rust. RF_ERROR_INVALID_ARGUMENT when the node is no field of a page with the HTML preset.", "params": [
+      {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "node", "type": "RfNode", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},
+      {"name": "pInfo", "type": "const RfCustomValidityInfo*", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""}
     ]},
     {"kind": "function", "name": "rfFinishAutofill", "group": "ui", "method": "finishAutofill", "also": null, "returns": "RfResult", "returnsNullable": false, "thread": "owner", "read": false, "empty": false, "async": null, "feature": null, "doc": "The form that the system fills in (iOS, Android: the fields with an autocomplete field name around the edited field) is over now. save true: its values were sent and taken (a sign-in went through), so the system may offer to save them (iOS: Save password?). False: forget them. Call it when the app sends the values without a submit action of the form, or keeps the form on the screen after it was sent; a form that was sent with a submit action and then goes away is saved without this call. Nothing happens without such a form, and on the desktop.", "params": [
       {"name": "context", "type": "RfContext", "dir": "in", "len": null, "optional": false, "nullable": false, "life": null, "destroy": null, "doc": ""},

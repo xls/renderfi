@@ -20,13 +20,18 @@
 //!   skin's popup colors style it (`--rf-popup`, `--rf-line`, `--rf-fg`);
 //!   a page styles it with `validation-bubble { ... }`. A language table
 //!   may give the messages (`rf.validity.required` ..., see `html_message`).
+//! - The app may set a message of its own on a field
+//!   ([`Ui::set_custom_validity`], the web's `setCustomValidity`): the
+//!   field is wrong until the app sets an empty message, whatever its
+//!   value, and the bubble shows that message. A reset of the form keeps
+//!   it, as in a browser.
 //! - Disabled and read-only fields are not checked (no state).
 //! - With rf-app-kit's forms, `form` is theirs and they do all this.
 //!
 //! Cost: all fields are checked when the tree's structure changed; else
 //! only the nodes that changed (`Tree::changed`), before they are styled.
 
-use crate::validity::{FieldRule, Patterns, RuleInfo};
+use crate::validity::{CustomValidity, FieldRule, Patterns, RuleInfo};
 use crate::{NodeId, Ui, Value, atoms};
 use rf_util::{FastMap, FastSet};
 
@@ -43,6 +48,8 @@ pub(crate) struct Validity {
     pending: Vec<NodeId>,
     /// Fields whose state the user sees (`user-valid`, `user-invalid`).
     user: FastSet<NodeId>,
+    /// The app's messages (`Ui::set_custom_validity`).
+    custom: FastMap<NodeId, String>,
     patterns: Patterns,
     /// `Context::structure_version` at the last check of all fields.
     scanned: u64,
@@ -83,6 +90,7 @@ impl Ui {
             v.values.retain(|n, _| self.ctx.node(*n).is_some());
             v.edited.retain(|n| self.ctx.node(*n).is_some());
             v.user.retain(|n| self.ctx.node(*n).is_some());
+            v.custom.retain(|n, _| self.ctx.node(*n).is_some());
             self.ctx.tree().iter().map(|n| n.id).filter(|&n| self.html_validated(n)).collect()
         } else {
             self.ctx.tree().changed().iter().copied().filter(|&n| self.html_validated(n)).collect()
@@ -185,6 +193,10 @@ impl Ui {
     /// The first rule of field `n` that `value` breaks (a pattern that does
     /// not compile: a warning).
     fn html_broken(&mut self, v: &mut Validity, n: NodeId, value: &Value) -> Option<FieldRule> {
+        // (the app's message comes first, as the web's customError)
+        if let Some(m) = v.custom.get(&n) {
+            return Some(FieldRule::Custom(m.clone()));
+        }
         let mut warnings = Vec::new();
         // (min, max and step are of numbers and dates: a text field of
         // another type has none, a widget has its own)
@@ -195,6 +207,38 @@ impl Ui {
             self.frame.warn(format!("pattern of a field: {w}"));
         }
         broken
+    }
+
+    /// Set or clear the app's own validity message on field `node`, as
+    /// the web's `setCustomValidity` (see the module docs): a message
+    /// that is not empty makes the field wrong (`:invalid`, and
+    /// `:user-invalid` once the user changed it or tried to submit), stops
+    /// a submit of its form at it, and is the text of its bubble. An
+    /// empty message clears it. A field of the HTML preset only (an
+    /// `input`, `textarea`, `select` or a widget made of one, in a page
+    /// with the preset): false for any other node.
+    pub fn set_custom_validity(&mut self, node: NodeId, info: &CustomValidity) -> bool {
+        if self.html.as_ref().and_then(|h| h.own_form).is_none() || !self.html_validated(node) {
+            return false;
+        }
+        let Some(h) = self.html.as_mut() else { return false };
+        let mut v = std::mem::take(&mut h.validity);
+        if info.message.is_empty() {
+            v.custom.remove(&node);
+        } else {
+            v.custom.insert(node, info.message.to_string());
+        }
+        self.html_check_field(&mut v, node);
+        if let Some(h) = self.html.as_mut() {
+            h.validity = v;
+        }
+        true
+    }
+
+    /// The app's validity message on field `node` (see
+    /// [`Ui::set_custom_validity`]); empty when it has none.
+    pub fn custom_validity(&self, node: NodeId) -> &str {
+        self.html.as_ref().and_then(|h| h.validity.custom.get(&node)).map_or("", String::as_str)
     }
 
     /// A submit of `form`: every field shows its state. The first wrong
@@ -233,6 +277,9 @@ impl Ui {
     /// rule's name; `{min}`, `{max}`, `{length}`, `{value}`, `{symbol}`,
     /// `{low}` and `{high}` in its text are put in.
     fn html_message(&self, n: NodeId, rule: &FieldRule, value: &Value) -> String {
+        if let FieldRule::Custom(m) = rule {
+            return m.clone();
+        }
         let text = value.as_str().unwrap_or("").trim().to_string();
         let len = text.chars().count().to_string();
         let is = |t: &str| self.is_type(n, self.ctx.intern(t));
@@ -313,6 +360,7 @@ impl Ui {
                 args.push(("max", max.to_string()));
                 ("date-max", "Value must be {max} or earlier.")
             }
+            FieldRule::Custom(_) => return String::new(),
         };
         let mut out = self.translate(&format!("rf.validity.{key}")).unwrap_or(english).to_string();
         for (name, value) in args {

@@ -534,6 +534,8 @@ fn message(rule: FieldRule) -> Message {
         FieldRule::Date => Message::new("validation.date", "", "Enter a date."),
         FieldRule::DateMin(min) => Message::new("validation.date-min", format!("min={min}"), "Choose {min:date} or later."),
         FieldRule::DateMax(max) => Message::new("validation.date-max", format!("max={max}"), "Choose {max:date} or earlier."),
+        // (the app's own message: shown as it is; `field_rule` never gives it)
+        FieldRule::Custom(text) => Message::new("", "", text),
     }
 }
 

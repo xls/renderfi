@@ -632,6 +632,44 @@ fn a_number_input_asks_for_the_decimal_keyboard() {
     assert_eq!((hints.keyboard, hints.enter), (renderfi::Keyboard::Decimal, renderfi::EnterKey::Done));
 }
 
+/// A number input shows its value as written (`2.50`), as Chromium does,
+/// and keeps a typed text the same way; a step shows the number.
+#[test]
+fn a_number_input_keeps_the_written_text() {
+    let mut t = Test::open(
+        r##"<link rel="preset" href="html">
+<form id="f">
+  <input id="num" name="n" type="number" step="0.01" value="2.50">
+</form>"##,
+    );
+    let shown = |t: &Test| t.ui.get(t.ui.select("#num number-value").unwrap()[0], "text").unwrap().as_str().unwrap().to_string();
+    assert_eq!(shown(&t), "2.50");
+    assert_eq!(number::value(&t.ui, t.by_id("num")), 2.5);
+    assert_eq!(t.ui.form_data(t.by_id("f")), [("n".to_string(), "2.50".to_string())]);
+    // typing: the editor starts with the written text, and a new text stays as typed
+    t.focus(&id("num"));
+    t.key(Key::Enter);
+    assert_eq!(number::editor_text(&t.ui, t.by_id("num")).as_deref(), Some("2.50"));
+    t.press("Ctrl+A");
+    t.type_text("3.10");
+    t.key(Key::Enter);
+    assert_eq!(number::value(&t.ui, t.by_id("num")), 3.1);
+    assert_eq!(shown(&t), "3.10");
+    // a step is a new number: shown as a number
+    t.key(Key::Up);
+    assert_eq!(shown(&t), "3.11");
+    t.key(Key::Down);
+    assert_eq!(shown(&t), "3.1", "the written text is gone after a step");
+    // a written text, then a new value from the app: the number shows
+    let num = t.by_id("num");
+    t.ui.set(num, "written", "3.10").unwrap();
+    t.update();
+    assert_eq!(shown(&t), "3.10");
+    t.ui.set(num, "value", 4.0).unwrap();
+    t.update();
+    assert_eq!(shown(&t), "4", "the app's value replaces the written text");
+}
+
 /// A date field takes its font, color and letter spacing from the page's
 /// rules as a text field does (Litty gap 592: it was monospace), and the
 /// page's `:focus` style, not a skin box, shows the focus.
