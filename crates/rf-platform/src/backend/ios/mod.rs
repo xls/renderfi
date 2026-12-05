@@ -317,6 +317,7 @@ impl Shared {
                 accent,
                 reduced_motion: UIAccessibilityIsReduceMotionEnabled().get(),
                 high_contrast: UIAccessibilityDarkerSystemColorsEnabled().get(),
+                reduced_transparency: UIAccessibilityIsReduceTransparencyEnabled().get(),
                 ..self.appearance.get()
             }
         };

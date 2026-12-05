@@ -345,6 +345,10 @@ pub(crate) struct BoxArgs<'a> {
     /// offsets and the blur of its outer shadows (the depth of the glass,
     /// `glass-depth`) and of their alpha. `[1, 1]` for other nodes.
     pub shadow: [f32; 2],
+    /// A node of glass with `glass-spill`: the colour its outer shadows
+    /// move toward, and how far (the alpha; see `glass::spill_tint`). 0
+    /// for other nodes.
+    pub shadow_tint: u32,
 }
 
 /// Some layer of `d` (or its color) is clipped to the text.
@@ -518,7 +522,7 @@ pub(crate) fn outer_shadows(dl: &mut DisplayList, ps: &PaintStyle, d: &BoxDeco, 
     let hides = op >= 1.0 && ps.background >> 24 == 0xFF && (ps.gradient_to == 0 || ps.gradient_to >> 24 == 0xFF);
     let [deep, alpha] = args.shadow;
     for s in d.shadows.iter().rev().filter(|s| !s.inset) {
-        let mut shadow = BoxShadow::outer(r, radii(ps, &r), s.dx * deep, s.dy * deep, s.blur * deep, s.spread, with_opacity(times_alpha(s.color, alpha), op));
+        let mut shadow = BoxShadow::outer(r, radii(ps, &r), s.dx * deep, s.dy * deep, s.blur * deep, s.spread, with_opacity(times_alpha(toward(s.color, args.shadow_tint), alpha), op));
         if hides {
             shadow.cut = rf_render::ShadowCut::None;
         }
@@ -534,6 +538,20 @@ fn times_alpha(color: u32, k: f32) -> u32 {
     }
     let a = ((color >> 24) as f32 * k.max(0.0)).round().min(255.0) as u32;
     a << 24 | (color & 0x00FF_FFFF)
+}
+
+/// The color `c` (straight 0xAARRGGBB) with its r g b moved toward the
+/// r g b of `tint` by the alpha of `tint`; the alpha stays.
+fn toward(c: u32, tint: u32) -> u32 {
+    let k = (tint >> 24) as f32 / 255.0;
+    if k <= 0.0 {
+        return c;
+    }
+    let mix = |shift: u32| {
+        let (a, b) = (((c >> shift) & 0xFF) as f32, ((tint >> shift) & 0xFF) as f32);
+        ((a + (b - a) * k).round() as u32) << shift
+    };
+    (c & 0xFF00_0000) | mix(16) | mix(8) | mix(0)
 }
 
 /// The inset box shadows: inside the padding box, over the background.

@@ -427,7 +427,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `z-index` | a whole number, or `auto` (see [Position and stacking](#position-and-stacking)) | `auto` |
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
-| `material`, `glass-refraction`, `glass-edge`, `glass-profile`, `glass-thickness`, `glass-depth`, `glass-shadow`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-glow`, `glass-presence`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
+| `material`, `glass-refraction`, `glass-edge`, `glass-profile`, `glass-thickness`, `glass-depth`, `glass-shadow`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-glow`, `glass-presence`, `glass-spill`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`, `plus-lighter` | `normal` |
 | `background-attachment` | `scroll`, `fixed`, `local`, one per layer (see [Backgrounds](#backgrounds)) | `scroll` |
 | `background-blend-mode` | a blend mode per layer | `normal` |
@@ -940,7 +940,9 @@ The other features:
 | `any-pointer`, `any-hover` | `fine`, `coarse`, `none`; `hover`, `none` | all pointing devices: a laptop with a touch screen is `(pointer: fine)` and also `(any-pointer: coarse)`. `(any-pointer: fine) and (any-pointer: coarse)` holds when both are there |
 | `orientation` | `portrait`, `landscape` | the window: landscape when it is wider than high |
 | `aspect-ratio` (and `min-`, `max-`, the range form) | `16/9`, `1.5` | the window |
-| `forced-colors`, `inverted-colors`, `prefers-reduced-transparency`, `prefers-reduced-data`, `scripting`, `update`, `color-gamut`, `display-mode` | as in CSS | fixed answers of a native app: `none`, `no-preference`, `none` (no scripts), `fast`, `srgb`, `standalone` |
+| `prefers-reduced-transparency` | `no-preference`, `reduce` | `ui.set_reduced_transparency`; rf-app sets what the system says: Reduce Transparency on macOS and iOS, transparency effects turned off on Windows, the browser's setting on the web. Linux and Android have no such setting: `no-preference` |
+| `window-focus` | `active`, `inactive` | renderfi's, not of the web: whether the window has the focus (`ui.set_page_state`; rf-app's `AppWindow` sets it). Apple's glass recedes in a window without the focus |
+| `forced-colors`, `inverted-colors`, `prefers-reduced-data`, `scripting`, `update`, `color-gamut`, `display-mode` | as in CSS | fixed answers of a native app: `none`, `none`, `no-preference`, `none` (no scripts), `fast`, `srgb`, `standalone` |
 | `dynamic-range`, `video-dynamic-range` | `standard`, `high` | `standard` always holds. `high` holds only after `ui.set_high_dynamic_range(true)`: the renderers draw in sRGB, and no platform layer sets it yet |
 
 ```css
@@ -2441,6 +2443,7 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 - **A shade.** The rim is darker on the side away from the light, and darker where it is steep, which makes the glass look thick (`glass-shade`).
 - **A glow.** A touch lights the glass from inside, from under the finger (`glass-glow`, see "A touch glows" below).
 - **Presence.** How much of the glass there is (`glass-presence`, see "Glass that comes and goes" below).
+- **Spill.** The light of colorful content next to a large glass spills onto its rim and its shadow (`glass-spill`, see "Color spill" below).
 
 | property | value | default |
 |---|---|---|
@@ -2460,6 +2463,7 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 | `glass-shade` | number 0 to 1 | `0.25` |
 | `glass-glow` | number, 0 or more: the strength of the glow of a touch. `1` adds 0.3 of white under the finger | `0` |
 | `glass-presence` | number 0 to 1: how much of the glass there is. `0` draws no glass | `1` |
+| `glass-spill` | `auto` or a number 0 to 1: how much the color next to the glass spills onto its rim and its shadow. `auto` is 0.25 for a glass whose shorter side is 120px or more, else 0 | `auto` |
 | `glass-merge` | on a container: `none` or a length (see "Glass that flows together") | `none` |
 
 ```css
@@ -2489,6 +2493,17 @@ The skin's numbers are the ones for a glass of 12px (a bar some 48px high). Each
 ```
 
 The numbers come one or two frames after the frame that measured them, so a glass that scrolls over a dark picture turns dark right after. rf-app gives them to the UI (`follow_glass`); a loop of its own calls `Ui::set_glass_stats` with `Renderer::take_glass_stats` before its update. A glass inside a layer or a 3D transform, and a glass group (`glass-merge`), is not measured.
+
+**Color spill.** As in Apple's glass, light from colorful content next to a large glass (a sidebar, a sheet) spills a little onto its surface and into its shadow. A small glass (a button) does not spill. With `glass-spill: auto` (the default) a glass whose shorter side is 120px or more spills 0.25, a smaller one nothing.
+
+- **The rim.** Each pixel near the edge reads the blurred backdrop outside the glass: two thicknesses further out along the direction away from the shape. It moves toward that color by `glass-spill`, most on the edge and less to two thicknesses inside, and more for a vivid color than for a pale one. A white, black or gray page spills nothing, so the glass looks as before on a plain page. A red block next to a sidebar tints the sidebar's rim on that side red.
+- **The shadow.** The renderer measures the color around the glass with its other numbers (see "What is behind the glass"; the colorful parts count the most). The node's `box-shadow` moves toward a darker form of that color, by up to twice `glass-spill` times how colorful the color around is. The color comes a frame or two late, like the other numbers.
+
+The spill is in the one draw of the glass: the glass filters a slightly larger part of the backdrop (two thicknesses around the box) and reads it there. No pass is added, and a kept backdrop stays kept. `glass-spill: 0` turns it off; a number turns it on for a glass of any size.
+
+```css
+.sidebar { material: liquid-glass; border-radius: 18px; backdrop-filter: blur(30px); glass-spill: 0.3; box-shadow: 0 8px 30px #00000040 }
+```
 
 **Motion.** All `glass-` properties but `glass-profile` take transitions and animations (`glass-thickness`, `glass-edge` and `glass-depth` only between two values that are not `auto`). The light is two angles, so a highlight that follows the pointer or the tilt of a device is one or two properties to set. Set it through a custom property on the root, and every glass that reads the variable follows:
 
@@ -2530,6 +2545,16 @@ The glow is a light in the one draw of the glass: its backdrop is not blurred ag
 
 The node's own background is not part of the glass: fade it as above. The blur is not made smaller in each frame (that would blur the backdrop again in every frame): the glass mixes the plain backdrop and the blurred one, which it has anyway, by `glass-presence`. So the kept backdrop holds while the glass comes and goes. A blur mixed by half is not the half blur, but in motion the two look alike.
 
+**Regular and Clear.** Apple's glass has two variants. Regular adapts to what is behind it and works at any size over any content: small parts turn light or dark with their backdrop (`glass-tint: auto` and `:glass-dark`), shadows follow the backdrop (`glass-shadow: auto`). Clear does not adapt: it is always more transparent, so it needs a dimming layer (a dark `background-color` over the glass) and bold, bright content on it, and it is for glass over photos and video. Apple says the two should never be mixed in one UI. In CSS a variant is a set of values; the Liquid Glass skin has both and picks one for the whole UI with `--rf-glass-variant` (see [Skinning](skinning.md)):
+
+```css
+.bar { material: liquid-glass; backdrop-filter: blur(12px); glass-tint: auto; color: #1d1d1f }
+.bar:glass-dark { color: #f5f5f7 }
+.clear .bar { backdrop-filter: blur(4px); glass-tint: #1c1c1e26; glass-adapt: 0; glass-shadow: none; background-color: #0000007a; color: #ffffff }
+```
+
+**Less transparency, and a window without the focus.** With the system's Reduce Transparency, Apple's glass is frostier; in a window that does not have the focus it recedes. Both are media features: `@media (prefers-reduced-transparency: reduce)` (blur and tint more, `glass-refraction: 0` and `glass-dispersion: 0`) and renderfi's `@media (window-focus: inactive)` (a weaker `glass-highlight`, a thicker tint or fill). See [@media](#media).
+
 **Clear or tinted.** The same way, one number can make all glass clearer or more frosted, like the Clear and Tinted choice of macOS 26. The Liquid Glass skin does this with `--rf-glass-clarity` (see [Skinning](skinning.md)): an `@property` of syntax `"<number>"`, and each fill, tint, `blur()`, `saturate()`, `glass-highlight` and `glass-refraction` is its value times a factor made from it with `calc()`. A fill reads `rgb(from #2a2a2c80 r g b / calc(alpha * var(--k)))`. Math works inside the filter functions too: `blur(calc(24px * var(--k)))`.
 
 **Glass that flows together.** `glass-merge` on a container makes its children with the material one glass. The renderer joins the shapes of the children with a smooth union. Two children that are closer than the length flow into each other like drops, and they part again when they move apart. Animate the children with `translate`, `scale` or the layout: the group takes each child's box where it is drawn in that frame.
@@ -2542,7 +2567,7 @@ The node's own background is not part of the glass: fade it as above. The blur i
 
 The glass of a group is drawn by the container, before its children. Its numbers (`glass-edge`, `glass-tint` and the others) and its `backdrop-filter` come from the first child with the material. A group has at most 16 shapes. `glass-merge: 0` makes one glass with no flow.
 
-**What it costs.** A glass is one instance in the frame, and so is a group with all its shapes: it adds no render pass of its own. The blur of the backdrop costs what a `backdrop-filter` costs, and it is kept in the same way: a glass over a backdrop that does not change is filtered once. Glasses that do not overlap share one cut of the frame's pass (two bars of glass at the two ends of a page: one cut). A glass outside the view is not drawn. `RenderStats::glass` (the counter "glass" of the profiler) counts the sheets of a frame. On a small device (the `low` [device profile](../device-profiles.md)) the glass has no dispersion and its blur works on a smaller picture; the shape, the refraction, the tint and the highlight are the same.
+**What it costs.** A glass is one instance in the frame, and so is a group with all its shapes: it adds no render pass of its own. A glass that spills reads its backdrop two thicknesses further out. The blur of the backdrop costs what a `backdrop-filter` costs, and it is kept in the same way: a glass over a backdrop that does not change is filtered once. Glasses that do not overlap share one cut of the frame's pass (two bars of glass at the two ends of a page: one cut). A glass outside the view is not drawn. `RenderStats::glass` (the counter "glass" of the profiler) counts the sheets of a frame. On a small device (the `low` [device profile](../device-profiles.md)) the glass has no dispersion and its blur works on a smaller picture; the shape, the refraction, the tint and the highlight are the same.
 
 The CPU renderer draws the same glass as the GPU. One limit: inside a 3D transform with perspective the CPU renderer draws only the filter of the glass (the plain backdrop), not the rim.
 
@@ -3133,5 +3158,5 @@ Selectors and at-rules that are not supported are errors when the sheet is parse
 ```text
 1:6: the pseudo-element '::spelling-error' is not supported; supported: ::before, ::after, ::first-line, ::first-letter, ::marker, ::placeholder, ::selection, ::backdrop, ::details-content, ::file-selector-button, ::part(name), ::-webkit-scrollbar and its parts, ::view-transition-old(name) and the other view transition parts; the rule was skipped
 2:1: unsupported at-rule '@namespace' was skipped; supported: @media, @keyframes, @import, @layer, @supports, @container, @property, @font-face, @scope, @starting-style, @position-try, @counter-style, @custom-media; renderfi has no XML namespaces: leave it out
-3:8: unsupported media feature '(overflow-block)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, dynamic-range, video-dynamic-range, renderfi-mode, window-material, (--name) of @custom-media; joined with and, or, not and commas; the @media block was skipped
+3:8: unsupported media feature '(overflow-block)'; supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, window-focus, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, dynamic-range, video-dynamic-range, renderfi-mode, window-material, (--name) of @custom-media; joined with and, or, not and commas; the @media block was skipped
 ```

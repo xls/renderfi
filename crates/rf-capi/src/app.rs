@@ -603,7 +603,8 @@ pub unsafe extern "C" fn rfSetSkinSetting(context: RfContext, setting: RfSkinSet
         };
         let setting = match setting {
             RF_SKIN_SETTING_GLASS_CLARITY => Setting::GlassClarity,
-            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkinSetting: setting must be RF_SKIN_SETTING_GLASS_CLARITY"),
+            RF_SKIN_SETTING_GLASS_VARIANT => Setting::GlassVariant,
+            _ => return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkinSetting: setting must be RF_SKIN_SETTING_GLASS_CLARITY or RF_SKIN_SETTING_GLASS_VARIANT"),
         };
         if !value.is_finite() {
             return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetSkinSetting: value is not a finite number");
@@ -1116,6 +1117,7 @@ pub unsafe extern "C" fn rfNextAppEvent(app: RfApp, pEvent: *mut RfAppEvent) -> 
             dark: e.appearance.dark as RfBool32,
             reducedMotion: e.appearance.reduced_motion as RfBool32,
             highContrast: e.appearance.high_contrast as RfBool32,
+            reducedTransparency: e.appearance.reduced_transparency as RfBool32,
             accentColor: e.appearance.accent.unwrap_or(0),
             request: e.request,
             text: if e.text.is_empty() { std::ptr::null() } else { e.text.as_ptr() as *const c_char },

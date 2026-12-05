@@ -238,7 +238,7 @@ Needs Windows 10 version 1703 or later (per-monitor DPI, version 2).
    scripts\bootstrap.cmd          rem fatmap: only for the tests and the feature cpu-renderer
    cargo run --release -p modeler
    cargo run --release -p multiwindow
-   cargo run --release -p rf-platform --example window
+   cargo run --release -p rf-platform --example platform_window
    ```
 
    The last one is the smallest test: one window, a moving gradient drawn
@@ -339,7 +339,7 @@ The module documentation has the details; start with
 | popups | owned windows that never become active; a menu gets the keys of its parent (`window.rs`) |
 | touch and pens | pointer messages (`WM_POINTERDOWN`, `WM_POINTERUPDATE`, `WM_POINTERUP`, `WM_POINTERLEAVE`, `WM_POINTERCAPTURECHANGED`; Windows 8 and later): every finger with its own id, a pen with its hover and its barrel button (a right press), `GetPointerType` for the device. A cancelled pointer (a palm, an edge swipe) or a lost capture ends with `PointerPhase::Cancelled`. The mouse and a touchpad stay on the mouse messages (no `EnableMouseInPointer`); mouse messages that Windows makes of a touch or a pen (`MI_WP_SIGNATURE`) are dropped. No pressure and no tilt yet (`input.rs`, `win_pointer.rs`) |
 | pointer lock | `Window::set_pointer_lock`: `ClipCursor` holds the cursor on one pixel (set again after a move or resize), no cursor is shown, and raw mouse input (`RegisterRawInputDevices`, `WM_INPUT`) gives the moves as `PointerDelta`; `WM_KILLFOCUS` ends it (`input.rs`) |
-| dark mode | the title bar follows the system (`DWMWA_USE_IMMERSIVE_DARK_MODE`). The open and save dialogs, menus and scroll bars of the process follow it too: at start we call `SetPreferredAppMode(AllowDark)` (ordinal 135 of `uxtheme.dll`, `AllowDarkModeForApp` on version 1809) and `FlushMenuThemes` (136). Nothing happens on a build before 17763 or when the export is missing. `RF_COLOR_SCHEME` or `Platform::set_preferred_dark` force dark or light (`darkmode.rs`); `Platform::appearance()` has dark or light, the accent color, less motion and high contrast (`settings.rs`) |
+| dark mode | the title bar follows the system (`DWMWA_USE_IMMERSIVE_DARK_MODE`). The open and save dialogs, menus and scroll bars of the process follow it too: at start we call `SetPreferredAppMode(AllowDark)` (ordinal 135 of `uxtheme.dll`, `AllowDarkModeForApp` on version 1809) and `FlushMenuThemes` (136). Nothing happens on a build before 17763 or when the export is missing. `RF_COLOR_SCHEME` or `Platform::set_preferred_dark` force dark or light (`darkmode.rs`); `Platform::appearance()` has dark or light, the accent color, less motion, high contrast and less transparency ("Transparency effects" off, the registry's `EnableTransparency`) (`settings.rs`) |
 | LCD text | `Window::subpixel()` from the ClearType settings and the monitor's rotation |
 
 Environment variables for debugging:
@@ -385,7 +385,7 @@ requests run.
 
 ### Manual test checklist
 
-Run `cargo run --release -p rf-platform --example window` for the input
+Run `cargo run --release -p rf-platform --example platform_window` for the input
 tests (it prints the events), and the modeler or multiwindow for the rest.
 Run each test once with `RF_RENDERER=cpu` and once without. If something
 fails, run again with `RF_PLATFORM_LOG=1` and keep the output.

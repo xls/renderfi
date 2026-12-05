@@ -336,6 +336,13 @@ pub fn load_named(ui: &mut Ui, skin_name: &str, scheme: Scheme) -> Showcase {
         }
     }
     ui.set_data("speed.text", "1.0x");
+    // the controls of the Liquid Glass demo start at the glass's defaults
+    // (before its markup binds them)
+    for (path, value) in [("lg.angle", -45.0), ("lg.elevation", 45.0), ("lg.size", 72.0)] {
+        ui.set_data(path, value);
+    }
+    ui.set_data("lg.variant", "regular");
+    ui.set_data("lg.open", false);
     // the media signals of the modern/media demo: the web's matchMedia
     for (name, query) in MEDIA_SIGNALS {
         ui.set_media_signal(name, query).expect("a media signal");

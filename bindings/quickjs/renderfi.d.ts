@@ -169,7 +169,7 @@ declare namespace rf {
     type TerminalFindFlags = number | TerminalFindFlagsBit[];
 
     /** A setting of a skin: a number that the skin's CSS reads from a variable on the root (rf_widgets::skin::Setting). A skin that does not have the setting ignores it. */
-    type SkinSetting = "clarity";
+    type SkinSetting = "clarity" | "variant";
 
     /** What happened in a tree-view, for the action it just sent (rfTreeGetEvent). */
     type TreeEventType = "none" | "select" | "expand" | "activate" | "toggle" | "rename" | "move" | "load" | "contextMenu" | "edit" | "sort";
@@ -1113,6 +1113,8 @@ declare namespace rf {
         dark: boolean;
         reducedMotion: boolean;
         highContrast: boolean;
+        /** The system asks for less transparency (macOS and iOS: Reduce Transparency; Windows: transparency effects off; the web: prefers-reduced-transparency). @media (prefers-reduced-transparency: reduce) follows it. */
+        reducedTransparency: boolean;
         /** Straight alpha 0xAARRGGBB; 0 when the system has none. */
         accentColor: number;
         /** The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave. */

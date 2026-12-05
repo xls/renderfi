@@ -1278,7 +1278,7 @@ enum RfLifecycle
   RF_LIFECYCLE_QUIT_REQUESTED 5
   RF_LIFECYCLE_ONLINE 6
   RF_LIFECYCLE_OFFLINE 7
-struct RfAppEvent size=136 align=8
+struct RfAppEvent size=144 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   type offset=16 size=4
@@ -1292,16 +1292,17 @@ struct RfAppEvent size=136 align=8
   dark offset=56 size=4
   reducedMotion offset=60 size=4
   highContrast offset=64 size=4
-  accentColor offset=68 size=4
-  request offset=72 size=8
-  text offset=80 size=8
-  textLength offset=88 size=8
-  lifecycle offset=96 size=4
-  secret offset=104 size=8
-  secretLength offset=112 size=8
-  biometric offset=120 size=4
-  biometry offset=124 size=4
-  saved offset=128 size=4
+  reducedTransparency offset=68 size=4
+  accentColor offset=72 size=4
+  request offset=80 size=8
+  text offset=88 size=8
+  textLength offset=96 size=8
+  lifecycle offset=104 size=4
+  secret offset=112 size=8
+  secretLength offset=120 size=8
+  biometric offset=128 size=4
+  biometry offset=132 size=4
+  saved offset=136 size=4
 struct RfSavedStateInfo size=56 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -1412,6 +1413,7 @@ fn rfTerminalFind(RfContext, RfNode, const RfTerminalFindInfo*) -> RfResult
 fn rfSetSkinScheme(RfContext, RfSkinScheme) -> RfResult
 enum RfSkinSetting
   RF_SKIN_SETTING_GLASS_CLARITY 0
+  RF_SKIN_SETTING_GLASS_VARIANT 1
 fn rfSetSkinSetting(RfContext, RfSkinSetting, float) -> RfResult
 fn rfDataGridSetColumnTemplate(RfContext, RfNode, uint32_t, const char*, size_t, const char*, size_t) -> RfResult
 enum RfTreeEventType

@@ -90,7 +90,11 @@ pub fn header(spec: &Spec) -> String {
                 let tag = if e.is_flags { flag_bits_name(&e.name) } else { e.name.clone() };
                 let _ = writeln!(o, "typedef enum {tag} {{");
                 for (n, v, d) in &e.values {
-                    if e.is_flags {
+                    if e.is_flags && *v > 0x7FFF_FFFF {
+                        // bit 31: before C23 an enumerator must fit in an
+                        // int (-pedantic warns), so it is the int of the same bits
+                        let _ = write!(o, "    {n} = (int)0x{v:08X}u");
+                    } else if e.is_flags {
                         let _ = write!(o, "    {n} = 0x{v:08X}");
                     } else {
                         let _ = write!(o, "    {n} = {v}");

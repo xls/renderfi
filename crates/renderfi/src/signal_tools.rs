@@ -189,7 +189,7 @@ impl Ui {
     // ---- the change log ----------------------------------------------------------
 
     /// Turn the change log on (it keeps the newest `capacity` writes; 0
-    /// takes [`DEFAULT_LOG`]) or off (`None`: its writes are forgotten).
+    /// takes `DEFAULT_LOG`) or off (`None`: its writes are forgotten).
     /// Each write of a signal is recorded with its time, path, old and new
     /// value and its source ([`WriteSource`]). Off, a write costs one
     /// branch more. Tools turn it on while they show it.

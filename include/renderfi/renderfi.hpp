@@ -1702,6 +1702,8 @@ struct AppEvent {
     RfBool32 dark{};
     RfBool32 reducedMotion{};
     RfBool32 highContrast{};
+    /// The system asks for less transparency (macOS and iOS: Reduce Transparency; Windows: transparency effects off; the web: prefers-reduced-transparency). @media (prefers-reduced-transparency: reduce) follows it.
+    RfBool32 reducedTransparency{};
     /// Straight alpha 0xAARRGGBB; 0 when the system has none.
     uint32_t accentColor{};
     /// The id rfShowFileDialog, rfOpenUrl, rfShare, rfRequestPassword or rfBiometric gave.
@@ -1734,6 +1736,7 @@ struct AppEvent {
         v.dark = dark;
         v.reducedMotion = reducedMotion;
         v.highContrast = highContrast;
+        v.reducedTransparency = reducedTransparency;
         v.accentColor = accentColor;
         v.request = request;
         v.text = text.data(); v.textLength = text.size();

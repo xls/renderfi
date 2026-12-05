@@ -69,7 +69,8 @@ if [ ! -f "$qobj" ]; then
 fi
 
 # the generated bindings and the host
-inc="-I$qjs_dir -Iinclude -Ibindings/quickjs -Iexamples/quickjs"
+# QuickJS is upstream code: -isystem keeps its warnings out of ours
+inc="-isystem $qjs_dir -Iinclude -Ibindings/quickjs -Iexamples/quickjs"
 flags="-std=c++17 -O2 -Wall -Wextra $inc"
 if [ ! -f "$out/renderfi_qjs.o" ] || [ bindings/quickjs/renderfi_qjs.cpp -nt "$out/renderfi_qjs.o" ] || [ bindings/quickjs/renderfi_qjs.h -nt "$out/renderfi_qjs.o" ]; then
     echo "building the bindings (bindings/quickjs/renderfi_qjs.cpp)"

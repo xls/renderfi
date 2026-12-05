@@ -59,7 +59,7 @@ impl PartReach {
 
 impl fmt::Display for PartReach {
     /// `page.css:12: \`body * { padding: 0 }\` reaches the part \`input\`
-    /// (a date-input) of \`date-picker\`; add :not([part]) to keep it out`
+    /// (a date-input) of \`date-picker\`; add :not(\[part\]) to keep it out`
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.file {
             Some(file) => write!(f, "{file}:{}: ", self.line)?,

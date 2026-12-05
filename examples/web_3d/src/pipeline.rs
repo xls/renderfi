@@ -7,7 +7,7 @@
 //!
 //! These views are a test, not the demo: the app `web-3d-views`
 //! (`src/bin/views.rs`) and the native reference of the WebGPU test
-//! (`examples/reference.rs`) both take them from here, so they draw the
+//! (`examples/web_3d_reference.rs`) both take them from here, so they draw the
 //! same scenes, and `web/tests/scene3d.mjs` compares the pixels.
 
 use renderfi::Ui;

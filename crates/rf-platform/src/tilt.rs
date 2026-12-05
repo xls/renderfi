@@ -17,6 +17,7 @@ pub(crate) type Quat = [f64; 4];
 /// The device's attitude from a web `deviceorientation` event: `alpha`,
 /// `beta` and `gamma` in degrees, the turns around z, then x, then y
 /// (DeviceOrientation Event spec: `R = Rz(alpha) Rx(beta) Ry(gamma)`).
+#[cfg(any(target_arch = "wasm32", test))] // the web backend and the tests use it
 pub(crate) fn quat_from_web(alpha: f64, beta: f64, gamma: f64) -> Quat {
     let half = |deg: f64| (deg.to_radians() / 2.0).sin_cos();
     let (sz, cz) = half(alpha);
@@ -28,6 +29,7 @@ pub(crate) fn quat_from_web(alpha: f64, beta: f64, gamma: f64) -> Quat {
 }
 
 /// The product `a * b` (first `b`, then `a`).
+#[cfg(any(target_arch = "wasm32", test))] // the web backend and the tests use it
 fn mul(a: Quat, b: Quat) -> Quat {
     let [ax, ay, az, aw] = a;
     let [bx, by, bz, bw] = b;
@@ -101,6 +103,7 @@ impl TiltSource {
     }
 
     /// The sensor stopped: the next reading is a new start pose.
+    #[cfg(any(target_arch = "wasm32", test))] // the web backend and the tests use it
     pub fn stop(&mut self) {
         *self = TiltSource::default();
     }

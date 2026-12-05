@@ -718,8 +718,9 @@ fn glass_cmds(list: &rf_render::DisplayList) -> Vec<rf_render::Glass> {
 }
 
 /// Liquid Glass: the card with renderfi's glass material, in every skin.
-/// It has four glasses (the toast, the group of three buttons, the tab
-/// bar, the lens); the buttons of the group flow together and part while
+/// It has eight glasses (the large panel, the group of three buttons,
+/// the four lenses of the profiles, the lens whose size the slider sets,
+/// the tab bar); the buttons of the group flow together and part while
 /// their animation runs; Vulkan (when the machine has a device) and the
 /// CPU draw the same picture: at most 1% of the pixels differ by more
 /// than 6 of 255 (edges of text and of the pictures behind the bent rim).
@@ -744,7 +745,7 @@ fn the_liquid_glass_card_in_every_skin() {
             let (list, _) = t.ui().prepare_frame(w as f32, h as f32);
             let found = glass_cmds(list);
             // (the bars of the Liquid Glass skin are glass too)
-            assert!(if skin == "liquid-glass" { found.len() > 4 } else { found.len() == 4 }, "{name}: the toast, the group, the tab bar and the lens: {}", found.len());
+            assert!(if skin == "liquid-glass" { found.len() > 8 } else { found.len() == 8 }, "{name}: the panel, the group, four profiles, the sized lens and the tab bar: {}", found.len());
             let group = found.iter().find(|g| g.shapes.len() == 3).unwrap_or_else(|| panic!("{name}: the group of three buttons"));
             assert_eq!(group.merge, 18.0);
             let gap = group.shapes[1].rect.x - (group.shapes[0].rect.x + group.shapes[0].rect.width);
@@ -767,6 +768,54 @@ fn the_liquid_glass_card_in_every_skin() {
             assert!(far * 100 <= (w * h) as usize, "{name}: {far} pixels differ between Vulkan and the CPU");
         }
     }
+}
+
+/// The controls of the Liquid Glass demo in the window loop (their
+/// signals): Clear turns
+/// all of its glass to the Clear variant (no adapting tint, a dimming
+/// fill) and Regular back; the Light slider turns the light of every
+/// glass; the panel's button opens a popover that comes by bending the
+/// light (its presence grows from 0 to 1) and closes it again; the panel
+/// is large enough to spill and the small lenses are not.
+#[test]
+fn the_liquid_glass_demo_shows_its_controls() {
+    let (w, h) = (1280.0, 720.0);
+    let mut t = T::open("effects/liquid-glass");
+    t.turns(5);
+    let scene = t.node(".scene");
+    let glass = |t: &mut T| glass_cmds(t.ui().prepare_frame(w, h).0);
+    let before = glass(&mut t);
+    let boxes: Vec<_> = before.iter().map(|g| g.shapes.iter().map(|s| s.rect).collect::<Vec<_>>()).collect();
+    assert_eq!(before.len(), 8, "the glass of the demo: {boxes:?}");
+    let panel = before.iter().find(|g| g.shapes[0].rect.width == 150.0).expect("the panel").clone();
+    assert!(panel.spill_amount() > 0.0 && before.iter().filter(|g| g.shapes[0].rect.width == 58.0).all(|g| g.spill_amount() == 0.0), "the panel spills, the lenses not");
+    // Clear, then Regular (the segmented control writes the signal lg.variant)
+    t.ui().set_data("lg.variant", "clear");
+    t.turns(3);
+    assert!(t.ui().has_class(scene, "clear"));
+    let now = glass(&mut t);
+    let panel_now = now.iter().find(|g| g.shapes[0].rect.width == 150.0).unwrap();
+    assert_eq!(panel_now.adapt, 0.0, "Clear glass does not adapt");
+    t.ui().set_data("lg.variant", "regular");
+    t.turns(3);
+    assert!(!t.ui().has_class(scene, "clear"));
+    // the light: the Light slider writes lg.angle
+    t.ui().set_data("lg.angle", 180.0);
+    t.turns(5);
+    let lights: Vec<f32> = glass(&mut t).iter().map(|g| g.light).collect();
+    assert!(lights.iter().all(|&l| (l - before[0].light).abs() > 90.0), "the light turned: {lights:?} from {}", before[0].light);
+    // the popover comes by bending the light, and goes
+    t.ui().set_data("lg.open", true);
+    let mut presences = Vec::new();
+    for _ in 0..20 {
+        t.turns(1);
+        let p = glass(&mut t).iter().find(|g| g.shapes[0].rect.width == 190.0).map(|g| g.presence);
+        presences.push(p.unwrap_or(0.0));
+    }
+    assert!(presences[0] < 0.6 && presences.windows(2).all(|w| w[1] >= w[0] - 1e-6) && *presences.last().unwrap() == 1.0, "the popover materializes: {presences:?}");
+    t.ui().set_data("lg.open", false);
+    t.turns(30);
+    assert!(!glass(&mut t).iter().any(|g| g.shapes[0].rect.width == 190.0), "the popover went");
 }
 
 /// The switches of the widgets demo in the window loop, with the pointer

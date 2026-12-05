@@ -2,8 +2,8 @@
 //! 128-frame buffers, in three scenes, plus the mixing kernels per SIMD
 //! level. No device, no sound: the processor runs straight on this thread.
 //!
-//!   cargo run --release -p rf-audio --example bench
-//!   cargo run --release -p rf-audio --example bench -- --quick
+//!   cargo run --release -p rf-audio --example audio_bench
+//!   cargo run --release -p rf-audio --example audio_bench -- --quick
 //!
 //! Scenes:
 //! - tones: a sine per track, panned, into the master;

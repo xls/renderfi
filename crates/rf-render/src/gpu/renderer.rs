@@ -673,17 +673,19 @@ impl<D: Device> GpuRenderer<D> {
         !self.glass_keys.is_empty()
     }
 
-    /// The numbers of the finished glass reads: a texel each, the mean
-    /// luminance in red and twice the deviation in green (`glass_stats` in
-    /// `shaders/ui.frag`).
+    /// The numbers of the finished glass reads: two texels each, the mean
+    /// luminance in red and twice the deviation in green, then the colour
+    /// that spills onto the glass and how colourful it is (`glass_stats`
+    /// in `shaders/ui.frag`).
     fn glass_answers(&mut self) -> Vec<crate::GlassStats> {
         let mut out = Vec::new();
         for answer in self.glass_reads.take() {
             let Some(i) = self.glass_keys.iter().position(|(ticket, _)| *ticket == answer.ticket) else { continue };
             let (_, keys) = self.glass_keys.swap_remove(i);
-            for (key, texel) in keys.into_iter().zip(answer.pixels) {
-                let channel = |shift: u32| ((texel >> shift) & 0xFF) as f32 / 255.0;
-                out.push(crate::GlassStats { key, luminance: channel(16), contrast: channel(8) * 0.5 });
+            for (key, texels) in keys.into_iter().zip(answer.pixels.as_chunks::<2>().0) {
+                let channel = |i: usize, shift: u32| ((texels[i] >> shift) & 0xFF) as f32 / 255.0;
+                let spill = [channel(1, 16), channel(1, 8), channel(1, 0), channel(1, 24)];
+                out.push(crate::GlassStats { key, luminance: channel(0, 16), contrast: channel(0, 8) * 0.5, spill });
             }
         }
         out
@@ -983,7 +985,8 @@ impl<D: Device> GpuRenderer<D> {
         if let Some((pool_slot, keys)) = frame.glass_stats
             && let Some(texture) = layers.get(pool_slot as usize)
         {
-            let width = keys.len() as u32;
+            // (two texels a glass: the luminance, the colour that spills)
+            let width = keys.len() as u32 * 2;
             let pitch = read_pitch::<D>(width);
             let buffer = match self.read_buffers.iter().position(|b| D::read_buffer_size(b) >= pitch) {
                 Some(i) => Some(self.read_buffers.swap_remove(i)),

@@ -23,7 +23,7 @@
 //!   `touch` module), which are not scrolled. `touch-action` says which
 //!   pans a container may take, and the drag moves it only along those
 //!   axes. A drag that starts mostly along one axis stays on it
-//!   ([`AXIS_LOCK`]).
+//!   (`AXIS_LOCK`).
 //! - **Snapping**: a scroll container with `scroll-snap-type` comes to rest
 //!   where an item (`scroll-snap-align`) lines up, after a fling, a burst of
 //!   wheel notches or a key.

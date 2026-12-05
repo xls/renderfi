@@ -72,6 +72,22 @@ fn user_and_device_features() {
 }
 
 #[test]
+fn less_transparency_and_the_focus_of_the_window() {
+    let plain = MediaEnv::default();
+    let less = MediaEnv { reduced_transparency: true, window_inactive: true, ..MediaEnv::default() };
+    let v = (500.0, 500.0);
+    assert!(!holds("(prefers-reduced-transparency: reduce)", &plain, v) && holds("(prefers-reduced-transparency: reduce)", &less, v));
+    assert!(holds("(prefers-reduced-transparency)", &less, v) && !holds("(prefers-reduced-transparency)", &plain, v));
+    assert!(holds("(prefers-reduced-transparency: no-preference)", &plain, v) && !holds("(prefers-reduced-transparency: no-preference)", &less, v));
+    // renderfi's: the window has the focus or not
+    assert!(holds("(window-focus: active)", &plain, v) && !holds("(window-focus: inactive)", &plain, v));
+    assert!(holds("(window-focus: inactive)", &less, v) && !holds("(window-focus: active)", &less, v));
+    assert!(holds("(window-focus)", &plain, v));
+    assert!(parse_media_query("(window-focus: sleepy)").unwrap_err().message.contains("active or inactive"));
+    assert_eq!(parse_media_query("(prefers-reduced-transparency: reduce) and (window-focus: inactive)").unwrap().to_string(), "(prefers-reduced-transparency: reduce) and (window-focus: inactive)");
+}
+
+#[test]
 fn any_pointer_and_any_hover_ask_about_every_device() {
     let v = (500.0, 500.0);
     let at = |pointer| MediaEnv { pointer, ..MediaEnv::default() };

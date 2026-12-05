@@ -1732,7 +1732,9 @@ float4 glass(float2 p, uint flags) {
     float thickness = numbers.bounds.w;
     float x = 1.0;
     if (edge > 0.0) {
-        x = clamp(-dist / edge, 0.001, 1.0);
+        // (never nearer the edge than half a device pixel: no stairs on
+        // the edge, rf-render/src/glass.rs, `FOOTPRINT`)
+        x = clamp(max(-dist, 0.5 * g_len) / edge, 0.001, 1.0);
     }
     float2 hs = glass_profile(numbers.transform.w, x);
     float s = 0.0;
@@ -1795,18 +1797,39 @@ float4 glass(float2 p, uint flags) {
         float u = 1.0 - t * t;
         inner = 0.3 * touch.w * u * u * color.a;
     }
-    float3 lit = min(lerp(color.rgb, tint.rgb * color.a, amount) * shade + glow * shine + inner, float3(color.a, color.a, color.a));
+    // the colour next to a large glass spills onto its rim
+    // (rf-render/src/glass.rs, `spill_weight`)
+    float3 spilled = float3(0.0, 0.0, 0.0);
+    float spill = 0.0;
+    float reach = numbers.round_space.w;
+    if (numbers.rest.z > 0.0 && -dist < reach) {
+        float4 outside = glass_read(p + glass_shift(n, -reach, inv), e);
+        if ((flags & FLAG_MATRIX) != 0u) {
+            outside = color_matrix(outside, clips[index + 1u]);
+        }
+        spilled = min(outside.rgb / max(outside.a, 1e-4), float3(1.0, 1.0, 1.0));
+        float t = clamp(1.0 + dist / reach, 0.0, 1.0);
+        float chroma = max(max(spilled.r, spilled.g), spilled.b) - min(min(spilled.r, spilled.g), spilled.b);
+        spill = numbers.rest.z * t * t * chroma;
+    }
+    float3 mixed = lerp(color.rgb, tint.rgb * color.a, amount);
+    mixed = lerp(mixed, spilled * color.a, spill);
+    float3 lit = min(mixed * shade + glow * shine + inner, float3(color.a, color.a, color.a));
     return lerp(below, float4(lit, color.a), cover);
 }
 
 // ---- the backdrop of a glass, in numbers (KIND_GLASS_STATS) -----------------
-// One texel per glass, in a small pool texture that the renderer reads back:
-// the mean luminance of the filtered backdrop over the glass's box (r) and
-// twice its standard deviation (g), from 8 x 8 reads at the centers of the
-// cells of the box (rf-render/src/glass.rs, `stats`). v_texel.x is the
-// index of an entry whose `bounds` is the box in device pixels and whose
-// `local.x` is the index of the glass's KIND_LAYER parameters (u_color is
-// its filtered backdrop); with FLAG_MATRIX the colour matrix follows them.
+// Two texels per glass, in a small pool texture that the renderer reads
+// back. The first (`local.y` 0): the mean luminance of the filtered
+// backdrop over the glass's box (r) and twice its standard deviation (g),
+// from 8 x 8 reads at the centers of the cells of the box
+// (rf-render/src/glass.rs, `stats`). The second (`local.y` 1): the colour
+// around the box that spills onto the glass, read `local.z` device pixels
+// outside it, premultiplied by how colourful it is (`spill_stats`; the
+// read back makes it straight again). v_texel.x is the index of an entry
+// whose `bounds` is the box in device pixels and whose `local.x` is the
+// index of the glass's KIND_LAYER parameters (u_color is its filtered
+// backdrop); with FLAG_MATRIX the colour matrix follows them.
 
 static const uint KIND_GLASS_STATS = 12u;
 
@@ -1814,6 +1837,35 @@ float4 glass_stats(uint flags) {
     Clip area = clips[uint(v_texel.x)];
     uint index = uint(area.local.x);
     Clip e = clips[index];
+    if (area.local.y > 0.5) {
+        float out_by = area.local.z;
+        if (out_by <= 0.0) {
+            return float4(0.0, 0.0, 0.0, 0.0);
+        }
+        float3 total = float3(0.0, 0.0, 0.0);
+        float weights = 0.0;
+        float chromas = 0.0;
+        float4 b = area.bounds;
+        for (int i = 0; i < 4; i++) {
+            float t = (float(i) + 0.5) / 4.0;
+            float2 along = b.xy + (b.zw - b.xy) * t;
+            for (int k = 0; k < 4; k++) {
+                float2 at = k == 0 ? float2(along.x, b.y - out_by) : (k == 1 ? float2(along.x, b.w + out_by) : (k == 2 ? float2(b.x - out_by, along.y) : float2(b.z + out_by, along.y)));
+                float4 c = glass_read(at, e);
+                if ((flags & FLAG_MATRIX) != 0u) {
+                    c = color_matrix(c, clips[index + 1u]);
+                }
+                float3 sc = min(c.rgb / max(c.a, 1e-4), float3(1.0, 1.0, 1.0));
+                float chroma = max(max(sc.r, sc.g), sc.b) - min(min(sc.r, sc.g), sc.b);
+                float w = chroma + 1e-3;
+                total += sc * w;
+                weights += w;
+                chromas += chroma;
+            }
+        }
+        float colourful = chromas / 16.0;
+        return float4(total / weights * colourful, colourful);
+    }
     float sum = 0.0;
     float sum2 = 0.0;
     for (int j = 0; j < 8; j++) {

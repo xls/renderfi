@@ -199,6 +199,14 @@ pub enum Setting {
     /// less blur, more refraction). The default, 0.7, is the "Clear" look
     /// of macOS 26. The variable `--rf-glass-clarity`.
     GlassClarity,
+    /// The variant of the glass of [`Skin::LiquidGlass`], for the whole
+    /// UI: 0 is Regular (the default: it adapts to what is behind it, and
+    /// small parts turn light or dark with it), 1 is Clear (more
+    /// transparent, no adaptive look, a dimming layer under white
+    /// content; for glass over photos and video). Apple: the two should
+    /// never be mixed, so the skin reads it on the root only. The variable
+    /// `--rf-glass-variant` (`regular` or `clear`).
+    GlassVariant,
 }
 
 impl Setting {
@@ -206,6 +214,15 @@ impl Setting {
     pub fn variable(self) -> &'static str {
         match self {
             Setting::GlassClarity => "--rf-glass-clarity",
+            Setting::GlassVariant => "--rf-glass-variant",
+        }
+    }
+
+    /// The text of the variable for `value` (already in the range).
+    fn text(self, value: f32) -> String {
+        match self {
+            Setting::GlassClarity => value.to_string(),
+            Setting::GlassVariant => if value >= 0.5 { "clear" } else { "regular" }.to_string(),
         }
     }
 
@@ -213,13 +230,14 @@ impl Setting {
     pub fn default_value(self) -> f32 {
         match self {
             Setting::GlassClarity => 0.7,
+            Setting::GlassVariant => 0.0,
         }
     }
 
     /// The smallest and the largest value.
     pub fn range(self) -> (f32, f32) {
         match self {
-            Setting::GlassClarity => (0.0, 1.0),
+            Setting::GlassClarity | Setting::GlassVariant => (0.0, 1.0),
         }
     }
 }
@@ -227,13 +245,14 @@ impl Setting {
 /// Change a setting of the skin for the whole app: sets its variable on
 /// the root node, so every rule that reads it follows (a change of
 /// `GlassClarity` moves in a short transition). The value is kept in the
-/// setting's range. Call it again after `Ui::set_root`. False when there
-/// is no root yet.
+/// setting's range; a setting with names (`GlassVariant`) takes the
+/// nearest one. Call it again after `Ui::set_root`. False when there is
+/// no root yet.
 pub fn set_setting(ui: &mut Ui, setting: Setting, value: f32) -> bool {
     let Some(root) = ui.context().root() else { return false };
     let (lo, hi) = setting.range();
     let value = if value.is_finite() { value.clamp(lo, hi) } else { setting.default_value() };
-    ui.set_css_var(root, setting.variable(), Some(&value.to_string())).is_ok()
+    ui.set_css_var(root, setting.variable(), Some(&setting.text(value))).is_ok()
 }
 
 /// The widgets' sheets name node types, not HTML elements: their `input`

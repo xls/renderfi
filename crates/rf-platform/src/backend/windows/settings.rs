@@ -36,6 +36,8 @@ impl Settings {
                 // "Animation effects" in the Windows settings
                 reduced_motion: system_bool(SPI_GETCLIENTAREAANIMATION) == Some(false),
                 high_contrast: high_contrast(),
+                // "Transparency effects" in the Windows settings
+                reduced_transparency: enable_transparency() == Some(false),
                 // Windows has no "jump to the spot" setting (Shift+click jumps)
                 scroll_jump: false,
                 pointer: pointer_devices(),
@@ -63,6 +65,18 @@ fn system_u32(action: u32) -> Option<u32> {
 fn apps_use_light_theme() -> Option<bool> {
     let key = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
     let name = to_wide("AppsUseLightTheme");
+    let mut value: u32 = 0;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: both strings end with a NUL; `value` has room for `size` bytes.
+    let status = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, null_mut(), (&raw mut value).cast::<c_void>(), &mut size) };
+    (status == 0).then_some(value != 0)
+}
+
+/// "Transparency effects" in the Windows settings (Personalization,
+/// Colors). Only the registry has it.
+fn enable_transparency() -> Option<bool> {
+    let key = to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let name = to_wide("EnableTransparency");
     let mut value: u32 = 0;
     let mut size = size_of::<u32>() as u32;
     // SAFETY: both strings end with a NUL; `value` has room for `size` bytes.

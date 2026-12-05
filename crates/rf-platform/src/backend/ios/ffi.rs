@@ -20,6 +20,7 @@ unsafe extern "C" {
     pub fn UIApplicationMain(argc: i32, argv: *mut *mut c_char, principal: Id, delegate: Id) -> i32;
     pub fn UIAccessibilityIsReduceMotionEnabled() -> Bool;
     pub fn UIAccessibilityDarkerSystemColorsEnabled() -> Bool;
+    pub fn UIAccessibilityIsReduceTransparencyEnabled() -> Bool;
     pub static UIKeyboardWillChangeFrameNotification: Id;
     pub static UIKeyboardWillHideNotification: Id;
     pub static UIKeyboardFrameEndUserInfoKey: Id;
@@ -28,6 +29,7 @@ unsafe extern "C" {
     pub static UITextFieldTextDidChangeNotification: Id;
     pub static UIAccessibilityReduceMotionStatusDidChangeNotification: Id;
     pub static UIAccessibilityDarkerSystemColorsStatusDidChangeNotification: Id;
+    pub static UIAccessibilityReduceTransparencyStatusDidChangeNotification: Id;
 }
 
 #[link(name = "Foundation", kind = "framework")]

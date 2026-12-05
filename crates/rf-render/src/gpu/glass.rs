@@ -18,8 +18,9 @@
 //!   (r g b, strength); `local` = adapt, highlight, shade, merge;
 //!   `transform` = the light in the plane (x, y), the number of shapes,
 //!   the profile (`Profile::code`); `offset` (the shader's `rest.x`) = the
-//!   specular of the flat top, `offset[1]` (`rest.y`) the presence;
-//!   `round_space` = the light in 3D (x y z);
+//!   specular of the flat top, `offset[1]` (`rest.y`) the presence,
+//!   `radius` (`rest.z`) the strength of the spill;
+//!   `round_space` = the light in 3D (x y z) and the reach of the spill;
 //!   `round_rest` = the glow (center x y, radius, strength; see
 //!   `Numbers::glow`);
 //! - one entry per shape: `bounds` = x0 y0 x1 y1, `round` = the radii
@@ -27,9 +28,11 @@
 //!
 //! A glass with `Glass::stats` whose backdrop was filtered in this frame
 //! (and is kept for the next, so its texture lives to the end of the
-//! frame) is measured: a [`KIND_GLASS_STATS`] instance for it goes into
-//! one pass at the end of the frame, a texel each in the first row of a
-//! small pool texture (`Frame::glass_stats`). The renderer copies the row
+//! frame) is measured: two [`KIND_GLASS_STATS`] instances for it go into
+//! one pass at the end of the frame, two texels each in the first row of
+//! a small pool texture (`Frame::glass_stats`): the luminance, and the
+//! colour that spills onto it (`crate::glass::spill_stats`; 0 for a glass
+//! that does not spill). The renderer copies the row
 //! back and gives the numbers with `take_glass_stats` once the GPU is
 //! done. A frame where no backdrop was filtered anew has no such pass.
 //!
@@ -52,8 +55,10 @@ pub const KIND_GLASS: u32 = 11;
 /// The numbers of what is behind a glass (`Glass::stats`): one texel of a
 /// small pool texture, which the renderer reads back. `uv[0]` is the index
 /// of an entry whose `bounds` is the box of the shapes in device pixels
-/// and whose `local.x` is the index of the glass's parameters; `uv[1]`
-/// its flags (`FLAG_MATRIX`). See `glass_stats` in `shaders/ui.frag`.
+/// and whose `local.x` is the index of the glass's parameters; `local.y`
+/// is 0 for the luminance and 1 for the colour that spills onto the
+/// glass, read `local.z` device pixels outside the box. `uv[1]` its flags
+/// (`FLAG_MATRIX`). See `glass_stats` in `shaders/ui.frag`.
 pub const KIND_GLASS_STATS: u32 = 12;
 
 /// The largest standard deviation of a blur pass for a reduced glass.
@@ -77,6 +82,9 @@ impl Builder {
         // inside a pixel covers a part of the pixel next to it)
         let room = numbers.merge * 0.25 + 1.0;
         let r = [r[0] - room, r[1] - room, r[2] + room, r[3] + room];
+        // (the colour that spills onto the glass is read further out)
+        let reach = numbers.spill[1];
+        let read = [r[0] - reach, r[1] - reach, r[2] + reach, r[3] + reach];
         // how long a logical pixel is on screen
         let s = if flat {
             scale
@@ -85,7 +93,7 @@ impl Builder {
             scale * sx.max(sy)
         };
         let corner = device_box(&r, &clip);
-        let Some(region) = backdrop_rect(corner, clip.bounds) else { return };
+        let Some(region) = backdrop_rect(if reach > 0.0 { device_box(&read, &clip) } else { corner }, clip.bounds) else { return };
         // (a filter graph in the glass's filter starts at the corner of its box)
         let corner_at = [corner[0] - region[0] as f32, corner[1] - region[1] as f32];
         let sigma = self.settings.blur_sigma;
@@ -97,7 +105,7 @@ impl Builder {
         let Some((behind, pic, pending, fresh)) = source else { return };
         let (x0, y0) = (region[0] as f32, region[1] as f32);
         let f = pic.factor();
-        if self.clips.len() + 3 + shapes.len() > u16::MAX as usize {
+        if self.clips.len() + 4 + shapes.len() > u16::MAX as usize {
             return;
         }
         let Some(param) = self.params([f, f, -x0 * f, -y0 * f], pic.texels(), [1.0, 1.0, -x0, -y0], behind.texels(), pending.as_ref()) else { return };
@@ -110,7 +118,8 @@ impl Builder {
             local: [n.adapt, n.highlight, n.shade, n.merge],
             transform: [n.light[0], n.light[1], shapes.len() as f32, n.profile.code()],
             offset: [n.flat, n.presence],
-            round_space: [n.light3[0], n.light3[1], n.light3[2], 0.0],
+            radius: n.spill[0],
+            round_space: [n.light3[0], n.light3[1], n.light3[2], n.spill[1]],
             round_offset: [n.glow[0], n.glow[1]],
             perspective: [n.glow[2], n.glow[3]],
             ..zero
@@ -127,9 +136,13 @@ impl Builder {
             && !self.fx.stats_keys.contains(&key)
         {
             let seen = device_box(&b, &clip);
-            self.clips.push(Clip { bounds: seen, local: [param as f32, 0.0, 0.0, 0.0], ..zero });
-            let instance = Instance { color0: UNTINTED, kind: KIND_GLASS_STATS, uv: [(self.clips.len() - 1) as u16, flags], ..Instance::default() };
-            self.fx.stats.push((instance, page(pic.slot)));
+            // (the spill is read half its reach out, in device pixels)
+            let out = n.spill[1] * 0.5 * s / scale;
+            for (i, spill) in [(0.0, 0.0), (1.0, if n.spill[0] > 0.0 { out } else { 0.0 })] {
+                self.clips.push(Clip { bounds: seen, local: [param as f32, i, spill, 0.0], ..zero });
+                let instance = Instance { color0: UNTINTED, kind: KIND_GLASS_STATS, uv: [(self.clips.len() - 1) as u16, flags], ..Instance::default() };
+                self.fx.stats.push((instance, page(pic.slot)));
+            }
             self.fx.stats_keys.push(key);
         }
         let local = if flat { 0 } else { KIND_LOCAL };

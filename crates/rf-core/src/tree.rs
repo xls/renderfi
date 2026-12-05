@@ -101,7 +101,7 @@ pub mod dirty {
     /// children differently.
     pub const CHILDREN: u8 = 16;
     /// A property that selectors look at changed (class, id, checked, an
-    /// attribute): [`Tree::selector_changes`] has its old value, so a frame
+    /// attribute): `Tree::selector_changes` has its old value, so a frame
     /// can restyle only the nodes some rule can see the change from.
     pub const ATTRS: u8 = 32;
     /// Only how the node's finished picture is put on screen changed

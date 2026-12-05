@@ -1522,6 +1522,7 @@ class RfAppEvent(_Struct):
         ("dark", RfBool32),
         ("reducedMotion", RfBool32),
         ("highContrast", RfBool32),
+        ("reducedTransparency", RfBool32),
         ("accentColor", ctypes.c_uint32),
         ("request", ctypes.c_uint64),
         ("text", ctypes.POINTER(ctypes.c_char)),
@@ -1686,6 +1687,7 @@ class RfTerminalFindInfo(_Struct):
 
 RfSkinSetting = ctypes.c_int32
 RF_SKIN_SETTING_GLASS_CLARITY = 0
+RF_SKIN_SETTING_GLASS_VARIANT = 1
 
 RfTreeEventType = ctypes.c_int32
 RF_TREE_EVENT_NONE = 0

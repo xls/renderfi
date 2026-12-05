@@ -36,7 +36,7 @@
 //!   The default look slides it in and out with CSS animations
 //!   (`drawer.open`, `drawer.closing`), which stop with reduced motion.
 //!   A push drawer keeps its size while it slides: its margin at the edge
-//!   it lies at moves (see [`measure_push`]), so its content keeps its
+//!   it lies at moves (see `measure_push`), so its content keeps its
 //!   layout and the content next to it moves aside.
 //!
 //! Parts: `drawer-handle` (a grip, shown with `handle`); the `backdrop`

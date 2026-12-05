@@ -1113,9 +1113,11 @@ export function domHost(canvas, gpu, options = {}) {
       // the pointing devices, for the UI's @media (pointer), (hover), (any-pointer), (any-hover)
       const pointers = ["(pointer: coarse)", "(pointer: fine)", "(hover: hover)", "(any-pointer: coarse)", "(any-pointer: fine)", "(any-hover: hover)"].map((q) => matchMedia(q));
       const pointerBits = () => pointers.reduce((bits, q, i) => bits | (q.matches ? 2 << i : 0), 1);
-      const appearance = () => x.rf_web_appearance(...queries.map((q) => (q.matches ? 1 : 0)), pointerBits());
+      // (less transparency: a browser that does not know the query says no)
+      const transparency = matchMedia("(prefers-reduced-transparency: reduce)");
+      const appearance = () => x.rf_web_appearance(...queries.map((q) => (q.matches ? 1 : 0)), pointerBits(), transparency.matches ? 1 : 0);
       appearance();
-      [...queries, ...pointers].forEach((q) => q.addEventListener("change", appearance));
+      [...queries, ...pointers, transparency].forEach((q) => q.addEventListener("change", appearance));
 
       // The app decides what a finger does (scroll, tap, pinch: renderfi's
       // touch.rs), so the browser does nothing with the canvas: no scroll,

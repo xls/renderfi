@@ -1581,7 +1581,9 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     let thickness: f32 = numbers.bounds.w;
     var x: f32 = 1.0;
     if (edge > 0.0) {
-        x = clamp(-dist / edge, 0.001, 1.0);
+        // (never nearer the edge than half a device pixel: no stairs on
+        // the edge, rf-render/src/glass.rs, `FOOTPRINT`)
+        x = clamp(max(-dist, 0.5 * g_len) / edge, 0.001, 1.0);
     }
     let hs: vec2f = glass_profile(numbers.transform.w, x);
     var s: f32 = 0.0;
@@ -1644,18 +1646,39 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
         let u: f32 = 1.0 - t * t;
         inner = 0.3 * touch.w * u * u * color.a;
     }
-    let lit: vec3f = min(mix(color.rgb, tint.rgb * color.a, amount) * shade + glow * shine + inner, vec3f(color.a));
+    // the colour next to a large glass spills onto its rim
+    // (rf-render/src/glass.rs, `spill_weight`)
+    var spilled: vec3f = vec3f(0.0);
+    var spill: f32 = 0.0;
+    let reach: f32 = numbers.round_space.w;
+    if (numbers.rest.z > 0.0 && -dist < reach) {
+        var outside: vec4f = glass_read(p + glass_shift(n, -reach, inv), e);
+        if ((flags & FLAG_MATRIX) != 0u) {
+            outside = color_matrix(outside, clips[index + 1u]);
+        }
+        spilled = min(outside.rgb / max(outside.a, 1e-4), vec3f(1.0));
+        let t: f32 = clamp(1.0 + dist / reach, 0.0, 1.0);
+        let chroma: f32 = max(max(spilled.r, spilled.g), spilled.b) - min(min(spilled.r, spilled.g), spilled.b);
+        spill = numbers.rest.z * t * t * chroma;
+    }
+    var mixed: vec3f = mix(color.rgb, tint.rgb * color.a, amount);
+    mixed = mix(mixed, spilled * color.a, spill);
+    let lit: vec3f = min(mixed * shade + glow * shine + inner, vec3f(color.a));
     return mix(below, vec4f(lit, color.a), cover);
 }
 
 // ---- the backdrop of a glass, in numbers (KIND_GLASS_STATS) -----------------
-// One texel per glass, in a small pool texture that the renderer reads back:
-// the mean luminance of the filtered backdrop over the glass's box (r) and
-// twice its standard deviation (g), from 8 x 8 reads at the centers of the
-// cells of the box (rf-render/src/glass.rs, `stats`). v_texel.x is the
-// index of an entry whose `bounds` is the box in device pixels and whose
-// `local.x` is the index of the glass's KIND_LAYER parameters (u_color is
-// its filtered backdrop); with FLAG_MATRIX the colour matrix follows them.
+// Two texels per glass, in a small pool texture that the renderer reads
+// back. The first (`local.y` 0): the mean luminance of the filtered
+// backdrop over the glass's box (r) and twice its standard deviation (g),
+// from 8 x 8 reads at the centers of the cells of the box
+// (rf-render/src/glass.rs, `stats`). The second (`local.y` 1): the colour
+// around the box that spills onto the glass, read `local.z` device pixels
+// outside it, premultiplied by how colourful it is (`spill_stats`; the
+// read back makes it straight again). v_texel.x is the index of an entry
+// whose `bounds` is the box in device pixels and whose `local.x` is the
+// index of the glass's KIND_LAYER parameters (u_color is its filtered
+// backdrop); with FLAG_MATRIX the colour matrix follows them.
 
 const KIND_GLASS_STATS: u32 = 12u;
 
@@ -1663,6 +1686,35 @@ fn glass_stats(flags: u32) -> vec4f {
     let area: Clip = clips[u32(v_texel.x)];
     let index: u32 = u32(area.local.x);
     let e: Clip = clips[index];
+    if (area.local.y > 0.5) {
+        let out_by: f32 = area.local.z;
+        if (out_by <= 0.0) {
+            return vec4f(0.0);
+        }
+        var total: vec3f = vec3f(0.0);
+        var weights: f32 = 0.0;
+        var chromas: f32 = 0.0;
+        let b: vec4f = area.bounds;
+        for (var i: i32 = 0; i < 4; i++) {
+            let t: f32 = (f32(i) + 0.5) / 4.0;
+            let along: vec2f = b.xy + (b.zw - b.xy) * t;
+            for (var k: i32 = 0; k < 4; k++) {
+                let at: vec2f = select(select(select(vec2f(b.z + out_by, along.y), vec2f(b.x - out_by, along.y), k == 2), vec2f(along.x, b.w + out_by), k == 1), vec2f(along.x, b.y - out_by), k == 0);
+                var c: vec4f = glass_read(at, e);
+                if ((flags & FLAG_MATRIX) != 0u) {
+                    c = color_matrix(c, clips[index + 1u]);
+                }
+                let sc: vec3f = min(c.rgb / max(c.a, 1e-4), vec3f(1.0));
+                let chroma: f32 = max(max(sc.r, sc.g), sc.b) - min(min(sc.r, sc.g), sc.b);
+                let w: f32 = chroma + 1e-3;
+                total += sc * w;
+                weights += w;
+                chromas += chroma;
+            }
+        }
+        let colourful: f32 = chromas / 16.0;
+        return vec4f(total / weights * colourful, colourful);
+    }
     var sum: f32 = 0.0;
     var sum2: f32 = 0.0;
     for (var j: i32 = 0; j < 8; j++) {

@@ -451,6 +451,11 @@ pub struct Appearance {
     pub reduced_motion: bool,
     /// The user asked for more contrast.
     pub high_contrast: bool,
+    /// The user asked for less transparency (macOS and iOS: Reduce
+    /// Transparency; Windows: transparency effects off; the web:
+    /// `prefers-reduced-transparency`). Linux and Android have no such
+    /// setting: false there.
+    pub reduced_transparency: bool,
     /// A click in a scroll bar's track jumps to the spot instead of paging
     /// (macOS: "Click in the scroll bar to: Jump to the spot"). Also on
     /// with `RF_SCROLLBAR_JUMP=1` on any system (`0` turns it off).

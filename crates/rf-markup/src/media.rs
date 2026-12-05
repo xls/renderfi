@@ -110,7 +110,7 @@ impl Default for PointerDevices {
     }
 }
 
-const SUPPORTED: &str = "supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, dynamic-range, video-dynamic-range, renderfi-mode, window-material, (--name) of @custom-media; joined with and, or, not and commas";
+const SUPPORTED: &str = "supported: width, height (min-/max- and the range form like (width >= 600px)), aspect-ratio, orientation, resolution (min-/max-, -webkit-device-pixel-ratio), prefers-color-scheme, prefers-contrast, prefers-reduced-motion, prefers-reduced-transparency, window-focus, forced-colors, hover, any-hover, pointer, any-pointer, color, scripting, update, dynamic-range, video-dynamic-range, renderfi-mode, window-material, (--name) of @custom-media; joined with and, or, not and commas";
 
 impl Default for Media {
     fn default() -> Self {
@@ -629,8 +629,10 @@ fn feature(text: &str, pos: Pos) -> Result<Media, Diagnostic> {
             "pointer" => Ok(Media::Not(Box::new(Media::Query(MediaQuery { pointer: Some(Pointer::None), ..q })))),
             "any-pointer" => Ok(Media::Not(Box::new(Media::Query(MediaQuery { any_pointer: PointerDevices::bit(Pointer::None), ..q })))),
             "prefers-reduced-motion" => leaf(MediaQuery { reduced_motion: Some(true), ..q }),
+            "prefers-reduced-transparency" => leaf(MediaQuery { reduced_transparency: Some(true), ..q }),
+            "window-focus" => Ok(Media::ALWAYS),
             "prefers-contrast" => Ok(Media::Not(Box::new(Media::Query(MediaQuery { contrast: Some(Contrast::NoPreference), ..q })))),
-            "monochrome" | "inverted-colors" | "forced-colors" | "prefers-reduced-transparency" | "prefers-reduced-data" | "scripting" => never(),
+            "monochrome" | "inverted-colors" | "forced-colors" | "prefers-reduced-data" | "scripting" => never(),
             "prefers-color-scheme" | "dynamic-range" | "video-dynamic-range" => Ok(Media::ALWAYS),
             n if n.len() > 2 && n.starts_with("--") => Ok(Media::Custom(text.trim().to_string())),
             _ => Err(diag(pos, format!("unsupported media feature '({name})'; {SUPPORTED}"))),
@@ -704,7 +706,18 @@ fn feature(text: &str, pos: Pos) -> Result<Media, Diagnostic> {
             "active" => never(),
             _ => bad("none or active"),
         },
-        "prefers-reduced-transparency" | "prefers-reduced-data" => match v.as_str() {
+        "prefers-reduced-transparency" => match v.as_str() {
+            "reduce" => leaf(MediaQuery { reduced_transparency: Some(true), ..q }),
+            "no-preference" => leaf(MediaQuery { reduced_transparency: Some(false), ..q }),
+            _ => bad("reduce or no-preference"),
+        },
+        // renderfi's: the window has the focus (Ui::set_page_state)
+        "window-focus" => match v.as_str() {
+            "inactive" => leaf(MediaQuery { window_inactive: Some(true), ..q }),
+            "active" => leaf(MediaQuery { window_inactive: Some(false), ..q }),
+            _ => bad("active or inactive"),
+        },
+        "prefers-reduced-data" => match v.as_str() {
             "no-preference" => Ok(Media::ALWAYS),
             "reduce" => never(),
             _ => bad("no-preference or reduce"),

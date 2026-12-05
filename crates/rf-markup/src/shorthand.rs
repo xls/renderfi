@@ -126,7 +126,7 @@ pub(crate) fn family_of(name: &str) -> Option<usize> {
 }
 
 /// Is `name` a longhand, physical or logical, of the shorthand `short`
-/// of the [`FAMILIES`]? (`border-inline-start-color` of `border-color`.)
+/// of the `FAMILIES`? (`border-inline-start-color` of `border-color`.)
 pub fn is_longhand_of(short: &str, name: &str) -> bool {
     if family_longhands(short).contains(&name) {
         return true;
@@ -146,7 +146,7 @@ pub fn family_longhands(name: &str) -> &'static [&'static str] {
     family_of(name).map_or(&[], |f| FAMILIES[f].1)
 }
 
-/// The shorthand of the [`FAMILIES`] whose physical longhand `name` is
+/// The shorthand of the `FAMILIES` whose physical longhand `name` is
 /// (`padding` for `padding-top`).
 pub fn family_shorthand(name: &str) -> Option<&'static str> {
     FAMILIES.iter().find(|(_, longhands)| longhands.contains(&name)).map(|(short, _)| *short)
@@ -1529,7 +1529,7 @@ pub(crate) fn expand_decl(d: &Declaration, out: &mut Vec<Declaration>) -> Expand
     r
 }
 
-/// The value of longhand `name` from a pending value (see [`PENDING`])
+/// The value of longhand `name` from a pending value (see `PENDING`)
 /// whose `var()`s (and `attr()`s ...) are now replaced. `None`: the
 /// shorthand cannot be read.
 pub fn resolve_pending(name: &str, pending: &str) -> Option<String> {

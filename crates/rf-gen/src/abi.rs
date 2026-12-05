@@ -152,7 +152,12 @@ pub fn c_check(spec: &Spec) -> String {
     o.push_str("#endif\n\n");
     for e in spec.enums() {
         for (n, v, _) in &e.values {
-            let _ = writeln!(o, "_Static_assert({n} == {v}, \"{n}\");");
+            if e.is_flags {
+                // a flag is used as the bits of a uint32_t (bit 31 is a negative int in the enum)
+                let _ = writeln!(o, "_Static_assert((uint32_t){n} == {v}u, \"{n}\");");
+            } else {
+                let _ = writeln!(o, "_Static_assert({n} == {v}, \"{n}\");");
+            }
         }
     }
     o.push_str("\nint rf_abi_check(void) { return 0; }\n");

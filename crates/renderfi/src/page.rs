@@ -27,10 +27,15 @@ impl Default for PageState {
 impl Ui {
     /// Tell the UI about its window's life. Markup reads it as
     /// `env.visible`, `env.focused` and `env.online`; the next update
-    /// writes the signals that changed. Cheap: nothing happens when the
-    /// state is the same.
+    /// writes the signals that changed. CSS reads the focus as `@media
+    /// (window-focus: active)` and `(window-focus: inactive)` (renderfi's,
+    /// not of the web): a skin's glass recedes in a window without the
+    /// focus. Cheap: nothing happens when the state is the same.
     pub fn set_page_state(&mut self, state: PageState) {
         self.page = state;
+        if self.look.window_inactive == state.focused {
+            self.set_look(crate::Look { window_inactive: !state.focused, ..self.look });
+        }
     }
 
     /// What [`Ui::set_page_state`] set last.

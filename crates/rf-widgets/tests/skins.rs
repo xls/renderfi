@@ -19,6 +19,11 @@ fn open(skin: Skin, scheme: Scheme) -> (Ui, Gallery) {
     ui.set_time(0.0);
     let mut g = demo::load(&mut ui, skin, scheme);
     g.settle(&mut ui);
+    // (small glass of Liquid Glass turns light or dark with its backdrop
+    // once it is measured, as a window shows it a frame or two after it opens)
+    if skin == Skin::LiquidGlass {
+        measure(&mut ui, &mut g);
+    }
     (ui, g)
 }
 
@@ -140,24 +145,35 @@ fn golden_gallery_per_skin_dark_and_light() {
             // the picture goes to out/golden for a look
             golden().check(&name).text("txt", &ui.dump_tree()).hash(&ui.render(w as u32, h as u32, 1.0)).finish();
             g.show_overlays(&mut ui);
+            if skin == Skin::LiquidGlass {
+                measure(&mut ui, &mut g);
+            }
             golden().check(&format!("{name}-overlays")).text("txt", &ui.dump_tree()).hash(&ui.render(w as u32, h as u32, 1.0)).finish();
         }
     }
 }
 
-/// Liquid Glass with tinted (clarity 0) and clear (clarity 1) glass, dark
-/// and light, with the overlays open (the dialog, toasts and a menu over
-/// the page: there the glass shows most). The default clarity is in the
+/// Liquid Glass with tinted (clarity 0) and clear (clarity 1) glass, and
+/// the Clear variant (`Setting::GlassVariant`), dark and light, with the
+/// overlays open (the dialog, toasts and a menu over the page: there the
+/// glass shows most). The default clarity of Regular glass is in the
 /// goldens above.
 #[test]
 fn golden_liquid_glass_tinted_and_clear() {
     let (w, h) = SIZE;
-    for clarity in [0.0, 1.0] {
+    for (variant, clarity) in [(0.0, Some(0.0)), (0.0, Some(1.0)), (1.0, None)] {
         for scheme in SCHEMES {
             let (mut ui, mut g) = open(Skin::LiquidGlass, scheme);
-            skin::set_setting(&mut ui, skin::Setting::GlassClarity, clarity);
+            skin::set_setting(&mut ui, skin::Setting::GlassVariant, variant);
+            if let Some(c) = clarity {
+                skin::set_setting(&mut ui, skin::Setting::GlassClarity, c);
+            }
             g.show_overlays(&mut ui);
-            let name = format!("skins-liquid-glass-{}-clarity-{clarity}", scheme.class());
+            measure(&mut ui, &mut g);
+            let name = match clarity {
+                Some(c) => format!("skins-liquid-glass-{}-clarity-{c}", scheme.class()),
+                None => format!("skins-liquid-glass-{}-clear", scheme.class()),
+            };
             golden().check(&name).text("txt", &ui.dump_tree()).hash(&ui.render(w as u32, h as u32, 1.0)).finish();
         }
     }
@@ -535,6 +551,9 @@ fn every_text_is_readable_in_every_skin_and_state() {
             assert_eq!(ui.focused(), Some(render), "{what}: the arrow keys come back to the Render tab");
             contrast(&mut ui, &format!("{what}, the Render tab chosen with the keys"), &mut bad);
             g.show_overlays(&mut ui);
+            if skin == Skin::LiquidGlass {
+                measure(&mut ui, &mut g);
+            }
             contrast(&mut ui, &format!("{what}, overlays"), &mut bad);
         }
     }
@@ -586,6 +605,7 @@ fn text_on_liquid_glass_is_readable_over_a_busy_page() {
             assert!(skin::set_setting(&mut ui, skin::Setting::GlassClarity, clarity));
             ui.set_stylesheet("busy", BUSY).unwrap();
             g.settle(&mut ui);
+            measure(&mut ui, &mut g);
             on_glass(&mut ui, &what, &mut bad);
             let chosen = [
                 ("the Render tab", tab_button(&ui, "Render")),
@@ -604,6 +624,7 @@ fn text_on_liquid_glass_is_readable_over_a_busy_page() {
             on_glass(&mut ui, &format!("{what}, the File menu"), &mut bad);
             escape(&mut ui, &mut g);
             g.show_overlays(&mut ui);
+            measure(&mut ui, &mut g);
             on_glass(&mut ui, &format!("{what}, overlays"), &mut bad);
         }
     }
@@ -649,9 +670,11 @@ fn the_glass_clarity_changes_all_glass() {
     skin::set_setting(&mut ui, skin::Setting::GlassClarity, 0.0);
     g.settle(&mut ui);
     let tinted = look(&mut ui, toolbar);
-    assert!(tinted.0 > middle.0 && tinted.1 < middle.1 && tinted.2 < middle.2 && tinted.3 > middle.3, "tinted glass: {tinted:?}, default {middle:?}");
+    // (the tool bar is small: its tint is auto, it follows the backdrop)
+    assert!(tinted.0 > middle.0 && tinted.1 < middle.1 && tinted.2 < middle.2, "tinted glass: {tinted:?}, default {middle:?}");
     assert_ne!(tinted.4, middle.4, "the blur follows the clarity");
-    assert!(look(&mut ui, side).0 > side_middle.0, "the sidebar follows too");
+    let side_tinted = look(&mut ui, side);
+    assert!(side_tinted.0 > side_middle.0 && side_tinted.3 > side_middle.3, "the sidebar follows too, its tint too: {side_tinted:?}, default {side_middle:?}");
 
     skin::set_setting(&mut ui, skin::Setting::GlassClarity, 1.0);
     g.settle(&mut ui);
@@ -1033,10 +1056,11 @@ fn the_glass_light_follows_the_tilt_of_the_device() {
     let (styled, all) = (ui.stats().styled, ui.context().tree().iter().count());
     assert!(styled > 0 && styled <= glass + 4 && styled * 20 < all, "only the glass is styled again: {styled} ({glass} glass, {all} nodes)");
     // a large tilt moves the light a little only
-    ui.set_time(1.0);
+    let t0 = ui.now() + 1.0;
+    ui.set_time(t0);
     ui.set_device_tilt(Some([80.0, -80.0]));
     for i in 0..40 {
-        ui.set_time(1.0 + i as f64 * 0.05);
+        ui.set_time(t0 + i as f64 * 0.05);
         ui.update(w, h);
     }
     assert!(lights(&mut ui).iter().all(|&(a, e)| near(a, -65.0) && near(e, 30.0)), "{:?}", lights(&mut ui));
@@ -1170,4 +1194,189 @@ fn the_liquid_glass_skin_materializes_dialogs_and_menus() {
         let menu_in = presence_frames(&mut ui, &mut g, popup, 20);
         assert!(menu_in[0] < 0.5 && menu_in.windows(2).all(|w| w[1] >= w[0] - 1e-6) && *menu_in.last().unwrap() == 1.0, "reduced {reduced}: {menu_in:?}");
     }
+}
+
+// ---- Liquid Glass: Regular and Clear, less transparency, a window without focus ----
+
+/// Every glass of the next frame (also the overlays').
+fn all_glass(ui: &mut Ui) -> Vec<rf_render::Glass> {
+    let (w, h) = SIZE;
+    ui.update(w, h);
+    let flat = ui.display_list().flatten();
+    flat.cmds.iter().filter_map(|c| if let renderfi::Cmd::Glass(g) = c { Some((**g).clone()) } else { None }).collect()
+}
+
+/// The nodes with the glass material.
+fn glass_nodes(ui: &Ui) -> Vec<renderfi::NodeId> {
+    ui.context().tree().iter().filter(|n| matches!(ui.computed_text(n.id, "material").as_deref(), Some("liquid-glass"))).map(|n| n.id).collect()
+}
+
+/// Render twice: the CPU renderer measures what is behind the glass, and
+/// the second frame follows it (small glass of Regular turns light or dark).
+fn measure(ui: &mut Ui, g: &mut Gallery) {
+    let (w, h) = SIZE;
+    for _ in 0..2 {
+        let _ = ui.render(w as u32, h as u32, 1.0);
+        g.settle(ui);
+    }
+}
+
+/// The glass of the node `n` in the next frame.
+fn glass_of(ui: &mut Ui, n: renderfi::NodeId) -> rf_render::Glass {
+    all_glass(ui).into_iter().find(|g| g.cache == Some(n.0)).unwrap_or_else(|| panic!("no glass drawn for {}", rf_testkit::describe(ui, n)))
+}
+
+/// The alpha of the background color of `n`.
+fn fill_alpha(ui: &Ui, n: renderfi::NodeId) -> u32 {
+    match ui.computed(n, "background-color") {
+        Some(Value::Color(c)) => c >> 24,
+        v => panic!("background-color: {v:?}"),
+    }
+}
+
+/// Regular and Clear (`Setting::GlassVariant`) are never mixed: with
+/// either, every glass of the gallery (the overlays open) has the look of
+/// that variant and none of the other. Regular: small parts with
+/// `glass-tint: auto` and shadows that follow the backdrop. Clear: no
+/// part adapts (a tint of its own, no adapt, the shadow as written), the
+/// fill is the dimming layer and the text is white. A node that sets the
+/// variable below the root changes nothing.
+#[test]
+fn the_glass_variants_are_never_mixed() {
+    for scheme in SCHEMES {
+        let (mut ui, mut g) = open(Skin::LiquidGlass, scheme);
+        g.show_overlays(&mut ui);
+        // (the node, its glass-tint and its glass-shadow)
+        let looks = |ui: &Ui| -> Vec<(String, String, String)> {
+            glass_nodes(ui)
+                .into_iter()
+                .map(|n| {
+                    let text = |p: &str| ui.computed_text(n, p).unwrap_or_default();
+                    (rf_testkit::describe(ui, n), text("glass-tint"), text("glass-shadow"))
+                })
+                .collect()
+        };
+        // Regular (the default)
+        let regular = looks(&ui);
+        assert!(regular.len() > 8, "{scheme:?}: {regular:?}");
+        assert!(regular.iter().any(|l| l.1 == "auto"), "{scheme:?}: small parts flip: {regular:?}");
+        assert!(regular.iter().all(|l| l.2 != "none"), "{scheme:?} regular: the shadows adapt: {regular:?}");
+        // Clear
+        assert!(skin::set_setting(&mut ui, skin::Setting::GlassVariant, 1.0));
+        g.settle(&mut ui);
+        let clear = looks(&ui);
+        assert_eq!(clear.len(), regular.len());
+        for l in &clear {
+            assert!(l.1 != "auto" && l.2 == "none", "{scheme:?} clear: nothing adapts: {l:?}");
+        }
+        let glass = all_glass(&mut ui);
+        assert!(glass.iter().all(|g| g.adapt == 0.0), "{scheme:?} clear: no glass adapts");
+        let sidebar = ui.select(".sidebar").unwrap()[0];
+        assert_eq!(ui.computed(sidebar, "background-color"), Some(Value::Color(0x7A00_0000)), "{scheme:?}: the dimming layer");
+        let row = descendant(&ui, sidebar, "tree-row");
+        assert_eq!(ui.computed(row, "color"), Some(Value::Color(0xFFFF_FFFF)), "{scheme:?}: white content on Clear glass");
+        // back to Regular, and a subtree that asks for Clear: nothing changes
+        assert!(skin::set_setting(&mut ui, skin::Setting::GlassVariant, 0.0));
+        ui.set_css_var(sidebar, "--rf-glass-variant", Some("clear")).unwrap();
+        g.settle(&mut ui);
+        assert_eq!(looks(&ui), regular, "{scheme:?}: one variant for the whole UI");
+    }
+}
+
+/// Small parts of Regular glass turn light or dark with their backdrop,
+/// and their text follows: over a black page a segmented control is dark
+/// glass with light text, over a white page light glass with dark text.
+/// Large glass (the sidebar) does not flip.
+#[test]
+fn small_regular_glass_flips_and_its_text_follows() {
+    for scheme in SCHEMES {
+        let (mut ui, mut g) = open(Skin::LiquidGlass, scheme);
+        let root = ui.context().root().unwrap();
+        let segmented = all_of(&ui, root, "segmented")[1];
+        let segment = all_of(&ui, segmented, "segment")[0];
+        let sidebar = ui.select(".sidebar").unwrap()[0];
+        let luminance = |c: Option<Value>| match c {
+            Some(Value::Color(c)) => 0.2126 * ((c >> 16) & 0xFF) as f32 + 0.7152 * ((c >> 8) & 0xFF) as f32 + 0.0722 * (c & 0xFF) as f32,
+            v => panic!("{v:?}"),
+        };
+        for (page, dark) in [("#000000", true), ("#ffffff", false), ("#000000", true)] {
+            ui.set_stylesheet("page", &format!("#root, .body, .page, .card {{ background-color: {page} }}")).unwrap();
+            measure(&mut ui, &mut g);
+            let flipped = ui.select(":glass-dark").unwrap();
+            assert_eq!(flipped.contains(&segmented), dark, "{scheme:?} over {page}");
+            let text = luminance(ui.computed(segment, "color"));
+            assert!(if dark { text > 200.0 } else { text < 60.0 }, "{scheme:?} over {page}: the text follows: {text}");
+            assert!(!flipped.contains(&sidebar), "{scheme:?}: the sidebar does not flip");
+        }
+    }
+}
+
+/// Text on both variants is readable over a busy page, at every clarity
+/// (Clear does not follow the clarity; it is checked at each anyway),
+/// with the backdrop measured (small Regular glass turned light or dark).
+#[test]
+fn both_glass_variants_are_readable_over_a_busy_page() {
+    let mut bad = Vec::new();
+    for variant in [0.0, 1.0] {
+        for clarity in [0.0, 0.5, 0.7, 1.0] {
+            for scheme in SCHEMES {
+                let what = format!("liquid-glass {} variant {variant} at clarity {clarity} over a busy page", scheme.class());
+                let (mut ui, mut g) = open(Skin::LiquidGlass, scheme);
+                assert!(skin::set_setting(&mut ui, skin::Setting::GlassVariant, variant));
+                assert!(skin::set_setting(&mut ui, skin::Setting::GlassClarity, clarity));
+                ui.set_stylesheet("busy", BUSY).unwrap();
+                measure(&mut ui, &mut g);
+                on_glass(&mut ui, &what, &mut bad);
+                g.show_overlays(&mut ui);
+                measure(&mut ui, &mut g);
+                on_glass(&mut ui, &format!("{what}, overlays"), &mut bad);
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} texts on glass are hard to read:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// With less transparency (the system's Reduce Transparency) the glass is
+/// frostier: more blur, a fill that is not thinner, no refraction and no
+/// color fringe. In Regular and in Clear.
+#[test]
+fn less_transparency_makes_the_glass_frostier() {
+    for variant in [0.0, 1.0] {
+        let (mut ui, mut g) = open(Skin::LiquidGlass, Scheme::Dark);
+        assert!(skin::set_setting(&mut ui, skin::Setting::GlassVariant, variant));
+        g.settle(&mut ui);
+        let root = ui.context().root().unwrap();
+        let toolbar = descendant(&ui, root, "toolbar");
+        let blur = |g: &rf_render::Glass| g.filter.iter().find_map(|op| if let rf_render::effect::FilterOp::Blur(s) = op { Some(*s) } else { None }).unwrap_or(0.0);
+        let before = glass_of(&mut ui, toolbar);
+        let fill_before = fill_alpha(&ui, toolbar);
+        assert!(before.refraction > 0.0);
+        ui.set_reduced_transparency(true);
+        g.settle(&mut ui);
+        let after = glass_of(&mut ui, toolbar);
+        assert_eq!((after.refraction, after.dispersion), (0.0, 0.0), "variant {variant}: no refraction");
+        assert!(blur(&after) > blur(&before), "variant {variant}: more blur: {} from {}", blur(&after), blur(&before));
+        assert!(fill_alpha(&ui, toolbar) >= fill_before, "variant {variant}: the fill is not thinner");
+        ui.set_reduced_transparency(false);
+        g.settle(&mut ui);
+        assert_eq!(glass_of(&mut ui, toolbar).refraction, before.refraction);
+    }
+}
+
+/// In a window that does not have the focus the glass recedes: its light
+/// is weaker and its fill thicker. It comes back with the focus.
+#[test]
+fn the_glass_recedes_in_a_window_without_the_focus() {
+    let (mut ui, mut g) = open(Skin::LiquidGlass, Scheme::Dark);
+    let root = ui.context().root().unwrap();
+    let toolbar = descendant(&ui, root, "toolbar");
+    let look = |ui: &mut Ui| (glass_of(ui, toolbar).highlight, fill_alpha(ui, toolbar));
+    let active = look(&mut ui);
+    ui.set_page_state(renderfi::PageState { focused: false, ..renderfi::PageState::default() });
+    g.settle(&mut ui);
+    let inactive = look(&mut ui);
+    assert!(inactive.0 < active.0 * 0.7 && inactive.1 > active.1, "it recedes: {inactive:?} from {active:?}");
+    ui.set_page_state(renderfi::PageState::default());
+    g.settle(&mut ui);
+    assert_eq!(look(&mut ui), active);
 }

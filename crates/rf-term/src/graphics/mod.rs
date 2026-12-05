@@ -7,7 +7,7 @@
 //! text scrolls (see `screen/images.rs`).
 //!
 //! Pixels are not decoded here. A new image comes out as a [`Payload`]
-//! from [`Graphics::take_new`]; the app decodes it where it likes (vterm
+//! from [`Graphics::take_events`] (`Event::New`); the app decodes it where it likes (vterm
 //! does it on renderfi's worker threads). Encoded payloads go through an
 //! `rf_image::Registry` that has [`RawDecoder`] added, so PNG, JPEG and the
 //! other rf-image formats, raw RGB/RGBA and zlib-compressed data all decode

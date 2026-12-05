@@ -7,7 +7,7 @@
 //!   cargo run --release -p web-3d --bin web-3d-views   # the native window
 //!
 //! scripts/test_web.sh draws the views with WebGPU and compares them with
-//! rf-vulkan's picture (web/tests/scene3d.mjs, examples/reference.rs).
+//! rf-vulkan's picture (web/tests/scene3d.mjs, examples/web_3d_reference.rs).
 
 use rf_app::{AppWindow, Flow};
 use rf_render::gpu::RenderTargets;

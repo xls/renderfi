@@ -16,7 +16,7 @@ pub mod mime {
     pub const TEXT: &str = "text/plain;charset=utf-8";
     pub const HTML: &str = "text/html";
     pub const PNG: &str = "image/png";
-    /// Files and links, one URI per line (see [`DataItem::paths`]).
+    /// Files and links, one URI per line (see [`crate::DataItem::paths`]).
     pub const URI_LIST: &str = "text/uri-list";
 }
 

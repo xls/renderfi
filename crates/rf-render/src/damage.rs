@@ -478,7 +478,7 @@ fn hash_glass(h: &mut Hash128, glass: &crate::Glass) {
     h.f32s(glass.elevation, glass.thickness.unwrap_or(-1.0));
     h.u32s(glass.tint, glass.shapes.len() as u32);
     h.u32s(glass.profile.code() as u32, 0);
-    h.f32s(glass.presence, 0.0);
+    h.f32s(glass.presence, glass.spill.unwrap_or(-1.0));
     if let Some(g) = &glass.glow {
         h.f32s(g.at[0], g.at[1]);
         h.f32s(g.radius, g.strength);
@@ -736,11 +736,14 @@ impl Walk<'_> {
                     self.readers.push(Reader { cache: *cache, item: self.items.len() as u32, changed: true, reads_only: false });
                     self.push(h, (dx, dy), b);
                 }
-                // (a glass reads and writes like a backdrop)
+                // (a glass reads and writes like a backdrop; one that
+                // spills reads the colour around it too)
                 Cmd::Glass(glass) => {
                     let mut h = Hash128::seed(24);
                     hash_glass(&mut h, glass);
-                    let b = device_box(&at(&glass.bounds()), self.device(), scale);
+                    let (r, reach) = (glass.bounds(), glass.reach());
+                    let r = Rect::new(r.x - reach, r.y - reach, r.width + 2.0 * reach, r.height + 2.0 * reach);
+                    let b = device_box(&at(&r), self.device(), scale);
                     self.readers.push(Reader { cache: glass.cache, item: self.items.len() as u32, changed: true, reads_only: true });
                     self.push(h, (dx, dy), b);
                 }

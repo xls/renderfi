@@ -135,10 +135,13 @@ fn the_showcase_does_not_grow_from_round_to_round() {
     }
     // (the caches of text and glyphs keep to their budgets, so the heap
     // goes up and down by some MB from round to round; a leak adds to it
-    // in every round)
-    let grew = after[3] - after[0];
-    println!("the heap after the fourth round is {grew} bytes above the first ({} demos a round)", showcase::demos::DEMOS.len());
-    assert!(grew < 8 << 20, "the heap grew {grew} bytes in three rounds through the demos");
+    // in every round. The first round is a warm-up: the text layouts and
+    // the CPU glyph runs are not full after it and fill in the second, a
+    // jump of some 8 MB that happens once. So the fourth round is compared
+    // with the second.)
+    let grew = after[3] - after[1];
+    println!("the heap after the fourth round is {grew} bytes above the second ({} demos a round)", showcase::demos::DEMOS.len());
+    assert!(grew < 8 << 20, "the heap grew {grew} bytes in two rounds through the demos, after a round to warm up");
     // (five small ones per turn now: the headless platform's list of
     // windows, the add-ins' claims, one of the widgets)
     assert!(idle <= 8 * 120, "the loop at rest makes {idle} allocations in 120 turns");

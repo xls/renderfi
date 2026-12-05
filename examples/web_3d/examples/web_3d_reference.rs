@@ -7,7 +7,7 @@
 //!
 //!   view <name> <x0> <y0> <x1> <y1>
 //!
-//!   cargo run --release -p web-3d --example reference -- --pixels DIR
+//!   cargo run --release -p web-3d --example web_3d_reference -- --pixels DIR
 
 use rf_platform as pf;
 

@@ -420,7 +420,7 @@ enum NodeModel {
     Send(SendModel),
 }
 
-/// The app's half of the mixer. See the [module docs](self).
+/// The app's half of the mixer. See the docs of the module `engine`.
 pub struct Mixer {
     cfg: MixerConfig,
     tx: Producer<Cmd>,

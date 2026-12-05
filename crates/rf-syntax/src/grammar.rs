@@ -204,7 +204,7 @@ struct State {
 }
 
 /// A language for the tokenizer. Make one with [`Grammar::parse`]; the
-/// built-in ones come from [`crate::grammar`].
+/// built-in ones come from [`crate::grammar()`].
 #[derive(Debug)]
 pub struct Grammar {
     pub name: String,

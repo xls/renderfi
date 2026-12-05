@@ -21,7 +21,7 @@
 //! about 30 more (see [`available_locales`]). A tag the tables do not
 //! know falls back to its language and then to English.
 //!
-//! [`format`] is the one entry point that the C API and the markup
+//! [`format()`] is the one entry point that the C API and the markup
 //! expressions use: a kind, a locale, values and options as text.
 
 mod collate;
@@ -62,7 +62,7 @@ impl Width {
     pub const NAMES: &[(&'static str, Width)] = &[("long", Width::Long), ("short", Width::Short), ("narrow", Width::Narrow)];
 }
 
-/// What [`format`] makes.
+/// What [`format()`] makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FormatKind {
     /// `value` as Intl.NumberFormat writes it.
@@ -79,7 +79,7 @@ pub enum FormatKind {
     List,
 }
 
-/// One formatting job for [`format`].
+/// One formatting job for [`format()`].
 #[derive(Clone, Debug)]
 pub struct FormatRequest<'a> {
     pub kind: FormatKind,

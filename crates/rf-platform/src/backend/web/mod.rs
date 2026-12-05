@@ -557,10 +557,12 @@ pub mod exports {
     /// pointing devices as bits of `pointer`: 1 the page tells them (else
     /// a mouse), 2 `(pointer: coarse)`, 4 `(pointer: fine)`, 8
     /// `(hover: hover)`, 16 `(any-pointer: coarse)`, 32
-    /// `(any-pointer: fine)`, 64 `(any-hover: hover)`.
+    /// `(any-pointer: fine)`, 64 `(any-hover: hover)`; and less
+    /// transparency (`transparency`, `prefers-reduced-transparency`).
     #[unsafe(no_mangle)]
-    pub extern "C" fn rf_web_appearance(dark: u32, reduced_motion: u32, high_contrast: u32, pointer: u32) {
-        let appearance = Appearance { dark: dark != 0, reduced_motion: reduced_motion != 0, high_contrast: high_contrast != 0, pointer: pointer_devices(pointer), ..Appearance::default() };
+    pub extern "C" fn rf_web_appearance(dark: u32, reduced_motion: u32, high_contrast: u32, pointer: u32, transparency: u32) {
+        let appearance =
+            Appearance { dark: dark != 0, reduced_motion: reduced_motion != 0, high_contrast: high_contrast != 0, reduced_transparency: transparency != 0, pointer: pointer_devices(pointer), ..Appearance::default() };
         let changed = with(|s| {
             let changed = s.appearance != appearance;
             s.appearance = appearance;

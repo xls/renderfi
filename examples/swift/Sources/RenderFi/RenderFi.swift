@@ -1043,7 +1043,7 @@ public enum AppEventType: Int32 {
     case scaleChanged = 2
     /// window, focused: it got or lost the keyboard.
     case focusChanged = 3
-    /// dark, accentColor, reducedMotion, highContrast: the user changed the system's look.
+    /// dark, accentColor, reducedMotion, highContrast, reducedTransparency: the user changed the system's look.
     case appearanceChanged = 4
     /// window, x, y, text: files dropped where no node takes them (acceptFileDrops), their paths one per line.
     case fileDrop = 5
@@ -1196,6 +1196,8 @@ public struct TerminalFindFlags: OptionSet {
 public enum SkinSetting: Int32 {
     /// How clear the glass of RF_SKIN_LIQUID_GLASS is, from 0 (tinted: thick fills and frost, best for reading) to 1 (clear: thin fills, less blur, more refraction). The default, 0.7, is the Clear look of macOS 26. The variable --rf-glass-clarity.
     case clarity = 0
+    /// The variant of the glass of RF_SKIN_LIQUID_GLASS for the whole UI: 0 Regular (the default: it adapts to what is behind it, and small parts turn light or dark with it), 1 Clear (more transparent, no adaptive look, a dimming layer under white content; for glass over photos and video). The two are never mixed. The variable --rf-glass-variant (regular or clear).
+    case variant = 1
     /// The C value, for the C functions.
     public var c: RfSkinSetting { RfSkinSetting(rawValue: .init(truncatingIfNeeded: rawValue)) }
     /// The Swift value of a C value; nil for a value this version does not know.
