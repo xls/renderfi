@@ -447,6 +447,8 @@ const PROBES: &[Probe] = &[
         100.0,
         &["#b bl = 2", "#b pl = 6", "#b w = #bt w + 16", "#b h = #bt h + 6", "#bt x = 8", "#bt y = 3", "#c bl = 2", "#c w = #b w", "pixel 0 10 = 0x767676", "pixel 1 10 = 0xefefef", "pixel 3 10 = 0xefefef", "pixel 1 31 ~ 0xccddff 200"],
     ),
+    // in the dark color scheme a button has Chromium's dark ButtonFace, ButtonBorder and ButtonText
+    probe("button-dark.rfml", 300.0, 100.0, &["#b bg = 0x6b6b6b", "#b color = 0xffffff", "#b bl = 2", "pixel 0 10 = 0x6b6b6b", "pixel 4 10 = 0x6b6b6b"]),
     // a number input takes the font of a text input, not the widget's small monospace one (Chromium: the same size, 13.333px)
     probe("number-input-page-font.rfml", 500.0, 100.0, &["#n fs = #t fs", "#n fs = 20"]),
     // a number input shows its value as written ("5"), its text starts at the padding as in a text input

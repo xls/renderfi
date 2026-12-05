@@ -247,7 +247,7 @@ The rules are in [components.md](components.md). The work on the state of a comp
 
 ## The look of a browser
 
-The preset's sheet gives the page the look of a browser's blank page: black text on white, 16 px, blue underlined links, grey buttons. A button has Chromium's border, `2px outset`: it takes 2 px on each side, and while the page sets no border and no background of its own it is drawn as Chromium's theme draws it, a thin gray line at the edge. With a background or a border of the page the outset border shows, as in Chromium.
+The preset's sheet gives the page the look of a browser's blank page: black text on white, 16 px, blue underlined links, grey buttons. A button has Chromium's border, `2px outset`: it takes 2 px on each side, and while the page sets no border and no background of its own it is drawn as Chromium's theme draws it, a thin gray line at the edge. With a background or a border of the page the outset border shows, as in Chromium. In the dark color scheme (`color-scheme: dark`) a button has Chromium's dark colors: a #6b6b6b face and border and white text.
 It is the lowest sheet, so a rule of yours changes it. For the app's own theme (13 px text by default) write:
 
 ```html

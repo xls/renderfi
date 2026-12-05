@@ -2912,10 +2912,10 @@ fn block_display<'a>(values: impl Iterator<Item = &'a (Atom, Value)>) -> bool {
     values.filter(|(name, _)| *name == a::DISPLAY).last().is_some_and(|(_, v)| matches!(v, Value::Atom(d) if *d == a::BLOCK || *d == a::FLOW_ROOT))
 }
 
-/// The border of a button of the HTML preset: `2px outset` in this gray,
-/// over this background, as Chromium's `ButtonBorder` and `ButtonFace`.
-const UA_BUTTON_BORDER: u32 = 0xFF76_7676;
-const UA_BUTTON_FACE: u32 = 0xFFEF_EFEF;
+/// The border and the background of a button of the HTML preset
+/// (`2px outset`), as Chromium's `ButtonBorder` and `ButtonFace`: in the
+/// light color scheme, and in the dark one.
+const UA_BUTTON_COLORS: [(u32, u32); 2] = [(0xFF76_7676, 0xFFEF_EFEF), (0xFF6B_6B6B, 0xFF6B_6B6B)];
 
 /// A button that keeps the border and the background of the HTML preset
 /// (`2px outset`, see `html.rs`) and has `appearance: auto` is drawn as
@@ -2927,16 +2927,18 @@ fn themed_button(cs: &mut ComputedStyle) {
     let p = &cs.paint;
     let Some(d) = p.deco.as_deref() else { return };
     let plain = d.line == Line::Outset && d.sides == [Side::default(); 4] && d.layers.is_empty() && d.border_image.is_none();
-    if !plain || p.border_width != 2.0 || p.border_color != UA_BUTTON_BORDER || p.background != UA_BUTTON_FACE || p.gradient_to != 0 || cs.text.bits & TextStyle::BARE != 0 {
+    let colors = (p.border_color, p.background);
+    if !plain || p.border_width != 2.0 || !UA_BUTTON_COLORS.contains(&colors) || p.gradient_to != 0 || cs.text.bits & TextStyle::BARE != 0 {
         return;
     }
-    cs.paint.border_color = UA_BUTTON_FACE;
+    let (line, face) = colors;
+    cs.paint.border_color = face;
     cs.paint.border_current = false;
     if let Some(d) = cs.paint.deco.as_deref_mut() {
         d.line = Line::Solid;
         // (a focus ring of the page or the skin is an outline: it wins)
         if d.outline.is_none() {
-            d.outline = crate::deco::Outline { width: 1.0, offset: -1.0, color: UA_BUTTON_BORDER, line: Line::Solid };
+            d.outline = crate::deco::Outline { width: 1.0, offset: -1.0, color: line, line: Line::Solid };
         }
     }
 }
