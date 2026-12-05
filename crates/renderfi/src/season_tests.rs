@@ -44,7 +44,7 @@ fn steps_like_full_builds(page: &str, w: f32, h: f32, steps: &[Step]) {
 
 /// The ad among the episode cards: a button with `display: block` and an
 /// absolute tag in an aside with a width and an aspect ratio.
-const AD: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px sans-serif">
+const AD: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 14px sans-serif">
   <style>
     .ad { position: relative; overflow: hidden; width: 232px; aspect-ratio: 2 / 3 }
     .ad-body { position: relative; display: block; width: 100%; height: 100%; padding: 0; border: 0 }
@@ -88,7 +88,7 @@ fn a_block_button_updates_like_a_full_build() {
 /// foot has `margin-top: auto`, then a line of players that holds only
 /// a no-break space (`&nbsp;`, to keep its height). (A line height of
 /// 14 px stands for the height of a line of Chromium's font.)
-const PAPER: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px sans-serif">
+const PAPER: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 14px sans-serif">
   <style>
     .epc-paper { display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; width: 230px; height: 192.67px; padding: 12px 12px 8px; overflow: hidden }
     .epc-when, .epc-players { font-size: 12px; font-weight: 700; white-space: nowrap; line-height: 14px }
@@ -138,7 +138,7 @@ fn an_inline_flex_span_with_an_icon_first_sits_on_its_bottom() {
 
 /// A section title with its count: a `<small>` with `vertical-align: top`
 /// in an h2 with `line-height: 1`.
-const TITLE: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px sans-serif">
+const TITLE: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 14px sans-serif">
   <style>
     .section-title { font-size: 20px; font-weight: 900; line-height: 1; text-transform: uppercase; margin: 0 0 4px }
     .section-count { margin-left: 2px; vertical-align: top; font-size: 12px; font-weight: 700 }
@@ -206,7 +206,7 @@ const MONO: &[u8] = include_bytes!("../../../assets/fonts/NotoSansMono-Regular.t
 /// A list of families with a percentage (litty's `58%` in an answer line:
 /// its first family has no `%`, the second has it, for a few characters
 /// only, by `unicode-range`).
-const PERCENT: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 13px sans-serif">
+const PERCENT: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 13px sans-serif">
   <style>
     @font-face { font-family: Heb; src: url(fonts/heb.ttf) }
     @font-face { font-family: Punct; src: url(fonts/mono.ttf); unicode-range: U+21-25 }
@@ -266,7 +266,7 @@ fn a_family_list_updates_like_a_full_build() {
 
 /// The link of the sponsored card (`.ad.opb .ad-act { display: none }`)
 /// with its arrow icon, and the counts of a card under a hidden row.
-const HIDDEN: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px sans-serif">
+const HIDDEN: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 14px sans-serif">
   <style>.ad-act { display: none } .icon { width: 13px; height: 13px; display: inline-block }</style>
   <div id="text" style="padding: 10px">Watch it<span id="act" class="ad-act"><span>Visit </span><span id="arrow" class="icon"></span></span></div>
   <div id="row" style="display: none"><span id="item"><span id="users" class="icon"></span>4.2K</span></div>
@@ -307,7 +307,7 @@ fn hidden_nodes_update_like_a_full_build() {
 /// in a 152 px box; the same in a span and a div; empty block elements
 /// that are inline by default; litty's own link (a flex item of 40%,
 /// with an absolute ::after).
-const BLOCK_LINK: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const BLOCK_LINK: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <div style="width: 152px">
     <a id="mark" style="display: block" href="x"><svg id="wm" viewBox="0 0 319 52" width="100%" style="display: block"><path d="M0 0H319V52H0Z"/></svg></a>
     <span id="span" style="display: block"><svg viewBox="0 0 319 52" width="100%" style="display: block"><path d="M0 0H319V52H0Z"/></svg></span>
@@ -357,7 +357,7 @@ fn a_block_link_updates_like_a_full_build() {
 
 /// Spans with `display: block` in an h2 and a p (litty's level gate on
 /// /goodies: the lines of h2.lg-title, centred), and one between words.
-const BLOCK_SPANS: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 16px sans-serif">
+const BLOCK_SPANS: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 16px sans-serif">
   <style>.l { display: block } h2, p { margin: 0; width: 300px } h2 { line-height: 33px } p { line-height: 22px }</style>
   <h2 id="h"><span id="a" class="l">Get</span><span id="b" class="l">for it</span></h2>
   <p id="p"><span id="c" class="l">Opinions matter.</span><span id="d" class="l">Coins earn real prizes!</span></p>
@@ -414,7 +414,7 @@ fn block_spans_in_a_heading_update_like_a_full_build() {
 
 /// litty's layers on /season: a `display: contents` div that holds a
 /// fixed live region of 1 x 1 at -1, -1.
-const CONTENTS: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const CONTENTS: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <div style="height: 52px"></div>
   <div id="layers" style="display: contents"><div id="toast" style="position: fixed; left: -1px; top: -1px; width: 1px; height: 1px"></div><div id="note" style="height: 10px"></div></div>
 </body>"#;
@@ -437,7 +437,7 @@ fn the_dump_gives_a_contents_node_an_empty_box() {
 /// with 20 and 23 px side padding; litty's /goodies window foot (a
 /// button with 16 px padding and a 1 px border, one with 20 px padding,
 /// in 376 px).
-const FLEX1_PADDING: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const FLEX1_PADDING: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <style>
     * { box-sizing: border-box }
     .row { display: flex; width: 380px }
@@ -481,7 +481,7 @@ fn a_flex_1_box_updates_like_a_full_build() {
 /// An absolute child with no insets in a 44 x 44 grid with `place-items:
 /// center`, beside an in-flow icon (the screen-reader label of Play's
 /// result card); the same in a flex box.
-const ABS_IN_GRID: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const ABS_IN_GRID: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <style>
     .eye { display: grid; place-items: center; width: 44px; height: 44px }
     .eye2 { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px }
@@ -521,7 +521,7 @@ fn an_absolute_child_of_a_grid_updates_like_a_full_build() {
 
 /// litty's news deck: a bold "more" that starts with a space, after a
 /// span that ends with a word (13 px sans-serif).
-const LEADING_SPACE: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 13px/1.4 sans-serif">
+const LEADING_SPACE: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 13px/1.4 sans-serif">
   <p style="margin: 0"><span>Here is</span><b id="more"> …&nbsp;more</b></p>
   <p style="margin: 0"><span>Here is</span><b id="nosp">…&nbsp;more</b></p>
   <p style="margin: 0"><span>Here is</span><b id="sp"> more</b></p>
@@ -567,7 +567,7 @@ fn a_leading_space_updates_like_a_full_build() {
 
 /// Boxes under transforms: a turned box with a child, a scaled one, a
 /// card turned in 3D under a perspective (litty's book shelf on /play).
-const TURNED: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const TURNED: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <div id="still" style="position: absolute; left: 0; top: 300px; width: 30px; height: 30px"></div>
   <div id="turn" style="position: absolute; left: 10px; top: 10px; width: 100px; height: 50px; transform: rotate(90deg)"><div id="kid" style="width: 20px; height: 10px"></div></div>
   <div id="big" style="position: absolute; left: 200px; top: 10px; width: 40px; height: 20px; transform: scale(2)"></div>
@@ -618,7 +618,7 @@ fn turned_boxes_update_like_a_full_build() {
 }
 
 /// Texts with a line height that is not a whole number of pixels.
-const FRACTIONS: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 13px/1.4 sans-serif">
+const FRACTIONS: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 13px/1.4 sans-serif">
   <span id="line" style="display: block; font-size: 48px; line-height: .86; white-space: nowrap">FINALE</span>
   <p id="two" style="margin: 0; width: 60px">two lines here</p>
   <p id="after" style="margin: 0">after</p>
@@ -652,7 +652,7 @@ fn fractions_of_line_heights_update_like_a_full_build() {
 /// litty's carousel poster title on /play: a block span in an inline span
 /// in a block span, its words on one line (`white-space: nowrap`) wider
 /// than the box; the same with a div, and without the inline span.
-const FIT: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 48px sans-serif">
+const FIT: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 48px sans-serif">
   <span id="fit" style="display: block; width: 200px"><span style="font-size: 48px"><span id="line" style="display: block; line-height: .86; white-space: nowrap">FINALE NIGHT TONIGHT</span></span></span>
   <span id="fit2" style="display: block; width: 200px"><span style="font-size: 48px"><div id="div" style="line-height: .86; white-space: nowrap">FINALE NIGHT TONIGHT</div></span></span>
   <span id="fit3" style="display: block; width: 200px"><span id="line3" style="display: block; line-height: .86; white-space: nowrap">FINALE NIGHT TONIGHT</span></span>
@@ -691,7 +691,7 @@ fn a_block_in_an_inline_span_updates_like_a_full_build() {
 /// RFML's `<text>` in a page of the HTML preset (litty binds most texts
 /// with it), before a span: plain text, a bound `<text>`, a static
 /// `<text>`, a binding in plain text.
-const TEXT_ELEMENT: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 13px sans-serif">
+const TEXT_ELEMENT: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 13px sans-serif">
   <small id="a">Love Island <span id="sa">S7</span></small><br>
   <small id="b"><text>{"Love Island "}</text><span id="sb">S7</span></small><br>
   <small id="c"><text id="tc">Love Island </text><span id="sc">S7</span></small><br>
@@ -744,7 +744,7 @@ fn a_text_element_value_updates_like_a_full_build() {
 /// Inline-flex buttons with `gap: 6px` (litty's .btn): one that holds a
 /// block, one that holds a text; with and without an absolute ::after
 /// (the 44 px hit area of .btn-slim).
-const BTN_GAP: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const BTN_GAP: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <style>
     .btn { display: inline-flex; gap: 6px; padding: 0 16px; position: relative }
     .w { display: block; width: 48px; height: 10px }
@@ -796,7 +796,7 @@ fn an_inline_flex_span_with_a_block_is_as_wide_as_its_content() {
     assert_eq!((a.0, a.2, a.3), (0.0, 80.0, 10.0), "{a:?}");
     assert!(a.1 > 0.0 && a.1 + 10.0 < line, "on the baseline, above the descent: {a:?} {line}");
     assert_eq!((b.0, b.1 - a.1, b.2, b.3), (0.0, line, 80.0, 10.0), "{b:?}");
-    let ui = load(r#"<link rel="preset" href="html"><body style="margin: 0">
+    let ui = load(r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <div><span id="ib" style="display: inline-block; padding: 0 16px"><span style="display: block; width: 48px; height: 10px"></span></span></div>
   <div><span id="ig" style="display: inline-grid; padding: 0 16px"><span style="display: block; width: 48px; height: 10px"></span></span></div>
 </body>"#, 412.0, 900.0);
@@ -821,7 +821,7 @@ fn an_inline_flex_span_with_a_block_updates_like_a_full_build() {
 /// A button and a span with `display: inline-flex; width: 100%` in a
 /// 386 px block with 16 px side padding (litty's sheet footer, "Got
 /// it"); a span of 50% after a word.
-const PCT_INLINE: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const PCT_INLINE: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <div id="f" style="width: 386px; padding: 12px 16px; box-sizing: border-box">
     <button id="b" type="button" style="display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 54px; padding: 0 20px; border: none">Got it</button>
   </div>
@@ -869,7 +869,7 @@ fn an_inline_flex_box_with_a_width_in_percent_updates_like_a_full_build() {
 /// a 364 px box, before their picture: one lazy with no src, one whose
 /// src is not there, one whose picture comes later (200 x 100); a video
 /// and a canvas with width and height and the same CSS.
-const ATTR_RATIO: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const ATTR_RATIO: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <div id="box" style="width: 364px">
     <img id="a" alt="" width="240" height="240" loading="lazy" style="display: block; width: 40%; height: auto">
     <img id="b" alt="" width="240" height="240" src="nothing-here.webp" style="display: block; width: 40%; height: auto">
@@ -921,7 +921,7 @@ fn an_img_with_width_and_height_updates_like_a_full_build() {
 /// 200 px svgs with viewBox 0 0 100 100: a circle r 46 with a stroke of
 /// 5, one svg as it is and one rotated -90deg; a group with a stroked
 /// rect in the corner of a rotated svg.
-const SHAPE_BOX: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const SHAPE_BOX: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <div style="position: relative; width: 200px; height: 200px"><svg viewBox="0 0 100 100" style="position: absolute; inset: 0; width: 100%; height: 100%"><circle class="c1" cx="50" cy="50" r="46" fill="none" stroke="red" stroke-width="5"/></svg></div>
   <div style="position: relative; width: 200px; height: 200px"><svg viewBox="0 0 100 100" style="position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg)"><circle class="c2" cx="50" cy="50" r="46" fill="none" stroke="red" stroke-width="5"/></svg></div>
   <div style="width: 200px; height: 200px"><svg viewBox="0 0 100 100" style="display: block; width: 200px; height: 200px; transform: rotate(-90deg)"><g class="g"><rect class="r" x="0" y="0" width="20" height="10" stroke="red" stroke-width="4"/></g></svg></div>
@@ -944,7 +944,7 @@ fn the_dump_gives_an_svg_shape_its_fill_box_through_the_transforms() {
 
 /// inline-block and inline-flex divs with no text between them (WPT
 /// css-flexbox/inline-flex.html).
-const INLINE_RUN: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const INLINE_RUN: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <style>#t > div { width: 50px; height: 50px }</style>
   <div id="t" style="width: 120px"><div id="a" style="display: inline-block"></div><div id="b" style="display: inline-flex"><div style="flex: 1"></div></div><div id="c" style="display: inline-block"></div><div id="d"></div></div>
 </body>"#;
@@ -976,7 +976,7 @@ fn inline_level_siblings_update_like_a_full_build() {
 
 /// Buttons with `display: flex` and `display: block` in a div, and one in
 /// a flex column (WPT css-flexbox/gap-018.html).
-const BUTTON_FIT: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const BUTTON_FIT: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <div style="width: 400px">
     <button id="f" style="display: flex; border: 0; padding: 0 0 0 100px; height: 100px"></button>
     <button id="b" style="display: block; border: 0; padding: 0; width: auto">Go</button>
@@ -1011,7 +1011,7 @@ fn a_button_with_a_display_updates_like_a_full_build() {
 
 /// An absolutely positioned box with top 20 and bottom 10 in a 100 px
 /// box, and one with left and right in an rtl box (WPT css-align/abspos).
-const ABS_ALIGN: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const ABS_ALIGN: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <div id="cb" style="position: relative; width: 100px; height: 100px">
     <div id="a" style="position: absolute; top: 20px; bottom: 10px; align-self: center"><div id="in" style="width: 20px; height: 20px"></div></div>
   </div>
@@ -1046,7 +1046,7 @@ fn an_absolute_box_aligned_between_its_insets_updates_like_a_full_build() {
 }
 
 /// A block with justify-self in a 100 px block (WPT css-align/blocks).
-const BLOCK_JUSTIFY: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const BLOCK_JUSTIFY: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <div id="p" style="width: 100px">
     <div id="b" style="justify-self: center"><div style="width: 20px; height: 10px"></div></div>
   </div>
@@ -1075,7 +1075,7 @@ fn justify_self_on_a_block_updates_like_a_full_build() {
     steps_like_full_builds(BLOCK_JUSTIFY, 412.0, 900.0, &steps);
 }
 
-const MARGINS: &str = r##"<link rel="preset" href="html"><body style="margin: 0; font: 13px/1.3 sans-serif">
+const MARGINS: &str = r##"<link rel="preset" href="html" bindings><body style="margin: 0; font: 13px/1.3 sans-serif">
   <p id="p" style="margin: 0"><a id="a" href="#" style="margin: 0 20px 0 30px; padding: 3px 4px; border: 1px solid">link</a>after</p>
   <p id="q" style="margin: 0"><span id="plain">link</span></p>
 </body>"##;
@@ -1110,7 +1110,7 @@ fn a_click_in_the_margin_of_an_inline_box_misses_it() {
 /// A line clamp over text in inline children (litty's reel standfirst):
 /// spans, nested spans, a bold tail, a bound value, a `<text>`, and a box
 /// that is an atom of the line. `#one` is one line high.
-const CLAMP_INLINE: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px/1.4 sans-serif">
+const CLAMP_INLINE: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 14px/1.4 sans-serif">
   <style>.c { width: 200px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden } .s { line-clamp: 2; display: block; overflow: hidden; width: 200px }</style>
   <div id="one" style="width: 200px">x</div>
   <div id="a" class="c"><span id="a1">Nat promised to kiss Jack in a challenge no matter what. Episode 16 is where Sammi finds out what that means</span><b id="a2"> more</b></div>
@@ -1174,7 +1174,7 @@ fn a_line_clamp_over_inline_children_updates_like_a_full_build() {
 /// have lines of their own, with the clamp of their own).
 #[test]
 fn a_block_child_has_its_own_line_clamp() {
-    let page = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px/1.4 sans-serif">
+    let page = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 14px/1.4 sans-serif">
       <div id="one" style="width: 200px">x</div>
       <div id="w" style="width: 200px"><p id="p" style="margin: 0; line-clamp: 2; overflow: hidden">Nat promised to kiss Jack in a challenge no matter what. Episode 16 is where Sammi finds out what that means</p></div>
     </body>"#;
@@ -1187,7 +1187,7 @@ fn a_block_child_has_its_own_line_clamp() {
 /// takes whole numbers (CSS Values 4).
 #[test]
 fn number_properties_take_calc() {
-    let page = r#"<link rel="preset" href="html"><body style="margin: 0; --n: 2; font: 14px/1.4 sans-serif; --u: 3">
+    let page = r#"<link rel="preset" href="html" bindings><body style="margin: 0; --n: 2; font: 14px/1.4 sans-serif; --u: 3">
       <style>
         .c { width: 200px; display: block; overflow: hidden }
         #z1 { position: absolute; z-index: calc(5 + 1) } #z2 { position: absolute; z-index: calc(var(--n) + 4.4) } #z3 { position: absolute; z-index: calc(var(--n) * -2) }
@@ -1250,7 +1250,7 @@ fn number_properties_take_calc() {
 /// and is `auto`; the other tracks stay.
 #[test]
 fn grid_tracks_take_math() {
-    let page = r#"<link rel="preset" href="html"><body style="margin: 0; --w: 10px; --n: 1; font: 10px sans-serif">
+    let page = r#"<link rel="preset" href="html" bindings><body style="margin: 0; --w: 10px; --n: 1; font: 10px sans-serif">
       <style>
         .g { display: grid; width: 200px }
         .g > i { height: 5px }
@@ -1295,7 +1295,7 @@ fn grid_tracks_take_math() {
 /// property.
 #[test]
 fn webkit_names_of_standard_properties_are_read() {
-    let page = r#"<link rel="preset" href="html"><body style="margin: 0">
+    let page = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
       <style>
         #a { -webkit-box-decoration-break: clone; -webkit-box-shadow: 0 0 2px #000; -webkit-transform: rotate(1deg); -webkit-transform-origin: 0 0;
           -webkit-transition: opacity 1s; -webkit-animation: none; -webkit-border-radius: 4px; -webkit-filter: blur(1px); -webkit-hyphens: auto;
@@ -1316,7 +1316,7 @@ fn webkit_names_of_standard_properties_are_read() {
 /// it. An update gives the boxes of a full build.
 #[test]
 fn a_tail_past_a_line_clamp_has_its_real_size() {
-    let page = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px/1.4 sans-serif">
+    let page = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 14px/1.4 sans-serif">
       <style>.c { width: 200px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }</style>
       <div id="one" style="width: 200px">x</div>
       <div id="cut" class="c"><span id="w">Nat promised to kiss Jack in a challenge no matter what. Episode 16 is where Sammi finds out what that means</span><b id="t"> &#8230;&nbsp;more</b></div>
@@ -1345,7 +1345,7 @@ fn a_tail_past_a_line_clamp_has_its_real_size() {
 /// fit, the glyphs that leave no room for it go.
 #[test]
 fn a_line_clamp_cuts_only_what_the_ellipsis_needs() {
-    let page = r#"<link rel="preset" href="html"><body style="margin: 0; font: 14px/1.4 sans-serif">
+    let page = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 14px/1.4 sans-serif">
       <style>.c { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden }</style>
       <div id="a" class="c" style="width: 120px">aaa bbb ccc ddd eee fff</div>
       <div id="b" class="c" style="width: 120px">aaa bbb cccccc ddd eee fff</div>

@@ -478,7 +478,7 @@ What to do with the script of a web page, in this order:
 
 ## A checklist for porting a page
 
-1. Add `<link rel="preset" href="html">` as the first line (after the doctype).
+1. Add `<link rel="preset" href="html">` as the first line (after the doctype). In such a page a brace in the text is text, as in HTML: a code sample or JSON shows as written. When the page binds data in its text (JSX's `{user.name}`), write `<link rel="preset" href="html" bindings>`: then `{...}` in text is a binding, and a brace that is text is written `&#123;`. Bindings in attributes (`class={...}`, no quotes) work in both.
 2. Remove `<script>` elements, or port them ([script sections and JavaScript](#script-sections-and-javascript)). Turn every handler into an action: `onclick="..."` becomes `on-click="name"`.
 3. Close every element (`</li>`, `</p>`), and quote every attribute value.
 4. Load it. The errors name the line and column and say what to write instead.

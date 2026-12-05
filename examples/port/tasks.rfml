@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<link rel="preset" href="html">
+<link rel="preset" href="html" bindings>
 <html>
 <body>
   <!-- React's TaskItem, as it is in the JSX. It has no node of its own: each

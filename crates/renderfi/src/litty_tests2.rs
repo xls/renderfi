@@ -44,7 +44,7 @@ fn steps_like_full_builds(page: &str, w: f32, h: f32, steps: &[Step]) {
 
 /// An inline-flex span with a gap: a span "250", then the words
 /// " earned" (litty's invite count); the same without the space.
-const FLEX_TEXT: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 13px sans-serif">
+const FLEX_TEXT: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 13px sans-serif">
   <span id="a" style="display: inline-flex; gap: 4px"><span id="n">250</span> earned</span><br>
   <span id="b" style="display: inline-flex; gap: 4px"><span>250</span>earned</span><br>
   <span id="c" style="display: inline-flex; gap: 4px"> earned <span>250</span></span><br>
@@ -77,7 +77,7 @@ fn a_flex_item_of_words_updates_like_a_full_build() {
 /// Headings in a centred column, each at most 9em wide: a line break in
 /// the text with `white-space: pre-line`, `pre-wrap`, `pre`, a `<br>`, and
 /// the same text with `white-space: normal` (litty's contest intro).
-const BREAKS: &str = "<link rel=\"preset\" href=\"html\"><body style=\"margin: 0\">
+const BREAKS: &str = "<link rel=\"preset\" href=\"html\" bindings><body style=\"margin: 0\">
   <style>.col { display: flex; flex-direction: column; align-items: center; width: 412px } h1 { margin: 0; max-width: 9em; font: 900 36px sans-serif; text-align: center }</style>
   <div class=\"col\"><h1 id=\"line\" style=\"white-space: pre-line\">Season 7
 Episode 22</h1></div>
@@ -128,7 +128,7 @@ fn kept_line_breaks_update_like_a_full_build() {
 
 /// A story paragraph of litty: a `<repeat>` of runs in a 300 px `p`, the
 /// same runs written out, and in a `display: contents` span.
-const RUNS: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 16px sans-serif; width: 300px">
+const RUNS: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 16px sans-serif; width: 300px">
 <p id="p1"><span id="w1">Jack ended things. If you missed it, </span><span id="w2">we covered the plan for Jack</span><span id="w3"> after episode 15.</span></p>
 <p id="p2"><repeat each={runs}><span class="r">{item.text}</span></repeat></p>
 <p id="p3"><span style="display: contents"><span id="c1">Jack ended things. If you missed it, </span><span>we covered the plan for Jack</span><span> after episode 15.</span></span></p>
@@ -176,7 +176,7 @@ fn the_rows_of_a_repeat_in_a_paragraph_update_like_a_full_build() {
 
 /// A span that holds only an inline svg, a picture or an inline-block,
 /// in a grid and as a block; the same box with display: block.
-const STRUT: &str = r#"<link rel="preset" href="html"><body style="margin: 0">
+const STRUT: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0">
   <div style="display: grid; place-items: center; width: 200px; height: 100px"><span id="e" style="font-size: 48px; line-height: 1"><svg viewBox="0 0 10 10" width="40" height="40"><rect width="10" height="10"/></svg></span></div>
   <div><span id="f" style="display: block; font-size: 48px; line-height: 1"><svg viewBox="0 0 10 10" width="40" height="40"><rect width="10" height="10"/></svg></span></div>
   <div><span id="g" style="display: block; font-size: 48px; line-height: 1"><span style="display: inline-block; width: 40px; height: 40px"></span></span></div>
@@ -211,7 +211,7 @@ fn a_span_with_only_an_inline_box_updates_like_a_full_build() {
 
 /// Spans next to each other in a block, with no loose text between them:
 /// a price "Free" and " · Sold out", with spans, a link, and a `<text>`.
-const SOLD: &str = r#"<link rel="preset" href="html"><body style="margin: 0; font: 13px sans-serif">
+const SOLD: &str = r#"<link rel="preset" href="html" bindings><body style="margin: 0; font: 13px sans-serif">
   <p id="p"><span id="a1">Free</span><span id="b1"> · Sold out</span></p>
   <div id="d"><span id="a2">Free</span><span id="b2"> · Sold out</span></div>
   <div id="t"><span id="a3">Free</span><text id="b3">{" · Sold out"}</text></div>
