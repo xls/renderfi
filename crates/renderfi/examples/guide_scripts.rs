@@ -32,8 +32,7 @@ pub fn main() {
     assert_eq!(ui.get(b, "count"), Ok(Value::Int(25)));
     ui.take_warnings();
     ui.update(520.0, 160.0);
-    std::fs::create_dir_all("out/guide").ok();
-    ui.render_to_image("out/guide/scripts.png", &renderfi::ImageOptions::new(520, 160)).unwrap();
+    ui.render_to_image(&common::out_dir().join("scripts.png"), &renderfi::ImageOptions::new(520, 160)).unwrap();
 }
 
 // region: host

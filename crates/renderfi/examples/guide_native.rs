@@ -163,8 +163,7 @@ pub fn level_meter() -> Vec<String> {
 
     // what the widget sent: actions with event "emit" and a payload
     let sent: Vec<String> = actions.iter().filter(|a| a.event == "emit").map(|a| format!("{} {}", a.name, a.payload.as_str().unwrap_or(""))).collect();
-    std::fs::create_dir_all("out/guide").ok();
-    ui.render_to_image("out/guide/native.png", &renderfi::ImageOptions::new(360, 140)).expect("png");
+    ui.render_to_image(&common::out_dir().join("native.png"), &renderfi::ImageOptions::new(360, 140)).expect("png");
     assert!(ui.take_warnings().is_empty());
     sent
 }
@@ -331,8 +330,7 @@ pub fn masonry_and_text() -> (Rect, String) {
     ui.update(420.0, 220.0);
     // the caret area in window coordinates: give it to the platform window
     let ime = ui.ime_area().expect("the focused widget gave its caret");
-    std::fs::create_dir_all("out/guide").ok();
-    ui.render_to_image("out/guide/native_layout.png", &renderfi::ImageOptions::new(420, 220)).expect("png");
+    ui.render_to_image(&common::out_dir().join("native_layout.png"), &renderfi::ImageOptions::new(420, 220)).expect("png");
     assert!(ui.take_warnings().is_empty());
     (ime, ui.get(tag, "text").unwrap().as_str().unwrap_or("").to_string())
 }
@@ -470,8 +468,7 @@ pub fn deck() -> (f32, (f32, f32)) {
         ui.input(Input::PointerMove { x, y: 80.0 });
     }
     ui.update(360.0, 160.0);
-    std::fs::create_dir_all("out/guide").ok();
-    ui.render_to_image("out/guide/native_deck.png", &renderfi::ImageOptions::new(360, 160)).expect("png");
+    ui.render_to_image(&common::out_dir().join("native_deck.png"), &renderfi::ImageOptions::new(360, 160)).expect("png");
     let half_way = ui.with_native::<Deck, _>(ui.find("deck").unwrap(), |d, _| d.pos).unwrap();
     ui.input(Input::PointerUp { x: 225.0, y: 80.0, button: PointerButton::Primary });
 

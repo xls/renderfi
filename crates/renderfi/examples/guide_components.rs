@@ -24,8 +24,7 @@ pub fn main() {
     assert_eq!(on_action(&ui, &fake).as_deref(), Some("visit Mars, fourth planet"));
     stepper();
     assert_eq!(avatars(), (2, vec!["avatar".to_string()], Some(ComponentKind::Open)));
-    std::fs::create_dir_all("out/guide").ok();
-    ui.render_to_image("out/guide/components.png", &renderfi::ImageOptions::new(520, 240)).unwrap();
+    ui.render_to_image(&common::out_dir().join("components.png"), &renderfi::ImageOptions::new(520, 240)).unwrap();
 }
 
 // region: open
