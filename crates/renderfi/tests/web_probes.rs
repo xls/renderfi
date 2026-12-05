@@ -412,6 +412,8 @@ const PROBES: &[Probe] = &[
     // Enter in a field sends nothing when the form's default button is disabled (gap 611, the Litty port's probe;
     // Chromium: no submit event)
     probe("611-enter-past-a-disabled-submit.rfml", 300.0, 120.0, &["no warnings"]).then(enter_in_each_form),
+    // Enter in a form with no submit button submits it only when it has one text field (HTML's implicit submission)
+    probe("implicit-submission.rfml", 400.0, 200.0, &["no warnings"]).then(enter_without_a_button),
     // Enter in a form with an <input type="email"> submits it with no warning: the type's own pattern is no rule
     // of the page (gap 603, the Litty port's probe; Chromium: no console message)
     probe("603-form-submit-email-type-warns.rfml", 320.0, 120.0, &["no warnings"]).then(submit_email),
@@ -425,7 +427,8 @@ const PROBES: &[Probe] = &[
         400.0,
         200.0,
         &["#cb rect = 0 0 13 13", "#cb bl = 0", "#cb pl = 0", "#cbn w = 24", "#cbn h = 24", "#cbn bl = 2", "#cbn pl = 10", "#rn w = 13", "#rn h = 13", "#rn bl = 0", "#rnn w = 24", "#rnn h = 24", "#range bl = 2", "#range pl = 10", "#range h = 40", "#range w = 153", "#range y = #cb bottom", "#r2 w = 129", "#r2 h = 16", "#r2 x = 2"],
-    ),
+    )
+    .then(range_thumb_in_content),
     // form controls with display: block keep their own width (fit-content); a column flex box stretches them
     probe("form-control-block-width.rfml", 400.0, 300.0, &["#t x = 0", "#t w = #ti w", "#n w = #ni w", "#d w = #di w", "#s w = #si w", "#ta w = #tai w", "#t w < 300", "#fx w = 300"]),
     // a meter keeps low, high and optimum, and its bar has the colour of the region its value is in (Chromium's colours)
@@ -437,6 +440,13 @@ const PROBES: &[Probe] = &[
     ),
     // a modal dialog stays open on a press outside it (showModal; only closedby="any" closes it so)
     probe("dialog-press-outside.rfml", 400.0, 300.0, &["#keep w > 0", "#keep h > 0"]).then(press_outside_dialog),
+    // a button has Chromium's 2 px border: thin and gray in the theme, outset when the page gives a background
+    probe(
+        "button-border.rfml",
+        300.0,
+        100.0,
+        &["#b bl = 2", "#b pl = 6", "#b w = #bt w + 16", "#b h = #bt h + 6", "#bt x = 8", "#bt y = 3", "#c bl = 2", "#c w = #b w", "pixel 0 10 = 0x767676", "pixel 1 10 = 0xefefef", "pixel 3 10 = 0xefefef", "pixel 1 31 ~ 0xccddff 200"],
+    ),
     // a number input takes the font of a text input, not the widget's small monospace one (Chromium: the same size, 13.333px)
     probe("number-input-page-font.rfml", 500.0, 100.0, &["#n fs = #t fs", "#n fs = 20"]),
     // a number input shows its value as written ("5"), its text starts at the padding as in a text input
@@ -1217,14 +1227,57 @@ fn default_skin(ui: &mut Ui) {
 }
 
 /// The shown numbers of number-input-value-text.rfml: as written, not with
-/// three digits after the point.
+/// three digits after the point, and not shortened (`2.50`).
 fn number_texts(ui: &mut Ui, _: (f32, f32)) {
-    for (sel, want) in [("#n number-value", "5"), ("#q number-value", "0.25")] {
+    for (sel, want) in [("#n number-value", "5"), ("#q number-value", "0.25"), ("#z number-value", "2.50")] {
         let n = node(ui, sel).unwrap();
         assert_eq!(ui.get(n, "text").unwrap().as_str(), Some(want), "{sel}");
         // (the text starts at the padding: 1 px border and 4 px padding)
         let field = ui.context().node(n).unwrap().parent.unwrap();
         assert_eq!(ui.layout(n).unwrap().rect.x, ui.layout(field).unwrap().rect.x + 5.0, "{sel} starts at the padding");
+    }
+    // the form sends the value as written too
+    let form = node(ui, "#form").unwrap();
+    assert_eq!(ui.form_data(form), [("z".to_string(), "2.50".to_string())]);
+}
+
+/// The thumb of `#range` in 604-checkbox-range-box.rfml moves in the
+/// content box (inside the 2 px border and the 10 px padding), as in
+/// Chromium, at the lowest and at the highest value.
+fn range_thumb_in_content(ui: &mut Ui, (w, h): (f32, f32)) {
+    let range = node(ui, "#range").unwrap();
+    let r = ui.layout(range).unwrap().rect;
+    let (left, top, right, bottom) = (r.x + 12.0, r.y + 12.0, r.x + r.width - 12.0, r.y + r.height - 12.0);
+    for (value, at_end) in [(0.0, false), (100.0, true)] {
+        rf_widgets::slider::set_value(ui, range, value).unwrap();
+        ui.update(w, h);
+        let thumb = node(ui, "#range slider-thumb").unwrap();
+        let t = ui.layout(thumb).unwrap().rect;
+        assert!(t.x >= left - 0.01 && t.x + t.width <= right + 0.01 && t.y >= top - 0.01 && t.y + t.height <= bottom + 0.01, "value {value}: the thumb {t:?} is inside the content box {left} {top} {right} {bottom}");
+        let edge = if at_end { t.x + t.width - right } else { t.x - left };
+        assert!(edge.abs() < 0.01, "value {value}: the thumb {t:?} touches the end of the content box {left}..{right}");
+    }
+}
+
+/// Enter in each first field of implicit-submission.rfml: a submit only in
+/// the forms with one field that blocks implicit submission, or a submit
+/// button.
+fn enter_without_a_button(ui: &mut Ui, size: (f32, f32)) {
+    enter_and_expect(ui, size, &[("#one", Some("one")), ("#a1", None), ("#c1", Some("three")), ("#n1", None), ("#b1", Some("five"))]);
+}
+
+/// Focus each field, press Enter, and check the submit it sends.
+fn enter_and_expect(ui: &mut Ui, (w, h): (f32, f32), cases: &[(&str, Option<&str>)]) {
+    for &(sel, want) in cases {
+        let field = node(ui, sel).unwrap();
+        ui.focus(Some(field));
+        ui.update(w, h);
+        let mut a = ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: true, mods: renderfi::Modifiers::default() });
+        a.extend(ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: false, mods: renderfi::Modifiers::default() }));
+        ui.update(w, h);
+        a.extend(ui.take_actions());
+        let sent: Vec<&str> = a.iter().filter(|a| a.event == "submit").map(|a| &*a.name).collect();
+        assert_eq!(sent, want.into_iter().collect::<Vec<_>>(), "Enter in {sel}: {a:?}");
     }
 }
 
@@ -1239,18 +1292,8 @@ fn submit_email(ui: &mut Ui, (w, h): (f32, f32)) {
 
 /// Enter in each field of 611-enter-past-a-disabled-submit.rfml: no
 /// submit past a disabled default button; a submit in the other forms.
-fn enter_in_each_form(ui: &mut Ui, (w, h): (f32, f32)) {
-    for (sel, want) in [("#f", None), ("#f2", Some("sent2")), ("#f3", Some("sent3"))] {
-        let field = node(ui, sel).unwrap();
-        ui.focus(Some(field));
-        ui.update(w, h);
-        let mut a = ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: true, mods: renderfi::Modifiers::default() });
-        a.extend(ui.input(renderfi::Input::Key { key: renderfi::Key::Enter, pressed: false, mods: renderfi::Modifiers::default() }));
-        ui.update(w, h);
-        a.extend(ui.take_actions());
-        let sent: Vec<&str> = a.iter().filter(|a| a.event == "submit").map(|a| &*a.name).collect();
-        assert_eq!(sent, want.into_iter().collect::<Vec<_>>(), "Enter in {sel}: {a:?}");
-    }
+fn enter_in_each_form(ui: &mut Ui, size: (f32, f32)) {
+    enter_and_expect(ui, size, &[("#f", None), ("#f2", Some("sent2")), ("#f3", Some("sent3"))]);
 }
 
 /// The fields of 613-email-and-url-rules.rfml are valid as in Chromium;

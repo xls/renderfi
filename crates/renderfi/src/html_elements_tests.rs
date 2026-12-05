@@ -393,6 +393,43 @@ fn a_stopped_submit_shows_the_message_in_a_bubble() {
     assert_eq!(ui.next_frame_in(), None);
 }
 
+/// The web's setCustomValidity: the app's message makes a field
+/// :invalid whatever its value, stops a submit with the message in the
+/// bubble, and an empty message clears it.
+#[test]
+fn a_custom_validity_message_stops_the_submit() {
+    use crate::validity::CustomValidity;
+    let (mut ui, _) = load(r#"<link rel="preset" href="html"><body style="margin: 0"><form id="f" on-submit="go"><input id="u" name="u" value="ada"><p id="t">text</p><button id="b">Go</button></form></body>"#);
+    let u = id(&ui, "u");
+    assert!(ui.matches(u, ":valid").unwrap());
+    assert!(ui.set_custom_validity(u, &CustomValidity { message: "That name is taken." }));
+    assert_eq!(ui.custom_validity(u), "That name is taken.");
+    ui.update(600.0, 900.0);
+    assert!(ui.matches(u, ":invalid").unwrap() && !ui.matches(u, ":user-invalid").unwrap());
+    // a submit stops at the field: the focus and the bubble with the app's message
+    let a = click(&mut ui, "b");
+    assert!(!a.iter().any(|a| a.event == "submit"), "{a:?}");
+    ui.update(600.0, 900.0);
+    assert_eq!(ui.focused(), Some(u));
+    assert!(ui.matches(u, ":user-invalid").unwrap());
+    let bubble = ui.select("validation-bubble").unwrap();
+    assert_eq!(bubble.len(), 1);
+    assert_eq!(ui.get(bubble[0], "text").unwrap().as_str(), Some("That name is taken."));
+    // a new value does not clear it, as in a browser
+    ui.set(u, "text", "grace").unwrap();
+    ui.update(600.0, 900.0);
+    assert!(ui.matches(u, ":user-invalid").unwrap());
+    // an empty message does: the submit goes through
+    assert!(ui.set_custom_validity(u, &CustomValidity { message: "" }));
+    ui.update(600.0, 900.0);
+    assert!(ui.matches(u, ":user-valid").unwrap());
+    let a = click(&mut ui, "b");
+    assert!(a.iter().any(|a| &*a.name == "go" && a.event == "submit"), "{a:?}");
+    // only a field of the page takes a message
+    let t = id(&ui, "t");
+    assert!(!ui.set_custom_validity(t, &CustomValidity { message: "x" }));
+}
+
 /// Gap 603: a form whose empty fields have a pattern (the page's, or
 /// the one of `type="email"`) submits with no warning: an empty field
 /// that is not required is valid, as in a browser. (The Litty port's

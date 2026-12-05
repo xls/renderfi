@@ -180,6 +180,7 @@ RF_STRUCTURE_TYPE_CREDENTIAL_INFO = 101
 RF_STRUCTURE_TYPE_HAPTIC_INFO = 102
 RF_STRUCTURE_TYPE_BIOMETRIC_INFO = 103
 RF_STRUCTURE_TYPE_TOAST_INFO = 104
+RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO = 105
 
 RfInputType = ctypes.c_int32
 RF_INPUT_POINTER_MOVE = 0
@@ -537,6 +538,19 @@ class RfCssEnvInfo(_Struct):
         ("deviceTiltY", ctypes.c_float),
     ]
     _stype_ = RF_STRUCTURE_TYPE_CSS_ENV_INFO
+
+
+class RfCustomValidityInfo(_Struct):
+    """What rfSetCustomValidity sets on a field of the HTML preset (the web's setCustomValidity)."""
+    _fields_ = [
+        ("sType", RfStructureType),
+        ("pNext", ctypes.c_void_p),
+        ("message", ctypes.POINTER(ctypes.c_char)),
+        ("messageLength", ctypes.c_size_t),
+    ]
+    _stype_ = RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO
+    _strings_ = ("message",)
+    __setattr__ = _Struct._set_field
 
 
 class RfScrollToIndexInfo(_Struct):
@@ -3687,6 +3701,7 @@ _SIGNATURES = {
     "rfSetTextContrast": (RfResult, [RfContext, ctypes.c_float]),
     "rfSetClipboardKeys": (RfResult, [RfContext, RfBool32]),
     "rfFocus": (RfResult, [RfContext, RfNode]),
+    "rfSetCustomValidity": (RfResult, [RfContext, RfNode, ctypes.POINTER(RfCustomValidityInfo)]),
     "rfFinishAutofill": (RfResult, [RfContext, RfBool32]),
     "rfNextAction": (RfResult, [RfContext, ctypes.POINTER(RfAction)]),
     "rfRenderToImage": (RfResult, [RfContext, ctypes.POINTER(RfRenderToImageInfo), ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8)), ctypes.POINTER(ctypes.c_size_t)]),
@@ -6743,6 +6758,12 @@ class Node:
         ui = self.ui
         lib = ui.lib
         return _ok(lib, ui.handle, lib.rfFocus(ui.handle, self.handle), "rfFocus")
+
+    def set_custom_validity(self, pInfo):
+        """Set or clear the app's own validity message on a field of the HTML preset (an input, textarea or select, or the widget made of one), as the web's setCustomValidity: with a message the field is wrong whatever its value, matches :invalid (and :user-invalid once the user changed it or tried to submit), stops a submit of its form, and its bubble shows the message. An empty message clears it; a reset of the form keeps it. The same as Ui::set_custom_validity in Rust. RF_ERROR_INVALID_ARGUMENT when the node is no field of a page with the HTML preset. (rfSetCustomValidity)"""
+        ui = self.ui
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfSetCustomValidity(ui.handle, self.handle, ctypes.byref(pInfo)), "rfSetCustomValidity")
 
     def parent(self):
         """The parent of a node. Node 0 and RF_EMPTY for a root or a detached node. (rfGetParent)"""

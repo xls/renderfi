@@ -88,6 +88,12 @@ _Static_assert(offsetof(RfCssEnvInfo, keyboardSlideCurve) == 76, "offset of RfCs
 _Static_assert(offsetof(RfCssEnvInfo, hasDeviceTilt) == 92, "offset of RfCssEnvInfo.hasDeviceTilt");
 _Static_assert(offsetof(RfCssEnvInfo, deviceTiltX) == 96, "offset of RfCssEnvInfo.deviceTiltX");
 _Static_assert(offsetof(RfCssEnvInfo, deviceTiltY) == 100, "offset of RfCssEnvInfo.deviceTiltY");
+_Static_assert(sizeof(RfCustomValidityInfo) == 32, "size of RfCustomValidityInfo");
+_Static_assert(_Alignof(RfCustomValidityInfo) == 8, "alignment of RfCustomValidityInfo");
+_Static_assert(offsetof(RfCustomValidityInfo, sType) == 0, "offset of RfCustomValidityInfo.sType");
+_Static_assert(offsetof(RfCustomValidityInfo, pNext) == 8, "offset of RfCustomValidityInfo.pNext");
+_Static_assert(offsetof(RfCustomValidityInfo, message) == 16, "offset of RfCustomValidityInfo.message");
+_Static_assert(offsetof(RfCustomValidityInfo, messageLength) == 24, "offset of RfCustomValidityInfo.messageLength");
 _Static_assert(sizeof(RfScrollToIndexInfo) == 32, "size of RfScrollToIndexInfo");
 _Static_assert(_Alignof(RfScrollToIndexInfo) == 8, "alignment of RfScrollToIndexInfo");
 _Static_assert(offsetof(RfScrollToIndexInfo, sType) == 0, "offset of RfScrollToIndexInfo.sType");
@@ -1656,6 +1662,7 @@ _Static_assert(RF_STRUCTURE_TYPE_CREDENTIAL_INFO == 101, "RF_STRUCTURE_TYPE_CRED
 _Static_assert(RF_STRUCTURE_TYPE_HAPTIC_INFO == 102, "RF_STRUCTURE_TYPE_HAPTIC_INFO");
 _Static_assert(RF_STRUCTURE_TYPE_BIOMETRIC_INFO == 103, "RF_STRUCTURE_TYPE_BIOMETRIC_INFO");
 _Static_assert(RF_STRUCTURE_TYPE_TOAST_INFO == 104, "RF_STRUCTURE_TYPE_TOAST_INFO");
+_Static_assert(RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO == 105, "RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO");
 _Static_assert(RF_INPUT_POINTER_MOVE == 0, "RF_INPUT_POINTER_MOVE");
 _Static_assert(RF_INPUT_POINTER_DOWN == 1, "RF_INPUT_POINTER_DOWN");
 _Static_assert(RF_INPUT_POINTER_UP == 2, "RF_INPUT_POINTER_UP");

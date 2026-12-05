@@ -2437,11 +2437,11 @@ SVG filters are the Cargo feature `svg-filters`, on by default; a slim build wit
 
 The glass is computed on the GPU from the shape itself, in the same draw as the node. There is no displacement picture and no SVG filter. For each pixel the renderer knows the distance to the edge of the box and the direction of the edge. From these two numbers it knows the surface of the glass there: the glass is a slab with a flat top and a curved rim (the bezel). `glass-edge` is the width of the rim, `glass-thickness` the height of the glass, and `glass-profile` the shape of the rim in a cut through the glass. From the surface it makes:
 
-- **Refraction.** The rim is a lens. A ray from the eye goes into the glass, bends by Snell's law (glass has an index of 1.5) and reads the backdrop further inside. So a pixel of the rim shows what is further inside the box: what is under the outer edge is pressed into a thin band, and the rest of the rim shows a little of the backdrop magnified. The flat middle is clear. `glass-refraction` scales the bend: 1 is real glass, 0 is flat.
+- **Refraction.** The rim is a lens. A ray from the eye goes into the glass, bends by Snell's law (glass has an index of 1.5) and reads the backdrop further inside. So a pixel of the rim shows what is further inside the box: what is under the outer edge is pressed into a thin band, and the rest of the rim shows a little of the backdrop magnified. The flat middle is clear. On a capsule or a circle the rim is a wide band (see "The rim" below): it bends what is behind it toward the edge and the ends, like water, and the middle is clear. `glass-refraction` scales the bend: 1 is real glass, 0 is flat.
 - **Dispersion.** Blue bends a little more than red, as in real glass: a thin color fringe at the rim (`glass-dispersion`).
 - **Blur and saturation.** `backdrop-filter` is the filter of the glass: `blur()` and `saturate()` as for any backdrop. Without it the glass is clear, like a lens.
 - **A tint that adapts.** `glass-tint` moves the backdrop toward a color. `glass-adapt` makes the tint stronger where the backdrop is far from it. So a light glass stays light over a dark picture, and dark text on it stays readable. With `glass-tint: auto` the tint is light for a node with dark text and dark for a node with light text.
-- **Light.** A light shines on the curved rim. `glass-light-angle` says where it comes from and `glass-light-elevation` how high it is. Where the rim reflects the light to the eye there is a soft highlight: a low light puts it near the edge, a high light further inside. The silhouette glows too (the Fresnel effect: glass reflects more at a flat angle), most where the edge faces the light and a little on the far side. The light takes some color from what is around the glass (the blurred backdrop, read along the surface). `glass-highlight` is the strength of all of it.
+- **Light.** A light shines on the curved rim. `glass-light-angle` says where it comes from and `glass-light-elevation` how high it is. Where the rim reflects the light to the eye there is a soft highlight: a low light puts it near the edge, a high light further inside, and it fades toward the end of the rim, so the middle of the glass has no light. The silhouette glows too (the Fresnel effect: glass reflects more at a flat angle): a thin bright line on the edge, most where the edge faces the light and less on the far side, with a soft bloom a few pixels into the glass and half as far out of it. The light takes some color from what is around the glass (the blurred backdrop, read along the surface). `glass-highlight` is the strength of all of it.
 - **A shade.** The rim is darker on the side away from the light, and darker where it is steep, which makes the glass look thick (`glass-shade`).
 - **A glow.** A touch lights the glass from inside, from under the finger (`glass-glow`, see "A touch glows" below).
 - **Presence.** How much of the glass there is (`glass-presence`, see "Glass that comes and goes" below).
@@ -2451,10 +2451,10 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 |---|---|---|
 | `material` | `none`, `liquid-glass` | `none` |
 | `glass-refraction` | number 0 to 1: how much the rim bends, as a part of what real glass bends | `1` |
-| `glass-edge` | `auto` or a length: the width of the curved rim. At most half of the box's shorter side. `auto` is 1.25 times the thickness | `auto` |
+| `glass-edge` | `auto` or a length: the width of the curved rim. Never wider than the smallest corner radius (see "The rim"). `auto`: a band of 12px, on a large capsule or circle 0.35 of the radius if that is wider | `auto` |
 | `glass-profile` | `squircle` (rises fast at the edge and is flat early, like Apple's glass), `circle` (a quarter circle), `concave` (a bowl: high on the edge), `lip` (a squircle that turns into a bowl: a raised lip) | `squircle` |
-| `glass-thickness` | `auto` or a length: how high the glass is. Thicker glass bends more. `auto` is a quarter of the box's shorter side, from 4px to 24px | `auto` |
-| `glass-depth` | `auto` or a number: the factor of the glass's `blur()` and of the offsets and blur of its `box-shadow`. `auto` grows with the thickness: 1 at 12px, from 0.8 to 1.4. `1` keeps them as written | `auto` |
+| `glass-thickness` | `auto` or a length: how high the lens is. Thicker glass bends more. `auto` is twice the rim | `auto` |
+| `glass-depth` | `auto` or a number: the factor of the glass's `blur()` and of the offsets and blur of its `box-shadow`. `auto` grows with the size of the box (see "Size makes depth"), from 0.8 to 1.4. `1` keeps them as written | `auto` |
 | `glass-dispersion` | number 0 to 1 | `0.15` |
 | `glass-highlight` | number, 0 or more: the strength of the light | `0.6` |
 | `glass-light-angle` | angle, as for a gradient line: `0deg` is light from the top, `90deg` from the right | `-45deg` |
@@ -2475,13 +2475,15 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 
 Give the node a background that is transparent or nearly: the background is drawn over the glass. The shape is the box with `border-radius`. Each corner has its own radius; a corner with two radii (an ellipse) counts with the smaller one. A `clip-path` does not shape the glass.
 
-**Size makes thickness.** As in Apple's glass, a larger glass is a thicker, more substantial material. With the defaults:
+**The rim.** With `glass-edge: auto` the rim comes from the shape:
 
-- the thickness is a quarter of the box's shorter side, from 4px to 24px (a button of 32px: 8px; a bar of 52px: 13px; a sidebar: 24px);
-- the rim (`glass-edge: auto`) is 1.25 times the thickness, so a larger glass bends a wider band: the lens is stronger;
-- the blur of the backdrop and the box's own shadow grow with it (`glass-depth: auto`): `blur()` and the shadow's offsets and blur are multiplied by the square root of the thickness over 12px, from 0.8 to 1.4. A sidebar scatters the light more softly and floats higher over the page than a button.
+- on a capsule or a circle (a bar, a search field, a round button) it is the same band, or 0.35 of the radius on a large one: what is behind bends in one smooth arc toward the edge and the ends, as in iOS 26, and the middle is clear and straight. The bend fades out with no kink where the rim ends. With `glass-profile: circle` the glass is a rod: what is behind it is pulled and bent all over, the middle line is clear;
+- on a box whose corners are small next to its side (a dialog, a menu, a sidebar) it is a thin band of 12px (at most a quarter of the shorter side): only the edge bends;
+- a box between the two moves from the band to the radius as its corners grow.
 
-The skin's numbers are the ones for a glass of 12px (a bar some 48px high). Each part can set its own `glass-thickness`, `glass-edge` and `glass-depth`: a value that is set wins. A rim much thinner than the glass is thick would fold (it would show a mirrored band of the backdrop): the renderer bends such a rim less, so no size and no value folds.
+The rim, set or `auto`, is never wider than the smallest corner radius. Inside a rounded box the direction away from the edge jumps on the lines from the corners inward (where two sides are as near); a rim that reached them would show them as sharp diagonals, a diamond on a large dialog. Closer to the edge than the radius the direction turns smoothly, so a rim no wider than the corners has no crease. A box with square corners has no curved rim (it still blurs, tints and casts its shadow). A rim much thinner than the glass is thick would fold (it would show a mirrored band of the backdrop): the renderer bends such a rim less, so no size and no value folds.
+
+**Size makes depth.** As in Apple's glass, a larger glass is a more substantial material, but not a wider lens: the blur of the backdrop and the box's own shadow grow with it (`glass-depth: auto`). `blur()` and the shadow's offsets and blur are multiplied by the square root of a quarter of the box's shorter side (from 4px to 24px) over 12px, from 0.8 to 1.4. A sidebar scatters the light more softly and floats higher over the page than a button. The skin's numbers are the ones for a bar some 48px high. Each part can set its own `glass-thickness`, `glass-edge` and `glass-depth`: a value that is set wins.
 
 **What is behind the glass.** As in Apple's glass, the glass adapts to the content behind it. The renderer measures the blurred backdrop of each glass that needs it: its mean luminance and how much the luminance varies (the contrast: text and pictures vary, a plain page does not). On the GPU this is one small pass for all glass of a frame, and only when a backdrop was blurred anew; a few bytes come back to the CPU a frame or two later, with no wait. The CPU renderer measures the same numbers from its pixels. In the frame in which a glass comes, before any numbers, renderfi guesses them from the plain fills, gradients and pictures drawn behind it, so the first frame already shows the glass light or dark as it settles, with its shadow; the measured numbers follow. An idle UI does no work: a backdrop that does not change is not measured again.
 
@@ -2517,7 +2519,7 @@ The spill is in the one draw of the glass: the glass filters a slightly larger p
 
 The app sets `--light` from the pointer's place or from the sensor (`ui.set_css_var(root, "--light", Some("120deg"))`). A glass whose light turns or rises does not blur its backdrop again: only the one draw of the glass changes.
 
-**A touch glows.** On Apple's glass a touch lights the material from inside: the light starts under the finger, spreads over the element and onto the glass near it, then fades. `glass-glow` is the strength of that light; renderfi gives it a place and a size:
+**A touch glows.** On Apple's glass a touch lights the material from inside: the light starts under the finger, spreads over the element and onto the glass near it, then fades. Apple keeps it subtle: the Liquid Glass skin uses 0.3. `glass-glow` is the strength of that light; renderfi gives it a place and a size:
 
 - It starts where the primary button went down on the node (renderfi keeps the last press point; nothing is styled again when the pointer moves). With no recent press in the node it starts in its middle.
 - Its radius grows in 300ms, from a small spot to 1.5 times the distance to the node's farthest corner: past the node's edge.
@@ -2529,7 +2531,7 @@ A transition of `glass-glow` makes the fade. A new press in a glass that still g
 
 ```css
 .button { material: liquid-glass; transition: glass-glow 300ms ease-out }
-.button:active { glass-glow: 1 }
+.button:active { glass-glow: 0.3 }
 @media (prefers-reduced-motion: reduce) { .button { transition: glass-glow 100ms ease-out } }
 ```
 
@@ -2557,9 +2559,9 @@ The node's own background is not part of the glass: fade it as above. The blur i
 
 **Less transparency, and a window without the focus.** With the system's Reduce Transparency, Apple's glass is frostier; in a window that does not have the focus it recedes. Both are media features: `@media (prefers-reduced-transparency: reduce)` (blur and tint more, `glass-refraction: 0` and `glass-dispersion: 0`) and renderfi's `@media (window-focus: inactive)` (a weaker `glass-highlight`, a thicker tint or fill). See [@media](#media).
 
-**Clear or tinted.** The same way, one number can make all glass clearer or more frosted, like the Clear and Tinted choice of macOS 26. The Liquid Glass skin does this with `--rf-glass-clarity` (see [Skinning](skinning.md)): an `@property` of syntax `"<number>"`, and each fill, tint, `blur()`, `saturate()`, `glass-highlight` and `glass-refraction` is its value times a factor made from it with `calc()`. A fill reads `rgb(from #2a2a2c80 r g b / calc(alpha * var(--k)))`. Math works inside the filter functions too: `blur(calc(24px * var(--k)))`.
+**Clear or tinted.** The same way, one number can make all glass clearer or more frosted, like the three levels of glass of iOS 26 (More Clear, Default, More Tinted). The Liquid Glass skin does this with `--rf-glass-clarity` (1, 0.7 and 0; see [Skinning](skinning.md)): an `@property` of syntax `"<number>"`, and each fill, tint, `blur()`, `saturate()`, `glass-highlight` and `glass-refraction` is its value times a factor made from it with `calc()`. A fill reads `rgb(from #2a2a2c80 r g b / calc(alpha * var(--k)))`. Math works inside the filter functions too: `blur(calc(24px * var(--k)))`.
 
-**Glass that flows together.** `glass-merge` on a container makes its children with the material one glass. The renderer joins the shapes of the children with a smooth union. Two children that are closer than the length flow into each other like drops, and they part again when they move apart. Animate the children with `translate`, `scale` or the layout: the group takes each child's box where it is drawn in that frame.
+**Glass that flows together.** `glass-merge` on a container makes its children with the material one glass. The renderer joins the shapes of the children with a smooth union. Two children that are closer than the length flow into each other like drops, and they part again when they move apart. Animate the children with `translate`, `scale` or the layout: the group takes each child's box where it is drawn in that frame. Merging is for motion (a button that splits off a bar, two drops that pass): glass at rest is not a melted lump. Buttons that belong together sit on one capsule of glass, as in iOS 26.
 
 ```css
 .bar { glass-merge: 16px }

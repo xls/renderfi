@@ -776,9 +776,10 @@ impl FatmapRenderer {
         let shapes = glass.boxes(off, k);
         let numbers = glass.numbers(off, k, true);
         let Some(r) = shapes.iter().map(|s| [s[0], s[1], s[2], s[3]]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else { return };
-        // (a smooth union reaches a little out of the shapes, and the
-        // colour that spills onto the glass is read further out)
-        let room = numbers.merge * 0.25 + 1.0 + numbers.spill[1];
+        // (a smooth union reaches a little out of the shapes, so does the
+        // bloom of the rim, and the colour that spills onto the glass is
+        // read further out)
+        let room = numbers.merge * 0.25 + 1.0 + numbers.bloom[2] + numbers.reach;
         let r = Rect::new(r[0] - room, r[1] - room, r[2] - r[0] + 2.0 * room, r[3] - r[1] + 2.0 * room);
         // the pixels of the shapes to device pixels, and how long a
         // logical pixel is on screen

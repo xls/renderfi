@@ -33,14 +33,35 @@
 //! union `n` is the direction of the union, so shapes that flow together
 //! have one surface.
 //!
-//! # Size makes thickness
+//! # The rim
 //!
-//! A larger glass is a thicker one. Without a `thickness` it is a quarter
-//! of the shorter side of the smallest shape, from 4 to 24 pixels
-//! ([`thickness`]); without an `edge` the rim is 1.25 times the thickness
-//! (at most half of the shorter side). So a small button bends a little
-//! next to its edge and a sidebar bends a wide band. The blur and the
-//! shadow of a glass grow with it too ([`depth`]: the style side uses it).
+//! Without an `edge` the rim comes from the shape ([`edge`]). On a capsule
+//! or a circle (a bar, a search field, a round button) it is the band of
+//! [`BAND`] pixels, or [`CAPSULE_BAND`] of the radius on a large one:
+//! what is behind bends in one smooth arc toward the edge and the ends,
+//! like water, and the middle is clear and straight. On a box whose corners are small next to
+//! its side (a dialog, a menu, a sidebar) it is a thin band of [`BAND`]
+//! pixels (at most a quarter of the side). Shapes between the two move
+//! from one to the other. Without a `thickness` the lens is
+//! [`LENS_PER_EDGE`] times as high as the rim is wide. (The squircle
+//! of such a lens bends most next to the edge; the circle, a rod of glass,
+//! bends what is behind it across the whole capsule.)
+//!
+//! A larger glass is not a wider lens: it is a deeper one. [`thickness`]
+//! (a quarter of the shorter side, from 4 to 24 pixels) sets how far its
+//! blur and its shadow grow ([`depth`]: the style side uses it).
+//!
+//! # Creases
+//!
+//! Inside a rounded box the direction away from the edge jumps where two
+//! sides are as near: on a line from the center of each corner's circle
+//! inward. A rim wider than the corner's radius reaches that line, and a
+//! bend or a light that follows the direction shows it as a sharp
+//! diagonal (four of them make a diamond). Closer to the edge than the
+//! radius the direction turns smoothly. So the rim, set or derived, is
+//! never wider than the smallest corner of the shapes: a box with square
+//! corners has no curved rim at all. A capsule's middle line is no crease
+//! of this kind: the rim ends there, where the slope is 0.
 //!
 //! A rim much thinner than the glass is thick would fold: the read goes
 //! back toward the edge, and the rim shows a mirrored band. `refraction`
@@ -73,9 +94,11 @@
 //! 1. **Refraction**: a ray from the eye goes straight down into the glass
 //!    and bends at the surface by Snell's law (index [`ETA`] = 1.5). It
 //!    leaves the bottom `tan(angle in - angle out) * h * thickness` pixels
-//!    further inside ([`bent`]), times `refraction` (0 to 1). The flat
-//!    middle is clear; the rim shows what is further inside, pressed
-//!    together toward the edge.
+//!    further inside ([`bent`]), times `refraction` (0 to 1) and times
+//!    [`taper`] (the slope `s` is tapered too), so the bend ends with no
+//!    kink at the end of the rim. The
+//!    flat middle is clear; the rim shows what is further inside,
+//!    pressed together toward the edge.
 //! 2. **Dispersion**: blue bends more than red, as in real glass: red
 //!    reads with the index `1.5 * (1 - SPREAD * dispersion)`, blue with
 //!    `1.5 * (1 + SPREAD * dispersion)`.
@@ -93,13 +116,23 @@
 //!    degrees above the surface. The specular is the Phong term
 //!    `max(R.z, 0)^12` (R: the light reflected on the normal, z: toward
 //!    the eye), less what the flat top reflects, so the middle stays
-//!    clear. The rim is Schlick's Fresnel term `F0 + (1 - F0)(1 - N.z)^5`
+//!    clear; it fades as `(1 - x)^4` toward the end of the rim, so a rim
+//!    as wide as the glass (a capsule) has no line of light across its
+//!    middle. The rim is Schlick's Fresnel term `F0 + (1 - F0)(1 - N.z)^5`
 //!    (F0 = 0.04) above the flat top's F0: the silhouette glows, most
 //!    where it faces the light, less on the far side. Both are scaled by
 //!    `highlight`. Their colour is white mixed with the blurred backdrop
-//!    read along the normal ([`REFLECT`] times the thickness out): the
-//!    glass reflects what is around it. That is the same blurred picture,
-//!    so a light that moves blurs nothing again.
+//!    read along the normal ([`REFLECT`] times the thickness out), over
+//!    white where it is transparent: the glass reflects what is around
+//!    it. That is the same blurred picture,
+//!    so a light that moves blurs nothing again. The bright rim blooms:
+//!    a soft white [`bloom`] of [`BLOOM_LIGHT`] times `highlight` on the
+//!    edge falls off as `(1 - t)^2` over a few pixels into the glass and
+//!    half as far out of it ([`BLOOM_PER_EDGE`], [`BLOOM_WIDTH`]), as
+//!    bright as the rim where it faces the light ([`rim_facing`]). Out of
+//!    the shape the pixel moves toward white by it: the glass draws a few
+//!    pixels around its shapes ([`Glass::bounds`]). It is in the same
+//!    draw: no pass more.
 //! 7. **Glow**: a touch lights the glass from inside ([`GlassGlow`]): the
 //!    pixel gets [`GLOW_LIGHT`] times `strength * (1 - t^2)^2` of white,
 //!    `t` being the distance to the glow's center over its radius
@@ -184,17 +217,41 @@ pub const MIN_X: f32 = 1e-3;
 /// shape covers), and its coverage blends it: the edge is as smooth as
 /// the one of a plain rounded box.
 pub const FOOTPRINT: f32 = 0.5;
-/// The least derived thickness, in logical pixels.
+/// The least thickness of [`thickness`], in logical pixels.
 pub const MIN_THICKNESS: f32 = 4.0;
-/// The largest derived thickness, in logical pixels.
+/// The largest thickness of [`thickness`], in logical pixels.
 pub const MAX_THICKNESS: f32 = 24.0;
-/// The derived thickness is this part of the shorter side of the smallest
-/// shape (then kept from [`MIN_THICKNESS`] to [`MAX_THICKNESS`]).
+/// The thickness of [`thickness`] is this part of the shorter side of the
+/// smallest shape (then kept from [`MIN_THICKNESS`] to [`MAX_THICKNESS`]).
 pub const THICKNESS_PER_SIDE: f32 = 0.25;
-/// The derived rim (`edge: None`) is this many times the thickness (at
-/// most half of the shorter side). Above 1, so the thickness is at most
-/// the rim and the lens stays strong without folding (see [`fold_free`]).
-pub const EDGE_PER_THICKNESS: f32 = 1.25;
+/// The derived rim of a large box with corners smaller than half its
+/// side (a dialog, a menu, a sidebar), in logical pixels: a thin band.
+pub const BAND: f32 = 12.0;
+/// The derived rim of such a box is at most this part of its shorter side.
+pub const BAND_PER_SIDE: f32 = 0.25;
+/// How round a shape must be (its smallest radius over half its shorter
+/// side) for its derived rim to grow toward the rim of a capsule
+/// ([`CAPSULE_BAND`] of the radius): from the first number the rim moves
+/// from [`BAND`] to it, at the second it is that rim. A capsule and a
+/// circle are 1.
+pub const ROUND: [f32; 2] = [0.6, 0.95];
+/// The derived rim of a capsule or a circle is this part of its radius
+/// when that is wider than [`BAND`]: a band that bends, with a clear
+/// middle.
+pub const CAPSULE_BAND: f32 = 0.35;
+/// The derived height of the lens is this many times its rim (see
+/// [`fold_free`]).
+pub const LENS_PER_EDGE: f32 = 2.0;
+/// How much white the bloom of the rim adds on the edge for `highlight` 1
+/// (see the module text, step 6).
+pub const BLOOM_LIGHT: f32 = 0.8;
+/// How far the bloom reaches into the glass, in rims, kept in
+/// [`BLOOM_WIDTH`] (logical pixels). Outside the edge it reaches half as
+/// far.
+pub const BLOOM_PER_EDGE: f32 = 0.2;
+/// The least and the largest reach of the bloom into the glass, in
+/// logical pixels.
+pub const BLOOM_WIDTH: [f32; 2] = [1.5, 5.0];
 /// The thickness the blur and the shadow of a glass are written for
 /// (a bar some 48 pixels high): see [`depth`].
 pub const REFERENCE_THICKNESS: f32 = 12.0;
@@ -265,13 +322,12 @@ pub struct Glass {
     pub filter: Filter,
     /// How much of the bend of real glass the rim has (0 to 1).
     pub refraction: f32,
-    /// The width of the rim that bends (the bezel). `None`: derived,
-    /// [`EDGE_PER_THICKNESS`] times the thickness.
+    /// The width of the rim that bends (the bezel). `None`: derived from
+    /// the shape (see the module text, "The rim").
     pub edge: Option<f32>,
     /// The shape of the rim.
     pub profile: Profile,
-    /// How high the glass is. `None`: a quarter of the smallest shape's
-    /// shorter side, from [`MIN_THICKNESS`] to [`MAX_THICKNESS`].
+    /// How high the lens is. `None`: [`LENS_PER_EDGE`] times the rim.
     pub thickness: Option<f32>,
     /// How far red and blue part at the rim (0: not at all).
     pub dispersion: f32,
@@ -346,19 +402,42 @@ impl Glass {
         if b[0] >= b[2] || b[1] >= b[3] {
             return Rect::new(0.0, 0.0, 0.0, 0.0);
         }
-        let grow = if self.shapes.len() > 1 { self.merge.max(0.0) * 0.5 } else { 0.0 };
+        // (a smooth union reaches out, and so does the bloom of the rim)
+        let grow = if self.shapes.len() > 1 { self.merge.max(0.0) * 0.5 } else { 0.0 } + self.bloom()[1];
         Rect::new(b[0] - grow, b[1] - grow, b[2] - b[0] + 2.0 * grow, b[3] - b[1] + 2.0 * grow)
     }
 
     /// The shorter side of the smallest shape (logical pixels), the
-    /// thickness and the width of the rim.
+    /// height of the lens and the width of the rim.
     fn sizes(&self) -> (f32, f32, f32) {
-        // the rim is never wider than half of the smallest shape: the bend
-        // is 0 where the directions of two edges meet
-        let side = self.shapes.iter().take(MAX_SHAPES).map(|s| s.rect.width.min(s.rect.height)).fold(f32::MAX, f32::min);
-        let thickness = self.thickness.unwrap_or_else(|| thickness(side)).max(0.0);
-        let edge = self.edge.unwrap_or(thickness * EDGE_PER_THICKNESS).max(0.0).min(side * 0.5);
+        let (mut side, mut round, mut corner) = (f32::MAX, 1.0f32, f32::MAX);
+        for s in self.shapes.iter().take(MAX_SHAPES) {
+            let short = s.rect.width.min(s.rect.height).max(0.0);
+            let radius = s.radii.iter().fold(f32::MAX, |a, r| a.min(r.clamp(0.0, short * 0.5)));
+            side = side.min(short);
+            corner = corner.min(radius);
+            round = round.min(if short > 0.0 { radius / (short * 0.5) } else { 0.0 });
+        }
+        // the rim is never wider than the smallest corner: no crease (see
+        // the module text, "Creases")
+        let edge = self.edge.unwrap_or_else(|| edge(side, round)).max(0.0).min(corner);
+        let thickness = self.thickness.unwrap_or(edge * LENS_PER_EDGE).max(0.0);
         (side, thickness, edge)
+    }
+
+    /// The bloom of the rim in logical pixels: how far it reaches into the
+    /// glass and out of it (0 0 without light).
+    fn bloom(&self) -> [f32; 2] {
+        if self.highlight <= 0.0 || self.presence <= 0.0 || self.shapes.is_empty() {
+            return [0.0; 2];
+        }
+        let edge = self.sizes().2;
+        // (no rim, no bloom: a box with square corners)
+        if edge <= 0.0 {
+            return [0.0; 2];
+        }
+        let inside = (edge * BLOOM_PER_EDGE).clamp(BLOOM_WIDTH[0], BLOOM_WIDTH[1]);
+        [inside, inside * 0.5]
     }
 
     /// How much colour spills onto the glass (0 to 1): [`Glass::spill`],
@@ -369,13 +448,30 @@ impl Glass {
     }
 
     /// How far outside its shapes the glass reads the backdrop (logical
-    /// pixels): the reach of the spill, 0 for a glass that does not
-    /// spill. A renderer filters that much more of the backdrop.
+    /// pixels): the reach of the spill, and the most a rim that bends
+    /// outward (the bowl of `Concave` and `Lip`) reads out: at most the
+    /// height of the lens. A renderer filters that much more of the
+    /// backdrop, so every read is in the filtered picture and no read
+    /// lands on its clamped border (the CPU and the GPU blur that border
+    /// differently).
     pub fn reach(&self) -> f32 {
+        if self.presence <= 0.0 || self.shapes.is_empty() {
+            return 0.0;
+        }
+        let outward = match self.profile {
+            Profile::Concave | Profile::Lip => self.sizes().1 * self.refraction.clamp(0.0, 1.0),
+            Profile::Squircle | Profile::Circle => 0.0,
+        };
+        self.spill_reach().max(outward)
+    }
+
+    /// How far outside its shapes the glass reads the colour that spills
+    /// onto it (logical pixels), 0 for a glass that does not spill.
+    fn spill_reach(&self) -> f32 {
         if self.spill_amount() <= 0.0 || self.presence <= 0.0 {
             return 0.0;
         }
-        SPILL_REACH * self.sizes().1
+        SPILL_REACH * self.thickness.unwrap_or_else(|| thickness(self.sizes().0))
     }
 
     pub fn move_by(&mut self, dx: f32, dy: f32) {
@@ -394,6 +490,7 @@ impl Glass {
     /// small devices).
     pub fn numbers(&self, off: (f32, f32), k: f32, dispersion: bool) -> Numbers {
         let (_, thickness, edge) = self.sizes();
+        let bloom = self.bloom();
         let dispersion = if dispersion { self.dispersion.clamp(0.0, 1.0) } else { 0.0 };
         // (blue bends the most: the rim must not fold for it)
         let most = fold_free(self.profile, if edge > 0.0 { thickness / edge } else { 0.0 }, ETA * (1.0 + SPREAD * dispersion));
@@ -421,7 +518,9 @@ impl Glass {
                 _ => [0.0; 4],
             },
             presence,
-            spill: [self.spill_amount() * presence, self.reach() * k],
+            spill: [self.spill_amount() * presence, self.spill_reach() * k],
+            reach: self.reach() * k,
+            bloom: [BLOOM_LIGHT * self.highlight.max(0.0) * presence, bloom[0] * k, bloom[1] * k],
         }
     }
 
@@ -505,11 +604,26 @@ pub fn through(c: [f32; 4], m: Option<&ColorMatrix>) -> [f32; 4] {
     }
 }
 
-/// The derived thickness of a glass whose smallest shape has the shorter
-/// side `side` (logical pixels): [`THICKNESS_PER_SIDE`] of it, from
-/// [`MIN_THICKNESS`] to [`MAX_THICKNESS`]. Larger glass is thicker.
+/// How substantial a glass whose smallest shape has the shorter side
+/// `side` (logical pixels) is, as a thickness for [`depth`]:
+/// [`THICKNESS_PER_SIDE`] of the side, from [`MIN_THICKNESS`] to
+/// [`MAX_THICKNESS`]. (The height of the lens is [`Glass::thickness`].)
 pub fn thickness(side: f32) -> f32 {
     (side * THICKNESS_PER_SIDE).clamp(MIN_THICKNESS, MAX_THICKNESS)
+}
+
+/// The derived rim of a glass whose smallest shape has the shorter side
+/// `side` and the roundness `round` (its smallest radius over half its
+/// side, 0 to 1): a band of [`BAND`] pixels (at most [`BAND_PER_SIDE`] of
+/// the side) on a box with small corners; on a capsule or a circle
+/// [`CAPSULE_BAND`] of the radius where that is wider, reached between
+/// [`ROUND`]`[0]` and `[1]`. (The glass then cuts it to its smallest
+/// corner.)
+pub fn edge(side: f32, round: f32) -> f32 {
+    let band = BAND.min(side * BAND_PER_SIDE);
+    let t = ((round - ROUND[0]) / (ROUND[1] - ROUND[0])).clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    band + (round.clamp(0.0, 1.0) * side * 0.5 * CAPSULE_BAND - band).max(0.0) * t
 }
 
 /// How deep a glass of `thickness` (logical pixels) looks: the factor of
@@ -540,7 +654,7 @@ pub fn fold_free(kind: Profile, ratio: f32, eta: f32) -> f32 {
     }
     let g = |x: f32| {
         let [h, dh] = profile(kind, x);
-        bent(ratio * dh, eta) * h
+        bent(ratio * dh * taper(x), eta) * h * taper(x)
     };
     let (mut last_x, mut last) = (MIN_X, g(MIN_X));
     let mut steepest = 0.0f32;
@@ -592,6 +706,26 @@ pub struct Numbers {
     /// The spill: its strength (times the presence) and its reach in
     /// pixels (0 0: none). See the module text, step 8.
     pub spill: [f32; 2],
+    /// How far outside the shapes the glass reads, in pixels
+    /// ([`Glass::reach`]).
+    pub reach: f32,
+    /// The bloom of the rim: the white it adds on the edge (times the
+    /// presence), how far it reaches into the glass and out of it, in
+    /// pixels. See the module text, step 6.
+    pub bloom: [f32; 3],
+}
+
+/// The bloom of the rim `depth` pixels inside the edge (negative:
+/// outside), for the bloom `bloom` of [`Numbers::bloom`]: its white on
+/// the edge times `(1 - t)^2`, `t` the distance over the reach on that
+/// side.
+pub fn bloom(bloom: [f32; 3], depth: f32) -> f32 {
+    let reach = if depth >= 0.0 { bloom[1] } else { bloom[2] };
+    if bloom[0] <= 0.0 || reach <= 0.0 {
+        return 0.0;
+    }
+    let t = 1.0 - (depth.abs() / reach).min(1.0);
+    bloom[0] * t * t
 }
 
 /// How much a pixel `depth` pixels inside the edge moves toward the
@@ -697,8 +831,19 @@ pub fn bent(s: f32, eta: f32) -> f32 {
 pub fn surface(n: &Numbers, depth: f32) -> (f32, f32, f32) {
     let x = if n.edge > 0.0 { (depth / n.edge).clamp(MIN_X, 1.0) } else { 1.0 };
     let [h, dh] = profile(n.profile, x);
-    let s = if x < 1.0 { dh * n.thickness / n.edge } else { 0.0 };
-    (x, s, h * n.thickness * n.refraction)
+    let s = if x < 1.0 { dh * n.thickness / n.edge * taper(x) } else { 0.0 };
+    (x, s, h * n.thickness * n.refraction * taper(x))
+}
+
+/// How much of the slope and of the path of a ray count at `x` on the
+/// rim: `1 - x^2`. The slope of the circle and the bowl ends at the end
+/// of the rim with a corner, so the bend and the light stopped there with
+/// a kink: lines behind a capsule broke where the rim ends, and a faint
+/// ring showed. With the taper both come to 0 with no kink, so a line
+/// bends in one smooth arc. Next to the edge, where the bend is
+/// strongest, it changes little.
+pub fn taper(x: f32) -> f32 {
+    1.0 - x * x
 }
 
 /// The distance from `q` to the edge of the rounded box `b` (x0 y0 x1 y1,
@@ -787,17 +932,27 @@ pub fn specular(n: &Numbers, normal: [f32; 3]) -> f32 {
 }
 
 /// The lights on a surface whose unit normal is `normal` (z toward the
-/// eye), `seen` the direction away from the shape on screen: how much
-/// light the pixel gets (0 in the flat middle). See the module text,
-/// step 6.
-pub fn lights(n: &Numbers, normal: [f32; 3], seen: [f32; 2]) -> f32 {
+/// eye), `seen` the direction away from the shape on screen, `x` the
+/// place on the rim (0 on the edge, 1 at its end): how much light the
+/// pixel gets (0 in the flat middle). See the module text, step 6.
+pub fn lights(n: &Numbers, normal: [f32; 3], seen: [f32; 2], x: f32) -> f32 {
     // Schlick: F0 + (1 - F0)(1 - N.z)^5, above the flat top's F0
     let c = 1.0 - normal[2];
     let fresnel = F0 + (1.0 - F0) * c * c * c * c * c;
     let rim = (fresnel - F0) / (1.0 - F0);
+    // (the specular stays next to the edge: a rim as wide as the glass
+    // has no line of light across its middle)
+    let near = (1.0 - x).clamp(0.0, 1.0);
+    n.highlight * (SPECULAR * near * near * near * near * specular(n, normal) + rim * rim_facing(n, seen))
+}
+
+/// How bright the rim is where it faces `seen` (the direction away from
+/// the shape on screen): brightest toward the light, less on the far
+/// side, least across. The Fresnel rim and the bloom use it.
+pub fn rim_facing(n: &Numbers, seen: [f32; 2]) -> f32 {
     let facing = seen[0] * n.light[0] + seen[1] * n.light[1];
     let (toward, away) = (facing.max(0.0), (-facing).max(0.0));
-    n.highlight * (SPECULAR * specular(n, normal) + rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away))
+    0.4 + 0.6 * toward * toward + 0.45 * away * away
 }
 
 /// One pixel of the glass. `q`: the pixel center in the pixels of the
@@ -806,23 +961,27 @@ pub fn lights(n: &Numbers, normal: [f32; 3], seen: [f32; 2]) -> f32 {
 /// filtered backdrop (r g b a, premultiplied, 0 to 1) at the pixel moved
 /// by a device offset; `plain`: the same of the backdrop before the
 /// filter (read only while `presence` is under 1). Returns the
-/// premultiplied colour of the glass and how much of the pixel the shape
-/// covers.
+/// premultiplied colour of the glass, how much of the pixel the shape
+/// covers, and the bloom of the rim on what is outside the shape (the
+/// white that part of the pixel moves toward).
 #[allow(clippy::too_many_arguments)]
-pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], matrix: Option<&ColorMatrix>, read: impl Fn([f32; 2]) -> [f32; 4], plain: impl Fn([f32; 2]) -> [f32; 4]) -> ([f32; 4], f32) {
+pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], matrix: Option<&ColorMatrix>, read: impl Fn([f32; 2]) -> [f32; 4], plain: impl Fn([f32; 2]) -> [f32; 4]) -> ([f32; 4], f32, f32) {
     let f = field(shapes, n.merge, q);
     let normal = [f[1], f[2]];
     // the direction in device pixels
     let g = [inverse[0] * normal[0] + inverse[1] * normal[1], inverse[2] * normal[0] + inverse[3] * normal[1]];
     let len = g[0].hypot(g[1]).max(1e-6);
     let cover = half_plane_coverage([g[0].abs() / len, g[1].abs() / len], -f[0] / len).clamp(0.0, 1.0);
-    if cover <= 0.0 {
-        return ([0.0; 4], 0.0);
-    }
     let seen = [g[0] / len, g[1] / len];
+    // the bloom of the rim, out of the shape
+    let halo = if f[0] > 0.0 { bloom(n.bloom, -f[0]) * rim_facing(n, seen) } else { 0.0 };
+    if cover <= 0.0 {
+        return ([0.0; 4], 0.0, halo);
+    }
     // the surface where the pixel is, but never nearer the edge than half
     // a device pixel (see `FOOTPRINT`)
-    let (x, s, path) = surface(n, (-f[0]).max(FOOTPRINT * len));
+    let depth = (-f[0]).max(FOOTPRINT * len);
+    let (x, s, path) = surface(n, depth);
     // a read `inside` pixels further inside, as a device offset
     let det = inverse[0] * inverse[3] - inverse[2] * inverse[1];
     let shift = |inside: f32| {
@@ -851,7 +1010,7 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
     let normal3 = [s * seen[0] * nz, s * seen[1] * nz, nz];
     let facing = seen[0] * n.light[0] + seen[1] * n.light[1];
     let shade = 1.0 - n.shade * s.abs() * nz * (0.6 - 0.4 * facing);
-    let lit = if x < 1.0 { lights(n, normal3, seen) } else { 0.0 };
+    let lit = if x < 1.0 { lights(n, normal3, seen, x) } else { 0.0 } + bloom(n.bloom, depth) * rim_facing(n, seen);
     // the glow of a touch: white light from inside
     let inner = GLOW_LIGHT * glow(n.glow, q) * alpha;
     // the colour next to a large glass spills onto its rim
@@ -865,10 +1024,13 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
     // the colour of the lights: white and what is around the glass
     let mut shine = [alpha; 3];
     if lit > 0.0 {
+        // (over white: where the backdrop is transparent the light is
+        // white, and a nearly transparent colour is not divided by its
+        // alpha, which the CPU and the GPU round apart)
         let env = straight(read(shift(-REFLECT * n.thickness * s * nz)));
-        let a = env[3].max(1e-4);
+        let clear = 1.0 - env[3].clamp(0.0, 1.0);
         for (c, e) in shine.iter_mut().zip(env) {
-            *c = alpha * (0.5 + 0.5 * (e / a).min(1.0));
+            *c = alpha * (0.5 + 0.5 * (e + clear).min(1.0));
         }
     }
     for (((c, t), l), s) in color.iter_mut().zip(n.tint).zip(shine).zip(spilled) {
@@ -876,7 +1038,7 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
         let mixed = mixed + (s * alpha - mixed) * spill;
         *c = (mixed * shade + lit * l + inner).min(alpha);
     }
-    (color, cover)
+    (color, cover, halo)
 }
 
 /// The glass over a region of device pixels, on the CPU. `behind`: the
@@ -896,12 +1058,12 @@ pub fn render(behind: &Pixels, filtered: &Pixels, matrix: Option<&ColorMatrix>, 
                 let [b, g, r, a] = bilinear(pixels, x as f32 + shift[0], y as f32 + shift[1], Edge::Clamp);
                 [r / 255.0, g / 255.0, b / 255.0, a / 255.0]
             };
-            let (c, cover) = pixel(n, shapes, q, inv, matrix, |s| from(filtered, s), |s| from(behind, s));
-            if cover <= 0.0 {
+            let (c, cover, halo) = pixel(n, shapes, q, inv, matrix, |s| from(filtered, s), |s| from(behind, s));
+            if cover <= 0.0 && halo <= 0.0 {
                 continue;
             }
             let i = (y * behind.width + x) as usize;
-            let below = unpack(behind.data[i]);
+            let below = unpack(behind.data[i]).map(|c| c + (255.0 - c) * halo);
             let glass = [c[2] * 255.0, c[1] * 255.0, c[0] * 255.0, c[3] * 255.0];
             out.data[i] = pack(std::array::from_fn(|j| below[j] + (glass[j] - below[j]) * cover));
         }

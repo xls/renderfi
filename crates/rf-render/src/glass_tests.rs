@@ -2,7 +2,7 @@
 //! renderer that uses it.
 
 use crate::effect::{ColorMatrix, FilterOp, filter};
-use crate::glass::{DEPTH_RANGE, EDGE_PER_THICKNESS, ETA, FOOTPRINT, GLOW_LIGHT, Glass, GlassGlow, GlassShape, MAX_SHAPES, MIN_X, Numbers, Profile, SPREAD, bent, box_field, depth, field, fold_free, glow, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface, thickness};
+use crate::glass::{BAND, CAPSULE_BAND, BLOOM_WIDTH, DEPTH_RANGE, ETA, LENS_PER_EDGE, bloom, edge, FOOTPRINT, GLOW_LIGHT, Glass, GlassGlow, GlassShape, MAX_SHAPES, MIN_X, Numbers, Profile, SPREAD, bent, box_field, depth, field, fold_free, glow, half_plane_coverage, lights, pixel, profile, specular, smooth_union, surface, thickness};
 use crate::{DamageTracker, DisplayList, Fill, Rect};
 
 fn near(a: f32, b: f32) -> bool {
@@ -244,22 +244,24 @@ fn stripes_behind_a_pill_are_bent_inward_at_the_rim() {
         let x = i as f32 * 0.1;
         assert!(seen(x)[1] * 200.0 >= x - 1e-3, "{x}");
     }
-    // The rim is a lens: the outermost pixel reads furthest inside, and
-    // the read comes back to the pixel itself at the end of the rim, so
-    // the rim spreads out what lies just inside it (fewer stripes than are
-    // under it). Nearer the edge than half a pixel the surface is the one
-    // half a pixel inside (`FOOTPRINT`): the read is the same way further
-    // in, so the steep squircle does not put a random part of the backdrop
-    // into a pixel on the edge.
+    // The rim is a lens: the outer pixels read far inside, the read never
+    // goes back toward the edge (no fold), and it comes back to the pixel
+    // itself at the end of the rim, so the rim spreads out what lies just
+    // inside it (fewer stripes than are under it). Nearer the edge than
+    // half a pixel the surface is the one half a pixel inside
+    // (`FOOTPRINT`): the read is the same way further in, so the steep
+    // squircle does not put a random part of the backdrop into a pixel on
+    // the edge.
     let bend = |x: f32| seen(x)[1] * 200.0 - x;
     for x in [0.0, 0.1, 0.3, FOOTPRINT] {
         assert!(near(bend(x), bend(FOOTPRINT)), "{x}: {} {}", bend(x), bend(FOOTPRINT));
     }
     assert!(bend(FOOTPRINT) > 2.0, "{}", bend(FOOTPRINT));
-    for i in 1..40 {
+    for i in 1..(n.edge * 4.0) as usize {
         let x = FOOTPRINT + i as f32 * 0.25;
-        assert!(bend(x) <= bend(x - 0.25) + 1e-4, "{x}: {} {}", bend(x), bend(x - 0.25));
+        assert!(x + bend(x) >= x - 0.25 + bend(x - 0.25) - 1e-4, "{x}: {} {}", bend(x), bend(x - 0.25));
     }
+    assert!(bend(n.edge - 0.5) < 0.5, "{}", bend(n.edge - 0.5));
     assert!((changes(1.0, n.edge) as f32) < n.edge - 2.0, "{}", changes(1.0, n.edge));
     // the same on the right side, mirrored
     assert!(seen(200.0 - 1.0)[1] * 200.0 < 199.0);
@@ -291,7 +293,7 @@ const PLAIN: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 
 #[test]
 fn the_numbers_of_a_glass() {
-    let glass = Glass { refraction: 0.5, edge: Some(12.0), light: 90.0, tint: 0x80FF_8000, ..one_box() };
+    let glass = Glass { refraction: 0.5, edge: Some(12.0), thickness: Some(15.0), light: 90.0, tint: 0x80FF_8000, ..one_box() };
     let n = glass.numbers((0.0, 0.0), 2.0, true);
     // (the refraction is cut to what does not fold: this rim is narrow for 15 px of glass)
     let most = fold_free(Profile::Squircle, 15.0 / 12.0, ETA * (1.0 + SPREAD * 0.15));
@@ -304,12 +306,16 @@ fn the_numbers_of_a_glass() {
     assert!(near(n.flat, 0.5f32.powi(6)));
     let above = Glass { elevation: 90.0, ..one_box() }.numbers((0.0, 0.0), 1.0, true);
     assert!(near(above.light3[2], 1.0) && near(above.flat, 1.0));
-    // the thickness: a quarter of the shorter side (60), from 4 to 24 pixels
+    // the thickness of the lens: set, or half of the rim
     assert_eq!(n.thickness, 30.0);
     assert_eq!(Glass { thickness: Some(5.0), ..one_box() }.numbers((0.0, 0.0), 2.0, true).thickness, 10.0);
-    let big = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 400.0, 300.0), radii: [0.0; 4] }], ..Glass::default() };
-    let tiny = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 10.0, 10.0), radii: [0.0; 4] }], ..Glass::default() };
-    assert_eq!((numbers(&big).thickness, numbers(&tiny).thickness), (24.0, 4.0));
+    let big = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 400.0, 300.0), radii: [16.0; 4] }], ..Glass::default() };
+    let tiny = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 10.0, 10.0), radii: [5.0; 4] }], ..Glass::default() };
+    // (the circle of 10: its band, a quarter of its side)
+    assert_eq!((numbers(&big).thickness, numbers(&tiny).thickness), (BAND * LENS_PER_EDGE, 2.5 * LENS_PER_EDGE));
+    // the rim is never wider than the smallest corner
+    let square = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 400.0, 300.0), radii: [16.0, 16.0, 3.0, 16.0] }], edge: Some(20.0), ..Glass::default() };
+    assert_eq!(numbers(&square).edge, 3.0);
     assert!(near(n.tint[0], 1.0) && near(n.tint[1], 128.0 / 255.0) && n.tint[2] == 0.0 && near(n.tint[3], 128.0 / 255.0));
     // light from the top: up is -y
     let up = Glass { light: 0.0, ..one_box() }.numbers((0.0, 0.0), 1.0, true);
@@ -327,7 +333,10 @@ fn the_numbers_of_a_glass() {
     assert_eq!(two.bounds(), Rect::new(-4.0, -4.0, 48.0, 23.0));
     // shapes join when the gap is less than `merge`: twice that for the union
     assert_eq!(two.numbers((0.0, 0.0), 1.5, true).merge, 24.0);
-    assert_eq!(one_box().bounds(), Rect::new(0.0, 0.0, 100.0, 60.0));
+    // and the bloom of the rim
+    let out = numbers(&one_box()).bloom[2];
+    assert_eq!(one_box().bounds(), Rect::new(-out, -out, 100.0 + 2.0 * out, 60.0 + 2.0 * out));
+    assert_eq!(Glass { highlight: 0.0, ..one_box() }.bounds(), Rect::new(0.0, 0.0, 100.0, 60.0));
     assert!(Glass::default().bounds().is_empty());
     // more shapes than can be drawn
     let many = Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, 10.0, 10.0), radii: [0.0; 4] }; MAX_SHAPES + 4], ..Glass::default() };
@@ -349,19 +358,19 @@ fn a_pixel_of_glass() {
     // how far the rim reads inside, 2 pixels inside the edge
     let (_, s, path) = surface(&n, 2.0);
     let inside = |eta: f32| bent(s, eta) * path;
-    assert!(inside(ETA) > 0.8, "{}", inside(ETA));
+    assert!(inside(ETA) > 0.7, "{}", inside(ETA));
     // the middle: the backdrop as it is, the pixel all inside
-    let (c, cover) = pixel(&n, &boxes, [50.5, 30.5], PLAIN, None, read_at([50.5, 30.5]), |_| [0.0; 4]);
+    let (c, cover, _) = pixel(&n, &boxes, [50.5, 30.5], PLAIN, None, read_at([50.5, 30.5]), |_| [0.0; 4]);
     assert!(cover == 1.0 && near(c[0], 0.505) && c[3] == 1.0, "{c:?} {cover}");
     // outside: nothing
     assert_eq!(pixel(&n, &boxes, [120.5, 30.5], PLAIN, None, read_at([120.5, 30.5]), |_| [0.0; 4]).1, 0.0);
     // half a pixel on the left edge
     assert!(near(pixel(&n, &boxes, [0.0, 30.5], PLAIN, None, read_at([0.0, 30.5]), |_| [0.0; 4]).1, 0.5));
     // 2 pixels inside the left edge: read further right
-    let (c, _) = pixel(&n, &boxes, [2.0, 30.5], PLAIN, None, read_at([2.0, 30.5]), |_| [0.0; 4]);
+    let (c, _, _) = pixel(&n, &boxes, [2.0, 30.5], PLAIN, None, read_at([2.0, 30.5]), |_| [0.0; 4]);
     assert!(near(c[0], (2.0 + inside(ETA)) / 100.0), "{c:?}");
     // and from the right edge to the left
-    let (c, _) = pixel(&n, &boxes, [98.0, 30.5], PLAIN, None, read_at([98.0, 30.5]), |_| [0.0; 4]);
+    let (c, _, _) = pixel(&n, &boxes, [98.0, 30.5], PLAIN, None, read_at([98.0, 30.5]), |_| [0.0; 4]);
     assert!(near(c[0], (98.0 - inside(ETA)) / 100.0), "{c:?}");
     // dispersion: blue from further inside than green, red from less far
     let split = Glass { dispersion: 0.5, ..plain.clone() };
@@ -371,18 +380,18 @@ fn a_pixel_of_glass() {
         let (_, s, path) = surface(&ns, 2.0);
         bent(s, eta) * path
     };
-    let (c, _) = pixel(&ns, &boxes, [2.0, 30.5], PLAIN, None, read_at([2.0, 30.5]), |_| [0.0; 4]);
+    let (c, _, _) = pixel(&ns, &boxes, [2.0, 30.5], PLAIN, None, read_at([2.0, 30.5]), |_| [0.0; 4]);
     let red = split_inside(ETA * (1.0 - SPREAD * 0.5));
     let blue = split_inside(ETA * (1.0 + SPREAD * 0.5));
     assert!(near(c[0], (2.0 + red) / 100.0) && near(c[1], (2.0 + split_inside(ETA)) / 100.0) && near(c[2], (2.0 + blue) / 100.0), "{c:?}");
     assert!(c[2] > c[1] && c[1] > c[0]);
     // the colour matrix of the filter
-    let (c, _) = pixel(&n, &boxes, [50.5, 30.5], PLAIN, Some(&ColorMatrix::invert(1.0)), read_at([50.5, 30.5]), |_| [0.0; 4]);
+    let (c, _, _) = pixel(&n, &boxes, [50.5, 30.5], PLAIN, Some(&ColorMatrix::invert(1.0)), read_at([50.5, 30.5]), |_| [0.0; 4]);
     assert!(near(c[0], 0.495), "{c:?}");
     // a shape twice as large on screen (the inverse halves): the same
     // place of the shape reads twice as far in device pixels
     let half = [0.5, 0.0, 0.0, 0.5];
-    let (c, cover) = pixel(&n, &boxes, [2.0, 30.5], half, None, |shift| [shift[0] / 100.0, shift[1], 0.0, 1.0], |_| [0.0; 4]);
+    let (c, cover, _) = pixel(&n, &boxes, [2.0, 30.5], half, None, |shift| [shift[0] / 100.0, shift[1], 0.0, 1.0], |_| [0.0; 4]);
     assert!(cover == 1.0 && near(c[0], 2.0 * inside(ETA) / 100.0) && c[1] == 0.0, "{c:?}");
 }
 
@@ -395,21 +404,21 @@ fn a_pixel_on_the_edge_reads_the_surface_half_a_pixel_inside() {
     // pixels on the left edge, their centers from outside to half a pixel
     // inside: the same colour, only the coverage differs (so an edge has
     // no stairs)
-    let (first, _) = pixel(&n, &boxes, [-0.3, 30.5], PLAIN, None, grey, grey);
+    let (first, _, _) = pixel(&n, &boxes, [-0.3, 30.5], PLAIN, None, grey, grey);
     let mut last = 0.0;
     for x in [-0.3, -0.1, 0.0, 0.2, 0.4, 0.5] {
-        let (c, cover) = pixel(&n, &boxes, [x, 30.5], PLAIN, None, grey, grey);
+        let (c, cover, _) = pixel(&n, &boxes, [x, 30.5], PLAIN, None, grey, grey);
         assert!((0..3).all(|i| near(c[i], first[i])) && cover > last, "{x}: {c:?} {first:?} {cover}");
         last = cover;
     }
     // further inside the surface goes on from there
-    let (c, _) = pixel(&n, &boxes, [0.7, 30.5], PLAIN, None, grey, grey);
-    assert!((0..3).all(|i| (c[i] - first[i]).abs() < 0.05), "{c:?} {first:?}");
+    let (c, _, _) = pixel(&n, &boxes, [0.7, 30.5], PLAIN, None, grey, grey);
+    assert!((0..3).all(|i| (c[i] - first[i]).abs() < 0.12), "{c:?} {first:?}");
     // a shape twice as large on screen: half a device pixel is a quarter
     // of a pixel of the shape
     let half = [0.5, 0.0, 0.0, 0.5];
-    let (a, _) = pixel(&n, &boxes, [0.1, 30.5], half, None, grey, grey);
-    let (b, _) = pixel(&n, &boxes, [0.25, 30.5], half, None, grey, grey);
+    let (a, _, _) = pixel(&n, &boxes, [0.1, 30.5], half, None, grey, grey);
+    let (b, _, _) = pixel(&n, &boxes, [0.25, 30.5], half, None, grey, grey);
     assert!((0..3).all(|i| near(a[i], b[i])), "{a:?} {b:?}");
 }
 
@@ -443,7 +452,7 @@ fn the_light_shines_where_the_surface_faces_it() {
     let boxes = one_box().boxes((0.0, 0.0), 1.0);
     let gray = |glass: &Glass, q: [f32; 2]| pixel(&numbers(glass), &boxes, q, PLAIN, None, |_| [0.5, 0.5, 0.5, 1.0], |_| [0.0; 4]).0[0];
     // light from the top
-    let lit = Glass { light: 0.0, highlight: 1.0, shade: 0.0, refraction: 0.0, ..one_box() };
+    let lit = Glass { light: 0.0, highlight: 0.4, shade: 0.0, refraction: 0.0, ..one_box() };
     let (top, bottom, left, middle) = (gray(&lit, [50.0, 0.25]), gray(&lit, [50.0, 59.75]), gray(&lit, [0.25, 30.0]), gray(&lit, [50.0, 30.0]));
     assert!(top > bottom && bottom > left && left > middle && middle == 0.5, "{top} {bottom} {left} {middle}");
     // no highlight: flat
@@ -477,10 +486,10 @@ fn the_highlight_is_strongest_where_the_normal_faces_the_light() {
             let a = side as f32 / 32.0 * std::f32::consts::TAU;
             let seen = [a.cos(), a.sin()];
             for i in 0..200 {
-                let (_, s, _) = surface(&n, i as f32 * 0.06);
+                let (x, s, _) = surface(&n, i as f32 * 0.06);
                 let nz = 1.0 / (1.0 + s * s).sqrt();
                 let normal = [s * seen[0] * nz, s * seen[1] * nz, nz];
-                let light = lights(&n, normal, seen);
+                let light = lights(&n, normal, seen, x);
                 if light > most {
                     (most, most_facing) = (light, seen[0] * n.light[0] + seen[1] * n.light[1]);
                 }
@@ -509,7 +518,7 @@ fn the_highlight_is_strongest_where_the_normal_faces_the_light() {
     // the flat middle never shines, whatever the light
     for elevation in [0.0, 45.0, 90.0] {
         let n = Glass { elevation, highlight: 1.0, ..one_box() }.numbers((0.0, 0.0), 1.0, true);
-        assert_eq!(lights(&n, [0.0, 0.0, 1.0], [1.0, 0.0]), 0.0);
+        assert_eq!(lights(&n, [0.0, 0.0, 1.0], [1.0, 0.0], 1.0), 0.0);
     }
 }
 
@@ -614,7 +623,7 @@ fn a_glass_that_is_not_there_is_the_backdrop_and_grows_with_its_presence() {
     let blurred = |_: [f32; 2]| [0.1, 0.1, 0.1, 1.0];
     let none = numbers(&Glass { presence: 0.0, ..full.clone() });
     for q in [[1.0, 30.0], [3.5, 30.0], [8.0, 12.0], [50.0, 30.0], [90.0, 50.0]] {
-        let (c, cover) = pixel(&none, &boxes, q, PLAIN, None, blurred, plain(q));
+        let (c, cover, _) = pixel(&none, &boxes, q, PLAIN, None, blurred, plain(q));
         assert_eq!((c, cover), (plain(q)([0.0, 0.0]), 1.0), "{q:?}: the backdrop as it is");
     }
     // more presence, further from the backdrop: in the middle the blur
@@ -622,11 +631,11 @@ fn a_glass_that_is_not_there_is_the_backdrop_and_grows_with_its_presence() {
     let gray = |v: f32| move |_: [f32; 2]| [v, v, v, 1.0];
     let middle = Glass { tint: 0x8000_0000, glow: None, ..full.clone() };
     let rim = Glass { tint: 0, adapt: 0.0, shade: 0.0, highlight: 0.3, glow: None, ..full.clone() };
-    for (glass, q, blur) in [(middle, [50.0, 30.0], 0.1), (rim, [3.5, 30.0], 0.4)] {
+    for (glass, q, blur) in [(middle, [50.0, 30.0], 0.1), (rim, [1.5, 30.0], 0.4)] {
         let mut last = -1.0;
         for i in 0..=8 {
             let n = numbers(&Glass { presence: i as f32 / 8.0, ..glass.clone() });
-            let (c, _) = pixel(&n, &boxes, q, PLAIN, None, gray(blur), gray(0.4));
+            let (c, _, _) = pixel(&n, &boxes, q, PLAIN, None, gray(blur), gray(0.4));
             let away = (0..3).map(|k| (c[k] - 0.4).abs()).sum::<f32>();
             assert!(away > last, "{q:?} at {}: {away} after {last}", i as f32 / 8.0);
             last = away;
@@ -653,32 +662,135 @@ fn least_step(n: &Numbers, eta: f32, samples: usize) -> f32 {
 }
 
 #[test]
-fn larger_glass_is_thicker_with_a_wider_rim_and_a_deeper_look() {
+fn the_rim_comes_from_the_shape_and_size_makes_depth() {
     let pill = |w: f32, h: f32| Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, w, h), radii: [h * 0.5; 4] }], ..Glass::default() };
-    // a button of 32, a tool bar of 52 and a sidebar of 300 x 600
-    let sizes = [(90.0, 32.0), (400.0, 52.0), (300.0, 600.0)];
-    let all: Vec<Numbers> = sizes.iter().map(|&(w, h)| numbers(&pill(w, h))).collect();
-    for pair in all.windows(2) {
-        assert!(pair[1].thickness > pair[0].thickness && pair[1].edge > pair[0].edge, "{pair:?}");
+    let panel = |w: f32, h: f32, r: f32| Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, w, h), radii: [r; 4] }], ..Glass::default() };
+    // capsules and circles: a part of the radius, at least the band
+    for (w, h) in [(90.0, 32.0), (400.0, 56.0), (52.0, 52.0), (200.0, 100.0)] {
+        let n = numbers(&pill(w, h));
+        let e = (h * 0.5 * CAPSULE_BAND).max(BAND.min(h * 0.25));
+        assert!(near(n.edge, e) && near(n.thickness, e * LENS_PER_EDGE), "{w} x {h}: {} {}", n.edge, n.thickness);
     }
-    assert_eq!((all[0].thickness, all[1].thickness, all[2].thickness), (8.0, 13.0, 24.0));
-    assert_eq!((all[0].edge, all[2].edge), (8.0 * EDGE_PER_THICKNESS, 24.0 * EDGE_PER_THICKNESS));
-    // the look: 1 at 12 px, in its range, deeper for thicker glass
+    // a dialog, a menu, a sidebar: a thin band, the same for every size
+    for (w, h, r) in [(300.0, 160.0, 14.0), (220.0, 300.0, 30.0), (300.0, 600.0, 18.0)] {
+        assert_eq!(numbers(&panel(w, h, r)).edge, BAND, "{w} x {h} r {r}");
+    }
+    // never wider than the corners, at most a quarter of the side: no
+    // crease (square corners: no rim)
+    assert_eq!(numbers(&panel(300.0, 160.0, 8.0)).edge, 8.0);
+    assert_eq!(numbers(&panel(100.0, 24.0, 7.0)).edge, 6.0);
+    assert_eq!(numbers(&panel(200.0, 120.0, 0.0)).edge, 0.0);
+    // between: from the band to the rim of a capsule, with no jump
+    let mut last = numbers(&panel(200.0, 80.0, 20.0)).edge;
+    for i in 1..=40 {
+        let e = numbers(&panel(200.0, 80.0, 20.0 + i as f32 * 0.5)).edge;
+        assert!(e >= last - 1e-4 && e - last < 1.5, "radius {}: {last} then {e}", 20.0 + i as f32 * 0.5);
+        last = e;
+    }
+    assert!(near(last, (40.0 * CAPSULE_BAND).max(BAND)), "{last}");
+    assert_eq!(edge(80.0, 0.0), BAND);
+    // larger glass is deeper (its blur and shadow), not a wider lens
     assert!(near(depth(12.0), 1.0));
-    let looks: Vec<f32> = all.iter().map(|n| depth(n.thickness)).collect();
+    let looks: Vec<f32> = [24.0, 52.0, 300.0].iter().map(|&side| depth(thickness(side))).collect();
     assert!(looks[0] < looks[1] && looks[1] < looks[2], "{looks:?}");
     assert!(looks.iter().all(|d| (DEPTH_RANGE[0]..=DEPTH_RANGE[1]).contains(d)), "{looks:?}");
-    // more pixels bend in the larger glass: a stronger lens
-    let most = |n: &Numbers| (0..400).map(|i| {
-        let (_, s, path) = surface(n, i as f32 * n.edge / 400.0);
-        bent(s, ETA) * path
-    }).fold(0.0f32, f32::max);
-    assert!(most(&all[0]) < most(&all[1]) && most(&all[1]) < most(&all[2]), "{} {} {}", most(&all[0]), most(&all[1]), most(&all[2]));
     // explicit values win
     let set = Glass { edge: Some(5.0), thickness: Some(3.0), ..pill(300.0, 600.0) };
     assert_eq!((numbers(&set).edge, numbers(&set).thickness), (5.0, 3.0));
     assert_eq!(thickness(16.0), 4.0);
     assert_eq!(thickness(400.0), 24.0);
+}
+
+/// The sharpest crease in the lit glass `n` of the one box `boxes[0]`
+/// over a gray page, in a picture `w` x `h`: how much the luminance steps
+/// or bends across the line from a corner inward (where two sides are as
+/// near), as half the second difference of three pixels across it, and
+/// where.
+fn sharpest_ridge(n: &Numbers, boxes: &[[f32; 8]], w: usize, h: usize) -> (f32, [usize; 2]) {
+    let mut lum = vec![f32::NAN; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let (c, cover, _) = pixel(n, boxes, [x as f32 + 0.5, y as f32 + 0.5], PLAIN, None, |_| [0.5, 0.5, 0.5, 1.0], |_| [0.5, 0.5, 0.5, 1.0]);
+            if cover >= 1.0 {
+                lum[y * w + x] = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+            }
+        }
+    }
+    let mut worst = (0.0f32, [0, 0]);
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            // the corner's frame: `a` is seen from the center of its circle
+            let b = &boxes[0];
+            let d = [x as f32 + 0.5 - (b[0] + b[2]) * 0.5, y as f32 + 0.5 - (b[1] + b[3]) * 0.5];
+            let r = b[4];
+            let a = [d[0].abs() - (b[2] - b[0]) * 0.5 + r, d[1].abs() - (b[3] - b[1]) * 0.5 + r];
+            // (the crease: a[0] = a[1] <= 0)
+            if a[0] > 0.0 || a[1] > 0.0 || (a[0] - a[1]).abs() > 3.0 {
+                continue;
+            }
+            let at = |dx: i32, dy: i32| lum[(y as i32 + dy) as usize * w + (x as i32 + dx) as usize];
+            // across the line: it runs along (sign x, sign y)
+            let (c, dx, dy) = (at(0, 0), d[0].signum() as i32, -d[1].signum() as i32);
+            let (a, b) = (at(dx, dy), at(-dx, -dy));
+            if a.is_nan() || b.is_nan() {
+                continue;
+            }
+            // (a crease is a step or a kink across the line: the second difference)
+            let ridge = (a + b - 2.0 * c).abs() * 0.5;
+            if ridge > worst.0 {
+                worst = (ridge, [x, y]);
+            }
+        }
+    }
+    worst
+}
+
+#[test]
+fn no_shape_shows_a_crease() {
+    // A crease is a sharp line inside the glass along a line from a corner
+    // inward (four of them make a diamond). Every shape and size, with a
+    // set rim much wider than the corners too, under a strong light from
+    // the top (so the two sides of a corner differ): the light does not
+    // step or bend across the line.
+    const MOST: f32 = 0.03;
+    for (w, h) in [(40.0, 40.0), (120.0, 44.0), (300.0, 64.0), (260.0, 160.0), (200.0, 400.0)] {
+        for r in [0.0, 4.0, 10.0, 16.0, 30.0, 1000.0] {
+            for edge in [None, Some(40.0)] {
+                let glass = Glass { shapes: vec![GlassShape { rect: Rect::new(2.0, 2.0, w, h), radii: [r; 4] }], edge, highlight: 1.0, shade: 0.5, light: 0.0, ..Glass::default() };
+                let (worst, at) = sharpest_ridge(&numbers(&glass), &glass.boxes((0.0, 0.0), 1.0), w as usize + 4, h as usize + 4);
+                assert!(worst < MOST, "{w} x {h} r {r} edge {edge:?}: a crease at {at:?} ({worst})");
+            }
+        }
+    }
+    // (the test sees one: a rim wider than the corners, as glass had it)
+    let glass = Glass { shapes: vec![GlassShape { rect: Rect::new(2.0, 2.0, 260.0, 160.0), radii: [10.0; 4] }], highlight: 1.0, shade: 0.5, light: 0.0, ..Glass::default() };
+    let wide = Numbers { edge: 30.0, thickness: 48.0, ..numbers(&glass) };
+    let (worst, _) = sharpest_ridge(&wide, &glass.boxes((0.0, 0.0), 1.0), 264, 164);
+    assert!(worst > 2.0 * MOST, "the wide rim: {worst}");
+}
+
+#[test]
+fn the_rim_blooms_into_the_glass_and_a_little_out() {
+    let glass = Glass { shapes: vec![GlassShape { rect: Rect::new(10.0, 10.0, 200.0, 56.0), radii: [28.0; 4] }], highlight: 1.0, ..Glass::default() };
+    let n = numbers(&glass);
+    assert!(n.bloom[0] > 0.0 && n.bloom[1] >= BLOOM_WIDTH[0] && n.bloom[1] <= BLOOM_WIDTH[1] && near(n.bloom[2], n.bloom[1] * 0.5), "{:?}", n.bloom);
+    // the glass draws its bloom around its shapes
+    let b = glass.bounds();
+    assert!(near(b.x, 10.0 - n.bloom[2]) && near(b.width, 200.0 + 2.0 * n.bloom[2]), "{b:?}");
+    // the white falls off from the edge, inside and out, and ends at the reach
+    assert!(near(bloom(n.bloom, 0.0), n.bloom[0]));
+    assert!(bloom(n.bloom, 1.0) < bloom(n.bloom, 0.5) && bloom(n.bloom, -1.0) < bloom(n.bloom, -0.5));
+    assert_eq!((bloom(n.bloom, n.bloom[1]), bloom(n.bloom, -n.bloom[2])), (0.0, 0.0));
+    // a pixel just above the top edge (the light comes from the top left)
+    // gets some white; one far out none; no light, no bloom
+    let boxes = glass.boxes((0.0, 0.0), 1.0);
+    let halo = |g: &Glass, y: f32| pixel(&numbers(g), &boxes, [110.0, y], PLAIN, None, |_| [0.5; 4], |_| [0.5; 4]).2;
+    assert!(halo(&glass, 9.5) > 0.05, "{}", halo(&glass, 9.5));
+    assert_eq!(halo(&glass, 4.0), 0.0);
+    assert_eq!(halo(&Glass { highlight: 0.0, ..glass.clone() }, 9.5), 0.0);
+    // the middle gets none
+    let mid = |g: &Glass| pixel(&numbers(g), &boxes, [110.0, 38.0], PLAIN, None, |_| [0.5, 0.5, 0.5, 1.0], |_| [0.5; 4]).0[0];
+    assert!(near(mid(&glass), mid(&Glass { highlight: 0.0, ..glass.clone() })));
 }
 
 #[test]

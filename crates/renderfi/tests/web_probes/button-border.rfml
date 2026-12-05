@@ -1,0 +1,11 @@
+<!-- A button of the page has Chromium's border: `2px outset ButtonBorder` in the UA style sheet, so the border is
+     2 px wide in the layout. With appearance: auto Chromium's theme draws it as a 1 px gray line (#767676) at the
+     edge, with the face (#efefef) inside. A page that sets a background drops the theme: the 2 px outset border shows.
+     Chromium (the same page): #b and #c are their text box plus 2 x 6 px padding and 2 x 2 px border wide, and the text's
+     line plus 2 x 1 px padding and 2 x 2 px border high; pixel 0 is #767676, pixel 1 is #efefef.
+     renderfi drew a 1 px border, so a button was 2 px smaller in each direction. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<button id="b" style="display: block"><span id="bt">Go there</span></button>
+<button id="c" style="display: block; background-color: #ccddff">Go there</button>
+</body>

@@ -1478,6 +1478,18 @@ fn glass_union(a: vec3f, b: vec3f, k: f32) -> vec3f {
     return vec3f(mix(b.x, a.x, h) - k * h * (1.0 - h), mix(b.yz, a.yz, h));
 }
 
+// The bloom of the rim `depth` pixels inside the edge (negative: outside):
+// `b` is its white on the edge and its reach inside and outside
+// (rf-render/src/glass.rs, `bloom`).
+fn glass_bloom(b: vec4f, depth: f32) -> f32 {
+    let reach: f32 = select(b.z, b.y, depth >= 0.0);
+    if (b.x <= 0.0 || reach <= 0.0) {
+        return 0.0;
+    }
+    let t: f32 = 1.0 - min(abs(depth) / reach, 1.0);
+    return b.x * t * t;
+}
+
 // The filtered copy of what is below, at the device pixel `at`.
 fn glass_read(at: vec2f, e: Clip) -> vec4f {
     return pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, true, vec2i(e.cut.xy));
@@ -1562,35 +1574,51 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     let g: vec2f = vec2f(dot(inv.xy, n), dot(inv.zw, n));
     let g_len: f32 = max(length(g), 1e-6);
     var cover: f32 = clamp(half_plane_coverage(abs(g) / g_len, -dist / g_len), 0.0, 1.0);
+    var clipped: f32 = 1.0;
     if ((v_kind & KIND_LOCAL) != 0u) {
-        cover *= transformed_clip(p, q, clips[v_kind >> CLIP_SHIFT]);
+        clipped = transformed_clip(p, q, clips[v_kind >> CLIP_SHIFT]);
     } else {
-        cover *= min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
+        clipped = min(box_coverage(p, v_clip_bounds), round_coverage(p, v_clip_round, v_clip_radius));
     }
-    if (cover <= 0.0) {
+    cover *= clipped;
+    let seen: vec2f = g / g_len;
+    // how bright the rim is where it faces `seen` (rf-render/src/glass.rs, `rim_facing`)
+    let facing: f32 = dot(seen, numbers.transform.xy);
+    let rim_facing: f32 = 0.4 + 0.6 * max(facing, 0.0) * max(facing, 0.0) + 0.45 * max(-facing, 0.0) * max(-facing, 0.0);
+    // the bloom of the rim, out of the shape
+    var halo: f32 = 0.0;
+    if (dist > 0.0) {
+        halo = glass_bloom(numbers.cut, -dist) * rim_facing * clipped;
+    }
+    if (cover <= 0.0 && halo <= 0.0) {
         discard;
     }
     // (what was there shows only on the edge: no read for a pixel all inside)
     var below: vec4f = vec4f(0.0);
     if (cover < 1.0) {
         below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, vec2i(e.cut.zw));
+        below = mix(below, vec4f(1.0), halo);
     }
-    let seen: vec2f = g / g_len;
+    if (cover <= 0.0) {
+        return below;
+    }
     // the surface: where on the rim, its slope, and the path through the glass
     let edge: f32 = numbers.bounds.y;
     let thickness: f32 = numbers.bounds.w;
     var x: f32 = 1.0;
+    // (never nearer the edge than half a device pixel: no stairs on the
+    // edge, rf-render/src/glass.rs, `FOOTPRINT`)
+    let depth: f32 = max(-dist, 0.5 * g_len);
     if (edge > 0.0) {
-        // (never nearer the edge than half a device pixel: no stairs on
-        // the edge, rf-render/src/glass.rs, `FOOTPRINT`)
-        x = clamp(max(-dist, 0.5 * g_len) / edge, 0.001, 1.0);
+        x = clamp(depth / edge, 0.001, 1.0);
     }
     let hs: vec2f = glass_profile(numbers.transform.w, x);
     var s: f32 = 0.0;
     if (x < 1.0) {
-        s = hs.y * thickness / edge;
+        s = hs.y * thickness / edge * (1.0 - x * x);
     }
-    let path: f32 = hs.x * thickness * numbers.bounds.x;
+    // (times the taper: no kink where the rim ends, rf-render/src/glass.rs, `taper`)
+    let path: f32 = hs.x * thickness * numbers.bounds.x * (1.0 - x * x);
     let at: vec2f = p + glass_shift(n, glass_bent(s, 1.5) * path, inv);
     var color: vec4f = glass_read(at, e);
     let spread: f32 = numbers.bounds.z;
@@ -1614,7 +1642,6 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     // the normal of the surface on screen, and the lights on it
     let nz: f32 = 1.0 / sqrt(1.0 + s * s);
     let normal: vec3f = vec3f(s * seen * nz, nz);
-    let facing: f32 = dot(seen, numbers.transform.xy);
     let shade: f32 = 1.0 - numbers.local.z * abs(s) * nz * (0.6 - 0.4 * facing);
     var glow: f32 = 0.0;
     if (x < 1.0) {
@@ -1625,10 +1652,11 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
         let c: f32 = 1.0 - nz;
         let fresnel: f32 = 0.04 + 0.96 * c * c * c * c * c;
         let rim: f32 = (fresnel - 0.04) / 0.96;
-        let toward: f32 = max(facing, 0.0);
-        let away: f32 = max(-facing, 0.0);
-        glow = numbers.local.y * (0.8 * specular + rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away));
+        // (the specular stays next to the edge, rf-render/src/glass.rs, `lights`)
+        let near: f32 = 1.0 - x;
+        glow = numbers.local.y * (0.8 * near * near * near * near * specular + rim * rim_facing);
     }
+    glow += glass_bloom(numbers.cut, depth) * rim_facing;
     // the colour of the lights: white and what is around the glass
     var shine: vec3f = vec3f(color.a);
     if (glow > 0.0) {
@@ -1636,7 +1664,8 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
         if ((flags & FLAG_MATRIX) != 0u) {
             env = color_matrix(env, clips[index + 1u]);
         }
-        shine = color.a * (0.5 + 0.5 * min(env.rgb / max(env.a, 1e-4), vec3f(1.0)));
+        // (over white, rf-render/src/glass.rs: no division by a small alpha)
+        shine = color.a * (0.5 + 0.5 * min(env.rgb + vec3f(1.0 - clamp(env.a, 0.0, 1.0)), vec3f(1.0)));
     }
     // the glow of a touch: white light from inside (rf-render/src/glass.rs, `glow`)
     let touch: vec4f = numbers.round_rest;

@@ -4,6 +4,7 @@
 //! first rule a value breaks. The HTML preset uses it for the `validity`
 //! of a page's fields (`:valid`, `:invalid`, `:user-invalid`, see
 //! html_validity.rs); rf-app-kit's forms use it and add their messages.
+//! An app adds a message of its own with [`Ui::set_custom_validity`].
 
 use crate::locale::Date;
 use crate::pattern::Pattern;
@@ -40,6 +41,19 @@ pub enum FieldRule {
     DateMin(Date),
     /// After the date `max`.
     DateMax(Date),
+    /// The app's own message ([`Ui::set_custom_validity`], the web's
+    /// `setCustomValidity`). [`Ui::field_rule`] never gives it.
+    Custom(String),
+}
+
+/// What [`Ui::set_custom_validity`] sets on a field (the web's
+/// `setCustomValidity`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CustomValidity<'a> {
+    /// The message. Not empty: the field is wrong (`:invalid`, a submit
+    /// stops at it, and its bubble shows this text). Empty: the app's
+    /// message is gone, and only the field's rules count.
+    pub message: &'a str,
 }
 
 /// Compiled `pattern`s, by their text (a pattern that does not compile:

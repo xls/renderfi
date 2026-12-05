@@ -532,10 +532,16 @@ impl Ui {
                     let _ = self.ctx.set(node, p, v);
                 }
             }
-            // a number input shows its value as written (`5`, not `5.000`)
+            // a number input shows its value as written (`5`, not `5.000`;
+            // `2.50`, not `2.5`)
             // and steps by 1, as in a browser, unless the page gives a step
             "input" if self.is_type(node, self.ctx.intern("number-field")) => {
                 let _ = self.ctx.set(node, "precision", Value::Int(-1));
+                // the value shows as written (`2.50`, not `2.5`), and the
+                // form sends it so
+                if let Some(v) = attr("value").map(str::trim).filter(|v| !v.is_empty()) {
+                    let _ = self.ctx.set(node, "written", v);
+                }
                 if attr("step").is_none_or(|s| s.trim().parse::<f64>().is_err()) && attrs.iter().all(|a| a.name != "step" || !matches!(a.value, AttrValue::Binding(_))) {
                     let _ = self.ctx.set(node, "step", 1.0);
                 }

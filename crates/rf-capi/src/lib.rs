@@ -2873,6 +2873,28 @@ pub unsafe extern "C" fn rfFocus(context: RfContext, node: RfNode) -> RfResult {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn rfSetCustomValidity(context: RfContext, node: RfNode, pInfo: *const RfCustomValidityInfo) -> RfResult {
+    guard(|| {
+        let (_, ui) = match unsafe { owner_ui(context) } {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let Some(info) = (unsafe { pInfo.as_ref() }) else { return crate::null_arg("pInfo") };
+        if info.sType != RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetCustomValidity: RfCustomValidityInfo.sType must be RF_STRUCTURE_TYPE_CUSTOM_VALIDITY_INFO");
+        }
+        let Some(message) = (unsafe { str_arg(info.message, info.messageLength) }) else {
+            return fail(RF_ERROR_INVALID_ARGUMENT, "rfSetCustomValidity: message is not UTF-8 text of messageLength bytes");
+        };
+        if ui.set_custom_validity(NodeId(node), &renderfi::validity::CustomValidity { message }) {
+            RF_SUCCESS
+        } else {
+            fail(RF_ERROR_INVALID_ARGUMENT, format!("rfSetCustomValidity: node {node} is no field of a page with the HTML preset (an input, textarea or select, or the widget made of one)"))
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rfFinishAutofill(context: RfContext, save: RfBool32) -> RfResult {
     guard(|| match unsafe { owner_ui(context) } {
         Ok((_, ui)) => {

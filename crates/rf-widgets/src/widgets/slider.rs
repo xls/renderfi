@@ -10,8 +10,10 @@
 //! The step of a key press is `step`, or 1/100 of the range when `step` is 0.
 //!
 //! Parts: `slider-track` with a `slider-fill`, and a `slider-rail` (the
-//! room the thumb moves in: the slider less the thumb's width) with the
-//! `slider-thumb`. The fill and the thumb are placed in percent, so a new
+//! room the thumb moves in: the slider's content box less the thumb's
+//! width) with the `slider-thumb`. The parts are absolute, and a slider
+//! places them in its content box, so the thumb stays inside the
+//! slider's padding, as in a browser's range input. The fill and the thumb are placed in percent, so a new
 //! value needs no layout of its own. When you make the thumb wider in CSS,
 //! set the same width as `right` of `slider-rail`.
 

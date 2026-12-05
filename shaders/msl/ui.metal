@@ -1685,6 +1685,18 @@ static float3 glass_union(float3 a, float3 b, float k) {
     return float3(mix(b.x, a.x, h) - k * h * (1.0 - h), mix(b.yz, a.yz, h));
 }
 
+// The bloom of the rim `depth` pixels inside the edge (negative: outside):
+// `b` is its white on the edge and its reach inside and outside
+// (rf-render/src/glass.rs, `bloom`).
+static float glass_bloom(float4 b, float depth) {
+    float reach = depth >= 0.0 ? b.y : b.z;
+    if (b.x <= 0.0 || reach <= 0.0) {
+        return 0.0;
+    }
+    float t = 1.0 - min(abs(depth) / reach, 1.0);
+    return b.x * t * t;
+}
+
 // The filtered copy of what is below, at the device pixel `at`.
 static float4 glass_read(texture2d<float> u_color, float2 at, Clip e) {
     return pool_color(u_color, at * e.bounds.xy + e.bounds.zw, e.round_rect, true, int2(e.cut.xy));
@@ -1769,35 +1781,51 @@ static float4 glass(Varyings in, texture2d<float> u_mask, texture2d<float> u_col
     float2 g = float2(dot(inv.xy, n), dot(inv.zw, n));
     float g_len = max(length(g), 1e-6);
     float cover = clamp(half_plane_coverage(abs(g) / g_len, -dist / g_len), 0.0, 1.0);
+    float clipped = 1.0;
     if ((in.v_kind & KIND_LOCAL) != 0u) {
-        cover *= transformed_clip(in, inverse, p, q, clips[in.v_kind >> CLIP_SHIFT]);
+        clipped = transformed_clip(in, inverse, p, q, clips[in.v_kind >> CLIP_SHIFT]);
     } else {
-        cover *= min(box_coverage(p, in.v_clip_bounds), round_coverage(p, in.v_clip_round, in.v_clip_radius));
+        clipped = min(box_coverage(p, in.v_clip_bounds), round_coverage(p, in.v_clip_round, in.v_clip_radius));
     }
-    if (cover <= 0.0) {
+    cover *= clipped;
+    float2 seen = g / g_len;
+    // how bright the rim is where it faces `seen` (rf-render/src/glass.rs, `rim_facing`)
+    float facing = dot(seen, numbers.transform.xy);
+    float rim_facing = 0.4 + 0.6 * max(facing, 0.0) * max(facing, 0.0) + 0.45 * max(-facing, 0.0) * max(-facing, 0.0);
+    // the bloom of the rim, out of the shape
+    float halo = 0.0;
+    if (dist > 0.0) {
+        halo = glass_bloom(numbers.cut, -dist) * rim_facing * clipped;
+    }
+    if (cover <= 0.0 && halo <= 0.0) {
         discard_fragment();
     }
     // (what was there shows only on the edge: no read for a pixel all inside)
     float4 below = float4(0.0);
     if (cover < 1.0) {
         below = pool_color(u_mask, p * e.local.xy + e.local.zw, e.transform, true, int2(e.cut.zw));
+        below = mix(below, float4(1.0), halo);
     }
-    float2 seen = g / g_len;
+    if (cover <= 0.0) {
+        return below;
+    }
     // the surface: where on the rim, its slope, and the path through the glass
     float edge = numbers.bounds.y;
     float thickness = numbers.bounds.w;
     float x = 1.0;
+    // (never nearer the edge than half a device pixel: no stairs on the
+    // edge, rf-render/src/glass.rs, `FOOTPRINT`)
+    float depth = max(-dist, 0.5 * g_len);
     if (edge > 0.0) {
-        // (never nearer the edge than half a device pixel: no stairs on
-        // the edge, rf-render/src/glass.rs, `FOOTPRINT`)
-        x = clamp(max(-dist, 0.5 * g_len) / edge, 0.001, 1.0);
+        x = clamp(depth / edge, 0.001, 1.0);
     }
     float2 hs = glass_profile(numbers.transform.w, x);
     float s = 0.0;
     if (x < 1.0) {
-        s = hs.y * thickness / edge;
+        s = hs.y * thickness / edge * (1.0 - x * x);
     }
-    float path = hs.x * thickness * numbers.bounds.x;
+    // (times the taper: no kink where the rim ends, rf-render/src/glass.rs, `taper`)
+    float path = hs.x * thickness * numbers.bounds.x * (1.0 - x * x);
     float2 at = p + glass_shift(n, glass_bent(s, 1.5) * path, inv);
     float4 color = glass_read(u_color, at, e);
     float spread = numbers.bounds.z;
@@ -1821,7 +1849,6 @@ static float4 glass(Varyings in, texture2d<float> u_mask, texture2d<float> u_col
     // the normal of the surface on screen, and the lights on it
     float nz = 1.0 / sqrt(1.0 + s * s);
     float3 normal = float3(s * seen * nz, nz);
-    float facing = dot(seen, numbers.transform.xy);
     float shade = 1.0 - numbers.local.z * abs(s) * nz * (0.6 - 0.4 * facing);
     float glow = 0.0;
     if (x < 1.0) {
@@ -1832,10 +1859,11 @@ static float4 glass(Varyings in, texture2d<float> u_mask, texture2d<float> u_col
         float c = 1.0 - nz;
         float fresnel = 0.04 + 0.96 * c * c * c * c * c;
         float rim = (fresnel - 0.04) / 0.96;
-        float toward = max(facing, 0.0);
-        float away = max(-facing, 0.0);
-        glow = numbers.local.y * (0.8 * specular + rim * (0.25 + 0.75 * toward * toward + 0.4 * away * away));
+        // (the specular stays next to the edge, rf-render/src/glass.rs, `lights`)
+        float near = 1.0 - x;
+        glow = numbers.local.y * (0.8 * near * near * near * near * specular + rim * rim_facing);
     }
+    glow += glass_bloom(numbers.cut, depth) * rim_facing;
     // the colour of the lights: white and what is around the glass
     float3 shine = float3(color.a);
     if (glow > 0.0) {
@@ -1843,7 +1871,8 @@ static float4 glass(Varyings in, texture2d<float> u_mask, texture2d<float> u_col
         if ((flags & FLAG_MATRIX) != 0u) {
             env = color_matrix(env, clips[index + 1u]);
         }
-        shine = color.a * (0.5 + 0.5 * min(env.rgb / max(env.a, 1e-4), float3(1.0)));
+        // (over white, rf-render/src/glass.rs: no division by a small alpha)
+        shine = color.a * (0.5 + 0.5 * min(env.rgb + float3(1.0 - clamp(env.a, 0.0, 1.0)), float3(1.0)));
     }
     // the glow of a touch: white light from inside (rf-render/src/glass.rs, `glow`)
     float4 touch = numbers.round_rest;

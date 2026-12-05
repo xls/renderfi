@@ -664,14 +664,15 @@ fn the_glass_clarity_changes_all_glass() {
     // the default is the look of the skin's numbers at 0.7
     let middle = look(&mut ui, toolbar);
     assert_eq!(middle.0, 0x59, "the bar's fill at the default clarity");
-    assert!((middle.1 - 0.55).abs() < 1e-5, "the refraction at the default clarity: {}", middle.1);
+    assert!((middle.1 - 0.85).abs() < 1e-5, "the refraction at the default clarity: {}", middle.1);
     let side_middle = look(&mut ui, side);
 
     skin::set_setting(&mut ui, skin::Setting::GlassClarity, 0.0);
     g.settle(&mut ui);
     let tinted = look(&mut ui, toolbar);
-    // (the tool bar is small: its tint is auto, it follows the backdrop)
-    assert!(tinted.0 > middle.0 && tinted.1 < middle.1 && tinted.2 < middle.2, "tinted glass: {tinted:?}, default {middle:?}");
+    // (the tool bar is small: its tint is auto, it follows the backdrop;
+    // its fill, the veil, does not grow: the blur makes the frost)
+    assert!(tinted.0 == middle.0 && tinted.1 < middle.1 && tinted.2 < middle.2, "tinted glass: {tinted:?}, default {middle:?}");
     assert_ne!(tinted.4, middle.4, "the blur follows the clarity");
     let side_tinted = look(&mut ui, side);
     assert!(side_tinted.0 > side_middle.0 && side_tinted.3 > side_middle.3, "the sidebar follows too, its tint too: {side_tinted:?}, default {side_middle:?}");
@@ -694,7 +695,8 @@ fn the_glass_clarity_changes_all_glass() {
     ui.set_time(ui.now() + 0.1);
     ui.update(w, h);
     let moving = look(&mut ui, toolbar).0;
-    assert!(moving > clear.0 && moving < tinted.0, "the fill moves from {} to {}: {moving}", clear.0, tinted.0);
+    // (the veil stops growing at 0.7: it may be there already)
+    assert!(moving > clear.0 && moving <= tinted.0, "the fill moves from {} to {}: {moving}", clear.0, tinted.0);
     g.settle(&mut ui);
     assert_eq!(look(&mut ui, toolbar), tinted);
 
@@ -714,7 +716,8 @@ fn the_glass_clarity_changes_all_glass() {
     ui.set_contrast(renderfi::Contrast::More);
     g.settle(&mut ui);
     let more = look(&mut ui, toolbar);
-    assert!(more.0 > middle.0 && more.1 < middle.1, "more contrast: {more:?}, default {middle:?}");
+    // (the veil of a bar does not grow under 0.7: the blur makes the frost)
+    assert!(more.0 >= middle.0 && more.1 < middle.1 && more.4 != middle.4, "more contrast: {more:?}, default {middle:?}");
     let segmented = descendant(&ui, root, "segmented");
     let filter = look(&mut ui, segmented).4;
     assert!(filter.contains("Blur"), "the glass keeps its blur: {filter}");
@@ -1079,9 +1082,9 @@ fn glass_glows(ui: &mut Ui) -> Vec<(f32, [f32; 2])> {
     flat.cmds.iter().filter_map(glow).collect()
 }
 
-/// In the Liquid Glass skin a pressed segmented control glows from under
-/// the finger, and the glow fades after the button goes up: in 300ms, and
-/// in 100ms with reduced motion.
+/// In the Liquid Glass skin a pressed segmented control glows faintly
+/// (--rf-glass-touch, 0.3) from under the finger, and the glow fades after
+/// the button goes up: in 300ms, and in 100ms with reduced motion.
 #[test]
 fn a_pressed_glass_glows_in_the_liquid_glass_skin() {
     for reduced in [false, true] {
@@ -1103,7 +1106,7 @@ fn a_pressed_glass_glows_in_the_liquid_glass_skin() {
         }
         let glows = glass_glows(&mut ui);
         let (strength, at) = *glows.first().expect("the segmented control glows");
-        assert!(glows.len() == 1 && strength > 0.9, "reduced {reduced}: {glows:?}");
+        assert!(glows.len() == 1 && (strength - 0.3).abs() < 0.03, "reduced {reduced}: a faint glow: {glows:?}");
         // under the finger: the press point in the segmented control's box
         let r = ui.screen_rect(segmented).unwrap();
         assert!((at[0] - (x - r.x)).abs() < 0.5 && (at[1] - (y - r.y)).abs() < 0.5, "{at:?} {x} {y} {r:?}");
