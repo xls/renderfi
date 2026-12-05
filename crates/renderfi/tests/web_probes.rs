@@ -425,7 +425,8 @@ const PROBES: &[Probe] = &[
         400.0,
         200.0,
         &["#cb rect = 0 0 13 13", "#cb bl = 0", "#cb pl = 0", "#cbn w = 24", "#cbn h = 24", "#cbn bl = 2", "#cbn pl = 10", "#rn w = 13", "#rn h = 13", "#rn bl = 0", "#rnn w = 24", "#rnn h = 24", "#range bl = 2", "#range pl = 10", "#range h = 40", "#range w = 153", "#range y = #cb bottom", "#r2 w = 129", "#r2 h = 16", "#r2 x = 2"],
-    ),
+    )
+    .then(range_thumb_in_content),
     // form controls with display: block keep their own width (fit-content); a column flex box stretches them
     probe("form-control-block-width.rfml", 400.0, 300.0, &["#t x = 0", "#t w = #ti w", "#n w = #ni w", "#d w = #di w", "#s w = #si w", "#ta w = #tai w", "#t w < 300", "#fx w = 300"]),
     // a meter keeps low, high and optimum, and its bar has the colour of the region its value is in (Chromium's colours)
@@ -1229,6 +1230,24 @@ fn number_texts(ui: &mut Ui, _: (f32, f32)) {
     // the form sends the value as written too
     let form = node(ui, "#form").unwrap();
     assert_eq!(ui.form_data(form), [("z".to_string(), "2.50".to_string())]);
+}
+
+/// The thumb of `#range` in 604-checkbox-range-box.rfml moves in the
+/// content box (inside the 2 px border and the 10 px padding), as in
+/// Chromium, at the lowest and at the highest value.
+fn range_thumb_in_content(ui: &mut Ui, (w, h): (f32, f32)) {
+    let range = node(ui, "#range").unwrap();
+    let r = ui.layout(range).unwrap().rect;
+    let (left, top, right, bottom) = (r.x + 12.0, r.y + 12.0, r.x + r.width - 12.0, r.y + r.height - 12.0);
+    for (value, at_end) in [(0.0, false), (100.0, true)] {
+        rf_widgets::slider::set_value(ui, range, value).unwrap();
+        ui.update(w, h);
+        let thumb = node(ui, "#range slider-thumb").unwrap();
+        let t = ui.layout(thumb).unwrap().rect;
+        assert!(t.x >= left - 0.01 && t.x + t.width <= right + 0.01 && t.y >= top - 0.01 && t.y + t.height <= bottom + 0.01, "value {value}: the thumb {t:?} is inside the content box {left} {top} {right} {bottom}");
+        let edge = if at_end { t.x + t.width - right } else { t.x - left };
+        assert!(edge.abs() < 0.01, "value {value}: the thumb {t:?} touches the end of the content box {left}..{right}");
+    }
 }
 
 /// Enter in `#email` of 603-form-submit-email-type-warns.rfml: the form's submit.

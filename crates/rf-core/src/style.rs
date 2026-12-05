@@ -3154,6 +3154,9 @@ impl StyleBase {
         let button = reg.find(a::BUTTON).is_some_and(|b| reg.is_a(ty.id, b));
         let control = CONTROLS.iter().any(|c| ctx.lookup_atom(c).and_then(|c| reg.find(c)).is_some_and(|c| reg.is_a(ty.id, c)));
         let check = [a::CHECKBOX, a::RADIO].iter().any(|&c| reg.find(c).is_some_and(|c| reg.is_a(ty.id, c)));
+        // a slider's thumb moves in its content box, as a browser's range
+        // input keeps it inside the padding (its parts are absolute)
+        style.layout.abs_in_content = ctx.lookup_atom("slider").and_then(|s| reg.find(s)).is_some_and(|s| reg.is_a(ty.id, s));
         StyleBase { style, text, transform: late.transform.cloned(), origin: late.origin.cloned(), own, border_current, button, control, check }
     }
 }

@@ -449,7 +449,7 @@ pub(crate) fn register(ui: &mut Ui) -> Result<(), Error> {
         with(vec![f("value", 0.0, "The value, from min to max."), f("min", 0.0, "Smallest value."), f("max", 1.0, "Largest value."), f("step", 0.0, "Values snap to min + n * step. 0: no snapping."), change()], tip()))?;
     add_type(ctx, "slider-track", "box", "The line of a slider. Made by the widget.", &[("pointer-events", "none"), ("flex-grow", "1"), ("height", "4")], vec![])?;
     add_type(ctx, "slider-fill", "box", "The part of the track left of the thumb. Made by the widget.", &[("position", "absolute"), ("left", "0"), ("top", "0"), ("bottom", "0")], vec![])?;
-    add_type(ctx, "slider-rail", "box", "Where the thumb moves: the slider without the thumb's width at the right. Made by the widget.", &[("pointer-events", "none"), ("position", "absolute"), ("left", "0"), ("top", "0"), ("bottom", "0"), ("right", "14")], vec![])?;
+    add_type(ctx, "slider-rail", "box", "Where the thumb moves: the slider's content box without the thumb's width at the right. Made by the widget.", &[("pointer-events", "none"), ("position", "absolute"), ("left", "0"), ("top", "0"), ("bottom", "0"), ("right", "14")], vec![])?;
     add_type(ctx, "slider-thumb", "box", "The knob of a slider. Made by the widget.", &[("position", "absolute"), ("top", "0"), ("bottom", "0"), ("width", "14")], vec![])?;
 
     // time ruler
