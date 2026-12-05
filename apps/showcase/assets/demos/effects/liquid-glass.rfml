@@ -26,11 +26,16 @@
         <text class="row">glass-presence: 0 to 1</text>
       </box>
     </show>
-    <!-- three buttons in a glass group: they flow together and part; a press glows -->
+    <!-- three buttons on one capsule of glass, as iOS 26 groups them -->
+    <box class="buttons">
+      <box class="icon-button"><svg src="icons/heart.svg"/></box>
+      <box class="icon-button"><svg src="icons/share.svg"/></box>
+      <box class="icon-button"><svg src="icons/plus.svg"/></box>
+    </box>
+    <!-- a glass group: two drops slide together, flow into one and part again -->
     <box class="drops">
-      <box class="drop d1"><svg src="icons/heart.svg"/></box>
-      <box class="drop d2"><svg src="icons/share.svg"/></box>
-      <box class="drop d3"><svg src="icons/plus.svg"/></box>
+      <box class="drop d1"/>
+      <box class="drop d2"/>
     </box>
     <!-- the profiles of the rim, and a lens whose size makes its thickness -->
     <box class="profiles">
@@ -57,5 +62,5 @@
     <box class="knob"><text class="label">Height</text><slider class="elevation" value={bind lg.elevation} min="5" max="85"/></box>
     <box class="knob"><text class="label">Size</text><slider class="size" value={bind lg.size} min="24" max="160"/></box>
   </box>
-  <text class="hint">Press the glass: it glows from under the finger. Open the panel's popover: it comes by bending the light. On a phone the light also follows the tilt of the device.</text>
+  <text class="hint">Press the glass: it lights up a little under the finger. The two drops show glass-merge: they flow into one drop while they pass and part again. Open the panel's popover: it comes by bending the light. On a phone the light also follows the tilt of the device.</text>
 </box>

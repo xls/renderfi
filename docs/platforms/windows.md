@@ -216,7 +216,7 @@ Needs Windows 10 version 1703 or later (per-monitor DPI, version 2).
    |---|---|---|
    | `$CC` (with `$AR`) | set them yourself | any of the two below, by path |
    | `clang-cl` (with `llvm-lib`) | add the Visual Studio component "C++ Clang Compiler for Windows" (Visual Studio Installer, Individual components). It is found by itself through `vswhere.exe`. A `clang-cl` on `PATH` or in `C:\Program Files\LLVM` is found too | preferred: its code is faster, it finds Visual Studio's headers by itself, full C11, works from any prompt |
-   | `cl` (with `lib`) | comes with "Desktop development with C++"; found by itself, or start an "x64 Native Tools Command Prompt for VS" | works, but slower code. The build prints one line that says so. Needs Visual Studio 2019 version 16.8 or later for C11 |
+   | `cl` (with `lib`) | comes with "Desktop development with C++"; found by itself, or start an "x64 Native Tools Command Prompt for VS" | works, but slower code. The build output of `fatmap-sys` has one line that says so (`cargo build -vv` shows it; it is not a cargo warning). Needs Visual Studio 2019 version 16.8 or later for C11 |
 
    fatmap itself is tested with MSVC 19.5x and with clang.
 

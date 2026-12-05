@@ -908,7 +908,8 @@ impl Ui {
     /// its budget. Pictures seen in pass `pass` (on screen or near) stay.
     /// Pictures never seen on screen or near it (`Ui::warm_image`) go
     /// first; kept pictures (`Ui::keep_image`) go last, with a line in the
-    /// log.
+    /// log. Pictures of the same rank go in the order of their names, so
+    /// the same pictures go in every run (the order of the map is random).
     fn evict_images(&mut self, pass: u64) {
         let c = &mut self.loader.cache;
         if c.stats.bytes <= c.budget {
@@ -916,7 +917,7 @@ impl Ui {
         }
         let kept = &c.kept;
         let mut old: Vec<((bool, u64), &str, usize)> = c.entries.iter().filter(|(_, e)| matches!(e.have, Have::Full(..)) && (e.seen < pass || e.seen == 0)).map(|(n, e)| ((kept.contains_key(n.as_str()), e.seen), n.as_str(), e.bytes)).collect();
-        rf_util::sort::sort_by_key(&mut old, |o| o.0);
+        rf_util::sort::sort_by(&mut old, |a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         let mut drop = Vec::new();
         let mut bytes = c.stats.bytes;
         for ((is_kept, _), name, size) in old {

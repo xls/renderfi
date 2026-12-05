@@ -124,23 +124,23 @@ fn the_showcase_does_not_grow_from_round_to_round() {
 
     // ---- rounds through all demos ----
     let mut after = Vec::new();
-    for round in 0..4 {
+    for round in 0..5 {
         t.round();
         after.push(live());
         let usage = t.app.window().ui.ui.memory_usage();
         println!("round {}: {:.2} MB of heap after it, peak {:.2} MB; Ui::memory_usage {:.2} MB; resident {:.1} MB, peak {:.1} MB", round + 1, mb(live() - start), mb(PEAK.load(Ordering::Relaxed) - start), usage.total() as f64 / 1e6, resident().0, resident().1);
-        if round == 3 {
+        if round == 4 {
             print_usage(&usage);
         }
     }
     // (the caches of text and glyphs keep to their budgets, so the heap
     // goes up and down by some MB from round to round; a leak adds to it
-    // in every round. The first round is a warm-up: the text layouts and
-    // the CPU glyph runs are not full after it and fill in the second, a
-    // jump of some 8 MB that happens once. So the fourth round is compared
-    // with the second.)
-    let grew = after[3] - after[1];
-    println!("the heap after the fourth round is {grew} bytes above the second ({} demos a round)", showcase::demos::DEMOS.len());
+    // in every round. The first rounds are a warm-up: the text layouts and
+    // the CPU glyph runs are not full after the first and fill in the
+    // second or the third (it depends on the demos), a jump of some 8 MB
+    // that happens once. So the fifth round is compared with the third.)
+    let grew = after[4] - after[2];
+    println!("the heap after the fifth round is {grew} bytes above the third ({} demos a round)", showcase::demos::DEMOS.len());
     assert!(grew < 8 << 20, "the heap grew {grew} bytes in two rounds through the demos, after a round to warm up");
     // (five small ones per turn now: the headless platform's list of
     // windows, the add-ins' claims, one of the widgets)

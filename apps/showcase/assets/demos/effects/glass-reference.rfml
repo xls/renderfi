@@ -1,0 +1,74 @@
+<box class="demo e-glassref">
+  <!-- a tab bar as iOS 26 draws it: one capsule of glass over a photo and a page, the first tab chosen -->
+  <box class="row">
+    <box class="nav-scene light">
+      <image class="nav-photo" src="showcase-photo"/>
+      <box class="nav-page"><svg src="icons/heart.svg"/><svg src="icons/share.svg"/><svg src="icons/send.svg"/></box>
+      <box class="nav-bar">
+        <box class="nav-tab on"><svg src="icons/home.svg"/></box>
+        <box class="nav-tab"><svg src="icons/play.svg"/></box>
+        <box class="nav-tab"><svg src="icons/send.svg"/></box>
+        <box class="nav-tab"><svg src="icons/search.svg"/></box>
+        <box class="nav-tab"><svg src="icons/person.svg"/></box>
+      </box>
+    </box>
+    <box class="nav-scene dark">
+      <image class="nav-photo" src="showcase-photo"/>
+      <box class="nav-page"><svg src="icons/heart.svg"/><svg src="icons/share.svg"/><svg src="icons/send.svg"/></box>
+      <box class="nav-bar">
+        <box class="nav-tab on"><svg src="icons/home.svg"/></box>
+        <box class="nav-tab"><svg src="icons/play.svg"/></box>
+        <box class="nav-tab"><svg src="icons/send.svg"/></box>
+        <box class="nav-tab"><svg src="icons/search.svg"/></box>
+        <box class="nav-tab"><svg src="icons/person.svg"/></box>
+      </box>
+    </box>
+  </box>
+  <!-- the three levels of glass of iOS 26: More Clear (clarity 1), Default (0.7) and More Tinted (0) -->
+  <box class="row">
+    <box class="tint-scene light" style="--rf-glass-clarity: 1">
+      <box class="arch"/>
+      <box class="stripes"/>
+      <box class="round-button"><svg src="icons/filter.svg"/></box>
+      <box class="search"><svg src="icons/search.svg"/><text>Search</text></box>
+    </box>
+    <box class="tint-scene dark" style="--rf-glass-clarity: 1">
+      <box class="arch"/>
+      <box class="stripes"/>
+      <box class="round-button"><svg src="icons/filter.svg"/></box>
+      <box class="search"><svg src="icons/search.svg"/><text>Search</text></box>
+    </box>
+    <text class="level">More Clear</text>
+  </box>
+  <box class="row">
+    <box class="tint-scene light" style="--rf-glass-clarity: 0.7">
+      <box class="arch"/>
+      <box class="stripes"/>
+      <box class="round-button"><svg src="icons/filter.svg"/></box>
+      <box class="search"><svg src="icons/search.svg"/><text>Search</text></box>
+    </box>
+    <box class="tint-scene dark" style="--rf-glass-clarity: 0.7">
+      <box class="arch"/>
+      <box class="stripes"/>
+      <box class="round-button"><svg src="icons/filter.svg"/></box>
+      <box class="search"><svg src="icons/search.svg"/><text>Search</text></box>
+    </box>
+    <text class="level">Default</text>
+  </box>
+  <box class="row">
+    <box class="tint-scene light" style="--rf-glass-clarity: 0">
+      <box class="arch"/>
+      <box class="stripes"/>
+      <box class="round-button"><svg src="icons/filter.svg"/></box>
+      <box class="search"><svg src="icons/search.svg"/><text>Search</text></box>
+    </box>
+    <box class="tint-scene dark" style="--rf-glass-clarity: 0">
+      <box class="arch"/>
+      <box class="stripes"/>
+      <box class="round-button"><svg src="icons/filter.svg"/></box>
+      <box class="search"><svg src="icons/search.svg"/><text>Search</text></box>
+    </box>
+    <text class="level">More Tinted</text>
+  </box>
+  <text class="hint">The glass of the Liquid Glass skin as iOS 26 shows it: a tab bar over a photo, and a round button and a search field at the three levels of glass (--rf-glass-clarity 1, 0.7 and 0). Choose the Liquid Glass skin to see it.</text>
+</box>
