@@ -8463,9 +8463,23 @@ impl FrameState {
         let mut mark = |id: NodeId, bits: u8| {
             *marks.entry(id).or_insert(0) |= bits;
             if generated != 0 && bits & MATCH_ALL == 0 {
-                for &c in ctx.node(id).map_or(&[][..], |n| &n.children) {
+                let kids = ctx.node(id).map_or(&[][..], |n| &n.children);
+                // (the first two children and the last one)
+                fn edges(list: &[NodeId]) -> impl Iterator<Item = &NodeId> {
+                    list.iter().take(2).chain(list.last().filter(|_| list.len() > 2))
+                }
+                for &c in kids {
                     if ctx.node(c).is_some_and(|k| k.ty.0.wrapping_sub(generated) < 2) {
                         *marks.entry(c).or_insert(0) |= MATCH;
+                    }
+                }
+                // (on a page of the HTML preset an inline one may stand in
+                // the anonymous text of the first or the last line: generated.rs)
+                for &line in edges(kids).filter(|&&c| el(c).is_anonymous(c)) {
+                    for &c in edges(ctx.node(line).map_or(&[][..], |n| &n.children)) {
+                        if ctx.node(c).is_some_and(|k| k.ty.0.wrapping_sub(generated) < 2) {
+                            *marks.entry(c).or_insert(0) |= MATCH;
+                        }
                     }
                 }
             }

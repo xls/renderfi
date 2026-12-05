@@ -1,0 +1,40 @@
+<link rel="preset" href="html">
+<!-- The showcase's Subgrid demo at the width of a phone (400 px): three cards in tracks of
+     minmax(0, 220px), each card a grid with grid-template-rows: subgrid. Chromium (Noto Sans 13px):
+     the tracks share the room (110.67 each); a card's own column is as wide as the widest min-content
+     of its parts (the foot: the price, the gap and the button), so the parts are wider than the card
+     (the Team card: 107.3 in a content box of 72.7), in Chromium too. A button grows with its wrapped
+     text (#b2: two lines, 38.5 high; #b3: three lines). The ::before of an item is in the item's line:
+     "Every project" is one line (16.25). renderfi put the ::before on a line of its own (gap of this
+     probe); its default button border is 1 px (Chromium 2 px), so its numbers here are relations. -->
+<html><head><style>
+body { margin: 0; font: 13px/1.25 sans-serif; background: #1d1f23; color: #d8dbe0 }
+.demo { display: flex; flex-direction: column; gap: 14px; padding: 18px }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 220px)); column-gap: 16px; align-items: start }
+.card { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 14px; padding: 18px; border: 1px solid #3a3d44 }
+.head, .list { display: flex; flex-direction: column; gap: 4px }
+.name { font-size: 18px; font-weight: bold }
+.tag { font-size: 12px }
+.item::before { content: "\2713"; margin-right: 8px; font-weight: bold }
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 12px; border-top: 1px solid #3a3d44 }
+.price { font-size: 22px; font-weight: bold }
+button { font: inherit }
+</style></head><body>
+<div class="demo"><div class="cards">
+  <div class="card">
+    <div class="head"><div class="name">Starter</div><div class="tag">For one person</div></div>
+    <div class="list"><div class="item">One project</div><div class="item" id="sync">Sync on two devices</div></div>
+    <div class="foot"><div class="price">$0</div><button id="b1">Start</button></div>
+  </div>
+  <div class="card" id="team">
+    <div class="head"><div class="name">Team</div><div class="tag" id="tag">For a group that shares its work, with roles and reviews</div></div>
+    <div class="list"><div class="item" id="every">Every project</div><div class="item">Shared folders</div><div class="item">Comments and reviews</div><div class="item">History of 90 days</div></div>
+    <div class="foot" id="foot"><div class="price" id="price">$12</div><button id="b2">Choose Team</button></div>
+  </div>
+  <div class="card" id="studio">
+    <div class="head"><div class="name">Studio</div><div class="tag">For large teams</div></div>
+    <div class="list"><div class="item">Everything in Team</div><div class="item">Single sign-on</div><div class="item">A person to call</div></div>
+    <div class="foot"><div class="price">$29</div><button id="b3">Talk to us</button></div>
+  </div>
+</div></div>
+</body></html>

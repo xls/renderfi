@@ -2,6 +2,16 @@
    spans them and takes them as its own rows, so the parts of all cards
    share one size per row: the tallest head sets the row of every head. */
 .l-sub .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 220px)); column-gap: 16px; align-items: start }
+/* a narrow stage (a phone): the three cards keep a width that fits their
+   words, and the row of cards scrolls sideways, so the rows still line up
+   across the cards. (In a column as narrow as 110 px, the words of a card
+   are wider than the card, in a browser too.) */
+.l-sub { container: subgrid-demo / inline-size }
+@container subgrid-demo (max-width: 640px) {
+  .l-sub .cards { grid-template-columns: repeat(3, 200px); overflow-x: auto; scroll-snap-type: x mandatory;
+                  padding: 0 0 12 0; scroll-padding: 0 }
+  .l-sub .card { scroll-snap-align: start }
+}
 .l-sub .card {
   display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 14px;
   padding: 18px; border-radius: 14px; border: 1px solid var(--rf-line);

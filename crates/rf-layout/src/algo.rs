@@ -759,7 +759,7 @@ fn make_item<N>(fc: &Fc, node: N, cs: &Style, align_items: AlignItems, limits: O
 fn distribute(mode: JustifyContent, free: f32, n: usize) -> (f32, f32) {
     let nf = n.max(1) as f32;
     match mode {
-        JustifyContent::FlexStart => (0.0, 0.0),
+        JustifyContent::Normal | JustifyContent::FlexStart => (0.0, 0.0),
         JustifyContent::FlexEnd => (free, 0.0),
         JustifyContent::Center => (free / 2.0, 0.0),
         JustifyContent::SpaceBetween => {
@@ -2471,7 +2471,7 @@ fn grid_static_align(parent: &Style, child: &Style) -> (f32, f32) {
 fn static_align(parent: &Style, child: &Style) -> (f32, f32) {
     use FlexDirection::*;
     let main = match parent.justify_content {
-        JustifyContent::FlexStart | JustifyContent::SpaceBetween => 0.0,
+        JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::SpaceBetween => 0.0,
         JustifyContent::FlexEnd => 1.0,
         JustifyContent::Center | JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => 0.5,
     };

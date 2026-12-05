@@ -102,8 +102,8 @@ pub const ATOMS: &[&str] = &[
     "space-between",
     "space-around",
     "space-evenly",
-    "align-items",
     "stretch",
+    "align-items",
     "baseline",
     "align-self",
     "auto",
@@ -931,8 +931,8 @@ pub mod atoms {
     pub const SPACE_BETWEEN: Atom = Atom(93);
     pub const SPACE_AROUND: Atom = Atom(94);
     pub const SPACE_EVENLY: Atom = Atom(95);
-    pub const ALIGN_ITEMS: Atom = Atom(96);
-    pub const STRETCH: Atom = Atom(97);
+    pub const STRETCH: Atom = Atom(96);
+    pub const ALIGN_ITEMS: Atom = Atom(97);
     pub const BASELINE: Atom = Atom(98);
     pub const ALIGN_SELF: Atom = Atom(99);
     pub const AUTO: Atom = Atom(100);
@@ -1722,7 +1722,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "padding-left", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "Layout", doc: "" },
             BuiltinProp { name: "flex-direction", kind: PropKind::Enum(&["row", "column", "row-reverse", "column-reverse"]), default: "row", flags: flags::LAYOUT, category: "Flex", doc: "" },
             BuiltinProp { name: "flex-wrap", kind: PropKind::Enum(&["nowrap", "wrap", "wrap-reverse"]), default: "nowrap", flags: flags::LAYOUT, category: "Flex", doc: "wrap-reverse: the lines stack from the cross end (the bottom of a row)." },
-            BuiltinProp { name: "justify-content", kind: PropKind::Enum(&["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"]), default: "flex-start", flags: flags::LAYOUT, category: "Flex", doc: "" },
+            BuiltinProp { name: "justify-content", kind: PropKind::Enum(&["normal", "flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly", "stretch"]), default: "normal", flags: flags::LAYOUT, category: "Flex", doc: "normal and stretch: in a flex box flex-start; in a grid they stretch the auto columns (flex-start does not)." },
             BuiltinProp { name: "align-items", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center", "baseline"]), default: "stretch", flags: flags::LAYOUT, category: "Flex", doc: "baseline: the items of a flex row sit with their first lines of text on one line (in a column and in a grid it is flex-start)." },
             BuiltinProp { name: "align-self", kind: PropKind::Enum(&["auto", "stretch", "flex-start", "flex-end", "center", "baseline", "last-baseline", "self-start", "self-end", "safe-flex-start", "safe-flex-end", "safe-center", "unsafe-flex-start", "unsafe-flex-end", "unsafe-center", "anchor-center"]), default: "auto", flags: flags::LAYOUT, category: "Flex", doc: "self-start and self-end: the start and end of the node's own writing direction (an absolutely positioned node; elsewhere flex-start and flex-end). safe-* and unsafe-* are CSS `safe end` and `unsafe end`: what an absolutely positioned node that is larger than the room between its insets does (safe: it starts at the start). last-baseline is CSS `last baseline`: the end for an absolutely positioned node; a flex or grid item takes it as auto. anchor-center: a positioned node is centered on its default anchor in the block axis." },
             BuiltinProp { name: "align-content", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center", "space-between", "space-around"]), default: "stretch", flags: flags::LAYOUT, category: "Flex", doc: "" },
@@ -2169,7 +2169,7 @@ pub static TYPES: &[BuiltinType] = &[
             BuiltinProp { name: "top", kind: PropKind::Length, default: "0", flags: flags::LAYOUT | flags::ANIMATABLE, category: "", doc: "" },
             BuiltinProp { name: "width", kind: PropKind::Length, default: "100%", flags: flags::LAYOUT | flags::ANIMATABLE, category: "", doc: "" },
             BuiltinProp { name: "height", kind: PropKind::Length, default: "100%", flags: flags::LAYOUT | flags::ANIMATABLE, category: "", doc: "" },
-            BuiltinProp { name: "justify-content", kind: PropKind::Enum(&["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"]), default: "center", flags: flags::LAYOUT, category: "", doc: "Centers the node inside." },
+            BuiltinProp { name: "justify-content", kind: PropKind::Enum(&["normal", "flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly", "stretch"]), default: "center", flags: flags::LAYOUT, category: "", doc: "Centers the node inside." },
             BuiltinProp { name: "align-items", kind: PropKind::Enum(&["stretch", "flex-start", "flex-end", "center", "baseline"]), default: "center", flags: flags::LAYOUT, category: "", doc: "" },
         ],
         events: &[

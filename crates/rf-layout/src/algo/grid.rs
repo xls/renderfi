@@ -34,8 +34,8 @@
 //! results, since the tracks it is lent are not in its constraints.
 //!
 //! Notes:
-//! - `JustifyContent::FlexStart` (the default) stands for CSS `normal`, which
-//!   stretches `auto` columns to fill the grid. `AlignContent::Stretch` (the
+//! - `JustifyContent::Normal` (the default, CSS `normal` and `stretch`)
+//!   stretches `auto` columns to fill the grid; `start` (`FlexStart`) does not. `AlignContent::Stretch` (the
 //!   default) does the same for rows.
 //! - Item margins in percent resolve against the grid's content width (like
 //!   flex), not against the grid area.
@@ -838,8 +838,8 @@ impl<'t, T: LayoutTree> Ctx<'t, T> {
         }
 
         // --- Columns --------------------------------------------------------
-        // `FlexStart` is the default and stands for CSS `normal` (= stretch).
-        let stretch_cols = style.justify_content == JustifyContent::FlexStart;
+        // (CSS `normal` and `stretch` stretch the auto columns, `start` does not)
+        let stretch_cols = style.justify_content == JustifyContent::Normal;
         let lim_w = (f.min_inner.width, f.max_inner.width);
         // (the items of the subgrids in this axis size its tracks too)
         let more = (subs & 1 != 0 && !g.lent[0]).then(|| self.gather(&g, 0));

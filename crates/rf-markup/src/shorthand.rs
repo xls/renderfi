@@ -405,7 +405,7 @@ fn align_value<'a>(name: &str, v: &'a str) -> &'a str {
         "start" | "self-start" | "left" => "flex-start",
         "end" | "self-end" | "right" => "flex-end",
         "normal" => match name {
-            "justify-content" => "flex-start",
+            "justify-content" => "normal",
             "align-self" | "justify-self" => "auto",
             _ => "stretch",
         },

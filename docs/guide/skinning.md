@@ -257,6 +257,7 @@ time-ruler { label-room: 80 }
 ```
 
 - The thumb of a slider moves inside `slider-rail`. Give the rail the thumb's width as `right`.
+- The built-in skins give a `button` a `min-height` (24 in the default skin) and `height: fit-content`, not a fixed height: a label that wraps makes the button taller, as a browser's button grows with its text, and its lines never run out of it. `fit-content` keeps the button from stretching to the height of its row. For a button lower than the skin's, set `min-height` too: `.small { height: 20; min-height: 20 }`.
 - The knob of a toggle is moved by the stylesheet: set `left` for the checked state.
 - `row-height` and `indent` of a `tree-view`, and `label-room` and `tick-room` of a `time-ruler`, are properties of the widget. A stylesheet can set them. An attribute on the node wins over the skin.
 

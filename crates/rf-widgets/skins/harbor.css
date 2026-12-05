@@ -140,6 +140,10 @@
 button, dialog-button { height: 20; padding: 0 11; gap: 5; border-radius: 5; border-width: 0;
                         background-color: var(--rf-button); color: var(--rf-button-fg); box-shadow: var(--rf-button-edge) }
 dialog-button { min-width: 68; padding: 0 11; justify-content: center }
+/* A button is at least the skin's height and grows with its content (text that
+   wraps), as a browser's button does; `fit-content` keeps it from stretching
+   in a row, as a fixed height did. */
+button { min-height: 20; height: fit-content }
 button:hover, dialog-button:hover { background-color: var(--rf-button) }
 button:active, dialog-button:active { background-color: var(--rf-button-press) }
 button:focus-visible, dialog-button:focus-visible { box-shadow: var(--rf-button-edge), 0 0 0 3px var(--rf-focus-ring) }

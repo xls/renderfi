@@ -5933,7 +5933,7 @@ type node "Base of every UI node: CSS box model + flexbox."
   category Flex
   prop flex-direction enum(row|column|row-reverse|column-reverse) row flags=layout ""
   prop flex-wrap enum(nowrap|wrap|wrap-reverse) nowrap flags=layout "wrap-reverse: the lines stack from the cross end (the bottom of a row)."
-  prop justify-content enum(flex-start|flex-end|center|space-between|space-around|space-evenly) flex-start flags=layout ""
+  prop justify-content enum(normal|flex-start|flex-end|center|space-between|space-around|space-evenly|stretch) normal flags=layout "normal and stretch: in a flex box flex-start; in a grid they stretch the auto columns (flex-start does not)."
   prop align-items enum(stretch|flex-start|flex-end|center|baseline) stretch flags=layout "baseline: the items of a flex row sit with their first lines of text on one line (in a column and in a grid it is flex-start)."
   prop align-self enum(auto|stretch|flex-start|flex-end|center|baseline|last-baseline|self-start|self-end|safe-flex-start|safe-flex-end|safe-center|unsafe-flex-start|unsafe-flex-end|unsafe-center|anchor-center) auto flags=layout "self-start and self-end: the start and end of the node's own writing direction (an absolutely positioned node; elsewhere flex-start and flex-end). safe-* and unsafe-* are CSS `safe end` and `unsafe end`: what an absolutely positioned node that is larger than the room between its insets does (safe: it starts at the start). last-baseline is CSS `last baseline`: the end for an absolutely positioned node; a flex or grid item takes it as auto. anchor-center: a positioned node is centered on its default anchor in the block axis."
   prop align-content enum(stretch|flex-start|flex-end|center|space-between|space-around) stretch flags=layout ""
@@ -6383,7 +6383,7 @@ type backdrop : box "The ::backdrop of the node inside it (a modal dialog, a mod
   prop top length 0 flags=layout,animatable ""
   prop width length 100% flags=layout,animatable ""
   prop height length 100% flags=layout,animatable ""
-  prop justify-content enum(flex-start|flex-end|center|space-between|space-around|space-evenly) center flags=layout "Centers the node inside."
+  prop justify-content enum(normal|flex-start|flex-end|center|space-between|space-around|space-evenly|stretch) center flags=layout "Centers the node inside."
   prop align-items enum(stretch|flex-start|flex-end|center|baseline) center flags=layout ""
 end
 

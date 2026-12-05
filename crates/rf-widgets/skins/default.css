@@ -63,7 +63,10 @@ toast { background-color: var(--rf-glass); backdrop-filter: var(--rf-glass-filte
 }
 
 /* button, input, textarea */
-button { height: 24; padding: 0 12; gap: 6; border-radius: 4; border-width: 1;
+/* A button is at least the skin's height and grows with its content (text that
+   wraps), as a browser's button does; `fit-content` keeps it from stretching
+   in a row, as a fixed height did. */
+button { min-height: 24; height: fit-content; padding: 0 12; gap: 6; border-radius: 4; border-width: 1;
          border-color: var(--rf-line); background-color: var(--rf-button) }
 button:hover { background-color: var(--rf-button-hover) }
 button:focus-visible { border-color: var(--rf-accent) }

@@ -3696,7 +3696,8 @@ fn apply<'v>(ctx: &Context, cs: &mut ComputedStyle, late: &mut Late<'v>, env: &L
                 x if x == a::SPACE_BETWEEN => L::JustifyContent::SpaceBetween,
                 x if x == a::SPACE_AROUND => L::JustifyContent::SpaceAround,
                 x if x == a::SPACE_EVENLY => L::JustifyContent::SpaceEvenly,
-                _ => L::JustifyContent::FlexStart,
+                x if x == a::FLEX_START => L::JustifyContent::FlexStart,
+                _ => L::JustifyContent::Normal,
             }
         }
         a::ALIGN_ITEMS => s.align_items = items(atom(v())),

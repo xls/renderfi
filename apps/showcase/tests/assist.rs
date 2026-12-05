@@ -120,7 +120,7 @@ fn the_markup_editor_completes_tags_and_attributes() {
     assert!(attrs.contains(&"value".to_string()) && attrs.contains(&"on-change".to_string()), "{:?}", &attrs[..attrs.len().min(8)]);
     t.type_text("justify-c");
     t.key(Key::Enter);
-    assert_eq!(&shown(&mut t, page)[..2], ["flex-start", "flex-end"]);
+    assert_eq!(&shown(&mut t, page)[..2], ["normal", "flex-start"]);
     // the showcase's own components complete too: they are types of the registry
     t.key(Key::Escape);
     let own: Vec<String> = t.ui.context().registry().ids().filter_map(|id| t.ui.context().registry().get(id).cloned()).filter(|ty| ty.component).filter_map(|ty| t.ui.context().atom_name(ty.name).map(|n| n.to_string())).collect();

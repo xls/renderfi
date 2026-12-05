@@ -163,14 +163,6 @@
                             padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left) }
       #main.sheet > #code > #code-head { display: flex; gap: 8; padding: 0 4 0 16 }
       #stage { padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
-      /* the demos: less room around them, and cards one under the other */
-      .demo { padding: 12; gap: 12 }
-      .demo .widget-states { flex-direction: column; gap: 12 }
-      .demo .widget-state { min-width: 0 }
-      /* a card or a form of a fixed width gets narrower; what is inside
-         a part scrolls in the stage as before; a bar of controls wraps */
-      .demo > * { max-width: 100%; min-width: 0 }
-      .demo > .bar { flex-wrap: wrap }
     }
 
     /* what every demo starts from: the demos' own sheet adds the rest */
@@ -213,6 +205,18 @@
     .demo .pc-pick.on { background-color: var(--rf-accent); border-color: var(--rf-accent) }
     .demo .pc-pick.on > text { color: var(--rf-accent-fg) }
     .demo .pc-out { font-family: mono; font-size: 11; color: var(--rf-muted) }
+    /* the demos on a narrow screen (see above): after the rules every demo
+       starts from, so that these win */
+    @media (max-width: 720px) {
+      /* the demos: less room around them, and cards one under the other */
+      .demo { padding: 12; gap: 12 }
+      .demo .widget-states { flex-direction: column; gap: 12 }
+      .demo .widget-state { min-width: 0 }
+      /* a card or a form of a fixed width gets narrower; what is inside
+         a part scrolls in the stage as before; a bar of controls wraps */
+      .demo > * { max-width: 100%; min-width: 0 }
+      .demo > .bar { flex-wrap: wrap }
+    }
   </style>
 
   <box id="bar">

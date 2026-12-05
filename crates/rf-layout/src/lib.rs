@@ -156,7 +156,11 @@ pub enum FlexWrap {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum JustifyContent {
+    /// CSS `normal` (and `stretch`): in a flex box the same as `FlexStart`;
+    /// in a grid it stretches the `auto` columns to fill the grid.
     #[default]
+    Normal,
+    /// `flex-start`, `start`, `left`: packed at the start, no stretching.
     FlexStart,
     FlexEnd,
     Center,
@@ -684,7 +688,7 @@ impl Default for Style {
             inset: Edges::all(Dimension::Auto),
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::NoWrap,
-            justify_content: JustifyContent::FlexStart,
+            justify_content: JustifyContent::Normal,
             align_items: AlignItems::Stretch,
             align_self: AlignSelf::Auto,
             align_content: AlignContent::Stretch,

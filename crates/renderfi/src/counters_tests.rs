@@ -15,8 +15,7 @@ fn page(css: &str) -> (Ui, NodeId) {
 
 /// The text of the `::before` node of `n` ("" when it has none).
 fn before(ui: &Ui, n: NodeId) -> String {
-    let ctx = ui.context();
-    let first = ctx.node(n).unwrap().children.iter().copied().find(|&c| ui.is_generated(c));
+    let first = ui.generated_child(n, 0);
     first.map(|c| ui.get(c, "text").unwrap().as_str().unwrap_or("").to_string()).unwrap_or_default()
 }
 
@@ -216,7 +215,7 @@ fn a_list_that_shows_again_counts_its_items() {
 /// The pieces of the `::before` node of `n`: (type, text or src).
 fn before_pieces(ui: &Ui, n: NodeId) -> Vec<(String, String)> {
     let ctx = ui.context();
-    let Some(g) = ctx.node(n).unwrap().children.iter().copied().find(|&c| ui.is_generated(c)) else { return Vec::new() };
+    let Some(g) = ui.generated_child(n, 0) else { return Vec::new() };
     let ty = |c: NodeId| ctx.registry().get(ctx.node(c).unwrap().ty).and_then(|t| ctx.atom_name(t.name)).map(|s| s.to_string()).unwrap_or_default();
     let get = |c: NodeId, p: &str| ui.get(c, p).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
     let what = |c: NodeId| match ty(c).as_str() {
@@ -229,8 +228,7 @@ fn before_pieces(ui: &Ui, n: NodeId) -> Vec<(String, String)> {
 
 /// The text of the `::after` node of `n`.
 fn after(ui: &Ui, n: NodeId) -> String {
-    let ctx = ui.context();
-    let last = ctx.node(n).unwrap().children.iter().rev().copied().find(|&c| ui.is_generated(c));
+    let last = ui.generated_child(n, 1);
     last.map(|c| ui.get(c, "text").unwrap().as_str().unwrap_or("").to_string()).unwrap_or_default()
 }
 

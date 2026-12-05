@@ -170,10 +170,13 @@ fn grid_fixed_fr_and_auto_columns() {
 fn grid_normal_justify_stretches_auto_columns() {
     // auto auto with contents 50 and 100 in 300: the free 150 is shared
     // equally (CSS `normal` = stretch): 125 and 175.
-    // With justify-content: center they keep 50 / 100 and move by 150 / 2.
-    for (jc, xa, wa, xb, wb) in
-        [(JustifyContent::FlexStart, 0.0, 125.0, 125.0, 175.0), (JustifyContent::Center, 75.0, 50.0, 125.0, 100.0)]
-    {
+    // With justify-content: center they keep 50 / 100 and move by 150 / 2;
+    // with start (Chromium too) they keep 50 / 100 at the start.
+    for (jc, xa, wa, xb, wb) in [
+        (JustifyContent::Normal, 0.0, 125.0, 125.0, 175.0),
+        (JustifyContent::Center, 75.0, 50.0, 125.0, 100.0),
+        (JustifyContent::FlexStart, 0.0, 50.0, 50.0, 100.0),
+    ] {
         let mut t = Tree::default();
         let a = t.fixed(s(), 50.0, 10.0);
         let b = t.fixed(s(), 100.0, 10.0);
