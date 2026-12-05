@@ -2449,7 +2449,7 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 |---|---|---|
 | `material` | `none`, `liquid-glass` | `none` |
 | `glass-refraction` | number 0 to 1: how much the rim bends, as a part of what real glass bends | `1` |
-| `glass-edge` | `auto` or a length: the width of the curved rim. Never wider than the smallest corner radius (see "The rim"). `auto`: 0.6 of the radius on a capsule or a circle, a band of 12px on a box with smaller corners | `auto` |
+| `glass-edge` | `auto` or a length: the width of the curved rim. Never wider than the smallest corner radius (see "The rim"). `auto`: a band of 12px, on a large capsule or circle 0.35 of the radius if that is wider | `auto` |
 | `glass-profile` | `squircle` (rises fast at the edge and is flat early, like Apple's glass), `circle` (a quarter circle), `concave` (a bowl: high on the edge), `lip` (a squircle that turns into a bowl: a raised lip) | `squircle` |
 | `glass-thickness` | `auto` or a length: how high the lens is. Thicker glass bends more. `auto` is twice the rim | `auto` |
 | `glass-depth` | `auto` or a number: the factor of the glass's `blur()` and of the offsets and blur of its `box-shadow`. `auto` grows with the size of the box (see "Size makes depth"), from 0.8 to 1.4. `1` keeps them as written | `auto` |
@@ -2475,7 +2475,7 @@ Give the node a background that is transparent or nearly: the background is draw
 
 **The rim.** With `glass-edge: auto` the rim comes from the shape:
 
-- on a capsule or a circle (a bar, a search field, a round button) it is a wide band, 0.6 of the radius: what is behind is pressed and bent toward the edge and the ends, as in iOS 26, and the middle is clear. With `glass-profile: circle` the glass is a rod: what is behind it is pulled and bent all over, the middle line is clear;
+- on a capsule or a circle (a bar, a search field, a round button) it is the same band, or 0.35 of the radius on a large one: what is behind bends in one smooth arc toward the edge and the ends, as in iOS 26, and the middle is clear and straight. The bend fades out with no kink where the rim ends. With `glass-profile: circle` the glass is a rod: what is behind it is pulled and bent all over, the middle line is clear;
 - on a box whose corners are small next to its side (a dialog, a menu, a sidebar) it is a thin band of 12px (at most a quarter of the shorter side): only the edge bends;
 - a box between the two moves from the band to the radius as its corners grow.
 

@@ -1615,9 +1615,10 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     let hs: vec2f = glass_profile(numbers.transform.w, x);
     var s: f32 = 0.0;
     if (x < 1.0) {
-        s = hs.y * thickness / edge;
+        s = hs.y * thickness / edge * (1.0 - x * x);
     }
-    let path: f32 = hs.x * thickness * numbers.bounds.x;
+    // (times the taper: no kink where the rim ends, rf-render/src/glass.rs, `taper`)
+    let path: f32 = hs.x * thickness * numbers.bounds.x * (1.0 - x * x);
     let at: vec2f = p + glass_shift(n, glass_bent(s, 1.5) * path, inv);
     var color: vec4f = glass_read(at, e);
     let spread: f32 = numbers.bounds.z;
@@ -1653,7 +1654,7 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
         let rim: f32 = (fresnel - 0.04) / 0.96;
         // (the specular stays next to the edge, rf-render/src/glass.rs, `lights`)
         let near: f32 = 1.0 - x;
-        glow = numbers.local.y * (0.8 * near * near * specular + rim * rim_facing);
+        glow = numbers.local.y * (0.8 * near * near * near * near * specular + rim * rim_facing);
     }
     glow += glass_bloom(numbers.cut, depth) * rim_facing;
     // the colour of the lights: white and what is around the glass
@@ -1663,7 +1664,8 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
         if ((flags & FLAG_MATRIX) != 0u) {
             env = color_matrix(env, clips[index + 1u]);
         }
-        shine = color.a * (0.5 + 0.5 * min(env.rgb / max(env.a, 1e-4), vec3f(1.0)));
+        // (over white, rf-render/src/glass.rs: no division by a small alpha)
+        shine = color.a * (0.5 + 0.5 * min(env.rgb + vec3f(1.0 - clamp(env.a, 0.0, 1.0)), vec3f(1.0)));
     }
     // the glow of a touch: white light from inside (rf-render/src/glass.rs, `glow`)
     let touch: vec4f = numbers.round_rest;
