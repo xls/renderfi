@@ -2770,7 +2770,7 @@ fn compute_typed(ctx: &Context, node: NodeId, info: Option<&std::sync::Arc<TypeI
     // A checkbox or radio of a web page with `appearance: auto` leaves out
     // the page's border and padding, as Chromium's theme does; with
     // `appearance: none` the page's CSS draws it and they count.
-    let themed = base.is_some_and(|b| b.check) && ctx.node(node).is_some_and(|n| !n.alias.is_none()) && all().filter(|(name, _)| *name == a::APPEARANCE).last().is_none_or(|(_, v)| !matches!(v, Value::Atom(x) if *x == a::NONE));
+    let themed = base.is_some_and(|b| b.check) && ctx.node(node).is_some_and(|n| !n.alias.is_none()) && all().rfind(|(name, _)| *name == a::APPEARANCE).is_none_or(|(_, v)| !matches!(v, Value::Atom(x) if *x == a::NONE));
     read |= crate::color::with_context(cx, || {
         for (i, (name, value)) in all().enumerate() {
             if !shorthands.is_empty() && (inherited.len()..first).contains(&i) && family_shorthand(*name).is_some_and(|s| shorthands.contains(&s)) {

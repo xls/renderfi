@@ -168,10 +168,8 @@ impl Ui {
     /// field, if any (and the form has no `novalidate`): it gets the focus
     /// and the submit does not happen.
     pub(crate) fn html_validate_form(&mut self, form: NodeId) -> Option<NodeId> {
-        let Some(h) = self.html.as_mut() else { return None };
-        if h.own_form.is_none() {
-            return None;
-        }
+        let h = self.html.as_mut()?;
+        h.own_form?;
         let mut v = std::mem::take(&mut h.validity);
         let fields: Vec<NodeId> = self.ctx.tree().iter().map(|n| n.id).filter(|&n| n != form && self.ctx.tree().is_ancestor(form, n) && self.html_validated(n)).collect();
         for &f in &fields {
