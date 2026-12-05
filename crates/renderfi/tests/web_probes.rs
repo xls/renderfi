@@ -1025,6 +1025,9 @@ const PROBES: &[Probe] = &[
     probe("svg-filter-goo.rfml", 400.0, 140.0, &["no warnings", "pixel 70 70 ~ 0xe0326a 3", "pixel 138 70 ~ 0xe0326a 3", "pixel 104 70 ~ 0xdf3269 3", "pixel 104 55 = 0xffffff", "pixel 104 48 = 0xffffff", "pixel 270 70 ~ 0x3260e0 3", "pixel 238 70 = 0xffffff", "pixel 210 70 = 0xffffff", "pixel 180 70 = 0xffffff", "pixel 70 42 ~ 0xe0326a 3", "pixel 70 38 = 0xffffff", "pixel 300 70 = 0xffffff"]),
     probe("svg-filter-fe-image-element.rfml", 400.0, 260.0, &["no warnings", "pixel 45 40 = 0x00a000", "pixel 25 40 = 0xffffff", "pixel 65 40 = 0xffffff", "pixel 100 100 = 0xffffff", "pixel 285 70 = 0x00a000", "pixel 245 40 = 0xffffff", "pixel 305 70 = 0xffffff", "pixel 70 190 = 0xff0000", "pixel 70 165 = 0xffffff", "pixel 325 210 = 0x00a000", "pixel 305 205 = 0xffffff", "pixel 245 165 = 0xffffff"]),
     probe("svg-filter-user-space.rfml", 300.0, 150.0, &["no warnings", "pixel 105 55 = 0xffffff", "pixel 115 65 = 0x00ff00", "pixel 155 85 = 0x00ff00", "pixel 165 95 = 0xffffff", "pixel 25 25 = 0xffffff"]),
+    // an element that holds only text clips its own text with `overflow: hidden` or `auto`, as a div does
+    // (Chromium: right of each box the page is white)
+    probe("text-element-clips-its-text.rfml", 300.0, 200.0, &["mean 10 10 60 20 ~ 0xff0000 2", "mean 75 12 120 16 ~ 0xffffff 2", "mean 75 42 120 16 ~ 0xffffff 2", "mean 75 72 120 16 ~ 0xffffff 2", "mean 75 102 120 16 ~ 0xffffff 2"]),
     // a class that adds a transition and the new value in one update starts that transition (Chromium:
     // #a [50 0], #b [0 30], #c [50 60] at 50 ms of 100 ms)
     probe("transition-added-with-the-value.rfml", 300.0, 200.0, &["#a sx = 50", "#a sy = 0", "#b sx = 0", "#b sy = 30", "#c sx = 50", "#c sy = 60"]).with(classes_before).then(classes_change),

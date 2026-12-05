@@ -14680,6 +14680,27 @@ impl FrameState {
                         self.column_rules(&mut dl, ctx, id, l, off, with_opacity(rule.color, op), rule.width, rule.line);
                     }
                     // text, and the selection, composition and caret of the edited field
+                    // (an HTML element of a web page cuts its own text by its
+                    // `overflow`, as the content of any box: a `<p>` or a block
+                    // span with `overflow: hidden`. Only lines that run out of
+                    // the content box are cut: a text that fits keeps the ink
+                    // of its glyphs at its edges, and one line higher than its
+                    // box is not cut either. The text nodes of widgets keep
+                    // their text as before: their own parts cut it)
+                    let runs_out = l.text.as_ref().filter(|_| !l.is_span && l.style.paint.clip | (l.style.scroll.axes != 0)).is_some_and(|t| {
+                        let (w, h) = if l.style.text.vertical() { (t.height, t.width) } else { (t.width, t.height) };
+                        w > l.content.width + 0.5 || (t.lines.len() > 1 && h > l.content.height + 0.5)
+                    }) && ctx.node(id).and_then(|n| ctx.registry().get(n.ty)).and_then(|t| ctx.atom_name(t.name)).is_some_and(|n| crate::html::is_element(&n) && &*n != "text");
+                    let own_clip = match runs_out && l.style.paint.clip {
+                        true => {
+                            let (clip, radii) = crate::deco::child_clip(ps, &r);
+                            Some(dl.push_clip_radii(clip, &radii))
+                        }
+                        false => axis_clip(l, &r).filter(|_| runs_out).map(|c| {
+                            dl.push_clip(c, 0.0);
+                            false
+                        }),
+                    };
                     if l.text.is_some() && l.style.text.vertical() {
                         // vertical text: its horizontal lines, turned into the box
                         let c = l.content;
@@ -14688,6 +14709,9 @@ impl FrameState {
                         dl.pop_transform();
                     } else {
                         crate::textfield::paint_text(self, &mut dl, l, edit.filter(|e| e.node == id), scroll, crate::textfield::TextAt { at: (l.content.x, l.content.y), off }, op, !snapping);
+                    }
+                    if let Some(layered) = own_clip {
+                        dl.pop_clip_radii(layered);
                     }
                     // a canvas: the app's drawing, in its content box
                     if !drawings.is_empty()
