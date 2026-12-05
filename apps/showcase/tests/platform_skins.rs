@@ -1,6 +1,5 @@
 //! The platform skins (Harbor on macOS, Slate on Windows) and the others:
-//! the switch slides in every skin (and its track fades in the platform
-//! skins), and flips at once with
+//! the switch slides and its track fades in every skin, and flips at once with
 //! reduced motion; menus and lists that pop up are glass (they blur what
 //! is behind them, on the CPU and on Vulkan); the focus ring of Harbor has
 //! the metrics of macOS; the system's accent color reaches the controls.
@@ -65,12 +64,9 @@ fn the_switch_slides_and_fades_in_every_skin() {
             assert!(xs.windows(2).all(|w| w[1] >= w[0] - 1e-3), "{what}: the knob never goes back: {xs:?}");
             // no single frame takes more than half of the way
             assert!(xs.windows(2).all(|w| w[1] - w[0] < (end - start) * 0.5), "{what}: smooth steps: {xs:?}");
-            // the platform skins fade the track: a color that is neither the
-            // old one nor the new one (the default look changes only
-            // positions, so a theme switch shows at once)
-            if matches!(skin, Skin::Harbor | Skin::Slate) {
-                assert!(seen.iter().any(|s| s.1 != off && s.1 != on), "{what}: the track color fades: {:x?}", seen.iter().map(|s| s.1).collect::<Vec<_>>());
-            }
+            // the track fades, as on the platforms: a color that is neither
+            // the old one nor the new one
+            assert!(seen.iter().any(|s| s.1 != off && s.1 != on), "{what}: the track color fades: {:x?}", seen.iter().map(|s| s.1).collect::<Vec<_>>());
             // and back
             let back = flip(&mut t, 30);
             assert_eq!(back.last().unwrap().0, start, "{what}: the knob comes back");

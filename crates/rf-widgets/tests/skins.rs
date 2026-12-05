@@ -938,3 +938,69 @@ fn the_rules_of_the_built_in_sheets_name_their_files() {
         }
     }
 }
+
+/// Where the knob of a switch is in its track, and the color of the track.
+fn switch_look(ui: &Ui, toggle: renderfi::NodeId) -> (f32, u32) {
+    let (track, knob) = (descendant(ui, toggle, "toggle-track"), descendant(ui, toggle, "toggle-knob"));
+    let (k, t) = (ui.screen_rect(knob).unwrap(), ui.screen_rect(track).unwrap());
+    (k.x - t.x, ui.layout(track).unwrap().style.paint.background)
+}
+
+/// Click a switch with the pointer, then draw `frames` frames of 1/60 s.
+/// What the switch looks like in each frame.
+fn flip_switch(ui: &mut Ui, g: &mut Gallery, toggle: renderfi::NodeId, frames: usize) -> Vec<(f32, u32)> {
+    let (x, y) = middle(ui, toggle);
+    g.input(ui, Input::PointerMove { x, y });
+    g.input(ui, Input::PointerDown { x, y, button: PointerButton::Primary, mods: Modifiers::default() });
+    g.input(ui, Input::PointerUp { x, y, button: PointerButton::Primary });
+    let mut seen = Vec::new();
+    for _ in 0..frames {
+        ui.update(SIZE.0, SIZE.1);
+        g.frame(ui);
+        seen.push(switch_look(ui, toggle));
+        ui.set_time(ui.now() + 1.0 / 60.0);
+    }
+    seen
+}
+
+/// A switch moves as on the platforms, in every skin, dark and light: the
+/// knob slides over several frames, one way, and stops at the place of a
+/// switch that is on; the track changes its color over the same frames.
+/// And back. With reduced motion it flips at once.
+#[test]
+fn a_switch_slides_and_its_track_fades_in_every_skin() {
+    for skin in Skin::ALL {
+        for scheme in SCHEMES {
+            let what = format!("{} {}", skin.name(), scheme.class());
+            let (mut ui, mut g) = open(skin, scheme);
+            let root = ui.context().root().unwrap();
+            // (not the switch of the dark side: it changes the whole page)
+            let dark = ui.find("dark");
+            let toggles: Vec<_> = all_of(&ui, root, "toggle").into_iter().filter(|t| Some(*t) != dark && !ui.get(*t, "disabled").is_ok_and(|v| v == Value::Bool(true))).collect();
+            let on = *toggles.iter().find(|t| rf_widgets::widgets::check::checked(&ui, **t)).expect("a switch that is on");
+            let off = *toggles.iter().find(|t| !rf_widgets::widgets::check::checked(&ui, **t)).expect("a switch that is off");
+            let (rest_on, color_on) = switch_look(&ui, on);
+            let (start, color_off) = switch_look(&ui, off);
+            assert!(rest_on > start + 5.0, "{what}: the knob of a switch that is on is at the other end");
+            let seen = flip_switch(&mut ui, &mut g, off, 30);
+            assert!(rf_widgets::widgets::check::checked(&ui, off), "{what}: the click turned it on");
+            let xs: Vec<f32> = seen.iter().map(|s| s.0).collect();
+            assert_eq!(seen.last().unwrap(), &(rest_on, color_on), "{what}: it ends as a switch that is on");
+            let between = xs.iter().filter(|&&x| x > start + 0.5 && x < rest_on - 0.5).count();
+            assert!(between >= 4, "{what}: the knob slides, it does not jump: {xs:?}");
+            assert!(xs.windows(2).all(|w| w[1] >= w[0] - 1e-3), "{what}: the knob never goes back: {xs:?}");
+            assert!(xs.windows(2).all(|w| w[1] - w[0] < (rest_on - start) * 0.5), "{what}: smooth steps: {xs:?}");
+            let colors: Vec<u32> = seen.iter().map(|s| s.1).collect();
+            assert!(colors.iter().any(|c| *c != color_off && *c != color_on), "{what}: the track color fades: {colors:x?}");
+            // and back
+            let back = flip_switch(&mut ui, &mut g, off, 30);
+            assert_eq!(back.last().unwrap(), &(start, color_off), "{what}: back where it was");
+            assert!(back.iter().filter(|s| s.0 > start + 0.5 && s.0 < rest_on - 0.5).count() >= 4, "{what}: it slides back: {back:?}");
+            // less motion: at its end in the first frame
+            ui.set_reduced_motion(true);
+            g.settle(&mut ui);
+            let jump = flip_switch(&mut ui, &mut g, off, 3);
+            assert!(jump.iter().all(|s| *s == (rest_on, color_on)), "{what}: with reduced motion the switch flips at once: {jump:?}");
+        }
+    }
+}
