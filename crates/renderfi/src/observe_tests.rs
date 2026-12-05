@@ -229,6 +229,11 @@ fn intersection_thresholds_while_a_list_of_10000_rows_scrolls_look_only_near_the
     let off = ui.scroll_offset(list).1;
     let want: Vec<NodeId> = rows.iter().enumerate().filter(|(i, _)| *i as f32 * 20.0 <= off + 200.0 && *i as f32 * 20.0 + 20.0 >= off).map(|(_, &r)| r).collect();
     assert_eq!((left, came), (11, want));
+    // a row that left is in a far group now: its entry still has its box
+    // on screen (as on the web), not an empty one
+    let gone = e.iter().find(|e| e.node == rows[3]).unwrap();
+    assert_eq!(gone.bounding_rect, Rect::new(0.0, 60.0 - off, 200.0, 20.0));
+    assert_eq!((gone.intersection_rect, gone.ratio), (Rect::default(), 0.0));
     let after = ui.observer_stats();
     assert!(after.checked - step.checked < 300, "{}", after.checked - step.checked);
     // idle: nothing
