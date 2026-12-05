@@ -3,10 +3,15 @@
    computed on the GPU from its rounded box: the curved rim bends what is
    behind it like a lens, backdrop-filter blurs it, a tint keeps the text
    readable, and a light shines on the rim. The feed behind the glass is
-   CSS art and a picture, and it scrolls by itself. */
-.e-liquid .scene { width: 620; height: 320; border-radius: 18; overflow: hidden; background-color: #0b1020 }
-.e-liquid .feed { position: absolute; left: 0; top: 0; width: 620; height: 320; overflow: hidden }
-.e-liquid .roll { width: 620; flex-direction: row; flex-wrap: wrap; gap: 8; padding: 8;
+   CSS art and a picture, and it scrolls by itself.
+
+   The controls below the scene are state of the component: the variant
+   (Regular or Clear), where the light comes from and how high it is, and
+   the size of one glass. The scene reads them as custom properties. */
+.e-liquid .scene { position: relative; width: 100%; max-width: 640; min-height: 340; padding: 14 14 84 34; gap: 12; flex-direction: row; flex-wrap: wrap;
+  align-items: flex-start; border-radius: 18; overflow: hidden; background-color: #0b1020 }
+.e-liquid .feed { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden }
+.e-liquid .roll { width: 100%; flex-direction: row; flex-wrap: wrap; gap: 8; padding: 8;
   animation: e-liquid-roll 9s ease-in-out infinite alternate }
 .e-liquid .photo { width: 196; height: 190; border-radius: 12; overflow: hidden; align-items: center; justify-content: center }
 .e-liquid .photo image { width: 196; height: 190; object-fit: cover }
@@ -17,49 +22,86 @@
 .e-liquid .p5 { background-image: conic-gradient(from 30deg, #22c55e, #facc15, #ef4444, #a855f7, #22c55e) }
 .e-liquid .sun { width: 90; height: 90; border-radius: 50%; background-image: radial-gradient(circle at 40% 35%, #fff7d6, #fbbf24 45%, #f97316) }
 
-/* the glass all parts share; the light turns slowly */
-.e-liquid .toast, .e-liquid .tabbar, .e-liquid .drop, .e-liquid .lens {
-  material: liquid-glass; glass-edge: 12px; glass-refraction: 0.6; glass-dispersion: 0.2; glass-highlight: 0.8; glass-shade: 0.3;
-  animation: e-liquid-light 10s linear infinite }
+/* the glass all parts share: the light comes from the controls, and on a
+   phone it follows the tilt of the device a little */
+.e-liquid .panel, .e-liquid .popover-glass, .e-liquid .drop, .e-liquid .lens, .e-liquid .sized, .e-liquid .tabbar {
+  material: liquid-glass; glass-highlight: 0.8; glass-shade: 0.3; glass-dispersion: 0.2;
+  glass-light-angle: calc(var(--lg-angle, -45deg) + clamp(-20deg, env(device-tilt-y, 0deg) * 0.5, 20deg));
+  glass-light-elevation: calc(var(--lg-elevation, 45deg) - clamp(-15deg, env(device-tilt-x, 0deg) * 0.4, 15deg));
+  transition: glass-glow 300ms ease-out, scale 160ms ease-out }
+/* a press glows from under the finger, and onto the glass next to it */
+.e-liquid .panel:active, .e-liquid .drop:active, .e-liquid .sized:active, .e-liquid .tabbar:active { glass-glow: 1 }
+.e-liquid .drop:active { scale: 0.92 }
 
-/* a toast: a frosted glass with a dark tint that adapts, so the white text stays readable */
-.e-liquid .toast { position: absolute; left: 20; top: 18; padding: 10 16 10 10; gap: 10; flex-direction: row; align-items: center; border-radius: 22;
-  backdrop-filter: blur(14px) saturate(1.7); glass-tint: #10121a59; glass-adapt: 0.6;
-  box-shadow: 0 10px 28px #00000059; transition: scale 160ms ease-out, glass-highlight 160ms ease-out }
-.e-liquid .toast:active { scale: 0.96; glass-highlight: 1.4 }
-.e-liquid .badge { width: 34; height: 34; border-radius: 17; align-items: center; justify-content: center; background-color: #ffffff; color: #7c3aed }
-.e-liquid .badge svg { width: 18; height: 18 }
-.e-liquid .lines { flex-direction: column; gap: 1 }
-.e-liquid .title { font-size: 14; font-weight: bold; color: #ffffff }
-.e-liquid .code { font-family: mono; font-size: 11; color: #ffffffd9 }
+/* Regular glass adapts: a tint that follows the backdrop, a shadow that
+   follows it too; small parts turn light or dark with it */
+.e-liquid .panel, .e-liquid .popover-glass, .e-liquid .tabbar { backdrop-filter: blur(14px) saturate(1.7); glass-tint: #10121a59; glass-adapt: 0.6; color: #ffffff }
+.e-liquid .drop, .e-liquid .sized { backdrop-filter: blur(6px) saturate(1.6); glass-tint: auto; color: #1d1d1f }
+.e-liquid .drop:glass-dark, .e-liquid .sized:glass-dark { color: #f5f5f7 }
+/* Clear glass does not adapt: thin tint, a shadow as written, and a
+   dimming layer under white content. Never mixed with Regular. */
+.e-liquid .scene.clear :is(.panel, .popover-glass, .tabbar, .drop, .sized) {
+  backdrop-filter: blur(4px) saturate(1.8); glass-tint: #1c1c1e26; glass-adapt: 0; glass-shadow: none; background-color: #0000007a; color: #ffffff }
+
+/* a bright block next to a large panel: its color spills onto the rim
+   and the shadow of the panel (glass-spill: auto, the panel is 150px wide) */
+.e-liquid .flare { position: absolute; left: 6; top: 22; width: 20; height: 200; border-radius: 10;
+  background-image: linear-gradient(#ff2d95, #ff9500) }
+.e-liquid .panel { width: 150; height: 220; padding: 14; gap: 8; border-radius: 24; box-shadow: 0 10px 28px #00000059 }
+.e-liquid .title { font-size: 15; font-weight: bold; color: inherit }
+.e-liquid .row { font-size: 12; color: inherit }
+.e-liquid .open { margin-top: auto }
+
+/* a popover: it materializes as it comes and goes (glass-presence) */
+.e-liquid .popover-glass { position: absolute; left: 70; top: 120; width: 190; padding: 14; gap: 6; border-radius: 22;
+  box-shadow: 0 12px 30px #00000066; transition: glass-presence 260ms ease-out, glass-glow 300ms ease-out }
+.e-liquid .popover-glass > * { transition: opacity 260ms ease-out }
+@starting-style {
+  .e-liquid .popover-glass { glass-presence: 0 }
+  .e-liquid .popover-glass > * { opacity: 0 }
+}
+.e-liquid .popover-glass:exiting { glass-presence: 0; transition: glass-presence 160ms ease-in }
+.e-liquid .popover-glass:exiting > * { opacity: 0; transition: opacity 160ms ease-in }
 
 /* a glass group: the three buttons are one glass, and where they come
    closer than 18 px they flow into each other */
-.e-liquid .drops { position: absolute; left: 404; top: 18; width: 196; height: 56; glass-merge: 18px }
-.e-liquid .drop { position: absolute; top: 2; width: 52; height: 52; border-radius: 26; align-items: center; justify-content: center; color: #ffffff;
-  backdrop-filter: blur(6px) saturate(1.6); glass-tint: #10121a40; glass-adapt: 0.5; transition: scale 160ms ease-out }
-.e-liquid .drop:active { scale: 0.9 }
+.e-liquid .drops { position: relative; width: 196; height: 56; glass-merge: 18px }
+.e-liquid .drop { position: absolute; top: 2; width: 52; height: 52; border-radius: 26; align-items: center; justify-content: center }
 .e-liquid .drop svg { width: 20; height: 20 }
-.e-liquid .d1 { left: 0; animation: e-liquid-left 4s ease-in-out infinite alternate, e-liquid-light 10s linear infinite }
+.e-liquid .d1 { left: 0; animation: e-liquid-left 4s ease-in-out infinite alternate }
 .e-liquid .d2 { left: 72 }
 .e-liquid .d3 { left: 144; animation: e-liquid-right 4s ease-in-out infinite alternate }
 
+/* the profiles of the rim: clear lenses with no blur and no tint, so the
+   bend shows the feed */
+.e-liquid .profiles { flex-direction: row; gap: 8 }
+.e-liquid .lens { width: 58; height: 58; border-radius: 29; align-items: center; justify-content: center;
+  glass-edge: 20px; glass-thickness: 20px; glass-refraction: 1; glass-dispersion: 0.35; glass-tint: none; glass-adapt: 0 }
+.e-liquid .lens text { font-size: 9; font-weight: bold; color: #ffffff }
+.e-liquid .squircle { glass-profile: squircle }
+.e-liquid .circle { glass-profile: circle }
+.e-liquid .concave { glass-profile: concave }
+.e-liquid .lip { glass-profile: lip }
+/* size makes thickness: a larger glass bends a wider band, blurs more
+   softly and casts a deeper shadow */
+.e-liquid .sized { width: 72; height: 72; border-radius: 50%; box-shadow: 0 6px 16px #00000059 }
+
 /* a tab bar: one pill of glass over the feed */
-.e-liquid .tabbar { position: absolute; left: 110; top: 248; width: 400; height: 56; padding: 6; gap: 4; flex-direction: row; border-radius: 28;
-  backdrop-filter: blur(10px) saturate(1.8); glass-tint: #10121a4d; glass-adapt: 0.6; box-shadow: 0 12px 30px #00000066 }
+.e-liquid .tabbar { position: absolute; left: 14; right: 14; bottom: 14; max-width: 420; height: 56; padding: 6; gap: 4; flex-direction: row; border-radius: 28;
+  box-shadow: 0 12px 30px #00000066 }
 .e-liquid .tab { flex-grow: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2; border-radius: 22; color: #ffffffd9 }
 .e-liquid .tab svg { width: 18; height: 18 }
 .e-liquid .tab text { font-size: 10; color: #ffffffd9 }
 .e-liquid .tab.on { background-color: #ffffff33; color: #ffffff }
 .e-liquid .tab.on text { color: #ffffff }
 
-/* a clear lens: no blur and no tint, a wide round rim that bends a lot */
-.e-liquid .lens { position: absolute; left: 30; top: 110; width: 110; height: 110; border-radius: 55;
-  glass-edge: 34px; glass-profile: circle; glass-refraction: 1; glass-dispersion: 0.4; glass-tint: none; glass-adapt: 0;
-  animation: e-liquid-light 10s linear infinite, e-liquid-float 7s ease-in-out infinite alternate }
+/* the controls: they wrap on a phone */
+.e-liquid .controls { width: 100%; max-width: 640; margin-top: 10; gap: 10 16; flex-direction: row; flex-wrap: wrap; align-items: center }
+.e-liquid .knob { flex-direction: row; align-items: center; gap: 6 }
+.e-liquid .knob slider { width: 120 }
+.e-liquid .label { font-size: 12 }
+.e-liquid .hint { max-width: 640; margin-top: 8 }
 
 @keyframes e-liquid-roll { from { translate: 0 0 } to { translate: 0 -100px } }
-@keyframes e-liquid-light { from { glass-light-angle: -45deg } to { glass-light-angle: 315deg } }
 @keyframes e-liquid-left { from { translate: 0 0 } to { translate: 34px 0 } }
 @keyframes e-liquid-right { from { translate: 0 0 } to { translate: -34px 0 } }
-@keyframes e-liquid-float { from { translate: 0 0 } to { translate: 420px 20px } }

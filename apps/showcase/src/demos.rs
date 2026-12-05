@@ -141,7 +141,7 @@ pub const DEMOS: &[Demo] = &[
     still("parity/theme", "Variables", "a small theme editor with --rf-accent, a page's own --accent, a var() that does not fit"),
     live("components/card", "A card component", "props, scoped style and ::part()"),
     waits("effects/glass", "Glass", "backdrop-filter over CSS art that moves", EFFECTS),
-    live("effects/liquid-glass", "Liquid Glass", "material: liquid-glass: a toast, buttons that flow together, a tab bar over a feed that scrolls"),
+    live("effects/liquid-glass", "Liquid Glass", "material: liquid-glass over a feed: the rim's profiles, the light, size, a glow, a popover that materializes, color spill, Regular and Clear"),
     waits("effects/filters", "Filters", "blur, brightness, grayscale, hue-rotate ...", EFFECTS),
     waits("effects/blend", "Blend modes", "mix-blend-mode", EFFECTS),
     waits("effects/mask", "Masks", "mask-image with gradients", EFFECTS),

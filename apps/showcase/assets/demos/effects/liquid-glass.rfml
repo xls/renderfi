@@ -1,5 +1,5 @@
 <box class="demo e-liquid">
-  <box class="scene">
+  <box class={["scene", lg.variant == "clear" && "clear"]} style={"--lg-angle: " + lg.angle + "deg; --lg-elevation: " + lg.elevation + "deg"}>
     <!-- a feed of photos (CSS art and a picture) that scrolls by itself -->
     <box class="feed">
       <box class="roll">
@@ -11,28 +11,51 @@
         <box class="photo p6"><image src="showcase-photo"/></box>
       </box>
     </box>
-    <!-- a toast of glass -->
-    <box class="toast">
-      <box class="badge"><svg src="icons/sparkle.svg"/></box>
-      <box class="lines">
-        <text class="title">Liquid Glass</text>
-        <text class="code">material: liquid-glass</text>
-      </box>
+    <!-- a bright block next to a large panel: its color spills onto the rim and the shadow -->
+    <box class="flare"/>
+    <box class="panel">
+      <text class="title">Library</text>
+      <text class="row">Photos</text>
+      <text class="row">Albums</text>
+      <button class="open" on-click={lg.open = !lg.open}><text>{lg.open ? "Close" : "Open"}</text></button>
     </box>
-    <!-- three buttons in a glass group: they flow together and part -->
+    <!-- a popover that materializes: the light bends more and more -->
+    <show when={lg.open}>
+      <box class="popover-glass">
+        <text class="title">Popover</text>
+        <text class="row">glass-presence: 0 to 1</text>
+      </box>
+    </show>
+    <!-- three buttons in a glass group: they flow together and part; a press glows -->
     <box class="drops">
       <box class="drop d1"><svg src="icons/heart.svg"/></box>
       <box class="drop d2"><svg src="icons/share.svg"/></box>
       <box class="drop d3"><svg src="icons/plus.svg"/></box>
     </box>
-    <!-- a tab bar of glass over the feed; the light turns -->
+    <!-- the profiles of the rim, and a lens whose size makes its thickness -->
+    <box class="profiles">
+      <box class="lens squircle"><text>squircle</text></box>
+      <box class="lens circle"><text>circle</text></box>
+      <box class="lens concave"><text>concave</text></box>
+      <box class="lens lip"><text>lip</text></box>
+    </box>
+    <box class="sized" style={"width: " + lg.size + "; height: " + lg.size}/>
+    <!-- a tab bar of glass over the feed; a press glows from under the finger -->
     <box class="tabbar">
       <box class="tab on"><svg src="icons/grid.svg"/><text>Feed</text></box>
       <box class="tab"><svg src="icons/star.svg"/><text>Saved</text></box>
       <box class="tab"><svg src="icons/bell.svg"/><text>News</text></box>
       <box class="tab"><svg src="icons/send.svg"/><text>Send</text></box>
     </box>
-    <!-- a clear lens: no blur, so the bent rim shows the feed -->
-    <box class="lens"/>
   </box>
+  <box class="controls">
+    <segmented class="variant" value={bind lg.variant}>
+      <segment value="regular"><text>Regular</text></segment>
+      <segment value="clear"><text>Clear</text></segment>
+    </segmented>
+    <box class="knob"><text class="label">Light</text><slider class="angle" value={bind lg.angle} min="-180" max="180"/></box>
+    <box class="knob"><text class="label">Height</text><slider class="elevation" value={bind lg.elevation} min="5" max="85"/></box>
+    <box class="knob"><text class="label">Size</text><slider class="size" value={bind lg.size} min="24" max="160"/></box>
+  </box>
+  <text class="hint">Press the glass: it glows from under the finger. Open the panel's popover: it comes by bending the light. On a phone the light also follows the tilt of the device.</text>
 </box>
