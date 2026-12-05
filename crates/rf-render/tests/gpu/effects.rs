@@ -1492,3 +1492,56 @@ fn the_gpu_measures_the_backdrop_of_glass_as_the_cpu_does() {
     assert!(gpu.take_glass_stats().is_empty());
     assert!(!gpu.glass_stats_pending());
 }
+
+/// The colour next to a large glass spills onto its rim (`Glass::spill`,
+/// `rf_render::glass::spill_weight`): the GPU draws it as the CPU does,
+/// measures the colour around the glass for its shadow as the CPU does
+/// (`rf_render::glass::spill_stats`), and keeps its backdrop: the spill
+/// reads the filtered backdrop the glass has, a little larger.
+#[test]
+fn the_colour_next_to_a_glass_spills_as_on_the_cpu() {
+    use rf_render::{FatmapRenderer, Glass, GlassStats};
+    let Some(mut gpu) = renderer() else { return };
+    let none = FontCollection::new();
+    let scene = |red: u32| {
+        let mut dl = DisplayList::new();
+        stripes(&mut dl, Rect::new(0.0, 0.0, 400.0, 260.0));
+        dl.rect(Rect::new(10.0, 30.0, 40.0, 200.0), 0.0, Fill::Solid(red));
+        dl.rect(Rect::new(330.0, 40.0, 50.0, 60.0), 0.0, Fill::Solid(0xFF00_60FF));
+        // a sidebar (auto: it spills), a strong spill, and a small button
+        // next to the blue block (auto: it does not)
+        dl.glass(Glass { shapes: vec![shape(60.0, 20.0, 150.0, 220.0, 18.0)], filter: filter([FilterOp::Blur(8.0)]), tint: 0x30FF_FFFF, cache: Some(11), stats: true, ..Glass::default() });
+        dl.glass(Glass { shapes: vec![shape(220.0, 110.0, 100.0, 120.0, 24.0)], filter: filter([FilterOp::Blur(4.0), FilterOp::Color(ColorMatrix::saturate(1.5))]), spill: Some(0.8), cache: Some(12), stats: true, ..Glass::default() });
+        dl.glass(Glass { shapes: vec![shape(270.0, 40.0, 50.0, 50.0, 25.0)], filter: filter([FilterOp::Blur(4.0)]), cache: Some(13), ..Glass::default() });
+        dl
+    };
+    let dl = scene(0xFFFF_2020);
+    compare(&mut gpu, "fx-glass-spill", &dl, &none, 400, 260, 1.0, GLASS);
+    compare(&mut gpu, "fx-glass-spill-1.5", &dl, &none, 600, 390, 1.5, GLASS);
+    // the numbers for the shadows
+    let mut cpu = FatmapRenderer::new(0);
+    let mut surface = rf_render::Surface::new(400, 260);
+    cpu.render(&dl, &none, &mut surface, 1.0, CLEAR);
+    let mut want: Vec<GlassStats> = cpu.take_glass_stats();
+    let _ = gpu.take_glass_stats();
+    let _ = gpu.render_to_surface(&scene(0xFFFF_2020), &none, 400, 260, 1.0, CLEAR).expect("the GPU renders");
+    let mut got: Vec<GlassStats> = gpu.take_glass_stats();
+    got.dedup_by_key(|s| s.key);
+    want.sort_by_key(|s| s.key);
+    got.sort_by_key(|s| s.key);
+    assert_eq!(want.iter().map(|s| s.key).collect::<Vec<_>>(), vec![11, 12]);
+    assert_eq!(got.iter().map(|s| s.key).collect::<Vec<_>>(), vec![11, 12], "{got:?}");
+    for (w, g) in want.iter().zip(&got) {
+        // (the colour is stored times its chroma in 8 bits)
+        let room = 2.0 / 255.0 / w.spill[3].max(0.05);
+        assert!((0..3).all(|i| (w.spill[i] - g.spill[i]).abs() <= room) && (w.spill[3] - g.spill[3]).abs() <= 1.5 / 255.0, "{w:?} {g:?}");
+    }
+    assert!(want[0].spill[0] > want[0].spill[1] + 0.2 && want[0].spill[0] > want[0].spill[2] + 0.2 && want[0].spill[3] > 0.1, "the red block left of the sidebar (over stripes): {:?}", want[0]);
+    // nothing changes: the kept backdrops, one step
+    let _ = gpu.render_to_surface(&dl, &none, 400, 260, 1.0, CLEAR).expect("the GPU renders");
+    assert_eq!((gpu.stats().build.steps, gpu.stats().build.effect_passes), (1, 0));
+    // the red block changes: it is in the part the sidebar reads, so its
+    // backdrop is filtered again
+    let _ = gpu.render_to_surface(&scene(0xFF20_FF20), &none, 400, 260, 1.0, CLEAR).expect("the GPU renders");
+    assert!(gpu.stats().build.steps > 1);
+}

@@ -58,6 +58,13 @@
 //! a frame or two later, with no wait (`gpu/glass.rs`). The style side
 //! makes the shadow and the light or dark tint from the numbers.
 //!
+//! A glass that spills also measures the colour around it
+//! ([`spill_stats`]): reads of the blurred backdrop half the reach outside
+//! the box of its shapes, the colourful ones counting the most. The style
+//! side mixes the shadow of the glass toward that colour, so a red block
+//! next to a sidebar tints the sidebar's shadow red. The GPU puts these
+//! numbers in a second texel of the glass.
+//!
 //! # A pixel
 //!
 //! `d` is the distance to the edge and `n` the direction away from the
@@ -99,7 +106,22 @@
 //!    ([`glow`]). It is strongest under the finger and ends at the
 //!    radius. The style side makes the radius grow and the strength fade;
 //!    the blurred backdrop stays as it is, so a glow blurs nothing again.
-//! 8. **Presence**: `presence` (0 to 1) is how much of the glass there
+//! 8. **Spill**: the light of colourful content next to a large glass
+//!    spills onto its rim (Apple: "light from colorful content nearby can
+//!    subtly spill onto its surface"). The pixel reads the blurred
+//!    backdrop [`SPILL_REACH`] thicknesses further out along `n` (outside
+//!    the shape) and moves toward that colour by `spill * (1 - depth /
+//!    reach)^2 * chroma` ([`spill_weight`]): `depth` is how far the pixel
+//!    is inside the edge and `chroma` how colourful the colour is (the
+//!    largest channel less the smallest). So a red block next to a sidebar
+//!    tints its rim red, and a white or gray page tints nothing. Without a
+//!    `spill` (auto) a glass spills [`SPILL_AUTO`] when its smallest shape
+//!    is [`SPILL_SIZE`] or more on its shorter side, else nothing: a small
+//!    button does not spill. The backdrop a glass reads is larger by the
+//!    reach ([`Glass::reach`]), so the read stays in the filtered picture:
+//!    no pass more, and the kept backdrop holds as before. The shadow gets
+//!    the colour too, from [`spill_stats`] (see "What is behind the glass").
+//! 9. **Presence**: `presence` (0 to 1) is how much of the glass there
 //!    is, for a glass that comes and goes by bending the light instead of
 //!    a fade (Apple: it "materializes"). It scales the refraction (and
 //!    with it the dispersion), the tint, the shade, the lights and the
@@ -112,8 +134,8 @@
 //!    the kept backdrop holds while the glass comes and goes. A blur
 //!    mixed by half is not the half blur, but in motion the two look
 //!    alike.
-//! 9. The pixel is the result where the shape covers it, what was there
-//!    elsewhere.
+//! 10. The pixel is the result where the shape covers it, what was there
+//!     elsewhere.
 
 use crate::Rect;
 use crate::effect::{ColorMatrix, Filter};
@@ -134,6 +156,18 @@ pub const REFLECT: f32 = 2.0;
 pub const SPECULAR: f32 = 0.8;
 /// How much white a glow of `strength` 1 adds under its center.
 pub const GLOW_LIGHT: f32 = 0.3;
+/// The spill of a large glass without a `spill` (auto): see the module
+/// text, step 8.
+pub const SPILL_AUTO: f32 = 0.25;
+/// The least shorter side (logical pixels) of the smallest shape of a
+/// glass that spills without a `spill` (auto). Apple: large elements like
+/// sidebars.
+pub const SPILL_SIZE: f32 = 120.0;
+/// How far outside its shape a glass reads the colour that spills onto
+/// it, in thicknesses; also how far into the glass the spill reaches.
+pub const SPILL_REACH: f32 = 2.0;
+/// The reads of [`spill_stats`] along each side of the box.
+pub const SPILL_READS: usize = 4;
 /// The least `x` of the profile: the squircle's slope is endless on the
 /// edge itself.
 pub const MIN_X: f32 = 1e-3;
@@ -253,8 +287,13 @@ pub struct Glass {
     /// A glow inside the glass (a touch). `None`: none.
     pub glow: Option<GlassGlow>,
     /// How much of the glass there is, 0 to 1 (see the module text, step
-    /// 8): 0 draws the backdrop as it is.
+    /// 9): 0 draws the backdrop as it is.
     pub presence: f32,
+    /// How much the colour next to the glass spills onto its rim and its
+    /// shadow (0 to 1; see the module text, step 8). `None` (auto):
+    /// [`SPILL_AUTO`] for a glass whose smallest shape is [`SPILL_SIZE`] or
+    /// more on its shorter side, else 0.
+    pub spill: Option<f32>,
 }
 
 impl Default for Glass {
@@ -278,6 +317,7 @@ impl Default for Glass {
             stats: false,
             glow: None,
             presence: 1.0,
+            spill: None,
         }
     }
 }
@@ -297,6 +337,34 @@ impl Glass {
         Rect::new(b[0] - grow, b[1] - grow, b[2] - b[0] + 2.0 * grow, b[3] - b[1] + 2.0 * grow)
     }
 
+    /// The shorter side of the smallest shape (logical pixels), the
+    /// thickness and the width of the rim.
+    fn sizes(&self) -> (f32, f32, f32) {
+        // the rim is never wider than half of the smallest shape: the bend
+        // is 0 where the directions of two edges meet
+        let side = self.shapes.iter().take(MAX_SHAPES).map(|s| s.rect.width.min(s.rect.height)).fold(f32::MAX, f32::min);
+        let thickness = self.thickness.unwrap_or_else(|| thickness(side)).max(0.0);
+        let edge = self.edge.unwrap_or(thickness * EDGE_PER_THICKNESS).max(0.0).min(side * 0.5);
+        (side, thickness, edge)
+    }
+
+    /// How much colour spills onto the glass (0 to 1): [`Glass::spill`],
+    /// or for auto [`SPILL_AUTO`] on a large glass and 0 on a small one.
+    pub fn spill_amount(&self) -> f32 {
+        let side = self.sizes().0;
+        self.spill.unwrap_or(if (SPILL_SIZE..f32::MAX).contains(&side) { SPILL_AUTO } else { 0.0 }).clamp(0.0, 1.0)
+    }
+
+    /// How far outside its shapes the glass reads the backdrop (logical
+    /// pixels): the reach of the spill, 0 for a glass that does not
+    /// spill. A renderer filters that much more of the backdrop.
+    pub fn reach(&self) -> f32 {
+        if self.spill_amount() <= 0.0 || self.presence <= 0.0 {
+            return 0.0;
+        }
+        SPILL_REACH * self.sizes().1
+    }
+
     pub fn move_by(&mut self, dx: f32, dy: f32) {
         for s in &mut self.shapes {
             s.rect.x += dx;
@@ -312,11 +380,7 @@ impl Glass {
     /// [`Glass::boxes`]. `dispersion: false` leaves it out (a profile for
     /// small devices).
     pub fn numbers(&self, off: (f32, f32), k: f32, dispersion: bool) -> Numbers {
-        // the rim is never wider than half of the smallest shape: the bend
-        // is 0 where the directions of two edges meet
-        let half = self.shapes.iter().take(MAX_SHAPES).map(|s| s.rect.width.min(s.rect.height) * 0.5).fold(f32::MAX, f32::min);
-        let thickness = self.thickness.unwrap_or_else(|| thickness(half * 2.0)).max(0.0);
-        let edge = self.edge.unwrap_or(thickness * EDGE_PER_THICKNESS).max(0.0).min(half);
+        let (_, thickness, edge) = self.sizes();
         let dispersion = if dispersion { self.dispersion.clamp(0.0, 1.0) } else { 0.0 };
         // (blue bends the most: the rim must not fold for it)
         let most = fold_free(self.profile, if edge > 0.0 { thickness / edge } else { 0.0 }, ETA * (1.0 + SPREAD * dispersion));
@@ -344,6 +408,7 @@ impl Glass {
                 _ => [0.0; 4],
             },
             presence,
+            spill: [self.spill_amount() * presence, self.reach() * k],
         }
     }
 
@@ -378,6 +443,10 @@ pub struct GlassStats {
     /// How much it varies: the standard deviation of the luminance (0 to
     /// 0.5). Text and pictures behind the glass vary; a plain page does not.
     pub contrast: f32,
+    /// The colour around the glass that spills onto its shadow (straight
+    /// r g b, 0 to 1) and how colourful it is (0 to 1): see
+    /// [`spill_stats`]. All 0 for a glass that does not spill.
+    pub spill: [f32; 4],
 }
 
 /// The luminance of the blurred backdrop over the device box `rect` (x0
@@ -507,6 +576,50 @@ pub struct Numbers {
     /// lights, the shade and the glow above are already scaled by it; the
     /// tint and the blur are scaled in [`pixel`].
     pub presence: f32,
+    /// The spill: its strength (times the presence) and its reach in
+    /// pixels (0 0: none). See the module text, step 8.
+    pub spill: [f32; 2],
+}
+
+/// How much a pixel `depth` pixels inside the edge moves toward the
+/// colour `c` (straight r g b, 0 to 1) that spills onto it, for the spill
+/// `spill` (strength, reach): `strength * (1 - depth / reach)^2 * chroma`,
+/// `chroma` the largest channel of `c` less the smallest.
+pub fn spill_weight(spill: [f32; 2], depth: f32, c: [f32; 3]) -> f32 {
+    if spill[0] <= 0.0 || spill[1] <= 0.0 {
+        return 0.0;
+    }
+    let t = (1.0 - depth / spill[1]).clamp(0.0, 1.0);
+    let chroma = c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+    spill[0] * t * t * chroma
+}
+
+/// The colour around the device box `rect` (x0 y0 x1 y1) that spills
+/// onto a glass and its shadow: [`SPILL_READS`] reads of the blurred
+/// backdrop along each side, `out` pixels outside it, each counted by how
+/// colourful it is (its chroma, see [`spill_weight`]). Returns the colour
+/// (straight r g b, 0 to 1) and the mean chroma of the reads (0: gray all
+/// around). `read` is as for [`stats`]. The GPU makes the same numbers
+/// (`glass_stats` in `shaders/ui.frag`).
+pub fn spill_stats(rect: [f32; 4], out: f32, read: impl Fn([f32; 2]) -> [f32; 4]) -> [f32; 4] {
+    let (mut sum, mut weights, mut chromas) = ([0.0f32; 3], 0.0f32, 0.0f32);
+    for i in 0..SPILL_READS {
+        let t = (i as f32 + 0.5) / SPILL_READS as f32;
+        let (x, y) = (rect[0] + (rect[2] - rect[0]) * t, rect[1] + (rect[3] - rect[1]) * t);
+        for p in [[x, rect[1] - out], [x, rect[3] + out], [rect[0] - out, y], [rect[2] + out, y]] {
+            let c = read(p);
+            let a = c[3].max(1e-4);
+            let s = [(c[0] / a).min(1.0), (c[1] / a).min(1.0), (c[2] / a).min(1.0)];
+            let chroma = s[0].max(s[1]).max(s[2]) - s[0].min(s[1]).min(s[2]);
+            let w = chroma + 1e-3;
+            for (a, b) in sum.iter_mut().zip(s) {
+                *a += b * w;
+            }
+            weights += w;
+            chromas += chroma;
+        }
+    }
+    [sum[0] / weights, sum[1] / weights, sum[2] / weights, chromas / (4 * SPILL_READS) as f32]
 }
 
 /// The light of the glow `glow` (center x y, radius, strength: see
@@ -726,6 +839,14 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
     let lit = if x < 1.0 { lights(n, normal3, seen) } else { 0.0 };
     // the glow of a touch: white light from inside
     let inner = GLOW_LIGHT * glow(n.glow, q) * alpha;
+    // the colour next to a large glass spills onto its rim
+    let (mut spilled, mut spill) = ([0.0f32; 3], 0.0);
+    if n.spill[0] > 0.0 && -f[0] < n.spill[1] {
+        let out = straight(read(shift(-n.spill[1])));
+        let a = out[3].max(1e-4);
+        spilled = [(out[0] / a).min(1.0), (out[1] / a).min(1.0), (out[2] / a).min(1.0)];
+        spill = spill_weight(n.spill, -f[0], spilled);
+    }
     // the colour of the lights: white and what is around the glass
     let mut shine = [alpha; 3];
     if lit > 0.0 {
@@ -735,8 +856,9 @@ pub fn pixel(n: &Numbers, shapes: &[[f32; 8]], q: [f32; 2], inverse: [f32; 4], m
             *c = alpha * (0.5 + 0.5 * (e / a).min(1.0));
         }
     }
-    for ((c, t), l) in color.iter_mut().zip(n.tint).zip(shine) {
+    for (((c, t), l), s) in color.iter_mut().zip(n.tint).zip(shine).zip(spilled) {
         let mixed = *c + (t * alpha - *c) * amount;
+        let mixed = mixed + (s * alpha - mixed) * spill;
         *c = (mixed * shade + lit * l + inner).min(alpha);
     }
     (color, cover)

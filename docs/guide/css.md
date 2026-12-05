@@ -427,7 +427,7 @@ Values that are not valid for the property are a warning: `CSS: width: 2em: expe
 | `z-index` | a whole number, or `auto` (see [Position and stacking](#position-and-stacking)) | `auto` |
 | `filter` | functions such as `blur(4px)`, `saturate(1.8)`, `drop-shadow(...)`, or `none` (see [Effects](#effects)) | none |
 | `backdrop-filter` | the same functions, for what is behind the node | none |
-| `material`, `glass-refraction`, `glass-edge`, `glass-profile`, `glass-thickness`, `glass-depth`, `glass-shadow`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-glow`, `glass-presence`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
+| `material`, `glass-refraction`, `glass-edge`, `glass-profile`, `glass-thickness`, `glass-depth`, `glass-shadow`, `glass-dispersion`, `glass-highlight`, `glass-light-angle`, `glass-light-elevation`, `glass-tint`, `glass-adapt`, `glass-shade`, `glass-glow`, `glass-presence`, `glass-spill`, `glass-merge` | the glass material. Only in renderfi (see [Liquid glass](#liquid-glass)) | `none` |
 | `mix-blend-mode` | `normal`, `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`, `plus-lighter` | `normal` |
 | `background-attachment` | `scroll`, `fixed`, `local`, one per layer (see [Backgrounds](#backgrounds)) | `scroll` |
 | `background-blend-mode` | a blend mode per layer | `normal` |
@@ -2441,6 +2441,7 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 - **A shade.** The rim is darker on the side away from the light, and darker where it is steep, which makes the glass look thick (`glass-shade`).
 - **A glow.** A touch lights the glass from inside, from under the finger (`glass-glow`, see "A touch glows" below).
 - **Presence.** How much of the glass there is (`glass-presence`, see "Glass that comes and goes" below).
+- **Spill.** The light of colorful content next to a large glass spills onto its rim and its shadow (`glass-spill`, see "Color spill" below).
 
 | property | value | default |
 |---|---|---|
@@ -2460,6 +2461,7 @@ The glass is computed on the GPU from the shape itself, in the same draw as the 
 | `glass-shade` | number 0 to 1 | `0.25` |
 | `glass-glow` | number, 0 or more: the strength of the glow of a touch. `1` adds 0.3 of white under the finger | `0` |
 | `glass-presence` | number 0 to 1: how much of the glass there is. `0` draws no glass | `1` |
+| `glass-spill` | `auto` or a number 0 to 1: how much the color next to the glass spills onto its rim and its shadow. `auto` is 0.25 for a glass whose shorter side is 120px or more, else 0 | `auto` |
 | `glass-merge` | on a container: `none` or a length (see "Glass that flows together") | `none` |
 
 ```css
@@ -2489,6 +2491,17 @@ The skin's numbers are the ones for a glass of 12px (a bar some 48px high). Each
 ```
 
 The numbers come one or two frames after the frame that measured them, so a glass that scrolls over a dark picture turns dark right after. rf-app gives them to the UI (`follow_glass`); a loop of its own calls `Ui::set_glass_stats` with `Renderer::take_glass_stats` before its update. A glass inside a layer or a 3D transform, and a glass group (`glass-merge`), is not measured.
+
+**Color spill.** As in Apple's glass, light from colorful content next to a large glass (a sidebar, a sheet) spills a little onto its surface and into its shadow. A small glass (a button) does not spill. With `glass-spill: auto` (the default) a glass whose shorter side is 120px or more spills 0.25, a smaller one nothing.
+
+- **The rim.** Each pixel near the edge reads the blurred backdrop outside the glass: two thicknesses further out along the direction away from the shape. It moves toward that color by `glass-spill`, most on the edge and less to two thicknesses inside, and more for a vivid color than for a pale one. A white, black or gray page spills nothing, so the glass looks as before on a plain page. A red block next to a sidebar tints the sidebar's rim on that side red.
+- **The shadow.** The renderer measures the color around the glass with its other numbers (see "What is behind the glass"; the colorful parts count the most). The node's `box-shadow` moves toward a darker form of that color, by up to twice `glass-spill` times how colorful the color around is. The color comes a frame or two late, like the other numbers.
+
+The spill is in the one draw of the glass: the glass filters a slightly larger part of the backdrop (two thicknesses around the box) and reads it there. No pass is added, and a kept backdrop stays kept. `glass-spill: 0` turns it off; a number turns it on for a glass of any size.
+
+```css
+.sidebar { material: liquid-glass; border-radius: 18px; backdrop-filter: blur(30px); glass-spill: 0.3; box-shadow: 0 8px 30px #00000040 }
+```
 
 **Motion.** All `glass-` properties but `glass-profile` take transitions and animations (`glass-thickness`, `glass-edge` and `glass-depth` only between two values that are not `auto`). The light is two angles, so a highlight that follows the pointer or the tilt of a device is one or two properties to set. Set it through a custom property on the root, and every glass that reads the variable follows:
 
@@ -2542,7 +2555,7 @@ The node's own background is not part of the glass: fade it as above. The blur i
 
 The glass of a group is drawn by the container, before its children. Its numbers (`glass-edge`, `glass-tint` and the others) and its `backdrop-filter` come from the first child with the material. A group has at most 16 shapes. `glass-merge: 0` makes one glass with no flow.
 
-**What it costs.** A glass is one instance in the frame, and so is a group with all its shapes: it adds no render pass of its own. The blur of the backdrop costs what a `backdrop-filter` costs, and it is kept in the same way: a glass over a backdrop that does not change is filtered once. Glasses that do not overlap share one cut of the frame's pass (two bars of glass at the two ends of a page: one cut). A glass outside the view is not drawn. `RenderStats::glass` (the counter "glass" of the profiler) counts the sheets of a frame. On a small device (the `low` [device profile](../device-profiles.md)) the glass has no dispersion and its blur works on a smaller picture; the shape, the refraction, the tint and the highlight are the same.
+**What it costs.** A glass is one instance in the frame, and so is a group with all its shapes: it adds no render pass of its own. A glass that spills reads its backdrop two thicknesses further out. The blur of the backdrop costs what a `backdrop-filter` costs, and it is kept in the same way: a glass over a backdrop that does not change is filtered once. Glasses that do not overlap share one cut of the frame's pass (two bars of glass at the two ends of a page: one cut). A glass outside the view is not drawn. `RenderStats::glass` (the counter "glass" of the profiler) counts the sheets of a frame. On a small device (the `low` [device profile](../device-profiles.md)) the glass has no dispersion and its blur works on a smaller picture; the shape, the refraction, the tint and the highlight are the same.
 
 The CPU renderer draws the same glass as the GPU. One limit: inside a 3D transform with perspective the CPU renderer draws only the filter of the glass (the plain backdrop), not the rim.
 

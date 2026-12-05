@@ -1225,6 +1225,16 @@ static FIELDS: &[Field] = &[
         },
     },
     Field {
+        // (auto moves as 0)
+        name: "glass-spill",
+        get: |s| Val::F(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().spill.unwrap_or(0.0)),
+        set: |s, v| {
+            if let Val::F(x) = v {
+                s.paint.effects_mut().glass_mut().spill = Some(x.clamp(0.0, 1.0));
+            }
+        },
+    },
+    Field {
         name: "glass-tint",
         get: |s| Val::C(s.paint.effects.as_ref().and_then(|e| e.glass.as_deref()).copied().unwrap_or_default().tint_for(s.text.color)),
         set: |s, v| {
@@ -1490,6 +1500,7 @@ fn is_layout(field: usize) -> bool {
             | "glass-shade"
             | "glass-glow"
             | "glass-presence"
+            | "glass-spill"
             | "glass-merge"
             | "clip-path"
             | "mask-image"

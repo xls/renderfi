@@ -245,7 +245,7 @@ const FLIP_CSS: &str = ".g { material: liquid-glass; border-radius: 16; color: #
 
 fn measured(ui: &mut Ui, button: f32, sidebar: f32) {
     let (b, s) = (ui.find("button").unwrap().0, ui.find("sidebar").unwrap().0);
-    ui.set_glass_stats(&[rf_render::GlassStats { key: b, luminance: button, contrast: 0.0 }, rf_render::GlassStats { key: s, luminance: sidebar, contrast: 0.0 }]);
+    ui.set_glass_stats(&[rf_render::GlassStats { key: b, luminance: button, contrast: 0.0, spill: [0.0; 4] }, rf_render::GlassStats { key: s, luminance: sidebar, contrast: 0.0, spill: [0.0; 4] }]);
     ui.update(400.0, 300.0);
 }
 
@@ -312,15 +312,15 @@ fn the_shadow_is_stronger_over_text_than_over_a_plain_light_page() {
     let mut ui = ui_with(FLIP_CSS, FLIPS);
     assert_eq!(alpha(&mut ui), vec![0x40, 0x40], "as written before any numbers");
     let b = ui.find("button").unwrap().0;
-    ui.set_glass_stats(&[rf_render::GlassStats { key: b, luminance: 0.8, contrast: 0.1 }]);
+    ui.set_glass_stats(&[rf_render::GlassStats { key: b, luminance: 0.8, contrast: 0.1, spill: [0.0; 4] }]);
     let over_text = alpha(&mut ui)[0];
     let mut ui = ui_with(FLIP_CSS, FLIPS);
-    ui.set_glass_stats(&[rf_render::GlassStats { key: b, luminance: 0.97, contrast: 0.0 }]);
+    ui.set_glass_stats(&[rf_render::GlassStats { key: b, luminance: 0.97, contrast: 0.0, spill: [0.0; 4] }]);
     let over_white = alpha(&mut ui)[0];
     assert!(over_text > 0x40 && over_white < 0x40, "{over_text:x} {over_white:x}");
     // glass-shadow: none keeps it as written
     let mut ui = ui_with(&format!("{FLIP_CSS} .g {{ glass-shadow: none; glass-tint: #ffffff40 }}"), FLIPS);
-    ui.set_glass_stats(&[rf_render::GlassStats { key: b, luminance: 0.8, contrast: 0.1 }]);
+    ui.set_glass_stats(&[rf_render::GlassStats { key: b, luminance: 0.8, contrast: 0.1, spill: [0.0; 4] }]);
     assert_eq!(alpha(&mut ui)[0], 0x40);
     assert!(!glasses(&mut ui).0[0].stats, "nothing to measure");
 }
@@ -546,4 +546,63 @@ fn a_glass_materializes_with_starting_style_and_goes_with_a_class() {
     }
     assert!(gone.windows(2).all(|w| w[1] <= w[0]) && gone[12] == 0.0, "{gone:?}");
     assert!(presences(&mut ui).0.is_empty());
+}
+
+// ---- color spill ------------------------------------------------------------------
+
+/// A sidebar of glass (160 x 260) next to a red block, and a small glass
+/// button (60 x 32) next to another red block, both with a shadow.
+const SPILL: &str = r#"<box id="page" style="width: 400; height: 300; background-color: #ffffff">
+       <box style="position: absolute; left: 0; top: 20; width: 30; height: 260; background-color: #ff0000"/>
+       <box id="side" class="g" style="position: absolute; left: 40; top: 20; width: 160; height: 260"/>
+       <box style="position: absolute; left: 240; top: 100; width: 30; height: 32; background-color: #ff0000"/>
+       <box id="button" class="g" style="position: absolute; left: 280; top: 100; width: 60; height: 32"/>
+     </box>"#;
+
+#[test]
+fn the_color_next_to_a_large_glass_spills_onto_its_rim_and_shadow() {
+    let css = ".g { material: liquid-glass; border-radius: 16; backdrop-filter: blur(4px); glass-tint: #ffffff40; box-shadow: 0 4px 12px #00000080 }";
+    let shadows = |ui: &mut Ui| {
+        ui.update(400.0, 300.0);
+        let flat = ui.display_list().flatten();
+        flat.cmds.iter().filter_map(|c| if let Cmd::BoxShadow(s) = c { Some(s.color) } else { None }).collect::<Vec<u32>>()
+    };
+    let mut ui = ui_with(css, SPILL);
+    // auto: the sidebar spills, the small button does not
+    let (g, _) = glasses(&mut ui);
+    assert_eq!(g.len(), 2);
+    assert!(g[0].spill.is_none() && g[0].spill_amount() == rf_render::glass::SPILL_AUTO && g[0].reach() > 0.0, "{:?}", g[0].spill);
+    assert_eq!(g[1].spill_amount(), 0.0);
+    // before any numbers the shadows are black, as written
+    let black = shadows(&mut ui);
+    assert!(black.iter().all(|c| c & 0x00FF_FFFF == 0), "{black:x?}");
+    // the CPU renderer measures the colour around the sidebar: its shadow
+    // turns red; the button's shadow stays black
+    let mut target = rf_render::Surface::new(400, 300);
+    ui.render_into(&mut target, 1.0);
+    let side = ui.find("side").unwrap();
+    let look = ui.frame.glass_looks.get(&side).copied().expect("the sidebar is measured");
+    assert!(look.spill[0] > 0.9 && look.spill[1] < 0.1 && look.spill[3] > 0.1, "{:?}", look.spill);
+    let tinted = shadows(&mut ui);
+    let ch = |c: u32, shift: u32| (c >> shift) & 0xFF;
+    assert!(ch(tinted[0], 16) > 10 && ch(tinted[0], 8) == 0 && ch(tinted[0], 0) == 0, "the sidebar's shadow: {:x}", tinted[0]);
+    assert_eq!(tinted[1] & 0x00FF_FFFF, 0, "the button's shadow");
+    // the pixels: the sidebar's rim next to the red block is red, its far
+    // rim is not
+    let px = |x: u32, y: u32| target.pixel(x, y);
+    let (near, far) = (px(45, 150), px(195, 150));
+    assert!(ch(near, 16) > ch(near, 8) + 20, "near the red block: {near:x}");
+    assert!(ch(far, 16) < ch(far, 8) + 8, "the far rim: {far:x}");
+    // the button's rim next to its red block is as without a spill
+    let mut plain = ui_with(&format!("{css} #button {{ glass-spill: 0 }}"), SPILL);
+    let mut other = rf_render::Surface::new(400, 300);
+    plain.render_into(&mut other, 1.0);
+    assert_eq!(target.pixel(281, 116), other.pixel(281, 116));
+    // glass-spill: 0 turns it off for the sidebar too
+    let mut off = ui_with(&format!("{css} #side {{ glass-spill: 0 }}"), SPILL);
+    off.render_into(&mut other, 1.0);
+    let flat = shadows(&mut off);
+    assert_eq!(flat[0] & 0x00FF_FFFF, 0);
+    let rim = other.pixel(45, 150);
+    assert!(ch(rim, 16) < ch(rim, 8) + 8, "no spill: {rim:x}");
 }

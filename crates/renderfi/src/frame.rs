@@ -14737,8 +14737,11 @@ impl FrameState {
                                 scrolled = Some((scroll.get(&id).copied().unwrap_or((0.0, 0.0)), l.content_size));
                             }
                             // glass: a deeper shadow for a larger glass
-                            let shadow = ps.effects.as_deref().and_then(|e| e.glass_on()).map_or([1.0, 1.0], |g| [crate::glass::depth(g, r.width.min(r.height)), self.glass_shadow(g, id) * g.presence]);
-                            let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask, viewport, scrolled, pixel_scale: self.pixel_scale, shadow };
+                            let glass = ps.effects.as_deref().and_then(|e| e.glass_on());
+                            let shadow = glass.map_or([1.0, 1.0], |g| [crate::glass::depth(g, r.width.min(r.height)), self.glass_shadow(g, id) * g.presence]);
+                            // (the colour next to a large glass spills onto its shadow)
+                            let shadow_tint = glass.map_or(0, |g| self.glass_spill(g, id, r.width.min(r.height)));
+                            let args = crate::deco::BoxArgs { rect: r, opacity: op, text_color: l.style.text.color, images, scale: if snapping { self.pixel_scale } else { 0.0 }, content, text_mask, viewport, scrolled, pixel_scale: self.pixel_scale, shadow, shadow_tint };
                             if crate::deco::is_styled(d) {
                                 crate::deco::paint(&mut dl, ps, d, &args);
                             } else {

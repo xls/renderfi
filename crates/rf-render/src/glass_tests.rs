@@ -670,3 +670,70 @@ fn no_rim_folds_at_any_size_or_value() {
     assert!(fold_free(Profile::Squircle, 2.0, ETA) < fold_free(Profile::Squircle, 1.0, ETA));
     assert!(fold_free(Profile::Squircle, 1.0, ETA * 1.3) < fold_free(Profile::Squircle, 1.0, ETA));
 }
+
+#[test]
+fn the_colour_next_to_a_large_glass_spills_onto_its_rim() {
+    use crate::glass::{SPILL_AUTO, SPILL_REACH, SPILL_SIZE, spill_stats, spill_weight};
+    let panel = |w: f32, spill: Option<f32>| Glass { shapes: vec![GlassShape { rect: Rect::new(0.0, 0.0, w, 200.0), radii: [16.0; 4] }], highlight: 0.0, shade: 0.0, dispersion: 0.0, refraction: 0.0, spill, ..Glass::default() };
+    // auto: a large glass (a sidebar) spills, a small one (a button) not
+    assert_eq!(panel(SPILL_SIZE, None).spill_amount(), SPILL_AUTO);
+    assert_eq!(panel(SPILL_SIZE - 1.0, None).spill_amount(), 0.0);
+    assert_eq!(panel(40.0, Some(0.7)).spill_amount(), 0.7);
+    assert_eq!(panel(160.0, Some(0.0)).reach(), 0.0);
+    let big = panel(160.0, None);
+    assert_eq!(big.reach(), SPILL_REACH * thickness(160.0));
+    assert_eq!(numbers(&big).spill, [SPILL_AUTO, big.reach()]);
+    assert_eq!(numbers(&Glass { presence: 0.5, ..big.clone() }).spill[0], SPILL_AUTO * 0.5);
+    // the weight: most on the edge, none from the reach on, none for gray
+    let red = [1.0, 0.1, 0.1];
+    let w = |depth: f32| spill_weight([0.5, 20.0], depth, red);
+    assert!(near(w(0.0), 0.5 * 0.9) && w(5.0) > w(10.0) && w(10.0) > 0.0 && w(20.0) == 0.0 && w(30.0) == 0.0);
+    assert_eq!(spill_weight([0.5, 20.0], 0.0, [0.7, 0.7, 0.7]), 0.0);
+    assert_eq!(spill_weight([0.0, 20.0], 0.0, red), 0.0);
+    // a red block left of the glass, a white page elsewhere
+    let page = |x: f32| if x < 0.0 { [1.0, 0.0, 0.0, 1.0] } else { [1.0, 1.0, 1.0, 1.0] };
+    let rim = |glass: &Glass, q: [f32; 2]| {
+        let n = numbers(glass);
+        let boxes = glass.boxes((0.0, 0.0), 1.0);
+        pixel(&n, &boxes, q, PLAIN, None, move |s| page(q[0] + s[0]), |_| [0.0; 4]).0
+    };
+    // the left rim of the large glass turns red; its right rim, next to
+    // the white page, and its middle stay white
+    let left = rim(&big, [1.5, 100.0]);
+    assert!(left[0] > 0.99 && left[1] < 0.9 && left[2] < 0.9, "{left:?}");
+    assert_eq!(rim(&big, [158.5, 100.0]), [1.0; 4]);
+    assert_eq!(rim(&big, [80.0, 100.0]), [1.0; 4]);
+    // a small glass next to the same red block: no spill
+    let small = panel(40.0, None);
+    assert_eq!(numbers(&small).spill, [0.0; 2]);
+    assert_eq!(rim(&small, [1.5, 100.0]), [1.0; 4]);
+    // the colour around for the shadow: red on one side, the white page on
+    // three; the red counts the most, as it is colourful
+    let around = spill_stats([0.0, 0.0, 160.0, 200.0], 10.0, |p| page(p[0]));
+    assert!(around[0] > 0.99 && around[1] < 0.1 && around[3] > 0.2 && around[3] < 0.3, "{around:?}");
+    let gray = spill_stats([0.0, 0.0, 160.0, 200.0], 10.0, |_| [0.5, 0.5, 0.5, 1.0]);
+    assert!(gray[3] == 0.0 && near(gray[0], 0.5), "{gray:?}");
+}
+
+#[test]
+fn a_glass_that_spills_reads_the_colour_around_it() {
+    // (for a GPU that keeps the filtered backdrop: a change next to a
+    // glass that spills is a change behind it)
+    let scene = |spill: Option<f32>, next: u32| {
+        let mut dl = DisplayList::new();
+        dl.rect(Rect::new(0.0, 0.0, 400.0, 300.0), 0.0, Fill::Solid(0xFFFF_FFFF));
+        dl.rect(Rect::new(20.0, 40.0, 30.0, 200.0), 0.0, Fill::Solid(next));
+        dl.glass(Glass { shapes: vec![GlassShape { rect: Rect::new(60.0, 30.0, 200.0, 220.0), radii: [18.0; 4] }], filter: filter([FilterOp::Blur(4.0)]), cache: Some(5), spill, ..Glass::default() });
+        dl
+    };
+    let view = crate::damage::View { size: (400, 300), scale: 1.0, clear: 0 };
+    for (spill, changes) in [(None, true), (Some(0.0), false)] {
+        let mut tracker = DamageTracker::new();
+        let mut update = |dl: &DisplayList| {
+            tracker.update(dl, view, &mut crate::damage::LooseText(1.0));
+            tracker.backdrop_changed(5)
+        };
+        update(&scene(spill, 0xFFFF_0000));
+        assert_eq!(update(&scene(spill, 0xFF00_00FF)), Some(changes), "{spill:?}");
+    }
+}

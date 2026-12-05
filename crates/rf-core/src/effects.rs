@@ -936,6 +936,10 @@ pub struct GlassStyle {
     pub glow: f32,
     /// `glass-presence`: how much of the glass there is, 0 (none) to 1.
     pub presence: f32,
+    /// `glass-spill`: how much the colour next to the glass spills onto
+    /// its rim and its shadow (0 to 1). `None` is `auto`: some for a
+    /// large glass (a sidebar), none for a small one.
+    pub spill: Option<f32>,
     /// `glass-merge` on a container: its children with the material are
     /// drawn as one glass, and shapes closer than this (px) flow
     /// together. `None`: the node is no group.
@@ -981,6 +985,7 @@ impl Default for GlassStyle {
             shade: 0.25,
             glow: 0.0,
             presence: 1.0,
+            spill: None,
             merge: None,
         }
     }
@@ -1026,6 +1031,7 @@ impl GlassStyle {
                     _ => return Err(format!("glass-shadow: '{text}' is not auto or none")),
                 }
             }
+            "glass-spill" => self.spill = if unset || text.eq_ignore_ascii_case("auto") { None } else { Some(number("auto or a number from 0 to 1")?.min(1.0)) },
             "glass-depth" => self.depth = if unset || text.eq_ignore_ascii_case("auto") { None } else { Some(number("auto or a number (0 or more)")?.min(4.0)) },
             "glass-light-angle" => self.light = if unset { d.light } else { crate::style::parse_angle(text).ok_or_else(|| format!("glass-light-angle: '{text}' is not an angle"))? },
             "glass-light-elevation" => {

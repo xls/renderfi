@@ -776,8 +776,9 @@ impl FatmapRenderer {
         let shapes = glass.boxes(off, k);
         let numbers = glass.numbers(off, k, true);
         let Some(r) = shapes.iter().map(|s| [s[0], s[1], s[2], s[3]]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else { return };
-        // (a smooth union reaches a little out of the shapes)
-        let room = numbers.merge * 0.25 + 1.0;
+        // (a smooth union reaches a little out of the shapes, and the
+        // colour that spills onto the glass is read further out)
+        let room = numbers.merge * 0.25 + 1.0 + numbers.spill[1];
         let r = Rect::new(r[0] - room, r[1] - room, r[2] - r[0] + 2.0 * room, r[3] - r[1] + 2.0 * room);
         // the pixels of the shapes to device pixels, and how long a
         // logical pixel is on screen
@@ -805,12 +806,15 @@ impl FatmapRenderer {
                 let seen = crate::map_rect(&to_device, &Rect::new(b[0], b[1], b[2] - b[0], b[3] - b[1]));
                 let rect = [seen.x, seen.y, seen.x + seen.width, seen.y + seen.height];
                 if rect[0] >= clip[0] && rect[1] >= clip[1] && rect[2] <= clip[2] && rect[3] <= clip[3] {
-                    let [luminance, contrast] = crate::glass::stats(rect, |p| {
+                    let read = |p: [f32; 2]| {
                         let [b, g, r, a] = effect_cpu::bilinear(&filtered, p[0] - 0.5 - x0 as f32, p[1] - 0.5 - y0 as f32, Edge::Clamp);
                         crate::glass::through([r / 255.0, g / 255.0, b / 255.0, a / 255.0], matrix.as_ref())
-                    });
+                    };
+                    let [luminance, contrast] = crate::glass::stats(rect, read);
+                    // the colour around the glass, half the reach out (in device pixels)
+                    let spill = if numbers.spill[0] > 0.0 { crate::glass::spill_stats(rect, numbers.spill[1] * 0.5 * s / k, read) } else { [0.0; 4] };
                     self.glass_stats.retain(|s| s.key != key);
-                    self.glass_stats.push(crate::GlassStats { key, luminance, contrast });
+                    self.glass_stats.push(crate::GlassStats { key, luminance, contrast, spill });
                 }
             }
             let out = crate::glass::render(&behind, &filtered, matrix.as_ref(), [x0, y0], &shapes, &numbers, &inverse);

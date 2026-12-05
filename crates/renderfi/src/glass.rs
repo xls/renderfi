@@ -17,6 +17,9 @@
 //!
 //! `glass-glow` lights a glass from inside, as a finger on Apple's glass
 //! does (see "the glow of a touch" below).
+//!
+//! `glass-spill` lets the colour next to a large glass spill onto its rim
+//! (the renderer does that) and onto its shadow (see [`spill_tint`]).
 
 use crate::frame::{FrameState, NodeLayout, Placement};
 use rf_core::effects::{GlassProfile, GlassStyle, NodeEffects};
@@ -76,7 +79,15 @@ pub(crate) fn glass_of(g: &GlassStyle, e: &NodeEffects, text: u32, shapes: Vec<G
         stats: false,
         glow: None,
         presence: g.presence,
+        spill: g.spill,
     }
+}
+
+/// How much the colour next to a glass of the style `g` (shorter side
+/// `side`, px) spills onto it: `glass-spill`, or for auto
+/// `rf_render::glass::SPILL_AUTO` on a large glass and 0 on a small one.
+pub(crate) fn spill_of(g: &GlassStyle, side: f32) -> f32 {
+    g.spill.unwrap_or(if side >= rf_render::glass::SPILL_SIZE { rf_render::glass::SPILL_AUTO } else { 0.0 }).clamp(0.0, 1.0)
 }
 
 impl FrameState {
@@ -216,6 +227,9 @@ pub(crate) struct Look {
     pub tone: Ease,
     /// The factor of the shadow's alpha.
     pub shadow: Ease,
+    /// The colour around the glass that spills onto its shadow (straight
+    /// r g b, chroma), in steps of [`SPILL_STEP`].
+    pub spill: [f32; 4],
 }
 
 impl Look {
@@ -238,7 +252,32 @@ pub(crate) fn flips(g: &GlassStyle, side: f32) -> bool {
 
 /// Does the renderer measure the backdrop of this glass (`Glass::stats`)?
 pub(crate) fn measured(g: &GlassStyle, side: f32) -> bool {
-    g.shadow || flips(g, side)
+    g.shadow || flips(g, side) || spill_of(g, side) > 0.0
+}
+
+/// How much the shadow of a glass moves toward the colour that spills
+/// onto it, for a `glass-spill` of 1 and colour all around: the colour of
+/// the shadow is mixed by `SHADOW_SPILL * spill * chroma` (at most 1).
+pub const SHADOW_SPILL: f32 = 2.0;
+/// The colour of the shadow is this much of the colour that spills (a
+/// shadow is darker than what casts its light).
+pub const SHADOW_SPILL_DARK: f32 = 0.6;
+/// The spill's colour and strength move in steps of this: a small change
+/// behind the glass makes no new frame.
+pub const SPILL_STEP: f32 = 1.0 / 32.0;
+
+/// The colour a glass's shadow moves toward, and how far (its alpha), for
+/// the colour around the glass `around` (straight r g b and its chroma,
+/// `rf_render::GlassStats::spill`) and the spill `spill` of the glass.
+/// 0: the shadow stays as written. As Apple's glass: a red block next to
+/// a sidebar tints the sidebar's shadow red.
+pub fn spill_tint(around: [f32; 4], spill: f32) -> u32 {
+    let amount = (SHADOW_SPILL * spill * around[3]).clamp(0.0, 1.0);
+    if amount <= 0.0 {
+        return 0;
+    }
+    let ch = |c: f32| ((c * SHADOW_SPILL_DARK).clamp(0.0, 1.0) * 255.0).round() as u32;
+    ((amount * 255.0).round() as u32) << 24 | ch(around[0]) << 16 | ch(around[1]) << 8 | ch(around[2])
 }
 
 impl FrameState {
@@ -255,12 +294,13 @@ impl FrameState {
             let side = l.rect.width.min(l.rect.height);
             let small = flips(&g, side);
             let shadow = shadow_factor(s.luminance, s.contrast);
+            let around = s.spill.map(|c| (c / SPILL_STEP).round() * SPILL_STEP);
             let old = self.glass_looks.get(&id).copied();
             let look = match old {
                 // the first numbers: no motion, and no band to stay in
                 None => {
                     let dark = s.luminance < 0.5;
-                    Look { luminance: s.luminance, contrast: s.contrast, flips: small, dark: small && dark, tone: Ease::at_once(if small && dark { 1.0 } else { 0.0 }), shadow: Ease::at_once(shadow) }
+                    Look { luminance: s.luminance, contrast: s.contrast, flips: small, dark: small && dark, tone: Ease::at_once(if small && dark { 1.0 } else { 0.0 }), shadow: Ease::at_once(shadow), spill: around }
                 }
                 Some(mut look) => {
                     (look.luminance, look.contrast, look.flips) = (s.luminance, s.contrast, small);
@@ -268,6 +308,7 @@ impl FrameState {
                     look.dark = dark;
                     look.tone.go(if dark { 1.0 } else { 0.0 }, now);
                     look.shadow.go(shadow, now);
+                    look.spill = around;
                     look
                 }
             };
@@ -275,7 +316,7 @@ impl FrameState {
                 flipped.push((id, look.dark));
             }
             // (new numbers that change nothing on the screen draw nothing)
-            let seen = |l: &Look| (l.flips, l.dark, l.tone, l.shadow);
+            let seen = |l: &Look| (l.flips, l.dark, l.tone, l.shadow, l.spill);
             let drawn = old.is_none_or(|o| seen(&o) != seen(&look));
             self.glass_looks.insert(id, look);
             if drawn {
@@ -339,6 +380,16 @@ impl FrameState {
             return 1.0;
         }
         self.glass_looks.get(&id).map_or(1.0, |l| l.shadow.at(self.glass_now))
+    }
+
+    /// The colour the shadow of a glass node moves toward ([`spill_tint`]),
+    /// 0 for none. `side`: the shorter side of its box.
+    pub(crate) fn glass_spill(&self, g: &GlassStyle, id: NodeId, side: f32) -> u32 {
+        let spill = spill_of(g, side) * g.presence;
+        if spill <= 0.0 {
+            return 0;
+        }
+        self.glass_looks.get(&id).map_or(0, |l| spill_tint(l.spill, spill))
     }
 }
 
