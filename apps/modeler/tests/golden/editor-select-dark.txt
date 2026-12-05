@@ -337,13 +337,13 @@ box .ins-outer .ins-overlay [0 0 1400x900] display=flex
         text .ins-selector [991 1413.4 398x14] text="}"
       box .ins-rule [981 1433.4 418x102]
         box .ins-rule-head [991 1437.4 398x18]
-          text .ins-selector [991 1439.4 158.40625x14] text=":where(button, select) {"
-          box .ins-grow [1155.4063 1446.4 128.59375x0]
-          text .ins-place [1290 1439.4 99x14] text="widgets.css:256"
+          text .ins-selector [991 1439.4 105.609375x14] text=":where(button) {"
+          box .ins-grow [1102.6094 1446.4 181.39063x0]
+          text .ins-place [1290 1439.4 99x14] text="widgets.css:259"
         box .ins-decl [991 1455.4 398x20]
           box #ins-r114 .ins-check .on [995 1459.9 11x11] checked=true label="use overflow-y" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1458.4 72.609375x14] text="overflow-y:"
-          input #ins-r115 .ins-value [1086.6094 1456.4 302.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="clip"
+          input #ins-r115 .ins-value [1086.6094 1456.4 302.39063x18] on-change="rf-inspector:do" on-submit="rf-inspector:do" placeholder="" text="var(--rf-button-overflow-y, clip)"
         box .ins-decl [991 1475.4 398x20]
           box #ins-r116 .ins-check .on [995 1479.9 11x11] checked=true label="use overflow-clip-margin" on-click="rf-inspector:do" role=checkbox
           text .ins-prop [1010 1478.4 138.60938x14] text="overflow-clip-margin:"

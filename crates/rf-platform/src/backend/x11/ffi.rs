@@ -685,6 +685,7 @@ dylib! {
         fn XDestroyIC(XIC);
         fn XSetICFocus(XIC);
         fn XUnsetICFocus(XIC);
+        fn XmbResetIC(XIC) -> *mut c_char;
         fn XResourceManagerString(*mut Display) -> *mut c_char;
         fn XkbSetDetectableAutoRepeat(*mut Display, c_int, *mut c_int) -> c_int;
         fn XGetIMValues(XIM, ...) -> *mut c_char;

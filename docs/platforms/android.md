@@ -118,7 +118,7 @@ running and gets a new window surface.
 | Full screen | `Window::set_fullscreen` and `WindowDesc::fullscreen` (C: `fullscreen` in `RfWindowCreateInfo`): immersive mode, the status bar and the navigation bar hide and a swipe from the edge shows them for a moment. Every sample opens this way on Android |
 | Touch | Fingers as `Event::Pointer` (kind `Touch`, one id per finger), a stylus as `Pen`, a mouse as mouse events. Two fingers over a node with `on-pinch` pinch it (the modeler's 3D views zoom) |
 | Keys | Hardware keys as `Event::Key` (`keycode::android_key`), with Shift, Control, Alt and Meta |
-| Text | The keyboard on the screen while a field takes text: a hidden view with an `InputConnection` gives typed text, the composing text (the pre-edit), deletes and the action key |
+| Text | The keyboard on the screen while a field takes text: a hidden view with an `InputConnection` gives typed text, the composing text (the pre-edit: part of the field's text, its signal and `on-change` at once, as on the web), the end of the composing (`finishComposingText`, `Event::ImeFinish`: the word stays), deletes and the action key. When the field loses the focus or the app ends the composition, `Window::reset_ime` restarts the input, so the keyboard does not commit the word again |
 | Keyboard hints | The field's `type`, `inputmode`, `enterkeyhint`, `autocapitalize`, `autocorrect`, `spellcheck` and `autocomplete` pick the input type, the action key, capitals, suggestions and a password field |
 | Autofill | The fields of the form around the edited field that have an `autocomplete` field name ([what the form is](../guide/autofill.md#whole-forms-on-ios-android-and-the-web)) are the virtual children of the activity's text view (`onProvideAutofillVirtualStructure`), each with its autofill hint (`View.AUTOFILL_HINT_*`, else androidx's `HintConstants`: `postalCode`, `smsOTPCode`, `birthDateFull`...; [the table](../guide/autofill.md#the-field-names-on-ios-and-android)), its box, its text and its input type. The `AutofillManager` hears which child has the focus (`notifyViewEntered` with its box, `notifyViewExited`), each change of a text (`notifyValueChanged`), and the end of the form: `commit` when a sent form goes away or the app calls `Ui::finish_autofill(true)` (the service may offer to save), else `cancel`. A read-only field of the form (the user name on the password page of a sign-in in two steps, shown or not) is a child too, with its value and hint, not enabled and not focusable: the service reads it to save the user name with the password, and a fill that aims at it is dropped. What the service fills in (`View.autofill`) is typed into renderfi's fields. Which calls to make comes from `rf_platform::autofill` (no Android code, tested on Linux). The Rust side is type-checked; the Java side was not compiled on the machine that wrote it (no `javac` there), and **nothing of it ran on a phone or in the emulator yet**: see the list at the end (9 to 14) |
 | Keyboard frame | `Window::keyboard_rect` from the IME inset (`env(keyboard-inset-*)`); `Window::keyboard_slide`: the time of the insets animation (`WindowInsetsAnimation`, in `onPrepare`) with `KEYBOARD_CURVE_ANDROID`. The focused field scrolls above the keyboard with the same slide ([keyboard](../guide/css.md#the-keyboard-on-the-screen)) |
@@ -230,6 +230,23 @@ or a password manager's, with a login saved for the app):
 14. Everything else is as before the text view filled the window: taps and
     drags reach the app, the insets and the keyboard's box are right,
     immersive mode holds, TalkBack is not worse.
+
+The word the keyboard composes (Gboard underlines it), in a field bound to
+a signal with a Send button that is off while the field is empty (gap 614
+of the Litty port; the showcase's `input/keyboard` field works too):
+
+15. Type one word, do not press space: the word is in the field, and Send
+    is on at once. Tap Send: the sent text has the word; the keyboard does
+    not type it again into the next field you tap, and the word is not
+    lost.
+16. Type "Hello wor", tap Send: the text is "Hello wor". Type a word, tap
+    elsewhere in the same field: the word stays, the next word goes where
+    you tapped, nothing doubles.
+17. Pick a suggestion from the keyboard's bar while a word is composed: the
+    suggestion takes the word's place (no doubled word). Delete a composed
+    word letter by letter: the field follows, empty at the end.
+18. A Japanese or Chinese keyboard (Gboard): the kana show in the field,
+    the conversion replaces them; Send in the middle keeps the kana.
 
 ### Secrets behind biometry (not run on a phone yet)
 

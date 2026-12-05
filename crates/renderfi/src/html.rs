@@ -50,10 +50,12 @@ pub(crate) const SHEET: &str = "preset:html";
 /// text input (`--rf-date-input-padding: 1px 0`: Chromium's date field
 /// has 1 px above and below its text). `--rf-check-height: auto`: a
 /// checkbox and a radio are as tall as their 13 px box.
+/// `--rf-button-overflow-y: visible`: a button of the page does not cut
+/// what stands out of it (rf-widgets' button does in an app).
 const STYLES: &str = "
 @layer preset-html {
   :root { font-size: 16px; line-height: normal; color-scheme: light; color: light-dark(black, white); background-color: light-dark(transparent, #121212); user-select: text; --rf-select-height: auto;
-    --rf-field-height: auto; --rf-combo-input-padding: 0; --rf-date-input-padding: 1px 0; --rf-check-height: auto }
+    --rf-field-height: auto; --rf-combo-input-padding: 0; --rf-date-input-padding: 1px 0; --rf-check-height: auto; --rf-button-overflow-y: visible }
   head, title, meta, base, template, noscript, area, track, colgroup, col, optgroup { display: none }
   html, body, div, section, header, footer, nav, main, article, aside, address, hgroup, search, blockquote, figure, figcaption, ul, ol, menu, dl, dt, dd, p, h1, h2, h3, h4, h5, h6, pre, hr, fieldset, details, summary { display: block }
   body { margin: 8px }
@@ -120,6 +122,10 @@ const STYLES: &str = "
   progress { width: 10em; --rf-progress-height: 1em }
   progress[optimum] { width: 5em; --rf-progress-track: #efefef; --rf-meter-optimum: #107c10; --rf-meter-suboptimum: #ffb900; --rf-meter-even-less-good: #d83b01 }
   checkbox::part(box), radio::part(circle) { width: 13px; height: 13px }
+  checkbox { margin: 3px 3px 3px 4px }
+  radio { margin: 3px 3px 0 5px }
+  validation-bubble { display: block; position: fixed; top-layer: true; pointer-events: none; user-select: none; max-width: 300px; padding: 6px 10px; border-width: 1px; border-style: solid; border-color: var(--rf-line, #c4c8d0); border-radius: 4px;
+    background-color: var(--rf-popup, #ffffff); color: var(--rf-fg, #20242b); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); font-size: 13.333px; line-height: normal; white-space: pre-line; text-align: start }
   number-field::part(value) { text-align: start }
   number-field::part(dec) { order: 1 }
   number-field::part(inc) { order: 2 }
@@ -877,6 +883,8 @@ impl Ui {
         if let Some(f) = focus {
             self.focus(Some(f));
         }
+        // the validation bubble follows its field, or goes (html_validity.rs)
+        changed |= self.html_bubble_sync();
         changed
     }
 
@@ -885,7 +893,9 @@ impl Ui {
     /// page's color scheme is dark (`color-scheme: dark` on the root, or
     /// `light dark` and the app is dark), so every form control follows
     /// it as in a browser. Not when the page or the app chose a side with
-    /// the class `dark` or `light` (`skin::set_scheme` does).
+    /// the class `dark` or `light` (`skin::set_scheme` does). When the
+    /// page writes the root's class again without either (a bound
+    /// `class`), the class of the scheme is added again.
     fn light_page(&mut self, h: &mut Html) -> bool {
         let Some(root) = self.ctx.root() else { return false };
         if root != h.scheme_root {
@@ -893,11 +903,17 @@ impl Ui {
             h.scheme_class = None;
             h.scheme_chosen = self.has_class(root, "dark") || self.has_class(root, "light");
         }
-        // (a class of ours that is gone: the app chose a side; read with
-        // no allocation, this runs after every update)
+        // (a class of ours that is gone: the app chose a side when the
+        // root has `dark` or `light` now; else the page wrote its class
+        // again, a binding `class={theme}`, and ours comes back. Read with
+        // no allocation, this runs after every update.)
         let has = |c: &str| self.ctx.get_set(root, atoms::CLASS).and_then(Value::as_str).is_some_and(|s| s.split_whitespace().any(|x| x == c));
         if h.scheme_class.is_some_and(|c| !has(c)) {
-            h.scheme_chosen = true;
+            if has("dark") || has("light") {
+                h.scheme_chosen = true;
+            } else {
+                h.scheme_class = None;
+            }
         }
         if h.scheme_chosen {
             return false;

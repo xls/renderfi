@@ -718,6 +718,7 @@ struct M_RfAction {
     std::string eventName;
     float vx{};
     float vy{};
+    bool composing{};
 };
 [[maybe_unused]] inline void toC(const M_RfAction& m, RfAction& c, Scratch& s) {
     c.sType = RF_STRUCTURE_TYPE_ACTION;
@@ -740,6 +741,7 @@ struct M_RfAction {
     c.eventNameLength = m.eventName.size();
     c.vx = (float)(m.vx);
     c.vy = (float)(m.vy);
+    c.composing = (RfBool32)((m.composing) ? 1 : 0);
 }
 [[maybe_unused]] inline void fromC(const RfAction& c, M_RfAction& m) {
     m.event = c.event;
@@ -758,6 +760,7 @@ struct M_RfAction {
     m.eventName.assign(c.eventName ? c.eventName : "", c.eventName ? c.eventNameLength : 0);
     m.vx = (float)(c.vx);
     m.vy = (float)(c.vy);
+    m.composing = (c.composing) != 0;
 }
 
 // A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26).
@@ -6194,6 +6197,13 @@ void g_rfAcceptDrop(asIScriptGeneric* gen) {
     gen->SetReturnObject(&rv);
 }
 
+void g_rfTakeImeReset(asIScriptGeneric* gen) {
+    RfContext self = static_cast<RfContext>(gen->GetObject());
+    RfResult r = rfTakeImeReset(self);
+    if (r < 0) { fail("rfTakeImeReset", r); return; }
+    gen->SetReturnByte(r == RF_SUCCESS ? 1 : 0);
+}
+
 void g_rfGetImeArea(asIScriptGeneric* gen) {
     RfContext self = static_cast<RfContext>(gen->GetObject());
     RfRect o1{};
@@ -9144,6 +9154,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"InputType", "RF_INPUT_PINCH_BEGIN", 20},
         {"InputType", "RF_INPUT_PINCH", 21},
         {"InputType", "RF_INPUT_PINCH_END", 22},
+        {"InputType", "RF_INPUT_IME_FINISH", 23},
         {"ScrollBehavior", "RF_SCROLL_BEHAVIOR_AUTO", 0},
         {"ScrollBehavior", "RF_SCROLL_BEHAVIOR_SMOOTH", 1},
         {"ScrollBehavior", "RF_SCROLL_BEHAVIOR_INSTANT", 2},
@@ -10533,6 +10544,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"Action", "string eventName", asOFFSET(M_RfAction, eventName)},
         {"Action", "float vx", asOFFSET(M_RfAction, vx)},
         {"Action", "float vy", asOFFSET(M_RfAction, vy)},
+        {"Action", "bool composing", asOFFSET(M_RfAction, composing)},
         {"MotionInfo", "Node node", asOFFSET(M_RfMotionInfo, node)},
         {"MotionInfo", "MotionChannel channel", asOFFSET(M_RfMotionInfo, channel)},
         {"MotionInfo", "MotionKind kind", asOFFSET(M_RfMotionInfo, kind)},
@@ -11485,6 +11497,7 @@ int registerAll(asIScriptEngine* e, RfFeatureFlags features) {
         {"UiMotion", nullptr, "void getValue(Node node, MotionChannel channel, float &out value, bool &out moving)", g_rfGetMotionValue, 0},
         {"Node", nullptr, "void setPointerCapture()", g_rfSetPointerCapture, 0},
         {"Context", nullptr, "string acceptDrop()", g_rfAcceptDrop, 0},
+        {"Context", nullptr, "bool takeImeReset()", g_rfTakeImeReset, 0},
         {"Context", nullptr, "bool getImeArea(Rect &out rect)", g_rfGetImeArea, 0},
         {"UiTools", nullptr, "string dumpTree()", g_rfDumpTree, 0},
         {"UiTools", nullptr, "string dumpAccessibility()", g_rfDumpAccessibility, RfFeatureFlags(RF_FEATURE_ACCESSIBILITY_BIT)},
@@ -12646,6 +12659,7 @@ const DocEntry kDocs[] = {
     {"Action", "Something the user did that the app may act on (see the on-* properties)."},
     {"Action::button", "The pointer button of press, release and click. RF_POINTER_BUTTON_SECONDARY is a right click (context menus)."},
     {"Action::character", "RF_ACTION_KEY with RF_KEY_CHARACTER: the Unicode code point."},
+    {"Action::composing", "1: a change of a text field while an input method composes in it (the text holds the composition), like isComposing on the web."},
     {"Action::dx", "Offset from where the drag started (drag events), else 0."},
     {"Action::eventName", "The event as text ('click', 'drag-start', or a widget's own: 'preview', 'close', 'cell-edit'). It tells apart the events that come as RF_ACTION_EMIT. Valid for the process lifetime."},
     {"Action::key", "RF_ACTION_KEY: the key."},
@@ -12804,6 +12818,7 @@ const DocEntry kDocs[] = {
     {"Context::setNodesDestroyedCallback", "Set the one destroy callback of the context; a second call replaces it, NULL removes it."},
     {"Context::setRoot", "The node laid out and rendered as the window content."},
     {"Context::setTimer", "Start a timer: after intervalMs an RF_ACTION_TIMER action with this name comes from rfNextAction (rfUpdate queues it; rfRun wakes up for it). repeat: again every intervalMs until rfCancelTimer. A timer with the same name is replaced."},
+    {"Context::takeImeReset", "RF_SUCCESS once after the UI ended an input method's composition itself (the field lost the focus, the caret moved, the app set another text): the composition stays in the field as typed text, and the input method must drop its own now, so that it does not commit the text a second time. RF_EMPTY otherwise. Windows of renderfi do it themselves; an app with its own platform layer calls it after each frame."},
     {"Context::update", "Frame boundary: apply queued changes, resolve styles, lay out for a viewport."},
     {"ContextCreateInfo", "Parameters for rfCreateContext."},
     {"ContextCreateInfo::apiVersion", "RF_MAKE_API_VERSION of the API the caller was written against."},
@@ -13592,7 +13607,8 @@ const DocEntry kDocs[] = {
     {"RF_INPUT_DROP_ENTER", "x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept"},
     {"RF_INPUT_DROP_LEAVE", "the drag left the window or was cancelled"},
     {"RF_INPUT_DROP_MOVE", "x, y: the drag moved over the window. Then ask rfAcceptDrop again"},
-    {"RF_INPUT_IME_PREEDIT", "text + textLength: an input method's composition, not committed yet (empty clears it)"},
+    {"RF_INPUT_IME_FINISH", "the input method ends its composition and keeps it as typed text (Android's finishComposingText); nothing happens without one"},
+    {"RF_INPUT_IME_PREEDIT", "text + textLength: an input method's composition, not committed yet (empty takes it away). In a text field it is part of the text, as on the web: the text property, its {bind} signal and on-change (with RfAction.composing) see it at once"},
     {"RF_INPUT_KEY_DOWN", "key, modifiers"},
     {"RF_INPUT_KEY_UP", "key, modifiers"},
     {"RF_INPUT_MOMENTUM_BEGIN", "the system scrolls on by itself after the fingers left (macOS): no fling of our own"},
@@ -13608,7 +13624,7 @@ const DocEntry kDocs[] = {
     {"RF_INPUT_SCROLL_END", "the fingers left: the view flings on (or springs back from a rubber band, or snaps)"},
     {"RF_INPUT_SCROLL_TOUCH", "dx, dy: a finger on a touch screen moved (between RF_INPUT_SCROLL_BEGIN and RF_INPUT_SCROLL_END)"},
     {"RF_INPUT_SCROLL_WHEEL", "dx, dy from a mouse wheel with notches: the view glides to the new place (RF_INPUT_WHEEL follows exactly, for touchpads and precise wheels)"},
-    {"RF_INPUT_TEXT", "text + textLength: committed text (typing, IME)"},
+    {"RF_INPUT_TEXT", "text + textLength: committed text (typing, IME). While an input method composes in the edited field, it is the commit and takes the place of the composition"},
     {"RF_INPUT_WHEEL", "dx, dy (positive dy scrolls content up)"},
     {"RF_INSPECT_PROTOCOL_LOCAL_ONLY", "In a debug build of the library, in debug and editor mode (RF_MODE) or when RF_INSPECT is set. Local only: a socket in a folder only the user can read (TCP on 127.0.0.1 on Windows)."},
     {"RF_INSPECT_PROTOCOL_LOCAL_ONLY_IN_RELEASE", "As LOCAL_ONLY, in a release build too. Only for an app that asks the user first (a command line flag, a setting)."},

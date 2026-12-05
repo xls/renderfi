@@ -280,7 +280,8 @@ fn form_elements_map_to_nodes() {
     // the HTML names of the rules are the engine's
     assert_eq!(ui.get(email, "max-length").unwrap(), Value::Int(40));
     assert_eq!(ui.get(email, "required").unwrap(), Value::Bool(true));
-    assert_eq!(ui.get(email, "pattern").unwrap(), Value::from("[^@ ]+@[^@ ]+"), "type=email");
+    // (type=email has its own rule, no pattern: Ui::field_rule)
+    assert_eq!(ui.get(email, "pattern").unwrap(), Value::from(""), "type=email");
     let age = id(&ui, "age");
     assert_eq!((ui.get(age, "min").unwrap(), ui.get(age, "step").unwrap(), ui.get(age, "text").unwrap()), (Value::from("1"), Value::from("1"), Value::from("30")));
     // a legend names its fieldset; a hidden input is not shown
@@ -341,6 +342,55 @@ fn a_form_with_a_wrong_field_is_not_submitted() {
     let (mut ui, _) = load(&page("novalidate"));
     let a = click(&mut ui, "b");
     assert!(a.iter().any(|a| &*a.name == "go" && a.event == "submit"), "novalidate: {a:?}");
+}
+
+/// As in a browser: the first wrong field of a stopped submit shows a
+/// bubble under it with its message (Chromium's words). The bubble goes
+/// when the field changes, when it loses the focus, and after 5 seconds.
+#[test]
+fn a_stopped_submit_shows_the_message_in_a_bubble() {
+    let (mut ui, _) = load(r#"<link rel="preset" href="html"><body style="margin: 0"><form id="f" on-submit="go"><input id="a" name="a"><input id="r" name="r" required><input id="e" type="email" value="ab"><input id="p" pattern="[0-9]+" title="Digits only." value="x"><button id="b">Go</button></form></body>"#);
+    ui.set_time(0.0);
+    let bubble = |ui: &Ui| ui.select("validation-bubble").unwrap();
+    let submit = |ui: &mut Ui| {
+        let a = click(ui, "b");
+        assert!(!a.iter().any(|a| a.event == "submit"), "{a:?}");
+        ui.update(600.0, 900.0);
+        let b = bubble(ui);
+        assert_eq!(b.len(), 1, "one bubble");
+        (b[0], ui.get(b[0], "text").unwrap().as_str().unwrap_or("").to_string())
+    };
+    assert!(bubble(&ui).is_empty());
+    let (b, text) = submit(&mut ui);
+    assert_eq!(text, "Please fill out this field.");
+    assert_eq!(ui.access_role(b).as_deref(), Some("alert"));
+    // under the field, at its left
+    let (f, r) = (ui.screen_rect(id(&ui, "r")).unwrap(), ui.screen_rect(b).unwrap());
+    assert_eq!((r.x, r.y), (f.x.round(), (f.y + f.height + 4.0).round()));
+    assert!(r.width > 50.0 && r.height > 10.0, "{r:?}");
+    // the user types in the field: it goes
+    ui.input(Input::Text("x".into()));
+    ui.update(600.0, 900.0);
+    assert!(bubble(&ui).is_empty());
+    // the email field is next: the message says what is wrong
+    let (_, text) = submit(&mut ui);
+    assert_eq!(text, "Please include an '@' in the email address. 'ab' is missing an '@'.");
+    assert_eq!(ui.focused(), Some(id(&ui, "e")));
+    // the focus goes to another field: it goes
+    ui.focus(Some(id(&ui, "a")));
+    ui.update(600.0, 900.0);
+    assert!(bubble(&ui).is_empty());
+    // after 5 seconds it goes by itself (the app is told when)
+    let e = id(&ui, "e");
+    ui.set(e, "text", "a@b.co").unwrap();
+    ui.update(600.0, 900.0);
+    let (_, text) = submit(&mut ui);
+    assert_eq!(text, "Please match the requested format.\nDigits only.");
+    assert!(ui.next_frame_in().is_some_and(|t| t > 4.9 && t <= 5.0), "{:?}", ui.next_frame_in());
+    ui.set_time(5.0);
+    ui.update(600.0, 900.0);
+    assert!(bubble(&ui).is_empty());
+    assert_eq!(ui.next_frame_in(), None);
 }
 
 /// Gap 603: a form whose empty fields have a pattern (the page's, or
@@ -672,11 +722,13 @@ fn a_bound_input_type_follows_its_value() {
     ui.set_data("shown", false);
     ui.update(300.0, 300.0);
     assert_eq!(shown(&ui), [true, true, true, false, true]);
-    // another text type: no dots, and the type's pattern
+    // another text type: no dots, and the type's rule (no pattern: an
+    // address needs an `@`)
     ui.set_data("kind", "email");
     ui.update(300.0, 300.0);
     assert!(!ui.is_password(id(&ui, "c")));
-    assert_eq!(ui.get(id(&ui, "c"), "pattern").unwrap(), Value::from("[^@ ]+@[^@ ]+"));
+    assert_eq!(ui.get(id(&ui, "c"), "pattern").unwrap(), Value::from(""));
+    assert!(ui.matches(id(&ui, "c"), ":invalid").unwrap());
     ui.set_data("kind", "password");
     ui.update(300.0, 300.0);
     assert!(ui.is_password(id(&ui, "c")));

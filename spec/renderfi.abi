@@ -164,6 +164,7 @@ enum RfInputType
   RF_INPUT_PINCH_BEGIN 20
   RF_INPUT_PINCH 21
   RF_INPUT_PINCH_END 22
+  RF_INPUT_IME_FINISH 23
 enum RfScrollBehavior
   RF_SCROLL_BEHAVIOR_AUTO 0
   RF_SCROLL_BEHAVIOR_SMOOTH 1
@@ -441,7 +442,7 @@ struct RfVirtualRange size=48 align=8
   builtLast offset=32 size=4
   offset offset=36 size=4
   totalSize offset=40 size=4
-struct RfAction size=176 align=8
+struct RfAction size=184 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
   event offset=16 size=4
@@ -462,6 +463,7 @@ struct RfAction size=176 align=8
   eventNameLength offset=160 size=8
   vx offset=168 size=4
   vy offset=172 size=4
+  composing offset=176 size=4
 struct RfMotionInfo size=88 align=8
   sType offset=0 size=4
   pNext offset=8 size=8
@@ -1014,6 +1016,7 @@ fn rfSetMotion(RfContext, const RfMotionInfo*) -> RfResult
 fn rfGetMotionValue(RfContext, RfNode, RfMotionChannel, float*, RfBool32*) -> RfResult
 fn rfSetPointerCapture(RfContext, RfNode) -> RfResult
 fn rfAcceptDrop(RfContext, const char**, size_t*) -> RfResult
+fn rfTakeImeReset(RfContext) -> RfResult
 fn rfGetImeArea(RfContext, RfRect*) -> RfResult
 fn rfDumpTree(RfContext, const char**, size_t*) -> RfResult
 fn rfDumpAccessibility(RfContext, const char**, size_t*) -> RfResult

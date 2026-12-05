@@ -398,6 +398,7 @@ impl rf_app::App for ModelerApp {
             }
             pf::Event::Text { text, .. } if ui.takes_text() => input(ui, widgets, Input::Text(text)),
             pf::Event::ImePreedit { text, .. } => input(ui, widgets, Input::ImePreedit(text)),
+            pf::Event::ImeFinish { .. } => input(ui, widgets, Input::ImeFinish),
             // "Paste value" of the Properties panel asked for the clipboard
             pf::Event::Clipboard { text: Some(text), .. } if app.paste_into.is_some() => {
                 let field = app.paste_into.take().unwrap_or_default();
@@ -556,6 +557,9 @@ impl rf_app::App for ModelerApp {
         }
         // the input method is on only while the focus takes text, and its
         // candidate window sits at the caret
+        if ui.take_ime_reset() {
+            window.reset_ime();
+        }
         window.set_ime_allowed(ui.takes_text());
         if let Some(r) = ui.ime_area() {
             window.set_ime_cursor_area(r.x, r.y, r.width, r.height);

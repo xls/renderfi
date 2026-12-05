@@ -1,0 +1,11 @@
+<!-- Gap 611 (the Litty port's probe): Enter in a field sent the form's on-submit although the form's default
+     button (its first submit button) is disabled. HTML's implicit submission stops at a disabled default button,
+     and Chromium sends no submit (twin: focus #f, press Enter, #out stays "none"). A page that greys its button
+     (a sign-in's Continue while offline) relies on it. #f2 in a form whose default button is enabled: Enter
+     submits. #f3: the first submit button is enabled, a later one is disabled: Enter submits. -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<form id="form" on-submit="sent"><input id="f" type="text" value="abc"><button id="go" type="submit" disabled>Go</button></form>
+<form id="form2" on-submit="sent2"><input id="f2" type="text" value="abc"><button type="button" disabled>Other</button><button id="go2">Go</button></form>
+<form id="form3" on-submit="sent3"><input id="f3" type="text" value="abc"><button id="go3">Go</button><button disabled>Later</button></form>
+</body>

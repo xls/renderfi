@@ -496,7 +496,7 @@ impl Entry {
                 self.pointer = None;
                 pointer
             }
-            pf::Event::Key { .. } | pf::Event::Text { .. } | pf::Event::ImePreedit { .. } if c.keyboard => return true,
+            pf::Event::Key { .. } | pf::Event::Text { .. } | pf::Event::ImePreedit { .. } | pf::Event::ImeFinish { .. } if c.keyboard => return true,
             pf::Event::Key { .. } => {
                 return match map_event(event) {
                     Some(Input::Key { key, pressed: true, mods }) => c.keys.iter().any(|(k, m)| *m == mods && same_key(k, &key)),

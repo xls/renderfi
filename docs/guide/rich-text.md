@@ -162,7 +162,7 @@ C: `rfSetBeforeInputCallback` with an `RfBeforeInputFn`.
 
 - Copy gives the host two forms: the plain text (one line per block) and the markup as `text/html`. A paste takes the HTML when there is some, so styles, lists and headings come along, also from browsers and word processors (what renderfi does not know is read as text or left out). Ctrl+Shift+V and `contenteditable="plaintext-only"` take the text only. Tests use the fake clipboard: `take_clipboard_requests` gives what was copied, `paste` gives the answer.
 - Text dropped from another app goes in where it is dropped (`insertFromDrop`).
-- An input method's composition shows at the caret, underlined, as part of the block; the model gets the text when the input method commits it (`insertCompositionText`). `Ui::ime_area` gives the place for the candidate window.
+- An input method's composition shows at the caret, underlined, as part of the block; the model gets the text when the input method commits it (`insertCompositionText`), and also when the node loses the focus, a press moves the caret or the input method finishes (`Input::ImeFinish`): the composition is never dropped. `Ui::ime_area` gives the place for the candidate window.
 
 ## Accessibility
 

@@ -66,11 +66,17 @@ impl T {
         self.send([key(true), pf::Event::Text { window, text: c.to_string() }, key(false)]);
     }
 
-    /// An input method composes `pre`, then commits `text`.
+    /// An input method composes `pre`, then commits `text` (in its place).
     fn ime(&mut self, pre: &str, text: &str) {
+        self.compose(pre);
+        let window = self.window();
+        self.send([pf::Event::Text { window, text: text.into() }]);
+    }
+
+    /// An input method composes `pre` (no commit yet).
+    fn compose(&mut self, pre: &str) {
         let window = self.window();
         self.send([pf::Event::ImePreedit { window, text: pre.into(), cursor: Some((pre.len(), pre.len())) }]);
-        self.send([pf::Event::ImePreedit { window, text: String::new(), cursor: None }, pf::Event::Text { window, text: text.into() }]);
     }
 
     fn ime_state(&mut self) -> pf::ImeState {
@@ -147,6 +153,42 @@ fn typing_goes_into_a_plain_field() {
     let area = t.ime_area().unwrap();
     let (x, y, _, _) = t.ime_state().cursor_area.unwrap();
     assert_eq!((x, y), (area.x, area.y));
+}
+
+/// Gap 614 of the Litty port, in the window loop: the word an input
+/// method still composes is the field's text, and a press on a button
+/// keeps it and tells the input method to drop its own (Android's keyboard
+/// would else commit it again, or lose it).
+#[test]
+fn a_press_elsewhere_keeps_the_composition() {
+    let mut t = T::open("input/keyboard");
+    let ui = &t.app.window().ui.ui;
+    let (field, button) = (ui.select("input.field").unwrap()[0], ui.select("button.try").unwrap()[0]);
+    t.click(field);
+    t.compose("Hel");
+    t.compose("Hello");
+    let text = |t: &mut T| t.app.window().ui.ui.get(field, "text").unwrap().as_str().unwrap_or("").to_string();
+    assert_eq!(text(&mut t), "Hello", "the composition is the field's text");
+    assert_eq!(t.ime_state().resets, 0);
+    t.click(button);
+    assert_eq!(t.app.window().ui.ui.editing(), None);
+    assert_eq!(text(&mut t), "Hello", "kept");
+    assert_eq!(t.ime_state().resets, 1, "the input method drops its composition");
+    assert!(!t.ime_state().allowed);
+    // what an input method may still send changes nothing
+    let window = t.window();
+    t.send([pf::Event::ImeFinish { window }, pf::Event::ImePreedit { window, text: String::new(), cursor: None }]);
+    assert_eq!(text(&mut t), "Hello");
+    // Android's keyboard finishes a composition itself: the text stays
+    t.click(field);
+    let window = t.window();
+    let end = pf::Event::Key { window, key: pf::Key::End, pressed: true, repeat: false, mods: NONE };
+    t.send([end]);
+    t.compose(" w");
+    t.send([pf::Event::ImeFinish { window }]);
+    t.type_char('!');
+    assert_eq!(text(&mut t), "Hello w!");
+    assert_eq!(t.ime_state().resets, 1, "the input method ended it itself: no reset");
 }
 
 #[test]

@@ -4,10 +4,15 @@
 //! [`Preedit::update`]. That function decides which `ImePreedit` and `Text`
 //! events the app sees, so the app sees the same order on every OS:
 //!
-//! 1. `ImePreedit` with empty text, if a pre-edit is shown and text is
-//!    committed now (the commit replaces the pre-edit);
-//! 2. `Text` with the committed text;
-//! 3. `ImePreedit` with the new pre-edit, if it differs from what is shown.
+//! 1. `Text` with the committed text: it takes the place of the pre-edit
+//!    (no empty `ImePreedit` comes first: the pre-edit is part of the
+//!    field's text in renderfi, and taking it away first would change the
+//!    text twice);
+//! 2. `ImePreedit` with the new pre-edit, if it differs from what is shown.
+//!
+//! An empty `ImePreedit` alone takes the pre-edit away (the user cancelled
+//! it). [`Preedit::reset`] forgets the pre-edit without an event: the app
+//! kept it as typed text already (`Window::reset_ime`).
 
 // iOS and Android have no pre-edit yet: marked text needs `UITextInput`
 // (docs/platforms/ios.md) and an `InputConnection` (docs/platforms/android.md).
@@ -39,10 +44,9 @@ impl Preedit {
             .filter(|&(a, b)| b <= text.len() && text.is_char_boundary(a) && text.is_char_boundary(b))
             .filter(|_| !text.is_empty());
         if let Some(commit) = commit.filter(|c| !c.is_empty()) {
-            if !self.text.is_empty() {
-                self.set(window, String::new(), None, out);
-            }
+            // the commit takes the place of the pre-edit
             out.push(Event::Text { window, text: commit });
+            self.reset();
         }
         if text != self.text || cursor != self.cursor {
             self.set(window, text, cursor, out);
@@ -59,6 +63,13 @@ impl Preedit {
     /// only if one was shown.
     pub fn clear(&mut self, window: WindowId, out: &mut Vec<Event>) {
         self.update(window, None, String::new(), None, out);
+    }
+
+    /// Forgets the pre-edit and sends nothing: the app kept it as typed
+    /// text already (`Window::reset_ime`).
+    pub fn reset(&mut self) {
+        self.text.clear();
+        self.cursor = None;
     }
 
     fn set(&mut self, window: WindowId, text: String, cursor: Option<(usize, usize)>, out: &mut Vec<Event>) {
@@ -86,17 +97,9 @@ mod tests {
         p.update(W, None, "nih".into(), Some((3, 3)), &mut ev);
         // The same state again sends nothing.
         p.update(W, None, "nih".into(), Some((3, 3)), &mut ev);
-        // Commit with no new pre-edit: clear, then text.
+        // Commit with no new pre-edit: the text takes its place.
         p.update(W, Some("你好".into()), String::new(), None, &mut ev);
-        assert_eq!(
-            ev,
-            vec![
-                pre("ni", Some((2, 2))),
-                pre("nih", Some((3, 3))),
-                pre("", None),
-                Event::Text { window: W, text: "你好".into() }
-            ]
-        );
+        assert_eq!(ev, vec![pre("ni", Some((2, 2))), pre("nih", Some((3, 3))), Event::Text { window: W, text: "你好".into() }]);
     }
 
     #[test]
@@ -105,10 +108,30 @@ mod tests {
         let mut ev = Vec::new();
         p.update(W, None, "a".into(), None, &mut ev);
         p.update(W, Some("A".into()), "b".into(), Some((1, 0)), &mut ev);
+        // The same pre-edit after a commit is a new one.
+        p.update(W, Some("B".into()), "b".into(), Some((0, 1)), &mut ev);
         assert_eq!(
             ev,
-            vec![pre("a", None), pre("", None), Event::Text { window: W, text: "A".into() }, pre("b", Some((0, 1)))]
+            vec![
+                pre("a", None),
+                Event::Text { window: W, text: "A".into() },
+                pre("b", Some((0, 1))),
+                Event::Text { window: W, text: "B".into() },
+                pre("b", Some((0, 1)))
+            ]
         );
+    }
+
+    #[test]
+    fn reset_forgets_without_an_event() {
+        let mut p = Preedit::default();
+        let mut ev = Vec::new();
+        p.update(W, None, "ka".into(), None, &mut ev);
+        p.reset();
+        // the input method's late empty pre-edit and commit of nothing send nothing
+        p.clear(W, &mut ev);
+        p.update(W, Some(String::new()), String::new(), None, &mut ev);
+        assert_eq!(ev, vec![pre("ka", None)]);
     }
 
     #[test]

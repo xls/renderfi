@@ -87,6 +87,10 @@ pub(crate) struct Sig {
     dead: u32,
     generation: u32,
     dirty: bool,
+    /// The last write before the flush came from a two-way binding (the
+    /// user's edit): a newer edit of the user in the same frame takes its
+    /// place (typing, then an input method's composition).
+    by_user: bool,
     /// The plain property readers have the value already (`Ui::set_data_now`).
     applied: bool,
     /// A computed signal reads this one.
@@ -435,7 +439,7 @@ impl Signals {
             Ok(s) => return s,
             Err(at) => at,
         };
-        let sig = Sig { path: path.into(), value: Value::Null, deps: Vec::new(), dead: 0, generation: self.generation_floor, dirty: false, applied: false, feeds: false, mark: 0, done: 0, owner: NO_SIG, computed: None, list: None, secret: false };
+        let sig = Sig { path: path.into(), value: Value::Null, deps: Vec::new(), dead: 0, generation: self.generation_floor, dirty: false, by_user: false, applied: false, feeds: false, mark: 0, done: 0, owner: NO_SIG, computed: None, list: None, secret: false };
         let s = match self.free.pop() {
             Some(s) => {
                 let generation = self.sigs[s as usize].generation;
@@ -523,6 +527,7 @@ impl Signals {
         }
         let sig = &mut self.sigs[s as usize];
         sig.value = value;
+        sig.by_user = false;
         self.touch(s);
         true
     }
@@ -1457,6 +1462,7 @@ impl Ui {
         while let Some(s) = work.pop() {
             let sig = &mut self.signals.sigs[s as usize];
             sig.dirty = false;
+            sig.by_user = false;
             if sig.done == epoch {
                 continue; // (it was on the list twice: written, and the list of a written row)
             }
@@ -1729,7 +1735,8 @@ impl Ui {
         for &n in self.ctx.tree().changed() {
             let Some(b) = self.signals.bound.get(&n) else { continue };
             for &(prop, s, two) in &b.props {
-                if !two || self.signals.sigs[s as usize].dirty {
+                let sig = &self.signals.sigs[s as usize];
+                if !two || (sig.dirty && !sig.by_user) {
                     continue;
                 }
                 // (a signal that holds text keeps text: a number or a
@@ -1752,9 +1759,11 @@ impl Ui {
                 self.write_as(source, |ui| {
                     ui.signals.write(s, v);
                 });
-                continue;
+            } else {
+                self.signals.write(s, v);
             }
-            self.signals.write(s, v);
+            let sig = &mut self.signals.sigs[s as usize];
+            sig.by_user = sig.dirty;
         }
     }
 

@@ -1,0 +1,26 @@
+<!-- Gap 613 (the Litty port's probe): renderfi's rule for type="email" was `[^@ ]+@[^@ ]+`, looser than HTML's
+     (letters, digits and .!#$%&'*+/=?^_`{|}~- before the @; after it, labels of letters, digits and inner hyphens,
+     1 to 63 long, split by single dots); its rule for type="url" took any "scheme:" and text without spaces.
+     Chromium (`validity.valid`): #a valid, #b to #f not valid; #u1 to #u4 valid ("http://a b.com" too, a space in a
+     host is let through), #u5 to #u8 not valid. A stopped submit shows a bubble under the first wrong field with
+     Chromium's message: #b "'.' is used at a wrong position in 'b..com'." -->
+<link rel="preset" href="html">
+<body style="margin: 0">
+<form id="form" on-submit="sent">
+<input id="a" type="email" required value="a@b.co">
+<input id="b" type="email" required value="a@b..com">
+<input id="c" type="email" required value="ü@x.com">
+<input id="d" type="email" required value="a(b)@x.com">
+<input id="e" type="email" required value="a@-x.com">
+<input id="f" type="email" required value="a@x_y.com">
+<input id="u1" type="url" value="http://example.com/a b">
+<input id="u2" type="url" value="mailto:a@b">
+<input id="u3" type="url" value="http://a b.com">
+<input id="u4" type="url" value="http:example.com">
+<input id="u5" type="url" value="example.com">
+<input id="u6" type="url" value="http://">
+<input id="u7" type="url" value="http://host:99999/">
+<input id="u8" type="url" value="http://1.2.3.256/">
+<button id="go">Go</button>
+</form>
+</body>

@@ -294,8 +294,8 @@ enum RfInputType int32_t "Kind of an RfInputEvent."
   RF_INPUT_WHEEL 4 "dx, dy (positive dy scrolls content up)"
   RF_INPUT_KEY_DOWN 5 "key, modifiers"
   RF_INPUT_KEY_UP 6 "key, modifiers"
-  RF_INPUT_TEXT 7 "text + textLength: committed text (typing, IME)"
-  RF_INPUT_IME_PREEDIT 8 "text + textLength: an input method's composition, not committed yet (empty clears it)"
+  RF_INPUT_TEXT 7 "text + textLength: committed text (typing, IME). While an input method composes in the edited field, it is the commit and takes the place of the composition"
+  RF_INPUT_IME_PREEDIT 8 "text + textLength: an input method's composition, not committed yet (empty takes it away). In a text field it is part of the text, as on the web: the text property, its {bind} signal and on-change (with RfAction.composing) see it at once"
   RF_INPUT_DROP_ENTER 9 "x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept"
   RF_INPUT_DROP_MOVE 10 "x, y: the drag moved over the window. Then ask rfAcceptDrop again"
   RF_INPUT_DROP_LEAVE 11 "the drag left the window or was cancelled"
@@ -310,6 +310,7 @@ enum RfInputType int32_t "Kind of an RfInputEvent."
   RF_INPUT_PINCH_BEGIN 20 "x, y: two fingers on a touchpad or a touch screen started a pinch or a turn there"
   RF_INPUT_PINCH 21 "x, y; dx = the change of the scale (multiply the scale by it: 1.05 is 5 % bigger); dy = the change of the angle, degrees clockwise"
   RF_INPUT_PINCH_END 22 "the fingers left; a pinch or turn ended"
+  RF_INPUT_IME_FINISH 23 "the input method ends its composition and keeps it as typed text (Android's finishComposingText); nothing happens without one"
 end
 
 enum RfScrollBehavior int32_t "How rfScrollTo and rfScrollIntoView move the view."
@@ -668,6 +669,7 @@ struct RfAction stype=RF_STRUCTURE_TYPE_ACTION "Something the user did that the 
   size_t eventNameLength ""
   float vx "Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0."
   float vy ""
+  RfBool32 composing "1: a change of a text field while an input method composes in it (the text holds the composition), like isComposing on the web."
 end
 
 struct RfMotionInfo stype=RF_STRUCTURE_TYPE_MOTION_INFO "A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26)."
@@ -2099,6 +2101,10 @@ fn rfAcceptDrop -> RfResult thread=owner empty group=ui "After RF_INPUT_DROP_ENT
   in RfContext context ""
   out const char** pMime len=pMimeLength life=next nullable ""
   out size_t* pMimeLength ""
+end
+
+fn rfTakeImeReset -> RfResult thread=owner empty group=ui "RF_SUCCESS once after the UI ended an input method's composition itself (the field lost the focus, the caret moved, the app set another text): the composition stays in the field as typed text, and the input method must drop its own now, so that it does not commit the text a second time. RF_EMPTY otherwise. Windows of renderfi do it themselves; an app with its own platform layer calls it after each frame."
+  in RfContext context ""
 end
 
 fn rfGetImeArea -> RfResult thread=owner read empty group=ui "The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none."

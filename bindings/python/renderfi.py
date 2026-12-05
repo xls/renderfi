@@ -205,6 +205,7 @@ RF_INPUT_MOMENTUM_END = 19
 RF_INPUT_PINCH_BEGIN = 20
 RF_INPUT_PINCH = 21
 RF_INPUT_PINCH_END = 22
+RF_INPUT_IME_FINISH = 23
 
 RfScrollBehavior = ctypes.c_int32
 RF_SCROLL_BEHAVIOR_AUTO = 0
@@ -589,6 +590,7 @@ class RfAction(_Struct):
         ("eventNameLength", ctypes.c_size_t),
         ("vx", ctypes.c_float),
         ("vy", ctypes.c_float),
+        ("composing", RfBool32),
     ]
     _stype_ = RF_STRUCTURE_TYPE_ACTION
     _strings_ = ("name", "eventName",)
@@ -3664,6 +3666,7 @@ _SIGNATURES = {
     "rfGetMotionValue": (RfResult, [RfContext, RfNode, RfMotionChannel, ctypes.POINTER(ctypes.c_float), ctypes.POINTER(RfBool32)]),
     "rfSetPointerCapture": (RfResult, [RfContext, RfNode]),
     "rfAcceptDrop": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
+    "rfTakeImeReset": (RfResult, [RfContext]),
     "rfGetImeArea": (RfResult, [RfContext, ctypes.POINTER(RfRect)]),
     "rfDumpTree": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
     "rfDumpAccessibility": (RfResult, [RfContext, ctypes.POINTER(ctypes.POINTER(ctypes.c_char)), ctypes.POINTER(ctypes.c_size_t)]),
@@ -7495,6 +7498,12 @@ class Context:
         if _ok(lib, ui.handle, lib.rfAcceptDrop(ui.handle, ctypes.byref(pMime), ctypes.byref(pMimeLength)), "rfAcceptDrop") == RF_EMPTY:
             return None
         return ctypes.string_at(pMime, pMimeLength.value).decode("utf-8") if pMime else ""
+
+    def take_ime_reset(self):
+        """RF_SUCCESS once after the UI ended an input method's composition itself (the field lost the focus, the caret moved, the app set another text): the composition stays in the field as typed text, and the input method must drop its own now, so that it does not commit the text a second time. RF_EMPTY otherwise. Windows of renderfi do it themselves; an app with its own platform layer calls it after each frame. (rfTakeImeReset)"""
+        ui = self
+        lib = ui.lib
+        return _ok(lib, ui.handle, lib.rfTakeImeReset(ui.handle), "rfTakeImeReset")
 
     def get_ime_area(self):
         """The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none. (rfGetImeArea)"""

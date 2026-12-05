@@ -346,7 +346,7 @@ fn an_html_form_is_validated_and_submits_its_data() {
     assert_eq!(t.validity("email"), "user-invalid");
     assert_eq!(t.forms.error(t.node("email")).map(|m| m.key.as_str()), Some("validation.required"));
     t.type_into("email", "nope");
-    assert_eq!(t.forms.error(t.node("email")).map(|m| m.key.as_str()), Some("validation.pattern"), "type=email has a pattern");
+    assert_eq!(t.forms.error(t.node("email")).map(|m| m.key.as_str()), Some("validation.email"), "type=email has its own rule");
     t.type_into("email", "ada@example.org");
     // step: 4 is 0 + 2 steps, 5 is not
     t.type_into("qty", "5");

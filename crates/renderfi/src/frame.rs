@@ -1375,7 +1375,8 @@ pub(crate) struct EditView {
     pub node: NodeId,
     pub caret: usize,
     pub anchor: usize,
-    /// Byte length of an IME composition shown at the caret (0 = none).
+    /// Byte length of an input method's composition: the text just before
+    /// the caret, underlined (0 = none).
     pub preedit: usize,
     /// The caret is at the end of a wrapped line, not at the start of the next.
     pub upstream: bool,
@@ -1438,7 +1439,6 @@ pub(crate) struct StyleInputs<'a> {
     pub now: f64,
     /// `@keyframes` by name.
     pub keyframes: &'a HashMap<String, rf_markup::Keyframes>,
-    pub ime: Ime<'a>,
     /// Native widgets (native.rs); None when the UI has none.
     pub native: Option<&'a RefCell<crate::native::NativeStore>>,
     /// The focused node (native widgets ask for it).
@@ -4152,9 +4152,6 @@ impl TextTypes {
     }
 }
 
-/// An IME composition shown inside a text field: (field, caret byte, text).
-pub(crate) type Ime<'a> = Option<(NodeId, usize, &'a str)>;
-
 /// What a text node shows: its pieces if it has any (rich text), else its
 /// own text (or an input's placeholder). Pieces are spans and text nodes
 /// with `display: inline` (see [`flows`]), and the pieces inside them, in
@@ -4167,7 +4164,6 @@ pub(crate) type Ime<'a> = Option<(NodeId, usize, &'a str)>;
 fn pieces<'a>(
     ctx: &'a Context,
     node: NodeId,
-    ime: Ime<'_>,
     language: Option<crate::lang::ActiveLang<'a>>,
     types: TextTypes,
     styles: &dyn Fn(NodeId) -> Option<PieceStyle>,
@@ -4180,21 +4176,10 @@ fn pieces<'a>(
     let mut out = Pieces { list: Vec::new(), placeholder: false, inlines: Vec::new(), gaps: Vec::new(), boxed: Vec::new(), brk: None, items };
     if !rich {
         let own = styles(node).map_or(TextStyle::ROOT, |s| s.text);
-        let (mut text, mut placeholder) = shown_text(ctx, node, language, types.input);
-        let hidden = !placeholder && is_password(ctx, node);
-        if hidden {
+        // (an input method's composition is part of a field's text: edit.rs)
+        let (mut text, placeholder) = shown_text(ctx, node, language, types.input);
+        if !placeholder && is_password(ctx, node) {
             text = Cow::Owned(mask_text(&text));
-        }
-        // a password field shows no composition (input methods are off there,
-        // as in browsers); a textarea shows it in its own layout (textfield.rs)
-        if let Some((_, caret, pre)) = ime.filter(|i| i.0 == node && !i.2.is_empty() && !hidden && !is_kind(ctx, node, types.textarea)) {
-            // the composition sits at the caret until the IME commits it
-            let base = if placeholder { "" } else { &text };
-            // (the app can set another text during a composition: the caret
-            // is then past the end or inside a character)
-            let at = base.floor_char_boundary(caret);
-            text = Cow::Owned(format!("{}{pre}{}", &base[..at], &base[at..]));
-            placeholder = false;
         }
         out.placeholder = placeholder;
         if !placeholder && !is_kind(ctx, node, types.input) {
@@ -5961,7 +5946,6 @@ struct Adapter<'a> {
     /// The `image` type (asked for every leaf the layout meets).
     image_type: Option<TypeId>,
     language: Option<crate::lang::ActiveLang<'a>>,
-    ime: Ime<'a>,
     vectors: &'a VectorStore,
     images: &'a HashMap<String, Arc<rf_render::Image>>,
     /// Interaction state bits per node (`:broken`).
@@ -6031,7 +6015,6 @@ impl<'a> Adapter<'a> {
             svg_type: ctx.registry().find(atoms::SVG),
             image_type: ctx.registry().find(atoms::IMAGE),
             language: inputs.language,
-            ime: inputs.ime,
             vectors: inputs.vectors,
             images: inputs.images,
             states: inputs.states,
@@ -6083,7 +6066,7 @@ impl<'a> Adapter<'a> {
     }
 
     fn pieces(&self, node: NodeId) -> Pieces<'a> {
-        let mut p = pieces(self.ctx, node, self.ime, self.language, self.types, &|n| self.computed(n).and_then(piece_style));
+        let mut p = pieces(self.ctx, node, self.language, self.types, &|n| self.computed(n).and_then(piece_style));
         if p.placeholder
             && let Some(cs) = self.computed(node)
         {
@@ -6474,7 +6457,16 @@ impl<'a> Adapter<'a> {
                 return Some(top(c)? + self.baseline_of(c, last).unwrap_or(r.height));
             }
         }
-        if last { kids.iter().rev().find_map(at) } else { kids.iter().find_map(at) }
+        let found = if last { kids.iter().rev().find_map(at) } else { kids.iter().find_map(at) };
+        // a checkbox or a radio without text sits on the line with the
+        // bottom of its border box, as in Chromium (not with its bottom
+        // margin edge: Chromium's radio has no bottom margin, its checkbox
+        // 3px, and both sit on the same line)
+        found.or_else(|| {
+            let reg = self.ctx.registry();
+            let ty = self.ctx.node(node)?.ty;
+            [atoms::CHECKBOX, atoms::RADIO].iter().any(|&c| reg.find(c).is_some_and(|c| reg.is_a(ty, c))).then(|| self.rect(node).map(|r| r.height)).flatten()
+        })
     }
 }
 
@@ -7707,7 +7699,7 @@ impl FrameState {
     /// offsets in it.
     pub(crate) fn laid_text(&self, ctx: &Context, node: NodeId, language: Option<crate::lang::ActiveLang<'_>>) -> String {
         let styles = |n: NodeId| self.layout_style(n).and_then(piece_style);
-        pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
+        pieces(ctx, node, language, TextTypes::of(ctx, self.generated), &styles).list.iter().map(|p| &*p.text).collect()
     }
 
     /// The text of `node` as [`Frame::laid_text`] gives it (`written`: as
@@ -7723,7 +7715,7 @@ impl FrameState {
                 p
             })
         };
-        let p = pieces(ctx, node, None, language, TextTypes::of(ctx, self.generated), &styles);
+        let p = pieces(ctx, node, language, TextTypes::of(ctx, self.generated), &styles);
         let boxes = p.inlines.iter().copied().filter(|&(_, c)| c != NodeId::NULL).collect();
         (p.list.iter().map(|p| &*p.text).collect(), boxes)
     }
@@ -12350,7 +12342,7 @@ impl FrameState {
                 Some(set) if is_text => {
                     let own = nl.style.text;
                     let style_of = |n: NodeId| if n == id { Some(PieceStyle { text: own, inline: false, atomic: false, block_box: false, block: false, edges: [0.0; 2], boxed: false, items_gap: items_gap(&nl.style), out_of_flow: false, contents: false }) } else { self.layout_style(n).and_then(piece_style) };
-                    let mut p = pieces(ctx, id, inputs.ime, inputs.language, types, &style_of);
+                    let mut p = pieces(ctx, id, inputs.language, types, &style_of);
                     placeholder = p.placeholder;
                     // ::placeholder (placeholder.rs): the placeholder in its own style
                     let ph_part = crate::placeholder::part_of(&self.first.placeholders, ctx, id).copied();
@@ -12382,11 +12374,10 @@ impl FrameState {
                         }
                     }
                     if is_kind(ctx, id, types.textarea) {
-                        let ime = inputs.ime.filter(|i| i.0 == id).map(|i| (i.1, i.2));
                         // drop the old block first: the field then changes it in place
                         nl.field = None;
                         if let Some(piece) = p.list.first() {
-                            let (block, shows_placeholder) = self.fields.layout(ctx, fonts, &set, id, piece, p.placeholder, &para, w, ime);
+                            let (block, shows_placeholder) = self.fields.layout(ctx, fonts, &set, id, piece, p.placeholder, &para, w);
                             if shows_placeholder && !decorated.is_empty()
                                 && let Some(para) = block.paragraphs_from(0).next()
                             {

@@ -524,6 +524,8 @@ fn message(rule: FieldRule) -> Message {
         FieldRule::Required => Message::new("validation.required", "", "Fill in this field."),
         FieldRule::MinLength(min) => Message::new("validation.min-length", format!("min={min}"), "Use at least {min} characters."),
         FieldRule::MaxLength(max) => Message::new("validation.max-length", format!("max={max}"), "Use at most {max} characters."),
+        FieldRule::Email => Message::new("validation.email", "", "Enter an email address."),
+        FieldRule::Url => Message::new("validation.url", "", "Enter a URL."),
         FieldRule::Pattern => Message::new("validation.pattern", "", "Use the format asked for."),
         FieldRule::Number => Message::new("validation.number", "", "Enter a number."),
         FieldRule::Min(min) => Message::new("validation.min", format!("min={min}"), "Enter {min:number} or more."),

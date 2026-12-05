@@ -994,6 +994,10 @@ impl WindowImpl for WindowsWindow {
         self.state.ime_set_allowed(allowed);
     }
 
+    fn reset_ime(&mut self) {
+        self.state.ime_reset();
+    }
+
     fn set_ime_cursor_area(&mut self, x: f32, y: f32, width: f32, height: f32) {
         self.state.ime_set_area(x, y, width, height);
     }

@@ -220,8 +220,8 @@ typedef enum RfInputType {
     RF_INPUT_WHEEL = 4, /* dx, dy (positive dy scrolls content up) */
     RF_INPUT_KEY_DOWN = 5, /* key, modifiers */
     RF_INPUT_KEY_UP = 6, /* key, modifiers */
-    RF_INPUT_TEXT = 7, /* text + textLength: committed text (typing, IME) */
-    RF_INPUT_IME_PREEDIT = 8, /* text + textLength: an input method's composition, not committed yet (empty clears it) */
+    RF_INPUT_TEXT = 7, /* text + textLength: committed text (typing, IME). While an input method composes in the edited field, it is the commit and takes the place of the composition */
+    RF_INPUT_IME_PREEDIT = 8, /* text + textLength: an input method's composition, not committed yet (empty takes it away). In a text field it is part of the text, as on the web: the text property, its {bind} signal and on-change (with RfAction.composing) see it at once */
     RF_INPUT_DROP_ENTER = 9, /* x, y, text + textLength: a drag from another app or window entered; text is the offered MIME types, one per line. Then ask rfAcceptDrop what to accept */
     RF_INPUT_DROP_MOVE = 10, /* x, y: the drag moved over the window. Then ask rfAcceptDrop again */
     RF_INPUT_DROP_LEAVE = 11, /* the drag left the window or was cancelled */
@@ -236,6 +236,7 @@ typedef enum RfInputType {
     RF_INPUT_PINCH_BEGIN = 20, /* x, y: two fingers on a touchpad or a touch screen started a pinch or a turn there */
     RF_INPUT_PINCH = 21, /* x, y; dx = the change of the scale (multiply the scale by it: 1.05 is 5 % bigger); dy = the change of the angle, degrees clockwise */
     RF_INPUT_PINCH_END = 22, /* the fingers left; a pinch or turn ended */
+    RF_INPUT_IME_FINISH = 23, /* the input method ends its composition and keeps it as typed text (Android's finishComposingText); nothing happens without one */
     RF_INPUT_TYPE_MAX_ENUM = 0x7FFFFFFF
 } RfInputType;
 
@@ -646,6 +647,7 @@ typedef struct RfAction {
     size_t eventNameLength;
     float vx; /* Pan and swipe actions: the speed of the pointer in logical pixels per second (pan-end: when it went up), else 0. */
     float vy;
+    RfBool32 composing; /* 1: a change of a text field while an input method composes in it (the text holds the composition), like isComposing on the web. */
 } RfAction;
 
 /* A motion for rfSetMotion: one value of one node moves by a spring, a decay or a snap, or jumps. Zero it, set sType, node, channel and kind, then what the kind needs. stiffness and damping 0 take the defaults (170 and 26). */
@@ -3593,6 +3595,7 @@ typedef RfResult (RF_CALL *PFN_rfSetMotion)(RfContext context, const RfMotionInf
 typedef RfResult (RF_CALL *PFN_rfGetMotionValue)(RfContext context, RfNode node, RfMotionChannel channel, float* pValue, RfBool32* pMoving);
 typedef RfResult (RF_CALL *PFN_rfSetPointerCapture)(RfContext context, RfNode node);
 typedef RfResult (RF_CALL *PFN_rfAcceptDrop)(RfContext context, const char** pMime, size_t* pMimeLength);
+typedef RfResult (RF_CALL *PFN_rfTakeImeReset)(RfContext context);
 typedef RfResult (RF_CALL *PFN_rfGetImeArea)(RfContext context, RfRect* pRect);
 typedef RfResult (RF_CALL *PFN_rfDumpTree)(RfContext context, const char** pText, size_t* pLength);
 typedef RfResult (RF_CALL *PFN_rfDumpAccessibility)(RfContext context, const char** pText, size_t* pLength);
@@ -4500,6 +4503,9 @@ RF_API RfResult RF_CALL rfSetPointerCapture(RfContext context, RfNode node);
  * pMimeLength (out)
  */
 RF_API RfResult RF_CALL rfAcceptDrop(RfContext context, const char** pMime, size_t* pMimeLength);
+
+/* RF_SUCCESS once after the UI ended an input method's composition itself (the field lost the focus, the caret moved, the app set another text): the composition stays in the field as typed text, and the input method must drop its own now, so that it does not commit the text a second time. RF_EMPTY otherwise. Windows of renderfi do it themselves; an app with its own platform layer calls it after each frame. [thread: owner] [may return RF_EMPTY] */
+RF_API RfResult RF_CALL rfTakeImeReset(RfContext context);
 
 /* The caret of the edited text field, or the area the focused native widget gave with rfWidgetSetImeArea (window coordinates, logical px), for the IME candidate window. RF_EMPTY when there is none. [thread: owner, read] [may return RF_EMPTY]
  * pRect (out)

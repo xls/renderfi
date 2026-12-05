@@ -158,9 +158,18 @@ pub enum Input {
     /// momentum scroll began or ended.
     ScrollPhase(ScrollPhase),
     Key { key: Key, pressed: bool, mods: Modifiers },
+    /// Typed text. While an input method composes in the edited field,
+    /// it is the commit of the composition and takes its place.
     Text(String),
-    /// An input method's composition (not committed yet). Empty text clears it.
+    /// An input method's composition (not committed yet). In a text field
+    /// it is part of the text, as on the web: the field's `text`, its
+    /// `{bind}` signal and `on-change` (with [`Action::composing`]) see it
+    /// at once. Each one replaces the one before; empty text takes it away.
     ImePreedit(String),
+    /// The input method ends its composition and keeps it as typed text
+    /// (Android's `finishComposingText`, iOS's `unmarkText`). Nothing
+    /// happens without a composition.
+    ImeFinish,
     /// The system took the pointer (an OS drag started, a touch was
     /// cancelled). Ends a press without a click, a text selection drag, a
     /// splitter drag, and a running `on-drag` drag (with "drag-cancel").
@@ -253,6 +262,9 @@ pub struct Action {
     /// it went up, for a fling) and "swipe". Else 0.
     pub vx: f32,
     pub vy: f32,
+    /// A "change" of a text field while an input method composes in it
+    /// (the text holds the composition), like `isComposing` on the web.
+    pub composing: bool,
 }
 
 /// A context menu is asked for, as by the web's `contextmenu` event: the
@@ -328,8 +340,14 @@ pub(crate) struct InputState {
     pub drag_scroll: DragScroll,
     /// A style chosen at the caret for the next typed text: (caret, style).
     pub typing: Option<(usize, rf_text::Attrs)>,
-    /// IME composition shown in the edited field.
-    pub preedit: String,
+    /// The input method's composition in the edited field (edit.rs).
+    pub composing: Option<crate::edit::Composing>,
+    /// The UI ended a composition itself: the input method must drop its
+    /// own (see `Ui::take_ime_reset`).
+    pub ime_reset: bool,
+    /// The composition given to the focused native widget (it gets an
+    /// empty one before a commit).
+    pub native_preedit: String,
     /// The form the system fills in (autofill.rs).
     pub autofill: crate::autofill::Session,
     /// The IME area of a view that edits text its own way (a terminal),
@@ -438,6 +456,8 @@ impl Ui {
             return actions;
         }
         let mut out = self.input_event(event);
+        // a composition that the event ended (the caret moved) stays as typed text (edit.rs)
+        self.check_composition();
         self.sync_two_way(); // `{bind path}`: what the user changed is in the signal before the actions (signals.rs)
         self.route_component_actions(&mut out); // `@name` actions of components (component.rs)
         if self.html.is_some() {
@@ -697,11 +717,10 @@ impl Ui {
                 }
             }
             Input::Key { .. } => {}
-            Input::Text(t) => {
-                self.set_preedit(String::new());
-                actions.extend(self.insert_text(&t));
-            }
-            Input::ImePreedit(t) => self.set_preedit(t),
+            // (edit.rs: the composition of a field is part of its text)
+            Input::Text(t) => actions.extend(self.ime_text(&t)),
+            Input::ImePreedit(t) => actions.extend(self.set_preedit(t)),
+            Input::ImeFinish => actions.extend(self.finish_composition()),
             Input::PointerCancel => self.pointer_cancel(&mut actions),
             Input::DropEnter { x, y, mimes } => {
                 self.input.last_drop = None;
@@ -1071,6 +1090,9 @@ impl Ui {
 
     fn set_focus(&mut self, node: Option<NodeId>) {
         let old = self.input.focused;
+        if node != old {
+            self.input.native_preedit.clear();
+        }
         let target = node.map(|n| self.focus_target(n));
         let before = std::mem::replace(&mut self.input.focus_states[0], target);
         let mut changed = self.update_bits(before.into_iter().collect(), target.into_iter().collect(), state::FOCUS);

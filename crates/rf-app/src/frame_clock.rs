@@ -287,7 +287,8 @@ impl FrameClock {
             | pf::Event::Key { .. }
             | pf::Event::Text { .. }
             | pf::Event::Autofill { .. }
-            | pf::Event::ImePreedit { .. } => {
+            | pf::Event::ImePreedit { .. }
+            | pf::Event::ImeFinish { .. } => {
                 self.input_at.get_or_insert_with(Instant::now);
                 false
             }

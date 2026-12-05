@@ -393,7 +393,9 @@ Autofill (a form with `autocomplete="username"`, `current-password` and
     sending it: iOS does not ask.
 16. A field without `autocomplete` after one with it: the keyboard stays
     up while the focus moves, typing works in both, and a Japanese
-    keyboard composes in the field with `autocomplete`.
+    keyboard composes in the field with `autocomplete`: the marked text is
+    in renderfi's field (and its signal) at once; a tap on a button keeps
+    it, and the button's action sees it.
 17. A sign-in in two pages, the password page with a read-only user name
     field (`autocomplete="username"`, `readonly`, not shown): the bar
     offers the login of that user name; after a sign-in with a new

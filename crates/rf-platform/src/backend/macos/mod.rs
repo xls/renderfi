@@ -1412,6 +1412,11 @@ impl WindowImpl for MacWindow {
         }
     }
 
+    fn reset_ime(&mut self) {
+        let _pool = Pool::new();
+        view::reset_preedit(&self.st);
+    }
+
     fn set_ime_cursor_area(&mut self, x: f32, y: f32, width: f32, height: f32) {
         let area = (x, y, width, height);
         if self.st.ime_area.replace(area) != area {

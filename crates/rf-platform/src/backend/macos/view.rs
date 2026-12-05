@@ -542,11 +542,23 @@ extern "C" fn set_marked_text(this: Id, _cmd: Sel, text: Id, selected: NSRange, 
     st.ime_update(None, text, cursor);
 }
 
-/// The text in progress becomes normal text.
+/// The text in progress becomes normal text. The app's field holds it
+/// already: it only ends the composition (`Event::ImeFinish`, which does
+/// nothing when the app ended it first, so the text is never typed twice).
 extern "C" fn unmark_text(this: Id, _cmd: Sel) {
     let Some(st) = state(this) else { return };
-    let text = st.preedit.borrow().text().to_string();
-    st.ime_update(Some(text), String::new(), None);
+    if st.has_marked_text() {
+        st.preedit.borrow_mut().reset();
+        st.emit(vec![Event::ImeFinish { window: st.id }]);
+    }
+}
+
+/// The app kept the text in progress as typed text: the input method
+/// drops it, and the app is not told (`Window::reset_ime`).
+pub fn reset_preedit(st: &WindowState) {
+    st.preedit.borrow_mut().reset();
+    // SAFETY: live view; main thread.
+    unsafe { msg![(); msg![Id; st.view, "inputContext"], "discardMarkedText"] };
 }
 
 /// Drops the text in progress (focus lost, or the text field went away).

@@ -175,6 +175,7 @@ typedef struct RfPluginApi {
     PFN_rfGetMotionValue rfGetMotionValue;
     PFN_rfSetPointerCapture rfSetPointerCapture;
     PFN_rfAcceptDrop rfAcceptDrop;
+    PFN_rfTakeImeReset rfTakeImeReset;
     PFN_rfGetImeArea rfGetImeArea;
     PFN_rfDumpTree rfDumpTree;
     PFN_rfDumpAccessibility rfDumpAccessibility;
@@ -584,6 +585,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
     rf_plugin_api.rfGetMotionValue = (PFN_rfGetMotionValue)pContext->getProcAddress("rfGetMotionValue", 16);
     rf_plugin_api.rfSetPointerCapture = (PFN_rfSetPointerCapture)pContext->getProcAddress("rfSetPointerCapture", 19);
     rf_plugin_api.rfAcceptDrop = (PFN_rfAcceptDrop)pContext->getProcAddress("rfAcceptDrop", 12);
+    rf_plugin_api.rfTakeImeReset = (PFN_rfTakeImeReset)pContext->getProcAddress("rfTakeImeReset", 14);
     rf_plugin_api.rfGetImeArea = (PFN_rfGetImeArea)pContext->getProcAddress("rfGetImeArea", 12);
     rf_plugin_api.rfDumpTree = (PFN_rfDumpTree)pContext->getProcAddress("rfDumpTree", 10);
     rf_plugin_api.rfDumpAccessibility = (PFN_rfDumpAccessibility)pContext->getProcAddress("rfDumpAccessibility", 19);
@@ -985,6 +987,7 @@ static inline RfResult rf_plugin_load_api(const RfPluginContext* pContext) {
 #define rfGetMotionValue rf_plugin_api.rfGetMotionValue
 #define rfSetPointerCapture rf_plugin_api.rfSetPointerCapture
 #define rfAcceptDrop rf_plugin_api.rfAcceptDrop
+#define rfTakeImeReset rf_plugin_api.rfTakeImeReset
 #define rfGetImeArea rf_plugin_api.rfGetImeArea
 #define rfDumpTree rf_plugin_api.rfDumpTree
 #define rfDumpAccessibility rf_plugin_api.rfDumpAccessibility

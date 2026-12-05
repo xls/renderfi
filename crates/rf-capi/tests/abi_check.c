@@ -106,7 +106,7 @@ _Static_assert(offsetof(RfVirtualRange, builtFirst) == 28, "offset of RfVirtualR
 _Static_assert(offsetof(RfVirtualRange, builtLast) == 32, "offset of RfVirtualRange.builtLast");
 _Static_assert(offsetof(RfVirtualRange, offset) == 36, "offset of RfVirtualRange.offset");
 _Static_assert(offsetof(RfVirtualRange, totalSize) == 40, "offset of RfVirtualRange.totalSize");
-_Static_assert(sizeof(RfAction) == 176, "size of RfAction");
+_Static_assert(sizeof(RfAction) == 184, "size of RfAction");
 _Static_assert(_Alignof(RfAction) == 8, "alignment of RfAction");
 _Static_assert(offsetof(RfAction, sType) == 0, "offset of RfAction.sType");
 _Static_assert(offsetof(RfAction, pNext) == 8, "offset of RfAction.pNext");
@@ -128,6 +128,7 @@ _Static_assert(offsetof(RfAction, eventName) == 152, "offset of RfAction.eventNa
 _Static_assert(offsetof(RfAction, eventNameLength) == 160, "offset of RfAction.eventNameLength");
 _Static_assert(offsetof(RfAction, vx) == 168, "offset of RfAction.vx");
 _Static_assert(offsetof(RfAction, vy) == 172, "offset of RfAction.vy");
+_Static_assert(offsetof(RfAction, composing) == 176, "offset of RfAction.composing");
 _Static_assert(sizeof(RfMotionInfo) == 88, "size of RfMotionInfo");
 _Static_assert(_Alignof(RfMotionInfo) == 8, "alignment of RfMotionInfo");
 _Static_assert(offsetof(RfMotionInfo, sType) == 0, "offset of RfMotionInfo.sType");
@@ -1677,6 +1678,7 @@ _Static_assert(RF_INPUT_MOMENTUM_END == 19, "RF_INPUT_MOMENTUM_END");
 _Static_assert(RF_INPUT_PINCH_BEGIN == 20, "RF_INPUT_PINCH_BEGIN");
 _Static_assert(RF_INPUT_PINCH == 21, "RF_INPUT_PINCH");
 _Static_assert(RF_INPUT_PINCH_END == 22, "RF_INPUT_PINCH_END");
+_Static_assert(RF_INPUT_IME_FINISH == 23, "RF_INPUT_IME_FINISH");
 _Static_assert(RF_SCROLL_BEHAVIOR_AUTO == 0, "RF_SCROLL_BEHAVIOR_AUTO");
 _Static_assert(RF_SCROLL_BEHAVIOR_SMOOTH == 1, "RF_SCROLL_BEHAVIOR_SMOOTH");
 _Static_assert(RF_SCROLL_BEHAVIOR_INSTANT == 2, "RF_SCROLL_BEHAVIOR_INSTANT");
