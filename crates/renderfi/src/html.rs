@@ -122,6 +122,8 @@ const STYLES: &str = "
   progress { width: 10em; --rf-progress-height: 1em }
   progress[optimum] { width: 5em; --rf-progress-track: #efefef; --rf-meter-optimum: #107c10; --rf-meter-suboptimum: #ffb900; --rf-meter-even-less-good: #d83b01 }
   checkbox::part(box), radio::part(circle) { width: 13px; height: 13px }
+  checkbox { margin: 3px 3px 3px 4px }
+  radio { margin: 3px 3px 0 5px }
   number-field::part(value) { text-align: start }
   number-field::part(dec) { order: 1 }
   number-field::part(inc) { order: 2 }

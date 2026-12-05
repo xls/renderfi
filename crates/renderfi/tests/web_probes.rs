@@ -425,10 +425,12 @@ const PROBES: &[Probe] = &[
     probe("612-bound-root-class-keeps-the-scheme.rfml", 600.0, 200.0, &["#t bg < 0x404040", "#t color > 0xc0c0c0", "#d bg = #t bg", "#d color = #t color", "#s bg < 0x707070", "#s color = #t color"])
         .with(light_theme)
         .then(theme_to_dark),
+    // a checkbox and a radio have the margins of Chromium's built-in sheet (3px 3px 3px 4px, 3px 3px 0 5px)
+    probe("checkbox-radio-margin.rfml", 500.0, 200.0, &["#cb x = 4", "#rd x = 25", "#cb2 x = 4", "#cb w = 13", "#rd h = 13", "#cb y = #rd y", "#cb y > 54.9", "#cb2 y > #cb bottom + 5.9"]),
     // A page's own `--accent` (here an RGB triple for rgb(var(--accent)))
     // is not read by the built-in checkbox: its theme variables are
     // --rf-*. No warning; the box keeps the light skin's accent.
-    probe("562-checkbox-reads-page-accent.rfml", 200.0, 60.0, &["no warnings", "pixel 2 6 = 0x2f6fe0", "pixel 7 4 = 0x2f6fe0"]),
+    probe("562-checkbox-reads-page-accent.rfml", 200.0, 60.0, &["no warnings", "pixel 6 6 = 0x2f6fe0", "pixel 11 5 = 0x2f6fe0"]),
     // SVG files in url(): a mask (style attribute, class, data URL) and a
     // background draw the picture, as a PNG does; nothing else asks for the files
     probe(
